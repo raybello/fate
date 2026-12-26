@@ -70,22 +70,57 @@ against 180 at close range.
 
 ## Heat
 
-Each shot adds 1.2 heat against a capacity of 100, and heat dissipates at
-25 per second. Above 100 the gun locks for 2 s. Under sustained fire, heat
-rises at
+!!! info "Lead decision, 2026-12-26 (replaces the 07a numbers)"
+    With 07a's proposal (1.2 heat per shot, dissipation 25/s) no gun could
+    ever overheat. The rule now is a dissipation of **10 per second**, with heat
+    per shot set so that sustained fire overheats Rapid in about 6 s, Balanced
+    in about 8 s and Heavy in about 10 s. Capacity stays at 100 and the lock at
+    2 s. Proposal, tunable.
+
+Under sustained fire at \(r\) shots per second with \(h\) heat per shot,
+heat rises at
 
 $$
-\dot H = 1.2 \cdot \frac{\text{rpm}}{60} - 25
+\dot H = h\,r - 10
+\qquad\Rightarrow\qquad
+t_{\text{overheat}} = \frac{100}{h\,r - 10},
+\qquad
+h = \frac{100 / t_{\text{target}} + 10}{r}
 $$
 
-| Archetype | Shots/s | Heat in/s | Net heat/s | Time to overheat |
-| --- | --- | --- | --- | --- |
-| Rapid | 15 | 18 | −7 | never |
-| Balanced | 10 | 12 | −13 | never |
-| Heavy | 6 | 7.2 | −17.8 | never |
+| Archetype | Shots/s | Heat per shot \(h\) | Heat in/s | Net heat/s | Time to overheat | Magazine lasts |
+| --- | --- | --- | --- | --- | --- | --- |
+| Rapid | 15 | 1.8 | 27 | +17 | 5.9 s | 8 s |
+| Balanced | 10 | 2.25 | 22.5 | +12.5 | 8.0 s | 12 s |
+| Heavy | 6 | 3.3 | 19.8 | +9.8 | 10.2 s | 20 s |
 
-!!! warning "Balance note"
-    With the proposed numbers, no machine gun can overheat, because
-    dissipation (25/s) beats the heat added by the fastest gun (18/s). The
-    magazine (120 rounds) is the only limit on sustained fire. Flagged for
-    tuning in Phase 2.
+### Worked example
+
+Balanced: \(h = (100/8 + 10)/10 = 2.25\). Holding the trigger, heat climbs
+12.5 per second and reaches 100 after \(100 / 12.5 = 8.0\) s. The gun locks
+for 2 s, during which heat falls to 80. Firing again, it overheats after
+another \(20 / 12.5 = 1.6\) s. Overheating now comes before the magazine runs
+out for all three guns.
+
+The chart shows heat while the trigger is held and reloads are ignored. Each
+peak at 100 starts a 2 s lock, during which heat cools to 80.
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Machine gun heat under sustained fire, ignoring reloads (proposal, tunable)",
+  "width": "container",
+  "height": 260,
+  "data": {"values": [{"t":0.0,"gun":"Rapid","heat":0.0},{"t":0.25,"gun":"Rapid","heat":4.2},{"t":0.5,"gun":"Rapid","heat":8.5},{"t":0.75,"gun":"Rapid","heat":12.7},{"t":1.0,"gun":"Rapid","heat":17.0},{"t":1.25,"gun":"Rapid","heat":21.3},{"t":1.5,"gun":"Rapid","heat":25.5},{"t":1.75,"gun":"Rapid","heat":29.8},{"t":2.0,"gun":"Rapid","heat":34.0},{"t":2.25,"gun":"Rapid","heat":38.3},{"t":2.5,"gun":"Rapid","heat":42.5},{"t":2.75,"gun":"Rapid","heat":46.8},{"t":3.0,"gun":"Rapid","heat":51.0},{"t":3.25,"gun":"Rapid","heat":55.3},{"t":3.5,"gun":"Rapid","heat":59.5},{"t":3.75,"gun":"Rapid","heat":63.8},{"t":4.0,"gun":"Rapid","heat":68.0},{"t":4.25,"gun":"Rapid","heat":72.3},{"t":4.5,"gun":"Rapid","heat":76.5},{"t":4.75,"gun":"Rapid","heat":80.8},{"t":5.0,"gun":"Rapid","heat":85.0},{"t":5.25,"gun":"Rapid","heat":89.3},{"t":5.5,"gun":"Rapid","heat":93.5},{"t":5.75,"gun":"Rapid","heat":97.8},{"t":6.0,"gun":"Rapid","heat":98.9},{"t":6.25,"gun":"Rapid","heat":96.4},{"t":6.5,"gun":"Rapid","heat":93.9},{"t":6.75,"gun":"Rapid","heat":91.4},{"t":7.0,"gun":"Rapid","heat":88.9},{"t":7.25,"gun":"Rapid","heat":86.4},{"t":7.5,"gun":"Rapid","heat":83.9},{"t":7.75,"gun":"Rapid","heat":81.4},{"t":8.0,"gun":"Rapid","heat":81.9},{"t":8.25,"gun":"Rapid","heat":86.1},{"t":8.5,"gun":"Rapid","heat":90.4},{"t":8.75,"gun":"Rapid","heat":94.6},{"t":9.0,"gun":"Rapid","heat":98.9},{"t":9.25,"gun":"Rapid","heat":98.2},{"t":9.5,"gun":"Rapid","heat":95.7},{"t":9.75,"gun":"Rapid","heat":93.2},{"t":10.0,"gun":"Rapid","heat":90.7},{"t":10.25,"gun":"Rapid","heat":88.2},{"t":10.5,"gun":"Rapid","heat":85.7},{"t":10.75,"gun":"Rapid","heat":83.2},{"t":11.0,"gun":"Rapid","heat":80.7},{"t":11.25,"gun":"Rapid","heat":83.1},{"t":11.5,"gun":"Rapid","heat":87.3},{"t":11.75,"gun":"Rapid","heat":91.6},{"t":12.0,"gun":"Rapid","heat":95.8},{"t":12.25,"gun":"Rapid","heat":100},{"t":12.5,"gun":"Rapid","heat":97.5},{"t":12.75,"gun":"Rapid","heat":95.0},{"t":13.0,"gun":"Rapid","heat":92.5},{"t":13.25,"gun":"Rapid","heat":90.0},{"t":13.5,"gun":"Rapid","heat":87.5},{"t":13.75,"gun":"Rapid","heat":85.0},{"t":14.0,"gun":"Rapid","heat":82.5},{"t":14.25,"gun":"Rapid","heat":80.0},{"t":14.5,"gun":"Rapid","heat":84.3},{"t":14.75,"gun":"Rapid","heat":88.5},{"t":15.0,"gun":"Rapid","heat":92.8},{"t":0.0,"gun":"Balanced","heat":0.0},{"t":0.25,"gun":"Balanced","heat":3.1},{"t":0.5,"gun":"Balanced","heat":6.2},{"t":0.75,"gun":"Balanced","heat":9.4},{"t":1.0,"gun":"Balanced","heat":12.5},{"t":1.25,"gun":"Balanced","heat":15.6},{"t":1.5,"gun":"Balanced","heat":18.8},{"t":1.75,"gun":"Balanced","heat":21.9},{"t":2.0,"gun":"Balanced","heat":25.0},{"t":2.25,"gun":"Balanced","heat":28.1},{"t":2.5,"gun":"Balanced","heat":31.2},{"t":2.75,"gun":"Balanced","heat":34.4},{"t":3.0,"gun":"Balanced","heat":37.5},{"t":3.25,"gun":"Balanced","heat":40.6},{"t":3.5,"gun":"Balanced","heat":43.8},{"t":3.75,"gun":"Balanced","heat":46.9},{"t":4.0,"gun":"Balanced","heat":50.0},{"t":4.25,"gun":"Balanced","heat":53.1},{"t":4.5,"gun":"Balanced","heat":56.2},{"t":4.75,"gun":"Balanced","heat":59.4},{"t":5.0,"gun":"Balanced","heat":62.5},{"t":5.25,"gun":"Balanced","heat":65.6},{"t":5.5,"gun":"Balanced","heat":68.8},{"t":5.75,"gun":"Balanced","heat":71.9},{"t":6.0,"gun":"Balanced","heat":75.0},{"t":6.25,"gun":"Balanced","heat":78.1},{"t":6.5,"gun":"Balanced","heat":81.2},{"t":6.75,"gun":"Balanced","heat":84.4},{"t":7.0,"gun":"Balanced","heat":87.5},{"t":7.25,"gun":"Balanced","heat":90.6},{"t":7.5,"gun":"Balanced","heat":93.8},{"t":7.75,"gun":"Balanced","heat":96.9},{"t":8.0,"gun":"Balanced","heat":100},{"t":8.25,"gun":"Balanced","heat":97.5},{"t":8.5,"gun":"Balanced","heat":95.0},{"t":8.75,"gun":"Balanced","heat":92.5},{"t":9.0,"gun":"Balanced","heat":90.0},{"t":9.25,"gun":"Balanced","heat":87.5},{"t":9.5,"gun":"Balanced","heat":85.0},{"t":9.75,"gun":"Balanced","heat":82.5},{"t":10.0,"gun":"Balanced","heat":80.0},{"t":10.25,"gun":"Balanced","heat":83.1},{"t":10.5,"gun":"Balanced","heat":86.3},{"t":10.75,"gun":"Balanced","heat":89.4},{"t":11.0,"gun":"Balanced","heat":92.5},{"t":11.25,"gun":"Balanced","heat":95.6},{"t":11.5,"gun":"Balanced","heat":98.8},{"t":11.75,"gun":"Balanced","heat":98.5},{"t":12.0,"gun":"Balanced","heat":96.0},{"t":12.25,"gun":"Balanced","heat":93.5},{"t":12.5,"gun":"Balanced","heat":91.0},{"t":12.75,"gun":"Balanced","heat":88.5},{"t":13.0,"gun":"Balanced","heat":86.0},{"t":13.25,"gun":"Balanced","heat":83.5},{"t":13.5,"gun":"Balanced","heat":81.0},{"t":13.75,"gun":"Balanced","heat":81.9},{"t":14.0,"gun":"Balanced","heat":85.0},{"t":14.25,"gun":"Balanced","heat":88.1},{"t":14.5,"gun":"Balanced","heat":91.3},{"t":14.75,"gun":"Balanced","heat":94.4},{"t":15.0,"gun":"Balanced","heat":97.5},{"t":0.0,"gun":"Heavy","heat":0.0},{"t":0.25,"gun":"Heavy","heat":2.4},{"t":0.5,"gun":"Heavy","heat":4.9},{"t":0.75,"gun":"Heavy","heat":7.3},{"t":1.0,"gun":"Heavy","heat":9.8},{"t":1.25,"gun":"Heavy","heat":12.3},{"t":1.5,"gun":"Heavy","heat":14.7},{"t":1.75,"gun":"Heavy","heat":17.2},{"t":2.0,"gun":"Heavy","heat":19.6},{"t":2.25,"gun":"Heavy","heat":22.0},{"t":2.5,"gun":"Heavy","heat":24.5},{"t":2.75,"gun":"Heavy","heat":26.9},{"t":3.0,"gun":"Heavy","heat":29.4},{"t":3.25,"gun":"Heavy","heat":31.8},{"t":3.5,"gun":"Heavy","heat":34.3},{"t":3.75,"gun":"Heavy","heat":36.7},{"t":4.0,"gun":"Heavy","heat":39.2},{"t":4.25,"gun":"Heavy","heat":41.6},{"t":4.5,"gun":"Heavy","heat":44.1},{"t":4.75,"gun":"Heavy","heat":46.5},{"t":5.0,"gun":"Heavy","heat":49.0},{"t":5.25,"gun":"Heavy","heat":51.4},{"t":5.5,"gun":"Heavy","heat":53.9},{"t":5.75,"gun":"Heavy","heat":56.3},{"t":6.0,"gun":"Heavy","heat":58.8},{"t":6.25,"gun":"Heavy","heat":61.2},{"t":6.5,"gun":"Heavy","heat":63.7},{"t":6.75,"gun":"Heavy","heat":66.1},{"t":7.0,"gun":"Heavy","heat":68.6},{"t":7.25,"gun":"Heavy","heat":71.0},{"t":7.5,"gun":"Heavy","heat":73.5},{"t":7.75,"gun":"Heavy","heat":75.9},{"t":8.0,"gun":"Heavy","heat":78.4},{"t":8.25,"gun":"Heavy","heat":80.8},{"t":8.5,"gun":"Heavy","heat":83.3},{"t":8.75,"gun":"Heavy","heat":85.7},{"t":9.0,"gun":"Heavy","heat":88.2},{"t":9.25,"gun":"Heavy","heat":90.6},{"t":9.5,"gun":"Heavy","heat":93.1},{"t":9.75,"gun":"Heavy","heat":95.5},{"t":10.0,"gun":"Heavy","heat":98.0},{"t":10.25,"gun":"Heavy","heat":99.6},{"t":10.5,"gun":"Heavy","heat":97.1},{"t":10.75,"gun":"Heavy","heat":94.6},{"t":11.0,"gun":"Heavy","heat":92.1},{"t":11.25,"gun":"Heavy","heat":89.6},{"t":11.5,"gun":"Heavy","heat":87.1},{"t":11.75,"gun":"Heavy","heat":84.6},{"t":12.0,"gun":"Heavy","heat":82.1},{"t":12.25,"gun":"Heavy","heat":80.4},{"t":12.5,"gun":"Heavy","heat":82.8},{"t":12.75,"gun":"Heavy","heat":85.3},{"t":13.0,"gun":"Heavy","heat":87.7},{"t":13.25,"gun":"Heavy","heat":90.2},{"t":13.5,"gun":"Heavy","heat":92.6},{"t":13.75,"gun":"Heavy","heat":95.1},{"t":14.0,"gun":"Heavy","heat":97.5},{"t":14.25,"gun":"Heavy","heat":100.0},{"t":14.5,"gun":"Heavy","heat":97.6},{"t":14.75,"gun":"Heavy","heat":95.1},{"t":15.0,"gun":"Heavy","heat":92.6}]},
+  "layer": [
+    {"mark": {"type": "line", "tooltip": true},
+     "encoding": {
+       "x": {"field": "t", "type": "quantitative", "title": "Time holding the trigger (s)"},
+       "y": {"field": "heat", "type": "quantitative", "title": "Heat", "scale": {"domain": [0, 105]}},
+       "color": {"field": "gun", "type": "nominal", "title": null, "sort": ["Rapid", "Balanced", "Heavy"]}}},
+    {"data": {"values": [{"y": 100}]},
+     "mark": {"type": "rule", "strokeDash": [4, 4], "color": "#e4572e"},
+     "encoding": {"y": {"field": "y", "type": "quantitative"}}}
+  ]
+}
+```
