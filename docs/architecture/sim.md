@@ -129,25 +129,27 @@ multibody joint that would close a loop also falls back to an impulse joint.
 
 ### Stepping and breakable joints
 
-`step` advances one tick of $\Delta t$ in $n$ substeps. By default `RapierWorld`
-runs $n$ full pipeline steps of $h = \Delta t / n$ with one solver iteration each,
-and checks breakable joints after every substep. A joint $j$ with threshold
-$I_{\text{break}}$ breaks when the linear impulse its solver applied in that
-substep exceeds it:
+`step` advances one tick of $\Delta t$ in $n$ substeps. By default (since
+FATE-101) `RapierWorld` splits the 4 substeps into 2 outer pipeline steps of
+$h = \Delta t / 2$ each with 2 internal solver substeps (`outer_substeps = 2`),
+joint warm-starting enabled (`warmstart_joints = true`), 6 internal PGS velocity
+iterations (`pgs_iterations = 6`) and 3 internal stabilization iterations
+(`stabilization_iterations = 3`), checking breakable joints after each outer
+step. A joint $j$ with threshold $I_{\text{break}}$ breaks when the linear
+impulse its solver applied in that outer step exceeds it:
 
 $$
 \left\lVert \mathbf{I}_j^{\text{lin}} \right\rVert \;=\; \sqrt{I_x^2 + I_y^2 + I_z^2} \;>\; I_{\text{break}}
 $$
 
 The joint is then removed and `JointBroken { joint, impulse }` is emitted. A
-steady load $F$ costs $F h$ per substep, so a part of mass $m$ resting on its
-mount carries about $m g \Delta t / n$: for a 25 kg panel at 60 Hz and 4 substeps
-that is $25 \cdot 9.81 / 240 \approx 1.0$ N·s, far below the 6,000 N·s panel
-threshold. Only impacts break parts.
+steady load $F$ costs $F h$ per outer step. Only impacts break parts.
 
-`RapierOptions { internal_substeps: true }` runs one pipeline step per tick with
-$n$ internal solver substeps instead. Collision detection then runs once per
-tick (cheaper) and breaks are checked once per tick. FATE-13 benchmarks both.
+`RapierOptions { internal_substeps: true, .. }` runs one pipeline step per tick
+with $n$ internal solver substeps instead; `outer_substeps = 0` runs all $n$ as
+full pipeline steps. `RapierWorld` skips automatic CCD sweeps when no live body
+sets `ccd: true`, skips the `ContactCollector` mutex when no live collider sets
+`contact_event_impulse`, and scans only indexed breakable joints.
 
 Forces from `apply_force_at` and `apply_torque` act on every substep of the next
 tick and are then cleared. Contact events are opt-in per collider

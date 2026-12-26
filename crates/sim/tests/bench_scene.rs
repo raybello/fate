@@ -9,11 +9,14 @@ fn scene_has_the_spec_counts() {
     let mut w = RapierWorld::new();
     let s = bench::vehicles30(&mut w, &SceneParams::default());
     assert_eq!(s.vehicles.len(), 30);
-    assert!(s.vehicles.iter().all(|v| v.bodies.len() == 25));
+    // FATE-101: intact fixed parts (panels, internals, bed, mount) are merged
+    // as compound colliders on the frame, and rear hubs fold into rear arms
+    // (11 dynamic bodies per pickup instead of 25).
+    assert!(s.vehicles.iter().all(|v| v.bodies.len() == 11));
     assert_eq!(s.cargo.len(), 300);
     assert_eq!(s.straps.len(), 150);
-    // 750 vehicle bodies + 300 cargo + terrain.
-    assert_eq!(s.bodies, 1051);
+    // 330 vehicle bodies + 300 cargo + terrain.
+    assert_eq!(s.bodies, 631);
 }
 
 /// A small variant (2 pickups) runs stably and deterministically.

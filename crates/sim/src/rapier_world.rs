@@ -37,6 +37,17 @@ pub struct RapierOptions {
     /// detection then runs once per tick, and breakable joints are checked once
     /// per tick instead of once per substep.
     pub internal_substeps: bool,
+    /// Number of outer pipeline steps per tick (`0` = `cfg.substeps`, or `1`
+    /// when `internal_substeps` is true). When `outer < cfg.substeps`, each
+    /// outer step runs `(cfg.substeps / outer) * solver_iterations` internal
+    /// solver iterations so total substeps per tick stays `cfg.substeps`.
+    pub outer_substeps: u32,
+    /// Warm-start impulse-joint constraints across substeps.
+    pub warmstart_joints: bool,
+    /// Number of internal PGS velocity iterations per solver iteration.
+    pub pgs_iterations: usize,
+    /// Number of internal stabilization iterations per solver iteration.
+    pub stabilization_iterations: usize,
 }
 
 impl Default for RapierOptions {
@@ -44,6 +55,10 @@ impl Default for RapierOptions {
         Self {
             solver_iterations: 1,
             internal_substeps: false,
+            outer_substeps: 2,
+            warmstart_joints: true,
+            pgs_iterations: 6,
+            stabilization_iterations: 3,
         }
     }
 }
@@ -106,6 +121,12 @@ struct Tables {
     joints: Vec<Option<JointSlot>>,
     /// Bodies with user forces to clear after the step, deduplicated, in order of first use.
     forced: Vec<u32>,
+    /// Indices of live breakable impulse joints, in handle order.
+    breakable: Vec<u32>,
+    /// Number of live colliders requesting contact force events.
+    contact_event_colliders: u32,
+    /// Number of live bodies with CCD enabled.
+    ccd_bodies: u32,
 }
 
 #[derive(Serialize)]
@@ -338,6 +359,9 @@ impl RapierWorld {
                 bs.joints.retain(|&j| j != idx);
             }
         }
+        if slot.break_impulse.is_some() {
+            self.t.breakable.retain(|&j| j != idx);
+        }
         match slot.j {
             JointRef::Impulse(h) => {
                 self.w.impulse_joints.remove(h, true);
@@ -349,9 +373,14 @@ impl RapierWorld {
     /// Removes every breakable impulse joint whose linear impulse this substep
     /// exceeded its threshold, in handle order.
     fn check_breaks(&mut self, events: &mut Vec<PhysicsEvent>) {
+        if self.t.breakable.is_empty() {
+            return;
+        }
         let mut broken = Vec::new();
-        for (i, slot) in self.t.joints.iter().enumerate() {
-            let Some(slot) = slot else { continue };
+        for &i in &self.t.breakable {
+            let Some(slot) = self.t.joints[i as usize].as_ref() else {
+                continue;
+            };
             let (Some(limit), JointRef::Impulse(h)) = (slot.break_impulse, slot.j) else {
                 continue;
             };
@@ -361,7 +390,7 @@ impl RapierWorld {
             let imp = j.impulses;
             let lin = (imp[0] * imp[0] + imp[1] * imp[1] + imp[2] * imp[2]).sqrt();
             if lin > limit {
-                broken.push((i as u32, lin));
+                broken.push((i, lin));
             }
         }
         for (i, impulse) in broken {
@@ -469,6 +498,9 @@ impl PhysicsWorld for RapierWorld {
             colliders: Vec::new(),
             joints: Vec::new(),
         }));
+        if d.ccd {
+            self.t.ccd_bodies += 1;
+        }
         let h = BodyHandle(idx);
         if d.kind == BodyKind::Dynamic && d.mass.is_some() {
             self.apply_mass(h);
@@ -489,6 +521,7 @@ impl PhysicsWorld for RapierWorld {
         let mut events = r::ActiveEvents::empty();
         if d.contact_event_impulse.is_some() {
             events |= r::ActiveEvents::CONTACT_FORCE_EVENTS;
+            self.t.contact_event_colliders += 1;
         }
         let co = r::ColliderBuilder::new(shape)
             .position(local)
@@ -541,6 +574,9 @@ impl PhysicsWorld for RapierWorld {
             break_impulse: d.break_impulse,
             motor_axis,
         }));
+        if d.break_impulse.is_some() && matches!(j, JointRef::Impulse(_)) {
+            self.t.breakable.push(idx);
+        }
         for b in [d.a, d.b] {
             self.t.bodies[b.0 as usize]
                 .as_mut()
@@ -555,11 +591,18 @@ impl PhysicsWorld for RapierWorld {
         let slot = self.t.bodies[h.0 as usize]
             .take()
             .unwrap_or_else(|| panic!("dead or unknown body {h:?}"));
+        if self.w.bodies[slot.rb].is_ccd_enabled() {
+            self.t.ccd_bodies = self.t.ccd_bodies.saturating_sub(1);
+        }
         for j in slot.joints.clone() {
             self.remove_joint_inner(j);
         }
         for c in slot.colliders {
-            self.t.colliders[c as usize] = None;
+            if let Some(cs) = self.t.colliders[c as usize].take()
+                && cs.contact_event_impulse.is_some()
+            {
+                self.t.contact_event_colliders = self.t.contact_event_colliders.saturating_sub(1);
+            }
         }
         self.t.forced.retain(|&b| b != h.0);
         self.w.remove_body(slot.rb);
@@ -633,40 +676,56 @@ impl PhysicsWorld for RapierWorld {
     fn step(&mut self, cfg: &StepConfig, events: &mut Vec<PhysicsEvent>) {
         let substeps = cfg.substeps.max(1) as usize;
         let iters = self.opts.solver_iterations.max(1);
-        let (outer, per_step_iters) = if self.opts.internal_substeps {
-            (1, substeps * iters)
+        let outer = if self.opts.internal_substeps {
+            1
+        } else if self.opts.outer_substeps > 0 {
+            (self.opts.outer_substeps as usize).min(substeps)
         } else {
-            (substeps, iters)
+            substeps
         };
+        let per_step_iters = substeps.div_ceil(outer) * iters;
         self.w.gravity = cfg.gravity;
         self.w.integration_parameters.dt = cfg.dt / outer as f32;
         self.w.integration_parameters.num_solver_iterations = per_step_iters;
-        let collector = ContactCollector::default();
-        for _ in 0..outer {
-            self.w.step_with_events(&(), &collector);
-            self.check_breaks(events);
-            let hits = std::mem::take(&mut *collector.hits.lock().expect("contact collector"));
-            for (u1, u2, impulse, point) in hits {
-                let (c1, c2) = (u1 as u32, u2 as u32);
-                let thr = |c: u32| {
-                    self.t
-                        .colliders
-                        .get(c as usize)
-                        .and_then(Option::as_ref)
-                        .and_then(|s| s.contact_event_impulse)
-                };
-                let limit = match (thr(c1), thr(c2)) {
-                    (Some(a), Some(b)) => a.min(b),
-                    (Some(a), None) | (None, Some(a)) => a,
-                    (None, None) => continue,
-                };
-                if impulse > limit {
-                    events.push(PhysicsEvent::Contact {
-                        a: ColliderHandle(c1),
-                        b: ColliderHandle(c2),
-                        impulse,
-                        point,
-                    });
+        self.w.integration_parameters.warmstart_joints = self.opts.warmstart_joints;
+        self.w.integration_parameters.num_internal_pgs_iterations = self.opts.pgs_iterations.max(1);
+        self.w
+            .integration_parameters
+            .num_internal_stabilization_iterations = self.opts.stabilization_iterations;
+        self.w.integration_parameters.max_ccd_substeps = usize::from(self.t.ccd_bodies > 0);
+        if self.t.contact_event_colliders == 0 {
+            for _ in 0..outer {
+                self.w.step_with_events(&(), &());
+                self.check_breaks(events);
+            }
+        } else {
+            let collector = ContactCollector::default();
+            for _ in 0..outer {
+                self.w.step_with_events(&(), &collector);
+                self.check_breaks(events);
+                let hits = std::mem::take(&mut *collector.hits.lock().expect("contact collector"));
+                for (u1, u2, impulse, point) in hits {
+                    let (c1, c2) = (u1 as u32, u2 as u32);
+                    let thr = |c: u32| {
+                        self.t
+                            .colliders
+                            .get(c as usize)
+                            .and_then(Option::as_ref)
+                            .and_then(|s| s.contact_event_impulse)
+                    };
+                    let limit = match (thr(c1), thr(c2)) {
+                        (Some(a), Some(b)) => a.min(b),
+                        (Some(a), None) | (None, Some(a)) => a,
+                        (None, None) => continue,
+                    };
+                    if impulse > limit {
+                        events.push(PhysicsEvent::Contact {
+                            a: ColliderHandle(c1),
+                            b: ColliderHandle(c2),
+                            impulse,
+                            point,
+                        });
+                    }
                 }
             }
         }
