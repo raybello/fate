@@ -1,0 +1,32 @@
+# Performance budgets (FATE-20, spec 06a §7). Checked by `fate-tools perf-check`
+# in the CI `perf` job. Budgets tighten per phase. Raising one needs Tiny's
+# approval in the PR (see docs/guides/ci.md, "Performance budgets").
+
+[tolerance]
+# A budget fails only when exceeded by more than this, because shared CI
+# runners are noisy.
+fail_over_pct = 15
+# A metric this much worse than main's last stored result adds a warning.
+warn_regression_pct = 10
+
+[sim]
+# p99 step time in ms over a 600-tick run, keyed by scenario id with dots as
+# underscores. The perf job runs bench.vehicles30 once FATE-13 registers it,
+# and smoke.pickup1 until then.
+bench_vehicles30_p99_ms = 8.0
+# Stand-in until FATE-13 lands (proposal, tunable): tight enough that a 5 ms
+# stall fails.
+smoke_pickup1_p99_ms = 2.0
+
+[web]
+# Browser client, gzip -9 of the wasm-bindgen output. scripts/ci/wasm-size.sh
+# enforces this one with no tolerance, because size is not noisy.
+wasm_gz_mb = 20
+
+[mem]
+# Peak resident memory of fate-sim-run during the perf run.
+runner_rss_mb = 1024
+
+[docs]
+# Wall time of `mkdocs build --strict`.
+build_s = 60

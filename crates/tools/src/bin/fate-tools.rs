@@ -2,15 +2,17 @@
 //!
 //! ```text
 //! fate-tools docs-gen [--check] [--root <repo>]
+//! fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file.wasm>]
+//!            [--docs-build-s <s>] [--baseline <perf-result.json>] [--out <perf-result.json>]
 //! ```
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use fate_tools::docs_gen;
+use fate_tools::{docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -26,6 +28,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
     let mut it = args.into_iter();
     match it.next().as_deref() {
         Some("docs-gen") => {}
+        Some("perf-check") => return perf_check(it.collect()),
         Some("--version") => {
             println!("{}", fate_tools::version());
             return Ok(ExitCode::SUCCESS);
@@ -62,4 +65,93 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
     }
     println!("docs-gen: {} files, {} changed", files.len(), changed.len());
     Ok(ExitCode::SUCCESS)
+}
+
+fn perf_check(args: Vec<String>) -> Result<ExitCode> {
+    let mut pos = Vec::new();
+    let mut extra = perf::Extra::default();
+    let (mut baseline, mut out) = (None, None);
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        let mut val = |name: &str| it.next().with_context(|| format!("{name} needs a value"));
+        match a.as_str() {
+            "--wasm" => {
+                let path = val("--wasm")?;
+                let bytes = std::fs::read(&path).with_context(|| format!("reading {path}"))?;
+                extra.wasm_gz_mb = Some(gzip_len(&bytes)? as f64 / 1_048_576.0);
+            }
+            "--docs-build-s" => extra.docs_build_s = Some(val("--docs-build-s")?.parse()?),
+            "--baseline" => baseline = Some(val("--baseline")?),
+            "--out" => out = Some(val("--out")?),
+            other if other.starts_with("--") => bail!("unknown argument {other}\n{USAGE}"),
+            _ => pos.push(a),
+        }
+    }
+    let [report_path, budgets_path] = pos.as_slice() else {
+        bail!("{USAGE}");
+    };
+    let report: perf::RunReport = serde_json::from_str(
+        &std::fs::read_to_string(report_path).with_context(|| format!("reading {report_path}"))?,
+    )
+    .with_context(|| format!("parsing {report_path}"))?;
+    let budgets = perf::Budgets::parse(
+        &std::fs::read_to_string(budgets_path)
+            .with_context(|| format!("reading {budgets_path}"))?,
+    )?;
+    let base: Option<perf::PerfResult> = match &baseline {
+        Some(p) => match std::fs::read_to_string(p) {
+            Ok(t) => Some(serde_json::from_str(&t).with_context(|| format!("parsing {p}"))?),
+            Err(_) => {
+                eprintln!("no baseline at {p}; skipping regression check");
+                None
+            }
+        },
+        None => None,
+    };
+
+    let result = perf::collect(&report, extra, &budgets)?;
+    let outcome = perf::check(&result, &budgets, base.as_ref());
+    println!("{}", outcome.table);
+    for a in &outcome.annotations {
+        println!("{a}");
+    }
+    if let Ok(summary) = std::env::var("GITHUB_STEP_SUMMARY") {
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(summary)?;
+        writeln!(f, "{}", outcome.table)?;
+    }
+    if let Some(p) = out {
+        std::fs::write(&p, serde_json::to_string_pretty(&result)?)
+            .with_context(|| format!("writing {p}"))?;
+    }
+    Ok(if outcome.failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
+}
+
+/// Length of `bytes` after `gzip -9`, using the system gzip so the number
+/// matches `scripts/ci/wasm-size.sh`.
+fn gzip_len(bytes: &[u8]) -> Result<usize> {
+    use std::io::Write as _;
+    let mut child = std::process::Command::new("gzip")
+        .args(["-9", "-c"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .context("running gzip")?;
+    // Feed stdin from a thread so a large input can't deadlock on a full pipe.
+    let mut stdin = child.stdin.take().context("gzip stdin")?;
+    let input = bytes.to_vec();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let out = child.wait_with_output()?;
+    writer
+        .join()
+        .map_err(|_| anyhow::anyhow!("gzip writer panicked"))??;
+    anyhow::ensure!(out.status.success(), "gzip failed");
+    Ok(out.stdout.len())
 }
