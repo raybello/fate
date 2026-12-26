@@ -1,0 +1,9 @@
+# Pack mesh #16: The locomotive's two bogies on their own: wreck chunks, a prop.
+id = "loco_bogies"
+pack_number = 16
+node = "Object_17"
+kind = "prop"
+scale = 1.9548
+chunks = true
+chunk_gap_m = 0.5
+origin_pack = [0.7449, -0.0018, 1.559]

@@ -1,0 +1,46 @@
+# Pack mesh #1: Semi trailer, tandem dual axles; hitches to the semi tractor.
+id = "trailer"
+pack_number = 1
+node = "Object_2"
+kind = "towed"
+scale = 1.8615
+
+split_large_piece_m = 1.5
+[wheel_search]
+centre_x = -1.435
+tolerance = 1.12
+
+[[axle]]
+name = "f"
+y = -3.079
+z = 1.756
+radius = 0.265
+inner = 0.25
+dual = true
+
+[[axle]]
+name = "r"
+y = -3.758
+z = 1.756
+radius = 0.265
+inner = 0.25
+dual = true
+
+[[rule]]
+part = "panel_door_rear"
+box = [-1.3, 1.3, -1.95, -1.6, 0.9, 3.5]
+normal = "back"
+
+[hulls.slices]
+frame = 3
+
+[suspension]
+arm_pivot_inboard_m = 0.3
+arm_length_m = 0.6
+spring_rest_m = 0.45
+
+# Kingpin: 0.91 m behind the nose, on the underside of the floor.
+[[mount]]
+name = "kingpin"
+pos = [0.0, 9.22, 1.035]
+yaw = false

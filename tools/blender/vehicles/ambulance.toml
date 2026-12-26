@@ -1,0 +1,72 @@
+# Pack mesh #4: Box ambulance, dual rear wheels.
+id = "ambulance"
+pack_number = 4
+node = "Object_5"
+kind = "drivable"
+# Scaled by hand: the open rear doors would otherwise count in the length.
+scale = 1.95
+split_large_piece_m = 1.5
+
+[wheel_search]
+centre_x = -11.357
+tolerance = 1.12
+
+[[axle]]
+name = "f"
+y = 4.299
+z = 1.683
+radius = 0.204
+inner = 0.25
+steer = true
+
+[[axle]]
+name = "r"
+y = 2.262
+z = 1.69
+radius = 0.212
+inner = 0.25
+drive = true
+dual = true
+
+[[cut]]
+axis = "y"
+at = [1.55]
+mirror = true
+box = [0.8, 2.0, 0.6, 2.6, 0.2, 2.0]
+
+# The pack poses the right rear door open, swung flat against the side.
+[[rule]]
+part = "panel_door_back"
+box = [1.25, 2.2, -4.6, -3.5, 0.2, 2.8]
+
+[[rule]]
+part = "panel_door_side"
+box = [-2.2, -1.32, -1.0, 0.2, 0.2, 2.6]
+
+[[rule]]
+part = "panel_door"
+mirror = true
+box = [0.85, 1.2, 0.6, 1.75, 0.25, 2.1]
+normal = "side"
+
+[[rule]]
+part = "panel_hood"
+box = [-1.2, 1.2, 1.55, 3.0, 0.95, 1.6]
+normal = "up"
+
+[[rule]]
+part = "body"
+role = "Body"
+box = [-1.45, 1.45, -4.0, 0.7, 0.25, 2.8]
+
+[suspension]
+arm_pivot_inboard_m = 0.28
+arm_length_m = 0.6
+spring_rest_m = 0.5
+
+[internals]
+engine = [0.0, 2.0, 0.85]
+trans = [0.0, 1.2, 0.55]
+battery = [0.0, 2.45, 0.85]
+chip = [0.0, 0.9, 0.7]
+seat = [-0.45, 1.05, 1.0]

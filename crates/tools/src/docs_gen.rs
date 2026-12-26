@@ -417,6 +417,201 @@ pub fn render_vehicle_asset(
     ]
 }
 
+/// One vehicle for the gallery: its directory name, manifest and glb size.
+pub struct GalleryEntry {
+    /// Directory and file stem under `assets/vehicles/`.
+    pub name: String,
+    /// The parsed manifest.
+    pub manifest: crate::asset_check::AssetManifest,
+    /// Size of the glb, bytes.
+    pub glb_bytes: u64,
+}
+
+/// Pack mesh number (#1 to #17, as in `assets/source/inventory.md`) from a
+/// manifest source like `...glb#Object_13` (Object_N is mesh N − 1).
+fn pack_number(source: &str) -> Option<u32> {
+    let node = source.split('#').nth(1)?;
+    let n: u32 = node
+        .strip_prefix("Object_")?
+        .split('+')
+        .next()?
+        .parse()
+        .ok()?;
+    n.checked_sub(1)
+}
+
+/// Renders the vehicle gallery (FATE-108): a summary table, a triangle
+/// chart against the budget, and per vehicle its exploded and hull previews
+/// and its node names.
+pub fn render_vehicle_gallery(
+    entries: &[GalleryEntry],
+    budget: &crate::asset_check::VehicleBudget,
+) -> GeneratedFile {
+    use crate::asset_check::PartRole;
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: assets/vehicles/*/*.ron -->\n\n");
+    t.push_str("| Vehicle | Pack # | Kind | Length (m) | Axles | Triangles | Parts | Hulls | Anchors | glb (MB) |\n");
+    t.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    for e in entries {
+        let m = &e.manifest;
+        let axles = if m.axles.is_empty() {
+            m.wheels.len() / 2
+        } else {
+            m.axles.len()
+        };
+        let duals = m.axles.iter().filter(|a| a.dual).count();
+        let axle_text = if duals > 0 {
+            format!("{axles} ({duals} dual)")
+        } else {
+            axles.to_string()
+        };
+        let _ = writeln!(
+            t,
+            "| [`{0}`](#{0}) | {1} | {2:?} | {3:.2} | {4} | {5} | {6} | {7} | {8} | {9:.2} |",
+            e.name,
+            pack_number(&m.source).map_or("—".to_string(), |n| n.to_string()),
+            m.kind,
+            m.length_m,
+            axle_text,
+            m.triangles,
+            m.parts.len(),
+            m.hulls.len(),
+            m.anchors.len(),
+            e.glb_bytes as f64 / 1_048_576.0
+        );
+    }
+    t.push_str(
+        "\n```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
+    );
+    let _ = writeln!(
+        t,
+        "  \"description\": \"Triangles per vehicle against the {}-triangle budget\",",
+        budget.max_triangles
+    );
+    t.push_str("  \"width\": \"container\",\n  \"height\": 320,\n  \"data\": {\"values\": [\n");
+    for (i, e) in entries.iter().enumerate() {
+        let sep = if i + 1 < entries.len() { "," } else { "" };
+        let _ = writeln!(
+            t,
+            "    {{\"vehicle\": \"{}\", \"kind\": \"{:?}\", \"triangles\": {}}}{sep}",
+            e.name, e.manifest.kind, e.manifest.triangles
+        );
+    }
+    t.push_str("  ]},\n  \"layer\": [\n");
+    t.push_str("    {\"mark\": {\"type\": \"bar\", \"tooltip\": true}, \"encoding\": {\n");
+    t.push_str("      \"y\": {\"field\": \"vehicle\", \"type\": \"nominal\", \"sort\": \"-x\", \"title\": null},\n");
+    let _ = writeln!(
+        t,
+        "      \"x\": {{\"field\": \"triangles\", \"type\": \"quantitative\", \"title\": \"Triangles\", \"scale\": {{\"domain\": [0, {}]}}}},",
+        budget.max_triangles + budget.max_triangles / 10
+    );
+    t.push_str(
+        "      \"color\": {\"field\": \"kind\", \"type\": \"nominal\", \"title\": \"Kind\"}}},\n",
+    );
+    let _ = writeln!(
+        t,
+        "    {{\"mark\": {{\"type\": \"rule\", \"strokeDash\": [4, 4], \"color\": \"#c0392b\"}}, \"encoding\": {{\"x\": {{\"datum\": {}}}}}}}",
+        budget.max_triangles
+    );
+    t.push_str("  ]\n}\n```\n");
+    for e in entries {
+        let m = &e.manifest;
+        let _ = writeln!(t, "\n### `{}`\n", e.name);
+        let _ = writeln!(
+            t,
+            "![{0}: parts pushed apart](../assets/img/vehicles/{0}/exploded.jpg){{ width=\"49%\" }}\n![{0}: hulls and anchors](../assets/img/vehicles/{0}/hulls.jpg){{ width=\"49%\" }}\n",
+            e.name
+        );
+        let names = |f: &dyn Fn(PartRole) -> bool| {
+            m.parts
+                .iter()
+                .filter(|p| f(p.role))
+                .map(|p| format!("`{}`", p.node))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let _ = writeln!(
+            t,
+            "{:?}, {:.2} m, {} triangles, `{}`.\n",
+            m.kind, m.length_m, m.triangles, m.glb
+        );
+        let bodies = names(&|r| !matches!(r, PartRole::Wheel | PartRole::Hub));
+        let _ = writeln!(t, "- **Parts:** {bodies}");
+        let wheels: Vec<String> = m
+            .wheels
+            .iter()
+            .map(|w| format!("`{}` (r {:.2} m)", w.node, w.radius_m))
+            .collect();
+        if !wheels.is_empty() {
+            let _ = writeln!(t, "- **Wheels:** {}", wheels.join(", "));
+        }
+        let anchors: Vec<String> = m.anchors.iter().map(|a| format!("`{}`", a.node)).collect();
+        let _ = writeln!(
+            t,
+            "- **Hulls:** {}\n- **Anchors ({}):** {}",
+            m.hulls.len(),
+            anchors.len(),
+            if anchors.is_empty() {
+                "none".to_string()
+            } else {
+                anchors.join(", ")
+            }
+        );
+    }
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/vehicle-gallery.md"),
+        contents: t,
+    }
+}
+
+/// Renders a scatter of overall length against wheel radius per vehicle
+/// (FATE-108), the sanity check on the hand-picked scales.
+pub fn render_vehicle_scale_chart(entries: &[GalleryEntry]) -> GeneratedFile {
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: assets/vehicles/*/*.ron -->\n\n");
+    t.push_str(
+        "```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
+    );
+    t.push_str("  \"description\": \"Length against wheel radius for every wheeled vehicle\",\n");
+    t.push_str("  \"width\": \"container\",\n  \"height\": 300,\n  \"data\": {\"values\": [\n");
+    let wheeled: Vec<&GalleryEntry> = entries
+        .iter()
+        .filter(|e| !e.manifest.wheels.is_empty())
+        .collect();
+    for (i, e) in wheeled.iter().enumerate() {
+        let sep = if i + 1 < wheeled.len() { "," } else { "" };
+        let r = e
+            .manifest
+            .wheels
+            .iter()
+            .map(|w| w.radius_m)
+            .fold(0.0f32, f32::max);
+        let _ = writeln!(
+            t,
+            "    {{\"vehicle\": \"{}\", \"kind\": \"{:?}\", \"length_m\": {:.2}, \"wheel_radius_m\": {:.3}, \"scale\": {:.4}}}{sep}",
+            e.name, e.manifest.kind, e.manifest.length_m, r, e.manifest.scale_from_source
+        );
+    }
+    t.push_str("  ]},\n  \"layer\": [\n");
+    t.push_str("    {\"mark\": {\"type\": \"point\", \"filled\": true, \"size\": 90, \"tooltip\": true}, \"encoding\": {\n");
+    t.push_str("      \"x\": {\"field\": \"length_m\", \"type\": \"quantitative\", \"title\": \"Length (m)\"},\n");
+    t.push_str("      \"y\": {\"field\": \"wheel_radius_m\", \"type\": \"quantitative\", \"title\": \"Wheel radius (m)\", \"scale\": {\"zero\": false}},\n");
+    t.push_str(
+        "      \"color\": {\"field\": \"kind\", \"type\": \"nominal\", \"title\": \"Kind\"}}},\n",
+    );
+    t.push_str(
+        "    {\"mark\": {\"type\": \"text\", \"dy\": -10, \"fontSize\": 10}, \"encoding\": {\n",
+    );
+    t.push_str("      \"x\": {\"field\": \"length_m\", \"type\": \"quantitative\"},\n");
+    t.push_str("      \"y\": {\"field\": \"wheel_radius_m\", \"type\": \"quantitative\"},\n");
+    t.push_str("      \"text\": {\"field\": \"vehicle\"}}}\n");
+    t.push_str("  ]\n}\n```\n");
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/vehicle-scale-chart.md"),
+        contents: t,
+    }
+}
+
 /// Renders the terrain edit tuning table from `data/terrain_edits.ron`
 /// (FATE-29).
 pub fn render_terrain_edits(t: &fate_world::tuning::EditTuning) -> GeneratedFile {
@@ -699,6 +894,30 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let pickup =
         crate::asset_check::parse_manifest(&read(root, rel)?, rel).map_err(|e| data_err(rel, e))?;
     files.extend(render_vehicle_asset("pickup", rel, &pickup));
+
+    let mut gallery = Vec::new();
+    for (name, ron) in
+        crate::asset_check::vehicle_manifests(root).map_err(|e| data_err("assets/vehicles", e))?
+    {
+        let rel = ron
+            .strip_prefix(root)
+            .unwrap_or(&ron)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let manifest = crate::asset_check::parse_manifest(&read(root, &rel)?, &rel)
+            .map_err(|e| data_err(&rel, e))?;
+        let glb = root.join(&manifest.glb);
+        let glb_bytes = fs::metadata(&glb)
+            .map_err(|source| DocsGenError::Io { path: glb, source })?
+            .len();
+        gallery.push(GalleryEntry {
+            name,
+            manifest,
+            glb_bytes,
+        });
+    }
+    files.push(render_vehicle_gallery(&gallery, &budgets.vehicle));
+    files.push(render_vehicle_scale_chart(&gallery));
 
     let rel = "data/terrain_edits.ron";
     let edits = fate_world::tuning::EditTuning::parse(&read(root, rel)?).map_err(|message| {

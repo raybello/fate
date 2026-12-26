@@ -10,13 +10,14 @@ Game art lives here (the owner's rule), as glTF 2.0 binary (`.glb`). Git treats
 | `assets/source/` | Originals exactly as received or authored: third-party downloads and `.blend` masters. Never edited in place. |
 | `assets/source/previews/` | Preview renders of source files (`tools/blender/inventory.py`); not shipped. |
 | `assets/source/inventory.md` | Table of every mesh in the vehicle pack, generated with the previews. |
-| `assets/vehicles/<name>/` | Game-ready, part-level vehicles: `<name>.glb` and its `<name>.ron` manifest, written by `tools/blender/split_pickup.py` (FATE-95). |
+| `assets/vehicles/<name>/` | Game-ready, part-level vehicles: `<name>.glb` and its `<name>.ron` manifest, written by `tools/blender/split_pickup.py` (the pickup, FATE-95) or `tools/blender/split_vehicle.py` from `tools/blender/vehicles/<name>.toml` (the other 16 pack meshes, FATE-108). |
 | `assets/CREDITS.md` | Source, author and licence for every third-party file. |
 | `assets/ORIGINAL.md` | Globs covering in-house work (FATE-96). |
 
 Game-ready exports derived from the originals (split per part, with collision
 and anchors) go in `assets/vehicles/`. The scripts under `tools/blender/` make
-them; never edit an export by hand. See `docs/specs/asset-pipeline.md`.
+them; never edit an export by hand. See `docs/specs/asset-pipeline.md` and
+`docs/specs/vehicle-assets.md`.
 
 ## Rules for game-ready models
 

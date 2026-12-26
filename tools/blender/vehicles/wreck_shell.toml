@@ -1,0 +1,8 @@
+# Pack mesh #17: Car wreck chunks (shell pieces), a prop.
+id = "wreck_shell"
+pack_number = 17
+node = "Object_18"
+kind = "prop"
+scale = 1.84
+chunks = true
+chunk_gap_m = 0.15

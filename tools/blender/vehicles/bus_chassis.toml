@@ -1,0 +1,30 @@
+# Pack mesh #11: Bus chassis (frame only), a prop; wheels spin freely. Same scale and space as the city bus.
+id = "bus_chassis"
+pack_number = 11
+node = "Object_12"
+kind = "prop"
+scale = 1.9549
+
+[wheel_search]
+centre_x = -3.56
+tolerance = 1.12
+
+[[axle]]
+name = "f"
+y = -0.33
+z = 1.76
+radius = 0.262
+inner = 0.3
+outer = 0.75
+
+[[axle]]
+name = "r"
+y = -3.24
+z = 1.76
+radius = 0.262
+inner = 0.3
+outer = 0.66
+dual = true
+
+[hulls.slices]
+frame = 3

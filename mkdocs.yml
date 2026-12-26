@@ -131,6 +131,7 @@ nav:
       - Perks: reference/perks.md
       - Rarity and drop rates: reference/rarity.md
       - VFX catalogue: reference/vfx.md
+      - Vehicles: reference/vehicles.md
       - Formulas:
           - Vehicle stats: reference/formulas/stats.md
           - Damage and falloff: reference/formulas/damage.md
@@ -145,6 +146,7 @@ nav:
       - Part data format: specs/part-data-format.md
       - Power cell: specs/power-cell.md
       - Asset pipeline: specs/asset-pipeline.md
+      - Vehicle assets: specs/vehicle-assets.md
   - ADRs:
       - adr/index.md
       - 0000 Template: adr/0000-template.md

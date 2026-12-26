@@ -1,5 +1,6 @@
 // Budgets for game-ready assets, checked by `fate-tools asset-check` (FATE-95).
-// Proposal from Plane spec 06b §13; tunable.
+// Proposal from Plane spec 06b §13; tunable. FATE-108 raised the hull count
+// from 12 to 16 for the longer pack vehicles (bus, trailer, locomotive).
 (
     version: 1,
     vehicle: (
@@ -7,6 +8,6 @@
         max_texture_px: 2048,
         max_glb_bytes: 8388608,
         hull_max_verts: 64,
-        hull_max_count: 12,
+        hull_max_count: 16,
     ),
 )

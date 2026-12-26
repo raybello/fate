@@ -34,8 +34,8 @@ jobs:
         run: cargo clippy -p fate-client-web --target wasm32-unknown-unknown -- -D warnings
       - name: Reference docs are fresh (fate-tools docs-gen --check)
         run: cargo run -p fate-tools -- docs-gen --check
-      - name: Game-ready assets pass fate-tools asset-check
-        run: cargo run -p fate-tools -- asset-check assets/vehicles/pickup/pickup.glb assets/vehicles/pickup/pickup.ron
+      - name: Game-ready assets pass fate-tools asset-check (every vehicle)
+        run: cargo run -p fate-tools -- asset-check --all
 
   test:
     # macOS builds and tests run in macos.yml: on main, nightly and on demand.

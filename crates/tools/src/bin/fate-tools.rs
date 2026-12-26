@@ -3,6 +3,7 @@
 //! ```text
 //! fate-tools docs-gen [--check] [--root <repo>]
 //! fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]
+//! fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]
 //! fate-tools vfx-capture <id>... | --all   (needs a GPU; runs fate-client-native)
 //! fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file.wasm>]
 //!            [--docs-build-s <s>] [--baseline <perf-result.json>] [--out <perf-result.json>]
@@ -14,7 +15,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -89,20 +90,53 @@ fn mesh_ms(path: &str) -> Result<f64> {
 
 fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {
     let mut pos = Vec::new();
-    let mut budgets =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/asset_budgets.ron");
+    let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut budgets = None;
+    let mut all = false;
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--budgets" => budgets = it.next().context("--budgets needs a path")?.into(),
+            "--budgets" => {
+                budgets = Some(PathBuf::from(it.next().context("--budgets needs a path")?))
+            }
+            "--root" => root = it.next().context("--root needs a path")?.into(),
+            "--all" => all = true,
             other if other.starts_with("--") => bail!("unknown argument {other}\n{USAGE}"),
             _ => pos.push(a),
         }
+    }
+    let budgets = budgets.unwrap_or_else(|| root.join("data/asset_budgets.ron"));
+    if all {
+        let mut failed = 0;
+        let reports = asset_check::check_all(&root, &budgets)?;
+        for (name, report) in &reports {
+            if !print_report(name, report) {
+                failed += 1;
+            }
+        }
+        println!(
+            "asset-check --all: {} vehicles, {failed} failed",
+            reports.len()
+        );
+        return Ok(if failed == 0 {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
     }
     let [glb, manifest] = pos.as_slice() else {
         bail!("{USAGE}");
     };
     let report = asset_check::check_files(glb.as_ref(), manifest.as_ref(), &budgets)?;
+    Ok(if print_report(glb, &report) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Prints one report; true when it passed.
+fn print_report(glb: &str, report: &asset_check::Report) -> bool {
     let m = &report.measured;
     println!(
         "asset-check {glb}: {} triangles, {} hulls (largest {} verts), {} anchors, textures <= {} px, {:.2} MB",
@@ -118,11 +152,10 @@ fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {
     }
     if report.passed() {
         println!("asset-check: pass");
-        Ok(ExitCode::SUCCESS)
     } else {
         eprintln!("asset-check: {} problems", report.findings.len());
-        Ok(ExitCode::FAILURE)
     }
+    report.passed()
 }
 
 fn perf_check(args: Vec<String>) -> Result<ExitCode> {

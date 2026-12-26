@@ -1,0 +1,49 @@
+# Pack mesh #14: City bus. The pack's bus body has no wheels; it borrows them from the bus chassis (#11), which shares its pack space.
+id = "city_bus"
+pack_number = 14
+node = "Object_15"
+kind = "drivable"
+scale = 1.9549
+
+[[extra]]
+node = "Object_12"
+wheels_only = true
+
+[wheel_search]
+centre_x = -3.56
+tolerance = 1.12
+
+[[axle]]
+name = "f"
+y = -0.33
+z = 1.76
+radius = 0.262
+inner = 0.3
+outer = 0.75
+steer = true
+
+[[axle]]
+name = "r"
+y = -3.24
+z = 1.76
+radius = 0.262
+inner = 0.3
+outer = 0.66
+drive = true
+dual = true
+
+[hulls.slices]
+frame = 3
+
+[suspension]
+arm_pivot_inboard_m = 0.35
+arm_length_m = 0.8
+spring_rest_m = 0.55
+
+# Rear engine, driver over the front axle.
+[internals]
+engine = [0.0, -4.6, 0.9]
+trans = [0.0, -3.7, 0.7]
+battery = [0.9, -4.8, 0.7]
+chip = [0.0, 4.4, 1.6]
+seat = [-0.65, 4.2, 1.35]

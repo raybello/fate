@@ -26,12 +26,18 @@ flowchart LR
 
 `fate-tools asset-check <file.glb> <manifest.ron> [--budgets data/asset_budgets.ron]`
 validates a game-ready vehicle against the manifest that
-`tools/blender/split_pickup.py` writes next to it. It checks node references and
-origins, hub-centred wheels, hull parents and vertex limits, anchor
-orthonormality and hinge axes, and the triangle, texture and file-size budgets.
+`tools/blender/split_pickup.py` or `split_vehicle.py` writes next to it. It
+checks node references and origins, hub-centred wheels, hull parents and
+vertex limits, anchor orthonormality and hinge axes, the anchors the
+vehicle's kind requires (FATE-108), and the triangle, texture and file-size
+budgets. `asset-check --all [--root <repo>]` checks every manifest under
+`assets/vehicles/`; that is what CI runs.
 The module is `asset_check`, and it reads the glb with the `gltf` crate (no
 image decoding). It runs in the CI lint job and as unit tests that also feed it
-broken copies. See the [asset pipeline spec](../specs/asset-pipeline.md#6-checks-and-budgets).
+broken copies. See the [asset pipeline spec](../specs/asset-pipeline.md#6-checks-and-budgets)
+and the [vehicle assets spec](../specs/vehicle-assets.md#6-checks-and-reproducibility).
+`docs-gen` also builds the [vehicle gallery](../reference/vehicles.md) from the
+manifests.
 
 ## `fate-sim-run`
 
