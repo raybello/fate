@@ -6,6 +6,24 @@ older run.
 
 ## Jobs
 
+```mermaid
+flowchart LR
+  trigger["push to main<br/>or pull request"] --> setup["setup-rust<br/>(toolchain from rust-toolchain.toml,<br/>Swatinem/rust-cache)"]
+  setup --> lint["lint<br/>fmt + clippy -D warnings"]
+  setup --> test["test<br/>ubuntu, macos"]
+  setup --> wasm["wasm<br/>wasm-release + wasm-bindgen"]
+  setup --> native["native<br/>ubuntu, macos, windows"]
+  wasm --> size["wasm-size.sh<br/>gzip size in summary"]
+  wasm --> art[("artefact<br/>fate-client-web, 7 days")]
+  golden["golden<br/>(skipped until FATE-16)"]:::off
+  perf["perf<br/>(skipped until FATE-20)"]:::off
+  classDef off stroke-dasharray: 4 4,color:#888
+```
+
+The jobs run in parallel. A green run looks like this:
+
+![A green CI run with every job passing and golden and perf skipped](images/ci-green-run.png)
+
 | Job | Runners | What it does |
 | --- | --- | --- |
 | `lint` | ubuntu | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and clippy on the wasm32 client |
