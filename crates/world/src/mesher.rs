@@ -276,11 +276,19 @@ pub fn surface_nets(input: &MeshInput, opts: MeshOptions) -> MeshData {
                         * (if c[1] == 1 { fy } else { 1.0 - fy })
                         * (if c[2] == 1 { fz } else { 1.0 - fz });
                     let q = input.sdf[i];
-                    if q > best.0 || (q == best.0 && w > best.1) {
+                    // Extrapolated samples past a missing neighbour can be
+                    // solid with no material; skip them.
+                    if input.mat[i] != Material::Air as u8
+                        && (q > best.0 || (q == best.0 && w > best.1))
+                    {
                         best = (q, w, input.mat[i]);
                     }
                 }
-                let best = best.2;
+                let best = if best.2 == Material::Air as u8 {
+                    Material::Dirt as u8
+                } else {
+                    best.2
+                };
                 cell_vertex[x + CELLS * (y + CELLS * z)] = positions.len() as u32;
                 positions.push(((Vec3::new(x as f32, y as f32, z as f32) + f) * h).to_array());
                 normals.push(n.to_array());

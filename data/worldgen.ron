@@ -1,0 +1,112 @@
+// Procedural world generation (FATE-28, spec 06b §7). Every number is tunable.
+// Source of truth for docs/architecture/world.md "Generation": run
+// `cargo run -p fate-tools -- docs-gen` after editing and commit the regenerated
+// files under docs/reference/generated/.
+//
+// Heights are metres above sea level; scales are noise wavelengths in metres.
+(
+    version: 1,
+    sea_level_m: 0.0,
+    // Layer 1: continents. fBm, 4 octaves, 4 km.
+    continent: (
+        scale_m: 4000.0,
+        octaves: 4,
+        amplitude_m: 45.0,
+        offset_m: 8.0,
+        // Around spawn the continent value is raised to at least this, so the
+        // Dead Town is always on land.
+        spawn_land_radius_m: 2500.0,
+        spawn_land_min: 0.35,
+    ),
+    // Layer 2: mountains. Ridged noise, 1 km, 120 m, only where the biome is
+    // rocky hills.
+    mountains: (
+        scale_m: 1000.0,
+        octaves: 5,
+        amplitude_m: 120.0,
+    ),
+    // Small bumps everywhere, so plains are not flat.
+    detail: (
+        scale_m: 90.0,
+        octaves: 3,
+        amplitude_m: 2.5,
+    ),
+    // Layer 4: biomes from temperature and moisture. Rocky hills where
+    // (temperature − moisture) is above `hills_from`; full hills at `hills_full`.
+    biomes: (
+        temperature_scale_m: 3200.0,
+        moisture_scale_m: 2600.0,
+        hills_from: -0.12,
+        hills_full: 0.2,
+    ),
+    // Layer 3: rivers along the zero lines of a noise field, carved 3 m deep.
+    rivers: (
+        scale_m: 2200.0,
+        // Half-width of the channel in noise units, and of the sloped banks.
+        width: 0.004,
+        bank: 0.007,
+        depth_m: 3.0,
+    ),
+    // Surface materials.
+    surface: (
+        grass_depth_m: 0.6,
+        dirt_depth_m: 3.0,
+        // Ground within this of sea level is sand (beaches).
+        beach_m: 1.2,
+        // Slopes steeper than this (rise over run) show rock in the hills.
+        rock_slope: 0.8,
+    ),
+    // Layer 5: ore veins below `min_depth_m`: where a 3D noise field passes
+    // `vein_threshold` there is ore, and a second, larger noise field picks
+    // which ore by share. Iron and copper are common in Phase 1; the others
+    // are defined but rare.
+    ores: (
+        min_depth_m: 4.0,
+        scale_m: 9.0,
+        vein_threshold: 0.55,
+        kinds_scale_m: 60.0,
+        kinds: [
+            (material: OreIron, share: 0.45),
+            (material: OreCopper, share: 0.33),
+            (material: OreBauxite, share: 0.08),
+            (material: SilicaSand, share: 0.06),
+            (material: RareEarth, share: 0.04),
+            (material: LithiumBrine, share: 0.04),
+        ],
+    ),
+    // Layer 6: the Dead Town at spawn (the world origin).
+    town: (
+        // Flat within this radius, blended back to terrain by `blend_m`.
+        radius_m: 150.0,
+        blend_m: 140.0,
+        // A grid of asphalt roads every `block_m`, `roads` lines per axis.
+        block_m: 40.0,
+        roads: 5,
+        road_width_m: 12.0,
+        asphalt_depth_m: 0.6,
+        houses_min: 6,
+        houses_max: 10,
+        wrecks: 8,
+    ),
+    // The settlement site for Mission 1, reached by a dirt road that fords a
+    // river.
+    settlement: (
+        distance_m: 1200.0,
+        pad_radius_m: 40.0,
+        pad_blend_m: 60.0,
+        road_width_m: 7.0,
+        road_blend_m: 25.0,
+        // The river crosses the road at this fraction of the way.
+        ford_at: 0.55,
+        ford_depth_m: 0.5,
+        ford_width_m: 16.0,
+        river_half_length_m: 900.0,
+        // The placed river meanders this far either side of a straight line.
+        river_meander_m: 45.0,
+        // Mountains and wild rivers stay away from the town, the road and the
+        // settlement: none within `clear_inner_m`, full strength beyond
+        // `clear_outer_m`.
+        clear_inner_m: 80.0,
+        clear_outer_m: 300.0,
+    ),
+)

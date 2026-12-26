@@ -19,8 +19,10 @@ ron.workspace = true
 ruzstd.workspace = true
 smallvec.workspace = true
 thiserror.workspace = true
+libm.workspace = true
 
 [dev-dependencies]
+png.workspace = true
 rayon.workspace = true
 wasm-bindgen-test.workspace = true
 

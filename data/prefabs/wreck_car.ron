@@ -1,0 +1,13 @@
+// A car wreck: a salvage node (06b §14) made of loose pieces (FATE-28).
+// Primitive boxes until the art arrives.
+(
+    version: 1,
+    id: "wreck.car",
+    mesh: "assets/prefabs/wreck_car.glb#Wreck",
+    salvage: Some("loot.wreck"),
+    pieces: [
+        (name: "body", half: (0.9, 0.45, 2.1), offset: (0.0, 0.75, 0.0), mass: 900.0, break_impulse: None, colour: (0.45, 0.24, 0.16)),
+        (name: "cabin", half: (0.8, 0.35, 1.0), offset: (0.0, 1.5, 0.2), mass: 150.0, break_impulse: Some(3000.0), colour: (0.40, 0.22, 0.15)),
+        (name: "door", half: (0.05, 0.4, 0.6), offset: (0.98, 0.85, 0.3), mass: 30.0, break_impulse: Some(800.0), colour: (0.50, 0.30, 0.20)),
+    ],
+)

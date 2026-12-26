@@ -1,7 +1,7 @@
 # world
 
-!!! abstract "Status: voxel data, meshing, edits and colliders (FATE-26, FATE-27, FATE-29)"
-    `fate-world` holds the terrain data: 16 m chunks of 32³ cells (0.5 m voxels), a quantised signed distance field with a material per sample, the edit model, chunk residency with three LOD rings, and chunk save records (FATE-26). Production surface nets mesh it on the job pool, seamless across chunks, with LOD skirts and material blend data (FATE-27). Edits in play, budgeted trimesh colliders near vehicles and soil clumps arrived in FATE-29. Generation is FATE-28 ([Phase 1 §5–§8](../specs/phase1.md)). `MeshData` (FATE-17) and the FATE-18 threading spike (`sdf`, `surface_nets`, `bench`; see [Threading](threading.md)) are unchanged.
+!!! abstract "Status: voxel data, meshing, edits, colliders and generation (FATE-26 to FATE-29)"
+    `fate-world` holds the terrain data: 16 m chunks of 32³ cells (0.5 m voxels), a quantised signed distance field with a material per sample, the edit model, chunk residency with three LOD rings, and chunk save records (FATE-26). Production surface nets mesh it on the job pool, seamless across chunks, with LOD skirts and material blend data (FATE-27). Edits in play, budgeted trimesh colliders near vehicles and soil clumps arrived in FATE-29. The procedural world, with continents, mountains, rivers, biomes, ores, the Dead Town and the settlement road, arrived in FATE-28 ([Phase 1 §5–§8](../specs/phase1.md)). `MeshData` (FATE-17) and the FATE-18 threading spike (`sdf`, `surface_nets`, `bench`; see [Threading](threading.md)) are unchanged.
 
 **Role:** chunked smooth-voxel terrain (signed distance field), meshing, procedural generation, edits, chunk streaming, colliders and the floating origin.
 
@@ -9,7 +9,7 @@
 
 ```mermaid
 flowchart LR
-  seed["world seed"] --> src["ChunkSource<br/>(TestTerrain now, Generator in FATE-28)"]
+  seed["world seed"] --> src["ChunkSource<br/>(worldgen::Generator)"]
   edits[("edit log<br/>WorldData::edits")] --> build
   src --> build["build_chunk<br/>generate, then replay edits"]
   build --> voxels["Chunk<br/>33³ i8 SDF + u8 material"]
@@ -22,9 +22,9 @@ flowchart LR
   voxels --> save["serial::encode<br/>RLE + zstd"]
 ```
 
-![The test terrain in the native client: grass over dirt, the asphalt road, the concrete pad, a crater, a trench and a rock pile](../assets/img/world/fate-27-test.jpg)
+![The generated world in the native client: the Dead Town's asphalt grid, houses, gas station and wrecks on the plains, rocky hills behind](../assets/img/world/fate-28-terrain.test-2.jpg)
 
-*`fate-client-native --scene terrain.test` (Metal, M1 Pro), meshed by the FATE-27 surface nets: no seams between chunks, LOD 1 and 2 in the distance.*
+*`fate-client-native --scene terrain.test --seed 2` (Metal, M1 Pro). The world comes from the FATE-28 generator and is meshed by the FATE-27 surface nets.*
 
 ## Data layout
 
@@ -278,7 +278,7 @@ where \(V\) is the removed volume (`WorldData::removed_volumes`), \(n_{\max}\) i
 
 ### test.dig.drive
 
-`test.dig.drive` is the headless acceptance scene. A primitive pickup (the same body layout as `smoke.pickup1`, built inside the scenario; it was written while FATE-23 was in review, and switching to that pickup is a follow-up) drives at about 7.5 m/s over grass on dirt:
+`test.dig.drive` is the headless acceptance scene. The FATE-23 pickup (`vehicle.pickup_4x4_art`, moved from a primitive pickup in FATE-28) drives at half throttle, reaching about 15 m/s, over grass on dirt:
 
 - from tick 30, a trench across the road (nine shovels);
 - from tick 120, a groove dug 2.5 m ahead of the right front wheel, one shovel every 4 ticks for 60 digs, so the wheel keeps driving into ground dug a moment before;
@@ -303,6 +303,95 @@ where \(V\) is the removed volume (`WorldData::removed_volumes`), \(n_{\max}\) i
 
 Edits from outside the simulation (scripts, players) are logged with their tick and written to the replay as `TerrainEvent::Edit`. Collider swaps are written as `TerrainEvent::ColliderSwap`. Playback feeds the edits back in on their ticks and, if swaps were recorded, switches the colliders to `Follow`. Edits made by the simulation itself (clumps re-voxelising) are not recorded; playback makes them again. See [Replay format, version 2](../specs/replay-format.md).
 
+## Generation
+
+`worldgen::Generator` (FATE-28, [Phase 1 §7](../specs/phase1.md)) turns a seed into the world. `Generator::chunk(coord)` is a pure function of `(seed, ChunkCoord)`. It implements `ChunkSource`, so `WorldData` and the residency manager use it directly. Every number comes from `data/worldgen.ron`.
+
+```mermaid
+flowchart TB
+  seed["seed"] --> rng["rng::stream(seed, WORLDGEN)<br/>noise seeds, settlement bearing, town layout"]
+  rng --> L1["1 · Continents<br/>fBm, 4 octaves, 4 km<br/>(spawn kept on land)"]
+  rng --> L4["4 · Biomes<br/>temperature − moisture<br/>→ plains or rocky hills"]
+  L4 --> L2["2 · Mountains<br/>ridged, 1 km, 120 m × hills"]
+  L1 --> H["column height"]
+  L2 --> H
+  rng --> L3["3 · Rivers<br/>noise zero lines, 3 m deep<br/>+ placed river with a ford"]
+  L3 --> H
+  rng --> L6["6 · Dead Town + settlement<br/>flatten, asphalt grid, dirt road, pad"]
+  L6 --> H
+  H --> SDF["SDF samples<br/>(y − h) / √(1 + |∇h|²)"]
+  H --> MAT["materials by depth<br/>surface · dirt · rock"]
+  rng --> L5["5 · Ore veins<br/>3D noise, below 4 m"]
+  L5 --> MAT
+  L6 --> PF[["PrefabPlacement<br/>houses, gas station, wrecks"]]
+```
+
+![A 12 km top-down map of seed 1: continents and seas, rocky hills (grey-brown) and plains (green), rivers, and at the centre the Dead Town (white) with the dirt road to the settlement (red ring)](../assets/img/world/fate-28-biomes-12km.jpg)
+
+*`cargo run --release -p fate-world --example worldgen_map -- 1 map.png 12000 900`. Plains are green and rocky hills grey-brown, both shaded by slope. Blue is sea and rivers, sand is beaches. White dots are the town's prefabs, and the red ring is the settlement site.*
+
+### Height
+
+For a column at \((x, z)\) the height is built in layers:
+
+$$ h = \underbrace{o + a_c\,C}_{\text{continent}} + \underbrace{a_m\,R\,H\,K\,\Lambda}_{\text{mountains}} + \underbrace{a_d\,D}_{\text{detail}} - \underbrace{d_r\,W}_{\text{rivers}} $$
+
+where \(C\) is the continent fBm (raised near spawn by a smooth maximum), \(R\) the ridged noise, \(H \in [0,1]\) the rocky-hills weight from \(\operatorname{smoothstep}(T - M)\), \(K\) the route clearance (0 near the town, road and settlement, 1 far away), \(\Lambda\) a land mask, \(D\) small detail noise, and \(W\) the river channel. Then the town, the settlement pad and the road blend the height to their own grades, and the placed river cuts across the road.
+
+!!! example "Worked example: a hillside column"
+    With continent value \(C = 0.4\), the base is \(8 + 45 \times 0.4 = 26\) m. In full rocky hills (\(H = 1\)), far from the route (\(K = 1\)) on land (\(\Lambda = 1\)), a ridged value \(R = 0.5\) adds \(120 \times 0.5 = 60\) m. Detail adds \(2.5 \times 0.4 = 1\) m, and no river runs there (\(W = 0\)). So \(h = 87\) m. If a wild river's zero line runs through instead (\(W = 1\)), the channel is cut to 84 m, with banks over the next few metres. At the town centre every term is replaced by the town's own grade.
+
+Distances are vertical distances scaled toward the true distance, \((y - h)/\sqrt{1 + |\nabla h|^2}\), with the slope from neighbouring columns. That keeps steep hills meshing cleanly inside the ±2-cell quantisation band.
+
+### Biomes and materials
+
+| Biome | Where | Surface |
+| --- | --- | --- |
+| Temperate plains | \(T - M\) below `hills_from` | grass over dirt, rock from 3 m |
+| Rocky hills | \(T - M\) above `hills_full` | as plains, but bare rock on slopes steeper than `rock_slope` |
+| Beaches | within 1.2 m of sea level | sand |
+| River beds | in a channel | mud; the ford is rock |
+| Roads | the town grid, the settlement road | asphalt (tyre surface `Asphalt`), dirt |
+
+The tyre model reads these surfaces from the voxels. When a wheel's ray hits a terrain collider, `apply_vehicle_controls` samples the material just under the hit point and maps it through `data/materials.ron`. `crates/game/tests/worldgen_road.rs` checks that the FATE-23 pickup's tyres report `Asphalt` on the town road and `Dirt` on grass.
+
+Layer depths scale with the chunk's cell size, so a coarse LOD, whose solid samples can sit a whole cell below the surface, still shows the surface layer.
+
+**Ore veins** sit only below 4 m. A sample is ore where a 3D noise field (9 m wavelength) passes the vein threshold, and a second, larger field picks which ore by share. Iron and copper make up 78% of veins; bauxite, silica sand, rare earth and lithium brine are defined but rare.
+
+### The Dead Town and the settlement
+
+The world origin is spawn, and the **Dead Town** is there for every seed. The ground is kept on land and flattened within 150 m. A grid of 12 m asphalt roads runs every 40 m. The town gets one gas station, on the block nearest the settlement road, 6 to 10 houses on shuffled blocks, and 8 car wrecks on the roads as salvage nodes. All of it is rule-placed from the seed's `WORLDGEN` stream. `Generator::placements()` lists them, and `placements_in(min, max)` gives those in a range of chunk columns. Prefabs are boxes made of breakable pieces until the art arrives:
+
+--8<-- "reference/generated/prefabs.md"
+
+The **settlement site** is 1.2 km away on a seeded bearing, on a flat pad. A 7 m dirt road runs straight to it, cut and filled to a constant grade. A placed river, 3 m deep and meandering, crosses the road 55% of the way along at a **ford** 0.5 m deep with a rock bed. Mountains and wild rivers keep at least 80 m from the whole route. `Generator::spawn()`, `settlement()` and `ford()` give the positions Mission 1 needs.
+
+| Seed 1 | Seed 2 | Seed 3 |
+| --- | --- | --- |
+| ![seed 1 map](../assets/img/world/fate-28-biomes-seed1.jpg) | ![seed 2 map](../assets/img/world/fate-28-biomes-seed2.jpg) | ![seed 3 map](../assets/img/world/fate-28-biomes-seed3.jpg) |
+| ![seed 1 town](../assets/img/world/fate-28-world.spawn-1.jpg) | ![seed 2 town](../assets/img/world/fate-28-world.spawn-2.jpg) | ![seed 3 town](../assets/img/world/fate-28-world.spawn-3.jpg) |
+
+*Top: 4 km around spawn. Bottom: the Dead Town in the native client (`--scene world.spawn --seed N`).*
+
+![The ford: the dirt road crossing the placed river's mud channel on a rock bed](../assets/img/world/fate-28-world.ford-1.jpg)
+
+*`--scene world.ford --seed 1`. The renderer draws no water yet. The channel is 3 m deep, and the ford in the road is 0.5 m.*
+
+### Parameters
+
+--8<-- "reference/generated/worldgen.md"
+
+### Budgets and determinism
+
+| Budget (06b §7) | Target | Measured (M1 Pro, `cargo run --release -p fate-world --example worldgen_bench`) |
+| --- | --- | --- |
+| Generate one LOD 0 chunk, native, one thread | ≤ 2 ms | 0.46 ms median, 0.51 ms p95 |
+| Generate the spawn region (512 m radius) on the job pool | ≤ 3 s | 0.16 s for 1,736 chunks on 10 threads |
+| 64-chunk hash, native = wasm | equal | equal (`tests/cross_platform.rs`, seeds 1 to 3) |
+
+The `perf` CI job checks `[world] gen_chunk_ms` and `spawn_region_s`. The generator uses only `+ − × ÷`, `floor`, `sqrt` and `libm` on `f32`, with hand-rolled noise (`noise.rs`: 2D gradient noise, fBm, ridged fBm, 3D value noise) rather than the `noise` crate. `tests/cross_platform.rs` holds the golden hashes of a 4 × 4 × 4 block at spawn for three seeds, checked natively and in Node on wasm32.
+
 ## Residency
 
 `Residency::update(world, focus)` keeps the chunks around the focus loaded. The wanted set is a quadtree over chunk columns: start from LOD 2 columns (64 m) within 1,024 m, split a column into four LOD 1 children while its nearest point is within 512 m, and those into LOD 0 children within 256 m. Distance is horizontal. The result tiles the ground with no gaps or overlaps (unit test). Each column loads only the layers that `ChunkSource::surface_layers` says can hold the surface.
@@ -313,8 +402,19 @@ Edits from outside the simulation (scripts, players) are logged with their tick 
 - Chunks that leave the wanted set stay cached. When more than 3,000 are resident, the least recently wanted are evicted (LRU).
 - Every change goes to the world's event stream, drained with `WorldData::drain_events`: `Loaded`, `Dirty` and `Evicted`.
 
-!!! warning "The cap wins over the outer ring"
-    On the test terrain, whose ground straddles \(y = 0\), most columns need two layers, and the full rings want 3,794 chunks. The wanted set is cut to the nearest 3,000, so the LOD 2 ring ends near 750 m instead of 1,024 m (the map above). 3,000 chunks are 216 MB of samples. Raising the cap, or storing uniform chunks compactly, is a decision for FATE-28 once real terrain is in.
+### The cap: 3,000 chunks (decided in FATE-28)
+
+FATE-26 found that its placeholder terrain wanted 3,794 chunks, more than the cap. On the generated world the full rings want **2,665 to 2,829 chunks** (seeds 1 to 5, `cargo run --release -p fate-world --example residency_memory`), because LOD 1 and 2 columns mostly fit in one layer. So the cap stays at **3,000**, which holds the full rings with 6% to spare. When a rugged world wants more, the farthest chunks are dropped first.
+
+![Resident terrain memory at caps from 1,000 to 5,000: at 3,000 about 400 MB, under the 512 MB target](../assets/img/world/fate-28-memory.svg)
+
+| Per chunk | Size | Measured how |
+| --- | --- | --- |
+| Samples (two 33³ arrays) | 70 KB | exact |
+| Render mesh (GPU: 32-byte vertices, 4-byte indices) | 53 to 56 KB | meshing every wanted chunk |
+| Collider (only within 48 m of a body) | about 165 KB | 82 bytes per triangle, an estimate (Rapier does not report memory) |
+
+At the cap, samples and meshes take \(3000 \times (70 + 56)\) KB = 369 MB, and 200 collider chunks (a busy scene) add 33 MB: about **400 MB**. That is under the target of half the 1 GB memory budget (`[mem] runner_rss_mb`), and far under the 4 GB wasm32 limit. About 10% of wanted chunks are uniform (no surface). Storing those compactly would save about 25 MB; it isn't worth doing yet.
 
 ## Saves
 
@@ -357,7 +457,11 @@ Generation and edits use only `+ − × ÷`, `floor` and `sqrt`, all exact in IE
 | `world_data.rs` | `WorldData` (`apply`, `sample`, `mined_yield`, `load`, `evict`), `ChunkSource`, `ChunkEvent` |
 | `residency.rs` | `Residency`, `ResidencyConfig` |
 | `serial.rs` | chunk records |
-| `source.rs` | `FlatSource`, `TestTerrain` (placeholder until FATE-28) |
+| `source.rs` | `FlatSource`, `LayeredFlatSource`, `TestTerrain`: simple sources for tests |
+| `worldgen.rs` | `Generator`, `WorldgenParams`, `PrefabPlacement`, `Biome` |
+| `noise.rs` | hand-rolled 2D gradient noise, fBm, ridged fBm, 3D value noise |
+| `prefab.rs` | `PrefabDef` from `data/prefabs/*.ron` |
+| `examples/worldgen_bench.rs`, `worldgen_map.rs`, `residency_memory.rs` | the generation numbers, maps and memory chart on this page |
 | `mesher.rs` | `MeshInput`, `surface_nets`, skirts, blend data |
 | `mesh_queue.rs` | `MeshQueue`: meshing jobs on the job pool |
 | `benches/mesh.rs` | the meshing benchmark behind the `[world]` perf budgets |

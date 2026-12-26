@@ -71,7 +71,15 @@
     - **Colliders follow every dynamic body the game registers** (the vehicle frame, its wheels, soil clumps), within 48 m, and are freed beyond 56 m (an 8 m margin, from `data/terrain_edits.ron`).
     - **Soil clumps** are boxes (they don't roll), at most 0.15 m³ each and 36 alive at once. An explosion's soil beyond 12 clumps is scattered, not conserved. A shovel dig only throws clumps when it removes more than 0.5 m³.
     - **Replays** use format version 2, with terrain events in a block after the frames, rather than a new frame type.
-    - **`test.dig.drive` uses a primitive pickup** built in the scenario (the `smoke.pickup1` layout). It was written while FATE-23 was in review; switching it to the FATE-23 pickup is a follow-up.
+    - **`test.dig.drive`** started on a primitive pickup and moved to the FATE-23 pickup in FATE-28.
+
+??? warning "Differences from Plane: §7 procedural generation (FATE-28)"
+    - **The module is `world::worldgen`**, not `world::gen`: `gen` is a reserved keyword in Rust 2024.
+    - **The Dead Town's roads are generated, not stamped as edits.** The asphalt grid is part of the generator's output, a pure function of the seed. That keeps the edit log for changes made in play, so "a world is a seed plus its edits" still holds.
+    - **Rivers** are channels along the zero lines of a noise field, not traced downhill. One placed river crosses the settlement road at the ford. The renderer draws no water yet.
+    - **Prefabs** are boxes listed in `data/prefabs/*.ron`, with mass and break impulse per piece. Placement records are emitted (`Generator::placements_in`), but spawning the pieces as bodies comes with the salvage and mission items.
+    - **Residency cap:** it stays at 3,000. On generated terrain the full rings want about 2,700 chunks, and about 400 MB resident at the cap is under half the 1 GB budget. See [world, Residency](../architecture/world.md#the-cap-3000-chunks-decided-in-fate-28).
+    - **Tyre surface:** roads are `Material::Asphalt`, which `data/materials.ron` maps to the `Asphalt` tyre surface. When a wheel's ray hits a terrain collider, the tyre model (FATE-25) reads the voxel material just under the hit point, because a chunk collider covers many materials. `crates/game/tests/worldgen_road.rs` drives the check: the pickup's tyres report `Asphalt` on the town road and `Dirt` on grass.
 
 *This page is the implementation detail behind FATE-22 to FATE-40 and the new Phase 1 items. Numbers marked **tunable** are proposals. Page 06a is the base it builds on, and the conventions in page 05 apply.*
 

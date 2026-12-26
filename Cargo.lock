@@ -1158,6 +1158,8 @@ version = "0.1.0"
 dependencies = [
  "fate-core",
  "fate-sim",
+ "libm",
+ "png",
  "rayon",
  "ron",
  "ruzstd",

@@ -9,7 +9,10 @@
 //! - [`colliders`]: budgeted trimesh colliders near dynamic bodies, and
 //!   [`tuning`], their numbers from `data/terrain_edits.ron` (FATE-29).
 //! - [`serial`]: chunk save records (RLE + zstd).
-//! - [`source`]: placeholder terrain until the generator (FATE-28).
+//! - [`worldgen`]: the procedural world (FATE-28): continents, mountains,
+//!   rivers, biomes, ores, the Dead Town and the settlement road, from
+//!   `data/worldgen.ron`, on the hand-rolled [`noise`].
+//! - [`source`]: simple terrain sources for tests.
 //! - [`mesher`]: production surface nets with seams, skirts and blend data,
 //!   and [`mesh_queue`], the meshing jobs on the job pool (FATE-27).
 //! - [`mesh::MeshData`], the triangle mesh the renderer uploads, and the
@@ -24,6 +27,8 @@ pub mod materials;
 pub mod mesh;
 pub mod mesh_queue;
 pub mod mesher;
+pub mod noise;
+pub mod prefab;
 pub mod residency;
 pub mod sdf;
 pub mod serial;
@@ -32,6 +37,7 @@ pub mod surface_nets;
 pub mod tuning;
 pub mod voxel;
 pub mod world_data;
+pub mod worldgen;
 pub use edit::{Brush, Edit, EditOp};
 pub use materials::{MaterialProps, MaterialTable, TireSurface};
 pub use mesh::MeshData;

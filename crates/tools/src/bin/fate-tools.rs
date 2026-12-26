@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -145,6 +145,14 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
                 let path = val("--dig-json")?;
                 extra.collider_ms_max = Some(json_f64(&path, "collider_ms_max")?);
                 extra.dig_spike_p99_ms = Some(json_f64(&path, "dig_spike_p99_ms")?);
+                // Present when dig_bench ran with --realtime.
+                extra.collider_wait_realtime_ms =
+                    json_f64(&path, "collider_wait_realtime_ms_max").ok();
+            }
+            "--gen-json" => {
+                let path = val("--gen-json")?;
+                extra.gen_chunk_ms = Some(json_f64(&path, "gen_chunk_ms")?);
+                extra.spawn_region_s = Some(json_f64(&path, "spawn_region_s")?);
             }
             "--baseline" => baseline = Some(val("--baseline")?),
             "--out" => out = Some(val("--out")?),

@@ -211,6 +211,11 @@ impl ColliderManager {
         }
     }
 
+    /// True if `body` is one of the terrain's collider bodies.
+    pub fn owns(&self, body: BodyHandle) -> bool {
+        self.live.values().any(|l| l.body == Some(body))
+    }
+
     /// Chunks that currently have a collider, with the chunk version it was
     /// built from.
     pub fn live(&self) -> impl Iterator<Item = (ChunkCoord, u32)> + '_ {

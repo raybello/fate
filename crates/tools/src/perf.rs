@@ -180,6 +180,12 @@ pub struct Extra {
     pub collider_ms_max: Option<f64>,
     /// p99 step time digging minus p99 without digging, same drive, ms.
     pub dig_spike_p99_ms: Option<f64>,
+    /// Largest collider job wait when `test.dig.drive` runs at real time, ms.
+    pub collider_wait_realtime_ms: Option<f64>,
+    /// Median time to generate one LOD 0 chunk, ms.
+    pub gen_chunk_ms: Option<f64>,
+    /// Time to generate the 512 m spawn region on the job pool, s.
+    pub spawn_region_s: Option<f64>,
 }
 
 /// Collects every metric that has both a measurement and a budget.
@@ -264,6 +270,30 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.dig_spike_p99_ms,
         "world",
         "dig_spike_p99_ms",
+    );
+    push(
+        "world.collider_wait_realtime_ms",
+        "collider job wait at real time, max (test.dig.drive)",
+        "ms",
+        extra.collider_wait_realtime_ms,
+        "world",
+        "collider_wait_realtime_ms",
+    );
+    push(
+        "world.gen_chunk_ms",
+        "world generation per LOD 0 chunk (median)",
+        "ms",
+        extra.gen_chunk_ms,
+        "world",
+        "gen_chunk_ms",
+    );
+    push(
+        "world.spawn_region_s",
+        "spawn region (512 m) generation on the pool",
+        "s",
+        extra.spawn_region_s,
+        "world",
+        "spawn_region_s",
     );
     Ok(PerfResult {
         git_sha: report.git_sha.clone(),
@@ -384,6 +414,9 @@ mod tests {
         assert_eq!(b.get("world", "mesh_lod0_wasm_ms"), Some(2.5));
         assert_eq!(b.get("world", "collider_ms_max"), Some(1.5));
         assert_eq!(b.get("world", "dig_spike_p99_ms"), Some(4.0));
+        assert_eq!(b.get("world", "collider_wait_realtime_ms"), Some(1.0));
+        assert_eq!(b.get("world", "gen_chunk_ms"), Some(2.0));
+        assert_eq!(b.get("world", "spawn_region_s"), Some(3.0));
         assert_eq!((b.fail_over_pct, b.warn_regression_pct), (15.0, 10.0));
     }
 
