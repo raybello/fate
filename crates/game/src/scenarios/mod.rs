@@ -1,4 +1,4 @@
-//! Scenario registry for `fate-sim-run`.
+//! Scenario registry, shared by `fate-sim-run` and the clients.
 //!
 //! A scenario builds a world into an [`App`] and scripts its inputs. Scenario
 //! code must stay bit-deterministic across platforms: draw randomness only
@@ -6,7 +6,8 @@
 //! `sqrt` of computed values), whose results can differ between libms. Use
 //! exact constants for rotations instead.
 
-use fate_core::{App, InputFrame, Tick};
+use bevy_ecs::prelude::*;
+use fate_core::{App, CurrentInputs, FixedPreUpdate, InputFrame, Tick};
 
 mod drop;
 mod pickup;
@@ -17,7 +18,7 @@ pub use pickup::SmokePickup1;
 pub use vehicles30::BenchVehicles30;
 
 /// A runnable scenario.
-pub trait Scenario {
+pub trait Scenario: Send + Sync {
     /// Stable id, for example `smoke.drop`. Recorded in replays.
     fn id(&self) -> &'static str;
     /// One line for `--list`.
@@ -58,6 +59,25 @@ pub fn make(id: &str) -> Option<Box<dyn Scenario>> {
         .into_iter()
         .find(|(sid, _, _)| *sid == id)
         .map(|(_, _, f)| f())
+}
+
+/// The scenario whose script drives a live app (see [`run_scripted`]).
+#[derive(Resource)]
+pub struct Script(pub Box<dyn Scenario>);
+
+fn scripted_inputs(tick: Res<Tick>, mut script: ResMut<Script>, mut inputs: ResMut<CurrentInputs>) {
+    inputs.0 = script.0.inputs(*tick);
+}
+
+/// Builds `scenario` into `app` and feeds its scripted inputs every tick from
+/// `FixedPreUpdate`, for clients that step through [`App::run_frame`]. The
+/// headless runner sets [`CurrentInputs`] itself and does not use this.
+pub fn run_scripted(app: &mut App, mut scenario: Box<dyn Scenario>, seed: u64) {
+    scenario.build(app, seed);
+    app.world.init_resource::<CurrentInputs>();
+    app.world.insert_resource(Script(scenario));
+    app.fixed
+        .add_systems(scripted_inputs.in_set(FixedPreUpdate));
 }
 
 /// A uniform `f32` in `[lo, hi)` from 24 random bits. Exact on every platform.

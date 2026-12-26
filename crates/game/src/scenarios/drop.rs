@@ -3,7 +3,7 @@
 
 use fate_core::rng::{self, Rng};
 use fate_core::{App, InputFrame, Tick, Vec3};
-use fate_sim::{BodyDesc, BodyKind, ColliderDesc, PhysicsWorld, Shape};
+use fate_sim::{BodyDesc, BodyKind, ColliderDesc, Isometry, PhysicsWorld, Shape};
 
 use super::{Scenario, uniform};
 use crate::physics::{self, Physics};
@@ -25,6 +25,7 @@ impl Scenario for SmokeDrop {
     fn build(&mut self, app: &mut App, seed: u64) {
         physics::install(app);
         let mut r = rng::stream(seed, rng::SCENARIO);
+        let mut seen = Vec::new();
         let mut p = app.world.resource_mut::<Physics>();
         let w = &mut p.world;
 
@@ -33,10 +34,9 @@ impl Scenario for SmokeDrop {
             pos: Vec3::new(0.0, -0.5, 0.0),
             ..Default::default()
         });
-        w.add_collider(
-            ground,
-            &ColliderDesc::new(Shape::Cuboid(Vec3::new(20.0, 0.5, 20.0))),
-        );
+        let slab = Shape::Cuboid(Vec3::new(20.0, 0.5, 20.0));
+        w.add_collider(ground, &ColliderDesc::new(slab.clone()));
+        seen.push((ground, BodyKind::Fixed, slab));
 
         for i in 0..12u64 {
             let pos = Vec3::new(
@@ -55,9 +55,13 @@ impl Scenario for SmokeDrop {
                 user: i,
                 ..Default::default()
             });
-            let mut c = ColliderDesc::new(shape);
+            let mut c = ColliderDesc::new(shape.clone());
             c.restitution = 0.2;
             w.add_collider(b, &c);
+            seen.push((b, BodyKind::Dynamic, shape));
+        }
+        for (b, kind, shape) in seen {
+            physics::track(app, b, kind, vec![(shape, Isometry::IDENTITY)]);
         }
     }
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {

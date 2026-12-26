@@ -13,9 +13,17 @@ workspace = true
 
 [dependencies]
 fate-core.workspace = true
+fate-sim.workspace = true
 fate-world.workspace = true
 fate-game.workspace = true
 fate-net.workspace = true
 fate-render.workspace = true
 fate-audio.workspace = true
 fate-ui.workspace = true
+anyhow.workspace = true
+bevy_ecs.workspace = true
+clap.workspace = true
+png.workspace = true
+pollster.workspace = true
+tracing-subscriber.workspace = true
+winit.workspace = true

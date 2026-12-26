@@ -26,8 +26,8 @@ flowchart LR
 
 | Module | Role |
 | --- | --- |
-| `scenarios` | `Scenario` trait and registry (`smoke.drop`, `smoke.pickup1`, `bench.vehicles30`) |
-| `physics` | Minimal ECS glue: `Physics` resource and `PhysicsStep` set in `FixedUpdate` (replaced by `sim::ecs` in FATE-22) |
+| `scenarios` | Re-export of `fate_game::scenarios` (moved in FATE-17 so the clients can draw them): `Scenario` trait and registry (`smoke.drop`, `smoke.pickup1`, `bench.vehicles30`) |
+| `physics` | Re-export of `fate_game::physics`. Minimal ECS glue: `Physics` resource and `PhysicsStep` set in `FixedUpdate` (replaced by `sim::ecs` in FATE-22) |
 | `runner` | Run loop, tick hash, timing and `Report` |
 | `replay` | `.fatereplay` v1 codec, `Recorder`, `.hashes` parsing and diffing |
 

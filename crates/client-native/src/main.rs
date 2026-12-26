@@ -1,11 +1,41 @@
 //! Fate native client for Windows, macOS and Linux.
 //!
-//! This binary is a skeleton from FATE-8; for now it only prints its version.
+//! Phase 0 (FATE-17): opens a winit window, steps a scenario from
+//! `fate-game` through `App::run_frame` and draws it with `fate-render`.
+//!
+//! ```text
+//! fate-client-native --scene smoke.pickup1
+//! fate-client-native --backend gl                       # force the GL fallback
+//! fate-client-native --screenshot out.png --frames 240  # render, save, exit
+//! ```
+//!
+//! Keys: `C` switches chase and orbit camera, drag orbits, scroll zooms,
+//! `Esc` quits.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Instant;
+
+use anyhow::{Context, Result};
+use clap::Parser;
+use fate_render::{BackendPreference, RenderConfig, Renderer};
+use winit::application::ApplicationHandler;
+use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::{Window, WindowId};
+
+#[path = "../../client-web/src/demo.rs"]
+mod demo;
+
+use demo::{CameraMode, Demo};
 
 // Package names of the internal crates this crate depends on, in
 // dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
 const INTERNAL_DEPS: &[&str] = &[
     fate_core::CRATE_NAME,
+    fate_sim::CRATE_NAME,
     fate_world::CRATE_NAME,
     fate_game::CRATE_NAME,
     fate_net::CRATE_NAME,
@@ -23,8 +53,261 @@ fn version_line() -> String {
     )
 }
 
-fn main() {
-    println!("{}", version_line());
+/// Command line.
+#[derive(Parser, Debug, Clone)]
+#[command(version, about = "Fate native client")]
+struct Args {
+    /// Scenario to show (see `fate-sim-run --list`).
+    #[arg(long, default_value = "smoke.pickup1")]
+    scene: String,
+    /// World seed.
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// `auto` (Metal, Vulkan or DX12) or `gl` (force OpenGL; Linux and
+    /// Windows only, wgpu has no native GL on macOS).
+    #[arg(long, default_value = "auto")]
+    backend: String,
+    /// Render to this PNG after `--frames` frames, then exit. Frames advance
+    /// by exactly 1/60 s, so the image is reproducible.
+    #[arg(long)]
+    screenshot: Option<PathBuf>,
+    /// Frames to run before the screenshot (default 240), or before exiting
+    /// with a frame-time summary when no screenshot is asked for.
+    #[arg(long)]
+    frames: Option<u32>,
+    /// Window size in logical pixels, `WIDTHxHEIGHT`.
+    #[arg(long, default_value = "1280x720")]
+    size: String,
+    /// Disable vsync.
+    #[arg(long)]
+    no_vsync: bool,
+    /// Print the version line and exit.
+    #[arg(long)]
+    print_version: bool,
+}
+
+struct Running {
+    window: Arc<Window>,
+    renderer: Renderer,
+    demo: Demo,
+    last: Instant,
+    frames: u32,
+    started: Instant,
+    drag: Option<PhysicalPosition<f64>>,
+    dragging: bool,
+    title_at: f64,
+}
+
+struct Client {
+    args: Args,
+    run: Option<Running>,
+    error: Option<anyhow::Error>,
+}
+
+impl Client {
+    fn start(&mut self, el: &ActiveEventLoop) -> Result<()> {
+        let (w, h) = self
+            .args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        let attrs = Window::default_attributes()
+            .with_title("Fate")
+            .with_inner_size(LogicalSize::new(w, h));
+        let window = Arc::new(el.create_window(attrs)?);
+        let size = window.inner_size();
+        let mut cfg = RenderConfig::new(size.width, size.height);
+        cfg.vsync = !self.args.no_vsync;
+        cfg.backend = match self.args.backend.as_str() {
+            "gl" => BackendPreference::Gl,
+            _ => BackendPreference::Auto,
+        };
+        let mut renderer = pollster::block_on(Renderer::new(window.clone(), cfg))?;
+        let demo = Demo::new(&mut renderer, &self.args.scene, self.args.seed)
+            .map_err(anyhow::Error::msg)?;
+        println!(
+            "fate-client-native: {} on {} ({}x MSAA)",
+            renderer.backend(),
+            renderer.adapter_name(),
+            renderer.msaa_samples()
+        );
+        self.run = Some(Running {
+            window,
+            renderer,
+            demo,
+            last: Instant::now(),
+            frames: 0,
+            started: Instant::now(),
+            drag: None,
+            dragging: false,
+            title_at: 0.0,
+        });
+        Ok(())
+    }
+
+    fn redraw(&mut self, el: &ActiveEventLoop) -> Result<()> {
+        let Some(r) = self.run.as_mut() else {
+            return Ok(());
+        };
+        let now = Instant::now();
+        let real_dt = now.duration_since(r.last).as_secs_f64();
+        r.last = now;
+        r.frames += 1;
+        let shot = self.args.screenshot.clone();
+        let shot = shot.as_ref();
+        let dt = if shot.is_some() {
+            fate_core::DT_F64
+        } else {
+            real_dt
+        };
+        let frame = r.demo.frame(&mut r.renderer, dt, "NATIVE");
+        let limit = self.args.frames.unwrap_or(240);
+        match shot {
+            Some(path) if r.frames >= limit => {
+                let img = r.renderer.capture(frame);
+                save_png(path, &img)?;
+                println!("saved {} ({}x{})", path.display(), img.width, img.height);
+                el.exit();
+            }
+            _ => r.renderer.end_frame(frame),
+        }
+        if shot.is_none() && self.args.frames.is_some_and(|n| r.frames >= n) {
+            let wall = r.started.elapsed().as_secs_f64();
+            println!(
+                "{} frames in {:.2} s: {:.1} fps, {:.2} ms per frame",
+                r.frames,
+                wall,
+                f64::from(r.frames) / wall,
+                wall * 1e3 / f64::from(r.frames)
+            );
+            el.exit();
+        }
+        r.title_at += real_dt;
+        if r.title_at > 0.25 {
+            r.title_at = 0.0;
+            r.window.set_title(&format!(
+                "Fate · {} · {:.1} ms",
+                r.renderer.backend(),
+                r.demo.frame_ms()
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn save_png(path: &std::path::Path, img: &fate_render::Image) -> Result<()> {
+    let file = std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), img.width, img.height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header()?.write_image_data(&img.rgba)?;
+    Ok(())
+}
+
+impl ApplicationHandler for Client {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.run.is_none()
+            && let Err(e) = self.start(el)
+        {
+            self.error = Some(e);
+            el.exit();
+        }
+    }
+
+    fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(s) => {
+                if let Some(r) = self.run.as_mut() {
+                    r.renderer.resize(s.width, s.height);
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                if let Err(e) = self.redraw(el) {
+                    self.error = Some(e);
+                    el.exit();
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                match event.logical_key {
+                    Key::Named(NamedKey::Escape) => el.exit(),
+                    Key::Character(c) if c.eq_ignore_ascii_case("c") => {
+                        if let Some(r) = self.run.as_mut() {
+                            r.demo.toggle_camera();
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if let Some(r) = self.run.as_mut() {
+                    r.dragging = state == ElementState::Pressed;
+                    r.drag = None;
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(r) = self.run.as_mut()
+                    && r.dragging
+                {
+                    if let Some(p) = r.drag {
+                        r.demo.mode = CameraMode::Orbit;
+                        r.demo.orbit.rotate(
+                            -(position.x - p.x) as f32 * 0.005,
+                            (position.y - p.y) as f32 * 0.005,
+                        );
+                    }
+                    r.drag = Some(position);
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                if let Some(r) = self.run.as_mut() {
+                    let lines = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y,
+                        MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
+                    };
+                    r.demo.orbit.zoom(0.9f32.powf(lines));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
+        if let Some(r) = self.run.as_ref() {
+            r.window.request_redraw();
+        }
+    }
+}
+
+fn main() -> Result<()> {
+    let args = Args::parse();
+    if args.print_version {
+        println!("{}", version_line());
+        return Ok(());
+    }
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| "warn,fate_render=info".into()),
+        )
+        .init();
+    let el = EventLoop::new()?;
+    el.set_control_flow(ControlFlow::Poll);
+    let mut client = Client {
+        args,
+        run: None,
+        error: None,
+    };
+    el.run_app(&mut client)?;
+    match client.error {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]
@@ -34,5 +317,12 @@ mod tests {
     #[test]
     fn version_line_names_the_package() {
         assert!(version_line().starts_with("fate-client-native "));
+    }
+
+    #[test]
+    fn defaults_show_the_pickup() {
+        let a = Args::parse_from(["fate-client-native"]);
+        assert_eq!(a.scene, "smoke.pickup1");
+        assert_eq!(a.backend, "auto");
     }
 }

@@ -1,5 +1,6 @@
 /target/
 /site/
+/dist/
 *.fatereplay
 !/tests/golden/*.fatereplay
 .DS_Store

@@ -71,11 +71,11 @@ The budget is at least 20× real time on `smoke.pickup1`.
 
 ## Adding a scenario
 
-1. Add a file under `crates/tools/src/scenarios/` with a type that implements
-   `Scenario`:
+1. Add a file under `crates/game/src/scenarios/` (shared with the clients,
+   which draw the same scenes) with a type that implements `Scenario`:
 
     ```rust
-    pub trait Scenario {
+    pub trait Scenario: Send + Sync {
         fn id(&self) -> &'static str;           // "smoke.mything", recorded in replays
         fn description(&self) -> &'static str;  // one line for --list
         fn default_ticks(&self) -> u32;
@@ -88,6 +88,9 @@ The budget is at least 20× real time on `smoke.pickup1`.
 2. In `build`, call `physics::install(app)` to get the `Physics` resource and
    its step in `FixedUpdate`. Add any driving systems with
    `.in_set(FixedUpdate).before(PhysicsStep)`. They read `CurrentInputs`.
+   Call `physics::track(app, body, kind, shapes)` for every body the clients
+   should draw; tracking never touches the physics state, so it does not
+   change hashes.
 3. Register the factory in `scenarios::registry()`.
 4. If it should guard determinism, record a golden replay:
    `fate-sim-run --scenario <id> --seed 1 --record tests/golden/<id_with_underscores>.fatereplay --write-hashes`.

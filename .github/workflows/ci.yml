@@ -77,8 +77,9 @@ jobs:
         run: cargo test -p fate-core --target wasm32-unknown-unknown --test cross_platform
       - name: wasm-bindgen
         run: |
-          wasm-bindgen --target web --out-dir dist/web \
+          wasm-bindgen --target web --no-typescript --out-dir dist/web \
             target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm
+          cp crates/client-web/web/index.html dist/web/
       - name: Size report
         run: scripts/ci/wasm-size.sh dist/web/fate_client_web_bg.wasm
       - uses: actions/upload-artifact@v4

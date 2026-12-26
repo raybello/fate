@@ -29,7 +29,7 @@ The jobs run in parallel. A green run looks like this:
 | --- | --- | --- |
 | `lint` | ubuntu | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, clippy on the wasm32 client, and `fate-tools docs-gen --check` (reference pages must match `data/*.ron`) |
 | `test` | ubuntu | `cargo test --workspace`, including the dependency-rule test in `fate-tools` |
-| `wasm` | ubuntu | Builds `fate-client-web` for `wasm32-unknown-unknown` with the `wasm-release` profile, runs `wasm-bindgen --target web`, reports the gzip size and uploads `dist/web` as the `fate-client-web` artefact (kept 7 days) |
+| `wasm` | ubuntu | Builds `fate-client-web` for `wasm32-unknown-unknown` with the `wasm-release` profile, runs `wasm-bindgen --target web`, copies `index.html`, reports the gzip size and uploads `dist/web` as the `fate-client-web` artefact (kept 7 days). The artefact is a runnable page: unzip it and serve it with `scripts/devserve.py --dir <dir>` |
 | `native` | ubuntu, macos, windows | Release build of `fate-client-native`, `fate-server-activity` and `fate-server-world`. On macOS it also runs `cargo test --workspace`, so only one macOS runner is needed per run |
 | `physics-bench` | ubuntu | Runs `bench.vehicles30` (3,600 ticks) natively and as wasm32-wasip1 under Node, and checks both against `crates/sim/benches/vehicles30.hashes`. Uploads the JSON reports as the `physics-bench` artefact (kept 30 days). Timing is not gated here; see [Physics benchmark](../specs/physics-benchmark.md) |
 | `golden` | ubuntu | Builds `fate-sim-run` (release) and runs `scripts/ci/golden.sh`: replays every `tests/golden/*.fatereplay` and diffs its `.hashes`. A mismatch fails with the first diverging tick and a note that owner review is needed |
