@@ -157,6 +157,8 @@ release profile (thin LTO), seed 1.
 | 160 km/h into a 1 m step | 44.7 m/s before impact; no NaN, fastest body 50.5 m/s, 0 joints broken, drift up to 48 cm | no blow-up | ✅ pass |
 | Cross-platform hashes | identical (table below) | identical | ✅ pass |
 
+On CI, the `physics-bench` job on GitHub's `ubuntu-latest` runner (AMD EPYC 9V74, shared) measured p50 9.43 ms, p95 11.95 ms and p99 13.36 ms. Its stability counters and hashes are identical to macOS. wasm32 on the same runner measured p99 18.4 ms.
+
 Run-to-run spread: the repeat run (`spec-run2`, identical hashes) measured p50 8.40 ms and p99 11.30 ms. Across seven uncontended runs of the spec configuration during development, p99 ranged from 10.0 to 12.4 ms. The earlier runs used a preliminary RNG derivation, so their trajectories differ; how much the pickups bunch up decides the cost. These are single-machine numbers on a shared developer laptop. The CI artefact adds Linux runner numbers, but shared runners are noisy (06a §7).
 
 ![Step time per tick](../assets/img/physics-bench-timeseries.svg)
@@ -172,7 +174,7 @@ Run-to-run spread: the repeat run (`spec-run2`, identical hashes) measured p50 8
 | spec-run1 | macOS arm64, native | `9ecb915008498bd2` | – |
 | spec-run2 | macOS arm64, native | `9ecb915008498bd2` | yes, all 60 |
 | wasm32-node | wasm32-wasip1 under Node 22 WASI | `9ecb915008498bd2` | yes, all 60 |
-| linux-x86_64 | Linux x86_64, GitHub Actions `ubuntu-latest` (`physics-bench` job) | `9ecb915008498bd2` | pending the CI run on this PR |
+| linux-x86_64 | Linux x86_64, GitHub Actions `ubuntu-latest` (`physics-bench` job) | `9ecb915008498bd2` | yes, all 60 ([CI run](https://github.com/raybello/fate/actions/runs/51929943984)) |
 
 The wasm32 run takes p50 12.4 ms and p99 15.7 ms in Node, about
 1.4x native, on one thread. Browser wasm32-unknown-unknown in headless
