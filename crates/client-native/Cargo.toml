@@ -1,0 +1,21 @@
+[package]
+name = "fate-client-native"
+description = "Native desktop client for Windows, macOS and Linux."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fate-core.workspace = true
+fate-world.workspace = true
+fate-game.workspace = true
+fate-net.workspace = true
+fate-render.workspace = true
+fate-audio.workspace = true
+fate-ui.workspace = true

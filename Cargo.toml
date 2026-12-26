@@ -1,0 +1,82 @@
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/raybello/fate"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.cargo]
+# The shared pins below are declared before the crates that use them land.
+unused_workspace_dependencies = "allow"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[workspace.dependencies]
+# Internal crates. A crate may only depend on the crates allowed by the
+# dependency rules in docs/architecture/overview.md.
+fate-core = { path = "crates/core" }
+fate-sim = { path = "crates/sim" }
+fate-world = { path = "crates/world" }
+fate-net = { path = "crates/net" }
+fate-game = { path = "crates/game" }
+fate-render = { path = "crates/render" }
+fate-audio = { path = "crates/audio" }
+fate-ui = { path = "crates/ui" }
+
+# Engine
+glam = { version = "0.34", features = ["serde"] }
+bevy_ecs = { version = "0.20", default-features = false, features = ["std"] }
+rapier3d = { version = "0.36", default-features = false, features = ["dim3", "f32", "enhanced-determinism", "serde-serialize"] }
+
+# Rendering and windowing
+wgpu = "31"
+winit = "0.30"
+
+# Serialisation
+serde = { version = "1", features = ["derive"] }
+ron = "0.12"
+bincode = { version = "2", features = ["serde"] }
+zstd = "0.14"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+
+# Randomness and errors
+rand_pcg = "0.10"
+rand_core = "0.10"
+thiserror = "2"
+anyhow = "1"
+
+# Logging and testing
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+criterion = "0.8"
+cargo_metadata = "0.23"
+
+# Web
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-test = "0.3"
+web-sys = "0.3"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+tracing-wasm = "0.2"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.release]
+lto = "thin"
+
+[profile.wasm-release]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1

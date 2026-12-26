@@ -1,0 +1,76 @@
+# Architecture overview
+
+Fate is one Cargo workspace (`members = ["crates/*"]`, resolver 3) on a pinned
+stable toolchain. Every package is named `fate-<crate>` and lives in
+`crates/<crate>/`.
+
+## Crate map
+
+| Crate | Kind | Role |
+| --- | --- | --- |
+| `fate-core` | lib | Fixed 60 Hz step, ECS app shell (bevy_ecs), math (glam), seeded RNG streams, state hashing |
+| `fate-sim` | lib | Engine-agnostic physics wrapper (Rapier first); owned by the physics work (FATE-12) |
+| `fate-world` | lib | Chunked terrain, streaming, floating origin |
+| `fate-game` | lib | Game rules: vehicles, parts, damage, perks, loot, missions |
+| `fate-net` | lib | Protocol, snapshots, input replication |
+| `fate-render` | lib | wgpu renderer (WebGPU, WebGL2, Vulkan, Metal, DX12) |
+| `fate-audio` | lib | Audio engine |
+| `fate-ui` | lib | In-game UI and HUD |
+| `fate-client-web` | cdylib + rlib | Browser client, built for `wasm32-unknown-unknown` |
+| `fate-client-native` | bin | Desktop client |
+| `fate-server-activity` | bin | Dedicated server for instanced activities |
+| `fate-server-world` | bin | Dedicated server for the shared open world |
+| `fate-tools` | lib + bin | `fate-sim-run` headless runner and dev tools |
+
+Phase 2 adds `fate-meta`, the persistence interface. The SpacetimeDB module
+lives at `backend/spacetime/`, outside the workspace.
+
+## Dependency rules
+
+The core chain is `core ← sim ← world ← game`: a crate may depend only on
+crates to its left.
+
+- `net` depends on `core`, `sim` and `game`.
+- `render` depends on `core` and on mesh data from `world`.
+- `ui` and `audio` depend on `core`.
+- Clients may depend on every client-side crate.
+- Servers and `tools` depend on `core`, `sim`, `world`, `game` and `net`, and
+  never on `render`, `audio` or `ui`, not even transitively.
+
+```mermaid
+graph RL
+  sim --> core
+  world --> core
+  world --> sim
+  game --> world
+  game --> sim
+  game --> core
+  net --> game
+  net --> sim
+  net --> core
+  render --> world
+  render --> core
+  audio --> core
+  ui --> core
+  client-web --> render & audio & ui & net & game
+  client-native --> render & audio & ui & net & game
+  server-activity --> net & game
+  server-world --> net & game
+  tools --> net & game
+```
+
+`crates/tools/tests/dependency_rules.rs` enforces these rules with
+`cargo metadata`: it fails if a crate gains an internal dependency its rule does
+not allow, or if a headless crate reaches `render`, `audio` or `ui`. Each crate
+also lists its internal dependencies in an `INTERNAL_DEPS` constant.
+
+`fate-sim` is created by FATE-12. Until it lands, `world` and the crates above
+it depend on `core` directly; FATE-12 adds the `sim` edges.
+
+## Shared conventions
+
+- Libraries use `thiserror`, binaries use `anyhow`, logging goes through
+  `tracing`. `unsafe` is denied workspace-wide; FFI crates opt out locally.
+- Shared dependency versions are pinned once in `[workspace.dependencies]`;
+  crates use `dep.workspace = true`.
+- Units are SI; space is right-handed and Y-up, vehicle forward is −Z.

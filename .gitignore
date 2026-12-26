@@ -1,0 +1,7 @@
+/target/
+/site/
+*.fatereplay
+!/tests/golden/*.fatereplay
+.DS_Store
+*.swp
+*.blend1

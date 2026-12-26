@@ -1,0 +1,27 @@
+[package]
+name = "fate-client-web"
+description = "Browser client, compiled to wasm32."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+fate-core.workspace = true
+fate-world.workspace = true
+fate-game.workspace = true
+fate-net.workspace = true
+fate-render.workspace = true
+fate-audio.workspace = true
+fate-ui.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
