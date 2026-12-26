@@ -1,0 +1,12 @@
+// Stock engine. Drivetrain numbers arrive with FATE-24.
+(
+    version: 1,
+    id: "engine.inline4_rusted",
+    kind: Engine,
+    mesh: "prim:box(0.3,0.25,0.35)",
+    mass: 220.0,
+    inertia_scale: 1.0,
+    health: 1500.0,
+    anchors: [],
+    perk_slots: 0,
+)

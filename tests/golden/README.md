@@ -11,6 +11,8 @@ file with a release build of `fate-sim-run` and diffs the hashes.
 | `smoke_pickup1` | `smoke.pickup1` | 1 | 1200 |
 | `test_longdrive` | `test.longdrive` | 1 | 4800 (two floating-origin shifts; the full 20 km runs in `cargo test -p fate-game --test longdrive`) |
 | `bench_vehicles30` | `bench.vehicles30` | 1 | 600 (the full 3,600 ticks run in the `physics-bench` job) |
+| `test_assembly` | `test.assembly` | 1 | 360 (FATE-22: primitive pickup assembled from `data/parts`, dropped 1 m) |
+| `smoke_pickup_art` | `smoke.pickup_art` | 1 | 1200 (FATE-22: the FATE-95 art pickup driving 200 m) |
 
 **A changed hash fails CI and needs the owner's review.** If the change is
 intended, regenerate with

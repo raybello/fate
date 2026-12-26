@@ -9,6 +9,17 @@ Rules (conventions page 05):
 - Loaders reject unknown fields.
 - A unit test loads every file.
 
-`rarity.ron` is the first file. `materials.ron` (FATE-26) holds the voxel terrain materials. `fate-tools docs-gen` renders it into
+Files:
+
+- `rarity.ron`: rarity tiers.
+- `materials.ron`: the voxel terrain materials (FATE-26).
+- `parts/`: one `PartDef` per file (FATE-22). See `docs/specs/part-data-format.md`.
+- `vehicles/`: one `VehicleDef` per file: the primitive `pickup_4x4.ron` and the art `pickup_4x4_art.ron`.
+- `asset_budgets.ron`: limits checked by `fate-tools asset-check` (FATE-95).
+
+A new file under `parts/` or `vehicles/` must also be added to
+`crates/game/src/content.rs` (a test checks this).
+
+`fate-tools docs-gen` renders these files into
 `docs/reference/generated/`; regenerate after every data change (see
 `docs/guides/writing-docs.md`).

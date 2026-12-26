@@ -11,6 +11,7 @@ listed at the top of the page so the lead can update Plane.
 | [Physics benchmark](physics-benchmark.md) | FATE-13 results | `bench.vehicles30` on Rapier: step time, stability, determinism hashes, tuning experiments, cost centres |
 | [Phase 1](phase1.md) | 06b · Spec: Phase 1 | FATE-22 to FATE-40: parts and assembly, drivetrain, tires, terrain, damage, cargo, stats, crafting, Mission 1 |
 | [Replay format](replay-format.md) | 06a §6 | The `.fatereplay` v1 layout and `.hashes` files |
+| [Part data format](part-data-format.md) | 06b §1, FATE-22 | `data/parts` and `data/vehicles` formats, assembly rules, `detach`, `test.assembly` |
 | [Asset pipeline](asset-pipeline.md) | 06b §13, FATE-95 | Pack inventory, splitting the pickup into parts, hulls, anchors, `asset-check` and budgets |
 
 Phase 2 (07a) and Phase 3 (07b) are added when their phases start. Their

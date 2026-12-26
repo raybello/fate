@@ -1,0 +1,12 @@
+// Primitive roof panel.
+(
+    version: 1,
+    id: "panel.roof",
+    kind: Panel,
+    mesh: "prim:box(0.8,0.05,0.45)",
+    mass: 25.0,
+    inertia_scale: 1.0,
+    health: 300.0,
+    anchors: [],
+    perk_slots: 0,
+)

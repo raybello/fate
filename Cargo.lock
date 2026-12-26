@@ -1103,12 +1103,15 @@ dependencies = [
  "criterion",
  "fate-core",
  "glam 0.33.12",
+ "gltf",
  "joltphysics-rs",
  "libm",
  "rand_core",
  "rand_pcg",
  "rapier3d",
+ "ron",
  "serde",
+ "thiserror 2.0.24",
  "xxhash-rust",
 ]
 

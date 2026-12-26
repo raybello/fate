@@ -1,0 +1,14 @@
+// Street tyre (06b §1 archetypes; tyre model in FATE-25).
+(
+    version: 1,
+    id: "tire.street",
+    kind: Tire,
+    mesh: "prim:wheel",
+    mass: 18.0,
+    inertia_scale: 1.0,
+    health: 600.0,
+    anchors: [],
+    stats: Tire((asphalt_grip: 75, offroad_traction: 40, durability: 50, radius_m: 0.375, width_m: 0.28,
+        surfaces: { Asphalt: (mu_peak: 1.05, mu_slide: 0.892, cs: 90000.0, ca: 80000.0), Dirt: (mu_peak: 0.55, mu_slide: 0.468, cs: 60000.0, ca: 55000.0), Sand: (mu_peak: 0.4, mu_slide: 0.34, cs: 35000.0, ca: 30000.0), Mud: (mu_peak: 0.3, mu_slide: 0.255, cs: 30000.0, ca: 28000.0), Rock: (mu_peak: 0.85, mu_slide: 0.722, cs: 80000.0, ca: 70000.0) })),
+    perk_slots: 0,
+)

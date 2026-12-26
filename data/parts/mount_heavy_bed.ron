@@ -1,0 +1,13 @@
+// Weapon mount bolted to the bed floor.
+(
+    version: 1,
+    id: "mount.heavy_bed",
+    kind: WeaponMount,
+    mesh: "prim:box(0.15,0.15,0.15)",
+    mass: 30.0,
+    inertia_scale: 1.0,
+    health: 800.0,
+    anchors: [],
+    attach: (0.0, -0.15, 0.0),
+    perk_slots: 1,
+)

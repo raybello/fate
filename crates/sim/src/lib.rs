@@ -2,8 +2,9 @@
 //!
 //! Today this holds the engine-agnostic physics wrapper (spec 06a §3): plain-data
 //! descriptions in [`types`], the [`PhysicsWorld`] trait, and the Rapier backend
-//! [`RapierWorld`] behind the default `rapier` feature. Vehicle assembly, damage
-//! and the ECS glue (`sim::ecs`) come in later items.
+//! [`RapierWorld`] behind the default `rapier` feature, and [`vehicle`]:
+//! vehicles assembled from part data and glTF models (FATE-22). Damage and
+//! the ECS glue come in later items.
 //!
 //! ```
 //! use fate_sim::*;
@@ -32,6 +33,7 @@ pub const INTERNAL_DEPS: &[&str] = &[fate_core::CRATE_NAME];
 pub mod bench;
 pub mod hash;
 pub mod types;
+pub mod vehicle;
 pub mod world;
 
 #[cfg(feature = "jolt")]

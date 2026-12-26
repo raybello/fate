@@ -63,18 +63,25 @@ fn sync_transforms(p: Res<Physics>, mut q: Query<(&SimBody, &mut Transform)>) {
 
 /// Spawns an entity mirroring `body`, posed at its current state, with both
 /// transforms equal so the first frame does not interpolate from the origin.
-pub fn track(app: &mut App, body: BodyHandle, kind: BodyKind, shapes: Vec<(Shape, Isometry)>) {
+pub fn track(
+    app: &mut App,
+    body: BodyHandle,
+    kind: BodyKind,
+    shapes: Vec<(Shape, Isometry)>,
+) -> Entity {
     let s = app.world.resource::<Physics>().world.body_state(body);
     let t = Transform {
         pos: s.pos,
         rot: s.rot,
     };
-    app.world.spawn((
-        SimBody(body),
-        BodyShapes { shapes, kind },
-        t,
-        PrevTransform(t),
-    ));
+    app.world
+        .spawn((
+            SimBody(body),
+            BodyShapes { shapes, kind },
+            t,
+            PrevTransform(t),
+        ))
+        .id()
 }
 
 /// Inserts a fresh physics world and schedules its step.

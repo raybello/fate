@@ -143,7 +143,7 @@ impl Scenario for SmokePickup1 {
             joints
         };
         for (b, kind, shapes) in seen {
-            physics::track(app, b, kind, shapes);
+            let _ = physics::track(app, b, kind, shapes);
         }
         app.world.insert_resource(Wheels(wheels));
         app.world.init_resource::<CurrentInputs>();

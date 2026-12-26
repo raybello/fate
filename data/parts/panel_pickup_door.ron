@@ -1,0 +1,13 @@
+// Art pickup door; mount with suffix l or r.
+(
+    version: 1,
+    id: "panel.pickup_door",
+    kind: Panel,
+    mesh: "assets/vehicles/pickup/pickup.glb#panel_door_{s}",
+    hulls: ["COL_panel_door_{s}"],
+    mass: 25.0,
+    inertia_scale: 1.0,
+    health: 300.0,
+    anchors: [],
+    perk_slots: 0,
+)

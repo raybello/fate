@@ -1,0 +1,13 @@
+// Art pickup roof and windscreen.
+(
+    version: 1,
+    id: "panel.pickup_roof",
+    kind: Panel,
+    mesh: "assets/vehicles/pickup/pickup.glb#panel_roof",
+    hulls: ["COL_panel_roof"],
+    mass: 25.0,
+    inertia_scale: 1.0,
+    health: 300.0,
+    anchors: [],
+    perk_slots: 0,
+)
