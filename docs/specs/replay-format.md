@@ -1,10 +1,11 @@
-# Replay format (`.fatereplay`, version 1)
+# Replay format (`.fatereplay`, versions 1 and 2)
 
 !!! info "Source"
     Spec 06a §6, implemented in FATE-16 as `fate_tools::replay`.
     `InputFrame` lives in `fate_core::input`, so clients and `net` share it.
 
 ??? warning "Differences from Plane"
+    - Version 2 (FATE-29) adds terrain events after the frames. 06a has no terrain events; the FATE-29 item asked for an `EditEvent` frame type and allowed a version bump. The events are one block after the frames, not interleaved with them, so version 1 readers' frame loop is unchanged.
     - 06a gives the layout "before zstd" and says the whole body is zstd level 9.
       This implementation compresses the entire layout, magic included, as a
       single zstd frame. The magic and version are checked after decompressing.
@@ -61,12 +62,44 @@ frame's delta is from 0), then `player_count` × `InputFrame`:
 | `aim_yaw` | `i16` | 2π/65536 rad units |
 | `aim_pitch` | `i16` | 2π/65536 rad units |
 
+## Version 2: terrain events (FATE-29)
+
+A replay that carries terrain events is written as version 2. Its layout is version 1 followed by:
+
+| Offset | Field | Encoding |
+| --- | --- | --- |
+| after the frames | event count *E* | u32 LE |
+| then | *E* events | bincode 2, standard config |
+
+**Event:** the tick delta from the previous event (a varint `u32`; the first is from 0), then a `TerrainEvent`:
+
+| Variant | Payload | Meaning |
+| --- | --- | --- |
+| `Edit` | `Edit`: brush, size, position (`WorldPos`: i64 chunk + f32 offset), rotation, material, op, seq | An edit from outside the simulation, applied at the start of its tick |
+| `ColliderSwap` | `SwapRecord`: tick, chunk, mesh input version | A collider swap; a replay of a live session swaps on the same ticks |
+
+A replay with no events is still written as version 1, so existing recordings keep their exact bytes. Readers accept versions 1 and 2. Edits that the simulation makes itself (soil clumps re-voxelising) are not recorded, because playback makes them again.
+
+```mermaid
+packet-beta
+  0-7: "magic FATEREPL"
+  8-9: "ver=2"
+  10-11: "H"
+  12-27: "header"
+  28-31: "frame count"
+  32-47: "frames…"
+  48-51: "event count"
+  52-63: "events…"
+```
+
 ## Playback rules
 
 - The inputs at tick *t* come from the last frame with `tick ≤ t`. Before the
   first frame, every input is neutral.
 - The recording covers ticks `0..=last_frame.tick`.
-- A reader rejects bad magic, a different version (`unsupported replay format
+- Terrain events at tick *t* are fed in before tick *t* runs. When a replay
+  has any, the scenario's own edit scripts stop (`EditSource::Replay`).
+- A reader rejects bad magic, an unknown version (`unsupported replay format
   version N`), truncated data and trailing bytes.
 
 ## Size

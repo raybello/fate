@@ -1,7 +1,7 @@
 # world
 
-!!! abstract "Status: voxel data and meshing (FATE-26, FATE-27)"
-    `fate-world` holds the terrain data: 16 m chunks of 32³ cells (0.5 m voxels), a quantised signed distance field with a material per sample, the edit model, chunk residency with three LOD rings, and chunk save records (FATE-26). Production surface nets mesh it on the job pool, seamless across chunks, with LOD skirts and material blend data (FATE-27). Generation is FATE-28, edits in play and colliders FATE-29 ([Phase 1 §5–§8](../specs/phase1.md)). `MeshData` (FATE-17) and the FATE-18 threading spike (`sdf`, `surface_nets`, `bench`; see [Threading](threading.md)) are unchanged.
+!!! abstract "Status: voxel data, meshing, edits and colliders (FATE-26, FATE-27, FATE-29)"
+    `fate-world` holds the terrain data: 16 m chunks of 32³ cells (0.5 m voxels), a quantised signed distance field with a material per sample, the edit model, chunk residency with three LOD rings, and chunk save records (FATE-26). Production surface nets mesh it on the job pool, seamless across chunks, with LOD skirts and material blend data (FATE-27). Edits in play, budgeted trimesh colliders near vehicles and soil clumps arrived in FATE-29. Generation is FATE-28 ([Phase 1 §5–§8](../specs/phase1.md)). `MeshData` (FATE-17) and the FATE-18 threading spike (`sdf`, `surface_nets`, `bench`; see [Threading](threading.md)) are unchanged.
 
 **Role:** chunked smooth-voxel terrain (signed distance field), meshing, procedural generation, edits, chunk streaming, colliders and the floating origin.
 
@@ -191,6 +191,118 @@ Each vertex takes the material of its cell's solid corner nearest the surface (`
 
 Run the benchmark with `cargo bench -p fate-world --bench mesh` (add `-- --out "$PWD/mesh.json"`; the bench runs in `crates/world`). The `perf` CI job runs it natively and as wasm32-wasip1 under Node, then passes both results to `fate-tools perf-check --mesh-json … --mesh-wasm-json …`.
 
+## Edits and colliders
+
+FATE-29 ([Phase 1 §8](../specs/phase1.md)) makes the terrain deformable in play. `fate_game::terrain` runs the pipeline as ECS systems around the physics step. `fate_world::colliders::ColliderManager` keeps trimesh colliders for the terrain near dynamic bodies, within a per-tick budget.
+
+```mermaid
+flowchart LR
+  src["scripts, players<br/>Terrain::pending"] --> apply["WorldData::apply<br/>(start of tick)"]
+  clumps["settled clumps<br/>Add edits"] --> apply
+  apply --> dirty[["ChunkEvent::Dirty"]]
+  apply -->|"Remove > 0.5 m³"| spawn["spawn soil clumps"]
+  dirty --> mq["MeshQueue → render meshes<br/>(clients)"]
+  apply --> cm["ColliderManager::update<br/>≤ 2 swaps per tick,<br/>wheels first"]
+  cm --> step["physics step"]
+  step --> rest["clumps at rest 2 s →<br/>Add edit next tick"]
+  rest --> clumps
+```
+
+### Brushes
+
+| Brush | Edit | Size |
+| --- | --- | --- |
+| Shovel (debug tool) | `Edit::shovel(pos)`: sphere Remove | `shovel_radius_m` |
+| Explosion | `Edit::explosion(pos)`: sphere Remove | `explosion_radius_m` |
+| Bulldozer blade | `Edit::blade(pos, rot, w, h, d, op, material)`: an oriented box whose back face sits at `pos` | the API exists now; the Phase 5 bulldozer uses it |
+
+### Colliders
+
+Every tick, before the physics step, `ColliderManager::update`:
+
+1. finds the **wanted** chunks: loaded LOD 0 chunks with a surface within `radius_m` of a focus body (the vehicle frame, its wheels and every soil clump);
+2. frees colliders beyond `radius_m + free_margin_m`;
+3. sorts the **stale** wanted chunks, those with no collider or one built from an older mesh input, so that chunks within `wheel_reach_m` of a wheel come first, then the rest by distance;
+4. swaps in at most `max_rebuilds_per_frame` new colliders. Each new collider is added and its old one removed in the same call, so the swap is atomic on a tick boundary. Every swap is logged as `(tick, chunk, version)`.
+
+A collider is stale when its chunk's **mesh input version** has moved on. That version is the chunk's own version plus those of the seven positive neighbours its mesh reads (`mesher::input_version`), so a dig across a chunk border rebuilds every collider whose triangles it changes.
+
+The expensive part of a swap is not the mesh but the collider geometry: Rapier builds a bounding-volume tree for each trimesh, 0.4 to 0.7 ms for a 2,000-triangle chunk. Both are built in the job. `fate_sim::PreparedCollider::new` makes the engine shape on the worker, and the main thread only inserts it with `PhysicsWorld::add_prepared_collider`. That cut the main thread's collider work for a two-swap tick from about 1.2 ms to about 0.2 ms.
+
+**Determinism.** Which chunks swap on which tick must not depend on wall time, or the simulation would differ between machines. `SwapMode` picks the rule:
+
+| Mode | Used by | Rule |
+| --- | --- | --- |
+| `Deterministic` | the headless runner, golden replays, tests | Pick up to two stale chunks at tick *t*; their meshes and BVHs build on the pool; swap them unconditionally at *t + 1*. Time is measured and reported but never decides. |
+| `Live` | clients | Background builds, and swaps stop for the tick once `max_ms_per_frame` is used. |
+| `Follow(log)` | replays of a live session | Swap exactly the logged `(tick, chunk, version)` records. |
+
+```mermaid
+sequenceDiagram
+  participant Main as main thread (tick t)
+  participant Pool as JobPool
+  Main->>Main: swap colliders picked at t−1 (join, add, remove old)
+  Main->>Main: sort stale chunks: wheels first, then nearest
+  Main->>Pool: build mesh + BVH for the top 2
+  Main->>Main: physics step
+  Pool-->>Main: ready before tick t+1
+```
+
+### Budget
+
+--8<-- "reference/generated/terrain-edits.md"
+
+![Collider work per tick in test.dig.drive: two rebuilds a tick while the groove is dug, all far under the 1.5 ms line](../assets/img/world/fate-29-collider-ms.svg)
+
+| Budget (06b §8) | Target | Measured (M1 Pro, release, `cargo run --release -p fate-game --example dig_bench`) |
+| --- | --- | --- |
+| Collider rebuilds per tick | ≤ 2 | 2 at most; 479 rebuilds on 249 of 720 ticks |
+| Collider work per tick (main thread) | ≤ 1.5 ms | 0.20 ms p50, 0.24 ms p95, **0.28 ms max** |
+| p99 step-time spike while digging, over the same drive without digging | ≤ 4 ms | **0.24 ms** (1.10 ms vs 0.86 ms) |
+
+The `perf` CI job runs the same benchmark and checks `[world] collider_ms_max` and `dig_spike_p99_ms`.
+
+!!! note "Waiting for jobs is reported separately"
+    Deterministic mode joins the build jobs it started one tick earlier. In the game a tick is 16.7 ms of real time, far longer than a build (about 1 ms), so the join returns at once. The benchmark and the headless runner step ticks back to back, about 0.2 ms apart, so there the join really waits, up to 1.5 ms. `TickStats::wait_ms` reports that wait (the light bars in the chart) and `TickStats::ms` the main thread's own work, which is what the budget measures.
+
+### Soil clumps
+
+A Remove that takes out more than `min_removed_m3` throws the soil out around the hole as clumps: small dynamic boxes that settle and turn back into terrain.
+
+$$ n = \min\!\left(n_{\max},\ \left\lceil \frac{V}{v_{\max}} \right\rceil\right), \qquad v = \min\!\left(\frac{V}{n},\ v_{\max}\right), \qquad r = \sqrt[3]{\frac{3v}{4\pi}} $$
+
+where \(V\) is the removed volume (`WorldData::removed_volumes`), \(n_{\max}\) is `max_count` and \(v_{\max}\) is `volume_per_clump_m3`. Each clump is a box of half-size \(0.806\,r\), which has the volume of a ball of radius \(r\) but doesn't roll, so clumps come to rest on slopes. They spawn on a ring just outside the brush at seeded positions (`rng::TERRAIN_FX`, keyed by the edit's sequence number, so a replay throws the same clumps). A clump below `rest_speed` and `rest_spin` for `rest_s` is removed, and an Add sphere of radius \(r\) is applied where it lay at the start of the next tick. Past `max_live` clumps, the oldest settle where they are.
+
+!!! example "Worked example: an explosion"
+    A 2 m explosion centred on flat dirt removes a hemisphere, \(V = \tfrac23\pi\,2^3 = 16.8\) m³. Then \(n = \min(12, \lceil 16.8 / 0.15 \rceil) = 12\) and \(v = \min(1.40, 0.15) = 0.15\) m³, so \(r = 0.33\) m (box half-size 0.27 m) and each clump weighs \(0.15 \times 1500 \times 0.6 = 135\) kg. Twelve clumps carry 1.8 m³. The rest of the soil is scattered: an explosion's crater is not refilled. A shovel dig that takes out a 0.25 m deep cap (0.18 m³) throws no clumps.
+
+### test.dig.drive
+
+`test.dig.drive` is the headless acceptance scene. A primitive pickup (the same body layout as `smoke.pickup1`, built inside the scenario; it was written while FATE-23 was in review, and switching to that pickup is a follow-up) drives at about 7.5 m/s over grass on dirt:
+
+- from tick 30, a trench across the road (nine shovels);
+- from tick 120, a groove dug 2.5 m ahead of the right front wheel, one shovel every 4 ticks for 60 digs, so the wheel keeps driving into ground dug a moment before;
+- at tick 240, an explosion beside the road, whose 12 clumps settle and re-voxelise.
+
+![test.dig.drive in the native client at tick 250: the explosion's clumps in the air, the trench ahead and the groove behind the pickup; the blue-green tint marks chunks with a live collider](../assets/img/world/fate-29-dig-250.jpg)
+
+![Tick 330: the pickup has crossed the trench, its right wheels in the groove](../assets/img/world/fate-29-dig-330.jpg)
+
+`crates/game/tests/dig_drive.rs` checks:
+
+- the pickup gets past the trench and the whole groove;
+- no wheel centre ever enters the ground (the closest it comes is 0.05 m, when a wheel's side face rubs a trench wall);
+- the frame never drops below its ride height;
+- there are never more than two rebuilds in a tick;
+- all 12 clumps settle and re-voxelise;
+- two runs give the same physics hash, terrain hash and swap log.
+
+`crates/tools/tests/dig_replay.rs` records a run, writes and reads the replay, and plays it back with the scenario's own digging off: every hash matches. The golden `tests/golden/test_dig_drive` does the same in CI.
+
+### Edits in replays
+
+Edits from outside the simulation (scripts, players) are logged with their tick and written to the replay as `TerrainEvent::Edit`. Collider swaps are written as `TerrainEvent::ColliderSwap`. Playback feeds the edits back in on their ticks and, if swaps were recorded, switches the colliders to `Follow`. Edits made by the simulation itself (clumps re-voxelising) are not recorded; playback makes them again. See [Replay format, version 2](../specs/replay-format.md).
+
 ## Residency
 
 `Residency::update(world, focus)` keeps the chunks around the focus loaded. The wanted set is a quadtree over chunk columns: start from LOD 2 columns (64 m) within 1,024 m, split a column into four LOD 1 children while its nearest point is within 512 m, and those into LOD 0 children within 256 m. Distance is horizontal. The result tiles the ground with no gaps or overlaps (unit test). Each column loads only the layers that `ChunkSource::surface_layers` says can hold the surface.
@@ -249,5 +361,10 @@ Generation and edits use only `+ − × ÷`, `floor` and `sqrt`, all exact in IE
 | `mesher.rs` | `MeshInput`, `surface_nets`, skirts, blend data |
 | `mesh_queue.rs` | `MeshQueue`: meshing jobs on the job pool |
 | `benches/mesh.rs` | the meshing benchmark behind the `[world]` perf budgets |
-| `client-web/src/terrain_view.rs` | the clients' `terrain.*` scenes: residency, queue, mesh swaps |
+| `client-web/src/terrain_view.rs` | the clients' `terrain.*` scenes and `GameTerrainView`: residency, queue, mesh swaps, collider tint |
+| `colliders.rs` | `ColliderManager`, `SwapMode`, `SwapRecord` |
+| `tuning.rs` | `EditTuning` from `data/terrain_edits.ron` |
+| `game/src/terrain.rs` | the `Terrain` resource and systems: edits, colliders, clumps, replay events |
+| `game/src/scenarios/dig_drive.rs` | `test.dig.drive` |
+| `game/examples/dig_bench.rs` | the collider and dig-spike numbers on this page |
 | `examples/terrain_bench.rs`, `examples/residency_map.rs` | the numbers and the map on this page |

@@ -20,6 +20,8 @@ pub const LOOT_LOCAL: u64 = 3;
 pub const AI: u64 = 4;
 /// Scripted scenario inputs for the headless runner and benchmarks.
 pub const SCENARIO: u64 = 5;
+/// Terrain effects in the sim: where soil clumps from digging spawn (FATE-29).
+pub const TERRAIN_FX: u64 = 6;
 
 /// The generator for `(seed, stream_id)`. Identical on native and wasm.
 pub fn stream(seed: u64, stream_id: u64) -> Pcg64Mcg {

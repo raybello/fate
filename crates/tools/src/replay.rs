@@ -1,4 +1,4 @@
-//! `.fatereplay` format, version 1 (spec 06a §6; full layout in
+//! `.fatereplay` format, versions 1 and 2 (spec 06a §6; full layout in
 //! `docs/specs/replay-format.md`).
 //!
 //! The file is one zstd frame (level 9) wrapping:
@@ -17,17 +17,31 @@
 //! Frames are sparse: one is written only when some player's input changes,
 //! and inputs hold until the next frame. The writer always writes a frame at
 //! the last tick, so the final frame's tick marks the end of the recording.
+//!
+//! Version 2 (FATE-29) appends terrain events after the frames:
+//!
+//! ```text
+//! u32 LE event count
+//! events (bincode, standard)  per event: tick delta (varint u32), then a
+//!                             TerrainEvent (Edit or ColliderSwap)
+//! ```
+//!
+//! A replay with no events is written as version 1, so existing recordings
+//! and their bytes are unchanged; readers accept both.
 
 use std::io::Read;
 
 use bincode::config::{Configuration, standard};
 use fate_core::InputFrame;
+use fate_game::terrain::TerrainEvent;
 use serde::{Deserialize, Serialize};
 
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"FATEREPL";
-/// Current format version.
-pub const VERSION: u16 = 1;
+/// Newest format version: 2 adds terrain events (FATE-29).
+pub const VERSION: u16 = 2;
+/// The version written when a replay has no terrain events.
+pub const VERSION_NO_EVENTS: u16 = 1;
 /// zstd level used when writing.
 pub const ZSTD_LEVEL: i32 = 9;
 
@@ -45,7 +59,7 @@ pub enum ReplayError {
     #[error("not a .fatereplay file (bad magic)")]
     BadMagic,
     /// The file was written by a different format version.
-    #[error("unsupported replay format version {found} (this build reads version {VERSION})")]
+    #[error("unsupported replay format version {found} (this build reads versions 1 to {VERSION})")]
     Version {
         /// Version found in the file.
         found: u16,
@@ -82,12 +96,14 @@ pub struct Frame {
 }
 
 /// A decoded replay.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Replay {
     /// Header.
     pub header: Header,
     /// Frames in ascending tick order.
     pub frames: Vec<Frame>,
+    /// Terrain events with their ticks, in ascending tick order (version 2).
+    pub events: Vec<(u32, TerrainEvent)>,
 }
 
 impl Replay {
@@ -117,7 +133,12 @@ impl Replay {
 
         let mut raw = Vec::with_capacity(64 + self.frames.len() * 8);
         raw.extend_from_slice(MAGIC);
-        raw.extend_from_slice(&VERSION.to_le_bytes());
+        let version = if self.events.is_empty() {
+            VERSION_NO_EVENTS
+        } else {
+            VERSION
+        };
+        raw.extend_from_slice(&version.to_le_bytes());
         raw.extend_from_slice(&header_len.to_le_bytes());
         raw.extend_from_slice(&header);
         raw.extend_from_slice(&frame_count.to_le_bytes());
@@ -135,6 +156,22 @@ impl Replay {
             }
             prev = f.tick;
         }
+        if !self.events.is_empty() {
+            let n = u32::try_from(self.events.len())
+                .map_err(|_| ReplayError::Corrupt("too many events".into()))?;
+            raw.extend_from_slice(&n.to_le_bytes());
+            let mut prev = 0u32;
+            for (tick, ev) in &self.events {
+                if *tick < prev {
+                    return Err(ReplayError::Corrupt(format!(
+                        "event out of order at tick {tick}"
+                    )));
+                }
+                raw.extend(bincode::encode_to_vec(tick - prev, cfg()).map_err(enc)?);
+                raw.extend(bincode::serde::encode_to_vec(ev, cfg()).map_err(enc)?);
+                prev = *tick;
+            }
+        }
         Ok(zstd::encode_all(raw.as_slice(), ZSTD_LEVEL)?)
     }
 
@@ -147,7 +184,7 @@ impl Replay {
             return Err(ReplayError::BadMagic);
         }
         let version = u16::from_le_bytes([raw[8], raw[9]]);
-        if version != VERSION {
+        if !(1..=VERSION).contains(&version) {
             return Err(ReplayError::Version { found: version });
         }
         let header_len = usize::from(u16::from_le_bytes([raw[10], raw[11]]));
@@ -186,13 +223,64 @@ impl Replay {
             }
             frames.push(Frame { tick, inputs });
         }
+        let mut events = Vec::new();
+        if version >= 2 {
+            let count_bytes = raw.get(pos..pos + 4).ok_or_else(short)?;
+            let count = u32::from_le_bytes([
+                count_bytes[0],
+                count_bytes[1],
+                count_bytes[2],
+                count_bytes[3],
+            ]);
+            pos += 4;
+            let mut tick = 0u32;
+            for _ in 0..count {
+                let (delta, n): (u32, usize) =
+                    bincode::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                        .map_err(dec)?;
+                pos += n;
+                tick = tick
+                    .checked_add(delta)
+                    .ok_or_else(|| ReplayError::Corrupt("tick overflow".into()))?;
+                let (ev, n): (TerrainEvent, usize) =
+                    bincode::serde::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                        .map_err(dec)?;
+                pos += n;
+                events.push((tick, ev));
+            }
+        }
         if pos != raw.len() {
             return Err(ReplayError::Corrupt(format!(
                 "{} trailing bytes",
                 raw.len() - pos
             )));
         }
-        Ok(Self { header, frames })
+        Ok(Self {
+            header,
+            frames,
+            events,
+        })
+    }
+
+    /// The terrain events at `tick`.
+    pub fn events_at(&self, tick: u32) -> Vec<TerrainEvent> {
+        let lo = self.events.partition_point(|(t, _)| *t < tick);
+        self.events[lo..]
+            .iter()
+            .take_while(|(t, _)| *t == tick)
+            .map(|(_, e)| e.clone())
+            .collect()
+    }
+
+    /// Every collider swap in the replay, in order.
+    pub fn swaps(&self) -> Vec<fate_world::colliders::SwapRecord> {
+        self.events
+            .iter()
+            .filter_map(|(_, e)| match e {
+                TerrainEvent::ColliderSwap(r) => Some(*r),
+                TerrainEvent::Edit(_) => None,
+            })
+            .collect()
     }
 }
 
@@ -211,6 +299,7 @@ impl Recorder {
             replay: Replay {
                 header,
                 frames: Vec::new(),
+                events: Vec::new(),
             },
             last: None,
             last_tick: None,
@@ -227,6 +316,13 @@ impl Recorder {
             self.last = Some(inputs.to_vec());
         }
         self.last_tick = Some(tick);
+    }
+
+    /// Records terrain events that happened on `tick`.
+    pub fn record_events(&mut self, tick: u32, events: Vec<TerrainEvent>) {
+        self.replay
+            .events
+            .extend(events.into_iter().map(|e| (tick, e)));
     }
 
     /// Finishes the recording, adding the end-marker frame at the last tick.
@@ -352,18 +448,66 @@ mod tests {
         let replay = Replay {
             header: header(),
             frames: vec![],
+            events: vec![],
         };
         let mut raw = Vec::new();
         zstd::Decoder::new(replay.to_bytes().unwrap().as_slice())
             .unwrap()
             .read_to_end(&mut raw)
             .unwrap();
-        raw[8..10].copy_from_slice(&2u16.to_le_bytes());
+        raw[8..10].copy_from_slice(&3u16.to_le_bytes());
         let bytes = zstd::encode_all(raw.as_slice(), 1).unwrap();
         match Replay::from_bytes(&bytes) {
-            Err(ReplayError::Version { found: 2 }) => {}
+            Err(ReplayError::Version { found: 3 }) => {}
             other => panic!("expected version error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn terrain_events_round_trip_as_version_2() {
+        use fate_core::{Vec3, WorldPos};
+        use fate_world::colliders::SwapRecord;
+        use fate_world::{ChunkCoord, Edit};
+        let mut r = Recorder::new(header());
+        for t in 0..120 {
+            r.record(t, &frame(10, 0));
+        }
+        let dig = Edit::shovel(WorldPos::new(Default::default(), Vec3::new(1.0, 4.0, -3.0)));
+        r.record_events(30, vec![TerrainEvent::Edit(dig)]);
+        r.record_events(
+            31,
+            vec![TerrainEvent::ColliderSwap(SwapRecord {
+                tick: 31,
+                chunk: ChunkCoord::new(0, 0, -1),
+                version: 3,
+            })],
+        );
+        let replay = r.finish();
+        let bytes = replay.to_bytes().unwrap();
+        let mut raw = Vec::new();
+        zstd::Decoder::new(bytes.as_slice())
+            .unwrap()
+            .read_to_end(&mut raw)
+            .unwrap();
+        assert_eq!(u16::from_le_bytes([raw[8], raw[9]]), 2);
+        let back = Replay::from_bytes(&bytes).unwrap();
+        assert_eq!(back, replay);
+        assert_eq!(back.events_at(30), vec![TerrainEvent::Edit(dig)]);
+        assert!(back.events_at(29).is_empty());
+        assert_eq!(back.swaps().len(), 1);
+    }
+
+    #[test]
+    fn replays_without_events_stay_version_1() {
+        let mut r = Recorder::new(header());
+        r.record(0, &frame(1, 1));
+        let bytes = r.finish().to_bytes().unwrap();
+        let mut raw = Vec::new();
+        zstd::Decoder::new(bytes.as_slice())
+            .unwrap()
+            .read_to_end(&mut raw)
+            .unwrap();
+        assert_eq!(u16::from_le_bytes([raw[8], raw[9]]), 1);
     }
 
     #[test]

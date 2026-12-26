@@ -32,6 +32,7 @@ pub const INTERNAL_DEPS: &[&str] = &[fate_core::CRATE_NAME];
 
 pub mod bench;
 pub mod hash;
+pub mod prepared;
 pub mod types;
 pub mod vehicle;
 pub mod world;
@@ -43,6 +44,7 @@ mod rapier_world;
 
 #[cfg(feature = "jolt")]
 pub use jolt_world::{JoltOptions, JoltWorld};
+pub use prepared::PreparedCollider;
 #[cfg(feature = "rapier")]
 pub use rapier_world::{RapierOptions, RapierWorld};
 pub use types::*;

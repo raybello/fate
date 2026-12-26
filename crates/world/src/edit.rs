@@ -75,6 +75,45 @@ impl Edit {
         }
     }
 
+    /// The debug shovel (06b §8): a sphere Remove of the radius in
+    /// `data/terrain_edits.ron` (1 m).
+    pub fn shovel(pos: WorldPos) -> Self {
+        let r = crate::tuning::EditTuning::builtin().brushes.shovel_radius_m;
+        Self::sphere(pos, r, EditOp::Remove, Material::Air)
+    }
+
+    /// An explosion (06b §8): a sphere Remove of the radius in
+    /// `data/terrain_edits.ron` (2 m).
+    pub fn explosion(pos: WorldPos) -> Self {
+        let r = crate::tuning::EditTuning::builtin()
+            .brushes
+            .explosion_radius_m;
+        Self::sphere(pos, r, EditOp::Remove, Material::Air)
+    }
+
+    /// A bulldozer blade cut or fill: `w` wide, `h` high, `d` deep, its back
+    /// face centred at `pos` and facing `rot · −Z`. The API exists for the
+    /// Phase 5 bulldozer; nothing in Phase 1 calls it in play.
+    pub fn blade(
+        pos: WorldPos,
+        rot: Quat,
+        w: f32,
+        h: f32,
+        d: f32,
+        op: EditOp,
+        material: Material,
+    ) -> Self {
+        Self {
+            brush: Brush::Blade { w, h, d },
+            size: Vec3::new(w, h, d),
+            pos,
+            rot,
+            material,
+            op,
+            seq: 0,
+        }
+    }
+
     /// Signed distance from the brush surface at `p`, which is relative to
     /// the edit position (metres; negative inside the brush).
     pub fn brush_distance(&self, p: Vec3) -> f32 {

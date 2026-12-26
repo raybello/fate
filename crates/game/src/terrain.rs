@@ -1,0 +1,451 @@
+//! Deformable terrain in play (FATE-29, spec 06b §8): edits, budgeted
+//! colliders and soil clumps, as ECS systems around the physics step.
+//!
+//! ```text
+//! FixedUpdate, before PhysicsStep (terrain_pre):
+//!   edits queued for this tick → WorldData::apply → dirty chunks
+//!     (a Remove over 0.5 m³ also spawns soil clumps)
+//!   residency around the focus
+//!   ColliderManager::update → at most 2 swaps, chunks under wheels first
+//! PhysicsStep
+//! FixedUpdate, after PhysicsStep (terrain_post):
+//!   clumps that rested 2 s → removed, and an Add edit queued for next tick
+//! ```
+//!
+//! Remeshing for the screen is the client's job: it reads the world's
+//! chunk events (see [`Terrain::keep_events`]) and runs a
+//! [`fate_world::mesh_queue::MeshQueue`].
+//!
+//! **Replays.** Edits from outside the simulation (scripts, players) are
+//! logged in [`Terrain::log`] with their tick; the headless runner writes them
+//! into the replay as [`TerrainEvent::Edit`], and collider swaps as
+//! [`TerrainEvent::ColliderSwap`]. Edits made by the simulation itself (clumps
+//! re-voxelising) are not logged: playback regenerates them.
+
+use bevy_ecs::prelude::*;
+use fate_core::rng::{self, Rng};
+use fate_core::{App, FixedUpdate, PrevTransform, Tick, Transform, Vec3, WorldOrigin};
+use fate_sim::{BodyDesc, BodyHandle, BodyKind, ColliderDesc, Isometry, PhysicsWorld, Shape};
+use fate_world::colliders::{ColliderManager, Focus, SwapMode, SwapRecord};
+use fate_world::tuning::EditTuning;
+use fate_world::{
+    ChunkCoord, ChunkEvent, Edit, EditOp, Material, MaterialTable, Residency, ResidencyConfig,
+    WorldData,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody};
+use crate::scenarios::uniform;
+
+/// A terrain event in a replay (format version 2).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum TerrainEvent {
+    /// An edit from outside the simulation, applied at the start of its tick.
+    Edit(Edit),
+    /// A collider swap, so a replay of a live session swaps on the same tick.
+    ColliderSwap(SwapRecord),
+}
+
+/// A soil clump: a small dynamic box of dug-out material.
+#[derive(Clone, Debug)]
+pub struct Clump {
+    /// Its body.
+    pub body: BodyHandle,
+    /// The entity that mirrors it for rendering.
+    pub entity: Entity,
+    /// Radius of the ball of the same volume, m: the Add edit it becomes.
+    pub radius: f32,
+    /// What it re-voxelises as.
+    pub material: Material,
+    /// Consecutive ticks at rest.
+    pub rest_ticks: u32,
+    /// Ticks since it spawned.
+    pub age_ticks: u32,
+}
+
+/// Counters for tests and reports.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct TerrainStats {
+    /// Edits applied (external and internal).
+    pub edits: u32,
+    /// Clumps spawned.
+    pub clumps_spawned: u32,
+    /// Clumps that settled and re-voxelised.
+    pub clumps_settled: u32,
+    /// Clumps re-voxelised at the lifetime cap without settling.
+    pub clumps_expired: u32,
+}
+
+/// Where external edits come from.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+pub enum EditSource {
+    /// Scenario scripts and players push to [`Terrain::pending`].
+    #[default]
+    Live,
+    /// A replay feeds [`Terrain::pending`]; scripts must not add edits.
+    Replay,
+}
+
+/// The terrain resource.
+#[derive(Resource)]
+pub struct Terrain {
+    /// The voxel world.
+    pub world: WorldData,
+    /// Colliders near dynamic bodies.
+    pub colliders: ColliderManager,
+    /// Loaded chunks around the first focus body.
+    pub residency: Residency,
+    /// Live soil clumps.
+    pub clumps: Vec<Clump>,
+    /// External edits to apply at the start of the next tick, in order.
+    pub pending: Vec<Edit>,
+    internal: Vec<Edit>,
+    /// Bodies of settled clumps, removed at the start of the next tick: their
+    /// entities are despawned by a deferred command, and no system may read a
+    /// removed body before that command runs.
+    dead: Vec<BodyHandle>,
+    /// External edits applied so far, with the tick they were applied on.
+    pub log: Vec<(u32, Edit)>,
+    /// Bodies colliders follow, with whether each is a wheel. The first one
+    /// also centres residency.
+    pub focus: Vec<(BodyHandle, bool)>,
+    /// Where external edits come from.
+    pub source: EditSource,
+    /// Counters.
+    pub stats: TerrainStats,
+    /// Keep chunk events for a renderer in [`Terrain::events`]; otherwise
+    /// they are dropped every tick.
+    pub keep_events: bool,
+    /// Chunk events since the renderer last took them.
+    pub events: Vec<ChunkEvent>,
+}
+
+impl Terrain {
+    /// A terrain for `world` with the game's residency rings.
+    pub fn new(world: WorldData) -> Self {
+        Self {
+            world,
+            colliders: ColliderManager::default(),
+            residency: Residency::new(ResidencyConfig::default()),
+            clumps: Vec::new(),
+            pending: Vec::new(),
+            internal: Vec::new(),
+            dead: Vec::new(),
+            log: Vec::new(),
+            focus: Vec::new(),
+            source: EditSource::Live,
+            stats: TerrainStats::default(),
+            keep_events: false,
+            events: Vec::new(),
+        }
+    }
+
+    /// Replay events for everything logged on `tick`: external edits, then
+    /// collider swaps.
+    pub fn events_at(&self, tick: u32) -> Vec<TerrainEvent> {
+        let mut out: Vec<TerrainEvent> = self
+            .log
+            .iter()
+            .filter(|(t, _)| *t == tick)
+            .map(|(_, e)| TerrainEvent::Edit(*e))
+            .collect();
+        out.extend(
+            self.colliders
+                .log
+                .iter()
+                .filter(|r| r.tick == tick)
+                .map(|r| TerrainEvent::ColliderSwap(*r)),
+        );
+        out
+    }
+}
+
+/// The terrain systems that run before the physics step. Systems that queue
+/// edits for a tick run `.before(TerrainPre)`.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TerrainPre;
+
+/// Puts `terrain` into `app` and schedules its systems around the physics
+/// step. Call after [`crate::physics::install`].
+pub fn install(app: &mut App, terrain: Terrain) {
+    app.world.insert_resource(terrain);
+    app.world.init_resource::<WorldOrigin>();
+    app.fixed.add_systems(
+        (
+            terrain_pre.in_set(TerrainPre).before(PhysicsStep),
+            terrain_post.after(PhysicsStep),
+        )
+            .in_set(FixedUpdate),
+    );
+}
+
+/// Loads residency around the first focus body and builds every collider
+/// it needs, with no budget. Scenarios call it once after placing bodies.
+pub fn prime(app: &mut App) {
+    let origin = *app.world.resource::<WorldOrigin>();
+    app.world.resource_scope(|world, mut t: Mut<Terrain>| {
+        let mut p = world.resource_mut::<Physics>();
+        let focus = focus_list(&t, &p.world);
+        if let Some(f) = focus.first() {
+            let at = origin.to_world(f.pos);
+            let Terrain {
+                residency,
+                world: w,
+                ..
+            } = &mut *t;
+            let per = residency.config.loads_per_update;
+            residency.config.loads_per_update = usize::MAX;
+            residency.update(w, at);
+            residency.config.loads_per_update = per;
+        }
+        let Terrain {
+            colliders,
+            world: w,
+            ..
+        } = &mut *t;
+        colliders.prime(w, origin.0, &focus, &mut p.world);
+        let _ = w.drain_events();
+    });
+}
+
+/// Feeds replay events for one tick: edits into [`Terrain::pending`] and, if
+/// any swaps were recorded, switches colliders to follow the log.
+pub fn feed_replay(app: &mut App, all_swaps: &[SwapRecord], tick_events: &[TerrainEvent]) {
+    let Some(mut t) = app.world.get_resource_mut::<Terrain>() else {
+        return;
+    };
+    if t.source != EditSource::Replay {
+        t.source = EditSource::Replay;
+        if !all_swaps.is_empty() {
+            t.colliders.mode = SwapMode::Follow(all_swaps.to_vec());
+        }
+    }
+    for ev in tick_events {
+        if let TerrainEvent::Edit(e) = ev {
+            t.pending.push(*e);
+        }
+    }
+}
+
+fn focus_list(t: &Terrain, physics: &dyn PhysicsWorld) -> Vec<Focus> {
+    t.focus
+        .iter()
+        .filter(|(b, _)| physics.body_exists(*b))
+        .map(|(b, wheel)| Focus {
+            pos: physics.body_state(*b).pos,
+            wheel: *wheel,
+        })
+        .chain(t.clumps.iter().map(|c| Focus {
+            pos: physics.body_state(c.body).pos,
+            wheel: false,
+        }))
+        .collect()
+}
+
+fn spawn_clumps(
+    t: &mut Terrain,
+    e: &Edit,
+    origin: WorldOrigin,
+    physics: &mut dyn PhysicsWorld,
+    commands: &mut Commands,
+) {
+    let rules = EditTuning::builtin().clumps;
+    let volumes = t.world.removed_volumes(e);
+    let total: f32 = volumes.values().sum();
+    if total <= rules.min_removed_m3 {
+        return;
+    }
+    let material = volumes
+        .iter()
+        .max_by(|a, b| a.1.total_cmp(b.1).then(b.0.cmp(a.0)))
+        .map_or(Material::Dirt, |(m, _)| *m);
+    let density = MaterialTable::builtin()
+        .get(material)
+        .map_or(1500.0, |p| p.density);
+    // Each clump carries at most `volume_per_clump_m3`; past `max_count`
+    // clumps the rest of the soil is scattered (not conserved).
+    let n = ((total / rules.volume_per_clump_m3).ceil() as u32).clamp(1, rules.max_count);
+    let v = (total / n as f32).min(rules.volume_per_clump_m3);
+    // A box of the same volume as a ball of radius r: half-size 0.806 r.
+    // Boxes do not roll, so clumps come to rest on slopes.
+    let r = libm::cbrtf(3.0 * v / (4.0 * core::f32::consts::PI));
+    let half = Vec3::splat(0.806 * r);
+    let reach = e.half_extent().x;
+    let centre = origin.to_local(e.pos);
+    // Seeded by the sequence number `apply` is about to give this edit, so a
+    // replayed edit throws the same clumps.
+    let seq = t.world.edits.len() as u64;
+    let mut rng = rng::stream(
+        t.world.seed ^ seq.wrapping_mul(0x9e37_79b9_7f4a_7c15),
+        rng::TERRAIN_FX,
+    );
+    for k in 0..n {
+        // Thrown out around the rim: a ring just outside the brush, a little
+        // above the edit centre, stacked so clumps do not start overlapping.
+        let angle = uniform(rng.next_u64(), 0.0, 2.0 * core::f32::consts::PI);
+        let dist = reach + r + uniform(rng.next_u64(), 0.2, 1.0);
+        let (sin, cos) = (libm::sinf(angle), libm::cosf(angle));
+        let pos = centre + Vec3::new(cos * dist, 0.5 * reach + r + k as f32 * 0.5 * r, sin * dist);
+        let body = physics.add_body(&BodyDesc {
+            pos,
+            mass: Some(v * density * rules.density_scale),
+            ..Default::default()
+        });
+        let mut c = ColliderDesc::new(Shape::Cuboid(half));
+        c.friction = 0.9;
+        physics.add_collider(body, &c);
+        let tr = Transform {
+            pos,
+            rot: fate_core::Quat::IDENTITY,
+        };
+        let entity = commands
+            .spawn((
+                SimBody(body),
+                BodyShapes {
+                    shapes: vec![(Shape::Cuboid(half), Isometry::IDENTITY)],
+                    kind: BodyKind::Dynamic,
+                },
+                tr,
+                PrevTransform(tr),
+            ))
+            .id();
+        t.clumps.push(Clump {
+            body,
+            entity,
+            radius: r,
+            material,
+            rest_ticks: 0,
+            age_ticks: 0,
+        });
+        t.stats.clumps_spawned += 1;
+    }
+}
+
+fn terrain_pre(
+    tick: Res<Tick>,
+    origin: Res<WorldOrigin>,
+    mut terrain: ResMut<Terrain>,
+    mut physics: ResMut<Physics>,
+    mut commands: Commands,
+) {
+    let t = &mut *terrain;
+    let origin = *origin;
+    let world = &mut physics.world;
+    for b in std::mem::take(&mut t.dead) {
+        world.remove_body(b);
+    }
+    // Clump edits from last tick first, then external edits in order.
+    let internal = std::mem::take(&mut t.internal);
+    let external = std::mem::take(&mut t.pending);
+    for (e, logged) in internal
+        .iter()
+        .map(|e| (e, false))
+        .chain(external.iter().map(|e| (e, true)))
+    {
+        if e.op == EditOp::Remove {
+            spawn_clumps(t, e, origin, world, &mut commands);
+        }
+        t.world.apply(e);
+        t.stats.edits += 1;
+        if logged {
+            t.log
+                .push((tick.0, *t.world.edits.last().expect("just applied")));
+        }
+    }
+    let focus = focus_list(t, world);
+    if let Some(f) = focus.first() {
+        let at = origin.to_world(f.pos);
+        t.residency.update(&mut t.world, at);
+    }
+    let swapped = t
+        .colliders
+        .update(tick.0, &t.world, origin.0, &focus, world);
+    if !swapped.is_empty() {
+        wake_on(&swapped, origin, t, world);
+    }
+    let ev = t.world.drain_events();
+    if t.keep_events {
+        t.events.extend(ev);
+    }
+}
+
+/// Wakes the focus bodies and clumps standing on chunks that just swapped,
+/// so a body asleep over a fresh hole falls into it.
+fn wake_on(
+    chunks: &[ChunkCoord],
+    origin: WorldOrigin,
+    t: &Terrain,
+    physics: &mut dyn PhysicsWorld,
+) {
+    let bodies = t
+        .focus
+        .iter()
+        .map(|f| f.0)
+        .chain(t.clumps.iter().map(|c| c.body));
+    for b in bodies {
+        if !physics.body_exists(b) {
+            continue;
+        }
+        let mut s = physics.body_state(b);
+        if !s.sleeping {
+            continue;
+        }
+        let at = origin.to_world(s.pos);
+        let near = chunks.iter().any(|c| {
+            let d = c.xyz() - at.chunk;
+            d.x.abs() <= 1 && d.y.abs() <= 1 && d.z.abs() <= 1
+        });
+        if near {
+            s.sleeping = false;
+            physics.set_body_state(b, &s);
+        }
+    }
+}
+
+fn terrain_post(
+    origin: Res<WorldOrigin>,
+    mut terrain: ResMut<Terrain>,
+    mut physics: ResMut<Physics>,
+    mut commands: Commands,
+) {
+    let rules = EditTuning::builtin().clumps;
+    let rest_ticks = (rules.rest_s * fate_core::TICK_HZ as f32) as u32;
+    let max_ticks = (rules.max_life_s * fate_core::TICK_HZ as f32) as u32;
+    let t = &mut *terrain;
+    let world = &mut physics.world;
+    let mut keep = Vec::with_capacity(t.clumps.len());
+    let over = t.clumps.len().saturating_sub(rules.max_live as usize);
+    for (i, mut c) in std::mem::take(&mut t.clumps).into_iter().enumerate() {
+        let s = world.body_state(c.body);
+        c.age_ticks += 1;
+        if i < over {
+            // Over the live cap: the oldest settle where they are.
+            c.age_ticks = max_ticks;
+        }
+        let resting = s.lin_vel.length_squared() < rules.rest_speed * rules.rest_speed
+            && s.ang_vel.length_squared() < rules.rest_spin * rules.rest_spin;
+        c.rest_ticks = if resting || s.sleeping {
+            c.rest_ticks + 1
+        } else {
+            0
+        };
+        if c.rest_ticks >= rest_ticks || c.age_ticks >= max_ticks {
+            if c.rest_ticks >= rest_ticks {
+                t.stats.clumps_settled += 1;
+            } else {
+                t.stats.clumps_expired += 1;
+            }
+            t.dead.push(c.body);
+            commands.entity(c.entity).despawn();
+            t.internal.push(Edit::sphere(
+                origin.to_world(s.pos),
+                c.radius,
+                EditOp::Add,
+                c.material,
+            ));
+        } else {
+            keep.push(c);
+        }
+    }
+    t.clumps = keep;
+}

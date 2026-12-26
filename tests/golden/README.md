@@ -14,6 +14,7 @@ file with a release build of `fate-sim-run` and diffs the hashes.
 | `test_assembly` | `test.assembly` | 1 | 360 (FATE-22: primitive pickup assembled from `data/parts`, dropped 1 m) |
 | `smoke_pickup_art` | `smoke.pickup_art` | 1 | 1200 (FATE-22: the FATE-95 art pickup driving 200 m) |
 | `pickup_slalom` | `test.pickup.slalom` | 1 | 1800 (FATE-23: the art pickup through a slalom at about 50 km/h) |
+| `test_dig_drive` | `test.dig.drive` | 1 | 720 (format version 2: 70 terrain edits and every collider swap are recorded as events, FATE-29) |
 
 **A changed hash fails CI and needs the owner's review.** If the change is
 intended, regenerate with

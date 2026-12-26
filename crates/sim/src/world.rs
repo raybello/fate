@@ -26,6 +26,17 @@ pub trait PhysicsWorld {
     fn add_body(&mut self, d: &BodyDesc) -> BodyHandle;
     /// Attaches a collider to a body.
     fn add_collider(&mut self, body: BodyHandle, d: &ColliderDesc) -> ColliderHandle;
+    /// Attaches a collider whose geometry was built ahead of time, possibly on
+    /// another thread ([`PreparedCollider::new`]). Same result as
+    /// [`add_collider`](Self::add_collider) with `p.desc`; backends that cannot
+    /// use the prebuilt geometry just call that.
+    fn add_prepared_collider(
+        &mut self,
+        body: BodyHandle,
+        p: crate::PreparedCollider,
+    ) -> ColliderHandle {
+        self.add_collider(body, &p.desc)
+    }
     /// Creates a joint between two existing bodies.
     fn add_joint(&mut self, d: &JointDesc) -> JointHandle;
     /// Removes a body with its colliders and joints.

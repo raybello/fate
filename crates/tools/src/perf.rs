@@ -175,6 +175,11 @@ pub struct Extra {
     pub mesh_lod0_ms: Option<f64>,
     /// The same benchmark on wasm32 (WASI under Node), ms.
     pub mesh_lod0_wasm_ms: Option<f64>,
+    /// Most collider work in one tick of `test.dig.drive`, ms
+    /// (`cargo run -p fate-game --example dig_bench`).
+    pub collider_ms_max: Option<f64>,
+    /// p99 step time digging minus p99 without digging, same drive, ms.
+    pub dig_spike_p99_ms: Option<f64>,
 }
 
 /// Collects every metric that has both a measurement and a budget.
@@ -243,6 +248,22 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.mesh_lod0_wasm_ms,
         "world",
         "mesh_lod0_wasm_ms",
+    );
+    push(
+        "world.collider_ms_max",
+        "terrain collider work per tick, max (test.dig.drive)",
+        "ms",
+        extra.collider_ms_max,
+        "world",
+        "collider_ms_max",
+    );
+    push(
+        "world.dig_spike_p99_ms",
+        "p99 step-time spike while digging, over baseline",
+        "ms",
+        extra.dig_spike_p99_ms,
+        "world",
+        "dig_spike_p99_ms",
     );
     Ok(PerfResult {
         git_sha: report.git_sha.clone(),
@@ -361,6 +382,8 @@ mod tests {
         assert_eq!(b.get("docs", "build_s"), Some(60.0));
         assert_eq!(b.get("world", "mesh_lod0_ms"), Some(1.0));
         assert_eq!(b.get("world", "mesh_lod0_wasm_ms"), Some(2.5));
+        assert_eq!(b.get("world", "collider_ms_max"), Some(1.5));
+        assert_eq!(b.get("world", "dig_spike_p99_ms"), Some(4.0));
         assert_eq!((b.fail_over_pct, b.warn_regression_pct), (15.0, 10.0));
     }
 

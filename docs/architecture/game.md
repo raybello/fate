@@ -76,3 +76,7 @@ sequenceDiagram
 Systems that keep sim-space positions of their own, such as cameras and chunk transforms,
 subtract `LastShift.offset` on the tick it changes. `test.longdrive` exercises all of
 this over 20 km.
+
+## Terrain in play (FATE-29)
+
+`fate_game::terrain` holds the `Terrain` resource: the voxel `WorldData`, the `ColliderManager`, residency, soil clumps and the edit log. Its systems run around the physics step: edits and collider swaps before it (`TerrainPre`), clump settling after it. `terrain::install` adds the systems and `terrain::prime` builds the first colliders. Scenarios queue edits in `Terrain::pending` from systems that run `.before(TerrainPre)`. `test.dig.drive` is the first scenario to use it. Details are in [world, Edits and colliders](world.md#edits-and-colliders).

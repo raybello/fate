@@ -231,9 +231,14 @@ mod tests {
         let w = flat();
         let r = Residency::default();
         let set = r.wanted_set(&w, WorldPos::new(I64Vec3::ZERO, Vec3::new(5.0, 0.0, 9.0)));
-        // Mark every LOD 0 column each chunk covers: each exactly once.
+        // Mark every LOD 0 column each chunk column covers: each exactly once.
+        // (A column may hold several layers.)
+        let columns: BTreeSet<(i64, i64, u8)> = set.iter().map(|c| (c.x, c.z, c.lod)).collect();
         let mut cover: BTreeMap<(i64, i64), u8> = BTreeMap::new();
-        for c in &set {
+        for c in columns
+            .iter()
+            .map(|&(x, z, lod)| ChunkCoord::at_lod(x, 0, z, lod))
+        {
             let n = 1i64 << c.lod;
             for dz in 0..n {
                 for dx in 0..n {
@@ -243,7 +248,7 @@ mod tests {
         }
         assert!(cover.values().all(|&k| k == 1), "overlap");
         // The inner ring is all LOD 0, and the far edge is LOD 2.
-        assert!(set.iter().filter(|c| c.lod == 0).count() >= 790);
+        assert!(columns.iter().filter(|c| c.2 == 0).count() >= 790);
         assert!(set.iter().any(|c| c.lod == 2));
         let lod_at = |x: i64, z: i64| {
             set.iter()
