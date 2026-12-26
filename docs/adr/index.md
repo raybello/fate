@@ -11,7 +11,7 @@ get an ADR here, linked from their Plane decision item.
 | ADR | Title | Status |
 | --- | --- | --- |
 | [0001](0001-technical-conventions.md) | Technical conventions | Accepted |
-| 0002 | Physics engine (FATE-15) | Planned |
+| [0002](0002-physics-engine.md) | Physics engine: Rapier ships, Jolt is the fallback (FATE-15) | Accepted |
 | [0003](0003-web-threads.md) | Web threads and SIMD (FATE-18) | Accepted |
 | 0004 | Large-world precision (FATE-19) | Planned |
 
