@@ -47,6 +47,12 @@ pub trait PhysicsWorld {
     /// Overwrites a body's state (reconciliation, floating origin). Setting
     /// `sleeping: false` wakes the body.
     fn set_body_state(&mut self, b: BodyHandle, s: &BodyState);
+    /// Moves the world origin to `offset`: every body, fixed ones included, moves
+    /// by `-offset`, in handle order. Velocities, sleep state, joints and contacts
+    /// are unchanged. Used by the floating origin (FATE-19), always on a tick
+    /// boundary and with an offset that is a multiple of the chunk size, so fixed
+    /// geometry stays exactly aligned.
+    fn shift_origin(&mut self, offset: Vec3);
     /// Advances one tick of `cfg.dt` in `cfg.substeps` substeps and appends events.
     fn step(&mut self, cfg: &StepConfig, events: &mut Vec<PhysicsEvent>);
     /// Closest hit along a ray. `dir` need not be normalised; `max` is in metres.

@@ -415,6 +415,46 @@ fn mass_and_inertia<W: PhysicsWorld>(mut w: W) {
     assert!((w.body_state(a).ang_vel.y - wa).abs() < 1e-4);
 }
 
+/// Shifting the origin moves every body by the same offset and changes nothing else:
+/// a shifted run stays within float rounding of an unshifted one, and it is
+/// deterministic.
+fn shift_origin_moves_everything<W: PhysicsWorld>(make: impl Fn() -> W) {
+    let offset = Vec3::new(16.0 * 4.0, 0.0, -16.0 * 64.0);
+    let go = |shift: bool| {
+        let mut w = make();
+        let bodies = scene(&mut w);
+        let mut ev = Vec::new();
+        for t in 0..120u32 {
+            if shift && t == 60 {
+                let before: Vec<_> = bodies.iter().map(|&b| w.body_state(b)).collect();
+                w.shift_origin(offset);
+                for (&b, s0) in bodies.iter().zip(&before) {
+                    let s1 = w.body_state(b);
+                    assert!(
+                        (s1.pos - (s0.pos - offset)).length() < 1e-3,
+                        "body {b:?} not shifted"
+                    );
+                    assert_eq!(s1.lin_vel, s0.lin_vel);
+                    assert_eq!(s1.sleeping, s0.sleeping);
+                }
+            }
+            w.step(&CFG, &mut ev);
+        }
+        (
+            bodies.iter().map(|&b| w.body_state(b)).collect::<Vec<_>>(),
+            w.state_hash(),
+        )
+    };
+    let (plain, _) = go(false);
+    let (shifted, h1) = go(true);
+    let (_, h2) = go(true);
+    assert_eq!(h1, h2, "shifted runs must be deterministic");
+    for (a, b) in plain.iter().zip(&shifted) {
+        let d = (a.pos - (b.pos + offset)).length();
+        assert!(d < 0.01, "shifted run diverged by {d} m");
+    }
+}
+
 macro_rules! backends {
     ($($name:ident => $make:expr, contacts: $contacts:expr);* $(;)?) => {$(
         mod $name {
@@ -433,6 +473,7 @@ macro_rules! backends {
             #[test] fn raycast_and_shape_cast() { super::raycast_hits_ground($make) }
             #[test] fn remove_body_cleans_up() { super::remove_body_cleans_up($make) }
             #[test] fn mass_and_inertia() { super::mass_and_inertia($make) }
+            #[test] fn shift_origin_moves_everything() { super::shift_origin_moves_everything(|| $make) }
         }
     )*};
 }
