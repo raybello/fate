@@ -55,4 +55,8 @@
     drivetrain: Some((front_diff: "diff.open", rear_diff: "diff.lsd", centre_diff: "diff.open")),
     // Drag: C_d A of a pickup, rolling resistance, sea-level air.
     aero: Some((cd_a_m2: 1.45, rolling: 0.015, air_density: 1.2)),
+    // After a hard hit, extra solver iterations for a few ticks keep the
+    // joints within 2 cm (FATE-106, ADR 0005).
+    impact_boost: Some((contact_impulse_ns: 1500.0, delta_v_mps: 3.0, iterations: 2, ticks: 30,
+        lookahead_s: 0.3, min_speed_mps: 8.0, probe_half_extents: (1.1, 0.6, 2.7))),
 )

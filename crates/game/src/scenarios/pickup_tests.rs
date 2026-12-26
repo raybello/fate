@@ -212,8 +212,8 @@ impl PickupTest {
         }
     }
 
-    fn spawn(&self, app: &mut App) {
-        let lib = content::library().expect("embedded part data");
+    fn spawn(&self, app: &mut App, lib: Option<fate_sim::vehicle::PartLibrary>) {
+        let lib = lib.unwrap_or_else(|| content::library().expect("embedded part data"));
         let mut def = content::vehicle(PICKUP).expect("embedded vehicle");
         if let Some(t) = self.tire() {
             for m in def
@@ -236,61 +236,14 @@ impl PickupTest {
         let e = vehicle::spawn_vehicle(app, &def, &lib, at).expect("assemble");
         app.world.entity_mut(e).insert(DriverInput(0));
     }
-}
-
-impl Scenario for PickupTest {
-    fn id(&self) -> &'static str {
-        match self.0 {
-            PickupTestKind::Straight => "test.pickup.straight",
-            PickupTestKind::Slalom => "test.pickup.slalom",
-            PickupTestKind::Jump => "test.pickup.jump",
-            PickupTestKind::Crash => "test.pickup.crash",
-            PickupTestKind::Skidpad => "test.tire.skidpad",
-            PickupTestKind::Braking => "test.tire.braking",
-            PickupTestKind::MudHillMud => "test.tire.mud_hill_mud",
-            PickupTestKind::MudHillStreet => "test.tire.mud_hill_street",
-            PickupTestKind::Parked => "test.tire.parked",
-            PickupTestKind::Accel => "test.pickup.accel",
-        }
-    }
-    fn description(&self) -> &'static str {
-        match self.0 {
-            PickupTestKind::Straight => "art pickup: full throttle, wheel straight, 40 s (06b §2)",
-            PickupTestKind::Slalom => {
-                "art pickup: slalom at about 50 km/h, a gate every 30 m (06b §2)"
-            }
-            PickupTestKind::Jump => "art pickup: dropped from 2 m, settles (06b §2)",
-            PickupTestKind::Crash => {
-                "art pickup: into a wall at 80 km/h, panels break off (06b §2)"
-            }
-            PickupTestKind::Skidpad => {
-                "street tyres: steady circle, speed rising, lateral g (06b §4)"
-            }
-            PickupTestKind::Braking => {
-                "street tyres: full brake from above 100 km/h on asphalt (06b §4)"
-            }
-            PickupTestKind::MudHillMud => "mud tyres up a 25° mud slope (06b §4)",
-            PickupTestKind::MudHillStreet => "street tyres up a 25° mud slope (06b §4)",
-            PickupTestKind::Parked => "brakes on, parked on a 20° asphalt slope for 62 s (06b §4)",
-            PickupTestKind::Accel => {
-                "stock drivetrain: full throttle, 0-100 km/h and top speed (06b §3)"
-            }
-        }
-    }
-    fn default_ticks(&self) -> u32 {
-        match self.0 {
-            PickupTestKind::Straight => 2400,
-            PickupTestKind::Slalom => 1800,
-            PickupTestKind::Jump => 300,
-            PickupTestKind::Crash => 1200,
-            PickupTestKind::Skidpad => 3600,
-            PickupTestKind::Braking => 1200,
-            PickupTestKind::MudHillMud | PickupTestKind::MudHillStreet => 1500,
-            PickupTestKind::Parked => 3720,
-            PickupTestKind::Accel => 4200,
-        }
-    }
-    fn build(&mut self, app: &mut App, _seed: u64) {
+    /// Builds the scenario with `lib` instead of the embedded parts, so
+    /// tests can sweep tuning (FATE-106). `None` uses the embedded parts.
+    pub fn build_with_library(
+        &mut self,
+        app: &mut App,
+        _seed: u64,
+        lib: Option<fate_sim::vehicle::PartLibrary>,
+    ) {
         physics::install(app);
         vehicle::install(app);
         let flat = Vec3::new(100.0, 0.5, 700.0);
@@ -351,7 +304,7 @@ impl Scenario for PickupTest {
                 Surface::Asphalt,
             );
         }
-        self.spawn(app);
+        self.spawn(app, lib);
         app.world.insert_resource(SpeedGovernor(self.0));
         app.fixed.add_systems(
             govern
@@ -362,6 +315,63 @@ impl Scenario for PickupTest {
         app.world.init_resource::<PickupProbe>();
         app.fixed
             .add_systems(record.after(PhysicsStep).in_set(fate_core::FixedUpdate));
+    }
+}
+
+impl Scenario for PickupTest {
+    fn id(&self) -> &'static str {
+        match self.0 {
+            PickupTestKind::Straight => "test.pickup.straight",
+            PickupTestKind::Slalom => "test.pickup.slalom",
+            PickupTestKind::Jump => "test.pickup.jump",
+            PickupTestKind::Crash => "test.pickup.crash",
+            PickupTestKind::Skidpad => "test.tire.skidpad",
+            PickupTestKind::Braking => "test.tire.braking",
+            PickupTestKind::MudHillMud => "test.tire.mud_hill_mud",
+            PickupTestKind::MudHillStreet => "test.tire.mud_hill_street",
+            PickupTestKind::Parked => "test.tire.parked",
+            PickupTestKind::Accel => "test.pickup.accel",
+        }
+    }
+    fn description(&self) -> &'static str {
+        match self.0 {
+            PickupTestKind::Straight => "art pickup: full throttle, wheel straight, 40 s (06b §2)",
+            PickupTestKind::Slalom => {
+                "art pickup: slalom at about 50 km/h, a gate every 30 m (06b §2)"
+            }
+            PickupTestKind::Jump => "art pickup: dropped from 2 m, settles (06b §2)",
+            PickupTestKind::Crash => {
+                "art pickup: into a wall at 80 km/h, panels break off (06b §2)"
+            }
+            PickupTestKind::Skidpad => {
+                "street tyres: steady circle, speed rising, lateral g (06b §4)"
+            }
+            PickupTestKind::Braking => {
+                "street tyres: full brake from above 100 km/h on asphalt (06b §4)"
+            }
+            PickupTestKind::MudHillMud => "mud tyres up a 25° mud slope (06b §4)",
+            PickupTestKind::MudHillStreet => "street tyres up a 25° mud slope (06b §4)",
+            PickupTestKind::Parked => "brakes on, parked on a 20° asphalt slope for 62 s (06b §4)",
+            PickupTestKind::Accel => {
+                "stock drivetrain: full throttle, 0-100 km/h and top speed (06b §3)"
+            }
+        }
+    }
+    fn default_ticks(&self) -> u32 {
+        match self.0 {
+            PickupTestKind::Straight => 2400,
+            PickupTestKind::Slalom => 1800,
+            PickupTestKind::Jump => 300,
+            PickupTestKind::Crash => 1200,
+            PickupTestKind::Skidpad => 3600,
+            PickupTestKind::Braking => 1200,
+            PickupTestKind::MudHillMud | PickupTestKind::MudHillStreet => 1500,
+            PickupTestKind::Parked => 3720,
+            PickupTestKind::Accel => 4200,
+        }
+    }
+    fn build(&mut self, app: &mut App, seed: u64) {
+        self.build_with_library(app, seed, None);
     }
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
         let t = tick.0;

@@ -45,6 +45,8 @@
 | Anti-roll bar `ANCHOR_susp_rl` ↔ `ANCHOR_susp_rr` | 5000 N·m/rad |
 | Differentials: front, rear, centre | `diff.open`, `diff.lsd`, `diff.open` |
 | Drag: C_d·A, rolling, air density | 1.45 m², 0.015, 1.2 kg/m³ |
+| Impact solver boost: trigger impulse, Δv, look-ahead | 1500 N·s, 3 m/s, 0.3 s above 8 m/s |
+| Impact solver boost: extra iterations × ticks | 2 × 30 |
 | Impact breakage: contact impulse, radius | 3000 N·s, 1.6 m |
 
 ```vegalite

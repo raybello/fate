@@ -717,6 +717,12 @@ and impact breakage. The stability rules are applied as data:
   wheel up, and the [tyre model](#tyre-model) supplies all grip.
 - **Collision filtering.** Attached panels ignore terrain and vehicle bodies.
   Hidden parts are mass-only.
+- **Impact solver boost** ([ADR 0005](../adr/0005-impact-solver-boost.md),
+  FATE-106). A look-ahead box cast, a hard contact or a sudden Δv raises the
+  vehicle's joints to 2 extra solver iterations for 30 ticks, through
+  `PhysicsWorld::set_extra_solver_iterations`. The 80 km/h crash then stays
+  at or under 1.4 mm across a ten-variant tuning sweep; before, it was
+  bimodal at 1–59 mm. Steady driving costs the same.
 - **Cost.** One pickup steps in 0.244 ms (p50, M1 Pro, release, including the
   ground and ECS systems), against a 0.25 ms budget.
 

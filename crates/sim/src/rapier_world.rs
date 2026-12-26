@@ -543,6 +543,7 @@ impl PhysicsWorld for RapierWorld {
             .linvel(d.lin_vel)
             .angvel(d.ang_vel)
             .ccd_enabled(d.ccd)
+            .additional_solver_iterations(d.extra_solver_iterations as usize)
             .user_data(((idx as u128) << 64) | d.user as u128)
             .build();
         let rb = self.w.insert_body(rb);
@@ -850,6 +851,11 @@ impl PhysicsWorld for RapierWorld {
         self.w = snap.world;
         self.t = snap.tables;
         self.opts = snap.opts;
+    }
+
+    fn set_extra_solver_iterations(&mut self, b: BodyHandle, n: u32) {
+        let rb = self.body(b).rb;
+        self.w.bodies[rb].set_additional_solver_iterations(n as usize);
     }
 
     fn state_hash(&self) -> u64 {

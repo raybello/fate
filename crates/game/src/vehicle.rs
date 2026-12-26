@@ -226,6 +226,12 @@ pub struct VehicleEntry {
     pub aero: Option<fate_sim::vehicle::AeroDef>,
     /// Wheel torques from the drivetrain on the last tick, N·m (forward positive).
     pub wheel_torque: [f32; 4],
+    /// Impact solver boost (ADR 0005).
+    pub impact_boost: Option<fate_sim::vehicle::ImpactBoostDef>,
+    /// Ticks of boost left; 0 when not boosted.
+    pub boost_left: u32,
+    /// Frame velocity after the last step, for the Δv trigger.
+    pub prev_vel: Vec3,
 }
 
 /// Assembles `def` at `at` into the app's physics world and spawns its entities.
@@ -298,6 +304,9 @@ pub fn spawn_vehicle(
         drive_telemetry: DrivetrainTelemetry::default(),
         aero: def.aero.clone(),
         wheel_torque: [0.0; 4],
+        impact_boost: def.impact_boost.clone(),
+        boost_left: 0,
+        prev_vel: Vec3::ZERO,
     });
     Ok(v)
 }
@@ -372,6 +381,80 @@ pub fn impact_breakage(mut p: ResMut<Physics>, vehicles: Option<Res<Vehicles>>) 
         }
     }
     p.events.extend(extra);
+}
+
+/// After the physics step: the impact solver boost (FATE-106, ADR 0005).
+/// A frame or bed contact above `contact_impulse_ns`, or a frame velocity
+/// change above `delta_v_mps` in one tick, gives every attached part body
+/// `iterations` extra solver iterations for `ticks` ticks. The trigger is
+/// sim state, so it is deterministic.
+pub fn impact_boost(mut p: ResMut<Physics>, vehicles: Option<ResMut<Vehicles>>) {
+    let Some(mut vehicles) = vehicles else { return };
+    let hits: Vec<(fate_sim::ColliderHandle, fate_sim::ColliderHandle, f32)> = p
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            PhysicsEvent::Contact { a, b, impulse, .. } => Some((*a, *b, *impulse)),
+            _ => None,
+        })
+        .collect();
+    for entry in vehicles.0.iter_mut() {
+        let Some(def) = entry.impact_boost.clone() else {
+            continue;
+        };
+        let a = &entry.assembly;
+        if !p.world.body_exists(a.root) {
+            continue;
+        }
+        let frame = p.world.body_state(a.root);
+        let v = frame.lin_vel;
+        let dv = (v - entry.prev_vel).length();
+        entry.prev_vel = v;
+        // Look-ahead: sweep a vehicle-sized box along the velocity; a face-on
+        // terrain hit within `lookahead_s` starts the boost before the impact.
+        let speed = v.length();
+        let ahead = speed > def.min_speed_mps && {
+            let dir = v / speed;
+            let up = frame.rot * Vec3::Y;
+            let he = def.probe_half_extents;
+            let shape = fate_sim::Shape::Cuboid(Vec3::new(he.0, he.1, he.2));
+            // Raised so the box clears the ground it drives on.
+            let pos = frame.pos + up * (he.1 + 0.3);
+            let filter = fate_sim::QueryFilter {
+                groups: fate_sim::CollisionGroups::new(
+                    fate_sim::groups::ALL,
+                    fate_sim::groups::TERRAIN,
+                ),
+                exclude_body: Some(a.root),
+                exclude_sensors: true,
+            };
+            p.world
+                .shape_cast(&shape, pos, frame.rot, dir, speed * def.lookahead_s, filter)
+                .is_some_and(|h| h.normal.dot(-dir) > 0.7)
+        };
+        let hit = hits.iter().any(|&(ca, cb, imp)| {
+            imp >= def.contact_impulse_ns
+                && a.parts.iter().any(|pt| {
+                    pt.attached && (pt.colliders.contains(&ca) || pt.colliders.contains(&cb))
+                })
+        });
+        let set = |world: &mut fate_sim::RapierWorld, n: u32| {
+            for pt in a.parts.iter().filter(|pt| pt.attached) {
+                world.set_extra_solver_iterations(pt.body, n);
+            }
+        };
+        if hit || ahead || dv > def.delta_v_mps {
+            if entry.boost_left == 0 {
+                set(&mut p.world, def.iterations);
+            }
+            entry.boost_left = def.ticks;
+        } else if entry.boost_left > 0 {
+            entry.boost_left -= 1;
+            if entry.boost_left == 0 {
+                set(&mut p.world, 0);
+            }
+        }
+    }
 }
 
 /// After the physics step: every part whose joint broke becomes debris.
@@ -735,7 +818,7 @@ pub fn install(app: &mut App) {
             (read_driver_input, apply_vehicle_controls)
                 .chain()
                 .before(PhysicsStep),
-            (impact_breakage, detach_broken_parts)
+            (impact_boost, impact_breakage, detach_broken_parts)
                 .chain()
                 .after(PhysicsStep),
         )

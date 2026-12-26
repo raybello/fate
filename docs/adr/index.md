@@ -14,6 +14,7 @@ get an ADR here, linked from their Plane decision item.
 | [0002](0002-physics-engine.md) | Physics engine: Rapier ships, Jolt is the fallback (FATE-15) | Accepted |
 | [0003](0003-web-threads.md) | Web threads and SIMD (FATE-18) | Accepted |
 | [0004](0004-large-world-precision.md) | Large-world precision: f32 with a floating origin (FATE-19) | Accepted |
+| [0005](0005-impact-solver-boost.md) | Impact solver boost (FATE-106) | Accepted |
 
 To write one, copy [the template](0000-template.md) to `NNNN-short-title.md`
 and add it to the table and to `nav` in `mkdocs.yml`.

@@ -140,6 +140,29 @@ pub struct ImpactBreakDef {
     pub radius_m: f32,
 }
 
+/// Impact solver boost (FATE-106, ADR 0005): after a hard hit, the vehicle's
+/// joints get extra solver iterations for a few ticks.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImpactBoostDef {
+    /// A frame or bed contact impulse in one substep above this triggers it, N·s.
+    pub contact_impulse_ns: f32,
+    /// A frame velocity change in one tick above this triggers it, m/s.
+    pub delta_v_mps: f32,
+    /// Extra solver iterations while boosted.
+    pub iterations: u32,
+    /// How many ticks the boost lasts.
+    pub ticks: u32,
+    /// Look-ahead: above `min_speed_mps`, a box the size of the vehicle is
+    /// swept along its velocity for this many seconds; a face-on hit starts
+    /// the boost before the impact, s.
+    pub lookahead_s: f32,
+    /// No look-ahead below this speed, m/s.
+    pub min_speed_mps: f32,
+    /// Half extents of the look-ahead box, m (x right, y up, z forward).
+    pub probe_half_extents: (f32, f32, f32),
+}
+
 /// A vehicle: a frame, the parts mounted on it, and extra links.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -179,6 +202,9 @@ pub struct VehicleDef {
     /// Drag (FATE-24).
     #[serde(default)]
     pub aero: Option<AeroDef>,
+    /// Impact solver boost (FATE-106).
+    #[serde(default)]
+    pub impact_boost: Option<ImpactBoostDef>,
 }
 
 impl VehicleDef {

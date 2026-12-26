@@ -85,4 +85,10 @@ pub trait PhysicsWorld {
     fn restore(&mut self, bytes: &[u8]);
     /// Hash of every live body's state, in handle order (see [`crate::hash`]).
     fn state_hash(&self) -> u64;
+    /// Sets extra solver iterations for the constraints touching `b` (ADR
+    /// 0005). The game raises a vehicle's for a few ticks after an impact.
+    /// Backends without the knob ignore it.
+    fn set_extra_solver_iterations(&mut self, b: BodyHandle, n: u32) {
+        let _ = (b, n);
+    }
 }

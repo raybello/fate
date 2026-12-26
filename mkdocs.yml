@@ -150,6 +150,7 @@ nav:
       - 0002 Physics engine: adr/0002-physics-engine.md
       - 0003 Web threads and SIMD: adr/0003-web-threads.md
       - 0004 Large-world precision: adr/0004-large-world-precision.md
+      - 0005 Impact solver boost: adr/0005-impact-solver-boost.md
   - Guides:
       - Building: guides/building.md
       - Running: guides/running.md

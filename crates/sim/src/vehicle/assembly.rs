@@ -398,8 +398,12 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
         let mut colliders = Vec::new();
         if let Some(g) = attached_groups {
             // Frame and bed report hard contacts for impact breakage.
+            let thresholds = [
+                self.def.impact_break.as_ref().map(|i| i.min_impulse_ns),
+                self.def.impact_boost.as_ref().map(|b| b.contact_impulse_ns),
+            ];
             let report = matches!(def.kind, PartKind::Frame | PartKind::Bed)
-                .then(|| self.def.impact_break.as_ref().map(|i| i.min_impulse_ns))
+                .then(|| thresholds.into_iter().flatten().reduce(f32::min))
                 .flatten();
             for (shape, iso) in &shapes {
                 let mut c = ColliderDesc::new(shape.clone());
