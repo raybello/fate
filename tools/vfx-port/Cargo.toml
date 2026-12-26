@@ -1,0 +1,15 @@
+# Ports the 00GameDevs VFX Library (MIT) draws to WGSL and Fate geometry
+# (FATE-105). Standalone: excluded from the workspace, so CI never builds it.
+# Run it after `node dump.mjs` against a clone of the library; see README.md.
+[package]
+name = "fate-vfx-port"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+naga = { version = "31", features = ["glsl-in", "wgsl-out", "wgsl-in"] }
+serde_json = "1"
+regex = "1"

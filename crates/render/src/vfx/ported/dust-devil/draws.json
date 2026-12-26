@@ -1,0 +1,802 @@
+{
+  "draws": [
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defines": {
+        "CLOUD": 0,
+        "KIND": 4,
+        "TOON": 1,
+        "VARIANT": 1
+      },
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 0,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        },
+        {
+          "components": 4,
+          "location": 2,
+          "name": "seed"
+        }
+      ],
+      "instance_count": 380,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "",
+      "render_order": 3,
+      "side": 2,
+      "transparent": true,
+      "uniform_block_size": 464,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 128,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uClipToGroup",
+          "offset": 192,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColor",
+          "offset": 256,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDetail",
+          "offset": 268,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uEndDuration",
+          "offset": 272,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uGroupToClip",
+          "offset": 288,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uImpact",
+          "offset": 352,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeEnd",
+          "offset": 356,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeOrigin",
+          "offset": 360,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeStage",
+          "offset": 364,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeStart",
+          "offset": 368,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uQuantity",
+          "offset": 372,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uSize",
+          "offset": 376,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uSpread",
+          "offset": 380,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uStopTime",
+          "offset": 384,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uStretch",
+          "offset": 388,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 392,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 400,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defines": {
+        "KIND": 4,
+        "TOON": 1,
+        "VARIANT": 1
+      },
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 1,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "vortex-column",
+      "render_order": 2,
+      "side": 2,
+      "transparent": true,
+      "uniform_block_size": 240,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 128,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColor",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDetail",
+          "offset": 204,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uGlow",
+          "offset": 208,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uOpening",
+          "offset": 212,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uRetire",
+          "offset": 216,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uSize",
+          "offset": 220,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uStoppedAt",
+          "offset": 224,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 228,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defines": {
+        "CLOUD": 1,
+        "KIND": 4,
+        "TOON": 1,
+        "VARIANT": 1
+      },
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 2,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        },
+        {
+          "components": 4,
+          "location": 2,
+          "name": "seed"
+        }
+      ],
+      "instance_count": 82,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "",
+      "render_order": 1,
+      "side": 2,
+      "transparent": true,
+      "uniform_block_size": 432,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 128,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uClipToGroup",
+          "offset": 192,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColor",
+          "offset": 256,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDetail",
+          "offset": 268,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uGroupToClip",
+          "offset": 272,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uImpact",
+          "offset": 336,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeEnd",
+          "offset": 340,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeOrigin",
+          "offset": 344,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeStage",
+          "offset": 348,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeStart",
+          "offset": 352,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uSize",
+          "offset": 356,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uStopTime",
+          "offset": 360,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 364,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 368,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defines": {
+        "KIND": 4,
+        "TOON": 1,
+        "VARIANT": 1
+      },
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 3,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        },
+        {
+          "components": 4,
+          "location": 2,
+          "name": "seed"
+        }
+      ],
+      "instance_count": 28,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "",
+      "render_order": 4,
+      "side": 2,
+      "transparent": true,
+      "uniform_block_size": 368,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 128,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uClipToGroup",
+          "offset": 192,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColor",
+          "offset": 256,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDetail",
+          "offset": 268,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uGroupToClip",
+          "offset": 272,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uImpact",
+          "offset": 336,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeEnd",
+          "offset": 340,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeOrigin",
+          "offset": 344,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeStage",
+          "offset": 348,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeStart",
+          "offset": 352,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uSize",
+          "offset": 356,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uStopTime",
+          "offset": 360,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 364,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defines": {
+        "KIND": 4,
+        "TOON": 1,
+        "VARIANT": 1
+      },
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 4,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        2.220446049250313e-16,
+        -1,
+        0,
+        0,
+        1,
+        2.220446049250313e-16,
+        0,
+        0,
+        -1.38,
+        0,
+        1
+      ],
+      "name": "",
+      "render_order": 0,
+      "side": 2,
+      "transparent": true,
+      "uniform_block_size": 304,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uClipToGroup",
+          "offset": 128,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColor",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDetail",
+          "offset": 204,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uGroupToClip",
+          "offset": 208,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uImpact",
+          "offset": 272,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeEnd",
+          "offset": 276,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeOrigin",
+          "offset": 280,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeStage",
+          "offset": 284,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeStart",
+          "offset": 288,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uSize",
+          "offset": 292,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 296,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    }
+  ],
+  "id": "dust-devil"
+}
