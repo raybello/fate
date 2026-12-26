@@ -485,6 +485,8 @@ def main():
                               Vector((arm_x, w.y + towards_centre * sus["arm_length_m"], w.z)), root))
         anchors.append(anchor("ANCHOR_spring_" + k,
                               Vector((arm_x, w.y, w.z + sus["spring_rest_m"])), root))
+        # Hub end of the arm: the hub mounts here and the spring's lower end attaches.
+        anchors.append(anchor("ANCHOR_hub_" + k, Vector((arm_x, w.y, w.z)), root))
         if k.startswith("f"):
             anchors.append(anchor("ANCHOR_steer_" + k, Vector((arm_x, w.y, w.z)), root, x_up=True))
     front_y = wheels["fl"]["centre"].y
@@ -493,6 +495,12 @@ def main():
     internals = cfg["internals"]
     anchors.append(anchor("ANCHOR_engine", Vector(internals["engine"]), root))
     anchors.append(anchor("ANCHOR_trans", Vector(internals["trans"]), root))
+    anchors.append(anchor("ANCHOR_battery", Vector(internals["battery"]), root))
+    anchors.append(anchor("ANCHOR_chip", Vector(internals["chip"]), root))
+    # Fixed mounts for the panels, at each panel's node origin.
+    for name in ("panel_hood", "panel_roof", "panel_door_l", "panel_door_r",
+                 "panel_fender_fl", "panel_fender_fr"):
+        anchors.append(anchor("ANCHOR_" + name[6:], parts[name].location.copy(), root))
     anchors.append(anchor("ANCHOR_diff_f", Vector((0.0, front_y, axle_z)), root))
     anchors.append(anchor("ANCHOR_diff_r", Vector((0.0, rear_y, axle_z)), root))
     bed_y = (bed_ymin + bed_ymax) / 2

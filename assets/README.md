@@ -42,4 +42,4 @@ These follow conventions page 05:
 - `source/source_engine_vehicles.glb`: 17 textured vehicles, CC-BY-4.0, by
   Leafia dev. Cleared with attribution; see `CREDITS.md`.
 - `vehicles/pickup/pickup.glb`: the utility pickup from that pack, split into
-  16 part nodes with 12 hulls and 22 anchors, 3,219 triangles (FATE-95).
+  16 part nodes with 12 hulls and 34 anchors, 3,219 triangles (FATE-95).

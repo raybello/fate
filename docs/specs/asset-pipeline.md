@@ -20,9 +20,15 @@ and the checks it has to pass. To process another vehicle, see the
       hull. That leaves the 12-hull budget for the body, bed and panels.
     - **Hubs are generated.** The pack has no knuckles or brake discs, so the
       script adds a 16-sided disc (`hub_*`) just inboard of each wheel.
-    - **Extra anchors.** As well as Plane's list, the file has
-      `ANCHOR_spring_*` (the spring's top mount on the frame) and
-      `ANCHOR_steer_fl/fr` (the steering axis). FATE-23 needs both.
+    - **Extra anchors.** As well as Plane's list, the file has these anchors
+      for the FATE-22 assembler and FATE-23 suspension:
+      - `ANCHOR_spring_*`: the spring's top mount on the frame;
+      - `ANCHOR_hub_*`: the arm's hub end, where the hub mounts and the spring's
+        lower end attaches;
+      - `ANCHOR_steer_fl/fr`: the steering axis;
+      - `ANCHOR_battery` and `ANCHOR_chip`: mounts for the internals;
+      - `ANCHOR_hood`, `ANCHOR_roof`, `ANCHOR_door_l/r` and
+        `ANCHOR_fender_fl/fr`: the panel mounts, at each panel's origin.
     - **The utility bed is one `bed` part.** It has four hulls: floor, left
       box, right box and tailgate. The bumpers stay on `frame` and `bed`: in the
       source mesh they are joined to those parts.
@@ -163,7 +169,7 @@ It fails when:
 | Hulls | 12 | 12 |
 | Largest hull | 59 vertices | 64 |
 | Largest texture | 512 px | 2,048 px |
-| glb size | 0.39 MB | 8 MB |
+| glb size | 0.40 MB | 8 MB |
 
 ## 7. Reproducibility
 
