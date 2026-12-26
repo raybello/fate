@@ -319,6 +319,36 @@ pub struct ImpactBoostDef {
     pub probe_half_extents: (f32, f32, f32),
 }
 
+/// A box of a cargo area, in vehicle space.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CargoWallDef {
+    /// Name, for example `floor` or `tailgate`.
+    pub name: String,
+    /// Half-extents, m.
+    pub half: (f32, f32, f32),
+    /// Centre in vehicle space, m.
+    pub at: (f32, f32, f32),
+}
+
+/// Where a vehicle carries cargo (FATE-32): the part that holds it (the bed),
+/// the extra load surfaces that cargo rests on, and the tie-down anchors.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CargoAreaDef {
+    /// Id of the mounted part that carries the cargo, for example `bed.pickup_utility`.
+    pub part: String,
+    /// Load surfaces added to that part's body; they meet only cargo.
+    #[serde(default)]
+    pub walls: Vec<CargoWallDef>,
+    /// The load volume in vehicle space (centre, half-extents), m: where items
+    /// are placed, and outside which (plus a margin) they have fallen out.
+    pub volume: ((f32, f32, f32), (f32, f32, f32)),
+    /// Tie-down anchors on the cargo part (`ANCHOR_tie_*`) for straps.
+    #[serde(default)]
+    pub ties: Vec<String>,
+}
+
 /// A vehicle: a frame, the parts mounted on it, and extra links.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -367,6 +397,9 @@ pub struct VehicleDef {
     /// Suspension feel (FATE-107).
     #[serde(default)]
     pub suspension: Option<SuspensionDef>,
+    /// Cargo area (FATE-32).
+    #[serde(default)]
+    pub cargo: Option<CargoAreaDef>,
 }
 
 impl VehicleDef {

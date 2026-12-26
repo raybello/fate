@@ -21,6 +21,10 @@ bench_vehicles30_p99_ms = 8.0
 # Stand-in until FATE-13 lands (proposal, tunable): tight enough that a 5 ms
 # stall fails.
 smoke_pickup1_p99_ms = 2.0
+# Cargo (06b §11, FATE-32): how much 10 crates in the bed raise the p50 step
+# time over an empty bed on the same off-road drive, %, from
+# `cargo run --release -p fate-game --example cargo_bench`.
+cargo_overhead_pct = 10.0
 
 [world]
 # Median time to mesh one LOD 0 terrain chunk on one core (06b §6, FATE-27):

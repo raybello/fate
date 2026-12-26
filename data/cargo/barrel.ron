@@ -1,0 +1,2 @@
+// Standing steel barrel, 0.58 m across and 0.88 m tall, part full.
+(version: 1, id: "cargo.barrel", name: "Barrel", shape: Cylinder(half_h: 0.44, r: 0.29, lying: false), mass_kg: 60.0, friction: 0.5, restitution: 0.1)

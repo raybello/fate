@@ -15,6 +15,7 @@ file with a release build of `fate-sim-run` and diffs the hashes.
 | `smoke_pickup_art` | `smoke.pickup_art` | 1 | 1200 (FATE-22: the FATE-95 art pickup driving 200 m) |
 | `pickup_slalom` | `test.pickup.slalom` | 1 | 1800 (FATE-23: the art pickup through a slalom at about 50 km/h) |
 | `test_dig_drive` | `test.dig.drive` | 1 | 720 (format version 2: 70 terrain edits and every collider swap are recorded as events, FATE-29) |
+| `cargo_brake` | `test.cargo.brake` | 1 | 1200 (FATE-32: four loose crates in the art pickup's bed welding, then sliding into the headboard under full braking from 60 km/h) |
 
 **A changed hash fails CI and needs the owner's review.** If the change is
 intended, regenerate with

@@ -109,6 +109,8 @@ pub struct VehicleAssembly {
     pub wheels: [WheelRef; 4],
     /// Largest mass ratio across any joint.
     pub max_mass_ratio: f32,
+    /// The part that carries cargo, when the vehicle has a cargo area (FATE-32).
+    pub cargo_part: Option<usize>,
 }
 
 /// What [`detach`] returns: the part's new debris body, plus any parts that
@@ -709,6 +711,30 @@ pub fn assemble<W: PhysicsWorld + ?Sized>(
         });
     }
     let max_mass_ratio = b.joints.iter().map(|j| j.mass_ratio).fold(1.0, f32::max);
+    // Cargo area (FATE-32): load surfaces on the cargo part that meet only cargo.
+    let cargo_part = match &def.cargo {
+        Some(c) => {
+            let i = b
+                .parts
+                .iter()
+                .position(|p| p.part_id == c.part)
+                .ok_or_else(|| b.err(format!("cargo part {} is not mounted", c.part)))?;
+            let pose = b.parts[i].pose_vs;
+            for w in &c.walls {
+                let mut cd = ColliderDesc::new(Shape::Cuboid(Vec3::from(w.half)));
+                cd.offset = pose.rot.inverse() * (Vec3::from(w.at) - pose.pos);
+                cd.rot = pose.rot.inverse();
+                cd.friction = 1.0;
+                // Massless: the bed keeps its mass and inertia.
+                cd.density = 0.0;
+                cd.groups = CollisionGroups::new(groups::VEHICLE, groups::CARGO);
+                let h = b.world.add_collider(b.parts[i].body, &cd);
+                b.parts[i].colliders.push(h);
+            }
+            Some(i)
+        }
+        None => None,
+    };
     Ok(VehicleAssembly {
         id: def.id.clone(),
         root: b.parts[0].body,
@@ -716,6 +742,7 @@ pub fn assemble<W: PhysicsWorld + ?Sized>(
         joints: b.joints,
         wheels: [wheels[0], wheels[1], wheels[2], wheels[3]],
         max_mass_ratio,
+        cargo_part,
     })
 }
 

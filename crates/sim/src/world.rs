@@ -90,6 +90,12 @@ pub trait PhysicsWorld {
     /// progressive springs, bump stops and two-rate dampers stay implicit in
     /// the solver. Panics if `j` is not a live spring joint.
     fn set_spring(&mut self, j: JointHandle, rest: f32, stiffness: f32, damping: f32);
+    /// Removes a collider from its body; a dynamic body's mass distribution
+    /// is rebuilt from the colliders left (FATE-32 settle-weld).
+    fn remove_collider(&mut self, c: ColliderHandle);
+    /// Sets a dynamic body's mass, kg, keeping the mass distribution its
+    /// colliders give (FATE-32: a welded item's mass joins the bed).
+    fn set_body_mass(&mut self, b: BodyHandle, mass: f32);
     /// Sets extra solver iterations for the constraints touching `b` (ADR
     /// 0005). The game raises a vehicle's for a few ticks after an impact.
     /// Backends without the knob ignore it.

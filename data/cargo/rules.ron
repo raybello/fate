@@ -1,0 +1,29 @@
+// Cargo tuning (FATE-32, spec 06b §11). Every number is tunable; see
+// docs/architecture/sim.md "Cargo in the bed".
+(
+    version: 1,
+    // Settle-weld: an item moving slower than this relative to the bed, and
+    // turning slower than this, for this long, welds to the bed.
+    weld_lin_mps: 0.05,
+    weld_ang_rad_s: 0.1,
+    weld_settle_s: 0.5,
+    // A contact impulse on the item or the bed above this releases the weld, N·s.
+    release_impulse_ns: 400.0,
+    // The weld also lets go when the bed's apparent gravity presses the item
+    // down with under a quarter g (it is about to lift off over a bump), or
+    // tilts past atan(μ). The bed's acceleration is smoothed over this time
+    // constant first, so single-tick solver spikes do not count, s.
+    release_min_normal_g: 0.25,
+    accel_filter_s: 0.05,
+    // A velocity change of the vehicle in one tick above this (a crash) releases every weld, m/s.
+    release_delta_v_mps: 3.0,
+    // Straps: distance joints with this much slack, breaking above this impulse.
+    strap_slack_m: 0.05,
+    strap_break_impulse_ns: 3000.0,
+    // Stow cargo into the manifest after 30 s parked, or this far from the focus.
+    stow_parked_s: 30.0,
+    stow_far_m: 250.0,
+    parked_mps: 0.1,
+    // An item this far outside the cargo volume has fallen out, m.
+    fall_out_margin_m: 0.3,
+)

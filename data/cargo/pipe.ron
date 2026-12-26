@@ -1,0 +1,2 @@
+// Steel pipe, 1.8 m long, lying along the bed. Low friction: it slides early.
+(version: 1, id: "cargo.pipe", name: "Pipe", shape: Cylinder(half_h: 0.9, r: 0.08, lying: true), mass_kg: 25.0, friction: 0.4, restitution: 0.2)

@@ -283,6 +283,8 @@ pub struct VehicleEntry {
     pub anti_roll_rate: Vec<(usize, usize, f32)>,
     /// Each corner's spring compression at assembly (design ride height), m.
     pub ride_compression: [f32; 4],
+    /// Cargo in the bed (FATE-32), when the vehicle has a cargo area.
+    pub cargo: Option<crate::cargo::VehicleCargo>,
 }
 
 /// Assembles `def` at `at` into the app's physics world and spawns its entities.
@@ -310,6 +312,7 @@ pub fn spawn_vehicle(
     }
     let tires = wheel_tires(&assembly, def, lib);
     let steer_geometry = steer_geometry(&assembly);
+    let cargo = crate::cargo::VehicleCargo::new(&assembly, def.cargo.as_ref(), lib);
     let mut ride_compression = [0.0; 4];
     for (i, t) in tires.iter().enumerate() {
         if let Some((ji, rest, _)) = t.spring {
@@ -395,6 +398,7 @@ pub fn spawn_vehicle(
         steer_geometry,
         anti_roll_rate,
         ride_compression,
+        cargo,
     });
     Ok(v)
 }
@@ -1039,6 +1043,7 @@ pub fn install(app: &mut App) {
     app.world.insert_resource(TireModel(
         crate::content::tire_model().expect("embedded data/tire_model.ron"),
     ));
+    crate::cargo::install(app);
     app.fixed.add_systems(
         (
             (read_driver_input, apply_vehicle_controls)

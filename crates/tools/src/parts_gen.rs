@@ -2,6 +2,7 @@
 //! rendered from `data/parts/*.ron` and `data/vehicles/*.ron`.
 
 use std::fmt::Write as _;
+use std::fs;
 use std::path::Path;
 
 use fate_sim::vehicle::{
@@ -218,6 +219,124 @@ fn tire_charts(root: &Path, lib: &PartLibrary) -> Result<Vec<GeneratedFile>, Doc
     Ok(out)
 }
 
+/// Cargo prefabs and rules (FATE-32): `data/cargo/*.ron`.
+fn cargo_docs(root: &Path) -> Result<GeneratedFile, DocsGenError> {
+    use fate_sim::cargo::{CargoLibrary, CargoRules, CargoShape};
+    let dir = root.join("data/cargo");
+    let mut names: Vec<String> = fs::read_dir(&dir)
+        .map_err(|source| DocsGenError::Io {
+            path: dir.clone(),
+            source,
+        })?
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".ron"))
+        .collect();
+    names.sort();
+    let mut texts = Vec::new();
+    for n in &names {
+        let rel = format!("data/cargo/{n}");
+        let text = fs::read_to_string(root.join(&rel)).map_err(|source| DocsGenError::Io {
+            path: root.join(&rel),
+            source,
+        })?;
+        texts.push((rel.clone(), text));
+    }
+    let mut lib = CargoLibrary::default();
+    lib.add(
+        texts
+            .iter()
+            .filter(|(p, _)| !p.ends_with("rules.ron"))
+            .map(|(p, t)| (p.as_str(), t.as_str())),
+    )
+    .map_err(|e| err(&dir, e))?;
+    let (rp, rt) = texts
+        .iter()
+        .find(|(p, _)| p.ends_with("rules.ron"))
+        .ok_or_else(|| DocsGenError::Data {
+            path: dir.join("rules.ron"),
+            message: "missing".into(),
+        })?;
+    let r = CargoRules::parse(rt, rp).map_err(|e| err(&root.join(rp), e))?;
+    let mut t = String::from(BANNER);
+    t.push_str(
+        "<!-- Source: data/cargo/*.ron -->
+
+",
+    );
+    t.push_str("| Item | Name | Shape | Mass (kg) | μ | Slides past | Restitution |\n");
+    t.push_str("| --- | --- | --- | --- | --- | --- | --- |\n");
+    for d in lib.items.values() {
+        let shape = match d.shape {
+            CargoShape::Box((x, y, z)) => {
+                format!("box {:.2} × {:.2} × {:.2} m", 2.0 * x, 2.0 * y, 2.0 * z)
+            }
+            CargoShape::Cylinder { half_h, r, lying } => format!(
+                "cylinder ⌀ {:.2} × {:.2} m, {}",
+                2.0 * r,
+                2.0 * half_h,
+                if lying { "lying" } else { "standing" }
+            ),
+        };
+        let _ = writeln!(
+            t,
+            "| `{}` | {} | {} | {} | {} | {:.1}° | {} |",
+            d.id,
+            d.name,
+            shape,
+            d.mass_kg,
+            d.friction,
+            d.friction.atan().to_degrees(),
+            d.restitution
+        );
+    }
+    t.push_str("\n| Rule | Value |\n| --- | --- |\n");
+    let rows = [
+        (
+            "Weld when slower than",
+            format!(
+                "{} m/s and {} rad/s relative to the bed, for {} s",
+                r.weld_lin_mps, r.weld_ang_rad_s, r.weld_settle_s
+            ),
+        ),
+        (
+            "Release on a contact impulse over",
+            format!("{} N·s", r.release_impulse_ns),
+        ),
+        (
+            "Release when the normal load falls under",
+            format!("{} g", r.release_min_normal_g),
+        ),
+        ("Bed acceleration filter", format!("{} s", r.accel_filter_s)),
+        (
+            "Release every weld on a Δv per tick over",
+            format!("{} m/s", r.release_delta_v_mps),
+        ),
+        (
+            "Strap slack, break impulse",
+            format!("{} m, {} N·s", r.strap_slack_m, r.strap_break_impulse_ns),
+        ),
+        (
+            "Stow after parked, or farther than",
+            format!(
+                "{} s below {} m/s, {} m",
+                r.stow_parked_s, r.parked_mps, r.stow_far_m
+            ),
+        ),
+        (
+            "Fallen out beyond the load volume by",
+            format!("{} m", r.fall_out_margin_m),
+        ),
+    ];
+    for (k, v) in rows {
+        let _ = writeln!(t, "| {k} | {v} |");
+    }
+    Ok(GeneratedFile {
+        path: format!("{GENERATED_DIR}/cargo.md"),
+        contents: t,
+    })
+}
+
 /// Engine torque and power curves, gear ratio and differential tables (FATE-24).
 fn drivetrain_docs(lib: &PartLibrary) -> Vec<GeneratedFile> {
     use fate_sim::drivetrain::DiffKind;
@@ -374,6 +493,7 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let lib = PartLibrary::load_dir(root).map_err(|e| err(&root.join("data/parts"), e))?;
     let mut files = Vec::new();
     files.extend(drivetrain_docs(&lib));
+    files.push(cargo_docs(root)?);
     files.extend(tire_charts(root, &lib)?);
 
     let mut t = String::from(BANNER);
@@ -606,6 +726,20 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                     t,
                     "| Impact solver boost: extra iterations × ticks | {} × {} |",
                     b.iterations, b.ticks
+                );
+            }
+            if let Some(c) = &v.cargo {
+                let walls: Vec<&str> = c.walls.iter().map(|w| w.name.as_str()).collect();
+                let _ = writeln!(
+                    t,
+                    "| Cargo area (FATE-32): part, load surfaces, tie-downs | `{}`, {}, {} |",
+                    c.part,
+                    if walls.is_empty() {
+                        "none".to_string()
+                    } else {
+                        walls.join(", ")
+                    },
+                    c.ties.len()
                 );
             }
             if let Some(i) = &v.impact_break {

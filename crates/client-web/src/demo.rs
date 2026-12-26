@@ -271,6 +271,7 @@ impl Demo {
 
         let chase_scene = id.starts_with("smoke.pickup")
             || id.starts_with("test.pickup")
+            || id.starts_with("test.cargo")
             || id == "test.dig.drive";
         let game_terrain = terrain_view::GameTerrainView::new(r, &mut app);
         let late_material = Some(r.upload_material(&MaterialDesc {
@@ -297,6 +298,12 @@ impl Demo {
                     c.distance = 3.0;
                     c.height = 1.0;
                     c.side = 7.0;
+                }
+                if id.starts_with("test.cargo") {
+                    // Above and to the right, looking down into the bed.
+                    c.distance = 4.5;
+                    c.height = 4.0;
+                    c.side = 3.5;
                 }
                 if id == "test.pickup.turn_circle" {
                     // In front and above, to see both front wheels at full lock.
@@ -386,6 +393,41 @@ impl Demo {
             vfx: Default::default(),
             show_overlay: true,
         })
+    }
+
+    /// Debug action (FATE-32): drops the next cargo item (small crate, large
+    /// crate, pipe, barrel in turn) onto the lowest free spot in the first
+    /// vehicle's bed, strapped or loose.
+    pub fn load_cargo(&mut self, strapped: bool) {
+        const ITEMS: [&str; 4] = [
+            "cargo.crate_small",
+            "cargo.crate_large",
+            "cargo.pipe",
+            "cargo.barrel",
+        ];
+        let n = self
+            .app
+            .world
+            .get_resource::<fate_game::vehicle::Vehicles>()
+            .and_then(|v| {
+                v.0.first()?
+                    .cargo
+                    .as_ref()
+                    .map(|c| c.manifest.entries.len())
+            })
+            .unwrap_or(0);
+        if let Some(mut q) = self
+            .app
+            .world
+            .get_resource_mut::<fate_game::cargo::CargoQueue>()
+        {
+            q.0.push(fate_game::cargo::LoadCargo {
+                vehicle: 0,
+                item_id: ITEMS[n % ITEMS.len()].into(),
+                at: None,
+                strapped,
+            });
+        }
     }
 
     /// Switches between chase and orbit.

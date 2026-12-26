@@ -6,8 +6,8 @@
 | `arm.trailing_front` | Suspension | none (mass only) | 20 | 4 | 800 | 2 | 0 |
 | `arm.trailing_rear` | Suspension | none (mass only) | 20 | 4 | 800 | 1 | 0 |
 | `battery.lead_acid` | Battery | box 0.15×0.12×0.2 | 25 | 1 | 400 | 0 | 0 |
-| `bed.pickup_std` | Bed | compound | 90 | 1 | 1200 | 1 | 0 |
-| `bed.pickup_utility` | Bed | glb `bed`, 4 hulls | 215 | 1 | 1200 | 1 | 0 |
+| `bed.pickup_std` | Bed | compound | 90 | 1 | 1200 | 9 | 0 |
+| `bed.pickup_utility` | Bed | glb `bed`, 4 hulls | 215 | 1 | 1200 | 9 | 0 |
 | `chip.core` | CoreChip | box 0.08×0.03×0.08 | 12 | 1 | 500 | 0 | 0 |
 | `diff.locking` | Differential | box 0.2×0.15×0.15 | 40 | 1 | 900 | 0 | 0 |
 | `diff.lsd` | Differential | box 0.2×0.15×0.15 | 38 | 1 | 900 | 0 | 0 |

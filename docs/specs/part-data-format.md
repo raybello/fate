@@ -77,6 +77,17 @@ the checks. The code is `fate_sim::vehicle` (see
       `ANCHOR_steer_*`, and toe and camber turn the wheels mounted at the
       corners `fl`, `fr`, `rl` and `rr`. The FATE-95 node and anchor names
       are unchanged.
+    - **FATE-32:**
+      - `data/cargo/<item>.ron` cargo prefabs (`CargoDef`: shape, mass,
+        friction μ, restitution) and `data/cargo/rules.ron` (`CargoRules`);
+      - `VehicleDef::cargo` (`CargoAreaDef`): the cargo part, its extra load
+        surfaces, the load volume and the tie-down anchors;
+      - beds gain link-only `ANCHOR_tie_l1`…`l4` and `ANCHOR_tie_r1`…`r4`;
+      - `JointDesc::contacts` (default off) keeps contacts between jointed
+        bodies (straps), and `PhysicsWorld` gains `remove_collider` and
+        `set_body_mass`.
+
+      See [Cargo in the bed](../architecture/sim.md#cargo-in-the-bed-fate-32).
     - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup
       200 m. It uses a temporary wheel-motor drive with no tyre model, so the
       launch yaws the truck about 6° (18 m sideways over 224 m). FATE-23's

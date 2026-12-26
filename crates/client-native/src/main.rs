@@ -344,6 +344,14 @@ impl ApplicationHandler for Client {
                             r.demo.toggle_camera();
                         }
                     }
+                    // Debug (FATE-32): load a cargo item into the bed, L loose, K strapped.
+                    Key::Character(c)
+                        if c.eq_ignore_ascii_case("l") || c.eq_ignore_ascii_case("k") =>
+                    {
+                        if let Some(r) = self.run.as_mut() {
+                            r.demo.load_cargo(c.eq_ignore_ascii_case("k"));
+                        }
+                    }
                     Key::Character(c) if c.eq_ignore_ascii_case("p") => {
                         if let Some(s) = self.run.as_mut().and_then(|r| r.demo.showcase.as_mut()) {
                             s.flash_on = !s.flash_on;

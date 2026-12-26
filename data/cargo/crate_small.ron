@@ -1,0 +1,2 @@
+// Small wooden crate, 0.4 × 0.4 × 0.5 m. μ 0.6 on the bed: it slides past 31°.
+(version: 1, id: "cargo.crate_small", name: "Small crate", shape: Box((0.2, 0.2, 0.25)), mass_kg: 20.0, friction: 0.6, restitution: 0.1)

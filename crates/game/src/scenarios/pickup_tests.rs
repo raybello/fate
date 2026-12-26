@@ -260,7 +260,13 @@ fn record(
         .push(a.parts.iter().filter(|pt| pt.attached).count() as u32);
 }
 
-fn fixed_box(app: &mut App, half: Vec3, pos: Vec3, rot: Quat, surface: Surface) -> BodyHandle {
+pub(crate) fn fixed_box(
+    app: &mut App,
+    half: Vec3,
+    pos: Vec3,
+    rot: Quat,
+    surface: Surface,
+) -> BodyHandle {
     let shape = Shape::Cuboid(half);
     let body = {
         let mut p = app.world.resource_mut::<Physics>();
@@ -316,19 +322,42 @@ pub fn course_height(x: f32, d: f32) -> f32 {
 }
 
 /// The bump course: a 12 m asphalt heightfield road from 20 m behind the
-/// start to 900 m ahead, 0.1 m between rows, on a flat box 0.3 m lower.
+/// start to 900 m ahead (see [`heightfield_road`]).
 fn bump_course(app: &mut App) {
-    let (width, back, ahead) = (12.0_f32, 20.0_f32, 900.0_f32);
+    let fine = [
+        (HUMP_AT, HUMP_AT + HUMP.0),
+        (KERB.0, KERB.1),
+        (WASHBOARD.0, WASHBOARD.1),
+        (POTHOLES[0], POTHOLES[0] + POTHOLE.0),
+        (POTHOLES[1], POTHOLES[1] + POTHOLE.0),
+    ];
+    heightfield_road(app, course_height, &fine, 900.0, 10.0, Surface::Asphalt);
+}
+
+/// A 12 m heightfield road toward −Z, from 20 m behind the start to `ahead`
+/// m ahead, 0.1 m between rows and 0.25 m between columns, on a flat box
+/// 0.3 m lower. `height(x, d)` gives the height at `x` (right) and distance
+/// `d`. Clients draw no heightfields, so it also gets a render-only mesh with
+/// 0.1 m rows within `fine` stretches and `coarse` m rows elsewhere.
+pub(crate) fn heightfield_road(
+    app: &mut App,
+    height: fn(f32, f32) -> f32,
+    fine: &[(f32, f32)],
+    ahead: f32,
+    coarse: f32,
+    surface: Surface,
+) {
+    let (width, back) = (12.0_f32, 20.0_f32);
     let len = back + ahead;
     let rows = (len / 0.1).round() as u32 + 1;
-    let cols = (width / 0.25).round() as u32 + 1; // 0.25 m between columns
+    let cols = (width / 0.25).round() as u32 + 1;
     let mut heights = Vec::with_capacity((rows * cols) as usize);
     for r in 0..rows {
         // Row 0 is at local z = −len/2, the far end (distance `ahead`).
         let z = -ahead + len * r as f32 / (rows - 1) as f32;
         for c in 0..cols {
             let x = -0.5 * width + width * c as f32 / (cols - 1) as f32;
-            heights.push(course_height(x, -z));
+            heights.push(height(x, -z));
         }
     }
     let shape = Shape::HeightField {
@@ -344,7 +373,7 @@ fn bump_course(app: &mut App) {
             pos: Vec3::new(0.0, 0.0, 0.5 * (back - ahead)),
             ..Default::default()
         });
-        let mut c = ColliderDesc::new(shape.clone());
+        let mut c = ColliderDesc::new(shape);
         c.friction = 1.0;
         c.groups = CollisionGroups::new(groups::TERRAIN, groups::ALL);
         p.world.add_collider(g, &c);
@@ -353,22 +382,13 @@ fn bump_course(app: &mut App) {
     app.world
         .resource_mut::<GroundSurfaces>()
         .by_body
-        .insert(body, Surface::Asphalt);
-    // Render-only mesh (clients draw no heightfields): fine rows around the
-    // features, 10 m rows between them.
-    let fine = [
-        (HUMP_AT, HUMP_AT + HUMP.0),
-        (KERB.0, KERB.1),
-        (WASHBOARD.0, WASHBOARD.1),
-        (POTHOLES[0], POTHOLES[0] + POTHOLE.0),
-        (POTHOLES[1], POTHOLES[1] + POTHOLE.0),
-    ];
+        .insert(body, surface);
     let mut ds = Vec::new();
     let mut d = -back;
     while d <= ahead {
         ds.push(d);
         let near = fine.iter().any(|&(a, b)| d >= a - 0.5 && d < b + 0.5);
-        let step = if near { 0.1 } else { 10.0 };
+        let step = if near { 0.1 } else { coarse };
         // Land exactly on the start of the next fine stretch.
         let next = fine
             .iter()
@@ -382,7 +402,7 @@ fn bump_course(app: &mut App) {
     for &d in &ds {
         for c in 0..cols {
             let x = -0.5 * width + width * c as f32 / (cols - 1) as f32;
-            verts.push(Vec3::new(x, course_height(x, d), -d - origin_z));
+            verts.push(Vec3::new(x, height(x, d), -d - origin_z));
         }
     }
     let mut idx = Vec::new();
@@ -393,7 +413,6 @@ fn bump_course(app: &mut App) {
             idx.push([a + 1, b, b + 1]);
         }
     }
-    let _ = shape;
     let _ = physics::track(
         app,
         body,
@@ -405,7 +424,7 @@ fn bump_course(app: &mut App) {
         Vec3::new(100.0, 0.5, 700.0),
         Vec3::new(0.0, -0.8, -650.0),
         Quat::IDENTITY,
-        Surface::Asphalt,
+        surface,
     );
 }
 
