@@ -1569,6 +1569,8 @@
       
         
       
+        
+      
     
     
     
@@ -1722,6 +1724,34 @@
     
   
     Replay format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../specs/physics-benchmark/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physics benchmark
   
 
     
@@ -2476,6 +2506,8 @@ older run.</p>
   setup --&gt; native["native&lt;br/&gt;ubuntu, windows;&lt;br/&gt;macos builds + tests"]
   wasm --&gt; size["wasm-size.sh&lt;br/&gt;gzip size in summary"]
   wasm --&gt; art[("artefact&lt;br/&gt;fate-client-web, 7 days")]
+  setup --&gt; pbench["physics-bench&lt;br/&gt;linux + wasm32 hashes"]
+  pbench --&gt; part[("artefact&lt;br/&gt;physics-bench, 30 days")]
   golden["golden&lt;br/&gt;replay tests/golden, diff hashes"]
   wasm --&gt; perf["perf&lt;br/&gt;step time, RSS, wasm gz, docs build&lt;br/&gt;vs perf-budgets.toml"]</code></pre>
 <p>The jobs run in parallel. A green run looks like this:</p>
@@ -2508,6 +2540,11 @@ older run.</p>
 <td><code>native</code></td>
 <td>ubuntu, macos, windows</td>
 <td>Release build of <code>fate-client-native</code>, <code>fate-server-activity</code> and <code>fate-server-world</code>. On macOS it also runs <code>cargo test --workspace</code>, so only one macOS runner is needed per run</td>
+</tr>
+<tr>
+<td><code>physics-bench</code></td>
+<td>ubuntu</td>
+<td>Runs <code>bench.vehicles30</code> (3,600 ticks) natively and as wasm32-wasip1 under Node, and checks both against <code>crates/sim/benches/vehicles30.hashes</code>. Uploads the JSON reports as the <code>physics-bench</code> artefact (kept 30 days). Timing is not gated here; see <a href="../../specs/physics-benchmark/">Physics benchmark</a></td>
 </tr>
 <tr>
 <td><code>golden</code></td>

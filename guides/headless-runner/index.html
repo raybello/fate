@@ -1569,6 +1569,8 @@
       
         
       
+        
+      
     
     
     
@@ -1722,6 +1724,34 @@
     
   
     Replay format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../specs/physics-benchmark/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physics benchmark
   
 
     
@@ -2128,6 +2158,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#benchvehicles30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bench.vehicles30
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2392,6 +2433,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#benchvehicles30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        bench.vehicles30
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2478,8 +2530,8 @@ error.</p>
 </tr>
 <tr>
 <td><code>bench.vehicles30</code></td>
-<td>—</td>
-<td>FATE-13 benchmark scene. <strong>TODO:</strong> registered once FATE-13 merges, and then added to the golden set</td>
+<td>3600</td>
+<td>FATE-13 physics benchmark: 30 jointed 25-body pickups (30 players), 300 cargo boxes, 512 m terrain and 20 ramps. Each pickup re-rolls throttle (0.6–1.0) and steering every 2 s and brakes hard for 1 s every 10 s. Golden replay: the first 600 ticks. See <a href="../../specs/physics-benchmark/">Physics benchmark</a></td>
 </tr>
 </tbody>
 </table>
@@ -2543,6 +2595,20 @@ drive torque from 400 to 401 N·m gives:</p>
 </code></pre></div>
 <p>The job also writes a table to the run summary. Run it locally with
 <code>scripts/ci/golden.sh</code>.</p>
+<h2 id="benchvehicles30"><code>bench.vehicles30</code><a class="headerlink" href="#benchvehicles30" title="Permanent link">&para;</a></h2>
+<p>The FATE-13 physics benchmark is a registered scenario: 30 pickups, one player
+each (30 input frames per tick), 300 cargo boxes and the 512 m terrain. The scene
+code lives in <code>fate_sim::bench</code>; the scenario wraps it.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>cargo<span class="w"> </span>run<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>fate-tools<span class="w"> </span>--bin<span class="w"> </span>fate-sim-run<span class="w"> </span>--<span class="w"> </span>--scenario<span class="w"> </span>bench.vehicles30<span class="w"> </span>--report<span class="w"> </span>text
+</code></pre></div>
+<p>For step-time percentiles, stability probes, the 160 km/h impact test and the
+JSON report behind the charts, use the benchmark's own runner:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>cargo<span class="w"> </span>run<span class="w"> </span>-p<span class="w"> </span>fate-sim<span class="w"> </span>--release<span class="w"> </span>--example<span class="w"> </span>vehicles30<span class="w"> </span>--<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span>--out<span class="w"> </span>bench-results/rapier-macos-aarch64.json<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span>--check<span class="w"> </span>crates/sim/benches/vehicles30.hashes
+</code></pre></div>
+<p>Both apply the same quantised inputs, so they produce the same state hashes. See
+<a href="../../specs/physics-benchmark/">Physics benchmark</a>.</p>
 
 
 

@@ -1069,6 +1069,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#benchmark-scenes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Benchmark scenes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#adding-an-engine" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1693,6 +1704,8 @@
       
         
       
+        
+      
     
     
     
@@ -1846,6 +1859,34 @@
     
   
     Replay format
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../specs/physics-benchmark/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Physics benchmark
   
 
     
@@ -2411,6 +2452,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#benchmark-scenes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Benchmark scenes
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#adding-an-engine" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2481,7 +2533,6 @@ today and on Jolt in FATE-14.</p>
     +body_state(BodyHandle) BodyState
     +set_body_state(BodyHandle, &amp;BodyState)
     +step(&amp;StepConfig, &amp;mut Vec~PhysicsEvent~)
-    +update_queries()
     +raycast(origin, dir, max, QueryFilter) Option~RayHit~
     +shape_cast(&amp;Shape, pos, rot, dir, max, QueryFilter) Option~ShapeHit~
     +snapshot() Vec~u8~
@@ -2677,20 +2728,30 @@ tick (cheaper) and breaks are checked once per tick. FATE-13 benchmarks both.</p
 <p>Forces from <code>apply_force_at</code> and <code>apply_torque</code> act on every substep of the next
 tick and are then cleared. Contact events are opt-in per collider
 (<code>contact_event_impulse</code>), since reporting every contact is expensive.</p>
-<p>Scene queries read the structures from the last step. After adding bodies or
-calling <code>set_body_state</code>, call <code>update_queries</code> before querying in the same tick.</p>
+<p>Scene queries see the world as of the last step: bodies added or moved with
+<code>set_body_state</code> show up in queries after the next step. (An earlier
+<code>update_queries</code> that refreshed them in place was removed in FATE-13. Rapier's
+<code>detect_collisions</code> handles the pending body changes without the island manager,
+so bodies created before it were never simulated.)</p>
 <h3 id="determinism">Determinism<a class="headerlink" href="#determinism" title="Permanent link">&para;</a></h3>
 <ul>
 <li>Rapier runs with <code>enhanced-determinism</code> (it forces <code>libm</code> for transcendental
   functions so results do not depend on the platform's maths library), from the
   single workspace pin.</li>
+<li>Code in <code>fate-sim</code> never calls <code>std</code>'s transcendental functions (<code>sin</code>,
+  <code>cos</code>, <code>atan2</code>, ...): those come from the platform maths library and differ
+  between macOS, Linux and wasm. Use the <code>libm</code> crate instead. The workspace
+  turns on glam's <code>libm</code> feature for the same reason, so quaternion
+  constructors agree too. FATE-13 found this: the benchmark terrain used
+  <code>f32::sin</code>, and macOS and wasm32 diverged before tick 60. <code>sqrt</code>, <code>+</code>, <code>*</code> and
+  <code>/</code> are IEEE-exact and safe.</li>
 <li>Handles live in insertion-ordered <code>Vec</code>s; there is no <code>HashMap</code> or <code>HashSet</code>
   anywhere in the crate. Breakable joints are checked and removed in handle order,
   and forced bodies are cleared in first-use order.</li>
 <li><code>state_hash</code> is xxh3-64 over the little-endian bit patterns of every live
   body's handle, position, rotation and velocities, in handle order
-  (<code>fate_sim::hash::StateHasher</code>). It will forward to <code>fate_core::hash</code> once
-  FATE-11 lands, with the same algorithm.</li>
+  (<code>fate_sim::hash::StateHasher</code>, which feeds <code>fate_core::hash::StateHasher</code>).</li>
+<li>Benchmark and test randomness comes from <code>fate_core::rng::stream(seed, id)</code>.</li>
 <li><code>snapshot</code> serialises the whole rapier <code>PhysicsWorld</code> (bodies, colliders,
   joints, broad and narrow phase, solver caches) plus the wrapper's handle tables
   with bincode 2. Restoring reproduces the hash exactly and keeps stepping
@@ -2702,6 +2763,13 @@ holds under its threshold and breaks above it, contact events, snapshot and
 restore, two runs with identical hashes, ray and shape casts, body removal and
 inertia scaling. Cross-platform hashes (macOS, Linux, wasm32) are checked by the
 FATE-13 benchmark.</p>
+<h3 id="benchmark-scenes">Benchmark scenes<a class="headerlink" href="#benchmark-scenes" title="Permanent link">&para;</a></h3>
+<p><code>fate_sim::bench</code> builds scenario <code>bench.vehicles30</code> (spec 06a §4) through the
+trait only: <code>bench::vehicles30(&amp;mut world, &amp;SceneParams::default())</code>, plus
+<code>build_pickup</code> for the 25-body pickup and <code>high_speed_impact</code> for the 160 km/h
+test. <code>Scene::drive</code> applies the seeded scripted inputs and <code>Scene::probe</code> runs
+the stability checks. Results and method are in
+<a href="../../specs/physics-benchmark/">the physics benchmark spec</a>.</p>
 <h3 id="adding-an-engine">Adding an engine<a class="headerlink" href="#adding-an-engine" title="Permanent link">&para;</a></h3>
 <ol>
 <li>Add an optional dependency and a feature (for example <code>jolt</code>) to
