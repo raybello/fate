@@ -65,7 +65,8 @@ not allow, or if a headless crate reaches `render`, `audio` or `ui`. Each crate
 also lists its internal dependencies in an `INTERNAL_DEPS` constant.
 
 `fate-sim` landed in FATE-12, which added the `world → sim`, `game → sim` and
-`net → sim` edges. See [sim.md](sim.md) for the physics wrapper.
+`net → sim` edges. See [sim](sim.md) for the physics wrapper, and
+[Client and server split](client-server.md) for what runs where.
 
 ## Shared conventions
 

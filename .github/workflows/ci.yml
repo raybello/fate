@@ -32,6 +32,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo clippy (wasm32 client)
         run: cargo clippy -p fate-client-web --target wasm32-unknown-unknown -- -D warnings
+      - name: Reference docs are fresh (fate-tools docs-gen --check)
+        run: cargo run -p fate-tools -- docs-gen --check
 
   test:
     name: test (${{ matrix.os }})

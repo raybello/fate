@@ -40,6 +40,16 @@ cargo test --workspace
 cargo build -p fate-client-web --target wasm32-unknown-unknown
 ```
 
+## Docs
+
+The docs site builds with MkDocs; see [Writing docs](writing-docs.md).
+Reference tables are generated from `data/*.ron`:
+
+```sh
+cargo run -p fate-tools -- docs-gen          # regenerate docs/reference/generated/
+cargo run -p fate-tools -- docs-gen --check  # what CI runs
+```
+
 ## Disk
 
 A full debug build of the skeleton is a few hundred MB; the budget is 3 GB.

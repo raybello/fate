@@ -1,6 +1,7 @@
 # Fate
 
 [![CI](https://github.com/raybello/fate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/raybello/fate/actions/workflows/ci.yml)
+[![Docs](https://github.com/raybello/fate/actions/workflows/docs.yml/badge.svg?branch=main)](https://raybello.github.io/fate/)
 
 Fate is an open-world game about building, driving and wrecking alien vehicles,
 written in Rust. One codebase compiles to WebAssembly for browsers and natively
@@ -33,6 +34,6 @@ See [docs/guides/building.md](docs/guides/building.md) for the full guide and
 
 ## Links
 
-- Docs: <https://raybello.github.io/fate/> (from FATE-10)
+- Docs: <https://raybello.github.io/fate/> (source in `docs/`, see [Writing docs](docs/guides/writing-docs.md))
 - Architecture: [docs/architecture/overview.md](docs/architecture/overview.md)
 - Planning: the FATE project in Plane

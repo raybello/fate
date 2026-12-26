@@ -1,0 +1,58 @@
+// Rarity tiers. Proposal from Plane spec 07a §3; every number is tunable.
+// Source of truth for docs/reference/rarity.md: run `cargo run -p fate-tools -- docs-gen`
+// after editing, and commit the regenerated files under docs/reference/generated/.
+(
+    version: 1,
+    tiers: [
+        (
+            tier: Common,
+            random_perk_columns: 0,
+            fixed_perks: 1,
+            options_per_column: 1,
+            double_options_from_top_activities: false,
+            tuning_levels: 0,
+            typical_source: "Scavenging, starter kit",
+            generic_drop_weight: 60,
+        ),
+        (
+            tier: Uncommon,
+            random_perk_columns: 1,
+            fixed_perks: 0,
+            options_per_column: 1,
+            double_options_from_top_activities: false,
+            tuning_levels: 2,
+            typical_source: "Solo PVE, delivery jobs",
+            generic_drop_weight: 28,
+        ),
+        (
+            tier: Rare,
+            random_perk_columns: 2,
+            fixed_perks: 0,
+            options_per_column: 1,
+            double_options_from_top_activities: false,
+            tuning_levels: 5,
+            typical_source: "Open-world missions, early group activities",
+            generic_drop_weight: 10,
+        ),
+        (
+            tier: Legendary,
+            random_perk_columns: 4,
+            fixed_perks: 0,
+            options_per_column: 1,
+            double_options_from_top_activities: true,
+            tuning_levels: 10,
+            typical_source: "Group activities, PVP, story, crafting",
+            generic_drop_weight: 2,
+        ),
+        (
+            tier: Exotic,
+            random_perk_columns: 2,
+            fixed_perks: 1,
+            options_per_column: 1,
+            double_options_from_top_activities: false,
+            tuning_levels: 10,
+            typical_source: "Story finales, bosses, rare world events (named sources only)",
+            generic_drop_weight: 0,
+        ),
+    ],
+)

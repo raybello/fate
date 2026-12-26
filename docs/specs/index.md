@@ -1,0 +1,14 @@
+# Specs
+
+Detailed specs mirror the Plane spec pages. Plane owns planning; once a
+feature lands, the repo page is canonical, and any difference from Plane is
+listed at the top of the page so the lead can update Plane.
+
+| Page | Plane source | Covers |
+| --- | --- | --- |
+| [Technical conventions](conventions.md) | 05 · Technical conventions | Workspace, units, time, determinism, data, replays, CI, docs |
+| [Phase 0](phase0.md) | 06a · Spec: Phase 0 | FATE-8 to FATE-21: workspace, core, physics wrapper and benchmark, runner, renderer bootstrap, threads, precision, CI, docs |
+| [Phase 1](phase1.md) | 06b · Spec: Phase 1 | FATE-22 to FATE-40: parts and assembly, drivetrain, tires, terrain, damage, cargo, stats, crafting, Mission 1 |
+
+Phase 2 (07a) and Phase 3 (07b) are added when their phases start. Their
+proposed numbers already feed the [Reference](../reference/README.md) pages.

@@ -22,16 +22,23 @@ flowchart LR
 
 The jobs run in parallel. A green run looks like this:
 
-![A green CI run with every job passing and golden and perf skipped](images/ci-green-run.png)
+![A green CI run with every job passing and golden and perf skipped](../assets/img/ci-green-run.png)
 
 | Job | Runners | What it does |
 | --- | --- | --- |
-| `lint` | ubuntu | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and clippy on the wasm32 client |
+| `lint` | ubuntu | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, clippy on the wasm32 client, and `fate-tools docs-gen --check` (reference pages must match `data/*.ron`) |
 | `test` | ubuntu, macos | `cargo test --workspace`, including the dependency-rule test in `fate-tools` |
 | `wasm` | ubuntu | Builds `fate-client-web` for `wasm32-unknown-unknown` with the `wasm-release` profile, runs `wasm-bindgen --target web`, reports the gzip size and uploads `dist/web` as the `fate-client-web` artefact (kept 7 days) |
 | `native` | ubuntu, macos, windows | Release build of `fate-client-native`, `fate-server-activity` and `fate-server-world` |
 | `golden` | ubuntu | Placeholder, skipped. FATE-16 turns it on to replay `tests/golden/` and diff state hashes |
 | `perf` | ubuntu | Placeholder, skipped. FATE-20 turns it on to compare the bench smoke run with `perf-budgets.toml` |
+
+A second workflow, `.github/workflows/docs.yml`, builds the site with
+`mkdocs build --strict` on every PR and push (`docs build`; any warning,
+including a broken link, fails it). On push to `main` it then runs
+`mkdocs gh-deploy --force` to publish the `gh-pages` branch to
+<https://raybello.github.io/fate/> (`docs deploy`). The docs toolchain is
+pinned in `docs/requirements.txt`.
 
 The target is 15 minutes or less for a whole run with a warm cache.
 
@@ -56,6 +63,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p fate-client-web --target wasm32-unknown-unknown -- -D warnings
 cargo test --workspace
+cargo run -p fate-tools -- docs-gen --check
+mkdocs build --strict
 cargo wasm                       # wasm-release build of the browser client
 scripts/ci/wasm-size.sh target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm
 cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world
@@ -82,6 +91,6 @@ with a rule for `main`:
 - Require these status checks to pass: `lint`, `test (ubuntu-latest)`,
   `test (macos-latest)`, `wasm`, `native (ubuntu-latest)`,
   `native (macos-latest)` and `native (windows-latest)`. Add `golden` and
-  `perf` when they stop being placeholders, and the docs build after FATE-10.
+  `perf` when they stop being placeholders, and `docs build`.
 - Require branches to be up to date before merging.
 - Do not allow force pushes to `main`.
