@@ -137,6 +137,7 @@ nav:
       - Technical conventions: specs/conventions.md
       - Phase 0: specs/phase0.md
       - Phase 1: specs/phase1.md
+      - Replay format: specs/replay-format.md
   - ADRs:
       - adr/index.md
       - 0000 Template: adr/0000-template.md

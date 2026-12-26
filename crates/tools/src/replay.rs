@@ -1,0 +1,437 @@
+//! `.fatereplay` format, version 1 (spec 06a §6; full layout in
+//! `docs/specs/replay-format.md`).
+//!
+//! The file is one zstd frame (level 9) wrapping:
+//!
+//! ```text
+//! b"FATEREPL"                 8 bytes
+//! u16 LE format version       = 1
+//! u16 LE header length        bytes of the bincode header that follows
+//! header (bincode, standard)  build_hash [u8; 20], seed u64, scenario String,
+//!                             tick_rate u16, start_tick u32, player_count u8
+//! u32 LE frame count
+//! frames (bincode, standard)  per frame: tick delta (varint u32), then
+//!                             player_count × InputFrame
+//! ```
+//!
+//! Frames are sparse: one is written only when some player's input changes,
+//! and inputs hold until the next frame. The writer always writes a frame at
+//! the last tick, so the final frame's tick marks the end of the recording.
+
+use std::io::Read;
+
+use bincode::config::{Configuration, standard};
+use fate_core::InputFrame;
+use serde::{Deserialize, Serialize};
+
+/// File magic.
+pub const MAGIC: &[u8; 8] = b"FATEREPL";
+/// Current format version.
+pub const VERSION: u16 = 1;
+/// zstd level used when writing.
+pub const ZSTD_LEVEL: i32 = 9;
+
+fn cfg() -> Configuration {
+    standard()
+}
+
+/// Errors reading or writing a replay.
+#[derive(Debug, thiserror::Error)]
+pub enum ReplayError {
+    /// zstd or I/O failure.
+    #[error("replay I/O: {0}")]
+    Io(#[from] std::io::Error),
+    /// The decompressed data does not start with `FATEREPL`.
+    #[error("not a .fatereplay file (bad magic)")]
+    BadMagic,
+    /// The file was written by a different format version.
+    #[error("unsupported replay format version {found} (this build reads version {VERSION})")]
+    Version {
+        /// Version found in the file.
+        found: u16,
+    },
+    /// The data ended early or a field did not decode.
+    #[error("corrupt replay: {0}")]
+    Corrupt(String),
+}
+
+/// Replay header.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Header {
+    /// Git commit of the build that recorded it.
+    pub build_hash: [u8; 20],
+    /// World seed.
+    pub seed: u64,
+    /// Scenario id, for example `smoke.pickup1`.
+    pub scenario: String,
+    /// Ticks per second (60).
+    pub tick_rate: u16,
+    /// First tick of the recording.
+    pub start_tick: u32,
+    /// Players per frame.
+    pub player_count: u8,
+}
+
+/// One frame: the tick it takes effect and every player's input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Frame {
+    /// Absolute tick (relative to `start_tick`).
+    pub tick: u32,
+    /// One input per player.
+    pub inputs: Vec<InputFrame>,
+}
+
+/// A decoded replay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replay {
+    /// Header.
+    pub header: Header,
+    /// Frames in ascending tick order.
+    pub frames: Vec<Frame>,
+}
+
+impl Replay {
+    /// Ticks covered: the last frame's tick plus one, or 0 if empty.
+    pub fn ticks(&self) -> u32 {
+        self.frames.last().map_or(0, |f| f.tick + 1)
+    }
+
+    /// Inputs in effect at `tick`, for a player count from the header.
+    /// Before the first frame every input is neutral.
+    pub fn inputs_at(&self, tick: u32) -> Vec<InputFrame> {
+        let idx = self.frames.partition_point(|f| f.tick <= tick);
+        match idx {
+            0 => vec![InputFrame::default(); usize::from(self.header.player_count)],
+            i => self.frames[i - 1].inputs.clone(),
+        }
+    }
+
+    /// Encodes and compresses.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, ReplayError> {
+        let enc = |e: bincode::error::EncodeError| ReplayError::Corrupt(e.to_string());
+        let header = bincode::serde::encode_to_vec(&self.header, cfg()).map_err(enc)?;
+        let header_len = u16::try_from(header.len())
+            .map_err(|_| ReplayError::Corrupt("header longer than 64 KiB".into()))?;
+        let frame_count = u32::try_from(self.frames.len())
+            .map_err(|_| ReplayError::Corrupt("too many frames".into()))?;
+
+        let mut raw = Vec::with_capacity(64 + self.frames.len() * 8);
+        raw.extend_from_slice(MAGIC);
+        raw.extend_from_slice(&VERSION.to_le_bytes());
+        raw.extend_from_slice(&header_len.to_le_bytes());
+        raw.extend_from_slice(&header);
+        raw.extend_from_slice(&frame_count.to_le_bytes());
+        let mut prev = 0u32;
+        for f in &self.frames {
+            if f.tick < prev || f.inputs.len() != usize::from(self.header.player_count) {
+                return Err(ReplayError::Corrupt(format!(
+                    "bad frame at tick {}",
+                    f.tick
+                )));
+            }
+            raw.extend(bincode::encode_to_vec(f.tick - prev, cfg()).map_err(enc)?);
+            for i in &f.inputs {
+                raw.extend(bincode::serde::encode_to_vec(i, cfg()).map_err(enc)?);
+            }
+            prev = f.tick;
+        }
+        Ok(zstd::encode_all(raw.as_slice(), ZSTD_LEVEL)?)
+    }
+
+    /// Decompresses and decodes, checking magic and version.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, ReplayError> {
+        let mut raw = Vec::new();
+        zstd::Decoder::new(bytes)?.read_to_end(&mut raw)?;
+        let short = || ReplayError::Corrupt("unexpected end of data".into());
+        if raw.len() < 12 || &raw[..8] != MAGIC {
+            return Err(ReplayError::BadMagic);
+        }
+        let version = u16::from_le_bytes([raw[8], raw[9]]);
+        if version != VERSION {
+            return Err(ReplayError::Version { found: version });
+        }
+        let header_len = usize::from(u16::from_le_bytes([raw[10], raw[11]]));
+        let mut pos = 12;
+        let header_bytes = raw.get(pos..pos + header_len).ok_or_else(short)?;
+        let dec = |e: bincode::error::DecodeError| ReplayError::Corrupt(e.to_string());
+        let (header, _): (Header, usize) =
+            bincode::serde::decode_from_slice(header_bytes, cfg()).map_err(dec)?;
+        pos += header_len;
+        let count_bytes = raw.get(pos..pos + 4).ok_or_else(short)?;
+        let count = u32::from_le_bytes([
+            count_bytes[0],
+            count_bytes[1],
+            count_bytes[2],
+            count_bytes[3],
+        ]);
+        pos += 4;
+
+        let mut frames = Vec::with_capacity(count as usize);
+        let mut tick = 0u32;
+        for _ in 0..count {
+            let (delta, n): (u32, usize) =
+                bincode::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                    .map_err(dec)?;
+            pos += n;
+            tick = tick
+                .checked_add(delta)
+                .ok_or_else(|| ReplayError::Corrupt("tick overflow".into()))?;
+            let mut inputs = Vec::with_capacity(usize::from(header.player_count));
+            for _ in 0..header.player_count {
+                let (i, n): (InputFrame, usize) =
+                    bincode::serde::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                        .map_err(dec)?;
+                pos += n;
+                inputs.push(i);
+            }
+            frames.push(Frame { tick, inputs });
+        }
+        if pos != raw.len() {
+            return Err(ReplayError::Corrupt(format!(
+                "{} trailing bytes",
+                raw.len() - pos
+            )));
+        }
+        Ok(Self { header, frames })
+    }
+}
+
+/// Builds a sparse replay tick by tick.
+#[derive(Debug)]
+pub struct Recorder {
+    replay: Replay,
+    last: Option<Vec<InputFrame>>,
+    last_tick: Option<u32>,
+}
+
+impl Recorder {
+    /// Starts a recording with this header.
+    pub fn new(header: Header) -> Self {
+        Self {
+            replay: Replay {
+                header,
+                frames: Vec::new(),
+            },
+            last: None,
+            last_tick: None,
+        }
+    }
+
+    /// Records the inputs used at `tick`. Ticks must be fed in order.
+    pub fn record(&mut self, tick: u32, inputs: &[InputFrame]) {
+        if self.last.as_deref() != Some(inputs) {
+            self.replay.frames.push(Frame {
+                tick,
+                inputs: inputs.to_vec(),
+            });
+            self.last = Some(inputs.to_vec());
+        }
+        self.last_tick = Some(tick);
+    }
+
+    /// Finishes the recording, adding the end-marker frame at the last tick.
+    pub fn finish(mut self) -> Replay {
+        if let (Some(t), Some(last)) = (self.last_tick, self.last.clone())
+            && self.replay.frames.last().map(|f| f.tick) != Some(t)
+        {
+            self.replay.frames.push(Frame {
+                tick: t,
+                inputs: last,
+            });
+        }
+        self.replay
+    }
+}
+
+/// One line of a `.hashes` file.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct HashLine {
+    /// Completed ticks when the hash was taken.
+    pub tick: u32,
+    /// State hash.
+    pub hash: u64,
+}
+
+/// Formats hash lines as `tick hex64`, one per line.
+pub fn format_hashes(lines: &[HashLine]) -> String {
+    lines
+        .iter()
+        .map(|l| format!("{} {:016x}\n", l.tick, l.hash))
+        .collect()
+}
+
+/// Parses a `.hashes` file. Blank lines and `#` comments are ignored.
+pub fn parse_hashes(text: &str) -> Result<Vec<HashLine>, String> {
+    text.lines()
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .map(|(n, l)| {
+            let mut it = l.split_whitespace();
+            let tick = it.next().and_then(|t| t.parse().ok());
+            let hash = it.next().and_then(|h| u64::from_str_radix(h, 16).ok());
+            match (tick, hash, it.next()) {
+                (Some(tick), Some(hash), None) => Ok(HashLine { tick, hash }),
+                _ => Err(format!("line {}: expected `tick hex64`, got {l:?}", n + 1)),
+            }
+        })
+        .collect()
+}
+
+/// The first line where `actual` differs from `expected`, as
+/// `(tick, expected, actual)`; `None` means they match. A missing line on
+/// either side counts as a difference.
+pub fn first_divergence(
+    expected: &[HashLine],
+    actual: &[HashLine],
+) -> Option<(u32, Option<u64>, Option<u64>)> {
+    let n = expected.len().max(actual.len());
+    (0..n).find_map(|i| {
+        let (e, a) = (expected.get(i), actual.get(i));
+        if e == a {
+            return None;
+        }
+        let tick = e.or(a).map_or(0, |l| l.tick);
+        Some((tick, e.map(|l| l.hash), a.map(|l| l.hash)))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn header() -> Header {
+        Header {
+            build_hash: [7; 20],
+            seed: 42,
+            scenario: "smoke.pickup1".into(),
+            tick_rate: 60,
+            start_tick: 0,
+            player_count: 2,
+        }
+    }
+
+    fn frame(throttle: i8, steer: i8) -> Vec<InputFrame> {
+        vec![
+            InputFrame {
+                throttle,
+                steer,
+                ..Default::default()
+            },
+            InputFrame {
+                brake: 200,
+                aim_yaw: -1234,
+                ..Default::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn round_trip() {
+        let mut r = Recorder::new(header());
+        for t in 0..600 {
+            let throttle = if t < 300 { 100 } else { -20 };
+            r.record(t, &frame(throttle, (t / 120) as i8));
+        }
+        let replay = r.finish();
+        assert_eq!(replay.ticks(), 600);
+        assert!(
+            replay.frames.len() < 12,
+            "sparse: {} frames",
+            replay.frames.len()
+        );
+        let bytes = replay.to_bytes().unwrap();
+        let back = Replay::from_bytes(&bytes).unwrap();
+        assert_eq!(back, replay);
+        assert_eq!(back.inputs_at(299)[0].throttle, 100);
+        assert_eq!(back.inputs_at(300)[0].throttle, -20);
+        assert_eq!(back.inputs_at(599)[1].aim_yaw, -1234);
+    }
+
+    #[test]
+    fn version_mismatch_is_an_error() {
+        let replay = Replay {
+            header: header(),
+            frames: vec![],
+        };
+        let mut raw = Vec::new();
+        zstd::Decoder::new(replay.to_bytes().unwrap().as_slice())
+            .unwrap()
+            .read_to_end(&mut raw)
+            .unwrap();
+        raw[8..10].copy_from_slice(&2u16.to_le_bytes());
+        let bytes = zstd::encode_all(raw.as_slice(), 1).unwrap();
+        match Replay::from_bytes(&bytes) {
+            Err(ReplayError::Version { found: 2 }) => {}
+            other => panic!("expected version error, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn bad_magic_and_truncation_are_errors() {
+        let bad = zstd::encode_all(&b"NOTAREPLAYFILE"[..], 1).unwrap();
+        assert!(matches!(
+            Replay::from_bytes(&bad),
+            Err(ReplayError::BadMagic)
+        ));
+        let mut r = Recorder::new(header());
+        r.record(0, &frame(1, 1));
+        let mut raw = Vec::new();
+        zstd::Decoder::new(r.finish().to_bytes().unwrap().as_slice())
+            .unwrap()
+            .read_to_end(&mut raw)
+            .unwrap();
+        raw.truncate(raw.len() - 3);
+        let bytes = zstd::encode_all(raw.as_slice(), 1).unwrap();
+        assert!(matches!(
+            Replay::from_bytes(&bytes),
+            Err(ReplayError::Corrupt(_))
+        ));
+    }
+
+    #[test]
+    fn hashes_parse_format_and_diverge() {
+        let a = vec![
+            HashLine { tick: 60, hash: 1 },
+            HashLine {
+                tick: 120,
+                hash: 0xdead,
+            },
+        ];
+        let text = format_hashes(&a);
+        assert_eq!(text, "60 0000000000000001\n120 000000000000dead\n");
+        assert_eq!(parse_hashes(&text).unwrap(), a);
+        let mut b = a.clone();
+        assert_eq!(first_divergence(&a, &b), None);
+        b[1].hash = 5;
+        assert_eq!(first_divergence(&a, &b), Some((120, Some(0xdead), Some(5))));
+        assert!(parse_hashes("60 xyz").is_err());
+    }
+
+    #[test]
+    fn ten_minute_replay_fits_budget() {
+        // Budget (FATE-16): a 10-minute replay is under 200 KB compressed.
+        // Worst-ish case: one player whose input changes every 6 ticks.
+        let mut h = header();
+        h.player_count = 1;
+        let mut r = Recorder::new(h);
+        let mut rng = fate_core::rng::stream(9, fate_core::rng::SCENARIO);
+        use fate_core::rng::Rng;
+        let mut cur = InputFrame::default();
+        for t in 0..36_000u32 {
+            if t % 6 == 0 {
+                let x = rng.next_u64();
+                cur = InputFrame {
+                    throttle: (x & 0xff) as i8,
+                    steer: ((x >> 8) & 0xff) as i8,
+                    brake: if x & (1 << 20) != 0 { 255 } else { 0 },
+                    buttons: ((x >> 24) & 0x3) as u32,
+                    aim_yaw: (x >> 32) as i16,
+                    aim_pitch: (x >> 48) as i16 / 4,
+                };
+            }
+            r.record(t, std::slice::from_ref(&cur));
+        }
+        let bytes = r.finish().to_bytes().unwrap();
+        assert!(bytes.len() < 200 * 1024, "{} bytes", bytes.len());
+    }
+}

@@ -1,0 +1,63 @@
+//! Scenario registry for `fate-sim-run`.
+//!
+//! A scenario builds a world into an [`App`] and scripts its inputs. Scenario
+//! code must stay bit-deterministic across platforms: draw randomness only
+//! from `fate_core::rng`, and avoid transcendental functions (`sin`, `cos`,
+//! `sqrt` of computed values), whose results can differ between libms. Use
+//! exact constants for rotations instead.
+
+use fate_core::{App, InputFrame, Tick};
+
+mod drop;
+mod pickup;
+
+pub use drop::SmokeDrop;
+pub use pickup::SmokePickup1;
+
+/// A runnable scenario.
+pub trait Scenario {
+    /// Stable id, for example `smoke.drop`. Recorded in replays.
+    fn id(&self) -> &'static str;
+    /// One line for `--list`.
+    fn description(&self) -> &'static str;
+    /// Ticks run when `--ticks` is not given.
+    fn default_ticks(&self) -> u32;
+    /// Players per input frame.
+    fn players(&self) -> u8 {
+        1
+    }
+    /// Builds the world for `seed` into `app`.
+    fn build(&mut self, app: &mut App, seed: u64);
+    /// Scripted inputs for `tick`, one per player. Only used when not
+    /// playing back a replay.
+    fn inputs(&mut self, tick: Tick) -> Vec<InputFrame>;
+}
+
+type Factory = fn() -> Box<dyn Scenario>;
+
+/// Every registered scenario: id, description and factory.
+pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
+    let all: [Factory; 2] = [|| Box::new(SmokeDrop), || Box::new(SmokePickup1::default())];
+    // TODO(FATE-13): register `bench.vehicles30` once the benchmark scene lands,
+    // and add it to tests/golden/.
+    all.iter()
+        .map(|f| {
+            let s = f();
+            (s.id(), s.description(), *f)
+        })
+        .collect()
+}
+
+/// A new scenario by id.
+pub fn make(id: &str) -> Option<Box<dyn Scenario>> {
+    registry()
+        .into_iter()
+        .find(|(sid, _, _)| *sid == id)
+        .map(|(_, _, f)| f())
+}
+
+/// A uniform `f32` in `[lo, hi)` from 24 random bits. Exact on every platform.
+pub(crate) fn uniform(bits: u64, lo: f32, hi: f32) -> f32 {
+    let unit = (bits >> 40) as f32 / (1u32 << 24) as f32;
+    lo + (hi - lo) * unit
+}

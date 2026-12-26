@@ -1,10 +1,24 @@
 # tests/golden/
 
-Golden replays for determinism checks (spec 06a §6). Each `<name>.fatereplay`
-sits next to `<name>.hashes`, a text file with one `tick hex64` line every 60
-ticks. The CI `golden` job replays each file and diffs the hashes.
+Golden replays for determinism checks (spec 06a §6, FATE-16). Each
+`<name>.fatereplay` sits next to `<name>.hashes`, with one `tick hex64` line
+every 60 ticks. The CI `golden` job (`scripts/ci/golden.sh`) replays each
+file with a release build of `fate-sim-run` and diffs the hashes.
 
-A changed hash fails CI. Regenerating hashes needs the owner's review: add the
-`needs-owner` label to the Plane item and say so in the PR body.
+| File | Scenario | Seed | Ticks |
+| --- | --- | --- | --- |
+| `smoke_drop` | `smoke.drop` | 1 | 600 |
+| `smoke_pickup1` | `smoke.pickup1` | 1 | 1200 |
+
+TODO(FATE-13): add `bench_vehicles30` once the benchmark scene is registered.
+
+**A changed hash fails CI and needs the owner's review.** If the change is
+intended, regenerate with
+
+```sh
+fate-sim-run --replay tests/golden/<name>.fatereplay --write-hashes
+```
+
+and add the `needs-owner` label to the Plane item and the PR body.
 
 `*.fatereplay` files are ignored everywhere else in the repo.

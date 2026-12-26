@@ -103,11 +103,16 @@ jobs:
 
   golden:
     name: golden
-    # Placeholder: enabled by FATE-16 once tests/golden/ has replays.
-    if: false
     runs-on: ubuntu-latest
     steps:
-      - run: echo "golden replays arrive in FATE-16"
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: golden
+      - name: Build fate-sim-run (release)
+        run: cargo build --release -p fate-tools --bin fate-sim-run
+      - name: Replay tests/golden and compare hashes
+        run: scripts/ci/golden.sh target/release/fate-sim-run
 
   perf:
     name: perf

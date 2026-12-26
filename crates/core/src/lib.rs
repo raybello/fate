@@ -11,6 +11,7 @@
 
 pub mod app;
 pub mod hash;
+pub mod input;
 pub mod rng;
 pub mod time;
 pub mod transform;
@@ -18,6 +19,7 @@ pub mod transform;
 pub use app::{
     App, FixedMain, FixedPostUpdate, FixedPreUpdate, FixedUpdate, Frame, FrameTime, TickStart,
 };
+pub use input::{CurrentInputs, InputFrame};
 pub use time::{DT, DT_F64, FixedStep, MAX_STEPS_PER_FRAME, TICK_HZ, Tick};
 pub use transform::{PrevTransform, Transform, interp};
 
