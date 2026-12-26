@@ -393,7 +393,7 @@ configuration for both, 3,600 ticks, seed 1.
 | Wheel tunnelling | 0 | 0 | 0 |
 | 160 km/h into a 1 m step | pass; fastest body 50.5 m/s, drift up to 48 cm | pass; fastest body 45.6 m/s, drift up to 3 cm | no blow-up |
 | Determinism, macOS arm64 ×2 | identical | identical | identical |
-| Determinism, Linux x86_64 (CI) | identical (`physics-bench`) | checked by `physics-bench-jolt` against `vehicles30-jolt.hashes` | identical |
+| Determinism, Linux x86_64 (CI) | identical (`physics-bench`) | identical: `physics-bench-jolt` matched all 60 checkpoints of `vehicles30-jolt.hashes` ([CI run](https://github.com/raybello/fate/actions/runs/51944793695)) | identical |
 | wasm32 build for the browser client | yes; identical hashes | **no** (see below) | yes |
 | Cold build of the backend | rapier3d is part of the normal build | +22.6 s wall (83 s CPU) for Jolt's C++ | – |
 | Binary size (runner) | 3.2 MB | 5.1 MB (+1.9 MB) | – |
@@ -444,7 +444,7 @@ Routes, and their cost:
 ### Determinism
 
 - **macOS:** two runs on macOS arm64 give identical hashes at all 60 checkpoints. `vehicles30-jolt.hashes` holds them.
-- **Linux:** the optional `physics-bench-jolt` CI job checks Linux x86_64 against that file on every PR, using Jolt's cross-platform-deterministic mode.
+- **Linux:** the optional `physics-bench-jolt` CI job checks Linux x86_64 against that file on every PR. Its first run matched all 60 checkpoints, so Jolt's cross-platform-deterministic mode holds between arm64 and x86_64 for this scene.
 - **Hash values:** Jolt's hashes differ from Rapier's, as expected for a different engine. Each engine is checked only against its own golden file.
 
 ## Reproducing
