@@ -21,6 +21,7 @@ Files:
 - `lighting.ron`: time-of-day lighting presets, `noon` and `dusk` (FATE-30).
 - `materials_items.ron`: crafting materials held in the inventory, with grams per unit and the voxel each is mined from (FATE-34).
 - `loot/salvage_*.ron`: salvage loot tables for wrecks, ruins and the gas station (FATE-34).
+- `possession.ron` and `possessables/`: possession range, hold time and targeting, and each possessable's kind, verbs, control time and cooldown (FATE-36).
 - `stats.ron`: the 0–100 stat ranges and estimator constants (FATE-33). See `docs/specs/vehicle-stats.md`.
 - `recipes/`: one crafting recipe per file (FATE-35). See `docs/specs/recipes.md`.
 - `crafting.ron`: the workbench radius and the repair fraction (FATE-35).

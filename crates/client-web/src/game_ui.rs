@@ -244,7 +244,20 @@ impl GameUi {
             return Some(InputFrame::default());
         }
         let d = DriveIntent::from_actions(&a, forward_mps);
-        Some(drive_frame(&d))
+        let mut f = drive_frame(&d);
+        // Possession (FATE-36): Possess is held to jump; Weapon 1 and 2 are a
+        // possessed machine's two verbs (lift / lower, pump on / off).
+        let held = |x: Action| a.value.get(&x).copied().unwrap_or(0.0) > 0.5;
+        if held(Action::Possess) {
+            f.buttons |= fate_game::possess::BUTTON_POSSESS;
+        }
+        if held(Action::Weapon1) {
+            f.buttons |= fate_game::possess::BUTTON_VERB_A;
+        }
+        if held(Action::Weapon2) {
+            f.buttons |= fate_game::possess::BUTTON_VERB_B;
+        }
+        Some(f)
     }
 
     fn apply_settings(&mut self, s: Settings) {
@@ -268,16 +281,17 @@ impl GameUi {
             let a = self.input.actions();
             let held = a.hold_progress(Action::Possess, self.settings.hold_time);
             if held > 0.0 {
+                let (target, cooldown) = demo.possession_target();
                 self.hud.prompt = Some(hud::Prompt {
                     verb: "Possess".into(),
-                    target: "No machine in range".into(),
+                    target: target.unwrap_or_else(|| "No machine in range".into()),
                     button: if self.input.using_pad {
                         "Y".into()
                     } else {
                         "F".into()
                     },
                     progress: held,
-                    cooldown: 0.0,
+                    cooldown,
                 });
             }
         }

@@ -1,0 +1,10 @@
+// A derelict turret (FATE-36 stub; turrets arrive in Phase 2): it can be
+// possessed and rotated, but has no weapon yet.
+(
+    version: 1,
+    id: "possess.turret",
+    kind: Machine,
+    verbs: [Rotate],
+    duration_s: 20.0,
+    cooldown_s: 30.0,
+)

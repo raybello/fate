@@ -37,6 +37,14 @@ pub enum VfxKind {
     TyreDust,
     /// Ends the looping effects attached to `attach`.
     Stop,
+    /// Possession charging while Possess is held: the host draws in power
+    /// (looping, at the host; FATE-36).
+    PossessSiphon,
+    /// Possession transfer: a spark leaves the host towards the target;
+    /// `normal` points at the target and `intensity` is the distance / range.
+    PossessSpark,
+    /// Possession arrival: a gate opens at the new host.
+    PossessGate,
 }
 
 impl VfxKind {
@@ -44,7 +52,12 @@ impl VfxKind {
     pub fn looping(self) -> bool {
         matches!(
             self,
-            Self::RadiatorSteam | Self::EngineSmoke | Self::Fire | Self::Wreck | Self::TyreDust
+            Self::RadiatorSteam
+                | Self::EngineSmoke
+                | Self::Fire
+                | Self::Wreck
+                | Self::TyreDust
+                | Self::PossessSiphon
         )
     }
 }

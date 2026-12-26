@@ -1,0 +1,14 @@
+// Possession rules (FATE-36, spec 06b §16). Every number is tunable.
+(
+    version: 1,
+    // Targets within this distance of the host, with line of sight.
+    range_m: 15.0,
+    // Hold Possess this long to transfer.
+    hold_s: 1.0,
+    // Camera transition after a transfer (the client eases over it).
+    camera_transition_s: 0.6,
+    // Target score = distance / range + angle_weight x angle / pi; lowest wins.
+    angle_weight: 1.0,
+    // Line of sight: rays start this far above the host's origin, m.
+    eye_height_m: 1.2,
+)

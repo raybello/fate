@@ -1,0 +1,10 @@
+// Any vehicle (FATE-36): full, permanent control. The vehicle left behind
+// parks with the handbrake on.
+(
+    version: 1,
+    id: "possess.vehicle",
+    kind: Vehicle,
+    verbs: [Drive],
+    duration_s: 0.0,
+    cooldown_s: 0.0,
+)
