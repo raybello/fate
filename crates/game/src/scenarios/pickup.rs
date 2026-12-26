@@ -64,6 +64,7 @@ impl Scenario for SmokePickup1 {
     fn build(&mut self, app: &mut App, seed: u64) {
         self.seed = seed;
         physics::install(app);
+        let mut seen = Vec::new();
         let wheels = {
             let mut p = app.world.resource_mut::<Physics>();
             let w = &mut p.world;
@@ -75,6 +76,7 @@ impl Scenario for SmokePickup1 {
             let mut g = ColliderDesc::new(Shape::Cuboid(Vec3::new(400.0, 0.5, 400.0)));
             g.friction = 1.0;
             w.add_collider(ground, &g);
+            seen.push((ground, BodyKind::Fixed, vec![(g.shape, Isometry::IDENTITY)]));
 
             let frame_pos = Vec3::new(0.0, 0.85, 0.0);
             let frame = w.add_body(&BodyDesc {
@@ -82,10 +84,13 @@ impl Scenario for SmokePickup1 {
                 mass: Some(700.0),
                 ..Default::default()
             });
-            w.add_collider(
+            let chassis = Shape::Cuboid(Vec3::new(0.9, 0.25, 2.6));
+            w.add_collider(frame, &ColliderDesc::new(chassis.clone()));
+            seen.push((
                 frame,
-                &ColliderDesc::new(Shape::Cuboid(Vec3::new(0.9, 0.25, 2.6))),
-            );
+                BodyKind::Dynamic,
+                vec![(chassis, Isometry::IDENTITY)],
+            ));
 
             // Cylinders are Y-aligned; turn them 90° about Z so they spin on X.
             let on_x = Quat::from_xyzw(0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2);
@@ -108,6 +113,17 @@ impl Scenario for SmokePickup1 {
                 c.rot = on_x;
                 c.friction = 1.0;
                 w.add_collider(wheel, &c);
+                seen.push((
+                    wheel,
+                    BodyKind::Dynamic,
+                    vec![(
+                        c.shape,
+                        Isometry {
+                            pos: Vec3::ZERO,
+                            rot: on_x,
+                        },
+                    )],
+                ));
                 let mut j = JointDesc::new(
                     frame,
                     wheel,
@@ -126,6 +142,9 @@ impl Scenario for SmokePickup1 {
             }
             joints
         };
+        for (b, kind, shapes) in seen {
+            physics::track(app, b, kind, shapes);
+        }
         app.world.insert_resource(Wheels(wheels));
         app.world.init_resource::<CurrentInputs>();
         app.fixed

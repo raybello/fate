@@ -43,6 +43,9 @@ rapier3d = { version = "0.36", default-features = false, features = ["dim3", "f3
 # Rendering and windowing
 wgpu = "31"
 winit = "0.30"
+bytemuck = { version = "1", features = ["derive"] }
+pollster = "0.4"
+png = "0.18"
 
 # Serialisation
 serde = { version = "1", features = ["derive"] }
@@ -71,6 +74,7 @@ cargo_metadata = "0.23"
 wasm-bindgen = "=0.2.131"
 wasm-bindgen-test = "0.3"
 web-sys = "0.3"
+wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 console_error_panic_hook = "0.1"
 tracing-wasm = "0.2"

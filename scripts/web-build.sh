@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Builds the browser client into dist/web (FATE-17):
+#   1. cargo build -p fate-client-web for wasm32 (wasm-release profile);
+#   2. wasm-bindgen --target web, with the CLI version Cargo.lock pins;
+#   3. wasm-opt -Oz when it is installed (optional);
+#   4. copies crates/client-web/web/index.html.
+#
+# Usage: scripts/web-build.sh [--dev]
+#   --dev     use the faster `release` profile instead of wasm-release
+#   env OUT=dir           output directory (default dist/web)
+#   env WASM_BINDGEN=path wasm-bindgen CLI to use (default: the one on PATH)
+#
+# Serve the result with scripts/devserve.py, which sends the COOP/COEP
+# headers that cross-origin isolation (and wasm threads, FATE-18) need.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+out=${OUT:-dist/web}
+profile=wasm-release
+[ "${1:-}" = "--dev" ] && profile=release
+
+want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print; exit }' Cargo.lock)
+wb=${WASM_BINDGEN:-wasm-bindgen}
+have=$("$wb" --version 2>/dev/null | awk '{print $2}') || true
+if [ "$have" != "$want" ]; then
+  echo "error: wasm-bindgen CLI is '${have:-missing}', Cargo.lock pins $want." >&2
+  echo "Install the shared one with: cargo install wasm-bindgen-cli --version $want --locked" >&2
+  echo "or point WASM_BINDGEN at a matching binary." >&2
+  exit 1
+fi
+
+cargo build -p fate-client-web --target wasm32-unknown-unknown --profile "$profile"
+mkdir -p "$out"
+"$wb" --target web --no-typescript --out-dir "$out" \
+  "target/wasm32-unknown-unknown/$profile/fate_client_web.wasm"
+
+wasm="$out/fate_client_web_bg.wasm"
+if command -v wasm-opt >/dev/null 2>&1; then
+  wasm-opt -Oz --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int \
+    --enable-sign-ext --enable-mutable-globals "$wasm" -o "$wasm.opt" && mv "$wasm.opt" "$wasm"
+else
+  echo "note: wasm-opt not found; skipping (optional)"
+fi
+cp crates/client-web/web/index.html "$out/"
+
+raw=$(wc -c <"$wasm" | tr -d ' ')
+gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')
+printf 'built %s: wasm %.2f MB, %.2f MB gzip\n' "$out" \
+  "$(echo "$raw / 1048576" | bc -l)" "$(echo "$gz / 1048576" | bc -l)"

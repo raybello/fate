@@ -1,7 +1,11 @@
 //! Fate game rules: vehicles, parts, damage, perks, loot and missions.
 //!
-//! This crate is a skeleton from FATE-8. See `docs/architecture/overview.md`
-//! for where it sits in the dependency graph.
+//! Today it holds the minimal ECS glue to the physics world ([`physics`]) and
+//! the scripted scenes ([`scenarios`]) shared by the headless runner and the
+//! clients. See `docs/architecture/game.md`.
+
+pub mod physics;
+pub mod scenarios;
 
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

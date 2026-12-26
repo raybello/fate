@@ -16,12 +16,27 @@ workspace = true
 
 [dependencies]
 fate-core.workspace = true
+fate-sim.workspace = true
 fate-world.workspace = true
 fate-game.workspace = true
 fate-net.workspace = true
 fate-render.workspace = true
 fate-audio.workspace = true
 fate-ui.workspace = true
+bevy_ecs.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+js-sys.workspace = true
+console_error_panic_hook.workspace = true
+tracing-wasm.workspace = true
+web-sys = { workspace = true, features = [
+    "Document",
+    "Element",
+    "HtmlCanvasElement",
+    "Location",
+    "Performance",
+    "UrlSearchParams",
+    "Window",
+] }

@@ -10,10 +10,12 @@ pub fn version() -> String {
 
 pub mod docs_gen;
 pub mod perf;
-pub mod physics;
 pub mod replay;
 pub mod runner;
-pub mod scenarios;
+
+/// The physics glue and scenarios live in `fate-game` so the clients can
+/// draw the same scenes; they are re-exported here for the runner.
+pub use fate_game::{physics, scenarios};
 
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

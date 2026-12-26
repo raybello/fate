@@ -1,7 +1,11 @@
 //! Fate world: chunked terrain, world streaming and the floating origin.
 //!
-//! This crate is a skeleton from FATE-8. See `docs/architecture/overview.md`
-//! for where it sits in the dependency graph.
+//! Today it holds [`mesh::MeshData`], the triangle mesh type the renderer
+//! uploads and terrain meshing will produce, with builders for primitive
+//! shapes. See `docs/architecture/world.md`.
+
+pub mod mesh;
+pub use mesh::MeshData;
 
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

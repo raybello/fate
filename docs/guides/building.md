@@ -26,6 +26,8 @@ cargo wasm   # alias for: build -p fate-client-web --target wasm32-unknown-unkno
 ```
 
 The `wasm-release` profile optimises for size (`opt-level = "s"`, full LTO).
+`scripts/web-build.sh` runs that build, then wasm-bindgen and (if installed)
+wasm-opt, into `dist/web`; see [Running web and native](running-web-and-native.md).
 `.cargo/config.toml` turns on SIMD128 for wasm32. Threads (`+atomics`) need
 nightly and are decided in FATE-18.
 

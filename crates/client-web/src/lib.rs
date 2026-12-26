@@ -1,23 +1,155 @@
 //! Fate browser client, compiled to `wasm32-unknown-unknown` and loaded through
 //! wasm-bindgen.
 //!
-//! This crate is a skeleton from FATE-8. It builds as a `cdylib` for the browser
-//! and as an `rlib` so native tests can link it.
+//! Phase 0 (FATE-17): `start(canvas_id)` creates a renderer on the canvas
+//! (WebGPU when the browser has it, WebGL2 otherwise), builds a scenario from
+//! `fate-game` and runs it from a `requestAnimationFrame` loop. URL flags:
+//!
+//! - `?backend=webgl2` forces the WebGL2 fallback on a WebGPU browser;
+//! - `?scene=smoke.drop` picks another scenario, `?seed=N` its seed.
+//!
+//! It builds as a `cdylib` for the browser and as an `rlib` so native tests
+//! can link it. `scripts/web-build.sh` produces `dist/web`.
+
+pub mod demo;
 
 /// The client's version string, for the loading screen and bug reports.
 pub fn version() -> String {
     format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
 }
 
+/// Options read from the page URL's query string.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UrlOptions {
+    /// Force WebGL2 (`backend=webgl2`).
+    pub force_webgl2: bool,
+    /// Scenario id (`scene=`).
+    pub scene: String,
+    /// World seed (`seed=`).
+    pub seed: u64,
+}
+
+impl UrlOptions {
+    /// Parses `?a=b&c=d` pairs; unknown keys are ignored.
+    pub fn parse(query: &str) -> Self {
+        let mut o = Self {
+            force_webgl2: false,
+            scene: "smoke.pickup1".into(),
+            seed: 1,
+        };
+        for pair in query.trim_start_matches('?').split('&') {
+            let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+            match k {
+                "backend" => o.force_webgl2 = v.eq_ignore_ascii_case("webgl2"),
+                "scene" if !v.is_empty() => o.scene = v.to_string(),
+                "seed" => o.seed = v.parse().unwrap_or(1),
+                _ => {}
+            }
+        }
+        o
+    }
+}
+
 /// Browser entry points.
 #[cfg(target_arch = "wasm32")]
 mod web {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use fate_render::{BackendPreference, RenderConfig, Renderer, SurfaceTarget};
+    use wasm_bindgen::JsCast;
     use wasm_bindgen::prelude::*;
+
+    use super::UrlOptions;
+    use crate::demo::Demo;
 
     /// Returns the client version to JavaScript.
     #[wasm_bindgen(js_name = version)]
     pub fn js_version() -> String {
         super::version()
+    }
+
+    fn err(e: impl std::fmt::Display) -> JsValue {
+        JsValue::from_str(&e.to_string())
+    }
+
+    fn drawable(canvas: &web_sys::HtmlCanvasElement, dpr: f64) -> (u32, u32) {
+        let w = (f64::from(canvas.client_width()) * dpr).round().max(1.0) as u32;
+        let h = (f64::from(canvas.client_height()) * dpr).round().max(1.0) as u32;
+        (w, h)
+    }
+
+    /// Starts the client on the canvas with id `canvas_id`. Resolves once the
+    /// renderer is up and the frame loop is running; the canvas then carries
+    /// `data-backend` (`WebGPU` or `WebGL2`) for tests and screenshots.
+    #[wasm_bindgen]
+    pub async fn start(canvas_id: String) -> Result<(), JsValue> {
+        console_error_panic_hook::set_once();
+        let _ = tracing_wasm::try_set_as_global_default();
+        let window = web_sys::window().ok_or("no window")?;
+        let document = window.document().ok_or("no document")?;
+        let canvas: web_sys::HtmlCanvasElement = document
+            .get_element_by_id(&canvas_id)
+            .ok_or_else(|| err(format!("no element #{canvas_id}")))?
+            .dyn_into()?;
+        let opts = UrlOptions::parse(&window.location().search()?);
+        let isolated = js_sys::Reflect::get(&window, &"crossOriginIsolated".into())
+            .map(|v| v.is_truthy())
+            .unwrap_or(false);
+
+        let dpr = window.device_pixel_ratio();
+        let (w, h) = drawable(&canvas, dpr);
+        canvas.set_width(w);
+        canvas.set_height(h);
+        let mut cfg = RenderConfig::new(w, h);
+        if opts.force_webgl2 {
+            cfg.backend = BackendPreference::Gl;
+        }
+        let mut renderer = Renderer::new(SurfaceTarget::Canvas(canvas.clone()), cfg)
+            .await
+            .map_err(err)?;
+        let demo = Demo::new(&mut renderer, &opts.scene, opts.seed).map_err(err)?;
+        canvas.set_attribute("data-backend", renderer.backend().name())?;
+        let status = format!("WEB  ISOLATED {}", if isolated { "YES" } else { "NO" });
+
+        struct Loop {
+            renderer: Renderer,
+            demo: Demo,
+            last: Option<f64>,
+        }
+        let state = Rc::new(RefCell::new(Loop {
+            renderer,
+            demo,
+            last: None,
+        }));
+        /// The rAF callback, shared so it can schedule itself again.
+        type FrameCallback = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
+        let cb: FrameCallback = Rc::new(RefCell::new(None));
+        let next = cb.clone();
+        let win = window.clone();
+        *cb.borrow_mut() = Some(Closure::new(move |now_ms: f64| {
+            {
+                let mut s = state.borrow_mut();
+                let s = &mut *s;
+                let dt = s.last.map_or(fate_core::DT_F64, |t| (now_ms - t) / 1e3);
+                s.last = Some(now_ms);
+                let (w, h) = drawable(&canvas, win.device_pixel_ratio());
+                if (w, h) != s.renderer.size() {
+                    canvas.set_width(w);
+                    canvas.set_height(h);
+                    s.renderer.resize(w, h);
+                }
+                let frame = s.demo.frame(&mut s.renderer, dt, &status);
+                s.renderer.end_frame(frame);
+            }
+            if let Some(f) = next.borrow().as_ref() {
+                let _ = win.request_animation_frame(f.as_ref().unchecked_ref());
+            }
+        }));
+        if let Some(f) = cb.borrow().as_ref() {
+            window.request_animation_frame(f.as_ref().unchecked_ref())?;
+        }
+        Ok(())
     }
 }
 
@@ -28,6 +160,7 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 /// dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
 pub const INTERNAL_DEPS: &[&str] = &[
     fate_core::CRATE_NAME,
+    fate_sim::CRATE_NAME,
     fate_world::CRATE_NAME,
     fate_game::CRATE_NAME,
     fate_net::CRATE_NAME,
@@ -43,5 +176,15 @@ mod tests {
     #[test]
     fn version_names_the_package() {
         assert!(version().starts_with("fate-client-web "));
+    }
+
+    #[test]
+    fn url_flags_parse() {
+        let d = UrlOptions::parse("");
+        assert!(!d.force_webgl2);
+        assert_eq!(d.scene, "smoke.pickup1");
+        let o = UrlOptions::parse("?backend=webgl2&scene=smoke.drop&seed=9&x");
+        assert!(o.force_webgl2);
+        assert_eq!((o.scene.as_str(), o.seed), ("smoke.drop", 9));
     }
 }
