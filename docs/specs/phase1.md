@@ -42,14 +42,21 @@
         above 20 m/s on Rapier.
       - *CCD* is a tyre-file flag, off by default: switching it on above
         30 m/s needs a trait change.
-      - *Straight test:* 100 km/h comes in 8.4 s on the temporary wheel drive.
-        FATE-24 re-checks it with the stock inline-4. Centred-wheel driver
-        aids (yaw damping and heading hold) keep drift at 0.006 m over 500 m.
+      - *Straight test:* 100 km/h comes in 8.0 s on the temporary wheel drive.
+        FATE-24 re-checks it with the stock inline-4. Since FATE-25 the
+        tyres' self-aligning torque, a 3 cm caster trail and a soft centred
+        steering hold keep drift at 0.18 m over 500 m. FATE-23's driver aids
+        are removed.
       - *Crash:* panels break by an impact rule (a frame contact over
         3,000 N·s breaks panels within 1.6 m) until FATE-31's damage model.
         Panel joints keep 6,000 N·s.
       - *Arms and hubs* are 40 kg and 30 kg (FATE-101 mass conditioning).
       - See [Tuning vehicles](../guides/tuning-vehicles.md).
+    - **§4 (FATE-25):** the tyre model runs once per tick with dead-beat
+      limits, because forces last a whole tick in `PhysicsWorld`. Load comes
+      from the corner spring. Self-aligning torque and a caster trail are
+      added. Flat test ground maps bodies to surfaces. The skidpad uses half
+      lock. See [sim: tyre model](../architecture/sim.md#tyre-model).
 
 ??? warning "Differences from Plane: §8 edits and colliders (FATE-29)"
     - **Swaps are deterministic by count, not time, in headless runs.** The 1.5 ms per-frame limit depends on the machine, so in the runner and golden replays only the 2-per-tick limit decides; time is measured and checked by the `perf` job instead. Clients can use the time limit (`SwapMode::Live`) and log their swaps, and a replay follows the log (`SwapMode::Follow`).

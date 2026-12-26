@@ -57,10 +57,172 @@ fn brk(t: &JointTemplate) -> String {
         .map_or_else(|| "—".to_string(), |b| format!("{b:.0}"))
 }
 
+fn grip_chart(desc: &str, x_title: &str, rows: &[(String, f32, f32)]) -> String {
+    let mut t = String::from(
+        "```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
+    );
+    let _ = writeln!(t, "  \"description\": \"{desc}\",");
+    t.push_str("  \"width\": \"container\",\n  \"height\": 240,\n  \"data\": {\"values\": [\n");
+    let n = rows.len();
+    for (i, (series, x, y)) in rows.iter().enumerate() {
+        let sep = if i + 1 < n { "," } else { "" };
+        let _ = writeln!(
+            t,
+            "    {{\"series\": \"{series}\", \"x\": {x:.3}, \"y\": {y:.4}}}{sep}"
+        );
+    }
+    t.push_str("  ]},\n  \"mark\": {\"type\": \"line\", \"tooltip\": true},\n  \"encoding\": {\n");
+    let _ = writeln!(
+        t,
+        "    \"x\": {{\"field\": \"x\", \"type\": \"quantitative\", \"title\": \"{x_title}\"}},"
+    );
+    t.push_str(
+        "    \"y\": {\"field\": \"y\", \"type\": \"quantitative\", \"title\": \"Force / Fz\"},\n",
+    );
+    t.push_str("    \"color\": {\"field\": \"series\", \"type\": \"nominal\", \"title\": null}\n  }\n}\n```\n");
+    t
+}
+
+/// Grip-against-slip charts and the model constants, from
+/// `data/tire_model.ron` and the tyre parts (FATE-25).
+fn tire_charts(root: &Path, lib: &PartLibrary) -> Result<Vec<GeneratedFile>, DocsGenError> {
+    use fate_sim::tire::{TireModelDef, brush_force};
+    let rel = root.join("data/tire_model.ron");
+    let text = std::fs::read_to_string(&rel).map_err(|e| err(&rel, e))?;
+    let d = TireModelDef::parse(&text, "data/tire_model.ron").map_err(|e| err(&rel, e))?;
+    let fz = d.nominal_load_n;
+    let v = 20.0f32; // ground speed for the slide-speed blend, m/s
+    let kappas: Vec<f32> = (0..=40).map(|i| i as f32 * 0.0125).collect();
+    let alphas_deg: Vec<f32> = (0..=30).map(|i| i as f32 * 0.5).collect();
+    let long =
+        |g: &fate_sim::vehicle::SurfaceGrip, k: f32| brush_force(&d, g, k, 0.0, fz, k * v).0 / fz;
+    let lat = |g: &fate_sim::vehicle::SurfaceGrip, a_deg: f32| {
+        let ta = a_deg.to_radians().tan();
+        (-brush_force(&d, g, 0.0, ta, fz, ta * (v + d.slip_min_speed_mps)).1) / fz
+    };
+    let mut out = Vec::new();
+
+    // Per surface, for the stock all-terrain tyre.
+    let src = "<!-- Source: data/tire_model.ron, data/parts/tire_*.ron -->\n\n";
+    if let Some(at) = lib.part("tire.all_terrain").and_then(|p| p.tire()) {
+        let mut lrows = Vec::new();
+        let mut arows = Vec::new();
+        for (s, g) in &at.surfaces {
+            for &k in &kappas {
+                lrows.push((format!("{s:?}"), k, long(g, k)));
+            }
+            for &a in &alphas_deg {
+                arows.push((format!("{s:?}"), a, lat(g, a)));
+            }
+        }
+        let mut t = String::from(BANNER);
+        t.push_str(src);
+        t.push_str("Longitudinal, `tire.all_terrain`, Fz = nominal load, 20 m/s:\n\n");
+        t.push_str(&grip_chart(
+            "All-terrain tyre: longitudinal force against slip ratio, per surface",
+            "Slip ratio κ",
+            &lrows,
+        ));
+        t.push_str("\nLateral, same tyre:\n\n");
+        t.push_str(&grip_chart(
+            "All-terrain tyre: lateral force against slip angle, per surface",
+            "Slip angle α (°)",
+            &arows,
+        ));
+        out.push(GeneratedFile {
+            path: format!("{GENERATED_DIR}/tire-grip-surfaces.md"),
+            contents: t,
+        });
+    }
+
+    // Per archetype, on asphalt and on mud.
+    let mut t = String::from(BANNER);
+    t.push_str(src);
+    for surf in [
+        fate_sim::vehicle::Surface::Asphalt,
+        fate_sim::vehicle::Surface::Mud,
+    ] {
+        let mut rows = Vec::new();
+        for p in lib.parts.values() {
+            let Some(s) = p.tire() else { continue };
+            let Some(g) = s.surfaces.get(&surf) else {
+                continue;
+            };
+            for &k in &kappas {
+                rows.push((p.id.clone(), k, long(g, k)));
+            }
+        }
+        let _ = writeln!(t, "Longitudinal grip on {surf:?}, every tyre archetype:\n");
+        t.push_str(&grip_chart(
+            &format!("Longitudinal force against slip ratio on {surf:?}, per tyre archetype"),
+            "Slip ratio κ",
+            &rows,
+        ));
+        t.push('\n');
+    }
+    out.push(GeneratedFile {
+        path: format!("{GENERATED_DIR}/tire-grip-archetypes.md"),
+        contents: t,
+    });
+
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/tire_model.ron -->\n\n| Constant | Value |\n| --- | --- |\n");
+    let rows: [(&str, String); 12] = [
+        (
+            "Contact ray margin below the radius",
+            format!("{} m", d.contact_margin_m),
+        ),
+        (
+            "Speed floor in the slip denominators",
+            format!("{} m/s", d.slip_min_speed_mps),
+        ),
+        (
+            "Slide speed for the μ half-blend",
+            format!("{} m/s", d.slide_ref_mps),
+        ),
+        (
+            "Load sensitivity",
+            format!("{} per unit of Fz/Fz₀ − 1", d.load_sensitivity),
+        ),
+        ("Nominal load Fz₀", format!("{} N", d.nominal_load_n)),
+        (
+            "Static bristle below",
+            format!("{} m/s", d.static_speed_mps),
+        ),
+        (
+            "Bristle stiffness (of m/dt²)",
+            format!("{}", d.bristle_stiffness),
+        ),
+        (
+            "Bristle damping (of m/dt)",
+            format!("{}", d.bristle_damping),
+        ),
+        ("Dead-beat fraction", format!("{}", d.deadbeat)),
+        (
+            "Pneumatic trail at zero slip",
+            format!("{} m", d.pneumatic_trail_m),
+        ),
+        ("Puncture grip", format!("× {}", d.puncture_grip)),
+        (
+            "Puncture rolling radius",
+            format!("× {}", d.puncture_radius),
+        ),
+    ];
+    for (k, v) in rows {
+        let _ = writeln!(t, "| {k} | {v} |");
+    }
+    out.push(GeneratedFile {
+        path: format!("{GENERATED_DIR}/tire-model-constants.md"),
+        contents: t,
+    });
+    Ok(out)
+}
+
 /// Renders the part, tyre and vehicle tables.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let lib = PartLibrary::load_dir(root).map_err(|e| err(&root.join("data/parts"), e))?;
     let mut files = Vec::new();
+    files.extend(tire_charts(root, &lib)?);
 
     let mut t = String::from(BANNER);
     t.push_str("<!-- Source: data/parts/*.ron -->\n\n");
@@ -213,8 +375,8 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                 );
                 let _ = writeln!(
                     t,
-                    "| Self-centring: yaw damping, heading hold | {} s, {} rad/rad |",
-                    st.yaw_damping_s, st.heading_hold
+                    "| Caster trail, centred hold torque | {} m, {} N·m |",
+                    st.caster_trail_m, st.centred_torque_nm
                 );
                 let _ = writeln!(
                     t,
@@ -223,15 +385,14 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                 );
                 let _ = writeln!(
                     t,
-                    "| Traction control slip, locked-diff coupling | {} m/s, {} N·m per rad/s |",
-                    d.max_slip_mps, d.lock_nm_per_rad_s
-                );
-                let _ = writeln!(
-                    t,
                     "| Brake / handbrake torque per wheel | {} / {} N·m |",
                     d.brake_torque_nm, d.handbrake_torque_nm
                 );
-                let _ = writeln!(t, "| Throttle rise | {} per s |", d.throttle_rate);
+                let _ = writeln!(
+                    t,
+                    "| Throttle rise, speed-cap fade band | {} per s, {} m/s |",
+                    d.throttle_rate, d.speed_fade_mps
+                );
             }
             for b in &v.anti_roll {
                 let _ = writeln!(

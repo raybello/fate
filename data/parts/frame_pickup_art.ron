@@ -6,7 +6,7 @@
     kind: Frame,
     mesh: "assets/vehicles/pickup/pickup.glb#frame",
     hulls: ["COL_frame_0", "COL_frame_1"],
-    mass: 528.0,
+    mass: 403.0,
     inertia_scale: 1.0,
     health: 4000.0,
     anchors: [
@@ -18,8 +18,8 @@
         (name: "ANCHOR_fender_fr", joint: Some((kind: Fixed, break_impulse: Some(6000.0)))),
         (name: "ANCHOR_engine", joint: Some((kind: Fixed, break_impulse: Some(15000.0)))),
         (name: "ANCHOR_trans", joint: Some((kind: Fixed, break_impulse: Some(15000.0)))),
-        (name: "ANCHOR_battery", joint: Some((kind: Fixed, break_impulse: Some(15000.0)))),
         (name: "ANCHOR_chip", joint: Some((kind: Fixed, break_impulse: Some(15000.0)))),
+        (name: "ANCHOR_battery_trim", joint: Some((kind: Fixed, break_impulse: Some(15000.0))), pos: (0.008, -0.21799999999999997, -1.406)),
         (name: "ANCHOR_susp_fl", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),
         (name: "ANCHOR_susp_fr", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),
         (name: "ANCHOR_susp_rl", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),

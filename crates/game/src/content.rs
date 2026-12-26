@@ -52,6 +52,17 @@ pub const MODELS: &[(&str, &[u8])] = &[(
     include_bytes!("../../../assets/vehicles/pickup/pickup.glb"),
 )];
 
+/// `data/tire_model.ron`: the tyre-model constants (FATE-25).
+pub const TIRE_MODEL: (&str, &str) = (
+    "data/tire_model.ron",
+    include_str!("../../../data/tire_model.ron"),
+);
+
+/// The parsed tyre-model constants.
+pub fn tire_model() -> Result<fate_sim::tire::TireModelDef, VehicleError> {
+    fate_sim::tire::TireModelDef::parse(TIRE_MODEL.1, TIRE_MODEL.0)
+}
+
 /// The part library with every part and model.
 pub fn library() -> Result<PartLibrary, VehicleError> {
     let mut lib = PartLibrary::new();

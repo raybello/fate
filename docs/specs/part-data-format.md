@@ -49,6 +49,11 @@ the checks. The code is `fate_sim::vehicle` (see
 
       `prim:wheel` now *collides as a sphere* of the tyre radius and draws as
       the tread cylinder: cylinder wheels hopped above 20 m/s on Rapier.
+      Since FATE-25 the sphere has zero friction (`FrictionCombine::Min`)
+      and the tyre model owns grip. Steering gained `caster_trail_m` and
+      `centred_torque_nm`. The FATE-23 aids (`yaw_damping_s`, `heading_hold`)
+      and the drive's traction control and lock coupling are removed, and
+      the drive has a `speed_fade_mps` band.
       Assembled parts carry `render_shapes`: the glb mesh as a render-only
       `TriMesh`.
     - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup

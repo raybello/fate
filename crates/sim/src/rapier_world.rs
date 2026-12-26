@@ -183,6 +183,12 @@ impl RapierWorld {
         let co = r::ColliderBuilder::new(shape)
             .position(local)
             .friction(d.friction)
+            .friction_combine_rule(match d.friction_combine {
+                FrictionCombine::Average => r::CoefficientCombineRule::Average,
+                FrictionCombine::Min => r::CoefficientCombineRule::Min,
+                FrictionCombine::Multiply => r::CoefficientCombineRule::Multiply,
+                FrictionCombine::Max => r::CoefficientCombineRule::Max,
+            })
             .restitution(d.restitution)
             // Mass comes from `apply_mass`, not from rapier's density.
             .density(0.0)

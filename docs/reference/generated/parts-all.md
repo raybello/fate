@@ -7,11 +7,11 @@
 | `arm.trailing_rear` | Suspension | none (mass only) | 40 | 4 | 800 | 1 | 0 |
 | `battery.lead_acid` | Battery | box 0.15×0.12×0.2 | 25 | 1 | 400 | 0 | 0 |
 | `bed.pickup_std` | Bed | compound | 90 | 1 | 1200 | 1 | 0 |
-| `bed.pickup_utility` | Bed | glb `bed`, 4 hulls | 90 | 1 | 1200 | 1 | 0 |
+| `bed.pickup_utility` | Bed | glb `bed`, 4 hulls | 215 | 1 | 1200 | 1 | 0 |
 | `chip.core` | CoreChip | box 0.08×0.03×0.08 | 12 | 1 | 500 | 0 | 0 |
 | `engine.inline4_rusted` | Engine | box 0.3×0.25×0.35 | 220 | 1 | 1500 | 0 | 0 |
 | `frame.ladder_pickup` | Frame | box 0.9×0.25×2.6 | 528 | 1 | 4000 | 19 | 0 |
-| `frame.pickup_art` | Frame | glb `frame`, 2 hulls | 528 | 1 | 4000 | 19 | 0 |
+| `frame.pickup_art` | Frame | glb `frame`, 2 hulls | 403 | 1 | 4000 | 19 | 0 |
 | `hub.knuckle` | Suspension | none (mass only) | 30 | 4 | 800 | 1 | 0 |
 | `mount.heavy_bed` | WeaponMount | box 0.15×0.15×0.15 | 30 | 1 | 800 | 0 | 1 |
 | `panel.door` | Panel | box 0.03×0.4×0.45 | 25 | 1 | 300 | 0 | 0 |

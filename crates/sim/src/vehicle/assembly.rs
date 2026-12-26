@@ -408,7 +408,9 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
                 c.groups = g;
                 c.contact_event_impulse = report;
                 if def.kind.is_wheel() {
-                    c.friction = 1.0;
+                    // The tyre model (`crate::tire`) owns grip (spec 06b §4).
+                    c.friction = 0.0;
+                    c.friction_combine = FrictionCombine::Min;
                 }
                 colliders.push(self.world.add_collider(body, &c));
             }
