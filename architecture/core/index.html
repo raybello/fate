@@ -1053,6 +1053,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#large-world-coordinates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Large-world coordinates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#jobs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1952,6 +1963,8 @@
       
         
       
+        
+      
     
     
     
@@ -2105,6 +2118,34 @@
     
   
     0003 Web threads and SIMD
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0004-large-world-precision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0004 Large-world precision
   
 
     
@@ -2576,6 +2617,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#large-world-coordinates" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Large-world coordinates
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#jobs" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2892,6 +2944,41 @@ release build on an M-series Mac, one frame that runs one tick measures about
 0.00007 ms, roughly 700 times under budget. The debug build measures about
 0.006 ms. The <code>empty_run_frame_is_cheap</code> test keeps a loose 1 ms guard so it
 stays reliable on shared CI runners.</p>
+<h2 id="large-world-coordinates">Large-world coordinates<a class="headerlink" href="#large-world-coordinates" title="Permanent link">&para;</a></h2>
+<p><code>fate_core::origin</code> (FATE-19, <a href="../../adr/0004-large-world-precision/">ADR 0004</a>) defines how
+positions far from the start are represented:</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>CHUNK_SIZE</code></td>
+<td>16 m: 32 voxels of 0.5 m</td>
+</tr>
+<tr>
+<td><code>WorldOrigin(IVec3)</code></td>
+<td>where the f32 simulation origin sits, in chunks</td>
+</tr>
+<tr>
+<td><code>FloatingOrigin { threshold }</code></td>
+<td>shift when the focus is more than 1,024 m out. <code>shift_for(focus)</code> rounds each axis to whole chunks</td>
+</tr>
+<tr>
+<td><code>chunk_offset(chunks)</code></td>
+<td>a shift in metres; exact, because whole 16 m chunks are representable in f32</td>
+</tr>
+<tr>
+<td><code>WorldPos { chunk: I64Vec3, local: Vec3 }</code></td>
+<td>absolute position for saves and the network: i64 chunks plus an f32 offset in <code>[0, 16)</code></td>
+</tr>
+</tbody>
+</table>
+<p>The system that applies shifts lives in <code>fate-game</code>
+(<a href="../game/#floating-origin">floating origin</a>), because it needs the physics world.</p>
 <h2 id="jobs">Jobs<a class="headerlink" href="#jobs" title="Permanent link">&para;</a></h2>
 <p><code>fate_core::jobs</code> (FATE-18) is the one way game code reaches other threads:
 <code>JobPool::global().spawn(job) -&gt; JobHandle&lt;T&gt;</code> and

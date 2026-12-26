@@ -1020,6 +1020,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    game
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -1036,6 +1054,36 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#floating-origin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Floating origin
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -1838,6 +1886,8 @@
       
         
       
+        
+      
     
     
     
@@ -1991,6 +2041,34 @@
     
   
     0003 Web threads and SIMD
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0004-large-world-precision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0004 Large-world precision
   
 
     
@@ -2389,6 +2467,25 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#floating-origin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Floating origin
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -2415,7 +2512,7 @@
 <h1 id="game">game<a class="headerlink" href="#game" title="Permanent link">&para;</a></h1>
 <div class="admonition abstract">
 <p class="admonition-title">Status: scenarios and physics glue</p>
-<p><code>fate-game</code> holds the Phase 0 scenarios (<code>smoke.drop</code>, <code>smoke.pickup1</code>) and the minimal ECS glue to the physics world (<code>fate_game::physics</code>: <code>install</code>, <code>PhysicsStep</code>, <code>track</code>), shared by the <a href="../../guides/headless-runner/">headless runner</a> and the <a href="../clients/">clients</a> since FATE-17. Phase 1 adds vehicle stats (FATE-33), damage (FATE-31), crafting (FATE-35) and Mission 1 (FATE-37). The numbers are in <a href="../../reference/">Reference</a>.</p>
+<p><code>fate-game</code> holds the Phase 0 scenarios (<code>smoke.drop</code>, <code>smoke.pickup1</code>, <code>bench.vehicles30</code>, <code>test.longdrive</code>), the minimal ECS glue to the physics world (<code>fate_game::physics</code>: <code>install</code>, <code>PhysicsStep</code>, <code>track</code>) and the floating-origin system (<code>fate_game::origin</code>, FATE-19), shared by the <a href="../../guides/headless-runner/">headless runner</a> and the <a href="../clients/">clients</a> since FATE-17. Phase 1 adds vehicle stats (FATE-33), damage (FATE-31), crafting (FATE-35) and Mission 1 (FATE-37). The numbers are in <a href="../../reference/">Reference</a>.</p>
 </div>
 <p><strong>Role:</strong> game rules: vehicle stats from parts, damage and part loss, perks, loot, crafting, missions and abilities.</p>
 <p><strong>Depends on:</strong> see the <a href="../overview/#dependency-rules">dependency rules</a>.</p>
@@ -2425,6 +2522,31 @@
   damage --&gt; health["part health"]
   health --&gt;|0 health| loss["part stops working&lt;br/&gt;or breaks off"]
   loss --&gt; wreck{"wrecked?"}</code></pre>
+<h2 id="floating-origin">Floating origin<a class="headerlink" href="#floating-origin" title="Permanent link">&para;</a></h2>
+<p><code>fate_game::origin</code> keeps the simulation precise far from the start (<a href="../../adr/0004-large-world-precision/">ADR 0004</a>).
+<code>origin::install</code> adds the <code>WorldOrigin</code>, <code>FloatingOrigin</code> and <code>LastShift</code> resources.
+Inserting <code>Focus(body)</code> turns the system on.</p>
+<p>After the physics step, in <code>FixedPostUpdate</code>, the system checks the focus body. Past
+1,024 m from the origin it does four things:</p>
+<ol>
+<li>calls <code>PhysicsWorld::shift_origin</code> with an offset of whole 16 m chunks;</li>
+<li>subtracts the same offset from every <code>Transform</code> and <code>PrevTransform</code>;</li>
+<li>advances <code>WorldOrigin</code>;</li>
+<li>records the shift in <code>LastShift</code>.</li>
+</ol>
+<pre class="mermaid"><code>sequenceDiagram
+  participant P as physics step (FixedUpdate)
+  participant O as floating_origin (FixedPostUpdate)
+  participant W as PhysicsWorld
+  participant E as ECS poses
+  P-&gt;&gt;O: focus at z = −1,030 m
+  O-&gt;&gt;O: shift_for() = (0, 0, −64) chunks
+  O-&gt;&gt;W: shift_origin((0, 0, −1,024))
+  O-&gt;&gt;E: Transform.pos and PrevTransform.pos += 1,024 m on z
+  O-&gt;&gt;O: WorldOrigin += (0, 0, −64), LastShift = tick, offset</code></pre>
+<p>Systems that keep sim-space positions of their own, such as cameras and chunk transforms,
+subtract <code>LastShift.offset</code> on the tick it changes. <code>test.longdrive</code> exercises all of
+this over 20 km.</p>
 
 
 

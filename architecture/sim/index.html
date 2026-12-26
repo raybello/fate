@@ -1071,6 +1071,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#precision-and-the-floating-origin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Precision and the floating origin
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#benchmark-scenes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1980,6 +1991,8 @@
       
         
       
+        
+      
     
     
     
@@ -2133,6 +2146,34 @@
     
   
     0003 Web threads and SIMD
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0004-large-world-precision/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0004 Large-world precision
   
 
     
@@ -2594,6 +2635,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#precision-and-the-floating-origin" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Precision and the floating origin
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#benchmark-scenes" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2941,6 +2993,27 @@ holds under its threshold and breaks above it, contact events, snapshot and
 restore, two runs with identical hashes, ray and shape casts, body removal and
 inertia scaling. Cross-platform hashes (macOS, Linux, wasm32) are checked by the
 FATE-13 benchmark.</p>
+<h3 id="precision-and-the-floating-origin">Precision and the floating origin<a class="headerlink" href="#precision-and-the-floating-origin" title="Permanent link">&para;</a></h3>
+<p>The simulation stays in f32, re-centred around the player
+(<a href="../../adr/0004-large-world-precision/">ADR 0004</a>, FATE-19).
+<code>PhysicsWorld::shift_origin(offset)</code> moves every body, fixed ones included, by <code>-offset</code>,
+in handle order. Velocities, sleep state, joints and contacts are untouched. Rapier moves
+each body's pose (and a kinematic body's next pose too); Jolt moves each created body and
+the description of any body not yet created.</p>
+<p>The game-side system in <code>fate_game::origin</code> calls it after the physics step whenever the
+focus body is more than 1,024 m out, always by whole 16 m chunks. That keeps
+chunk-aligned fixed geometry bit-exact, and keeps every position within 1,024 m, where
+the f32 spacing is 0.06 mm.</p>
+<ul>
+<li><strong>Cost:</strong> about 0.01 ms for the call plus about 0.45 ms of broad-phase refit on the next
+  step, for 1,051 bodies.</li>
+<li><strong>Accuracy:</strong> over the 20 km <code>test.longdrive</code>, joint error in the last kilometre is
+  0.82 mm, against 1.98 mm without shifts.</li>
+<li><strong>Determinism:</strong> shifted runs are deterministic, and a conformance test checks that a
+  shifted run matches an unshifted one within rounding.</li>
+</ul>
+<p>Large static geometry must come in chunk-sized pieces. A single collider whose own local
+coordinates reach kilometres loses precision wherever the origin is.</p>
 <h3 id="benchmark-scenes">Benchmark scenes<a class="headerlink" href="#benchmark-scenes" title="Permanent link">&para;</a></h3>
 <p><code>fate_sim::bench</code> builds scenario <code>bench.vehicles30</code> (spec 06a §4) through the
 trait only: <code>bench::vehicles30(&amp;mut world, &amp;SceneParams::default())</code>, plus
