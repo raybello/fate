@@ -1101,6 +1101,19 @@ impl Renderer {
         PartGroupId(self.groups.len() as u32 - 1)
     }
 
+    /// Frees a part group's merged meshes (its vehicle was rebuilt, for
+    /// example by a garage swap). The id stays reserved and draws nothing.
+    pub fn free_part_group(&mut self, id: PartGroupId) {
+        let Some(g) = self.groups.get_mut(id.0 as usize) else {
+            return;
+        };
+        let merged = std::mem::take(&mut g.merged);
+        g.parts.clear();
+        for (mesh, _) in merged {
+            self.remove_mesh(mesh);
+        }
+    }
+
     /// Registers a post-process effect from WGSL that defines
     /// `fn post_effect(uv: vec2<f32>) -> vec4<f32>` (see
     /// `shaders/post_prelude.wgsl` for what it may read).

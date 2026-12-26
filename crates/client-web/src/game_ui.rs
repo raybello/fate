@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use fate_core::InputFrame;
 use fate_render::{Frame, Renderer, TextureData};
+use fate_ui::garage::{GarageEvent, GarageScreen, Tab as GarageTab};
 use fate_ui::hud;
 use fate_ui::input::{DriveIntent, InputState};
 use fate_ui::menu::{MenuData, MenuState, Screen, UiEvent};
@@ -60,6 +61,15 @@ pub struct GameUi {
     hud: hud::HudState,
     requests: Requests,
     damage: Option<Damage>,
+    /// The inventory and garage screen, while open (FATE-111).
+    pub garage: Option<GarageScreen>,
+    /// The last equip's result, shown on the garage screen.
+    garage_message: Option<String>,
+    /// Show the representative garage view instead of the game's (docs).
+    pub garage_demo: bool,
+    /// For captures: focus this slot key, option and detail view once the
+    /// garage screen has its view.
+    pub garage_focus: Option<(String, Option<usize>, bool)>,
 }
 
 /// The damage silhouette, its texture and the health it shows.
@@ -143,7 +153,21 @@ impl GameUi {
             hud: hud::HudState::default(),
             requests: Requests::default(),
             damage,
+            garage: None,
+            garage_message: None,
+            garage_focus: None,
+            garage_demo: false,
         }
+    }
+
+    /// Opens the inventory and garage screen on `tab`.
+    pub fn open_garage(&mut self, tab: GarageTab) {
+        self.menu = MenuState::closed();
+        self.garage = Some(GarageScreen {
+            tab,
+            ..Default::default()
+        });
+        self.garage_message = None;
     }
 
     /// The pointer moved to `(x, y)` physical pixels.
@@ -186,9 +210,16 @@ impl GameUi {
             "graphics" => Screen::Graphics,
             "audio" => Screen::Audio,
             "controls" => Screen::Controls,
-            "inventory" => Screen::Inventory,
+            // FATE-111: the inventory and the garage are one full screen.
+            "inventory" => {
+                self.open_garage(GarageTab::Inventory);
+                return Ok(());
+            }
+            "garage" => {
+                self.open_garage(GarageTab::Vehicle);
+                return Ok(());
+            }
             "workbench" => Screen::Workbench,
-            "garage" => Screen::Garage,
             "credits" => Screen::Credits,
             other => return Err(format!("unknown menu screen {other:?}")),
         };
@@ -197,24 +228,19 @@ impl GameUi {
             self.menu.open(Screen::Pause);
         }
         self.menu.open(screen);
-        if screen == Screen::Garage {
-            // Show a slot's options and the stat deltas of the first one.
-            self.menu.open_slot = Some(0);
-            self.menu.focus = 1;
-        }
         Ok(())
     }
 
     /// Opens the pause menu if playing (the web loses pointer lock on Esc).
     pub fn pause(&mut self) {
-        if !self.menu.is_open() {
+        if !self.menu.is_open() && self.garage.is_none() {
             self.menu.open(Screen::Pause);
         }
     }
 
-    /// Whether gameplay owns the mouse (menus closed, playing).
+    /// Whether gameplay owns the mouse (no menu or garage screen open).
     pub fn playing(&self) -> bool {
-        !self.menu.is_open()
+        !self.menu.is_open() && self.garage.is_none()
     }
 
     /// Starts a frame `dt` seconds long: derives actions, opens and closes
@@ -232,15 +258,20 @@ impl GameUi {
             }
         }
         let a = self.input.actions().clone();
-        if !self.menu.is_open() {
+        if self.garage.is_some() {
+            // The Inventory key closes the screen again.
+            if a.tapped.contains(&Action::Inventory) {
+                self.garage = None;
+            }
+        } else if !self.menu.is_open() {
             if a.pressed.contains(&Action::Pause) {
                 self.menu.open(Screen::Pause);
             } else if a.tapped.contains(&Action::Inventory) {
                 // A tap: View is Inventory on a tap and Map on a hold.
-                self.menu.open(Screen::Inventory);
+                self.open_garage(GarageTab::Vehicle);
             }
         }
-        if self.menu.is_open() {
+        if !self.playing() {
             return Some(InputFrame::default());
         }
         let d = DriveIntent::from_actions(&a, forward_mps);
@@ -267,7 +298,7 @@ impl GameUi {
 
     /// Ends the frame: builds the HUD from `demo`, draws HUD and menus into
     /// `f`, and applies menu events.
-    pub fn end(&mut self, r: &mut Renderer, f: &mut Frame, demo: &Demo) -> Requests {
+    pub fn end(&mut self, r: &mut Renderer, f: &mut Frame, demo: &mut Demo) -> Requests {
         let (w, h) = r.size();
         let ppp = self.pixels_per_point.max(0.5);
         self.theme.scale = (h as f32 / ppp) / 1080.0;
@@ -280,8 +311,10 @@ impl GameUi {
             // The possession prompt while the Possess action is held.
             let a = self.input.actions();
             let held = a.hold_progress(Action::Possess, self.settings.hold_time);
-            if held > 0.0 {
-                let (target, cooldown) = demo.possession_target();
+            let (target, cooldown_frac, cooldown) = demo.possession_target();
+            // Shown while a machine is in range (genre convention: the
+            // prompt appears before you press), or while Possess is held.
+            if held > 0.0 || target.is_some() {
                 self.hud.prompt = Some(hud::Prompt {
                     verb: "Possess".into(),
                     target: target.unwrap_or_else(|| "No machine in range".into()),
@@ -292,6 +325,7 @@ impl GameUi {
                     },
                     progress: held,
                     cooldown,
+                    cooldown_frac,
                 });
             }
         }
@@ -330,10 +364,33 @@ impl GameUi {
             ..Default::default()
         };
         let mut menu_events = Vec::new();
+        let mut garage_events = Vec::new();
+        demo.set_turntable(self.garage.is_some());
+        let garage_demo = self.garage_demo;
+        let garage_view = self.garage.is_some().then(|| {
+            garage_demo
+                .then(fate_ui::garage::demo_view)
+                .or_else(|| demo.garage_view(self.garage_message.clone()))
+                .unwrap_or_else(|| fate_ui::garage::GarageView {
+                    name: "No vehicle".into(),
+                    message: Some("This scene has no vehicle to work on.".into()),
+                    equip_hint: "No vehicle".into(),
+                    ..Default::default()
+                })
+        });
+        if let (Some(g), Some(view), Some((key, option, detail))) = (
+            self.garage.as_mut(),
+            garage_view.as_ref(),
+            self.garage_focus.take(),
+        ) {
+            g.focus_slot(view, &key);
+            g.option = option;
+            g.detail = detail;
+        }
         let actions = self.input.actions().clone();
         let ctx = self.ctx.clone();
         let show_hud = self.show_hud && self.playing();
-        let out = ctx.run_pass(raw, |ctx| {
+        let mut out = ctx.run_pass(raw, |ctx| {
             if show_hud {
                 let icons = &self.icons;
                 // No silhouette without part health (no vehicle).
@@ -349,7 +406,32 @@ impl GameUi {
             menu_events =
                 self.menu
                     .draw(ctx, &actions, &mut self.settings, &self.data, &self.theme);
+            if let (Some(g), Some(view)) = (self.garage.as_mut(), garage_view.as_ref()) {
+                let icons = &self.icons;
+                garage_events = g.draw(ctx, &actions, view, &self.theme, &|id| {
+                    icons.get(id).copied()
+                });
+            }
         });
+        for e in garage_events {
+            match e {
+                GarageEvent::Equip { slot, card } => {
+                    self.garage_message = Some(match demo.equip(r, &slot, &card) {
+                        Ok(m) => m,
+                        Err(e) => format!("Can't fit: {e}"),
+                    });
+                }
+                GarageEvent::Turn(y, p) => demo.turn(y, p),
+                GarageEvent::Zoom(z) => demo.zoom(z),
+                GarageEvent::Close => self.garage = None,
+            }
+        }
+        // The pause menu's Inventory and Garage rows open the full screen.
+        match self.menu.screen() {
+            Some(Screen::Inventory) => self.open_garage(GarageTab::Inventory),
+            Some(Screen::Garage) => self.open_garage(GarageTab::Vehicle),
+            _ => {}
+        }
         for e in menu_events {
             match e {
                 UiEvent::Settings(s) => {
@@ -368,6 +450,8 @@ impl GameUi {
             }
         }
         r.update_ui_textures(&out.textures_delta);
+        // Applied: egui asserts (in debug builds) that a dropped delta was handled.
+        out.textures_delta.clear();
         let prims = self.ctx.tessellate(out.shapes, ppp);
         f.ui(prims, ppp);
         self.input.end_frame();

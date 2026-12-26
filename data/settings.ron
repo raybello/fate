@@ -35,7 +35,7 @@
         (action: LookDown,    inputs: [Axis(RightY, Positive)]),
         // View: a tap opens the inventory, a hold the map (spec 06b §18).
         (action: Map,         inputs: [Key("M"), Pad(View)]),
-        (action: Inventory,   inputs: [Key("Tab"), Pad(View)]),
+        (action: Inventory,   inputs: [Key("I"), Key("Tab"), Pad(View)]),
         (action: Pause,       inputs: [Key("Escape"), Pad(Menu)]),
         (action: Camera,      inputs: [Key("C"), Pad(LeftStick)]),
         // Menu navigation (gamepad and keyboard).

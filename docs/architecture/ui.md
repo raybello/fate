@@ -7,7 +7,7 @@
     - **More HUD than §18 lists.** The lead's FATE-38 scope adds an original combat HUD in the genre's conventions: a radar, weapons, abilities, a boss bar, hit numbers and a kill feed. Combat values are representative until the combat items land. The look and the conventions per screen are in [UI and HUD design](../design/ui-hud.md).
     - **Extra actions.** Weapons 1/2/3, next and previous weapon, fire, two abilities and a super are bound and drawn. Gamepad `North` (Y) switches weapon on a tap and possesses on a hold.
     - **Map** is bound (M; holding View) but there is no map screen yet.
-    - **Inventory, workbench and garage** show representative data until FATE-33 and FATE-34 merge. The screens, navigation and stat-diff preview are done; FATE-111 builds the full garage on them.
+    - **The workbench** menu shows representative data. The inventory and the garage became one full screen in FATE-111 ([below](#inventory-and-garage-screen)).
     - **Credits** are read from `assets/CREDITS.md` at compile time (FATE-96's table), not from a separate file.
     - **Settings** live in `fate_core::settings`, not in `fate-ui`, so docs-gen can read `data/settings.ron`. `fate_ui::settings` re-exports them.
 
@@ -32,7 +32,7 @@ flowchart LR
 Each frame the client:
 
 1. Feeds device events into `InputState`. Native uses winit and gilrs; the web uses DOM listeners and polls the Gamepad API.
-2. Calls `GameUi::begin(dt, forward_speed)`. It derives the actions, opens the pause menu or inventory, and returns the frame's `InputFrame`. While a menu is open the frame is neutral.
+2. Calls `GameUi::begin(dt, forward_speed)`. It derives the actions, opens the pause menu or the inventory and garage screen, and returns the frame's `InputFrame`. While a menu or that screen is open the frame is neutral.
 3. Runs the demo: the frame goes into the `LiveInput` resource, which a `FixedPreUpdate` system copies into the sim's `CurrentInputs`.
 4. Calls `GameUi::end(renderer, frame, demo)`. It builds the `HudState` from the game, runs one egui pass for the HUD and menus, applies the menu events, tessellates, and puts the primitives in the `Frame`.
 
@@ -118,14 +118,13 @@ The live values come from `Demo::hud`:
 
 ## Menus
 
-`MenuState` is a stack of screens: title, pause, settings (graphics, audio, controls), inventory, workbench, garage and credits.
+`MenuState` is a stack of screens: title, pause, settings (graphics, audio, controls), workbench and credits. The pause menu's Inventory and Garage rows open the [inventory and garage screen](#inventory-and-garage-screen).
 
 - Each screen is a list of rows: action, toggle, slider, choice, rebind, item, recipe, fit option or info.
 - One focus index works for every input: arrows or D-pad or stick move it, Enter or Ⓐ selects, ← → adjust, and Esc or Ⓑ goes back.
 - The mouse hovers and clicks rows through egui `Area`s.
 - Long lists scroll to keep the focus visible, with a scroll track.
 - A dark column behind the list keeps text readable over any scene.
-- The garage shows the vehicle's stats beside the list, with the focused option's change in green or red.
 
 Menus emit `UiEvent`s:
 
@@ -134,6 +133,52 @@ Menus emit `UiEvent`s:
 - `Play`, `Resume`, `QuitToTitle`, `Quit`
 - `Craft`
 - `Fit`
+
+## Inventory and garage screen
+
+FATE-111 replaced the inventory and garage menus with one full screen: the vehicle on a turntable, slots around it, a fan of owned parts per slot, a tooltip, a part detail view and an inventory grid. The design and its rules are in [Inventory and garage](../design/ui-inventory.md).
+
+```mermaid
+flowchart LR
+  world["game world<br/>Vehicles, Inventory, Fitted"] --> gv["garage_view::build<br/>(client)"]
+  stats["fate_game::stats<br/>stats_of, preview, compare"] --> gv
+  cache["DeltaCache<br/>per loadout"] <--> gv
+  gv --> view["GarageView<br/>slots, cards, stats, cells"]
+  view --> scr["fate_ui::garage::GarageScreen<br/>navigation + drawing"]
+  act[ActionState] --> scr
+  scr --> ev["GarageEvent<br/>Equip, Turn, Zoom, Close"]
+  ev -->|Equip| fit["garage::fit<br/>reassemble at the same pose"]
+  ev -->|Turn, Zoom| tt["Demo turntable camera"]
+  fit --> world
+  fit --> art["Demo::refresh_vehicles<br/>new textured model, old one freed"]
+```
+
+Each frame while the screen is open:
+
+1. **The view.** `garage_view::build` reads the vehicle and the inventory into a `GarageView`. It takes the fitted parts per anchor from `garage::fitted_parts`, and the owned items grouped by part, rarity and perks. Live stats come from `garage::stats_of`. Each option's stat change comes from `stats::preview` of the loadout with that option fitted, compared with the current loadout.
+2. **The cache.** `preview` assembles a vehicle in a scratch world, too slow to run for every option every frame. So deltas are cached by loadout and candidate, and the cache is cleared when the loadout changes.
+3. **The screen.** `fate_ui::garage::GarageScreen` handles input first, so tests can drive it headless, then draws. It returns `GarageEvent`s.
+4. **Equip.** `GameUi` calls `Demo::equip`, which calls `garage::fit`. The vehicle respawns as a new entity at the same pose. `Demo::refresh_vehicles` runs every frame: it frees part groups whose vehicle is gone (`Renderer::free_part_group`), builds the textured model for any vehicle that lacks one, and moves the chase camera onto the new frame body. So swaps made by a scene's own script also keep their textures.
+5. **The turntable.** `Demo::turntable` replaces the camera while the screen is open. It orbits the vehicle root, drag and the right stick turn it, the wheel and the triggers zoom, and it turns by itself after 2 s idle.
+
+**Hooks in `fate-game` (`garage.rs`).**
+
+| Hook | What |
+| --- | --- |
+| `Fitted` | Component: anchor → the `ItemInstance` fitted there, so a part keeps its rarity and perks when it comes off |
+| `fitted_parts(world, v)` | Every part with its anchor, kind, health and fitted item |
+| `check_exotic_limits` | One exotic part and one exotic weapon per vehicle; called first in `fit` |
+| `loadout_of` | Falls back to the vehicle file with the mounted parts when a scene spawned a modified vehicle without a `Loadout` |
+
+**Captures.** For docs and debugging, the native client takes:
+
+- `--give <part>:<rarity>:<count>` to put items in the inventory;
+- `--field-toolkit` to allow swaps away from a workbench;
+- `--garage-focus <slot>[:<option>][:detail]` to set the screen's focus;
+- `--garage-demo` to show `fate_ui::garage::demo_view`;
+- `--garage-capture <dir>` to write the GIF and stills headless.
+
+On the web, the canvas carries `data-cpu-ms` and `data-gpu-ms`: the smoothed cost of a frame, which can be read even when the browser throttles a background window.
 
 ## Drawing
 

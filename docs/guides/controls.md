@@ -68,7 +68,22 @@ Keys can't be half-pressed, so A and D ramp the steering from 0 to full lock ove
 | Back | Esc or Backspace | Ⓑ (`East`) |
 | Adjust a slider or option | ← →, or click (right-click steps back) | D-pad ← → |
 | Pause | Esc | `Menu` |
-| Inventory | Tab (tap) | `View` (tap; a hold is the map, once it exists) |
+| Inventory and garage | I or Tab (tap) | `View` (tap; a hold is the map, once it exists) |
+
+## Inventory and garage screen
+
+| | Keyboard and mouse | Gamepad |
+| --- | --- | --- |
+| Move between slots | Arrow keys, or hover | D-pad or left stick |
+| Open a slot's parts; equip the focused part | Enter, or click a part | Ⓐ |
+| Inspect (detail view) | E | Ⓧ |
+| Back, close | Esc | Ⓑ |
+| Vehicle and Inventory tabs | Shift / Ctrl, or click | RB / LB |
+| Turn the vehicle | Drag the middle of the screen | Right stick |
+| Zoom | Wheel | RT / LT |
+| Inventory tab: slot filter, rarity filter | F, C, or click the chips | Ⓨ, L3 |
+
+Parts can be equipped at a garage or workbench only; elsewhere the screen shows what fits but Ⓐ does nothing. See [Inventory and garage](../design/ui-inventory.md).
 
 Losing window focus while driving pauses the game and releases every held input. On the web, so does Esc releasing the pointer lock.
 
