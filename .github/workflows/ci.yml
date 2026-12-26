@@ -88,6 +88,44 @@ jobs:
           path: dist/web
           retention-days: 7
 
+  wasm-threads:
+    # Optional threaded web build (ADR 0003): pinned nightly + -Z build-std.
+    # Not a required check, so a broken nightly cannot block the stable game.
+    name: wasm-threads
+    runs-on: ubuntu-latest
+    env:
+      NIGHTLY: nightly-2026-08-21
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: wasm-threads
+      - name: Install the pinned nightly (rust-src for build-std)
+        run: |
+          rustup toolchain install "$NIGHTLY" --profile minimal \
+            --component rust-src --target wasm32-unknown-unknown --no-self-update
+      - name: Read wasm-bindgen version from Cargo.lock
+        id: wb
+        run: |
+          v=$(cargo metadata --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version' | head -1)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+      - name: Build the four spike variants (opt-level 3)
+        run: scripts/web-build-bench.sh
+      - name: Check the threaded module has shared memory
+        run: |
+          grep -q "wbg_rayon_PoolBuilder" dist/web/bench/mt-simd/fate_client_web.js
+          ls dist/web/bench/mt-simd/snippets/wasm-bindgen-rayon-*/src/workerHelpers.no-bundler.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fate-threads-spike
+          path: dist/web
+          retention-days: 7
+
   native:
     name: native (${{ matrix.os }})
     strategy:

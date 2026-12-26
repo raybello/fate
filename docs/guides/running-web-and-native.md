@@ -18,9 +18,9 @@ forces OpenGL on Linux and Windows. macOS has no native GL in wgpu.
 
 ## Web
 
-You need the wasm-bindgen CLI at the version `Cargo.lock` pins (0.2.131
-today). The build script checks it. Install it once, shared:
-`cargo install wasm-bindgen-cli --version 0.2.131 --locked`. wasm-opt is
+You need the shared wasm-bindgen CLI at the version `Cargo.lock` pins
+(0.2.131 today; see [Building](building.md#browser-wasm32)). The build script
+checks it. wasm-opt is
 optional; the script uses it when it is on `PATH`.
 
 ```sh
@@ -38,6 +38,18 @@ scripts/devserve.py           # http://127.0.0.1:8080/, cross-origin isolated
 The overlay names the backend in use and shows `ISOLATED YES` when
 `crossOriginIsolated` is true. `scripts/devserve.py --no-isolation` serves
 without the headers, to check the non-isolated path (FATE-18).
+
+### Threads and SIMD spike
+
+```sh
+scripts/web-build-bench.sh && scripts/devserve.py   # http://127.0.0.1:8080/threads.html
+```
+
+The page meshes 64 terrain chunks on one thread and on a worker pool in four
+builds (stable or nightly-threaded, SIMD on or off). It needs the shared
+`nightly-2026-08-21` toolchain for the threaded builds. See
+[Threading](../architecture/threading.md) and
+[ADR 0003](../adr/0003-web-threads.md).
 
 ### Why the headers
 

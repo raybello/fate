@@ -157,3 +157,13 @@ release build on an M-series Mac, one frame that runs one tick measures about
 0.00007 ms, roughly 700 times under budget. The debug build measures about
 0.006 ms. The `empty_run_frame_is_cheap` test keeps a loose 1 ms guard so it
 stays reliable on shared CI runners.
+
+## Jobs
+
+`fate_core::jobs` (FATE-18) is the one way game code reaches other threads:
+`JobPool::global().spawn(job) -> JobHandle<T>` and
+`JobPool::global().map(items, f)` (results in input order). Natively it runs
+on rayon. In the threaded browser build it runs on rayon over web workers. In
+the single-threaded browser build jobs run inline. Jobs stay outside the
+fixed-step sim, so they cannot affect determinism. See
+[Threading](threading.md).

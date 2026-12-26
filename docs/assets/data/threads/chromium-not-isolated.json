@@ -1,0 +1,76 @@
+{
+ "done": true,
+ "opt": "3",
+ "isolated": false,
+ "hardwareConcurrency": 10,
+ "threads": 6,
+ "results": [
+  {
+   "ok": true,
+   "variant": "st-nosimd",
+   "info": {
+    "threaded": false,
+    "atomics": false,
+    "simd128": false,
+    "threads": 1
+   },
+   "single": {
+    "median_ms": 242.1,
+    "runs_ms": [
+     244.4,
+     241.8,
+     241.9,
+     242.1,
+     242.1
+    ],
+    "triangles": 199134
+   },
+   "pool": null,
+   "simd": {
+    "median_ms": 18.4,
+    "runs_ms": [
+     42.3,
+     18.5,
+     18.3,
+     18.4,
+     18.2
+    ],
+    "checksum": 31230291968
+   }
+  },
+  {
+   "ok": true,
+   "variant": "st-simd",
+   "info": {
+    "threaded": false,
+    "atomics": false,
+    "simd128": true,
+    "threads": 1
+   },
+   "single": {
+    "median_ms": 236.9,
+    "runs_ms": [
+     237.9,
+     236.9,
+     237.2,
+     236.7,
+     236.6
+    ],
+    "triangles": 199134
+   },
+   "pool": null,
+   "simd": {
+    "median_ms": 9.6,
+    "runs_ms": [
+     23.3,
+     9.6,
+     9.7,
+     9.6,
+     9.6
+    ],
+    "checksum": 31230291968
+   }
+  }
+ ],
+ "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.129 Electron/45.6.1 Safari/537.36"
+}

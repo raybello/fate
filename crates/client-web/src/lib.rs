@@ -11,7 +11,14 @@
 //! It builds as a `cdylib` for the browser and as an `rlib` so native tests
 //! can link it. `scripts/web-build.sh` produces `dist/web`.
 
+#[cfg(feature = "render")]
 pub mod demo;
+
+#[cfg(target_arch = "wasm32")]
+mod bench;
+
+#[cfg(all(target_arch = "wasm32", feature = "threads"))]
+pub use wasm_bindgen_rayon::init_thread_pool;
 
 /// The client's version string, for the loading screen and bug reports.
 pub fn version() -> String {
@@ -51,7 +58,7 @@ impl UrlOptions {
 }
 
 /// Browser entry points.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "render"))]
 mod web {
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -62,12 +69,6 @@ mod web {
 
     use super::UrlOptions;
     use crate::demo::Demo;
-
-    /// Returns the client version to JavaScript.
-    #[wasm_bindgen(js_name = version)]
-    pub fn js_version() -> String {
-        super::version()
-    }
 
     fn err(e: impl std::fmt::Display) -> JsValue {
         JsValue::from_str(&e.to_string())
@@ -153,6 +154,13 @@ mod web {
     }
 }
 
+/// Returns the client version to JavaScript.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = version)]
+pub fn js_version() -> String {
+    version()
+}
+
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
@@ -164,6 +172,7 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_world::CRATE_NAME,
     fate_game::CRATE_NAME,
     fate_net::CRATE_NAME,
+    #[cfg(feature = "render")]
     fate_render::CRATE_NAME,
     fate_audio::CRATE_NAME,
     fate_ui::CRATE_NAME,
