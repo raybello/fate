@@ -10,12 +10,10 @@ The materials come from scavenging (see the [item model](item-model.md)).
       a set of four tyres. Plane's bill (6 kg rubber, 1.5 kg steel, 0.5 kg
       polymer) buys the whole set, which is what two wrecks pay for.
       `count` defaults to 1.
-    - **Traction and grip come from the tyres' part data until FATE-33.**
-      FATE-33 (vehicle stats) has not started. `garage::tire_summary`
-      averages the fitted tyres' `offroad_traction` and `asphalt_grip`, which
-      is what "traction goes up, grip goes down" compares. The tyre model
-      already uses the new tyres' per-surface grip, because the vehicle is
-      reassembled with them.
+    - **Traction and grip are the FATE-33 stats.** FATE-35 first shipped an
+      interim average of the tyres' 0–100 numbers. Since FATE-33,
+      `garage::stats_of` returns the full [vehicle stats](vehicle-stats.md),
+      and `test.craft.fit` compares them with `stats::compare`.
     - **A swap reassembles the whole vehicle.** Plane says to detach the old
       part and assemble the new one. The garage tears the vehicle down and
       assembles the edited definition at the same pose. That keeps the mount
@@ -90,12 +88,14 @@ driver input and the terrain focus follow the rebuilt bodies. A part can
 only replace one of the same kind: a tyre cannot go where a door goes.
 
 `test.craft.fit` crafts all-terrain tyres and fits them in place of the
-pickup's street tyres. The fitted tyres' mean stats change like this:
+pickup's street tyres. The [vehicle stats](vehicle-stats.md) change like this
+(the tyre parts' own 0–100 numbers, from the parts table, are in brackets):
 
-| Fitted tyres | Traction (off-road) | Grip (asphalt) |
+| Fitted tyres | Traction | Grip |
 | --- | --- | --- |
-| `tire.street` | 40 | 75 |
-| `tire.all_terrain` | 65 | 65 |
+| `tire.street` | 31 (40) | 69 (75) |
+| `tire.all_terrain` | 53 (65) | 63 (65) |
+| Change | +21 (+25) | −6 (−10) |
 
 The rebuild takes 4.2 ms in a debug build on an M1 Pro, and
 0.85 ms in release (budget 5 ms; `test.craft.fit` asserts it in release builds).

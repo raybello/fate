@@ -22,10 +22,11 @@ use super::pickup_tests::fixed_box;
 use super::{PICKUP, Scenario};
 use crate::content;
 use crate::craft::{self, CraftError, CraftQueue, Station};
-use crate::garage::{self, TireSummary, Workbench};
+use crate::garage::{self, Workbench};
 use crate::items::Inventory;
 use crate::physics::{self, Physics, PhysicsStep};
 use crate::scavenge;
+use crate::stats::VehicleStats;
 use crate::vehicle::{self, DriverInput, PartHealth, Vehicles};
 
 /// The four wheel anchors.
@@ -41,10 +42,10 @@ pub const TYRE_RECIPE: &str = "recipe.tire.all_terrain.common";
 /// What the run measured.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct CraftProbe {
-    /// Tyre stats with the street tyres.
-    pub before: TireSummary,
-    /// Tyre stats after fitting the crafted tyres.
-    pub after: TireSummary,
+    /// Stats with the street tyres.
+    pub before: VehicleStats,
+    /// Stats after fitting the crafted tyres.
+    pub after: VehicleStats,
     /// The refused second craft.
     pub refused: Option<CraftError>,
     /// Tick the crafted tyres arrived.
@@ -74,7 +75,7 @@ fn script(world: &mut World) {
     let t = world.resource::<Tick>().0;
     match t {
         30 => {
-            let before = garage::tire_summary(world, 0).unwrap_or_default();
+            let before = garage::stats_of(world, 0).unwrap_or_default();
             let r = craft::recipe(TYRE_RECIPE).expect("recipe");
             world.resource_scope(|world, mut inv: Mut<Inventory>| {
                 let mut q = world.resource_mut::<CraftQueue>();
@@ -91,7 +92,7 @@ fn script(world: &mut World) {
             let z = frame_z(world);
             match garage::fit(world, 0, &swaps) {
                 Ok(rep) => {
-                    let after = garage::tire_summary(world, 0).unwrap_or_default();
+                    let after = garage::stats_of(world, 0).unwrap_or_default();
                     let mut p = world.resource_mut::<CraftProbe>();
                     p.after = after;
                     p.rebuild_ms = rep.rebuild_ms;
@@ -182,6 +183,7 @@ impl Scenario for CraftFit {
         vehicle::install(app);
         scavenge::install(app, starting_inventory());
         craft::install(app);
+        crate::stats::install(app);
         let _ = fixed_box(
             app,
             Vec3::new(60.0, 0.5, 120.0),

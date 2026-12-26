@@ -308,6 +308,8 @@ Every stat is computed from physical values and shown on a 0 to 100 scale, s = c
 
 The physical values are computed analytically in `game::stats::compute(&VehicleAssembly) -> VehicleStats`. A headless test checks Top speed and Acceleration against a simulated run, within ±8%.
 
+Implemented in FATE-33: see [Vehicle stats](vehicle-stats.md) for the estimators, the generated constants and the stats of every vehicle.
+
 ## §13 Asset pipeline: part-level pickup (FATE-95)
 Source: `assets/source/source_engine_vehicles.glb` (moved from `assets/`). It holds 17 textured vehicles from Sketchfab, one mesh per vehicle. The licence is under review with the owner, so treat it as prototype art only (see FATE-96).
 

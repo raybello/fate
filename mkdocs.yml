@@ -152,6 +152,7 @@ nav:
       - Vehicle assets: specs/vehicle-assets.md
       - Item model: specs/item-model.md
       - Recipes: specs/recipes.md
+      - Vehicle stats: specs/vehicle-stats.md
   - ADRs:
       - adr/index.md
       - 0000 Template: adr/0000-template.md
