@@ -18,6 +18,7 @@ flowchart LR
   setup --> wt["wasm-threads (optional)<br/>nightly build-std"]
   setup --> pbench["physics-bench<br/>linux + wasm32 hashes"]
   pbench --> part[("artefact<br/>physics-bench, 30 days")]
+  setup --> jbench["physics-bench-jolt<br/>(optional)"]:::off
   golden["golden<br/>replay tests/golden, diff hashes"]
   wasm --> perf["perf<br/>step time, RSS, wasm gz, docs build<br/>vs perf-budgets.toml"]
 ```
@@ -33,6 +34,7 @@ The jobs run in parallel. A green run looks like this:
 | `wasm` | ubuntu | Builds `fate-client-web` for `wasm32-unknown-unknown` with the `wasm-release` profile, runs `wasm-bindgen --target web`, copies `index.html`, reports the gzip size and uploads `dist/web` as the `fate-client-web` artefact (kept 7 days). The artefact is a runnable page: unzip it and serve it with `scripts/devserve.py --dir <dir>` |
 | `native` | ubuntu, macos, windows | Release build of `fate-client-native`, `fate-server-activity` and `fate-server-world`. On macOS it also runs `cargo test --workspace`, so only one macOS runner is needed per run |
 | `physics-bench` | ubuntu | Runs `bench.vehicles30` (3,600 ticks) natively and as wasm32-wasip1 under Node, and checks both against `crates/sim/benches/vehicles30.hashes`. Uploads the JSON reports as the `physics-bench` artefact (kept 30 days). Timing is not gated here; see [Physics benchmark](../specs/physics-benchmark.md) |
+| `physics-bench-jolt` | ubuntu | **Optional** (`continue-on-error`). Builds the `jolt` feature (Jolt 5.7 from C++), runs clippy and the conformance and bench-scene tests on Jolt, then `bench.vehicles30` on Jolt checked against `crates/sim/benches/vehicles30-jolt.hashes`. Uploads `physics-bench-jolt` (30 days) |
 | `golden` | ubuntu | Builds `fate-sim-run` (release) and runs `scripts/ci/golden.sh`: replays every `tests/golden/*.fatereplay` and diffs its `.hashes`. A mismatch fails with the first diverging tick and a note that owner review is needed |
 | `wasm-threads` | ubuntu | Optional, not required (ADR 0003). Installs the pinned `nightly-2026-08-21` with `rust-src`, runs `scripts/web-build-bench.sh` (the four threads/SIMD spike variants, the threaded ones with `-Z build-std`), checks the threaded module carries the wasm-bindgen-rayon pool, and uploads `dist/web` as `fate-threads-spike` (7 days) |
 | `perf` | ubuntu, after `wasm` | Runs the benchmark scenario for 600 ticks, times `mkdocs build --strict`, takes the wasm from the `wasm` artefact, and runs `fate-tools perf-check` against `perf-budgets.toml`. Posts the table to the run summary and stores `perf-result` (90 days) |

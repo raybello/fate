@@ -5,9 +5,11 @@ engine-agnostic physics wrapper from spec 06a §3 (FATE-12). Vehicle assembly
 (FATE-22), damage and the ECS glue systems (`sim::ecs`) come later and build on
 this API.
 
-Dependencies: `fate-core` only (internal), plus `glam`, `serde`, `bincode`,
-`xxhash-rust` and, behind the default `rapier` feature, `rapier3d` 0.36 with
-`enhanced-determinism`.
+Dependencies:
+- **Internal:** `fate-core` only.
+- **Always:** `glam`, `serde`, `bincode`, `libm`, `rand_pcg` and `xxhash-rust`.
+- **`rapier` feature (default):** `rapier3d` 0.36 with `enhanced-determinism`.
+- **`jolt` feature (off by default, FATE-14):** `joltphysics-rs` 0.3.3, which builds Jolt 5.7 from vendored C++ in cross-platform-deterministic mode and needs a C++17 compiler.
 
 ## Physics wrapper
 
@@ -47,7 +49,10 @@ classDiagram
     -opts: RapierOptions
   }
   class JoltWorld {
-    feature "jolt" (FATE-14)
+    feature "jolt" (FATE-14, off by default)
+    -world: jolt World (lazy)
+    -log: structural ops (for restore)
+    -layers: CollisionGroups per object layer
   }
   PhysicsWorld <|.. RapierWorld
   PhysicsWorld <|.. JoltWorld
@@ -108,14 +113,14 @@ classDiagram
 The joint axis is given in each anchor's frame. Backends rotate the anchor frames
 so their own principal axis (X in Rapier) lines up with it.
 
-| `JointKind` | Free degrees of freedom | Limits | Motor | Rapier mapping | Used for (06a §4) |
-| --- | --- | --- | --- | --- | --- |
-| `Fixed` | none | – | – | all axes locked | panels, engine, battery, bed, rear hubs |
-| `Revolute { axis, limits }` | rotation about `axis` | angle, rad | velocity on the hinge | `LOCKED_REVOLUTE_AXES`, `AngX` | control arms, steering, wheel spin |
-| `Prismatic { axis, limits }` | translation along `axis` | position, m | velocity on the slide | `LOCKED_PRISMATIC_AXES`, `LinX` | dampers, cranes |
-| `Spring { rest, stiffness, damping }` | all six; distance is sprung | – | – | coupled linear axes, force-based position motor on `LinX` | suspension springs |
-| `Spherical` | rotation | – | – | `LOCKED_SPHERICAL_AXES` | tow hitches, ragdoll debris |
-| `Distance { min, max }` | all six; distance kept in range | distance, m | – | coupled linear axes, `LinX` limits | cargo straps, ropes |
+| `JointKind` | Free degrees of freedom | Limits | Motor | Rapier mapping | Jolt mapping | Used for (06a §4) |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Fixed` | none | – | – | all axes locked | `FixedConstraint` | panels, engine, battery, bed, rear hubs |
+| `Revolute { axis, limits }` | rotation about `axis` | angle, rad | velocity on the hinge | `LOCKED_REVOLUTE_AXES`, `AngX` | `HingeConstraint` (no limits: ±π) | control arms, steering, wheel spin |
+| `Prismatic { axis, limits }` | translation along `axis` | position, m | velocity on the slide | `LOCKED_PRISMATIC_AXES`, `LinX` | `SliderConstraint` | dampers, cranes |
+| `Spring { rest, stiffness, damping }` | all six; distance is sprung | – | – | coupled linear axes, force-based position motor on `LinX` | `DistanceConstraint`, min = max = rest, soft limit (stiffness, damping) | suspension springs |
+| `Spherical` | rotation | – | – | `LOCKED_SPHERICAL_AXES` | `PointConstraint` | tow hitches, ragdoll debris |
+| `Distance { min, max }` | all six; distance kept in range | distance, m | – | coupled linear axes, `LinX` limits | `DistanceConstraint` | cargo straps, ropes |
 
 Any joint can request `multibody: true` for Rapier's reduced-coordinate solver
 (suspension chains). A breakable joint always uses the impulse (maximal
@@ -193,6 +198,35 @@ trait only: `bench::vehicles30(&mut world, &SceneParams::default())`, plus
 test. `Scene::drive` applies the seeded scripted inputs and `Scene::probe` runs
 the stability checks. Results and method are in
 [the physics benchmark spec](../specs/physics-benchmark.md).
+
+### The Jolt backend
+
+`JoltWorld` (feature `jolt`) passes the same conformance tests as `RapierWorld`,
+except contact events. Its module docs describe the mapping; the points that
+differ from Rapier are:
+
+- **Bodies:** a Jolt body has one shape, fixed at creation. Bodies are therefore
+  created lazily, in handle order, the first time a joint, step, force or query needs
+  them, and several colliders become one static compound. Friction, restitution and
+  the sensor flag are per body in Jolt, taken from the first collider. Collider
+  `density` is ignored: Jolt uses its shape default (1,000 kg/m³) unless the body
+  sets `mass`. `inertia_scale` applies to single-primitive bodies only.
+- **Collision groups:** each distinct `CollisionGroups` value is one Jolt object layer
+  (at most 64). The layer pair table allows exactly the interacting pairs. If a group
+  first appears after the world exists, the world rebuilds itself through
+  snapshot and restore.
+- **Snapshots:** Jolt only restores state into an identical world, so a snapshot is the
+  log of structural operations plus Jolt's state bytes, and `restore` replays the
+  log first. The bytes come from Jolt's `StateRecorder` through the raw bindings;
+  that is the only `unsafe` in the crate.
+- **Breakable joints:** checked once per tick, after the update, against the linear
+  impulse of the last collision step.
+- **Contact events:** not reported, because Jolt has no post-solve contact impulse.
+- **`multibody`:** ignored. Jolt has no reduced-coordinate joints for this use; its ragdoll skeletons are a different API.
+- **Solver effort:** Jolt's defaults are 10 velocity and 2 position iterations per
+  collision step, against Rapier's 1 iteration per substep here. `JoltOptions` changes
+  them. See [the benchmark](../specs/physics-benchmark.md#jolt-comparison-fate-14).
+- **No wasm32-unknown-unknown build.** See the benchmark page.
 
 ### Adding an engine
 

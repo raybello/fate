@@ -14,6 +14,8 @@ workspace = true
 [features]
 default = ["rapier"]
 rapier = ["dep:rapier3d"]
+# Jolt Physics backend (FATE-14), off by default. Needs a C++17 compiler.
+jolt = ["dep:jolt"]
 
 [dependencies]
 fate-core.workspace = true
@@ -25,6 +27,7 @@ rand_pcg.workspace = true
 libm.workspace = true
 rand_core.workspace = true
 rapier3d = { workspace = true, optional = true }
+jolt = { workspace = true, optional = true }
 
 [[example]]
 name = "vehicles30"

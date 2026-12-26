@@ -1,9 +1,9 @@
-# Physics benchmark: Rapier, `bench.vehicles30`
+# Physics benchmark: `bench.vehicles30` on Rapier and Jolt
 
 FATE-13. This page answers the project's biggest technical risk: can Rapier step 30
 part-level vehicles, 300 cargo items and terrain at 60 Hz with 4 substeps in under
 8 ms on one core, stably and deterministically? The scene is spec 06a §4. Jolt
-(FATE-14) runs the same scene and gets its own section here.
+(FATE-14) runs the same scene: see [Jolt comparison](#jolt-comparison-fate-14).
 
 ## Verdict
 
@@ -360,6 +360,93 @@ Three things stand out:
 
 Items 1 to 3 are assembly, damage and cargo changes, which belong to FATE-22, FATE-31 and FATE-32. Item 4 is FATE-25. Items 5 and 6 are engine configuration.
 
+## Jolt comparison (FATE-14)
+
+The same `bench.vehicles30` scene, inputs, probes and harness, run through `JoltWorld`
+(feature `jolt`): Jolt 5.7.0 through
+[`joltphysics-rs`](https://crates.io/crates/joltphysics-rs) 0.3.3. The bindings build
+Jolt from vendored C++ with the `cc` crate; the build uses
+`cross-platform-deterministic` and no worker threads (one core).
+
+!!! info "Summary for FATE-15"
+    - **Speed:** Jolt is not faster. p99 is 10.01 ms against Rapier's 10.63 ms (6% lower), but p50 is 8.67 against 7.94 ms and the criterion tick is 8.94 against 8.24 ms. Both miss 8 ms. The FATE-15 rule needs 30% faster at p99.
+    - **Stability:** Jolt is clearly more stable at its default settings: 56 drift violations (max 3.7 cm) against Rapier's 221,440. Jolt spends 10 velocity and 2 position iterations per collision step; Rapier spends 1. At Rapier's effort (1 + 1), Jolt is faster (p50 5.29 ms) but drifts too (29,600 violations) and the pickups barely drive. At 4 + 1 iterations it **exploded**.
+    - **Browser:** Jolt does not build for `wasm32-unknown-unknown`, the web client's target. Running Jolt in the browser means a separate Emscripten toolchain or JoltPhysics.js, either of which breaks the "same simulation crates everywhere" architecture.
+    - **Recommendation:** keep Rapier. The ADR is FATE-15's call. Jolt's stability says the drift is a solver-effort problem rather than a modelling one, and Rapier's 2-iteration run (FATE-101's starting point) already cuts drift violations 135x. Jolt cannot run in the web client, which outweighs its stability edge. Keep the `jolt` feature and its optional CI job as a reference while FATE-101 works on Rapier.
+
+### Side by side
+
+Same machine and session (Apple M1 Pro, one thread, macOS 26.6.2, load 4 to 5), spec
+configuration for both, 3,600 ticks, seed 1.
+
+| Metric | Rapier 0.36 | Jolt 5.7 | Target |
+| --- | --- | --- | --- |
+| Step time p50 | 7.94 ms | 8.67 ms | – |
+| Step time p95 | 9.99 ms | 9.66 ms | – |
+| Step time p99 | 10.63 ms ❌ | 10.01 ms ❌ | < 8 ms |
+| Step time max | 11.5 ms | 15.2 ms | – |
+| Criterion, one tick | 8.24 ms (95% CI 8.09 to 8.42) | 8.94 ms (95% CI 8.83 to 9.06) | < 8 ms |
+| Peak RSS | 34 MB | 59 MB | ≤ 1,024 MB |
+| NaN body-ticks | 0 | 0 | 0 |
+| Bodies above 120 m/s | 0 (fastest 20.2 m/s) | 0 (fastest 16.9 m/s) | 0 |
+| Joint drift | max 25.5 cm, 221,440 joint-ticks > 2 cm ❌ | max 3.7 cm, 56 joint-ticks > 2 cm ❌ | ≤ 2 cm |
+| Wheel tunnelling | 0 | 0 | 0 |
+| 160 km/h into a 1 m step | pass; fastest body 50.5 m/s, drift up to 48 cm | pass; fastest body 45.6 m/s, drift up to 3 cm | no blow-up |
+| Determinism, macOS arm64 ×2 | identical | identical | identical |
+| Determinism, Linux x86_64 (CI) | identical (`physics-bench`) | checked by `physics-bench-jolt` against `vehicles30-jolt.hashes` | identical |
+| wasm32 build for the browser client | yes; identical hashes | **no** (see below) | yes |
+| Cold build of the backend | rapier3d is part of the normal build | +22.6 s wall (83 s CPU) for Jolt's C++ | – |
+| Binary size (runner) | 3.2 MB | 5.1 MB (+1.9 MB) | – |
+| Backend code | `rapier_world.rs`, 760 lines | `jolt_world.rs`, 945 lines (about 75 lines of `unsafe` FFI, for state bytes and solver settings) | – |
+
+![Rapier vs Jolt step time per tick](../assets/img/physics-bench-rapier-vs-jolt.svg)
+
+### Jolt tuning experiments
+
+| Run | Change | p50 ms | p95 ms | p99 ms | Max drift | Drift violations | Fastest body | NaN / broken |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `jolt-spec-run1` | Jolt defaults: 4 collision steps, 10 velocity + 2 position iterations | 8.67 | 9.66 | 10.01 | 3.7 cm | 56 | 16.9 m/s | 0 / 0 |
+| `jolt-v4p1` | 4 velocity + 1 position iterations | 9.61 | 10.72 | 26.12 | 17527.2 cm | 54,059 | 10000.0 m/s | 41,457 / 12 |
+| `jolt-v2p1` | 2 velocity + 1 position iterations | 6.26 | 10.25 | 23.04 | 12.7 cm | 44,774 | 15.6 m/s | 0 / 0 |
+| `jolt-v1p1` | 1 velocity + 1 position iteration (Rapier's effort) | 5.29 | 5.92 | 7.27 | 9.5 cm | 29,600 | 5.3 m/s | 0 / 0 |
+| `jolt-substeps1` | 1 collision step | 2.37 | 2.72 | 5.55 | 10.4 cm | 142,269 | 7.7 m/s | 0 / 0 |
+| `jolt-substeps2` | 2 collision steps | 4.84 | 6.07 | 10.35 | 15.5 cm | 69,121 | 15.9 m/s | 0 / 0 |
+| `jolt-substeps6` | 6 collision steps | 12.36 | 14.10 | 14.48 | 4.0 cm | 7 | 19.6 m/s | 0 / 0 |
+| `jolt-hub1` | Hub inertia × 1 | 8.51 | 9.57 | 9.90 | 4.8 cm | 330 | 17.1 m/s | 0 / 0 |
+| `jolt-diag-ballwheels` | Diagnostic: ball wheels | 8.01 | 8.49 | 8.76 | 5.3 cm | 107 | 18.0 m/s | 0 / 0 |
+| `jolt-diag-nocargo` | Diagnostic: no cargo | 4.93 | 5.94 | 6.17 | 11.6 cm | 76 | 18.4 m/s | 0 / 0 |
+
+![Jolt step time percentiles per configuration](../assets/img/physics-bench-jolt-percentiles.svg)
+
+Findings:
+
+- **Jolt's stability comes from solver effort.** At its defaults it is the only configuration on either engine that nearly meets the 2 cm drift rule. Reducing iterations brings its cost below Rapier's and its drift up to Rapier's level.
+- **The 4 + 1 iteration run blew up.** It has 41,457 NaN body-ticks, bodies hit the 10⁴ m/s speed clamp and 12 joints broke. The 2 + 1 run has p99 spikes of 23 ms. Jolt is not stable at every setting, and these jointed vehicles are sensitive to it.
+- **Cargo dominates on Jolt too.** Without cargo, Jolt runs p50 4.93 ms and p99 6.17 ms, which is under budget. That puts the cargo weld (item 1 of the Rapier brief) first for either engine.
+- **Ball wheels help Jolt less than Rapier:** −0.7 ms at p50 (8.01 ms), against −1.3 ms on Rapier. Jolt's cylinder-against-mesh contacts cost less.
+- **Collision steps scale linearly**, as on Rapier. At 2 steps the cost is p50 4.84 ms but drift violations jump to 69,121.
+- **No crashes or panics.** One bug was in my own wrapper: rebuilding the world mid-flush replayed operations that Jolt had not run yet. It is fixed and covered by the snapshot tests.
+
+### wasm feasibility: no
+
+The web client is `wasm32-unknown-unknown` with wasm-bindgen (FATE-17), and Jolt does not
+build for it:
+
+- **The target itself:** `cargo build -p fate-sim --features jolt --target wasm32-unknown-unknown` fails in Jolt's own headers: `Core.h:270: error: Unsupported CPU architecture`, `Core.h:477: error: Unknown platform` and `Core.h:518: fatal error: 'string.h' file not found`. Jolt only recognises wasm through Emscripten or WASI, and that target has no C or C++ standard library.
+- **Emscripten:** `wasm32-unknown-emscripten`, with emsdk 3.1.38 installed on the dev machine, also fails. `joltphysics-sys` bundles bindings for 64-bit targets only, so a 32-bit wasm target regenerates them with its own header parser. That parser ignores the Emscripten sysroot, so the bindings never get as far as compiling Jolt.
+
+Routes, and their cost:
+
+1. **Fork the bindings for 32-bit plus a sysroot, and build the whole client for `wasm32-unknown-emscripten`.** This leaves the wasm-bindgen toolchain the client uses (FATE-17) and needs an Emscripten-matched Rust build. Several days, plus a second web toolchain to maintain.
+2. **JoltPhysics.js in the browser, driven from Rust through `js-sys`.** Every body transform crosses the wasm boundary every tick, which is the cost the design plan rejected three.js for. Client prediction would also need JoltPhysics.js built in cross-platform-deterministic mode, from the same Jolt version, to match native servers bit for bit. That is not the published build.
+3. **Jolt on the servers only, another engine in the browser.** This rules out bit-identical client prediction.
+
+### Determinism
+
+- **macOS:** two runs on macOS arm64 give identical hashes at all 60 checkpoints. `vehicles30-jolt.hashes` holds them.
+- **Linux:** the optional `physics-bench-jolt` CI job checks Linux x86_64 against that file on every PR, using Jolt's cross-platform-deterministic mode.
+- **Hash values:** Jolt's hashes differ from Rapier's, as expected for a different engine. Each engine is checked only against its own golden file.
+
 ## Reproducing
 
 ```sh
@@ -381,6 +468,10 @@ node crates/tools/scripts/run_wasi.mjs target/wasm32-wasip1/release/examples/veh
 docker run --rm --platform linux/amd64 -v "$PWD":/src:ro -v "$PWD/bench-results":/out -w /src rust:1.100.1-slim \
   bash -c 'CARGO_TARGET_DIR=/tmp/t cargo build --release -p fate-sim --example vehicles30 && /tmp/t/release/examples/vehicles30 --no-impact --out /out/rapier-linux-x86_64.json'
 python3 crates/tools/scripts/plot_physics_bench.py bench-results docs/assets/img
+# Jolt (FATE-14): needs a C++17 compiler
+cargo run -p fate-sim --release --features jolt --example vehicles30 -- --engine jolt \
+  --out bench-results/jolt-macos-aarch64.json --check crates/sim/benches/vehicles30-jolt.hashes
+cargo bench -p fate-sim --features jolt --bench vehicles30
 ```
 
 `bench-results/` is gitignored. The JSON reports belong to CI artefacts once the
