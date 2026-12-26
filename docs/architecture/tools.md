@@ -1,7 +1,7 @@
 # tools
 
-!!! abstract "Status: skeleton"
-    `fate-tools` exists as a crate skeleton (FATE-8). `docs-gen` already works (see below); FATE-16 builds the runner.
+!!! abstract "Status"
+    `fate-sim-run` (FATE-16) and `docs-gen` (FATE-10) work.
 
 **Role:** developer tools: the `fate-sim-run` headless runner, and the `fate-tools` command with `docs-gen`.
 
@@ -24,4 +24,12 @@ flowchart LR
 
 ## `fate-sim-run`
 
-See the [headless runner guide](../guides/headless-runner.md).
+| Module | Role |
+| --- | --- |
+| `scenarios` | `Scenario` trait and registry (`smoke.drop`, `smoke.pickup1`) |
+| `physics` | Minimal ECS glue: `Physics` resource and `PhysicsStep` set in `FixedUpdate` (replaced by `sim::ecs` in FATE-22) |
+| `runner` | Run loop, tick hash, timing and `Report` |
+| `replay` | `.fatereplay` v1 codec, `Recorder`, `.hashes` parsing and diffing |
+
+See the [headless runner guide](../guides/headless-runner.md) and the
+[replay format](../specs/replay-format.md).

@@ -1,24 +1,126 @@
 # Headless runner
 
-!!! abstract "Status"
-    `fate-sim-run` is a skeleton; FATE-16 builds it out. The interface below is
-    the spec ([Phase 0 §6](../specs/phase0.md)).
+`fate-sim-run` runs a scenario without a window at the fixed 60 Hz step. It
+records and replays inputs, hashes the state every 60 ticks, and checks the
+hashes against golden files. Agents use it to test physics, netcode and
+balance changes without a screen (FATE-16, spec [Phase 0 §6](../specs/phase0.md)).
 
 ```text
 fate-sim-run --scenario <id> [--seed N] [--ticks N] [--record out.fatereplay]
              [--replay in.fatereplay] [--hash-every 60] [--report json|text]
-             [--check golden.hashes]
+             [--check golden.hashes] [--write-hashes [path]] [--list]
 ```
 
 ```mermaid
 flowchart LR
-  scenario["scenario id + seed"] --> run["fate-sim-run<br/>fixed 60 Hz, no window"]
-  replay[(".fatereplay<br/>inputs per tick")] --> run
-  run --> hashes["state hash every 60 ticks"]
-  run --> report["report.json<br/>step time p50/p95/p99, memory"]
-  hashes --> golden{"matches<br/>tests/golden/*.hashes?"}
-  golden -- no --> fail["CI fails, first diverging tick printed"]
-  golden -- yes --> pass["CI passes"]
+  scenario["scenario id + seed"] --> build["Scenario::build<br/>world into App"]
+  replay[(".fatereplay<br/>sparse input frames")] -->|"--replay"| inputs
+  script["Scenario::inputs(tick)<br/>seeded script"] --> inputs["CurrentInputs<br/>for this tick"]
+  build --> loop
+  inputs --> loop["App::step_ticks(1)<br/>FixedUpdate: drive → physics"]
+  loop -->|"every 60 ticks"| hash["tick hash"]
+  loop -->|"--record"| rec[(".fatereplay")]
+  hash -->|"--write-hashes"| hfile[(".hashes")]
+  hash -->|"--check"| cmp{"match?"}
+  cmp -- no --> fail["exit 1<br/>first diverging tick<br/>needs owner review"]
+  loop --> report["--report text|json<br/>p50/p95/p99, speed, final hash"]
 ```
 
-Phase 0 scenarios: `bench.vehicles30`, `smoke.drop` and `smoke.pickup1`.
+## Common commands
+
+```sh
+# List scenarios
+cargo run -p fate-tools --bin fate-sim-run -- --list
+
+# Run and print a report
+cargo run --release -p fate-tools --bin fate-sim-run -- --scenario smoke.pickup1 --report text
+
+# Record a run and write its hashes
+fate-sim-run --scenario smoke.pickup1 --seed 1 --record run.fatereplay --write-hashes
+
+# Replay and check against a golden file (what CI does)
+fate-sim-run --replay tests/golden/smoke_pickup1.fatereplay --check tests/golden/smoke_pickup1.hashes
+
+# Regenerate a golden file (needs owner review)
+fate-sim-run --replay tests/golden/smoke_pickup1.fatereplay --write-hashes
+```
+
+Exit codes: 0 for success, 1 for a golden mismatch, and 2 for a usage or I/O
+error.
+
+## Scenarios
+
+| Id | Default ticks | What it does |
+| --- | --- | --- |
+| `smoke.drop` | 600 | 12 balls and boxes, at seeded positions, dropped on a slab. Exercises contacts and sleeping |
+| `smoke.pickup1` | 1200 | A primitive pickup: a 700 kg frame and four motorised 0.4 m wheels, skid-steering on flat ground. Scripted inputs: throttle 0.6–1.0 and new steering every 2 s, with a 0.5 s hard brake every 10 s |
+| `bench.vehicles30` | — | FATE-13 benchmark scene. **TODO:** registered once FATE-13 merges, and then added to the golden set |
+
+A report from `smoke.pickup1` on an M-series Mac in a release build:
+
+```text
+scenario   smoke.pickup1
+seed       1
+ticks      1200 (20.0 s simulated)
+step ms    p50 0.045  p95 0.055  p99 0.058  max 0.435
+speed      355x real time (0.06 s wall)
+final hash ad60f3b9dd121847
+```
+
+The budget is at least 20× real time on `smoke.pickup1`.
+
+## Adding a scenario
+
+1. Add a file under `crates/tools/src/scenarios/` with a type that implements
+   `Scenario`:
+
+    ```rust
+    pub trait Scenario {
+        fn id(&self) -> &'static str;           // "smoke.mything", recorded in replays
+        fn description(&self) -> &'static str;  // one line for --list
+        fn default_ticks(&self) -> u32;
+        fn players(&self) -> u8 { 1 }
+        fn build(&mut self, app: &mut App, seed: u64);   // world + systems
+        fn inputs(&mut self, tick: Tick) -> Vec<InputFrame>; // scripted inputs
+    }
+    ```
+
+2. In `build`, call `physics::install(app)` to get the `Physics` resource and
+   its step in `FixedUpdate`. Add any driving systems with
+   `.in_set(FixedUpdate).before(PhysicsStep)`. They read `CurrentInputs`.
+3. Register the factory in `scenarios::registry()`.
+4. If it should guard determinism, record a golden replay:
+   `fate-sim-run --scenario <id> --seed 1 --record tests/golden/<id_with_underscores>.fatereplay --write-hashes`.
+
+!!! warning "Keep scenarios bit-deterministic"
+    Draw randomness only from `fate_core::rng`. Don't use `sin`, `cos` or
+    `sqrt` on computed values in scenario code, because libm results can
+    differ between platforms. Use exact constants instead, such as
+    `FRAC_1_SQRT_2` for a 90° rotation. Spawn bodies in a fixed order. The
+    golden job runs on Linux x86_64 against hashes recorded on macOS arm64,
+    so any platform-dependent float shows up straight away.
+
+## The tick hash
+
+Every `--hash-every` ticks the runner records
+`xxh3_64(completed_ticks as u32 LE ‖ physics.state_hash() as u64 LE)`.
+`physics.state_hash()` covers every live body's handle, position, rotation and
+velocities, by bit pattern, in handle order. See [core](../architecture/core.md)
+and [sim](../architecture/sim.md).
+
+## Golden replays
+
+`tests/golden/` holds `smoke_drop` and `smoke_pickup1`, each a `.fatereplay`
+next to its `.hashes`. The CI `golden` job replays each one with a release
+build and fails on the first mismatch. For example, changing the pickup's
+drive torque from 400 to 401 N·m gives:
+
+```text
+GOLDEN MISMATCH: tests/golden/smoke_pickup1.hashes diverges at tick 60: expected 28cf71ecca533f87, got e9df1086c293b7d4.
+Changing golden hashes needs owner review. If the change is intended, regenerate with
+  fate-sim-run --replay <file>.fatereplay --write-hashes
+and add the needs-owner label to the Plane item and the PR.
+```
+
+The job also writes a table to the run summary. Run it locally with
+`scripts/ci/golden.sh`.

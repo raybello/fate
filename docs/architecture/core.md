@@ -22,6 +22,7 @@ It has no internal dependencies.
 | `interp(prev, cur, alpha)` | Lerp position, slerp rotation |
 | `App` | `world`, `fixed` and `frame` schedules; `run_frame(frame_dt)` and headless `step_ticks(n)` |
 | `FrameTime` | Resource for frame systems: `frame_dt`, `alpha`, `ticks_this_frame` |
+| `InputFrame`, `CurrentInputs` | One player's quantised input for a tick (throttle, brake, steer, buttons, aim), and the resource holding this tick's inputs |
 | `rng::stream(seed, id)` | `Pcg64Mcg` for `(world seed, stream id)` |
 | `hash::state_hash`, `StateHasher` | xxh3-64 over canonical little-endian bytes |
 | `math`, `Vec3`, `Quat`, … | glam re-exports |

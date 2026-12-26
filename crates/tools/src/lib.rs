@@ -2,7 +2,6 @@
 //! `fate-tools docs-gen` reference-page generator and, later, asset and
 //! credits checks.
 //!
-//! This crate is a skeleton from FATE-8.
 
 /// The tools version string.
 pub fn version() -> String {
@@ -10,6 +9,10 @@ pub fn version() -> String {
 }
 
 pub mod docs_gen;
+pub mod physics;
+pub mod replay;
+pub mod runner;
+pub mod scenarios;
 
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

@@ -15,7 +15,7 @@ flowchart LR
   setup --> native["native<br/>ubuntu, macos, windows"]
   wasm --> size["wasm-size.sh<br/>gzip size in summary"]
   wasm --> art[("artefact<br/>fate-client-web, 7 days")]
-  golden["golden<br/>(skipped until FATE-16)"]:::off
+  golden["golden<br/>replay tests/golden, diff hashes"]
   perf["perf<br/>(skipped until FATE-20)"]:::off
   classDef off stroke-dasharray: 4 4,color:#888
 ```
@@ -30,7 +30,7 @@ The jobs run in parallel. A green run looks like this:
 | `test` | ubuntu, macos | `cargo test --workspace`, including the dependency-rule test in `fate-tools` |
 | `wasm` | ubuntu | Builds `fate-client-web` for `wasm32-unknown-unknown` with the `wasm-release` profile, runs `wasm-bindgen --target web`, reports the gzip size and uploads `dist/web` as the `fate-client-web` artefact (kept 7 days) |
 | `native` | ubuntu, macos, windows | Release build of `fate-client-native`, `fate-server-activity` and `fate-server-world` |
-| `golden` | ubuntu | Placeholder, skipped. FATE-16 turns it on to replay `tests/golden/` and diff state hashes |
+| `golden` | ubuntu | Builds `fate-sim-run` (release) and runs `scripts/ci/golden.sh`: replays every `tests/golden/*.fatereplay` and diffs its `.hashes`. A mismatch fails with the first diverging tick and a note that owner review is needed |
 | `perf` | ubuntu | Placeholder, skipped. FATE-20 turns it on to compare the bench smoke run with `perf-budgets.toml` |
 
 A second workflow, `.github/workflows/docs.yml`, builds the site with
@@ -67,6 +67,7 @@ cargo run -p fate-tools -- docs-gen --check
 mkdocs build --strict
 cargo wasm                       # wasm-release build of the browser client
 scripts/ci/wasm-size.sh target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm
+cargo build --release -p fate-tools --bin fate-sim-run && scripts/ci/golden.sh
 cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world
 ```
 
@@ -90,7 +91,7 @@ with a rule for `main`:
 - Require a pull request before merging.
 - Require these status checks to pass: `lint`, `test (ubuntu-latest)`,
   `test (macos-latest)`, `wasm`, `native (ubuntu-latest)`,
-  `native (macos-latest)` and `native (windows-latest)`. Add `golden` and
-  `perf` when they stop being placeholders, and `docs build`.
+  `native (macos-latest)` and `native (windows-latest)`. Add `golden` now, and
+  `perf` when it stops being a placeholder, and `docs build`.
 - Require branches to be up to date before merging.
 - Do not allow force pushes to `main`.
