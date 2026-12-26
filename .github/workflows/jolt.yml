@@ -1,0 +1,47 @@
+name: Jolt fallback
+
+# The Jolt backend (feature `jolt`) is the recorded fallback engine (ADR 0002,
+# FATE-15). It no longer runs on every PR: this workflow runs it weekly and on
+# demand, so the fallback keeps building and stays deterministic.
+on:
+  workflow_dispatch:
+  schedule:
+    # Mondays 06:00 UTC.
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  physics-bench-jolt:
+    name: physics-bench-jolt
+    # Builds Jolt 5.7 from source (C++17), runs the conformance
+    # and bench-scene tests, then bench.vehicles30 on Jolt, checked against the golden
+    # hashes recorded on macOS arm64 (Jolt's cross-platform-deterministic mode).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: physics-bench-jolt
+      - name: Jolt clippy
+        run: cargo clippy -p fate-sim --all-targets --features jolt -- -D warnings
+      - name: Jolt tests
+        run: cargo test -p fate-sim --release --features jolt
+      - name: Run bench.vehicles30 on Jolt (linux x86_64)
+        run: |
+          mkdir -p bench-results
+          cargo run -p fate-sim --release --features jolt --example vehicles30 -- \
+            --engine jolt --label ci-linux-jolt --out bench-results/jolt-linux-x86_64.json \
+            --check crates/sim/benches/vehicles30-jolt.hashes
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physics-bench-jolt
+          path: bench-results
+          retention-days: 30

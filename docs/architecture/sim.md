@@ -199,6 +199,14 @@ test. `Scene::drive` applies the seeded scripted inputs and `Scene::probe` runs
 the stability checks. Results and method are in
 [the physics benchmark spec](../specs/physics-benchmark.md).
 
+### Engine choice
+
+**Rapier ships** ([ADR 0002](../adr/0002-physics-engine.md), FATE-15). `RapierWorld` is
+the default backend everywhere: native, servers and the wasm32 browser client. Jolt is
+the recorded fallback: the `jolt` feature is off by default, is not built in PR CI,
+and is built and checked weekly by `.github/workflows/jolt.yml`. Game code depends only
+on `PhysicsWorld`, so switching engines stays a backend change.
+
 ### The Jolt backend
 
 `JoltWorld` (feature `jolt`) passes the same conformance tests as `RapierWorld`,
