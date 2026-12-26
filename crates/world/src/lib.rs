@@ -7,8 +7,9 @@
 //!   chunks plus the edit log, with `apply`, `sample` and `mined_yield`.
 //! - [`residency`]: which chunks stay loaded, at which LOD.
 //! - [`serial`]: chunk save records (RLE + zstd).
-//! - [`source`]: placeholder terrain until the generator (FATE-28), and
-//!   [`preview`], its debug meshes for the clients' `terrain.*` scenes.
+//! - [`source`]: placeholder terrain until the generator (FATE-28).
+//! - [`mesher`]: production surface nets with seams, skirts and blend data,
+//!   and [`mesh_queue`], the meshing jobs on the job pool (FATE-27).
 //! - [`mesh::MeshData`], the triangle mesh the renderer uploads, and the
 //!   FATE-18 spike: [`sdf`], naive [`surface_nets`] and [`bench`].
 //!
@@ -18,7 +19,8 @@ pub mod bench;
 pub mod edit;
 pub mod materials;
 pub mod mesh;
-pub mod preview;
+pub mod mesh_queue;
+pub mod mesher;
 pub mod residency;
 pub mod sdf;
 pub mod serial;

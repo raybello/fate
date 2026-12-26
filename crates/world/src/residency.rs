@@ -40,6 +40,10 @@ impl Default for ResidencyConfig {
     }
 }
 
+/// How far the focus may move, in metres, before [`Residency::update`]
+/// recomputes the wanted set.
+pub const REFRESH_M: f32 = 4.0;
+
 /// What one [`Residency::update`] did.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct ResidencyStats {
@@ -61,6 +65,8 @@ pub struct Residency {
     last_wanted: BTreeMap<ChunkCoord, u64>,
     wanted: Vec<ChunkCoord>,
     generation: u64,
+    /// Focus of the last wanted-set computation and whether loads were left.
+    last: Option<(WorldPos, bool)>,
 }
 
 /// Horizontal distance from `focus` (metres, relative to the column origin
@@ -145,7 +151,20 @@ impl Residency {
     /// `loads_per_update` missing chunks (nearest first) and evicts least
     /// recently wanted chunks while more than `cap` are resident. Events go
     /// to the world's stream.
+    ///
+    /// The wanted set is only recomputed when the focus has moved more than
+    /// [`REFRESH_M`] or loads were left over, so calling this every frame is
+    /// cheap.
     pub fn update(&mut self, world: &mut WorldData, focus: WorldPos) -> ResidencyStats {
+        if let Some((at, false)) = self.last {
+            let d = (focus.chunk - at.chunk).as_vec3() * CHUNK_SIZE + focus.local - at.local;
+            if d.length() <= REFRESH_M && world.loaded() <= self.config.cap {
+                return ResidencyStats {
+                    wanted: self.wanted.len(),
+                    ..Default::default()
+                };
+            }
+        }
         self.generation += 1;
         self.wanted = self.wanted_set(world, focus);
         for c in &self.wanted {
@@ -166,6 +185,7 @@ impl Residency {
             world.load(*c);
             stats.loaded += 1;
         }
+        self.last = Some((focus, stats.pending > 0));
         if world.loaded() > self.config.cap {
             let wanted: BTreeSet<ChunkCoord> = self.wanted.iter().copied().collect();
             let mut old: Vec<(u64, ChunkCoord)> = world

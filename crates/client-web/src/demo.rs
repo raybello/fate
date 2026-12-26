@@ -14,6 +14,9 @@ use fate_render::{
 };
 use fate_sim::{BodyKind, Shape};
 
+#[path = "terrain_view.rs"]
+pub mod terrain_view;
+
 /// The meshes that draw one tracked body, each with its body-local offset.
 #[derive(Component)]
 struct Visual(Vec<(MeshId, MaterialId, Mat4)>);
@@ -39,8 +42,8 @@ pub struct Demo {
     focus: Option<Entity>,
     scenario: String,
     frame_ms: f64,
-    /// Static meshes drawn at the origin: the terrain of `terrain.*` scenes.
-    statics: Vec<(MeshId, MaterialId)>,
+    /// The terrain of `terrain.*` scenes.
+    pub terrain: Option<terrain_view::TerrainView>,
 }
 
 const PAINT: [[f32; 3]; 6] = [
@@ -128,85 +131,74 @@ impl Demo {
             focus: chase_scene.then_some(focus).flatten(),
             scenario: id.to_string(),
             frame_ms: 16.7,
-            statics: Vec::new(),
+            terrain: None,
         })
     }
 
-    /// A terrain-only scene (FATE-26): the test terrain around the origin
-    /// with a few edits, meshed by the debug preview.
+    /// A terrain-only scene (FATE-26, FATE-27): the test terrain around the
+    /// origin, streamed by residency and meshed on the job pool.
     fn terrain(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
-        use fate_core::{IVec3, Vec3, WorldPos};
-        use fate_world::source::TestTerrain;
-        use fate_world::voxel::I64Vec3;
-        use fate_world::{
-            ChunkCoord, ChunkSource, Edit, EditOp, Material, MaterialTable, WorldData,
-        };
-        let orbit = match id {
-            "terrain.test" => OrbitCamera {
-                target: Vec3::new(4.0, 0.0, 14.0),
-                yaw: 0.75,
-                pitch: 0.42,
-                distance: 75.0,
-            },
+        use fate_core::Vec3;
+        // Rings smaller than the game's (256/512/1,024 m) keep the demo light
+        // until the terrain shader and culling land (FATE-30).
+        let small = [96.0, 192.0, 384.0];
+        let (orbit, rings, tint, dig) = match id {
+            "terrain.test" => (
+                OrbitCamera {
+                    target: Vec3::new(4.0, 0.0, 14.0),
+                    yaw: 0.75,
+                    pitch: 0.42,
+                    distance: 75.0,
+                },
+                small,
+                false,
+                None,
+            ),
             // Close on the crater, the trench and the rock pile.
-            "terrain.crater" => OrbitCamera {
-                target: Vec3::new(-2.0, 0.0, 14.0),
-                yaw: 0.35,
-                pitch: 0.55,
-                distance: 32.0,
-            },
+            "terrain.crater" => (
+                OrbitCamera {
+                    target: Vec3::new(-2.0, 0.0, 14.0),
+                    yaw: 0.35,
+                    pitch: 0.55,
+                    distance: 32.0,
+                },
+                small,
+                false,
+                None,
+            ),
+            // High above, chunks tinted by LOD: blue 0, green 1, orange 2.
+            "terrain.lod" => (
+                OrbitCamera {
+                    target: Vec3::new(0.0, 0.0, 0.0),
+                    yaw: 0.3,
+                    pitch: 1.1,
+                    distance: 480.0,
+                },
+                small,
+                true,
+                None,
+            ),
+            // A shovel dig every 6 frames, with edit-to-screen latency.
+            "terrain.dig" => (
+                OrbitCamera {
+                    target: Vec3::new(4.0, 0.0, 6.0),
+                    yaw: 0.5,
+                    pitch: 0.6,
+                    distance: 34.0,
+                },
+                small,
+                false,
+                Some(6),
+            ),
             _ => {
                 return Err(format!(
-                    "unknown scene {id:?}; terrain scenes: terrain.test, terrain.crater"
+                    "unknown scene {id:?}; terrain scenes: terrain.test, terrain.crater, terrain.lod, terrain.dig"
                 ));
             }
         };
-        let t = TestTerrain::new(seed);
-        let mut world = WorldData::new(seed, Box::new(t));
-        for z in -6..6 {
-            for x in -6..6 {
-                let (lo, hi) = t.surface_layers(x, z, 0);
-                for y in lo..=hi {
-                    world.load(ChunkCoord::new(x, y, z));
-                }
-            }
-        }
-        let at = |x: f32, z: f32, dy: f32| {
-            WorldPos::new(I64Vec3::ZERO, Vec3::new(x, t.height(x, z) + dy, z))
-        };
-        // A crater, a trench of shovel digs, and a rock pile.
-        world.apply(&Edit::sphere(
-            at(-18.0, 10.0, 0.5),
-            5.0,
-            EditOp::Remove,
-            Material::Air,
-        ));
-        for k in 0..14 {
-            let x = 6.0 + k as f32 * 1.2;
-            world.apply(&Edit::sphere(
-                at(x, 14.0, 0.0),
-                1.0,
-                EditOp::Remove,
-                Material::Air,
-            ));
-        }
-        world.apply(&Edit::sphere(
-            at(-6.0, 22.0, 0.0),
-            3.0,
-            EditOp::Add,
-            Material::Rock,
-        ));
-        let table = MaterialTable::builtin();
-        r.lighting.fog_density = 0.0015;
-        let mut statics = Vec::new();
-        for (mat, mesh) in fate_world::preview::lod0_meshes(&world, IVec3::ZERO) {
-            let rgb = table.get(mat).map_or((1.0, 0.0, 1.0), |p| p.colour);
-            let m = r.upload_material(&MaterialDesc {
-                roughness: 0.9,
-                ..MaterialDesc::solid([rgb.0, rgb.1, rgb.2])
-            });
-            statics.push((r.upload_mesh(&mesh), m));
-        }
+        r.lighting.fog_density = if tint { 0.0004 } else { 0.0015 };
+        let mut view = terrain_view::TerrainView::new(seed, rings, tint, dig);
+        view.prime(r);
         Ok(Self {
             app: App::new(),
             orbit,
@@ -215,7 +207,7 @@ impl Demo {
             focus: None,
             scenario: id.to_string(),
             frame_ms: 16.7,
-            statics,
+            terrain: Some(view),
         })
     }
 
@@ -239,6 +231,9 @@ impl Demo {
     pub fn frame(&mut self, r: &mut Renderer, dt: f64, status: &str) -> Frame {
         self.frame_ms += (dt * 1e3 - self.frame_ms) * 0.1;
         self.app.run_frame(dt);
+        if let Some(t) = self.terrain.as_mut() {
+            t.frame(r);
+        }
         let alpha = self.app.world.resource::<FrameTime>().alpha;
         let tick = *self.app.world.resource::<Tick>();
 
@@ -270,8 +265,8 @@ impl Demo {
                 f.draw(*mesh, *mat, body * *local);
             }
         }
-        for (mesh, mat) in &self.statics {
-            f.draw(*mesh, *mat, Mat4::IDENTITY);
+        if let Some(t) = &self.terrain {
+            t.draw(&mut f);
         }
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms
@@ -286,7 +281,10 @@ impl Demo {
             r.msaa_samples(),
             self.scenario,
             tick.0,
-            status
+            match &self.terrain {
+                Some(t) => format!("{status}\n{}", t.status()),
+                None => status.to_string(),
+            }
         );
         f.text(12.0, 12.0, 2.0, &text);
         f

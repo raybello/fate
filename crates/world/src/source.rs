@@ -120,10 +120,13 @@ impl TestTerrain {
         (if pad { hills.max(1.0) + 0.4 } else { hills }, hills, pad)
     }
 
-    fn sample(&self, p: Vec3) -> (f32, Material) {
+    /// Distance and material at `p`. `layer_scale` divides the depth used to
+    /// pick the material, so coarse LODs, whose cells are thicker than the
+    /// topsoil, still show the surface layer (1 at LOD 0, 2ᵏ at LOD k).
+    fn sample(&self, p: Vec3, layer_scale: f32) -> (f32, Material) {
         let (ground, hills, pad) = self.ground(p.x, p.z);
         let d = p.y - ground;
-        let depth = -d;
+        let depth = -d / layer_scale;
         let on_road = (p.z - Self::ROAD_Z).abs() < Self::ROAD_HALF;
         let m = if depth < 0.6 && on_road {
             Material::Asphalt
@@ -159,7 +162,8 @@ impl TestTerrain {
 
 impl ChunkSource for TestTerrain {
     fn chunk(&self, c: ChunkCoord) -> Chunk {
-        fill(c, |p| self.sample(p))
+        let scale = (1u32 << c.lod) as f32;
+        fill(c, |p| self.sample(p, scale))
     }
 
     fn surface_layers(&self, x: i64, z: i64, lod: u8) -> (i64, i64) {
@@ -211,7 +215,7 @@ mod tests {
             for x in (-200..200).step_by(2) {
                 let (x, z) = (x as f32, z as f32);
                 let h = t.height(x, z);
-                seen.insert(t.sample(Vec3::new(x, h - 0.3, z)).1);
+                seen.insert(t.sample(Vec3::new(x, h - 0.3, z), 1.0).1);
             }
         }
         for m in [Material::Grass, Material::Asphalt, Material::Concrete] {

@@ -44,6 +44,26 @@ const INTERNAL_DEPS: &[&str] = &[
     fate_ui::CRATE_NAME,
 ];
 
+/// Prints edit-to-screen latency for `terrain.dig` (FATE-27 budget: 50 ms).
+fn print_terrain_latency(demo: &Demo) {
+    let Some(t) = &demo.terrain else { return };
+    let mut v = t.latencies.clone();
+    if v.is_empty() {
+        return;
+    }
+    v.sort_by(f64::total_cmp);
+    println!(
+        "terrain edits: {} visible; edit-to-screen median {:.2} ms, p95 {:.2} ms, max {:.2} ms; latencies_ms {:?}",
+        v.len(),
+        v[v.len() / 2],
+        v[(v.len() - 1) * 95 / 100],
+        v[v.len() - 1],
+        v.iter()
+            .map(|x| (x * 100.0).round() / 100.0)
+            .collect::<Vec<_>>()
+    );
+}
+
 fn version_line() -> String {
     format!(
         "{} {} (links {})",
@@ -168,6 +188,7 @@ impl Client {
                 let img = r.renderer.capture(frame);
                 save_png(path, &img)?;
                 println!("saved {} ({}x{})", path.display(), img.width, img.height);
+                print_terrain_latency(&r.demo);
                 el.exit();
             }
             _ => r.renderer.end_frame(frame),
@@ -181,6 +202,7 @@ impl Client {
                 f64::from(r.frames) / wall,
                 wall * 1e3 / f64::from(r.frames)
             );
+            print_terrain_latency(&r.demo);
             el.exit();
         }
         r.title_at += real_dt;

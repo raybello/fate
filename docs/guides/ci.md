@@ -19,7 +19,7 @@ flowchart LR
   setup --> pbench["physics-bench<br/>linux + wasm32 hashes"]
   pbench --> part[("artefact<br/>physics-bench, 30 days")]
   golden["golden<br/>replay tests/golden, diff hashes"]
-  wasm --> perf["perf<br/>step time, RSS, wasm gz, docs build<br/>vs perf-budgets.toml"]
+  wasm --> perf["perf<br/>step time, RSS, wasm gz, docs build,<br/>terrain meshing<br/>vs perf-budgets.toml"]
 ```
 
 The jobs run in parallel. A green run looks like this:
@@ -35,7 +35,7 @@ The jobs run in parallel. A green run looks like this:
 | `physics-bench` | ubuntu | Runs `bench.vehicles30` (3,600 ticks) natively and as wasm32-wasip1 under Node, and checks both against `crates/sim/benches/vehicles30.hashes`. Uploads the JSON reports as the `physics-bench` artefact (kept 30 days). Timing is not gated here; see [Physics benchmark](../specs/physics-benchmark.md) |
 | `golden` | ubuntu | Builds `fate-sim-run` (release) and runs `scripts/ci/golden.sh`: replays every `tests/golden/*.fatereplay` and diffs its `.hashes`. A mismatch fails with the first diverging tick and a note that owner review is needed |
 | `wasm-threads` | ubuntu | Optional, not required (ADR 0003). Installs the pinned `nightly-2026-08-21` with `rust-src`, runs `scripts/web-build-bench.sh` (the four threads/SIMD spike variants, the threaded ones with `-Z build-std`), checks the threaded module carries the wasm-bindgen-rayon pool, and uploads `dist/web` as `fate-threads-spike` (7 days) |
-| `perf` | ubuntu, after `wasm` | Runs the benchmark scenario for 600 ticks, times `mkdocs build --strict`, takes the wasm from the `wasm` artefact, and runs `fate-tools perf-check` against `perf-budgets.toml`. Posts the table to the run summary and stores `perf-result` (90 days) |
+| `perf` | ubuntu, after `wasm` | Runs the benchmark scenario for 600 ticks, runs the terrain meshing benchmark natively and as wasm32-wasip1 under Node (FATE-27), times `mkdocs build --strict`, takes the wasm from the `wasm` artefact, and runs `fate-tools perf-check` against `perf-budgets.toml`. Posts the table to the run summary and stores `perf-result` (90 days) |
 
 The Jolt fallback engine (ADR 0002) has its own workflow, `.github/workflows/jolt.yml`. It runs on Mondays at 06:00 UTC and on demand (`gh workflow run jolt.yml -R raybello/fate`), not on PRs. Its `physics-bench-jolt` job builds the `jolt` feature (Jolt 5.7 from C++), runs clippy and the Jolt conformance and bench-scene tests, then runs `bench.vehicles30` on Jolt against `crates/sim/benches/vehicles30-jolt.hashes`, and uploads the `physics-bench-jolt` artefact.
 
