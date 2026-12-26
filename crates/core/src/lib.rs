@@ -15,6 +15,7 @@ pub mod input;
 pub mod jobs;
 pub mod origin;
 pub mod rng;
+pub mod settings;
 pub mod time;
 pub mod transform;
 pub mod vfx;
@@ -23,7 +24,7 @@ pub mod visual;
 pub use app::{
     App, FixedMain, FixedPostUpdate, FixedPreUpdate, FixedUpdate, Frame, FrameTime, TickStart,
 };
-pub use input::{CurrentInputs, InputFrame};
+pub use input::{CurrentInputs, InputFrame, InputLog};
 pub use jobs::{JobHandle, JobPool};
 pub use origin::{CHUNK_SIZE, FloatingOrigin, WorldOrigin, WorldPos, chunk_offset};
 pub use time::{DT, DT_F64, FixedStep, MAX_STEPS_PER_FRAME, TICK_HZ, Tick};

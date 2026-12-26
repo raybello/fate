@@ -16,6 +16,10 @@ cargo run -p fate-server-world
 cargo run -p fate-tools --bin fate-sim-run
 ```
 
+On Linux, the native client's gamepad support (gilrs) needs the udev headers:
+`sudo apt-get install libudev-dev` (Debian and Ubuntu) or `sudo dnf install systemd-devel` (Fedora).
+macOS and Windows need nothing extra.
+
 The dev profile keeps only line tables (`debug = "line-tables-only"`) so
 `target/` stays small. Release builds use thin LTO.
 

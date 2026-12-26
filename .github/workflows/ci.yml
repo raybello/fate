@@ -26,6 +26,9 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: lint
+      - name: System libraries (libudev for gilrs gamepads)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
       - name: cargo fmt
         run: cargo fmt --all --check
       - name: cargo clippy
@@ -50,6 +53,9 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: test
+      - name: System libraries (libudev for gilrs gamepads)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
       - name: cargo test
         run: cargo test --workspace
 
@@ -145,6 +151,9 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: native
+      - name: System libraries (libudev for gilrs gamepads)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
       - name: Build client and servers
         run: cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world
 

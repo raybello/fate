@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -34,6 +34,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("perf-check") => return perf_check(it.collect()),
         Some("asset-check") => return asset_check_cmd(it.collect()),
         Some("vfx-capture") => return vfx_capture(it.collect()),
+        Some("icon-import") => return icon_import(it.collect()),
         Some("--version") => {
             println!("{}", fate_tools::version());
             return Ok(ExitCode::SUCCESS);
@@ -52,10 +53,20 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
     }
 
     let files = docs_gen::generate(&root)?;
+    // Binary outputs: the icon contact sheets.
+    let sheets = fate_tools::icons::sheets(&root)?;
     if check {
-        let stale = docs_gen::stale(&root, &files);
+        let mut stale = docs_gen::stale(&root, &files);
+        for (path, bytes) in &sheets {
+            if std::fs::read(root.join(path)).ok().as_deref() != Some(bytes.as_slice()) {
+                stale.push(path.clone());
+            }
+        }
         if stale.is_empty() {
-            println!("docs-gen: {} reference files are up to date", files.len());
+            println!(
+                "docs-gen: {} reference files are up to date",
+                files.len() + sheets.len()
+            );
             return Ok(ExitCode::SUCCESS);
         }
         for path in &stale {
@@ -64,11 +75,25 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         eprintln!("run `cargo run -p fate-tools -- docs-gen` and commit the result");
         return Ok(ExitCode::FAILURE);
     }
-    let changed = docs_gen::write(&root, &files)?;
+    let mut changed = docs_gen::write(&root, &files)?;
+    for (path, bytes) in &sheets {
+        let full = root.join(path);
+        if std::fs::read(&full).ok().as_deref() != Some(bytes.as_slice()) {
+            if let Some(dir) = full.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(&full, bytes).with_context(|| format!("writing {path}"))?;
+            changed.push(path.clone());
+        }
+    }
     for path in &changed {
         println!("wrote {path}");
     }
-    println!("docs-gen: {} files, {} changed", files.len(), changed.len());
+    println!(
+        "docs-gen: {} files, {} changed",
+        files.len() + sheets.len(),
+        changed.len()
+    );
     Ok(ExitCode::SUCCESS)
 }
 
@@ -271,6 +296,39 @@ fn gzip_len(bytes: &[u8]) -> Result<usize> {
 /// `vfx-capture`: renders each effect's catalogue GIF, still and GPU cost
 /// with `fate-client-native --vfx-capture` (this crate never links the
 /// renderer), then stamps the capture with its source hash.
+/// `icon-import [--src <dir>]`: imports the image worker's icons (default
+/// source: the shared art folder next to the repository's checkout).
+fn icon_import(args: Vec<String>) -> Result<ExitCode> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut src = PathBuf::from(std::env::var("HOME").unwrap_or_default())
+        .join("Github/Fate-refs/generated-art/batch-01");
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--src" => src = it.next().context("--src needs a folder")?.into(),
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    let rep = fate_tools::icons::import(&root, &src).map_err(anyhow::Error::msg)?;
+    println!(
+        "icon-import: {} imported from {}",
+        rep.imported.len(),
+        src.display()
+    );
+    if !rep.no_prompt.is_empty() {
+        println!("  without a prompt file: {}", rep.no_prompt.join(", "));
+    }
+    if !rep.unknown.is_empty() {
+        println!(
+            "  not in data/icons.ron (skipped): {}",
+            rep.unknown.join(", ")
+        );
+    }
+    println!("  still to come: {}", rep.missing.len());
+    println!("run `fate-tools docs-gen` for the contact sheets and the clients' icon table");
+    Ok(ExitCode::SUCCESS)
+}
+
 fn vfx_capture(args: Vec<String>) -> Result<ExitCode> {
     use fate_tools::vfx_gen;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");

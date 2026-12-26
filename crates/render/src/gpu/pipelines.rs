@@ -27,6 +27,7 @@ pub(crate) fn sources() -> Vec<(&'static str, String)> {
         ("bloom", full(include_str!("../shaders/bloom.wgsl"))),
         ("tonemap", full(include_str!("../shaders/tonemap.wgsl"))),
         ("present", full(include_str!("../shaders/present.wgsl"))),
+        ("ui", include_str!("../shaders/ui.wgsl").to_string()),
     ]
 }
 

@@ -17,6 +17,15 @@ file with a release build of `fate-sim-run` and diffs the hashes.
 | `test_dig_drive` | `test.dig.drive` | 1 | 720 (format version 2: 70 terrain edits and every collider swap are recorded as events, FATE-29) |
 | `cargo_brake` | `test.cargo.brake` | 1 | 1200 (FATE-32: four loose crates in the art pickup's bed welding, then sliding into the headboard under full braking from 60 km/h) |
 
+`play_pickup_drive.fateinputs.ron` is a client play-mode input log (FATE-38):
+`fate-client-native --scene smoke.pickup_art --play --autodrive 20
+--record-inputs <file>` held W and D from frame 20 for about 400 ticks and recorded
+the input changes with a hash every 60 ticks. `cargo test -p fate-tools --test
+input_log` (and `fate-sim-run --inputs <file>`) replays it headless and checks
+the client's hashes, so the keyboard → action map → `DriveIntent` →
+`InputFrame` path stays deterministic. Re-record it if the scenario or the
+input mapping changes on purpose.
+
 **A changed hash fails CI and needs the owner's review.** If the change is
 intended, regenerate with
 

@@ -1,6 +1,6 @@
 [package]
 name = "fate-ui"
-description = "In-game UI and HUD."
+description = "In-game UI and HUD: input mapping, bindings, HUD and menus (egui)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,3 +13,6 @@ workspace = true
 
 [dependencies]
 fate-core.workspace = true
+serde.workspace = true
+ron.workspace = true
+egui.workspace = true

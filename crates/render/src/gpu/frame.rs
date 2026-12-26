@@ -677,7 +677,9 @@ impl Renderer {
                 pass.draw(0..6, 0..f.rects.len() as u32);
                 draw_calls += 1;
             }
+            draw_calls += self.ui_draw(&mut pass, f);
         }
+        self.ui_end_frame();
         if let Some(t) = &mut self.timer {
             t.resolve(&mut enc);
         }
