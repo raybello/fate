@@ -354,8 +354,8 @@ impl Drivetrain {
         // power, open during a shift, closing over `clutch_engage_s`.
         let ratio = self.ratio(def, input.low_range);
         let locked_rpm = shaft_w * ratio * RPM_PER_RAD_S;
-        let open = self.shift_timer > 0.0
-            || (locked_rpm < 1.2 * e.idle_rpm && input.throttle <= 0.0);
+        let open =
+            self.shift_timer > 0.0 || (locked_rpm < 1.2 * e.idle_rpm && input.throttle <= 0.0);
         let want = if open { 0.0 } else { 1.0 };
         let rate = dt / g.clutch_engage_s.max(1e-3);
         self.clutch = if want > self.clutch {
