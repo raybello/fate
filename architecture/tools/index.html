@@ -2005,6 +2005,8 @@
       
         
       
+        
+      
     
     
     
@@ -2093,6 +2095,34 @@
     
   
     Running
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/running-web-and-native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running web and native
   
 
     
@@ -2409,11 +2439,11 @@ output. See <a href="../../guides/writing-docs/#reference-pages-are-generated">W
 <tbody>
 <tr>
 <td><code>scenarios</code></td>
-<td><code>Scenario</code> trait and registry (<code>smoke.drop</code>, <code>smoke.pickup1</code>, <code>bench.vehicles30</code>)</td>
+<td>Re-export of <code>fate_game::scenarios</code> (moved in FATE-17 so the clients can draw them): <code>Scenario</code> trait and registry (<code>smoke.drop</code>, <code>smoke.pickup1</code>, <code>bench.vehicles30</code>)</td>
 </tr>
 <tr>
 <td><code>physics</code></td>
-<td>Minimal ECS glue: <code>Physics</code> resource and <code>PhysicsStep</code> set in <code>FixedUpdate</code> (replaced by <code>sim::ecs</code> in FATE-22)</td>
+<td>Re-export of <code>fate_game::physics</code>. Minimal ECS glue: <code>Physics</code> resource and <code>PhysicsStep</code> set in <code>FixedUpdate</code> (replaced by <code>sim::ecs</code> in FATE-22)</td>
 </tr>
 <tr>
 <td><code>runner</code></td>

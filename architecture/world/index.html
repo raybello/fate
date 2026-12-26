@@ -1946,6 +1946,8 @@
       
         
       
+        
+      
     
     
     
@@ -2034,6 +2036,34 @@
     
   
     Running
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/running-web-and-native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running web and native
   
 
     
@@ -2294,8 +2324,8 @@
 
 <h1 id="world">world<a class="headerlink" href="#world" title="Permanent link">&para;</a></h1>
 <div class="admonition abstract">
-<p class="admonition-title">Status: skeleton</p>
-<p><code>fate-world</code> exists as a crate skeleton (FATE-8). It is filled in by Phase 1 items FATE-26 to FATE-29 (<a href="../../specs/phase1/">Phase 1 §5–§8</a>) and FATE-19 for the floating origin.</p>
+<p class="admonition-title">Status: mesh type only</p>
+<p><code>fate-world</code> holds <code>MeshData</code> (FATE-17), the indexed triangle mesh the renderer uploads, with builders for cuboids, spheres, cylinders and capsules and <code>MeshData::from_shape</code> for physics shapes. Terrain is filled in by Phase 1 items FATE-26 to FATE-29 (<a href="../../specs/phase1/">Phase 1 §5–§8</a>) and FATE-19 for the floating origin; terrain meshing will produce the same <code>MeshData</code>.</p>
 </div>
 <p><strong>Role:</strong> chunked smooth-voxel terrain (signed distance field), meshing, procedural generation, edits, chunk streaming, colliders and the floating origin.</p>
 <p><strong>Depends on:</strong> see the <a href="../overview/#dependency-rules">dependency rules</a>.</p>

@@ -1946,6 +1946,8 @@
       
         
       
+        
+      
     
     
     
@@ -2034,6 +2036,34 @@
     
   
     Running
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/running-web-and-native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running web and native
   
 
     
@@ -2294,8 +2324,8 @@
 
 <h1 id="game">game<a class="headerlink" href="#game" title="Permanent link">&para;</a></h1>
 <div class="admonition abstract">
-<p class="admonition-title">Status: skeleton</p>
-<p><code>fate-game</code> exists as a crate skeleton (FATE-8). Phase 1 adds vehicle stats (FATE-33), damage (FATE-31), crafting (FATE-35) and Mission 1 (FATE-37). The numbers are in <a href="../../reference/">Reference</a>.</p>
+<p class="admonition-title">Status: scenarios and physics glue</p>
+<p><code>fate-game</code> holds the Phase 0 scenarios (<code>smoke.drop</code>, <code>smoke.pickup1</code>) and the minimal ECS glue to the physics world (<code>fate_game::physics</code>: <code>install</code>, <code>PhysicsStep</code>, <code>track</code>), shared by the <a href="../../guides/headless-runner/">headless runner</a> and the <a href="../clients/">clients</a> since FATE-17. Phase 1 adds vehicle stats (FATE-33), damage (FATE-31), crafting (FATE-35) and Mission 1 (FATE-37). The numbers are in <a href="../../reference/">Reference</a>.</p>
 </div>
 <p><strong>Role:</strong> game rules: vehicle stats from parts, damage and part loss, perks, loot, crafting, missions and abilities.</p>
 <p><strong>Depends on:</strong> see the <a href="../overview/#dependency-rules">dependency rules</a>.</p>

@@ -1933,6 +1933,8 @@
       
         
       
+        
+      
     
     
     
@@ -2024,6 +2026,34 @@
     
   
     Running
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../running-web-and-native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running web and native
   
 
     
@@ -2534,7 +2564,7 @@ older run.</p>
 <tr>
 <td><code>wasm</code></td>
 <td>ubuntu</td>
-<td>Builds <code>fate-client-web</code> for <code>wasm32-unknown-unknown</code> with the <code>wasm-release</code> profile, runs <code>wasm-bindgen --target web</code>, reports the gzip size and uploads <code>dist/web</code> as the <code>fate-client-web</code> artefact (kept 7 days)</td>
+<td>Builds <code>fate-client-web</code> for <code>wasm32-unknown-unknown</code> with the <code>wasm-release</code> profile, runs <code>wasm-bindgen --target web</code>, copies <code>index.html</code>, reports the gzip size and uploads <code>dist/web</code> as the <code>fate-client-web</code> artefact (kept 7 days). The artefact is a runnable page: unzip it and serve it with <code>scripts/devserve.py --dir &lt;dir&gt;</code></td>
 </tr>
 <tr>
 <td><code>native</code></td>

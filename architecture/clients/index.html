@@ -1130,6 +1130,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Clients
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -1146,6 +1164,58 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#shared-demo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared demo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#client-native" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        client-native
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#client-web" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        client-web
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -1946,6 +2016,8 @@
       
         
       
+        
+      
     
     
     
@@ -2034,6 +2106,34 @@
     
   
     Running
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guides/running-web-and-native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running web and native
   
 
     
@@ -2269,6 +2369,47 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#shared-demo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Shared demo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#client-native" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        client-native
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#client-web" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        client-web
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -2294,11 +2435,81 @@
 
 <h1 id="clients">Clients<a class="headerlink" href="#clients" title="Permanent link">&para;</a></h1>
 <div class="admonition abstract">
-<p class="admonition-title">Status: skeleton</p>
-<p><code>fate-client-web and fate-client-native</code> exists as a crate skeleton (FATE-8). FATE-17 gives them a window, a canvas and a frame loop.</p>
+<p class="admonition-title">Status: Phase 0 demo (FATE-17)</p>
+<p>Both clients open a drawable (a winit window or a browser canvas), build a
+scenario from <code>fate-game</code>, step it through <code>core::App::run_frame</code> and draw
+it with <a href="../render/"><code>fate-render</code></a>. How to run them:
+<a href="../../guides/running-web-and-native/">Running web and native</a>.</p>
 </div>
 <p><strong>Role:</strong> thin shells: <code>client-web</code> is a wasm-bindgen cdylib for the browser and <code>client-native</code> a desktop binary. Both link every client-side crate.</p>
 <p><strong>Depends on:</strong> see the <a href="../overview/#dependency-rules">dependency rules</a>.</p>
+<details class="warning">
+<summary>Differences from Plane (FATE-17, spec 06a §8)</summary>
+<ul>
+<li>The dev server is <code>scripts/devserve.py</code> (standard-library python3), not a
+  <code>tools/devserve</code> Rust binary. The lead's brief allowed either, and the
+  Python one adds no dependencies. It serves <code>dist/web</code>, the directory CI
+  already used, rather than <code>web/dist</code>.</li>
+<li>The demo scene code lives once, in <code>crates/client-web/src/demo.rs</code>, and
+  <code>client-native</code> compiles the same file with <code>#[path]</code>.</li>
+<li>The scenarios and the physics glue moved from <code>fate-tools</code> to <code>fate-game</code>
+  (<code>fate_game::scenarios</code>, <code>fate_game::physics</code>), because clients may not
+  depend on <code>fate-tools</code>. <code>fate-tools</code> re-exports both, and the golden
+  hashes are unchanged.</li>
+</ul>
+</details>
+<h2 id="shared-demo">Shared demo<a class="headerlink" href="#shared-demo" title="Permanent link">&para;</a></h2>
+<pre class="mermaid"><code>flowchart LR
+  subgraph game["fate-game"]
+    sc["scenarios::make(id)&lt;br/&gt;smoke.pickup1, smoke.drop"]
+    rs["scenarios::run_scripted&lt;br/&gt;inputs every tick"]
+    ph["physics::track&lt;br/&gt;SimBody + BodyShapes&lt;br/&gt;+ Transform + PrevTransform"]
+  end
+  subgraph demo["client-web/src/demo.rs (both clients)"]
+    vis["BodyShapes → MeshData::from_shape&lt;br/&gt;→ upload_mesh, materials"]
+    fr["Demo::frame(dt):&lt;br/&gt;run_frame, interp(prev, cur, alpha),&lt;br/&gt;camera, overlay"]
+  end
+  sc --&gt; rs --&gt; ph --&gt; vis --&gt; fr
+  fr --&gt; nat["client-native&lt;br/&gt;winit, end_frame or capture"]
+  fr --&gt; web["client-web&lt;br/&gt;requestAnimationFrame, end_frame"]</code></pre>
+<p>Each scenario's <code>build</code> calls <code>physics::track</code> for the bodies it creates.
+That spawns an entity with the body handle, its collider shapes and both
+transforms. A system right after the physics step copies the body pose into
+<code>Transform</code>. Core copies <code>Transform</code> into <code>PrevTransform</code> at the start of
+every tick, so the renderer draws <code>interp(prev, cur, alpha)</code> with the
+accumulator's alpha. Tracking only reads the physics world, so the golden
+hashes did not change.</p>
+<p><code>smoke.pickup1</code> uses the chase camera on the frame. Other scenes orbit the
+origin. <code>bench.vehicles30</code> (FATE-13) does not track its bodies yet: its scene
+lives in <code>fate_sim::bench</code>, its terrain is a trimesh with no primitive mesh,
+and drawing it waits for terrain meshing. The clients show an empty view for
+it.</p>
+<h2 id="client-native">client-native<a class="headerlink" href="#client-native" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>fate-client-native [--scene smoke.pickup1] [--seed 1] [--backend auto|gl]
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>                   [--size 1280x720] [--no-vsync]
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>                   [--frames N]                     # run N frames, print fps, exit
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>                   [--screenshot out.png [--frames 240]]
+</code></pre></div>
+<ul>
+<li>Keys: <code>C</code> switches between chase and orbit, dragging orbits, scrolling
+  zooms, <code>Esc</code> quits.</li>
+<li>The window title shows the backend and frame time. The in-frame overlay
+  shows the same, so screenshots carry it.</li>
+<li><code>--screenshot</code> advances exactly 1/60 s per frame and renders the last frame
+  through <code>Renderer::capture</code>, so the image does not depend on machine speed.</li>
+</ul>
+<h2 id="client-web">client-web<a class="headerlink" href="#client-web" title="Permanent link">&para;</a></h2>
+<ul>
+<li><code>start(canvas_id)</code> (wasm-bindgen, async) creates the renderer on the
+  canvas, starts the <code>requestAnimationFrame</code> loop and sets the canvas
+  attribute <code>data-backend</code> to <code>WebGPU</code> or <code>WebGL2</code>.</li>
+<li>URL flags: <code>?backend=webgl2</code> forces the fallback, <code>?scene=smoke.drop</code> picks
+  a scenario and <code>?seed=N</code> sets the seed.</li>
+<li>The canvas follows its CSS size times <code>devicePixelRatio</code>. The overlay
+  shows <code>ISOLATED YES</code> when <code>crossOriginIsolated</code> is true.</li>
+<li><code>crates/client-web/web/index.html</code> is the page. <code>scripts/web-build.sh</code>
+  builds <code>dist/web</code>.</li>
+</ul>
 
 
 

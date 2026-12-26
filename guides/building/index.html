@@ -1933,6 +1933,8 @@
       
         
       
+        
+      
     
     
     
@@ -2137,6 +2139,34 @@
     
   
     Running
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../running-web-and-native/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running web and native
   
 
     
@@ -2487,6 +2517,8 @@ shared toolchain in <code>~/.cargo</code>; don't install private copies per work
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>cargo<span class="w"> </span>wasm<span class="w">   </span><span class="c1"># alias for: build -p fate-client-web --target wasm32-unknown-unknown --profile wasm-release</span>
 </code></pre></div>
 <p>The <code>wasm-release</code> profile optimises for size (<code>opt-level = "s"</code>, full LTO).
+<code>scripts/web-build.sh</code> runs that build, then wasm-bindgen and (if installed)
+wasm-opt, into <code>dist/web</code>; see <a href="../running-web-and-native/">Running web and native</a>.
 <code>.cargo/config.toml</code> turns on SIMD128 for wasm32. Threads (<code>+atomics</code>) need
 nightly and are decided in FATE-18.</p>
 <h2 id="checks">Checks<a class="headerlink" href="#checks" title="Permanent link">&para;</a></h2>
