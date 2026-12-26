@@ -227,7 +227,7 @@ Every tick, before the physics step, `ColliderManager::update`:
 
 A collider is stale when its chunk's **mesh input version** has moved on. That version is the chunk's own version plus those of the seven positive neighbours its mesh reads (`mesher::input_version`), so a dig across a chunk border rebuilds every collider whose triangles it changes.
 
-The expensive part of a swap is not the mesh but the collider geometry: Rapier builds a bounding-volume tree for each trimesh, 0.4 to 0.7 ms for a 2,000-triangle chunk. Both are built in the job. `fate_sim::PreparedCollider::new` makes the engine shape on the worker, and the main thread only inserts it with `PhysicsWorld::add_prepared_collider`. That cut the worst tick from 1.71 ms to 0.83 ms.
+The expensive part of a swap is not the mesh but the collider geometry: Rapier builds a bounding-volume tree for each trimesh, 0.4 to 0.7 ms for a 2,000-triangle chunk. Both are built in the job. `fate_sim::PreparedCollider::new` makes the engine shape on the worker, and the main thread only inserts it with `PhysicsWorld::add_prepared_collider`. That cut the main thread's collider work for a two-swap tick from about 1.2 ms to about 0.2 ms.
 
 **Determinism.** Which chunks swap on which tick must not depend on wall time, or the simulation would differ between machines. `SwapMode` picks the rule:
 
@@ -257,10 +257,13 @@ sequenceDiagram
 | Budget (06b §8) | Target | Measured (M1 Pro, release, `cargo run --release -p fate-game --example dig_bench`) |
 | --- | --- | --- |
 | Collider rebuilds per tick | ≤ 2 | 2 at most; 479 rebuilds on 249 of 720 ticks |
-| Collider work per tick | ≤ 1.5 ms | 0.74 ms p50, 0.81 ms p95, **0.83 ms max** |
-| p99 step-time spike while digging, over the same drive without digging | ≤ 4 ms | **0.24 ms** (1.06 ms vs 0.82 ms) |
+| Collider work per tick (main thread) | ≤ 1.5 ms | 0.20 ms p50, 0.24 ms p95, **0.28 ms max** |
+| p99 step-time spike while digging, over the same drive without digging | ≤ 4 ms | **0.24 ms** (1.10 ms vs 0.86 ms) |
 
 The `perf` CI job runs the same benchmark and checks `[world] collider_ms_max` and `dig_spike_p99_ms`.
+
+!!! note "Waiting for jobs is reported separately"
+    Deterministic mode joins the build jobs it started one tick earlier. In the game a tick is 16.7 ms of real time, far longer than a build (about 1 ms), so the join returns at once. The benchmark and the headless runner step ticks back to back, about 0.2 ms apart, so there the join really waits, up to 1.5 ms. `TickStats::wait_ms` reports that wait (the light bars in the chart) and `TickStats::ms` the main thread's own work, which is what the budget measures.
 
 ### Soil clumps
 

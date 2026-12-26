@@ -86,8 +86,13 @@ pub struct TickStats {
     pub rebuilds: u32,
     /// Colliders freed this tick.
     pub freed: u32,
-    /// Main-thread collider work this tick, ms (0 where no clock exists).
+    /// Main-thread collider work this tick, ms (0 where no clock exists),
+    /// not counting `wait_ms`.
     pub ms: f32,
+    /// Time spent waiting for last tick's build jobs, ms. At real time the
+    /// jobs have a whole tick (16.7 ms) and this is 0; a headless run that
+    /// steps faster than real time waits here instead.
+    pub wait_ms: f32,
     /// Triangles in the colliders built this tick.
     pub triangles: u32,
 }
@@ -391,7 +396,11 @@ impl ColliderManager {
                 let prepared =
                     std::mem::take(self.prepared.get_mut().unwrap_or_else(|e| e.into_inner()));
                 for h in prepared {
+                    let w0 = now_ms();
                     let built = h.join();
+                    if let (Some(a), Some(z)) = (w0, now_ms()) {
+                        stats.wait_ms += (z - a) as f32;
+                    }
                     if Some(built.version) != version(&built.coord)
                         || !wanted.contains(&built.coord)
                     {
@@ -485,7 +494,7 @@ impl ColliderManager {
         stats.stale = after.len() as u32;
         stats.stale_under_wheels = after.iter().filter(|s| !s.0).count() as u32;
         if let (Some(a), Some(z)) = (t0, now_ms()) {
-            stats.ms = (z - a) as f32;
+            stats.ms = ((z - a) as f32 - stats.wait_ms).max(0.0);
         }
         self.history.push(stats);
         swapped.into_iter().map(|s| s.0).collect()

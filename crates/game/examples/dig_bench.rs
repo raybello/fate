@@ -6,8 +6,9 @@
 //!
 //! Runs `test.dig.drive` twice: once as scripted (digging continuously) and
 //! once with every edit suppressed (the same drive, no digging). Reports the
-//! collider work per tick, the p99 step time of both runs and the spike, the
-//! difference. `fate-tools perf-check --world-json` checks `collider_ms_max`
+//! collider work per tick on the main thread, the time spent waiting for
+//! build jobs (only nonzero because this steps faster than real time), the
+//! p99 step time of both runs and the spike, the difference. `fate-tools perf-check --world-json` checks `collider_ms_max`
 //! and `dig_spike_p99_ms` against `[world]` in `perf-budgets.toml`.
 
 use std::time::Instant;
@@ -55,17 +56,18 @@ fn main() {
     let per_tick: Vec<String> = h
         .iter()
         .enumerate()
-        .map(|(i, x)| format!("[{i}, {}, {:.4}]", x.rebuilds, x.ms))
+        .map(|(i, x)| format!("[{i}, {}, {:.4}, {:.4}]", x.rebuilds, x.ms, x.wait_ms))
         .collect();
     let (pb, pd) = (pct(&base, 0.99), pct(&dig, 0.99));
     let json = format!(
-        "{{\"ticks\": {}, \"rebuilds\": {}, \"rebuild_ticks\": {}, \"collider_ms_p50\": {:.4}, \"collider_ms_p95\": {:.4}, \"collider_ms_max\": {:.4}, \"step_p50_base_ms\": {:.4}, \"step_p99_base_ms\": {:.4}, \"step_p50_dig_ms\": {:.4}, \"step_p99_dig_ms\": {:.4}, \"dig_spike_p99_ms\": {:.4}, \"edits\": {}, \"clumps\": {}, \"platform\": \"{}-{}\", \"per_tick\": [{}]}}",
+        "{{\"ticks\": {}, \"rebuilds\": {}, \"rebuild_ticks\": {}, \"collider_ms_p50\": {:.4}, \"collider_ms_p95\": {:.4}, \"collider_ms_max\": {:.4}, \"collider_wait_ms_max\": {:.4}, \"step_p50_base_ms\": {:.4}, \"step_p99_base_ms\": {:.4}, \"step_p50_dig_ms\": {:.4}, \"step_p99_dig_ms\": {:.4}, \"dig_spike_p99_ms\": {:.4}, \"edits\": {}, \"clumps\": {}, \"platform\": \"{}-{}\", \"per_tick\": [{}]}}",
         h.len(),
         h.iter().map(|x| x.rebuilds).sum::<u32>(),
         rebuild_ms.len(),
         pct(&rebuild_ms, 0.5),
         pct(&rebuild_ms, 0.95),
         rebuild_ms.iter().copied().fold(0.0, f64::max),
+        h.iter().map(|x| f64::from(x.wait_ms)).fold(0.0, f64::max),
         pct(&base, 0.5),
         pb,
         pct(&dig, 0.5),
