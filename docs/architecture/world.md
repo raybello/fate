@@ -189,7 +189,7 @@ Each vertex takes the material of its cell's solid corner nearest the surface (`
 
 ![A trench dug by the terrain.dig scene, one 1 m shovel every 6 frames](../assets/img/world/fate-27-dig.jpg)
 
-Run the benchmark with `cargo bench -p fate-world --bench mesh` (add `-- --out mesh.json`). The `perf` CI job runs it natively and as wasm32-wasip1 under Node, then passes both results to `fate-tools perf-check --mesh-json … --mesh-wasm-json …`.
+Run the benchmark with `cargo bench -p fate-world --bench mesh` (add `-- --out "$PWD/mesh.json"`; the bench runs in `crates/world`). The `perf` CI job runs it natively and as wasm32-wasip1 under Node, then passes both results to `fate-tools perf-check --mesh-json … --mesh-wasm-json …`.
 
 ## Residency
 

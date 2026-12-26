@@ -242,7 +242,8 @@ jobs:
           cat report.json
       - name: Mesh benchmark (native and wasm32 under Node WASI)
         run: |
-          cargo bench -p fate-world --bench mesh -- --out mesh-native.json
+          # cargo bench runs in the package directory, so give an absolute path.
+          cargo bench -p fate-world --bench mesh -- --out "$GITHUB_WORKSPACE/mesh-native.json"
           rustup target add wasm32-wasip1
           cargo bench --no-run -p fate-world --bench mesh --target wasm32-wasip1
           wasm=$(find target/wasm32-wasip1/release -name 'mesh-*.wasm' | head -1)
