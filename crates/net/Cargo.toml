@@ -13,4 +13,5 @@ workspace = true
 
 [dependencies]
 fate-core.workspace = true
+fate-sim.workspace = true
 fate-game.workspace = true

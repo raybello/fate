@@ -1,0 +1,191 @@
+# fate-sim
+
+`fate-sim` owns the simulation below the game rules. Today that is the
+engine-agnostic physics wrapper from spec 06a §3 (FATE-12). Vehicle assembly
+(FATE-22), damage and the ECS glue systems (`sim::ecs`) come later and build on
+this API.
+
+Dependencies: `fate-core` only (internal), plus `glam`, `serde`, `bincode`,
+`xxhash-rust` and, behind the default `rapier` feature, `rapier3d` 0.36 with
+`enhanced-determinism`.
+
+## Physics wrapper
+
+Game code talks to physics only through the `PhysicsWorld` trait and the
+plain-data descriptions in `fate_sim::types`. No engine type crosses the seam,
+so the FATE-13 benchmark scene and every later system run unchanged on Rapier
+today and on Jolt in FATE-14.
+
+```mermaid
+classDiagram
+  direction LR
+  class PhysicsWorld {
+    <<trait>>
+    +add_body(&BodyDesc) BodyHandle
+    +add_collider(BodyHandle, &ColliderDesc) ColliderHandle
+    +add_joint(&JointDesc) JointHandle
+    +remove_body(BodyHandle)
+    +remove_joint(JointHandle)
+    +body_exists(BodyHandle) bool
+    +joint_exists(JointHandle) bool
+    +set_motor(JointHandle, target_vel, max_torque)
+    +apply_force_at(BodyHandle, f, point)
+    +apply_torque(BodyHandle, t)
+    +body_state(BodyHandle) BodyState
+    +set_body_state(BodyHandle, &BodyState)
+    +step(&StepConfig, &mut Vec~PhysicsEvent~)
+    +update_queries()
+    +raycast(origin, dir, max, QueryFilter) Option~RayHit~
+    +shape_cast(&Shape, pos, rot, dir, max, QueryFilter) Option~ShapeHit~
+    +snapshot() Vec~u8~
+    +restore(&[u8])
+    +state_hash() u64
+  }
+  class RapierWorld {
+    feature "rapier" (default)
+    -w: rapier3d PhysicsWorld
+    -t: Tables (handle slots)
+    -opts: RapierOptions
+  }
+  class JoltWorld {
+    feature "jolt" (FATE-14)
+  }
+  PhysicsWorld <|.. RapierWorld
+  PhysicsWorld <|.. JoltWorld
+
+  class BodyDesc {
+    kind: BodyKind
+    pos, rot, lin_vel, ang_vel
+    mass: Option~f32~
+    inertia_scale: f32
+    ccd: bool
+    user: u64
+  }
+  class ColliderDesc {
+    shape: Shape
+    offset, rot
+    friction, restitution, density
+    groups: CollisionGroups
+    sensor: bool
+    contact_event_impulse: Option~f32~
+  }
+  class JointDesc {
+    a, b: BodyHandle
+    anchor_a, anchor_b: Isometry
+    kind: JointKind
+    motor: Option~Motor~
+    break_impulse: Option~f32~
+    multibody: bool
+  }
+  class PhysicsEvent {
+    <<enum>>
+    JointBroken(joint, impulse)
+    Contact(a, b, impulse, point)
+  }
+  PhysicsWorld ..> BodyDesc
+  PhysicsWorld ..> ColliderDesc
+  PhysicsWorld ..> JointDesc
+  PhysicsWorld ..> PhysicsEvent
+```
+
+### Types
+
+| Type | What it is |
+| --- | --- |
+| `BodyHandle`, `ColliderHandle`, `JointHandle` | Dense `u32` indices in insertion order, never reused |
+| `BodyKind` | `Dynamic`, `Fixed` or `Kinematic` (moved by `set_body_state`) |
+| `BodyDesc` | Pose, velocities, optional total mass, `inertia_scale`, CCD, a `user` tag |
+| `Shape` | `Ball`, `Cuboid` (half-extents), `Capsule` and `Cylinder` (along Y), `ConvexHull`, `TriMesh`, `HeightField` |
+| `ColliderDesc` | Shape, local offset, material, `CollisionGroups`, sensor flag, optional contact-event threshold |
+| `CollisionGroups` | `memberships` and `filter` bit masks over `groups::{TERRAIN, VEHICLE, CARGO, DEBRIS, SENSOR, PROJECTILE}` |
+| `JointDesc` | Two bodies, an anchor frame on each, a `JointKind`, an optional `Motor`, `break_impulse`, `multibody` |
+| `StepConfig` | `dt` (1/60 s), `substeps` (4), `gravity` (0, −9.81, 0) |
+| `BodyState` | Position, rotation, linear and angular velocity, sleeping |
+| `QueryFilter`, `RayHit`, `ShapeHit` | Scene query filter and results |
+| `PhysicsEvent` | `JointBroken` and `Contact` |
+
+### Joint types
+
+The joint axis is given in each anchor's frame. Backends rotate the anchor frames
+so their own principal axis (X in Rapier) lines up with it.
+
+| `JointKind` | Free degrees of freedom | Limits | Motor | Rapier mapping | Used for (06a §4) |
+| --- | --- | --- | --- | --- | --- |
+| `Fixed` | none | – | – | all axes locked | panels, engine, battery, bed, rear hubs |
+| `Revolute { axis, limits }` | rotation about `axis` | angle, rad | velocity on the hinge | `LOCKED_REVOLUTE_AXES`, `AngX` | control arms, steering, wheel spin |
+| `Prismatic { axis, limits }` | translation along `axis` | position, m | velocity on the slide | `LOCKED_PRISMATIC_AXES`, `LinX` | dampers, cranes |
+| `Spring { rest, stiffness, damping }` | all six; distance is sprung | – | – | coupled linear axes, force-based position motor on `LinX` | suspension springs |
+| `Spherical` | rotation | – | – | `LOCKED_SPHERICAL_AXES` | tow hitches, ragdoll debris |
+| `Distance { min, max }` | all six; distance kept in range | distance, m | – | coupled linear axes, `LinX` limits | cargo straps, ropes |
+
+Any joint can request `multibody: true` for Rapier's reduced-coordinate solver
+(suspension chains). A breakable joint always uses the impulse (maximal
+coordinate) solver, because only that solver reports per-joint impulses; a
+multibody joint that would close a loop also falls back to an impulse joint.
+
+### Stepping and breakable joints
+
+`step` advances one tick of $\Delta t$ in $n$ substeps. By default `RapierWorld`
+runs $n$ full pipeline steps of $h = \Delta t / n$ with one solver iteration each,
+and checks breakable joints after every substep. A joint $j$ with threshold
+$I_{\text{break}}$ breaks when the linear impulse its solver applied in that
+substep exceeds it:
+
+$$
+\left\lVert \mathbf{I}_j^{\text{lin}} \right\rVert \;=\; \sqrt{I_x^2 + I_y^2 + I_z^2} \;>\; I_{\text{break}}
+$$
+
+The joint is then removed and `JointBroken { joint, impulse }` is emitted. A
+steady load $F$ costs $F h$ per substep, so a part of mass $m$ resting on its
+mount carries about $m g \Delta t / n$: for a 25 kg panel at 60 Hz and 4 substeps
+that is $25 \cdot 9.81 / 240 \approx 1.0$ N·s, far below the 6,000 N·s panel
+threshold. Only impacts break parts.
+
+`RapierOptions { internal_substeps: true }` runs one pipeline step per tick with
+$n$ internal solver substeps instead. Collision detection then runs once per
+tick (cheaper) and breaks are checked once per tick. FATE-13 benchmarks both.
+
+Forces from `apply_force_at` and `apply_torque` act on every substep of the next
+tick and are then cleared. Contact events are opt-in per collider
+(`contact_event_impulse`), since reporting every contact is expensive.
+
+Scene queries read the structures from the last step. After adding bodies or
+calling `set_body_state`, call `update_queries` before querying in the same tick.
+
+### Determinism
+
+- Rapier runs with `enhanced-determinism` (it forces `libm` for transcendental
+  functions so results do not depend on the platform's maths library), from the
+  single workspace pin.
+- Handles live in insertion-ordered `Vec`s; there is no `HashMap` or `HashSet`
+  anywhere in the crate. Breakable joints are checked and removed in handle order,
+  and forced bodies are cleared in first-use order.
+- `state_hash` is xxh3-64 over the little-endian bit patterns of every live
+  body's handle, position, rotation and velocities, in handle order
+  (`fate_sim::hash::StateHasher`). It will forward to `fate_core::hash` once
+  FATE-11 lands, with the same algorithm.
+- `snapshot` serialises the whole rapier `PhysicsWorld` (bodies, colliders,
+  joints, broad and narrow phase, solver caches) plus the wrapper's handle tables
+  with bincode 2. Restoring reproduces the hash exactly and keeps stepping
+  bit-identically, which is what rewind and reconciliation need.
+
+Tests in `crates/sim/tests/conformance.rs` cover each rule: free fall of
+4.905 m ±1% in 1 s, revolute limits (impulse and multibody), a fixed joint that
+holds under its threshold and breaks above it, contact events, snapshot and
+restore, two runs with identical hashes, ray and shape casts, body removal and
+inertia scaling. Cross-platform hashes (macOS, Linux, wasm32) are checked by the
+FATE-13 benchmark.
+
+### Adding an engine
+
+1. Add an optional dependency and a feature (for example `jolt`) to
+   `crates/sim/Cargo.toml`, off by default.
+2. Implement `PhysicsWorld` in `src/<engine>_world.rs`, following the rules in
+   the trait's doc comment: dense never-reused handles, removal cascades, forces
+   lasting one step, breaks checked per substep in handle order.
+3. Hash with `StateHasher` in handle order so reports line up across engines.
+4. Add one line to the `backends!` macro at the bottom of
+   `tests/conformance.rs`; every conformance test then runs on the new engine.
+5. Run the FATE-13 bench scene through it; the scene builder only uses the trait.
+
+Changing the trait's signatures needs an ADR (`docs/adr/`).

@@ -64,8 +64,8 @@ graph RL
 not allow, or if a headless crate reaches `render`, `audio` or `ui`. Each crate
 also lists its internal dependencies in an `INTERNAL_DEPS` constant.
 
-`fate-sim` is created by FATE-12. Until it lands, `world` and the crates above
-it depend on `core` directly; FATE-12 adds the `sim` edges.
+`fate-sim` landed in FATE-12, which added the `world → sim`, `game → sim` and
+`net → sim` edges. See [sim.md](sim.md) for the physics wrapper.
 
 ## Shared conventions
 
