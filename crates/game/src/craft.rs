@@ -1,0 +1,504 @@
+//! Crafting at a station (FATE-35, spec 06b §15): recipes from
+//! `data/recipes/*.ron`, checked and spent against the [`Inventory`], and the
+//! repair cost of a damaged part.
+//!
+//! [`can_craft`] and [`craft`] are plain functions over an inventory. In play,
+//! a [`CraftQueue`] job waits the recipe's `time_s` at the workbench and then
+//! delivers its items (see [`install`]).
+
+use std::sync::OnceLock;
+
+use bevy_ecs::prelude::*;
+use fate_core::{App, FixedUpdate, Tick};
+use serde::Deserialize;
+
+use crate::items::{Inventory, ItemInstance, MaterialDefs, Rarity, item_flags};
+use crate::physics::PhysicsStep;
+
+/// Every recipe file, compiled in: (repo path, text).
+pub const RECIPE_FILES: &[(&str, &str)] = &[
+    (
+        "data/recipes/panel_armour_sheet.ron",
+        include_str!("../../../data/recipes/panel_armour_sheet.ron"),
+    ),
+    (
+        "data/recipes/tire_all_terrain.ron",
+        include_str!("../../../data/recipes/tire_all_terrain.ron"),
+    ),
+    (
+        "data/recipes/tire_street.ron",
+        include_str!("../../../data/recipes/tire_street.ron"),
+    ),
+    (
+        "data/recipes/winch_basic.ron",
+        include_str!("../../../data/recipes/winch_basic.ron"),
+    ),
+];
+
+/// `data/crafting.ron`, compiled in.
+pub const CRAFTING: (&str, &str) = (
+    "data/crafting.ron",
+    include_str!("../../../data/crafting.ron"),
+);
+
+/// Where a recipe is made. Phase 1 uses only the workbench.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+pub enum Station {
+    /// The camp workbench: Common parts.
+    Workbench,
+    /// Smelts ore (Phase 2).
+    Smelter,
+    /// Electronics and chips (Phase 2).
+    Fabricator,
+    /// Heavy castings (Phase 3).
+    Foundry,
+}
+
+/// One `data/recipes/*.ron` file (format in 06b §15, plus `count`).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recipe {
+    /// Format version (1).
+    pub version: u32,
+    /// Id, `recipe.<output>.<rarity>`.
+    pub id: String,
+    /// Part archetype made.
+    pub output: String,
+    /// Items made per craft (4 for a set of tyres).
+    #[serde(default = "one")]
+    pub count: u32,
+    /// Tier of the output.
+    pub rarity: Rarity,
+    /// Station needed.
+    pub station: Station,
+    /// Materials spent: (material id, grams).
+    pub inputs: Vec<(String, u32)>,
+    /// Crafting time, s.
+    pub time_s: f32,
+    /// Needs a pattern (FATE-45); Phase 1 recipes do not.
+    pub requires_pattern: bool,
+}
+
+fn one() -> u32 {
+    1
+}
+
+impl Recipe {
+    /// Parses and validates a recipe against the material list.
+    pub fn parse(text: &str, defs: &MaterialDefs) -> Result<Self, String> {
+        let r: Self = ron::from_str(text).map_err(|e| e.to_string())?;
+        if r.version != 1 {
+            return Err(format!("unsupported version {}", r.version));
+        }
+        if r.count == 0 || r.inputs.is_empty() || r.time_s.is_nan() || r.time_s < 0.0 {
+            return Err(format!("{}: count, inputs and time must be set", r.id));
+        }
+        for (m, g) in &r.inputs {
+            if defs.get(m).is_none() {
+                return Err(format!("{}: unknown material {m}", r.id));
+            }
+            if *g == 0 {
+                return Err(format!("{}: {m} needs a positive amount", r.id));
+            }
+        }
+        Ok(r)
+    }
+
+    /// Ticks the craft takes.
+    pub fn ticks(&self) -> u32 {
+        (self.time_s * fate_core::TICK_HZ as f32).round() as u32
+    }
+}
+
+/// `data/crafting.ron`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CraftRules {
+    /// Format version (1).
+    pub version: u32,
+    /// Crafting and part swaps happen within this distance of a workbench, m.
+    pub workbench_radius_m: f32,
+    /// Repair cost as a fraction of the part's material bill, at full damage.
+    pub repair_fraction: f32,
+}
+
+impl CraftRules {
+    /// Parses and validates the file.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let r: Self = ron::from_str(text).map_err(|e| e.to_string())?;
+        if r.version != 1 {
+            return Err(format!("unsupported version {}", r.version));
+        }
+        if r.workbench_radius_m.is_nan()
+            || r.workbench_radius_m <= 0.0
+            || !(0.0..=1.0).contains(&r.repair_fraction)
+        {
+            return Err("radius must be positive and the repair fraction in 0..=1".into());
+        }
+        Ok(r)
+    }
+
+    /// The compiled-in file.
+    pub fn builtin() -> &'static Self {
+        static RULES: OnceLock<CraftRules> = OnceLock::new();
+        RULES.get_or_init(|| Self::parse(CRAFTING.1).expect("data/crafting.ron"))
+    }
+}
+
+/// Every compiled-in recipe.
+pub fn recipes() -> &'static [Recipe] {
+    static LIB: OnceLock<Vec<Recipe>> = OnceLock::new();
+    LIB.get_or_init(|| {
+        let defs = MaterialDefs::builtin();
+        RECIPE_FILES
+            .iter()
+            .map(|(p, t)| Recipe::parse(t, defs).unwrap_or_else(|e| panic!("{p}: {e}")))
+            .collect()
+    })
+}
+
+/// A recipe by id.
+pub fn recipe(id: &str) -> Option<&'static Recipe> {
+    recipes().iter().find(|r| r.id == id)
+}
+
+/// The recipe that makes `archetype` (its material bill, for repairs).
+pub fn recipe_for(archetype: &str) -> Option<&'static Recipe> {
+    recipes().iter().find(|r| r.output == archetype)
+}
+
+/// Why a craft, swap or repair was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CraftError {
+    /// Not enough of a material: (id, grams needed, grams held).
+    Missing(Vec<(String, u32, u32)>),
+    /// The recipe needs another station.
+    WrongStation {
+        /// Station the recipe needs.
+        needs: Station,
+        /// Station offered.
+        at: Station,
+    },
+    /// The recipe needs a pattern (FATE-45).
+    NeedsPattern,
+    /// Not within the workbench radius, and no field toolkit.
+    NotAtWorkbench,
+    /// No such recipe, item, vehicle or part.
+    Unknown(String),
+    /// The part cannot go where it was asked to.
+    Incompatible(String),
+    /// Nothing to repair.
+    Undamaged,
+}
+
+impl std::fmt::Display for CraftError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Missing(m) => {
+                let list: Vec<String> = m
+                    .iter()
+                    .map(|(id, need, have)| format!("{id} {have}/{need} g"))
+                    .collect();
+                write!(f, "not enough materials: {}", list.join(", "))
+            }
+            Self::WrongStation { needs, at } => write!(f, "needs a {needs:?}, not a {at:?}"),
+            Self::NeedsPattern => write!(f, "needs a pattern"),
+            Self::NotAtWorkbench => write!(f, "not at a workbench"),
+            Self::Unknown(s) => write!(f, "unknown {s}"),
+            Self::Incompatible(s) => write!(f, "incompatible: {s}"),
+            Self::Undamaged => write!(f, "nothing to repair"),
+        }
+    }
+}
+
+impl std::error::Error for CraftError {}
+
+/// What `inv` lacks for `inputs`, if anything.
+pub fn missing(inv: &Inventory, inputs: &[(String, u32)]) -> Vec<(String, u32, u32)> {
+    inputs
+        .iter()
+        .filter(|(m, g)| inv.grams(m) < *g)
+        .map(|(m, g)| (m.clone(), *g, inv.grams(m)))
+        .collect()
+}
+
+/// Whether `inv` can pay for `recipe` at `station`.
+pub fn can_craft(inv: &Inventory, recipe: &Recipe, station: Station) -> Result<(), CraftError> {
+    if recipe.station != station {
+        return Err(CraftError::WrongStation {
+            needs: recipe.station,
+            at: station,
+        });
+    }
+    if recipe.requires_pattern {
+        return Err(CraftError::NeedsPattern);
+    }
+    let m = missing(inv, &recipe.inputs);
+    if !m.is_empty() {
+        return Err(CraftError::Missing(m));
+    }
+    Ok(())
+}
+
+/// Spends `recipe`'s inputs from `inv` and adds its items (`count` of them,
+/// flagged `CRAFTED`, full health, no perk rolls). Returns the new items.
+pub fn craft(
+    inv: &mut Inventory,
+    recipe: &Recipe,
+    station: Station,
+) -> Result<Vec<ItemInstance>, CraftError> {
+    can_craft(inv, recipe, station)?;
+    for (m, g) in &recipe.inputs {
+        let ok = inv.take_material(m, *g);
+        debug_assert!(ok, "checked by can_craft");
+    }
+    let mut out = Vec::with_capacity(recipe.count as usize);
+    for _ in 0..recipe.count {
+        let id = inv.add_item(ItemInstance {
+            instance_id: 0,
+            archetype: recipe.output.clone(),
+            rarity: recipe.rarity,
+            perks: Vec::new(),
+            health: 1.0,
+            flags: item_flags::CRAFTED,
+        });
+        out.push(inv.items.last().cloned().expect("just added"));
+        debug_assert_eq!(out.last().map(|i| i.instance_id), Some(id));
+    }
+    Ok(out)
+}
+
+/// The materials that restore a part of `archetype` from `health` (0 to 1)
+/// to full: `repair_fraction` of its recipe's per-item inputs, times the
+/// missing fraction, rounded up to whole grams.
+pub fn repair_cost(archetype: &str, health: f32) -> Result<Vec<(String, u32)>, CraftError> {
+    let r = recipe_for(archetype)
+        .ok_or_else(|| CraftError::Unknown(format!("recipe for {archetype}")))?;
+    // Data and health are f32: round both to a millionth so 0.3 and 0.5
+    // behave as the decimals they stand for.
+    let micro = |x: f32| (f64::from(x) * 1e6).round() / 1e6;
+    let missing = 1.0 - micro(health.clamp(0.0, 1.0));
+    if missing <= 0.0 {
+        return Err(CraftError::Undamaged);
+    }
+    let k = micro(CraftRules::builtin().repair_fraction) * missing / f64::from(r.count);
+    Ok(r.inputs
+        .iter()
+        .map(|(m, g)| {
+            // Rounded to a microgram first, so f32 noise in the data
+            // (0.3 is not exact) cannot push a whole gram up.
+            let exact = (f64::from(*g) * k * 1e6).round() / 1e6;
+            (m.clone(), exact.ceil() as u32)
+        })
+        .filter(|(_, g)| *g > 0)
+        .collect())
+}
+
+/// Repairs an inventory item to full health, spending [`repair_cost`].
+/// Returns what was spent.
+pub fn repair_item(
+    inv: &mut Inventory,
+    instance_id: u64,
+) -> Result<Vec<(String, u32)>, CraftError> {
+    let (archetype, health) = inv
+        .items
+        .iter()
+        .find(|i| i.instance_id == instance_id)
+        .map(|i| (i.archetype.clone(), i.health))
+        .ok_or_else(|| CraftError::Unknown(format!("item {instance_id}")))?;
+    let cost = repair_cost(&archetype, health)?;
+    pay(inv, &cost)?;
+    if let Some(i) = inv.items.iter_mut().find(|i| i.instance_id == instance_id) {
+        i.health = 1.0;
+    }
+    Ok(cost)
+}
+
+/// Takes `cost` from `inv`, or nothing if it falls short.
+pub fn pay(inv: &mut Inventory, cost: &[(String, u32)]) -> Result<(), CraftError> {
+    let m = missing(inv, cost);
+    if !m.is_empty() {
+        return Err(CraftError::Missing(m));
+    }
+    for (id, g) in cost {
+        inv.take_material(id, *g);
+    }
+    Ok(())
+}
+
+/// A craft in progress at a station.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CraftJob {
+    /// Recipe id.
+    pub recipe: String,
+    /// Tick it finishes on.
+    pub done_tick: u32,
+}
+
+/// Crafts waiting for their time. [`start_craft`] spends the materials up
+/// front; the items arrive when the job finishes.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct CraftQueue {
+    /// Jobs in start order.
+    pub jobs: Vec<CraftJob>,
+    /// Items delivered so far (instance ids), for the HUD and tests.
+    pub delivered: Vec<u64>,
+}
+
+/// Spends `recipe`'s materials now and queues its items for `time_s` later.
+pub fn start_craft(
+    inv: &mut Inventory,
+    queue: &mut CraftQueue,
+    recipe: &Recipe,
+    station: Station,
+    tick: u32,
+) -> Result<u32, CraftError> {
+    can_craft(inv, recipe, station)?;
+    for (m, g) in &recipe.inputs {
+        inv.take_material(m, *g);
+    }
+    let done = tick + recipe.ticks();
+    queue.jobs.push(CraftJob {
+        recipe: recipe.id.clone(),
+        done_tick: done,
+    });
+    Ok(done)
+}
+
+fn deliver(tick: Res<Tick>, mut queue: ResMut<CraftQueue>, mut inv: ResMut<Inventory>) {
+    let t = tick.0;
+    let (done, wait): (Vec<CraftJob>, Vec<CraftJob>) = std::mem::take(&mut queue.jobs)
+        .into_iter()
+        .partition(|j| j.done_tick <= t);
+    queue.jobs = wait;
+    for job in done {
+        let Some(r) = recipe(&job.recipe) else {
+            continue;
+        };
+        for _ in 0..r.count {
+            let id = inv.add_item(ItemInstance {
+                instance_id: 0,
+                archetype: r.output.clone(),
+                rarity: r.rarity,
+                perks: Vec::new(),
+                health: 1.0,
+                flags: item_flags::CRAFTED,
+            });
+            queue.delivered.push(id);
+        }
+    }
+}
+
+/// Adds the craft queue and its delivery system (after the physics step).
+/// Needs an [`Inventory`] (see [`crate::scavenge::install`]).
+pub fn install(app: &mut App) {
+    app.world.init_resource::<CraftQueue>();
+    app.fixed
+        .add_systems(deliver.after(PhysicsStep).in_set(FixedUpdate));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stocked() -> Inventory {
+        let mut inv = Inventory::default();
+        for (m, g) in [
+            ("mat.rubber", 7000),
+            ("mat.scrap_steel", 24000),
+            ("mat.polymer", 1500),
+        ] {
+            inv.add_material(m, g, 5_000_000);
+        }
+        inv
+    }
+
+    #[test]
+    fn every_recipe_file_is_listed_and_parses() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/recipes");
+        let mut on_disk: Vec<String> = std::fs::read_dir(dir)
+            .expect("data/recipes")
+            .flatten()
+            .map(|e| format!("data/recipes/{}", e.file_name().to_string_lossy()))
+            .filter(|p| p.ends_with(".ron"))
+            .collect();
+        on_disk.sort();
+        let listed: Vec<String> = RECIPE_FILES.iter().map(|(p, _)| p.to_string()).collect();
+        assert_eq!(on_disk, listed);
+        // Outputs are parts, except the data-only winch.
+        let lib = crate::content::library().expect("parts");
+        for r in recipes() {
+            assert!(
+                r.output == "winch.basic" || lib.part(&r.output).is_some(),
+                "{}",
+                r.id
+            );
+        }
+        assert_eq!(CraftRules::builtin().workbench_radius_m, 10.0);
+    }
+
+    #[test]
+    fn crafting_spends_the_inputs_and_makes_a_set() {
+        let mut inv = stocked();
+        let r = recipe("recipe.tire.all_terrain.common").expect("recipe");
+        let items = craft(&mut inv, r, Station::Workbench).expect("craft");
+        assert_eq!(items.len(), 4);
+        assert!(
+            items
+                .iter()
+                .all(|i| i.archetype == "tire.all_terrain" && i.flags == item_flags::CRAFTED)
+        );
+        assert_eq!(inv.grams("mat.rubber"), 1000);
+        assert_eq!(inv.grams("mat.scrap_steel"), 22500);
+        assert_eq!(inv.grams("mat.polymer"), 1000);
+    }
+
+    #[test]
+    fn not_enough_materials_is_an_error_and_spends_nothing() {
+        let mut inv = stocked();
+        inv.take_material("mat.rubber", 2000);
+        let before = inv.clone();
+        let r = recipe("recipe.tire.all_terrain.common").expect("recipe");
+        let e = craft(&mut inv, r, Station::Workbench).unwrap_err();
+        assert_eq!(
+            e,
+            CraftError::Missing(vec![("mat.rubber".into(), 6000, 5000)])
+        );
+        assert_eq!(inv, before);
+        assert!(matches!(
+            can_craft(&before, r, Station::Smelter),
+            Err(CraftError::WrongStation { .. })
+        ));
+    }
+
+    #[test]
+    fn repair_costs_30_percent_of_the_bill_times_the_damage() {
+        // A tyre at 40 % health: 0.3 × 0.6 × (6000, 1500, 500) / 4 per tyre.
+        let cost = repair_cost("tire.all_terrain", 0.4).expect("cost");
+        assert_eq!(
+            cost,
+            vec![
+                ("mat.rubber".into(), 270),
+                ("mat.scrap_steel".into(), 68),
+                ("mat.polymer".into(), 23)
+            ]
+        );
+        assert_eq!(
+            repair_cost("tire.all_terrain", 1.0),
+            Err(CraftError::Undamaged)
+        );
+        let mut inv = stocked();
+        let id = inv.add_item(ItemInstance {
+            instance_id: 0,
+            archetype: "tire.all_terrain".into(),
+            rarity: Rarity::Common,
+            perks: vec![],
+            health: 0.4,
+            flags: 0,
+        });
+        let spent = repair_item(&mut inv, id).expect("repair");
+        assert_eq!(spent, cost);
+        assert_eq!(inv.grams("mat.rubber"), 7000 - 270);
+        assert_eq!(inv.items[0].health, 1.0);
+    }
+}

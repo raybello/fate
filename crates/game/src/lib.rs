@@ -7,6 +7,8 @@
 
 pub mod cargo;
 pub mod content;
+pub mod craft;
+pub mod garage;
 pub mod items;
 pub mod loot;
 pub mod origin;

@@ -346,6 +346,8 @@ Implemented in FATE-34: see [Item model](item-model.md) for the shapes, loot tab
 - The item instance carries a Common fixed perk and no rolls.
 - Test: craft all-terrain tires, fit them, and the traction stat goes up.
 
+Implemented in FATE-35: see [Recipes](recipes.md) for the format, swaps, repair and the differences from this section.
+
 ## §16 Possession (FATE-36)
 - Target: a possessable machine within 15 m and line of sight, such as an abandoned vehicle, a pump station or a turret. The target is highlighted.
 - Hold Possess for 1 s. The camera transitions over 0.6 s with a spark VFX travelling between the machines.

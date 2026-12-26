@@ -1,0 +1,13 @@
+// Basic winch, Common (FATE-35, spec 06b §15). Data only in Phase 1: the item
+// can be crafted, but there is no winch part to fit yet.
+(
+    version: 1,
+    id: "recipe.winch.basic.common",
+    output: "winch.basic",
+    count: 1,
+    rarity: Common,
+    station: Workbench,
+    inputs: [("mat.scrap_steel", 8000), ("mat.copper_wire", 2000), ("mat.rubber", 1000)],
+    time_s: 8.0,
+    requires_pattern: false,
+)

@@ -1,0 +1,13 @@
+// All-terrain tyres, Common (FATE-35, spec 06b §15). One craft makes a set of
+// four. Every number is tunable.
+(
+    version: 1,
+    id: "recipe.tire.all_terrain.common",
+    output: "tire.all_terrain",
+    count: 4,
+    rarity: Common,
+    station: Workbench,
+    inputs: [("mat.rubber", 6000), ("mat.scrap_steel", 1500), ("mat.polymer", 500)],
+    time_s: 8.0,
+    requires_pattern: false,
+)

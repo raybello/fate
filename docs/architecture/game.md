@@ -1,7 +1,7 @@
 # game
 
 !!! abstract "Status: scenarios and physics glue"
-    `fate-game` holds the scenarios (`smoke.drop`, `smoke.pickup1`, `bench.vehicles30`, `test.longdrive`, and from FATE-22 `test.assembly` and `smoke.pickup_art`), the minimal ECS glue to the physics world (`fate_game::physics`: `install`, `PhysicsStep`, `track`), vehicles assembled from part data (`fate_game::vehicle`, `fate_game::content`, FATE-22), scavenging and the local inventory (`fate_game::items`, `loot`, `scavenge`, `save`, FATE-34) and the floating-origin system (`fate_game::origin`, FATE-19), shared by the [headless runner](../guides/headless-runner.md) and the [clients](clients.md) since FATE-17. Phase 1 adds vehicle stats (FATE-33), damage (FATE-31), crafting (FATE-35) and Mission 1 (FATE-37). The numbers are in [Reference](../reference/README.md).
+    `fate-game` holds the scenarios (`smoke.drop`, `smoke.pickup1`, `bench.vehicles30`, `test.longdrive`, and from FATE-22 `test.assembly` and `smoke.pickup_art`), the minimal ECS glue to the physics world (`fate_game::physics`: `install`, `PhysicsStep`, `track`), vehicles assembled from part data (`fate_game::vehicle`, `fate_game::content`, FATE-22), scavenging and the local inventory (`fate_game::items`, `loot`, `scavenge`, `save`, FATE-34), crafting and the garage (`fate_game::craft`, `garage`, FATE-35) and the floating-origin system (`fate_game::origin`, FATE-19), shared by the [headless runner](../guides/headless-runner.md) and the [clients](clients.md) since FATE-17. Phase 1 adds vehicle stats (FATE-33), damage (FATE-31), crafting (FATE-35) and Mission 1 (FATE-37). The numbers are in [Reference](../reference/README.md).
 
 **Role:** game rules: vehicle stats from parts, damage and part loss, perks, loot, crafting, missions and abilities.
 
@@ -143,3 +143,24 @@ sets `keep` and drains it.
 inventory, load slot 0 at start and save at most once a second while the
 inventory changes (and on exit, natively). `test.scavenge` drives the pickup
 past two wrecks, scavenges both and digs once.
+
+## Crafting and garage (FATE-35)
+
+- `fate_game::craft`: recipes (`data/recipes/*.ron`), the `Station` enum,
+  `can_craft`, `craft` and `start_craft` over the `Inventory`, the timed
+  `CraftQueue` (its delivery system runs after the physics step), and the
+  repair bill (`repair_cost`, `repair_item`). The rules are in
+  `data/crafting.ron`.
+- `fate_game::garage`: `Workbench` entities and the mission-scoped
+  `FieldToolkit`, `fit` (part swaps) and `repair_part` on a live vehicle, and
+  `tire_summary` (mean tyre traction and grip, until FATE-33's stats).
+
+`fit` checks everything first: that the vehicle is at a workbench, that each
+item exists and is a part of the same kind as the one at its anchor, and
+that the bed is empty. Then it tears the vehicle down and reassembles the
+edited definition at the same pose with `vehicle::spawn_vehicle_in`, keeping
+its index in `Vehicles`. The old parts go back to the inventory as items with
+their health. The garage functions take `&mut World`, so a scenario's
+exclusive system or the UI can call them. `test.craft.fit` runs the whole
+loop. Formats, the repair formula and the differences from Plane are in
+[Recipes](../specs/recipes.md).

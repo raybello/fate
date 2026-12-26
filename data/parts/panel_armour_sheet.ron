@@ -1,0 +1,13 @@
+// Sheet-steel armour panel (FATE-35): a crafted door replacement, heavier and
+// tougher than the door it replaces. Tunable.
+(
+    version: 1,
+    id: "panel.armour_sheet",
+    kind: Panel,
+    mesh: "prim:box(0.04,0.4,0.45)",
+    mass: 45.0,
+    inertia_scale: 1.0,
+    health: 700.0,
+    anchors: [],
+    perk_slots: 0,
+)

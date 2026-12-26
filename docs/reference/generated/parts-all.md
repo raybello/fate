@@ -17,6 +17,7 @@
 | `frame.pickup_art` | Frame | glb `frame`, 2 hulls | 547 | 1 | 4000 | 19 | 0 |
 | `hub.knuckle` | Suspension | none (mass only) | 14 | 4 | 800 | 1 | 0 |
 | `mount.heavy_bed` | WeaponMount | box 0.15×0.15×0.15 | 30 | 1 | 800 | 0 | 1 |
+| `panel.armour_sheet` | Panel | box 0.04×0.4×0.45 | 45 | 1 | 700 | 0 | 0 |
 | `panel.door` | Panel | box 0.03×0.4×0.45 | 25 | 1 | 300 | 0 | 0 |
 | `panel.fender` | Panel | box 0.18×0.03×0.45 | 25 | 1 | 250 | 0 | 0 |
 | `panel.hood` | Panel | box 0.85×0.08×0.55 | 25 | 1 | 300 | 0 | 0 |
