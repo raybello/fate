@@ -65,6 +65,9 @@ pub struct TireModelDef {
     /// Pneumatic trail at zero slip, m: the self-aligning torque is
     /// `Mz = −t_p(s) · Fy`, with `t_p` falling to 0 as the tyre saturates.
     pub pneumatic_trail_m: f32,
+    /// Camber thrust (FATE-107) as an equivalent slip angle: a wheel leaning
+    /// by `γ` rad acts as if it slipped by `−k γ`, so it pulls toward its lean.
+    pub camber_slip_per_rad: f32,
     /// Grip multiplier for a punctured tyre (spec 06b §10).
     pub puncture_grip: f32,
     /// Rolling radius multiplier for a punctured tyre.
@@ -130,6 +133,9 @@ pub struct TireTelemetry {
     /// Self-aligning torque about the contact normal, N·m (positive turns the
     /// wheel left, toward a slip to the right).
     pub mz: f32,
+    /// Wheel lean against the ground normal, rad (positive: top toward the
+    /// wheel's right). Static camber plus body roll and steering.
+    pub lean: f32,
 }
 
 /// One wheel's inputs.
@@ -254,15 +260,19 @@ pub fn apply<W: PhysicsWorld + ?Sized>(
     out.surface = Some(surface);
     out.fz = fz;
 
-    // Contact frame: heading from the hub (it steers), projected on the ground.
+    // Contact frame: the heading is along the ground, square to the spin
+    // axis, so steering and static toe (FATE-107) both turn it.
     let n = hit.normal.normalize_or_zero();
-    let hub = world.body_state(w.hub);
     let axle = ws.rot * Vec3::X;
-    let heading = (hub.rot * Vec3::NEG_Z - n * (hub.rot * Vec3::NEG_Z).dot(n)).normalize_or_zero();
+    let heading = n.cross(axle).normalize_or_zero();
     let side = heading.cross(n).normalize_or_zero(); // the wheel's right
     let v = ws.lin_vel;
     let vx = v.dot(heading);
-    let vy = v.dot(side);
+    let vy_ground = v.dot(side);
+    // Camber thrust: a lean toward the right acts as a slip to the left.
+    let lean = -libm::asinf(axle.dot(n).clamp(-1.0, 1.0));
+    out.lean = lean;
+    let vy = vy_ground - def.camber_slip_per_rad * lean * vx.abs();
     let tread = -ws.ang_vel.dot(axle) * radius;
     let vmin = def.slip_min_speed_mps;
     let kappa = (tread - vx) / vx.abs().max(vmin);
@@ -309,6 +319,7 @@ pub fn apply<W: PhysicsWorld + ?Sized>(
     if wgt > 0.0 {
         // Holding: the patch is anchored to the ground, not the creeping tread.
         let slip_x = if hold { -vx } else { slip_x };
+        let vy = vy_ground;
         state.bristle_x += slip_x * dt;
         state.bristle_y += vy * dt;
         let kx = def.bristle_stiffness * m_long / (dt * dt);
@@ -366,6 +377,7 @@ mod tests {
             bristle_damping: 0.6,
             deadbeat: 0.8,
             pneumatic_trail_m: 0.035,
+            camber_slip_per_rad: 0.0,
             puncture_grip: 0.4,
             puncture_radius: 0.85,
         }

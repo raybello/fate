@@ -24,23 +24,46 @@ and the file format in [Part data format](../specs/part-data-format.md).
 
 Each corner has a trailing arm on a revolute joint (±0.35 rad). A spring
 link runs from the frame's `ANCHOR_spring_*` to the arm's hub end
-`ANCHOR_hub_*`, 0.45 m below it. The spring acts at the hub, so the wheel rate
-is the spring rate.
+`ANCHOR_hub_*`, 0.45 m below it at assembly. The spring acts at the hub, so
+the wheel rate is the spring rate. Since FATE-107 the rates are per axle,
+and each link's rest length includes a preload, so the arms sit level at
+ride height:
+
+$$
+k\,c_\text{ride}\,(1 + p\,c_\text{ride}) = W_\text{corner},\qquad
+\text{rest} = 0.45\ \text{m} + c_\text{ride}
+$$
 
 $$
 \omega_n = \sqrt{\frac{k}{m_c}}, \qquad
-\zeta = \frac{c}{2\sqrt{k\,m_c}}, \qquad
-\Delta_\text{static} = \frac{m_c\,g}{k}
+\zeta = \frac{c}{2\sqrt{k\,m_c}}
 $$
 
-*Worked example:* the pickup is 1,503 kg, so each corner carries
-$m_c \approx 376$ kg. With $k = 45{,}000$ N/m and $c = 4{,}500$ N·s/m:
+*Worked example (front corner):* the static spring load is 3,740 N, so
+$m_c = 381$ kg. With $k = 28{,}000$ N/m and $p = 1$ /m:
 
-- $\omega_n = 10.9$ rad/s (1.74 Hz);
-- $\zeta = 4{,}500 / (2\sqrt{45{,}000 \times 376}) = 0.55$;
-- static sag $= 376 \times 9.81 / 45{,}000 = 8.2$ cm.
+- $c_\text{ride} = 0.119$ m, so the rest length is 0.569 m;
+- $\omega_n = 8.57$ rad/s (1.36 Hz);
+- with the low-speed dampers, $\zeta = 3{,}000 / 6{,}532 = 0.46$ in bump and
+  $4{,}500 / 6{,}532 = 0.69$ in rebound.
 
-Lower $\zeta$ bounces more after a jump. Higher $\zeta$ feels harsh over bumps.
+The rear (22,000 N/m, 230 kg) runs at 1.56 Hz with ζ 0.44 and 0.67.
+
+| Knob (`suspension.front` / `.rear`) | What it does | Pickup front / rear |
+| --- | --- | --- |
+| Link `stiffness` | Linear spring rate, N/m | 28,000 / 22,000 |
+| `progressive_per_m` | Rate rises by this fraction per metre of compression: $F = k c (1 + p c)$ | 1.0 / 1.0 |
+| `bump_low_ns_m`, `bump_high_ns_m` | Bump damping below and above the knee | 3,000, 1,500 / 2,000, 1,000 |
+| `rebound_low_ns_m`, `rebound_high_ns_m` | Rebound damping below and above the knee | 4,500, 2,500 / 3,000, 1,700 |
+| `knee_mps` | Damper speed where the high-speed rates take over | 0.15 / 0.15 |
+| `bump_stop_at_m`, `bump_stop_n_m2` | The stop touches 4 cm before the arm's limit; $F = k_b e^2$ | 0.254 m, 2.5e7 / 0.229 m, 2.5e7 |
+| `droop_at_m`, `droop_stop_n_m2` | Extension where the droop stop touches, 3 cm before full droop | 0.026 m, 2.5e7 / 0.051 m, 2.5e7 |
+
+Lower bump damping lets the wheel climb a kerb without lifting the body;
+higher rebound damping stops the body floating after a bump, but holds the
+wheel off the ground longer. The high-speed rates matter on sharp hits
+(kerbs, potholes), the low-speed rates in roll and pitch. The formulas and
+curves are in [the sim architecture](../architecture/sim.md#suspension-feel-fate-107).
 
 ## Anti-roll bars
 
@@ -53,11 +76,14 @@ $$
 
 to the left arm and $-\tau$ to the right, about the frame's X axis, so the
 frame gets no net torque. For trailing arms of length $L$, it adds a
-differential wheel rate of $k_\text{ar} / L^2$.
+differential wheel rate of $k_\text{ar} / L^2$. Since FATE-107 that share of
+the load transfer also reaches the tyre load.
 
-*Worked example:* the front bar has $k_\text{ar} = 8{,}000$ N·m/rad and
-$L = 0.5$ m, so it adds 32,000 N/m against roll. The rear bar (5,000 N·m/rad)
-adds 20,000 N/m. A stiffer front understeers more.
+*Worked example:* the front bar has $k_\text{ar} = 3{,}000$ N·m/rad and
+$L = 0.5$ m, so it adds 12,000 N/m against roll. There is no rear bar: the
+rear carries 35% of the weight, and a rear bar lifted its inside wheel and
+spun the truck. A stiffer front understeers more; the roll gradient is
+about 4–6°/g.
 
 ## Steering
 
@@ -118,6 +144,25 @@ wheels. Parked or crawling, the hold stays firm.
 
 FATE-23's driver aids (yaw damping and heading hold) are gone; the tyre model
 replaces them.
+
+**Steering geometry (FATE-107).** These knobs shape how the front wheels steer:
+
+| Knob | What it does | Pickup |
+| --- | --- | --- |
+| `steering.ackermann_pct` | 0 steers both wheels alike; 100 puts the turn centre on the rear axle line, so neither front tyre scrubs at full lock; negative is anti-Ackermann | 100 |
+| `steering.bump_steer_rad_per_m` | Toe change per metre of bump travel from ride height; positive steers a compressed wheel outward | 0.02 |
+| `steering.damper_nms_rad` | Steering damper between hub and arm; stops shimmy while the hold eases off around centre | 200 |
+| `steering.caster_trail_m` | Lever of the self-aligning torque: caster plus kingpin offset. More trail centres harder and drifts less hands off | 0.13 |
+| `alignment.front` / `.rear` `toe_deg` | Static toe per wheel; toe-in steadies the truck in a straight line and costs a little rolling drag | 0.1 / 0.15 |
+| `alignment.front` / `.rear` `camber_deg` | Static camber; negative leans the top in, so the outer wheel stays upright as the body rolls | −0.5 / 0 |
+| `alignment.caster_deg` | Tilts the steering axes rearward: the outer wheel gains negative camber in a turn | 8 |
+| `alignment.kpi_deg` | Tilts the steering axes inward: shortens the scrub radius, and the front lifts as the wheels turn | 6 |
+
+Toe in the straight test: in a straight line, each front tyre at 0.1° of
+toe-in pushes inward with about 200 N, and the two cancel. Without the
+steering damper, the front wheels shimmied ±2.4° at 4 Hz at 90 km/h; with it,
+they hold steady at 0.4° of toe-in under full throttle. The geometry and its
+formulas are in [the sim architecture](../architecture/sim.md#steering-geometry-fate-107).
 
 ![Straight-line drift against the heading-hold gain, before the aid was removed](../assets/img/fate-25/drift-vs-gain.svg)
 
@@ -237,7 +282,7 @@ speed. The mud hill drives in low range.
 
 | Rule | How | Measured |
 | --- | --- | --- |
-| Mass ratio ≤ 1:60 across a joint | Arms 40 kg and hubs 30 kg (FATE-101 conditioning); the frame gives the mass back; chip 12 kg | Largest ratio 44:1 (frame to chip) |
+| Mass ratio ≤ 1:60 across a joint | Arms 20 kg and hubs 14 kg (FATE-107; FATE-101 used 40 and 30); the frame gives the mass back; chip 12 kg | Largest ratio 46:1 (frame to chip) |
 | Inertia scale 4 on hubs and wheels | `inertia_scale: 4.0` in the arm, hub and tyre files | — |
 | Multibody where the engine supports it | The hub → wheel spin joint (`multibody: true`); other joints stay impulse joints | See the table below |
 | 4 substeps | `StepConfig` (2 outer × 2 inner, FATE-101) | — |
@@ -261,11 +306,11 @@ Which joints are multibody (one pickup, M1 Pro, release):
 
 | Test | What it checks (06b §2) | Result |
 | --- | --- | --- |
-| `test.pickup.straight` | Reaches 100 km/h; drifts < 0.5 m over 500 m | 11.95 s to 100 km/h with the stock inline-4 (FATE-24); 0.45 m drift |
-| `test.pickup.slalom` | No part separates; joint error ≤ 2 cm | 25 of 25 parts attached; 0.3 mm |
-| `test.pickup.jump` | 2 m drop, settles within 1.5 s | Settles 0.47 s after landing; 4.3 mm at touchdown |
-| `test.pickup.crash` | Wall at 80 km/h breaks panels, never the frame joints | 80 km/h impact; 3 panels off; arms, hubs, wheels and internals stay on; 1.6 mm |
-| `test.pickup.accel` (FATE-24) | 0–100 km/h in 10–12 s; top speed 150–165 km/h | 11.95 s; 156 km/h |
+| `test.pickup.straight` | Reaches 100 km/h; drifts < 0.5 m over 500 m | 11.45 s to 100 km/h with the stock inline-4; 0.19 m drift (FATE-107) |
+| `test.pickup.slalom` | No part separates; joint error ≤ 2 cm | 25 of 25 parts attached; 0.25 mm |
+| `test.pickup.jump` | 2 m drop, settles within 1.5 s | Settles 0.72 s after landing; 7.6 mm at touchdown (FATE-107: softer springs) |
+| `test.pickup.crash` | Wall at 80 km/h breaks panels, never the frame joints | 80 km/h impact; 3 panels off; arms, hubs, wheels and internals stay on; 0.27 mm |
+| `test.pickup.accel` (FATE-24) | 0–100 km/h in 10–12 s; top speed 150–165 km/h | 11.45 s; 157.5 km/h |
 
 The art pickup's weight split is part of the tuning. Its frame hulls put the
 centre of mass forward, so 125 kg of the frame's mass sits in the utility bed

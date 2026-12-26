@@ -32,20 +32,22 @@
         (anchor: "ANCHOR_bed", part: "bed.pickup_utility"),
         (anchor: "ANCHOR_mount_bed", part: "mount.heavy_bed"),
     ],
+    // Spring links; rest lengths include the ride preload (FATE-107).
     links: [
-        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.45, stiffness: 45000.0, damping: 4500.0))),
-        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.45, stiffness: 45000.0, damping: 4500.0))),
-        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.45, stiffness: 45000.0, damping: 4500.0))),
-        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.45, stiffness: 45000.0, damping: 4500.0))),
+        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.5693, stiffness: 28000.0, damping: 3000.0))),
+        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.5693, stiffness: 28000.0, damping: 3000.0))),
+        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.5438, stiffness: 22000.0, damping: 2000.0))),
+        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.5438, stiffness: 22000.0, damping: 2000.0))),
     ],
-    // Anti-roll bars: torsion springs between the two arms of an axle (FATE-23).
+    // Anti-roll bar: a torsion spring between the two front arms (FATE-23). The light
+    // rear has none, so the roll stiffness is front-biased (FATE-107).
     anti_roll: [
-        (left: "ANCHOR_susp_fl", right: "ANCHOR_susp_fr", stiffness_nm_rad: 8000.0),
-        (left: "ANCHOR_susp_rl", right: "ANCHOR_susp_rr", stiffness_nm_rad: 5000.0),
+        (left: "ANCHOR_susp_fl", right: "ANCHOR_susp_fr", stiffness_nm_rad: 3000.0),
     ],
     // Steering (06b §2) and the temporary wheel-motor drive until FATE-24/25.
     controller: Some((
-        steering: (max_rad: 0.6, rate_rad_s: 2.5, min_rad: 0.25, min_at_mps: 33.333, gain: 12.0, integral_gain: 40.0, max_torque_nm: 3000.0, caster_trail_m: 0.03, centred_torque_nm: 150.0),
+        steering: (max_rad: 0.6, rate_rad_s: 2.5, min_rad: 0.25, min_at_mps: 33.333, gain: 12.0, integral_gain: 40.0, max_torque_nm: 3000.0, caster_trail_m: 0.13, centred_torque_nm: 150.0,
+            ackermann_pct: 100.0, bump_steer_rad_per_m: 0.02, damper_nms_rad: 200.0),
         brakes: (brake_torque_nm: 1500.0, handbrake_torque_nm: 2500.0),
     )),
     // Until the damage model (FATE-31): a frame or bed contact above
@@ -59,4 +61,13 @@
     // joints within 2 cm (FATE-106, ADR 0005).
     impact_boost: Some((contact_impulse_ns: 1500.0, delta_v_mps: 3.0, iterations: 2, ticks: 30,
         lookahead_s: 0.3, min_speed_mps: 8.0, probe_half_extents: (1.1, 0.6, 2.7))),
+    // Wheel alignment (FATE-107): toe-in and camber per axle; caster and
+    // kingpin inclination tilt the steering axes.
+    alignment: Some((front: (toe_deg: 0.1, camber_deg: -0.5), rear: (toe_deg: 0.15, camber_deg: 0.0), caster_deg: 8.0, kpi_deg: 6.0)),
+    // Suspension feel (FATE-107): progressive springs, two-rate bump and rebound
+    // damping, and progressive bump and droop stops on the spring links.
+    suspension: Some((
+        front: (progressive_per_m: 1.0, bump_low_ns_m: 3000.0, bump_high_ns_m: 1500.0, rebound_low_ns_m: 4500.0, rebound_high_ns_m: 2500.0, knee_mps: 0.15, bump_stop_at_m: 0.254, bump_stop_n_m2: 25000000.0, droop_at_m: 0.026, droop_stop_n_m2: 25000000.0),
+        rear: (progressive_per_m: 1.0, bump_low_ns_m: 2000.0, bump_high_ns_m: 1000.0, rebound_low_ns_m: 3000.0, rebound_high_ns_m: 1700.0, knee_mps: 0.15, bump_stop_at_m: 0.229, bump_stop_n_m2: 25000000.0, droop_at_m: 0.051, droop_stop_n_m2: 25000000.0),
+    )),
 )

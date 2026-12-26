@@ -63,6 +63,20 @@ the checks. The code is `fate_sim::vehicle` (see
       described in [ADR 0005](../adr/0005-impact-solver-boost.md).
       Assembled parts carry `render_shapes`: the glb mesh as a render-only
       `TriMesh`.
+    - **FATE-107:**
+      - `SteeringDef` gains `ackermann_pct`, `bump_steer_rad_per_m` and
+        `damper_nms_rad`, all defaulting to 0;
+      - `VehicleDef` gains `alignment` (per-axle `toe_deg` and `camber_deg`,
+        plus `caster_deg` and `kpi_deg`) and `suspension` (per-axle progressive
+        rate, two-rate bump and rebound damping, and bump and droop stops);
+      - `data/tire_model.ron` gains `camber_slip_per_rad`;
+      - assembled parts carry `joint_axis`, the mount joint's axis in the
+        parent's frame.
+
+      Caster and kingpin inclination tilt the revolute joints mounted at
+      `ANCHOR_steer_*`, and toe and camber turn the wheels mounted at the
+      corners `fl`, `fr`, `rl` and `rr`. The FATE-95 node and anchor names
+      are unchanged.
     - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup
       200 m. It uses a temporary wheel-motor drive with no tyre model, so the
       launch yaws the truck about 6° (18 m sideways over 224 m). FATE-23's

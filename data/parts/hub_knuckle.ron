@@ -4,7 +4,7 @@
     id: "hub.knuckle",
     kind: Suspension,
     mesh: "prim:none",
-    mass: 30.0,
+    mass: 14.0,
     inertia_scale: 4.0,
     health: 800.0,
     anchors: [

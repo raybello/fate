@@ -532,9 +532,48 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                 );
                 let _ = writeln!(
                     t,
+                    "| Ackermann, bump steer, steering damper | {}%, {} rad/m, {} N·m·s/rad |",
+                    st.ackermann_pct, st.bump_steer_rad_per_m, st.damper_nms_rad
+                );
+                let _ = writeln!(
+                    t,
                     "| Brake / handbrake torque per wheel | {} / {} N·m |",
                     b.brake_torque_nm, b.handbrake_torque_nm
                 );
+            }
+            if let Some(al) = &v.alignment {
+                let _ = writeln!(
+                    t,
+                    "| Toe-in, camber: front / rear | {}°, {}° / {}°, {}° |",
+                    al.front.toe_deg, al.front.camber_deg, al.rear.toe_deg, al.rear.camber_deg
+                );
+                let _ = writeln!(
+                    t,
+                    "| Caster, kingpin inclination | {}°, {}° |",
+                    al.caster_deg, al.kpi_deg
+                );
+            }
+            if let Some(su) = &v.suspension {
+                for (axle, c) in [("front", &su.front), ("rear", &su.rear)] {
+                    let _ = writeln!(
+                        t,
+                        "| Damper {axle}: bump low / high, rebound low / high, knee | {} / {}, {} / {} N·s/m, {} m/s |",
+                        c.bump_low_ns_m,
+                        c.bump_high_ns_m,
+                        c.rebound_low_ns_m,
+                        c.rebound_high_ns_m,
+                        c.knee_mps
+                    );
+                    let _ = writeln!(
+                        t,
+                        "| Spring and stops {axle}: progressive, bump stop at / rate, droop stop at / rate | {} 1/m, {} m / {} N/m², {} m / {} N/m² |",
+                        c.progressive_per_m,
+                        c.bump_stop_at_m,
+                        c.bump_stop_n_m2,
+                        c.droop_at_m,
+                        c.droop_stop_n_m2
+                    );
+                }
             }
             for b in &v.anti_roll {
                 let _ = writeln!(
