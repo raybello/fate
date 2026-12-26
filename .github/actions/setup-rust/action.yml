@@ -1,0 +1,24 @@
+name: Set up Rust
+description: Install the exact toolchain pinned in rust-toolchain.toml and restore the cargo cache.
+inputs:
+  cache-key:
+    description: Extra key for Swatinem/rust-cache, so jobs with different outputs keep separate caches.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - name: Install pinned toolchain
+      shell: bash
+      run: |
+        channel=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+        echo "Installing Rust $channel from rust-toolchain.toml"
+        rustup toolchain install "$channel" --profile minimal \
+          --component rustfmt,clippy --target wasm32-unknown-unknown --no-self-update
+        rustup override set "$channel"
+        rustc --version
+        cargo --version
+    - uses: Swatinem/rust-cache@v2
+      with:
+        key: ${{ inputs.cache-key }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}

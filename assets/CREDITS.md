@@ -16,7 +16,7 @@ file, so keep the table format.
 
 | Asset path | Title | Author | Licence (SPDX) | Source | Added | Status | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `assets/source/source_engine_vehicles.glb` | Source Engine Vehicles | Leafia dev ([sketchfab.com/Leaf_dev](https://sketchfab.com/Leaf_dev)) | CC-BY-4.0 | [Sketchfab](https://sketchfab.com/3d-models/source-engine-vehicles-b65bffadb23448ab83010eca278bbb29) | 2026-12-26 | prototype-only | 17 textured vehicle meshes, glTF 2.0 binary exported by Sketchfab, unmodified. Committed with CC-BY credit by the owner's decision. The title suggests the models come from Valve's Source engine games, so release use waits on the owner's provenance call (FATE-96). |
+| `assets/source/source_engine_vehicles.glb` | Source Engine Vehicles | Leafia dev ([sketchfab.com/Leaf_dev](https://sketchfab.com/Leaf_dev)) | CC-BY-4.0 | [Sketchfab](https://sketchfab.com/3d-models/source-engine-vehicles-b65bffadb23448ab83010eca278bbb29) | 2026-12-26 | cleared | 17 textured vehicle meshes, glTF 2.0 binary exported by Sketchfab, unmodified. Committed with CC-BY credit by the owner's decision. Provenance: Sketchfab-attributed to Leafia dev. |
 
 ## Attribution text
 

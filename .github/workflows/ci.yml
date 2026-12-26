@@ -1,0 +1,112 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: lint
+      - name: cargo fmt
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: cargo clippy (wasm32 client)
+        run: cargo clippy -p fate-client-web --target wasm32-unknown-unknown -- -D warnings
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: test
+      - name: cargo test
+        run: cargo test --workspace
+
+  wasm:
+    name: wasm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: wasm
+      - name: Build client-web (wasm-release)
+        run: cargo build -p fate-client-web --target wasm32-unknown-unknown --profile wasm-release
+      - name: Read wasm-bindgen version from Cargo.lock
+        id: wb
+        run: |
+          v=$(cargo metadata --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version' | head -1)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Install wasm-bindgen CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+      - name: wasm-bindgen
+        run: |
+          wasm-bindgen --target web --out-dir dist/web \
+            target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm
+      - name: Size report
+        run: scripts/ci/wasm-size.sh dist/web/fate_client_web_bg.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fate-client-web
+          path: dist/web
+          retention-days: 7
+
+  native:
+    name: native (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: native
+      - name: Build client and servers
+        run: cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world
+
+  golden:
+    name: golden
+    # Placeholder: enabled by FATE-16 once tests/golden/ has replays.
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "golden replays arrive in FATE-16"
+
+  perf:
+    name: perf
+    # Placeholder: enabled by FATE-20 with perf-budgets.toml.
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "perf budgets arrive in FATE-20"

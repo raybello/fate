@@ -31,7 +31,7 @@ nightly and are decided in FATE-18.
 
 ## Checks
 
-These are the same checks CI runs:
+These are the checks CI runs (see [ci.md](ci.md) for the full list):
 
 ```sh
 cargo fmt --all --check
