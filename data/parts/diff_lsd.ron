@@ -1,0 +1,13 @@
+// Limited-slip differential: up to preload + lock_ratio x |T_in| toward the slower wheel.
+(
+    version: 1,
+    id: "diff.lsd",
+    kind: Differential,
+    mesh: "prim:box(0.2,0.15,0.15)",
+    mass: 38.0,
+    inertia_scale: 1.0,
+    health: 900.0,
+    anchors: [],
+    stats: Diff((kind: LimitedSlip(preload_nm: 60.0, lock_ratio: 0.35))),
+    perk_slots: 0,
+)

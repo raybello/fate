@@ -64,6 +64,7 @@ error.
 | `test.tire.skidpad` | 3600 | FATE-25: street tyres at half steering lock, the speed cap rising slowly. Peak lateral 0.91 g |
 | `test.tire.braking` | 1200 | FATE-25: street tyres, full brake from 137 km/h. 100–0 km/h in 43.8 m |
 | `test.tire.mud_hill_mud`, `test.tire.mud_hill_street` | 1500 | FATE-25: mud tyres and street tyres up a 25° mud slope, 21 m high. Mud reaches the top, street stalls at 6.4 m |
+| `test.pickup.accel` | 4200 | FATE-24: the stock inline-4 and five-speed at full throttle on a 3 km road. 0–100 km/h in 11.95 s, top speed 156 km/h |
 | `test.tire.parked` | 3720 | FATE-25: brakes on, parked on a 20° asphalt slope. 2.4 mm creep in 60 s |
 | `test.pickup.crash` | 1200 | FATE-23: into a wall at 84 km/h. 3 panels break off; the running gear stays on |
 

@@ -562,3 +562,20 @@ and `centred_torque_nm: 3000.0`. Then run
 The per-wheel telemetry (`VehicleEntry::tires`) shows the lateral imbalance.
 Results near the limit are sensitive to small mass and geometry changes; see
 [Tuning vehicles](../guides/tuning-vehicles.md#the-four-acceptance-tests).
+
+## Known issue: bimodal crash joint error (FATE-24)
+
+`test.pickup.crash`'s peak joint error is bimodal. It is either 1–3 mm or
+35–80 mm, always on a rear trailing-arm pivot at the moment of impact. Which
+one you get depends on small, unrelated changes: the final drive (4.1 gives
+1.6 mm, 4.2 gives 45 mm), the art bed's mass (125 kg gives 1.7 mm, 150 kg
+gives 52 mm), or the arm geometry. The likely cause is the order in which
+the solver meets the arm's revolute constraint during the 80 km/h impulse.
+Making the arm joints multibody removes it (3 mm), but it costs 0.32 ms a
+step and breaks the tyre tests. That is a follow-up: arm-joint conditioning,
+or a crash-specific joint error limit.
+
+To reproduce: set `FINAL` to 4.2 in the data generator (`trans_manual5.ron`
+`final_drive: 4.2`), then run
+`cargo test --release -p fate-game --test pickup crash -- --nocapture`.
+

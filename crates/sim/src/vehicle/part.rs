@@ -257,11 +257,19 @@ pub struct TireStats {
 /// Kind-specific stats. Parts without stats omit the field.
 #[derive(Clone, Debug, PartialEq, Default, Deserialize)]
 pub enum PartStats {
-    /// No kind-specific stats yet (engines and gearboxes get theirs in FATE-24).
+    /// No kind-specific stats.
     #[default]
     Plain,
     /// Tyre stats.
     Tire(TireStats),
+    /// Engine stats (FATE-24).
+    Engine(crate::drivetrain::EngineDef),
+    /// Gearbox stats (FATE-24).
+    Gearbox(crate::drivetrain::GearboxDef),
+    /// Differential stats (FATE-24).
+    Diff(crate::drivetrain::DiffDef),
+    /// Power-cell stats (FATE-24).
+    Battery(crate::drivetrain::BatteryDef),
 }
 
 /// One part: a rigid body with geometry, mass, health and anchors.
@@ -377,7 +385,7 @@ impl PartDef {
     pub fn tire(&self) -> Option<&TireStats> {
         match &self.stats {
             PartStats::Tire(t) => Some(t),
-            PartStats::Plain => None,
+            _ => None,
         }
     }
 }

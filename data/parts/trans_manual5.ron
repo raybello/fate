@@ -1,4 +1,4 @@
-// Stock five-speed gearbox. Ratios arrive with FATE-24.
+// Stock five-speed gearbox (spec 06b §3) with a 4x4 low range.
 (
     version: 1,
     id: "trans.manual5",
@@ -8,5 +8,7 @@
     inertia_scale: 1.0,
     health: 1200.0,
     anchors: [],
+    stats: Gearbox((ratios: [3.6, 2.1, 1.4, 1.0, 0.8], reverse: 3.4, final_drive: 4.1, shift_time_s: 0.35,
+        efficiency: 0.9, clutch_max_nm: 400.0, clutch_engage_s: 0.3, low_range: 2.6, launch_rpm: 3500.0)),
     perk_slots: 0,
 )

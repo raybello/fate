@@ -218,10 +218,162 @@ fn tire_charts(root: &Path, lib: &PartLibrary) -> Result<Vec<GeneratedFile>, Doc
     Ok(out)
 }
 
+/// Engine torque and power curves, gear ratio and differential tables (FATE-24).
+fn drivetrain_docs(lib: &PartLibrary) -> Vec<GeneratedFile> {
+    use fate_sim::drivetrain::DiffKind;
+    use fate_sim::vehicle::PartStats;
+    let mut out = Vec::new();
+    let src =
+        "<!-- Source: data/parts/engine_*.ron, trans_*.ron, diff_*.ron, battery_*.ron -->\n\n";
+    let mut t = String::from(BANNER);
+    t.push_str(src);
+    for p in lib.parts.values() {
+        let PartStats::Engine(e) = &p.stats else {
+            continue;
+        };
+        let _ = writeln!(
+            t,
+            "`{}`: idle {} rpm, redline {} rpm, inertia {} kg·m², engine brake {} N·m, rated {:.0} kW.\n",
+            p.id,
+            e.idle_rpm,
+            e.redline_rpm,
+            e.inertia,
+            e.engine_brake,
+            e.rated_kw()
+        );
+        t.push_str(
+            "```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
+        );
+        let _ = writeln!(
+            t,
+            "  \"description\": \"{} torque (N·m) and power (kW) at full throttle\",",
+            p.id
+        );
+        t.push_str("  \"width\": \"container\",\n  \"height\": 240,\n  \"data\": {\"values\": [\n");
+        let mut rows = Vec::new();
+        let mut rpm = e.idle_rpm;
+        while rpm <= e.redline_rpm + 1.0 {
+            let tq = e.curve(rpm);
+            let kw = tq * rpm / (60.0 / core::f32::consts::TAU) / 1000.0;
+            rows.push(format!(
+                "    {{\"rpm\": {rpm:.0}, \"quantity\": \"Torque (N·m)\", \"value\": {tq:.1}}}"
+            ));
+            rows.push(format!(
+                "    {{\"rpm\": {rpm:.0}, \"quantity\": \"Power (kW)\", \"value\": {kw:.1}}}"
+            ));
+            rpm += 250.0;
+        }
+        t.push_str(&rows.join(",\n"));
+        t.push_str(
+            "\n  ]},\n  \"mark\": {\"type\": \"line\", \"tooltip\": true},\n  \"encoding\": {\n",
+        );
+        t.push_str("    \"x\": {\"field\": \"rpm\", \"type\": \"quantitative\", \"title\": \"Engine speed (rpm)\"},\n");
+        t.push_str(
+            "    \"y\": {\"field\": \"value\", \"type\": \"quantitative\", \"title\": null},\n",
+        );
+        t.push_str("    \"color\": {\"field\": \"quantity\", \"type\": \"nominal\", \"title\": null}\n  }\n}\n```\n\n");
+    }
+    out.push(GeneratedFile {
+        path: format!("{GENERATED_DIR}/drivetrain-engines.md"),
+        contents: t,
+    });
+
+    let mut t = String::from(BANNER);
+    t.push_str(src);
+    let engine = lib.parts.values().find_map(|p| match &p.stats {
+        PartStats::Engine(e) => Some(e.clone()),
+        _ => None,
+    });
+    let radius = lib
+        .part("tire.all_terrain")
+        .and_then(|p| p.tire())
+        .map_or(0.375, |s| s.radius_m);
+    for p in lib.parts.values() {
+        let PartStats::Gearbox(g) = &p.stats else {
+            continue;
+        };
+        let _ = writeln!(
+            t,
+            "`{}`: final drive {}, efficiency {}, shift {} s, clutch {} N·m (engages in {} s, launch {} rpm), low range ×{}.\n",
+            p.id,
+            g.final_drive,
+            g.efficiency,
+            g.shift_time_s,
+            g.clutch_max_nm,
+            g.clutch_engage_s,
+            g.launch_rpm,
+            g.low_range
+        );
+        t.push_str("| Gear | Ratio | Overall | Road speed at redline (km/h) | Wheel torque at peak (N·m, all four) |\n| --- | --- | --- | --- | --- |\n");
+        let peak = engine.as_ref().map_or(0.0, |e| {
+            e.torque_curve.iter().map(|x| x.1).fold(0.0, f32::max)
+        });
+        let red = engine.as_ref().map_or(0.0, |e| e.redline_rpm);
+        let mut gears: Vec<(String, f32)> = g
+            .ratios
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (format!("{}", i + 1), *r))
+            .collect();
+        gears.push(("R".into(), g.reverse));
+        for (name, r) in gears {
+            let overall = r * g.final_drive;
+            let v = red / (60.0 / core::f32::consts::TAU) / overall * radius * 3.6;
+            let _ = writeln!(
+                t,
+                "| {name} | {r} | {overall:.2} | {v:.0} | {:.0} |",
+                peak * overall * g.efficiency
+            );
+        }
+        t.push('\n');
+    }
+    out.push(GeneratedFile {
+        path: format!("{GENERATED_DIR}/drivetrain-gearboxes.md"),
+        contents: t,
+    });
+
+    let mut t = String::from(BANNER);
+    t.push_str(src);
+    t.push_str("| Part | Kind | Behaviour |\n| --- | --- | --- |\n");
+    for p in lib.parts.values() {
+        match &p.stats {
+            PartStats::Diff(d) => {
+                let what = match d.kind {
+                    DiffKind::Open => "Open: 50/50 split".to_string(),
+                    DiffKind::LimitedSlip {
+                        preload_nm,
+                        lock_ratio,
+                    } => format!(
+                        "Limited slip: up to {preload_nm} + {lock_ratio}·\\|T_in\\| N·m toward the slower side"
+                    ),
+                    DiffKind::Locking => "Locking: both sides turn together".to_string(),
+                };
+                let _ = writeln!(t, "| `{}` | Differential | {what} |", p.id);
+            }
+            PartStats::Battery(b) => {
+                let _ = writeln!(
+                    t,
+                    "| `{}` | Power cell | {} kWh; empty, power capped at {:.0}% of rated |",
+                    p.id,
+                    b.capacity_kwh,
+                    b.limp_power_frac * 100.0
+                );
+            }
+            _ => {}
+        }
+    }
+    out.push(GeneratedFile {
+        path: format!("{GENERATED_DIR}/drivetrain-diffs-cells.md"),
+        contents: t,
+    });
+    out
+}
+
 /// Renders the part, tyre and vehicle tables.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let lib = PartLibrary::load_dir(root).map_err(|e| err(&root.join("data/parts"), e))?;
     let mut files = Vec::new();
+    files.extend(drivetrain_docs(&lib));
     files.extend(tire_charts(root, &lib)?);
 
     let mut t = String::from(BANNER);
@@ -359,7 +511,7 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
             t.push_str("\n| Tuning | Value |\n| --- | --- |\n");
             if let Some(c) = &v.controller {
                 let st = &c.steering;
-                let d = &c.drive;
+                let b = &c.brakes;
                 let _ = writeln!(
                     t,
                     "| Steering lock, stopped / at {:.0} km/h | {} / {} rad |",
@@ -380,18 +532,8 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                 );
                 let _ = writeln!(
                     t,
-                    "| Temporary drive: torque per wheel, top speed | {} N·m, {} m/s |",
-                    d.drive_torque_nm, d.max_speed_mps
-                );
-                let _ = writeln!(
-                    t,
                     "| Brake / handbrake torque per wheel | {} / {} N·m |",
-                    d.brake_torque_nm, d.handbrake_torque_nm
-                );
-                let _ = writeln!(
-                    t,
-                    "| Throttle rise, speed-cap fade band | {} per s, {} m/s |",
-                    d.throttle_rate, d.speed_fade_mps
+                    b.brake_torque_nm, b.handbrake_torque_nm
                 );
             }
             for b in &v.anti_roll {
@@ -399,6 +541,20 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                     t,
                     "| Anti-roll bar `{}` ↔ `{}` | {} N·m/rad |",
                     b.left, b.right, b.stiffness_nm_rad
+                );
+            }
+            if let Some(dt) = &v.drivetrain {
+                let _ = writeln!(
+                    t,
+                    "| Differentials: front, rear, centre | `{}`, `{}`, `{}` |",
+                    dt.front_diff, dt.rear_diff, dt.centre_diff
+                );
+            }
+            if let Some(a) = &v.aero {
+                let _ = writeln!(
+                    t,
+                    "| Drag: C_d·A, rolling, air density | {} m², {}, {} kg/m³ |",
+                    a.cd_a_m2, a.rolling, a.air_density
                 );
             }
             if let Some(i) = &v.impact_break {

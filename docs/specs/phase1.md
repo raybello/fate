@@ -57,6 +57,13 @@
       from the corner spring. Self-aligning torque and a caster trail are
       added. Flat test ground maps bodies to surfaces. The skidpad uses half
       lock. See [sim: tyre model](../architecture/sim.md#tyre-model).
+    - **§3 (FATE-24):** the drivetrain runs once per tick: the clutch is
+      locked or slipping with a dead-beat limit. The auto-clutch holds
+      `launch_rpm`. Auto shifting reads the slowest wheel with a 1 s hold.
+      Gearbox clutch fields and `aero` drag are added. Rated power from the
+      curve is 106 kW. The cell file is `battery_lead_acid.ron`. See
+      [sim: drivetrain](../architecture/sim.md#drivetrain) and
+      [Power cell](power-cell.md).
 
 ??? warning "Differences from Plane: §8 edits and colliders (FATE-29)"
     - **Swaps are deterministic by count, not time, in headless runs.** The 1.5 ms per-frame limit depends on the machine, so in the runner and golden replays only the 2-per-tick limit decides; time is measured and checked by the `perf` job instead. Clients can use the time limit (`SwapMode::Live`) and log their swaps, and a replay follows the log (`SwapMode::Follow`).

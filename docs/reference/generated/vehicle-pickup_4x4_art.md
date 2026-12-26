@@ -40,11 +40,11 @@
 | Steering rate | 2.5 rad/s |
 | Steering hold: P, I, torque | 12 1/s, 40 1/s², 3000 N·m |
 | Caster trail, centred hold torque | 0.03 m, 150 N·m |
-| Temporary drive: torque per wheel, top speed | 600 N·m, 40 m/s |
 | Brake / handbrake torque per wheel | 1500 / 2500 N·m |
-| Throttle rise, speed-cap fade band | 1 per s, 2 m/s |
 | Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 8000 N·m/rad |
 | Anti-roll bar `ANCHOR_susp_rl` ↔ `ANCHOR_susp_rr` | 5000 N·m/rad |
+| Differentials: front, rear, centre | `diff.open`, `diff.lsd`, `diff.open` |
+| Drag: C_d·A, rolling, air density | 1.45 m², 0.015, 1.2 kg/m³ |
 | Impact breakage: contact impulse, radius | 3000 N·s, 1.6 m |
 
 ```vegalite

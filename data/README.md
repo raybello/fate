@@ -16,7 +16,8 @@ Files:
 - `parts/`: one `PartDef` per file (FATE-22). See `docs/specs/part-data-format.md`.
 - `vehicles/`: one `VehicleDef` per file: the primitive `pickup_4x4.ron` and the art `pickup_4x4_art.ron`.
 - `asset_budgets.ron`: limits checked by `fate-tools asset-check` (FATE-95).
-- `tire_model.ron`: tyre-model constants (FATE-25). Per-surface grip lives in `parts/tire_*.ron`.
+- `tire_model.ron`: tyre-model constants (FATE-25).
+- Engine, gearbox, differential and power-cell stats live in their part files (FATE-24): `parts/engine_*.ron`, `trans_*.ron`, `diff_*.ron`, `battery_*.ron`. Per-surface grip lives in `parts/tire_*.ron`.
 
 A new file under `parts/` or `vehicles/` must also be added to
 `crates/game/src/content.rs` (a test checks this).

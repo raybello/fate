@@ -1,4 +1,5 @@
-// Lead-acid battery.
+// Lead-acid power cell (FATE-24): engine power drains it; empty, power is capped
+// at 35% of rated and the vehicle limps on (approved mechanic; FATE-97 adds charging).
 (
     version: 1,
     id: "battery.lead_acid",
@@ -8,5 +9,6 @@
     inertia_scale: 1.0,
     health: 400.0,
     anchors: [],
+    stats: Battery((capacity_kwh: 20.0, limp_power_frac: 0.35)),
     perk_slots: 0,
 )

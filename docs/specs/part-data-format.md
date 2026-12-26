@@ -54,6 +54,10 @@ the checks. The code is `fate_sim::vehicle` (see
       `centred_torque_nm`. The FATE-23 aids (`yaw_damping_s`, `heading_hold`)
       and the drive's traction control and lock coupling are removed, and
       the drive has a `speed_fade_mps` band.
+    - **FATE-24:**
+      - `PartStats` gains `Engine`, `Gearbox`, `Diff` and `Battery`;
+      - `VehicleDef` gains `drivetrain` (diff part ids) and `aero`;
+      - the controller's temporary drive is replaced by `brakes`.
       Assembled parts carry `render_shapes`: the glb mesh as a render-only
       `TriMesh`.
     - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup
