@@ -934,6 +934,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    core
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -950,6 +968,91 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The loop
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schedules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schedules
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#accumulator-and-alpha" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Accumulator and alpha
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#determinism-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Determinism rules
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rng-streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RNG streams
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#performance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Performance
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -2209,6 +2312,80 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#the-loop" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The loop
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schedules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schedules
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#accumulator-and-alpha" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Accumulator and alpha
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#determinism-rules" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Determinism rules
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#rng-streams" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        RNG streams
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#performance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Performance
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -2233,12 +2410,282 @@
 
 
 <h1 id="core">core<a class="headerlink" href="#core" title="Permanent link">&para;</a></h1>
-<div class="admonition abstract">
-<p class="admonition-title">Status: skeleton</p>
-<p><code>fate-core</code> exists as a crate skeleton (FATE-8). FATE-11 fills it in (<a href="../../specs/phase0/">Phase 0 §2</a>) and replaces this page with the loop diagram, schedules and determinism rules.</p>
-</div>
-<p><strong>Role:</strong> the fixed 60 Hz step with its accumulator and interpolation alpha, <code>Tick</code>, the ECS app shell on bevy_ecs, math re-exports, seeded RNG streams and stable state hashing.</p>
-<p><strong>Depends on:</strong> see the <a href="../overview/#dependency-rules">dependency rules</a>.</p>
+<p><code>fate-core</code> is the base every other crate builds on (FATE-11, spec
+<a href="../../specs/phase0/">Phase 0 §2</a>). It holds:</p>
+<ul>
+<li>the fixed 60 Hz step with its accumulator and interpolation alpha;</li>
+<li><code>Tick</code>;</li>
+<li>the ECS app shell on <code>bevy_ecs</code>;</li>
+<li><code>Transform</code> and render interpolation;</li>
+<li>seeded RNG streams;</li>
+<li>stable state hashing;</li>
+<li>the glam math re-exports.</li>
+</ul>
+<p>It has no internal dependencies.</p>
+<table>
+<thead>
+<tr>
+<th>Item</th>
+<th>What it is</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TICK_HZ</code>, <code>DT</code>, <code>DT_F64</code></td>
+<td>60 Hz; <code>DT = 1/60</code> s as <code>f32</code> for gameplay, <code>DT_F64</code> for the accumulator</td>
+</tr>
+<tr>
+<td><code>Tick(u32)</code></td>
+<td>Tick counter; <code>next()</code> wraps, <code>seconds()</code> converts. Also an ECS resource holding completed ticks</td>
+</tr>
+<tr>
+<td><code>FixedStep</code></td>
+<td>Accumulator: <code>advance(frame_dt) -&gt; u32</code>, <code>alpha()</code>, <code>tick()</code>; at most <code>MAX_STEPS_PER_FRAME = 5</code> ticks per frame (tunable)</td>
+</tr>
+<tr>
+<td><code>Transform</code>, <code>PrevTransform</code></td>
+<td>Pose components (<code>pos: Vec3</code>, <code>rot: Quat</code>)</td>
+</tr>
+<tr>
+<td><code>interp(prev, cur, alpha)</code></td>
+<td>Lerp position, slerp rotation</td>
+</tr>
+<tr>
+<td><code>App</code></td>
+<td><code>world</code>, <code>fixed</code> and <code>frame</code> schedules; <code>run_frame(frame_dt)</code> and headless <code>step_ticks(n)</code></td>
+</tr>
+<tr>
+<td><code>FrameTime</code></td>
+<td>Resource for frame systems: <code>frame_dt</code>, <code>alpha</code>, <code>ticks_this_frame</code></td>
+</tr>
+<tr>
+<td><code>rng::stream(seed, id)</code></td>
+<td><code>Pcg64Mcg</code> for <code>(world seed, stream id)</code></td>
+</tr>
+<tr>
+<td><code>hash::state_hash</code>, <code>StateHasher</code></td>
+<td>xxh3-64 over canonical little-endian bytes</td>
+</tr>
+<tr>
+<td><code>math</code>, <code>Vec3</code>, <code>Quat</code>, …</td>
+<td>glam re-exports</td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-loop">The loop<a class="headerlink" href="#the-loop" title="Permanent link">&para;</a></h2>
+<pre class="mermaid"><code>flowchart TD
+  frame["App::run_frame(frame_dt)"] --&gt; adv["FixedStep::advance(frame_dt)&lt;br/&gt;acc += frame_dt&lt;br/&gt;n = min(⌊acc / DT⌋, 5)"]
+  adv --&gt; more{"n ticks left?"}
+  more -- yes --&gt; ts["TickStart&lt;br/&gt;PrevTransform ← Transform"]
+  ts --&gt; pre["FixedPreUpdate&lt;br/&gt;read input"]
+  pre --&gt; upd["FixedUpdate&lt;br/&gt;game rules, then physics"]
+  upd --&gt; post["FixedPostUpdate&lt;br/&gt;damage, events"]
+  post --&gt; inc["Tick += 1"]
+  inc --&gt; more
+  more -- no --&gt; ft["FrameTime { alpha = acc / DT }"]
+  ft --&gt; fr["Frame schedule&lt;br/&gt;render: interp(prev, cur, alpha)&lt;br/&gt;audio, UI"]</code></pre>
+<p>Servers and <code>fate-sim-run</code> call <code>step_ticks(n)</code> instead. It runs the fixed
+schedule directly, with no real time and no frame schedule, so a headless run
+of N ticks is identical to N ticks driven by frames.</p>
+<h2 id="schedules">Schedules<a class="headerlink" href="#schedules" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Schedule / set</th>
+<th>Runs</th>
+<th>Owner</th>
+<th>Contents</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>FixedMain</code> › <code>TickStart</code></td>
+<td>every tick, first</td>
+<td>core</td>
+<td>Copy <code>Transform</code> into <code>PrevTransform</code></td>
+</tr>
+<tr>
+<td><code>FixedMain</code> › <code>FixedPreUpdate</code></td>
+<td>every tick</td>
+<td>game, net</td>
+<td>Read input frames for this tick</td>
+</tr>
+<tr>
+<td><code>FixedMain</code> › <code>FixedUpdate</code></td>
+<td>every tick</td>
+<td>game, sim</td>
+<td>Game rules, then the physics step (4 substeps)</td>
+</tr>
+<tr>
+<td><code>FixedMain</code> › <code>FixedPostUpdate</code></td>
+<td>every tick</td>
+<td>game</td>
+<td>Damage, part loss, events</td>
+</tr>
+<tr>
+<td><code>Frame</code></td>
+<td>once per frame</td>
+<td>render, audio, ui</td>
+<td>Interpolated drawing, sound, HUD</td>
+</tr>
+</tbody>
+</table>
+<p>The four fixed sets are chained, so they always run in this order. Within a
+set, order systems explicitly with <code>.before()</code>, <code>.after()</code> or <code>.chain()</code>.
+The executor is single-threaded: <code>bevy_ecs</code> is built without
+<code>multi_threaded</code>, so a given registration order always runs the same way.</p>
+<h2 id="accumulator-and-alpha">Accumulator and alpha<a class="headerlink" href="#accumulator-and-alpha" title="Permanent link">&para;</a></h2>
+<p>Each frame adds real time to the accumulator. Whole ticks are taken out and
+the remainder becomes the interpolation fraction:</p>
+<div class="arithmatex">\[
+n = \min\!\left(\left\lfloor \frac{acc + \text{frame\_dt}}{DT} \right\rfloor,\ 5\right),\qquad
+acc' = acc + \text{frame\_dt} - n\,DT,\qquad
+\alpha = \frac{acc'}{DT} \in [0, 1)
+\]</div>
+<p>When the cap applies, the excess whole ticks are dropped and only the
+fraction is kept. A one-second hitch therefore runs 5 ticks, and the game
+resumes in real time instead of trying to catch up.</p>
+<p><strong>Worked example:</strong> on a 144 Hz display each frame is 6.94 ms, which is 0.417
+of a tick. Most frames run no tick and about two in five run one, while
+alpha saws between 0 and 1, so motion stays smooth at 144 Hz with a 60 Hz sim.</p>
+<p><vegachart style='width: 100%'  class="vegalite">{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Ticks per frame and interpolation alpha on a 144 Hz display",
+  "width": "container",
+  "height": 220,
+  "data": {"values": [{"frame":1,"ticks":0,"alpha":0.417},{"frame":2,"ticks":0,"alpha":0.833},{"frame":3,"ticks":1,"alpha":0.25},{"frame":4,"ticks":0,"alpha":0.667},{"frame":5,"ticks":1,"alpha":0.083},{"frame":6,"ticks":0,"alpha":0.5},{"frame":7,"ticks":0,"alpha":0.917},{"frame":8,"ticks":1,"alpha":0.333},{"frame":9,"ticks":0,"alpha":0.75},{"frame":10,"ticks":1,"alpha":0.167},{"frame":11,"ticks":0,"alpha":0.583},{"frame":12,"ticks":1,"alpha":-0.0},{"frame":13,"ticks":0,"alpha":0.417},{"frame":14,"ticks":0,"alpha":0.833},{"frame":15,"ticks":1,"alpha":0.25},{"frame":16,"ticks":0,"alpha":0.667},{"frame":17,"ticks":1,"alpha":0.083},{"frame":18,"ticks":0,"alpha":0.5},{"frame":19,"ticks":0,"alpha":0.917},{"frame":20,"ticks":1,"alpha":0.333},{"frame":21,"ticks":0,"alpha":0.75},{"frame":22,"ticks":1,"alpha":0.167},{"frame":23,"ticks":0,"alpha":0.583},{"frame":24,"ticks":1,"alpha":-0.0}]},
+  "layer": [
+    {"mark": {"type": "bar", "opacity": 0.35, "color": "#7e57c2"},
+     "encoding": {"x": {"field": "frame", "type": "ordinal", "title": "Frame (144 Hz)"},
+                  "y": {"field": "ticks", "type": "quantitative", "title": "Ticks run this frame", "axis": {"tickMinStep": 1}}}},
+    {"mark": {"type": "line", "point": true, "color": "#26a69a", "tooltip": true},
+     "encoding": {"x": {"field": "frame", "type": "ordinal"},
+                  "y": {"field": "alpha", "type": "quantitative", "title": "alpha", "scale": {"domain": [0, 1]}}}}
+  ],
+  "resolve": {"scale": {"y": "independent"}}
+}</vegachart></p>
+<p>These tests in <code>crates/core/src/time.rs</code> cover it, as spec 06a §2 requires:</p>
+<ul>
+<li><code>advance(1/30)</code> returns 2.</li>
+<li><code>advance(1.0)</code> is clamped to 5, and the excess is not carried over.</li>
+<li>alpha stays in <code>[0, 1)</code> across 10,000 irregular frames.</li>
+<li>240 frames at 240 Hz give 60 ticks.</li>
+<li>Variable frames conserve time.</li>
+</ul>
+<p>The accumulator compares against <code>DT_F64 = 1/60</code> with a 1 ns tolerance, so
+float rounding in summed frame times never loses a tick.</p>
+<h2 id="determinism-rules">Determinism rules<a class="headerlink" href="#determinism-rules" title="Permanent link">&para;</a></h2>
+<p>These apply to everything in the fixed schedule (conventions page 05):</p>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>How core supports it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fixed 60 Hz step, 4 physics substeps</td>
+<td><code>FixedStep</code>, <code>App::step_ticks</code>, <code>DT</code></td>
+</tr>
+<tr>
+<td>Same results on every platform</td>
+<td>f32 math in sim, no fast-math or SIMD intrinsics in gameplay; the cross-platform test runs on native and wasm32</td>
+</tr>
+<tr>
+<td>Stable order</td>
+<td>Chained sets, single-threaded executor; spawn entities in a stable order</td>
+</tr>
+<tr>
+<td>No hash-map iteration in sim</td>
+<td>Use <code>BTreeMap</code> or <code>IndexMap</code></td>
+</tr>
+<tr>
+<td>All randomness seeded</td>
+<td><code>rng::stream(world_seed, stream_id)</code> only</td>
+</tr>
+<tr>
+<td>Drift is detectable</td>
+<td><code>hash::StateHasher</code> hashes floats by bit pattern</td>
+</tr>
+</tbody>
+</table>
+<h2 id="rng-streams">RNG streams<a class="headerlink" href="#rng-streams" title="Permanent link">&para;</a></h2>
+<p><code>rng::stream(seed, id)</code> seeds a <code>Pcg64Mcg</code> with
+<code>xxh3_128(seed.to_le_bytes() ‖ id.to_le_bytes())</code>. Each subsystem uses its
+own stream id, so adding draws in one never shifts another.</p>
+<table>
+<thead>
+<tr>
+<th>Const</th>
+<th>Id</th>
+<th>Used for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>PHYSICS_NOISE</code></td>
+<td>1</td>
+<td>Small per-body physics noise</td>
+</tr>
+<tr>
+<td><code>WORLDGEN</code></td>
+<td>2</td>
+<td>Procedural generation</td>
+</tr>
+<tr>
+<td><code>LOOT_LOCAL</code></td>
+<td>3</td>
+<td>Sandbox and solo loot only; loot that carries over is rolled on the server</td>
+</tr>
+<tr>
+<td><code>AI</code></td>
+<td>4</td>
+<td>Drone and enemy decisions</td>
+</tr>
+<tr>
+<td><code>SCENARIO</code></td>
+<td>5</td>
+<td>Scripted inputs in the headless runner and benchmarks</td>
+</tr>
+</tbody>
+</table>
+<p><code>crates/core/tests/cross_platform.rs</code> pins the first four outputs of
+<code>stream(1, 2)</code> and the hash of <code>b"fate"</code>. CI runs it natively and in Node
+through <code>wasm-bindgen-test</code>. If the values ever change, every world seed and
+replay changes too, so the change needs the owner's review.</p>
+<table>
+<thead>
+<tr>
+<th><code>stream(1, 2)</code> output</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>0x894b0efca2bf273d</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>0xeee6653de7fdf800</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>0x0933bc0e46357af1</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>0x9d4fc57b9c864a09</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h2>
+<p>The budget is <code>run_frame</code> overhead under 0.05 ms with an empty world. In a
+release build on an M-series Mac, one frame that runs one tick measures about
+0.00007 ms, roughly 700 times under budget. The debug build measures about
+0.006 ms. The <code>empty_run_frame_is_cheap</code> test keeps a loose 1 ms guard so it
+stays reliable on shared CI runners.</p>
 
 
 
@@ -2356,5 +2803,9 @@
         <script src="https://cdn.jsdelivr.net/npm/vega-embed@6"></script>
       
     
-  </body>
+  
+        <script>
+        var mkdocs_chart_plugin = {'data_path': '', 'use_data_path': 'True', 'vega_theme': 'deprecated', 'vega_theme_light': 'default', 'vega_theme_dark': 'dark', 'vega_renderer': 'svg', 'vega_width': 'container', 'fallback_width': '800', 'integrations': {'mkdocs_material': {'themes_light': ['default'], 'themes_dark': ['slate']}}, 'path_to_homepage': '../..'}
+        </script>
+        </body>
 </html>
