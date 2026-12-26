@@ -1,0 +1,72 @@
+{
+  "_comment": "Split config for split_pickup.py. Source units are raw pack units (Blender Z-up after import); 'regions' are metres in vehicle space after scaling (x right, y forward, z up, origin on the ground midway between the axles).",
+  "source_node": "Object_10",
+  "source_forward": "+Y",
+  "length_m": 5.3,
+  "wheel_search": {
+    "axle_y": [
+      4.295,
+      2.845
+    ],
+    "side_x": [
+      -5.77,
+      -4.84
+    ],
+    "centre_z": 1.675,
+    "radius": 0.175,
+    "half_width": 0.09,
+    "tolerance": 1.12
+  },
+  "regions": {
+    "cab_back_y": -0.42,
+    "cab_front_y": 0.87,
+    "hood_min_z": 0.8,
+    "roof_min_z": 1.55,
+    "door_y": [
+      -0.3,
+      0.82
+    ],
+    "door_z": [
+      0.3,
+      1.62
+    ],
+    "side_min_abs_x": 0.85,
+    "mirror_min_abs_x": 1.15,
+    "fender_min_abs_x": 0.78,
+    "fender_min_z": 0.35,
+    "bed_box_inner_abs_x": 0.6,
+    "bed_tailgate_depth": 0.14,
+    "bed_front_wall_depth": 0.16,
+    "split_large_piece_m": 1.0,
+    "roof_max_y": 1.15
+  },
+  "hub": {
+    "radius_frac": 0.55,
+    "depth_m": 0.06,
+    "inset_m": 0.03
+  },
+  "suspension": {
+    "arm_pivot_inboard_m": 0.23,
+    "arm_length_m": 0.5,
+    "spring_rest_m": 0.45
+  },
+  "internals": {
+    "engine": [
+      0.0,
+      1.45,
+      0.7
+    ],
+    "trans": [
+      0.0,
+      0.55,
+      0.5
+    ],
+    "seat": [
+      -0.45,
+      0.2,
+      0.78
+    ]
+  },
+  "hull_max_verts": 64,
+  "hull_max_count": 12
+}

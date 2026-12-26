@@ -281,8 +281,147 @@ pub fn render_materials(t: &fate_world::MaterialTable) -> Vec<GeneratedFile> {
     ]
 }
 
+/// Renders the asset budget table from `data/asset_budgets.ron`.
+pub fn render_asset_budgets(b: &crate::asset_check::AssetBudgets) -> GeneratedFile {
+    let v = &b.vehicle;
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/asset_budgets.ron -->\n\n");
+    t.push_str("| Budget (one vehicle) | Limit |\n| --- | --- |\n");
+    let _ = writeln!(t, "| Triangles, all part meshes | {} |", v.max_triangles);
+    let _ = writeln!(t, "| Texture size | {0} × {0} px |", v.max_texture_px);
+    let _ = writeln!(
+        t,
+        "| glb file size | {:.0} MB |",
+        v.max_glb_bytes as f64 / 1_048_576.0
+    );
+    let _ = writeln!(t, "| Vertices per `COL_*` hull | {} |", v.hull_max_verts);
+    let _ = writeln!(t, "| Hulls per vehicle | {} |", v.hull_max_count);
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/asset-budgets.md"),
+        contents: t,
+    }
+}
+
+/// Renders the part, hull and anchor tables of a split vehicle's manifest.
+pub fn render_vehicle_asset(
+    name: &str,
+    rel: &str,
+    m: &crate::asset_check::AssetManifest,
+) -> Vec<GeneratedFile> {
+    let src = format!("<!-- Source: {rel} -->\n\n");
+    let p3 = |v: (f32, f32, f32)| format!("({:.3}, {:.3}, {:.3})", v.0, v.1, v.2);
+
+    let mut parts = String::from(BANNER);
+    parts.push_str(&src);
+    parts.push_str(
+        "| Node | Role | Origin (m) | Triangles | Hulls |\n| --- | --- | --- | --- | --- |\n",
+    );
+    for p in &m.parts {
+        let hulls = if p.hulls.is_empty() {
+            "—".to_string()
+        } else {
+            p.hulls
+                .iter()
+                .map(|h| format!("`{h}`"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let _ = writeln!(
+            parts,
+            "| `{}` | {:?} | {} | {} | {} |",
+            p.node,
+            p.role,
+            p3(p.origin),
+            p.triangles,
+            hulls
+        );
+    }
+    let _ = writeln!(
+        parts,
+        "| **Total** | | | **{}** | **{}** |",
+        m.triangles,
+        m.hulls.len()
+    );
+    parts.push_str(
+        "\n| Wheel | Centre (m) | Radius (m) | Half width (m) |\n| --- | --- | --- | --- |\n",
+    );
+    for w in &m.wheels {
+        let _ = writeln!(
+            parts,
+            "| `{}` | {} | {:.3} | {:.3} |",
+            w.node,
+            p3(w.centre),
+            w.radius_m,
+            w.half_width_m
+        );
+    }
+
+    let mut anchors = String::from(BANNER);
+    anchors.push_str(&src);
+    anchors.push_str("| Anchor | Position (m) | Hinge axis (local X) |\n| --- | --- | --- |\n");
+    for a in &m.anchors {
+        let _ = writeln!(
+            anchors,
+            "| `{}` | {} | {} |",
+            a.node,
+            p3(a.pos),
+            p3(a.hinge)
+        );
+    }
+    anchors.push_str("\n| Hull | Part | Vertices |\n| --- | --- | --- |\n");
+    for h in &m.hulls {
+        let _ = writeln!(anchors, "| `{}` | `{}` | {} |", h.node, h.part, h.verts);
+    }
+
+    let mut chart = String::from(BANNER);
+    chart.push_str(&src);
+    chart.push_str(
+        "```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
+    );
+    chart.push_str(
+        "  \"description\": \"Unique vertices per COL_ hull against the 64-vertex budget\",\n",
+    );
+    chart.push_str("  \"width\": \"container\",\n  \"height\": 240,\n  \"data\": {\"values\": [\n");
+    for (i, h) in m.hulls.iter().enumerate() {
+        let sep = if i + 1 < m.hulls.len() { "," } else { "" };
+        let _ = writeln!(
+            chart,
+            "    {{\"hull\": \"{}\", \"part\": \"{}\", \"verts\": {}}}{sep}",
+            h.node, h.part, h.verts
+        );
+    }
+    chart.push_str("  ]},\n  \"layer\": [\n");
+    chart.push_str("    {\"mark\": {\"type\": \"bar\", \"tooltip\": true}, \"encoding\": {\n");
+    chart.push_str("      \"y\": {\"field\": \"hull\", \"type\": \"nominal\", \"sort\": null, \"title\": null},\n");
+    chart.push_str("      \"x\": {\"field\": \"verts\", \"type\": \"quantitative\", \"title\": \"Unique vertices\", \"scale\": {\"domain\": [0, 70]}},\n");
+    chart.push_str(
+        "      \"color\": {\"field\": \"part\", \"type\": \"nominal\", \"title\": \"Part\"}}},\n",
+    );
+    chart.push_str("    {\"mark\": {\"type\": \"rule\", \"strokeDash\": [4, 4], \"color\": \"#c0392b\"}, \"encoding\": {\"x\": {\"datum\": 64}}}\n");
+    chart.push_str("  ]\n}\n```\n");
+
+    vec![
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/{name}-asset-parts.md"),
+            contents: parts,
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/{name}-asset-hulls-chart.md"),
+            contents: chart,
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/{name}-asset-anchors.md"),
+            contents: anchors,
+        },
+    ]
+}
+
 /// Generates every reference snippet from the data files under `root`.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
+    let data_err = |path: &str, e: crate::asset_check::AssetError| DocsGenError::Data {
+        path: root.join(path),
+        message: e.to_string(),
+    };
     let rel = "data/rarity.ron";
     let rarity = parse_rarity(&read(root, rel)?, &root.join(rel))?;
     let mut out = render_rarity(&rarity);
@@ -294,7 +433,18 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         }
     })?;
     out.extend(render_materials(&materials));
-    Ok(out)
+    let mut files = out;
+
+    let rel = "data/asset_budgets.ron";
+    let budgets =
+        crate::asset_check::parse_budgets(&read(root, rel)?, rel).map_err(|e| data_err(rel, e))?;
+    files.push(render_asset_budgets(&budgets));
+
+    let rel = "assets/vehicles/pickup/pickup.ron";
+    let pickup =
+        crate::asset_check::parse_manifest(&read(root, rel)?, rel).map_err(|e| data_err(rel, e))?;
+    files.extend(render_vehicle_asset("pickup", rel, &pickup));
+    Ok(files)
 }
 
 /// Writes the generated files; returns the paths that changed.

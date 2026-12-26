@@ -1,6 +1,6 @@
 //! Fate developer tools: the `fate-sim-run` headless runner (FATE-16), the
-//! `fate-tools docs-gen` reference-page generator and, later, asset and
-//! credits checks.
+//! `fate-tools docs-gen` reference-page generator and the `asset-check`
+//! validator for game-ready glbs (FATE-95).
 //!
 
 /// The tools version string.
@@ -8,6 +8,7 @@ pub fn version() -> String {
     format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
 }
 
+pub mod asset_check;
 pub mod docs_gen;
 pub mod perf;
 pub mod replay;

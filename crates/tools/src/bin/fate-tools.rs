@@ -2,6 +2,7 @@
 //!
 //! ```text
 //! fate-tools docs-gen [--check] [--root <repo>]
+//! fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]
 //! fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file.wasm>]
 //!            [--docs-build-s <s>] [--baseline <perf-result.json>] [--out <perf-result.json>]
 //! ```
@@ -10,9 +11,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use fate_tools::{docs_gen, perf};
+use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -29,6 +30,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
     match it.next().as_deref() {
         Some("docs-gen") => {}
         Some("perf-check") => return perf_check(it.collect()),
+        Some("asset-check") => return asset_check_cmd(it.collect()),
         Some("--version") => {
             println!("{}", fate_tools::version());
             return Ok(ExitCode::SUCCESS);
@@ -76,6 +78,44 @@ fn mesh_ms(path: &str) -> Result<f64> {
     v["mesh_lod0_ms"]
         .as_f64()
         .with_context(|| format!("{path} has no mesh_lod0_ms"))
+}
+
+fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {
+    let mut pos = Vec::new();
+    let mut budgets =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/asset_budgets.ron");
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--budgets" => budgets = it.next().context("--budgets needs a path")?.into(),
+            other if other.starts_with("--") => bail!("unknown argument {other}\n{USAGE}"),
+            _ => pos.push(a),
+        }
+    }
+    let [glb, manifest] = pos.as_slice() else {
+        bail!("{USAGE}");
+    };
+    let report = asset_check::check_files(glb.as_ref(), manifest.as_ref(), &budgets)?;
+    let m = &report.measured;
+    println!(
+        "asset-check {glb}: {} triangles, {} hulls (largest {} verts), {} anchors, textures <= {} px, {:.2} MB",
+        m.triangles,
+        m.hulls,
+        m.max_hull_verts,
+        m.anchors,
+        m.max_texture_px,
+        m.glb_bytes as f64 / 1_048_576.0
+    );
+    for f in &report.findings {
+        eprintln!("  FAIL {f}");
+    }
+    if report.passed() {
+        println!("asset-check: pass");
+        Ok(ExitCode::SUCCESS)
+    } else {
+        eprintln!("asset-check: {} problems", report.findings.len());
+        Ok(ExitCode::FAILURE)
+    }
 }
 
 fn perf_check(args: Vec<String>) -> Result<ExitCode> {
