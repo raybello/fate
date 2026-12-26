@@ -3,7 +3,7 @@
 
 | Prefab | Pieces | Breakable | Mass (t) | Salvage | Art |
 | --- | --- | --- | --- | --- | --- |
-| `house.small` | 6 | 5 | 13.2 | no | `assets/prefabs/house_small.glb#House` |
-| `house.large` | 8 | 7 | 26.1 | no | `assets/prefabs/house_large.glb#House` |
+| `house.small` | 6 | 5 | 13.2 | `loot.ruin` | `assets/prefabs/house_small.glb#House` |
+| `house.large` | 8 | 7 | 26.1 | `loot.ruin` | `assets/prefabs/house_large.glb#House` |
 | `gas_station` | 7 | 6 | 32.6 | `loot.gas_station` | `assets/prefabs/gas_station.glb#Station` |
 | `wreck.car` | 3 | 2 | 1.1 | `loot.wreck` | `assets/prefabs/wreck_car.glb#Wreck` |

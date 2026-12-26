@@ -1,0 +1,235 @@
+//! Reference tables for crafting materials, salvage loot and the scavenging
+//! rules (FATE-34): `data/materials_items.ron`, `data/loot/salvage_*.ron`
+//! and `data/scavenging.ron`.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use fate_game::items::{MaterialDefs, ScavengeRules};
+use fate_game::loot::{LootEntry, LootTable};
+
+use crate::docs_gen::{BANNER, DocsGenError, GENERATED_DIR, GeneratedFile};
+
+fn err(path: &Path, e: impl ToString) -> DocsGenError {
+    DocsGenError::Data {
+        path: path.to_path_buf(),
+        message: e.to_string(),
+    }
+}
+
+fn read(root: &Path, rel: &str) -> Result<String, DocsGenError> {
+    let path = root.join(rel);
+    std::fs::read_to_string(&path).map_err(|source| DocsGenError::Io { path, source })
+}
+
+fn unit_g(defs: &MaterialDefs, e: &LootEntry) -> u32 {
+    defs.get(&e.material).map_or(0, |d| d.unit_g)
+}
+
+/// Expected grams of one line per roll.
+fn expected(defs: &MaterialDefs, e: &LootEntry) -> f64 {
+    f64::from(e.chance) * f64::from(e.min + e.max) / 2.0 * f64::from(unit_g(defs, e))
+}
+
+fn kg(g: f64) -> String {
+    format!("{:.1}", g / 1000.0)
+}
+
+/// Renders the material table.
+pub fn render_materials(defs: &MaterialDefs) -> GeneratedFile {
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/materials_items.ron -->\n\n");
+    t.push_str("| Id | Name | Tier | Unit | Mined from |\n| --- | --- | --- | --- | --- |\n");
+    for m in &defs.materials {
+        let unit = if m.unit_g >= 1000 && m.unit_g.is_multiple_of(1000) {
+            format!("{} kg", m.unit_g / 1000)
+        } else {
+            format!("{} g", m.unit_g)
+        };
+        let from = m
+            .from_voxel
+            .map_or("—".to_string(), |v| format!("`{v:?}` voxels"));
+        let _ = writeln!(
+            t,
+            "| `{}` | {} | {:?} | {} | {} |",
+            m.id, m.name, m.tier, unit, from
+        );
+    }
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/materials-items.md"),
+        contents: t,
+    }
+}
+
+/// Renders every loot table, and a chart of each table's expected and
+/// possible grams per scavenge.
+pub fn render_loot(defs: &MaterialDefs, tables: &[(String, LootTable)]) -> Vec<GeneratedFile> {
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/loot/salvage_*.ron -->\n");
+    for (rel, table) in tables {
+        let _ = writeln!(
+            t,
+            "\n**`{}`** (`{rel}`): {} charge{} per node.\n",
+            table.id,
+            table.charges,
+            if table.charges == 1 { "" } else { "s" }
+        );
+        t.push_str("| Material | Units | Chance | Per scavenge (kg) | Expected (kg) |\n| --- | --- | --- | --- | --- |\n");
+        let mut total = 0.0;
+        for e in &table.entries {
+            let u = unit_g(defs, e);
+            let x = expected(defs, e);
+            total += x;
+            let _ = writeln!(
+                t,
+                "| `{}` | {}–{} | {:.0} % | {}–{} | {} |",
+                e.material,
+                e.min,
+                e.max,
+                e.chance * 100.0,
+                kg(f64::from(if e.chance >= 1.0 { e.min * u } else { 0 })),
+                kg(f64::from(e.max * u)),
+                kg(x)
+            );
+        }
+        let _ = writeln!(t, "| **Total** | | | | **{}** |", kg(total));
+        if !table.debris.is_empty() {
+            let lines: Vec<String> = table
+                .debris
+                .iter()
+                .map(|e| {
+                    format!(
+                        "{}–{} × `{}` ({:.0} %)",
+                        e.min,
+                        e.max,
+                        e.material,
+                        e.chance * 100.0
+                    )
+                })
+                .collect();
+            let _ = writeln!(
+                t,
+                "\nDebris pickups on the last charge: {}.",
+                lines.join(", ")
+            );
+        }
+    }
+
+    let mut c = String::from(BANNER);
+    c.push_str("<!-- Source: data/loot/salvage_*.ron -->\n\n");
+    c.push_str(
+        "```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
+    );
+    c.push_str("  \"description\": \"Kilograms per scavenge: expected (bar) and the full range (line)\",\n");
+    c.push_str("  \"width\": \"container\",\n  \"height\": 260,\n  \"data\": {\"values\": [\n");
+    let mut rows = Vec::new();
+    for (_, table) in tables {
+        for e in &table.entries {
+            let u = f64::from(unit_g(defs, e));
+            let lo = if e.chance >= 1.0 {
+                f64::from(e.min) * u
+            } else {
+                0.0
+            };
+            rows.push(format!(
+                "    {{\"table\": \"{}\", \"material\": \"{}\", \"expected_kg\": {:.3}, \"min_kg\": {:.3}, \"max_kg\": {:.3}}}",
+                table.id,
+                e.material,
+                expected(defs, e) / 1000.0,
+                lo / 1000.0,
+                f64::from(e.max) * u / 1000.0
+            ));
+        }
+    }
+    c.push_str(&rows.join(",\n"));
+    c.push_str("\n  ]},\n  \"facet\": {\"row\": {\"field\": \"table\", \"type\": \"nominal\", \"title\": null}},\n");
+    c.push_str("  \"spec\": {\"width\": \"container\", \"height\": 110, \"layer\": [\n");
+    c.push_str("    {\"mark\": {\"type\": \"bar\", \"tooltip\": true}, \"encoding\": {\n");
+    c.push_str("      \"y\": {\"field\": \"material\", \"type\": \"nominal\", \"title\": null},\n");
+    c.push_str("      \"x\": {\"field\": \"expected_kg\", \"type\": \"quantitative\", \"title\": \"kg per scavenge\"},\n");
+    c.push_str(
+        "      \"color\": {\"field\": \"material\", \"type\": \"nominal\", \"legend\": null}}},\n",
+    );
+    c.push_str("    {\"mark\": {\"type\": \"rule\", \"strokeWidth\": 2}, \"encoding\": {\n");
+    c.push_str("      \"y\": {\"field\": \"material\", \"type\": \"nominal\"},\n");
+    c.push_str("      \"x\": {\"field\": \"min_kg\", \"type\": \"quantitative\"},\n");
+    c.push_str("      \"x2\": {\"field\": \"max_kg\"}}}\n");
+    c.push_str("  ]},\n  \"resolve\": {\"scale\": {\"y\": \"independent\"}}\n}\n```\n");
+
+    vec![
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/loot-tables.md"),
+            contents: t,
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/loot-chart.md"),
+            contents: c,
+        },
+    ]
+}
+
+/// Renders the scavenging rules.
+pub fn render_rules(r: &ScavengeRules) -> GeneratedFile {
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/scavenging.ron -->\n\n| Rule | Value |\n| --- | --- |\n");
+    let _ = writeln!(
+        t,
+        "| Hold Interact to scavenge | {} s ({} ticks) |",
+        r.scavenge_hold_s,
+        r.hold_ticks()
+    );
+    let _ = writeln!(
+        t,
+        "| Scavenge range, from the node's footprint | {} m |",
+        r.scavenge_range_m
+    );
+    let _ = writeln!(t, "| Pickup collection radius | {} m |", r.pickup_radius_m);
+    let _ = writeln!(
+        t,
+        "| Pickup delay after it appears | {} s |",
+        r.pickup_delay_s
+    );
+    let _ = writeln!(
+        t,
+        "| Inventory cap per material | {} t |",
+        f64::from(r.material_cap_g) / 1e6
+    );
+    let _ = writeln!(
+        t,
+        "| Yield guard per material | {} kg/min |",
+        r.yield_cap_kg_per_min
+    );
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/scavenging.md"),
+        contents: t,
+    }
+}
+
+/// Generates every FATE-34 reference file from the data under `root`.
+pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
+    let rel = "data/materials_items.ron";
+    let defs = MaterialDefs::parse(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?;
+    let dir = root.join("data/loot");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map_err(|source| DocsGenError::Io {
+            path: dir.clone(),
+            source,
+        })?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("salvage_") && n.ends_with(".ron"))
+        .collect();
+    names.sort();
+    let mut tables = Vec::new();
+    for n in names {
+        let rel = format!("data/loot/{n}");
+        let t =
+            LootTable::parse(&read(root, &rel)?, &defs).map_err(|e| err(&root.join(&rel), e))?;
+        tables.push((rel, t));
+    }
+    let rel = "data/scavenging.ron";
+    let rules = ScavengeRules::parse(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?;
+    let mut out = vec![render_materials(&defs), render_rules(&rules)];
+    out.extend(render_loot(&defs, &tables));
+    Ok(out)
+}

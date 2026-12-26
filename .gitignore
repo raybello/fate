@@ -9,3 +9,6 @@
 /bench-results/
 /crates/bench-f64/target/
 __pycache__/
+
+# Local saves written by the native client (FATE-34)
+/save/

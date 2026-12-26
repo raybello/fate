@@ -147,6 +147,7 @@ nav:
       - Power cell: specs/power-cell.md
       - Asset pipeline: specs/asset-pipeline.md
       - Vehicle assets: specs/vehicle-assets.md
+      - Item model: specs/item-model.md
   - ADRs:
       - adr/index.md
       - 0000 Template: adr/0000-template.md

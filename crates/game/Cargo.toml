@@ -18,4 +18,5 @@ fate-world.workspace = true
 bevy_ecs.workspace = true
 glam.workspace = true
 libm.workspace = true
+ron.workspace = true
 serde.workspace = true

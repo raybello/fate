@@ -1,0 +1,18 @@
+// Scavenging, pickups and inventory rules (FATE-34, spec 06b §14). Every
+// number is tunable.
+(
+    version: 1,
+    // Hold Interact this long within `scavenge_range_m` of a node.
+    scavenge_hold_s: 2.5,
+    scavenge_range_m: 4.0,
+    // Pickups within this distance of the player are collected.
+    pickup_radius_m: 3.0,
+    // Seconds a debris pickup waits before it can be collected (so it is seen).
+    pickup_delay_s: 0.5,
+    // Inventory cap per material, grams (5 t in Phase 1).
+    material_cap_g: 5000000,
+    // Plausibility guard: at most this much of one material per minute
+    // (Phase 2 enforces it server-side). A token bucket per material that
+    // starts full and refills at rate / 60 per second.
+    yield_cap_kg_per_min: 600.0,
+)

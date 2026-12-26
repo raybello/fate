@@ -1,0 +1,21 @@
+// Loot for a car wreck salvage node (FATE-34, spec 06b §14). Common
+// materials only; valuable rolls move server-side in Phase 2. Every number
+// is tunable. Counts are units of data/materials_items.ron.
+//
+// Each entry: with probability `chance`, a uniform whole count in [min, max].
+(
+    version: 1,
+    id: "loot.wreck",
+    charges: 1,
+    entries: [
+        (material: "mat.scrap_steel", min: 8, max: 15, chance: 1.0),
+        (material: "mat.rubber",      min: 2, max: 5,  chance: 1.0),
+        (material: "mat.copper_wire", min: 0, max: 2,  chance: 1.0),
+        (material: "mat.polymer",     min: 1, max: 2,  chance: 1.0),
+        (material: "mat.glass",       min: 1, max: 1,  chance: 0.1),
+    ],
+    // Loose debris thrown out when the node is used up: pickups.
+    debris: [
+        (material: "mat.scrap_steel", min: 1, max: 3, chance: 0.5),
+    ],
+)

@@ -184,6 +184,15 @@ impl Client {
         if let Some(s) = demo.showcase.as_mut() {
             s.flash_on = self.args.flash;
         }
+        // Scenes with an inventory (test.scavenge) load and save save/slot0.ron;
+        // captures never touch it.
+        if self.args.screenshot.is_none() && !self.args.stats {
+            match demo.attach_save(Box::new(fate_game::save::FileStore::default())) {
+                Ok(true) => println!("fate-client-native: loaded save/slot0.ron"),
+                Ok(false) => {}
+                Err(e) => eprintln!("fate-client-native: save/slot0.ron not loaded: {e}"),
+            }
+        }
         println!(
             "fate-client-native: {} on {} ({}x MSAA, {} preset, {} cascades, GPU timing {})",
             renderer.backend(),
@@ -433,6 +442,11 @@ fn main() -> Result<()> {
         error: None,
     };
     el.run_app(&mut client)?;
+    if let Some(r) = client.run.as_mut()
+        && let Err(e) = r.demo.save_now()
+    {
+        eprintln!("fate-client-native: saving failed: {e}");
+    }
     match client.error {
         Some(e) => Err(e),
         None => Ok(()),

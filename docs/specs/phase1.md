@@ -333,6 +333,8 @@ Implemented in FATE-95: see [Asset pipeline](asset-pipeline.md) for what was bui
 - Local inventory: `Inventory{ materials: BTreeMap<MaterialId, u32 /*grams*/>, items: Vec<ItemInstance> }`, capped at 5 t per material in Phase 1.
 - Phase 1 saves locally to `save/slot0.ron` (native) and IndexedDB (web). It has no server; Phase 2 moves it to SpacetimeDB behind the meta interface.
 
+Implemented in FATE-34: see [Item model](item-model.md) for the shapes, loot tables, the yield guard, saves and the differences from this section.
+
 ## §15 Workbench crafting (FATE-35)
 
 ```text

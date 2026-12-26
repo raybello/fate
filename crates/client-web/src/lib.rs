@@ -19,6 +19,8 @@ pub mod demo;
 
 #[cfg(target_arch = "wasm32")]
 mod bench;
+#[cfg(all(target_arch = "wasm32", feature = "render"))]
+mod idb;
 
 #[cfg(all(target_arch = "wasm32", feature = "threads"))]
 pub use wasm_bindgen_rayon::init_thread_pool;
@@ -134,6 +136,18 @@ mod web {
         if let Some(s) = demo.showcase.as_mut() {
             s.flash_on = opts.flash;
         }
+        // Scenes with an inventory (test.scavenge) load and save it in
+        // IndexedDB (FATE-34); `data-save` says whether a save was found.
+        if demo.inventory_grams().is_some() {
+            let found = match crate::idb::IdbStore::open().await {
+                Ok(store) => demo.attach_save(Box::new(store)).map_err(err)?,
+                Err(e) => {
+                    web_sys::console::warn_1(&e);
+                    false
+                }
+            };
+            canvas.set_attribute("data-save", if found { "loaded" } else { "new" })?;
+        }
         canvas.set_attribute("data-backend", renderer.backend().name())?;
         let status = format!("WEB  ISOLATED {}", if isolated { "YES" } else { "NO" });
 
@@ -166,6 +180,10 @@ mod web {
                 }
                 let frame = s.demo.frame(&mut s.renderer, dt, &status);
                 s.renderer.end_frame(frame);
+                // For tests and screenshots: grams held, when the scene has an inventory.
+                if let Some(g) = s.demo.inventory_grams() {
+                    let _ = canvas.set_attribute("data-inventory-g", &g.to_string());
+                }
             }
             if let Some(f) = next.borrow().as_ref() {
                 let _ = win.request_animation_frame(f.as_ref().unchecked_ref());

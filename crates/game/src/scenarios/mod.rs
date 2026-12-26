@@ -16,6 +16,7 @@ mod drop;
 mod longdrive;
 mod pickup;
 mod pickup_tests;
+mod scavenge;
 mod vehicles30;
 
 pub use assembly::{AssemblyProbe, SETTLE_TICK, SmokePickupArt, TestAssembly};
@@ -29,6 +30,7 @@ pub use pickup_tests::{
     POTHOLES, PickupProbe, PickupTest, PickupTestKind, SpeedGovernor, TURN_SPEED, WALL_AT,
     WASHBOARD, WheelSample, course_height,
 };
+pub use scavenge::{ScavengeProbe, TestScavenge, WRECK_AT};
 pub use vehicles30::BenchVehicles30;
 
 /// A runnable scenario.
@@ -54,7 +56,7 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 27] = [
+    let all: [Factory; 28] = [
         || Box::new(SmokeDrop),
         || Box::new(SmokePickup1::default()),
         || Box::new(BenchVehicles30::default()),
@@ -82,6 +84,7 @@ pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
         || Box::new(CargoTest(CargoTestKind::Bump)),
         || Box::new(CargoTest(CargoTestKind::Tilt)),
         || Box::new(CargoTest(CargoTestKind::Stow)),
+        || Box::new(TestScavenge),
     ];
     all.iter()
         .map(|f| {

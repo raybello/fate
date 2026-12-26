@@ -8,6 +8,10 @@ Every item is an **archetype** with fixed base stats plus a **roll**: rarity,
 perks, an optional Origin, tuning and condition. Two items of the same
 archetype always share base stats; what makes one a keeper is its roll.
 
+The shape the game stores today (`ItemInstance`, `PerkRoll`, the inventory
+and the crafting materials) is fixed in the [item model spec](../specs/item-model.md)
+(FATE-34).
+
 ```mermaid
 classDiagram
   direction LR

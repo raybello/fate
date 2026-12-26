@@ -1,7 +1,7 @@
 # game
 
 !!! abstract "Status: scenarios and physics glue"
-    `fate-game` holds the scenarios (`smoke.drop`, `smoke.pickup1`, `bench.vehicles30`, `test.longdrive`, and from FATE-22 `test.assembly` and `smoke.pickup_art`), the minimal ECS glue to the physics world (`fate_game::physics`: `install`, `PhysicsStep`, `track`), vehicles assembled from part data (`fate_game::vehicle`, `fate_game::content`, FATE-22) and the floating-origin system (`fate_game::origin`, FATE-19), shared by the [headless runner](../guides/headless-runner.md) and the [clients](clients.md) since FATE-17. Phase 1 adds vehicle stats (FATE-33), damage (FATE-31), crafting (FATE-35) and Mission 1 (FATE-37). The numbers are in [Reference](../reference/README.md).
+    `fate-game` holds the scenarios (`smoke.drop`, `smoke.pickup1`, `bench.vehicles30`, `test.longdrive`, and from FATE-22 `test.assembly` and `smoke.pickup_art`), the minimal ECS glue to the physics world (`fate_game::physics`: `install`, `PhysicsStep`, `track`), vehicles assembled from part data (`fate_game::vehicle`, `fate_game::content`, FATE-22), scavenging and the local inventory (`fate_game::items`, `loot`, `scavenge`, `save`, FATE-34) and the floating-origin system (`fate_game::origin`, FATE-19), shared by the [headless runner](../guides/headless-runner.md) and the [clients](clients.md) since FATE-17. Phase 1 adds vehicle stats (FATE-33), damage (FATE-31), crafting (FATE-35) and Mission 1 (FATE-37). The numbers are in [Reference](../reference/README.md).
 
 **Role:** game rules: vehicle stats from parts, damage and part loss, perks, loot, crafting, missions and abilities.
 
@@ -80,3 +80,62 @@ this over 20 km.
 ## Terrain in play (FATE-29)
 
 `fate_game::terrain` holds the `Terrain` resource: the voxel `WorldData`, the `ColliderManager`, residency, soil clumps and the edit log. Its systems run around the physics step: edits and collider swaps before it (`TerrainPre`), clump settling after it. `terrain::install` adds the systems and `terrain::prime` builds the first colliders. Scenarios queue edits in `Terrain::pending` from systems that run `.before(TerrainPre)`. `test.dig.drive` is the first scenario to use it. Details are in [world, Edits and colliders](world.md#edits-and-colliders).
+
+## Inventory and scavenging (FATE-34)
+
+Three modules, all inside the fixed tick and all deterministic:
+
+- `fate_game::items`: the material list (`data/materials_items.ron`), the
+  rules (`data/scavenging.ron`), the item shapes (`ItemInstance`, `PerkRoll`,
+  `Rarity`, see the [item model](../specs/item-model.md)) and the `Inventory`
+  resource: grams per material in a `BTreeMap`, and a `Vec<ItemInstance>`.
+  Every gram goes through `items::credit`: first the per-material
+  plausibility guard (`YieldGuard`, 600 kg/min), then the 5 t cap.
+- `fate_game::loot`: the salvage tables (`data/loot/salvage_*.ron`), rolled
+  on the local loot stream (`rng::LOOT_LOCAL`) from the node's seed and the
+  charge number, so a node gives the same loot on every platform and in every
+  replay.
+- `fate_game::scavenge`: the systems. `scavenge::install` adds them, with the
+  inventory to start from. `spawn_prefab` places a `data/prefabs/` structure
+  as a fixed body, and a prefab with a loot table gets a `SalvageNode`.
+  `drop_pickup` throws a `Pickup` on the ground. `Player` names the body that
+  scavenges and collects.
+
+```mermaid
+flowchart LR
+  subgraph pre["before PhysicsStep"]
+    tp["terrain_pre<br/>Remove edits → Terrain::mined (kg)"]
+    sp["scavenge_pre<br/>remove collected pickup bodies"]
+  end
+  step["PhysicsStep"]
+  subgraph post["after PhysicsStep (ScavengePost)"]
+    mine["mined kg → items via from_voxel"]
+    hold["Interact held 2.5 s within 4 m<br/>of a SalvageNode → loot roll"]
+    deb["last charge → debris pickups"]
+    pick["pickups within 3 m → collected"]
+  end
+  credit["items::credit<br/>guard 600 kg/min, cap 5 t"]
+  inv[("Inventory")]
+  hud["ScavengeEvents<br/>(progress bar, loot lines)"]
+  tp --> step --> mine
+  sp --> step --> hold --> deb
+  step --> pick
+  mine & hold & pick --> credit --> inv
+  hold & pick & mine --> hud
+```
+
+Interact is `InputFrame::buttons` bit 5 (`scavenge::BUTTON_INTERACT`). The
+hold must stay on the same node: moving out of range or onto another node
+cancels it, and after a scavenge Interact must be released before the next
+one starts. `ScavengeEvents` carries a `Progress` event every held tick for
+the HUD's bar, then `Looted`, `Collected`, `Mined` and `Refused` (what the
+guard or the cap turned away). The list is cleared each tick unless a client
+sets `keep` and drains it.
+
+`fate_game::save` writes the inventory as a RON `SaveFile` behind the
+`SaveStore` trait: `FileStore` (native, `save/slot0.ron`) and `MemoryStore`
+(tests). The web client adds an IndexedDB store with an in-memory cache
+(`client-web/src/idb.rs`). The clients attach a store to scenes that have an
+inventory, load slot 0 at start and save at most once a second while the
+inventory changes (and on exit, natively). `test.scavenge` drives the pickup
+past two wrecks, scavenges both and digs once.

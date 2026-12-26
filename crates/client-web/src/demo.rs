@@ -9,7 +9,10 @@
 
 use bevy_ecs::prelude::*;
 use fate_core::{App, FrameTime, Mat4, PrevTransform, Tick, Transform, interp};
+use fate_game::items::Inventory;
 use fate_game::physics::BodyShapes;
+use fate_game::save::{SLOT0, SaveFile, SaveStore};
+use fate_game::scavenge::ScavengeStats;
 use fate_game::scenarios;
 use fate_render::{
     Camera, ChaseCamera, Frame, MaterialDesc, MaterialId, MeshData, MeshId, OrbitCamera,
@@ -142,7 +145,21 @@ pub struct Demo {
     pub vfx: fate_render::vfx::VfxManager,
     /// Draw the text overlay (off for captures).
     pub show_overlay: bool,
+    /// Where the inventory is saved, in scenes that have one (FATE-34).
+    save: Option<SaveLink>,
 }
+
+/// A save store attached to a scene's inventory.
+struct SaveLink {
+    store: Box<dyn SaveStore>,
+    /// `ScavengeStats::generation` at the last save.
+    saved_gen: u64,
+    /// Seconds since the last save.
+    since_s: f64,
+}
+
+/// Seconds between saves while the inventory keeps changing.
+const SAVE_EVERY_S: f64 = 1.0;
 
 const PAINT: [[f32; 3]; 6] = [
     [0.80, 0.30, 0.06],
@@ -176,6 +193,7 @@ impl Demo {
                 vfx_view: None,
                 vfx: Default::default(),
                 show_overlay: true,
+                save: None,
             });
         }
         if let Some(fx) = id.strip_prefix("vfx.") {
@@ -206,6 +224,7 @@ impl Demo {
                 vfx_view: Some(view),
                 vfx: Default::default(),
                 show_overlay: true,
+                save: None,
             });
         }
         let scenario = scenarios::make(id).ok_or_else(|| {
@@ -272,7 +291,8 @@ impl Demo {
         let chase_scene = id.starts_with("smoke.pickup")
             || id.starts_with("test.pickup")
             || id.starts_with("test.cargo")
-            || id == "test.dig.drive";
+            || id == "test.dig.drive"
+            || id == "test.scavenge";
         let game_terrain = terrain_view::GameTerrainView::new(r, &mut app);
         let late_material = Some(r.upload_material(&MaterialDesc {
             roughness: 0.95,
@@ -323,6 +343,7 @@ impl Demo {
             vfx_view: None,
             vfx: Default::default(),
             show_overlay: true,
+            save: None,
         })
     }
 
@@ -392,6 +413,7 @@ impl Demo {
             vfx_view: None,
             vfx: Default::default(),
             show_overlay: true,
+            save: None,
         })
     }
 
@@ -443,6 +465,72 @@ impl Demo {
         self.frame_ms
     }
 
+    /// Attaches a save store to the scene's inventory, if it has one
+    /// (`test.scavenge`): loads slot 0 into it now, then saves whenever it
+    /// changes, at most once a second. Returns whether a save was loaded.
+    pub fn attach_save(&mut self, mut store: Box<dyn SaveStore>) -> Result<bool, String> {
+        if self.app.world.get_resource::<Inventory>().is_none() {
+            return Ok(false);
+        }
+        let loaded = store.load(SLOT0).map_err(|e| e.to_string())?;
+        let found = loaded.is_some();
+        if let Some(s) = loaded {
+            *self.app.world.resource_mut::<Inventory>() = s.inventory;
+        }
+        self.save = Some(SaveLink {
+            store,
+            saved_gen: self.inventory_generation(),
+            since_s: 0.0,
+        });
+        Ok(found)
+    }
+
+    /// Writes the inventory to the attached store now (on exit).
+    pub fn save_now(&mut self) -> Result<(), String> {
+        let gen_now = self.inventory_generation();
+        let Some(inv) = self.app.world.get_resource::<Inventory>().cloned() else {
+            return Ok(());
+        };
+        let Some(link) = self.save.as_mut() else {
+            return Ok(());
+        };
+        link.store
+            .store(SLOT0, &SaveFile::new(inv))
+            .map_err(|e| e.to_string())?;
+        link.saved_gen = gen_now;
+        link.since_s = 0.0;
+        Ok(())
+    }
+
+    /// Total grams in the scene's inventory, if it has one.
+    pub fn inventory_grams(&self) -> Option<u64> {
+        self.app
+            .world
+            .get_resource::<Inventory>()
+            .map(Inventory::total_grams)
+    }
+
+    fn inventory_generation(&self) -> u64 {
+        self.app
+            .world
+            .get_resource::<ScavengeStats>()
+            .map_or(0, |s| s.generation)
+    }
+
+    fn autosave(&mut self, dt: f64) {
+        let gen_now = self.inventory_generation();
+        let due = match self.save.as_mut() {
+            Some(link) => {
+                link.since_s += dt;
+                gen_now != link.saved_gen && link.since_s >= SAVE_EVERY_S
+            }
+            None => false,
+        };
+        if due && let Err(e) = self.save_now() {
+            tracing::warn!("saving the inventory failed: {e}");
+        }
+    }
+
     /// Advances real time by `dt` seconds (running whole sim ticks), then
     /// builds the frame: every body at its interpolated pose, plus the
     /// overlay with the backend, frame time and `status`. The caller passes
@@ -451,6 +539,7 @@ impl Demo {
         self.frame_ms += (dt * 1e3 - self.frame_ms) * 0.1;
         r.update(dt as f32);
         self.app.run_frame(dt);
+        self.autosave(dt);
         if let Some(s) = self.showcase.as_mut() {
             s.update(r);
         }
@@ -599,6 +688,10 @@ impl Demo {
                 _ => status.to_string(),
             }
         );
+        let text = match self.inventory_grams() {
+            Some(g) => format!("{text}\nINV {:.1} KG", g as f64 / 1000.0),
+            None => text,
+        };
         if self.show_overlay {
             f.text(12.0, 12.0, 2.0, &text);
         }

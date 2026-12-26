@@ -1,0 +1,528 @@
+//! Scavenging, pickups and mining into the inventory (FATE-34, spec 06b §14).
+//!
+//! ```text
+//! FixedUpdate, before PhysicsStep (scavenge_pre):
+//!   bodies of collected pickups from last tick → removed
+//! PhysicsStep, terrain_pre (mining: Remove edits record mined_yield)
+//! FixedUpdate, after PhysicsStep (scavenge_post):
+//!   mined materials → inventory
+//!   Interact held near a salvage node for 2.5 s → loot roll → inventory
+//!     (last charge: debris pickups thrown out around the node)
+//!   pickups within 3 m of the player → inventory
+//! ```
+//!
+//! Every gram goes through [`crate::items::credit`]: the per-minute
+//! plausibility guard, then the 5 t cap. Events for the HUD (progress bar,
+//! loot lines) collect in [`ScavengeEvents`].
+
+use bevy_ecs::prelude::*;
+use fate_core::rng::{self, Rng};
+use fate_core::{
+    App, CurrentInputs, FixedUpdate, PrevTransform, Quat, Tick, Transform, Vec3, WorldOrigin,
+};
+use fate_sim::{BodyDesc, BodyHandle, BodyKind, ColliderDesc, Isometry, PhysicsWorld, Shape};
+use fate_world::prefab::PrefabDef;
+
+use crate::items::{Clamp, Inventory, MaterialDefs, ScavengeRules, YieldGuard, credit};
+use crate::loot::{self, Roll};
+use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody};
+use crate::scenarios::uniform;
+use crate::terrain::Terrain;
+
+/// `InputFrame::buttons` bit: Interact (hold to scavenge). E on keyboard,
+/// X / Square on a pad (06b controls table).
+pub const BUTTON_INTERACT: u32 = 1 << 5;
+
+/// A salvage node: a wreck or ruin with a loot table and charges.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct SalvageNode {
+    /// Loot table id (`data/loot/`).
+    pub table: String,
+    /// Times it can be scavenged.
+    pub charges: u8,
+    /// Times it has been.
+    pub used: u8,
+    /// Seed for its rolls (the placement's seed).
+    pub seed: u64,
+    /// Centre on the ground, local (floating-origin) coordinates.
+    pub pos: Vec3,
+    /// Horizontal radius of its footprint, m; the scavenge range is measured
+    /// from this circle.
+    pub reach: f32,
+}
+
+impl SalvageNode {
+    /// Charges left.
+    pub fn left(&self) -> u8 {
+        self.charges.saturating_sub(self.used)
+    }
+}
+
+/// A loose bundle of material that is collected by driving within
+/// `pickup_radius_m` of it.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct Pickup {
+    /// Material id.
+    pub material: String,
+    /// Grams.
+    pub grams: u32,
+    /// Its body: fixed, with a sensor ball of the pickup radius.
+    pub body: BodyHandle,
+    /// Ticks since it appeared.
+    pub age_ticks: u32,
+}
+
+/// The body whose position scavenges and collects: the player's vehicle.
+#[derive(Resource, Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Player {
+    /// The chassis body.
+    pub body: BodyHandle,
+}
+
+/// The scavenge in progress.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct ScavengeState {
+    /// The node being scavenged.
+    pub target: Option<Entity>,
+    /// Ticks Interact has been held on it.
+    pub held_ticks: u32,
+    /// Interact must be released before the next scavenge starts.
+    pub needs_release: bool,
+}
+
+/// Something the HUD shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ScavengeEvent {
+    /// Hold progress on a node, 0 to 1, every tick while held.
+    Progress {
+        /// The node.
+        node: Entity,
+        /// Fraction done.
+        fraction: f32,
+    },
+    /// Interact released or the player moved away before the end.
+    Cancelled {
+        /// The node.
+        node: Entity,
+    },
+    /// A scavenge finished: what went into the inventory.
+    Looted {
+        /// The node.
+        node: Entity,
+        /// Material id and grams added.
+        rolls: Vec<Roll>,
+    },
+    /// A pickup was collected.
+    Collected {
+        /// Material id.
+        material: String,
+        /// Grams added.
+        grams: u32,
+    },
+    /// Mining added material.
+    Mined {
+        /// Material id.
+        material: String,
+        /// Grams added.
+        grams: u32,
+    },
+    /// Material refused by the guard or the cap.
+    Refused {
+        /// Material id.
+        material: String,
+        /// Grams not added.
+        grams: u32,
+        /// Which limit.
+        why: Clamp,
+    },
+}
+
+/// HUD events. Cleared at the start of every tick unless `keep` is set, in
+/// which case the client drains them.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct ScavengeEvents {
+    /// Events, oldest first.
+    pub events: Vec<ScavengeEvent>,
+    /// Keep events across ticks (a client sets this and drains them).
+    pub keep: bool,
+}
+
+/// Counters for tests and reports.
+#[derive(Resource, Copy, Clone, Debug, Default, PartialEq)]
+pub struct ScavengeStats {
+    /// Scavenges finished.
+    pub scavenged: u32,
+    /// Pickups spawned.
+    pub pickups_spawned: u32,
+    /// Pickups collected.
+    pub pickups_collected: u32,
+    /// Grams added by mining.
+    pub mined_g: u64,
+    /// Grams refused by the guard or the cap.
+    pub refused_g: u64,
+    /// Inventory changes (saves compare it).
+    pub generation: u64,
+}
+
+/// The scavenge system after the physics step; probes run `.after` it.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ScavengePost;
+
+/// Bodies of collected pickups, removed at the start of the next tick.
+#[derive(Resource, Default)]
+struct DeadPickups(Vec<BodyHandle>);
+
+/// Schedules scavenging around the physics step and inserts the inventory.
+/// Call after [`crate::physics::install`] (and [`crate::terrain::install`]
+/// if the scene mines).
+pub fn install(app: &mut App, inventory: Inventory) {
+    app.world.insert_resource(inventory);
+    app.world.init_resource::<YieldGuard>();
+    app.world.init_resource::<ScavengeState>();
+    app.world.init_resource::<ScavengeEvents>();
+    app.world.init_resource::<ScavengeStats>();
+    app.world.init_resource::<DeadPickups>();
+    app.world.init_resource::<WorldOrigin>();
+    app.fixed.add_systems(
+        (
+            scavenge_pre.before(PhysicsStep),
+            scavenge_post.in_set(ScavengePost).after(PhysicsStep),
+        )
+            .in_set(FixedUpdate),
+    );
+}
+
+fn scavenge_pre(
+    mut dead: ResMut<DeadPickups>,
+    mut physics: ResMut<Physics>,
+    mut events: ResMut<ScavengeEvents>,
+) {
+    for b in std::mem::take(&mut dead.0) {
+        physics.world.remove_body(b);
+    }
+    if !events.keep {
+        events.events.clear();
+    }
+}
+
+/// Credits `grams` of `id`, recording the event and any refusal.
+#[allow(clippy::too_many_arguments)]
+fn give(
+    inv: &mut Inventory,
+    guard: &mut YieldGuard,
+    stats: &mut ScavengeStats,
+    events: &mut ScavengeEvents,
+    id: &str,
+    grams: u32,
+    tick: u32,
+    rules: &ScavengeRules,
+) -> u32 {
+    let (added, why) = credit(inv, guard, id, grams, tick, rules);
+    if added > 0 {
+        stats.generation += 1;
+    }
+    if why != Clamp::None {
+        stats.refused_g += u64::from(grams - added);
+        events.events.push(ScavengeEvent::Refused {
+            material: id.to_string(),
+            grams: grams - added,
+            why,
+        });
+    }
+    added
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scavenge_post(
+    tick: Res<Tick>,
+    inputs: Option<Res<CurrentInputs>>,
+    player: Option<Res<Player>>,
+    terrain: Option<ResMut<Terrain>>,
+    mut physics: ResMut<Physics>,
+    mut inv: ResMut<Inventory>,
+    mut guard: ResMut<YieldGuard>,
+    mut state: ResMut<ScavengeState>,
+    mut events: ResMut<ScavengeEvents>,
+    mut stats: ResMut<ScavengeStats>,
+    mut dead: ResMut<DeadPickups>,
+    mut nodes: Query<(Entity, &mut SalvageNode)>,
+    mut pickups: Query<(Entity, &mut Pickup)>,
+    mut commands: Commands,
+) {
+    let rules = ScavengeRules::builtin();
+    let defs = MaterialDefs::builtin();
+    let t = tick.0;
+    let (inv, guard, events, stats) = (&mut *inv, &mut *guard, &mut *events, &mut *stats);
+
+    // Mining: what this tick's Remove edits dug out.
+    if let Some(mut terrain) = terrain {
+        for (voxel, kg) in std::mem::take(&mut terrain.mined) {
+            let Some(def) = defs.for_voxel(voxel) else {
+                continue;
+            };
+            let grams = (f64::from(kg) * 1000.0).floor().min(f64::from(u32::MAX)) as u32;
+            let added = give(inv, guard, stats, events, &def.id, grams, t, rules);
+            if added > 0 {
+                stats.mined_g += u64::from(added);
+                events.events.push(ScavengeEvent::Mined {
+                    material: def.id.clone(),
+                    grams: added,
+                });
+            }
+        }
+    }
+
+    let Some(player) = player else {
+        return;
+    };
+    if !physics.world.body_exists(player.body) {
+        return;
+    }
+    let at = physics.world.body_state(player.body).pos;
+    let held = inputs
+        .as_ref()
+        .and_then(|i| i.0.first())
+        .is_some_and(|f| f.buttons & BUTTON_INTERACT != 0);
+
+    // Scavenging: the nearest node with charges left, in range.
+    let reach = rules.scavenge_range_m;
+    let target = nodes
+        .iter()
+        .filter(|(_, n)| n.left() > 0)
+        .map(|(e, n)| {
+            let d = Vec3::new(at.x - n.pos.x, 0.0, at.z - n.pos.z).length() - n.reach;
+            (e, d)
+        })
+        .filter(|(_, d)| *d <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+        .map(|(e, _)| e);
+    if !held {
+        state.needs_release = false;
+    }
+    if !held || state.needs_release || target != state.target {
+        if let Some(prev) = state.target
+            && state.held_ticks > 0
+        {
+            events.events.push(ScavengeEvent::Cancelled { node: prev });
+        }
+        state.held_ticks = 0;
+        state.target = if held && !state.needs_release {
+            target
+        } else {
+            None
+        };
+    }
+    if let Some(node_e) = state.target {
+        state.held_ticks += 1;
+        let need = rules.hold_ticks();
+        events.events.push(ScavengeEvent::Progress {
+            node: node_e,
+            fraction: (state.held_ticks as f32 / need as f32).min(1.0),
+        });
+        if state.held_ticks >= need
+            && let Ok((_, mut node)) = nodes.get_mut(node_e)
+            && let Some(table) = loot::get(&node.table)
+        {
+            let mut got = Vec::new();
+            for (id, grams) in table.roll(node.seed, node.used) {
+                let added = give(inv, guard, stats, events, &id, grams, t, rules);
+                if added > 0 {
+                    got.push((id, added));
+                }
+            }
+            node.used += 1;
+            stats.scavenged += 1;
+            events.events.push(ScavengeEvent::Looted {
+                node: node_e,
+                rolls: got,
+            });
+            if node.left() == 0 {
+                let debris = table.roll_debris(node.seed);
+                let mut rng = rng::stream(node.seed ^ 0x5ca7_7e12, rng::LOOT_LOCAL);
+                for (k, (id, grams)) in debris.into_iter().enumerate() {
+                    // Thrown out around the footprint, on the ground.
+                    let angle = uniform(rng.next_u64(), 0.0, 2.0 * core::f32::consts::PI);
+                    let dist = node.reach + uniform(rng.next_u64(), 1.0, 2.5);
+                    let pos = node.pos
+                        + Vec3::new(
+                            libm::cosf(angle) * dist,
+                            0.25 + 0.1 * k as f32,
+                            libm::sinf(angle) * dist,
+                        );
+                    spawn_pickup_at(&mut physics.world, &mut commands, &id, grams, pos, rules);
+                    stats.pickups_spawned += 1;
+                }
+            }
+            state.held_ticks = 0;
+            state.target = None;
+            state.needs_release = true;
+        }
+    }
+
+    // Pickups in reach.
+    let delay = (rules.pickup_delay_s * fate_core::TICK_HZ as f32) as u32;
+    let r2 = rules.pickup_radius_m * rules.pickup_radius_m;
+    let mut ready: Vec<(Entity, String, u32, BodyHandle)> = Vec::new();
+    for (e, mut p) in &mut pickups {
+        p.age_ticks += 1;
+        if p.age_ticks < delay || !physics.world.body_exists(p.body) {
+            continue;
+        }
+        let pos = physics.world.body_state(p.body).pos;
+        if (pos - at).length_squared() <= r2 {
+            ready.push((e, p.material.clone(), p.grams, p.body));
+        }
+    }
+    ready.sort_by_key(|r| r.0);
+    for (e, id, grams, body) in ready {
+        let added = give(inv, guard, stats, events, &id, grams, t, rules);
+        stats.pickups_collected += 1;
+        events.events.push(ScavengeEvent::Collected {
+            material: id,
+            grams: added,
+        });
+        commands.entity(e).despawn();
+        dead.0.push(body);
+    }
+}
+
+/// Half-size of a pickup's visible box, m.
+const PICKUP_HALF: f32 = 0.25;
+
+fn spawn_pickup_at(
+    world: &mut dyn PhysicsWorld,
+    commands: &mut Commands,
+    material: &str,
+    grams: u32,
+    pos: Vec3,
+    rules: &ScavengeRules,
+) -> Entity {
+    let body = world.add_body(&BodyDesc {
+        kind: BodyKind::Fixed,
+        pos,
+        ..Default::default()
+    });
+    let mut sensor = ColliderDesc::new(Shape::Ball(rules.pickup_radius_m));
+    sensor.sensor = true;
+    world.add_collider(body, &sensor);
+    let tr = Transform {
+        pos,
+        rot: Quat::IDENTITY,
+    };
+    commands
+        .spawn((
+            Pickup {
+                material: material.to_string(),
+                grams,
+                body,
+                age_ticks: 0,
+            },
+            SimBody(body),
+            BodyShapes {
+                shapes: vec![(Shape::Cuboid(Vec3::splat(PICKUP_HALF)), Isometry::IDENTITY)],
+                kind: BodyKind::Fixed,
+            },
+            tr,
+            PrevTransform(tr),
+        ))
+        .id()
+}
+
+/// Drops `grams` of `material` as a pickup at `pos` (local coordinates):
+/// debris, or an item the player throws out.
+pub fn drop_pickup(app: &mut App, material: &str, grams: u32, pos: Vec3) -> Entity {
+    let rules = ScavengeRules::builtin();
+    app.world
+        .resource_scope(|world, mut physics: Mut<Physics>| {
+            let mut queue = bevy_ecs::world::CommandQueue::default();
+            let mut commands = Commands::new(&mut queue, world);
+            let e = spawn_pickup_at(
+                &mut physics.world,
+                &mut commands,
+                material,
+                grams,
+                pos,
+                rules,
+            );
+            queue.apply(world);
+            e
+        })
+}
+
+/// Spawns a prefab (`data/prefabs/`) as one fixed body made of its boxes,
+/// at `pos` (local, on the ground) turned by `rot` about +Y. A prefab with a
+/// loot table gets a [`SalvageNode`] whose rolls use `seed`. Breaking pieces
+/// off comes with the damage work.
+pub fn spawn_prefab(app: &mut App, def: &PrefabDef, pos: Vec3, rot: Quat, seed: u64) -> Entity {
+    let shapes: Vec<(Shape, Isometry)> = def
+        .pieces
+        .iter()
+        .map(|p| {
+            (
+                Shape::Cuboid(p.half),
+                Isometry {
+                    pos: p.offset,
+                    rot: Quat::IDENTITY,
+                },
+            )
+        })
+        .collect();
+    let reach = def
+        .pieces
+        .iter()
+        .map(|p| {
+            Vec3::new(
+                p.offset.x.abs() + p.half.x,
+                0.0,
+                p.offset.z.abs() + p.half.z,
+            )
+            .length()
+        })
+        .fold(0.0f32, f32::max);
+    let body = {
+        let mut physics = app.world.resource_mut::<Physics>();
+        let body = physics.world.add_body(&BodyDesc {
+            kind: BodyKind::Fixed,
+            pos,
+            rot,
+            ..Default::default()
+        });
+        for (shape, iso) in &shapes {
+            let mut c = ColliderDesc::new(shape.clone());
+            c.offset = iso.pos;
+            c.friction = 0.8;
+            physics.world.add_collider(body, &c);
+        }
+        body
+    };
+    let e = crate::physics::track(app, body, BodyKind::Fixed, shapes);
+    if let Some(id) = &def.salvage {
+        let charges = loot::get(id).map_or(1, |t| t.charges);
+        app.world.entity_mut(e).insert(SalvageNode {
+            table: id.clone(),
+            charges,
+            used: 0,
+            seed,
+            pos,
+            reach,
+        });
+    }
+    e
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wreck_reaches_about_2_m() {
+        let def = fate_world::prefab::get("wreck.car").expect("wreck");
+        let mut app = App::new();
+        crate::physics::install(&mut app);
+        install(&mut app, Inventory::default());
+        let e = spawn_prefab(&mut app, def, Vec3::ZERO, Quat::IDENTITY, 7);
+        let n = app.world.get::<SalvageNode>(e).expect("node");
+        assert_eq!((n.table.as_str(), n.charges), ("loot.wreck", 1));
+        assert!((2.0..2.6).contains(&n.reach), "{}", n.reach);
+    }
+}
