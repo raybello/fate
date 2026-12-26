@@ -1,0 +1,32 @@
+// Meteor Strike from the 00GameDevs VFX Library (MIT), recoloured for Fate (FATE-105).
+// Regenerate the catalogue entry after editing:
+//   cargo run -p fate-tools -- vfx-capture meteor-strike
+//   cargo run -p fate-tools -- docs-gen
+(
+    version: 1,
+    id: "meteor-strike",
+    source: (
+        id: "meteor-strike",
+        name: "Meteor Strike",
+        preview: "https://00gamedevs.com/en/effects/meteor-strike/",
+        color: "#ff7a2e",
+        kind: 0,
+        variant: 0,
+        max_particles: 0,
+    ),
+    color: "#6ff2ff",
+    size: 1.0,
+    speed: 1.0,
+    detail: 1.0,
+    density: 0.5,
+    quantity: None,
+    start: 1.0,
+    end: 1.0,
+    duration: Some(4.8),
+    scale: 0.3,
+    anchor: (0.0, 0.0, 0.0),
+    features: [
+        "FATE-37 Mission 1 spark fall (scaled down)",
+    ],
+    gpu_budget_ms: 0.5,
+)

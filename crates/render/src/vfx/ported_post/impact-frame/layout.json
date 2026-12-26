@@ -1,0 +1,327 @@
+{
+  "defaults": {
+    "backgroundSuppression": 0.35,
+    "inkDensity": 0.65,
+    "sequence": [
+      {
+        "durationMs": 66.66666666666667,
+        "intensity": 1,
+        "mode": "inverted",
+        "pose": "silhouette"
+      },
+      {
+        "durationMs": 66.66666666666667,
+        "intensity": 1,
+        "mode": "monochrome",
+        "pose": "tear"
+      },
+      {
+        "durationMs": 66.66666666666667,
+        "intensity": 1,
+        "mode": "inverted",
+        "pose": "burst"
+      },
+      {
+        "durationMs": 33.333333333333336,
+        "intensity": 1,
+        "mode": "monochrome",
+        "pose": "clean"
+      },
+      {
+        "durationMs": 33.333333333333336,
+        "intensity": 1,
+        "mode": "inverted",
+        "pose": "release"
+      },
+      {
+        "durationMs": 66.66666666666667,
+        "intensity": 1,
+        "mode": "inverted",
+        "pose": "detonate"
+      },
+      {
+        "durationMs": 66.66666666666667,
+        "intensity": 1,
+        "mode": "monochrome",
+        "pose": "shock"
+      }
+    ],
+    "softness": 0.05,
+    "starSize": 1,
+    "starStrength": 1,
+    "strokeLength": 0.65,
+    "threshold": 0.5
+  },
+  "passes": {
+    "brush": {
+      "size": 320,
+      "uniforms": [
+        {
+          "name": "attackDirection",
+          "offset": 0,
+          "size": 8
+        },
+        {
+          "name": "backgroundSuppression",
+          "offset": 8,
+          "size": 4
+        },
+        {
+          "name": "center",
+          "offset": 16,
+          "size": 8
+        },
+        {
+          "name": "frame",
+          "offset": 24,
+          "size": 4
+        },
+        {
+          "name": "hasSubject",
+          "offset": 28,
+          "size": 4
+        },
+        {
+          "name": "inkDensity",
+          "offset": 32,
+          "size": 4
+        },
+        {
+          "name": "intensity",
+          "offset": 36,
+          "size": 4
+        },
+        {
+          "name": "inverted",
+          "offset": 40,
+          "size": 4
+        },
+        {
+          "name": "resolution",
+          "offset": 48,
+          "size": 8
+        },
+        {
+          "name": "reverseStars_v",
+          "offset": 64,
+          "size": 16
+        },
+        {
+          "name": "softness",
+          "offset": 80,
+          "size": 4
+        },
+        {
+          "name": "starSize",
+          "offset": 84,
+          "size": 4
+        },
+        {
+          "name": "starStrength",
+          "offset": 88,
+          "size": 4
+        },
+        {
+          "name": "stars",
+          "offset": 96,
+          "size": 64
+        },
+        {
+          "name": "strokeLength",
+          "offset": 160,
+          "size": 4
+        },
+        {
+          "name": "terminalRays",
+          "offset": 176,
+          "size": 128
+        },
+        {
+          "name": "threshold",
+          "offset": 304,
+          "size": 4
+        }
+      ]
+    },
+    "clean": {
+      "size": 320,
+      "uniforms": [
+        {
+          "name": "attackDirection",
+          "offset": 0,
+          "size": 8
+        },
+        {
+          "name": "backgroundSuppression",
+          "offset": 8,
+          "size": 4
+        },
+        {
+          "name": "center",
+          "offset": 16,
+          "size": 8
+        },
+        {
+          "name": "frame",
+          "offset": 24,
+          "size": 4
+        },
+        {
+          "name": "hasSubject",
+          "offset": 28,
+          "size": 4
+        },
+        {
+          "name": "inkDensity",
+          "offset": 32,
+          "size": 4
+        },
+        {
+          "name": "intensity",
+          "offset": 36,
+          "size": 4
+        },
+        {
+          "name": "inverted",
+          "offset": 40,
+          "size": 4
+        },
+        {
+          "name": "resolution",
+          "offset": 48,
+          "size": 8
+        },
+        {
+          "name": "reverseStars_v",
+          "offset": 64,
+          "size": 16
+        },
+        {
+          "name": "softness",
+          "offset": 80,
+          "size": 4
+        },
+        {
+          "name": "starSize",
+          "offset": 84,
+          "size": 4
+        },
+        {
+          "name": "starStrength",
+          "offset": 88,
+          "size": 4
+        },
+        {
+          "name": "stars",
+          "offset": 96,
+          "size": 64
+        },
+        {
+          "name": "strokeLength",
+          "offset": 160,
+          "size": 4
+        },
+        {
+          "name": "terminalRays",
+          "offset": 176,
+          "size": 128
+        },
+        {
+          "name": "threshold",
+          "offset": 304,
+          "size": 4
+        }
+      ]
+    },
+    "terminal": {
+      "size": 320,
+      "uniforms": [
+        {
+          "name": "attackDirection",
+          "offset": 0,
+          "size": 8
+        },
+        {
+          "name": "backgroundSuppression",
+          "offset": 8,
+          "size": 4
+        },
+        {
+          "name": "center",
+          "offset": 16,
+          "size": 8
+        },
+        {
+          "name": "frame",
+          "offset": 24,
+          "size": 4
+        },
+        {
+          "name": "hasSubject",
+          "offset": 28,
+          "size": 4
+        },
+        {
+          "name": "inkDensity",
+          "offset": 32,
+          "size": 4
+        },
+        {
+          "name": "intensity",
+          "offset": 36,
+          "size": 4
+        },
+        {
+          "name": "inverted",
+          "offset": 40,
+          "size": 4
+        },
+        {
+          "name": "resolution",
+          "offset": 48,
+          "size": 8
+        },
+        {
+          "name": "reverseStars_v",
+          "offset": 64,
+          "size": 16
+        },
+        {
+          "name": "softness",
+          "offset": 80,
+          "size": 4
+        },
+        {
+          "name": "starSize",
+          "offset": 84,
+          "size": 4
+        },
+        {
+          "name": "starStrength",
+          "offset": 88,
+          "size": 4
+        },
+        {
+          "name": "stars",
+          "offset": 96,
+          "size": 64
+        },
+        {
+          "name": "strokeLength",
+          "offset": 160,
+          "size": 4
+        },
+        {
+          "name": "terminalRays",
+          "offset": 176,
+          "size": 128
+        },
+        {
+          "name": "threshold",
+          "offset": 304,
+          "size": 4
+        }
+      ]
+    }
+  }
+}

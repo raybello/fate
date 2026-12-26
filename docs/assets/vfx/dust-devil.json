@@ -1,0 +1,10 @@
+{
+  "cycle_s": 3.95,
+  "gif_fps": 20,
+  "gif_frames": 79,
+  "gpu_method": "throughput",
+  "gpu_ms_median": 0.622,
+  "gpu_ms_p95": 1.016,
+  "id": "dust-devil",
+  "source_hash": "b55f0785902f91e2"
+}

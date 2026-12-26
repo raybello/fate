@@ -1,0 +1,33 @@
+// Rising Steam Jet from the 00GameDevs VFX Library (MIT), recoloured for Fate (FATE-105).
+// Regenerate the catalogue entry after editing:
+//   cargo run -p fate-tools -- vfx-capture steam-jet
+//   cargo run -p fate-tools -- docs-gen
+(
+    version: 1,
+    id: "steam-jet",
+    source: (
+        id: "steam-jet",
+        name: "Rising Steam Jet",
+        preview: "https://00gamedevs.com/en/effects/steam-jet/",
+        color: "#d1dfe8",
+        kind: 5,
+        variant: 2,
+        max_particles: 96,
+    ),
+    color: "#c9eef5",
+    size: 1.0,
+    speed: 1.0,
+    detail: 1.0,
+    density: 0.5,
+    quantity: None,
+    start: 0.5,
+    end: 1.2,
+    duration: None,
+    scale: 1.0,
+    anchor: (0.0, -1.4, 0.0),
+    features: [
+        "FATE-31 steam from a holed radiator",
+        "FATE-49 overheat vent",
+    ],
+    gpu_budget_ms: 0.5,
+)

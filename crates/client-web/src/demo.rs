@@ -21,6 +21,8 @@ use fate_sim::{BodyKind, Isometry, Shape};
 pub mod showcase;
 #[path = "terrain_view.rs"]
 pub mod terrain_view;
+#[path = "vfx_view.rs"]
+pub mod vfx_view;
 
 /// The meshes that draw one tracked body, each with its body-local offset.
 #[derive(Component)]
@@ -134,6 +136,12 @@ pub struct Demo {
     late_material: Option<MaterialId>,
     /// The `render.showcase` scene.
     pub showcase: Option<showcase::Showcase>,
+    /// A `vfx.<id>` scene.
+    pub vfx_view: Option<vfx_view::VfxView>,
+    /// Effects from game `VfxEvent`s.
+    pub vfx: fate_render::vfx::VfxManager,
+    /// Draw the text overlay (off for captures).
+    pub show_overlay: bool,
 }
 
 const PAINT: [[f32; 3]; 6] = [
@@ -165,6 +173,39 @@ impl Demo {
                 game_terrain: None,
                 late_material: None,
                 showcase: Some(sc),
+                vfx_view: None,
+                vfx: Default::default(),
+                show_overlay: true,
+            });
+        }
+        if let Some(fx) = id.strip_prefix("vfx.") {
+            let (view, orbit) =
+                vfx_view::VfxView::new(r, fx).ok_or_else(|| format!("no ported effect {fx:?}"))?;
+            // A dim, neutral night so effects read as they do in the library
+            // previews (dark backdrop).
+            let mut l = fate_render::Lighting::preset("dusk").unwrap_or_default();
+            l.sky = fate_core::Vec3::new(0.012, 0.016, 0.03);
+            l.horizon = fate_core::Vec3::new(0.035, 0.04, 0.055);
+            l.ground = fate_core::Vec3::new(0.01, 0.01, 0.012);
+            l.sun_color *= 0.25;
+            l.fog_density = 0.0;
+            l.height_fog.0 = 0.0;
+            r.lighting = l;
+            return Ok(Self {
+                app: App::new(),
+                orbit,
+                mode: CameraMode::Orbit,
+                chase: ChaseCamera::default(),
+                focus: None,
+                scenario: id.to_string(),
+                frame_ms: 16.7,
+                terrain: None,
+                game_terrain: None,
+                late_material: None,
+                showcase: None,
+                vfx_view: Some(view),
+                vfx: Default::default(),
+                show_overlay: true,
             });
         }
         let scenario = scenarios::make(id).ok_or_else(|| {
@@ -272,6 +313,9 @@ impl Demo {
             game_terrain,
             late_material,
             showcase: None,
+            vfx_view: None,
+            vfx: Default::default(),
+            show_overlay: true,
         })
     }
 
@@ -338,6 +382,9 @@ impl Demo {
             game_terrain: None,
             late_material: None,
             showcase: None,
+            vfx_view: None,
+            vfx: Default::default(),
+            show_overlay: true,
         })
     }
 
@@ -365,6 +412,21 @@ impl Demo {
         if let Some(s) = self.showcase.as_mut() {
             s.update(r);
         }
+        if let Some(v) = self.vfx_view.as_mut() {
+            v.update(dt as f32);
+        }
+        // Game VfxEvents (FATE-31 and later) become effects.
+        if let Some(mut msgs) = self
+            .app
+            .world
+            .get_resource_mut::<fate_core::bevy_ecs::message::Messages<fate_core::vfx::VfxEvent>>()
+        {
+            let evs: Vec<_> = msgs.drain().collect();
+            for ev in &evs {
+                self.vfx.handle_event(ev);
+            }
+        }
+        self.vfx.update(dt as f32);
         if let Some(t) = self.terrain.as_mut() {
             t.frame(r);
         }
@@ -459,6 +521,12 @@ impl Demo {
         if let Some(s) = &self.showcase {
             s.draw(&mut f);
         }
+        if let Some(v) = &self.vfx_view {
+            v.draw(&mut f);
+            r.queue_vfx(&mut f, &v.manager);
+        } else {
+            r.queue_vfx(&mut f, &self.vfx);
+        }
         if let Some(g) = &self.game_terrain {
             g.draw(&mut f, &self.app);
         }
@@ -489,7 +557,9 @@ impl Demo {
                 _ => status.to_string(),
             }
         );
-        f.text(12.0, 12.0, 2.0, &text);
+        if self.show_overlay {
+            f.text(12.0, 12.0, 2.0, &text);
+        }
         f
     }
 }

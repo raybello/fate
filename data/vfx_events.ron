@@ -1,0 +1,17 @@
+// What the client shows for each game VfxEvent kind (FATE-105). Effects are
+// data/vfx/<id>.ron ids; size scales from the first value at intensity 0 to
+// the second at intensity 1.
+(
+    version: 1,
+    events: [
+        (kind: "Sparks",        effects: ["energy-burst"],               size: (0.25, 0.6)),
+        (kind: "ImpactDust",    effects: ["smoke-puff"],                 size: (0.3, 0.8)),
+        (kind: "PartBreak",     effects: ["smoke-puff", "energy-burst"], size: (0.4, 0.8)),
+        (kind: "RadiatorSteam", effects: ["steam-jet"],                  size: (0.3, 0.5)),
+        (kind: "EngineSmoke",   effects: ["smoke-column"],               size: (0.35, 0.7)),
+        (kind: "Fire",          effects: ["smoke-column"],               size: (0.4, 0.8)),
+        (kind: "Explosion",     effects: ["fire-explosion", "shockwave", "impact-frame"], size: (0.6, 1.2)),
+        (kind: "Wreck",         effects: ["smoke-column"],               size: (0.6, 1.0)),
+        (kind: "TyreDust",      effects: ["dust-devil"],                 size: (0.25, 0.45)),
+    ],
+)

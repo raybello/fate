@@ -1,0 +1,33 @@
+// Billowing Smoke Column from the 00GameDevs VFX Library (MIT), recoloured for Fate (FATE-105).
+// Regenerate the catalogue entry after editing:
+//   cargo run -p fate-tools -- vfx-capture smoke-column
+//   cargo run -p fate-tools -- docs-gen
+(
+    version: 1,
+    id: "smoke-column",
+    source: (
+        id: "smoke-column",
+        name: "Billowing Smoke Column",
+        preview: "https://00gamedevs.com/en/effects/smoke-column/",
+        color: "#aeb9cb",
+        kind: 5,
+        variant: 0,
+        max_particles: 128,
+    ),
+    color: "#8d97a4",
+    size: 1.0,
+    speed: 1.0,
+    detail: 1.0,
+    density: 0.5,
+    quantity: None,
+    start: 0.5,
+    end: 1.2,
+    duration: None,
+    scale: 1.0,
+    anchor: (0.0, -1.4, 0.0),
+    features: [
+        "FATE-31 smoke from a damaged engine",
+        "FATE-46 smouldering wrecks",
+    ],
+    gpu_budget_ms: 0.5,
+)

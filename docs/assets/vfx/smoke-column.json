@@ -1,0 +1,10 @@
+{
+  "cycle_s": 3.75,
+  "gif_fps": 20,
+  "gif_frames": 75,
+  "gpu_method": "throughput",
+  "gpu_ms_median": 0.629,
+  "gpu_ms_p95": 0.732,
+  "id": "smoke-column",
+  "source_hash": "01490e5370a3720a"
+}

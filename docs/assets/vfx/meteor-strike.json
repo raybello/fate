@@ -1,0 +1,10 @@
+{
+  "cycle_s": 4.8,
+  "gif_fps": 20,
+  "gif_frames": 96,
+  "gpu_method": "throughput",
+  "gpu_ms_median": 0.719,
+  "gpu_ms_p95": 0.981,
+  "id": "meteor-strike",
+  "source_hash": "4ab356af5ed4f805"
+}

@@ -31,6 +31,7 @@ pub mod lod;
 pub mod particles;
 pub mod text;
 pub mod textures;
+pub mod vfx;
 
 use fate_core::visual::LightingPreset;
 use fate_core::{Mat4, Vec3};
@@ -283,6 +284,8 @@ pub struct RenderStats {
     pub particles: u32,
     /// Live decals.
     pub decals: u32,
+    /// Ported VFX draw calls.
+    pub vfx_draws: u32,
     /// GPU time per pass group in ms, when the adapter has timestamp
     /// queries. Tile-based GPUs (Apple) overlap passes, so these can sum to
     /// more than the frame; use [`RenderStats::gpu_frame_ms`] for the total.
@@ -338,6 +341,8 @@ pub struct Frame {
     rects: Vec<RectRaw>,
     materials: Vec<MaterialDesc>,
     post: Vec<(PostEffectId, [f32; 8])>,
+    vfx: Vec<vfx::VfxDrawCmd>,
+    impact: Option<vfx::impact::ImpactFrame>,
 }
 
 impl Frame {
@@ -350,6 +355,8 @@ impl Frame {
             rects: Vec::new(),
             materials,
             post: Vec::new(),
+            vfx: Vec::new(),
+            impact: None,
         }
     }
 
@@ -416,6 +423,13 @@ impl Frame {
     /// Effects run in the order they are added.
     pub fn post_effect(&mut self, id: PostEffectId, params: [f32; 8]) {
         self.post.push((id, params));
+    }
+
+    /// Runs the impact-frame pass this frame if `f` is mid-sequence.
+    pub fn impact_frame(&mut self, f: &vfx::impact::ImpactFrame) {
+        if f.pass().is_some() {
+            self.impact = Some(f.clone());
+        }
     }
 
     /// A filled screen-space rectangle in pixels, `rgba` in sRGB.
@@ -558,6 +572,20 @@ mod shader_tests {
         for (label, src) in &all {
             check(label, src);
         }
+    }
+
+    #[test]
+    fn every_ported_vfx_shader_validates_and_translates_to_webgl2() {
+        for src in crate::vfx::ported::PORTED {
+            for (k, (vs, fs)) in src.shaders.iter().enumerate() {
+                check(&format!("{}/{k}.vert", src.id), vs);
+                check(&format!("{}/{k}.frag", src.id), fs);
+            }
+        }
+        for (k, fs) in crate::vfx::impact::SHADERS.iter().enumerate() {
+            check(&format!("impact-frame/{k}"), fs);
+        }
+        check("impact-frame/vertex", crate::vfx::impact::VERTEX);
     }
 
     #[test]

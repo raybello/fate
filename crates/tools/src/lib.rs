@@ -15,6 +15,7 @@ pub mod perf;
 pub mod render_gen;
 pub mod replay;
 pub mod runner;
+pub mod vfx_gen;
 
 /// The physics glue and scenarios live in `fate-game` so the clients can
 /// draw the same scenes; they are re-exported here for the runner.

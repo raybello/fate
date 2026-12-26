@@ -1,0 +1,33 @@
+// Lightning Arc Burst from the 00GameDevs VFX Library (MIT), recoloured for Fate (FATE-105).
+// Regenerate the catalogue entry after editing:
+//   cargo run -p fate-tools -- vfx-capture energy-burst
+//   cargo run -p fate-tools -- docs-gen
+(
+    version: 1,
+    id: "energy-burst",
+    source: (
+        id: "energy-burst",
+        name: "Lightning Arc Burst",
+        preview: "https://00gamedevs.com/en/effects/energy-burst/",
+        color: "#2878ff",
+        kind: 3,
+        variant: 1,
+        max_particles: 768,
+    ),
+    color: "#33e8ff",
+    size: 1.0,
+    speed: 1.0,
+    detail: 1.0,
+    density: 0.5,
+    quantity: Some(12),
+    start: 0.28,
+    end: 1.26,
+    duration: Some(2.8),
+    scale: 1.0,
+    anchor: (0.0, -1.4, 0.0),
+    features: [
+        "FATE-31 sparks from metal-on-metal and rock impacts",
+        "FATE-49 bullet sparks",
+    ],
+    gpu_budget_ms: 0.5,
+)

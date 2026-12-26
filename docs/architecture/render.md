@@ -133,7 +133,8 @@ and validate every shader with naga, then translate each one to GLSL ES 3.00
 | Pass | Target | Draws |
 | --- | --- | --- |
 | Shadow cascade *i* | `Depth32Float` array layer *i* | instanced terrain chunks and meshes inside the cascade's light frustum |
-| Scene | `Rgba16Float` (MSAA), resolved | terrain, lit meshes (single- and double-sided), sky triangle, alpha particles, additive particles |
+| Scene | `Rgba16Float` (MSAA), resolved | terrain, lit meshes (single- and double-sided), sky triangle, alpha particles, additive particles, ported VFX draws ([VFX](vfx.md)) |
+| Impact frame (FATE-105) | second `Rgba16Float` image | the library's impact-frame pass over the scene, when one is running; bloom and tone mapping then read it |
 | Bloom | half-resolution `Rgba16Float` chain, up to 6 levels | full-screen triangles |
 | Tone map | `Rgba8Unorm` (sRGB-encoded, luma in alpha) | full-screen triangle |
 | Post slot | `Rgba8Unorm` ping-pong | one per registered effect this frame |
