@@ -124,7 +124,7 @@ flowchart LR
 percentage of each budget:
 
 <!-- perf-chart:start -->
-Measured on an M-series Mac (macos-aarch64) before the first CI run; replaced with CI numbers below.
+CI run 51931481361 (linux-x86_64):
 
 ```vegalite
 {
@@ -136,31 +136,31 @@ Measured on an M-series Mac (macos-aarch64) before the first CI run; replaced wi
   "values": [
    {
     "metric": "smoke.pickup1 p99 step (600 ticks)",
-    "value": 0.192,
+    "value": 0.064,
     "budget": 2.0,
     "unit": "ms",
-    "pct": 9.59
+    "pct": 3.21
    },
    {
     "metric": "client-web wasm (gzip)",
-    "value": 0.012,
+    "value": 0.008,
     "budget": 20.0,
     "unit": "MB",
-    "pct": 0.06
+    "pct": 0.04
    },
    {
     "metric": "runner peak RSS",
-    "value": 4.312,
+    "value": 6.184,
     "budget": 1024.0,
     "unit": "MB",
-    "pct": 0.42
+    "pct": 0.6
    },
    {
     "metric": "mkdocs build --strict",
-    "value": 0.97,
+    "value": 0.85,
     "budget": 60.0,
     "unit": "s",
-    "pct": 1.62
+    "pct": 1.42
    }
   ]
  },
@@ -184,10 +184,15 @@ Measured on an M-series Mac (macos-aarch64) before the first CI run; replaced wi
      "scale": {
       "type": "log",
       "domain": [
-       0.05,
+       0.01,
        150
-      ]
+      ],
+      "nice": false,
+      "clamp": true
      }
+    },
+    "x2": {
+     "datum": 0.01
     },
     "color": {
      "condition": {
@@ -260,10 +265,10 @@ Measured on an M-series Mac (macos-aarch64) before the first CI run; replaced wi
 
 | Metric | Value | Budget | % of budget |
 | --- | --- | --- | --- |
-| smoke.pickup1 p99 step (600 ticks) | 0.192 ms | 2.0 ms | 9.59% |
-| client-web wasm (gzip) | 0.012 MB | 20.0 MB | 0.06% |
-| runner peak RSS | 4.312 MB | 1024.0 MB | 0.42% |
-| mkdocs build --strict | 0.97 s | 60.0 s | 1.62% |
+| smoke.pickup1 p99 step (600 ticks) | 0.064 ms | 2.0 ms | 3.21% |
+| client-web wasm (gzip) | 0.008 MB | 20.0 MB | 0.04% |
+| runner peak RSS | 6.184 MB | 1024.0 MB | 0.6% |
+| mkdocs build --strict | 0.85 s | 60.0 s | 1.42% |
 <!-- perf-chart:end -->
 
 ### Raising a budget
