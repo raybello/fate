@@ -16,6 +16,9 @@ use crate::types::*;
 ///   only (every substep of it), then are cleared.
 /// - Calling a method with a dead or unknown handle panics, except
 ///   [`body_exists`](Self::body_exists) and [`joint_exists`](Self::joint_exists).
+/// - Scene queries ([`raycast`](Self::raycast), [`shape_cast`](Self::shape_cast))
+///   see the world as of the last [`step`](Self::step). Bodies added or moved
+///   since then are visible to queries after the next step.
 /// - With the same backend build, the same sequence of calls gives a bit-identical
 ///   [`state_hash`](Self::state_hash).
 pub trait PhysicsWorld {
@@ -46,11 +49,6 @@ pub trait PhysicsWorld {
     fn set_body_state(&mut self, b: BodyHandle, s: &BodyState);
     /// Advances one tick of `cfg.dt` in `cfg.substeps` substeps and appends events.
     fn step(&mut self, cfg: &StepConfig, events: &mut Vec<PhysicsEvent>);
-    /// Brings scene queries up to date after bodies or colliders were added,
-    /// removed or moved with [`set_body_state`](Self::set_body_state). Queries
-    /// otherwise see the world as of the last [`step`](Self::step). Cheap when
-    /// nothing changed.
-    fn update_queries(&mut self);
     /// Closest hit along a ray. `dir` need not be normalised; `max` is in metres.
     fn raycast(&self, origin: Vec3, dir: Vec3, max: f32, filter: QueryFilter) -> Option<RayHit>;
     /// Sweeps `shape` from `pos`/`rot` along `dir` up to `max` metres.

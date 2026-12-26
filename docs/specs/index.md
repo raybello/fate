@@ -8,6 +8,7 @@ listed at the top of the page so the lead can update Plane.
 | --- | --- | --- |
 | [Technical conventions](conventions.md) | 05 · Technical conventions | Workspace, units, time, determinism, data, replays, CI, docs |
 | [Phase 0](phase0.md) | 06a · Spec: Phase 0 | FATE-8 to FATE-21: workspace, core, physics wrapper and benchmark, runner, renderer bootstrap, threads, precision, CI, docs |
+| [Physics benchmark](physics-benchmark.md) | FATE-13 results | `bench.vehicles30` on Rapier: step time, stability, determinism hashes, tuning experiments, cost centres |
 | [Phase 1](phase1.md) | 06b · Spec: Phase 1 | FATE-22 to FATE-40: parts and assembly, drivetrain, tires, terrain, damage, cargo, stats, crafting, Mission 1 |
 | [Replay format](replay-format.md) | 06a §6 | The `.fatereplay` v1 layout and `.hashes` files |
 

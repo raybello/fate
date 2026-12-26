@@ -106,8 +106,6 @@ struct Tables {
     joints: Vec<Option<JointSlot>>,
     /// Bodies with user forces to clear after the step, deduplicated, in order of first use.
     forced: Vec<u32>,
-    /// Set by edits that the query structures do not see until the next step.
-    queries_dirty: bool,
 }
 
 #[derive(Serialize)]
@@ -471,7 +469,6 @@ impl PhysicsWorld for RapierWorld {
             colliders: Vec::new(),
             joints: Vec::new(),
         }));
-        self.t.queries_dirty = true;
         let h = BodyHandle(idx);
         if d.kind == BodyKind::Dynamic && d.mass.is_some() {
             self.apply_mass(h);
@@ -520,7 +517,6 @@ impl PhysicsWorld for RapierWorld {
         if dynamic {
             self.apply_mass(body);
         }
-        self.t.queries_dirty = true;
         ColliderHandle(idx)
     }
 
@@ -567,7 +563,6 @@ impl PhysicsWorld for RapierWorld {
         }
         self.t.forced.retain(|&b| b != h.0);
         self.w.remove_body(slot.rb);
-        self.t.queries_dirty = true;
     }
 
     fn remove_joint(&mut self, h: JointHandle) {
@@ -633,7 +628,6 @@ impl PhysicsWorld for RapierWorld {
         if s.sleeping {
             rb.sleep();
         }
-        self.t.queries_dirty = true;
     }
 
     fn step(&mut self, cfg: &StepConfig, events: &mut Vec<PhysicsEvent>) {
@@ -648,7 +642,6 @@ impl PhysicsWorld for RapierWorld {
         self.w.integration_parameters.dt = cfg.dt / outer as f32;
         self.w.integration_parameters.num_solver_iterations = per_step_iters;
         let collector = ContactCollector::default();
-        self.t.queries_dirty = false;
         for _ in 0..outer {
             self.w.step_with_events(&(), &collector);
             self.check_breaks(events);
@@ -683,12 +676,6 @@ impl PhysicsWorld for RapierWorld {
                 rb.reset_forces(false);
                 rb.reset_torques(false);
             }
-        }
-    }
-
-    fn update_queries(&mut self) {
-        if std::mem::take(&mut self.t.queries_dirty) {
-            self.w.detect_collisions(&(), &());
         }
     }
 

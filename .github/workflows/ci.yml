@@ -105,6 +105,42 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: cargo test --workspace
 
+  physics-bench:
+    name: physics-bench
+    # FATE-13: run bench.vehicles30 (3,600 ticks) natively and on wasm32, and check
+    # both against the golden hashes recorded on macOS arm64. Step timings are
+    # reported in the artefact; the 8 ms budget is enforced by the perf job (FATE-20).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: physics-bench
+      - name: Run bench.vehicles30 (linux x86_64)
+        run: |
+          mkdir -p bench-results
+          cargo run -p fate-sim --release --example vehicles30 -- \
+            --label ci-linux --out bench-results/rapier-linux-x86_64.json \
+            --check crates/sim/benches/vehicles30.hashes
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run bench.vehicles30 (wasm32 under Node WASI)
+        run: |
+          rustup target add wasm32-wasip1
+          cargo build -p fate-sim --release --example vehicles30 --target wasm32-wasip1
+          node --no-warnings crates/tools/scripts/run_wasi.mjs \
+            target/wasm32-wasip1/release/examples/vehicles30.wasm bench-results -- \
+            --label ci-wasm32 --no-impact --out /out/rapier-wasm32-node.json \
+            --write-hashes /out/wasm32.hashes
+          diff crates/sim/benches/vehicles30.hashes bench-results/wasm32.hashes
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: physics-bench
+          path: bench-results
+          retention-days: 30
+
   golden:
     name: golden
     runs-on: ubuntu-latest
@@ -154,8 +190,7 @@ jobs:
           fi
       - name: Run the benchmark scenario
         run: |
-          # TODO(FATE-13): bench.vehicles30 is picked up automatically once registered.
-          if target/release/fate-sim-run --list | grep -q '^bench.vehicles30 '; then s=bench.vehicles30; else s=smoke.pickup1; fi
+          s=bench.vehicles30
           echo "scenario: $s"
           target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report.json
           cat report.json

@@ -15,6 +15,8 @@ flowchart LR
   setup --> native["native<br/>ubuntu, windows;<br/>macos builds + tests"]
   wasm --> size["wasm-size.sh<br/>gzip size in summary"]
   wasm --> art[("artefact<br/>fate-client-web, 7 days")]
+  setup --> pbench["physics-bench<br/>linux + wasm32 hashes"]
+  pbench --> part[("artefact<br/>physics-bench, 30 days")]
   golden["golden<br/>replay tests/golden, diff hashes"]
   wasm --> perf["perf<br/>step time, RSS, wasm gz, docs build<br/>vs perf-budgets.toml"]
 ```
@@ -29,6 +31,7 @@ The jobs run in parallel. A green run looks like this:
 | `test` | ubuntu | `cargo test --workspace`, including the dependency-rule test in `fate-tools` |
 | `wasm` | ubuntu | Builds `fate-client-web` for `wasm32-unknown-unknown` with the `wasm-release` profile, runs `wasm-bindgen --target web`, reports the gzip size and uploads `dist/web` as the `fate-client-web` artefact (kept 7 days) |
 | `native` | ubuntu, macos, windows | Release build of `fate-client-native`, `fate-server-activity` and `fate-server-world`. On macOS it also runs `cargo test --workspace`, so only one macOS runner is needed per run |
+| `physics-bench` | ubuntu | Runs `bench.vehicles30` (3,600 ticks) natively and as wasm32-wasip1 under Node, and checks both against `crates/sim/benches/vehicles30.hashes`. Uploads the JSON reports as the `physics-bench` artefact (kept 30 days). Timing is not gated here; see [Physics benchmark](../specs/physics-benchmark.md) |
 | `golden` | ubuntu | Builds `fate-sim-run` (release) and runs `scripts/ci/golden.sh`: replays every `tests/golden/*.fatereplay` and diffs its `.hashes`. A mismatch fails with the first diverging tick and a note that owner review is needed |
 | `perf` | ubuntu, after `wasm` | Runs the benchmark scenario for 600 ticks, times `mkdocs build --strict`, takes the wasm from the `wasm` artefact, and runs `fate-tools perf-check` against `perf-budgets.toml`. Posts the table to the run summary and stores `perf-result` (90 days) |
 
