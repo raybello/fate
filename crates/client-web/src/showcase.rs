@@ -97,7 +97,9 @@ fn ground(t: &TerrainView, x: f32, z: f32) -> f32 {
 impl Showcase {
     /// Builds the scene and its starting camera.
     pub fn new(r: &mut Renderer, seed: u64) -> (Self, OrbitCamera) {
-        let mut terrain = TerrainView::new(seed, [128.0, 256.0, 512.0], false, None);
+        let mut terrain = TerrainView::new(seed, (0.0, 0.0), [128.0, 256.0, 512.0], false, None);
+        // The showcase places its own vehicles; keep the town's buildings out.
+        terrain.set_prefabs(false);
         terrain.prime(r);
         let pickup =
             UploadedModel::load(r, "assets/vehicles/pickup/pickup.glb").map(|m| m.whole_group(r));

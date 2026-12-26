@@ -1,4 +1,4 @@
-//! `test.dig.drive` (FATE-29): a primitive pickup drives straight across
+//! `test.dig.drive` (FATE-29): the FATE-23 pickup drives straight across
 //! voxel terrain while a script digs in front of and under it.
 //!
 //! - From tick 30, a trench across the road at z = −30 m: nine shovel digs,
@@ -13,50 +13,40 @@
 //! ever sank into the terrain surface (tunnelling), the lowest the frame went
 //! (falling through), and the collider budget per tick.
 //!
-//! The pickup is the same primitive body layout as `smoke.pickup1` (a 700 kg
-//! box and four motorised wheels), built here. It was written while the
-//! FATE-23 pickup was in review; moving to that pickup is a follow-up.
-
-use std::f32::consts::FRAC_1_SQRT_2;
+//! The pickup is the FATE-23 art pickup (`vehicle.pickup_4x4_art`), driven
+//! through the vehicle controller (moved from a primitive pickup in FATE-28).
 
 use bevy_ecs::prelude::*;
-use fate_core::{
-    App, CurrentInputs, FixedUpdate, InputFrame, Quat, Tick, Vec3, WorldOrigin, WorldPos,
-};
-use fate_sim::{
-    BodyDesc, BodyHandle, BodyKind, ColliderDesc, Isometry, JointDesc, JointHandle, JointKind,
-    Motor, PhysicsWorld, Shape,
-};
+use fate_core::{App, CurrentInputs, FixedUpdate, InputFrame, Tick, Vec3, WorldOrigin, WorldPos};
+use fate_sim::{BodyHandle, Isometry, PhysicsWorld};
 use fate_world::source::LayeredFlatSource;
 use fate_world::voxel::I64Vec3;
 use fate_world::{Edit, Material, WorldData};
 
-use super::Scenario;
+use super::{PICKUP, Scenario};
+use crate::content;
 use crate::physics::{self, Physics, PhysicsStep};
 use crate::terrain::{self, EditSource, Terrain};
+use crate::vehicle::{self, DriverInput, Vehicles};
 
 /// Ground height, m. Inside chunk layer 0, clear of the chunk border, and
 /// between sample rows so the 0.35 m grass layer shows on top and a dig
 /// exposes the dirt under it.
 pub const GROUND: f32 = 4.25;
-const WHEEL_R: f32 = 0.40;
-const MAX_SPEED: f32 = 15.0;
-const DRIVE_TORQUE: f32 = 400.0;
 
 #[derive(Resource)]
 struct Car {
     frame: BodyHandle,
     wheels: [BodyHandle; 4],
-    joints: [JointHandle; 4],
 }
 
 /// What the run measured; see the module docs.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct DigProbe {
     /// Smallest signed distance from any wheel centre to the terrain surface,
-    /// m. A wheel on flat ground reads its radius (0.4); a wheel whose side
-    /// rubs a trench wall reads less; a wheel centre inside the ground
-    /// (tunnelled) reads below 0.
+    /// m. A wheel on flat ground reads its tyre radius; a wheel rubbing a
+    /// trench wall reads less; a wheel centre inside the ground (tunnelled)
+    /// reads below 0.
     pub min_wheel_clearance: f32,
     /// Lowest frame height above the original ground, m.
     pub min_frame_height: f32,
@@ -70,16 +60,6 @@ pub struct DigProbe {
     pub stale_wheel_ticks: u32,
     /// The tick of `min_wheel_clearance`.
     pub min_wheel_clearance_tick: u32,
-}
-
-fn drive(inputs: Res<CurrentInputs>, car: Res<Car>, mut p: ResMut<Physics>) {
-    let i = inputs.0.first().copied().unwrap_or_default();
-    let (throttle, steer) = (i.throttle_f32(), i.steer_f32());
-    for (k, j) in car.joints.iter().enumerate() {
-        let side = if k % 2 == 1 { 1.0 - steer } else { 1.0 + steer };
-        let omega = -throttle * side * MAX_SPEED / WHEEL_R;
-        p.world.set_motor(*j, omega, DRIVE_TORQUE);
-    }
 }
 
 fn at(x: f32, y: f32, z: f32) -> WorldPos {
@@ -197,77 +177,26 @@ impl Scenario for DigDrive {
         tr.residency.config.loads_per_update = 4;
         terrain::install(app, tr);
 
-        let mut seen = Vec::new();
+        // The FATE-23 pickup, driven through the vehicle controller.
+        vehicle::install(app);
+        let lib = content::library().expect("embedded part data");
+        let def = content::vehicle(PICKUP).expect("embedded vehicle");
+        let e = vehicle::spawn_vehicle(
+            app,
+            &def,
+            &lib,
+            Isometry::from_pos(Vec3::new(0.0, GROUND + 0.02, 0.0)),
+        )
+        .expect("assemble the pickup");
+        app.world.entity_mut(e).insert(DriverInput(0));
         let car = {
-            let mut p = app.world.resource_mut::<Physics>();
-            let w = &mut p.world;
-            let frame_pos = Vec3::new(0.0, GROUND + 0.85, 0.0);
-            let frame = w.add_body(&BodyDesc {
-                pos: frame_pos,
-                mass: Some(700.0),
-                ..Default::default()
-            });
-            let chassis = Shape::Cuboid(Vec3::new(0.9, 0.25, 2.6));
-            w.add_collider(frame, &ColliderDesc::new(chassis.clone()));
-            seen.push((frame, vec![(chassis, Isometry::IDENTITY)]));
-            let on_x = Quat::from_xyzw(0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2);
-            let mut joints = [JointHandle(0); 4];
-            let mut wheels = [BodyHandle(0); 4];
-            for (k, (x, z)) in [(-1.1, -1.6), (1.1, -1.6), (-1.1, 1.6), (1.1, 1.6)]
-                .into_iter()
-                .enumerate()
-            {
-                let at = Vec3::new(x, GROUND + WHEEL_R, z);
-                let wheel = w.add_body(&BodyDesc {
-                    pos: at,
-                    mass: Some(25.0),
-                    ccd: true,
-                    user: 1 + k as u64,
-                    ..Default::default()
-                });
-                let mut c = ColliderDesc::new(Shape::Cylinder {
-                    half_h: 0.14,
-                    r: WHEEL_R,
-                });
-                c.rot = on_x;
-                c.friction = 1.0;
-                w.add_collider(wheel, &c);
-                seen.push((
-                    wheel,
-                    vec![(
-                        c.shape,
-                        Isometry {
-                            pos: Vec3::ZERO,
-                            rot: on_x,
-                        },
-                    )],
-                ));
-                let mut j = JointDesc::new(
-                    frame,
-                    wheel,
-                    Isometry::from_pos(at - frame_pos),
-                    Isometry::IDENTITY,
-                    JointKind::Revolute {
-                        axis: Vec3::X,
-                        limits: None,
-                    },
-                );
-                j.motor = Some(Motor {
-                    target_vel: 0.0,
-                    max_force: 0.0,
-                });
-                joints[k] = w.add_joint(&j);
-                wheels[k] = wheel;
-            }
+            let v = app.world.resource::<Vehicles>();
+            let a = &v.0.last().expect("spawned").assembly;
             Car {
-                frame,
-                wheels,
-                joints,
+                frame: a.root,
+                wheels: a.wheels.map(|w| w.body),
             }
         };
-        for (b, shapes) in seen {
-            physics::track(app, b, BodyKind::Dynamic, shapes);
-        }
         {
             let mut t = app.world.resource_mut::<Terrain>();
             t.focus.push((car.frame, false));
@@ -282,16 +211,11 @@ impl Scenario for DigDrive {
         });
         app.world.init_resource::<CurrentInputs>();
         app.fixed.add_systems(
-            (
-                drive.before(PhysicsStep),
-                dig.before(terrain::TerrainPre),
-                probe.after(PhysicsStep),
-            )
-                .in_set(FixedUpdate),
+            (dig.before(terrain::TerrainPre), probe.after(PhysicsStep)).in_set(FixedUpdate),
         );
     }
 
-    /// Half throttle straight ahead (about 7.5 m/s).
+    /// Half throttle straight ahead: the pickup reaches about 15 m/s.
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
         vec![InputFrame {
             throttle: InputFrame::axis(0.5),

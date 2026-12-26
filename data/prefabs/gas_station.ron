@@ -1,0 +1,17 @@
+// The ruined gas station where Mission 1 sends the player for tyres (FATE-28).
+// Primitive boxes until the art arrives.
+(
+    version: 1,
+    id: "gas_station",
+    mesh: "assets/prefabs/gas_station.glb#Station",
+    salvage: Some("loot.gas_station"),
+    pieces: [
+        (name: "forecourt", half: (11.0, 0.08, 8.0), offset: (0.0, 0.08, 0.0), mass: 20000.0, break_impulse: None, colour: (0.58, 0.58, 0.56)),
+        (name: "shop", half: (5.0, 1.7, 3.5), offset: (0.0, 1.8, -4.0), mass: 9000.0, break_impulse: Some(15000.0), colour: (0.80, 0.78, 0.72)),
+        (name: "canopy", half: (7.5, 0.25, 3.5), offset: (0.0, 4.6, 3.0), mass: 2500.0, break_impulse: Some(6000.0), colour: (0.85, 0.25, 0.18)),
+        (name: "post_a", half: (0.2, 2.2, 0.2), offset: (-6.0, 2.3, 3.0), mass: 300.0, break_impulse: Some(4000.0), colour: (0.85, 0.85, 0.82)),
+        (name: "post_b", half: (0.2, 2.2, 0.2), offset: (6.0, 2.3, 3.0), mass: 300.0, break_impulse: Some(4000.0), colour: (0.85, 0.85, 0.82)),
+        (name: "pump_a", half: (0.4, 0.8, 0.3), offset: (-2.5, 0.9, 3.0), mass: 250.0, break_impulse: Some(2500.0), colour: (0.20, 0.45, 0.70)),
+        (name: "pump_b", half: (0.4, 0.8, 0.3), offset: (2.5, 0.9, 3.0), mass: 250.0, break_impulse: Some(2500.0), colour: (0.20, 0.45, 0.70)),
+    ],
+)

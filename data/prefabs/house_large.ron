@@ -1,0 +1,17 @@
+// A larger ruined two-room house (FATE-28). Primitive boxes until the art arrives.
+(
+    version: 1,
+    id: "house.large",
+    mesh: "assets/prefabs/house_large.glb#House",
+    salvage: None,
+    pieces: [
+        (name: "floor", half: (6.0, 0.15, 4.5), offset: (0.0, 0.15, 0.0), mass: 11000.0, break_impulse: None, colour: (0.55, 0.54, 0.50)),
+        (name: "wall_n", half: (6.0, 1.6, 0.15), offset: (0.0, 1.9, -4.35), mass: 3200.0, break_impulse: Some(12000.0), colour: (0.70, 0.66, 0.58)),
+        (name: "wall_s_left", half: (2.2, 1.6, 0.15), offset: (-3.8, 1.9, 4.35), mass: 1200.0, break_impulse: Some(9000.0), colour: (0.70, 0.66, 0.58)),
+        (name: "wall_s_right", half: (2.2, 1.6, 0.15), offset: (3.8, 1.9, 4.35), mass: 1200.0, break_impulse: Some(9000.0), colour: (0.70, 0.66, 0.58)),
+        (name: "wall_e", half: (0.15, 1.6, 4.2), offset: (5.85, 1.9, 0.0), mass: 2200.0, break_impulse: Some(12000.0), colour: (0.68, 0.64, 0.56)),
+        (name: "wall_w", half: (0.15, 1.6, 4.2), offset: (-5.85, 1.9, 0.0), mass: 2200.0, break_impulse: Some(12000.0), colour: (0.68, 0.64, 0.56)),
+        (name: "wall_mid", half: (0.12, 1.6, 2.0), offset: (0.0, 1.9, -2.2), mass: 900.0, break_impulse: Some(7000.0), colour: (0.66, 0.62, 0.55)),
+        (name: "roof_slab", half: (6.2, 0.12, 4.7), offset: (0.0, 3.62, 0.0), mass: 4200.0, break_impulse: Some(8000.0), colour: (0.30, 0.30, 0.32)),
+    ],
+)

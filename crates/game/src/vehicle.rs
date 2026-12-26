@@ -635,7 +635,7 @@ fn wheel_tires(a: &VehicleAssembly, def: &VehicleDef, lib: &PartLibrary) -> Vec<
 fn apply_tires(
     world: &mut fate_sim::RapierWorld,
     model: &TireModelDef,
-    surfaces: &GroundSurfaces,
+    surfaces: &dyn Fn(&RayHit) -> Surface,
     entry: &mut VehicleEntry,
     controls: VehicleController,
     dt: f32,
@@ -681,7 +681,7 @@ fn apply_tires(
             brake_hold: controls.brake > 0.0 || (controls.handbrake && i >= 2),
             caster_trail_m: if i < 2 { caster } else { 0.0 },
         };
-        wt.telemetry = tire::apply(world, model, &input, &mut wt.state, dt, &|h| surfaces.at(h));
+        wt.telemetry = tire::apply(world, model, &input, &mut wt.state, dt, surfaces);
     }
 }
 
@@ -716,16 +716,32 @@ pub fn apply_vehicle_controls(
     vehicles: Option<ResMut<Vehicles>>,
     model: Option<Res<TireModel>>,
     surfaces: Option<Res<GroundSurfaces>>,
+    terrain: Option<Res<crate::terrain::Terrain>>,
+    origin: Option<Res<fate_core::WorldOrigin>>,
     mut q: Query<(&VehicleController, &mut ControlState)>,
 ) {
     let Some(mut vehicles) = vehicles else { return };
     let dt = p.cfg.dt;
+    // Voxel terrain (FATE-28): a ray that hits a terrain collider reads the
+    // material just under the hit point.
+    let origin = origin.map(|o| *o).unwrap_or_default();
+    let surface_of = |h: &RayHit| -> Surface {
+        if let Some(t) = &terrain
+            && t.colliders.owns(h.body)
+        {
+            let (_, m) = t.world.sample(origin.to_world(h.point - h.normal * 0.05));
+            if let Some(props) = fate_world::MaterialTable::builtin().get(m) {
+                return surface_from_world(props.surface);
+            }
+        }
+        surfaces.as_ref().map_or(Surface::Asphalt, |s| s.at(h))
+    };
     for entry in vehicles.0.iter_mut() {
-        if let (Some(model), Some(surfaces)) = (&model, &surfaces)
+        if let (Some(model), Some(_)) = (&model, &surfaces)
             && p.world.body_exists(entry.assembly.root)
         {
             let controls = q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default();
-            apply_tires(&mut p.world, &model.0, surfaces, entry, controls, dt);
+            apply_tires(&mut p.world, &model.0, &surface_of, entry, controls, dt);
         }
         if p.world.body_exists(entry.assembly.root) {
             let controls = q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default();

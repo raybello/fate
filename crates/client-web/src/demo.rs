@@ -148,7 +148,7 @@ const PAINT: [[f32; 3]; 6] = [
 impl Demo {
     /// Builds scenario `id` with `seed` and uploads its meshes to `r`.
     pub fn new(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
-        if id.starts_with("terrain.") {
+        if id.starts_with("terrain.") || id.starts_with("world.") {
             return Self::terrain(r, id, seed);
         }
         if id == "render.showcase" {
@@ -270,67 +270,50 @@ impl Demo {
         // Rings smaller than the game's (256/512/1,024 m) keep the demo light
         // until the terrain shader and culling land (FATE-30).
         let small = [96.0, 192.0, 384.0];
-        let (orbit, rings, tint, dig) = match id {
-            "terrain.test" => (
-                OrbitCamera {
-                    target: Vec3::new(4.0, 0.0, 14.0),
-                    yaw: 0.75,
-                    pitch: 0.42,
-                    distance: 75.0,
-                },
-                small,
-                false,
-                None,
-            ),
+        let g = fate_world::worldgen::Generator::new(seed);
+        let abs = |w: fate_core::WorldPos| w.chunk.as_vec3() * fate_core::CHUNK_SIZE + w.local;
+        let ford = abs(g.ford());
+        let settle = abs(g.settlement());
+        let road_yaw = (-settle.x).atan2(-settle.z);
+        let (sx, sz) = terrain_view::TerrainView::SHOWCASE;
+        // (focus x, z), camera yaw, pitch, distance, LOD tint, dig.
+        let (at, yaw, pitch, distance, tint, dig) = match id {
+            // The Dead Town and its surroundings.
+            "terrain.test" => ((0.0, 0.0), 0.75, 0.5, 260.0, false, None),
             // Close on the crater, the trench and the rock pile.
-            "terrain.crater" => (
-                OrbitCamera {
-                    target: Vec3::new(-2.0, 0.0, 14.0),
-                    yaw: 0.35,
-                    pitch: 0.55,
-                    distance: 32.0,
-                },
-                small,
-                false,
-                None,
-            ),
+            "terrain.crater" => ((sx, sz + 14.0), 0.35, 0.55, 32.0, false, None),
             // High above, chunks tinted by LOD: blue 0, green 1, orange 2.
-            "terrain.lod" => (
-                OrbitCamera {
-                    target: Vec3::new(0.0, 0.0, 0.0),
-                    yaw: 0.3,
-                    pitch: 1.1,
-                    distance: 480.0,
-                },
-                small,
-                true,
-                None,
-            ),
-            // A shovel dig every 6 frames, with edit-to-screen latency.
-            "terrain.dig" => (
-                OrbitCamera {
-                    target: Vec3::new(4.0, 0.0, 6.0),
-                    yaw: 0.5,
-                    pitch: 0.6,
-                    distance: 34.0,
-                },
-                small,
-                false,
-                Some(6),
-            ),
+            "terrain.lod" => ((0.0, 0.0), 0.3, 1.1, 480.0, true, None),
+            // A shovel dig every 6 frames on the town's roads, with
+            // edit-to-screen latency.
+            "terrain.dig" => ((6.0, 6.0), 0.5, 0.6, 34.0, false, Some(6)),
+            // The Dead Town up close: roads, houses, the gas station, wrecks.
+            "world.spawn" => ((0.0, 0.0), 0.65, 0.62, 120.0, false, None),
+            // The ford on the settlement road, looking along the road.
+            "world.ford" => ((ford.x, ford.z), road_yaw + 0.5, 0.32, 55.0, false, None),
+            // The settlement site at the end of the dirt road.
+            "world.settlement" => ((settle.x, settle.z), road_yaw, 0.45, 110.0, false, None),
             _ => {
                 return Err(format!(
-                    "unknown scene {id:?}; terrain scenes: terrain.test, terrain.crater, terrain.lod, terrain.dig"
+                    "unknown scene {id:?}; terrain scenes: terrain.test, terrain.crater, terrain.lod, terrain.dig, world.spawn, world.ford, world.settlement"
                 ));
             }
         };
+        let rings = small;
         if tint {
             // Thin the fog so the LOD rings stay visible from above.
             r.lighting.fog_density = 0.0004;
             r.lighting.height_fog.0 = 0.0;
         }
-        let mut view = terrain_view::TerrainView::new(seed, rings, tint, dig);
+        let mut view = terrain_view::TerrainView::new(seed, at, rings, tint, dig);
         view.prime(r);
+        let o = view.origin_offset();
+        let orbit = OrbitCamera {
+            target: Vec3::new(at.0, view.ground(at.0, at.1), at.1) - o,
+            yaw,
+            pitch,
+            distance,
+        };
         Ok(Self {
             app: App::new(),
             orbit,

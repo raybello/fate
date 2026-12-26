@@ -67,3 +67,37 @@ fn saves_are_byte_identical() {
         fate_core::hash::state_hash(&bytes)
     );
 }
+
+/// Golden chunk hashes of the procedural world (FATE-28): a 4 × 4 × 4 block
+/// of chunks around spawn for three seeds. Any change to the generator or to
+/// `data/worldgen.ron` changes these; say so in the PR.
+const WORLDGEN_HASHES: [(u64, u64); 3] = [
+    (1, 0xa89c_1c25_f5d3_3f1e),
+    (2, 0xf315_6781_54c8_b8f1),
+    (3, 0xc480_cc47_8249_37e4),
+];
+
+fn worldgen_region(seed: u64) -> u64 {
+    use fate_world::ChunkSource;
+    let g = fate_world::worldgen::Generator::new(seed);
+    // The layer of the town ground and the ones around it.
+    let (lo, _) = g.surface_layers(0, 0, 0);
+    let mut h = fate_core::hash::StateHasher::new();
+    for z in -2..2 {
+        for y in lo - 1..lo + 3 {
+            for x in -2..2 {
+                h.u64(g.chunk(ChunkCoord::new(x, y, z)).hash());
+            }
+        }
+    }
+    h.finish()
+}
+
+#[test]
+fn worldgen_chunk_hashes_are_golden() {
+    let got: Vec<(u64, u64)> = WORLDGEN_HASHES
+        .iter()
+        .map(|(s, _)| (*s, worldgen_region(*s)))
+        .collect();
+    assert_eq!(got, WORLDGEN_HASHES, "got {got:#018x?}");
+}

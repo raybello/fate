@@ -499,6 +499,178 @@ pub fn render_terrain_edits(t: &fate_world::tuning::EditTuning) -> GeneratedFile
     }
 }
 
+/// Renders the world generation parameter tables from `data/worldgen.ron`
+/// and the prefab table from `data/prefabs/*.ron` (FATE-28).
+pub fn render_worldgen(p: &fate_world::worldgen::WorldgenParams) -> Vec<GeneratedFile> {
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/worldgen.ron -->\n\n| Layer | Parameter | Value |\n| --- | --- | --- |\n");
+    let mut row = |layer: &str, name: &str, v: String| {
+        let _ = writeln!(t, "| {layer} | {name} | {v} |");
+    };
+    row("Sea", "level", format!("{} m", p.sea_level_m));
+    let c = &p.continent;
+    row(
+        "1 Continents",
+        "fBm wavelength, octaves",
+        format!("{} m, {}", c.scale_m, c.octaves),
+    );
+    row(
+        "1 Continents",
+        "height = offset + amplitude × value",
+        format!("{} m + {} m × value", c.offset_m, c.amplitude_m),
+    );
+    row(
+        "1 Continents",
+        "spawn kept on land",
+        format!(
+            "value ≥ {} within about {} m",
+            c.spawn_land_min, c.spawn_land_radius_m
+        ),
+    );
+    let m = &p.mountains;
+    row(
+        "2 Mountains",
+        "ridged wavelength, octaves, amplitude",
+        format!("{} m, {}, {} m", m.scale_m, m.octaves, m.amplitude_m),
+    );
+    let d = &p.detail;
+    row(
+        "2 Mountains",
+        "detail bumps everywhere",
+        format!(
+            "{} m, {} octaves, {} m",
+            d.scale_m, d.octaves, d.amplitude_m
+        ),
+    );
+    let r = &p.rivers;
+    row("3 Rivers", "field wavelength", format!("{} m", r.scale_m));
+    row(
+        "3 Rivers",
+        "channel and bank half-width (noise units)",
+        format!("{}, {}", r.width, r.bank),
+    );
+    row("3 Rivers", "depth", format!("{} m", r.depth_m));
+    let b = &p.biomes;
+    row(
+        "4 Biomes",
+        "temperature, moisture wavelengths",
+        format!("{} m, {} m", b.temperature_scale_m, b.moisture_scale_m),
+    );
+    row(
+        "4 Biomes",
+        "rocky hills from (temperature − moisture)",
+        format!("{} to {}", b.hills_from, b.hills_full),
+    );
+    let sf = &p.surface;
+    row(
+        "Surface",
+        "grass, dirt below",
+        format!("{} m, to {} m", sf.grass_depth_m, sf.dirt_depth_m),
+    );
+    row(
+        "Surface",
+        "beach within, rock on hill slopes over",
+        format!("{} m of sea level, {}", sf.beach_m, sf.rock_slope),
+    );
+    let o = &p.ores;
+    row(
+        "5 Ores",
+        "below, vein wavelength, threshold",
+        format!("{} m, {} m, {}", o.min_depth_m, o.scale_m, o.vein_threshold),
+    );
+    let kinds: Vec<String> = o
+        .kinds
+        .iter()
+        .map(|k| format!("{:?} {:.0}%", k.material, k.share * 100.0))
+        .collect();
+    row(
+        "5 Ores",
+        "kinds (selector wavelength)",
+        format!("{} ({} m)", kinds.join(", "), o.kinds_scale_m),
+    );
+    let tw = &p.town;
+    row(
+        "6 Dead Town",
+        "flat radius, blend",
+        format!("{} m, {} m", tw.radius_m, tw.blend_m),
+    );
+    row(
+        "6 Dead Town",
+        "road grid",
+        format!(
+            "{} lines every {} m, {} m wide, asphalt {} m deep",
+            tw.roads, tw.block_m, tw.road_width_m, tw.asphalt_depth_m
+        ),
+    );
+    row(
+        "6 Dead Town",
+        "houses, wrecks",
+        format!("{} to {}, {}", tw.houses_min, tw.houses_max, tw.wrecks),
+    );
+    let st = &p.settlement;
+    row(
+        "Settlement",
+        "distance, pad",
+        format!("{} m, {} m radius", st.distance_m, st.pad_radius_m),
+    );
+    row(
+        "Settlement",
+        "dirt road width, blend",
+        format!("{} m, {} m", st.road_width_m, st.road_blend_m),
+    );
+    row(
+        "Settlement",
+        "ford: where, depth, width",
+        format!(
+            "{:.0}% along, {} m, {} m",
+            st.ford_at * 100.0,
+            st.ford_depth_m,
+            st.ford_width_m
+        ),
+    );
+    row(
+        "Settlement",
+        "clear of mountains and wild rivers",
+        format!(
+            "{} m to {} m from the route",
+            st.clear_inner_m, st.clear_outer_m
+        ),
+    );
+
+    let mut pf = String::from(BANNER);
+    pf.push_str("<!-- Source: data/prefabs/*.ron -->\n\n| Prefab | Pieces | Breakable | Mass (t) | Salvage | Art |\n| --- | --- | --- | --- | --- | --- |\n");
+    for d in fate_world::prefab::library() {
+        let breakable = d
+            .pieces
+            .iter()
+            .filter(|p| p.break_impulse.is_some())
+            .count();
+        let mass: f32 = d.pieces.iter().map(|p| p.mass).sum();
+        let _ = writeln!(
+            pf,
+            "| `{}` | {} | {} | {:.1} | {} | `{}` |",
+            d.id,
+            d.pieces.len(),
+            breakable,
+            mass / 1000.0,
+            d.salvage
+                .as_deref()
+                .map_or("no".to_string(), |s| format!("`{s}`")),
+            d.mesh
+        );
+    }
+    vec![
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/worldgen.md"),
+            contents: t,
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/prefabs.md"),
+            contents: pf,
+        },
+    ]
+}
+
 /// Generates every reference snippet from the data files under `root`.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let data_err = |path: &str, e: crate::asset_check::AssetError| DocsGenError::Data {
@@ -536,6 +708,14 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         }
     })?;
     files.push(render_terrain_edits(&edits));
+    let rel = "data/worldgen.ron";
+    let wg = fate_world::worldgen::WorldgenParams::parse(&read(root, rel)?).map_err(|message| {
+        DocsGenError::Data {
+            path: root.join(rel),
+            message,
+        }
+    })?;
+    files.extend(render_worldgen(&wg));
     files.extend(crate::parts_gen::generate(root)?);
     files.extend(crate::render_gen::generate(root)?);
     Ok(files)

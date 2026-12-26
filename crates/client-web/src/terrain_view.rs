@@ -10,10 +10,10 @@
 use std::collections::BTreeMap;
 
 use fate_core::{Mat4, Vec3, WorldPos};
-use fate_render::{Frame, MeshData, MeshId, Renderer};
+use fate_render::{Frame, MaterialDesc, MaterialId, MeshData, MeshId, Renderer};
 use fate_world::mesh_queue::MeshQueue;
-use fate_world::source::TestTerrain;
 use fate_world::voxel::I64Vec3;
+use fate_world::worldgen::Generator;
 use fate_world::{
     ChunkCoord, ChunkEvent, Edit, EditOp, Material, Residency, ResidencyConfig, WorldData,
 };
@@ -151,7 +151,11 @@ pub struct TerrainView {
     residency: Residency,
     meshes: ChunkMeshes,
     focus: WorldPos,
-    terrain: TestTerrain,
+    terrain: Generator,
+    /// Prefab pieces as boxes: mesh, material, transform relative to the focus chunk.
+    prefabs: Vec<(MeshId, MaterialId, Mat4)>,
+    /// Whether [`TerrainView::prime`] uploads the generator's prefabs.
+    show_prefabs: bool,
     /// Edits waiting for their chunks' meshes: (chunks, start ms, frame).
     waiting: Vec<PendingEdit>,
     dig: Option<u64>,
@@ -161,40 +165,58 @@ pub struct TerrainView {
 }
 
 impl TerrainView {
-    /// The test terrain for `seed`, with residency rings scaled to `rings`
-    /// (metres for LOD 0, 1, 2). `tint_lod` colours chunks by LOD; `dig`
-    /// digs a trench, one shovel every that many frames.
-    pub fn new(seed: u64, rings: [f32; 3], tint_lod: bool, dig: Option<u64>) -> Self {
-        let terrain = TestTerrain::new(seed);
-        let mut world = WorldData::new(seed, Box::new(terrain));
+    /// Where the showcase edits are (a crater, a trench and a rock pile), on
+    /// open ground east of the Dead Town.
+    pub const SHOWCASE: (f32, f32) = (230.0, 40.0);
+
+    /// The generated world for `seed`, around `(x, z)`, with residency rings
+    /// scaled to `rings` (metres for LOD 0, 1, 2). `tint_lod` colours chunks
+    /// by LOD; `dig` digs a trench in the town, one shovel every that many
+    /// frames.
+    pub fn new(
+        seed: u64,
+        at: (f32, f32),
+        rings: [f32; 3],
+        tint_lod: bool,
+        dig: Option<u64>,
+    ) -> Self {
+        let terrain = Generator::new(seed);
+        let mut world = WorldData::new(seed, Box::new(terrain.clone()));
         let mut residency = Residency::new(ResidencyConfig {
             rings,
             loads_per_update: usize::MAX,
             ..Default::default()
         });
-        let focus = WorldPos::default();
+        let focus = WorldPos::new(
+            I64Vec3::ZERO,
+            Vec3::new(at.0, terrain.column(at.0, at.1).height, at.1),
+        );
         residency.update(&mut world, focus);
-        let at = |x: f32, z: f32, dy: f32| {
-            WorldPos::new(I64Vec3::ZERO, Vec3::new(x, terrain.height(x, z) + dy, z))
+        let ground = |x: f32, z: f32, dy: f32| {
+            WorldPos::new(
+                I64Vec3::ZERO,
+                Vec3::new(x, terrain.column(x, z).height + dy, z),
+            )
         };
         // A crater, a trench of shovel digs, and a rock pile, as in FATE-26.
+        let (ex, ez) = Self::SHOWCASE;
         world.apply(&Edit::sphere(
-            at(-18.0, 10.0, 0.5),
+            ground(ex - 18.0, ez + 10.0, 0.5),
             5.0,
             EditOp::Remove,
             Material::Air,
         ));
         for k in 0..14 {
-            let x = 6.0 + k as f32 * 1.2;
+            let x = ex + 6.0 + k as f32 * 1.2;
             world.apply(&Edit::sphere(
-                at(x, 14.0, 0.0),
+                ground(x, ez + 14.0, 0.0),
                 1.0,
                 EditOp::Remove,
                 Material::Air,
             ));
         }
         world.apply(&Edit::sphere(
-            at(-6.0, 22.0, 0.0),
+            ground(ex - 6.0, ez + 22.0, 0.0),
             3.0,
             EditOp::Add,
             Material::Rock,
@@ -208,6 +230,8 @@ impl TerrainView {
             meshes,
             focus,
             terrain,
+            prefabs: Vec::new(),
+            show_prefabs: true,
             waiting: Vec::new(),
             dig,
             frame: 0,
@@ -215,15 +239,59 @@ impl TerrainView {
         }
     }
 
-    /// Ground height of the test terrain at `(x, z)`, metres.
+    /// Turns drawing the generator's prefabs (the Dead Town's buildings and
+    /// wrecks) on or off; call before [`TerrainView::prime`].
+    pub fn set_prefabs(&mut self, on: bool) {
+        self.show_prefabs = on;
+    }
+
+    /// Ground height at `(x, z)`, metres.
     pub fn height(&self, x: f32, z: f32) -> f32 {
-        self.terrain.height(x, z)
+        self.ground(x, z)
+    }
+
+    /// Ground height at `(x, z)`.
+    pub fn ground(&self, x: f32, z: f32) -> f32 {
+        self.terrain.column(x, z).height
+    }
+
+    /// The focus chunk's minimum corner, which the view's metres are relative to.
+    pub fn origin_offset(&self) -> Vec3 {
+        self.focus.chunk.as_vec3() * fate_core::CHUNK_SIZE
     }
 
     /// Meshes everything queued before the first frame, so screenshots and
     /// the first view are complete.
     pub fn prime(&mut self, r: &mut Renderer) {
         self.meshes.prime(r, &self.world, self.focus);
+        // The generator's prefab placements, as boxes until the art arrives.
+        let mut mats: BTreeMap<[u32; 3], MaterialId> = BTreeMap::new();
+        let placements = if self.show_prefabs {
+            self.terrain.placements()
+        } else {
+            &[]
+        };
+        for pl in placements {
+            let Some(def) = fate_world::prefab::get(&pl.prefab_id) else {
+                continue;
+            };
+            let base =
+                (pl.pos.chunk - self.focus.chunk).as_vec3() * fate_core::CHUNK_SIZE + pl.pos.local;
+            let at = Mat4::from_rotation_translation(pl.rot, base);
+            for piece in &def.pieces {
+                let (cr, cg, cb) = piece.colour;
+                let key = [cr.to_bits(), cg.to_bits(), cb.to_bits()];
+                let mat = *mats.entry(key).or_insert_with(|| {
+                    r.upload_material(&MaterialDesc {
+                        roughness: 0.85,
+                        ..MaterialDesc::solid([cr, cg, cb])
+                    })
+                });
+                let mesh = r.upload_mesh(&MeshData::cuboid(piece.half));
+                self.prefabs
+                    .push((mesh, mat, at * Mat4::from_translation(piece.offset)));
+            }
+        }
     }
 
     /// One frame: edits, residency, jobs, uploads, then draw calls into `f`.
@@ -237,7 +305,7 @@ impl TerrainView {
                 -10.0 + (k * 0.9) % 40.0,
                 2.0 + (k * 0.9 / 40.0).floor() * 3.0,
             );
-            let p = WorldPos::new(I64Vec3::ZERO, Vec3::new(x, self.terrain.height(x, z), z));
+            let p = WorldPos::new(I64Vec3::ZERO, Vec3::new(x, self.ground(x, z), z));
             let dirty = self
                 .world
                 .apply(&Edit::sphere(p, 1.0, EditOp::Remove, Material::Air));
@@ -274,6 +342,9 @@ impl TerrainView {
             .draw(f, self.residency.wanted().iter(), self.focus.chunk, |_| {
                 false
             });
+        for (mesh, mat, m) in &self.prefabs {
+            f.draw(*mesh, *mat, *m);
+        }
     }
 
     /// A status line for the overlay.

@@ -34,6 +34,14 @@ mesh_lod0_wasm_ms = 2.5
 # step time over the same drive without digging.
 collider_ms_max = 1.5
 dig_spike_p99_ms = 4.0
+# The same run paced at 16.7 ms per tick (`dig_bench --realtime`): the largest
+# wait for collider jobs started the tick before. Near 0 at real time.
+collider_wait_realtime_ms = 1.0
+# World generation (06b §7, FATE-28), from
+# `cargo run --release -p fate-world --example worldgen_bench`: the median
+# LOD 0 chunk on one thread, and the 512 m spawn region on the job pool.
+gen_chunk_ms = 2.0
+spawn_region_s = 3.0
 
 [web]
 # Browser client, gzip -9 of the wasm-bindgen output. scripts/ci/wasm-size.sh
