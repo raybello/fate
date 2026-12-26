@@ -37,4 +37,4 @@ These follow conventions page 05:
 ## Contents
 
 - `source/source_engine_vehicles.glb`: 17 textured vehicles, CC-BY-4.0, by
-  Leafia dev. Prototype art; see `CREDITS.md`.
+  Leafia dev. Cleared with attribution; see `CREDITS.md`.

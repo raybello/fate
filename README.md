@@ -1,5 +1,7 @@
 # Fate
 
+[![CI](https://github.com/raybello/fate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/raybello/fate/actions/workflows/ci.yml)
+
 Fate is an open-world game about building, driving and wrecking alien vehicles,
 written in Rust. One codebase compiles to WebAssembly for browsers and natively
 for Windows, macOS, Linux and dedicated servers.
@@ -16,7 +18,8 @@ cargo wasm                         # browser client, wasm-release profile
 cargo run -p fate-client-native    # native client
 ```
 
-See [docs/guides/building.md](docs/guides/building.md) for the full guide.
+See [docs/guides/building.md](docs/guides/building.md) for the full guide and
+[docs/guides/ci.md](docs/guides/ci.md) for what CI checks.
 
 ## Layout
 
