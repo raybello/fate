@@ -9,6 +9,7 @@ file with a release build of `fate-sim-run` and diffs the hashes.
 | --- | --- | --- | --- |
 | `smoke_drop` | `smoke.drop` | 1 | 600 |
 | `smoke_pickup1` | `smoke.pickup1` | 1 | 1200 |
+| `test_longdrive` | `test.longdrive` | 1 | 4800 (two floating-origin shifts; the full 20 km runs in `cargo test -p fate-game --test longdrive`) |
 | `bench_vehicles30` | `bench.vehicles30` | 1 | 600 (the full 3,600 ticks run in the `physics-bench` job) |
 
 **A changed hash fails CI and needs the owner's review.** If the change is

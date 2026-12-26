@@ -1,5 +1,7 @@
 [workspace]
 members = ["crates/*"]
+# Standalone benchmark (FATE-19): builds rapier3d-f64, kept out of the default build and CI.
+exclude = ["crates/bench-f64"]
 resolver = "3"
 
 [workspace.package]

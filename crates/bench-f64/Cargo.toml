@@ -1,0 +1,24 @@
+# Standalone on purpose: excluded from the workspace (root Cargo.toml) so the
+# required CI never builds rapier3d-f64. Run it with
+#   cargo run --release --manifest-path crates/bench-f64/Cargo.toml --example compare
+[package]
+name = "fate-bench-f64"
+description = "FATE-19: bench.vehicles30 on rapier3d-f64, for the large-world precision study."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace]
+
+[dependencies]
+fate-sim = { path = "../sim" }
+fate-core = { path = "../core" }
+glam = { version = "0.33", features = ["serde", "libm"] }
+serde = { version = "1", features = ["derive"] }
+bincode = { version = "2", features = ["serde"] }
+rapier3d = { package = "rapier3d-f64", version = "=0.36.1", default-features = false, features = ["dim3", "f64", "std", "enhanced-determinism", "serde-serialize"] }
+
+[profile.release]
+lto = "thin"

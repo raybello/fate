@@ -146,6 +146,7 @@ nav:
       - 0001 Technical conventions: adr/0001-technical-conventions.md
       - 0002 Physics engine: adr/0002-physics-engine.md
       - 0003 Web threads and SIMD: adr/0003-web-threads.md
+      - 0004 Large-world precision: adr/0004-large-world-precision.md
   - Guides:
       - Building: guides/building.md
       - Running: guides/running.md

@@ -158,6 +158,22 @@ release build on an M-series Mac, one frame that runs one tick measures about
 0.006 ms. The `empty_run_frame_is_cheap` test keeps a loose 1 ms guard so it
 stays reliable on shared CI runners.
 
+## Large-world coordinates
+
+`fate_core::origin` (FATE-19, [ADR 0004](../adr/0004-large-world-precision.md)) defines how
+positions far from the start are represented:
+
+| Item | Meaning |
+| --- | --- |
+| `CHUNK_SIZE` | 16 m: 32 voxels of 0.5 m |
+| `WorldOrigin(IVec3)` | where the f32 simulation origin sits, in chunks |
+| `FloatingOrigin { threshold }` | shift when the focus is more than 1,024 m out. `shift_for(focus)` rounds each axis to whole chunks |
+| `chunk_offset(chunks)` | a shift in metres; exact, because whole 16 m chunks are representable in f32 |
+| `WorldPos { chunk: I64Vec3, local: Vec3 }` | absolute position for saves and the network: i64 chunks plus an f32 offset in `[0, 16)` |
+
+The system that applies shifts lives in `fate-game`
+([floating origin](game.md#floating-origin)), because it needs the physics world.
+
 ## Jobs
 
 `fate_core::jobs` (FATE-18) is the one way game code reaches other threads:

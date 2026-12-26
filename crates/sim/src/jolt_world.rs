@@ -800,6 +800,24 @@ impl PhysicsWorld for JoltWorld {
         }
     }
 
+    fn shift_origin(&mut self, offset: Vec3) {
+        for i in 0..self.bodies.len() {
+            let Some(slot) = self.bodies[i].as_mut() else {
+                continue;
+            };
+            if slot.id.is_none() {
+                // Not created yet: move its description.
+                slot.desc.pos -= offset;
+                continue;
+            }
+            let id = slot.id.clone().expect("created body");
+            let w = self.world.as_ref().expect("world");
+            let (p, r) = w.pose(&id);
+            w.set_pose(&id, a3(v3(p) - offset), r, Activation::DontActivate)
+                .expect("shift pose");
+        }
+    }
+
     fn step(&mut self, cfg: &StepConfig, events: &mut Vec<PhysicsEvent>) {
         self.flush();
         if self.gravity != cfg.gravity {

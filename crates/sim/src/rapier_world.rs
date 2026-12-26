@@ -673,6 +673,24 @@ impl PhysicsWorld for RapierWorld {
         }
     }
 
+    fn shift_origin(&mut self, offset: Vec3) {
+        for slot in self.t.bodies.iter().flatten() {
+            let rb = &mut self.w.bodies[slot.rb];
+            let p = *rb.position();
+            let moved = r::Pose::from_parts(p.translation - offset, p.rotation);
+            if rb.is_kinematic() {
+                let n = *rb.next_position();
+                rb.set_position(moved, false);
+                rb.set_next_kinematic_position(r::Pose::from_parts(
+                    n.translation - offset,
+                    n.rotation,
+                ));
+            } else {
+                rb.set_position(moved, false);
+            }
+        }
+    }
+
     fn step(&mut self, cfg: &StepConfig, events: &mut Vec<PhysicsEvent>) {
         let substeps = cfg.substeps.max(1) as usize;
         let iters = self.opts.solver_iterations.max(1);

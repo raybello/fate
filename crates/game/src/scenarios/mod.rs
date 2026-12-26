@@ -10,10 +10,12 @@ use bevy_ecs::prelude::*;
 use fate_core::{App, CurrentInputs, FixedPreUpdate, InputFrame, Tick};
 
 mod drop;
+mod longdrive;
 mod pickup;
 mod vehicles30;
 
 pub use drop::SmokeDrop;
+pub use longdrive::{LongDrive, LongDriveCar, LongDriveProbe};
 pub use pickup::SmokePickup1;
 pub use vehicles30::BenchVehicles30;
 
@@ -40,10 +42,11 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 3] = [
+    let all: [Factory; 4] = [
         || Box::new(SmokeDrop),
         || Box::new(SmokePickup1::default()),
         || Box::new(BenchVehicles30::default()),
+        || Box::new(LongDrive::default()),
     ];
     all.iter()
         .map(|f| {

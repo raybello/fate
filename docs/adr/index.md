@@ -13,7 +13,7 @@ get an ADR here, linked from their Plane decision item.
 | [0001](0001-technical-conventions.md) | Technical conventions | Accepted |
 | [0002](0002-physics-engine.md) | Physics engine: Rapier ships, Jolt is the fallback (FATE-15) | Accepted |
 | [0003](0003-web-threads.md) | Web threads and SIMD (FATE-18) | Accepted |
-| 0004 | Large-world precision (FATE-19) | Planned |
+| [0004](0004-large-world-precision.md) | Large-world precision: f32 with a floating origin (FATE-19) | Accepted |
 
 To write one, copy [the template](0000-template.md) to `NNNN-short-title.md`
 and add it to the table and to `nav` in `mkdocs.yml`.
