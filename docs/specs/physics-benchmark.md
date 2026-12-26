@@ -93,7 +93,7 @@ Randomness comes from `fate_core::rng::stream(seed, id)` with seed 1: stream
 temporary drive is a velocity motor on each wheel joint:
 
 $$
-\omega_{\text{target}} = -\frac{\text{throttle}\cdot V_{\max}}{r_{\text{wheel}}},\qquad V_{\max} = 15\ \text{m/s},\quad \tau_{\max} = 600\ \text{N·m per wheel}
+\omega_{\text{target}} = -\frac{\text{throttle}\cdot V_{\max}}{r_{\text{wheel}}},\qquad V_{\max} = 15\ \text{m/s},\quad \tau_{\max} = 600\ \text{N}\cdot\text{m per wheel}
 $$
 
 Inputs are quantised to `fate_core::InputFrame` (i8 axes) exactly as replays store them, one frame per pickup. `Scene::script` produces them and `Scene::apply` applies them, so `fate-sim-run --scenario bench.vehicles30`, the example runner and replays all produce the same hashes. Braking sets $\omega_{\text{target}} = 0$ with $\tau_{\max} = 2{,}500$ N·m. Steering is
