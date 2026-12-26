@@ -153,7 +153,11 @@ past two wrecks, scavenges both and digs once.
   `data/crafting.ron`.
 - `fate_game::garage`: `Workbench` entities and the mission-scoped
   `FieldToolkit`, `fit` (part swaps) and `repair_part` on a live vehicle, and
-  `tire_summary` (mean tyre traction and grip, until FATE-33's stats).
+  `stats_of` (the vehicle's FATE-33 stats with current part health).
+- `fate_game::stats` (FATE-33): `compute` turns the parts into the nine 0–100
+  stats, `preview` does it for a definition without a live vehicle,
+  `compare` gives the garage's diff, and a system keeps `StatsOf` on every
+  vehicle current. See [Vehicle stats](../specs/vehicle-stats.md).
 
 `fit` checks everything first: that the vehicle is at a workbench, that each
 item exists and is a part of the same kind as the one at its anchor, and

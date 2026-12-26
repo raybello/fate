@@ -8,7 +8,9 @@
 //! 1. detaches each old part into the inventory as an item with its health;
 //! 2. reassembles the vehicle with the new parts, at the same pose
 //!    ([`fate_sim::vehicle::assemble`] through [`crate::vehicle::spawn_vehicle`]);
-//! 3. recomputes its stats (here, [`TireSummary`] until FATE-33 lands).
+//! 3. recomputes its stats ([`crate::stats`]; the rebuilt vehicle gets a
+//!    fresh [`crate::stats::StatsOf`] on the next tick, and [`stats_of`]
+//!    gives them at once).
 //!
 //! Swaps and repairs happen within `workbench_radius_m` of a [`Workbench`],
 //! or anywhere while the mission-scoped [`FieldToolkit`] is on.
@@ -58,44 +60,34 @@ pub struct SwapReport {
     pub rebuild_ms: f64,
 }
 
-/// Mean tyre stats of a vehicle's fitted tyres, 0 to 100: off-road
-/// traction and asphalt grip. FATE-33 replaces this with the full stat set.
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
-pub struct TireSummary {
-    /// Mean `offroad_traction`.
-    pub traction: f32,
-    /// Mean `asphalt_grip`.
-    pub grip: f32,
-}
-
 /// The part library, parsed once.
 pub fn library() -> &'static PartLibrary {
     static LIB: OnceLock<PartLibrary> = OnceLock::new();
     LIB.get_or_init(|| content::library().expect("embedded part data"))
 }
 
-/// Mean traction and grip of vehicle `v`'s tyres.
-pub fn tire_summary(world: &World, v: usize) -> Option<TireSummary> {
-    let vehicles = world.get_resource::<Vehicles>()?;
-    let a = &vehicles.0.get(v)?.assembly;
-    let lib = library();
-    let stats: Vec<_> = a
-        .wheels
-        .iter()
-        .filter_map(|w| lib.part(&a.parts[w.part].part_id)?.tire().cloned())
-        .collect();
-    if stats.is_empty() {
-        return None;
+/// The definition vehicle entity `e` was last assembled from: its
+/// [`Loadout`], or the embedded definition of its id.
+pub fn loadout_of(world: &World, e: Entity) -> Option<VehicleDef> {
+    if let Some(l) = world.get::<Loadout>(e) {
+        return Some(l.0.clone());
     }
-    let n = stats.len() as f32;
-    Some(TireSummary {
-        traction: stats
-            .iter()
-            .map(|s| f32::from(s.offroad_traction))
-            .sum::<f32>()
-            / n,
-        grip: stats.iter().map(|s| f32::from(s.asphalt_grip)).sum::<f32>() / n,
-    })
+    content::vehicle(&world.get::<Vehicle>(e)?.id).ok()
+}
+
+/// Vehicle `v`'s current stats ([`crate::stats::compute`]), with each
+/// part's current health.
+pub fn stats_of(world: &World, v: usize) -> Option<crate::stats::VehicleStats> {
+    let vehicles = world.get_resource::<Vehicles>()?;
+    let e = vehicles.0.get(v)?;
+    let def = loadout_of(world, e.entity)?;
+    let mut a = e.assembly.clone();
+    for (p, pe) in a.parts.iter_mut().zip(&e.parts) {
+        if let Some(h) = world.get::<PartHealth>(*pe) {
+            p.health = h.current;
+        }
+    }
+    Some(crate::stats::compute(&def, &a, library()))
 }
 
 /// Whether vehicle `v` may be worked on: within the workbench radius of a

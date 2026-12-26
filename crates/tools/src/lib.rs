@@ -17,6 +17,7 @@ pub mod perf;
 pub mod render_gen;
 pub mod replay;
 pub mod runner;
+pub mod stats_gen;
 pub mod ui_gen;
 pub mod vfx_gen;
 

@@ -32,11 +32,11 @@ fn crafted_all_terrain_tyres_raise_traction_and_lower_grip() {
         Some(510),
         "8 s after the craft started at tick 30"
     );
-    // Street (traction 40, grip 75) → all-terrain (65, 65).
-    assert!(p.after.traction > p.before.traction, "{p:?}");
-    assert!(p.after.grip < p.before.grip, "{p:?}");
-    assert_eq!((p.before.traction, p.before.grip), (40.0, 75.0));
-    assert_eq!((p.after.traction, p.after.grip), (65.0, 65.0));
+    // Street → all-terrain: the parts table has grip 75 → 65 (−10) and
+    // traction 40 → 65 (+25); the stats move the same way, by similar sizes.
+    let d = fate_game::stats::compare(&p.before, &p.after);
+    assert!((-20.0..=-3.0).contains(&d.grip), "{d:?}");
+    assert!((10.0..=40.0).contains(&d.traction), "{d:?}");
     // The street tyres went back to the inventory at full health.
     assert_eq!(p.removed.len(), 4);
     assert!(
@@ -128,9 +128,13 @@ fn swaps_need_the_workbench_or_the_field_toolkit() {
     app.world.insert_resource(FieldToolkit(true));
     let rep = garage::fit(&mut app.world, 0, &swaps).expect("field swap");
     assert_eq!(rep.removed.len(), 4);
-    assert_eq!(
-        garage::tire_summary(&app.world, 0).map(|s| s.grip),
-        Some(75.0)
+    // Back on street tyres: grip is up and traction down again.
+    let on_all_terrain = app.world.resource::<CraftProbe>().after;
+    let back = garage::stats_of(&app.world, 0).expect("stats");
+    assert!(back.grip.score > on_all_terrain.grip.score, "{back:?}");
+    assert!(
+        back.traction.score < on_all_terrain.traction.score,
+        "{back:?}"
     );
     // A tyre cannot go where a door goes.
     let tyre = app.world.resource::<Inventory>().items[0].instance_id;

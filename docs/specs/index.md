@@ -14,6 +14,7 @@ listed at the top of the page so the lead can update Plane.
 | [Power cell](power-cell.md) | FATE-24 | Energy drain, limp mode at 35% power |
 | [Part data format](part-data-format.md) | 06b §1, FATE-22 | `data/parts` and `data/vehicles` formats, assembly rules, `detach`, `test.assembly` |
 | [Asset pipeline](asset-pipeline.md) | 06b §13, FATE-95 | Pack inventory, splitting the pickup into parts, hulls, anchors, `asset-check` and budgets |
+| [Vehicle stats](vehicle-stats.md) | 06b §12, FATE-33 | The nine 0–100 stats from parts: estimators, constants, a worked example and every vehicle's stats |
 | [Recipes](recipes.md) | 06b §15, FATE-35 | Recipe format, workbench crafting, part swaps in the garage, repair costs |
 | [Item model](item-model.md) | 06b §14, FATE-34 | Materials, items and perk shapes, the inventory, salvage loot rolls, the yield guard and saves |
 | [Vehicle assets](vehicle-assets.md) | FATE-108 | Splitting all 16 other pack meshes: config-driven `split_vehicle.py`, axles, panels, hulls, anchors, hitch and kingpin |
