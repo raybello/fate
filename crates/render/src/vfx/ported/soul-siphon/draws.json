@@ -97,6 +97,7 @@
       "name": "utility-body",
       "render_order": 1,
       "side": 2,
+      "textures": [],
       "transparent": true,
       "uniform_block_size": 304,
       "uniforms": [
@@ -297,6 +298,7 @@
       "name": "utility-detail-particles",
       "render_order": 2,
       "side": 2,
+      "textures": [],
       "transparent": true,
       "uniform_block_size": 240,
       "uniforms": [

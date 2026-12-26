@@ -3,6 +3,7 @@
 //! ```text
 //! fate-tools docs-gen [--check] [--root <repo>]
 //! fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]
+//! fate-tools vfx-capture <id>... | --all   (needs a GPU; runs fate-client-native)
 //! fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file.wasm>]
 //!            [--docs-build-s <s>] [--baseline <perf-result.json>] [--out <perf-result.json>]
 //! ```
@@ -13,7 +14,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -31,6 +32,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("docs-gen") => {}
         Some("perf-check") => return perf_check(it.collect()),
         Some("asset-check") => return asset_check_cmd(it.collect()),
+        Some("vfx-capture") => return vfx_capture(it.collect()),
         Some("--version") => {
             println!("{}", fate_tools::version());
             return Ok(ExitCode::SUCCESS);
@@ -227,4 +229,62 @@ fn gzip_len(bytes: &[u8]) -> Result<usize> {
         .map_err(|_| anyhow::anyhow!("gzip writer panicked"))??;
     anyhow::ensure!(out.status.success(), "gzip failed");
     Ok(out.stdout.len())
+}
+
+/// `vfx-capture`: renders each effect's catalogue GIF, still and GPU cost
+/// with `fate-client-native --vfx-capture` (this crate never links the
+/// renderer), then stamps the capture with its source hash.
+fn vfx_capture(args: Vec<String>) -> Result<ExitCode> {
+    use fate_tools::vfx_gen;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let presets = vfx_gen::presets(&root)?;
+    let ids: Vec<String> = if args.iter().any(|a| a == "--all") {
+        presets.iter().map(|p| p.id.clone()).collect()
+    } else if args.is_empty() {
+        bail!("{USAGE}")
+    } else {
+        args
+    };
+    let exe = std::env::current_exe()?;
+    let dir = exe.parent().context("no binary dir")?;
+    let client = dir.join(format!(
+        "fate-client-native{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    let release = dir.ends_with("release");
+    let mut build = std::process::Command::new(env!("CARGO"));
+    build
+        .current_dir(&root)
+        .args(["build", "-p", "fate-client-native"]);
+    if release {
+        build.arg("--release");
+    }
+    if !build.status()?.success() {
+        bail!("building fate-client-native failed");
+    }
+    let out = root.join(vfx_gen::ASSETS);
+    for id in &ids {
+        let p = presets
+            .iter()
+            .find(|p| &p.id == id)
+            .with_context(|| format!("no data/vfx/{id}.ron"))?;
+        let ok = std::process::Command::new(&client)
+            .current_dir(&root)
+            .args(["--vfx-capture", id, "--out"])
+            .arg(&out)
+            .status()?
+            .success();
+        if !ok {
+            bail!("capturing {id} failed");
+        }
+        let path = out.join(format!("{id}.json"));
+        let mut v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+        v["source_hash"] = vfx_gen::source_hash(&root, p)?.into();
+        std::fs::write(&path, serde_json::to_string_pretty(&v)? + "\n")?;
+    }
+    println!(
+        "vfx-capture: {} captured; now run `fate-tools docs-gen`",
+        ids.len()
+    );
+    Ok(ExitCode::SUCCESS)
 }

@@ -11,8 +11,6 @@ use fate_render::{MaterialDesc, MaterialId, MeshData, MeshId, OrbitCamera, Rende
 pub struct VfxView {
     /// The effect manager.
     pub manager: VfxManager,
-    /// Fate id.
-    pub id: String,
     handle: Option<VfxHandle>,
     /// Seconds since the current cycle began.
     pub cycle_t: f32,
@@ -45,16 +43,26 @@ impl VfxView {
                 ..MaterialDesc::solid([0.08, 0.085, 0.10])
             }),
         );
-        let cam = OrbitCamera {
-            target: Vec3::new(0.0, 1.3 * p.scale, 0.0),
-            yaw: 0.55,
-            pitch: 0.22,
-            distance: 7.5 * p.scale,
+        let cam = if id == "meteor-strike" {
+            // The meteor falls from 34 library units up and the blast spans
+            // about 40 across: frame the whole fall and crater.
+            OrbitCamera {
+                target: Vec3::new(-1.0, 3.2, 0.0),
+                yaw: 0.55,
+                pitch: 0.16,
+                distance: 17.0,
+            }
+        } else {
+            OrbitCamera {
+                target: Vec3::new(0.0, 1.3 * p.scale, 0.0),
+                yaw: 0.55,
+                pitch: 0.22,
+                distance: 7.5 * p.scale,
+            }
         };
         Some((
             Self {
                 manager,
-                id: id.to_string(),
                 handle: Some(handle),
                 cycle_t: 0.0,
                 loop_for: 2.5,

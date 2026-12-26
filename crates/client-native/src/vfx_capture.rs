@@ -4,8 +4,8 @@
 //! - `<out>/<id>.gif`: the looping animation (start, loop, stop, end),
 //!   480 × 270 at 20 fps;
 //! - `<out>/<id>.png`: a 960 × 540 still at the middle of the loop;
-//! - `<out>/<id>.json`: GPU cost per instance at 1920 × 1080, measured with
-//!   timestamp queries as the effect's frames minus an empty scene's.
+//! - `<out>/<id>.json`: GPU cost per instance at 1920 × 1080: GPU
+//!   throughput with the effect minus without it.
 //!
 //! Every frame advances a fixed step, so captures are reproducible.
 
@@ -72,7 +72,13 @@ pub fn run(id: &str, out: &Path) -> Result<()> {
     let mut r = renderer(960, 540)?;
     let mut d = scene(&mut r, id)?;
     let p = fate_render::vfx::preset(id).context("unknown preset")?;
-    let at = p.start + (cycle - p.end - p.start).max(0.0) * 0.5;
+    // The middle of the loop; for impact-frame, mid-sequence (it fires at
+    // 0.15 s over the explosion).
+    let at = if id == "impact-frame" {
+        0.27
+    } else {
+        p.start + (cycle - p.end - p.start).max(0.0) * 0.5
+    };
     let steps = (at * 60.0).round() as u32;
     for _ in 0..steps {
         let f = d.frame(&mut r, fate_core::DT_F64, "");
@@ -82,36 +88,53 @@ pub fn run(id: &str, out: &Path) -> Result<()> {
     let img = r.capture(f);
     crate::save_png(&out.join(format!("{id}.png")), &img)?;
 
-    // GPU cost at 1080p: the scene with the effect minus without, sampled
-    // across the cycle.
+    // GPU cost at 1080p: GPU throughput with and without the effect. At 8
+    // points across the cycle, the same frame is rendered 40 times and the
+    // GPU drained; the cost is the wall-time difference per frame, median
+    // across the points. Tile GPUs overlap passes, so this is steadier than
+    // timestamp spans.
     let mut r = renderer(1920, 1080)?;
-    let timing = r.gpu_timing();
     let mut d = scene(&mut r, id)?;
-    let mut with = Vec::new();
-    let mut empty = Vec::new();
-    let n = (cycle * 30.0) as u32;
-    for i in 0..n {
-        let f = d.frame(&mut r, 1.0 / 30.0, "");
-        let _ = r.capture(f);
-        if i > 2 {
-            with.push(r.stats().gpu_total_ms().unwrap_or(0.0));
-        }
-    }
     let mut base = scene(&mut r, id)?;
     if let Some(v) = base.vfx_view.as_mut() {
         v.clear();
     }
-    for i in 0..n.min(60) {
-        let f = base.frame(&mut r, 1.0 / 30.0, "");
-        let _ = r.capture(f);
-        if i > 2 {
-            empty.push(r.stats().gpu_total_ms().unwrap_or(0.0));
+    const REPS: u32 = 40;
+    let time = |r: &mut Renderer, demo: &mut Demo| {
+        r.wait_idle();
+        let t0 = std::time::Instant::now();
+        for _ in 0..REPS {
+            let f = demo.frame(r, 0.0, "");
+            r.render_offscreen(f);
         }
+        r.wait_idle();
+        t0.elapsed().as_secs_f64() * 1e3 / f64::from(REPS)
+    };
+    // Warm up pipelines and textures.
+    let _ = time(&mut r, &mut d);
+    let _ = time(&mut r, &mut base);
+    let mut diffs = Vec::new();
+    let points = 8;
+    let step = cycle / points as f32;
+    for k in 0..points {
+        let dt = f64::from(if k == 0 { step * 0.5 } else { step });
+        let f = d.frame(&mut r, dt, "");
+        r.render_offscreen(f);
+        let f = base.frame(&mut r, dt, "");
+        r.render_offscreen(f);
+        // Other work on the machine only ever adds time: keep the best of 3.
+        let with = (0..3)
+            .map(|_| time(&mut r, &mut d))
+            .fold(f64::MAX, f64::min);
+        let without = (0..3)
+            .map(|_| time(&mut r, &mut base))
+            .fold(f64::MAX, f64::min);
+        diffs.push((with - without) as f32);
     }
-    let (wm, wp) = stats(with);
-    let (em, _) = stats(empty);
+    let (wm, wp) = stats(diffs);
+    let em = 0.0;
     let json = format!(
-        "{{\n  \"id\": \"{id}\",\n  \"gpu_timing\": {timing},\n  \"gpu_ms_median\": {:.3},\n  \"gpu_ms_p95\": {:.3},\n  \"gif_frames\": {frames},\n  \"gif_fps\": {GIF_FPS},\n  \"cycle_s\": {cycle:.2}\n}}\n",
+        "{{\n  \"id\": \"{id}\",\n  \"gpu_method\": \"throughput\",\n  \"gpu_ms_median\": {:.3},\n  \"gpu_ms_p95\": {:.3},\n  \"gif_frames\": {frames},\n  \"gif_fps\": {GIF_FPS},\n  \"cycle_s\": {cycle:.2}\n}}\n",
         (wm - em).max(0.0),
         (wp - em).max(0.0)
     );

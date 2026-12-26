@@ -1148,6 +1148,37 @@ impl Renderer {
         }
     }
 
+    /// Renders the frame offscreen and submits it, with no read-back (for
+    /// throughput measurements); native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn render_offscreen(&mut self, f: Frame) {
+        let (w, h) = self.size();
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("offscreen"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let cmd = self.encode(&f, &view);
+        self.queue.submit([cmd]);
+    }
+
+    /// Blocks until the GPU has finished everything submitted; native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn wait_idle(&self) {
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+    }
+
     /// Renders the frame into an offscreen image instead of the surface and
     /// reads it back. Blocks until the GPU is done (and fills this frame's
     /// GPU times); native only.

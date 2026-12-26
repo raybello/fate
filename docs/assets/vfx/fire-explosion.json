@@ -1,0 +1,10 @@
+{
+  "cycle_s": 2.8,
+  "gif_fps": 20,
+  "gif_frames": 56,
+  "gpu_method": "throughput",
+  "gpu_ms_median": 0.288,
+  "gpu_ms_p95": 0.567,
+  "id": "fire-explosion",
+  "source_hash": "fe1b9edc302ba009"
+}

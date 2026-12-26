@@ -1,0 +1,1009 @@
+# VFX runtime
+
+!!! abstract "Status: Phase 1 VFX runtime and first effect set (FATE-105)"
+    `fate_render::vfx` runs effects ported from the
+    [00GameDevs VFX Library](https://github.com/00vchannel/00GameDevs-VFX-Library)
+    (MIT), the library the owner chose. Twelve effects ship: smoke-puff,
+    smoke-column, steam-jet, energy-burst, fire-explosion, shockwave,
+    dust-devil, astral-gate, energy-vortex, soul-siphon, meteor-strike and
+    impact-frame. Each is recoloured to Fate's alien-tech palette and has a
+    catalogue entry: [VFX catalogue](../reference/vfx.md).
+
+??? warning "Differences from Plane (FATE-105, page 09)"
+    - **Shaders are translated, not hand-written.** `tools/vfx-port` dumps
+      each library draw (Three.js `ShaderMaterial`: GLSL, geometry, blend
+      state and starting uniforms) by running the library in Node. It rewrites
+      the GLSL as GLSL 4.50 and translates it to WGSL with naga. The shaders
+      are the library's own maths, with its MIT and Three.js notices.
+      Geometry the library builds in JavaScript is exported into
+      `assets/vfx/<id>.vfxgeo`. The library's lifecycle code is ported to Rust
+      by hand ([`LegacyEffect`](#lifecycle)), as are meteor-strike's
+      choreography and textures and impact-frame's sequence.
+    - **No CPU particle fallback is needed.** The library computes every
+      particle in its vertex shader from a per-instance seed and the time.
+      The same pipelines run on WebGPU, Metal, Vulkan, DX12 and WebGL2, with
+      no per-particle CPU work. The renderer's own particle pools (FATE-30)
+      keep their WebGL2 CPU path.
+    - **Colour.** The library is authored for `SRGBColorSpace` and
+      `NoToneMapping`. Fate draws into its linear HDR target, then applies
+      bloom and ACES, so glows read slightly differently (compare the
+      side-by-sides). Draws that skip three.js's `colorspace_fragment` wrote
+      display values, so their output is decoded from sRGB. meteor-strike's
+      shaders are the only ones that do this.
+    - **impact-frame** runs on the HDR scene before bloom, like the library's
+      pass before `OutputPass`. Its subject mask (`setSubjects`) is not ported:
+      without one, the library falls back to the luminance threshold, and so
+      does this port.
+    - **meteor-strike** is scaled to 0.3 m per library unit for the Mission 1
+      spark fall. Its warm palette is hue-rotated to cyan. Its textures are
+      redrawn at 1024² by a small rasterizer instead of a 2D canvas (the
+      library draws the crater at 2048²). Its scene darkening
+      (`envDarkness`) is computed but not yet applied to the scene lights.
+    - **Density** scales each instanced draw's default count by
+      `density / 0.5`, instead of re-running the library's allocation weights.
+    - **GPU cost** is measured on the dev machine, not in CI: see
+      [budgets](#budgets).
+
+## How a ported effect runs
+
+```mermaid
+flowchart LR
+  subgraph port["tools/vfx-port (offline)"]
+    lib["library effect<br/>(Three.js in Node)"] --> dump["dump.mjs<br/>draws, geometry,<br/>uniforms"]
+    dump --> glsl["GLSL 4.50<br/>(std140 block,<br/>locations)"] --> naga["naga"] --> wgsl["ported/&lt;id&gt;/*.wgsl"]
+    dump --> geo["assets/vfx/&lt;id&gt;.vfxgeo"]
+  end
+  subgraph runtime["fate_render::vfx (every frame)"]
+    ev["VfxEvent<br/>(game, FixedPostUpdate)"] --> mgr["VfxManager<br/>pools, spawn, stop"]
+    mgr --> life["LegacyEffect<br/>phase and life uniforms"]
+    life --> cmds["VfxDrawCmd per draw:<br/>uniform block, instances,<br/>per-instance data"]
+    cmds --> pass["scene pass (HDR, MSAA)<br/>after particles,<br/>library blend modes"]
+  end
+  wgsl --> pass
+  geo --> pass
+```
+
+Each draw is one pipeline: the library's blend mode (normal, additive or
+custom), face culling and depth state, with one vertex buffer per
+attribute. The uniform blocks of all draws in a frame go into one buffer at
+512-byte strides and are bound with dynamic offsets. Draws are sorted the way
+three.js sorts transparent objects: by render order, then back to front.
+
+## Lifecycle
+
+`Vfx` mirrors the library API: `update(dt)`, `finished`, `hit`, `stop`,
+`reset`, `set_endpoints` and `set_direction`. `LegacyEffect` ports the
+shared `legacy.js` lifecycle (`syncLifecycle`, `stop`, `update`, `reset`).
+
+```mermaid
+stateDiagram-v2
+  [*] --> Starting
+  Starting --> Active: t ≥ start
+  Active --> Ending: stop() (loops), or t ≥ duration − end (bursts)
+  Starting --> Ending: stop()
+  Ending --> Finished: fade done (loops), or t ≥ duration (bursts)
+  Finished --> Starting: reset()
+```
+
+The shaders read the phase through life uniforms. For a loop stopped at
+\(t_s\), with \(t_e\) the time since the stop:
+
+$$
+\text{uLifeStart} = \begin{cases}\min(1, t/\text{start}) & \text{before the stop}\\ \min(1, t_s/\text{start}) & \text{after}\end{cases}
+\qquad
+\text{uLifeEnd} = \min\!\left(1, \frac{t_e}{\text{end}}\right)
+$$
+
+For a burst of length \(D\), the fade runs over its last `end` seconds:
+\(\text{uLifeEnd} = \operatorname{clamp}\!\big((t - (D - \text{end}))/\text{end}, 0, 1\big)\).
+
+**Worked example.** energy-burst has \(D = 2.8\) s and end \(= 1.26\) s.
+At \(t = 2.0\) s, \(\text{uLifeEnd} = (2.0 - 1.54)/1.26 = 0.365\), so the
+arcs are a third of the way through their fade. A unit test checks this
+value and a stopped smoke-column against the library's own values.
+
+```vegalite
+{
+ "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+ "width": "container",
+ "height": 180,
+ "data": {
+  "values": [
+   {
+    "t": 0.0,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 0.0
+   },
+   {
+    "t": 0.0,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.0,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 0.0
+   },
+   {
+    "t": 0.0,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.1,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 0.357
+   },
+   {
+    "t": 0.1,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.1,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 0.2
+   },
+   {
+    "t": 0.1,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.2,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 0.714
+   },
+   {
+    "t": 0.2,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.2,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 0.4
+   },
+   {
+    "t": 0.2,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.3,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.3,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.3,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 0.6
+   },
+   {
+    "t": 0.3,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.4,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.4,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.4,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 0.8
+   },
+   {
+    "t": 0.4,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.5,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.5,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.5,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.5,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.6,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.6,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.6,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.6,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.7,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.7,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.7,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.7,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.8,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.8,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.8,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.8,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.9,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.9,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 0.9,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 0.9,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.0,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.0,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.0,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.0,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.1,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.1,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.1,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.1,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.2,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.2,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.2,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.2,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.3,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.3,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.3,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.3,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.4,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.4,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.4,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.4,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.5,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.5,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.5,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.5,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.6,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.6,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.048
+   },
+   {
+    "t": 1.6,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.6,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.7,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.7,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.127
+   },
+   {
+    "t": 1.7,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.7,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.8,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.8,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.206
+   },
+   {
+    "t": 1.8,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.8,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 1.9,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.9,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.286
+   },
+   {
+    "t": 1.9,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 1.9,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 2.0,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.0,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.365
+   },
+   {
+    "t": 2.0,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.0,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 2.1,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.1,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.444
+   },
+   {
+    "t": 2.1,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.1,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 2.2,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.2,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.524
+   },
+   {
+    "t": 2.2,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.2,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 2.3,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.3,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.603
+   },
+   {
+    "t": 2.3,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.3,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 2.4,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.4,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.683
+   },
+   {
+    "t": 2.4,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.4,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0
+   },
+   {
+    "t": 2.5,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.5,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.762
+   },
+   {
+    "t": 2.5,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 2.5,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.0
+   },
+   {
+    "t": 2.6,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.6,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.841
+   },
+   {
+    "t": 2.6,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 2.6,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.083
+   },
+   {
+    "t": 2.7,
+    "effect": "energy-burst",
+    "u": "uLifeStart",
+    "v": 1
+   },
+   {
+    "t": 2.7,
+    "effect": "energy-burst",
+    "u": "uLifeEnd",
+    "v": 0.921
+   },
+   {
+    "t": 2.7,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 2.7,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.167
+   },
+   {
+    "t": 2.8,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 2.8,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.25
+   },
+   {
+    "t": 2.9,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 2.9,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.333
+   },
+   {
+    "t": 3.0,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 3.0,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.417
+   },
+   {
+    "t": 3.1,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 3.1,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.5
+   },
+   {
+    "t": 3.2,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 3.2,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.583
+   },
+   {
+    "t": 3.3,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 3.3,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.667
+   },
+   {
+    "t": 3.4,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 3.4,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.75
+   },
+   {
+    "t": 3.5,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 3.5,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.833
+   },
+   {
+    "t": 3.6,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 3.6,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 0.917
+   },
+   {
+    "t": 3.7,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeStart",
+    "v": 1.0
+   },
+   {
+    "t": 3.7,
+    "effect": "smoke-column (stop at 2.5 s)",
+    "u": "uLifeEnd",
+    "v": 1
+   }
+  ]
+ },
+ "mark": "line",
+ "encoding": {
+  "x": {
+   "field": "t",
+   "type": "quantitative",
+   "title": "effect time (s)"
+  },
+  "y": {
+   "field": "v",
+   "type": "quantitative",
+   "title": "value"
+  },
+  "color": {
+   "field": "u",
+   "type": "nominal",
+   "title": "uniform"
+  },
+  "strokeDash": {
+   "field": "effect",
+   "type": "nominal",
+   "title": "effect"
+  }
+ }
+}
+```
+
+## Events from the game
+
+Sim and game code write [`fate_core::vfx::VfxEvent`](core.md) messages in
+`FixedPostUpdate`: what happened (`VfxKind`), where, the surface normal, an
+intensity from 0 to 1, and optionally the part entity to follow. Nothing in
+the fixed step reads them, so they never change the state hash or golden
+replays. Headless runs cap the unread queue at 4,096 events. Each frame the
+client drains them into its `VfxManager`, which looks the kind up in
+`data/vfx_events.ron`. `VfxKind` is `#[non_exhaustive]`, so later items
+(possession, weapons) can add kinds.
+
+--8<-- "reference/generated/vfx-events.md"
+
+Looping kinds follow their part (`VfxManager::follow`) and stop on
+`VfxKind::Stop` with the same entity, or when the entity despawns
+(`stop_orphans`).
+
+## Pools
+
+Each effect id has at most 8 live instances. Spawning past that replaces the
+oldest. A finished instance stops drawing and keeps its slot, so the next
+spawn of the same effect resets and reuses it instead of allocating.
+GPU resources (pipelines, geometry buffers) are built once per effect and
+shared by all its instances. Particle memory is fixed by the library's seed
+buffers: at most 1,024 particles for any one draw.
+
+## Catalogue captures
+
+`fate-tools vfx-capture <id>` (or `--all`) runs
+`fate-client-native --vfx-capture <id>` headless and writes
+`docs/assets/vfx/<id>.gif` (480 × 270 at 20 fps, the whole lifecycle),
+`<id>.png` (a 960 × 540 still mid-loop) and `<id>.json` (GPU cost). It then
+stamps the JSON with a hash of the preset, the effect's ported shaders and
+its geometry. `fate-tools docs-gen` renders the
+[catalogue](../reference/vfx.md) from `data/vfx/*.ron`. It fails, and with
+it the CI docs check, when any capture is missing or its hash is stale. The
+library-preview images (`<id>-library.png`) come from the library itself,
+rendered with three.js at the same time and camera as the still.
+
+## Budgets
+
+| Budget (FATE-105) | Target | Measured |
+| --- | --- | --- |
+| GPU per instance | ≤ 0.5 ms at 1080p on an M1 | See the [catalogue chart](../reference/vfx.md#gpu-cost). At catalogue framing (the effect fills about a third of a 1080p screen) on a shared M1 Pro, 6 of 12 are under budget: astral-gate, soul-siphon, steam-jet, shockwave, fire-explosion and smoke-puff. impact-frame, dust-devil, smoke-column, meteor-strike, energy-vortex and energy-burst run from 0.54 ms to 1.18 ms. A smaller share of the screen costs proportionally less. The item leaves cost tuning to a later Neon optimisation pass. |
+| Particle memory | bounded by pool size | at most 8 instances per effect, each with fixed seed buffers |
+| wasm size increase | ≤ 1 MB gzip | +0.64 MB gzip: 3.40 MB before, 4.04 MB after (`wasm-release`, no wasm-opt). The effect geometry is 354 KB gzip of that. |
+
+## Browsers
+
+Every effect, in `?scene=vfx.<id>`, in Orca's Chromium pane, at about 2.5 s
+into the scene. No console errors appeared on either backend.
+
+=== "WebGPU"
+
+    ![All effects on WebGPU](../assets/vfx/browser-webgpu.jpg)
+
+=== "WebGL2"
+
+    ![All effects on WebGL2](../assets/vfx/browser-webgl2.jpg)
+
+    `&backend=webgl2`. 58 to 61 fps (the pane caps at 60).
+
+## Tests
+
+- `fate-render` `vfx`:
+    - every ported effect loads, and its geometry matches its vertex inputs;
+    - every preset file is compiled in;
+    - bursts finish on their own and loops need `stop`;
+    - life uniforms match the library's values;
+    - pools cap live instances and recycle finished ones;
+    - events spawn effects and stop attached loops;
+    - draws sort by render order and fill their uniforms;
+    - fire-explosion's parts follow the library's time windows.
+- `fate-render` `vfx::meteor`: the hand port matches the library's own `seek(t)` at six times (world matrices, instance matrices, visibility, scene darkening); the recolour turns fire cyan and leaves smoke; the textures draw rings and cracks.
+- `fate-render` `vfx::impact`: the default sequence runs 400 ms through the library's poses; the three passes share one uniform layout.
+- `fate-render` `shader_tests`: every ported shader (all 12 effects and the impact passes) validates and translates to GLSL ES 3.00 for WebGL2.
+- `fate-core` `vfx`: clients drain events, and headless runs stay bounded. `visual`: every preset and the event table parse.
+- `fate-tools` `vfx_gen`: hashes follow the preset and shaders, and every capture is present and fresh.

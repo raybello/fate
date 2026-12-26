@@ -12,6 +12,10 @@ use crate::vfx::{DrawDesc, PortedEffect, VfxDrawCmd, VfxManager};
 pub(super) struct GpuDraw {
     pipeline: wgpu::RenderPipeline,
     buffers: Vec<wgpu::Buffer>,
+    /// Attribute names, parallel to `buffers` (for per-frame writes).
+    names: Vec<String>,
+    /// Textures (group 1), when the draw samples any.
+    textures: Option<wgpu::BindGroup>,
     index: Option<(wgpu::Buffer, u32)>,
     vertex_count: u32,
 }
@@ -90,6 +94,15 @@ pub(crate) fn blend(d: &DrawDesc) -> Option<wgpu::BlendState> {
     }
 }
 
+/// A library texture by uniform name (only meteor-strike has any).
+fn texture_for(name: &str) -> crate::TextureData {
+    match name {
+        "uMap" => crate::vfx::meteor::rune_texture(1024),
+        "uCraterMap" => crate::vfx::meteor::crater_texture(1024),
+        _ => crate::TextureData::solid([255; 4]),
+    }
+}
+
 fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuEffect {
     let device = &r.device;
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -97,6 +110,34 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
         bind_group_layouts: &[Some(&r.vfx_layout)],
         immediate_size: 0,
     });
+    let tex_layout = |n: usize| {
+        let entries: Vec<wgpu::BindGroupLayoutEntry> = (0..n)
+            .flat_map(|i| {
+                [
+                    wgpu::BindGroupLayoutEntry {
+                        binding: (i * 2) as u32,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                            view_dimension: wgpu::TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: (i * 2 + 1) as u32,
+                        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ]
+            })
+            .collect();
+        device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("vfx textures"),
+            entries: &entries,
+        })
+    };
     let samples = r.eff.samples;
     let draws = e
         .draws
@@ -111,22 +152,42 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
                 })
             };
             let (vm, fm) = (module(&e.id, vs), module(&e.id, fs));
-            let attrs: Vec<[wgpu::VertexAttribute; 1]> = d
+            // A mat4 attribute (instanceMatrix) is four vec4 locations in one
+            // buffer.
+            let attrs: Vec<Vec<wgpu::VertexAttribute>> = d
                 .inputs
                 .iter()
                 .map(|i| {
-                    [wgpu::VertexAttribute {
-                        format: match i.components {
-                            1 => wgpu::VertexFormat::Float32,
-                            2 => wgpu::VertexFormat::Float32x2,
-                            3 => wgpu::VertexFormat::Float32x3,
-                            _ => wgpu::VertexFormat::Float32x4,
-                        },
-                        offset: 0,
-                        shader_location: i.location,
-                    }]
+                    if i.components == 16 {
+                        (0..4)
+                            .map(|c| wgpu::VertexAttribute {
+                                format: wgpu::VertexFormat::Float32x4,
+                                offset: c * 16,
+                                shader_location: i.location + c as u32,
+                            })
+                            .collect()
+                    } else {
+                        vec![wgpu::VertexAttribute {
+                            format: match i.components {
+                                1 => wgpu::VertexFormat::Float32,
+                                2 => wgpu::VertexFormat::Float32x2,
+                                3 => wgpu::VertexFormat::Float32x3,
+                                _ => wgpu::VertexFormat::Float32x4,
+                            },
+                            offset: 0,
+                            shader_location: i.location,
+                        }]
+                    }
                 })
                 .collect();
+            let tl = (!d.textures.is_empty()).then(|| tex_layout(d.textures.len()));
+            let own_layout = tl.as_ref().map(|t| {
+                device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                    label: Some("vfx textured"),
+                    bind_group_layouts: &[Some(&r.vfx_layout), Some(t)],
+                    immediate_size: 0,
+                })
+            });
             let layouts: Vec<Option<wgpu::VertexBufferLayout<'_>>> = g
                 .attributes
                 .iter()
@@ -139,13 +200,13 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
                         } else {
                             wgpu::VertexStepMode::Vertex
                         },
-                        attributes: at,
+                        attributes: at.as_slice(),
                     })
                 })
                 .collect();
             let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(&e.id),
-                layout: Some(&layout),
+                layout: Some(own_layout.as_ref().unwrap_or(&layout)),
                 vertex: wgpu::VertexState {
                     module: &vm,
                     entry_point: Some("main"),
@@ -195,7 +256,7 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
                     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("vfx attribute"),
                         contents: bytemuck::cast_slice(&a.data),
-                        usage: wgpu::BufferUsages::VERTEX,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                     })
                 })
                 .collect();
@@ -209,9 +270,86 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
                     g.indices.len() as u32,
                 )
             });
+            let textures = tl.as_ref().map(|t| {
+                let views: Vec<wgpu::TextureView> = d
+                    .textures
+                    .iter()
+                    .map(|n| {
+                        let td = texture_for(n);
+                        let mips = crate::textures::mip_chain(&td);
+                        let tex = device.create_texture(&wgpu::TextureDescriptor {
+                            label: Some(n),
+                            size: wgpu::Extent3d {
+                                width: td.width,
+                                height: td.height,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: mips.len() as u32,
+                            sample_count: 1,
+                            dimension: wgpu::TextureDimension::D2,
+                            format: if td.srgb {
+                                wgpu::TextureFormat::Rgba8UnormSrgb
+                            } else {
+                                wgpu::TextureFormat::Rgba8Unorm
+                            },
+                            usage: wgpu::TextureUsages::TEXTURE_BINDING
+                                | wgpu::TextureUsages::COPY_DST,
+                            view_formats: &[],
+                            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+                        });
+                        let (mut w, mut h) = (td.width, td.height);
+                        for (level, data) in mips.iter().enumerate() {
+                            r.queue.write_texture(
+                                wgpu::TexelCopyTextureInfo {
+                                    texture: &tex,
+                                    mip_level: level as u32,
+                                    origin: wgpu::Origin3d::ZERO,
+                                    aspect: wgpu::TextureAspect::All,
+                                },
+                                data,
+                                wgpu::TexelCopyBufferLayout {
+                                    offset: 0,
+                                    bytes_per_row: Some(4 * w),
+                                    rows_per_image: Some(h),
+                                },
+                                wgpu::Extent3d {
+                                    width: w,
+                                    height: h,
+                                    depth_or_array_layers: 1,
+                                },
+                            );
+                            (w, h) = ((w / 2).max(1), (h / 2).max(1));
+                        }
+                        tex.create_view(&Default::default())
+                    })
+                    .collect();
+                let entries: Vec<wgpu::BindGroupEntry<'_>> = views
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(i, v)| {
+                        [
+                            wgpu::BindGroupEntry {
+                                binding: (i * 2) as u32,
+                                resource: wgpu::BindingResource::TextureView(v),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: (i * 2 + 1) as u32,
+                                resource: wgpu::BindingResource::Sampler(&r.material_sampler),
+                            },
+                        ]
+                    })
+                    .collect();
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("vfx textures"),
+                    layout: t,
+                    entries: &entries,
+                })
+            });
             GpuDraw {
                 pipeline,
                 buffers,
+                names: g.attributes.iter().map(|a| a.name.clone()).collect(),
+                textures,
                 index,
                 vertex_count: g.vertex_count,
             }
@@ -258,6 +396,20 @@ impl Renderer {
             bytes[o..o + n].copy_from_slice(&c.uniforms[..n]);
         }
         self.vfx_uniforms.write(&self.device, &self.queue, &bytes);
+        // Per-instance data that changed this frame (meteor-strike).
+        for c in cmds.iter().filter(|c| !c.dynamic.is_empty()) {
+            let Some(d) = self.vfx.get(c.effect).and_then(|e| e.draws.get(c.draw)) else {
+                continue;
+            };
+            for (name, data) in &c.dynamic {
+                if let Some(i) = d.names.iter().position(|n| n == name) {
+                    let room = d.buffers[i].size() as usize / 4;
+                    let n = data.len().min(room);
+                    self.queue
+                        .write_buffer(&d.buffers[i], 0, bytemuck::cast_slice(&data[..n]));
+                }
+            }
+        }
         Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("vfx"),
             layout: &self.vfx_layout,
@@ -286,6 +438,9 @@ impl Renderer {
             };
             pass.set_pipeline(&d.pipeline);
             pass.set_bind_group(0, bind, &[(i as u64 * UNIFORM_STRIDE) as u32]);
+            if let Some(t) = &d.textures {
+                pass.set_bind_group(1, t, &[]);
+            }
             for (slot, b) in d.buffers.iter().enumerate() {
                 pass.set_vertex_buffer(slot as u32, b.slice(..));
             }

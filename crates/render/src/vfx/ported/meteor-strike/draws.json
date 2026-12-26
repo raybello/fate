@@ -1,0 +1,3064 @@
+{
+  "draws": [
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uMap": {
+          "texture": "texture"
+        },
+        "uOpacity": 0,
+        "uPulse": 0,
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 0,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        0.45,
+        0,
+        0,
+        0,
+        0,
+        0.45,
+        0,
+        0,
+        0,
+        0,
+        0.45,
+        0,
+        0,
+        0.045,
+        0,
+        1
+      ],
+      "name": "runeOuterMesh",
+      "render_order": 2,
+      "side": 0,
+      "textures": [
+        "uMap"
+      ],
+      "transparent": true,
+      "uniform_block_size": 192,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 128,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uOpacity",
+          "offset": 172,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uPulse",
+          "offset": 176,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 180,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uMap": {
+          "texture": "texture"
+        },
+        "uOpacity": 0,
+        "uPulse": 0,
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 1,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        0.35,
+        0,
+        0,
+        0,
+        0,
+        0.35,
+        0,
+        0,
+        0,
+        0,
+        0.35,
+        0,
+        0,
+        0.06,
+        0,
+        1
+      ],
+      "name": "runeInnerMesh",
+      "render_order": 3,
+      "side": 0,
+      "textures": [
+        "uMap"
+      ],
+      "transparent": true,
+      "uniform_block_size": 192,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 128,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uOpacity",
+          "offset": 172,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uPulse",
+          "offset": 176,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 180,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uColorRock": {
+          "color": [
+            0.04231141061442144,
+            0.031896033067374104,
+            0.04373502925049377
+          ]
+        },
+        "uFlightDir": {
+          "vec3": [
+            0.3870403936433309,
+            -0.8772915589248834,
+            0.28382962200510936
+          ]
+        },
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 2,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 2,
+          "location": 2,
+          "name": "aRockData"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        0.001,
+        0,
+        0,
+        0,
+        0,
+        0.001,
+        0,
+        0,
+        0,
+        0,
+        0.001,
+        0,
+        -15,
+        34,
+        -11,
+        1
+      ],
+      "name": "meteorCoreMesh",
+      "render_order": 0,
+      "side": 0,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 304,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorRock",
+          "offset": 208,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uFlightDir",
+          "offset": 224,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 236,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 240,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uFlightDir": {
+          "vec3": [
+            0.3870403936433309,
+            -0.8772915589248834,
+            0.28382962200510936
+          ]
+        },
+        "uOutlineWidth": 0.085
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 3,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        0.001,
+        0,
+        0,
+        0,
+        0,
+        0.001,
+        0,
+        0,
+        0,
+        0,
+        0.001,
+        0,
+        -15,
+        34,
+        -11,
+        1
+      ],
+      "name": "meteorOutlineMesh",
+      "render_order": 0,
+      "side": 1,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 240,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 128,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uFlightDir",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uOutlineWidth",
+          "offset": 172,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 176,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 4,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 2,
+          "location": 2,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        -0.00022078208311589244,
+        -0.0003870403936433309,
+        -0.0008952401942849878,
+        0,
+        0.0003870403936433309,
+        -0.0008772915589248836,
+        0.00028382962200510935,
+        0,
+        -0.0008952401942849878,
+        -0.00028382962200510935,
+        0.0003434905241910089,
+        0,
+        -15,
+        34,
+        -11,
+        1
+      ],
+      "name": "bowShockMesh",
+      "render_order": 0,
+      "side": 2,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 272,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 204,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 208,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 5,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 2,
+          "location": 2,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        -0.00022078208311589244,
+        -0.0003870403936433309,
+        -0.0008952401942849878,
+        0,
+        0.0003870403936433309,
+        -0.0008772915589248836,
+        0.00028382962200510935,
+        0,
+        -0.0008952401942849878,
+        -0.00028382962200510935,
+        0.0003434905241910089,
+        0,
+        -15,
+        34,
+        -11,
+        1
+      ],
+      "name": "machConeMesh",
+      "render_order": 0,
+      "side": 2,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 272,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 204,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 208,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 6,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 2,
+          "location": 2,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        -0.00022078208311589244,
+        -0.0003870403936433309,
+        -0.0008952401942849878,
+        0,
+        0.0003870403936433309,
+        -0.0008772915589248836,
+        0.00028382962200510935,
+        0,
+        -0.0008952401942849878,
+        -0.00028382962200510935,
+        0.0003434905241910089,
+        0,
+        -15,
+        34,
+        -11,
+        1
+      ],
+      "name": "fireRibbonMesh",
+      "render_order": 0,
+      "side": 2,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 256,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 128,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 188,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 192,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uColorRock": {
+          "color": [
+            0.04231141061442144,
+            0.031896033067374104,
+            0.04373502925049377
+          ]
+        }
+      },
+      "defines": {
+        "USE_INSTANCING": 1
+      },
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 7,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 1,
+          "location": 2,
+          "name": "aHeat"
+        },
+        {
+          "components": 16,
+          "location": 3,
+          "name": "instanceMatrix"
+        }
+      ],
+      "instance_count": 7,
+      "matrix": [
+        -0.00022078208311589244,
+        -0.0003870403936433309,
+        -0.0008952401942849878,
+        0,
+        0.0003870403936433309,
+        -0.0008772915589248836,
+        0.00028382962200510935,
+        0,
+        -0.0008952401942849878,
+        -0.00028382962200510935,
+        0.0003434905241910089,
+        0,
+        -15,
+        34,
+        -11,
+        1
+      ],
+      "name": "meteorShardsInstanced",
+      "render_order": 0,
+      "side": 0,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 272,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorRock",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 208,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uDissolve": 0,
+        "uPeak": 1,
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 8,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "plasmaDomeMesh",
+      "render_order": 6,
+      "side": 2,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 288,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDissolve",
+          "offset": 204,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uPeak",
+          "offset": 208,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 212,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 224,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uDissolve": 0,
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 9,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 2,
+          "location": 2,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "skyPillarMesh",
+      "render_order": 5,
+      "side": 2,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 288,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDissolve",
+          "offset": 204,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 208,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 224,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorA": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorB": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uOpacity": 0,
+        "uProgress": 0,
+        "uThickness": 0.11,
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 10,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0.075,
+        0,
+        1
+      ],
+      "name": "shockOuterMesh",
+      "render_order": 4,
+      "side": 0,
+      "textures": [],
+      "transparent": true,
+      "uniform_block_size": 192,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorA",
+          "offset": 128,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorB",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uOpacity",
+          "offset": 172,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uProgress",
+          "offset": 176,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uThickness",
+          "offset": 180,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 184,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 2,
+      "defaults": {
+        "uColorA": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorB": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uOpacity": 0,
+        "uProgress": 0,
+        "uThickness": 0.07,
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 11,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0.095,
+        0,
+        1
+      ],
+      "name": "shockInnerMesh",
+      "render_order": 5,
+      "side": 0,
+      "textures": [],
+      "transparent": true,
+      "uniform_block_size": 192,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorA",
+          "offset": 128,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorB",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uOpacity",
+          "offset": 172,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uProgress",
+          "offset": 176,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uThickness",
+          "offset": 180,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 184,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorAirShadow": {
+          "color": [
+            0.24620132669705552,
+            0.31854677811435356,
+            0.4969329950515914
+          ]
+        },
+        "uColorAirWhite": {
+          "color": [
+            0.9046611743890204,
+            0.9301108583738498,
+            1
+          ]
+        },
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uDissolve": 0,
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 12,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0.16,
+        0,
+        1
+      ],
+      "name": "machCollarMesh",
+      "render_order": 6,
+      "side": 2,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 288,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorAirShadow",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorAirWhite",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDissolve",
+          "offset": 204,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 208,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 224,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uAppear": 1,
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uColorRock": {
+          "color": [
+            0.04231141061442144,
+            0.031896033067374104,
+            0.04373502925049377
+          ]
+        },
+        "uCraterMap": {
+          "texture": "texture"
+        },
+        "uDissolve": 0,
+        "uHeat": 1,
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 13,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0.025,
+        0,
+        1
+      ],
+      "name": "craterMesh",
+      "render_order": 1,
+      "side": 0,
+      "textures": [
+        "uCraterMap"
+      ],
+      "transparent": true,
+      "uniform_block_size": 240,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uAppear",
+          "offset": 128,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorRock",
+          "offset": 208,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDissolve",
+          "offset": 220,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uHeat",
+          "offset": 224,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 228,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorHeat": {
+          "color": [
+            1,
+            0.4564110231706659,
+            0.10702310296918528
+          ]
+        },
+        "uIntensity": 0,
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 14,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 2,
+          "location": 2,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "heatHazeMesh",
+      "render_order": 7,
+      "side": 0,
+      "textures": [],
+      "transparent": true,
+      "uniform_block_size": 256,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorHeat",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uIntensity",
+          "offset": 172,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 176,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 192,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorDustDark": {
+          "color": [
+            0.08437621153575764,
+            0.054480276435339814,
+            0.04231141061442144
+          ]
+        },
+        "uColorDustLight": {
+          "color": [
+            0.4677837961025429,
+            0.33245153633549385,
+            0.23074004851362043
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uColorSmokeDark": {
+          "color": [
+            0.01938236095247307,
+            0.012286488353353374,
+            0.025186859622305935
+          ]
+        },
+        "uColorSmokeMid": {
+          "color": [
+            0.10461648408208656,
+            0.06847816983662762,
+            0.11193242782769693
+          ]
+        },
+        "uTime": 0
+      },
+      "defines": {
+        "USE_INSTANCING": 1
+      },
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 15,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 4,
+          "location": 2,
+          "name": "aCloudParams"
+        },
+        {
+          "components": 16,
+          "location": 3,
+          "name": "instanceMatrix"
+        }
+      ],
+      "instance_count": 192,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "cloudInstanced",
+      "render_order": 0,
+      "side": 2,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 336,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorDustDark",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorDustLight",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 208,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 224,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorSmokeDark",
+          "offset": 240,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorSmokeMid",
+          "offset": 256,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 268,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 272,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uColorRock": {
+          "color": [
+            0.04231141061442144,
+            0.031896033067374104,
+            0.04373502925049377
+          ]
+        }
+      },
+      "defines": {
+        "USE_INSTANCING": 1
+      },
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 16,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 1,
+          "location": 2,
+          "name": "aHeat"
+        },
+        {
+          "components": 16,
+          "location": 3,
+          "name": "instanceMatrix"
+        }
+      ],
+      "instance_count": 28,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "slabInstanced",
+      "render_order": 0,
+      "side": 0,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 272,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorRock",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 208,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        },
+        "uColorRock": {
+          "color": [
+            0.04231141061442144,
+            0.031896033067374104,
+            0.04373502925049377
+          ]
+        }
+      },
+      "defines": {
+        "USE_INSTANCING": 1
+      },
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 17,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 1,
+          "location": 2,
+          "name": "aHeat"
+        },
+        {
+          "components": 16,
+          "location": 3,
+          "name": "instanceMatrix"
+        }
+      ],
+      "instance_count": 36,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "debrisInstanced",
+      "render_order": 0,
+      "side": 0,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 272,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorRock",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 208,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        }
+      },
+      "defines": {
+        "USE_INSTANCING": 1
+      },
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 18,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 1,
+          "location": 2,
+          "name": "aFlash"
+        },
+        {
+          "components": 16,
+          "location": 3,
+          "name": "instanceMatrix"
+        }
+      ],
+      "instance_count": 18,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "starInstanced",
+      "render_order": 0,
+      "side": 0,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 272,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 208,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColorBright": {
+          "color": [
+            1,
+            0.3231432091022285,
+            0.02732089163382382
+          ]
+        },
+        "uColorCore": {
+          "color": [
+            1,
+            0.9046611743890204,
+            0.55201140150344
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.02121901037134225,
+            0.006512090790025684,
+            0.01938236095247307
+          ]
+        },
+        "uColorMid": {
+          "color": [
+            0.7912979403281553,
+            0.04373502925049377,
+            0.015996293361446288
+          ]
+        }
+      },
+      "defines": {
+        "USE_INSTANCING": 1
+      },
+      "depth_test": true,
+      "depth_write": true,
+      "draw": 19,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 1,
+          "location": 2,
+          "name": "aFlash"
+        },
+        {
+          "components": 16,
+          "location": 3,
+          "name": "instanceMatrix"
+        }
+      ],
+      "instance_count": 24,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "spikeInstanced",
+      "render_order": 0,
+      "side": 0,
+      "textures": [],
+      "transparent": false,
+      "uniform_block_size": 272,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "cameraPosition",
+          "offset": 0,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 16,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 80,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColorBright",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorMid",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 208,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 2,
+      "defaults": {},
+      "defines": {
+        "USE_INSTANCING": 1
+      },
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 20,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 1,
+          "location": 1,
+          "name": "aAlpha"
+        },
+        {
+          "components": 3,
+          "location": 2,
+          "name": "aColor"
+        },
+        {
+          "components": 16,
+          "location": 3,
+          "name": "instanceMatrix"
+        }
+      ],
+      "instance_count": 178,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "accentInstanced",
+      "render_order": 0,
+      "side": 0,
+      "textures": [],
+      "transparent": true,
+      "uniform_block_size": 192,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 128,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    }
+  ],
+  "id": "meteor-strike"
+}

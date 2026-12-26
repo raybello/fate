@@ -100,6 +100,7 @@ fn components(ty: &str) -> u32 {
 }
 
 struct Ported {
+    textures: Vec<String>,
     vert: String,
     frag: String,
     uniforms: Vec<Value>,
@@ -124,9 +125,11 @@ fn translate(stage: naga::ShaderStage, src: &str, defines: &[(String, String)]) 
 }
 
 fn port_draw(vs: &str, fs: &str, defines: &[(String, String)]) -> Result<Ported, String> {
+    let srgb_encoded_output = fs.contains("colorspace_fragment");
     let inc = Regex::new(r"#include\s*<\w+>").unwrap();
-    let vs = inc.replace_all(&strip_precision(vs), "").to_string();
-    let fs = inc.replace_all(&strip_precision(fs), "").to_string();
+    let tex2d = Regex::new(r"\btexture2D\s*\(").unwrap();
+    let vs = tex2d.replace_all(&inc.replace_all(&strip_precision(vs), ""), "texture(").to_string();
+    let fs = tex2d.replace_all(&inc.replace_all(&strip_precision(fs), ""), "texture(").to_string();
     let mut uniforms = BTreeMap::new();
     let vs = take_uniforms(&vs, &mut uniforms);
     let fs = take_uniforms(&fs, &mut uniforms);
@@ -141,7 +144,7 @@ fn port_draw(vs: &str, fs: &str, defines: &[(String, String)]) -> Result<Ported,
     for u in uniforms.values() {
         let ty = if u.ty == "bool" { "float" } else { u.ty.as_str() };
         if ty.starts_with("sampler") {
-            return Err(format!("textures are not supported ({})", u.name));
+            continue;
         }
         match u.array {
             Some(n) => writeln!(block, "    {ty} {}[{n}];", u.name).unwrap(),
@@ -149,8 +152,18 @@ fn port_draw(vs: &str, fs: &str, defines: &[(String, String)]) -> Result<Ported,
         }
     }
     block.push_str("};\n");
+    // Textures: group 1, a texture and a sampler each.
+    let mut textures = Vec::new();
+    for u in uniforms.values().filter(|u| u.ty.starts_with("sampler")) {
+        let b = textures.len() * 2;
+        writeln!(block, "layout(set = 1, binding = {b}) uniform texture2D {n}_tex;\nlayout(set = 1, binding = {}) uniform sampler {n}_smp;\n#define {n} sampler2D({n}_tex, {n}_smp)", b + 1, n = u.name).unwrap();
+        textures.push(u.name.clone());
+    }
 
     let (vs, mut attrs) = take_decls(&vs, "attribute");
+    if uses(&vs, "instanceMatrix") && !attrs.iter().any(|a| a.1 == "instanceMatrix") {
+        attrs.push(("mat4".into(), "instanceMatrix".into(), false));
+    }
     for (n, t) in BUILTIN_ATTRS.iter().rev() {
         if uses(&vs, n) && !attrs.iter().any(|a| a.1 == *n) {
             attrs.insert(0, (t.to_string(), n.to_string(), false));
@@ -166,9 +179,21 @@ fn port_draw(vs: &str, fs: &str, defines: &[(String, String)]) -> Result<Ported,
     let mut vhead = String::from("#version 450\n");
     vhead.push_str(&block);
     let mut inputs = Vec::new();
-    for (i, (t, n, _)) in attrs.iter().enumerate() {
-        writeln!(vhead, "layout(location = {i}) in {t} {n};").unwrap();
-        inputs.push(json!({"name": n, "location": i, "components": components(t)}));
+    let mut loc_next = 0;
+    for (t, n, _) in &attrs {
+        if t == "mat4" {
+            // A mat4 attribute: four vec4 locations.
+            for c in 0..4 {
+                writeln!(vhead, "layout(location = {}) in vec4 {n}_{c};", loc_next + c).unwrap();
+            }
+            writeln!(vhead, "#define {n} mat4({n}_0, {n}_1, {n}_2, {n}_3)").unwrap();
+            inputs.push(json!({"name": n, "location": loc_next, "components": 16}));
+            loc_next += 4;
+        } else {
+            writeln!(vhead, "layout(location = {loc_next}) in {t} {n};").unwrap();
+            inputs.push(json!({"name": n, "location": loc_next, "components": components(t)}));
+            loc_next += 1;
+        }
     }
     for (t, n, flat) in &vary_v {
         let q = if *flat || t.starts_with("int") || t.starts_with("ivec") { "flat " } else { "" };
@@ -185,7 +210,15 @@ fn port_draw(vs: &str, fs: &str, defines: &[(String, String)]) -> Result<Ported,
     let vsrc = format!("{vhead}{vs}");
     let fsrc = format!("{fhead}{fs}");
     let (vm, vert) = translate(naga::ShaderStage::Vertex, &vsrc, defines).map_err(|e| format!("vertex: {e}"))?;
-    let (_fm, frag) = translate(naga::ShaderStage::Fragment, &fsrc, defines).map_err(|e| format!("fragment: {e}"))?;
+    let (_fm, mut frag) = translate(naga::ShaderStage::Fragment, &fsrc, defines).map_err(|e| format!("fragment: {e}"))?;
+    // Without `#include <colorspace_fragment>`, three.js writes the colour
+    // straight to the sRGB framebuffer: it is a display value. Fate's HDR
+    // target is linear, so decode it.
+    if !srgb_encoded_output {
+        let ret = Regex::new(r"return FragmentOutput\((\w+)\);").unwrap();
+        frag = ret.replace_all(&frag, "return FragmentOutput(fx_display_to_linear($1));").to_string();
+        frag.push_str("\n// The library wrote this colour to an sRGB framebuffer unconverted.\nfn fx_display_to_linear(c: vec4<f32>) -> vec4<f32> {\n    let lo = c.rgb / 12.92;\n    let hi = pow((max(c.rgb, vec3<f32>(0.0)) + 0.055) / 1.055, vec3<f32>(2.4));\n    return vec4<f32>(select(hi, lo, c.rgb <= vec3<f32>(0.04045)), c.a);\n}\n");
+    }
 
     // Uniform block layout from the vertex module (both stages share it).
     let mut out_uniforms = Vec::new();
@@ -208,7 +241,7 @@ fn port_draw(vs: &str, fs: &str, defines: &[(String, String)]) -> Result<Ported,
         }
     }
     let _ = vsrc;
-    Ok(Ported { vert, frag, uniforms: out_uniforms, block_size, inputs })
+    Ok(Ported { textures, vert, frag, uniforms: out_uniforms, block_size, inputs })
 }
 
 fn write_registry(root: &Path) {
@@ -380,7 +413,7 @@ fn main() {
                 "side": m["side"], "depth_write": m["depthWrite"], "depth_test": m["depthTest"],
                 "transparent": m["transparent"], "defines": m["defines"],
                 "uniform_block_size": p.block_size, "uniforms": p.uniforms, "inputs": p.inputs,
-                "defaults": m["uniformValues"],
+                "defaults": m["uniformValues"], "textures": p.textures,
             }));
         }
         std::fs::write(dir.join("draws.json"), serde_json::to_string_pretty(&json!({"id": id, "draws": draws})).unwrap()).unwrap();

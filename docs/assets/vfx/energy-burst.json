@@ -1,0 +1,10 @@
+{
+  "cycle_s": 2.8,
+  "gif_fps": 20,
+  "gif_frames": 56,
+  "gpu_method": "throughput",
+  "gpu_ms_median": 1.175,
+  "gpu_ms_p95": 1.64,
+  "id": "energy-burst",
+  "source_hash": "5f8421fa197c4bae"
+}

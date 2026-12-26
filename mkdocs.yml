@@ -118,6 +118,7 @@ nav:
       - game: architecture/game.md
       - net: architecture/net.md
       - render: architecture/render.md
+      - VFX: architecture/vfx.md
       - Threading: architecture/threading.md
       - audio and ui: architecture/audio-ui.md
       - Clients: architecture/clients.md
@@ -129,6 +130,7 @@ nav:
       - Parts: reference/parts.md
       - Perks: reference/perks.md
       - Rarity and drop rates: reference/rarity.md
+      - VFX catalogue: reference/vfx.md
       - Formulas:
           - Vehicle stats: reference/formulas/stats.md
           - Damage and falloff: reference/formulas/damage.md

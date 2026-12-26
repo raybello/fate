@@ -18,6 +18,7 @@
 //! same path runs on WebGPU, native and WebGL2, with no per-particle CPU work.
 
 pub mod impact;
+pub mod meteor;
 pub mod ported;
 
 use std::collections::BTreeMap;
@@ -102,6 +103,9 @@ pub struct DrawDesc {
     pub inputs: Vec<VertexInput>,
     /// Starting uniform values, as dumped.
     pub defaults: BTreeMap<String, serde_json::Value>,
+    /// Texture uniforms (bound in group 1), in binding order.
+    #[serde(default)]
+    pub textures: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -540,6 +544,7 @@ pub fn instances_at(default: Option<u32>, max: u32, density: f32) -> Option<u32>
 }
 
 /// Writes one draw's uniform block.
+#[allow(clippy::too_many_arguments)]
 pub fn write_uniforms(
     desc: &DrawDesc,
     out: &mut Vec<u8>,
@@ -682,6 +687,26 @@ pub struct VfxDrawCmd {
     pub count: Option<u32>,
     /// Sort key: render order, then distance (far first).
     pub order: (i32, f32),
+    /// Per-instance data rewritten this frame (attribute name, floats).
+    pub dynamic: Vec<(String, Vec<f32>)>,
+}
+
+/// Overwrites uniform `name` in a written block, if the draw has it.
+pub fn set_uniform(desc: &DrawDesc, block: &mut [u8], name: &str, vals: &[f32]) {
+    if let Some(u) = desc.uniforms.iter().find(|u| u.name == name) {
+        for (i, v) in vals.iter().enumerate() {
+            let o = u.offset as usize + i * 4;
+            if let Some(dst) = block.get_mut(o..o + 4) {
+                dst.copy_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+}
+
+/// The library default of a colour uniform, linear RGB.
+fn default_color(desc: &DrawDesc, name: &str) -> Option<[f32; 3]> {
+    let v = desc.defaults.get(name)?.get("color")?.as_array()?;
+    Some([0, 1, 2].map(|i| v.get(i).and_then(|x| x.as_f64()).unwrap_or(0.0) as f32))
 }
 
 struct Live {
@@ -861,14 +886,10 @@ impl VfxManager {
 
     /// Advances every instance; frees finished ones.
     pub fn update(&mut self, dt: f32) {
-        for s in &mut self.slots {
-            if let Some(l) = s {
-                l.effect.update(dt);
-                if l.effect.finished() {
-                    // Keep the instance for reuse by the next spawn of the
-                    // same effect; it no longer draws.
-                }
-            }
+        // Finished instances keep their slot for reuse by the next spawn
+        // of the same effect; they no longer draw.
+        for l in self.slots.iter_mut().flatten() {
+            l.effect.update(dt);
         }
     }
 
@@ -902,6 +923,10 @@ impl VfxManager {
             let group = l.effect.group_matrix(l.preset.scale, anchor);
             let t = l.effect.time();
             let life = l.effect.life();
+            if l.preset.source.id == "meteor-strike" {
+                self.meteor_draws(l, pe, group, view, proj, cam.eye, &mut out);
+                continue;
+            }
             for (k, d) in pe.draws.iter().enumerate() {
                 let (visible, count) = draw_window(&l.preset.source.id, &d.name, t);
                 if !visible {
@@ -934,6 +959,7 @@ impl VfxManager {
                     ),
                     count,
                     order: (d.render_order, -dist),
+                    dynamic: Vec::new(),
                 });
             }
         }
@@ -947,6 +973,81 @@ impl VfxManager {
         });
         out
     }
+
+    /// meteor-strike: the ported choreography at the effect's time.
+    #[allow(clippy::too_many_arguments)]
+    fn meteor_draws(
+        &self,
+        l: &Live,
+        pe: &PortedEffect,
+        group: Mat4,
+        view: Mat4,
+        proj: Mat4,
+        eye: Vec3,
+        out: &mut Vec<VfxDrawCmd>,
+    ) {
+        let g = meteor::Graph::builtin();
+        let frame = meteor::evaluate(g, l.effect.time());
+        let shift = meteor::hue_shift_to(l.effect.options.color);
+        let life = l.effect.life();
+        for (k, world, visible) in frame.draws(g, group) {
+            let Some(d) = pe.draws.get(k) else { continue };
+            if !visible {
+                continue;
+            }
+            let mut block = Vec::new();
+            write_uniforms(
+                d,
+                &mut block,
+                world,
+                view,
+                proj,
+                eye,
+                &life,
+                &l.effect.options,
+                1.0,
+                group,
+            );
+            // The library's colours, warm ones turned to the preset hue.
+            for name in d.defaults.keys().filter(|n| n.starts_with("uColor")) {
+                if let Some(c) = default_color(d, name) {
+                    set_uniform(d, &mut block, name, &meteor::recolor(c, shift));
+                }
+            }
+            for (name, v) in &frame.uniforms[k] {
+                set_uniform(d, &mut block, name, v);
+            }
+            let mut dynamic: Vec<(String, Vec<f32>)> = frame.attributes[k]
+                .iter()
+                .map(|(n, v)| {
+                    // Accent colours are warm too.
+                    let v = if *n == "aColor" {
+                        v.as_chunks::<3>()
+                            .0
+                            .iter()
+                            .flat_map(|c| meteor::recolor(*c, shift))
+                            .collect()
+                    } else {
+                        v.clone()
+                    };
+                    (n.to_string(), v)
+                })
+                .collect();
+            if let Some(m) = &frame.instances[k] {
+                dynamic.push(("instanceMatrix".into(), m.clone()));
+            }
+            let dist = world.w_axis.truncate().distance(eye);
+            out.push(VfxDrawCmd {
+                effect: l.ported,
+                draw: k,
+                uniforms: block,
+                instances: d.instance_count,
+                count: None,
+                order: (d.render_order, -dist),
+                dynamic,
+            });
+        }
+    }
 }
 
 #[cfg(test)]
@@ -955,7 +1056,7 @@ mod tests {
 
     #[test]
     fn every_ported_effect_loads_and_matches_its_shaders() {
-        assert_eq!(ported::PORTED.len(), 10);
+        assert_eq!(ported::PORTED.len(), 11);
         for src in ported::PORTED {
             let e = PortedEffect::load(src).unwrap();
             for (d, g) in e.draws.iter().zip(&e.geometry) {
@@ -1050,7 +1151,8 @@ mod tests {
         let before = m.counters().1;
         m.spawn("energy-burst", Mat4::IDENTITY, 1.0).unwrap();
         assert_eq!(m.counters().1, before + 1, "a finished instance was reused");
-        assert!(m.spawn("meteor-strike", Mat4::IDENTITY, 1.0).is_none());
+        assert!(m.spawn("impact-frame", Mat4::IDENTITY, 1.0).is_none());
+        assert!(m.spawn("meteor-strike", Mat4::IDENTITY, 1.0).is_some());
     }
 
     #[test]

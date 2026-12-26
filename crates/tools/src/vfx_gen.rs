@@ -1,0 +1,384 @@
+//! The VFX catalogue (FATE-105): `docs/reference/vfx.md`, generated from
+//! `data/vfx/<id>.ron` and the captures that `fate-tools vfx-capture`
+//! writes to `docs/assets/vfx/`.
+//!
+//! Each capture carries a source hash: the preset file plus the effect's
+//! ported shaders and geometry. A missing GIF, or one whose hash no longer
+//! matches, fails docs-gen (and so the CI docs check): run
+//! `fate-tools vfx-capture <id>` and commit the new media.
+
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+use fate_core::visual::VfxPreset;
+
+use crate::docs_gen::{BANNER, DocsGenError, GeneratedFile};
+
+/// Where captures live, relative to the repo root.
+pub const ASSETS: &str = "docs/assets/vfx";
+
+/// FNV-1a, 64-bit: stable across platforms and Rust versions.
+fn fnv(h: &mut u64, bytes: &[u8]) {
+    for b in bytes {
+        *h ^= u64::from(*b);
+        *h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+}
+
+/// The files a capture depends on: the preset, then every file of the
+/// effect's ported sources (sorted), then its geometry.
+pub fn sources(root: &Path, p: &VfxPreset) -> Vec<PathBuf> {
+    let mut out = vec![root.join(format!("data/vfx/{}.ron", p.id))];
+    let vfx = root.join("crates/render/src/vfx");
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&vfx)
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|d| {
+                    d.is_dir()
+                        && d.file_name()
+                            .is_some_and(|n| n.to_string_lossy().starts_with("ported"))
+                })
+                .map(|d| d.join(&p.source.id))
+                .filter(|d| d.is_dir())
+                .collect()
+        })
+        .unwrap_or_default();
+    // impact-frame reuses fire-explosion as its subject in captures.
+    if p.id == "impact-frame" {
+        dirs.push(vfx.join("ported/fire-explosion"));
+    }
+    dirs.sort();
+    for d in dirs {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&d)
+            .map(|rd| rd.filter_map(Result::ok).map(|e| e.path()).collect())
+            .unwrap_or_default();
+        files.sort();
+        out.extend(files);
+    }
+    let geo = root.join(format!("assets/vfx/{}.vfxgeo", p.source.id));
+    if geo.exists() {
+        out.push(geo);
+    }
+    out
+}
+
+/// The source hash of a preset's capture, as 16 hex digits.
+pub fn source_hash(root: &Path, p: &VfxPreset) -> Result<String, DocsGenError> {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for f in sources(root, p) {
+        let bytes = std::fs::read(&f).map_err(|source| DocsGenError::Io {
+            path: f.clone(),
+            source,
+        })?;
+        // Normalise line endings so Windows checkouts hash the same.
+        let text: Vec<u8> = bytes.iter().copied().filter(|b| *b != b'\r').collect();
+        let rel = f
+            .strip_prefix(root)
+            .unwrap_or(&f)
+            .to_string_lossy()
+            .replace('\\', "/");
+        fnv(&mut h, rel.as_bytes());
+        fnv(&mut h, &text);
+    }
+    Ok(format!("{h:016x}"))
+}
+
+/// What a capture recorded.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Capture {
+    /// GPU ms per instance at 1080p, median.
+    pub gpu_ms: f64,
+    /// 95th percentile.
+    pub gpu_ms_p95: f64,
+    /// Whether timestamp queries measured it.
+    pub gpu_timing: bool,
+    /// Source hash at capture time.
+    pub source_hash: String,
+    /// Cycle length, s.
+    pub cycle_s: f64,
+}
+
+/// Reads `docs/assets/vfx/<id>.json`.
+pub fn read_capture(root: &Path, id: &str) -> Option<Capture> {
+    let v: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join(format!("{ASSETS}/{id}.json"))).ok()?,
+    )
+    .ok()?;
+    Some(Capture {
+        gpu_ms: v["gpu_ms_median"].as_f64()?,
+        gpu_ms_p95: v["gpu_ms_p95"].as_f64().unwrap_or(0.0),
+        gpu_timing: v["gpu_method"].as_str().is_some(),
+        source_hash: v["source_hash"].as_str().unwrap_or("").to_string(),
+        cycle_s: v["cycle_s"].as_f64().unwrap_or(0.0),
+    })
+}
+
+/// Every preset in `data/vfx/`, sorted by id.
+pub fn presets(root: &Path) -> Result<Vec<VfxPreset>, DocsGenError> {
+    let dir = root.join("data/vfx");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|source| DocsGenError::Io {
+            path: dir.clone(),
+            source,
+        })?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "ron"))
+        .collect();
+    files.sort();
+    files
+        .iter()
+        .map(|f| {
+            let text = std::fs::read_to_string(f).map_err(|source| DocsGenError::Io {
+                path: f.clone(),
+                source,
+            })?;
+            VfxPreset::parse(&text).map_err(|message| DocsGenError::Data {
+                path: f.clone(),
+                message,
+            })
+        })
+        .collect()
+}
+
+/// Problems with the captures: missing media or a stale hash.
+pub fn capture_problems(root: &Path, presets: &[VfxPreset]) -> Result<Vec<String>, DocsGenError> {
+    let mut out = Vec::new();
+    for p in presets {
+        for ext in ["gif", "png", "json"] {
+            if !root.join(format!("{ASSETS}/{}.{ext}", p.id)).exists() {
+                out.push(format!("{ASSETS}/{}.{ext} is missing", p.id));
+            }
+        }
+        if let Some(c) = read_capture(root, &p.id) {
+            let now = source_hash(root, p)?;
+            if c.source_hash != now {
+                out.push(format!(
+                    "{ASSETS}/{}.gif is stale (captured from {}, sources are now {now})",
+                    p.id, c.source_hash
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn row(out: &mut String, k: &str, v: impl std::fmt::Display) {
+    let _ = writeln!(out, "| {k} | {v} |");
+}
+
+/// Renders the catalogue page.
+pub fn render(root: &Path, presets: &[VfxPreset]) -> GeneratedFile {
+    let mut out = String::from(BANNER);
+    out.push_str(
+        "<!-- Source: data/vfx/*.ron and docs/assets/vfx/ -->\n\n# VFX catalogue\n\n\
+         Every effect ported from the [00GameDevs VFX Library](https://github.com/00vchannel/00GameDevs-VFX-Library) \
+         (MIT, credited in `assets/CREDITS.md`), as Fate draws it, recoloured to the alien-tech palette. \
+         Each GIF loops the effect's whole lifecycle (start, loop, stop, end) and is regenerated by \
+         `fate-tools vfx-capture <id>`; docs-gen fails when a capture is missing or older than its \
+         preset and shaders. How the port works: [VFX architecture](../architecture/vfx.md).\n\n",
+    );
+    // GPU chart.
+    let mut values = Vec::new();
+    for p in presets {
+        if let Some(c) = read_capture(root, &p.id) {
+            values.push(format!(
+                r#"{{"effect":"{}","ms":{:.3},"budget":{}}}"#,
+                p.id, c.gpu_ms, p.gpu_budget_ms
+            ));
+        }
+    }
+    let _ = write!(
+        out,
+        "## GPU cost\n\nMedian GPU time per instance at 1920 × 1080 on the capture machine, framed as in the GIFs \
+         (the effect fills about a third of the screen): at 8 points across the cycle, the same frame is \
+         rendered 40 times and the GPU drained, with and without the effect; the cost is the difference in time per \
+         frame (best of 3 runs), median across the points. Measured on a shared M1 Pro (Metal) under load from other \
+         builds; treat differences under about 0.2 ms as noise until a GPU CI runner exists. The rule marks the 0.5 ms budget.\n\n```vegalite\n{{\n  \
+         \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n  \"width\": \"container\",\n  \
+         \"height\": 260,\n  \"data\": {{\"values\": [{}]}},\n  \"layer\": [\n    {{\"mark\": \"bar\", \"encoding\": {{\
+         \"y\": {{\"field\": \"effect\", \"type\": \"nominal\", \"sort\": \"-x\", \"title\": null}}, \
+         \"x\": {{\"field\": \"ms\", \"type\": \"quantitative\", \"title\": \"GPU ms per instance\"}}, \
+         \"color\": {{\"condition\": {{\"test\": \"datum.ms > datum.budget\", \"value\": \"#e8743b\"}}, \"value\": \"#4c78a8\"}}}}}},\n    \
+         {{\"mark\": {{\"type\": \"rule\", \"strokeDash\": [4, 4]}}, \"encoding\": {{\"x\": {{\"datum\": 0.5}}}}}}\n  ]\n}}\n```\n\n",
+        values.join(",")
+    );
+    out.push_str("| Effect | Library effect | Fate features | GPU ms (budget) |\n| --- | --- | --- | --- |\n");
+    for p in presets {
+        let gpu = read_capture(root, &p.id).map_or("not captured".into(), |c| {
+            format!("{:.2} ({})", c.gpu_ms, p.gpu_budget_ms)
+        });
+        let _ = writeln!(
+            out,
+            "| [`{0}`](#{0}) | [{1}]({2}) | {3} | {gpu} |",
+            p.id,
+            p.source.name,
+            p.source.preview,
+            p.features.join("; ")
+        );
+    }
+    out.push('\n');
+    for p in presets {
+        let c = read_capture(root, &p.id).unwrap_or_default();
+        let _ = write!(
+            out,
+            "## {id}\n\n![{id} lifecycle](../assets/vfx/{id}.gif)\n\n\
+             | Library preview | Fate (still) |\n| --- | --- |\n\
+             | ![{name} in the library](../assets/vfx/{id}-library.png) | ![{id} still](../assets/vfx/{id}.png) |\n\n\
+             Library: [{name}]({url}) (`{lib}`), colour `{lc}`. Fate colour `{color}`.\n\n\
+             | Parameter | Value |\n| --- | --- |\n",
+            id = p.id,
+            name = p.source.name,
+            url = p.source.preview,
+            lib = p.source.id,
+            lc = p.source.color,
+            color = p.color,
+        );
+        row(&mut out, "Colour (sRGB)", format!("`{}`", p.color));
+        row(&mut out, "Size", p.size);
+        row(&mut out, "Speed", p.speed);
+        row(&mut out, "Detail", p.detail);
+        row(&mut out, "Density", p.density);
+        if let Some(q) = p.quantity {
+            row(&mut out, "Quantity", q);
+        }
+        row(&mut out, "Start (s)", p.start);
+        row(&mut out, "End (s)", p.end);
+        row(
+            &mut out,
+            "Duration (s)",
+            p.duration
+                .map_or("loops until stopped".into(), |d| d.to_string()),
+        );
+        row(&mut out, "Scale (m per library unit)", p.scale);
+        row(
+            &mut out,
+            "Anchor (library units)",
+            format!("({}, {}, {})", p.anchor.0, p.anchor.1, p.anchor.2),
+        );
+        if p.source.kind > 0 {
+            row(
+                &mut out,
+                "Library runtime",
+                format!(
+                    "`legacy.js` kind {} variant {}, {} particles",
+                    p.source.kind, p.source.variant, p.source.max_particles
+                ),
+            );
+        }
+        row(
+            &mut out,
+            "GPU per instance, 1080p",
+            format!(
+                "{:.2} ms median, {:.2} ms p95 (budget {} ms)",
+                c.gpu_ms, c.gpu_ms_p95, p.gpu_budget_ms
+            ),
+        );
+        let _ = writeln!(out, "\nUsed by:\n");
+        for f in &p.features {
+            let _ = writeln!(out, "- {f}");
+        }
+        out.push('\n');
+    }
+    GeneratedFile {
+        path: "docs/reference/vfx.md".into(),
+        contents: out,
+    }
+}
+
+/// The `VfxEvent` mapping table from `data/vfx_events.ron`.
+pub fn render_events(t: &fate_core::visual::VfxEventTable) -> GeneratedFile {
+    let mut out = String::from(BANNER);
+    out.push_str("<!-- Source: data/vfx_events.ron -->\n\n| `VfxKind` | Effects started | Size at intensity 0 → 1 | Runs |\n| --- | --- | --- | --- |\n");
+    let looping = ["RadiatorSteam", "EngineSmoke", "Fire", "Wreck", "TyreDust"];
+    for e in &t.events {
+        let fx: Vec<String> = e
+            .effects
+            .iter()
+            .map(|x| format!("[`{x}`](../reference/vfx.md#{x})"))
+            .collect();
+        let _ = writeln!(
+            out,
+            "| `{}` | {} | {} → {} | {} |",
+            e.kind,
+            fx.join(", "),
+            e.size.0,
+            e.size.1,
+            if looping.contains(&e.kind.as_str()) {
+                "until `Stop` or the entity despawns"
+            } else {
+                "once"
+            }
+        );
+    }
+    GeneratedFile {
+        path: format!("{}/vfx-events.md", crate::docs_gen::GENERATED_DIR),
+        contents: out,
+    }
+}
+
+/// The catalogue, failing on missing or stale captures.
+pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
+    let presets = presets(root)?;
+    let problems = capture_problems(root, &presets)?;
+    if !problems.is_empty() {
+        return Err(DocsGenError::Data {
+            path: root.join(ASSETS),
+            message: format!(
+                "{}\nrun `cargo run -p fate-tools -- vfx-capture <id>` and commit docs/assets/vfx/",
+                problems.join("\n")
+            ),
+        });
+    }
+    let rel = "data/vfx_events.ron";
+    let text = std::fs::read_to_string(root.join(rel)).map_err(|source| DocsGenError::Io {
+        path: root.join(rel),
+        source,
+    })?;
+    let events =
+        fate_core::visual::VfxEventTable::parse(&text).map_err(|message| DocsGenError::Data {
+            path: root.join(rel),
+            message,
+        })?;
+    Ok(vec![render(root, &presets), render_events(&events)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn root() -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    #[test]
+    fn hashes_change_with_the_preset_and_the_shaders() {
+        let r = root();
+        let ps = presets(&r).unwrap();
+        let p = ps.iter().find(|p| p.id == "smoke-puff").unwrap();
+        let files = sources(&r, p);
+        assert!(
+            files
+                .iter()
+                .any(|f| f.to_string_lossy().ends_with("0.vert.wgsl"))
+        );
+        assert!(
+            files
+                .iter()
+                .any(|f| f.to_string_lossy().ends_with("smoke-puff.vfxgeo"))
+        );
+        let a = source_hash(&r, p).unwrap();
+        let mut q = p.clone();
+        q.id = "smoke-column".into();
+        q.source.id = "smoke-column".into();
+        assert_ne!(a, source_hash(&r, &q).unwrap());
+    }
+
+    #[test]
+    fn every_capture_is_present_and_fresh() {
+        let r = root();
+        let ps = presets(&r).unwrap();
+        assert_eq!(capture_problems(&r, &ps).unwrap(), Vec::<String>::new());
+    }
+}

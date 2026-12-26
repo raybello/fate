@@ -87,6 +87,7 @@
       "name": "fire-explosion-billowing-volume",
       "render_order": 1,
       "side": 0,
+      "textures": [],
       "transparent": false,
       "uniform_block_size": 208,
       "uniforms": [
@@ -223,6 +224,7 @@
       "name": "fire-explosion-local-glow",
       "render_order": 3,
       "side": 2,
+      "textures": [],
       "transparent": true,
       "uniform_block_size": 224,
       "uniforms": [
@@ -354,6 +356,7 @@
       "name": "fire-explosion-pressure-and-scorch",
       "render_order": 2,
       "side": 2,
+      "textures": [],
       "transparent": true,
       "uniform_block_size": 160,
       "uniforms": [
@@ -478,6 +481,7 @@
       "name": "fire-explosion-ballistic-trails",
       "render_order": 2,
       "side": 2,
+      "textures": [],
       "transparent": true,
       "uniform_block_size": 160,
       "uniforms": [
@@ -607,6 +611,7 @@
       "name": "fire-explosion-embers",
       "render_order": 3,
       "side": 2,
+      "textures": [],
       "transparent": true,
       "uniform_block_size": 224,
       "uniforms": [

@@ -83,6 +83,7 @@
       "name": "",
       "render_order": 0,
       "side": 2,
+      "textures": [],
       "transparent": true,
       "uniform_block_size": 304,
       "uniforms": [
