@@ -2,7 +2,9 @@
 
 FATE-95, Plane spec 06b §13. This page describes how the pickup in
 `assets/vehicles/pickup/` is made from the vehicle pack, what is in the file,
-and the checks it has to pass. To process another vehicle, see the
+and the checks it has to pass. The other 16 pack meshes are split by
+FATE-108's config-driven script: see [Vehicle assets](vehicle-assets.md).
+To process another vehicle, see the
 [Assets and Blender guide](../guides/assets-and-blender.md).
 
 ??? warning "Differences from Plane (spec 06b §13 and FATE-95)"
@@ -17,7 +19,8 @@ and the checks it has to pass. To process another vehicle, see the
       the scenario that assembles this pickup and drives it 200 m.
     - **Wheels have no `COL_*` hull.** The sim gives wheels a cylinder with the
       radius and width from the manifest, which rolls better than a 64-vertex
-      hull. That leaves the 12-hull budget for the body, bed and panels.
+      hull. That leaves the hull budget (12 in FATE-95, 16 since FATE-108)
+      for the body, bed and panels.
     - **Hubs are generated.** The pack has no knuckles or brake discs, so the
       script adds a 16-sided disc (`hub_*`) just inboard of each wheel.
     - **Extra anchors.** As well as Plane's list, the file has these anchors
@@ -168,7 +171,7 @@ It fails when:
 | Measured (pickup) | Value | Budget |
 | --- | --- | --- |
 | Triangles | 3,219 | 30,000 |
-| Hulls | 12 | 12 |
+| Hulls | 12 | 16 |
 | Largest hull | 59 vertices | 64 |
 | Largest texture | 512 px | 2,048 px |
 | glb size | 0.40 MB | 8 MB |

@@ -7,4 +7,4 @@
 | Texture size | 2048 × 2048 px |
 | glb file size | 8 MB |
 | Vertices per `COL_*` hull | 64 |
-| Hulls per vehicle | 12 |
+| Hulls per vehicle | 16 |

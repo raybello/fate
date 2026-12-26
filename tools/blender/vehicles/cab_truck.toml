@@ -1,0 +1,76 @@
+# Pack mesh #7: medium-duty truck cab (Plane lists it as the cab-over truck). The pack leaves the rear wheels loose (no chassis between the axles); the box body (#5, box_body) shares its pack space and scale.
+id = "cab_truck"
+pack_number = 7
+node = "Object_8"
+kind = "drivable"
+scale = 1.83
+
+split_large_piece_m = 0.6
+[wheel_search]
+centre_x = -5.333
+tolerance = 1.12
+
+[[axle]]
+name = "f"
+y = 0.276
+z = 1.749
+radius = 0.252
+inner = 0.3
+steer = true
+
+[[axle]]
+name = "r"
+y = -2.386
+z = 1.744
+radius = 0.252
+inner = 0.3
+drive = true
+dual = true
+
+[[cut]]
+axis = "y"
+at = [1.8]
+mirror = true
+box = [0.7, 2.0, 0.8, 2.5, 0.3, 2.3]
+
+[[cut]]
+axis = "z"
+at = [0.65, 1.9]
+mirror = true
+box = [0.7, 2.0, 0.8, 1.85, 0.3, 2.3]
+
+[[rule]]
+part = "panel_door"
+mirror = true
+box = [0.75, 1.35, 0.9, 1.85, 0.5, 2.25]
+normal = "side"
+
+# The tilting front clip: hood, grille surround and front fenders.
+[[rule]]
+part = "panel_hood"
+box = [-1.35, 1.35, 1.75, 3.4, 0.45, 1.75]
+
+# The pack has no chassis between the axles: a generated rail box keeps the
+# rear axle's anchors on something solid.
+[[hull_box]]
+name = "frame_rails"
+box = [-0.45, 0.45, -3.3, 0.1, 0.75, 1.0]
+
+[suspension]
+arm_pivot_inboard_m = 0.32
+arm_length_m = 0.7
+spring_rest_m = 0.55
+
+[internals]
+engine = [0.0, 2.35, 1.0]
+trans = [0.0, 1.5, 0.75]
+battery = [-0.75, 0.4, 0.8]
+chip = [0.0, 0.6, 1.2]
+seat = [-0.45, 0.7, 1.35]
+
+# Where the box body (#5) bolts on; box_body.toml has ANCHOR_mount at the
+# same point, because the two share pack space and scale.
+[[mount]]
+name = "mount_body"
+pos = [0.0, -1.3, 1.0]
+yaw = false

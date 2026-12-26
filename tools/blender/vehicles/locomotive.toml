@@ -1,0 +1,23 @@
+# Pack mesh #15: Locomotive body on its two bogies (#16), a prop.
+id = "locomotive"
+pack_number = 15
+node = "Object_16"
+kind = "prop"
+scale = 1.9548
+
+[[extra]]
+node = "Object_17"
+wheels_only = false
+
+[[rule]]
+part = "bogie_f"
+role = "Body"
+box = [-1.5, 1.5, 2.5, 9.6, -0.1, 1.15]
+
+[[rule]]
+part = "bogie_r"
+role = "Body"
+box = [-1.5, 1.5, -9.6, -2.5, -0.1, 1.15]
+
+[hulls.slices]
+frame = 3

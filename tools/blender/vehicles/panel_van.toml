@@ -1,0 +1,79 @@
+# Pack mesh #2: Panel van.
+id = "panel_van"
+pack_number = 2
+node = "Object_3"
+kind = "drivable"
+length_m = 5.4
+split_large_piece_m = 1.0
+
+[wheel_search]
+centre_x = -3.555
+tolerance = 1.12
+
+[[axle]]
+name = "f"
+y = 4.288
+z = 1.689
+radius = 0.191
+inner = 0.3
+steer = true
+
+[[axle]]
+name = "r"
+y = 2.529
+z = 1.689
+radius = 0.191
+inner = 0.3
+drive = true
+
+[[cut]]
+axis = "y"
+at = [1.38, 0.38]
+mirror = true
+box = [0.7, 2.0, -3.0, 2.5, 0.1, 1.9]
+
+[[cut]]
+axis = "z"
+at = [0.32]
+mirror = true
+box = [0.7, 2.0, 0.2, 1.5, 0.0, 0.8]
+
+[[rule]]
+part = "panel_hood"
+box = [-1.2, 1.2, 1.35, 2.5, 1.05, 1.5]
+normal = "up"
+
+[[rule]]
+part = "panel_roof"
+box = [-1.2, 1.2, -3.0, 1.0, 1.9, 2.2]
+normal = "up"
+
+[[rule]]
+part = "panel_door_rear"
+box = [-1.2, 1.2, -3.0, -2.6, 0.35, 2.05]
+normal = "back"
+
+[[rule]]
+part = "panel_door"
+mirror = true
+box = [0.75, 1.2, 0.35, 1.4, 0.3, 1.8]
+normal = "side"
+
+[[rule]]
+part = "panel_fender_f"
+suffix = ""
+mirror = true
+box = [0.65, 1.2, 1.38, 2.5, 0.3, 1.2]
+normal = "side"
+
+[suspension]
+arm_pivot_inboard_m = 0.26
+arm_length_m = 0.55
+spring_rest_m = 0.45
+
+[internals]
+engine = [0.0, 1.55, 0.75]
+trans = [0.0, 0.8, 0.5]
+battery = [0.0, 2.05, 0.8]
+chip = [0.0, 0.3, 0.6]
+seat = [-0.45, 0.65, 0.85]

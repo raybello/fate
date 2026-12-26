@@ -157,4 +157,5 @@ def main():
     print("PREVIEW ok -> %s" % out)
 
 
-main()
+if __name__ == "__main__":
+    main()

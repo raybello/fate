@@ -3,7 +3,10 @@
 Models live under `assets/` as glTF 2.0 binary (`.glb`). The layout and
 naming rules are in `assets/README.md` in the repo; the essentials are here.
 The full description of the pickup pipeline is in the
-[asset pipeline spec](../specs/asset-pipeline.md).
+[asset pipeline spec](../specs/asset-pipeline.md). The other 16 pack meshes
+go through the config-driven splitter described in the
+[vehicle assets spec](../specs/vehicle-assets.md), and the
+[vehicle gallery](../reference/vehicles.md) shows every result.
 
 ![The split pickup, textured](../assets/img/fate-95/assembled.png)
 
@@ -12,9 +15,10 @@ The full description of the pickup pipeline is in the
 | Element | Convention |
 | --- | --- |
 | Units and axes | Metres; right-handed, Y-up; vehicle forward −Z, right +X |
-| Origin | On the ground, midway between the axles |
-| Part nodes | `frame`, `bed`, `panel_<name>`, `wheel_<fl/fr/rl/rr>`, `hub_<corner>` |
-| Collision hulls | Convex meshes named `COL_<part>[_n]`, children of their part, ≤ 64 vertices, ≤ 12 per vehicle |
+| Origin | On the ground, midway between the first and last axle |
+| Part nodes | `frame`, `bed`, `body[_<name>]`, `panel_<name>`, `armour_<name>`, `chunk_<n>`, `wheel_<axle><side>`, `hub_<axle><side>` |
+| Wheel names | Axle `f`, `m` or `r` (front to back) and side `l` or `r`: `wheel_fl`, `wheel_mr`, `wheel_rr` |
+| Collision hulls | Convex meshes named `COL_<part>[_n]`, children of their part, ≤ 64 vertices, ≤ 16 per vehicle |
 | Joint anchors | Empties named `ANCHOR_<joint>`; local X is the hinge axis |
 | Wheels | Centred on the hub, spin axis local X |
 | Manifest | `<name>.ron` next to the glb, written by the script, never by hand |
@@ -23,7 +27,7 @@ The full description of the pickup pipeline is in the
 ```mermaid
 flowchart LR
   src["assets/source/*.glb<br/>(originals, never edited)"] --> inv["inventory.py<br/>previews, pick a mesh"]
-  src --> split["split_pickup.py + &lt;name&gt;.json<br/>parts, COL_, ANCHOR_"]
+  src --> split["split_vehicle.py + vehicles/&lt;id&gt;.toml<br/>(pickup: split_pickup.py)<br/>parts, COL_, ANCHOR_"]
   split --> game["assets/vehicles/&lt;name&gt;/&lt;name&gt;.glb<br/>+ &lt;name&gt;.ron manifest"]
   game --> check["fate-tools asset-check"]
   game --> data["data/parts/*.ron (FATE-22)<br/>mass, stats, perk slots"]
@@ -59,26 +63,45 @@ The first run of `inventory.py` takes about two minutes, because it writes
 the PNGs at maximum compression. The outputs are byte-identical between runs
 on the same Blender version.
 
-## Processing another vehicle from the pack
+## Re-splitting the pack vehicles
+
+Every pack mesh except the pickup has a config in `tools/blender/vehicles/`.
+One command re-splits them and redraws their gallery previews:
+
+```sh
+tools/blender/split_all.sh              # all of them, about 15 minutes
+tools/blender/split_all.sh sedan bus    # just these ids
+cargo run -p fate-tools -- asset-check --all
+cargo run -p fate-tools -- docs-gen
+```
+
+`BLENDER=/path/to/blender` overrides the binary. Re-running gives
+byte-identical glb, RON and JPEG files.
+
+## Processing another vehicle
 
 1. Find the mesh in `assets/source/inventory.md` (the previews are numbered
    in the same order) and note its node name.
-2. Copy `tools/blender/pickup.json` to `tools/blender/<name>.json` and set
-   `source_node` and `length_m`.
-3. Find the wheels. Import the pack in Blender (or use a short `-b --python`
-   probe) and read each wheel's centre and radius in pack units. Put them in
-   `wheel_search`. If the script stops with "no wheel pieces found", the
-   cylinder misses: increase `tolerance` or `half_width` a little.
-4. Adjust `regions` (metres in vehicle space, Blender axes: x right,
-   y forward, z up). Run the split, then `preview_pickup.py`, and look at
-   `parts.png` and `exploded.png`. Repeat until each panel holds what it should.
-5. Run `asset-check`, add the generated tables to the docs (see
-   `render_vehicle_asset` in `crates/tools/src/docs_gen.rs`), and add a
-   CREDITS row for the derived file.
+2. Copy a config of the same kind from `tools/blender/vehicles/` (the keys
+   are listed in `tools/blender/vehicles/README.md`). Set `id`, `node`,
+   `kind`, and `length_m` or `scale`.
+3. Find the wheels. Use a short `-b --python` probe to list the connected
+   pieces that are round in Y–Z, and read each axle's `y`, `z` and tyre
+   `radius` in pack units. Set `centre_x` to the middle of the track. If the
+   script stops with "no wheel pieces", the cylinder misses: raise
+   `tolerance` or lower `inner`. If a wheel picks up a step or a mirror,
+   set `outer`.
+4. Add `[[rule]]` boxes for the panels (metres in vehicle space, Blender
+   axes: x right, y forward, z up). If the body skin is one big piece, set
+   `split_large_piece_m` so it is labelled face by face, and add `[[cut]]`
+   planes at the panel seams. Run `split_all.sh <id>` and look at
+   `docs/assets/img/vehicles/<id>/exploded.jpg`. Repeat until each panel holds
+   what it should.
+5. Run `asset-check --all` and `docs-gen` (the gallery picks the new vehicle
+   up by itself), and add a CREDITS row for the derived file.
 
-The output files take their name from the config file: `<name>.json` gives
-`<name>.glb` and `<name>.ron`. Run the script from the repo root, so that the
-manifest's `glb:` path is repo-relative.
+Run the scripts from the repo root, so that the manifest's `glb:` path is
+repo-relative.
 
 ## Licensing
 

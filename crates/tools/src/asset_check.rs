@@ -1,17 +1,22 @@
 //! `fate-tools asset-check <glb> <manifest.ron>`: validates a game-ready
-//! vehicle export against its manifest and the asset budgets (FATE-95).
+//! vehicle export against its manifest and the asset budgets (FATE-95,
+//! extended to every pack vehicle in FATE-108).
 //!
-//! The manifest (`assets/vehicles/<name>/<name>.ron`) is written by
-//! `tools/blender/split_pickup.py` next to the glb. The check makes sure that:
+//! The manifest (`assets/vehicles/<name>/<name>.ron`) is written next to the
+//! glb by `tools/blender/split_pickup.py` (the pickup) or
+//! `tools/blender/split_vehicle.py` (the rest). The check makes sure that:
 //!
 //! - every node the manifest names exists in the glb, with the same origin;
 //! - every `COL_*` hull is listed, is a child of its part, has at most
 //!   `hull_max_verts` unique vertices, and there are at most `hull_max_count`;
 //! - every `ANCHOR_*` empty has an orthonormal, right-handed, unscaled frame
 //!   whose local X matches the manifest's hinge axis;
-//! - the triangle count, texture sizes and file size are within budget.
+//! - the triangle count, texture sizes and file size are within budget;
+//! - the joints the vehicle's kind needs have anchors with the FATE-95 names
+//!   (see [`required_anchors`]).
 //!
-//! Budgets live in `data/asset_budgets.ron`.
+//! Budgets live in `data/asset_budgets.ron`. `asset-check --all` runs the
+//! check on every manifest under `assets/vehicles/`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -66,6 +71,41 @@ pub enum PartRole {
     Wheel,
     /// A hub (knuckle and brake disc), centred on the wheel.
     Hub,
+    /// A separate rigid sub-body: a cargo box, a bus body, a bogie.
+    Body,
+    /// A bolt-on armour plate.
+    Armour,
+    /// One loose piece of a wreck prop.
+    Chunk,
+}
+
+/// What the vehicle is for, which decides the joints it must have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+pub enum VehicleKind {
+    /// Driven by a player or AI: suspension, steering, drivetrain, seat.
+    #[default]
+    Drivable,
+    /// Towed (the semi trailer): suspension and a kingpin, no drivetrain.
+    Towed,
+    /// A physics prop: bodies and colliders; wheels, if any, spin freely.
+    Prop,
+}
+
+/// One axle: its two wheel nodes and what the split script assumed about it.
+/// FATE-109 decides the final steering and drive layout in the vehicle RON.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AxleEntry {
+    /// Axle letter in the wheel names (`f`, `m`, `r`).
+    pub name: String,
+    /// Left and right wheel nodes.
+    pub wheels: Vec<String>,
+    /// Steered (has `ANCHOR_steer_*`).
+    pub steer: bool,
+    /// Driven (has `ANCHOR_diff_<name>`).
+    pub drive: bool,
+    /// Twin tyres on each side, modelled as one wide wheel node.
+    pub dual: bool,
 }
 
 /// One visual part node.
@@ -128,6 +168,9 @@ pub struct AnchorEntry {
 pub struct AssetManifest {
     /// Format version; must be 1.
     pub version: u32,
+    /// What the vehicle is for (FATE-108). Defaults to `Drivable`.
+    #[serde(default)]
+    pub kind: VehicleKind,
     /// Source file and node the vehicle came from.
     pub source: String,
     /// Repo path of the glb.
@@ -138,12 +181,17 @@ pub struct AssetManifest {
     pub scale_from_source: f32,
     /// Total triangles over all part meshes.
     pub triangles: u32,
-    /// Height of the bed floor above the ground, m.
-    pub bed_floor_y: f32,
+    /// Height of the bed floor above the ground, m, for vehicles with a bed.
+    #[serde(default)]
+    pub bed_floor_y: Option<f32>,
     /// Visual part nodes.
     pub parts: Vec<PartEntry>,
     /// Wheel measurements.
     pub wheels: Vec<WheelEntry>,
+    /// Axles, front to back (FATE-108). The pickup's manifest has none; its
+    /// axles are `f` and `r`.
+    #[serde(default)]
+    pub axles: Vec<AxleEntry>,
     /// Collision hulls.
     pub hulls: Vec<HullEntry>,
     /// Joint anchors.
@@ -176,9 +224,11 @@ pub struct AssetBudgets {
     pub vehicle: VehicleBudget,
 }
 
-/// Parses a manifest.
+/// Parses a manifest. `bed_floor_y` may be a bare number (implicit `Some`).
 pub fn parse_manifest(text: &str, path: &str) -> Result<AssetManifest, AssetError> {
-    let m: AssetManifest = ron::from_str(text).map_err(|e| AssetError::Ron {
+    let opts =
+        ron::Options::default().with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME);
+    let m: AssetManifest = opts.from_str(text).map_err(|e| AssetError::Ron {
         path: path.into(),
         message: e.to_string(),
     })?;
@@ -344,6 +394,58 @@ fn image_size(bytes: &[u8]) -> Option<(u32, u32)> {
     None
 }
 
+/// The anchors a manifest must have, from its kind, parts, wheels and axles.
+/// Names follow FATE-95: `ANCHOR_wheel_<k>`, `_susp_<k>`, `_spring_<k>`,
+/// `_hub_<k>`, `_steer_<k>` for steered wheels, `_diff_<axle>` for driven
+/// axles, `_engine`, `_trans`, `_battery`, `_chip` and `_seat` on drivable
+/// vehicles, `_kingpin` on towed ones, and one mount per panel
+/// (`ANCHOR_<panel without "panel_">`), body, bed and armour part.
+pub fn required_anchors(m: &AssetManifest) -> Vec<String> {
+    let mut out = Vec::new();
+    for w in &m.wheels {
+        let k = w.node.strip_prefix("wheel_").unwrap_or(&w.node);
+        out.push(format!("ANCHOR_wheel_{k}"));
+        if m.kind != VehicleKind::Prop {
+            for j in ["susp", "spring", "hub"] {
+                out.push(format!("ANCHOR_{j}_{k}"));
+            }
+        }
+    }
+    for a in &m.axles {
+        if a.steer && m.kind != VehicleKind::Prop {
+            for w in &a.wheels {
+                let k = w.strip_prefix("wheel_").unwrap_or(w);
+                out.push(format!("ANCHOR_steer_{k}"));
+            }
+        }
+        if a.drive && m.kind == VehicleKind::Drivable {
+            out.push(format!("ANCHOR_diff_{}", a.name));
+        }
+    }
+    match m.kind {
+        VehicleKind::Drivable => {
+            for j in ["engine", "trans", "battery", "chip", "seat"] {
+                out.push(format!("ANCHOR_{j}"));
+            }
+        }
+        VehicleKind::Towed => out.push("ANCHOR_kingpin".into()),
+        VehicleKind::Prop => {}
+    }
+    for p in &m.parts {
+        match p.role {
+            PartRole::Panel => out.push(format!(
+                "ANCHOR_{}",
+                p.node.strip_prefix("panel_").unwrap_or(&p.node)
+            )),
+            PartRole::Body | PartRole::Bed | PartRole::Armour => {
+                out.push(format!("ANCHOR_{}", p.node));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 fn v3(t: (f32, f32, f32)) -> Vec3 {
     Vec3::new(t.0, t.1, t.2)
 }
@@ -392,6 +494,39 @@ pub fn check(
         }
         if !(w.radius_m > 0.0 && w.half_width_m > 0.0) {
             f.push(format!("wheel `{}` has a non-positive size", w.node));
+        }
+    }
+
+    // Wheels and axles agree with the parts.
+    for w in &m_wheels(manifest) {
+        if !manifest
+            .parts
+            .iter()
+            .any(|p| &p.node == w && p.role == PartRole::Wheel)
+        {
+            f.push(format!("wheel `{w}` has no part with role Wheel"));
+        }
+    }
+    for a in &manifest.axles {
+        if a.wheels.len() != 2 {
+            f.push(format!("axle `{}` must have two wheels", a.name));
+        }
+        for w in &a.wheels {
+            if !manifest.wheels.iter().any(|e| &e.node == w) {
+                f.push(format!("axle `{}` names unknown wheel `{w}`", a.name));
+            }
+        }
+    }
+    if manifest.kind != VehicleKind::Prop && manifest.wheels.len() < 4 {
+        f.push(format!(
+            "a {:?} vehicle needs at least 4 wheels, found {}",
+            manifest.kind,
+            manifest.wheels.len()
+        ));
+    }
+    for name in required_anchors(manifest) {
+        if !manifest.anchors.iter().any(|a| a.node == name) {
+            f.push(format!("required anchor `{name}` is not in the manifest"));
         }
     }
 
@@ -569,6 +704,44 @@ pub fn check(
     r
 }
 
+fn m_wheels(m: &AssetManifest) -> Vec<String> {
+    m.wheels.iter().map(|w| w.node.clone()).collect()
+}
+
+/// Every `assets/vehicles/<name>/<name>.ron` under `root`, sorted by name.
+pub fn vehicle_manifests(root: &Path) -> Result<Vec<(String, std::path::PathBuf)>, AssetError> {
+    let dir = root.join("assets/vehicles");
+    let rd = std::fs::read_dir(&dir).map_err(|source| AssetError::Io {
+        path: dir.display().to_string(),
+        source,
+    })?;
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let ron = e.path().join(format!("{name}.ron"));
+        if ron.is_file() {
+            out.push((name, ron));
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Checks every vehicle under `root/assets/vehicles`. The glb path comes from
+/// each manifest.
+pub fn check_all(root: &Path, budgets: &Path) -> Result<Vec<(String, Report)>, AssetError> {
+    let mut out = Vec::new();
+    for (name, ron) in vehicle_manifests(root)? {
+        let text = std::fs::read_to_string(&ron).map_err(|source| AssetError::Io {
+            path: ron.display().to_string(),
+            source,
+        })?;
+        let m = parse_manifest(&text, &ron.display().to_string())?;
+        out.push((name, check_files(&root.join(&m.glb), &ron, budgets)?));
+    }
+    Ok(out)
+}
+
 /// Reads and checks files on disk.
 pub fn check_files(glb: &Path, manifest: &Path, budgets: &Path) -> Result<Report, AssetError> {
     let read = |p: &Path| {
@@ -637,6 +810,32 @@ mod tests {
         assert!(r.measured.max_texture_px <= 2048);
         let wheels = m.parts.iter().filter(|p| p.role == PartRole::Wheel).count();
         assert_eq!(wheels, 4);
+    }
+
+    #[test]
+    fn every_vehicle_passes() {
+        let r = root();
+        let all = check_all(&r, &r.join("data/asset_budgets.ron")).expect("check");
+        assert!(all.len() >= 17, "found {} vehicles", all.len());
+        for (name, rep) in &all {
+            assert!(rep.passed(), "{name}: {:#?}", rep.findings);
+            assert!(rep.measured.triangles <= 30_000, "{name}");
+            assert!(rep.measured.glb_bytes <= 8 * 1024 * 1024, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_missing_required_anchor_fails() {
+        let (g, len, mut m, b) = load();
+        m.anchors.retain(|a| a.node != "ANCHOR_seat");
+        let r = run(&g, len, &m, &b);
+        assert!(
+            r.findings
+                .iter()
+                .any(|s| s.contains("required anchor `ANCHOR_seat`")),
+            "{:#?}",
+            r.findings
+        );
     }
 
     #[test]
