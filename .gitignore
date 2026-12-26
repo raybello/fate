@@ -8,3 +8,4 @@
 *.blend1
 /bench-results/
 /crates/bench-f64/target/
+__pycache__/

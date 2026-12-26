@@ -1,9 +1,9 @@
 # tools
 
 !!! abstract "Status"
-    `fate-sim-run` (FATE-16) and `docs-gen` (FATE-10) work.
+    `fate-sim-run` (FATE-16), `docs-gen` (FATE-10) and `asset-check` (FATE-95) work.
 
-**Role:** developer tools: the `fate-sim-run` headless runner, and the `fate-tools` command with `docs-gen`.
+**Role:** developer tools: the `fate-sim-run` headless runner, and the `fate-tools` command with `docs-gen`, `asset-check` and `perf-check`.
 
 **Depends on:** see the [dependency rules](overview.md#dependency-rules).
 
@@ -15,12 +15,23 @@ output. See [Writing docs](../guides/writing-docs.md#reference-pages-are-generat
 
 ```mermaid
 flowchart LR
-  ron["data/rarity.ron<br/>(more files later)"] --> gen["fate-tools docs-gen"]
+  ron["data/rarity.ron, data/asset_budgets.ron<br/>assets/vehicles/*/*.ron manifests"] --> gen["fate-tools docs-gen"]
   gen --> md["docs/reference/generated/*.md<br/>tables and Vega-Lite charts"]
   md -->|"--8&lt;-- snippets"| pages["docs/reference/*.md"]
   gen -->|"--check in CI"| ci{"stale?"}
   ci -- yes --> fail["lint job fails"]
 ```
+
+## `fate-tools asset-check`
+
+`fate-tools asset-check <file.glb> <manifest.ron> [--budgets data/asset_budgets.ron]`
+validates a game-ready vehicle against the manifest that
+`tools/blender/split_pickup.py` writes next to it. It checks node references and
+origins, hub-centred wheels, hull parents and vertex limits, anchor
+orthonormality and hinge axes, and the triangle, texture and file-size budgets.
+The module is `asset_check`, and it reads the glb with the `gltf` crate (no
+image decoding). It runs in the CI lint job and as unit tests that also feed it
+broken copies. See the [asset pipeline spec](../specs/asset-pipeline.md#6-checks-and-budgets).
 
 ## `fate-sim-run`
 

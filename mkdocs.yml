@@ -140,6 +140,7 @@ nav:
       - Phase 1: specs/phase1.md
       - Replay format: specs/replay-format.md
       - Physics benchmark: specs/physics-benchmark.md
+      - Asset pipeline: specs/asset-pipeline.md
   - ADRs:
       - adr/index.md
       - 0000 Template: adr/0000-template.md

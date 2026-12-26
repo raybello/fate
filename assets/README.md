@@ -8,12 +8,15 @@ Game art lives here (the owner's rule), as glTF 2.0 binary (`.glb`). Git treats
 | Path | What goes there |
 | --- | --- |
 | `assets/source/` | Originals exactly as received or authored: third-party downloads and `.blend` masters. Never edited in place. |
-| `assets/source/previews/` | Preview renders of source files; not shipped. |
+| `assets/source/previews/` | Preview renders of source files (`tools/blender/inventory.py`); not shipped. |
+| `assets/source/inventory.md` | Table of every mesh in the vehicle pack, generated with the previews. |
+| `assets/vehicles/<name>/` | Game-ready, part-level vehicles: `<name>.glb` and its `<name>.ron` manifest, written by `tools/blender/split_pickup.py` (FATE-95). |
 | `assets/CREDITS.md` | Source, author and licence for every third-party file. |
 | `assets/ORIGINAL.md` | Globs covering in-house work (FATE-96). |
 
 Game-ready exports derived from the originals (split per part, with collision
-and anchors) are added next to `source/` by the items that need them.
+and anchors) go in `assets/vehicles/`. The scripts under `tools/blender/` make
+them; never edit an export by hand. See `docs/specs/asset-pipeline.md`.
 
 ## Rules for game-ready models
 
@@ -38,3 +41,5 @@ These follow conventions page 05:
 
 - `source/source_engine_vehicles.glb`: 17 textured vehicles, CC-BY-4.0, by
   Leafia dev. Cleared with attribution; see `CREDITS.md`.
+- `vehicles/pickup/pickup.glb`: the utility pickup from that pack, split into
+  16 part nodes with 12 hulls and 34 anchors, 3,219 triangles (FATE-95).

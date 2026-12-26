@@ -20,6 +20,15 @@
     - **Blend data** is per triangle: the two dominant materials, plus a per-vertex weight. Mixed triangles get their own vertices so all three carry the same pair.
     - **The client demo uses smaller rings** (96 / 192 / 384 m) until the terrain shader and culling land in FATE-30.
 
+??? warning "Differences from Plane: §13 asset pipeline (FATE-95)"
+    - **§13 (FATE-95):** `asset-check` validates the glb against the manifest
+      `assets/vehicles/pickup/pickup.ron`, which the Blender script writes,
+      rather than against `data/vehicles/pickup_4x4.ron`. That file and the
+      part RON files come with the FATE-22 schema. `smoke.pickup_art` moves to
+      FATE-22 too. Wheels use cylinders, not hulls. Hubs are generated meshes.
+      `ANCHOR_spring_*` and `ANCHOR_steer_fl/fr` are added. See
+      [Asset pipeline](asset-pipeline.md).
+
 *This page is the implementation detail behind FATE-22 to FATE-40 and the new Phase 1 items. Numbers marked **tunable** are proposals. Page 06a is the base it builds on, and the conventions in page 05 apply.*
 
 ## §1 Part definitions and vehicle assembly (FATE-22)
@@ -238,6 +247,8 @@ Source: `assets/source/source_engine_vehicles.glb` (moved from `assets/`). It ho
 4. Validate with `fate-tools asset-check assets/vehicles/pickup/pickup.glb data/vehicles/pickup_4x4.ron`: every referenced node exists, hull vert counts are within limits, and anchor axes are orthonormal.
 
 The scripts are committed so any vehicle in the pack can be processed the same way later.
+
+Implemented in FATE-95: see [Asset pipeline](asset-pipeline.md) for what was built, the previews and the generated tables.
 
 ## §14 Scavenging and inventory (FATE-34)
 - Salvage nodes are wrecks and ruins. Hold Interact for 2.5 s within 4 m to get loot from a node table, for example a wreck gives 8 to 15 scrap steel, 2 to 5 rubber, 0 to 2 copper wire and a 10% chance of glass.
