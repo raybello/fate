@@ -52,7 +52,9 @@ classDiagram
 | Heavy | 360 rpm | 30 | 180 |
 
 All three share a muzzle velocity of 900 m/s, a 120-round magazine, a 2.5 s
-reload and falloff from 120 m to 250 m.
+reload and falloff from 120 m to 250 m. Heat per shot differs (1.8, 2.25 and
+3.3) so that each overheats after about 6, 8 and 10 s of sustained fire; see
+[Damage and falloff › Heat](formulas/damage.md#heat).
 
 ## Crafting cost by rarity
 

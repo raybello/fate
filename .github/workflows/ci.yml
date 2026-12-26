@@ -70,6 +70,10 @@ jobs:
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+      - name: fate-core cross-platform tests in Node (wasm32)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test -p fate-core --target wasm32-unknown-unknown --test cross_platform
       - name: wasm-bindgen
         run: |
           wasm-bindgen --target web --out-dir dist/web \
