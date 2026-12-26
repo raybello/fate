@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fate · threads and SIMD spike</title>
+  <style>
+    body { margin: 2rem; font: 15px/1.5 system-ui, sans-serif; color: #1d2330; background: #f4f6fa; max-width: 60rem; }
+    h1 { font-size: 1.4rem; margin: 0 0 .25rem; }
+    .muted { color: #5b6475; }
+    .badge { display: inline-block; padding: .1rem .5rem; border-radius: 4px; font-weight: 600; }
+    .yes { background: #d9f2df; color: #14532d; } .no { background: #fde2e1; color: #7f1d1d; }
+    table { border-collapse: collapse; margin: 1rem 0; width: 100%; background: #fff; }
+    th, td { padding: .4rem .6rem; border-bottom: 1px solid #e3e7ee; text-align: right; }
+    th:first-child, td:first-child { text-align: left; }
+    #chart { background: #fff; padding: .5rem; box-sizing: border-box; }
+    #log { font: 12px ui-monospace, monospace; white-space: pre-wrap; color: #5b6475; }
+  </style>
+</head>
+<body>
+  <h1>Fate · wasm threads and SIMD spike (FATE-18)</h1>
+  <p class="muted">Generates and meshes 64 synthetic SDF chunks (16 m, 32³ cells, surface nets)
+    on one thread and on the worker pool, and runs a SIMD kernel (an affine transform and a dot-product reduction over 16,384 points, 400 passes), in
+    four builds of the same code. Times are medians of 5 runs.
+    <span id="opt"></span></p>
+  <p>Cross-origin isolated: <span id="coi" class="badge"></span>
+     · hardwareConcurrency <b id="hc"></b> · pool <b id="pool"></b> workers</p>
+  <p id="fallback" class="muted" hidden>This page is not cross-origin isolated, so
+    <code>SharedArrayBuffer</code> is unavailable and the threaded builds cannot load. It runs the
+    single-threaded builds only: the fallback path the client takes.</p>
+  <table id="results">
+    <thead><tr><th>Build</th><th>Threads</th><th>SIMD128</th><th>Mesh, 1 thread</th>
+      <th>Mesh, pool</th><th>Speed-up</th><th>SIMD kernel</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <svg id="chart" viewBox="0 0 900 260" width="100%" role="img" aria-label="Meshing time per build"></svg>
+  <div id="log"></div>
+  <script type="module">
+    const isolated = self.crossOriginIsolated === true;
+    const optS = location.pathname.includes("/o-s/");
+    document.getElementById("opt").innerHTML = optS
+      ? 'Built at <code>opt-level = "s"</code> (the shipping profile). <a href="../threads.html">opt-level 3</a>'
+      : 'Built at <code>opt-level = 3</code>. <a href="o-s/threads.html">opt-level "s"</a>';
+    const hc = navigator.hardwareConcurrency || 2;
+    const threads = Math.max(1, Math.min(hc - 1, 6));
+    const reps = 5, simdPoints = 400;
+    document.getElementById("coi").textContent = isolated ? "yes" : "no";
+    document.getElementById("coi").className = "badge " + (isolated ? "yes" : "no");
+    document.getElementById("hc").textContent = hc;
+    document.getElementById("pool").textContent = isolated ? threads : "0 (fallback)";
+    document.getElementById("fallback").hidden = isolated;
+
+    const variants = ["st-nosimd", "st-simd"].concat(isolated ? ["mt-nosimd", "mt-simd"] : []);
+    const log = (s) => (document.getElementById("log").textContent += s + "\n");
+    const results = [];
+    window.fateBench = { done: false, opt: optS ? "s" : "3", isolated, hardwareConcurrency: hc, threads, results,
+                         userAgent: navigator.userAgent };
+
+    function runVariant(variant) {
+      return new Promise((resolve) => {
+        const w = new Worker(new URL("./bench-worker.js", import.meta.url), { type: "module" });
+        w.onmessage = ({ data }) => { w.terminate(); resolve(data); };
+        w.onerror = (e) => { w.terminate(); resolve({ ok: false, variant, error: e.message }); };
+        w.postMessage({ variant, threads, reps, simdPoints });
+      });
+    }
+
+    const fmt = (v) => (v == null ? "—" : v.toFixed(1) + " ms");
+    for (const v of variants) {
+      log(`running ${v}…`);
+      const r = await runVariant(v);
+      results.push(r);
+      const row = document.createElement("tr");
+      if (!r.ok) {
+        row.innerHTML = `<td>${v}</td><td colspan="6" style="text-align:left">failed: ${r.error}</td>`;
+      } else {
+        const s = r.single.median_ms, p = r.pool ? r.pool.median_ms : null;
+        row.innerHTML = `<td>${v}</td><td>${r.info.threads}</td><td>${r.info.simd128 ? "on" : "off"}</td>
+          <td>${fmt(s)}</td><td>${fmt(p)}</td><td>${p ? (s / p).toFixed(2) + "×" : "—"}</td>
+          <td>${fmt(r.simd.median_ms)}</td>`;
+      }
+      document.querySelector("#results tbody").appendChild(row);
+    }
+    drawChart(results.filter((r) => r.ok));
+    window.fateBench.done = true;
+    log("done");
+
+    function drawChart(rows) {
+      const svg = document.getElementById("chart");
+      const bars = [];
+      for (const r of rows) {
+        bars.push({ label: `${r.variant} · 1 thread`, ms: r.single.median_ms, c: "#7c8aa5" });
+        if (r.pool) bars.push({ label: `${r.variant} · pool ×${r.info.threads}`, ms: r.pool.median_ms, c: "#2b6cb0" });
+      }
+      const max = Math.max(...bars.map((b) => b.ms)), left = 190, w = 900 - left - 70, h = 26;
+      svg.setAttribute("viewBox", `0 0 900 ${20 + bars.length * (h + 6)}`);
+      svg.innerHTML = bars.map((b, i) => {
+        const y = 10 + i * (h + 6), bw = (b.ms / max) * w;
+        return `<text x="${left - 8}" y="${y + 17}" text-anchor="end" font-size="13">${b.label}</text>
+          <rect x="${left}" y="${y}" width="${bw}" height="${h}" fill="${b.c}" rx="3"/>
+          <text x="${left + bw + 6}" y="${y + 17}" font-size="13">${b.ms.toFixed(0)} ms</text>`;
+      }).join("");
+    }
+  </script>
+</body>
+</html>

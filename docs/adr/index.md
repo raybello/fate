@@ -12,7 +12,7 @@ get an ADR here, linked from their Plane decision item.
 | --- | --- | --- |
 | [0001](0001-technical-conventions.md) | Technical conventions | Accepted |
 | 0002 | Physics engine (FATE-15) | Planned |
-| 0003 | Web threads (FATE-18) | Planned |
+| [0003](0003-web-threads.md) | Web threads and SIMD (FATE-18) | Accepted |
 | 0004 | Large-world precision (FATE-19) | Planned |
 
 To write one, copy [the template](0000-template.md) to `NNNN-short-title.md`

@@ -1,0 +1,162 @@
+{
+ "done": true,
+ "opt": "s",
+ "isolated": true,
+ "hardwareConcurrency": 10,
+ "threads": 6,
+ "results": [
+  {
+   "ok": true,
+   "variant": "st-nosimd",
+   "info": {
+    "threaded": false,
+    "atomics": false,
+    "simd128": false,
+    "threads": 1
+   },
+   "single": {
+    "median_ms": 280.04,
+    "runs_ms": [
+     287.22,
+     280.21,
+     279.93,
+     279.55,
+     280.04
+    ],
+    "triangles": 199134
+   },
+   "pool": null,
+   "simd": {
+    "median_ms": 17.97,
+    "runs_ms": [
+     45.2,
+     17.97,
+     17.94,
+     17.95,
+     18.52
+    ],
+    "checksum": 31230291968
+   }
+  },
+  {
+   "ok": true,
+   "variant": "st-simd",
+   "info": {
+    "threaded": false,
+    "atomics": false,
+    "simd128": true,
+    "threads": 1
+   },
+   "single": {
+    "median_ms": 279.66,
+    "runs_ms": [
+     283.75,
+     279.47,
+     279.31,
+     279.66,
+     279.66
+    ],
+    "triangles": 199134
+   },
+   "pool": null,
+   "simd": {
+    "median_ms": 17.98,
+    "runs_ms": [
+     45.16,
+     17.87,
+     17.98,
+     18.18,
+     17.9
+    ],
+    "checksum": 31230291968
+   }
+  },
+  {
+   "ok": true,
+   "variant": "mt-nosimd",
+   "info": {
+    "threaded": true,
+    "atomics": true,
+    "simd128": false,
+    "threads": 6
+   },
+   "single": {
+    "median_ms": 280.36,
+    "runs_ms": [
+     284.22,
+     280,
+     280.36,
+     280.44,
+     279.93
+    ],
+    "triangles": 199134
+   },
+   "pool": {
+    "median_ms": 48.72,
+    "runs_ms": [
+     49.32,
+     48.72,
+     48.75,
+     48.46,
+     48.65
+    ],
+    "triangles": 199134
+   },
+   "simd": {
+    "median_ms": 17.97,
+    "runs_ms": [
+     45.23,
+     17.97,
+     17.89,
+     17.95,
+     18.04
+    ],
+    "checksum": 31230291968
+   }
+  },
+  {
+   "ok": true,
+   "variant": "mt-simd",
+   "info": {
+    "threaded": true,
+    "atomics": true,
+    "simd128": true,
+    "threads": 6
+   },
+   "single": {
+    "median_ms": 282.06,
+    "runs_ms": [
+     284.24,
+     282.06,
+     284.76,
+     281.98,
+     281.39
+    ],
+    "triangles": 199134
+   },
+   "pool": {
+    "median_ms": 48.45,
+    "runs_ms": [
+     49.37,
+     48.94,
+     48.39,
+     48.45,
+     48.43
+    ],
+    "triangles": 199134
+   },
+   "simd": {
+    "median_ms": 18.01,
+    "runs_ms": [
+     45.17,
+     18.16,
+     18.01,
+     17.94,
+     17.91
+    ],
+    "checksum": 31230291968
+   }
+  }
+ ],
+ "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.8078.129 Electron/45.6.1 Safari/537.36"
+}

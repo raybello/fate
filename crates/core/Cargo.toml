@@ -18,6 +18,7 @@ rand_pcg.workspace = true
 rand_core.workspace = true
 serde.workspace = true
 xxhash-rust.workspace = true
+rayon.workspace = true
 
 [dev-dependencies]
 wasm-bindgen-test.workspace = true

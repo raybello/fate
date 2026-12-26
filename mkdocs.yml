@@ -118,6 +118,7 @@ nav:
       - game: architecture/game.md
       - net: architecture/net.md
       - render: architecture/render.md
+      - Threading: architecture/threading.md
       - audio and ui: architecture/audio-ui.md
       - Clients: architecture/clients.md
       - Servers: architecture/servers.md
@@ -143,6 +144,7 @@ nav:
       - adr/index.md
       - 0000 Template: adr/0000-template.md
       - 0001 Technical conventions: adr/0001-technical-conventions.md
+      - 0003 Web threads and SIMD: adr/0003-web-threads.md
   - Guides:
       - Building: guides/building.md
       - Running: guides/running.md

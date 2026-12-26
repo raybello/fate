@@ -2,9 +2,13 @@
 //!
 //! Today it holds [`mesh::MeshData`], the triangle mesh type the renderer
 //! uploads and terrain meshing will produce, with builders for primitive
-//! shapes. See `docs/architecture/world.md`.
+//! shapes; per-chunk SDF sampling ([`sdf`]) and naive surface nets
+//! ([`surface_nets`]); and the FATE-18 threading benchmarks ([`bench`]). See `docs/architecture/world.md`.
 
+pub mod bench;
 pub mod mesh;
+pub mod sdf;
+pub mod surface_nets;
 pub use mesh::MeshData;
 
 /// The crate's package name, used by tools and logs.

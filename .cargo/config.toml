@@ -1,6 +1,7 @@
 [target.wasm32-unknown-unknown]
-# SIMD128 is on for wasm (spec 06a §9). The threaded build (+atomics,+bulk-memory)
-# needs nightly build-std and is opt-in; FATE-18 decides how it is enabled.
+# SIMD128 is on for wasm (spec 06a §9). The optional threaded build
+# (+atomics,+bulk-memory) needs nightly -Z build-std and is built by
+# scripts/web-build-bench.sh; see docs/adr/0003-web-threads.md.
 rustflags = ["-C", "target-feature=+simd128"]
 
 [alias]
