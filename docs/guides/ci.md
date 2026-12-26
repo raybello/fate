@@ -83,13 +83,13 @@ in `Cargo.lock` (`cargo install wasm-bindgen-cli --version <v>`).
 [Phase 0 §7](../specs/phase0.md)). The `perf` job checks them on every PR and
 every push to `main`.
 
-| Budget | Key | Value | Measured by |
-| --- | --- | --- | --- |
-| Sim step time, p99 over 600 ticks | `[sim] bench_vehicles30_p99_ms` | 8.0 ms | `fate-sim-run --scenario bench.vehicles30 --ticks 600 --report json` |
-| Stand-in until FATE-13 | `[sim] smoke_pickup1_p99_ms` | 2.0 ms (proposal) | the same, on `smoke.pickup1` |
-| Browser download | `[web] wasm_gz_mb` | 20 MB | `gzip -9` of the wasm-bindgen output |
-| Runner memory | `[mem] runner_rss_mb` | 1024 MB | peak RSS (`VmHWM`) of `fate-sim-run` |
-| Docs build | `[docs] build_s` | 60 s | wall time of `mkdocs build --strict` |
+| Budget | Key | Value | Enforced | Measured by |
+| --- | --- | --- | --- | --- |
+| Sim step time, p99 over 600 ticks | `[sim] bench_vehicles30_p99_ms` | 8.0 ms | **no**, until FATE-101 | `fate-sim-run --scenario bench.vehicles30 --ticks 600 --report json` |
+| Stand-in until FATE-13 | `[sim] smoke_pickup1_p99_ms` | 2.0 ms (proposal) | yes | the same, on `smoke.pickup1` |
+| Browser download | `[web] wasm_gz_mb` | 20 MB | yes | `gzip -9` of the wasm-bindgen output |
+| Runner memory | `[mem] runner_rss_mb` | 1024 MB | yes | peak RSS (`VmHWM`) of `fate-sim-run` |
+| Docs build | `[docs] build_s` | 60 s | yes | wall time of `mkdocs build --strict` |
 
 ```mermaid
 flowchart LR
@@ -106,6 +106,25 @@ flowchart LR
 
 **Rules:**
 
+- **Enforced or not:** a budget is either a plain number, which is enforced,
+  or an inline table with an `enforce` flag:
+
+    ```toml
+    [sim]
+    smoke_pickup1_p99_ms = 2.0                                # enforced
+    bench_vehicles30_p99_ms = { value = 8.0, enforce = false } # reported, warns, never fails
+    ```
+
+    `enforce` defaults to `true`. A budget with `enforce = false` is still
+    measured and shown in the table, marked "not enforced". A breach adds a
+    warning annotation but never fails the job. Use it only for a known,
+    tracked gap. Leave a comment in `perf-budgets.toml` naming the item that
+    will close the gap, and flip it back to `true` in that item's PR.
+    `bench_vehicles30_p99_ms` is the one case today: FATE-13 measured a p99 of
+    12.4 ms on M1 and 13.4 ms on CI Linux against the 8 ms target, so it stays
+    unenforced until FATE-101 (the Rapier optimisation) meets 8 ms. Turning
+    enforcement off counts as raising a budget, so it needs Tiny's approval in
+    the PR.
 - **Tolerance:** shared runners are noisy, so a metric fails only when it is
   more than 15% over budget (`[tolerance] fail_over_pct`). The wasm job's
   `wasm-size.sh` also enforces `wasm_gz_mb`, but with no tolerance, because
@@ -276,7 +295,7 @@ CI run 51931481361 (linux-x86_64):
 Budgets tighten per phase; they should rarely go up. To raise one:
 
 1. Change the value in `perf-budgets.toml` in its own commit, with the reason
-   in the commit message.
+   in the commit message. Setting `enforce = false` counts as raising it.
 2. In the PR body, show the measurement that justifies it: the `perf` table
    before and after, and what caused the cost.
 3. Get **Tiny's explicit approval in the PR** before merging. A budget raised

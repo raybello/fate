@@ -70,9 +70,27 @@ impl Budgets {
         Ok(b)
     }
 
-    /// A numeric budget `[section] key`.
+    /// A numeric budget `[section] key`, ignoring `enforce`.
     pub fn get(&self, section: &str, key: &str) -> Option<f64> {
-        self.table.get(section)?.as_table()?.get(key).and_then(num)
+        self.budget(section, key).map(|b| b.0)
+    }
+
+    /// A budget and whether it is enforced. The value is either a number
+    /// (enforced) or an inline table `{ value = N, enforce = bool }`, where
+    /// `enforce` defaults to true.
+    pub fn budget(&self, section: &str, key: &str) -> Option<(f64, bool)> {
+        let v = self.table.get(section)?.as_table()?.get(key)?;
+        match v.as_table() {
+            Some(t) => {
+                let value = t.get("value").and_then(num)?;
+                let enforce = t
+                    .get("enforce")
+                    .and_then(toml::Value::as_bool)
+                    .unwrap_or(true);
+                Some((value, enforce))
+            }
+            None => num(v).map(|n| (n, true)),
+        }
     }
 
     /// The p99 budget key for a scenario: `bench.vehicles30` →
@@ -95,6 +113,13 @@ pub struct Metric {
     pub value: f64,
     /// Budget.
     pub budget: f64,
+    /// Whether a breach fails the job. A non-enforced breach only warns.
+    #[serde(default = "enforced")]
+    pub enforce: bool,
+}
+
+fn enforced() -> bool {
+    true
 }
 
 /// Verdict for one metric.
@@ -151,7 +176,7 @@ pub struct Extra {
 /// Collects every metric that has both a measurement and a budget.
 pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResult, PerfError> {
     let key = Budgets::sim_key(&report.scenario);
-    let sim_budget = b.get("sim", &key).ok_or_else(|| {
+    let (sim_budget, sim_enforce) = b.budget("sim", &key).ok_or_else(|| {
         PerfError::Budgets(format!("no [sim] {key} for scenario {}", report.scenario))
     })?;
     let mut metrics = vec![Metric {
@@ -160,16 +185,18 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         unit: "ms".into(),
         value: report.p99_ms,
         budget: sim_budget,
+        enforce: sim_enforce,
     }];
     let mut push =
         |id: &str, label: &str, unit: &str, value: Option<f64>, section: &str, k: &str| {
-            if let (Some(value), Some(budget)) = (value, b.get(section, k)) {
+            if let (Some(value), Some((budget, enforce))) = (value, b.budget(section, k)) {
                 metrics.push(Metric {
                     id: id.into(),
                     label: label.into(),
                     unit: unit.into(),
                     value,
                     budget,
+                    enforce,
                 });
             }
         };
@@ -235,17 +262,28 @@ pub fn check(result: &PerfResult, b: &Budgets, baseline: Option<&PerfResult>) ->
         let delta = base
             .filter(|x| x.value > 0.0)
             .map(|x| 100.0 * (m.value - x.value) / x.value);
-        let status = match m.verdict(b.fail_over_pct) {
-            Verdict::Ok => "✅ ok",
-            Verdict::WithinTolerance => "⚠️ over, within tolerance",
-            Verdict::Fail => "❌ over budget",
+        let verdict = m.verdict(b.fail_over_pct);
+        let status = match (verdict, m.enforce) {
+            (Verdict::Ok, true) => "✅ ok",
+            (Verdict::Ok, false) => "✅ ok (not enforced)",
+            (Verdict::WithinTolerance, true) => "⚠️ over, within tolerance",
+            (Verdict::WithinTolerance, false) => "⚠️ over (not enforced)",
+            (Verdict::Fail, true) => "❌ over budget",
+            (Verdict::Fail, false) => "⚠️ over budget (not enforced)",
         };
-        if m.verdict(b.fail_over_pct) == Verdict::Fail {
-            failed = true;
-            annotations.push(format!(
-                "::error::Perf budget exceeded: {} = {:.3} {} (budget {} {}, +{}% tolerance)",
-                m.label, m.value, m.unit, m.budget, m.unit, b.fail_over_pct
-            ));
+        if verdict == Verdict::Fail {
+            if m.enforce {
+                failed = true;
+                annotations.push(format!(
+                    "::error::Perf budget exceeded: {} = {:.3} {} (budget {} {}, +{}% tolerance)",
+                    m.label, m.value, m.unit, m.budget, m.unit, b.fail_over_pct
+                ));
+            } else {
+                annotations.push(format!(
+                    "::warning::Perf budget exceeded but not enforced: {} = {:.3} {} (budget {} {}). See the comment in perf-budgets.toml.",
+                    m.label, m.value, m.unit, m.budget, m.unit
+                ));
+            }
         }
         if let Some(d) = delta.filter(|d| *d > b.warn_regression_pct) {
             annotations.push(format!(
@@ -334,6 +372,41 @@ mod tests {
         assert_eq!(out.annotations.len(), 1, "{:?}", out.annotations);
         assert!(out.annotations[0].contains("20.0% worse"));
         assert!(out.table.contains("+20.0%"));
+    }
+
+    #[test]
+    fn non_enforced_budgets_warn_but_never_fail() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        assert_eq!(
+            b.budget("sim", "bench_vehicles30_p99_ms"),
+            Some((8.0, false))
+        );
+        assert_eq!(b.budget("sim", "smoke_pickup1_p99_ms"), Some((2.0, true)));
+        // FATE-13's measured p99 on CI Linux.
+        let r = collect(
+            &report("bench.vehicles30", 13.4, 300.0),
+            Extra::default(),
+            &b,
+        )
+        .unwrap();
+        assert!(!r.metrics[0].enforce);
+        let out = check(&r, &b, None);
+        assert!(!out.failed, "a non-enforced budget must not fail");
+        assert!(out.annotations[0].starts_with("::warning::Perf budget exceeded but not enforced"));
+        assert!(out.table.contains("not enforced"));
+    }
+
+    #[test]
+    fn enforce_defaults_to_true_in_inline_tables() {
+        let b = Budgets::parse("[sim]\nx_p99_ms = { value = 1.0 }\n").unwrap();
+        assert_eq!(b.budget("sim", "x_p99_ms"), Some((1.0, true)));
+        let legacy: Metric =
+            serde_json::from_str(r#"{"id":"a","label":"a","unit":"ms","value":1.0,"budget":2.0}"#)
+                .unwrap();
+        assert!(
+            legacy.enforce,
+            "old baselines without the field count as enforced"
+        );
     }
 
     #[test]

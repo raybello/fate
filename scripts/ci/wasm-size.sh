@@ -14,9 +14,19 @@ gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')
 mb() { awk -v b="$1" 'BEGIN { printf "%.3f", b / 1048576 }'; }
 
 budget=""
+enforce=1
 budgets_file="$(dirname "$0")/../../perf-budgets.toml"
 if [ -f "$budgets_file" ]; then
-  budget=$(awk '/^\[web\]/ { s = 1; next } /^\[/ { s = 0 } s && /^wasm_gz_mb/ { gsub(/[^0-9.]/, "", $0); print; exit }' "$budgets_file")
+  # Either `wasm_gz_mb = N` or `wasm_gz_mb = { value = N, enforce = false }`.
+  entry=$(awk '/^\[web\]/ { s = 1; next } /^\[/ { s = 0 } s && /^wasm_gz_mb/ { print; exit }' "$budgets_file")
+  if [ -n "$entry" ]; then
+    if [[ $entry == *"{"* ]]; then
+      budget=$(sed -n 's/.*value *= *\([0-9.]*\).*/\1/p' <<<"$entry")
+      [[ $entry == *"enforce = false"* || $entry == *"enforce=false"* ]] && enforce=0
+    else
+      budget=$(sed -n 's/^wasm_gz_mb *= *\([0-9.]*\).*/\1/p' <<<"$entry")
+    fi
+  fi
 fi
 
 line="$(basename "$wasm"): $(mb "$raw") MB raw, $(mb "$gz") MB gzip"
@@ -34,6 +44,9 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
 fi
 
 if [ -n "$budget" ] && awk -v g="$gz" -v b="$budget" 'BEGIN { exit !(g / 1048576 > b) }'; then
-  echo "::error::wasm gzip size $(mb "$gz") MB exceeds the budget of $budget MB"
-  exit 1
+  if [ "$enforce" = 1 ]; then
+    echo "::error::wasm gzip size $(mb "$gz") MB exceeds the budget of $budget MB"
+    exit 1
+  fi
+  echo "::warning::wasm gzip size $(mb "$gz") MB exceeds the budget of $budget MB (not enforced)"
 fi
