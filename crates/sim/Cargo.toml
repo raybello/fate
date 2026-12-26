@@ -21,4 +21,21 @@ glam.workspace = true
 serde.workspace = true
 bincode.workspace = true
 xxhash-rust.workspace = true
+rand_pcg.workspace = true
+libm.workspace = true
+rand_core.workspace = true
 rapier3d = { workspace = true, optional = true }
+
+[[example]]
+name = "vehicles30"
+required-features = ["rapier"]
+
+[[bench]]
+name = "vehicles30"
+harness = false
+required-features = ["rapier"]
+
+# Criterion pulls in rayon, which does not build for wasm; the wasm determinism
+# run only needs the example.
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+criterion.workspace = true

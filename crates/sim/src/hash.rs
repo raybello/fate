@@ -3,49 +3,35 @@
 //! The hash is xxh3-64 over the little-endian bit patterns of each live body's
 //! handle, position, rotation, linear and angular velocity, in handle order.
 //! Bit patterns, not values, so `-0.0` and `0.0` differ and any drift shows up.
-//! FATE-11 adds `fate_core::hash::state_hash` with the same algorithm; this module
-//! will forward to it once that lands.
+//! The bytes go through `fate_core::hash::StateHasher`, the project-wide hasher.
 
-use xxhash_rust::xxh3::Xxh3;
+use fate_core::hash::StateHasher as CoreHasher;
 
 use crate::types::{BodyHandle, BodyState};
 
 /// Incremental hasher over body states.
 #[derive(Default)]
-pub struct StateHasher(Xxh3);
+pub struct StateHasher(CoreHasher);
 
 impl StateHasher {
     /// A fresh hasher.
     pub fn new() -> Self {
-        Self(Xxh3::new())
+        Self(CoreHasher::new())
     }
 
     /// Feeds one body. Call in ascending handle order.
     pub fn body(&mut self, h: BodyHandle, s: &BodyState) {
-        self.0.update(&h.0.to_le_bytes());
-        let floats = [
-            s.pos.x,
-            s.pos.y,
-            s.pos.z,
-            s.rot.x,
-            s.rot.y,
-            s.rot.z,
-            s.rot.w,
-            s.lin_vel.x,
-            s.lin_vel.y,
-            s.lin_vel.z,
-            s.ang_vel.x,
-            s.ang_vel.y,
-            s.ang_vel.z,
-        ];
-        for f in floats {
-            self.0.update(&f.to_bits().to_le_bytes());
-        }
+        self.0
+            .u32(h.0)
+            .vec3(s.pos)
+            .quat(s.rot)
+            .vec3(s.lin_vel)
+            .vec3(s.ang_vel);
     }
 
     /// The final 64-bit hash.
     pub fn finish(&self) -> u64 {
-        self.0.digest()
+        self.0.finish()
     }
 }
 

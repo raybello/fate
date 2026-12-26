@@ -124,3 +124,25 @@ and add the needs-owner label to the Plane item and the PR.
 
 The job also writes a table to the run summary. Run it locally with
 `scripts/ci/golden.sh`.
+
+## `bench.vehicles30`
+
+The FATE-13 physics benchmark is a registered scenario: 30 pickups, one player
+each (30 input frames per tick), 300 cargo boxes and the 512 m terrain. The scene
+code lives in `fate_sim::bench`; the scenario wraps it.
+
+```sh
+cargo run --release -p fate-tools --bin fate-sim-run -- --scenario bench.vehicles30 --report text
+```
+
+For step-time percentiles, stability probes, the 160 km/h impact test and the
+JSON report behind the charts, use the benchmark's own runner:
+
+```sh
+cargo run -p fate-sim --release --example vehicles30 -- \
+  --out bench-results/rapier-macos-aarch64.json \
+  --check crates/sim/benches/vehicles30.hashes
+```
+
+Both apply the same quantised inputs, so they produce the same state hashes. See
+[Physics benchmark](../specs/physics-benchmark.md).

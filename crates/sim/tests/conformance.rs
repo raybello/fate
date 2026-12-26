@@ -292,7 +292,14 @@ fn two_runs_same_hash<W: PhysicsWorld>(make: impl Fn() -> W) {
 fn raycast_hits_ground<W: PhysicsWorld>(mut w: W) {
     let g = ground(&mut w);
     let car = cube(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.5, 10.0);
-    w.update_queries();
+    // Queries see the world as of the last step.
+    w.step(
+        &StepConfig {
+            gravity: Vec3::ZERO,
+            ..CFG
+        },
+        &mut Vec::new(),
+    );
     // Ray straight down from inside the cube: excluding the cube finds the ground.
     let filter = QueryFilter {
         exclude_body: Some(car),

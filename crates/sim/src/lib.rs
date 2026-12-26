@@ -29,6 +29,7 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 /// dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
 pub const INTERNAL_DEPS: &[&str] = &[fate_core::CRATE_NAME];
 
+pub mod bench;
 pub mod hash;
 pub mod types;
 pub mod world;

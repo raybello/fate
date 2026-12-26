@@ -34,7 +34,6 @@ classDiagram
     +body_state(BodyHandle) BodyState
     +set_body_state(BodyHandle, &BodyState)
     +step(&StepConfig, &mut Vec~PhysicsEvent~)
-    +update_queries()
     +raycast(origin, dir, max, QueryFilter) Option~RayHit~
     +shape_cast(&Shape, pos, rot, dir, max, QueryFilter) Option~ShapeHit~
     +snapshot() Vec~u8~
@@ -149,21 +148,31 @@ Forces from `apply_force_at` and `apply_torque` act on every substep of the next
 tick and are then cleared. Contact events are opt-in per collider
 (`contact_event_impulse`), since reporting every contact is expensive.
 
-Scene queries read the structures from the last step. After adding bodies or
-calling `set_body_state`, call `update_queries` before querying in the same tick.
+Scene queries see the world as of the last step: bodies added or moved with
+`set_body_state` show up in queries after the next step. (An earlier
+`update_queries` that refreshed them in place was removed in FATE-13. Rapier's
+`detect_collisions` handles the pending body changes without the island manager,
+so bodies created before it were never simulated.)
 
 ### Determinism
 
 - Rapier runs with `enhanced-determinism` (it forces `libm` for transcendental
   functions so results do not depend on the platform's maths library), from the
   single workspace pin.
+- Code in `fate-sim` never calls `std`'s transcendental functions (`sin`,
+  `cos`, `atan2`, ...): those come from the platform maths library and differ
+  between macOS, Linux and wasm. Use the `libm` crate instead. The workspace
+  turns on glam's `libm` feature for the same reason, so quaternion
+  constructors agree too. FATE-13 found this: the benchmark terrain used
+  `f32::sin`, and macOS and wasm32 diverged before tick 60. `sqrt`, `+`, `*` and
+  `/` are IEEE-exact and safe.
 - Handles live in insertion-ordered `Vec`s; there is no `HashMap` or `HashSet`
   anywhere in the crate. Breakable joints are checked and removed in handle order,
   and forced bodies are cleared in first-use order.
 - `state_hash` is xxh3-64 over the little-endian bit patterns of every live
   body's handle, position, rotation and velocities, in handle order
-  (`fate_sim::hash::StateHasher`). It will forward to `fate_core::hash` once
-  FATE-11 lands, with the same algorithm.
+  (`fate_sim::hash::StateHasher`, which feeds `fate_core::hash::StateHasher`).
+- Benchmark and test randomness comes from `fate_core::rng::stream(seed, id)`.
 - `snapshot` serialises the whole rapier `PhysicsWorld` (bodies, colliders,
   joints, broad and narrow phase, solver caches) plus the wrapper's handle tables
   with bincode 2. Restoring reproduces the hash exactly and keeps stepping
@@ -175,6 +184,15 @@ holds under its threshold and breaks above it, contact events, snapshot and
 restore, two runs with identical hashes, ray and shape casts, body removal and
 inertia scaling. Cross-platform hashes (macOS, Linux, wasm32) are checked by the
 FATE-13 benchmark.
+
+### Benchmark scenes
+
+`fate_sim::bench` builds scenario `bench.vehicles30` (spec 06a §4) through the
+trait only: `bench::vehicles30(&mut world, &SceneParams::default())`, plus
+`build_pickup` for the 25-body pickup and `high_speed_impact` for the 160 km/h
+test. `Scene::drive` applies the seeded scripted inputs and `Scene::probe` runs
+the stability checks. Results and method are in
+[the physics benchmark spec](../specs/physics-benchmark.md).
 
 ### Adding an engine
 
