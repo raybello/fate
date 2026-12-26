@@ -2885,22 +2885,24 @@ so their own principal axis (X in Rapier) lines up with it.</p>
 coordinate) solver, because only that solver reports per-joint impulses; a
 multibody joint that would close a loop also falls back to an impulse joint.</p>
 <h3 id="stepping-and-breakable-joints">Stepping and breakable joints<a class="headerlink" href="#stepping-and-breakable-joints" title="Permanent link">&para;</a></h3>
-<p><code>step</code> advances one tick of <span class="arithmatex">\(\Delta t\)</span> in <span class="arithmatex">\(n\)</span> substeps. By default <code>RapierWorld</code>
-runs <span class="arithmatex">\(n\)</span> full pipeline steps of <span class="arithmatex">\(h = \Delta t / n\)</span> with one solver iteration each,
-and checks breakable joints after every substep. A joint <span class="arithmatex">\(j\)</span> with threshold
-<span class="arithmatex">\(I_{\text{break}}\)</span> breaks when the linear impulse its solver applied in that
-substep exceeds it:</p>
+<p><code>step</code> advances one tick of <span class="arithmatex">\(\Delta t\)</span> in <span class="arithmatex">\(n\)</span> substeps. By default (since
+FATE-101) <code>RapierWorld</code> splits the 4 substeps into 2 outer pipeline steps of
+<span class="arithmatex">\(h = \Delta t / 2\)</span> each with 2 internal solver substeps (<code>outer_substeps = 2</code>),
+joint warm-starting enabled (<code>warmstart_joints = true</code>), 6 internal PGS velocity
+iterations (<code>pgs_iterations = 6</code>) and 3 internal stabilization iterations
+(<code>stabilization_iterations = 3</code>), checking breakable joints after each outer
+step. A joint <span class="arithmatex">\(j\)</span> with threshold <span class="arithmatex">\(I_{\text{break}}\)</span> breaks when the linear
+impulse its solver applied in that outer step exceeds it:</p>
 <div class="arithmatex">\[
 \left\lVert \mathbf{I}_j^{\text{lin}} \right\rVert \;=\; \sqrt{I_x^2 + I_y^2 + I_z^2} \;&gt;\; I_{\text{break}}
 \]</div>
 <p>The joint is then removed and <code>JointBroken { joint, impulse }</code> is emitted. A
-steady load <span class="arithmatex">\(F\)</span> costs <span class="arithmatex">\(F h\)</span> per substep, so a part of mass <span class="arithmatex">\(m\)</span> resting on its
-mount carries about <span class="arithmatex">\(m g \Delta t / n\)</span>: for a 25 kg panel at 60 Hz and 4 substeps
-that is <span class="arithmatex">\(25 \cdot 9.81 / 240 \approx 1.0\)</span> N·s, far below the 6,000 N·s panel
-threshold. Only impacts break parts.</p>
-<p><code>RapierOptions { internal_substeps: true }</code> runs one pipeline step per tick with
-<span class="arithmatex">\(n\)</span> internal solver substeps instead. Collision detection then runs once per
-tick (cheaper) and breaks are checked once per tick. FATE-13 benchmarks both.</p>
+steady load <span class="arithmatex">\(F\)</span> costs <span class="arithmatex">\(F h\)</span> per outer step. Only impacts break parts.</p>
+<p><code>RapierOptions { internal_substeps: true, .. }</code> runs one pipeline step per tick
+with <span class="arithmatex">\(n\)</span> internal solver substeps instead; <code>outer_substeps = 0</code> runs all <span class="arithmatex">\(n\)</span> as
+full pipeline steps. <code>RapierWorld</code> skips automatic CCD sweeps when no live body
+sets <code>ccd: true</code>, skips the <code>ContactCollector</code> mutex when no live collider sets
+<code>contact_event_impulse</code>, and scans only indexed breakable joints.</p>
 <p>Forces from <code>apply_force_at</code> and <code>apply_torque</code> act on every substep of the next
 tick and are then cleared. Contact events are opt-in per collider
 (<code>contact_event_impulse</code>), since reporting every contact is expensive.</p>

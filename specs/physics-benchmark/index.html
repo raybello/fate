@@ -2050,6 +2050,67 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#optimisation-fate-101" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optimisation (FATE-101)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Optimisation (FATE-101)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changes-and-measured-payoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes and measured payoff
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#visuals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Visuals
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#contact-pair-census-after-fate-101" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contact-pair census (after FATE-101)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wasm-release-profile-opt-level-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        wasm-release profile (opt-level = 3)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reproducing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2854,6 +2915,67 @@
     <span class="md-ellipsis">
       
         Determinism
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optimisation-fate-101" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optimisation (FATE-101)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Optimisation (FATE-101)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#changes-and-measured-payoff" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changes and measured payoff
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#visuals" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Visuals
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#contact-pair-census-after-fate-101" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contact-pair census (after FATE-101)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wasm-release-profile-opt-level-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        wasm-release profile (opt-level = 3)
       
     </span>
   </a>
@@ -3917,6 +4039,183 @@ build for it:</p>
 <li><strong>Linux:</strong> the optional <code>physics-bench-jolt</code> CI job checks Linux x86_64 against that file on every PR. Its first run matched all 60 checkpoints, so Jolt's cross-platform-deterministic mode holds between arm64 and x86_64 for this scene.</li>
 <li><strong>Hash values:</strong> Jolt's hashes differ from Rapier's, as expected for a different engine. Each engine is checked only against its own golden file.</li>
 </ul>
+<h2 id="optimisation-fate-101">Optimisation (FATE-101)<a class="headerlink" href="#optimisation-fate-101" title="Permanent link">&para;</a></h2>
+<div class="admonition success">
+<p class="admonition-title">Targets met: p99 5.40 ms on M1 Pro, 7.14 ms on wasm32, max joint drift 2.44 cm</p>
+<ul>
+<li><strong>Step time (M1 Pro, 3,600 ticks, 1 core):</strong> p50 <strong>4.62 ms</strong> (was 8.11 ms, −43%), p95 <strong>5.13 ms</strong> (was 10.25 ms, −50%), p99 <strong>5.40 ms</strong> (was 10.90 ms, −50%), max <strong>7.75 ms</strong>.</li>
+<li><strong>Step time (wasm32 Node, 3,600 ticks, 1 core):</strong> p50 <strong>6.11 ms</strong> (was 12.1 ms, −50%), p99 <strong>7.14 ms</strong> (was 15.1 ms, −53%).</li>
+<li><strong>Joint drift:</strong> max <strong>2.44 cm</strong> (was 25.5 cm, −90.4%) against the 5 cm target, with <strong>6</strong> joint-ticks &gt; 2 cm out of 1,080,000 (was 221,440, a <strong>36,900×</strong> reduction).</li>
+<li><strong>Contact pairs:</strong> 1,145 narrow-phase pairs / 983 active contact points (was 2,736 / 2,553, −58% pairs, −61% points).</li>
+<li><strong>Scene preserved:</strong> 30 vehicles, 300 cargo boxes, 1,024 terrain trimesh chunks + 20 ramps, cylinder wheels, 60 Hz with 4 substeps.</li>
+<li><strong>Determinism:</strong> macOS arm64, wasm32-wasip1 (Node 22), and Linux x86_64 produce identical hashes at all 60 checkpoints (final hash <code>70ad1a756da1e489</code>).</li>
+<li><strong>Budget enforced:</strong> <code>bench_vehicles30_p99_ms = 8.0</code> is re-enabled in <code>perf-budgets.toml</code>.</li>
+</ul>
+</div>
+<h3 id="changes-and-measured-payoff">Changes and measured payoff<a class="headerlink" href="#changes-and-measured-payoff" title="Permanent link">&para;</a></h3>
+<p>Each step was measured on <code>bench.vehicles30</code> on one Apple M1 Pro core (3,600 ticks unless noted):</p>
+<table>
+<thead>
+<tr>
+<th>Step</th>
+<th>Change</th>
+<th>p50 ms</th>
+<th>p99 ms</th>
+<th>Max drift</th>
+<th>Drift &gt; 2 cm</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Baseline</td>
+<td>FATE-13 spec (25 bodies/pickup, 4×1 substeps, no warmstart)</td>
+<td>7.92</td>
+<td>10.57</td>
+<td>25.48 cm</td>
+<td>221,440</td>
+<td>1,051 bodies, 990 joints, 2,736 pairs</td>
+</tr>
+<tr>
+<td>1. Joint warmstart</td>
+<td><code>IntegrationParameters::warmstart_joints = true</code></td>
+<td>8.08</td>
+<td>11.20</td>
+<td>19.32 cm</td>
+<td>249,491</td>
+<td>−24% max drift; needs PGS/inertia to converge</td>
+</tr>
+<tr>
+<td>2. Compound merge + panel filter</td>
+<td>Merge intact fixed parts (6 panels, 4 internals, bed, mount) into frame; fold rear hubs into rear arms; drop <code>TERRAIN</code> from upper panels, mount and bed</td>
+<td>6.01</td>
+<td>9.42</td>
+<td>25.18 cm</td>
+<td>335,009</td>
+<td>631 bodies (−40%), 570 joints (−42%); intra-vehicle pairs 654 → 57</td>
+</tr>
+<tr>
+<td>3. Arm/hub inertia + parked cargo</td>
+<td>Omit 180 hidden arm/hub colliders (removes 0.025 kg·m² sliver inertia); settle-weld resting cargo (0.5 s still → park body &amp; transfer weight; release on &gt;31° tilt or shock)</td>
+<td>5.92</td>
+<td>6.58</td>
+<td>4.23 cm</td>
+<td>21 (600t)</td>
+<td>184× fewer drift violations; fixed-joint cargo welds were slower (+0.7 ms) so settled crates park instead</td>
+</tr>
+<tr>
+<td>4. 2×2 substep split + conditional CCD + wrapper fast paths</td>
+<td>Split 4 substeps into 2 outer × 2 internal; disable automatic CCD when no body sets <code>ccd: true</code>; index breakable joints and skip <code>ContactCollector</code> when unused; keep suspension mass ratios modest (~33:1, same 1,508 kg total)</td>
+<td>3.75</td>
+<td>4.42</td>
+<td>5.01 cm</td>
+<td>13</td>
+<td>Conditional CCD alone cut 2×2 cylinder-wheel cost in half (7.93 → 4.02 ms)</td>
+</tr>
+<tr>
+<td>5. Solver tuning (final)</td>
+<td><code>pgs_iterations = 6</code>, <code>stabilization_iterations = 3</code>, <code>warmstart_joints = true</code>, <code>outer_substeps = 2</code></td>
+<td><strong>4.62</strong></td>
+<td><strong>5.40</strong></td>
+<td><strong>2.44 cm</strong></td>
+<td><strong>6</strong></td>
+<td><strong>−50% p99, −90% max drift, 0 NaN, 0 tunnel, 160 km/h impact PASS</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="visuals">Visuals<a class="headerlink" href="#visuals" title="Permanent link">&para;</a></h3>
+<p><img alt="FATE-101 step time percentiles" src="../../assets/img/fate101-percentiles.svg" /></p>
+<p><img alt="FATE-101 step time series before and after" src="../../assets/img/fate101-timeseries.svg" /></p>
+<p><img alt="FATE-101 narrow-phase contact pair breakdown" src="../../assets/img/fate101-pairs.svg" /></p>
+<p><img alt="FATE-101 max joint drift before and after" src="../../assets/img/fate101-drift.svg" /></p>
+<h3 id="contact-pair-census-after-fate-101">Contact-pair census (after FATE-101)<a class="headerlink" href="#contact-pair-census-after-fate-101" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Pair</th>
+<th>Before pairs (pts)</th>
+<th>After pairs (pts)</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cargo × chassis-box</code></td>
+<td>1,046 (1,217)</td>
+<td>605 (41)</td>
+<td>−42% pairs, −97% pts</td>
+</tr>
+<tr>
+<td><code>chassis-box × chassis-box</code></td>
+<td>654 (79)</td>
+<td>80 (44)</td>
+<td>−88% pairs</td>
+</tr>
+<tr>
+<td><code>cargo × cargo</code></td>
+<td>365 (505)</td>
+<td>135 (288)</td>
+<td>−63% pairs, −43% pts</td>
+</tr>
+<tr>
+<td><code>chassis-box × terrain-trimesh</code></td>
+<td>289 (22)</td>
+<td>49 (0)</td>
+<td>−83% pairs</td>
+</tr>
+<tr>
+<td><code>cargo × terrain-trimesh</code></td>
+<td>217 (113)</td>
+<td>127 (0)</td>
+<td>−41% pairs, −100% pts</td>
+</tr>
+<tr>
+<td><code>wheel-cyl × terrain-trimesh</code></td>
+<td>127 (598)</td>
+<td>133 (594)</td>
+<td>unchanged (spec cylinders kept)</td>
+</tr>
+<tr>
+<td><code>other</code> (ramps / cargo × wheel)</td>
+<td>38 (19)</td>
+<td>16 (16)</td>
+<td>−58% pairs</td>
+</tr>
+<tr>
+<td><strong>Total</strong></td>
+<td><strong>2,736 (2,553)</strong></td>
+<td><strong>1,145 (983)</strong></td>
+<td><strong>−58% pairs, −61% pts</strong></td>
+</tr>
+</tbody>
+</table>
+<h3 id="wasm-release-profile-opt-level-3"><code>wasm-release</code> profile (<code>opt-level = 3</code>)<a class="headerlink" href="#wasm-release-profile-opt-level-3" title="Permanent link">&para;</a></h3>
+<p>Switching <code>[profile.wasm-release]</code> from <code>opt-level = "s"</code> to <code>opt-level = 3</code> enables LLVM SIMD128 auto-vectorisation:</p>
+<table>
+<thead>
+<tr>
+<th>Profile</th>
+<th><code>fate_client_web.wasm</code> (gzip -9)</th>
+<th><code>bench.vehicles30</code> WASI p50 (600 ticks)</th>
+<th>WASI p99 (600 ticks)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>opt-level = "s"</code></td>
+<td>2.11 MB (2,209,512 B)</td>
+<td>9.55 ms</td>
+<td>11.02 ms</td>
+</tr>
+<tr>
+<td><code>opt-level = 3</code></td>
+<td>2.26 MB (2,372,091 B, +7.4%)</td>
+<td>6.35 ms (−33.5%)</td>
+<td>8.39 ms (−23.9%)</td>
+</tr>
+</tbody>
+</table>
+<p>The +159 KB gzip increase leaves 17.7 MB of headroom under the 20 MB web budget while cutting wasm step time by a third with identical hashes.</p>
 <h2 id="reproducing">Reproducing<a class="headerlink" href="#reproducing" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Spec run (writes the JSON report the charts read)</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>cargo<span class="w"> </span>run<span class="w"> </span>-p<span class="w"> </span>fate-sim<span class="w"> </span>--release<span class="w"> </span>--example<span class="w"> </span>vehicles30<span class="w"> </span>--<span class="w"> </span>--label<span class="w"> </span>spec-run1<span class="w"> </span>--out<span class="w"> </span>bench-results/rapier-macos-aarch64.json
