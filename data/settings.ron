@@ -1,0 +1,67 @@
+// Default player settings and bindings (FATE-38, spec 06b §18). The player's
+// own copy is saved to save/settings.ron (native) or localStorage (web) and
+// overrides this file. Run `cargo run -p fate-tools -- docs-gen` after editing:
+// docs/guides/controls.md shows these tables.
+//
+// Inputs: Key("W") uses winit key names (letters, digits, Space, Shift,
+// Control, Escape, Tab, ArrowUp, ...); Mouse(Left|Right|Middle);
+// Wheel(Up|Down); Pad(South|East|West|North|LeftBumper|RightBumper|View|Menu|
+// LeftStick|RightStick|DPadUp|DPadDown|DPadLeft|DPadRight); Axis(LeftX|LeftY|
+// RightX|RightY|LeftTrigger|RightTrigger, Positive|Negative).
+(
+    version: 1,
+    bindings: [
+        (action: Throttle,    inputs: [Key("W"), Key("ArrowUp"), Axis(RightTrigger, Positive)]),
+        (action: Brake,       inputs: [Key("S"), Key("ArrowDown"), Axis(LeftTrigger, Positive)]),
+        (action: SteerLeft,   inputs: [Key("A"), Key("ArrowLeft"), Axis(LeftX, Negative)]),
+        (action: SteerRight,  inputs: [Key("D"), Key("ArrowRight"), Axis(LeftX, Positive)]),
+        (action: Handbrake,   inputs: [Key("Space"), Pad(South)]),
+        (action: ShiftUp,     inputs: [Key("Shift"), Pad(RightBumper)]),
+        (action: ShiftDown,   inputs: [Key("Control"), Pad(LeftBumper)]),
+        (action: Interact,    inputs: [Key("E"), Pad(West)]),
+        (action: Possess,     inputs: [Key("F"), Pad(North)]),
+        (action: Weapon1,     inputs: [Key("1")]),
+        (action: Weapon2,     inputs: [Key("2")]),
+        (action: Weapon3,     inputs: [Key("3")]),
+        (action: WeaponNext,  inputs: [Wheel(Down), Pad(North)]),
+        (action: WeaponPrev,  inputs: [Wheel(Up)]),
+        (action: Fire,        inputs: [Mouse(Left), Pad(DPadUp)]),
+        (action: AbilityPulse, inputs: [Key("Q"), Pad(DPadLeft)]),
+        (action: AbilitySurge, inputs: [Key("R"), Pad(DPadRight)]),
+        (action: Super,       inputs: [Key("X"), Pad(RightStick)]),
+        (action: LookLeft,    inputs: [Axis(RightX, Negative)]),
+        (action: LookRight,   inputs: [Axis(RightX, Positive)]),
+        (action: LookUp,      inputs: [Axis(RightY, Negative)]),
+        (action: LookDown,    inputs: [Axis(RightY, Positive)]),
+        // View: a tap opens the inventory, a hold the map (spec 06b §18).
+        (action: Map,         inputs: [Key("M"), Pad(View)]),
+        (action: Inventory,   inputs: [Key("Tab"), Pad(View)]),
+        (action: Pause,       inputs: [Key("Escape"), Pad(Menu)]),
+        (action: Camera,      inputs: [Key("C"), Pad(LeftStick)]),
+        // Menu navigation (gamepad and keyboard).
+        (action: MenuUp,      inputs: [Key("ArrowUp"), Pad(DPadUp), Axis(LeftY, Negative)]),
+        (action: MenuDown,    inputs: [Key("ArrowDown"), Pad(DPadDown), Axis(LeftY, Positive)]),
+        (action: MenuLeft,    inputs: [Key("ArrowLeft"), Pad(DPadLeft), Axis(LeftX, Negative)]),
+        (action: MenuRight,   inputs: [Key("ArrowRight"), Pad(DPadRight), Axis(LeftX, Positive)]),
+        (action: MenuAccept,  inputs: [Key("Enter"), Pad(South)]),
+        (action: MenuBack,    inputs: [Key("Escape"), Key("Backspace"), Pad(East)]),
+    ],
+    // Hold a button this long (s) for its hold action: Possess on F or Y.
+    // Tapping Y shorter than this switches weapon instead.
+    hold_time: 0.35,
+    // Stick and trigger dead zones, 0..1.
+    stick_dead_zone: 0.12,
+    trigger_dead_zone: 0.04,
+    // Steering response: output = sign(x) * x^curve after the dead zone.
+    steer_curve: 1.6,
+    // Keyboard steering ramps to full lock in this many seconds.
+    key_steer_ramp_s: 0.18,
+    // Camera: radians per mouse pixel, radians per second at full stick.
+    mouse_sensitivity: 0.0045,
+    stick_look_speed: 2.6,
+    invert_y: false,
+    graphics: Medium,
+    master_volume: 0.8,
+    music_volume: 0.6,
+    effects_volume: 0.8,
+)

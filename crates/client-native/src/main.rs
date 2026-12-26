@@ -11,9 +11,14 @@
 //! fate-client-native --scene render.showcase --frames 600 --stats  # frame-time capture
 //! ```
 //!
-//! Keys: `C` switches chase and orbit camera, `1` `2` `3` pick the Low,
-//! Medium and High presets, `P` toggles the post-slot flash in the showcase,
-//! drag orbits, scroll zooms, `Esc` quits.
+//! fate-client-native --scene smoke.pickup_art --play --menu   # drive it, from the title screen
+//! fate-client-native --play --record-inputs drive.fateinputs.ron  # then: fate-sim-run --inputs drive.fateinputs.ron
+//!
+//! Input (FATE-38) goes through `fate-ui`: keyboard, mouse and gamepad
+//! (gilrs), with the bindings in `save/settings.ron` (defaults:
+//! `data/settings.ron`). `Esc` or the gamepad Menu button pauses; quit from
+//! the pause or title menu. Outside play mode, drag orbits and scroll zooms;
+//! `P` toggles the post-slot flash in the showcase.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -26,12 +31,13 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
-use winit::keyboard::{Key, NamedKey};
+use winit::keyboard::Key;
 use winit::window::{Window, WindowId};
 
 #[path = "../../client-web/src/demo.rs"]
 mod demo;
 
+use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo};
 
 mod vfx_capture;
@@ -126,6 +132,30 @@ struct Args {
     /// Output folder for `--vfx-capture`.
     #[arg(long, default_value = "docs/assets/vfx")]
     out: PathBuf,
+    /// Drive the scenario with your input instead of its script (FATE-38).
+    #[arg(long)]
+    play: bool,
+    /// Start at the title menu.
+    #[arg(long)]
+    menu: bool,
+    /// Open this menu screen (title, pause, graphics, audio, controls,
+    /// inventory, workbench, garage, credits); for screenshots.
+    #[arg(long, value_name = "SCREEN")]
+    menu_screen: Option<String>,
+    /// HUD: `game` (from the scenario), `demo` (representative values) or `off`.
+    #[arg(long, default_value = "game")]
+    hud: String,
+    /// Play mode: write the recorded inputs here on exit, for
+    /// `fate-sim-run --inputs`.
+    #[arg(long, value_name = "FILE")]
+    record_inputs: Option<PathBuf>,
+    /// Settings file (created when you change a setting).
+    #[arg(long, default_value = "save/settings.ron")]
+    settings: PathBuf,
+    /// Test input: hold throttle and steer right from this frame (exercises
+    /// the whole input path without a person; with --play).
+    #[arg(long, value_name = "FRAME")]
+    autodrive: Option<u32>,
     /// Print the version line and exit.
     #[arg(long)]
     print_version: bool,
@@ -143,6 +173,11 @@ struct Running {
     title_at: f64,
     /// Per-frame (cpu ms, gpu ms) for `--stats`.
     samples: Vec<(f64, f32)>,
+    /// CPU ms of the UI (input, HUD, menus, tessellation) per frame.
+    ui_ms: Vec<f64>,
+    ui: GameUi,
+    gilrs: Option<gilrs::Gilrs>,
+    grabbed: bool,
 }
 
 struct Client {
@@ -179,8 +214,37 @@ impl Client {
                 self.args.time
             )
         })?;
-        let mut demo = Demo::new(&mut renderer, &self.args.scene, self.args.seed)
-            .map_err(anyhow::Error::msg)?;
+        let mut demo = Demo::with_mode(
+            &mut renderer,
+            &self.args.scene,
+            self.args.seed,
+            self.args.play,
+        )
+        .map_err(anyhow::Error::msg)?;
+        let saved = std::fs::read_to_string(&self.args.settings).ok();
+        let path = self.args.settings.clone();
+        let mut ui = GameUi::new(
+            &mut renderer,
+            saved.as_deref(),
+            Box::new(move |text| {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                if let Err(e) = std::fs::write(&path, text) {
+                    eprintln!("cannot save {}: {e}", path.display());
+                }
+            }),
+            self.args.menu,
+        );
+        ui.pixels_per_point = window.scale_factor() as f32;
+        ui.show_hud = self.args.hud != "off";
+        // The HUD replaces the debug overlay unless asked for (--hud off).
+        demo.show_overlay = !ui.show_hud;
+        ui.demo_hud = self.args.hud == "demo";
+        if let Some(name) = &self.args.menu_screen {
+            ui.open_screen(name).map_err(anyhow::Error::msg)?;
+        }
+        let gilrs = gilrs::Gilrs::new().ok();
         if let Some(s) = demo.showcase.as_mut() {
             s.flash_on = self.args.flash;
         }
@@ -213,6 +277,10 @@ impl Client {
             dragging: false,
             title_at: 0.0,
             samples: Vec::new(),
+            ui_ms: Vec::new(),
+            ui,
+            gilrs,
+            grabbed: false,
         });
         Ok(())
     }
@@ -232,7 +300,54 @@ impl Client {
         } else {
             real_dt
         };
-        let frame = r.demo.frame(&mut r.renderer, dt, "NATIVE");
+        poll_gamepads(r);
+        if let Some(n) = self.args.autodrive
+            && r.frames == n
+        {
+            r.ui.input.key("W", true);
+            r.ui.input.key("D", true);
+        }
+        let ui_start = Instant::now();
+        let live = r.ui.begin(dt as f32, r.demo.forward_speed());
+        let mut ui_ms = ui_start.elapsed().as_secs_f64() * 1e3;
+        if let (Some(f), true) = (live, r.demo.playing()) {
+            r.demo.set_live_input(f);
+        }
+        if r.ui.playing() && r.demo.mode == CameraMode::Orbit {
+            let (yaw, pitch) = r.ui.input.actions().look;
+            r.demo.orbit.rotate(yaw, pitch);
+        }
+        if r.ui
+            .input
+            .actions()
+            .pressed
+            .contains(&fate_ui::settings::Action::Camera)
+        {
+            r.demo.toggle_camera();
+        }
+        let mut frame = r.demo.frame(&mut r.renderer, dt, "NATIVE");
+        let ui_start = Instant::now();
+        let req = r.ui.end(&mut r.renderer, &mut frame, &r.demo);
+        ui_ms += ui_start.elapsed().as_secs_f64() * 1e3;
+        if r.frames > 30 {
+            r.ui_ms.push(ui_ms);
+        }
+        if req.capture_cursor != r.grabbed {
+            r.grabbed = req.capture_cursor;
+            let mode = if r.grabbed {
+                winit::window::CursorGrabMode::Locked
+            } else {
+                winit::window::CursorGrabMode::None
+            };
+            let _ = r.window.set_cursor_grab(mode).or_else(|_| {
+                r.window
+                    .set_cursor_grab(winit::window::CursorGrabMode::Confined)
+            });
+            r.window.set_cursor_visible(!r.grabbed);
+        }
+        if req.quit {
+            el.exit();
+        }
         let limit = self.args.frames.unwrap_or(240);
         match shot {
             Some(path) if r.frames >= limit => {
@@ -296,6 +411,15 @@ impl Client {
                     gpu[p(gpu.len(), 50)],
                     gpu[p(gpu.len(), 95)]
                 );
+                let mut ui = r.ui_ms.clone();
+                ui.sort_by(f64::total_cmp);
+                if !ui.is_empty() {
+                    println!(
+                        "ui: cpu median {:.3} ms p95 {:.3} ms (budget 1 ms)",
+                        ui[p(ui.len(), 50)],
+                        ui[p(ui.len(), 95)]
+                    );
+                }
             }
             el.exit();
         }
@@ -309,6 +433,83 @@ impl Client {
             ));
         }
         Ok(())
+    }
+}
+
+/// Writes the play-mode input log, if asked.
+fn write_inputs(args: &Args, demo: &Demo) {
+    if let (Some(path), Some(log)) = (&args.record_inputs, demo.input_log()) {
+        match std::fs::write(path, log.to_ron()) {
+            Ok(()) => println!(
+                "recorded {} ({} ticks, {} hashes)",
+                path.display(),
+                log.ticks,
+                log.hashes.len()
+            ),
+            Err(e) => eprintln!("cannot write {}: {e}", path.display()),
+        }
+    }
+}
+
+/// Feeds gilrs gamepad events into the input state.
+fn poll_gamepads(r: &mut Running) {
+    use fate_ui::settings::{PadAxis, PadButton};
+    use gilrs::{Axis, Button, EventType};
+    let Some(g) = r.gilrs.as_mut() else { return };
+    let button = |b: Button| {
+        Some(match b {
+            Button::South => PadButton::South,
+            Button::East => PadButton::East,
+            Button::West => PadButton::West,
+            Button::North => PadButton::North,
+            Button::LeftTrigger => PadButton::LeftBumper,
+            Button::RightTrigger => PadButton::RightBumper,
+            Button::Select => PadButton::View,
+            Button::Start => PadButton::Menu,
+            Button::LeftThumb => PadButton::LeftStick,
+            Button::RightThumb => PadButton::RightStick,
+            Button::DPadUp => PadButton::DPadUp,
+            Button::DPadDown => PadButton::DPadDown,
+            Button::DPadLeft => PadButton::DPadLeft,
+            Button::DPadRight => PadButton::DPadRight,
+            _ => return None,
+        })
+    };
+    while let Some(ev) = g.next_event() {
+        match ev.event {
+            EventType::ButtonPressed(b, _) => {
+                if let Some(p) = button(b) {
+                    r.ui.input.pad_button(p, true);
+                }
+            }
+            EventType::ButtonReleased(b, _) => {
+                if let Some(p) = button(b) {
+                    r.ui.input.pad_button(p, false);
+                }
+            }
+            // Triggers arrive as analogue buttons.
+            EventType::ButtonChanged(Button::LeftTrigger2, v, _) => {
+                r.ui.input.pad_axis(PadAxis::LeftTrigger, v)
+            }
+            EventType::ButtonChanged(Button::RightTrigger2, v, _) => {
+                r.ui.input.pad_axis(PadAxis::RightTrigger, v)
+            }
+            // gilrs has up positive on sticks; Fate uses down positive.
+            EventType::AxisChanged(Axis::LeftStickX, v, _) => {
+                r.ui.input.pad_axis(PadAxis::LeftX, v)
+            }
+            EventType::AxisChanged(Axis::LeftStickY, v, _) => {
+                r.ui.input.pad_axis(PadAxis::LeftY, -v)
+            }
+            EventType::AxisChanged(Axis::RightStickX, v, _) => {
+                r.ui.input.pad_axis(PadAxis::RightX, v)
+            }
+            EventType::AxisChanged(Axis::RightStickY, v, _) => {
+                r.ui.input.pad_axis(PadAxis::RightY, -v)
+            }
+            EventType::Disconnected => r.ui.input.release_all(),
+            _ => {}
+        }
     }
 }
 
@@ -345,58 +546,67 @@ impl ApplicationHandler for Client {
                     el.exit();
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                match event.logical_key {
-                    Key::Named(NamedKey::Escape) => el.exit(),
-                    Key::Character(c) if c.eq_ignore_ascii_case("c") => {
-                        if let Some(r) = self.run.as_mut() {
-                            r.demo.toggle_camera();
-                        }
-                    }
-                    // Debug (FATE-32): load a cargo item into the bed, L loose, K strapped.
-                    Key::Character(c)
-                        if c.eq_ignore_ascii_case("l") || c.eq_ignore_ascii_case("k") =>
-                    {
-                        if let Some(r) = self.run.as_mut() {
-                            r.demo.load_cargo(c.eq_ignore_ascii_case("k"));
-                        }
-                    }
-                    Key::Character(c) if c.eq_ignore_ascii_case("p") => {
-                        if let Some(s) = self.run.as_mut().and_then(|r| r.demo.showcase.as_mut()) {
-                            s.flash_on = !s.flash_on;
-                        }
-                    }
-                    Key::Character(c) if ["1", "2", "3"].contains(&c.as_str()) => {
-                        if let Some(r) = self.run.as_mut() {
-                            let id = PresetId::ALL[c.parse::<usize>().unwrap_or(2) - 1];
-                            r.renderer.set_preset(id);
-                        }
-                    }
-                    _ => {}
+            WindowEvent::KeyboardInput { event, .. } => {
+                let Some(r) = self.run.as_mut() else { return };
+                let down = event.state == ElementState::Pressed;
+                if event.repeat {
+                    return;
+                }
+                let name = match &event.logical_key {
+                    Key::Named(n) => format!("{n:?}"),
+                    Key::Character(c) => c.to_string(),
+                    _ => return,
+                };
+                r.ui.input.key(&name, down);
+                // Debug (FATE-32): load a cargo item into the bed, L loose, K
+                // strapped. Neither key is bound to an action.
+                if down && (name.eq_ignore_ascii_case("l") || name.eq_ignore_ascii_case("k")) {
+                    r.demo.load_cargo(name.eq_ignore_ascii_case("k"));
+                }
+                if down
+                    && name.eq_ignore_ascii_case("p")
+                    && let Some(s) = r.demo.showcase.as_mut()
+                {
+                    s.flash_on = !s.flash_on;
                 }
             }
-            WindowEvent::MouseInput {
-                state,
-                button: MouseButton::Left,
-                ..
-            } => {
+            WindowEvent::Focused(false) => {
                 if let Some(r) = self.run.as_mut() {
-                    r.dragging = state == ElementState::Pressed;
-                    r.drag = None;
+                    r.ui.input.release_all();
+                    // Pause a game in play mode; screenshot runs carry on.
+                    if r.demo.playing() && self.args.screenshot.is_none() {
+                        r.ui.pause();
+                    }
+                }
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if let Some(r) = self.run.as_mut() {
+                    let down = state == ElementState::Pressed;
+                    let b = match button {
+                        MouseButton::Right => 1,
+                        MouseButton::Middle => 2,
+                        _ => 0,
+                    };
+                    r.ui.pointer_button(b, down);
+                    if button == MouseButton::Left && !r.demo.playing() {
+                        r.dragging = down;
+                        r.drag = None;
+                    }
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
-                if let Some(r) = self.run.as_mut()
-                    && r.dragging
-                {
-                    if let Some(p) = r.drag {
-                        r.demo.mode = CameraMode::Orbit;
-                        r.demo.orbit.rotate(
-                            -(position.x - p.x) as f32 * 0.005,
-                            (position.y - p.y) as f32 * 0.005,
-                        );
+                if let Some(r) = self.run.as_mut() {
+                    r.ui.pointer_moved(position.x as f32, position.y as f32);
+                    if r.dragging && !r.ui.menu.is_open() {
+                        if let Some(p) = r.drag {
+                            r.demo.mode = CameraMode::Orbit;
+                            r.demo.orbit.rotate(
+                                -(position.x - p.x) as f32 * 0.005,
+                                (position.y - p.y) as f32 * 0.005,
+                            );
+                        }
+                        r.drag = Some(position);
                     }
-                    r.drag = Some(position);
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -405,10 +615,41 @@ impl ApplicationHandler for Client {
                         MouseScrollDelta::LineDelta(_, y) => y,
                         MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                     };
-                    r.demo.orbit.zoom(0.9f32.powf(lines));
+                    if lines != 0.0 {
+                        r.ui.input.wheel(if lines > 0.0 {
+                            fate_ui::settings::Wheel::Up
+                        } else {
+                            fate_ui::settings::Wheel::Down
+                        });
+                    }
+                    if !r.demo.playing() {
+                        r.demo.orbit.zoom(0.9f32.powf(lines));
+                    }
                 }
             }
             _ => {}
+        }
+    }
+
+    fn device_event(
+        &mut self,
+        _el: &ActiveEventLoop,
+        _id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let (Some(r), winit::event::DeviceEvent::MouseMotion { delta }) =
+            (self.run.as_mut(), event)
+            && r.grabbed
+        {
+            r.ui.input.mouse_motion(delta.0 as f32, delta.1 as f32);
+        }
+    }
+
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        // Every way out (quit, screenshot, frame limit, window close) ends
+        // here: save the play-mode recording once.
+        if let Some(r) = &self.run {
+            write_inputs(&self.args, &r.demo);
         }
     }
 

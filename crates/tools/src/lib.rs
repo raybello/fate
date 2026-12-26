@@ -10,12 +10,14 @@ pub fn version() -> String {
 
 pub mod asset_check;
 pub mod docs_gen;
+pub mod icons;
 pub mod items_gen;
 pub mod parts_gen;
 pub mod perf;
 pub mod render_gen;
 pub mod replay;
 pub mod runner;
+pub mod ui_gen;
 pub mod vfx_gen;
 
 /// The physics glue and scenarios live in `fate-game` so the clients can

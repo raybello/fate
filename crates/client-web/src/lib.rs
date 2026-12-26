@@ -9,7 +9,13 @@
 //! - `?scene=smoke.drop` picks another scenario, `?seed=N` its seed;
 //! - `?preset=low|medium|high` picks the graphics preset (FATE-30);
 //! - `?time=noon|dusk` picks the lighting from `data/lighting.ron`;
-//! - `?flash=1` runs the post-slot flash in `render.showcase`.
+//! - `?flash=1` runs the post-slot flash in `render.showcase`;
+//! - `?play=1` drives the scenario's vehicle from the keyboard, mouse or a
+//!   gamepad (FATE-38); a click on the canvas locks the pointer;
+//! - `?hud=game|demo|off` picks the HUD's values (live, representative, none);
+//! - `?menu=<screen>` opens a menu screen (`title`, `pause`, `controls`, ...).
+//!
+//! Settings save to `localStorage["fate.settings"]` as RON.
 //!
 //! It builds as a `cdylib` for the browser and as an `rlib` so native tests
 //! can link it. `scripts/web-build.sh` produces `dist/web`.
@@ -45,6 +51,12 @@ pub struct UrlOptions {
     pub time: String,
     /// Post-slot flash in the showcase (`flash=1`).
     pub flash: bool,
+    /// Drive the vehicle (`play=1`).
+    pub play: bool,
+    /// HUD values: `game`, `demo` or `off` (`hud=`).
+    pub hud: String,
+    /// Menu screen to open (`menu=`).
+    pub menu: Option<String>,
 }
 
 impl UrlOptions {
@@ -57,6 +69,9 @@ impl UrlOptions {
             preset: "medium".into(),
             time: "noon".into(),
             flash: false,
+            play: false,
+            hud: "game".into(),
+            menu: None,
         };
         for pair in query.trim_start_matches('?').split('&') {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
@@ -67,6 +82,9 @@ impl UrlOptions {
                 "preset" if !v.is_empty() => o.preset = v.to_ascii_lowercase(),
                 "time" if !v.is_empty() => o.time = v.to_ascii_lowercase(),
                 "flash" => o.flash = v != "0",
+                "play" => o.play = v != "0",
+                "hud" if !v.is_empty() => o.hud = v.to_ascii_lowercase(),
+                "menu" if !v.is_empty() => o.menu = Some(v.to_ascii_lowercase()),
                 _ => {}
             }
         }
@@ -76,125 +94,7 @@ impl UrlOptions {
 
 /// Browser entry points.
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
-mod web {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use fate_render::{
-        BackendPreference, Lighting, PresetId, RenderConfig, Renderer, SurfaceTarget,
-    };
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen::prelude::*;
-
-    use super::UrlOptions;
-    use crate::demo::Demo;
-
-    fn err(e: impl std::fmt::Display) -> JsValue {
-        JsValue::from_str(&e.to_string())
-    }
-
-    fn drawable(canvas: &web_sys::HtmlCanvasElement, dpr: f64) -> (u32, u32) {
-        let w = (f64::from(canvas.client_width()) * dpr).round().max(1.0) as u32;
-        let h = (f64::from(canvas.client_height()) * dpr).round().max(1.0) as u32;
-        (w, h)
-    }
-
-    /// Starts the client on the canvas with id `canvas_id`. Resolves once the
-    /// renderer is up and the frame loop is running; the canvas then carries
-    /// `data-backend` (`WebGPU` or `WebGL2`) for tests and screenshots.
-    #[wasm_bindgen]
-    pub async fn start(canvas_id: String) -> Result<(), JsValue> {
-        console_error_panic_hook::set_once();
-        let _ = tracing_wasm::try_set_as_global_default();
-        let window = web_sys::window().ok_or("no window")?;
-        let document = window.document().ok_or("no document")?;
-        let canvas: web_sys::HtmlCanvasElement = document
-            .get_element_by_id(&canvas_id)
-            .ok_or_else(|| err(format!("no element #{canvas_id}")))?
-            .dyn_into()?;
-        let opts = UrlOptions::parse(&window.location().search()?);
-        let isolated = js_sys::Reflect::get(&window, &"crossOriginIsolated".into())
-            .map(|v| v.is_truthy())
-            .unwrap_or(false);
-
-        let dpr = window.device_pixel_ratio();
-        let (w, h) = drawable(&canvas, dpr);
-        canvas.set_width(w);
-        canvas.set_height(h);
-        let mut cfg = RenderConfig::new(w, h);
-        if opts.force_webgl2 {
-            cfg.backend = BackendPreference::Gl;
-        }
-        cfg.preset = PresetId::parse(&opts.preset).unwrap_or(PresetId::Medium);
-        let mut renderer = Renderer::new(SurfaceTarget::Canvas(canvas.clone()), cfg)
-            .await
-            .map_err(err)?;
-        if let Some(l) = Lighting::preset(&opts.time) {
-            renderer.lighting = l;
-        }
-        let mut demo = Demo::new(&mut renderer, &opts.scene, opts.seed).map_err(err)?;
-        if let Some(s) = demo.showcase.as_mut() {
-            s.flash_on = opts.flash;
-        }
-        // Scenes with an inventory (test.scavenge) load and save it in
-        // IndexedDB (FATE-34); `data-save` says whether a save was found.
-        if demo.inventory_grams().is_some() {
-            let found = match crate::idb::IdbStore::open().await {
-                Ok(store) => demo.attach_save(Box::new(store)).map_err(err)?,
-                Err(e) => {
-                    web_sys::console::warn_1(&e);
-                    false
-                }
-            };
-            canvas.set_attribute("data-save", if found { "loaded" } else { "new" })?;
-        }
-        canvas.set_attribute("data-backend", renderer.backend().name())?;
-        let status = format!("WEB  ISOLATED {}", if isolated { "YES" } else { "NO" });
-
-        struct Loop {
-            renderer: Renderer,
-            demo: Demo,
-            last: Option<f64>,
-        }
-        let state = Rc::new(RefCell::new(Loop {
-            renderer,
-            demo,
-            last: None,
-        }));
-        /// The rAF callback, shared so it can schedule itself again.
-        type FrameCallback = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
-        let cb: FrameCallback = Rc::new(RefCell::new(None));
-        let next = cb.clone();
-        let win = window.clone();
-        *cb.borrow_mut() = Some(Closure::new(move |now_ms: f64| {
-            {
-                let mut s = state.borrow_mut();
-                let s = &mut *s;
-                let dt = s.last.map_or(fate_core::DT_F64, |t| (now_ms - t) / 1e3);
-                s.last = Some(now_ms);
-                let (w, h) = drawable(&canvas, win.device_pixel_ratio());
-                if (w, h) != s.renderer.size() {
-                    canvas.set_width(w);
-                    canvas.set_height(h);
-                    s.renderer.resize(w, h);
-                }
-                let frame = s.demo.frame(&mut s.renderer, dt, &status);
-                s.renderer.end_frame(frame);
-                // For tests and screenshots: grams held, when the scene has an inventory.
-                if let Some(g) = s.demo.inventory_grams() {
-                    let _ = canvas.set_attribute("data-inventory-g", &g.to_string());
-                }
-            }
-            if let Some(f) = next.borrow().as_ref() {
-                let _ = win.request_animation_frame(f.as_ref().unchecked_ref());
-            }
-        }));
-        if let Some(f) = cb.borrow().as_ref() {
-            window.request_animation_frame(f.as_ref().unchecked_ref())?;
-        }
-        Ok(())
-    }
-}
+mod web;
 
 /// Returns the client version to JavaScript.
 #[cfg(target_arch = "wasm32")]
@@ -242,5 +142,12 @@ mod tests {
             (p.preset.as_str(), p.time.as_str(), p.flash),
             ("low", "dusk", true)
         );
+        let u = UrlOptions::parse("?play=1&hud=DEMO&menu=controls");
+        assert!(u.play);
+        assert_eq!(
+            (u.hud.as_str(), u.menu.as_deref()),
+            ("demo", Some("controls"))
+        );
+        assert_eq!((d.play, d.hud.as_str(), d.menu), (false, "game", None));
     }
 }

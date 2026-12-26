@@ -38,6 +38,7 @@ fate-net.workspace = true
 fate-render = { workspace = true, optional = true }
 fate-audio.workspace = true
 fate-ui.workspace = true
+egui.workspace = true
 bevy_ecs = { workspace = true, optional = true }
 tracing.workspace = true
 
@@ -55,6 +56,9 @@ web-sys = { workspace = true, optional = true, features = [
     "Element",
     "Event",
     "EventTarget",
+    "Gamepad",
+    "GamepadButton",
+    "GamepadMappingType",
     "HtmlCanvasElement",
     "IdbDatabase",
     "IdbFactory",
@@ -64,8 +68,13 @@ web-sys = { workspace = true, optional = true, features = [
     "IdbTransaction",
     "IdbTransactionMode",
     "IdbVersionChangeEvent",
+    "KeyboardEvent",
     "Location",
+    "MouseEvent",
+    "Navigator",
     "Performance",
+    "Storage",
     "UrlSearchParams",
+    "WheelEvent",
     "Window",
 ] }

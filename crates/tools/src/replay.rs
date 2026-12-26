@@ -348,6 +348,22 @@ pub struct HashLine {
     pub hash: u64,
 }
 
+/// A replay from a client's play-mode input log (FATE-38), for one player.
+pub fn from_input_log(log: &fate_core::InputLog) -> Replay {
+    let mut rec = Recorder::new(Header {
+        build_hash: [0; 20],
+        seed: log.seed,
+        scenario: log.scenario.clone(),
+        tick_rate: fate_core::TICK_HZ as u16,
+        start_tick: 0,
+        player_count: 1,
+    });
+    for t in 0..log.ticks {
+        rec.record(t, &[log.frame_at(t)]);
+    }
+    rec.finish()
+}
+
 /// Formats hash lines as `tick hex64`, one per line.
 pub fn format_hashes(lines: &[HashLine]) -> String {
     lines

@@ -1,0 +1,351 @@
+//! The browser entry point: renderer on a canvas, the demo and the UI in a
+//! `requestAnimationFrame` loop, and the DOM's input fed to the UI
+//! (keyboard on the window; mouse, wheel and pointer lock on the canvas;
+//! gamepads polled through the Gamepad API each frame).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use fate_render::{BackendPreference, Lighting, PresetId, RenderConfig, Renderer, SurfaceTarget};
+use fate_ui::settings::{Action, PadAxis, PadButton, Wheel};
+use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
+
+use super::UrlOptions;
+use crate::demo::game_ui::GameUi;
+use crate::demo::{CameraMode, Demo};
+
+/// localStorage key of the player's settings (RON).
+const SETTINGS_KEY: &str = "fate.settings";
+
+fn err(e: impl std::fmt::Display) -> JsValue {
+    JsValue::from_str(&e.to_string())
+}
+
+fn drawable(canvas: &web_sys::HtmlCanvasElement, dpr: f64) -> (u32, u32) {
+    let w = (f64::from(canvas.client_width()) * dpr).round().max(1.0) as u32;
+    let h = (f64::from(canvas.client_height()) * dpr).round().max(1.0) as u32;
+    (w, h)
+}
+
+/// Everything the frame loop and the DOM listeners share.
+struct Loop {
+    renderer: Renderer,
+    demo: Demo,
+    ui: GameUi,
+    status: String,
+    last: Option<f64>,
+    pad: [bool; 16],
+    /// The canvas holds the pointer lock.
+    locked: bool,
+}
+
+/// Starts the client on the canvas with id `canvas_id`. Resolves once the
+/// renderer is up and the frame loop is running; the canvas then carries
+/// `data-backend` (`WebGPU` or `WebGL2`) for tests and screenshots.
+#[wasm_bindgen]
+pub async fn start(canvas_id: String) -> Result<(), JsValue> {
+    console_error_panic_hook::set_once();
+    let _ = tracing_wasm::try_set_as_global_default();
+    let window = web_sys::window().ok_or("no window")?;
+    let document = window.document().ok_or("no document")?;
+    let canvas: web_sys::HtmlCanvasElement = document
+        .get_element_by_id(&canvas_id)
+        .ok_or_else(|| err(format!("no element #{canvas_id}")))?
+        .dyn_into()?;
+    let opts = UrlOptions::parse(&window.location().search()?);
+    let isolated = js_sys::Reflect::get(&window, &"crossOriginIsolated".into())
+        .map(|v| v.is_truthy())
+        .unwrap_or(false);
+
+    let dpr = window.device_pixel_ratio();
+    let (w, h) = drawable(&canvas, dpr);
+    canvas.set_width(w);
+    canvas.set_height(h);
+    let mut cfg = RenderConfig::new(w, h);
+    if opts.force_webgl2 {
+        cfg.backend = BackendPreference::Gl;
+    }
+    cfg.preset = PresetId::parse(&opts.preset).unwrap_or(PresetId::Medium);
+    let mut renderer = Renderer::new(SurfaceTarget::Canvas(canvas.clone()), cfg)
+        .await
+        .map_err(err)?;
+    if let Some(l) = Lighting::preset(&opts.time) {
+        renderer.lighting = l;
+    }
+    let mut demo =
+        Demo::with_mode(&mut renderer, &opts.scene, opts.seed, opts.play).map_err(err)?;
+    if let Some(s) = demo.showcase.as_mut() {
+        s.flash_on = opts.flash;
+    }
+    canvas.set_attribute("data-backend", renderer.backend().name())?;
+    // Scenes with an inventory (test.scavenge) load and save it in
+    // IndexedDB (FATE-34); `data-save` says whether a save was found.
+    if demo.inventory_grams().is_some() {
+        let found = match crate::idb::IdbStore::open().await {
+            Ok(store) => demo.attach_save(Box::new(store)).map_err(err)?,
+            Err(e) => {
+                web_sys::console::warn_1(&e);
+                false
+            }
+        };
+        canvas.set_attribute("data-save", if found { "loaded" } else { "new" })?;
+    }
+
+    let storage = window.local_storage().ok().flatten();
+    let saved = storage
+        .as_ref()
+        .and_then(|s| s.get_item(SETTINGS_KEY).ok().flatten());
+    let preset_in_url = window.location().search()?.contains("preset=");
+    let mut ui = GameUi::new(
+        &mut renderer,
+        saved.as_deref(),
+        Box::new(move |text| {
+            if let Some(s) = &storage {
+                let _ = s.set_item(SETTINGS_KEY, text);
+            }
+        }),
+        false,
+    );
+    // `?preset=` wins over the saved setting, for tests and screenshots.
+    if preset_in_url {
+        renderer.set_preset(cfg.preset);
+    }
+    ui.pixels_per_point = dpr as f32;
+    ui.show_hud = opts.hud != "off";
+    ui.demo_hud = opts.hud == "demo";
+    demo.show_overlay = !ui.show_hud;
+    if let Some(m) = &opts.menu {
+        ui.open_screen(m).map_err(err)?;
+    }
+
+    let state = Rc::new(RefCell::new(Loop {
+        renderer,
+        demo,
+        ui,
+        status: format!("WEB  ISOLATED {}", if isolated { "YES" } else { "NO" }),
+        last: None,
+        pad: [false; 16],
+        locked: false,
+    }));
+    listen(&window, &document, &canvas, &state)?;
+
+    /// The rAF callback, shared so it can schedule itself again.
+    type FrameCallback = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
+    let cb: FrameCallback = Rc::new(RefCell::new(None));
+    let next = cb.clone();
+    let win = window.clone();
+    *cb.borrow_mut() = Some(Closure::new(move |now_ms: f64| {
+        frame(&win, &canvas, &mut state.borrow_mut(), now_ms);
+        if let Some(f) = next.borrow().as_ref() {
+            let _ = win.request_animation_frame(f.as_ref().unchecked_ref());
+        }
+    }));
+    if let Some(f) = cb.borrow().as_ref() {
+        window.request_animation_frame(f.as_ref().unchecked_ref())?;
+    }
+    Ok(())
+}
+
+/// One frame: input, the demo, the UI, present.
+fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loop, now_ms: f64) {
+    let dt = s.last.map_or(fate_core::DT_F64, |t| (now_ms - t) / 1e3);
+    s.last = Some(now_ms);
+    let dpr = win.device_pixel_ratio();
+    let (w, h) = drawable(canvas, dpr);
+    if (w, h) != s.renderer.size() {
+        canvas.set_width(w);
+        canvas.set_height(h);
+        s.renderer.resize(w, h);
+    }
+    s.ui.pixels_per_point = dpr as f32;
+    poll_gamepad(win, &mut s.pad, &mut s.ui);
+    let live = s.ui.begin(dt as f32, s.demo.forward_speed());
+    if let (Some(f), true) = (live, s.demo.playing()) {
+        s.demo.set_live_input(f);
+    }
+    if s.ui.playing() && s.demo.mode == CameraMode::Orbit {
+        let (yaw, pitch) = s.ui.input.actions().look;
+        s.demo.orbit.rotate(yaw, pitch);
+    }
+    if s.ui.input.actions().pressed.contains(&Action::Camera) {
+        s.demo.toggle_camera();
+    }
+    let mut f = s.demo.frame(&mut s.renderer, dt, &s.status);
+    let req = s.ui.end(&mut s.renderer, &mut f, &s.demo);
+    // The lock needs a click to take (see `mousedown`); a menu gives it back.
+    if !req.capture_cursor
+        && s.locked
+        && let Some(d) = win.document()
+    {
+        d.exit_pointer_lock();
+    }
+    s.renderer.end_frame(f);
+    // For tests and screenshots: grams held, when the scene has an inventory.
+    if let Some(g) = s.demo.inventory_grams() {
+        let _ = canvas.set_attribute("data-inventory-g", &g.to_string());
+    }
+}
+
+/// The Standard Gamepad layout's buttons by index
+/// (<https://w3c.github.io/gamepad/#remapping>); 6 and 7 are the triggers,
+/// read as axes.
+const PAD_BUTTONS: [Option<PadButton>; 16] = [
+    Some(PadButton::South),
+    Some(PadButton::East),
+    Some(PadButton::West),
+    Some(PadButton::North),
+    Some(PadButton::LeftBumper),
+    Some(PadButton::RightBumper),
+    None,
+    None,
+    Some(PadButton::View),
+    Some(PadButton::Menu),
+    Some(PadButton::LeftStick),
+    Some(PadButton::RightStick),
+    Some(PadButton::DPadUp),
+    Some(PadButton::DPadDown),
+    Some(PadButton::DPadLeft),
+    Some(PadButton::DPadRight),
+];
+
+/// Reads the first connected gamepad with the standard mapping; `prev` holds
+/// last frame's buttons, to turn polling into presses and releases.
+fn poll_gamepad(win: &web_sys::Window, prev: &mut [bool; 16], ui: &mut GameUi) {
+    let Ok(pads) = win.navigator().get_gamepads() else {
+        return;
+    };
+    let pad = pads
+        .iter()
+        .filter_map(|p| p.dyn_into::<web_sys::Gamepad>().ok())
+        .find(|p| p.connected() && p.mapping() == web_sys::GamepadMappingType::Standard);
+    let Some(pad) = pad else {
+        return;
+    };
+    let buttons = pad.buttons();
+    let button = |i: u32| {
+        buttons
+            .get(i)
+            .dyn_into::<web_sys::GamepadButton>()
+            .map(|b| (b.pressed(), b.value() as f32))
+            .unwrap_or((false, 0.0))
+    };
+    for (i, b) in PAD_BUTTONS.iter().enumerate() {
+        let (down, _) = button(i as u32);
+        if let Some(b) = b
+            && down != prev[i]
+        {
+            ui.input.pad_button(*b, down);
+        }
+        prev[i] = down;
+    }
+    ui.input.pad_axis(PadAxis::LeftTrigger, button(6).1);
+    ui.input.pad_axis(PadAxis::RightTrigger, button(7).1);
+    let axes = pad.axes();
+    let axis = |i: u32| axes.get(i).as_f64().unwrap_or(0.0) as f32;
+    // The Gamepad API's sticks grow down and right, as Fate's do.
+    ui.input.pad_axis(PadAxis::LeftX, axis(0));
+    ui.input.pad_axis(PadAxis::LeftY, axis(1));
+    ui.input.pad_axis(PadAxis::RightX, axis(2));
+    ui.input.pad_axis(PadAxis::RightY, axis(3));
+}
+
+/// Adds a listener for the page's lifetime.
+fn on<E: JsCast + wasm_bindgen::convert::FromWasmAbi + 'static>(
+    target: &web_sys::EventTarget,
+    name: &str,
+    f: impl FnMut(E) + 'static,
+) -> Result<(), JsValue> {
+    let c = Closure::<dyn FnMut(E)>::new(f);
+    target.add_event_listener_with_callback(name, c.as_ref().unchecked_ref())?;
+    c.forget();
+    Ok(())
+}
+
+/// Keyboard on the window; mouse, wheel and pointer lock on the canvas.
+fn listen(
+    window: &web_sys::Window,
+    document: &web_sys::Document,
+    canvas: &web_sys::HtmlCanvasElement,
+    state: &Rc<RefCell<Loop>>,
+) -> Result<(), JsValue> {
+    for (name, down) in [("keydown", true), ("keyup", false)] {
+        let st = state.clone();
+        on(window, name, move |e: web_sys::KeyboardEvent| {
+            let key = e.key();
+            // Keep Tab, Space and the arrows from moving the page.
+            if matches!(
+                key.as_str(),
+                "Tab" | " " | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight"
+            ) {
+                e.prevent_default();
+            }
+            if !(down && e.repeat()) {
+                st.borrow_mut().ui.input.key(&key, down);
+            }
+        })?;
+    }
+    let st = state.clone();
+    on(window, "blur", move |_: web_sys::Event| {
+        let mut s = st.borrow_mut();
+        s.ui.input.release_all();
+        if s.demo.playing() {
+            s.ui.pause();
+        }
+    })?;
+    let st = state.clone();
+    let win = window.clone();
+    on(canvas, "mousemove", move |e: web_sys::MouseEvent| {
+        let mut s = st.borrow_mut();
+        if s.locked {
+            s.ui.input
+                .mouse_motion(e.movement_x() as f32, e.movement_y() as f32);
+        } else {
+            let k = win.device_pixel_ratio() as f32;
+            s.ui.pointer_moved(e.offset_x() as f32 * k, e.offset_y() as f32 * k);
+        }
+    })?;
+    let st = state.clone();
+    let c = canvas.clone();
+    on(canvas, "mousedown", move |e: web_sys::MouseEvent| {
+        let mut s = st.borrow_mut();
+        s.ui.pointer_button(e.button() as u8, true);
+        // A click while playing takes the pointer lock.
+        if s.ui.playing() && s.demo.playing() && !s.locked {
+            c.request_pointer_lock();
+        }
+    })?;
+    let st = state.clone();
+    on(window, "mouseup", move |e: web_sys::MouseEvent| {
+        st.borrow_mut().ui.pointer_button(e.button() as u8, false);
+    })?;
+    on(canvas, "contextmenu", |e: web_sys::MouseEvent| {
+        e.prevent_default()
+    })?;
+    let st = state.clone();
+    on(canvas, "wheel", move |e: web_sys::WheelEvent| {
+        e.prevent_default();
+        let mut s = st.borrow_mut();
+        let dy = e.delta_y();
+        if dy != 0.0 {
+            s.ui.input
+                .wheel(if dy > 0.0 { Wheel::Down } else { Wheel::Up });
+            if !s.demo.playing() {
+                s.demo.orbit.zoom(if dy > 0.0 { 1.0 / 0.9 } else { 0.9 });
+            }
+        }
+    })?;
+    let st = state.clone();
+    let c: web_sys::Element = canvas.clone().into();
+    let doc = document.clone();
+    on(document, "pointerlockchange", move |_: web_sys::Event| {
+        let mut s = st.borrow_mut();
+        let locked = doc.pointer_lock_element().is_some_and(|el| el == c);
+        // Esc releases the lock before the page sees the key: pause.
+        if s.locked && !locked && s.ui.playing() {
+            s.ui.pause();
+        }
+        s.locked = locked;
+    })?;
+    Ok(())
+}

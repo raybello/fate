@@ -343,6 +343,7 @@ pub struct Frame {
     post: Vec<(PostEffectId, [f32; 8])>,
     vfx: Vec<vfx::VfxDrawCmd>,
     impact: Option<vfx::impact::ImpactFrame>,
+    ui: Option<(Vec<egui::ClippedPrimitive>, f32)>,
 }
 
 impl Frame {
@@ -357,6 +358,7 @@ impl Frame {
             post: Vec::new(),
             vfx: Vec::new(),
             impact: None,
+            ui: None,
         }
     }
 
@@ -423,6 +425,12 @@ impl Frame {
     /// Effects run in the order they are added.
     pub fn post_effect(&mut self, id: PostEffectId, params: [f32; 8]) {
         self.post.push((id, params));
+    }
+
+    /// Draws egui's tessellated output on top of everything (HUD and menus).
+    /// Apply the matching texture delta with [`Renderer::update_ui_textures`].
+    pub fn ui(&mut self, primitives: Vec<egui::ClippedPrimitive>, pixels_per_point: f32) {
+        self.ui = Some((primitives, pixels_per_point));
     }
 
     /// Runs the impact-frame pass this frame if `f` is mid-sequence.
@@ -568,7 +576,7 @@ mod shader_tests {
     #[test]
     fn every_shader_validates_and_translates_to_webgl2() {
         let all = crate::gpu::shader_sources();
-        assert!(all.len() >= 9);
+        assert!(all.len() >= 10);
         for (label, src) in &all {
             check(label, src);
         }

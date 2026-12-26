@@ -49,6 +49,10 @@ struct Cli {
     /// Write hashes. With no path, writes next to --replay (or --record) as `<name>.hashes`.
     #[arg(long, value_name = "HASHES", num_args = 0..=1)]
     write_hashes: Option<Option<PathBuf>>,
+    /// Replay a client play-mode input log (`*.fateinputs.ron`, FATE-38) and
+    /// check every hash it recorded; exit 1 on mismatch.
+    #[arg(long, value_name = "LOG")]
+    inputs: Option<PathBuf>,
     /// List scenarios and exit.
     #[arg(long)]
     list: bool,
@@ -71,15 +75,28 @@ fn run(cli: Cli) -> Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     }
-    if cli.scenario.is_none() && cli.replay.is_none() {
-        bail!("give --scenario <id> or --replay <file> (see --list)");
-    }
-    let replay = match &cli.replay {
+    let log = match &cli.inputs {
         Some(p) => {
-            let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
-            Some(Replay::from_bytes(&bytes).with_context(|| format!("decoding {}", p.display()))?)
+            let text = fs::read_to_string(p).with_context(|| format!("reading {}", p.display()))?;
+            Some(fate_core::InputLog::from_ron(&text).map_err(anyhow::Error::msg)?)
         }
         None => None,
+    };
+    if cli.scenario.is_none() && cli.replay.is_none() && log.is_none() {
+        bail!("give --scenario <id>, --replay <file> or --inputs <log> (see --list)");
+    }
+    let replay = match (&cli.replay, &log) {
+        (None, Some(l)) => Some(replay::from_input_log(l)),
+        _ => match &cli.replay {
+            Some(p) => {
+                let bytes = fs::read(p).with_context(|| format!("reading {}", p.display()))?;
+                Some(
+                    Replay::from_bytes(&bytes)
+                        .with_context(|| format!("decoding {}", p.display()))?,
+                )
+            }
+            None => None,
+        },
     };
 
     let out = runner::run(RunOptions {
@@ -90,6 +107,28 @@ fn run(cli: Cli) -> Result<ExitCode> {
         replay,
         record: cli.record.is_some(),
     })?;
+
+    if let Some(l) = &log {
+        let expected: Vec<replay::HashLine> = l
+            .hashes
+            .iter()
+            .map(|(tick, hash)| replay::HashLine {
+                tick: *tick,
+                hash: *hash,
+            })
+            .collect();
+        match replay::first_divergence(&expected, &out.hashes) {
+            Some(d) => {
+                eprintln!("input log diverged: {d:?}");
+                return Ok(ExitCode::FAILURE);
+            }
+            None => eprintln!(
+                "input log ok: {} ticks, {} hashes match the client's",
+                l.ticks,
+                expected.len()
+            ),
+        }
+    }
 
     if let (Some(path), Some(rec)) = (&cli.record, &out.recording) {
         fs::write(path, rec.to_bytes()?).with_context(|| format!("writing {}", path.display()))?;

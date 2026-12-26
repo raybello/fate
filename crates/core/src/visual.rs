@@ -9,7 +9,9 @@
 use serde::Deserialize;
 
 /// A graphics preset name.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Deserialize, PartialOrd, Ord)]
+#[derive(
+    Copy, Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, Deserialize, PartialOrd, Ord,
+)]
 pub enum PresetId {
     /// Lowest cost: one shadow cascade, no bloom, no FXAA.
     Low,

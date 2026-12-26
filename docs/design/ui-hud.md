@@ -1,0 +1,152 @@
+# UI and HUD
+
+Fate's HUD and menus (FATE-38) are original. They follow the conventions players already know from vehicle and looter-shooter games, so nothing needs explaining: the radar top-left, weapons bottom-left, speed bottom-right, the boss bar top-centre. The look is our own, from the alien-tech palette:
+
+- Inter (an open-licence neo-grotesk);
+- thin-ruled translucent panels with chamfered corners and a faint grain;
+- rarity colours;
+- icons made for Fate.
+
+Each screen below lists the conventions it uses. How it is built: [ui architecture](../architecture/ui.md). Bindings: [Controls](../guides/controls.md).
+
+??? warning "Differences from Plane (spec 06b §18, FATE-38)"
+    - The HUD carries a full combat layer (radar, weapons, abilities, super, boss bar, hit numbers, feed) beyond §18's driving list, by the lead's FATE-38 scope. Its values are representative until the combat items land; the driving values (speed, gear, rpm, charge, heat, part health) are live.
+    - The damage silhouette is the real vehicle seen from above, rendered from `pickup.glb` in Blender, not a drawn outline.
+    - Inventory, workbench and garage show representative data until FATE-33 and FATE-34 merge; FATE-111 builds the full garage.
+    - The title shows a text wordmark until the image worker delivers `logo_fate` and `title_bg`.
+
+## HUD
+
+![HUD at noon](../assets/img/ui/hud.jpg)
+
+The representative values (`--hud demo`) at noon in the Dead Town, native at 1600 × 900. Below, the same at dusk.
+
+![HUD at dusk](../assets/img/ui/hud-dusk.jpg)
+
+### Layout
+
+```text
+┌──────────────────────────────────────────────────────────────────────────┐
+│ ◉ radar              ─── N ──── NE ─── compass + waypoint                │
+│ OBJECTIVE            ████████████░░░░  boss / elite bar                   │
+│ step text                                                                 │
+│                                                              + toasts     │
+│                               ⌖ crosshair, hit numbers       + toasts     │
+│                                                                           │
+│ feed / event log                                                          │
+│ ⬡ super  ⬡ ⬡ ⬡ abilities         [ HOLD POSSESS ]                         │
+│ ┌ primary ── 42 / 380 ┐        INTEGRITY ▬▬▬▬▬ 74%    ┌▣┐ ┌ 70 KM/H   3 ┐ │
+│ └ special ┘└ heavy ┘           ▭▭ ▭▭ ▭▭ ▭ segments    │ │ │ RPM ▬▬▬      │ │
+│                                [DAMAGE list]          └▣┘ └ CHARGE HEAT ┘ │
+└──────────────────────────────────────────────────────────────────────────┘
+```
+
+| Region | What | Conventions it uses |
+| --- | --- | --- |
+| Top-left | Radar; the objective tracker under it | Radar minimap top-left; north tick; blips by kind (enemy red, ally cyan, salvage orange, objective diamond); objective title with its current step underneath |
+| Top-centre | Compass strip with waypoint and distance; boss or elite bar | Heading tape at the top edge; waypoint pin with metres; boss name above a wide bar with phase ticks |
+| Centre | Crosshair; hit numbers | Small neutral reticle; damage numbers rise and fade, crits larger |
+| Right edge | Pickup toasts | Short-lived "+ item" cards stacking on the right |
+| Bottom-left | Feed; super; three abilities; primary, special and heavy weapons | Kill feed and event log above the loadout; super as the largest charge ring; abilities as smaller hexes with cooldown fill; active weapon in the large card with magazine large and reserve small; switched with 1, 2 and 3, the wheel, or Y |
+| Bottom-centre | Possession or scavenge prompt; vehicle integrity and shield | Context prompt with button glyph and a hold ring; health bar segmented per part, shield bar over it; damaged-part list while hit |
+| Bottom-right | Damage silhouette; speed, gear, rpm, charge, heat | Vehicle silhouette coloured by part health; big speed with unit; gear in a box; thin bars that turn red near their limits (redline, empty cell, overheating) |
+
+**In play** (`--play`, live values from the sim): on the test plane, all parts whole.
+
+![HUD in play](../assets/img/ui/play.jpg)
+
+### Damage silhouette
+
+![Silhouette and regions mask](../assets/img/ui/topdown-pickup.png)
+
+The pickup rendered from above (left). The regions mask (right) gives each part node one flat colour. The HUD tints each region by that part's health:
+
+- white when whole;
+- orange at half;
+- red when nearly gone;
+- faint when broken off.
+
+Seams between parts are darkened so each part reads separately.
+
+| Health \(h\) | Colour |
+| --- | --- |
+| \(h \ge 0.5\) | blend from heat orange (0.5) to text white (1.0) |
+| \(0 < h < 0.5\) | blend from danger red (0) to heat orange (0.5) |
+| \(h = 0\) (broken off) | danger red at 25 % opacity |
+
+## Menus
+
+The menus share one layout:
+
+- the title top-left;
+- a list of rows on a dark column;
+- the focused row in a ruled panel with a cyan edge;
+- values right-aligned;
+- button hints at the bottom.
+
+Everything works with a mouse, a keyboard or a gamepad alone.
+
+| Screen | Conventions it uses |
+| --- | --- |
+| Title | Wordmark over the live scene, vertical list (Continue, Settings, Credits, Quit) |
+| Pause | Dims the game; Resume first; quick routes to inventory and garage |
+| Settings | Tabs as the first rows (Graphics, Audio, Controls); sliders adjust with ← →; rebinding asks "press a key"; Esc cancels |
+| Inventory | Item rows with quantities, rarity-coloured names |
+| Workbench | Recipe rows with have/need counts; missing inputs flagged |
+| Garage | Slots with the fitted part; expand a slot to its options; stat panel beside with the focused option's change in green and red |
+| Credits | Read from `assets/CREDITS.md`: title, author, licence |
+
+=== "Title"
+    ![Title](../assets/img/ui/menu-title.jpg)
+=== "Pause"
+    ![Pause](../assets/img/ui/menu-pause.jpg)
+=== "Graphics"
+    ![Graphics settings](../assets/img/ui/menu-graphics.jpg)
+=== "Controls"
+    ![Controls](../assets/img/ui/menu-controls.jpg)
+=== "Inventory"
+    ![Inventory](../assets/img/ui/menu-inventory.jpg)
+=== "Workbench"
+    ![Workbench](../assets/img/ui/menu-workbench.jpg)
+=== "Garage"
+    ![Garage](../assets/img/ui/menu-garage.jpg)
+=== "Credits"
+    ![Credits](../assets/img/ui/menu-credits.jpg)
+
+## Palette
+
+From `data/ui_theme.ron` (generated):
+
+--8<-- "reference/generated/ui-palette.md"
+
+**Type.** All type is Inter at 1080p sizes that scale with the window height:
+
+| Role | Size |
+| --- | --- |
+| Small | 12 pt |
+| Body | 15 pt |
+| Labels (semibold, uppercase, tracked 1.6 pt) | 13 pt |
+| Titles | 22 pt |
+| Big numbers | 44 pt |
+
+**Panels.** `#0A0F16` at 78 %, a 1 pt cyan rule at 40 %, 6 pt chamfers, and the grain at 7 %. Free-floating text has a soft shadow so it reads over bright sky.
+
+**Rarity.** Common, Uncommon, Rare, Legendary and Exotic run from grey through green, blue and violet to amber, as players expect.
+
+**Icons.** Every icon is a white glyph tinted by the UI: cyan when ready, dim when charging, rarity colours in the inventory. See the [contact sheets](../reference/icons.md).
+
+## Browsers
+
+The same HUD in Orca's Chromium pane at 1280 × 720 (`?hud=demo`). WebGPU is on the left, WebGL2 at dusk on the right.
+
+| WebGPU | WebGL2 |
+| --- | --- |
+| ![WebGPU](../assets/img/ui/web-webgpu.jpg) | ![WebGL2](../assets/img/ui/web-webgl2.jpg) |
+
+Play mode on the web (`?scene=smoke.pickup_art&play=1`): live values, the real icons and the damage silhouette. A click on the canvas captures the pointer.
+
+![Play mode on the web](../assets/img/ui/web-play.jpg)
+
+## Cost
+
+0.17 ms median and 0.47 ms p95 of CPU per frame for input, HUD, menus and tessellation (native, 1600 × 900, full demo HUD). The budget is 1 ms.

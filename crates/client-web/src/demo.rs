@@ -8,7 +8,10 @@
 //! grows past a demo.
 
 use bevy_ecs::prelude::*;
-use fate_core::{App, FrameTime, Mat4, PrevTransform, Tick, Transform, interp};
+use fate_core::{
+    App, CurrentInputs, FrameTime, InputFrame, InputLog, Mat4, PrevTransform, Tick, Transform,
+    interp,
+};
 use fate_game::items::Inventory;
 use fate_game::physics::BodyShapes;
 use fate_game::save::{SLOT0, SaveFile, SaveStore};
@@ -20,6 +23,8 @@ use fate_render::{
 };
 use fate_sim::{BodyKind, Isometry, Shape};
 
+#[path = "game_ui.rs"]
+pub mod game_ui;
 #[path = "showcase.rs"]
 pub mod showcase;
 #[path = "terrain_view.rs"]
@@ -161,6 +166,48 @@ struct SaveLink {
 /// Seconds between saves while the inventory keeps changing.
 const SAVE_EVERY_S: f64 = 1.0;
 
+/// Play mode (FATE-38): the player's input for the next tick.
+#[derive(Resource, Default)]
+pub struct LiveInput(pub InputFrame);
+
+/// Play mode: every tick's input and the state hash every 60 ticks, for
+/// `fate-sim-run --inputs`.
+#[derive(Resource)]
+pub struct InputRecorder(pub InputLog);
+
+fn live_inputs(
+    live: Res<LiveInput>,
+    tick: Res<Tick>,
+    mut inputs: ResMut<CurrentInputs>,
+    mut rec: ResMut<InputRecorder>,
+) {
+    rec.0.record(tick.0, live.0);
+    inputs.0 = vec![live.0];
+}
+
+/// Records the runner's state hash (`fate_tools::runner::tick_hash`) every
+/// 60 ticks, at the end of the tick.
+fn record_hashes(world: &mut World) {
+    let tick = world.resource::<Tick>().0 + 1;
+    if !tick.is_multiple_of(60) {
+        return;
+    }
+    let physics = world
+        .get_resource::<fate_game::physics::Physics>()
+        .map_or(0, |p| {
+            use fate_sim::PhysicsWorld as _;
+            p.world.state_hash()
+        });
+    let mut h = fate_core::hash::StateHasher::new();
+    h.u32(tick).u64(physics);
+    let hash = h.finish();
+    world
+        .resource_mut::<InputRecorder>()
+        .0
+        .hashes
+        .push((tick, hash));
+}
+
 const PAINT: [[f32; 3]; 6] = [
     [0.80, 0.30, 0.06],
     [0.10, 0.36, 0.70],
@@ -173,6 +220,12 @@ const PAINT: [[f32; 3]; 6] = [
 impl Demo {
     /// Builds scenario `id` with `seed` and uploads its meshes to `r`.
     pub fn new(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
+        Self::with_mode(r, id, seed, false)
+    }
+
+    /// Like [`Demo::new`]; with `play`, the player's input drives the
+    /// scenario instead of its script, and is recorded (FATE-38).
+    pub fn with_mode(r: &mut Renderer, id: &str, seed: u64, play: bool) -> Result<Self, String> {
         if id.starts_with("terrain.") || id.starts_with("world.") {
             return Self::terrain(r, id, seed);
         }
@@ -232,7 +285,20 @@ impl Demo {
             format!("unknown scene {id:?}; known: {}", known.join(", "))
         })?;
         let mut app = App::new();
-        scenarios::run_scripted(&mut app, scenario, seed);
+        if play {
+            let mut scenario = scenario;
+            scenario.build(&mut app, seed);
+            app.world.init_resource::<CurrentInputs>();
+            app.world.insert_resource(LiveInput::default());
+            app.world
+                .insert_resource(InputRecorder(InputLog::new(id, seed)));
+            app.fixed.add_systems((
+                live_inputs.in_set(fate_core::FixedPreUpdate),
+                record_hashes.after(fate_core::FixedPostUpdate),
+            ));
+        } else {
+            scenarios::run_scripted(&mut app, scenario, seed);
+        }
 
         let ground = r.upload_material(&MaterialDesc {
             base_color: [0.34, 0.38, 0.30, 1.0],
@@ -450,6 +516,156 @@ impl Demo {
                 strapped,
             });
         }
+    }
+
+    /// Play mode: the input for the next ticks.
+    pub fn set_live_input(&mut self, f: InputFrame) {
+        if let Some(mut l) = self.app.world.get_resource_mut::<LiveInput>() {
+            l.0 = f;
+        }
+    }
+
+    /// Whether the scenario runs on live input.
+    pub fn playing(&self) -> bool {
+        self.app.world.contains_resource::<LiveInput>()
+    }
+
+    /// Play mode: what was recorded so far.
+    pub fn input_log(&self) -> Option<InputLog> {
+        self.app
+            .world
+            .get_resource::<InputRecorder>()
+            .map(|r| r.0.clone())
+    }
+
+    /// The player's vehicle: its entry in `Vehicles`.
+    fn vehicle(&self) -> Option<&fate_game::vehicle::VehicleEntry> {
+        self.app
+            .world
+            .get_resource::<fate_game::vehicle::Vehicles>()?
+            .0
+            .first()
+    }
+
+    /// The focus body's velocity along its forward axis (−Z), m/s.
+    pub fn forward_speed(&self) -> f32 {
+        let Some(e) = self.focus else { return 0.0 };
+        let (Some(cur), Some(prev)) = (
+            self.app.world.get::<Transform>(e),
+            self.app.world.get::<PrevTransform>(e),
+        ) else {
+            return 0.0;
+        };
+        let v = (cur.pos - prev.0.pos) * fate_core::TICK_HZ as f32;
+        v.dot(cur.rot * fate_core::Vec3::NEG_Z)
+    }
+
+    /// The HUD for this frame (FATE-38): vehicle readouts and part health
+    /// from the game; Phase 2 systems (weapons, abilities, enemies) show
+    /// empty slots until they exist.
+    pub fn hud(&self, heat_full: f32) -> fate_ui::hud::HudState {
+        use fate_ui::hud::{AbilitySlot, HudState, PartBar, WeaponSlot};
+        let mut h = HudState {
+            radar_range: 120.0,
+            integrity: 1.0,
+            shield: 0.0,
+            abilities: [
+                AbilitySlot {
+                    icon: "ability.pulse".into(),
+                    name: "Pulse".into(),
+                    charge: 0.0,
+                },
+                AbilitySlot {
+                    icon: "ability.surge".into(),
+                    name: "Surge".into(),
+                    charge: 0.0,
+                },
+                AbilitySlot {
+                    icon: "ability.possession".into(),
+                    name: "Possession".into(),
+                    charge: 1.0,
+                },
+            ],
+            weapons: [
+                WeaponSlot {
+                    icon: "weapon.mg_light".into(),
+                    name: "Light mount".into(),
+                    rarity: "Common".into(),
+                    ..Default::default()
+                },
+                WeaponSlot {
+                    icon: "weapon.autocannon".into(),
+                    name: "Medium mount".into(),
+                    rarity: "Common".into(),
+                    ..Default::default()
+                },
+                WeaponSlot {
+                    icon: "weapon.rocket_pod".into(),
+                    name: "Heavy mount".into(),
+                    rarity: "Common".into(),
+                    ..Default::default()
+                },
+            ],
+            objective: Some(("First Host".into(), "Drive to the gas station".into())),
+            ..Default::default()
+        };
+        if let Some(e) = self.focus
+            && let Some(t) = self.app.world.get::<Transform>(e)
+        {
+            let f = t.rot * fate_core::Vec3::NEG_Z;
+            h.heading = f.x.atan2(-f.z);
+        }
+        h.speed_kmh = self.forward_speed() * 3.6;
+        if let Some(v) = self.vehicle() {
+            let tel = &v.drive_telemetry;
+            h.rpm = tel.rpm;
+            h.gear = tel.gear;
+            h.limp = tel.limp;
+            h.heat = tel.heat / heat_full.max(1.0);
+            if let Some((def, _)) = &v.drivetrain {
+                h.rpm_max = def.engine.redline_rpm;
+                h.charge = tel.charge_kwh / def.battery.capacity_kwh.max(1e-3);
+            }
+            let mut parts = Vec::new();
+            let (mut sum, mut max) = (0.0, 0.0);
+            for e in &v.parts {
+                let (Some(hp), Some(slot)) = (
+                    self.app.world.get::<fate_game::vehicle::PartHealth>(*e),
+                    self.app.world.get::<fate_game::vehicle::PartSlot>(*e),
+                ) else {
+                    continue;
+                };
+                sum += hp.current.max(0.0);
+                max += hp.max;
+                let frac = (hp.current / hp.max.max(1.0)).clamp(0.0, 1.0);
+                // The silhouette paints parts by their model node.
+                if let Some((_, node)) = v
+                    .assembly
+                    .parts
+                    .get(slot.index)
+                    .and_then(|p| p.visual.as_ref())
+                {
+                    h.part_nodes.push((node.clone(), frac));
+                }
+                // One segment per visible part: skip the hidden internals.
+                let kind = slot.part_id.split('.').next().unwrap_or("");
+                if matches!(kind, "frame" | "panel" | "tire" | "bed" | "engine") {
+                    let name = slot
+                        .part_id
+                        .rsplit('.')
+                        .next()
+                        .unwrap_or(&slot.part_id)
+                        .replace('_', " ");
+                    parts.push(PartBar {
+                        name,
+                        frac: (hp.current / hp.max.max(1.0)).clamp(0.0, 1.0),
+                    });
+                }
+            }
+            h.parts = parts;
+            h.integrity = if max > 0.0 { sum / max } else { 1.0 };
+        }
+        h
     }
 
     /// Switches between chase and orbit.

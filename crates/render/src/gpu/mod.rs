@@ -5,6 +5,7 @@
 mod frame;
 mod pipelines;
 mod timer;
+mod ui;
 mod vfx;
 
 use fate_core::visual::{GraphicsPreset, GraphicsTable, MAX_DECALS, PresetId};
@@ -242,6 +243,7 @@ pub struct Renderer {
     vfx_layout: wgpu::BindGroupLayout,
     vfx_uniforms: Stream,
     impact: Option<vfx::ImpactGpu>,
+    ui: Option<ui::UiPainter>,
     time: f32,
     stats: RenderStats,
     /// Scene lighting, read every frame.
@@ -567,6 +569,7 @@ impl Renderer {
             vfx_layout,
             vfx_uniforms,
             impact: None,
+            ui: None,
             time: 0.0,
             stats: RenderStats::default(),
             lighting: Lighting::default(),

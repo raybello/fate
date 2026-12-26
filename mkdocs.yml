@@ -107,6 +107,7 @@ nav:
       - Multiplayer: design/multiplayer.md
       - Loot sandbox: design/loot-sandbox.md
       - Story and loop: design/story-and-loop.md
+      - UI and HUD: design/ui-hud.md
       - Risks: design/risks.md
       - Decision log: design/decisions.md
   - Architecture:
@@ -120,7 +121,8 @@ nav:
       - render: architecture/render.md
       - VFX: architecture/vfx.md
       - Threading: architecture/threading.md
-      - audio and ui: architecture/audio-ui.md
+      - ui: architecture/ui.md
+      - audio: architecture/audio-ui.md
       - Clients: architecture/clients.md
       - Servers: architecture/servers.md
       - tools: architecture/tools.md
@@ -131,6 +133,7 @@ nav:
       - Perks: reference/perks.md
       - Rarity and drop rates: reference/rarity.md
       - VFX catalogue: reference/vfx.md
+      - UI icons: reference/icons.md
       - Vehicles: reference/vehicles.md
       - Formulas:
           - Vehicle stats: reference/formulas/stats.md
@@ -161,6 +164,7 @@ nav:
       - Building: guides/building.md
       - Running: guides/running.md
       - Running web and native: guides/running-web-and-native.md
+      - Controls: guides/controls.md
       - Headless runner: guides/headless-runner.md
       - CI: guides/ci.md
       - Assets and Blender: guides/assets-and-blender.md

@@ -52,6 +52,11 @@ pollster = "0.4"
 png = "0.18"
 # Animated GIF captures of VFX (FATE-105).
 gif = "0.14"
+# Immediate-mode UI (FATE-38); drawn by fate-render's own painter, since
+# egui-wgpu tracks an older wgpu.
+egui = { version = "0.38", default-features = false, features = ["bytemuck"] }
+# Native gamepads (FATE-38); the web client uses the Gamepad API.
+gilrs = "0.11"
 
 # Serialisation
 serde = { version = "1", features = ["derive"] }
