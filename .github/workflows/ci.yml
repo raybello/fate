@@ -36,7 +36,7 @@ jobs:
         run: cargo run -p fate-tools -- docs-gen --check
 
   test:
-    # macOS tests run inside `native (macos-latest)` to halve macOS runner use.
+    # macOS builds and tests run in macos.yml: on main, nightly and on demand.
     name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -135,7 +135,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # macOS runs in macos.yml (main, nightly, on demand), not on PRs.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -144,9 +145,6 @@ jobs:
           cache-key: native
       - name: Build client and servers
         run: cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world
-      - name: cargo test (macOS, folded in from the test job)
-        if: matrix.os == 'macos-latest'
-        run: cargo test --workspace
 
   physics-bench:
     name: physics-bench
