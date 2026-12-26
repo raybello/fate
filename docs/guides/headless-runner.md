@@ -54,6 +54,7 @@ error.
 | --- | --- | --- |
 | `smoke.drop` | 600 | 12 balls and boxes, at seeded positions, dropped on a slab. Exercises contacts and sleeping |
 | `smoke.pickup1` | 1200 | A primitive pickup: a 700 kg frame and four motorised 0.4 m wheels, skid-steering on flat ground. Scripted inputs: throttle 0.6–1.0 and new steering every 2 s, with a 0.5 s hard brake every 10 s |
+| `test.longdrive` | 41800 | FATE-19 precision test: a rigid 4-wheel car (700 kg frame, ball wheels) drives 20 km straight at 108 km/h on stepped 512 m road tiles, with a guidance rig and the floating origin (19 shifts). Golden replay: the first 4,800 ticks (two shifts). See [ADR 0004](../adr/0004-large-world-precision.md) |
 | `bench.vehicles30` | 3600 | FATE-13 physics benchmark: 30 jointed 25-body pickups (30 players), 300 cargo boxes, 512 m terrain and 20 ramps. Each pickup re-rolls throttle (0.6–1.0) and steering every 2 s and brakes hard for 1 s every 10 s. Golden replay: the first 600 ticks. See [Physics benchmark](../specs/physics-benchmark.md) |
 
 A report from `smoke.pickup1` on an M-series Mac in a release build:

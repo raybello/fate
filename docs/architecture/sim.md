@@ -192,6 +192,30 @@ restore, two runs with identical hashes, ray and shape casts, body removal and
 inertia scaling. Cross-platform hashes (macOS, Linux, wasm32) are checked by the
 FATE-13 benchmark.
 
+### Precision and the floating origin
+
+The simulation stays in f32, re-centred around the player
+([ADR 0004](../adr/0004-large-world-precision.md), FATE-19).
+`PhysicsWorld::shift_origin(offset)` moves every body, fixed ones included, by `-offset`,
+in handle order. Velocities, sleep state, joints and contacts are untouched. Rapier moves
+each body's pose (and a kinematic body's next pose too); Jolt moves each created body and
+the description of any body not yet created.
+
+The game-side system in `fate_game::origin` calls it after the physics step whenever the
+focus body is more than 1,024 m out, always by whole 16 m chunks. That keeps
+chunk-aligned fixed geometry bit-exact, and keeps every position within 1,024 m, where
+the f32 spacing is 0.06 mm.
+
+- **Cost:** about 0.01 ms for the call plus about 0.45 ms of broad-phase refit on the next
+  step, for 1,051 bodies.
+- **Accuracy:** over the 20 km `test.longdrive`, joint error in the last kilometre is
+  0.82 mm, against 1.98 mm without shifts.
+- **Determinism:** shifted runs are deterministic, and a conformance test checks that a
+  shifted run matches an unshifted one within rounding.
+
+Large static geometry must come in chunk-sized pieces. A single collider whose own local
+coordinates reach kilometres loses precision wherever the origin is.
+
 ### Benchmark scenes
 
 `fate_sim::bench` builds scenario `bench.vehicles30` (spec 06a §4) through the

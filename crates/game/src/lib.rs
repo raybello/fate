@@ -4,6 +4,7 @@
 //! the scripted scenes ([`scenarios`]) shared by the headless runner and the
 //! clients. See `docs/architecture/game.md`.
 
+pub mod origin;
 pub mod physics;
 pub mod scenarios;
 

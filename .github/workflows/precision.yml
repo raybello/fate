@@ -1,0 +1,40 @@
+name: Large-world precision
+
+# FATE-19 / ADR 0004: the rapier3d-f64 comparison lives in crates/bench-f64, which
+# is excluded from the workspace so the required CI never builds rapier3d-f64. This
+# workflow runs it weekly and on demand. The floating-origin test itself
+# (test.longdrive) runs in the required `test` and `golden` jobs.
+on:
+  workflow_dispatch:
+  schedule:
+    # Mondays 06:30 UTC.
+    - cron: "30 6 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  bench-f64:
+    name: bench-f64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: bench-f64
+      - name: Build
+        run: cargo build --release --manifest-path crates/bench-f64/Cargo.toml --example compare
+      - name: bench.vehicles30, f32 and f64, at the origin and 20 km out
+        run: |
+          mkdir -p bench-results
+          B=crates/bench-f64/target/release/examples/compare
+          for e in f32 f64; do for o in 0 20; do "$B" "$e" "$o"; done; done | tee bench-results/f64-compare.jsonl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bench-f64
+          path: bench-results
+          retention-days: 30

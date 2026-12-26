@@ -13,6 +13,7 @@ pub mod app;
 pub mod hash;
 pub mod input;
 pub mod jobs;
+pub mod origin;
 pub mod rng;
 pub mod time;
 pub mod transform;
@@ -22,6 +23,7 @@ pub use app::{
 };
 pub use input::{CurrentInputs, InputFrame};
 pub use jobs::{JobHandle, JobPool};
+pub use origin::{CHUNK_SIZE, FloatingOrigin, WorldOrigin, WorldPos, chunk_offset};
 pub use time::{DT, DT_F64, FixedStep, MAX_STEPS_PER_FRAME, TICK_HZ, Tick};
 pub use transform::{PrevTransform, Transform, interp};
 
