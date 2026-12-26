@@ -64,13 +64,11 @@ pub struct SteeringDef {
     pub integral_gain: f32,
     /// Torque limit of the steering motor, N·m.
     pub max_torque_nm: f32,
-    /// Self-centring: with the wheel centred, steer against the yaw rate by
-    /// this many radians per rad/s, standing in for caster's aligning torque.
-    pub yaw_damping_s: f32,
-    /// Straight-line assist: with the wheel centred, steer back toward the
-    /// heading held when it was centred, rad per rad of heading error.
-    /// A driver aid standing in for tyre self-alignment; 0 turns it off.
-    pub heading_hold: f32,
+    /// Caster trail of the front hubs, m: the aligning torque's lever.
+    pub caster_trail_m: f32,
+    /// Steering-motor torque limit with the wheel centred, N·m: low enough
+    /// that the aligning torque centres the wheels, as with hands off.
+    pub centred_torque_nm: f32,
 }
 
 /// The temporary wheel-motor drive used until the drivetrain (FATE-24) and
@@ -88,12 +86,8 @@ pub struct TempDriveDef {
     pub handbrake_torque_nm: f32,
     /// Fastest rise of the applied throttle, per second (launch control).
     pub throttle_rate: f32,
-    /// Traction control: the wheel surface runs at most this much faster
-    /// than the ground, m/s.
-    pub max_slip_mps: f32,
-    /// Locked-diff coupling: each wheel gets `−lock × (ω − ω_mean)` extra
-    /// torque, N·m per rad/s (spec 06b §3 "Locking").
-    pub lock_nm_per_rad_s: f32,
+    /// The drive torque fades to zero over this band below the speed cap, m/s.
+    pub speed_fade_mps: f32,
 }
 
 /// A vehicle's controller tuning.

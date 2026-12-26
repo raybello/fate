@@ -108,35 +108,40 @@ Each front hub's steering motor drives its angle to the command with a PI
 controller (P `gain`, I `integral_gain`). The integral term removes the 0.25°
 toe-out that tyre drag leaves under a P controller alone.
 
-With the wheel centred, two driver aids stand in for caster's self-aligning
-torque until the tyre model (FATE-25) supplies it:
+**Self-centring (FATE-25).** The tyres' self-aligning torque
+$M_z = (t_p + t_c)\,F_y$ acts on each front hub, where $t_p$ is the pneumatic
+trail from the [tyre model](../architecture/sim.md#tyre-model) and $t_c$ the
+caster trail (`caster_trail_m`). With the wheel centred and the truck above
+3–8 m/s, the steering hold eases from `max_torque_nm` to `centred_torque_nm`
+(150 N·m), as with hands off the wheel. The aligning torque then centres the
+wheels. Parked or crawling, the hold stays firm.
 
-- **yaw damping** steers against the yaw rate (`yaw_damping_s`);
-- **heading hold** steers back toward the heading held when the wheel centred
-  (`heading_hold`).
+FATE-23's driver aids (yaw damping and heading hold) are gone; the tyre model
+replaces them.
 
-Both fade out as soon as the steering input passes 0.1, and setting either
-gain to 0 turns it off.
+![Straight-line drift against the heading-hold gain, before the aid was removed](../assets/img/fate-25/drift-vs-gain.svg)
 
-## Temporary drive (until FATE-24 and FATE-25)
+## Temporary drive (until FATE-24)
 
 Each wheel's spin-joint motor delivers a torque. It targets a speed well
 beyond top speed and uses the torque as the motor's limit, which works for
-impulse and multibody joints alike. The torque fades out as the wheel runs
-ahead of the ground (traction control) or reaches throttle × top speed. A
-locked-diff coupling evens out the four wheels:
+impulse and multibody joints alike. The tyre model turns that torque into
+grip. The torque fades out over `speed_fade_mps` below the speed cap
+$u\,v_\text{max}$:
 
 $$
-\tau_i = \mathrm{clamp}\!\big(\tau_d\,u - k_\text{lock}(\omega_i - \bar\omega),\ 0,\ 1.5\,\tau_d u\big)\cdot
-\mathrm{clamp}\!\left(\min\!\left(\frac{v + s - v_{w,i}}{s}, \frac{u\,v_\text{max} - v_{w,i}}{s}\right), 0, 1\right)
+\tau = \tau_d\,u\cdot\mathrm{clamp}\!\left(\frac{u\,v_\text{max} - v_w}{v_f}, 0, 1\right)
 $$
 
-Here $u$ is the throttle after its ramp, $s$ the allowed slip and $v_{w,i}$
-the wheel's surface speed.
+Here $u$ is the throttle after its ramp, $v_w$ the wheel's tread speed and
+$v_f$ the fade band.
 
-*Worked example:* at 50 km/h with full throttle, and every wheel 1 m/s ahead
-of the ground, the slip room is $(v + 3 - (v + 1))/3 = 0.67$, so each wheel
-gets $600 \times 0.67 = 400$ N·m.
+*Worked example:* at full throttle ($u = 1$, $v_\text{max} = 40$ m/s,
+$v_f = 2$ m/s) with the tread at 39 m/s, each wheel gets
+$600 \times (40 - 39)/2 = 300$ N·m.
+
+FATE-23's traction control and locked-diff coupling are gone. The tyre model
+limits wheelspin, and FATE-24 adds the differentials.
 
 ```vegalite
 {
@@ -239,12 +244,12 @@ gets $600 \times 0.67 = 400$ N·m.
 
 | Rule | How | Measured |
 | --- | --- | --- |
-| Mass ratio ≤ 1:60 across a joint | Arms 40 kg and hubs 30 kg (FATE-101 conditioning); the frame gives the mass back (528 kg); chip 12 kg | Largest ratio 44:1 (frame to chip) |
+| Mass ratio ≤ 1:60 across a joint | Arms 40 kg and hubs 30 kg (FATE-101 conditioning); the frame gives the mass back; chip 12 kg | Largest ratio 44:1 (frame to chip) |
 | Inertia scale 4 on hubs and wheels | `inertia_scale: 4.0` in the arm, hub and tyre files | — |
 | Multibody where the engine supports it | The hub → wheel spin joint (`multibody: true`); other joints stay impulse joints | See the table below |
 | 4 substeps | `StepConfig` (2 outer × 2 inner, FATE-101) | — |
 | CCD on wheels above 30 m/s | Off; `ccd: true` in a tyre file turns it on | No tunnelling at 142 km/h on flat ground |
-| Joint error ≤ 2 cm in all tests | Mass conditioning plus the multibody spin joint | 0.3 mm (straight, slalom), 5.6 mm (jump landing), 1.1 mm (crash) |
+| Joint error ≤ 2 cm in all tests | Mass conditioning plus the multibody spin joint | 0.3 mm (straight, slalom), 4.3 mm (jump landing), 1.7 mm (crash) |
 
 `PhysicsWorld` cannot switch CCD on above a speed without a trait change (an
 ADR), and always-on CCD costs time (0.258 against 0.244 ms per step). On flat
@@ -263,10 +268,17 @@ Which joints are multibody (one pickup, M1 Pro, release):
 
 | Test | What it checks (06b §2) | Result |
 | --- | --- | --- |
-| `test.pickup.straight` | Reaches 100 km/h; drifts < 0.5 m over 500 m | 8.4 s to 100 km/h on the temporary drive (FATE-24 re-checks the < 12 s target with the stock inline-4); 0.006 m drift |
+| `test.pickup.straight` | Reaches 100 km/h; drifts < 0.5 m over 500 m | 8.0 s to 100 km/h on the temporary drive (FATE-24 re-checks the < 12 s target with the stock inline-4); 0.18 m drift |
 | `test.pickup.slalom` | No part separates; joint error ≤ 2 cm | 25 of 25 parts attached; 0.3 mm |
-| `test.pickup.jump` | 2 m drop, settles within 1.5 s | Settles 0.48 s after landing; 5.6 mm at touchdown |
-| `test.pickup.crash` | Wall at 80 km/h breaks panels, never the frame joints | 84 km/h impact; 3 panels off; arms, hubs, wheels and internals stay on; 1.1 mm |
+| `test.pickup.jump` | 2 m drop, settles within 1.5 s | Settles 0.47 s after landing; 4.3 mm at touchdown |
+| `test.pickup.crash` | Wall at 80 km/h breaks panels, never the frame joints | 85 km/h impact; 3 panels off; arms, hubs, wheels and internals stay on; 1.7 mm |
+
+The art pickup's weight split is part of the tuning. Its frame hulls put the
+centre of mass forward, so 125 kg of the frame's mass sits in the utility bed
+(`ART_BED_EXTRA` in the data generator). That gives roughly 55/45
+front/rear; at 72/28 the truck oversteered and spun in the slalom. The
+results above are sensitive to this split: with 150 or 175 kg the crash
+joint error rose to 52–62 mm, and with 100 kg braking took 45.8 m.
 
 ```vegalite
 {

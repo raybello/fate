@@ -1,11 +1,12 @@
-// Art pickup utility bed: floor, two side boxes and tailgate hulls.
+// Art pickup utility bed: floor, two side boxes and tailgate hulls. A service body
+// with toolboxes is heavy; its mass also sets the art pickup's weight split (FATE-25).
 (
     version: 1,
     id: "bed.pickup_utility",
     kind: Bed,
     mesh: "assets/vehicles/pickup/pickup.glb#bed",
     hulls: ["COL_bed_0", "COL_bed_1", "COL_bed_2", "COL_bed_3"],
-    mass: 90.0,
+    mass: 215.0,
     inertia_scale: 1.0,
     health: 1200.0,
     anchors: [

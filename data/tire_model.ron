@@ -1,0 +1,27 @@
+// Tyre-model constants (FATE-25, spec 06b §4). Per-surface grip lives in the
+// tyre part files (data/parts/tire_*.ron); these numbers shape the model.
+// Every number is tunable; see docs/architecture/sim.md "Tyre model".
+(
+    version: 1,
+    // Ray length below the tyre radius for the contact query, m.
+    contact_margin_m: 0.05,
+    // Speed floor in the slip-ratio and slip-angle denominators, m/s.
+    slip_min_speed_mps: 0.5,
+    // Slide speed at which mu is halfway from peak to slide, m/s.
+    slide_ref_mps: 10.0,
+    // mu falls by this fraction per unit of (Fz / nominal_load_n - 1).
+    load_sensitivity: 0.10,
+    nominal_load_n: 3700.0,
+    // Below this speed the force blends into the static bristle, m/s.
+    static_speed_mps: 1.0,
+    // Bristle stiffness and damping as fractions of the dead-beat values.
+    bristle_stiffness: 0.15,
+    bristle_damping: 0.5,
+    // Fraction of the dead-beat limit the brush forces may use.
+    deadbeat: 0.8,
+    // Pneumatic trail at zero slip, m (self-aligning torque Mz = -t_p Fy).
+    pneumatic_trail_m: 0.035,
+    // Punctured tyre (spec 06b §10): grip x0.4, rolling radius x0.85.
+    puncture_grip: 0.4,
+    puncture_radius: 0.85,
+)

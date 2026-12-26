@@ -537,3 +537,28 @@ cargo bench -p fate-sim --features jolt --bench vehicles30
 
 `bench-results/` is gitignored. The JSON reports belong to CI artefacts once the
 bench job exists (FATE-9 and FATE-20).
+
+## Known issue: launch yaw asymmetry (FATE-25)
+
+Under full-throttle launch, the art pickup carries about 12 N more lateral
+tyre force on one side, with zero steering. This yaws it about 0.3° and
+drifts it 2.7 m over 500 m. The cause is not the tyre model or the vehicle
+geometry: it is very likely the order in which the solver processes the
+left and right joint chains.
+
+Evidence (`test.pickup.straight`, M1 Pro, deterministic):
+
+| Change | Drift over 500 m |
+| --- | --- |
+| Tyre model, firm steering hold (caster 0, `centred_torque_nm` 3000) | 2.69 m |
+| Drive torque halved (300 N·m) | 1.48 m (it scales with drive force) |
+| Rear wheels driven only / front only | 1.30 m / 0.51 m |
+| Zero scrub radius; arms in the wheel plane; battery moved ±0.9 m | 2.0–15 m, not monotonic |
+| Shipping: pneumatic and 3 cm caster trail, soft centred hold above 3–8 m/s | **0.18 m** |
+
+To reproduce: in `data/vehicles/pickup_4x4_art.ron`, set `caster_trail_m: 0.0`
+and `centred_torque_nm: 3000.0`. Then run
+`cargo test --release -p fate-game --test pickup straight -- --nocapture`.
+The per-wheel telemetry (`VehicleEntry::tires`) shows the lateral imbalance.
+Results near the limit are sensitive to small mass and geometry changes; see
+[Tuning vehicles](../guides/tuning-vehicles.md#the-four-acceptance-tests).

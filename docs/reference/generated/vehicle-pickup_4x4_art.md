@@ -13,7 +13,7 @@
 | 6 | `ANCHOR_fender_fr` | `frame.pickup_art` | `panel.pickup_fender` | Fixed | 6000 |
 | 7 | `ANCHOR_engine` | `frame.pickup_art` | `engine.inline4_rusted` | Fixed | 15000 |
 | 8 | `ANCHOR_trans` | `frame.pickup_art` | `trans.manual5` | Fixed | 15000 |
-| 9 | `ANCHOR_battery` | `frame.pickup_art` | `battery.lead_acid` | Fixed | 15000 |
+| 9 | `ANCHOR_battery_trim` | `frame.pickup_art` | `battery.lead_acid` | Fixed | 15000 |
 | 10 | `ANCHOR_chip` | `frame.pickup_art` | `chip.core` | Fixed | 15000 |
 | 11 | `ANCHOR_susp_fl` | `frame.pickup_art` | `arm.trailing_front` | Revolute, -0.35 to 0.35 rad | — |
 | 12 | `ANCHOR_steer_fl` | `arm.trailing_front` | `hub.knuckle` (node `hub_fl`) | Revolute, -0.6 to 0.6 rad, motor | — |
@@ -39,11 +39,10 @@
 | Steering lock, stopped / at 120 km/h | 0.6 / 0.25 rad |
 | Steering rate | 2.5 rad/s |
 | Steering hold: P, I, torque | 12 1/s, 40 1/s², 3000 N·m |
-| Self-centring: yaw damping, heading hold | 0.5 s, 1 rad/rad |
+| Caster trail, centred hold torque | 0.03 m, 150 N·m |
 | Temporary drive: torque per wheel, top speed | 600 N·m, 40 m/s |
-| Traction control slip, locked-diff coupling | 3 m/s, 300 N·m per rad/s |
 | Brake / handbrake torque per wheel | 1500 / 2500 N·m |
-| Throttle rise | 1 per s |
+| Throttle rise, speed-cap fade band | 1 per s, 2 m/s |
 | Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 8000 N·m/rad |
 | Anti-roll bar `ANCHOR_susp_rl` ↔ `ANCHOR_susp_rr` | 5000 N·m/rad |
 | Impact breakage: contact impulse, radius | 3000 N·s, 1.6 m |
@@ -56,10 +55,10 @@
   "height": 200,
   "data": {"values": [
     {"kind": "Battery", "kg": 25},
-    {"kind": "Bed", "kg": 90},
+    {"kind": "Bed", "kg": 215},
     {"kind": "CoreChip", "kg": 12},
     {"kind": "Engine", "kg": 220},
-    {"kind": "Frame", "kg": 528},
+    {"kind": "Frame", "kg": 403},
     {"kind": "Panel", "kg": 150},
     {"kind": "Suspension", "kg": 280},
     {"kind": "Tire", "kg": 88},

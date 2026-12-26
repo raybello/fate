@@ -198,6 +198,22 @@ impl Default for CollisionGroups {
     }
 }
 
+/// How two colliders' friction coefficients combine. When the two differ,
+/// the later variant wins (Average < Min < Multiply < Max), as in Rapier.
+#[derive(Copy, Clone, Eq, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub enum FrictionCombine {
+    /// The mean of the two (the default).
+    #[default]
+    Average,
+    /// The smaller of the two: a zero-friction wheel stays frictionless on
+    /// any ground (the tyre model owns grip, FATE-25).
+    Min,
+    /// The product.
+    Multiply,
+    /// The larger of the two.
+    Max,
+}
+
 /// Description of a collider attached to a body.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct ColliderDesc {
@@ -209,6 +225,9 @@ pub struct ColliderDesc {
     pub rot: Quat,
     /// Coulomb friction coefficient.
     pub friction: f32,
+    /// How this friction combines with the other collider's. Jolt always
+    /// uses the geometric mean, so a 0 there is frictionless too.
+    pub friction_combine: FrictionCombine,
     /// Bounciness, 0 to 1.
     pub restitution: f32,
     /// Density in kg/m³. Ignored for the body's total mass when
@@ -231,6 +250,7 @@ impl ColliderDesc {
             offset: Vec3::ZERO,
             rot: Quat::IDENTITY,
             friction: 0.7,
+            friction_combine: FrictionCombine::Average,
             restitution: 0.0,
             density: 1000.0,
             groups: CollisionGroups::ALL,

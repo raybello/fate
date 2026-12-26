@@ -39,11 +39,10 @@
 | Steering lock, stopped / at 120 km/h | 0.6 / 0.25 rad |
 | Steering rate | 2.5 rad/s |
 | Steering hold: P, I, torque | 12 1/s, 40 1/s², 3000 N·m |
-| Self-centring: yaw damping, heading hold | 0.5 s, 1 rad/rad |
+| Caster trail, centred hold torque | 0.03 m, 150 N·m |
 | Temporary drive: torque per wheel, top speed | 600 N·m, 40 m/s |
-| Traction control slip, locked-diff coupling | 3 m/s, 300 N·m per rad/s |
 | Brake / handbrake torque per wheel | 1500 / 2500 N·m |
-| Throttle rise | 1 per s |
+| Throttle rise, speed-cap fade band | 1 per s, 2 m/s |
 | Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 8000 N·m/rad |
 | Anti-roll bar `ANCHOR_susp_rl` ↔ `ANCHOR_susp_rr` | 5000 N·m/rad |
 | Impact breakage: contact impulse, radius | 3000 N·s, 1.6 m |

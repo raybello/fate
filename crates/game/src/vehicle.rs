@@ -13,10 +13,13 @@
 
 use bevy_ecs::prelude::*;
 use fate_core::{App, CurrentInputs, InputFrame, Vec3};
+use fate_sim::tire::{self, TireModelDef, TireState, TireTelemetry};
 use fate_sim::vehicle::{
     self, ControllerDef, PartLibrary, SteeringDef, VehicleAssembly, VehicleDef, VehicleError,
 };
-use fate_sim::{BodyKind, Isometry, PhysicsEvent, PhysicsWorld};
+use fate_sim::vehicle::{JointKindDef, Surface, TireStats};
+use fate_sim::{BodyHandle, BodyKind, Isometry, PhysicsEvent, PhysicsWorld, RayHit};
+use std::collections::BTreeMap;
 
 use crate::physics::{self, BodyShapes, Physics, PhysicsStep, SimBody};
 
@@ -96,8 +99,6 @@ pub struct ControlState {
     pub throttle_applied: f32,
     /// Integrated steering error of the front-left and front-right hubs, rad·s.
     pub steer_integral: [f32; 2],
-    /// Forward direction held by the straight-line assist (zero when unset).
-    pub heading_ref: Vec3,
 }
 
 /// Full steering lock at `speed` m/s: `max_rad` when stopped, falling
@@ -113,6 +114,65 @@ fn rel_angle(a: fate_core::Quat, b: fate_core::Quat, axis: usize) -> f32 {
     let r = a.inverse() * b;
     let v = if axis == 0 { r.x } else { r.y };
     2.0 * v * if r.w < 0.0 { -1.0 } else { 1.0 }
+}
+
+/// Tyre-model constants (`data/tire_model.ron`).
+#[derive(Resource, Clone, Debug)]
+pub struct TireModel(pub TireModelDef);
+
+/// Which surface each ground body is, for the tyre model. Bodies not listed
+/// are `default`. Voxel terrain maps its materials through
+/// [`surface_from_world`].
+#[derive(Resource, Clone, Debug)]
+pub struct GroundSurfaces {
+    /// Surface per fixed ground body.
+    pub by_body: BTreeMap<BodyHandle, Surface>,
+    /// Surface of any other body the ray hits.
+    pub default: Surface,
+}
+
+impl Default for GroundSurfaces {
+    fn default() -> Self {
+        Self {
+            by_body: BTreeMap::new(),
+            default: Surface::Asphalt,
+        }
+    }
+}
+
+impl GroundSurfaces {
+    /// The surface under a ray hit.
+    pub fn at(&self, hit: &RayHit) -> Surface {
+        self.by_body.get(&hit.body).copied().unwrap_or(self.default)
+    }
+}
+
+/// The tyre surface of a voxel material class (`data/materials.ron`).
+pub fn surface_from_world(s: fate_world::TireSurface) -> Surface {
+    match s {
+        fate_world::TireSurface::Asphalt => Surface::Asphalt,
+        fate_world::TireSurface::Dirt => Surface::Dirt,
+        fate_world::TireSurface::Sand => Surface::Sand,
+        fate_world::TireSurface::Mud => Surface::Mud,
+        fate_world::TireSurface::Rock => Surface::Rock,
+    }
+}
+
+/// One wheel's tyre: its stats, how to estimate its load, and its state.
+#[derive(Clone, Debug)]
+pub struct WheelTire {
+    /// Grip per surface; `None` for a wheel without tyre stats (no grip).
+    pub tire: Option<TireStats>,
+    /// The corner spring: (index into the assembly's joints, rest m, k N/m).
+    pub spring: Option<(usize, f32, f32)>,
+    /// Weight below the spring (wheel, hub and half the arm), kg.
+    pub unsprung_kg: f32,
+    /// Spin moment of inertia, kg·m².
+    pub spin_inertia: f32,
+    /// Bristle state and puncture flag.
+    pub state: TireState,
+    /// What the tyre did on the last tick.
+    pub telemetry: TireTelemetry,
 }
 
 /// Every assembled vehicle, with the entity of each part.
@@ -133,6 +193,8 @@ pub struct VehicleEntry {
     pub anti_roll: Vec<(usize, usize, f32)>,
     /// Impact breakage tuning.
     pub impact_break: Option<fate_sim::vehicle::ImpactBreakDef>,
+    /// Tyres, same order as `assembly.wheels` (fl, fr, rl, rr).
+    pub tires: Vec<WheelTire>,
 }
 
 /// Assembles `def` at `at` into the app's physics world and spawns its entities.
@@ -158,6 +220,7 @@ pub fn spawn_vehicle(
         };
         anti_roll.push((find(&bar.left)?, find(&bar.right)?, bar.stiffness_nm_rad));
     }
+    let tires = wheel_tires(&assembly, def, lib);
     let v = app
         .world
         .spawn((
@@ -195,6 +258,7 @@ pub fn spawn_vehicle(
         controller: def.controller.clone(),
         anti_roll,
         impact_break: def.impact_break.clone(),
+        tires,
     });
     Ok(v)
 }
@@ -321,6 +385,99 @@ pub fn detach_broken_parts(
     }
 }
 
+fn wheel_tires(a: &VehicleAssembly, def: &VehicleDef, lib: &PartLibrary) -> Vec<WheelTire> {
+    // Link joints follow the mounts, in `def.links` order.
+    let first_link = a.joints.iter().position(|j| j.child.is_none());
+    a.wheels
+        .iter()
+        .map(|w| {
+            let part = &a.parts[w.part];
+            let pdef = lib.part(&part.part_id);
+            let tire = pdef.and_then(|d| d.tire()).cloned();
+            let spin_inertia = 0.4 * part.mass * w.radius * w.radius * part.inertia_scale;
+            let hub = part.parent.map(|h| &a.parts[h]);
+            let arm = a.mounted_at(&format!("ANCHOR_susp_{}", part.suffix));
+            let arm_mass = arm.map_or(0.0, |i| a.parts[i].mass);
+            let unsprung_kg = part.mass + hub.map_or(0.0, |h| h.mass) + 0.5 * arm_mass;
+            let spring = arm.and_then(|ai| {
+                let arm_body = a.parts[ai].body;
+                let (ji, _) = a.joints.iter().enumerate().find(|(_, j)| {
+                    j.child.is_none() && !j.rigid && (j.a == arm_body || j.b == arm_body)
+                })?;
+                let link = def.links.get(ji - first_link?)?;
+                match link.joint.kind {
+                    JointKindDef::Spring {
+                        rest, stiffness, ..
+                    } => Some((ji, rest, stiffness)),
+                    _ => None,
+                }
+            });
+            WheelTire {
+                tire,
+                spring,
+                unsprung_kg,
+                spin_inertia,
+                state: TireState::default(),
+                telemetry: TireTelemetry::default(),
+            }
+        })
+        .collect()
+}
+
+/// Runs the tyre model on every wheel of every vehicle (spec 06b §4).
+fn apply_tires(
+    world: &mut fate_sim::RapierWorld,
+    model: &TireModelDef,
+    surfaces: &GroundSurfaces,
+    entry: &mut VehicleEntry,
+    controls: VehicleController,
+    dt: f32,
+) {
+    let a = &entry.assembly;
+    let frame = world.body_state(a.root);
+    let up = frame.rot * Vec3::Y;
+    let corner_mass = a.attached_mass() / 4.0;
+    let caster = entry
+        .controller
+        .as_ref()
+        .map_or(0.0, |c| c.steering.caster_trail_m);
+    for (i, w) in a.wheels.iter().enumerate() {
+        let wt = &mut entry.tires[i];
+        let part = &a.parts[w.part];
+        let Some(stats) = &wt.tire else { continue };
+        let Some(hub) = part.parent.map(|h| &a.parts[h]) else {
+            continue;
+        };
+        if !part.attached || !hub.attached {
+            wt.telemetry = TireTelemetry::default();
+            continue;
+        }
+        let spring_n = wt.spring.map_or(corner_mass * 9.81, |(ji, rest, k)| {
+            let j = &a.joints[ji];
+            if !j.alive {
+                return 0.0;
+            }
+            let sa = world.body_state(j.a);
+            let sb = world.body_state(j.b);
+            let len = (sa.pos + sa.rot * j.anchor_a).distance(sb.pos + sb.rot * j.anchor_b);
+            k * (rest - len)
+        });
+        let input = tire::WheelInput {
+            wheel: part.body,
+            hub: hub.body,
+            radius: w.radius,
+            spin_inertia: wt.spin_inertia,
+            tire: stats,
+            load_n: spring_n + wt.unsprung_kg * 9.81,
+            corner_mass,
+            up,
+            brake_hold: controls.brake > 0.0 || (controls.handbrake && i >= 2),
+            caster_trail_m: if i < 2 { caster } else { 0.0 },
+        };
+        wt.telemetry = tire::apply(world, model, &input, &mut wt.state, dt, &|h| surfaces.at(h));
+    }
+}
+
 /// Copies each driven vehicle's player input into its [`VehicleController`].
 pub fn read_driver_input(
     inputs: Option<Res<CurrentInputs>>,
@@ -349,12 +506,21 @@ pub fn read_driver_input(
 ///   of an axle toward each other about the frame's X axis.
 pub fn apply_vehicle_controls(
     mut p: ResMut<Physics>,
-    vehicles: Option<Res<Vehicles>>,
+    vehicles: Option<ResMut<Vehicles>>,
+    model: Option<Res<TireModel>>,
+    surfaces: Option<Res<GroundSurfaces>>,
     mut q: Query<(&VehicleController, &mut ControlState)>,
 ) {
-    let Some(vehicles) = vehicles else { return };
+    let Some(mut vehicles) = vehicles else { return };
     let dt = p.cfg.dt;
-    for entry in &vehicles.0 {
+    for entry in vehicles.0.iter_mut() {
+        if let (Some(model), Some(surfaces)) = (&model, &surfaces)
+            && p.world.body_exists(entry.assembly.root)
+        {
+            let controls = q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default();
+            apply_tires(&mut p.world, &model.0, surfaces, entry, controls, dt);
+        }
+        let entry = &*entry;
         let a = &entry.assembly;
         if !p.world.body_exists(a.root) {
             continue;
@@ -363,19 +529,13 @@ pub fn apply_vehicle_controls(
         if let (Some(def), Ok((c, mut st))) = (&entry.controller, q.get_mut(entry.entity)) {
             let speed = frame.lin_vel.length();
             let s = &def.steering;
-            // Self-centring: with the wheel near centre, counter-steer the yaw
-            // rate (positive yaw rate turns left, so steer right: negative).
-            let centring = (1.0 - c.steer.abs() / 0.1).clamp(0.0, 1.0);
-            let yaw_rate = (frame.rot.inverse() * frame.ang_vel).y;
-            // Straight-line assist: hold the heading from when the wheel centred.
-            let fwd = frame.rot * Vec3::NEG_Z;
-            if centring < 1.0 || st.heading_ref == Vec3::ZERO {
-                st.heading_ref = fwd;
-            }
-            // Small-angle heading error, positive when turned left of the reference.
-            let heading_err = st.heading_ref.cross(fwd).y;
-            let target = -c.steer * steer_limit(s, speed)
-                - centring * (s.yaw_damping_s * yaw_rate + s.heading_hold * heading_err);
+            // With the wheel near centre the hold eases off, so the tyres'
+            // aligning torque (pneumatic plus caster trail) centres the wheels.
+            // Only at speed: parked or crawling, the hold stays firm.
+            let at_speed = ((speed - 3.0) / 5.0).clamp(0.0, 1.0);
+            let centring = (1.0 - c.steer.abs() / 0.1).clamp(0.0, 1.0) * at_speed;
+            let target = -c.steer * steer_limit(s, speed);
+            let hold_torque = s.max_torque_nm + (s.centred_torque_nm - s.max_torque_nm) * centring;
             let step = s.rate_rad_s * dt;
             st.steer_cmd += (target - st.steer_cmd).clamp(-step, step);
             for (k, suffix) in ["fl", "fr"].into_iter().enumerate() {
@@ -396,23 +556,11 @@ pub fn apply_vehicle_controls(
                 let cap = 0.5 / s.integral_gain.max(1e-6);
                 st.steer_integral[k] = (st.steer_integral[k] + err * dt).clamp(-cap, cap);
                 let rate = s.gain * err + s.integral_gain * st.steer_integral[k];
-                p.world.set_motor(joint, rate, s.max_torque_nm);
+                p.world.set_motor(joint, rate, hold_torque);
             }
             let d = &def.drive;
             let ramp = d.throttle_rate * dt;
             st.throttle_applied += (c.throttle - st.throttle_applied).clamp(-1.0, ramp);
-            // Ground speed along the frame's forward axis (−Z).
-            let v_fwd = -(frame.rot.inverse() * frame.lin_vel).z;
-            // Wheel spin rates (forward positive) for the locked-diff coupling.
-            let spin: Vec<f32> = a
-                .wheels
-                .iter()
-                .map(|w| {
-                    let ws = p.world.body_state(w.body);
-                    -ws.ang_vel.dot(ws.rot * Vec3::X)
-                })
-                .collect();
-            let mean_spin = spin.iter().sum::<f32>() / spin.len().max(1) as f32;
             for (i, w) in a.wheels.iter().enumerate() {
                 if !a.parts[w.part].attached || !p.world.joint_exists(w.joint) {
                     continue;
@@ -422,28 +570,17 @@ pub fn apply_vehicle_controls(
                     p.world.set_motor(w.joint, 0.0, d.brake_torque_nm * c.brake);
                 } else if c.handbrake && rear {
                     p.world.set_motor(w.joint, 0.0, d.handbrake_torque_nm);
+                } else if st.throttle_applied <= 0.0 {
+                    p.world.set_motor(w.joint, 0.0, 0.0);
                 } else {
                     // The drive torque goes through the spin joint's motor: a
                     // target far beyond top speed with the torque as its limit
-                    // gives a constant torque, which works for impulse and
-                    // multibody joints alike (FATE-24 replaces the source).
-                    if st.throttle_applied <= 0.0 {
-                        p.world.set_motor(w.joint, 0.0, 0.0);
-                        continue;
-                    }
+                    // gives a constant torque (FATE-24 replaces the source).
                     let ws = p.world.body_state(w.body);
-                    let axis = ws.rot * Vec3::X;
-                    // Wheel surface speed, forward positive (spin is negative about +X).
-                    let surface = -ws.ang_vel.dot(axis) * w.radius;
-                    // Traction control and the speed cap fade the torque out as
-                    // the wheel runs max_slip ahead of the ground or reaches top speed.
-                    let slip_room = (v_fwd.max(0.0) + d.max_slip_mps - surface) / d.max_slip_mps;
-                    let speed_room =
-                        (st.throttle_applied * d.max_speed_mps - surface) / d.max_slip_mps;
-                    let fade = slip_room.min(speed_room).clamp(0.0, 1.0);
-                    let lock = d.lock_nm_per_rad_s * (spin[i] - mean_spin);
-                    let base = d.drive_torque_nm * st.throttle_applied;
-                    let torque = ((base - lock).clamp(0.0, 1.5 * base)) * fade;
+                    let tread = -ws.ang_vel.dot(ws.rot * Vec3::X) * w.radius;
+                    let cap = st.throttle_applied * d.max_speed_mps;
+                    let fade = ((cap - tread) / d.speed_fade_mps).clamp(0.0, 1.0);
+                    let torque = d.drive_torque_nm * st.throttle_applied * fade;
                     p.world
                         .set_motor(w.joint, -2.0 * d.max_speed_mps / w.radius, torque);
                 }
@@ -468,6 +605,10 @@ pub fn apply_vehicle_controls(
 /// [`detach_broken_parts`] after it. Call after [`physics::install`].
 pub fn install(app: &mut App) {
     app.world.init_resource::<Vehicles>();
+    app.world.init_resource::<GroundSurfaces>();
+    app.world.insert_resource(TireModel(
+        crate::content::tire_model().expect("embedded data/tire_model.ron"),
+    ));
     app.fixed.add_systems(
         (
             (read_driver_input, apply_vehicle_controls)
