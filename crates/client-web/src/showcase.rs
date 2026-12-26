@@ -1,7 +1,7 @@
 //! `render.showcase` (FATE-30): a client-only scene that shows every Phase 1
 //! renderer feature at once, for screenshots and frame-time captures.
 //!
-//! - the test terrain with two-material triplanar blending (road, grass,
+//! - the Dead Town's roads, lots and buildings, with two-material triplanar blending (road, grass,
 //!   dirt, rock) and cascaded shadows;
 //! - the art pickup from its glb (textured parts), parked, with dirt,
 //!   scorch and scratch decals;
@@ -10,7 +10,8 @@
 //! - dust kicked up behind the pickup and spark bursts;
 //! - the gradient sky with distance and height fog.
 //!
-//! The Dead Town (FATE-28) replaces this terrain once it lands.
+//! It stands in the Dead Town at the spawn (FATE-28): the layout is worked
+//! out from the generator's gas station and wreck placements.
 
 use fate_core::{Mat4, Quat, Vec3};
 use fate_render::{
@@ -81,6 +82,7 @@ impl UploadedModel {
 pub struct Showcase {
     /// The terrain.
     pub terrain: TerrainView,
+    layout: Layout,
     pickup: Option<(PartGroupId, Vec<Mat4>)>,
     crystal: MeshId,
     crystal_mat: MaterialId,
@@ -90,17 +92,78 @@ pub struct Showcase {
     pub flash_on: bool,
 }
 
+/// Ground height under view point `(x, z)`, in view metres.
 fn ground(t: &TerrainView, x: f32, z: f32) -> f32 {
-    t.height(x, z)
+    let o = t.origin_offset();
+    t.height(x + o.x, z + o.z) - o.y
+}
+
+/// Where everything goes, worked out from the Dead Town's layout.
+struct Layout {
+    /// The parked pickup in front of the gas station.
+    near: Mat4,
+    /// A convoy down the main road, past the LOD distance.
+    convoy: Vec<Mat4>,
+    /// The crystal cluster and the blast mark, beside wrecks.
+    crystals: Vec3,
+    blast: Vec3,
+    /// Street axes (unit vectors along the grid).
+    along: Vec3,
+    across: Vec3,
+}
+
+impl Layout {
+    fn new(t: &TerrainView) -> Self {
+        let place = |p: Vec3, yaw: f32| {
+            Mat4::from_rotation_translation(
+                Quat::from_rotation_y(yaw),
+                Vec3::new(p.x, ground(t, p.x, p.z), p.z),
+            )
+        };
+        let (gas, rot) = t
+            .placements("gas_station")
+            .first()
+            .copied()
+            .unwrap_or((Vec3::ZERO, Quat::IDENTITY));
+        let along = rot * Vec3::Z;
+        let across = rot * Vec3::X;
+        let yaw = along.x.atan2(along.z);
+        // On the forecourt road, nosed towards the pumps at an angle.
+        let near_at = gas + along * 17.0 + across * 5.0;
+        let near = place(near_at, yaw + std::f32::consts::PI + 0.45);
+        let convoy = (0..8)
+            .map(|k| {
+                let d = 22.0 + k as f32 * 17.0;
+                let side = if k % 2 == 0 { -2.5 } else { 2.5 };
+                place(
+                    gas + along * 17.0 - across * d + along * side,
+                    yaw + std::f32::consts::FRAC_PI_2 + 0.08 * k as f32,
+                )
+            })
+            .collect();
+        // The crystals and the blast mark flank the pickup, in the view the
+        // camera has (from behind and to the side, looking at the station).
+        let back = (along + across * 0.75).normalize();
+        let side = Vec3::Y.cross(back).normalize();
+        let lift = |p: Vec3| Vec3::new(p.x, ground(t, p.x, p.z), p.z);
+        Self {
+            near,
+            convoy,
+            crystals: lift(near_at - back * 4.0 - side * 5.0),
+            blast: lift(near_at - back * 6.0 + side * 6.5),
+            along,
+            across,
+        }
+    }
 }
 
 impl Showcase {
     /// Builds the scene and its starting camera.
     pub fn new(r: &mut Renderer, seed: u64) -> (Self, OrbitCamera) {
+        // The Dead Town at the spawn (FATE-28), with its buildings and wrecks.
         let mut terrain = TerrainView::new(seed, (0.0, 0.0), [128.0, 256.0, 512.0], false, None);
-        // The showcase places its own vehicles; keep the town's buildings out.
-        terrain.set_prefabs(false);
         terrain.prime(r);
+        let layout = Layout::new(&terrain);
         let pickup =
             UploadedModel::load(r, "assets/vehicles/pickup/pickup.glb").map(|m| m.whole_group(r));
         let crystal = r.upload_mesh(&crystal_mesh());
@@ -112,8 +175,18 @@ impl Showcase {
             ..MaterialDesc::default()
         });
         let flash = r.register_post_effect("flash", FLASH_WGSL);
+        let near = layout.near.w_axis.truncate();
+        // Behind the pickup, looking past it at the gas station.
+        let back = (layout.along + layout.across * 0.75).normalize();
+        let camera = OrbitCamera {
+            target: near + Vec3::Y * 1.2 - layout.along * 4.0,
+            yaw: back.x.atan2(back.z),
+            pitch: 0.2,
+            distance: 15.0,
+        };
         let mut s = Self {
             terrain,
+            layout,
             pickup,
             crystal,
             crystal_mat,
@@ -122,25 +195,11 @@ impl Showcase {
             flash_on: false,
         };
         s.place_decals(r);
-        let target = Vec3::new(2.0, ground(&s.terrain, 2.0, 6.0) + 1.0, 6.0);
-        (
-            s,
-            OrbitCamera {
-                target,
-                yaw: 0.85,
-                pitch: 0.22,
-                distance: 11.0,
-            },
-        )
-    }
-
-    fn pickup_pose(&self, x: f32, z: f32, yaw: f32) -> Mat4 {
-        let y = ground(&self.terrain, x, z);
-        Mat4::from_rotation_translation(Quat::from_rotation_y(yaw), Vec3::new(x, y, z))
+        (s, camera)
     }
 
     fn place_decals(&mut self, r: &mut Renderer) {
-        let root = self.pickup_pose(2.0, 6.0, 0.4);
+        let root = self.layout.near;
         let on = |local: Vec3, n: Vec3, size: Vec3, kind| {
             let n = root.transform_vector3(n);
             Decal::on_surface(root.transform_point3(local), n, size, kind)
@@ -164,13 +223,11 @@ impl Showcase {
             Vec3::new(1.0, 0.4, 1.1),
             DecalKind::Scratch,
         ));
-        // Tyre marks and a blast mark on the ground.
-        for k in 0..3 {
-            let z = 9.5 + k as f32 * 2.6;
-            let x = 1.4 + k as f32 * 0.7;
-            let y = ground(&self.terrain, x, z);
+        // Tyre marks behind it and a blast mark by a wreck.
+        for k in 0..3u32 {
+            let p = root.transform_point3(Vec3::new(0.0, 0.0, 4.0 + k as f32 * 2.6));
             let mut d = Decal::on_surface(
-                Vec3::new(x, y, z),
+                Vec3::new(p.x, ground(&self.terrain, p.x, p.z), p.z),
                 Vec3::Y,
                 Vec3::new(2.2, 1.5, 2.8),
                 DecalKind::Dirt,
@@ -178,9 +235,8 @@ impl Showcase {
             d.seed = 11 + k;
             r.add_decal(d);
         }
-        let (bx, bz) = (-6.0, 2.0);
         r.add_decal(Decal::on_surface(
-            Vec3::new(bx, ground(&self.terrain, bx, bz), bz),
+            self.layout.blast,
             Vec3::Y,
             Vec3::new(4.0, 2.0, 4.0),
             DecalKind::Scorch,
@@ -190,7 +246,7 @@ impl Showcase {
     /// One frame of effects: dust behind the pickup, spark bursts.
     pub fn update(&mut self, r: &mut Renderer) {
         self.frame += 1;
-        let root = self.pickup_pose(2.0, 6.0, 0.4);
+        let root = self.layout.near;
         if self.frame.is_multiple_of(3) {
             for wheel in [Vec3::new(-0.8, 0.1, 1.6), Vec3::new(0.8, 0.1, 1.6)] {
                 r.emit_particles(&ParticleBurst {
@@ -213,9 +269,8 @@ impl Showcase {
             }
         }
         if self.frame % 45 == 1 {
-            let p = Vec3::new(-6.0, ground(&self.terrain, -6.0, 2.0) + 0.5, 2.0);
             r.emit_particles(&ParticleBurst {
-                origin: p,
+                origin: self.layout.blast + Vec3::Y * 0.5,
                 spread: Vec3::splat(0.1),
                 count: 70,
                 velocity: Vec3::new(0.0, 3.0, 0.0),
@@ -233,7 +288,7 @@ impl Showcase {
             });
             // Resonance glow at the crystals: cyan and violet.
             r.emit_particles(&ParticleBurst {
-                origin: Vec3::new(-9.0, ground(&self.terrain, -9.0, 9.0) + 1.2, 9.0),
+                origin: self.layout.crystals + Vec3::Y * 1.2,
                 spread: Vec3::new(1.2, 0.8, 1.2),
                 count: 24,
                 velocity: Vec3::new(0.0, 0.6, 0.0),
@@ -257,20 +312,17 @@ impl Showcase {
         self.terrain.draw(f);
         if let Some((group, poses)) = &self.pickup {
             let place = |root: Mat4| poses.iter().map(|p| root * *p).collect::<Vec<_>>();
-            let near = self.pickup_pose(2.0, 6.0, 0.4);
-            f.draw_parts(*group, near, &place(near));
-            // A convoy receding past the LOD distance.
-            for k in 0..8 {
-                let z = -12.0 - k as f32 * 16.0;
-                let x = 6.0 + (k % 2) as f32 * 4.0;
-                let root = self.pickup_pose(x, z, 0.1 * k as f32);
-                f.draw_parts(*group, root, &place(root));
+            f.draw_parts(*group, self.layout.near, &place(self.layout.near));
+            for root in &self.layout.convoy {
+                f.draw_parts(*group, *root, &place(*root));
             }
         }
-        for (i, (x, z)) in [(-9.0, 9.0), (-10.5, 10.5), (-8.0, 11.0), (-11.0, 8.2)]
+        let c = self.layout.crystals;
+        for (i, (dx, dz)) in [(0.0, 0.0), (-1.5, 1.5), (1.0, 2.0), (-2.0, -0.8)]
             .into_iter()
             .enumerate()
         {
+            let (x, z) = (c.x + dx, c.z + dz);
             let y = ground(&self.terrain, x, z);
             let s = 1.0 - i as f32 * 0.18;
             f.draw(
