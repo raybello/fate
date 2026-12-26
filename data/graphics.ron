@@ -1,0 +1,31 @@
+// Graphics presets (FATE-30, spec 06b §9). Every number is tunable.
+// Source of truth for docs/architecture/render.md "Presets": run
+// `cargo run -p fate-tools -- docs-gen` after editing.
+//
+// - shadow_size: shadow map resolution per cascade, texels.
+// - cascades: shadow cascades (1 to 4). WebGL2 is capped by `webgl2_max_cascades`.
+// - shadow_distance: metres from the camera that shadows reach.
+// - terrain_texture: terrain material texture size, texels (texture array, one layer per material).
+// - particles: particle pool size. WebGL2 is capped by `webgl2_max_particles`.
+// - decals: projected decal slots (damage and dirt), at most 64.
+// - bloom: the bloom and glow pass.
+// - fxaa: FXAA after tone mapping.
+// - msaa: 1 or 4 samples. WebGL2 always gets 1.
+// - part_lod_distance: metres beyond which a vehicle draws as one merged mesh.
+(
+    version: 1,
+    presets: [
+        (id: Low,    shadow_size: 1024, cascades: 1, shadow_distance: 60.0,  terrain_texture: 256, particles: 2048,  decals: 16, bloom: false, fxaa: false, msaa: 1, part_lod_distance: 40.0),
+        (id: Medium, shadow_size: 2048, cascades: 3, shadow_distance: 150.0, terrain_texture: 512, particles: 8192,  decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 60.0),
+        (id: High,   shadow_size: 2048, cascades: 4, shadow_distance: 220.0, terrain_texture: 512, particles: 16384, decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 90.0),
+    ],
+    // Practical split scheme: 0 is uniform, 1 is logarithmic.
+    cascade_lambda: 0.8,
+    webgl2_max_cascades: 2,
+    webgl2_max_particles: 4096,
+    // Bloom: luminance above `threshold` (linear, after exposure) glows;
+    // `knee` softens the threshold; `intensity` scales the glow added back.
+    bloom_threshold: 1.0,
+    bloom_knee: 0.5,
+    bloom_intensity: 0.35,
+)

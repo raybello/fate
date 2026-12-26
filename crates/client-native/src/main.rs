@@ -7,10 +7,13 @@
 //! fate-client-native --scene smoke.pickup1
 //! fate-client-native --backend gl                       # force the GL fallback
 //! fate-client-native --screenshot out.png --frames 240  # render, save, exit
+//! fate-client-native --scene render.showcase --preset low --time dusk
+//! fate-client-native --scene render.showcase --frames 600 --stats  # frame-time capture
 //! ```
 //!
-//! Keys: `C` switches chase and orbit camera, drag orbits, scroll zooms,
-//! `Esc` quits.
+//! Keys: `C` switches chase and orbit camera, `1` `2` `3` pick the Low,
+//! Medium and High presets, `P` toggles the post-slot flash in the showcase,
+//! drag orbits, scroll zooms, `Esc` quits.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,7 +21,7 @@ use std::time::Instant;
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use fate_render::{BackendPreference, RenderConfig, Renderer};
+use fate_render::{BackendPreference, Lighting, PresetId, RenderConfig, Renderer};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
@@ -101,6 +104,19 @@ struct Args {
     /// Disable vsync.
     #[arg(long)]
     no_vsync: bool,
+    /// Graphics preset: low, medium or high (data/graphics.ron).
+    #[arg(long, default_value = "medium")]
+    preset: String,
+    /// Time of day from data/lighting.ron: noon or dusk.
+    #[arg(long, default_value = "noon")]
+    time: String,
+    /// With `--frames`: print per-frame CPU and GPU times and render stats as
+    /// JSON lines, then a summary (the frame-time capture).
+    #[arg(long)]
+    stats: bool,
+    /// Showcase only: run the post-slot flash.
+    #[arg(long)]
+    flash: bool,
     /// Print the version line and exit.
     #[arg(long)]
     print_version: bool,
@@ -116,6 +132,8 @@ struct Running {
     drag: Option<PhysicalPosition<f64>>,
     dragging: bool,
     title_at: f64,
+    /// Per-frame (cpu ms, gpu ms) for `--stats`.
+    samples: Vec<(f64, f32)>,
 }
 
 struct Client {
@@ -143,14 +161,28 @@ impl Client {
             "gl" => BackendPreference::Gl,
             _ => BackendPreference::Auto,
         };
+        cfg.preset =
+            PresetId::parse(&self.args.preset).context("--preset must be low, medium or high")?;
         let mut renderer = pollster::block_on(Renderer::new(window.clone(), cfg))?;
-        let demo = Demo::new(&mut renderer, &self.args.scene, self.args.seed)
+        renderer.lighting = Lighting::preset(&self.args.time).with_context(|| {
+            format!(
+                "no lighting preset {:?} in data/lighting.ron",
+                self.args.time
+            )
+        })?;
+        let mut demo = Demo::new(&mut renderer, &self.args.scene, self.args.seed)
             .map_err(anyhow::Error::msg)?;
+        if let Some(s) = demo.showcase.as_mut() {
+            s.flash_on = self.args.flash;
+        }
         println!(
-            "fate-client-native: {} on {} ({}x MSAA)",
+            "fate-client-native: {} on {} ({}x MSAA, {} preset, {} cascades, GPU timing {})",
             renderer.backend(),
             renderer.adapter_name(),
-            renderer.msaa_samples()
+            renderer.msaa_samples(),
+            renderer.preset().name(),
+            renderer.cascades(),
+            if renderer.gpu_timing() { "on" } else { "off" }
         );
         self.run = Some(Running {
             window,
@@ -162,6 +194,7 @@ impl Client {
             drag: None,
             dragging: false,
             title_at: 0.0,
+            samples: Vec::new(),
         });
         Ok(())
     }
@@ -193,6 +226,33 @@ impl Client {
             }
             _ => r.renderer.end_frame(frame),
         }
+        if self.args.stats {
+            let st = r.renderer.stats();
+            let gpu = st.gpu_total_ms().unwrap_or(0.0);
+            // Skip the first frames: shader compilation and uploads.
+            if r.frames > 30 {
+                r.samples.push((real_dt * 1e3, gpu));
+            }
+            let passes: Vec<String> = st
+                .gpu_ms
+                .iter()
+                .map(|(l, ms)| format!("\"{l}\":{ms:.3}"))
+                .collect();
+            println!(
+                "{{\"frame\":{},\"cpu_ms\":{:.3},\"gpu_ms\":{gpu:.3},\"draws\":{},\"shadow_draws\":{},\"triangles\":{},\"instances\":{},\"culled\":{},\"merged\":{},\"particles\":{},\"decals\":{},\"passes\":{{{}}}}}",
+                r.frames,
+                real_dt * 1e3,
+                st.draw_calls,
+                st.shadow_draw_calls,
+                st.triangles,
+                st.instances,
+                st.culled,
+                st.merged_groups,
+                st.particles,
+                st.decals,
+                passes.join(",")
+            );
+        }
         if shot.is_none() && self.args.frames.is_some_and(|n| r.frames >= n) {
             let wall = r.started.elapsed().as_secs_f64();
             println!(
@@ -203,6 +263,22 @@ impl Client {
                 wall * 1e3 / f64::from(r.frames)
             );
             print_terrain_latency(&r.demo);
+            if self.args.stats && !r.samples.is_empty() {
+                let mut cpu: Vec<f64> = r.samples.iter().map(|s| s.0).collect();
+                let mut gpu: Vec<f32> = r.samples.iter().map(|s| s.1).collect();
+                cpu.sort_by(f64::total_cmp);
+                gpu.sort_by(f32::total_cmp);
+                let p = |n: usize, q: usize| (n - 1) * q / 100;
+                println!(
+                    "summary: preset {} frames {} cpu median {:.2} ms p95 {:.2} ms; gpu median {:.3} ms p95 {:.3} ms",
+                    r.renderer.preset().name(),
+                    cpu.len(),
+                    cpu[p(cpu.len(), 50)],
+                    cpu[p(cpu.len(), 95)],
+                    gpu[p(gpu.len(), 50)],
+                    gpu[p(gpu.len(), 95)]
+                );
+            }
             el.exit();
         }
         r.title_at += real_dt;
@@ -257,6 +333,17 @@ impl ApplicationHandler for Client {
                     Key::Character(c) if c.eq_ignore_ascii_case("c") => {
                         if let Some(r) = self.run.as_mut() {
                             r.demo.toggle_camera();
+                        }
+                    }
+                    Key::Character(c) if c.eq_ignore_ascii_case("p") => {
+                        if let Some(s) = self.run.as_mut().and_then(|r| r.demo.showcase.as_mut()) {
+                            s.flash_on = !s.flash_on;
+                        }
+                    }
+                    Key::Character(c) if ["1", "2", "3"].contains(&c.as_str()) => {
+                        if let Some(r) = self.run.as_mut() {
+                            let id = PresetId::ALL[c.parse::<usize>().unwrap_or(2) - 1];
+                            r.renderer.set_preset(id);
                         }
                     }
                     _ => {}

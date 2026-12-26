@@ -1,0 +1,246 @@
+// Fate shared scene code (FATE-30), prepended to every scene shader: the
+// globals, decals and shadow bindings (group 0), the sky gradient, distance
+// and height fog, cascaded shadow lookup, projected decals and PBR-lite
+// shading. Outputs are linear HDR radiance; tone mapping happens later.
+
+struct Globals {
+    view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
+    cascade_vp: array<mat4x4<f32>, 4>,
+    // xyz: eye, w: time in seconds (particles).
+    eye: vec4<f32>,
+    // xyz: camera forward, w: near plane.
+    cam_fwd: vec4<f32>,
+    cam_right: vec4<f32>,
+    cam_up: vec4<f32>,
+    // xyz: unit direction towards the sun.
+    sun_dir: vec4<f32>,
+    // rgb: sun radiance, w: exposure.
+    sun_color: vec4<f32>,
+    zenith: vec4<f32>,
+    // rgb: horizon and fog colour, w: distance fog density per metre.
+    horizon: vec4<f32>,
+    ground: vec4<f32>,
+    // x: density at the base, y: base height, z: e-folding height.
+    height_fog: vec4<f32>,
+    // Far depth of each cascade, metres along the view axis.
+    splits: vec4<f32>,
+    // x: cascade count, y: 1 / shadow size, z: shadow distance, w: unused.
+    shadow: vec4<f32>,
+    // x, y: viewport in pixels; z: live decals; w: 1 when the final target
+    // needs manual sRGB encoding.
+    viewport: vec4<f32>,
+};
+
+struct DecalRaw {
+    inv: mat4x4<f32>,
+    color: vec4<f32>,
+    // x: kind (0 dirt, 1 scorch, 2 scratch), y: seed.
+    params: vec4<f32>,
+};
+
+struct Decals {
+    items: array<DecalRaw, 64>,
+};
+
+@group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(1) var<uniform> decals: Decals;
+@group(0) @binding(2) var shadow_map: texture_depth_2d_array;
+@group(0) @binding(3) var shadow_samp: sampler_comparison;
+
+const PI: f32 = 3.14159265;
+
+fn hash21(p: vec2<f32>) -> f32 {
+    let q = fract(p * vec2<f32>(123.34, 456.21));
+    let r = q + dot(q, q + 45.32);
+    return fract(r.x * r.y);
+}
+
+fn noise2(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i);
+    let b = hash21(i + vec2<f32>(1.0, 0.0));
+    let c = hash21(i + vec2<f32>(0.0, 1.0));
+    let d = hash21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn fbm2(p: vec2<f32>) -> f32 {
+    return 0.5 * noise2(p) + 0.3 * noise2(p * 2.07 + 17.0) + 0.2 * noise2(p * 4.13 + 31.0);
+}
+
+// The sky gradient seen along unit direction `dir`, without the sun disc.
+fn sky_color(dir: vec3<f32>) -> vec3<f32> {
+    let up = dir.y;
+    var c = mix(g.horizon.rgb, g.zenith.rgb, pow(clamp(up, 0.0, 1.0), 0.45));
+    if up < 0.0 {
+        let below = g.ground.rgb * 1.5 + g.horizon.rgb * 0.35;
+        c = mix(g.horizon.rgb, below, clamp(-up * 3.0, 0.0, 1.0));
+    }
+    let s = max(dot(dir, g.sun_dir.xyz), 0.0);
+    c = c + g.sun_color.rgb * (0.025 * pow(s, 6.0) + 0.05 * pow(s, 48.0));
+    return c;
+}
+
+// Fraction of light lost to fog between the eye and `world`: exponential
+// distance fog plus height fog integrated along the ray in closed form.
+fn fog_amount(world: vec3<f32>) -> f32 {
+    let d = world - g.eye.xyz;
+    let dist = length(d);
+    let hf = g.height_fog;
+    let k = clamp(d.y / hf.z, -30.0, 30.0);
+    let start = hf.x * exp(min(-(g.eye.y - hf.y) / hf.z, 20.0)) * dist;
+    var height = start;
+    if abs(k) > 1e-3 {
+        height = start * (1.0 - exp(-k)) / k;
+    }
+    return 1.0 - exp(-(g.horizon.w * dist + height));
+}
+
+fn apply_fog(color: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+    let dir = normalize(world - g.eye.xyz);
+    let f = fog_amount(world);
+    // Fog takes the sky's colour just above the horizon in that direction.
+    let fc = sky_color(normalize(vec3<f32>(dir.x, max(dir.y, 0.0) * 0.3 + 0.02, dir.z)));
+    return mix(color, fc, f);
+}
+
+// 0 (shadowed) to 1 (lit) from the cascaded shadow maps.
+fn shadow_factor(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let count = i32(g.shadow.x);
+    if count == 0 {
+        return 1.0;
+    }
+    let depth = dot(world - g.eye.xyz, g.cam_fwd.xyz);
+    var c = count;
+    for (var i = 0; i < count; i = i + 1) {
+        if depth < g.splits[i] {
+            c = i;
+            break;
+        }
+    }
+    if c >= count {
+        return 1.0;
+    }
+    // Normal offset grows with the cascade's texel size.
+    let ndl = clamp(dot(n, g.sun_dir.xyz), 0.0, 1.0);
+    let texel_world = 2.0 * g.splits[c] * g.shadow.y * 1.2;
+    let offset = n * texel_world * (1.0 - 0.5 * ndl) + g.sun_dir.xyz * texel_world * 0.5;
+    let p = g.cascade_vp[c] * vec4<f32>(world + offset, 1.0);
+    let uv = p.xy * vec2<f32>(0.5, -0.5) + vec2<f32>(0.5, 0.5);
+    if any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || p.z > 1.0 {
+        return 1.0;
+    }
+    let ts = g.shadow.y;
+    var lit = 0.0;
+    for (var y = -1; y <= 1; y = y + 1) {
+        for (var x = -1; x <= 1; x = x + 1) {
+            let o = vec2<f32>(f32(x), f32(y)) * ts * 1.25;
+            lit = lit + textureSampleCompareLevel(shadow_map, shadow_samp, uv + o, c, p.z - 0.0005);
+        }
+    }
+    lit = lit / 9.0;
+    // Fade out over the last 10% of the shadow distance.
+    let fade = smoothstep(g.shadow.z * 0.9, g.shadow.z, depth);
+    return mix(lit, 1.0, fade);
+}
+
+struct Surface {
+    albedo: vec3<f32>,
+    rough: f32,
+    metal: f32,
+};
+
+// Tints `s` with every decal box `world` is inside.
+fn apply_decals(world: vec3<f32>, n: vec3<f32>, s: Surface) -> Surface {
+    var o = s;
+    let count = u32(g.viewport.z);
+    for (var i = 0u; i < count; i = i + 1u) {
+        let d = decals.items[i];
+        let l = (d.inv * vec4<f32>(world, 1.0)).xyz;
+        if any(abs(l) > vec3<f32>(0.5)) {
+            continue;
+        }
+        let axis = normalize(vec3<f32>(d.inv[0].y, d.inv[1].y, d.inv[2].y));
+        let facing = dot(n, axis);
+        if facing < 0.15 {
+            continue;
+        }
+        let uv = l.xz + vec2<f32>(0.5);
+        let seed = d.params.y * 0.137;
+        let edge = 1.0 - smoothstep(0.3, 0.5, max(abs(l.x), abs(l.z)));
+        let fade = (1.0 - smoothstep(0.3, 0.5, abs(l.y))) * smoothstep(0.15, 0.5, facing);
+        let r = length(l.xz) * 2.0;
+        let kind = d.params.x;
+        if kind < 0.5 {
+            // Dirt: noisy splatter thinning towards the rim.
+            let nz = fbm2(uv * 5.0 + seed) * 0.7 + noise2(uv * 23.0 + seed) * 0.3;
+            let m = smoothstep(0.38, 0.62, nz + 0.38 - r * 0.5) * edge * fade * d.color.a;
+            o.albedo = mix(o.albedo, d.color.rgb * (0.8 + 0.4 * nz), m);
+            o.rough = mix(o.rough, 0.95, m);
+            o.metal = mix(o.metal, 0.0, m);
+        } else if kind < 1.5 {
+            // Scorch: dark radial burn with a ragged edge.
+            let nz = fbm2(uv * 5.0 + seed);
+            let m = (1.0 - smoothstep(0.15, 0.95, r + (nz - 0.5) * 0.5)) * fade * d.color.a;
+            o.albedo = mix(o.albedo, d.color.rgb, m);
+            o.rough = mix(o.rough, 0.9, m);
+            o.metal = mix(o.metal, 0.0, m * 0.7);
+        } else {
+            // Scratch: thin streaks of bare metal across the box.
+            let row = floor(uv.y * 26.0);
+            let jitter = hash21(vec2<f32>(row, seed));
+            let along = smoothstep(jitter * 0.6, jitter * 0.6 + 0.1, uv.x)
+                * (1.0 - smoothstep(0.4 + jitter * 0.6, 0.5 + jitter * 0.6, uv.x));
+            let line = 1.0 - smoothstep(0.0, 0.18, abs(fract(uv.y * 26.0) - 0.5));
+            let m = line * along * step(0.45, jitter) * edge * fade * d.color.a;
+            o.albedo = mix(o.albedo, d.color.rgb, m);
+            o.rough = mix(o.rough, 0.3, m);
+            o.metal = mix(o.metal, 1.0, m);
+        }
+    }
+    return o;
+}
+
+fn ggx_specular(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> vec3<f32> {
+    let h = normalize(l + v);
+    let ndl = max(dot(n, l), 0.0);
+    let ndv = max(dot(n, v), 1e-4);
+    let ndh = max(dot(n, h), 0.0);
+    let a = rough * rough;
+    let a2 = a * a;
+    let d_denom = ndh * ndh * (a2 - 1.0) + 1.0;
+    let d = a2 / (PI * d_denom * d_denom);
+    let k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    let gv = ndv / (ndv * (1.0 - k) + k);
+    let gl = ndl / (ndl * (1.0 - k) + k);
+    let f = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - max(dot(h, v), 0.0), 5.0);
+    return d * gv * gl * f / (4.0 * ndl * ndv + 1e-4);
+}
+
+// PBR-lite: Lambert plus GGX for the sun (shadowed), hemisphere ambient, a
+// sky-coloured specular ambient, emission and fog. Linear HDR out.
+fn shade(s: Surface, n_in: vec3<f32>, world: vec3<f32>, emissive: vec3<f32>) -> vec3<f32> {
+    let n = normalize(n_in);
+    let v = normalize(g.eye.xyz - world);
+    let l = g.sun_dir.xyz;
+    let rough = clamp(s.rough, 0.05, 1.0);
+    let metal = clamp(s.metal, 0.0, 1.0);
+    let ndl = max(dot(n, l), 0.0);
+    let sh = shadow_factor(world, n);
+    let f0 = mix(vec3<f32>(0.04), s.albedo, metal);
+    let spec = ggx_specular(n, v, l, rough, f0);
+    let diffuse = (1.0 - metal) * s.albedo / PI;
+    var color = (diffuse + spec) * g.sun_color.rgb * ndl * sh;
+    let sky_mid = mix(g.horizon.rgb, g.zenith.rgb, 0.5);
+    let hemi = mix(g.ground.rgb, sky_mid, n.y * 0.5 + 0.5);
+    color = color + hemi * s.albedo * (1.0 - metal);
+    let ndv = max(dot(n, v), 0.0);
+    let fr = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
+    let r = reflect(-v, n);
+    color = color + sky_color(r) * fr * (1.0 - rough * 0.7) * (0.35 + 0.65 * sh);
+    color = color + emissive;
+    return apply_fog(color, world);
+}

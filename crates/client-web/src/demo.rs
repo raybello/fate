@@ -1,5 +1,7 @@
-//! The Phase 0 demo shared by both clients: a scenario from `fate-game`
-//! stepped through [`App::run_frame`] and drawn with render interpolation.
+//! The demo shared by both clients: a scenario from `fate-game` stepped
+//! through [`App::run_frame`] and drawn with render interpolation, the
+//! terrain scenes, and `render.showcase` (FATE-30). Art vehicles draw their
+//! textured glb parts as an instanced part group with distance LOD.
 //!
 //! `fate-client-native` compiles this same file (`#[path]`), so the web and
 //! native demos cannot drift apart. It moves into a shared client crate if it
@@ -10,16 +12,98 @@ use fate_core::{App, FrameTime, Mat4, PrevTransform, Tick, Transform, interp};
 use fate_game::physics::BodyShapes;
 use fate_game::scenarios;
 use fate_render::{
-    Camera, ChaseCamera, Frame, MaterialDesc, MaterialId, MeshData, MeshId, OrbitCamera, Renderer,
+    Camera, ChaseCamera, Frame, MaterialDesc, MaterialId, MeshData, MeshId, OrbitCamera,
+    PartGroupId, Renderer,
 };
-use fate_sim::{BodyKind, Shape};
+use fate_sim::{BodyKind, Isometry, Shape};
 
+#[path = "showcase.rs"]
+pub mod showcase;
 #[path = "terrain_view.rs"]
 pub mod terrain_view;
 
 /// The meshes that draw one tracked body, each with its body-local offset.
 #[derive(Component)]
 struct Visual(Vec<(MeshId, MaterialId, Mat4)>);
+
+/// A part drawn by its vehicle's [`VehicleGroup`], not by its own [`Visual`].
+#[derive(Component)]
+struct GroupMember;
+
+/// An art vehicle's textured parts as one part group (FATE-30).
+#[derive(Component)]
+struct VehicleGroup {
+    group: PartGroupId,
+    /// Per primitive: the part entity, its body-local offset, mesh, material.
+    members: Vec<(Entity, Mat4, MeshId, MaterialId)>,
+    /// The frame entity and the inverse of its rest pose in vehicle space.
+    frame: Entity,
+    frame_inv: Mat4,
+}
+
+fn iso_mat(i: &Isometry) -> Mat4 {
+    Mat4::from_rotation_translation(i.rot, i.pos)
+}
+
+/// Gives every art vehicle (parts with a glb `visual`) a [`VehicleGroup`]
+/// drawn from the textured glb meshes instead of its render shapes.
+fn art_vehicles(r: &mut Renderer, app: &mut App) {
+    use fate_game::vehicle::Vehicles;
+    let mut models: std::collections::BTreeMap<String, Option<showcase::UploadedModel>> =
+        Default::default();
+    let mut plans = Vec::new();
+    if let Some(vs) = app.world.get_resource::<Vehicles>() {
+        for v in &vs.0 {
+            let parts: Vec<(Entity, Isometry, String, String)> = v
+                .assembly
+                .parts
+                .iter()
+                .zip(&v.parts)
+                .filter_map(|(p, e)| {
+                    let (path, node) = p.visual.clone()?;
+                    Some((*e, p.pose_vs, path, node))
+                })
+                .collect();
+            if parts.is_empty() {
+                continue;
+            }
+            plans.push((v.entity, v.parts[0], v.assembly.parts[0].pose_vs, parts));
+        }
+    }
+    for (vehicle, frame, frame_pose, parts) in plans {
+        let mut members = Vec::new();
+        let mut group_parts: Vec<(MeshId, MeshData, MaterialId, Mat4)> = Vec::new();
+        for (e, pose, path, node) in &parts {
+            let m = models
+                .entry(path.clone())
+                .or_insert_with(|| showcase::UploadedModel::load(r, path));
+            let Some(m) = m.as_ref() else { continue };
+            let (Some(draws), Some(gn)) = (m.draws.get(node), m.model.nodes.get(node)) else {
+                continue;
+            };
+            let rel = iso_mat(pose).inverse() * gn.world;
+            for ((mesh, mat), (data, _)) in draws.iter().zip(&gn.primitives) {
+                members.push((*e, rel, *mesh, *mat));
+                group_parts.push((*mesh, data.clone(), *mat, gn.world));
+            }
+            app.world.entity_mut(*e).insert(GroupMember);
+        }
+        if members.is_empty() {
+            continue;
+        }
+        let refs: Vec<(MeshId, &MeshData, MaterialId, Mat4)> = group_parts
+            .iter()
+            .map(|(a, b, c, d)| (*a, b, *c, *d))
+            .collect();
+        let group = r.register_part_group(&refs);
+        app.world.entity_mut(vehicle).insert(VehicleGroup {
+            group,
+            members,
+            frame,
+            frame_inv: iso_mat(&frame_pose).inverse(),
+        });
+    }
+}
 
 /// How the demo camera moves.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -48,6 +132,8 @@ pub struct Demo {
     game_terrain: Option<terrain_view::GameTerrainView>,
     /// Material for bodies spawned after the scene started (soil clumps).
     late_material: Option<MaterialId>,
+    /// The `render.showcase` scene.
+    pub showcase: Option<showcase::Showcase>,
 }
 
 const PAINT: [[f32; 3]; 6] = [
@@ -65,6 +151,22 @@ impl Demo {
         if id.starts_with("terrain.") {
             return Self::terrain(r, id, seed);
         }
+        if id == "render.showcase" {
+            let (sc, orbit) = showcase::Showcase::new(r, seed);
+            return Ok(Self {
+                app: App::new(),
+                orbit,
+                mode: CameraMode::Orbit,
+                chase: ChaseCamera::default(),
+                focus: None,
+                scenario: id.to_string(),
+                frame_ms: 16.7,
+                terrain: None,
+                game_terrain: None,
+                late_material: None,
+                showcase: Some(sc),
+            });
+        }
         let scenario = scenarios::make(id).ok_or_else(|| {
             let known: Vec<_> = scenarios::registry().iter().map(|s| s.0).collect();
             format!("unknown scene {id:?}; known: {}", known.join(", "))
@@ -77,12 +179,14 @@ impl Demo {
             roughness: 0.9,
             metallic: 0.0,
             checker: 2.0,
+            ..MaterialDesc::default()
         });
         let rubber = r.upload_material(&MaterialDesc {
             base_color: [0.03, 0.03, 0.035, 1.0],
             roughness: 0.75,
             metallic: 0.0,
             checker: 0.0,
+            ..MaterialDesc::default()
         });
         let paints: Vec<MaterialId> = PAINT
             .iter()
@@ -122,6 +226,8 @@ impl Demo {
             app.world.entity_mut(e).insert(Visual(parts));
         }
 
+        art_vehicles(r, &mut app);
+
         let chase_scene = id.starts_with("smoke.pickup")
             || id.starts_with("test.pickup")
             || id == "test.dig.drive";
@@ -153,6 +259,7 @@ impl Demo {
             terrain: None,
             game_terrain,
             late_material,
+            showcase: None,
         })
     }
 
@@ -217,7 +324,11 @@ impl Demo {
                 ));
             }
         };
-        r.lighting.fog_density = if tint { 0.0004 } else { 0.0015 };
+        if tint {
+            // Thin the fog so the LOD rings stay visible from above.
+            r.lighting.fog_density = 0.0004;
+            r.lighting.height_fog.0 = 0.0;
+        }
         let mut view = terrain_view::TerrainView::new(seed, rings, tint, dig);
         view.prime(r);
         Ok(Self {
@@ -231,6 +342,7 @@ impl Demo {
             terrain: Some(view),
             game_terrain: None,
             late_material: None,
+            showcase: None,
         })
     }
 
@@ -253,7 +365,11 @@ impl Demo {
     /// it to [`Renderer::end_frame`] or [`Renderer::capture`].
     pub fn frame(&mut self, r: &mut Renderer, dt: f64, status: &str) -> Frame {
         self.frame_ms += (dt * 1e3 - self.frame_ms) * 0.1;
+        r.update(dt as f32);
         self.app.run_frame(dt);
+        if let Some(s) = self.showcase.as_mut() {
+            s.update(r);
+        }
         if let Some(t) = self.terrain.as_mut() {
             t.frame(r);
         }
@@ -309,7 +425,7 @@ impl Demo {
         let mut q = self
             .app
             .world
-            .query::<(&Transform, &PrevTransform, &Visual)>();
+            .query_filtered::<(&Transform, &PrevTransform, &Visual), Without<GroupMember>>();
         for (cur, prev, vis) in q.iter(&self.app.world) {
             let t = interp(&prev.0, cur, alpha);
             let body = Mat4::from_rotation_translation(t.rot, t.pos);
@@ -317,8 +433,36 @@ impl Demo {
                 f.draw(*mesh, *mat, body * *local);
             }
         }
+        let mut gq = self.app.world.query::<&VehicleGroup>();
+        for g in gq.iter(&self.app.world) {
+            let body = |e: Entity| {
+                shown(&self.app.world, e).map(|t| Mat4::from_rotation_translation(t.rot, t.pos))
+            };
+            let Some(frame) = body(g.frame) else { continue };
+            let whole = g.members.iter().all(|(e, ..)| {
+                self.app
+                    .world
+                    .get::<fate_game::vehicle::DebrisOf>(*e)
+                    .is_none()
+            });
+            let poses: Vec<Mat4> = g
+                .members
+                .iter()
+                .map(|(e, rel, ..)| body(*e).unwrap_or(frame) * *rel)
+                .collect();
+            if whole {
+                f.draw_parts(g.group, frame * g.frame_inv, &poses);
+            } else {
+                for ((_, _, mesh, mat), pose) in g.members.iter().zip(&poses) {
+                    f.draw(*mesh, *mat, *pose);
+                }
+            }
+        }
         if let Some(t) = &self.terrain {
             t.draw(&mut f);
+        }
+        if let Some(s) = &self.showcase {
+            s.draw(&mut f);
         }
         if let Some(g) = &self.game_terrain {
             g.draw(&mut f, &self.app);
@@ -328,12 +472,20 @@ impl Demo {
         } else {
             0.0
         };
+        let st = r.stats();
+        let gpu = st
+            .gpu_total_ms()
+            .map_or(String::new(), |ms| format!("  GPU {ms:.2} MS"));
         let text = format!(
-            "FATE  {}  {:.1} MS  {:.0} FPS  MSAA {}X\n{}  TICK {}  {}",
+            "FATE  {}  {:.1} MS  {:.0} FPS  MSAA {}X  {}\nDRAWS {}  TRIS {}K  PARTICLES {}{gpu}\n{}  TICK {}  {}",
             r.backend(),
             self.frame_ms,
             fps,
             r.msaa_samples(),
+            r.preset().name().to_uppercase(),
+            st.draw_calls,
+            st.triangles / 1000,
+            st.particles,
             self.scenario,
             tick.0,
             match (&self.terrain, &self.game_terrain) {

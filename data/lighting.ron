@@ -1,0 +1,49 @@
+// Time-of-day lighting presets (FATE-30, spec 06b §9). Every number is tunable.
+// Source of truth for docs/architecture/render.md "Sky and fog": run
+// `cargo run -p fate-tools -- docs-gen` after editing.
+//
+// - sun_elevation, sun_azimuth: degrees. Azimuth 0 is the sun towards -Z
+//   (north), 90 towards +X (east).
+// - sun_color: linear RGB radiance of the sun, before `sun_intensity`.
+// - zenith, horizon: sky gradient, linear RGB. The horizon colour is also the
+//   fog colour.
+// - ground: ambient from below, linear RGB.
+// - fog_density: distance fog, per metre.
+// - height_fog_density: extra fog at height `height_fog_base` (metres), per
+//   metre, falling off by e every `height_fog_falloff` metres upwards.
+// - exposure: multiplies the scene before tone mapping.
+(
+    version: 1,
+    presets: [
+        (
+            id: "noon",
+            sun_elevation: 62.0,
+            sun_azimuth: 35.0,
+            sun_color: (1.0, 0.96, 0.88),
+            sun_intensity: 3.4,
+            zenith: (0.09, 0.22, 0.58),
+            horizon: (0.55, 0.66, 0.80),
+            ground: (0.12, 0.10, 0.08),
+            fog_density: 0.0011,
+            height_fog_density: 0.0035,
+            height_fog_base: 0.0,
+            height_fog_falloff: 14.0,
+            exposure: 1.0,
+        ),
+        (
+            id: "dusk",
+            sun_elevation: 7.0,
+            sun_azimuth: 250.0,
+            sun_color: (1.0, 0.52, 0.26),
+            sun_intensity: 2.6,
+            zenith: (0.10, 0.10, 0.26),
+            horizon: (0.86, 0.46, 0.34),
+            ground: (0.07, 0.05, 0.06),
+            fog_density: 0.0016,
+            height_fog_density: 0.0060,
+            height_fog_base: 0.0,
+            height_fog_falloff: 10.0,
+            exposure: 1.25,
+        ),
+    ],
+)

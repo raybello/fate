@@ -537,6 +537,7 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     })?;
     files.push(render_terrain_edits(&edits));
     files.extend(crate::parts_gen::generate(root)?);
+    files.extend(crate::render_gen::generate(root)?);
     Ok(files)
 }
 

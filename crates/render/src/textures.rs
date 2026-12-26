@@ -1,0 +1,328 @@
+//! Textures (FATE-30): RGBA8 images, mip chains, and the procedural terrain
+//! material layers.
+//!
+//! Terrain layers are generated at start-up from the debug colour in
+//! `data/materials.ron`, one tileable layer per voxel material, so the
+//! stylized flat-ish look needs no texture files: a low-frequency tone
+//! variation, a mid-frequency grain and a per-material detail (pebbles,
+//! grass streaks, asphalt speckle, rock strata, sand ripples).
+
+use fate_world::{Material, MaterialTable};
+
+/// An RGBA8 image.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextureData {
+    /// Width in texels.
+    pub width: u32,
+    /// Height in texels.
+    pub height: u32,
+    /// Row-major RGBA, 4 bytes per texel.
+    pub rgba: Vec<u8>,
+    /// Colour data in sRGB (albedo) rather than linear data.
+    pub srgb: bool,
+}
+
+impl TextureData {
+    /// A 1 × 1 texture of one colour.
+    pub fn solid(rgba: [u8; 4]) -> Self {
+        Self {
+            width: 1,
+            height: 1,
+            rgba: rgba.to_vec(),
+            srgb: true,
+        }
+    }
+
+    /// Decodes a PNG (8-bit RGB, RGBA, grey or palette).
+    pub fn from_png(bytes: &[u8]) -> Result<Self, String> {
+        let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+        dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let mut reader = dec.read_info().map_err(|e| e.to_string())?;
+        let mut buf = vec![
+            0;
+            reader
+                .output_buffer_size()
+                .ok_or("png output size overflows")?
+        ];
+        let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
+        let px = (info.width * info.height) as usize;
+        let rgba = match info.color_type {
+            png::ColorType::Rgba => buf[..px * 4].to_vec(),
+            png::ColorType::Rgb => buf[..px * 3]
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .flat_map(|c| [c[0], c[1], c[2], 255])
+                .collect(),
+            png::ColorType::GrayscaleAlpha => buf[..px * 2]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .flat_map(|c| [c[0], c[0], c[0], c[1]])
+                .collect(),
+            png::ColorType::Grayscale => buf[..px].iter().flat_map(|&g| [g, g, g, 255]).collect(),
+            png::ColorType::Indexed => return Err("indexed PNG was not expanded".into()),
+        };
+        Ok(Self {
+            width: info.width,
+            height: info.height,
+            rgba,
+            srgb: true,
+        })
+    }
+
+    /// Average colour, as linear RGB (for merged LOD meshes).
+    pub fn average_linear(&self) -> [f32; 3] {
+        let mut sum = [0f64; 3];
+        let n = (self.rgba.len() / 4).max(1) as f64;
+        for px in self.rgba.as_chunks::<4>().0 {
+            for c in 0..3 {
+                sum[c] += f64::from(srgb_to_linear(px[c]));
+            }
+        }
+        sum.map(|s| (s / n) as f32)
+    }
+}
+
+/// sRGB byte to linear.
+pub fn srgb_to_linear(c: u8) -> f32 {
+    let c = f32::from(c) / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Linear to sRGB byte.
+pub fn linear_to_srgb(c: f32) -> u8 {
+    let c = c.clamp(0.0, 1.0);
+    let s = if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    };
+    (s * 255.0 + 0.5) as u8
+}
+
+/// The mip chain of a square power-of-two image, level 0 first, each level a
+/// 2 × 2 box filter of the one above (in linear space for sRGB data).
+pub fn mip_chain(t: &TextureData) -> Vec<Vec<u8>> {
+    let mut levels = vec![t.rgba.clone()];
+    let (mut w, mut h) = (t.width, t.height);
+    while w > 1 || h > 1 {
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let src = levels.last().expect("level 0 exists");
+        let mut dst = vec![0u8; (nw * nh * 4) as usize];
+        for y in 0..nh {
+            for x in 0..nw {
+                for c in 0..4 {
+                    let mut acc = 0.0f32;
+                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                        let sx = (x * 2 + dx).min(w - 1);
+                        let sy = (y * 2 + dy).min(h - 1);
+                        let v = src[((sy * w + sx) * 4 + c) as usize];
+                        acc += if t.srgb && c < 3 {
+                            srgb_to_linear(v)
+                        } else {
+                            f32::from(v) / 255.0
+                        };
+                    }
+                    acc *= 0.25;
+                    dst[((y * nw + x) * 4 + c) as usize] = if t.srgb && c < 3 {
+                        linear_to_srgb(acc)
+                    } else {
+                        (acc * 255.0 + 0.5) as u8
+                    };
+                }
+            }
+        }
+        levels.push(dst);
+        (w, h) = (nw, nh);
+    }
+    levels
+}
+
+fn hash2(x: i32, y: i32, seed: u32) -> f32 {
+    let mut h = (x as u32).wrapping_mul(0x8da6_b343)
+        ^ (y as u32).wrapping_mul(0xd816_3841)
+        ^ seed.wrapping_mul(0xcb1a_b31f);
+    h = (h ^ (h >> 13)).wrapping_mul(0x5bd1_e995);
+    h ^= h >> 15;
+    (h & 0x00ff_ffff) as f32 / 16_777_215.0
+}
+
+/// Tileable value noise with `period` cells across the texture, 0..1.
+fn value_noise(u: f32, v: f32, period: i32, seed: u32) -> f32 {
+    let (x, y) = (u * period as f32, v * period as f32);
+    let (x0, y0) = (x.floor() as i32, y.floor() as i32);
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let s = |t: f32| t * t * (3.0 - 2.0 * t);
+    let at = |i: i32, j: i32| hash2(i.rem_euclid(period), j.rem_euclid(period), seed);
+    let a = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * s(fx);
+    let b = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * s(fx);
+    a + (b - a) * s(fy)
+}
+
+fn fbm(u: f32, v: f32, period: i32, octaves: u32, seed: u32) -> f32 {
+    let (mut sum, mut amp, mut norm, mut p) = (0.0, 0.5, 0.0, period);
+    for o in 0..octaves {
+        sum += value_noise(u, v, p, seed.wrapping_add(o * 101)) * amp;
+        norm += amp;
+        amp *= 0.5;
+        p *= 2;
+    }
+    sum / norm
+}
+
+/// Per-material look: (tone variation, grain, detail kind).
+fn style(m: Material) -> (f32, f32, u8) {
+    match m {
+        Material::Grass => (0.30, 0.18, 1),
+        Material::Asphalt => (0.18, 0.30, 2),
+        Material::Rock | Material::OreIron | Material::OreCopper | Material::RareEarth => {
+            (0.25, 0.20, 3)
+        }
+        Material::OreBauxite => (0.25, 0.20, 3),
+        Material::Sand | Material::SilicaSand => (0.12, 0.10, 4),
+        Material::Concrete => (0.10, 0.14, 2),
+        Material::Mud | Material::LithiumBrine => (0.20, 0.08, 0),
+        _ => (0.22, 0.16, 0),
+    }
+}
+
+/// One terrain layer for `m`, `size` × `size`, tileable, sRGB.
+pub fn terrain_layer(m: Material, size: u32) -> TextureData {
+    let base = MaterialTable::builtin()
+        .get(m)
+        .or_else(|| MaterialTable::builtin().get(Material::Dirt))
+        .map_or((0.5, 0.5, 0.5), |p| p.colour);
+    let (tone, grain, detail) = style(m);
+    let seed = m as u32 * 7919 + 13;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (u, v) = (x as f32 / size as f32, y as f32 / size as f32);
+            let lo = fbm(u, v, 4, 3, seed) - 0.5;
+            let mid = fbm(u, v, 32, 2, seed ^ 0x55) - 0.5;
+            let mut k = 1.0 + lo * tone * 2.0 + mid * grain * 2.0;
+            let mut hue = [0.0f32; 3];
+            match detail {
+                // Pebbles: sparse bright and dark cells.
+                0 => {
+                    let p = value_noise(u, v, 96, seed ^ 0xa1);
+                    if p > 0.8 {
+                        k *= 1.18;
+                    } else if p < 0.12 {
+                        k *= 0.82;
+                    }
+                }
+                // Grass: vertical streaks and a yellow-green hue shift.
+                1 => {
+                    let s = value_noise(u, v, 128, seed ^ 0xb2) - 0.5;
+                    k *= 1.0 + s * 0.22;
+                    let h = fbm(u, v, 8, 2, seed ^ 0x77) - 0.5;
+                    hue = [h * 0.10, h * 0.04, -h * 0.05];
+                }
+                // Asphalt and concrete: fine speckle.
+                2 => {
+                    let p = hash2(x as i32, y as i32, seed);
+                    k *= 0.9 + p * 0.2;
+                }
+                // Rock: strata bands.
+                3 => {
+                    let w = fbm(u, v, 8, 2, seed ^ 0x31);
+                    let band = ((v * 12.0 + w * 3.0) * std::f32::consts::TAU).sin();
+                    k *= 1.0 + band * 0.08;
+                }
+                // Sand: ripples.
+                _ => {
+                    let w = fbm(u, v, 4, 2, seed ^ 0x13);
+                    let r = ((u * 24.0 + v * 6.0 + w * 2.0) * std::f32::consts::TAU).sin();
+                    k *= 1.0 + r * 0.05;
+                }
+            }
+            let c = [base.0, base.1, base.2];
+            for (i, ch) in c.iter().enumerate() {
+                rgba.push(linear_to_srgb((ch + hue[i]).max(0.0) * k));
+            }
+            rgba.push(255);
+        }
+    }
+    TextureData {
+        width: size,
+        height: size,
+        rgba,
+        srgb: true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layers_tile_seamlessly() {
+        let t = terrain_layer(Material::Rock, 64);
+        let px = |x: u32, y: u32| {
+            let i = ((y * 64 + x) * 4) as usize;
+            [t.rgba[i], t.rgba[i + 1], t.rgba[i + 2]]
+        };
+        // Opposite edges differ about as much as neighbours do.
+        let diff = |a: [u8; 3], b: [u8; 3]| {
+            a.iter()
+                .zip(b)
+                .map(|(x, y)| i32::from(*x).abs_diff(i32::from(y)))
+                .max()
+                .unwrap()
+        };
+        let mut worst = 0;
+        for k in 0..64 {
+            worst = worst.max(diff(px(0, k), px(63, k)));
+            worst = worst.max(diff(px(k, 0), px(k, 63)));
+        }
+        assert!(worst < 40, "edge jump {worst}");
+    }
+
+    #[test]
+    fn layers_average_close_to_the_material_colour() {
+        for m in [
+            Material::Grass,
+            Material::Asphalt,
+            Material::Sand,
+            Material::Dirt,
+        ] {
+            let t = terrain_layer(m, 64);
+            let avg = t.average_linear();
+            let want = MaterialTable::builtin().get(m).unwrap().colour;
+            for (a, w) in avg.iter().zip([want.0, want.1, want.2]) {
+                assert!((a - w).abs() < 0.08, "{m:?}: {avg:?} vs {want:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn mip_chains_end_at_one_texel() {
+        let t = terrain_layer(Material::Dirt, 32);
+        let mips = mip_chain(&t);
+        assert_eq!(mips.len(), 6);
+        assert_eq!(mips[5].len(), 4);
+        // A solid texture stays the same colour down the chain.
+        let s = TextureData {
+            width: 4,
+            height: 4,
+            rgba: [90u8, 120, 200, 255].repeat(16),
+            srgb: true,
+        };
+        for level in mip_chain(&s) {
+            assert_eq!(&level[..4], &[90, 120, 200, 255]);
+        }
+    }
+
+    #[test]
+    fn srgb_round_trips() {
+        for v in [0u8, 1, 10, 64, 128, 200, 255] {
+            assert_eq!(linear_to_srgb(srgb_to_linear(v)), v);
+        }
+    }
+}

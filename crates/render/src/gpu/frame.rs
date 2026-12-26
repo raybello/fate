@@ -1,0 +1,686 @@
+//! One frame: culling and batching, uploads, then the passes.
+//!
+//! ```text
+//! shadow cascades (depth) ─┐
+//!                          ├─> scene (HDR, MSAA): terrain, meshes, sky, particles
+//!                          │     └─> bloom: prefilter, down ×n, up ×n
+//!                          │           └─> tone map (ACES) -> LDR
+//!                          │                 └─> post slot (registered effects)
+//!                          │                       └─> present (FXAA) + overlay
+//! ```
+
+use fate_core::{Mat4, Vec3};
+
+use super::{Globals, MeshKind, Renderer, Stream};
+use crate::cascades;
+use crate::culling::Frustum;
+use crate::particles::FeedMode;
+use crate::{Frame, InstanceRaw, MeshId, TerrainInstanceRaw, lod};
+
+/// A run of instances sharing mesh and texture.
+#[derive(Copy, Clone, Debug)]
+struct Batch {
+    mesh: MeshId,
+    tex: u32,
+    double: bool,
+    first: u32,
+    count: u32,
+}
+
+/// Instances visible through `frustum`, appended to `out` and grouped.
+/// `draws` must be sorted by (double-sided, texture, mesh).
+fn batch<T: Copy>(
+    draws: &[(MeshId, u32, bool, T)],
+    model: impl Fn(&T) -> Mat4,
+    meshes: &[Option<super::GpuMesh>],
+    frustum: &Frustum,
+    out: &mut Vec<T>,
+) -> (Vec<Batch>, u32) {
+    let mut batches: Vec<Batch> = Vec::new();
+    let mut culled = 0;
+    for (mesh, tex, double, raw) in draws {
+        let Some(Some(gm)) = meshes.get(mesh.0 as usize) else {
+            continue;
+        };
+        let c = model(raw).transform_point3(gm.centre);
+        if !frustum.sphere(c, gm.radius) {
+            culled += 1;
+            continue;
+        }
+        let first = out.len() as u32;
+        out.push(*raw);
+        match batches.last_mut() {
+            Some(b) if b.mesh == *mesh && b.tex == *tex && b.first + b.count == first => {
+                b.count += 1;
+            }
+            _ => batches.push(Batch {
+                mesh: *mesh,
+                tex: *tex,
+                double: *double,
+                first,
+                count: 1,
+            }),
+        }
+    }
+    (batches, culled)
+}
+
+fn inst_model(i: &InstanceRaw) -> Mat4 {
+    Mat4::from_cols_array_2d(&i.model)
+}
+
+fn terrain_model(i: &TerrainInstanceRaw) -> Mat4 {
+    Mat4::from_cols_array_2d(&i.model)
+}
+
+impl Renderer {
+    fn fullscreen_bind(
+        &self,
+        slot: usize,
+        src: &wgpu::TextureView,
+        src2: &wgpu::TextureView,
+        params: [[f32; 4]; 4],
+    ) -> wgpu::BindGroup {
+        let buf = &self.post_bufs[slot.min(self.post_bufs.len() - 1)];
+        self.queue
+            .write_buffer(buf, 0, bytemuck::cast_slice(&params));
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("fullscreen"),
+            layout: &self.layouts.fullscreen,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(src),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.linear_clamp),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(src2),
+                },
+            ],
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fullscreen(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        label: &'static str,
+        pipeline: &wgpu::RenderPipeline,
+        bind: &wgpu::BindGroup,
+        target: &wgpu::TextureView,
+        load: wgpu::LoadOp<wgpu::Color>,
+        draws: &mut u32,
+    ) {
+        let ts = self.timer.as_mut().and_then(|t| t.pass(label));
+        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some(label),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: ts,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, bind, &[]);
+        pass.draw(0..3, 0..1);
+        *draws += 1;
+    }
+
+    pub(super) fn encode(&mut self, f: &Frame, target: &wgpu::TextureView) -> wgpu::CommandBuffer {
+        let (w, h) = self.size();
+        let aspect = w as f32 / h as f32;
+        let cam = f.camera;
+        let view_proj = cam.view_proj(aspect);
+        let fwd = (cam.target - cam.eye).normalize_or(Vec3::NEG_Z);
+        let right = fwd.cross(cam.up).normalize_or(Vec3::X);
+        let up = right.cross(fwd);
+        let l = self.lighting;
+        let sun = l.sun_dir.normalize_or(Vec3::Y);
+        let eff = self.eff;
+        // No shadows from a sun at or below the horizon.
+        let n_casc = if sun.y > 0.0 { eff.cascades } else { 0 };
+        let table = fate_core::visual::GraphicsTable::builtin();
+        let casc = cascades::fit(
+            &cam,
+            aspect,
+            sun,
+            eff.shadow_distance,
+            n_casc.max(1),
+            table.cascade_lambda,
+            self.shadow.size,
+        );
+        if let Some(t) = &mut self.timer {
+            t.begin_frame();
+        }
+
+        // Expand part groups into draws (per part when near, merged when far).
+        let mut draws: Vec<(MeshId, u32, bool, InstanceRaw)> = Vec::with_capacity(f.draws.len());
+        let mut merged_groups = 0;
+        for (gid, root, parts) in &f.groups {
+            let Some(g) = self.groups.get(gid.0 as usize) else {
+                continue;
+            };
+            if lod::use_merged(
+                cam.eye,
+                root.w_axis.truncate(),
+                eff.lod_distance,
+                parts.len(),
+                g.parts.len(),
+            ) {
+                merged_groups += 1;
+                for (mesh, tex) in &g.merged {
+                    draws.push((
+                        *mesh,
+                        *tex,
+                        true,
+                        InstanceRaw {
+                            model: root.to_cols_array_2d(),
+                            albedo: [1.0; 4],
+                            params: [g.roughness, g.metallic, 0.0, 0.0],
+                            emissive: [0.0; 4],
+                        },
+                    ));
+                }
+            } else {
+                for ((mesh, mat), t) in g.parts.iter().zip(parts) {
+                    let (tex, raw) = f.instance(*mat, *t);
+                    draws.push((*mesh, tex, false, raw));
+                }
+            }
+        }
+        draws.extend(f.draws.iter().map(|(m, t, r)| (*m, *t, false, *r)));
+        for d in &mut draws {
+            if let Some(Some(gm)) = self.meshes.get(d.0.0 as usize) {
+                d.2 = gm.kind == MeshKind::Lit { double_sided: true };
+            }
+        }
+        draws.sort_by_key(|d| (d.2, d.1, d.0));
+        let mut terrain: Vec<(MeshId, u32, bool, TerrainInstanceRaw)> =
+            f.terrain.iter().map(|(m, r)| (*m, 0, false, *r)).collect();
+        terrain.sort_by_key(|d| d.0);
+
+        // Main pass and per-cascade instance lists, in one buffer each.
+        let main_frustum = Frustum::from_view_proj(view_proj);
+        let mut inst: Vec<InstanceRaw> = Vec::new();
+        let mut tinst: Vec<TerrainInstanceRaw> = Vec::new();
+        let (main_b, culled) = batch(&draws, inst_model, &self.meshes, &main_frustum, &mut inst);
+        let (main_t, tculled) = batch(
+            &terrain,
+            terrain_model,
+            &self.meshes,
+            &main_frustum,
+            &mut tinst,
+        );
+        let mut shadow_b = Vec::new();
+        for c in casc.iter().take(n_casc as usize) {
+            let fr = Frustum::from_view_proj(c.view_proj);
+            let (b, _) = batch(&draws, inst_model, &self.meshes, &fr, &mut inst);
+            let (t, _) = batch(&terrain, terrain_model, &self.meshes, &fr, &mut tinst);
+            shadow_b.push((b, t));
+        }
+        self.instances
+            .write(&self.device, &self.queue, bytemuck::cast_slice(&inst));
+        self.terrain_instances
+            .write(&self.device, &self.queue, bytemuck::cast_slice(&tinst));
+        self.rects
+            .write(&self.device, &self.queue, bytemuck::cast_slice(&f.rects));
+
+        // Particles.
+        let mut particle_counts = [0u32; 2];
+        for i in 0..2 {
+            match self.feed {
+                FeedMode::Gpu => {
+                    let need = (self.pools[i].capacity()
+                        * std::mem::size_of::<crate::particles::ParticleRaw>())
+                        as u64;
+                    let stream: &mut Stream = &mut self.particle_bufs[i];
+                    if stream.reserve(&self.device, need) {
+                        self.pools[i].mark_all_dirty();
+                    }
+                    for (slot, run) in self.pools[i].take_dirty() {
+                        let off =
+                            (slot * std::mem::size_of::<crate::particles::ParticleRaw>()) as u64;
+                        self.queue.write_buffer(
+                            &self.particle_bufs[i].buf,
+                            off,
+                            bytemuck::cast_slice(run),
+                        );
+                    }
+                    particle_counts[i] = self.pools[i].draw_count() as u32;
+                }
+                FeedMode::Cpu => {
+                    let live = self.pools[i].evaluate(self.time);
+                    self.particle_bufs[i].write(
+                        &self.device,
+                        &self.queue,
+                        bytemuck::cast_slice(&live),
+                    );
+                    particle_counts[i] = live.len() as u32;
+                }
+            }
+        }
+
+        // Globals, decals and light matrices.
+        let decals = self.decal_set.raw();
+        let n_decals = decals.len().min(eff.decals as usize);
+        if n_decals > 0 {
+            self.queue.write_buffer(
+                &self.decals_buf,
+                0,
+                bytemuck::cast_slice(&decals[..n_decals]),
+            );
+        }
+        let mut cascade_vp = [[[0f32; 4]; 4]; 4];
+        let mut splits = [0f32; 4];
+        for (i, c) in casc.iter().take(4).enumerate() {
+            cascade_vp[i] = c.view_proj.to_cols_array_2d();
+            splits[i] = c.far;
+            self.queue
+                .write_buffer(&self.light_bufs[i], 0, bytemuck::bytes_of(&cascade_vp[i]));
+        }
+        let globals = Globals {
+            view_proj: view_proj.to_cols_array_2d(),
+            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
+            cascade_vp,
+            eye: cam.eye.extend(self.time).to_array(),
+            cam_fwd: fwd.extend(cam.near).to_array(),
+            cam_right: right.extend(0.0).to_array(),
+            cam_up: up.extend(0.0).to_array(),
+            sun_dir: sun.extend(0.0).to_array(),
+            sun_color: l.sun_color.extend(l.exposure).to_array(),
+            zenith: l.sky.extend(0.0).to_array(),
+            horizon: l.horizon.extend(l.fog_density).to_array(),
+            ground: l.ground.extend(0.0).to_array(),
+            height_fog: [
+                l.height_fog.0,
+                l.height_fog.1,
+                l.height_fog.2.max(0.01),
+                0.0,
+            ],
+            splits,
+            shadow: [
+                n_casc as f32,
+                1.0 / self.shadow.size as f32,
+                eff.shadow_distance,
+                0.0,
+            ],
+            viewport: [
+                w as f32,
+                h as f32,
+                n_decals as f32,
+                f32::from(u8::from(self.manual_srgb)),
+            ],
+        };
+        self.queue
+            .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
+        let mut draw_calls = 0u32;
+        let mut shadow_calls = 0u32;
+        let mut triangles = 0u64;
+
+        // Shadow cascades.
+        for (ci, (b, t)) in shadow_b.iter().enumerate() {
+            let ts = self.timer.as_mut().and_then(|x| x.pass("shadows"));
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow cascade"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow.layer_views[ci],
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.light_binds[ci], &[]);
+            if !t.is_empty() {
+                pass.set_pipeline(&self.pipes.shadow_terrain);
+                pass.set_vertex_buffer(1, self.terrain_instances.buf.slice(..));
+                for bt in t {
+                    if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
+                        pass.set_vertex_buffer(0, gm.vertices.slice(..));
+                        pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                        shadow_calls += 1;
+                    }
+                }
+            }
+            if !b.is_empty() {
+                pass.set_pipeline(&self.pipes.shadow_lit);
+                pass.set_vertex_buffer(1, self.instances.buf.slice(..));
+                for bt in b {
+                    if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
+                        pass.set_vertex_buffer(0, gm.vertices.slice(..));
+                        pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                        shadow_calls += 1;
+                    }
+                }
+            }
+        }
+
+        // Scene.
+        {
+            let (view, resolve) = match &self.targets.hdr_ms {
+                Some(m) => (m, Some(&self.targets.hdr)),
+                None => (&self.targets.hdr, None),
+            };
+            let ts = self.timer.as_mut().and_then(|x| x.pass("scene"));
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("scene"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target: resolve,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: if resolve.is_some() {
+                            wgpu::StoreOp::Discard
+                        } else {
+                            wgpu::StoreOp::Store
+                        },
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.targets.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.scene_bind, &[]);
+            if let (false, Some(tb)) = (main_t.is_empty(), &self.terrain_bind) {
+                pass.set_pipeline(&self.pipes.terrain);
+                pass.set_bind_group(1, tb, &[]);
+                pass.set_vertex_buffer(1, self.terrain_instances.buf.slice(..));
+                for bt in &main_t {
+                    if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
+                        pass.set_vertex_buffer(0, gm.vertices.slice(..));
+                        pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                        draw_calls += 1;
+                        triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                    }
+                }
+            }
+            pass.set_vertex_buffer(1, self.instances.buf.slice(..));
+            let mut current: Option<(bool, u32)> = None;
+            for bt in &main_b {
+                let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) else {
+                    continue;
+                };
+                if current.map(|c| c.0) != Some(bt.double) {
+                    pass.set_pipeline(if bt.double {
+                        &self.pipes.lit_double
+                    } else {
+                        &self.pipes.lit
+                    });
+                    current = None;
+                }
+                if current.map(|c| c.1) != Some(bt.tex) {
+                    let tb = self
+                        .textures
+                        .get(bt.tex as usize)
+                        .unwrap_or(&self.textures[0]);
+                    pass.set_bind_group(1, tb, &[]);
+                }
+                current = Some((bt.double, bt.tex));
+                pass.set_vertex_buffer(0, gm.vertices.slice(..));
+                pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                draw_calls += 1;
+                triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+            }
+            pass.set_pipeline(&self.pipes.sky);
+            pass.draw(0..3, 0..1);
+            draw_calls += 1;
+            // Alpha (dust, smoke) first, then additive light on top.
+            for (i, pipe) in [
+                (1, &self.pipes.particles_alpha),
+                (0, &self.pipes.particles_add),
+            ] {
+                if particle_counts[i] > 0 {
+                    pass.set_pipeline(pipe);
+                    pass.set_vertex_buffer(0, self.particle_bufs[i].buf.slice(..));
+                    pass.draw(0..6, 0..particle_counts[i]);
+                    draw_calls += 1;
+                }
+            }
+        }
+
+        // Bloom.
+        let tex_size = |w: u32, h: u32| [1.0 / w as f32, 1.0 / h as f32];
+        let bloom_levels = self.targets.bloom.len();
+        if eff.bloom {
+            let t = tex_size(self.targets.width, self.targets.height);
+            let p = [
+                [table.bloom_threshold, table.bloom_knee, t[0], t[1]],
+                [0.0; 4],
+                [0.0; 4],
+                [0.0; 4],
+            ];
+            let hdr = self.targets.hdr.clone();
+            let b0 = self.targets.bloom[0].0.clone();
+            let bind = self.fullscreen_bind(0, &hdr, &hdr, p);
+            let pipe = self.pipes.bloom_prefilter.clone();
+            self.fullscreen(
+                &mut enc,
+                "bloom",
+                &pipe,
+                &bind,
+                &b0,
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                &mut draw_calls,
+            );
+            for i in 1..bloom_levels {
+                let (src, sw, sh) = self.targets.bloom[i - 1].clone();
+                let dst = self.targets.bloom[i].0.clone();
+                let t = tex_size(sw, sh);
+                let bind = self.fullscreen_bind(
+                    i,
+                    &src,
+                    &src,
+                    [[0.0, 0.0, t[0], t[1]], [0.0; 4], [0.0; 4], [0.0; 4]],
+                );
+                let pipe = self.pipes.bloom_down.clone();
+                self.fullscreen(
+                    &mut enc,
+                    "bloom",
+                    &pipe,
+                    &bind,
+                    &dst,
+                    wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    &mut draw_calls,
+                );
+            }
+            for i in (1..bloom_levels).rev() {
+                let (src, sw, sh) = self.targets.bloom[i].clone();
+                let dst = self.targets.bloom[i - 1].0.clone();
+                let t = tex_size(sw, sh);
+                let bind = self.fullscreen_bind(
+                    bloom_levels + i,
+                    &src,
+                    &src,
+                    [
+                        [0.0, 0.0, t[0], t[1]],
+                        [1.0, 0.0, 0.0, 0.0],
+                        [0.0; 4],
+                        [0.0; 4],
+                    ],
+                );
+                let pipe = self.pipes.bloom_up.clone();
+                self.fullscreen(
+                    &mut enc,
+                    "bloom",
+                    &pipe,
+                    &bind,
+                    &dst,
+                    wgpu::LoadOp::Load,
+                    &mut draw_calls,
+                );
+            }
+        }
+
+        // Tone map into LDR A.
+        let mut slot = 2 * bloom_levels + 1;
+        let hdr = self.targets.hdr.clone();
+        let b0 = self.targets.bloom[0].0.clone();
+        let ldr = self.targets.ldr.clone();
+        let bind = self.fullscreen_bind(
+            slot,
+            &hdr,
+            &b0,
+            [
+                [
+                    l.exposure,
+                    table.bloom_intensity,
+                    f32::from(u8::from(eff.bloom)),
+                    0.0,
+                ],
+                [0.0; 4],
+                [0.0; 4],
+                [0.0; 4],
+            ],
+        );
+        let pipe = self.pipes.tonemap.clone();
+        self.fullscreen(
+            &mut enc,
+            "post",
+            &pipe,
+            &bind,
+            &ldr[0],
+            wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+            &mut draw_calls,
+        );
+
+        // Post slot: ping-pong between the LDR buffers.
+        let mut cur = 0usize;
+        let t = tex_size(w, h);
+        for (id, params) in &f.post {
+            let Some(pipe) = self.post_effects.get(id.0 as usize).cloned() else {
+                continue;
+            };
+            slot += 1;
+            let bind = self.fullscreen_bind(
+                slot,
+                &ldr[cur],
+                &hdr,
+                [
+                    [params[0], params[1], params[2], params[3]],
+                    [params[4], params[5], params[6], params[7]],
+                    [self.time, t[0], t[1], aspect],
+                    [0.0; 4],
+                ],
+            );
+            self.fullscreen(
+                &mut enc,
+                "post",
+                &pipe,
+                &bind,
+                &ldr[1 - cur],
+                wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                &mut draw_calls,
+            );
+            cur = 1 - cur;
+        }
+
+        // Present (FXAA) and the overlay.
+        slot += 1;
+        let srgb_target = !self.manual_srgb;
+        let bind = self.fullscreen_bind(
+            slot,
+            &ldr[cur],
+            &ldr[cur],
+            [
+                [
+                    f32::from(u8::from(eff.fxaa)),
+                    t[0],
+                    t[1],
+                    f32::from(u8::from(srgb_target)),
+                ],
+                [0.0; 4],
+                [0.0; 4],
+                [0.0; 4],
+            ],
+        );
+        {
+            let ts = self.timer.as_mut().and_then(|x| x.pass("present"));
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("present"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: ts,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_pipeline(&self.pipes.present);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.draw(0..3, 0..1);
+            draw_calls += 1;
+            if !f.rects.is_empty() {
+                pass.set_pipeline(&self.pipes.overlay);
+                pass.set_bind_group(0, &self.scene_bind, &[]);
+                pass.set_vertex_buffer(0, self.rects.buf.slice(..));
+                pass.draw(0..6, 0..f.rects.len() as u32);
+                draw_calls += 1;
+            }
+        }
+        if let Some(t) = &mut self.timer {
+            t.resolve(&mut enc);
+        }
+
+        let live = self.pools.iter().map(|p| p.live(self.time)).sum::<usize>();
+        self.stats = crate::RenderStats {
+            draw_calls: draw_calls + shadow_calls,
+            shadow_draw_calls: shadow_calls,
+            triangles,
+            instances: (main_b.iter().map(|b| b.count).sum::<u32>()
+                + main_t.iter().map(|b| b.count).sum::<u32>()),
+            culled: culled + tculled,
+            merged_groups,
+            particles: live as u32,
+            decals: n_decals as u32,
+            gpu_ms: std::mem::take(&mut self.stats.gpu_ms),
+            gpu_frame_ms: self.stats.gpu_frame_ms,
+        };
+        enc.finish()
+    }
+}

@@ -1,31 +1,48 @@
 //! Fate renderer, built on wgpu, for WebGPU, WebGL2, Vulkan, Metal and DX12.
 //!
-//! This is the Phase 0 bootstrap (spec 06a §8, FATE-17): one lit, instanced
-//! forward pass with a depth buffer, MSAA where the backend allows it, and a
-//! bitmap-font debug overlay. Shadows, terrain materials and the rest arrive
-//! in FATE-30.
+//! Phase 1 (spec 06b §9, FATE-30): an HDR forward renderer with cascaded
+//! shadow maps, metallic/roughness PBR-lite, triplanar two-material terrain,
+//! instanced and LOD-merged vehicle parts, projected decals, particles, a
+//! gradient sky with distance and height fog, bloom, a post-process slot,
+//! ACES tone mapping and FXAA. Graphics presets (Low, Medium, High) come
+//! from `data/graphics.ron`.
 //!
 //! ```text
 //! let mut r = Renderer::new(target, RenderConfig::new(w, h)).await?;
 //! let cube = r.upload_mesh(&MeshData::cuboid(Vec3::ONE));
 //! let red = r.upload_material(&MaterialDesc::solid([0.8, 0.1, 0.1]));
+//! r.set_sun(sun_dir, sun_color);
+//! r.update(dt);                       // particle clock
 //! let mut f = r.begin_frame(&camera);
 //! f.draw(cube, red, Mat4::IDENTITY);
 //! f.text(8.0, 8.0, 2.0, "hello");
 //! r.end_frame(f);
 //! ```
 //!
-//! See `docs/architecture/render.md` for the frame diagram.
+//! See `docs/architecture/render.md` for the frame graph.
 
 pub mod camera;
+pub mod cascades;
+pub mod culling;
+pub mod decals;
+pub mod glb;
 mod gpu;
+pub mod lod;
+pub mod particles;
 pub mod text;
+pub mod textures;
 
+use fate_core::visual::LightingPreset;
 use fate_core::{Mat4, Vec3};
 
 pub use camera::{Camera, ChaseCamera, OrbitCamera};
+pub use decals::{Decal, DecalId, DecalKind};
+pub use fate_core::visual::{GraphicsPreset, GraphicsTable, LightingTable, PresetId};
 pub use fate_world::MeshData;
+pub use glb::GlbModel;
 pub use gpu::{Image, Renderer};
+pub use particles::{Blend, FeedMode, ParticleBurst, ParticleShape};
+pub use textures::TextureData;
 pub use wgpu::SurfaceTarget;
 
 /// The crate's package name, used by tools and logs.
@@ -64,6 +81,12 @@ impl Backend {
             Backend::Gl => "GL",
         }
     }
+
+    /// Whether this is a GL backend, which gets the WebGL2 caps: fewer
+    /// cascades, smaller particle pools and CPU-fed particles.
+    pub fn is_gl(self) -> bool {
+        matches!(self, Backend::WebGl2 | Backend::Gl)
+    }
 }
 
 impl std::fmt::Display for Backend {
@@ -93,15 +116,17 @@ pub struct RenderConfig {
     pub height: u32,
     /// Backend choice.
     pub backend: BackendPreference,
-    /// MSAA sample count wanted (1 or 4). WebGL2 always gets 1.
+    /// MSAA cap (1 or 4); the preset picks below it. WebGL2 always gets 1.
     pub msaa: u32,
     /// Wait for vertical blank.
     pub vsync: bool,
+    /// Graphics preset at start.
+    pub preset: PresetId,
 }
 
 impl RenderConfig {
-    /// Defaults for a `width` × `height` target: automatic backend, 4× MSAA,
-    /// vsync on.
+    /// Defaults for a `width` × `height` target: automatic backend, 4× MSAA
+    /// cap, vsync on, the Medium preset.
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             width,
@@ -109,6 +134,7 @@ impl RenderConfig {
             backend: BackendPreference::Auto,
             msaa: 4,
             vsync: true,
+            preset: PresetId::Medium,
         }
     }
 }
@@ -135,18 +161,39 @@ pub struct MeshId(pub u32);
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MaterialId(pub u32);
 
-/// A Phase 0 material: constant albedo and roughness, with an optional
-/// world-space checker for ground planes.
+/// Handle to an uploaded texture.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TextureId(pub u32);
+
+/// Handle to a registered post-process effect.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PostEffectId(pub u32);
+
+/// Handle to a vehicle's part group (its parts and merged LOD meshes).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PartGroupId(pub u32);
+
+/// A metallic/roughness material.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct MaterialDesc {
-    /// Linear RGB albedo and alpha.
+    /// Linear RGB albedo and alpha; multiplies the texture.
     pub base_color: [f32; 4],
     /// GGX roughness, 0.05 to 1.
     pub roughness: f32,
     /// 0 for dielectrics, 1 for metals.
     pub metallic: f32,
-    /// Checker cell size in metres, or 0 for none.
+    /// World-space checker cell size in metres, or 0 for none.
     pub checker: f32,
+    /// Emitted radiance, linear RGB (above 1 glows through bloom).
+    pub emissive: [f32; 3],
+    /// Base-colour texture (sRGB), from [`Renderer::upload_texture`].
+    pub texture: Option<TextureId>,
+}
+
+impl Default for MaterialDesc {
+    fn default() -> Self {
+        Self::solid([0.8, 0.8, 0.8])
+    }
 }
 
 impl MaterialDesc {
@@ -157,47 +204,119 @@ impl MaterialDesc {
             roughness: 0.6,
             metallic: 0.0,
             checker: 0.0,
+            emissive: [0.0; 3],
+            texture: None,
         }
     }
 }
 
-/// Scene lighting: one directional light, hemisphere ambient and fog.
+/// Scene lighting: the sun, the sky gradient (also the ambient), and fog.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Lighting {
     /// Direction towards the sun (normalised on use).
     pub sun_dir: Vec3,
     /// Sun radiance, linear RGB.
     pub sun_color: Vec3,
-    /// Ambient from straight above, linear RGB.
+    /// Sky colour straight up; ambient from above.
     pub sky: Vec3,
-    /// Horizon colour: the clear colour and the fog colour.
+    /// Horizon colour: the sky at the horizon and the fog colour.
     pub horizon: Vec3,
     /// Ambient from straight below.
     pub ground: Vec3,
-    /// Fog density per metre.
+    /// Distance fog density per metre.
     pub fog_density: f32,
+    /// Height fog: density at the base per metre, base height, e-folding
+    /// height (metres).
+    pub height_fog: (f32, f32, f32),
+    /// Scene exposure before tone mapping.
+    pub exposure: f32,
 }
 
 impl Default for Lighting {
     fn default() -> Self {
-        Self {
-            sun_dir: Vec3::new(0.45, 0.8, 0.35),
-            sun_color: Vec3::new(3.2, 3.0, 2.7),
-            sky: Vec3::new(0.20, 0.27, 0.40),
-            horizon: Vec3::new(0.55, 0.66, 0.82),
-            ground: Vec3::new(0.10, 0.08, 0.06),
-            fog_density: 0.0035,
-        }
+        Self::preset("noon").expect("data/lighting.ron has noon")
     }
 }
 
-/// Per-instance data: model matrix columns, albedo and material parameters.
+impl Lighting {
+    /// Lighting from a `data/lighting.ron` row.
+    pub fn from_preset(p: &LightingPreset) -> Self {
+        let v = |c: (f32, f32, f32)| Vec3::new(c.0, c.1, c.2);
+        Self {
+            sun_dir: p.sun_dir(),
+            sun_color: v(p.sun_color) * p.sun_intensity,
+            sky: v(p.zenith),
+            horizon: v(p.horizon),
+            ground: v(p.ground),
+            fog_density: p.fog_density,
+            height_fog: (
+                p.height_fog_density,
+                p.height_fog_base,
+                p.height_fog_falloff,
+            ),
+            exposure: p.exposure,
+        }
+    }
+
+    /// The compiled-in preset `id` (`noon`, `dusk`).
+    pub fn preset(id: &str) -> Option<Self> {
+        LightingTable::builtin().get(id).map(Self::from_preset)
+    }
+}
+
+/// What the last frame cost.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RenderStats {
+    /// Draw calls in every pass (shadow, main, post, overlay).
+    pub draw_calls: u32,
+    /// Draw calls in the shadow passes.
+    pub shadow_draw_calls: u32,
+    /// Triangles submitted in the main pass.
+    pub triangles: u64,
+    /// Mesh instances drawn in the main pass.
+    pub instances: u32,
+    /// Instances culled by the view frustum.
+    pub culled: u32,
+    /// Vehicles drawn as their merged LOD.
+    pub merged_groups: u32,
+    /// Live particles.
+    pub particles: u32,
+    /// Live decals.
+    pub decals: u32,
+    /// GPU time per pass group in ms, when the adapter has timestamp
+    /// queries. Tile-based GPUs (Apple) overlap passes, so these can sum to
+    /// more than the frame; use [`RenderStats::gpu_frame_ms`] for the total.
+    pub gpu_ms: Vec<(&'static str, f32)>,
+    /// GPU time from the first pass's start to the last pass's end, ms.
+    pub gpu_frame_ms: Option<f32>,
+}
+
+impl RenderStats {
+    /// Total GPU time for the frame in ms, if measured.
+    pub fn gpu_total_ms(&self) -> Option<f32> {
+        self.gpu_frame_ms
+    }
+}
+
+/// Per-instance data for lit meshes: model matrix columns, albedo, material
+/// parameters and emission (7 × vec4).
 #[repr(C)]
-#[derive(Copy, Clone, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 struct InstanceRaw {
     model: [[f32; 4]; 4],
     albedo: [f32; 4],
+    /// roughness, metallic, checker, unused.
     params: [f32; 4],
+    emissive: [f32; 4],
+}
+
+/// Per-instance data for terrain chunks: model matrix and debug tint.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct TerrainInstanceRaw {
+    model: [[f32; 4]; 4],
+    /// rgb tint, a: strength (0 = none).
+    tint: [f32; 4],
 }
 
 /// One overlay rectangle in pixels, sRGB colour.
@@ -212,37 +331,91 @@ struct RectRaw {
 /// [`Renderer::end_frame`].
 pub struct Frame {
     camera: Camera,
-    draws: Vec<(MeshId, InstanceRaw)>,
+    /// (mesh, texture slot, instance).
+    draws: Vec<(MeshId, u32, InstanceRaw)>,
+    terrain: Vec<(MeshId, TerrainInstanceRaw)>,
+    groups: Vec<(PartGroupId, Mat4, Vec<Mat4>)>,
     rects: Vec<RectRaw>,
     materials: Vec<MaterialDesc>,
+    post: Vec<(PostEffectId, [f32; 8])>,
 }
 
 impl Frame {
-    fn instance(&self, mat: MaterialId, transform: Mat4) -> InstanceRaw {
+    fn new(camera: Camera, materials: Vec<MaterialDesc>) -> Self {
+        Self {
+            camera,
+            draws: Vec::new(),
+            terrain: Vec::new(),
+            groups: Vec::new(),
+            rects: Vec::new(),
+            materials,
+            post: Vec::new(),
+        }
+    }
+
+    fn instance(&self, mat: MaterialId, transform: Mat4) -> (u32, InstanceRaw) {
         let m = self
             .materials
             .get(mat.0 as usize)
             .copied()
             .unwrap_or(MaterialDesc::solid([1.0, 0.0, 1.0]));
-        InstanceRaw {
-            model: transform.to_cols_array_2d(),
-            albedo: m.base_color,
-            params: [m.roughness, m.metallic, m.checker, 0.0],
-        }
+        let tex = m.texture.map_or(0, |t| t.0 + 1);
+        let e = m.emissive;
+        (
+            tex,
+            InstanceRaw {
+                model: transform.to_cols_array_2d(),
+                albedo: m.base_color,
+                params: [m.roughness, m.metallic, m.checker, 0.0],
+                emissive: [e[0], e[1], e[2], 0.0],
+            },
+        )
     }
 
     /// Draws `mesh` with `material` at `transform` (rigid: rotation and
     /// translation, so normals stay correct).
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, transform: Mat4) {
-        let i = self.instance(material, transform);
-        self.draws.push((mesh, i));
+        let (tex, i) = self.instance(material, transform);
+        self.draws.push((mesh, tex, i));
     }
 
-    /// Draws `mesh` once per transform, in one instanced draw call.
+    /// Draws `mesh` once per transform. Draws of the same mesh and texture
+    /// become one instanced draw call.
     pub fn draw_instanced(&mut self, mesh: MeshId, material: MaterialId, transforms: &[Mat4]) {
         for t in transforms {
             self.draw(mesh, material, *t);
         }
+    }
+
+    /// Draws a terrain chunk mesh (from [`Renderer::upload_terrain_mesh`]).
+    pub fn draw_terrain(&mut self, mesh: MeshId, transform: Mat4) {
+        self.draw_terrain_tinted(mesh, transform, [0.0; 4]);
+    }
+
+    /// Draws a terrain chunk mixed towards a debug tint (rgb, strength).
+    pub fn draw_terrain_tinted(&mut self, mesh: MeshId, transform: Mat4, tint: [f32; 4]) {
+        self.terrain.push((
+            mesh,
+            TerrainInstanceRaw {
+                model: transform.to_cols_array_2d(),
+                tint,
+            },
+        ));
+    }
+
+    /// Draws a vehicle's part group: each part at its own transform when
+    /// near, or the merged LOD mesh at `root` beyond the preset's
+    /// `part_lod_distance`. `parts` follows the order of
+    /// [`Renderer::register_part_group`]; missing parts (broken off) may be
+    /// left out by passing fewer, which disables the merged mesh.
+    pub fn draw_parts(&mut self, group: PartGroupId, root: Mat4, parts: &[Mat4]) {
+        self.groups.push((group, root, parts.to_vec()));
+    }
+
+    /// Runs a registered post-process effect this frame with 8 parameters.
+    /// Effects run in the order they are added.
+    pub fn post_effect(&mut self, id: PostEffectId, params: [f32; 8]) {
+        self.post.push((id, params));
     }
 
     /// A filled screen-space rectangle in pixels, `rgba` in sRGB.
@@ -278,9 +451,9 @@ impl Frame {
         &self.camera
     }
 
-    /// Number of mesh instances queued.
+    /// Number of mesh instances queued (parts groups count their parts).
     pub fn instance_count(&self) -> usize {
-        self.draws.len()
+        self.draws.len() + self.groups.iter().map(|g| g.2.len()).sum::<usize>()
     }
 }
 
@@ -295,24 +468,103 @@ mod tests {
 
     #[test]
     fn gpu_structs_match_the_shader_layout() {
-        // lit.wgsl: 4 model columns + albedo + params = 6 vec4s.
-        assert_eq!(std::mem::size_of::<InstanceRaw>(), 6 * 16);
+        // lit.wgsl: 4 model columns + albedo + params + emissive = 7 vec4s.
+        assert_eq!(std::mem::size_of::<InstanceRaw>(), 7 * 16);
+        assert_eq!(std::mem::size_of::<TerrainInstanceRaw>(), 5 * 16);
         // overlay.wgsl: rect + colour.
         assert_eq!(std::mem::size_of::<RectRaw>(), 2 * 16);
+        assert_eq!(std::mem::size_of::<particles::ParticleRaw>(), 6 * 16);
+        assert_eq!(std::mem::size_of::<decals::DecalRaw>(), 6 * 16);
     }
 
     #[test]
     fn text_queues_a_panel_then_pixels() {
-        let mut f = Frame {
-            camera: Camera::default(),
-            draws: Vec::new(),
-            rects: Vec::new(),
-            materials: vec![MaterialDesc::solid([1.0; 3])],
-        };
+        let mut f = Frame::new(Camera::default(), vec![MaterialDesc::solid([1.0; 3])]);
         f.text(0.0, 0.0, 1.0, "I");
         // Panel plus the 5 + 7 + ... lit pixels of 'I' (3 + 5 + 3 = 11).
         assert_eq!(f.rects.len(), 1 + 11);
         f.draw_instanced(MeshId(0), MaterialId(0), &[Mat4::IDENTITY; 3]);
         assert_eq!(f.instance_count(), 3);
+    }
+
+    #[test]
+    fn textured_materials_pick_their_texture_slot() {
+        let mut m = MaterialDesc::solid([1.0; 3]);
+        m.texture = Some(TextureId(4));
+        let mut f = Frame::new(Camera::default(), vec![MaterialDesc::solid([1.0; 3]), m]);
+        f.draw(MeshId(0), MaterialId(0), Mat4::IDENTITY);
+        f.draw(MeshId(0), MaterialId(1), Mat4::IDENTITY);
+        // Slot 0 is the white texture; texture n is slot n + 1.
+        assert_eq!(f.draws[0].1, 0);
+        assert_eq!(f.draws[1].1, 5);
+    }
+
+    #[test]
+    fn lighting_presets_load() {
+        let noon = Lighting::preset("noon").unwrap();
+        let dusk = Lighting::preset("dusk").unwrap();
+        assert!(noon.sun_dir.y > dusk.sun_dir.y);
+        assert!(Lighting::preset("midnight-on-mars").is_none());
+    }
+}
+
+/// Every shader parses, validates, and translates to GLSL ES 3.00 for
+/// WebGL2, so a shader error fails CI even though CI has no GPU.
+#[cfg(test)]
+mod shader_tests {
+    use naga::back::glsl;
+
+    fn check(label: &str, src: &str) {
+        let module = naga::front::wgsl::parse_str(src)
+            .unwrap_or_else(|e| panic!("{label}: {}", e.emit_to_string(src)));
+        let info = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{label}: {e:?}"));
+        for ep in &module.entry_points {
+            let options = glsl::Options {
+                version: glsl::Version::Embedded {
+                    version: 300,
+                    is_webgl: true,
+                },
+                ..Default::default()
+            };
+            let pipeline = glsl::PipelineOptions {
+                shader_stage: ep.stage,
+                entry_point: ep.name.clone(),
+                multiview: None,
+            };
+            let mut out = String::new();
+            let mut w = glsl::Writer::new(
+                &mut out,
+                &module,
+                &info,
+                &options,
+                &pipeline,
+                naga::proc::BoundsCheckPolicies::default(),
+            )
+            .unwrap_or_else(|e| panic!("{label}/{}: {e:?}", ep.name));
+            w.write()
+                .unwrap_or_else(|e| panic!("{label}/{}: {e:?}", ep.name));
+        }
+    }
+
+    #[test]
+    fn every_shader_validates_and_translates_to_webgl2() {
+        let all = crate::gpu::shader_sources();
+        assert!(all.len() >= 9);
+        for (label, src) in &all {
+            check(label, src);
+        }
+    }
+
+    #[test]
+    fn the_post_slot_prelude_accepts_an_effect() {
+        let user = "fn post_effect(uv: vec2<f32>) -> vec4<f32> {\n\
+                    let c = textureSampleLevel(src, samp, uv, 0.0);\n\
+                    return vec4<f32>(vec3<f32>(1.0) - c.rgb, 1.0) * post.p[0].x;\n}";
+        check("post", &crate::gpu::post_source(user));
     }
 }
