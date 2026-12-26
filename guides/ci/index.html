@@ -1821,6 +1821,8 @@
       
         
       
+        
+      
     
     
     
@@ -1918,6 +1920,34 @@
     
   
     0001 Technical conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0002-physics-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0002 Physics engine
   
 
     
@@ -2599,7 +2629,6 @@ older run.</p>
   setup --&gt; wt["wasm-threads (optional)&lt;br/&gt;nightly build-std"]
   setup --&gt; pbench["physics-bench&lt;br/&gt;linux + wasm32 hashes"]
   pbench --&gt; part[("artefact&lt;br/&gt;physics-bench, 30 days")]
-  setup --&gt; jbench["physics-bench-jolt&lt;br/&gt;(optional)"]:::off
   golden["golden&lt;br/&gt;replay tests/golden, diff hashes"]
   wasm --&gt; perf["perf&lt;br/&gt;step time, RSS, wasm gz, docs build&lt;br/&gt;vs perf-budgets.toml"]</code></pre>
 <p>The jobs run in parallel. A green run looks like this:</p>
@@ -2639,11 +2668,6 @@ older run.</p>
 <td>Runs <code>bench.vehicles30</code> (3,600 ticks) natively and as wasm32-wasip1 under Node, and checks both against <code>crates/sim/benches/vehicles30.hashes</code>. Uploads the JSON reports as the <code>physics-bench</code> artefact (kept 30 days). Timing is not gated here; see <a href="../../specs/physics-benchmark/">Physics benchmark</a></td>
 </tr>
 <tr>
-<td><code>physics-bench-jolt</code></td>
-<td>ubuntu</td>
-<td><strong>Optional</strong> (<code>continue-on-error</code>). Builds the <code>jolt</code> feature (Jolt 5.7 from C++), runs clippy and the conformance and bench-scene tests on Jolt, then <code>bench.vehicles30</code> on Jolt checked against <code>crates/sim/benches/vehicles30-jolt.hashes</code>. Uploads <code>physics-bench-jolt</code> (30 days)</td>
-</tr>
-<tr>
 <td><code>golden</code></td>
 <td>ubuntu</td>
 <td>Builds <code>fate-sim-run</code> (release) and runs <code>scripts/ci/golden.sh</code>: replays every <code>tests/golden/*.fatereplay</code> and diffs its <code>.hashes</code>. A mismatch fails with the first diverging tick and a note that owner review is needed</td>
@@ -2660,7 +2684,8 @@ older run.</p>
 </tr>
 </tbody>
 </table>
-<p>A second workflow, <code>.github/workflows/docs.yml</code>, builds the site with
+<p>The Jolt fallback engine (ADR 0002) has its own workflow, <code>.github/workflows/jolt.yml</code>. It runs on Mondays at 06:00 UTC and on demand (<code>gh workflow run jolt.yml -R raybello/fate</code>), not on PRs. Its <code>physics-bench-jolt</code> job builds the <code>jolt</code> feature (Jolt 5.7 from C++), runs clippy and the Jolt conformance and bench-scene tests, then runs <code>bench.vehicles30</code> on Jolt against <code>crates/sim/benches/vehicles30-jolt.hashes</code>, and uploads the <code>physics-bench-jolt</code> artefact.</p>
+<p>A further workflow, <code>.github/workflows/docs.yml</code>, builds the site with
 <code>mkdocs build --strict</code> on every PR and push (<code>docs build</code>; any warning,
 including a broken link, fails it). On push to <code>main</code> it then runs
 <code>mkdocs gh-deploy --force</code> to publish the <code>gh-pages</code> branch to

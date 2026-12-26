@@ -1082,6 +1082,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#engine-choice" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Engine choice
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-jolt-backend" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1967,6 +1978,8 @@
       
         
       
+        
+      
     
     
     
@@ -2064,6 +2077,34 @@
     
   
     0001 Technical conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0002-physics-engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0002 Physics engine
   
 
     
@@ -2564,6 +2605,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#engine-choice" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Engine choice
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#the-jolt-backend" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2894,6 +2946,12 @@ trait only: <code>bench::vehicles30(&amp;mut world, &amp;SceneParams::default())
 test. <code>Scene::drive</code> applies the seeded scripted inputs and <code>Scene::probe</code> runs
 the stability checks. Results and method are in
 <a href="../../specs/physics-benchmark/">the physics benchmark spec</a>.</p>
+<h3 id="engine-choice">Engine choice<a class="headerlink" href="#engine-choice" title="Permanent link">&para;</a></h3>
+<p><strong>Rapier ships</strong> (<a href="../../adr/0002-physics-engine/">ADR 0002</a>, FATE-15). <code>RapierWorld</code> is
+the default backend everywhere: native, servers and the wasm32 browser client. Jolt is
+the recorded fallback: the <code>jolt</code> feature is off by default, is not built in PR CI,
+and is built and checked weekly by <code>.github/workflows/jolt.yml</code>. Game code depends only
+on <code>PhysicsWorld</code>, so switching engines stays a backend change.</p>
 <h3 id="the-jolt-backend">The Jolt backend<a class="headerlink" href="#the-jolt-backend" title="Permanent link">&para;</a></h3>
 <p><code>JoltWorld</code> (feature <code>jolt</code>) passes the same conformance tests as <code>RapierWorld</code>,
 except contact events. Its module docs describe the mapping; the points that
