@@ -18,6 +18,8 @@ pub struct ModelNode {
     /// Mesh vertex positions in node-local space, deduplicated on a 0.1 mm grid
     /// and sorted, so hulls do not depend on the exporter's vertex order.
     pub points: Vec<Vec3>,
+    /// The mesh as exported, for drawing: node-local vertices and triangles.
+    pub triangles: (Vec<Vec3>, Vec<[u32; 3]>),
 }
 
 impl ModelNode {
@@ -79,12 +81,25 @@ impl Model {
                 .map(str::to_owned)
                 .unwrap_or_else(|| format!("#{}", node.index()));
             let mut points = Vec::new();
+            let mut tris = Vec::new();
             if let Some(mesh) = node.mesh() {
                 for prim in mesh.primitives() {
                     let reader = prim.reader(|_| Some(blob));
+                    let base = points.len() as u32;
                     if let Some(p) = reader.read_positions() {
                         points.extend(p.map(Vec3::from));
                     }
+                    let n = points.len() as u32 - base;
+                    let idx: Vec<u32> = match reader.read_indices() {
+                        Some(i) => i.into_u32().collect(),
+                        None => (0..n).collect(),
+                    };
+                    tris.extend(
+                        idx.as_chunks::<3>()
+                            .0
+                            .iter()
+                            .map(|t| [base + t[0], base + t[1], base + t[2]]),
+                    );
                 }
             }
             for child in node.children() {
@@ -95,7 +110,8 @@ impl Model {
                 ModelNode {
                     world: decompose(world),
                     parent,
-                    points: dedup(points),
+                    points: dedup(points.clone()),
+                    triangles: (points, tris),
                 },
             );
         }

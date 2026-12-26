@@ -35,6 +35,21 @@
       `Debris { part, body, carried }`. The centre of mass follows the
       colliders. The core chip is 12 kg and tyres are 0.375 m. See
       [Part data format](part-data-format.md).
+    - **§2 (FATE-23):**
+      - *Multibody:* only the hub → wheel spin joint is multibody. A full
+        multibody chain costs 0.35 ms a step, over the 0.25 ms budget.
+      - *Wheels* collide as spheres of the tyre radius, because cylinders hop
+        above 20 m/s on Rapier.
+      - *CCD* is a tyre-file flag, off by default: switching it on above
+        30 m/s needs a trait change.
+      - *Straight test:* 100 km/h comes in 8.4 s on the temporary wheel drive.
+        FATE-24 re-checks it with the stock inline-4. Centred-wheel driver
+        aids (yaw damping and heading hold) keep drift at 0.006 m over 500 m.
+      - *Crash:* panels break by an impact rule (a frame contact over
+        3,000 N·s breaks panels within 1.6 m) until FATE-31's damage model.
+        Panel joints keep 6,000 N·s.
+      - *Arms and hubs* are 40 kg and 30 kg (FATE-101 mass conditioning).
+      - See [Tuning vehicles](../guides/tuning-vehicles.md).
 
 *This page is the implementation detail behind FATE-22 to FATE-40 and the new Phase 1 items. Numbers marked **tunable** are proposals. Page 06a is the base it builds on, and the conventions in page 05 apply.*
 

@@ -3,16 +3,16 @@
 
 | Part | Kind | Geometry | Mass (kg) | Inertia × | Health | Anchors | Perk slots |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `arm.trailing_front` | Suspension | none (mass only) | 15 | 4 | 800 | 2 | 0 |
-| `arm.trailing_rear` | Suspension | none (mass only) | 15 | 4 | 800 | 1 | 0 |
+| `arm.trailing_front` | Suspension | none (mass only) | 40 | 4 | 800 | 2 | 0 |
+| `arm.trailing_rear` | Suspension | none (mass only) | 40 | 4 | 800 | 1 | 0 |
 | `battery.lead_acid` | Battery | box 0.15×0.12×0.2 | 25 | 1 | 400 | 0 | 0 |
 | `bed.pickup_std` | Bed | compound | 90 | 1 | 1200 | 1 | 0 |
 | `bed.pickup_utility` | Bed | glb `bed`, 4 hulls | 90 | 1 | 1200 | 1 | 0 |
 | `chip.core` | CoreChip | box 0.08×0.03×0.08 | 12 | 1 | 500 | 0 | 0 |
 | `engine.inline4_rusted` | Engine | box 0.3×0.25×0.35 | 220 | 1 | 1500 | 0 | 0 |
-| `frame.ladder_pickup` | Frame | box 0.9×0.25×2.6 | 700 | 1 | 4000 | 19 | 0 |
-| `frame.pickup_art` | Frame | glb `frame`, 2 hulls | 700 | 1 | 4000 | 19 | 0 |
-| `hub.knuckle` | Suspension | none (mass only) | 12 | 4 | 800 | 1 | 0 |
+| `frame.ladder_pickup` | Frame | box 0.9×0.25×2.6 | 528 | 1 | 4000 | 19 | 0 |
+| `frame.pickup_art` | Frame | glb `frame`, 2 hulls | 528 | 1 | 4000 | 19 | 0 |
+| `hub.knuckle` | Suspension | none (mass only) | 30 | 4 | 800 | 1 | 0 |
 | `mount.heavy_bed` | WeaponMount | box 0.15×0.15×0.15 | 30 | 1 | 800 | 0 | 1 |
 | `panel.door` | Panel | box 0.03×0.4×0.45 | 25 | 1 | 300 | 0 | 0 |
 | `panel.fender` | Panel | box 0.18×0.03×0.45 | 25 | 1 | 250 | 0 | 0 |
@@ -22,9 +22,9 @@
 | `panel.pickup_hood` | Panel | glb `panel_hood`, 1 hulls | 25 | 1 | 300 | 0 | 0 |
 | `panel.pickup_roof` | Panel | glb `panel_roof`, 1 hulls | 25 | 1 | 300 | 0 | 0 |
 | `panel.roof` | Panel | box 0.8×0.05×0.45 | 25 | 1 | 300 | 0 | 0 |
-| `tire.all_terrain` | Tire | wheel (from tyre size) | 22 | 1 | 600 | 0 | 0 |
-| `tire.mud` | Tire | wheel (from tyre size) | 26 | 1 | 600 | 0 | 0 |
-| `tire.sand_paddle` | Tire | wheel (from tyre size) | 20 | 1 | 600 | 0 | 0 |
-| `tire.solid_industrial` | Tire | wheel (from tyre size) | 40 | 1 | 600 | 0 | 0 |
-| `tire.street` | Tire | wheel (from tyre size) | 18 | 1 | 600 | 0 | 0 |
+| `tire.all_terrain` | Tire | wheel (from tyre size) | 22 | 4 | 600 | 0 | 0 |
+| `tire.mud` | Tire | wheel (from tyre size) | 26 | 4 | 600 | 0 | 0 |
+| `tire.sand_paddle` | Tire | wheel (from tyre size) | 20 | 4 | 600 | 0 | 0 |
+| `tire.solid_industrial` | Tire | wheel (from tyre size) | 40 | 4 | 600 | 0 | 0 |
+| `tire.street` | Tire | wheel (from tyre size) | 18 | 4 | 600 | 0 | 0 |
 | `trans.manual5` | Transmission | box 0.2×0.2×0.4 | 80 | 1 | 1200 | 0 | 0 |

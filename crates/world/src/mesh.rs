@@ -172,15 +172,49 @@ impl MeshData {
         m
     }
 
+    /// A flat-shaded, double-sided mesh from a triangle soup (glb part meshes
+    /// exported double-sided). Degenerate triangles are skipped.
+    pub fn flat_double_sided(verts: &[Vec3], idx: &[[u32; 3]]) -> Self {
+        let mut m = Self::default();
+        for t in idx {
+            let (Some(&a), Some(&b), Some(&c)) = (
+                verts.get(t[0] as usize),
+                verts.get(t[1] as usize),
+                verts.get(t[2] as usize),
+            ) else {
+                continue;
+            };
+            let n = (b - a).cross(c - a);
+            if n.length_squared() < 1e-12 {
+                continue;
+            }
+            let n = n.normalize();
+            let front = [
+                m.push(a, n, [0.0, 0.0]),
+                m.push(b, n, [1.0, 0.0]),
+                m.push(c, n, [0.0, 1.0]),
+            ];
+            m.indices.extend_from_slice(&front);
+            let back = [
+                m.push(a, -n, [0.0, 0.0]),
+                m.push(c, -n, [0.0, 1.0]),
+                m.push(b, -n, [1.0, 0.0]),
+            ];
+            m.indices.extend_from_slice(&back);
+        }
+        m
+    }
+
     /// A render mesh for a physics shape, or `None` for shapes without a
-    /// primitive builder yet (hulls, trimeshes and heightfields arrive with
-    /// the terrain and vehicle work).
+    /// builder yet (hulls and heightfields). Triangle meshes are drawn flat
+    /// and double-sided (vehicle part meshes, FATE-23).
     pub fn from_shape(shape: &Shape) -> Option<Self> {
         Some(match shape {
             Shape::Ball(r) => Self::sphere(*r, 24),
             Shape::Cuboid(half) => Self::cuboid(*half),
             Shape::Capsule { half_h, r } => Self::capsule(*half_h, *r, 24),
             Shape::Cylinder { half_h, r } => Self::cylinder(*half_h, *r, 24),
+            Shape::TriMesh { verts, idx } => Self::flat_double_sided(verts, idx),
             _ => return None,
         })
     }

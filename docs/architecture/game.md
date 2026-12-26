@@ -37,6 +37,14 @@ it detaches the part, repoints its entity at the debris body and swaps
 | --- | --- |
 | `test.assembly` | The primitive 25-body pickup, dropped 1 m. `AssemblyProbe` records the settled joint error (0.93 mm, limit 10 mm) |
 | `smoke.pickup_art` | The FATE-95 art pickup on a temporary wheel-motor drive. It covers 224 m in 20 s |
+| `test.pickup.straight`, `.slalom`, `.jump`, `.crash` | FATE-23: the spec 06b §2 tests, driven through `VehicleController`. `PickupProbe` records them; the assertions are in `crates/game/tests/pickup.rs` |
+
+FATE-23 adds the controller systems. `read_driver_input` copies a player's
+`InputFrame` into the vehicle's `VehicleController` (throttle, brake, steer,
+and handbrake on bit 0 of `buttons`). `apply_vehicle_controls` then turns the
+controls into steering motors, temporary-drive torques and anti-roll torques
+before the physics step. After the step, `impact_breakage` runs before
+`detach_broken_parts`. See [Tuning vehicles](../guides/tuning-vehicles.md).
 
 ## Floating origin
 

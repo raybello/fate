@@ -118,7 +118,7 @@ impl Demo {
             app.world.entity_mut(e).insert(Visual(parts));
         }
 
-        let chase_scene = id.starts_with("smoke.pickup");
+        let chase_scene = id.starts_with("smoke.pickup") || id.starts_with("test.pickup");
         Ok(Self {
             app,
             orbit: OrbitCamera::default(),

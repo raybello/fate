@@ -1,11 +1,12 @@
-// Mud tyre (06b §1 archetypes; tyre model in FATE-25).
+// Mud tyre (06b §1 archetypes; tyre model in FATE-25). Inertia x4 and CCD
+// follow the 06b §2 stability rules.
 (
     version: 1,
     id: "tire.mud",
     kind: Tire,
     mesh: "prim:wheel",
     mass: 26.0,
-    inertia_scale: 1.0,
+    inertia_scale: 4.0,
     health: 600.0,
     anchors: [],
     stats: Tire((asphalt_grip: 50, offroad_traction: 80, durability: 65, radius_m: 0.375, width_m: 0.28,

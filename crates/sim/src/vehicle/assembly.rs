@@ -45,6 +45,14 @@ pub struct AssembledPart {
     pub inertia_scale: f32,
     /// The model node that draws this part: (glb path, node name).
     pub visual: Option<(String, String)>,
+    /// The anchor this part is mounted at; `None` for the frame.
+    pub anchor: Option<String>,
+    /// Its colliders while attached.
+    pub colliders: Vec<ColliderHandle>,
+    /// What to draw, body-local: the visual node's mesh as a `TriMesh`, the
+    /// tread cylinder for primitive wheels, otherwise the collider shapes.
+    /// Render-only; never given to the physics world.
+    pub render_shapes: Vec<(Shape, Isometry)>,
 }
 
 /// One joint of an assembled vehicle, with the anchors needed to measure drift.
@@ -134,6 +142,13 @@ impl VehicleAssembly {
             .position(|p| p.part_id == part_id && p.suffix == suffix)
     }
 
+    /// Index of the attached part mounted at `anchor`.
+    pub fn mounted_at(&self, anchor: &str) -> Option<usize> {
+        self.parts
+            .iter()
+            .position(|p| p.attached && p.anchor.as_deref() == Some(anchor))
+    }
+
     /// Largest anchor separation over live rigid joints, m.
     pub fn joint_error<W: PhysicsWorld + ?Sized>(&self, world: &W) -> f32 {
         self.joints
@@ -219,13 +234,13 @@ fn part_shapes(
             .map(|p| prim_shape(&p.shape, mirror(p.at, mirrored)))
             .collect(),
         MeshRef::Wheel => {
+            // A sphere of the tyre radius: Rapier's cylinder-on-box contact
+            // makes cylinder wheels hop above about 20 m/s (FATE-23). The
+            // render shape is still the tread cylinder (see `render_shapes`).
             let t = part
                 .tire()
                 .ok_or_else(|| err(format!("{} has no tyre stats", part.id)))?;
-            vec![prim_shape(
-                &PrimShape::Cylinder(t.radius_m, t.width_m / 2.0),
-                Vec3::ZERO,
-            )]
+            vec![(Shape::Ball(t.radius_m), Isometry::IDENTITY)]
         }
         MeshRef::Node { path, node } => {
             let model = lib
@@ -376,25 +391,33 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
             rot: world_pose.rot,
             mass: Some(def.mass),
             inertia_scale: def.inertia_scale,
+            ccd: def.ccd,
             user: self.parts.len() as u64,
             ..Default::default()
         });
+        let mut colliders = Vec::new();
         if let Some(g) = attached_groups {
+            // Frame and bed report hard contacts for impact breakage.
+            let report = matches!(def.kind, PartKind::Frame | PartKind::Bed)
+                .then(|| self.def.impact_break.as_ref().map(|i| i.min_impulse_ns))
+                .flatten();
             for (shape, iso) in &shapes {
                 let mut c = ColliderDesc::new(shape.clone());
                 c.offset = iso.pos;
                 c.rot = iso.rot;
                 c.groups = g;
+                c.contact_event_impulse = report;
                 if def.kind.is_wheel() {
                     c.friction = 1.0;
                 }
-                self.world.add_collider(body, &c);
+                colliders.push(self.world.add_collider(body, &c));
             }
         }
         let visual = visual.or_else(|| match def.mesh_ref_for(suffix) {
             MeshRef::Node { path, node } => Some((path, node)),
             _ => None,
         });
+        let render_shapes = self.render_shapes(&def, &pose_vs, &visual, &shapes);
         self.parts.push(AssembledPart {
             part_id: def.id.clone(),
             kind: def.kind,
@@ -412,8 +435,42 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
             mass: def.mass,
             inertia_scale: def.inertia_scale,
             visual,
+            anchor: None,
+            colliders,
+            render_shapes,
         });
         Ok(self.parts.len() - 1)
+    }
+
+    fn render_shapes(
+        &self,
+        def: &PartDef,
+        pose_vs: &Isometry,
+        visual: &Option<(String, String)>,
+        shapes: &[(Shape, Isometry)],
+    ) -> Vec<(Shape, Isometry)> {
+        if let Some((path, node)) = visual
+            && let Some(n) = self.lib.models.get(path).and_then(|m| m.node(node))
+            && !n.triangles.1.is_empty()
+        {
+            let rel = iso_mul(&iso_inv(pose_vs), &n.world);
+            return vec![(
+                Shape::TriMesh {
+                    verts: n.triangles.0.clone(),
+                    idx: n.triangles.1.clone(),
+                },
+                rel,
+            )];
+        }
+        if def.mesh_ref() == MeshRef::Wheel
+            && let Some(t) = def.tire()
+        {
+            return vec![prim_shape(
+                &PrimShape::Cylinder(t.radius_m, t.width_m / 2.0),
+                Vec3::ZERO,
+            )];
+        }
+        shapes.to_vec()
     }
 
     fn add_joint(
@@ -538,6 +595,7 @@ pub fn assemble<W: PhysicsWorld + ?Sized>(
         let idx = b.add_part(&m.part, pose_vs, &m.suffix, m.mirror, Some(owner), visual)?;
         let j = b.add_joint(owner, idx, frame_vs, frame_vs, &template, Some(idx));
         b.parts[idx].joint = Some(j);
+        b.parts[idx].anchor = Some(m.anchor.clone());
     }
 
     for l in &def.links {
@@ -696,6 +754,7 @@ pub fn detach<W: PhysicsWorld + ?Sized>(
         p.joint = None;
         p.attached = false;
         p.shapes = shapes;
+        p.colliders.clear();
         if i == part {
             out.body = body;
         } else {

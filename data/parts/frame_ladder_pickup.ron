@@ -5,7 +5,7 @@
     id: "frame.ladder_pickup",
     kind: Frame,
     mesh: "prim:box(0.9,0.25,2.6)",
-    mass: 700.0,
+    mass: 528.0,
     inertia_scale: 1.0,
     health: 4000.0,
     anchors: [
@@ -17,7 +17,7 @@
         (name: "ANCHOR_fender_fr", joint: Some((kind: Fixed, break_impulse: Some(6000.0))), pos: (1.15, 0.4, -1.7)),
         (name: "ANCHOR_engine", joint: Some((kind: Fixed, break_impulse: Some(15000.0))), pos: (0.0, 0.15, -1.7)),
         (name: "ANCHOR_trans", joint: Some((kind: Fixed, break_impulse: Some(15000.0))), pos: (0.0, 0.0, -0.8)),
-        (name: "ANCHOR_battery", joint: Some((kind: Fixed, break_impulse: Some(15000.0))), pos: (0.55, 0.2, -2.25)),
+        (name: "ANCHOR_battery", joint: Some((kind: Fixed, break_impulse: Some(15000.0))), pos: (0.0, 0.2, -2.25)),
         (name: "ANCHOR_chip", joint: Some((kind: Fixed, break_impulse: Some(15000.0))), pos: (0.0, 0.2, -0.3)),
         (name: "ANCHOR_susp_fl", joint: Some((kind: Revolute(Some((-0.35, 0.35))))), pos: (-0.97, -0.25, -1.2)),
         (name: "ANCHOR_susp_fr", joint: Some((kind: Revolute(Some((-0.35, 0.35))))), pos: (0.97, -0.25, -1.2)),

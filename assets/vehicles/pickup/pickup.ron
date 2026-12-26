@@ -68,7 +68,7 @@
         (node: "ANCHOR_hub_rr", pos: (0.6944, 0.3777, 1.5405), hinge: (1.0, 0.0, 0.0)),
         (node: "ANCHOR_engine", pos: (0.0, 0.7, -1.45), hinge: (1.0, 0.0, 0.0)),
         (node: "ANCHOR_trans", pos: (0.0, 0.5, -0.55), hinge: (1.0, 0.0, 0.0)),
-        (node: "ANCHOR_battery", pos: (0.55, 0.75, -1.85), hinge: (1.0, 0.0, 0.0)),
+        (node: "ANCHOR_battery", pos: (0.0, 0.75, -1.95), hinge: (1.0, 0.0, 0.0)),
         (node: "ANCHOR_chip", pos: (0.0, 0.55, 0.1), hinge: (1.0, 0.0, 0.0)),
         (node: "ANCHOR_hood", pos: (-0.0074, 1.0992, -1.6415), hinge: (1.0, 0.0, 0.0)),
         (node: "ANCHOR_roof", pos: (-0.0057, 1.4763, -0.4144), hinge: (1.0, 0.0, 0.0)),

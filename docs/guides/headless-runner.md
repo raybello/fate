@@ -58,6 +58,10 @@ error.
 | `bench.vehicles30` | 3600 | FATE-13 physics benchmark: 30 jointed 25-body pickups (30 players), 300 cargo boxes, 512 m terrain and 20 ramps. Each pickup re-rolls throttle (0.6–1.0) and steering every 2 s and brakes hard for 1 s every 10 s. Golden replay: the first 600 ticks. See [Physics benchmark](../specs/physics-benchmark.md) |
 | `test.assembly` | 360 | FATE-22: the primitive 25-body pickup, assembled from `data/parts` and `data/vehicles/pickup_4x4.ron`, dropped 1 m onto flat ground. The settled joint error is 0.93 mm, against a 10 mm limit. See [Part data format](../specs/part-data-format.md) |
 | `smoke.pickup_art` | 1200 | FATE-22: the FATE-95 art pickup (`pickup_4x4_art.ron`), assembled from the glb's part nodes and anchors, driving straight at full throttle on a temporary wheel-motor drive. It covers 224 m in 20 s |
+| `test.pickup.straight` | 2400 | FATE-23: the art pickup at full throttle with the wheel straight. 100 km/h in 8.4 s, 0.006 m drift over 500 m |
+| `test.pickup.slalom` | 1800 | FATE-23: about 50 km/h, steering left and right every 2 s. 0.3 mm joint error. Golden replay `pickup_slalom`. See [Tuning vehicles](tuning-vehicles.md) |
+| `test.pickup.jump` | 300 | FATE-23: dropped from 2 m. Settles 0.48 s after landing |
+| `test.pickup.crash` | 1200 | FATE-23: into a wall at 84 km/h. 3 panels break off; the running gear stays on |
 
 A report from `smoke.pickup1` on an M-series Mac in a release build:
 

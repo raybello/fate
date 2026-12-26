@@ -1,11 +1,12 @@
-// Sand paddle tyre (06b §1 archetypes; tyre model in FATE-25).
+// Sand paddle tyre (06b §1 archetypes; tyre model in FATE-25). Inertia x4 and CCD
+// follow the 06b §2 stability rules.
 (
     version: 1,
     id: "tire.sand_paddle",
     kind: Tire,
     mesh: "prim:wheel",
     mass: 20.0,
-    inertia_scale: 1.0,
+    inertia_scale: 4.0,
     health: 600.0,
     anchors: [],
     stats: Tire((asphalt_grip: 30, offroad_traction: 70, durability: 45, radius_m: 0.375, width_m: 0.28,

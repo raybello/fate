@@ -300,6 +300,9 @@ pub struct PartDef {
     pub stats: PartStats,
     /// Perk slots.
     pub perk_slots: u8,
+    /// Continuous collision detection on this body (wheels, FATE-23).
+    #[serde(default)]
+    pub ccd: bool,
 }
 
 impl PartDef {

@@ -26,7 +26,9 @@ and the checks it has to pass. To process another vehicle, see the
       - `ANCHOR_hub_*`: the arm's hub end, where the hub mounts and the spring's
         lower end attaches;
       - `ANCHOR_steer_fl/fr`: the steering axis;
-      - `ANCHOR_battery` and `ANCHOR_chip`: mounts for the internals;
+      - `ANCHOR_battery` and `ANCHOR_chip`: mounts for the internals. The
+        battery sits on the centre line, because an off-centre battery yawed
+        the truck in FATE-23's straight test;
       - `ANCHOR_hood`, `ANCHOR_roof`, `ANCHOR_door_l/r` and
         `ANCHOR_fender_fl/fr`: the panel mounts, at each panel's origin.
     - **The utility bed is one `bed` part.** It has four hulls: floor, left
