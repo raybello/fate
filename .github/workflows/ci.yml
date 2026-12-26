@@ -218,6 +218,9 @@ jobs:
           cache: pip
           cache-dependency-path: docs/requirements.txt
       - run: pip install -r docs/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Build fate-sim-run and fate-tools (release)
         run: cargo build --release -p fate-tools
       - uses: actions/download-artifact@v4
@@ -237,6 +240,15 @@ jobs:
           echo "scenario: $s"
           target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report.json
           cat report.json
+      - name: Mesh benchmark (native and wasm32 under Node WASI)
+        run: |
+          # cargo bench runs in the package directory, so give an absolute path.
+          cargo bench -p fate-world --bench mesh -- --out "$GITHUB_WORKSPACE/mesh-native.json"
+          rustup target add wasm32-wasip1
+          cargo bench --no-run -p fate-world --bench mesh --target wasm32-wasip1
+          wasm=$(find target/wasm32-wasip1/release -name 'mesh-*.wasm' | head -1)
+          mkdir -p mesh-out
+          node --no-warnings crates/tools/scripts/run_wasi.mjs "$wasm" mesh-out -- --out /out/mesh-wasm.json
       - name: Time the docs build
         id: docs
         run: |
@@ -248,6 +260,8 @@ jobs:
           target/release/fate-tools perf-check report.json perf-budgets.toml \
             --wasm dist/web/fate_client_web_bg.wasm \
             --docs-build-s "${{ steps.docs.outputs.seconds }}" \
+            --mesh-json mesh-native.json \
+            --mesh-wasm-json mesh-out/mesh-wasm.json \
             --baseline baseline/perf-result.json \
             --out perf-result.json
       - name: Store result (history on main, 90 days)

@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -67,6 +67,17 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `mesh_lod0_ms` from a `fate-world` mesh benchmark JSON file.
+fn mesh_ms(path: &str) -> Result<f64> {
+    let v: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?,
+    )
+    .with_context(|| format!("parsing {path}"))?;
+    v["mesh_lod0_ms"]
+        .as_f64()
+        .with_context(|| format!("{path} has no mesh_lod0_ms"))
+}
+
 fn perf_check(args: Vec<String>) -> Result<ExitCode> {
     let mut pos = Vec::new();
     let mut extra = perf::Extra::default();
@@ -81,6 +92,10 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
                 extra.wasm_gz_mb = Some(gzip_len(&bytes)? as f64 / 1_048_576.0);
             }
             "--docs-build-s" => extra.docs_build_s = Some(val("--docs-build-s")?.parse()?),
+            "--mesh-json" => extra.mesh_lod0_ms = Some(mesh_ms(&val("--mesh-json")?)?),
+            "--mesh-wasm-json" => {
+                extra.mesh_lod0_wasm_ms = Some(mesh_ms(&val("--mesh-wasm-json")?)?)
+            }
             "--baseline" => baseline = Some(val("--baseline")?),
             "--out" => out = Some(val("--out")?),
             other if other.starts_with("--") => bail!("unknown argument {other}\n{USAGE}"),

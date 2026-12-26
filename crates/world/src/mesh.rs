@@ -18,8 +18,14 @@ pub struct MeshData {
     pub normals: Vec<[f32; 3]>,
     /// Texture coordinates.
     pub uvs: Vec<[f32; 2]>,
-    /// Optional per-vertex material slot, for terrain splatting later.
+    /// Terrain only: the dominant voxel material id at each vertex
+    /// ([`crate::Material`] as `u8`).
     pub material_ids: Option<Vec<u8>>,
+    /// Terrain only: per-vertex blend data for the renderer, `[a, b, w, 0]`:
+    /// the triangle's two dominant materials `a` and `b` and the weight of `b`
+    /// at this vertex (0..=255). All three vertices of a triangle carry the
+    /// same `a` and `b`, so the shader can interpolate `w` (FATE-27).
+    pub blend: Option<Vec<[u8; 4]>>,
     /// Triangle list, counter-clockwise front faces.
     pub indices: Vec<u32>,
 }

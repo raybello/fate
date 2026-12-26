@@ -22,6 +22,13 @@ bench_vehicles30_p99_ms = 8.0
 # stall fails.
 smoke_pickup1_p99_ms = 2.0
 
+[world]
+# Median time to mesh one LOD 0 terrain chunk on one core (06b §6, FATE-27):
+# `cargo bench -p fate-world --bench mesh`, natively and as wasm32-wasip1 under
+# Node (no SIMD, no threads).
+mesh_lod0_ms = 1.0
+mesh_lod0_wasm_ms = 2.5
+
 [web]
 # Browser client, gzip -9 of the wasm-bindgen output. scripts/ci/wasm-size.sh
 # enforces this one with no tolerance, because size is not noisy.

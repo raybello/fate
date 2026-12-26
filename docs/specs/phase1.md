@@ -13,6 +13,13 @@
     - **Residency rings are horizontal** (a column quadtree). When the rings want more than the 3,000-chunk cap, the farthest are dropped: on the test terrain the full rings want 3,794, so LOD 2 reaches about 750 m. To be revisited with real terrain in FATE-28.
     - **Saves** add a column-prediction step before RLE, and zstd is the pure-Rust `ruzstd` (fastest level only). Typical chunks are 3.5 KB; 2.4% of surface chunks on the test terrain are just over 8 KB.
 
+??? warning "Differences from Plane: §6 meshing (FATE-27)"
+    - **`surface_nets` takes a `MeshInput`**, not `&Chunk` and an LOD. A chunk alone has no neighbour data, so the input is the chunk plus one row from its positive neighbours (34³), gathered on the main thread. The LOD comes from the chunk coordinate.
+    - **LOD chunks are generated at their own spacing** by the chunk source, with the edit log replayed, rather than downsampled from LOD 0. LOD 0 is not resident beyond the inner ring, so there is nothing to downsample from.
+    - **Skirts only go on faces whose same-LOD neighbour is missing.** They reach two cells down and one cell outward. Between loaded LOD 0 neighbours the mesh is seamless and needs no skirt.
+    - **Blend data** is per triangle: the two dominant materials, plus a per-vertex weight. Mixed triangles get their own vertices so all three carry the same pair.
+    - **The client demo uses smaller rings** (96 / 192 / 384 m) until the terrain shader and culling land in FATE-30.
+
 *This page is the implementation detail behind FATE-22 to FATE-40 and the new Phase 1 items. Numbers marked **tunable** are proposals. Page 06a is the base it builds on, and the conventions in page 05 apply.*
 
 ## §1 Part definitions and vehicle assembly (FATE-22)

@@ -1,7 +1,7 @@
 # world
 
-!!! abstract "Status: voxel data layer (FATE-26)"
-    `fate-world` now holds the terrain data: 16 m chunks of 32³ cells (0.5 m voxels), a quantised signed distance field with a material per sample, the edit model, chunk residency with three LOD rings, and chunk save records. Meshing still uses the Phase 0 naive surface nets through a debug preview; production meshing is FATE-27, generation FATE-28, edits in play and colliders FATE-29 ([Phase 1 §5–§8](../specs/phase1.md)). `MeshData` (FATE-17) and the FATE-18 threading spike (`sdf`, `surface_nets`, `bench`; see [Threading](threading.md)) are unchanged.
+!!! abstract "Status: voxel data and meshing (FATE-26, FATE-27)"
+    `fate-world` holds the terrain data: 16 m chunks of 32³ cells (0.5 m voxels), a quantised signed distance field with a material per sample, the edit model, chunk residency with three LOD rings, and chunk save records (FATE-26). Production surface nets mesh it on the job pool, seamless across chunks, with LOD skirts and material blend data (FATE-27). Generation is FATE-28, edits in play and colliders FATE-29 ([Phase 1 §5–§8](../specs/phase1.md)). `MeshData` (FATE-17) and the FATE-18 threading spike (`sdf`, `surface_nets`, `bench`; see [Threading](threading.md)) are unchanged.
 
 **Role:** chunked smooth-voxel terrain (signed distance field), meshing, procedural generation, edits, chunk streaming, colliders and the floating origin.
 
@@ -17,14 +17,14 @@ flowchart LR
   apply["WorldData::apply(edit)"] --> voxels
   apply --> events[["ChunkEvents<br/>Loaded · Dirty · Evicted"]]
   res --> events
-  events --> mesh["meshing (FATE-27)"]
+  events --> mesh["MeshQueue → surface nets<br/>on the job pool"]
   events --> col["colliders (FATE-29)"]
   voxels --> save["serial::encode<br/>RLE + zstd"]
 ```
 
-![The test terrain in the native client: grass over dirt, the asphalt road, the concrete pad, a crater, a trench and a rock pile](../assets/img/world/fate-26-terrain.jpg)
+![The test terrain in the native client: grass over dirt, the asphalt road, the concrete pad, a crater, a trench and a rock pile](../assets/img/world/fate-27-test.jpg)
 
-*`fate-client-native --scene terrain.test` (Metal, M1 Pro). The light lines are cracks between chunks left by the Phase 0 naive mesher, which has no neighbour data; FATE-27 replaces it.*
+*`fate-client-native --scene terrain.test` (Metal, M1 Pro), meshed by the FATE-27 surface nets: no seams between chunks, LOD 1 and 2 in the distance.*
 
 ## Data layout
 
@@ -95,9 +95,9 @@ flowchart TB
 
 Loading a chunk generates it and replays every edit, so an evicted and reloaded chunk is bit-identical to the live one (a unit test checks this). Applying a 1 m sphere takes **0.016 ms** median, 0.031 ms p99, against a budget of 0.2 ms (`cargo run --release -p fate-world --example terrain_bench`, M1 Pro).
 
-![Close-up: a 5 m crater exposing dirt and a copper vein, a trench of fourteen 1 m shovel digs, and a 3 m rock pile](../assets/img/world/fate-26-crater.jpg)
+![Close-up: a 5 m crater exposing dirt and a copper vein, a trench of fourteen 1 m shovel digs, and a 3 m rock pile](../assets/img/world/fate-27-crater.jpg)
 
-*`--scene terrain.crater`. Hard material edges and cracks are the debug preview; FATE-27 adds blend weights and seamless meshing.*
+*`--scene terrain.crater`. The saw-tooth material edges come from the demo drawing each triangle in its dominant material; the blend data is there for the terrain shader (FATE-30).*
 
 ### Sampling and mined yield
 
@@ -123,6 +123,73 @@ Each cell is integrated on a 4³ grid of sub-points, with the field interpolated
    "y": {"field": "kg", "type": "quantitative", "title": "Yield (kg)", "scale": {"type": "log"}},
    "color": {"field": "material", "type": "nominal", "title": null}}}
 ```
+
+## Meshing
+
+`mesher::surface_nets(&MeshInput, MeshOptions) -> MeshData` (FATE-27, [Phase 1 §6](../specs/phase1.md)) turns one chunk into a render mesh. A `MeshQueue` runs it on the [job pool](threading.md).
+
+```mermaid
+flowchart LR
+  ev[["ChunkEvents"]] -->|"Loaded → request<br/>Dirty → request, dirty"| q["MeshQueue<br/>dirty first, then nearest"]
+  q -->|"pump: MeshInput::gather<br/>(34³ copy, main thread)"| job["JobPool worker<br/>surface_nets"]
+  job -->|"poll (or poll_dirty)"| up["upload new MeshId"]
+  up --> swap["free the old MeshId"]
+```
+
+### Seams
+
+A chunk stores samples 0 to 32 on each axis, but its mesh reads one more: `MeshInput::gather` copies the chunk and the first sample row of its positive neighbours into a 34³ block. Surface nets places one vertex in every cell with a sign change, at the mean of its edge crossings:
+
+$$ \mathbf v = h\left(\mathbf c + \frac{1}{|E|}\sum_{(a,b)\in E} \Big(\mathbf p_a + t_{ab}(\mathbf p_b - \mathbf p_a)\Big)\right), \qquad t_{ab} = \frac{d_a}{d_a - d_b} $$
+
+where \(\mathbf c\) is the cell, \(E\) its sign-changing edges and \(d\) the corner distances. Every sign-changing sample edge becomes a quad joining the four cells around it, and **each edge belongs to exactly one chunk**: the one where the edge's sample sits at 1 to 32 on the two axes across it and 0 to 31 along it. The cells on a shared face are computed from the same samples on both sides, so neighbouring meshes meet vertex for vertex. Two tests check this: the vertices of a chunk's last cell column equal its neighbour's first, and a welded 2 × 2 × 2 block with a crater across the borders has no open edge inside it.
+
+!!! example "Worked example: who owns an edge"
+    The sample edge from world sample \((64, 10, 7)\) to \((64, 11, 7)\) runs along \(y\) at \(x = 64\) samples (32 m). Chunk 1 sees it at local \(x = 32\), inside 1..32, so it owns it. Chunk 2 sees it at local \(x = 0\), so it skips it. Its four cells are local \(x \in \{31, 32\}\) in chunk 1, and cell 32 is chunk 2's cell 0, built from the same samples.
+
+The worked example's corner cell shows why a vertex is the same on both sides: with corner distances \(d_a = -0.4\) and \(d_b = 0.6\) cells on its one crossing \(x\)-edge, \(t = 0.4/1.0 = 0.4\), so the vertex sits 0.4 cells along the edge whichever chunk computes it.
+
+Normals are the gradient of the trilinear field at the vertex. A typical LOD 0 chunk has 2,278 triangles (3,192 at most in the benchmark), well under the 8 k budget.
+
+### LOD and skirts
+
+An LOD \(k\) chunk is generated directly at its coarser spacing (cells of \(0.5 \cdot 2^k\) m) and meshed the same way. Where a same-LOD neighbour is not loaded, because it is drawn at another LOD, `gather` extrapolates its samples linearly, and the mesh gets a **skirt**: every open edge on that face is extended two cells into the ground (against the normal) and one cell outward across the face. The outward step is needed because the coarser chunk's surface starts up to a cell inside its own face, so a vertical curtain alone leaves a gap you can see from above. The skirt test casts 960 rays down across an LOD 0 / LOD 1 border: all hit with skirts, and some fall through without them.
+
+![The residency rings from above, tinted by LOD: blue LOD 0, green LOD 1, orange LOD 2](../assets/img/world/fate-27-lod.jpg)
+
+*`--scene terrain.lod`, with the demo's smaller rings (96 / 192 / 384 m). No gaps at the ring borders.*
+
+### Materials and blend data
+
+Each vertex takes the material of its cell's solid corner nearest the surface (`MeshData::material_ids`), the same rule as `WorldData::sample`. Each triangle then takes its two most common vertex materials \(a\) and \(b\). A triangle whose three vertices agree keeps shared vertices with `blend = [a, a, 0, 0]`. A mixed triangle gets its own three vertices with `blend = [a, b, w, 0]`, where \(w\) is 255 at vertices of material \(b\) and 0 elsewhere. All three vertices of a triangle carry the same pair, so the terrain shader (FATE-30) can interpolate \(w\) and blend two materials smoothly.
+
+### Jobs and edit latency
+
+`MeshQueue` keeps one request per chunk, sorted dirty first and then by horizontal distance to the focus. It never runs two jobs for the same chunk, so a chunk's results arrive in order. A chunk edited while its job runs is queued again. The client uploads a new mesh before freeing the old one, so a chunk never blanks out. Natively, `poll_dirty` waits for the dirty chunks' jobs (about 1 ms on the pool), so an edit reaches the screen in the frame it happens. A single-threaded browser build runs jobs inline, so they are already done.
+
+| Budget (06b §6) | Target | Measured |
+| --- | --- | --- |
+| Mesh one LOD 0 chunk, native, one core | ≤ 1.0 ms | 0.43 ms median (M1 Pro); the `perf` job enforces `[world] mesh_lod0_ms` |
+| The same in wasm | ≤ 2.5 ms | 1.21 ms median (wasm32-wasip1 under Node, no SIMD); `[world] mesh_lod0_wasm_ms` |
+| Edit visible on screen | < 50 ms | 1.4 ms median, 13.9 ms max over 66 digs (`--scene terrain.dig`) |
+| Triangles per typical LOD 0 chunk | < 8 k | 2,278 median, 3,192 max |
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+ "description": "Edit-to-screen latency of shovel digs in terrain.dig, against the 50 ms budget",
+ "width": "container", "height": 200,
+ "data": {"values": [{"edit": 0, "ms": 0.99},{"edit": 1, "ms": 1.0},{"edit": 2, "ms": 1.0},{"edit": 3, "ms": 1.01},{"edit": 4, "ms": 1.01},{"edit": 5, "ms": 1.03},{"edit": 6, "ms": 1.06},{"edit": 7, "ms": 1.07},{"edit": 8, "ms": 1.09},{"edit": 9, "ms": 1.09},{"edit": 10, "ms": 1.1},{"edit": 11, "ms": 1.11},{"edit": 12, "ms": 1.11},{"edit": 13, "ms": 1.15},{"edit": 14, "ms": 1.21},{"edit": 15, "ms": 1.25},{"edit": 16, "ms": 1.27},{"edit": 17, "ms": 1.28},{"edit": 18, "ms": 1.3},{"edit": 19, "ms": 1.3},{"edit": 20, "ms": 1.32},{"edit": 21, "ms": 1.33},{"edit": 22, "ms": 1.33},{"edit": 23, "ms": 1.34},{"edit": 24, "ms": 1.35},{"edit": 25, "ms": 1.35},{"edit": 26, "ms": 1.36},{"edit": 27, "ms": 1.36},{"edit": 28, "ms": 1.36},{"edit": 29, "ms": 1.36},{"edit": 30, "ms": 1.37},{"edit": 31, "ms": 1.38},{"edit": 32, "ms": 1.4},{"edit": 33, "ms": 1.43},{"edit": 34, "ms": 1.45},{"edit": 35, "ms": 1.46},{"edit": 36, "ms": 1.47},{"edit": 37, "ms": 1.5},{"edit": 38, "ms": 1.51},{"edit": 39, "ms": 1.51},{"edit": 40, "ms": 1.52},{"edit": 41, "ms": 1.55},{"edit": 42, "ms": 1.83},{"edit": 43, "ms": 1.85},{"edit": 44, "ms": 1.87},{"edit": 45, "ms": 1.9},{"edit": 46, "ms": 1.96},{"edit": 47, "ms": 1.96},{"edit": 48, "ms": 1.97},{"edit": 49, "ms": 1.99},{"edit": 50, "ms": 2.11},{"edit": 51, "ms": 2.28},{"edit": 52, "ms": 3.19},{"edit": 53, "ms": 4.4},{"edit": 54, "ms": 5.51},{"edit": 55, "ms": 5.87},{"edit": 56, "ms": 5.96},{"edit": 57, "ms": 6.43},{"edit": 58, "ms": 7.64},{"edit": 59, "ms": 8.44},{"edit": 60, "ms": 8.49},{"edit": 61, "ms": 10.6},{"edit": 62, "ms": 11.31},{"edit": 63, "ms": 11.85},{"edit": 64, "ms": 12.86},{"edit": 65, "ms": 13.89}]},
+ "layer": [
+   {"mark": {"type": "bar", "tooltip": true}, "encoding": {
+     "x": {"field": "edit", "type": "ordinal", "title": "Dig (sorted by latency)", "axis": {"labels": false, "ticks": false}},
+     "y": {"field": "ms", "type": "quantitative", "title": "Edit to screen (ms)", "scale": {"domain": [0, 55]}}}},
+   {"mark": {"type": "rule", "color": "#d9534f", "strokeDash": [6, 4]}, "encoding": {"y": {"datum": 50}}},
+   {"mark": {"type": "text", "color": "#d9534f", "align": "left", "dy": -6}, "encoding": {"y": {"datum": 50}, "x": {"value": 4}, "text": {"value": "budget 50 ms"}}}]}
+```
+
+![A trench dug by the terrain.dig scene, one 1 m shovel every 6 frames](../assets/img/world/fate-27-dig.jpg)
+
+Run the benchmark with `cargo bench -p fate-world --bench mesh` (add `-- --out "$PWD/mesh.json"`; the bench runs in `crates/world`). The `perf` CI job runs it natively and as wasm32-wasip1 under Node, then passes both results to `fate-tools perf-check --mesh-json … --mesh-wasm-json …`.
 
 ## Residency
 
@@ -179,5 +246,8 @@ Generation and edits use only `+ − × ÷`, `floor` and `sqrt`, all exact in IE
 | `residency.rs` | `Residency`, `ResidencyConfig` |
 | `serial.rs` | chunk records |
 | `source.rs` | `FlatSource`, `TestTerrain` (placeholder until FATE-28) |
-| `preview.rs` | debug meshes for the `terrain.*` client scenes |
+| `mesher.rs` | `MeshInput`, `surface_nets`, skirts, blend data |
+| `mesh_queue.rs` | `MeshQueue`: meshing jobs on the job pool |
+| `benches/mesh.rs` | the meshing benchmark behind the `[world]` perf budgets |
+| `client-web/src/terrain_view.rs` | the clients' `terrain.*` scenes: residency, queue, mesh swaps |
 | `examples/terrain_bench.rs`, `examples/residency_map.rs` | the numbers and the map on this page |

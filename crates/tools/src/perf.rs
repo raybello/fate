@@ -171,6 +171,10 @@ pub struct Extra {
     pub wasm_gz_mb: Option<f64>,
     /// `mkdocs build --strict` wall time, s.
     pub docs_build_s: Option<f64>,
+    /// Median LOD 0 chunk meshing time natively, ms (`cargo bench -p fate-world --bench mesh`).
+    pub mesh_lod0_ms: Option<f64>,
+    /// The same benchmark on wasm32 (WASI under Node), ms.
+    pub mesh_lod0_wasm_ms: Option<f64>,
 }
 
 /// Collects every metric that has both a measurement and a budget.
@@ -223,6 +227,22 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.docs_build_s,
         "docs",
         "build_s",
+    );
+    push(
+        "world.mesh_lod0_ms",
+        "LOD 0 chunk meshing, native (median)",
+        "ms",
+        extra.mesh_lod0_ms,
+        "world",
+        "mesh_lod0_ms",
+    );
+    push(
+        "world.mesh_lod0_wasm_ms",
+        "LOD 0 chunk meshing, wasm32 (median)",
+        "ms",
+        extra.mesh_lod0_wasm_ms,
+        "world",
+        "mesh_lod0_wasm_ms",
     );
     Ok(PerfResult {
         git_sha: report.git_sha.clone(),
@@ -339,7 +359,23 @@ mod tests {
         assert_eq!(b.get("web", "wasm_gz_mb"), Some(20.0));
         assert_eq!(b.get("mem", "runner_rss_mb"), Some(1024.0));
         assert_eq!(b.get("docs", "build_s"), Some(60.0));
+        assert_eq!(b.get("world", "mesh_lod0_ms"), Some(1.0));
+        assert_eq!(b.get("world", "mesh_lod0_wasm_ms"), Some(2.5));
         assert_eq!((b.fail_over_pct, b.warn_regression_pct), (15.0, 10.0));
+    }
+
+    #[test]
+    fn mesh_budgets_are_checked() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        let extra = Extra {
+            mesh_lod0_ms: Some(0.45),
+            mesh_lod0_wasm_ms: Some(3.5),
+            ..Extra::default()
+        };
+        let r = collect(&report("smoke.pickup1", 0.1, 20.0), extra, &b).unwrap();
+        let m = |id: &str| r.metrics.iter().find(|m| m.id == id).unwrap().clone();
+        assert_eq!(m("world.mesh_lod0_ms").verdict(15.0), Verdict::Ok);
+        assert_eq!(m("world.mesh_lod0_wasm_ms").verdict(15.0), Verdict::Fail);
     }
 
     #[test]
@@ -348,6 +384,7 @@ mod tests {
         let extra = Extra {
             wasm_gz_mb: Some(0.01),
             docs_build_s: Some(1.0),
+            ..Extra::default()
         };
         let ok = collect(&report("smoke.pickup1", 0.1, 20.0), extra, &b).unwrap();
         assert!(!check(&ok, &b, None).failed);
