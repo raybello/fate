@@ -1,0 +1,31 @@
+//! Fate developer tools: the `fate-sim-run` headless runner (FATE-16) and,
+//! later, asset and credits checks.
+//!
+//! This crate is a skeleton from FATE-8.
+
+/// The tools version string.
+pub fn version() -> String {
+    format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+}
+
+/// The crate's package name, used by tools and logs.
+pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
+
+/// Package names of the internal crates this crate depends on, in
+/// dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
+pub const INTERNAL_DEPS: &[&str] = &[
+    fate_core::CRATE_NAME,
+    fate_world::CRATE_NAME,
+    fate_game::CRATE_NAME,
+    fate_net::CRATE_NAME,
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_names_the_package() {
+        assert!(version().starts_with("fate-tools "));
+    }
+}

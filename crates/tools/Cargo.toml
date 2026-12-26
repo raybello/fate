@@ -1,0 +1,25 @@
+[package]
+name = "fate-tools"
+description = "Developer tools, including the fate-sim-run headless runner."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fate-sim-run"
+path = "src/bin/fate-sim-run.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+fate-core.workspace = true
+fate-world.workspace = true
+fate-game.workspace = true
+fate-net.workspace = true
+
+[dev-dependencies]
+cargo_metadata.workspace = true

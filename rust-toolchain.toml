@@ -1,0 +1,6 @@
+[toolchain]
+# Pinned stable. Bump deliberately, in its own PR.
+channel = "1.100.1"
+targets = ["wasm32-unknown-unknown"]
+components = ["rustfmt", "clippy"]
+profile = "minimal"

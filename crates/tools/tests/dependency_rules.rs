@@ -1,0 +1,105 @@
+//! Checks the internal crate dependency graph against the rules in
+//! `docs/architecture/overview.md` (conventions page 05).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use cargo_metadata::{DependencyKind, MetadataCommand};
+
+/// Direct internal dependencies each crate is allowed to have.
+fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
+    const CLIENT: &[&str] = &[
+        "fate-core",
+        "fate-sim",
+        "fate-world",
+        "fate-game",
+        "fate-net",
+        "fate-render",
+        "fate-audio",
+        "fate-ui",
+    ];
+    const SERVER: &[&str] = &[
+        "fate-core",
+        "fate-sim",
+        "fate-world",
+        "fate-game",
+        "fate-net",
+    ];
+    BTreeMap::from([
+        ("fate-core", &[][..]),
+        ("fate-sim", &["fate-core"][..]),
+        ("fate-world", &["fate-core", "fate-sim"][..]),
+        ("fate-game", &["fate-core", "fate-sim", "fate-world"][..]),
+        (
+            "fate-net",
+            &["fate-core", "fate-sim", "fate-game", "fate-world"][..],
+        ),
+        ("fate-render", &["fate-core", "fate-world"][..]),
+        ("fate-audio", &["fate-core"][..]),
+        ("fate-ui", &["fate-core"][..]),
+        ("fate-client-web", CLIENT),
+        ("fate-client-native", CLIENT),
+        ("fate-server-activity", SERVER),
+        ("fate-server-world", SERVER),
+        ("fate-tools", SERVER),
+    ])
+}
+
+/// Crates that must never reach render, audio or ui, even transitively.
+const HEADLESS: &[&str] = &["fate-server-activity", "fate-server-world", "fate-tools"];
+const CLIENT_ONLY: &[&str] = &["fate-render", "fate-audio", "fate-ui"];
+
+fn internal_graph() -> BTreeMap<String, BTreeSet<String>> {
+    let meta = MetadataCommand::new()
+        .no_deps()
+        .exec()
+        .expect("cargo metadata");
+    let members: BTreeSet<String> = meta.packages.iter().map(|p| p.name.to_string()).collect();
+    meta.packages
+        .iter()
+        .map(|p| {
+            let deps = p
+                .dependencies
+                .iter()
+                .filter(|d| d.kind == DependencyKind::Normal && members.contains(&d.name))
+                .map(|d| d.name.clone())
+                .collect();
+            (p.name.to_string(), deps)
+        })
+        .collect()
+}
+
+#[test]
+fn direct_dependencies_follow_the_rules() {
+    let rules = allowed();
+    for (krate, deps) in internal_graph() {
+        let ok = rules
+            .get(krate.as_str())
+            .unwrap_or_else(|| panic!("{krate} has no dependency rule; add one"));
+        for dep in deps {
+            assert!(
+                ok.contains(&dep.as_str()),
+                "{krate} may not depend on {dep}"
+            );
+        }
+    }
+}
+
+#[test]
+fn headless_crates_never_reach_client_only_crates() {
+    let graph = internal_graph();
+    for root in HEADLESS {
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![root.to_string()];
+        while let Some(k) = stack.pop() {
+            for dep in graph.get(&k).into_iter().flatten() {
+                assert!(
+                    !CLIENT_ONLY.contains(&dep.as_str()),
+                    "{root} reaches {dep} through {k}"
+                );
+                if seen.insert(dep.clone()) {
+                    stack.push(dep.clone());
+                }
+            }
+        }
+    }
+}
