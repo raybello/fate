@@ -1,12 +1,17 @@
 [package]
 name = "fate-tools"
-description = "Developer tools, including the fate-sim-run headless runner."
+description = "Developer tools: the fate-sim-run headless runner and the fate-tools command (docs-gen)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+default-run = "fate-tools"
+
+[[bin]]
+name = "fate-tools"
+path = "src/bin/fate-tools.rs"
 
 [[bin]]
 name = "fate-sim-run"
@@ -20,6 +25,10 @@ fate-core.workspace = true
 fate-world.workspace = true
 fate-game.workspace = true
 fate-net.workspace = true
+serde.workspace = true
+ron.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
 
 [dev-dependencies]
 cargo_metadata.workspace = true

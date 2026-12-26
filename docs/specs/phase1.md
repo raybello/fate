@@ -1,0 +1,315 @@
+# Phase 1 spec
+
+!!! info "Mirrors Plane"
+    This page mirrors Plane page "06b · Spec: Phase 1 (vehicle, world, render, game slice)" as of 2026-12-26. The text below is unchanged apart from heading levels. Where the repo differs, the difference is listed here so Plane can be updated.
+
+No differences from Plane are known.
+
+*This page is the implementation detail behind FATE-22 to FATE-40 and the new Phase 1 items. Numbers marked **tunable** are proposals. Page 06a is the base it builds on, and the conventions in page 05 apply.*
+
+## §1 Part definitions and vehicle assembly (FATE-22)
+
+```text
+// crates/sim/src/vehicle/part.rs
+pub enum PartKind { Frame, Panel, Engine, Transmission, Differential, Suspension, Tire, Wheel, Brake, Battery, CoreChip, Cooling, Utility, WeaponMount, Bed }
+pub struct PartDef { pub id: String, pub kind: PartKind, pub mesh: String /* glb path#node */, pub hulls: Vec<String> /* COL_ nodes */,
+                     pub mass: f32, pub inertia_scale: f32, pub health: f32, pub anchors: Vec<AnchorDef>, pub stats: PartStats, pub perk_slots: u8 }
+pub struct AnchorDef { pub name: String /* ANCHOR_ node */, pub joint: JointTemplate /* kind, limits, break_impulse, spring */ }
+pub struct VehicleDef { pub id: String, pub class: VehicleClass, pub frame: String, pub mounts: Vec<MountDef> /* anchor -> part id */ }
+pub struct VehicleAssembly { pub root: BodyHandle, pub parts: Vec<AssembledPart> /* part id, body, joint, health */, pub wheels: [WheelRef; 4] }
+pub fn assemble(world: &mut dyn PhysicsWorld, def: &VehicleDef, parts: &PartLibrary, at: Isometry) -> Result<VehicleAssembly>;
+pub fn detach(world: &mut dyn PhysicsWorld, v: &mut VehicleAssembly, part: PartIdx) -> Debris;
+```
+RON example, `data/parts/tire_all_terrain.ron`:
+
+```text
+(version: 1, id: "tire.all_terrain", kind: Tire, mesh: "assets/parts/tires/all_terrain.glb#Tire", hulls: [],
+ mass: 22.0, inertia_scale: 1.0, health: 600.0, anchors: [], perk_slots: 0,
+ stats: Tire(( asphalt_grip: 65, offroad_traction: 65, durability: 60, radius_m: 0.40, width_m: 0.28,
+   surfaces: { Asphalt: (mu_peak: 1.00, mu_slide: 0.85, cs: 90000.0, ca: 80000.0),
+               Dirt: (mu_peak: 0.80, mu_slide: 0.70, cs: 60000.0, ca: 55000.0),
+               Sand: (mu_peak: 0.55, mu_slide: 0.50, cs: 35000.0, ca: 30000.0),
+               Mud:  (mu_peak: 0.50, mu_slide: 0.40, cs: 30000.0, ca: 28000.0),
+               Rock: (mu_peak: 0.90, mu_slide: 0.75, cs: 80000.0, ca: 70000.0) } )))
+```
+Tire archetypes follow the plan's table. Numbers are tunable.
+
+| Archetype | Asphalt μ | Off-road μ (dirt / mud) | Durability | Mass (kg) |
+| --- | --- | --- | --- | --- |
+| Street | 1.05 | 0.55 / 0.30 | 50 | 18 |
+| All-terrain | 1.00 | 0.80 / 0.50 | 60 | 22 |
+| Mud | 0.85 | 0.85 / 0.75 | 65 | 26 |
+| Sand paddle | 0.60 | 0.65 / 0.55, sand 0.95 | 45 | 20 |
+| Solid industrial | 0.80 | 0.70 / 0.55 | 95 | 40 |
+
+Vehicle example, `data/vehicles/pickup_4x4.ron`:
+
+```text
+(version: 1, id: "vehicle.pickup_4x4", class: Pickup4x4, frame: "frame.ladder_pickup",
+ mounts: [ (anchor: "ANCHOR_engine", part: "engine.inline4_rusted"), (anchor: "ANCHOR_trans", part: "trans.manual5"),
+           (anchor: "ANCHOR_diff_r", part: "diff.open"), (anchor: "ANCHOR_wheel_fl", part: "tire.street"), ... ,
+           (anchor: "ANCHOR_bed", part: "bed.pickup_std"), (anchor: "ANCHOR_mount_bed", part: "mount.heavy_bed") ])
+```
+
+## §2 The 4x4 pickup body layout (FATE-23)
+Use the 25-body layout from 06a §4, with real meshes from the asset pipeline (§13).
+
+- Suspension: each corner is a control arm on a revolute joint to the frame, with a spring-damper from arm to frame. The front hub has a steering revolute joint, and the wheel spins on a revolute joint with a motor.
+- Where Rapier supports it, use a multibody joint chain (frame → arm → hub → wheel) with multibody: true.
+- Stability rules:
+    - mass ratio between any two joined bodies ≤ 1:60
+    - hub and wheel inertia_scale 4
+    - 4 substeps
+    - CCD on wheels above 30 m/s
+- Steering: max angle 0.6 rad, rate 2.5 rad/s, with speed-sensitive reduction to 0.25 rad at 120 km/h (tunable).
+- Acceptance tests in the headless runner:
+    - `test.pickup.straight`: reaches 100 km/h in under 12 s with the stock inline-4, and drifts sideways less than 0.5 m over 500 m.
+    - `test.pickup.slalom`: no body separation, and no joint error above 2 cm.
+    - `test.pickup.jump`: a 2 m drop, then it settles within 1.5 s.
+    - `test.pickup.crash`: hitting a wall at 80 km/h breaks panels but never the frame joints.
+
+## §3 Drivetrain (FATE-24)
+
+```text
+pub struct EngineDef { pub torque_curve: Vec<(f32 /*rpm*/, f32 /*N·m*/)>, pub idle_rpm: f32, pub redline_rpm: f32, pub inertia: f32, pub engine_brake: f32, pub heat_per_kw: f32 }
+pub struct GearboxDef { pub ratios: Vec<f32>, pub reverse: f32, pub final_drive: f32, pub shift_time_s: f32, pub efficiency: f32 }
+pub enum DiffKind { Open, LimitedSlip{ preload_nm: f32, lock_ratio: f32 }, Locking, Active }
+pub struct Drivetrain { pub rpm: f32, pub gear: i8, pub clutch: f32 /*0..1*/, pub throttle: f32 }
+impl Drivetrain { pub fn step(&mut self, dt: f32, wheel_omegas: [f32;4], input: &DriveInput) -> [f32;4] /* wheel torques N·m */; }
+```
+- The engine and gearbox run as a 1D model once per substep.
+- Engine torque: T_e = curve(rpm)·throttle − engine_brake·(1−throttle)·rpm/redline.
+- Clutch: it transmits T_c = clamp(k_c·(ω_e − ω_g·ratio), ±T_max·clutch). Auto-clutch is fully open below 1.2·idle and closes over 0.3 s.
+- Gearbox output: T_out = T_c·ratio·final·efficiency.
+- Diffs:
+    - Open: splits T_out 50/50.
+    - LSD: transfers up to preload + lock_ratio·|T_in| toward the slower wheel.
+    - Locking: equalises wheel ω, modelled as a stiff coupling torque k·(ω_l − ω_r).
+- The 4x4 has a centre diff (open, or locked in low range).
+- Auto shift: up at 0.92·redline, down at 0.45·redline, blocked during shift_time.
+- Stock engine "inline4_rusted": curve (1000, 140), (2500, 190), (4000, 210), (5500, 185), (6500, 150) N·m; redline 6,500; about 95 kW.
+- Stock gearbox "manual5": ratios [3.6, 2.1, 1.4, 1.0, 0.8], reverse 3.4, final drive 4.1, shift 0.35 s, efficiency 0.9. All tunable.
+- The output torque is applied with set_motor or apply_torque on the wheel bodies. Gears are not simulated bodies.
+
+## §4 Tire model (FATE-25)
+Each substep, every wheel raycasts (or shape-casts) from the hub along −up for radius + 0.05 m to find the contact point, normal and surface material.
+
+- Normal load: Fz = the spring/contact force estimate, clamped ≥ 0.
+- Slip ratio: κ = (ω·r − v_x)/max(|v_x|, 0.5).
+- Slip angle: α = atan2(v_y, |v_x| + 0.5).
+- Brush model with combined slip: σ = sqrt(σx² + σy²), where σx = κ/(1+κ) and σy = tanα/(1+κ).
+- Force magnitude: F = μ·Fz·f(θσ), where θ = C/(3μFz), f(s) = 3s − 3s² + s³ for s &lt; 1, and f = 1 when sliding. μ blends from mu_peak to mu_slide as slide speed rises.
+- Direction: split by σx/σ and σy/σ.
+- Apply Fx and Fy at the contact patch, on the wheel body for longitudinal force and the hub body for lateral force. The rigid cylinder collider gets friction 0, so the tire model owns grip.
+- Low-speed fix: below 1 m/s, blend to a damped static-friction constraint so parked vehicles don't creep.
+- Surface ids come from voxel material: asphalt and concrete map to Asphalt, dirt to Dirt, sand to Sand, rock to Rock, and wet dirt to Mud.
+- Tests:
+    - Skidpad: steady-state lateral g on asphalt is 0.8 to 0.95 for street tires.
+    - Braking from 100 km/h stops in 38 to 45 m on asphalt.
+    - Mud tires beat street tires on a mud hill climb.
+
+## §5 Voxel terrain (FATE-26)
+
+```text
+pub const VOXEL: f32 = 0.5; pub const CHUNK: usize = 32; // 16 m cube
+#[derive(Copy,Clone,Eq,PartialEq,Ord,PartialOrd,Hash)] pub struct ChunkCoord { pub x: i32, pub y: i32, pub z: i32, pub lod: u8 }
+pub struct Chunk { pub sdf: Box<[i8; 33*33*33]> /* distance in voxel units ×(127/2) clamped, 1-voxel apron */, pub mat: Box<[u8; 33*33*33]>, pub version: u32 }
+#[repr(u8)] pub enum Material { Air=0, Dirt, Rock, Sand, Asphalt, Concrete, Grass, Mud, OreIron, OreCopper, OreBauxite, SilicaSand, LithiumBrine, RareEarth }
+pub struct Edit { pub brush: Brush /* Sphere, Box, Capsule, Blade{w,h,d} */, pub size: Vec3, pub pos: DVec3Local, pub material: Material, pub op: EditOp /* Add, Remove, Smooth, Paint */, pub seq: u64 }
+pub struct WorldData { pub seed: u64, chunks: BTreeMap<ChunkCoord, Chunk>, pub edits: Vec<Edit> }
+impl WorldData { pub fn apply(&mut self, e: &Edit) -> SmallVec<[ChunkCoord; 8]> /* dirty */; pub fn sample(&self, p: Vec3) -> (f32, Material); pub fn mined_yield(&self, e: &Edit) -> Vec<(Material, f32 /*kg*/)>; }
+```
+- Storage is 33³ with a shared apron, so neighbouring chunks mesh without seams.
+- An edit Remove returns the mined yield: removed volume × density (dirt 1,500 kg/m³, rock 2,600, ore at 30% purity), tunable.
+- Chunk residency: keep chunks within 256 m loaded at LOD0, 512 m at LOD1 and 1,024 m at LOD2. Keep at most 3,000 chunks resident, with LRU eviction.
+
+## §6 Meshing (FATE-27)
+- Surface nets: one vertex per surface-crossing cell at the average of the edge crossings, with normals from the SDF gradient. Output is `MeshData` plus a per-vertex material id. Two dominant materials per triangle feed the render blend weights.
+- LOD: each level doubles voxel size and halves resolution (sampled from LOD0 at max). Seams between LODs are handled with skirts.
+- Jobs run on a worker pool (native rayon, web pool from 06a §9). The main thread only uploads results.
+- Budgets (tunable):
+    - Mesh one LOD0 chunk in ≤ 1.0 ms native and ≤ 2.5 ms in wasm, single core.
+    - Remesh after an edit is visible in under 50 ms.
+
+## §7 Procedural generation (FATE-28)
+- Layers:
+    1. Continent noise: fBm, 4 octaves, scale 4 km.
+    2. Mountains: ridged noise, scale 1 km, amplitude 120 m.
+    3. Rivers: flow along noise valleys, carved 3 m deep.
+    4. Biomes: from temperature and moisture noise. Phase 1 has temperate plains and rocky hills only.
+    5. Ore veins: 3D noise threshold under 4 m depth.
+    6. Ruins: a rule-placed Dead Town at the spawn region.
+- Dead Town: a road grid of asphalt strips 12 m wide, 6 to 10 prefab houses, a gas station, and 8 wrecked cars as salvage nodes.
+- Structures are prefab glTF objects made of breakable rigid pieces, not voxels.
+- Generation is deterministic from (seed, ChunkCoord) and produces identical chunks on every platform, checked by a hash test over 64 chunks.
+- Generation budget: ≤ 2 ms per chunk native.
+
+## §8 Edits and collider budget (FATE-29)
+
+```text
+pub struct ColliderBudget { pub max_rebuilds_per_frame: u32 /*2*/, pub max_ms_per_frame: f32 /*1.5*/, pub radius_m: f32 /*48*/ }
+```
+- Trimesh colliders exist only for LOD0 chunks within 48 m of any dynamic vehicle body.
+- Rebuild order:
+    1. Chunks under a wheel.
+    2. Then by distance.
+- The old collider stays live until the new one is ready, so it is swapped atomically between ticks. The swap tick is recorded, which keeps the sim deterministic.
+- Brushes for Phase 1:
+    - Shovel: a debug tool, sphere r 1 m.
+    - Explosion: sphere r 2 m, Remove.
+    - Bulldozer blade: comes later, but the API supports Blade now.
+- Moved material:
+    1. Removed volume over 0.5 m³ spawns up to 12 small "soil clump" bodies.
+    2. Once they rest for 2 s, they re-voxelise with an Add edit at their position.
+
+## §9 Renderer features (FATE-30)
+- Terrain: triplanar texturing with 2-material blend weights and stylized flat-ish albedo (texture arrays, 512² per material).
+- Instanced vehicle parts: one draw per mesh per material.
+- Cascaded shadow maps: 3 cascades, 2048², up to 150 m.
+- PBR-lite: metallic/roughness, plus sky ambient from a gradient sky.
+- Distance fog.
+- Decals for damage and dirt: deferred-style projected boxes, up to 64.
+- Particles for dust and sparks: GPU billboards, or CPU-fed on WebGL2.
+- Distance LOD for parts: LOD1 merges parts beyond 60 m.
+- Budgets (tunable): 60 fps at 1080p on an M1 in browser WebGPU, ≤ 1,500 draw calls, ≤ 1.5 M triangles.
+
+## §10 Damage and part loss (FATE-31)
+- Every part has health. Damage per contact is max(0, impulse − 1,500 N·s)·0.02 for blunt impact, and weapon damage applies directly (Phase 2).
+- A part at 0 health either:
+    - stops working (engine: torque ×0; tire: puncture, so grip ×0.4 and radius −15%), or
+    - breaks off, if its joint has a break_impulse.
+- Broken-off parts become Debris: dynamic for 20 s (tunable), then despawn into a Salvage pickup worth the part's material bill × 30%.
+- Wrecked: the frame is at 0 health, or 3 or more vital parts (engine, transmission, two wheels) are destroyed. Phase 1 respawns the player at the camp with a fresh pickup. The permanent-wreck rule lands in Phase 2 (FATE-46).
+- Panel deformation is cosmetic: vertex offsets in the shader from a per-part dent map, 8 dent slots.
+
+## §11 Cargo in the bed (FATE-32)
+- Cargo items are rigid bodies, optionally held by straps (distance joints, max 0.05 m slack) to tie-down anchors.
+- Settle-weld: weld an item with a temporary Fixed joint when its relative velocity to the bed is under 0.05 m/s and relative angular velocity is under 0.1 rad/s for 0.5 s.
+- Release the weld when either:
+    - a contact impulse on the item or bed is over 400 N·s (tunable), or
+    - bed tilt passes the item's friction angle, atan(μ), with μ 0.6 giving 31°.
+- Manifest: `Vec<CargoEntry{item_id, local_pos, local_rot, strapped}>`, always kept current. Far away, or once the vehicle is parked for more than 30 s, cargo bodies despawn into the manifest and respawn from it.
+- Test `test.cargo.offroad`: 10 crates, 2 minutes off-road at 40 km/h. Strapped crates stay in, the sleeping or welded count is ≥ 80% while cruising, and the step-time increase over an empty bed is ≤ 10%.
+
+## §12 Vehicle stats from parts (FATE-33)
+Every stat is computed from physical values and shown on a 0 to 100 scale, s = clamp(100·(x − x_min)/(x_max − x_min)). Constants are tunable and live in `data/stats.ron`.
+
+| Stat | Physical quantity x | x_min | x_max |
+| --- | --- | --- | --- |
+| Top speed | Simulated v_max from power, drag (½ρCdA v³) and gearing | 60 km/h | 300 km/h |
+| Acceleration | 1 / (0–100 km/h time) | 1/25 s | 1/3 s |
+| Handling | 0.5·norm(steer rate) + 0.3·norm(1/CoG height) + 0.2·norm(roll stiffness) | see file | see file |
+| Grip | Asphalt mu_peak × load sensitivity | 0.5 | 1.3 |
+| Traction | Mean off-road μ × diff factor (open 1.0, LSD 1.1, locking 1.2) | 0.3 | 1.1 |
+| Durability | Frame health + armour health + Σ break_impulse/1000 | 500 | 8000 |
+| Payload | Min(spring capacity, frame rating, bed volume × 800 kg/m³) | 0 kg | 20 t |
+| Efficiency | 1 / (kWh per km at 60 km/h) | 1/1.0 | 1/0.08 |
+| Resonance | Core chip energy capacity | 0 | 100 |
+
+The physical values are computed analytically in `game::stats::compute(&VehicleAssembly) -> VehicleStats`. A headless test checks Top speed and Acceleration against a simulated run, within ±8%.
+
+## §13 Asset pipeline: part-level pickup (FATE-95)
+Source: `assets/source/source_engine_vehicles.glb` (moved from `assets/`). It holds 17 textured vehicles from Sketchfab, one mesh per vehicle. The licence is under review with the owner, so treat it as prototype art only (see FATE-96).
+
+1. Run a headless Blender script `tools/blender/inventory.py` that renders a 1024px preview of each of the 17 meshes into `assets/source/previews/`, then picks the pickup-like mesh (about 5 to 6 m long, open bed).
+2. Run a headless Blender script `tools/blender/split_pickup.py`:
+    1. Re-orient to Y-up with −Z forward, and scale to real size (5.3 m long).
+    2. Separate the 4 wheels by loose parts or bounding regions, and centre each on its hub.
+    3. Separate the hood, doors, bed and bumpers where the topology allows. Otherwise keep the body as one panel part.
+    4. Generate convex hulls `COL_*` for each part with Blender's convex hull, decimated to ≤ 64 verts.
+    5. Place `ANCHOR_*` empties: wheel_fl/fr/rl/rr, susp_*, engine, trans, diff_f/r, bed, mount_bed, mount_hood, seat.
+    6. Export `assets/vehicles/pickup/pickup.glb` with textures packed, kept under 30k tris and 2k textures.
+3. Write `data/vehicles/pickup_4x4.ron` and the part RON files to match the node names.
+4. Validate with `fate-tools asset-check assets/vehicles/pickup/pickup.glb data/vehicles/pickup_4x4.ron`: every referenced node exists, hull vert counts are within limits, and anchor axes are orthonormal.
+
+The scripts are committed so any vehicle in the pack can be processed the same way later.
+
+## §14 Scavenging and inventory (FATE-34)
+- Salvage nodes are wrecks and ruins. Hold Interact for 2.5 s within 4 m to get loot from a node table, for example a wreck gives 8 to 15 scrap steel, 2 to 5 rubber, 0 to 2 copper wire and a 10% chance of glass.
+- Mining voxels yields materials via `mined_yield`.
+- Pickups are trigger sensors that are auto-collected within 3 m.
+- Local inventory: `Inventory{ materials: BTreeMap<MaterialId, u32 /*grams*/>, items: Vec<ItemInstance> }`, capped at 5 t per material in Phase 1.
+- Phase 1 saves locally to `save/slot0.ron` (native) and IndexedDB (web). It has no server; Phase 2 moves it to SpacetimeDB behind the meta interface.
+
+## §15 Workbench crafting (FATE-35)
+
+```text
+(version: 1, id: "recipe.tire.all_terrain.common", output: "tire.all_terrain", rarity: Common, station: Workbench,
+ inputs: [("mat.rubber", 6000), ("mat.scrap_steel", 1500), ("mat.polymer", 500)], time_s: 8.0, requires_pattern: false)
+```
+- Workbench UI: pick a recipe, see the inputs you own, then Craft. A crafted item goes to inventory.
+- Garage action: swap a part on the vehicle. This only happens at the workbench, within 10 m; the vehicle reassembles with the new part.
+- The item instance carries a Common fixed perk and no rolls.
+- Test: craft all-terrain tires, fit them, and the traction stat goes up.
+
+## §16 Possession (FATE-36)
+- Target: a possessable machine within 15 m and line of sight, such as an abandoned vehicle, a pump station or a turret. The target is highlighted.
+- Hold Possess for 1 s. The camera transitions over 0.6 s with a spark VFX travelling between the machines.
+- Vehicle possession: control transfers fully. Leaving the old vehicle parks it with the handbrake on.
+- Machine possession: a timed control of 20 s, cooldown 30 s. Machines expose an `Possessable` component with a `verbs` list such as "pump on" and "rotate", used by mission scripts.
+- Phase 1 scope: possessing vehicles and the pump. Turrets and drones arrive in Phase 2.
+
+## §17 Mission 1 "First Host" (FATE-37)
+Data file `data/missions/m1_first_host.ron` holds a list of beats. Each beat has a trigger, a set of objectives, and events such as cutscene, spawn, dialogue text or unlock.
+
+1. **Cutscene "Spark fall"** (25 s), timeline `data/cutscenes/m1_intro.ron`:
+    - Camera keys: a spline with fov and look-at.
+    - Event keys: the spark particle falling at t = 3 s, the impact flash at t = 9 s, and the rusted pickup headlights flickering on at t = 14 s.
+    - Subtitle keys. The cutscene can be skipped.
+2. **Wake up.** A tutorial overlay covers throttle, steer and brake. Objective: drive 50 m.
+3. **Find tires.** A waypoint marks the gas-station wreck. Scavenge 2 wrecks (salvage tutorial). A tire set (Common street) drops.
+4. **Fit tires.** A garage prompt appears; equip them (part swap tutorial, using a field toolkit allowed in this mission).
+5. **Reach the settlement site,** 1.2 km away over a dirt road and a river ford. On arrival a short 8 s cutscene shows the crystal seed.
+6. **Possession tutorial.** Possess an abandoned forklift to lift a crate onto the bed, using the Possession verb on the forklift.
+7. **Unlocks.** Settlement camp, workbench (Common crafting) and Possession. The mission is complete, and the save marks `m1_complete`.
+
+Fail and retry: if the vehicle is wrecked, respawn at the last beat checkpoint. Target completion time is 15 to 20 minutes.
+
+## §18 Input, HUD and menus (FATE-38)
+
+| Action | Keyboard and mouse | Gamepad |
+| --- | --- | --- |
+| Throttle / brake-reverse | W / S | RT / LT |
+| Steer | A / D | Left stick X |
+| Handbrake | Space | A / Cross |
+| Camera | Mouse | Right stick |
+| Interact / scavenge | E (hold) | X / Square (hold) |
+| Possess | F (hold) | Y / Triangle (hold) |
+| Shift up / down (manual) | Shift / Ctrl | RB / LB |
+| Map, Inventory, Pause | M, Tab, Esc | View, Menu (hold for map) |
+
+- Bindings are rebindable in `settings.ron`.
+- Input frames match the replay InputFrame (06a §6), so the runner can replay real play.
+- HUD: speedometer (km/h), rpm and gear, power-cell charge, a vehicle damage silhouette with per-part health colours, a compass with waypoint, an objective text block, a possession prompt and a pickup toast.
+- Menus: title, settings (graphics preset, audio, bindings), pause, inventory, workbench, garage.
+- Immediate-mode UI drawn by render, using egui with egui-wgpu.
+
+## §19 Audio (FATE-39)
+- The engine is `kira` or a small custom mixer on cpal, with a WebAudio backend on web.
+- Sounds:
+    - Engine: a granular or looped rpm-layer blend, with 4 layers (idle, low, mid, high) crossfaded by rpm and pitched by load.
+    - Tire squeal by slip.
+    - Gravel and dirt roll by surface.
+    - Impacts by impulse, in 3 tiers.
+    - Part break-off and scavenge.
+    - UI clicks.
+    - Ambient wind.
+    - Possession whoosh.
+    - Cutscene stingers.
+- Assets are free CC0 sources, recorded in CREDITS.md, stored as Ogg Vorbis in `assets/audio/`.
+- Budget: ≤ 32 voices and ≤ 1 ms per audio callback.
+
+## §20 LOD tiers in single player
+- The player's vehicle runs at tier 0 (full).
+- Other vehicles: parked or AI vehicles within 150 m are tier 1 with full parts, 150 to 600 m are tier 2 with the chassis and raycast wheels, and beyond that tier 3 is a kinematic pose only.
+- Switching tiers keeps the pose and velocities. Part health is kept in the component, never lost.
+
+## §21 Phase 1 gate (FATE-40)
+Before the owner playtests, Tiny checks that:
+
+- the slice runs end to end in browser and desktop
+- perf budgets pass
+- golden replays cover m1
+- docs are current
+
+The owner then plays Mission 1 and approves the slice as fun, or lists changes.

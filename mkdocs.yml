@@ -1,0 +1,153 @@
+site_name: Fate
+site_description: Open-world alien-vehicle game in Rust, for the browser and native.
+site_url: https://raybello.github.io/fate/
+repo_url: https://github.com/raybello/fate
+repo_name: raybello/fate
+edit_uri: edit/main/docs/
+strict: true
+
+# Generated snippets are pulled into pages with pymdownx.snippets; they are not
+# pages of their own.
+exclude_docs: |
+  reference/generated/
+
+validation:
+  omitted_files: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  anchors: warn
+  links:
+    not_found: warn
+
+theme:
+  name: material
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - navigation.footer
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+    - content.tabs.link
+    - toc.follow
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep purple
+      accent: teal
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep purple
+      accent: teal
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+
+plugins:
+  - search
+  - charts
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.snippets:
+      base_path: [docs]
+      check_paths: true
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+        - name: vegalite
+          class: vegalite
+          format: !!python/name:mkdocs_charts_plugin.fences.fence_vegalite
+
+extra_javascript:
+  - javascripts/katex.js
+  - https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.js
+  - https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/contrib/auto-render.min.js
+  - https://cdn.jsdelivr.net/npm/vega@5
+  - https://cdn.jsdelivr.net/npm/vega-lite@5
+  - https://cdn.jsdelivr.net/npm/vega-embed@6
+
+extra_css:
+  - https://cdn.jsdelivr.net/npm/katex@0.16.22/dist/katex.min.css
+
+nav:
+  - Home: index.md
+  - Design:
+      - design/index.md
+      - Architecture: design/architecture.md
+      - Physics and vehicles: design/physics-and-vehicles.md
+      - World: design/world.md
+      - Multiplayer: design/multiplayer.md
+      - Loot sandbox: design/loot-sandbox.md
+      - Story and loop: design/story-and-loop.md
+      - Risks: design/risks.md
+      - Decision log: design/decisions.md
+  - Architecture:
+      - architecture/overview.md
+      - Client and server split: architecture/client-server.md
+      - core: architecture/core.md
+      - sim: architecture/sim.md
+      - world: architecture/world.md
+      - game: architecture/game.md
+      - net: architecture/net.md
+      - render: architecture/render.md
+      - audio and ui: architecture/audio-ui.md
+      - Clients: architecture/clients.md
+      - Servers: architecture/servers.md
+      - tools: architecture/tools.md
+  - Reference:
+      - reference/README.md
+      - Items: reference/items.md
+      - Parts: reference/parts.md
+      - Perks: reference/perks.md
+      - Rarity and drop rates: reference/rarity.md
+      - Formulas:
+          - Vehicle stats: reference/formulas/stats.md
+          - Damage and falloff: reference/formulas/damage.md
+          - Health and armour: reference/formulas/health-armour.md
+  - Specs:
+      - specs/index.md
+      - Technical conventions: specs/conventions.md
+      - Phase 0: specs/phase0.md
+      - Phase 1: specs/phase1.md
+  - ADRs:
+      - adr/index.md
+      - 0000 Template: adr/0000-template.md
+      - 0001 Technical conventions: adr/0001-technical-conventions.md
+  - Guides:
+      - Building: guides/building.md
+      - Running: guides/running.md
+      - Headless runner: guides/headless-runner.md
+      - CI: guides/ci.md
+      - Assets and Blender: guides/assets-and-blender.md
+      - Contributing: guides/contributing.md
+      - Agent workflow: guides/agent-workflow.md
+      - Writing docs: guides/writing-docs.md
+  - Roadmap: roadmap.md

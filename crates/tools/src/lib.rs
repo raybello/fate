@@ -1,5 +1,6 @@
-//! Fate developer tools: the `fate-sim-run` headless runner (FATE-16) and,
-//! later, asset and credits checks.
+//! Fate developer tools: the `fate-sim-run` headless runner (FATE-16), the
+//! `fate-tools docs-gen` reference-page generator and, later, asset and
+//! credits checks.
 //!
 //! This crate is a skeleton from FATE-8.
 
@@ -7,6 +8,8 @@
 pub fn version() -> String {
     format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
 }
+
+pub mod docs_gen;
 
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

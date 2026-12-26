@@ -1,0 +1,33 @@
+# Architecture decision records
+
+An ADR records one engineering decision: the context, the options, what was
+chosen and what it costs. ADRs are numbered in order and never renumbered; a
+later ADR can supersede an earlier one.
+
+Product and design decisions go in the Plane decision log (mirrored in
+[Design › Decision log](../design/decisions.md)). Engineering decisions also
+get an ADR here, linked from their Plane decision item.
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0001](0001-technical-conventions.md) | Technical conventions | Accepted |
+| 0002 | Physics engine (FATE-15) | Planned |
+| 0003 | Web threads (FATE-18) | Planned |
+| 0004 | Large-world precision (FATE-19) | Planned |
+
+To write one, copy [the template](0000-template.md) to `NNNN-short-title.md`
+and add it to the table and to `nav` in `mkdocs.yml`.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Proposed
+  Proposed --> Accepted: lead approves
+  Proposed --> Rejected
+  Accepted --> Superseded: later ADR replaces it
+```
+
+!!! note "Numbering"
+    Spec 06a names the physics ADR `0001-physics-engine.md`. The lead
+    reassigned 0001 to the technical conventions on 2026-12-26, so the
+    physics decision is 0002. The later ADRs in 06a move up by one.
