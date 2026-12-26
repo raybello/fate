@@ -21,6 +21,10 @@
          <lastmod>2026-12-26</lastmod>
     </url>
     <url>
+         <loc>https://raybello.github.io/fate/adr/0003-web-threads/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
          <loc>https://raybello.github.io/fate/architecture/audio-ui/</loc>
          <lastmod>2026-12-26</lastmod>
     </url>
@@ -58,6 +62,10 @@
     </url>
     <url>
          <loc>https://raybello.github.io/fate/architecture/sim/</loc>
+         <lastmod>2026-12-26</lastmod>
+    </url>
+    <url>
+         <loc>https://raybello.github.io/fate/architecture/threading/</loc>
          <lastmod>2026-12-26</lastmod>
     </url>
     <url>

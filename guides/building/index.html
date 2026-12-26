@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://raybello.github.io/fate/guides/building/">
       
       
-        <link rel="prev" href="../../adr/0001-technical-conventions/">
+        <link rel="prev" href="../../adr/0003-web-threads/">
       
       
         <link rel="next" href="../running/">
@@ -812,6 +812,8 @@
       
         
       
+        
+      
     
     
     
@@ -1068,6 +1070,34 @@
     
   
     render
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/threading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Threading
   
 
     
@@ -1789,6 +1819,8 @@
       
         
       
+        
+      
     
     
     
@@ -1886,6 +1918,34 @@
     
   
     0001 Technical conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0003-web-threads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0003 Web threads and SIMD
   
 
     
@@ -2518,21 +2578,31 @@ shared toolchain in <code>~/.cargo</code>; don't install private copies per work
 </code></pre></div>
 <p>The <code>wasm-release</code> profile optimises for size (<code>opt-level = "s"</code>, full LTO).
 <code>scripts/web-build.sh</code> runs that build, then wasm-bindgen and (if installed)
-wasm-opt, into <code>dist/web</code>; see <a href="../running-web-and-native/">Running web and native</a>.
-<code>.cargo/config.toml</code> turns on SIMD128 for wasm32. Threads (<code>+atomics</code>) need
+wasm-opt, into <code>dist/web</code>; see <a href="../running-web-and-native/">Running web and native</a>.</p>
+<div class="admonition warning">
+<p class="admonition-title">wasm-bindgen CLI version</p>
+<p>The <code>wasm-bindgen</code> CLI must match the <code>wasm-bindgen</code> crate in <code>Cargo.lock</code>
+exactly: <strong>0.2.131</strong> today. One shared copy lives in <code>~/.cargo/bin</code>:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>cargo<span class="w"> </span>install<span class="w"> </span>wasm-bindgen-cli<span class="w"> </span>--version<span class="w"> </span><span class="m">0</span>.2.131<span class="w"> </span>--locked
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>wasm-bindgen<span class="w"> </span>--version<span class="w">   </span><span class="c1"># wasm-bindgen 0.2.131</span>
+</code></pre></div>
+<p><code>scripts/web-build.sh</code> refuses a mismatched CLI. When the crate pin moves,
+reinstall the shared CLI in the same PR.</p>
+</div>
+<p><code>.cargo/config.toml</code> turns on SIMD128 for wasm32. Threads (<code>+atomics</code>) need
 nightly and are decided in FATE-18.</p>
 <h2 id="checks">Checks<a class="headerlink" href="#checks" title="Permanent link">&para;</a></h2>
 <p>These are the checks CI runs (see <a href="../ci/">ci.md</a> for the full list):</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>cargo<span class="w"> </span>fmt<span class="w"> </span>--all<span class="w"> </span>--check
-<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>cargo<span class="w"> </span>clippy<span class="w"> </span>--workspace<span class="w"> </span>--all-targets<span class="w"> </span>--<span class="w"> </span>-D<span class="w"> </span>warnings
-<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--workspace
-<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>cargo<span class="w"> </span>build<span class="w"> </span>-p<span class="w"> </span>fate-client-web<span class="w"> </span>--target<span class="w"> </span>wasm32-unknown-unknown
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>cargo<span class="w"> </span>fmt<span class="w"> </span>--all<span class="w"> </span>--check
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>cargo<span class="w"> </span>clippy<span class="w"> </span>--workspace<span class="w"> </span>--all-targets<span class="w"> </span>--<span class="w"> </span>-D<span class="w"> </span>warnings
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>cargo<span class="w"> </span><span class="nb">test</span><span class="w"> </span>--workspace
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>cargo<span class="w"> </span>build<span class="w"> </span>-p<span class="w"> </span>fate-client-web<span class="w"> </span>--target<span class="w"> </span>wasm32-unknown-unknown
 </code></pre></div>
 <h2 id="docs">Docs<a class="headerlink" href="#docs" title="Permanent link">&para;</a></h2>
 <p>The docs site builds with MkDocs; see <a href="../writing-docs/">Writing docs</a>.
 Reference tables are generated from <code>data/*.ron</code>:</p>
-<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>cargo<span class="w"> </span>run<span class="w"> </span>-p<span class="w"> </span>fate-tools<span class="w"> </span>--<span class="w"> </span>docs-gen<span class="w">          </span><span class="c1"># regenerate docs/reference/generated/</span>
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>cargo<span class="w"> </span>run<span class="w"> </span>-p<span class="w"> </span>fate-tools<span class="w"> </span>--<span class="w"> </span>docs-gen<span class="w"> </span>--check<span class="w">  </span><span class="c1"># what CI runs</span>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>cargo<span class="w"> </span>run<span class="w"> </span>-p<span class="w"> </span>fate-tools<span class="w"> </span>--<span class="w"> </span>docs-gen<span class="w">          </span><span class="c1"># regenerate docs/reference/generated/</span>
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>cargo<span class="w"> </span>run<span class="w"> </span>-p<span class="w"> </span>fate-tools<span class="w"> </span>--<span class="w"> </span>docs-gen<span class="w"> </span>--check<span class="w">  </span><span class="c1"># what CI runs</span>
 </code></pre></div>
 <h2 id="disk">Disk<a class="headerlink" href="#disk" title="Permanent link">&para;</a></h2>
 <p>A full debug build of the skeleton is a few hundred MB; the budget is 3 GB.
@@ -2574,7 +2644,7 @@ Run <code>cargo clean</code> when you finish a piece of work.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../../adr/0001-technical-conventions/" class="md-footer__link md-footer__link--prev" aria-label="Previous: 0001 Technical conventions">
+          <a href="../../adr/0003-web-threads/" class="md-footer__link md-footer__link--prev" aria-label="Previous: 0003 Web threads and SIMD">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -2584,7 +2654,7 @@ Run <code>cargo clean</code> when you finish a piece of work.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                0001 Technical conventions
+                0003 Web threads and SIMD
               </div>
             </div>
           </a>

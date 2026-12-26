@@ -1,0 +1,1 @@
+{"target":"native-aarch64","threads":6,"mesh_single_ms":169.38,"mesh_pool_ms":29.33,"speedup":5.78,"simd_kernel_ms":13.57,"triangles":199134,"checksum":31230291968.000}

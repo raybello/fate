@@ -812,6 +812,8 @@
       
         
       
+        
+      
     
     
     
@@ -1068,6 +1070,34 @@
     
   
     render
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/threading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Threading
   
 
     
@@ -1973,6 +2003,8 @@
       
         
       
+        
+      
     
     
     
@@ -2070,6 +2102,34 @@
     
   
     0001 Technical conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0003-web-threads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0003 Web threads and SIMD
   
 
     
@@ -2648,6 +2708,7 @@
 <li>§7: as built in FATE-9, <code>test</code> runs on ubuntu and macos, and <code>native</code> builds client-native and both servers on ubuntu, macos and windows. <code>lint</code> also runs <code>fate-tools docs-gen --check</code>. <code>golden</code> and <code>perf</code> are skipped placeholders until FATE-16 and FATE-20.</li>
 <li>§6 (FATE-17): scenarios and the minimal physics glue live in <code>fate-game</code> (<code>crates/game/src/scenarios/</code>, <code>fate_game::physics</code>), not <code>tools/src/scenarios/</code>, so the clients can draw them; <code>fate-tools</code> re-exports both. <code>Scenario</code> is <code>Send + Sync</code>, and <code>scenarios::run_scripted</code> feeds a scenario's inputs from <code>FixedPreUpdate</code> for clients.</li>
 <li>§8 (FATE-17): <code>RenderConfig</code> holds the initial size, a backend preference (<code>Auto</code>, or <code>Gl</code> to force WebGL2), MSAA and vsync. <code>Backend</code> adds <code>Gl</code> for native OpenGL. <code>MeshData</code> lives in <code>fate-world</code> and is re-exported by <code>fate-render</code>. <code>Renderer::capture</code> reads a frame back for screenshots. The overlay is a built-in bitmap font (<code>Frame::text</code>). The dev server is <code>scripts/devserve.py</code>, serving <code>dist/web</code>. The fallback is forced with <code>?backend=webgl2</code>. See <a href="../../architecture/render/">render</a> and <a href="../../architecture/clients/">Clients</a>.</li>
+<li>§9 (FATE-18): the ADR is <code>docs/adr/0003-web-threads.md</code> (0002 is the physics engine). Decision: the main web build stays single-threaded on stable, and an optional threaded build uses the pinned <code>nightly-2026-08-21</code> with <code>-Z build-std</code>, because stable cannot enable atomics. CI builds it in a non-required <code>wasm-threads</code> job. <code>JobPool</code> is in <code>fate_core::jobs</code>. The spike is the <code>threads</code> feature of <code>fate-client-web</code> and <code>threads.html</code>, built by <code>scripts/web-build-bench.sh</code>. Result: 5.8× (Chromium) and 5.6× (Safari) on 6 workers. SIMD128 only pays off at <code>opt-level = 3</code>. See <a href="../../architecture/threading/">Threading</a>.</li>
 <li>§11: the install is <code>pipx install mkdocs</code> plus <code>pipx inject mkdocs mkdocs-material mkdocs-charts-plugin</code>, because current pipx refuses <code>mkdocs-material</code> on its own. Mermaid uses the pymdownx.superfences custom fence instead of mkdocs-mermaid2-plugin. Page 08 also adds math (arithmatex with KaTeX), Vega-Lite charts and a Reference section to the nav.</li>
 </ul>
 </details>

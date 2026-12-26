@@ -814,6 +814,8 @@
       
         
       
+        
+      
     
     
     
@@ -1083,6 +1085,34 @@
     
   
     render
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../threading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Threading
   
 
     
@@ -1804,6 +1834,8 @@
       
         
       
+        
+      
     
     
     
@@ -1901,6 +1933,34 @@
     
   
     0001 Technical conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0003-web-threads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0003 Web threads and SIMD
   
 
     
@@ -2325,7 +2385,7 @@
 <h1 id="world">world<a class="headerlink" href="#world" title="Permanent link">&para;</a></h1>
 <div class="admonition abstract">
 <p class="admonition-title">Status: mesh type only</p>
-<p><code>fate-world</code> holds <code>MeshData</code> (FATE-17), the indexed triangle mesh the renderer uploads, with builders for cuboids, spheres, cylinders and capsules and <code>MeshData::from_shape</code> for physics shapes. Terrain is filled in by Phase 1 items FATE-26 to FATE-29 (<a href="../../specs/phase1/">Phase 1 §5–§8</a>) and FATE-19 for the floating origin; terrain meshing will produce the same <code>MeshData</code>.</p>
+<p><code>fate-world</code> holds <code>MeshData</code> (FATE-17), the indexed triangle mesh the renderer uploads, with builders for cuboids, spheres, cylinders and capsules and <code>MeshData::from_shape</code> for physics shapes. FATE-18 added per-chunk SDF sampling (<code>sdf</code>: 16 m chunks, 32³ cells, a synthetic noise terrain), naive surface nets (<code>surface_nets</code>) and the threading benchmarks (<code>bench</code>); see <a href="../threading/">Threading</a>. Terrain is filled in by Phase 1 items FATE-26 to FATE-29 (<a href="../../specs/phase1/">Phase 1 §5–§8</a>) and FATE-19 for the floating origin; terrain meshing will produce the same <code>MeshData</code>.</p>
 </div>
 <p><strong>Role:</strong> chunked smooth-voxel terrain (signed distance field), meshing, procedural generation, edits, chunk streaming, colliders and the floating origin.</p>
 <p><strong>Depends on:</strong> see the <a href="../overview/#dependency-rules">dependency rules</a>.</p>

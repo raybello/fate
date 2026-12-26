@@ -814,6 +814,8 @@
       
         
       
+        
+      
     
     
     
@@ -1050,6 +1052,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#jobs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Jobs
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1186,6 +1199,34 @@
     
   
     render
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../threading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Threading
   
 
     
@@ -1907,6 +1948,8 @@
       
         
       
+        
+      
     
     
     
@@ -2004,6 +2047,34 @@
     
   
     0001 Technical conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0003-web-threads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0003 Web threads and SIMD
   
 
     
@@ -2474,6 +2545,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#jobs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Jobs
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2780,6 +2862,14 @@ release build on an M-series Mac, one frame that runs one tick measures about
 0.00007 ms, roughly 700 times under budget. The debug build measures about
 0.006 ms. The <code>empty_run_frame_is_cheap</code> test keeps a loose 1 ms guard so it
 stays reliable on shared CI runners.</p>
+<h2 id="jobs">Jobs<a class="headerlink" href="#jobs" title="Permanent link">&para;</a></h2>
+<p><code>fate_core::jobs</code> (FATE-18) is the one way game code reaches other threads:
+<code>JobPool::global().spawn(job) -&gt; JobHandle&lt;T&gt;</code> and
+<code>JobPool::global().map(items, f)</code> (results in input order). Natively it runs
+on rayon. In the threaded browser build it runs on rayon over web workers. In
+the single-threaded browser build jobs run inline. Jobs stay outside the
+fixed-step sim, so they cannot affect determinism. See
+<a href="../threading/">Threading</a>.</p>
 
 
 

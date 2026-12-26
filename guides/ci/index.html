@@ -812,6 +812,8 @@
       
         
       
+        
+      
     
     
     
@@ -1068,6 +1070,34 @@
     
   
     render
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../architecture/threading/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Threading
   
 
     
@@ -1789,6 +1819,8 @@
       
         
       
+        
+      
     
     
     
@@ -1886,6 +1918,34 @@
     
   
     0001 Technical conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../adr/0003-web-threads/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0003 Web threads and SIMD
   
 
     
@@ -2536,6 +2596,7 @@ older run.</p>
   setup --&gt; native["native&lt;br/&gt;ubuntu, windows;&lt;br/&gt;macos builds + tests"]
   wasm --&gt; size["wasm-size.sh&lt;br/&gt;gzip size in summary"]
   wasm --&gt; art[("artefact&lt;br/&gt;fate-client-web, 7 days")]
+  setup --&gt; wt["wasm-threads (optional)&lt;br/&gt;nightly build-std"]
   setup --&gt; pbench["physics-bench&lt;br/&gt;linux + wasm32 hashes"]
   pbench --&gt; part[("artefact&lt;br/&gt;physics-bench, 30 days")]
   golden["golden&lt;br/&gt;replay tests/golden, diff hashes"]
@@ -2580,6 +2641,11 @@ older run.</p>
 <td><code>golden</code></td>
 <td>ubuntu</td>
 <td>Builds <code>fate-sim-run</code> (release) and runs <code>scripts/ci/golden.sh</code>: replays every <code>tests/golden/*.fatereplay</code> and diffs its <code>.hashes</code>. A mismatch fails with the first diverging tick and a note that owner review is needed</td>
+</tr>
+<tr>
+<td><code>wasm-threads</code></td>
+<td>ubuntu</td>
+<td>Optional, not required (ADR 0003). Installs the pinned <code>nightly-2026-08-21</code> with <code>rust-src</code>, runs <code>scripts/web-build-bench.sh</code> (the four threads/SIMD spike variants, the threaded ones with <code>-Z build-std</code>), checks the threaded module carries the wasm-bindgen-rayon pool, and uploads <code>dist/web</code> as <code>fate-threads-spike</code> (7 days)</td>
 </tr>
 <tr>
 <td><code>perf</code></td>
