@@ -1,0 +1,417 @@
+//! `fate-tools perf-check`: compares a run report (and wasm and docs
+//! measurements) against `perf-budgets.toml`, prints a table and fails on a
+//! breach. See `docs/guides/ci.md`, "Performance budgets".
+
+use std::fmt::Write as _;
+
+use serde::{Deserialize, Serialize};
+
+/// Errors reading budgets or reports.
+#[derive(Debug, thiserror::Error)]
+pub enum PerfError {
+    /// The budgets file did not parse or lacks a key.
+    #[error("perf-budgets.toml: {0}")]
+    Budgets(String),
+    /// The report did not parse.
+    #[error("report: {0}")]
+    Report(String),
+}
+
+/// The run report fields perf-check reads (a subset of `runner::Report`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct RunReport {
+    /// Scenario id.
+    pub scenario: String,
+    /// Ticks run.
+    pub ticks: u32,
+    /// 99th percentile step time, ms.
+    pub p99_ms: f64,
+    /// Peak RSS, MB.
+    pub rss_mb: Option<f64>,
+    /// Commit.
+    #[serde(default)]
+    pub git_sha: String,
+    /// `os-arch`.
+    #[serde(default)]
+    pub platform: String,
+}
+
+/// Parsed budgets.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Budgets {
+    /// A budget fails only above `budget × (1 + fail_over_pct/100)`.
+    pub fail_over_pct: f64,
+    /// Warn when worse than the baseline by more than this percentage.
+    pub warn_regression_pct: f64,
+    table: toml::Table,
+}
+
+fn num(v: &toml::Value) -> Option<f64> {
+    v.as_float().or_else(|| v.as_integer().map(|i| i as f64))
+}
+
+impl Budgets {
+    /// Parses `perf-budgets.toml` text.
+    pub fn parse(text: &str) -> Result<Self, PerfError> {
+        let table: toml::Table = text
+            .parse()
+            .map_err(|e: toml::de::Error| PerfError::Budgets(e.to_string()))?;
+        let mut b = Self {
+            fail_over_pct: 15.0,
+            warn_regression_pct: 10.0,
+            table,
+        };
+        if let Some(v) = b.get("tolerance", "fail_over_pct") {
+            b.fail_over_pct = v;
+        }
+        if let Some(v) = b.get("tolerance", "warn_regression_pct") {
+            b.warn_regression_pct = v;
+        }
+        Ok(b)
+    }
+
+    /// A numeric budget `[section] key`, ignoring `enforce`.
+    pub fn get(&self, section: &str, key: &str) -> Option<f64> {
+        self.budget(section, key).map(|b| b.0)
+    }
+
+    /// A budget and whether it is enforced. The value is either a number
+    /// (enforced) or an inline table `{ value = N, enforce = bool }`, where
+    /// `enforce` defaults to true.
+    pub fn budget(&self, section: &str, key: &str) -> Option<(f64, bool)> {
+        let v = self.table.get(section)?.as_table()?.get(key)?;
+        match v.as_table() {
+            Some(t) => {
+                let value = t.get("value").and_then(num)?;
+                let enforce = t
+                    .get("enforce")
+                    .and_then(toml::Value::as_bool)
+                    .unwrap_or(true);
+                Some((value, enforce))
+            }
+            None => num(v).map(|n| (n, true)),
+        }
+    }
+
+    /// The p99 budget key for a scenario: `bench.vehicles30` →
+    /// `bench_vehicles30_p99_ms`.
+    pub fn sim_key(scenario: &str) -> String {
+        format!("{}_p99_ms", scenario.replace(['.', '-'], "_"))
+    }
+}
+
+/// One checked metric.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Metric {
+    /// Stable id, for example `sim.smoke_pickup1_p99_ms`.
+    pub id: String,
+    /// Human label.
+    pub label: String,
+    /// Unit.
+    pub unit: String,
+    /// Measured value.
+    pub value: f64,
+    /// Budget.
+    pub budget: f64,
+    /// Whether a breach fails the job. A non-enforced breach only warns.
+    #[serde(default = "enforced")]
+    pub enforce: bool,
+}
+
+fn enforced() -> bool {
+    true
+}
+
+/// Verdict for one metric.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// At or under budget.
+    Ok,
+    /// Over budget but within the noise tolerance.
+    WithinTolerance,
+    /// Over budget by more than the tolerance.
+    Fail,
+}
+
+impl Metric {
+    /// Value as a percentage of budget.
+    pub fn pct_of_budget(&self) -> f64 {
+        100.0 * self.value / self.budget
+    }
+    /// The verdict under a tolerance.
+    pub fn verdict(&self, fail_over_pct: f64) -> Verdict {
+        if self.value <= self.budget {
+            Verdict::Ok
+        } else if self.value <= self.budget * (1.0 + fail_over_pct / 100.0) {
+            Verdict::WithinTolerance
+        } else {
+            Verdict::Fail
+        }
+    }
+}
+
+/// The stored result of one perf-check: kept as a CI artefact on main and used
+/// as the next run's baseline.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PerfResult {
+    /// Commit measured.
+    pub git_sha: String,
+    /// `os-arch` of the runner.
+    pub platform: String,
+    /// Scenario used for the step-time budget.
+    pub scenario: String,
+    /// Every metric checked.
+    pub metrics: Vec<Metric>,
+}
+
+/// Extra measurements from outside the run report.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Extra {
+    /// gzip -9 size of the wasm, MB.
+    pub wasm_gz_mb: Option<f64>,
+    /// `mkdocs build --strict` wall time, s.
+    pub docs_build_s: Option<f64>,
+}
+
+/// Collects every metric that has both a measurement and a budget.
+pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResult, PerfError> {
+    let key = Budgets::sim_key(&report.scenario);
+    let (sim_budget, sim_enforce) = b.budget("sim", &key).ok_or_else(|| {
+        PerfError::Budgets(format!("no [sim] {key} for scenario {}", report.scenario))
+    })?;
+    let mut metrics = vec![Metric {
+        id: format!("sim.{key}"),
+        label: format!("{} p99 step ({} ticks)", report.scenario, report.ticks),
+        unit: "ms".into(),
+        value: report.p99_ms,
+        budget: sim_budget,
+        enforce: sim_enforce,
+    }];
+    let mut push =
+        |id: &str, label: &str, unit: &str, value: Option<f64>, section: &str, k: &str| {
+            if let (Some(value), Some((budget, enforce))) = (value, b.budget(section, k)) {
+                metrics.push(Metric {
+                    id: id.into(),
+                    label: label.into(),
+                    unit: unit.into(),
+                    value,
+                    budget,
+                    enforce,
+                });
+            }
+        };
+    push(
+        "web.wasm_gz_mb",
+        "client-web wasm (gzip)",
+        "MB",
+        extra.wasm_gz_mb,
+        "web",
+        "wasm_gz_mb",
+    );
+    push(
+        "mem.runner_rss_mb",
+        "runner peak RSS",
+        "MB",
+        report.rss_mb,
+        "mem",
+        "runner_rss_mb",
+    );
+    push(
+        "docs.build_s",
+        "mkdocs build --strict",
+        "s",
+        extra.docs_build_s,
+        "docs",
+        "build_s",
+    );
+    Ok(PerfResult {
+        git_sha: report.git_sha.clone(),
+        platform: report.platform.clone(),
+        scenario: report.scenario.clone(),
+        metrics,
+    })
+}
+
+/// Outcome of a check: the Markdown table, warning lines and whether it failed.
+#[derive(Debug, Clone)]
+pub struct Outcome {
+    /// Markdown table for the job summary and stdout.
+    pub table: String,
+    /// GitHub annotation lines (`::warning::` / `::error::`).
+    pub annotations: Vec<String>,
+    /// True if any metric failed.
+    pub failed: bool,
+}
+
+/// Checks a result against its budgets and an optional baseline.
+pub fn check(result: &PerfResult, b: &Budgets, baseline: Option<&PerfResult>) -> Outcome {
+    let mut table = format!(
+        "### Performance budgets\n\nTolerance: fail above budget + {}%. Warn on a regression of more than {}% against main ({}).\n\n| Metric | Value | Budget | % of budget | vs main | Status |\n| --- | --- | --- | --- | --- | --- |\n",
+        b.fail_over_pct,
+        b.warn_regression_pct,
+        baseline.map_or("no baseline yet".to_string(), |r| r
+            .git_sha
+            .chars()
+            .take(12)
+            .collect()),
+    );
+    let mut annotations = Vec::new();
+    let mut failed = false;
+    for m in &result.metrics {
+        let base = baseline.and_then(|r| r.metrics.iter().find(|x| x.id == m.id));
+        let delta = base
+            .filter(|x| x.value > 0.0)
+            .map(|x| 100.0 * (m.value - x.value) / x.value);
+        let verdict = m.verdict(b.fail_over_pct);
+        let status = match (verdict, m.enforce) {
+            (Verdict::Ok, true) => "✅ ok",
+            (Verdict::Ok, false) => "✅ ok (not enforced)",
+            (Verdict::WithinTolerance, true) => "⚠️ over, within tolerance",
+            (Verdict::WithinTolerance, false) => "⚠️ over (not enforced)",
+            (Verdict::Fail, true) => "❌ over budget",
+            (Verdict::Fail, false) => "⚠️ over budget (not enforced)",
+        };
+        if verdict == Verdict::Fail {
+            if m.enforce {
+                failed = true;
+                annotations.push(format!(
+                    "::error::Perf budget exceeded: {} = {:.3} {} (budget {} {}, +{}% tolerance)",
+                    m.label, m.value, m.unit, m.budget, m.unit, b.fail_over_pct
+                ));
+            } else {
+                annotations.push(format!(
+                    "::warning::Perf budget exceeded but not enforced: {} = {:.3} {} (budget {} {}). See the comment in perf-budgets.toml.",
+                    m.label, m.value, m.unit, m.budget, m.unit
+                ));
+            }
+        }
+        if let Some(d) = delta.filter(|d| *d > b.warn_regression_pct) {
+            annotations.push(format!(
+                "::warning::Perf regression: {} is {:.1}% worse than main ({:.3} → {:.3} {})",
+                m.label,
+                d,
+                base.map_or(0.0, |x| x.value),
+                m.value,
+                m.unit
+            ));
+        }
+        let _ = writeln!(
+            table,
+            "| {} | {:.3} {} | {} {} | {:.1}% | {} | {} |",
+            m.label,
+            m.value,
+            m.unit,
+            m.budget,
+            m.unit,
+            m.pct_of_budget(),
+            delta.map_or("—".to_string(), |d| format!("{d:+.1}%")),
+            status
+        );
+    }
+    Outcome {
+        table,
+        annotations,
+        failed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BUDGETS: &str = include_str!("../../../perf-budgets.toml");
+
+    fn report(scenario: &str, p99: f64, rss: f64) -> RunReport {
+        RunReport {
+            scenario: scenario.into(),
+            ticks: 600,
+            p99_ms: p99,
+            rss_mb: Some(rss),
+            git_sha: "abc".into(),
+            platform: "linux-x86_64".into(),
+        }
+    }
+
+    #[test]
+    fn repo_budgets_parse_with_the_spec_values() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        assert_eq!(b.get("sim", "bench_vehicles30_p99_ms"), Some(8.0));
+        assert_eq!(b.get("web", "wasm_gz_mb"), Some(20.0));
+        assert_eq!(b.get("mem", "runner_rss_mb"), Some(1024.0));
+        assert_eq!(b.get("docs", "build_s"), Some(60.0));
+        assert_eq!((b.fail_over_pct, b.warn_regression_pct), (15.0, 10.0));
+    }
+
+    #[test]
+    fn verdicts_respect_the_tolerance() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        let extra = Extra {
+            wasm_gz_mb: Some(0.01),
+            docs_build_s: Some(1.0),
+        };
+        let ok = collect(&report("smoke.pickup1", 0.1, 20.0), extra, &b).unwrap();
+        assert!(!check(&ok, &b, None).failed);
+        assert_eq!(ok.metrics.len(), 4);
+        let close = collect(&report("smoke.pickup1", 2.2, 20.0), extra, &b).unwrap();
+        assert_eq!(close.metrics[0].verdict(15.0), Verdict::WithinTolerance);
+        assert!(!check(&close, &b, None).failed);
+        // A 5 ms stall per tick blows the 2 ms stand-in budget.
+        let slow = collect(&report("smoke.pickup1", 5.1, 20.0), extra, &b).unwrap();
+        let out = check(&slow, &b, None);
+        assert!(out.failed);
+        assert!(out.annotations[0].starts_with("::error::"));
+    }
+
+    #[test]
+    fn regressions_against_baseline_warn() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        let base = collect(&report("smoke.pickup1", 0.10, 20.0), Extra::default(), &b).unwrap();
+        let now = collect(&report("smoke.pickup1", 0.12, 20.5), Extra::default(), &b).unwrap();
+        let out = check(&now, &b, Some(&base));
+        assert!(!out.failed);
+        assert_eq!(out.annotations.len(), 1, "{:?}", out.annotations);
+        assert!(out.annotations[0].contains("20.0% worse"));
+        assert!(out.table.contains("+20.0%"));
+    }
+
+    #[test]
+    fn non_enforced_budgets_warn_but_never_fail() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        assert_eq!(
+            b.budget("sim", "bench_vehicles30_p99_ms"),
+            Some((8.0, false))
+        );
+        assert_eq!(b.budget("sim", "smoke_pickup1_p99_ms"), Some((2.0, true)));
+        // FATE-13's measured p99 on CI Linux.
+        let r = collect(
+            &report("bench.vehicles30", 13.4, 300.0),
+            Extra::default(),
+            &b,
+        )
+        .unwrap();
+        assert!(!r.metrics[0].enforce);
+        let out = check(&r, &b, None);
+        assert!(!out.failed, "a non-enforced budget must not fail");
+        assert!(out.annotations[0].starts_with("::warning::Perf budget exceeded but not enforced"));
+        assert!(out.table.contains("not enforced"));
+    }
+
+    #[test]
+    fn enforce_defaults_to_true_in_inline_tables() {
+        let b = Budgets::parse("[sim]\nx_p99_ms = { value = 1.0 }\n").unwrap();
+        assert_eq!(b.budget("sim", "x_p99_ms"), Some((1.0, true)));
+        let legacy: Metric =
+            serde_json::from_str(r#"{"id":"a","label":"a","unit":"ms","value":1.0,"budget":2.0}"#)
+                .unwrap();
+        assert!(
+            legacy.enforce,
+            "old baselines without the field count as enforced"
+        );
+    }
+
+    #[test]
+    fn unknown_scenario_needs_a_budget() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        assert!(collect(&report("smoke.nothing", 0.1, 1.0), Extra::default(), &b).is_err());
+    }
+}

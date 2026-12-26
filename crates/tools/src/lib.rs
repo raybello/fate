@@ -9,6 +9,7 @@ pub fn version() -> String {
 }
 
 pub mod docs_gen;
+pub mod perf;
 pub mod physics;
 pub mod replay;
 pub mod runner;

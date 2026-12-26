@@ -36,11 +36,12 @@ jobs:
         run: cargo run -p fate-tools -- docs-gen --check
 
   test:
+    # macOS tests run inside `native (macos-latest)` to halve macOS runner use.
     name: test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -100,6 +101,9 @@ jobs:
           cache-key: native
       - name: Build client and servers
         run: cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world
+      - name: cargo test (macOS, folded in from the test job)
+        if: matrix.os == 'macos-latest'
+        run: cargo test --workspace
 
   golden:
     name: golden
@@ -116,8 +120,64 @@ jobs:
 
   perf:
     name: perf
-    # Placeholder: enabled by FATE-20 with perf-budgets.toml.
-    if: false
+    needs: wasm
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NO_MKDOCS_2_WARNING: "1"
     steps:
-      - run: echo "perf budgets arrive in FATE-20"
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: perf
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: docs/requirements.txt
+      - run: pip install -r docs/requirements.txt
+      - name: Build fate-sim-run and fate-tools (release)
+        run: cargo build --release -p fate-tools
+      - uses: actions/download-artifact@v4
+        with:
+          name: fate-client-web
+          path: dist/web
+      - name: Baseline from main's last successful run
+        continue-on-error: true
+        run: |
+          run=$(gh run list -R "$GITHUB_REPOSITORY" -w CI -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
+          if [ -n "$run" ]; then
+            gh run download "$run" -R "$GITHUB_REPOSITORY" -n perf-result -D baseline || echo "no perf-result artefact in run $run"
+          fi
+      - name: Run the benchmark scenario
+        run: |
+          # TODO(FATE-13): bench.vehicles30 is picked up automatically once registered.
+          if target/release/fate-sim-run --list | grep -q '^bench.vehicles30 '; then s=bench.vehicles30; else s=smoke.pickup1; fi
+          echo "scenario: $s"
+          target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report.json
+          cat report.json
+      - name: Time the docs build
+        id: docs
+        run: |
+          start=$(date +%s.%N)
+          mkdocs build --strict -q
+          echo "seconds=$(echo "$(date +%s.%N) - $start" | bc)" >> "$GITHUB_OUTPUT"
+      - name: Check budgets
+        run: |
+          target/release/fate-tools perf-check report.json perf-budgets.toml \
+            --wasm dist/web/fate_client_web_bg.wasm \
+            --docs-build-s "${{ steps.docs.outputs.seconds }}" \
+            --baseline baseline/perf-result.json \
+            --out perf-result.json
+      - name: Store result (history on main, 90 days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-result
+          path: |
+            perf-result.json
+            report.json
+          retention-days: 90

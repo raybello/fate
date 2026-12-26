@@ -227,6 +227,28 @@ pub struct Report {
     pub git_sha: String,
 }
 
+/// Peak resident memory of this process in MB. On Linux this is `VmHWM`
+/// from `/proc/self/status`. Elsewhere it falls back to the current RSS from
+/// `ps`, which is a lower bound. `None` if neither works.
+pub fn peak_rss_mb() -> Option<f64> {
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        let kb = status
+            .lines()
+            .find(|l| l.starts_with("VmHWM:"))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse::<f64>().ok());
+        if let Some(kb) = kb {
+            return Some(kb / 1024.0);
+        }
+    }
+    let out = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .ok()?;
+    let kb: f64 = String::from_utf8(out.stdout).ok()?.trim().parse().ok()?;
+    Some(kb / 1024.0)
+}
+
 /// Nearest-rank percentile of unsorted samples; 0 when empty.
 pub fn percentile(samples: &[f64], p: f64) -> f64 {
     if samples.is_empty() {
@@ -256,7 +278,7 @@ impl Report {
             } else {
                 f64::INFINITY
             },
-            rss_mb: None,
+            rss_mb: peak_rss_mb(),
             hashes_ok: check.map(|d| d.is_none()),
             first_divergence_tick: check.flatten(),
             final_hash: format!("{:016x}", out.final_hash),
@@ -274,7 +296,7 @@ impl Report {
             (Some(false), None) => "DIVERGED".to_string(),
         };
         format!(
-            "scenario   {}\nseed       {}\nticks      {} ({:.1} s simulated)\nstep ms    p50 {:.3}  p95 {:.3}  p99 {:.3}  max {:.3}\nspeed      {:.0}x real time ({:.2} s wall)\nfinal hash {}\nhashes     {}\nplatform   {} @ {}\n",
+            "scenario   {}\nseed       {}\nticks      {} ({:.1} s simulated)\nstep ms    p50 {:.3}  p95 {:.3}  p99 {:.3}  max {:.3}\nspeed      {:.0}x real time ({:.2} s wall)\nmemory     {}\nfinal hash {}\nhashes     {}\nplatform   {} @ {}\n",
             self.scenario,
             self.seed,
             self.ticks,
@@ -285,6 +307,9 @@ impl Report {
             self.max_ms,
             self.speed_x,
             self.wall_s,
+            self.rss_mb.map_or("not measured".to_string(), |m| format!(
+                "{m:.1} MB peak RSS"
+            )),
             self.final_hash,
             check,
             self.platform,
