@@ -294,8 +294,18 @@ pub fn spawn_vehicle(
     lib: &PartLibrary,
     at: Isometry,
 ) -> Result<Entity, VehicleError> {
+    spawn_vehicle_in(&mut app.world, def, lib, at)
+}
+
+/// [`spawn_vehicle`] on a bare world (exclusive systems, the garage).
+pub fn spawn_vehicle_in(
+    world: &mut World,
+    def: &VehicleDef,
+    lib: &PartLibrary,
+    at: Isometry,
+) -> Result<Entity, VehicleError> {
     let assembly = {
-        let mut p = app.world.resource_mut::<Physics>();
+        let mut p = world.resource_mut::<Physics>();
         vehicle::assemble(&mut p.world, def, lib, at)?
     };
     let mut anti_roll = Vec::new();
@@ -348,8 +358,7 @@ pub fn spawn_vehicle(
         let s = Drivetrain::new(&d);
         (d, s)
     });
-    let v = app
-        .world
+    let v = world
         .spawn((
             Vehicle { id: def.id.clone() },
             VehicleController::default(),
@@ -358,13 +367,13 @@ pub fn spawn_vehicle(
         .id();
     let mut parts = Vec::with_capacity(assembly.parts.len());
     for (i, part) in assembly.parts.iter().enumerate() {
-        let e = physics::track(
-            app,
+        let e = physics::track_in(
+            world,
             part.body,
             BodyKind::Dynamic,
             part.render_shapes.clone(),
         );
-        app.world.entity_mut(e).insert((
+        world.entity_mut(e).insert((
             PartOf(v),
             PartHealth {
                 current: part.health,
@@ -377,8 +386,8 @@ pub fn spawn_vehicle(
         ));
         parts.push(e);
     }
-    app.world.init_resource::<Vehicles>();
-    app.world.resource_mut::<Vehicles>().0.push(VehicleEntry {
+    world.init_resource::<Vehicles>();
+    world.resource_mut::<Vehicles>().0.push(VehicleEntry {
         entity: v,
         assembly,
         parts,

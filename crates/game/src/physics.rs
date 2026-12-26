@@ -69,12 +69,22 @@ pub fn track(
     kind: BodyKind,
     shapes: Vec<(Shape, Isometry)>,
 ) -> Entity {
-    let s = app.world.resource::<Physics>().world.body_state(body);
+    track_in(&mut app.world, body, kind, shapes)
+}
+
+/// [`track`] on a bare world (exclusive systems).
+pub fn track_in(
+    world: &mut World,
+    body: BodyHandle,
+    kind: BodyKind,
+    shapes: Vec<(Shape, Isometry)>,
+) -> Entity {
+    let s = world.resource::<Physics>().world.body_state(body);
     let t = Transform {
         pos: s.pos,
         rot: s.rot,
     };
-    app.world
+    world
         .spawn((
             SimBody(body),
             BodyShapes { shapes, kind },

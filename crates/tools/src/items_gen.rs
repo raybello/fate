@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use fate_game::craft::{CraftRules, Recipe};
 use fate_game::items::{MaterialDefs, ScavengeRules};
 use fate_game::loot::{LootEntry, LootTable};
 
@@ -210,7 +211,81 @@ pub fn render_rules(r: &ScavengeRules) -> GeneratedFile {
     }
 }
 
-/// Generates every FATE-34 reference file from the data under `root`.
+/// Renders the recipe table, the crafting rules and a chart of each
+/// recipe's material bill (FATE-35).
+pub fn render_recipes(recipes: &[(String, Recipe)], rules: &CraftRules) -> Vec<GeneratedFile> {
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/recipes/*.ron, data/crafting.ron -->\n\n");
+    t.push_str("| Recipe | Makes | Station | Inputs | Time | Repair at 0 % health, per item |\n| --- | --- | --- | --- | --- | --- |\n");
+    for (_, r) in recipes {
+        let inputs: Vec<String> = r
+            .inputs
+            .iter()
+            .map(|(m, g)| format!("{} `{m}`", kg(f64::from(*g)) + " kg"))
+            .collect();
+        let repair: Vec<String> = r
+            .inputs
+            .iter()
+            .map(|(m, g)| {
+                let full = f64::from(*g) * f64::from(rules.repair_fraction) / f64::from(r.count);
+                format!("{:.0} g `{m}`", full)
+            })
+            .collect();
+        let _ = writeln!(
+            t,
+            "| `{}` | {} × `{}` ({:?}) | {:?} | {} | {} s | {} |",
+            r.id,
+            r.count,
+            r.output,
+            r.rarity,
+            r.station,
+            inputs.join(", "),
+            r.time_s,
+            repair.join(", ")
+        );
+    }
+    let _ = writeln!(
+        t,
+        "\n| Rule | Value |\n| --- | --- |\n| Workbench radius | {} m |\n| Repair fraction of the material bill | {:.0} % |",
+        rules.workbench_radius_m,
+        rules.repair_fraction * 100.0
+    );
+
+    let mut c = String::from(BANNER);
+    c.push_str("<!-- Source: data/recipes/*.ron -->\n\n");
+    c.push_str(
+        "```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
+    );
+    c.push_str("  \"description\": \"Material bill per craft, kg\",\n");
+    c.push_str("  \"width\": \"container\",\n  \"height\": 200,\n  \"data\": {\"values\": [\n");
+    let mut rows = Vec::new();
+    for (_, r) in recipes {
+        for (m, g) in &r.inputs {
+            rows.push(format!(
+                "    {{\"recipe\": \"{}\", \"material\": \"{m}\", \"kg\": {:.3}}}",
+                r.output,
+                f64::from(*g) / 1000.0
+            ));
+        }
+    }
+    c.push_str(&rows.join(",\n"));
+    c.push_str("\n  ]},\n  \"mark\": {\"type\": \"bar\", \"tooltip\": true},\n  \"encoding\": {\n");
+    c.push_str("    \"y\": {\"field\": \"recipe\", \"type\": \"nominal\", \"title\": null},\n");
+    c.push_str("    \"x\": {\"field\": \"kg\", \"type\": \"quantitative\", \"stack\": \"zero\", \"title\": \"kg per craft\"},\n");
+    c.push_str("    \"color\": {\"field\": \"material\", \"type\": \"nominal\", \"title\": \"Material\"}\n  }\n}\n```\n");
+    vec![
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/recipes.md"),
+            contents: t,
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/recipes-chart.md"),
+            contents: c,
+        },
+    ]
+}
+
+/// Generates every FATE-34 and FATE-35 reference file from the data under `root`.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let rel = "data/materials_items.ron";
     let defs = MaterialDefs::parse(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?;
@@ -236,5 +311,26 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let rules = ScavengeRules::parse(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?;
     let mut out = vec![render_materials(&defs), render_rules(&rules)];
     out.extend(render_loot(&defs, &tables));
+
+    let dir = root.join("data/recipes");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map_err(|source| DocsGenError::Io {
+            path: dir.clone(),
+            source,
+        })?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".ron"))
+        .collect();
+    names.sort();
+    let mut recipes = Vec::new();
+    for n in names {
+        let rel = format!("data/recipes/{n}");
+        let r = Recipe::parse(&read(root, &rel)?, &defs).map_err(|e| err(&root.join(&rel), e))?;
+        recipes.push((rel, r));
+    }
+    let rel = "data/crafting.ron";
+    let crules = CraftRules::parse(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?;
+    out.extend(render_recipes(&recipes, &crules));
     Ok(out)
 }

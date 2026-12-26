@@ -1,0 +1,9 @@
+// Workbench and garage rules (FATE-35, spec 06b §15). Every number is tunable.
+(
+    version: 1,
+    // Crafting and part swaps happen within this distance of a workbench.
+    workbench_radius_m: 10.0,
+    // Repair cost: this fraction of the part's material bill (its recipe's
+    // inputs, per item), times the missing health fraction.
+    repair_fraction: 0.3,
+)

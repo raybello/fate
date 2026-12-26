@@ -27,6 +27,7 @@ pub const PARTS: &[(&str, &str)] = files![
     "data/parts/frame_pickup_art.ron",
     "data/parts/hub_knuckle.ron",
     "data/parts/mount_heavy_bed.ron",
+    "data/parts/panel_armour_sheet.ron",
     "data/parts/panel_door.ron",
     "data/parts/panel_fender.ron",
     "data/parts/panel_hood.ron",

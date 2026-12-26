@@ -11,6 +11,7 @@ use fate_core::{App, CurrentInputs, FixedPreUpdate, InputFrame, Tick};
 
 mod assembly;
 mod cargo_tests;
+mod craft_fit;
 mod dig_drive;
 mod drop;
 mod longdrive;
@@ -21,6 +22,7 @@ mod vehicles30;
 
 pub use assembly::{AssemblyProbe, SETTLE_TICK, SmokePickupArt, TestAssembly};
 pub use cargo_tests::{CargoProbe, CargoTest, CargoTestKind, load_plan, offroad_height};
+pub use craft_fit::{CraftFit, CraftProbe, WHEELS, starting_inventory, street_pickup};
 pub use dig_drive::{DigDrive, DigProbe};
 pub use drop::SmokeDrop;
 pub use longdrive::{LongDrive, LongDriveCar, LongDriveProbe};
@@ -56,7 +58,7 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 28] = [
+    let all: [Factory; 29] = [
         || Box::new(SmokeDrop),
         || Box::new(SmokePickup1::default()),
         || Box::new(BenchVehicles30::default()),
@@ -85,6 +87,7 @@ pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
         || Box::new(CargoTest(CargoTestKind::Tilt)),
         || Box::new(CargoTest(CargoTestKind::Stow)),
         || Box::new(TestScavenge),
+        || Box::new(CraftFit),
     ];
     all.iter()
         .map(|f| {
