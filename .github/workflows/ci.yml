@@ -190,8 +190,7 @@ jobs:
           fi
       - name: Run the benchmark scenario
         run: |
-          # TODO(FATE-13): bench.vehicles30 is picked up automatically once registered.
-          if target/release/fate-sim-run --list | grep -q '^bench.vehicles30 '; then s=bench.vehicles30; else s=smoke.pickup1; fi
+          s=bench.vehicles30
           echo "scenario: $s"
           target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report.json
           cat report.json
