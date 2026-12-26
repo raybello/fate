@@ -4,8 +4,8 @@
 - **Audited:** 2026-12-26, against `main` at `69bee8a` (PR 14, the last Phase 0 merge)
 - **Auditor:** worker for Tiny (lead). Tiny verifies and closes the gate.
 
-!!! warning "Result: 8 of 10 criteria pass, 1 failed at audit time and is fixed by this PR, 1 is Tiny's post-merge check"
-    - **Failed at audit time: the MkDocs site was not live.** `https://raybello.github.io/fate/` served a Jekyll render of the first commit's README, and every docs page returned 404. GitHub Pages is set to deploy from Actions (`build_type: workflow`), but `docs.yml` pushed to a `gh-pages` branch with `mkdocs gh-deploy`, and Pages never read that branch. This PR switches the deploy job to `actions/upload-pages-artifact` plus `actions/deploy-pages`. The criterion passes only once the post-merge `Docs` run deploys and the live site matches `main`; re-check it then.
+!!! success "Result: 9 of 10 criteria pass; criterion 8 failed at audit time and passes after the fix; 1 is Tiny's cleanup check"
+    - **Criterion 8 failed at audit time: the MkDocs site was not live.** `https://raybello.github.io/fate/` served a Jekyll render of the first commit's README, and every docs page returned 404. GitHub Pages is set to deploy from Actions (`build_type: workflow`), but `docs.yml` pushed to a `gh-pages` branch with `mkdocs gh-deploy`, and Pages never read that branch. PR 15 switched the deploy job to `actions/upload-pages-artifact` plus `actions/deploy-pages`. The first deploy from `main` ([Docs run 51954997496](https://github.com/raybello/fate/actions/runs/51954997496), `62ba706`) put the site live, and its 54 pages match a build of `main`. The post-merge check found two rendering faults, fixed in the follow-up PR: this page's Mermaid timeline did not parse (the `:` in `08:14` is the timeline's period separator), and one KaTeX block on the benchmark page failed on `·` inside `\text{}`.
     - **Pending: the worktree and artefact cleanup** is Tiny's check after the last worker finishes.
 
 ## Checklist
@@ -19,7 +19,7 @@
 | 5 | Large-world precision decided, ADR merged (FATE-19) | [ADR 0004](../adr/0004-large-world-precision.md): f32 with a floating origin. Over 20 km, last-km joint error is 0.82 mm with it and 1.98 mm without (Accepted, PR 14) | ✅ pass |
 | 6 | Headless runner and golden replays run in CI (FATE-16) | The required `golden` job replays 4 golden files (`smoke_drop`, `smoke_pickup1`, `bench_vehicles30`, `test_longdrive`) with `fate-sim-run`: [green on main](https://github.com/raybello/fate/actions/runs/51952767409/job/160628145569) ([runner guide](../guides/headless-runner.md)) | ✅ pass |
 | 7 | Perf budgets enforced in CI (FATE-20) | `perf` is a required check on main. Budgets: bench p99 8 ms (3.54 ms), wasm 20 MB gzip (2.02 MB), runner RSS 1 GB (26 MB), docs build 60 s (0.9 s). All enforced, none waived ([summary](https://github.com/raybello/fate/actions/runs/51949467028/job/160618444195), [budgets](../guides/ci.md#performance-budgets)) | ✅ pass |
-| 8 | The MkDocs site is live and current, covering every merged Phase 0 item (FATE-10) | **Coverage:** every Phase 0 item has its page ([table below](#docs-coverage)), and `mkdocs build --strict` passes with link validation on PRs and main.<br>**Live site: was not live.** `https://raybello.github.io/fate/` served the Jekyll README of `544593c`; `/adr/0002-physics-engine/` and every other page returned 404. GitHub Pages expects an Actions deployment (`build_type: workflow`), and `mkdocs gh-deploy` pushed to `gh-pages`, which Pages did not read. **Fixed in this PR** (`docs.yml` now deploys with `deploy-pages`) | ❌ failed at audit; fixed by this PR; **re-verify after merge** |
+| 8 | The MkDocs site is live and current, covering every merged Phase 0 item (FATE-10) | **Coverage:** every Phase 0 item has its page ([table below](#docs-coverage)), and `mkdocs build --strict` passes with link validation on PRs and main.<br>**At audit: not live.** `https://raybello.github.io/fate/` served the Jekyll README of `544593c`; `/adr/0002-physics-engine/` and every other page returned 404. GitHub Pages expects an Actions deployment (`build_type: workflow`), and `mkdocs gh-deploy` pushed to `gh-pages`, which Pages did not read.<br>**After PR 15: live.** `docs.yml` deploys with `deploy-pages`; [Docs run 51954997496](https://github.com/raybello/fate/actions/runs/51954997496) deployed `62ba706`. The live sitemap lists the same 54 pages as a build of `main`. Checked in a browser: the index, the Phase 0 spec, ADR 0004 (KaTeX and two Vega-Lite charts), the benchmark and `fate-sim` pages (KaTeX and Mermaid), and this page. A follow-up PR fixed the two rendering faults found (this timeline, one benchmark formula); a sweep of all 54 pages then showed no unrendered math, Mermaid, chart or image | ✅ pass (failed at audit; fixed by PR 15 and the follow-up) |
 | 9 | All Phase 0 items Done or explicitly moved, with a reason | Plane: FATE-8 to FATE-20 and FATE-101 are Done. FATE-21 is In Review with this PR | ✅ pass |
 | 10 | No worker worktrees or build artefacts left on the dev machine | Tiny's cleanup check after the last worker reports. This worker cleans up when this PR merges | ⏳ pending (Tiny) |
 
@@ -110,29 +110,28 @@ Static render of the chart: [phase-0-numbers.svg](../assets/img/phase-gates/p0-n
 
 ## Phase 0 pull requests
 
-All 14 were merged on 2026-12-26. Times are UTC.
+All 14 were merged on 2026-12-26. Columns are UTC hours; each card gives the merge time (HH.MM), the PR and its Plane item.
 
 ```mermaid
+%%{init: {"timeline": {"disableMulticolor": true}}}%%
 timeline
-  title Phase 0 merges (2026-12-26, UTC)
-  section Foundation
-    08:14 : PR 1 · FATE-8 workspace and crate skeletons
-    08:25 : PR 3 · FATE-12 physics wrapper (Rapier)
-    08:26 : PR 2 · FATE-9 CI pipeline
-    08:41 : PR 4 · FATE-10 MkDocs site and docs-gen
-    09:19 : PR 5 · FATE-11 fixed step, ECS shell, RNG, hash
-  section Tools and benchmark
-    09:51 : PR 6 · FATE-16 headless runner and golden replays
-    10:21 : PR 8 · FATE-20 perf budgets in CI
-    10:26 : PR 7 · FATE-13 Rapier benchmark (missed 8 ms)
-    10:59 : PR 9 · FATE-17 renderer, native and web
-  section Decisions
-    11:51 : PR 11 · FATE-18 web threads, ADR 0003
-    12:19 : PR 10 · FATE-14 Jolt benchmark
-    12:31 : PR 12 · FATE-15 ADR 0002, Rapier ships
-    12:43 : PR 13 · FATE-101 Rapier optimised to 5.4 ms
-    13:13 : PR 14 · FATE-19 floating origin, ADR 0004
+  08h : 08.14 PR 1 · FATE-8 workspace and crate skeletons
+      : 08.25 PR 3 · FATE-12 physics wrapper (Rapier)
+      : 08.26 PR 2 · FATE-9 CI pipeline
+      : 08.41 PR 4 · FATE-10 MkDocs site and docs-gen
+  09h : 09.19 PR 5 · FATE-11 fixed step, ECS shell, RNG, hash
+      : 09.51 PR 6 · FATE-16 headless runner and golden replays
+  10h : 10.21 PR 8 · FATE-20 perf budgets in CI
+      : 10.26 PR 7 · FATE-13 Rapier benchmark (missed 8 ms)
+      : 10.59 PR 9 · FATE-17 renderer, native and web
+  11h : 11.51 PR 11 · FATE-18 web threads, ADR 0003
+  12h : 12.19 PR 10 · FATE-14 Jolt benchmark
+      : 12.31 PR 12 · FATE-15 ADR 0002, Rapier ships
+      : 12.43 PR 13 · FATE-101 Rapier optimised to 5.4 ms
+  13h : 13.13 PR 14 · FATE-19 floating origin, ADR 0004
 ```
+
+Static render of the timeline: [p0-timeline.png](../assets/img/phase-gates/p0-timeline.png).
 
 ## Docs coverage
 
