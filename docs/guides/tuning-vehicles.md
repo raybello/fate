@@ -121,32 +121,25 @@ replaces them.
 
 ![Straight-line drift against the heading-hold gain, before the aid was removed](../assets/img/fate-25/drift-vs-gain.svg)
 
-## Temporary drive (until FATE-24)
+## Drivetrain (FATE-24)
 
-Each wheel's spin-joint motor delivers a torque. It targets a speed well
-beyond top speed and uses the torque as the motor's limit, which works for
-impulse and multibody joints alike. The tyre model turns that torque into
-grip. The torque fades out over `speed_fade_mps` below the speed cap
-$u\,v_\text{max}$:
+The engine, gearbox, differentials and power cell are described in
+[sim: drivetrain](../architecture/sim.md#drivetrain). The knobs that matter
+most for feel are:
 
-$$
-\tau = \tau_d\,u\cdot\mathrm{clamp}\!\left(\frac{u\,v_\text{max} - v_w}{v_f}, 0, 1\right)
-$$
+- the torque curve and `final_drive` (acceleration against top speed);
+- `launch_rpm` (how hard it pulls away);
+- the rear `diff.lsd` preload and ratio (traction out of corners);
+- `aero.cd_a_m2` (top speed).
 
-Here $u$ is the throttle after its ramp, $v_w$ the wheel's tread speed and
-$v_f$ the fade band.
-
-*Worked example:* at full throttle ($u = 1$, $v_\text{max} = 40$ m/s,
-$v_f = 2$ m/s) with the tread at 39 m/s, each wheel gets
-$600 \times (40 - 39)/2 = 300$ N·m.
-
-FATE-23's traction control and locked-diff coupling are gone. The tyre model
-limits wheelspin, and FATE-24 adds the differentials.
+Each scenario that needs a steady speed holds it with a `SpeedGovernor`,
+which cuts the throttle above the target, because throttle no longer caps
+speed. The mud hill drives in low range.
 
 ```vegalite
 {
   "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
-  "description": "test.pickup.straight: speed against time (full throttle from 0.5 s)",
+  "description": "test.pickup.straight: speed against time (full throttle from 0.5 s; FATE-23 temporary drive)",
   "width": "container",
   "height": 220,
   "data": {"values": [
@@ -268,10 +261,11 @@ Which joints are multibody (one pickup, M1 Pro, release):
 
 | Test | What it checks (06b §2) | Result |
 | --- | --- | --- |
-| `test.pickup.straight` | Reaches 100 km/h; drifts < 0.5 m over 500 m | 8.0 s to 100 km/h on the temporary drive (FATE-24 re-checks the < 12 s target with the stock inline-4); 0.18 m drift |
+| `test.pickup.straight` | Reaches 100 km/h; drifts < 0.5 m over 500 m | 11.95 s to 100 km/h with the stock inline-4 (FATE-24); 0.45 m drift |
 | `test.pickup.slalom` | No part separates; joint error ≤ 2 cm | 25 of 25 parts attached; 0.3 mm |
 | `test.pickup.jump` | 2 m drop, settles within 1.5 s | Settles 0.47 s after landing; 4.3 mm at touchdown |
-| `test.pickup.crash` | Wall at 80 km/h breaks panels, never the frame joints | 85 km/h impact; 3 panels off; arms, hubs, wheels and internals stay on; 1.7 mm |
+| `test.pickup.crash` | Wall at 80 km/h breaks panels, never the frame joints | 80 km/h impact; 3 panels off; arms, hubs, wheels and internals stay on; 1.6 mm |
+| `test.pickup.accel` (FATE-24) | 0–100 km/h in 10–12 s; top speed 150–165 km/h | 11.95 s; 156 km/h |
 
 The art pickup's weight split is part of the tuning. Its frame hulls put the
 centre of mass forward, so 125 kg of the frame's mass sits in the utility bed

@@ -141,6 +141,7 @@ nav:
       - Replay format: specs/replay-format.md
       - Physics benchmark: specs/physics-benchmark.md
       - Part data format: specs/part-data-format.md
+      - Power cell: specs/power-cell.md
       - Asset pipeline: specs/asset-pipeline.md
   - ADRs:
       - adr/index.md

@@ -398,6 +398,284 @@ for `fate-sim-run`.
     - **The skidpad uses half lock** (a circle of about 16 m at the limit). At
       full lock the fronts slide past their peak and the truck reads 0.80 g.
 
+## Drivetrain
+
+FATE-24 (spec 06b §3). `fate_sim::drivetrain` is a one-dimensional model of
+the engine, clutch, gearbox, differentials and power cell. Nothing in it is a
+rigid body. Once per tick, `Drivetrain::step(def, dt, wheel_omegas, &input)`
+turns the four wheel spin rates and the driver's input into four wheel
+torques. The game applies them through the spin joints' motors: a target
+beyond any speed in the torque's direction, with the torque as the limit.
+
+```mermaid
+flowchart LR
+  in["DriveInput<br/>throttle, reverse,<br/>manual shift, low range"] --> eng["engine<br/>T_e = curve(rpm)·u − b·(1−u)·rpm/redline"]
+  cell["power cell<br/>empty → P ≤ 35% rated"] --> eng
+  eng --> clutch["clutch<br/>locked or slipping ≤ T_max·c"]
+  clutch --> box["gearbox<br/>T_out = T_c·ratio·final·η"]
+  box --> centre["centre diff<br/>(locked in low range)"]
+  centre --> fd["front diff"] --> fw["fl, fr"]
+  centre --> rd["rear diff (LSD)"] --> rw["rl, rr"]
+  w["wheel ω from physics"] --> clutch
+  w --> shift["auto shift<br/>up 0.92 / down 0.45 redline"] --> box
+```
+
+**Engine.** At throttle $u$:
+
+$$
+T_e = \mathrm{curve}(\mathrm{rpm})\,u - b\,(1-u)\,\frac{\mathrm{rpm}}{\mathrm{rpm}_\text{red}}
+$$
+
+The curve is interpolated linearly between its points. At or above redline
+the throttle is cut (rev limiter), and an idle governor holds idle while the
+clutch is open.
+
+**Clutch.** It carries at most $T_\text{max}\,c$, where $c$ is the engagement.
+While that is enough, the engine is **locked** to the driveshaft
+($\omega_e = \bar\omega_\text{wheels}\,G$, with $G$ the overall ratio) and passes
+$T_e$ straight through. Otherwise it **slips**:
+
+$$
+T_c = \min\!\big(T_\text{max} c,\ T_\text{sync}\big)\,\mathrm{sgn}(\omega_e - \bar\omega G), \qquad
+T_\text{sync} = 0.8\,\frac{|\omega_e - \bar\omega G|}{\Delta t\,\big(1/I_e + G^2\eta / 4 I_w\big)}
+$$
+
+The engine then spins on its own inertia. $T_\text{sync}$ is a dead-beat
+limit: the slip cannot reverse within a tick, which keeps the 60 Hz step
+stable. Below `launch_rpm` the auto-clutch carries only what holds the
+engine at launch speed. It is open below $1.2\times$ idle with no throttle,
+open during a shift, and closes over `clutch_engage_s`.
+
+**Gearbox.** $T_\text{out} = T_c \cdot \text{ratio} \cdot \text{final} \cdot \eta$,
+times `low_range` in low range. The auto box shifts up at 0.92 × redline
+and down at 0.45 × redline, but only if the lower gear stays under
+0.85 × redline. It reads the slowest wheel, so a spinning wheel does not
+shift it, and it holds a gear for at least 1 s. In manual mode the shift
+buttons move one gear per press. Asking for reverse below a walking pace
+selects reverse.
+
+**Differentials.** Each splits its input $T$ between sides $a$ and $b$:
+
+$$
+\text{open: } T_a = T_b = \tfrac{T}{2} \qquad
+\text{LSD: } T_{a,b} = \tfrac{T}{2} \mp \mathrm{clamp}\!\Big(\frac{I(\omega_a - \omega_b)}{2\Delta t},\ \pm(T_p + k|T|)\Big) \qquad
+\text{locking: } T_{a,b} = \tfrac{T}{2} \mp \frac{I(\omega_a - \omega_b)}{2\Delta t}
+$$
+
+The LSD moves torque toward the slower side, up to preload $T_p$ plus
+$k|T|$. The locking diff cancels the speed difference each tick. The 4x4's
+centre diff is open, and locking in low range.
+
+**Power cell and heat.** Engine power $P = T_e\,\omega_e$ drains the cell,
+$E \leftarrow E - P\,\Delta t$, and adds heat,
+$H \leftarrow H + P\,h\,\Delta t$, for Cooling later. An empty cell caps power
+at `limp_power_frac` (35%) of rated, so the vehicle limps on and is never
+stranded. See [Power cell](../specs/power-cell.md).
+
+*Worked example:* first gear at peak torque gives a wheel torque of
+$210 \times 3.6 \times 4.1 \times 0.9 = 2{,}790$ N·m over four wheels. On
+0.375 m tyres that is 7,440 N, about 5.0 m/s² on the 1,503 kg truck before
+drag.
+
+--8<-- "reference/generated/drivetrain-engines.md"
+
+--8<-- "reference/generated/drivetrain-gearboxes.md"
+
+--8<-- "reference/generated/drivetrain-diffs-cells.md"
+
+**Drag** acts on the frame: $F = \tfrac12\rho\,C_dA\,v^2 + C_{rr}\,m g$
+(`aero` in the vehicle file: $C_dA$ 1.45 m², $C_{rr}$ 0.015). Top speed is
+where drag and rolling resistance absorb the engine's power. At 156 km/h
+that is $0.6 \times 1.45 \times 43.4^3 + 0.015 \times 14{,}745 \times 43.4 \approx 79$ kW
+at the wheels.
+
+`test.pickup.accel`, the art pickup at full throttle on a 3 km road:
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "test.pickup.accel: speed, gear and engine speed",
+  "width": "container",
+  "height": 240,
+  "data": {"values": [
+{"t": 0.5, "kmh": 0.2, "rpm": 797, "gear": 1, "kw": 0.0, "charge": 20.000},
+{"t": 1.0, "kmh": 1.2, "rpm": 3500, "gear": 1, "kw": 74.5, "charge": 19.994},
+{"t": 1.5, "kmh": 8.7, "rpm": 3500, "gear": 1, "kw": 74.5, "charge": 19.983},
+{"t": 2.0, "kmh": 16.3, "rpm": 3500, "gear": 1, "kw": 74.5, "charge": 19.973},
+{"t": 2.5, "kmh": 23.9, "rpm": 3500, "gear": 1, "kw": 74.5, "charge": 19.963},
+{"t": 3.0, "kmh": 30.4, "rpm": 4025, "gear": 1, "kw": 88.5, "charge": 19.951},
+{"t": 3.5, "kmh": 36.3, "rpm": 4586, "gear": 1, "kw": 96.3, "charge": 19.939},
+{"t": 4.0, "kmh": 41.9, "rpm": 5126, "gear": 1, "kw": 102.8, "charge": 19.925},
+{"t": 4.5, "kmh": 47.3, "rpm": 5658, "gear": 1, "kw": 106.8, "charge": 19.910},
+{"t": 5.0, "kmh": 52.3, "rpm": 6132, "gear": 1, "kw": 105.0, "charge": 19.895},
+{"t": 5.5, "kmh": 54.9, "rpm": 6508, "gear": 2, "kw": 0.0, "charge": 19.885},
+{"t": 6.0, "kmh": 58.0, "rpm": 5024, "gear": 2, "kw": 100.3, "charge": 19.875},
+{"t": 6.5, "kmh": 62.7, "rpm": 3967, "gear": 2, "kw": 87.0, "charge": 19.863},
+{"t": 7.0, "kmh": 66.8, "rpm": 4180, "gear": 2, "kw": 90.7, "charge": 19.851},
+{"t": 7.5, "kmh": 70.6, "rpm": 4442, "gear": 2, "kw": 94.3, "charge": 19.838},
+{"t": 8.0, "kmh": 74.5, "rpm": 4652, "gear": 2, "kw": 97.0, "charge": 19.824},
+{"t": 8.5, "kmh": 78.1, "rpm": 4886, "gear": 2, "kw": 100.0, "charge": 19.811},
+{"t": 9.0, "kmh": 81.7, "rpm": 5092, "gear": 2, "kw": 102.3, "charge": 19.797},
+{"t": 9.5, "kmh": 85.1, "rpm": 5309, "gear": 2, "kw": 104.7, "charge": 19.782},
+{"t": 10.0, "kmh": 88.5, "rpm": 5496, "gear": 2, "kw": 106.5, "charge": 19.768},
+{"t": 10.5, "kmh": 91.6, "rpm": 5705, "gear": 2, "kw": 106.4, "charge": 19.753},
+{"t": 11.0, "kmh": 94.6, "rpm": 5859, "gear": 2, "kw": 105.9, "charge": 19.738},
+{"t": 11.5, "kmh": 96.6, "rpm": 6541, "gear": 3, "kw": 0.0, "charge": 19.724},
+{"t": 12.0, "kmh": 97.0, "rpm": 5727, "gear": 3, "kw": 103.4, "charge": 19.716},
+{"t": 12.5, "kmh": 100.2, "rpm": 4121, "gear": 3, "kw": 89.8, "charge": 19.703},
+{"t": 13.0, "kmh": 102.2, "rpm": 4217, "gear": 3, "kw": 91.2, "charge": 19.691},
+{"t": 13.5, "kmh": 104.2, "rpm": 4287, "gear": 3, "kw": 92.2, "charge": 19.678},
+{"t": 14.0, "kmh": 106.2, "rpm": 4362, "gear": 3, "kw": 93.2, "charge": 19.665},
+{"t": 14.5, "kmh": 108.0, "rpm": 4451, "gear": 3, "kw": 94.4, "charge": 19.652},
+{"t": 15.0, "kmh": 109.8, "rpm": 4517, "gear": 3, "kw": 95.3, "charge": 19.639},
+{"t": 15.5, "kmh": 111.7, "rpm": 4583, "gear": 3, "kw": 96.1, "charge": 19.626},
+{"t": 16.0, "kmh": 113.4, "rpm": 4665, "gear": 3, "kw": 97.2, "charge": 19.612},
+{"t": 16.5, "kmh": 115.0, "rpm": 4732, "gear": 3, "kw": 98.1, "charge": 19.599},
+{"t": 17.0, "kmh": 116.7, "rpm": 4788, "gear": 3, "kw": 98.7, "charge": 19.585},
+{"t": 17.5, "kmh": 118.3, "rpm": 4860, "gear": 3, "kw": 99.6, "charge": 19.571},
+{"t": 18.0, "kmh": 119.8, "rpm": 4930, "gear": 3, "kw": 100.4, "charge": 19.557},
+{"t": 18.5, "kmh": 121.4, "rpm": 4980, "gear": 3, "kw": 101.0, "charge": 19.543},
+{"t": 19.0, "kmh": 122.9, "rpm": 5039, "gear": 3, "kw": 101.7, "charge": 19.529},
+{"t": 19.5, "kmh": 124.3, "rpm": 5106, "gear": 3, "kw": 102.4, "charge": 19.515},
+{"t": 20.0, "kmh": 125.6, "rpm": 5164, "gear": 3, "kw": 103.1, "charge": 19.501},
+{"t": 20.5, "kmh": 127.0, "rpm": 5209, "gear": 3, "kw": 103.6, "charge": 19.487},
+{"t": 21.0, "kmh": 128.4, "rpm": 5263, "gear": 3, "kw": 104.1, "charge": 19.472},
+{"t": 21.5, "kmh": 129.7, "rpm": 5322, "gear": 3, "kw": 104.8, "charge": 19.458},
+{"t": 22.0, "kmh": 130.9, "rpm": 5375, "gear": 3, "kw": 105.3, "charge": 19.443},
+{"t": 22.5, "kmh": 132.1, "rpm": 5419, "gear": 3, "kw": 105.8, "charge": 19.428},
+{"t": 23.0, "kmh": 133.4, "rpm": 5464, "gear": 3, "kw": 106.2, "charge": 19.414},
+{"t": 23.5, "kmh": 134.5, "rpm": 5515, "gear": 3, "kw": 106.6, "charge": 19.399},
+{"t": 24.0, "kmh": 135.6, "rpm": 5563, "gear": 3, "kw": 106.5, "charge": 19.384},
+{"t": 24.5, "kmh": 136.7, "rpm": 5606, "gear": 3, "kw": 106.5, "charge": 19.369},
+{"t": 25.0, "kmh": 137.7, "rpm": 5645, "gear": 3, "kw": 106.4, "charge": 19.354},
+{"t": 25.5, "kmh": 138.7, "rpm": 5683, "gear": 3, "kw": 106.3, "charge": 19.340},
+{"t": 26.0, "kmh": 139.7, "rpm": 5722, "gear": 3, "kw": 106.2, "charge": 19.325},
+{"t": 26.5, "kmh": 140.6, "rpm": 5759, "gear": 3, "kw": 106.1, "charge": 19.310},
+{"t": 27.0, "kmh": 141.4, "rpm": 5796, "gear": 3, "kw": 106.0, "charge": 19.295},
+{"t": 27.5, "kmh": 142.3, "rpm": 5829, "gear": 3, "kw": 105.9, "charge": 19.281},
+{"t": 28.0, "kmh": 143.1, "rpm": 5860, "gear": 3, "kw": 105.8, "charge": 19.266},
+{"t": 28.5, "kmh": 143.8, "rpm": 5891, "gear": 3, "kw": 105.7, "charge": 19.251},
+{"t": 29.0, "kmh": 144.6, "rpm": 5920, "gear": 3, "kw": 105.6, "charge": 19.237},
+{"t": 29.5, "kmh": 145.3, "rpm": 5949, "gear": 3, "kw": 105.5, "charge": 19.222},
+{"t": 30.0, "kmh": 145.9, "rpm": 5976, "gear": 3, "kw": 105.4, "charge": 19.207},
+{"t": 30.5, "kmh": 144.7, "rpm": 6475, "gear": 4, "kw": 0.0, "charge": 19.200},
+{"t": 31.0, "kmh": 145.7, "rpm": 4256, "gear": 4, "kw": 91.7, "charge": 19.186},
+{"t": 31.5, "kmh": 146.0, "rpm": 4266, "gear": 4, "kw": 91.8, "charge": 19.173},
+{"t": 32.0, "kmh": 146.3, "rpm": 4277, "gear": 4, "kw": 92.0, "charge": 19.161},
+{"t": 32.5, "kmh": 146.6, "rpm": 4286, "gear": 4, "kw": 92.1, "charge": 19.148},
+{"t": 33.0, "kmh": 146.9, "rpm": 4295, "gear": 4, "kw": 92.2, "charge": 19.135},
+{"t": 33.5, "kmh": 147.2, "rpm": 4302, "gear": 4, "kw": 92.3, "charge": 19.122},
+{"t": 34.0, "kmh": 147.5, "rpm": 4309, "gear": 4, "kw": 92.4, "charge": 19.109},
+{"t": 34.5, "kmh": 147.8, "rpm": 4317, "gear": 4, "kw": 92.6, "charge": 19.097},
+{"t": 35.0, "kmh": 148.1, "rpm": 4326, "gear": 4, "kw": 92.7, "charge": 19.084},
+{"t": 35.5, "kmh": 148.3, "rpm": 4334, "gear": 4, "kw": 92.8, "charge": 19.071},
+{"t": 36.0, "kmh": 148.6, "rpm": 4341, "gear": 4, "kw": 92.9, "charge": 19.058},
+{"t": 36.5, "kmh": 148.8, "rpm": 4349, "gear": 4, "kw": 93.0, "charge": 19.045},
+{"t": 37.0, "kmh": 149.1, "rpm": 4355, "gear": 4, "kw": 93.1, "charge": 19.032},
+{"t": 37.5, "kmh": 149.3, "rpm": 4361, "gear": 4, "kw": 93.2, "charge": 19.019},
+{"t": 38.0, "kmh": 149.5, "rpm": 4369, "gear": 4, "kw": 93.3, "charge": 19.006},
+{"t": 38.5, "kmh": 149.8, "rpm": 4376, "gear": 4, "kw": 93.4, "charge": 18.993},
+{"t": 39.0, "kmh": 150.0, "rpm": 4381, "gear": 4, "kw": 93.4, "charge": 18.980},
+{"t": 39.5, "kmh": 150.2, "rpm": 4388, "gear": 4, "kw": 93.5, "charge": 18.967},
+{"t": 40.0, "kmh": 150.4, "rpm": 4394, "gear": 4, "kw": 93.6, "charge": 18.954},
+{"t": 40.5, "kmh": 150.6, "rpm": 4399, "gear": 4, "kw": 93.7, "charge": 18.941},
+{"t": 41.0, "kmh": 150.8, "rpm": 4405, "gear": 4, "kw": 93.8, "charge": 18.928},
+{"t": 41.5, "kmh": 151.0, "rpm": 4410, "gear": 4, "kw": 93.8, "charge": 18.915},
+{"t": 42.0, "kmh": 151.2, "rpm": 4415, "gear": 4, "kw": 93.9, "charge": 18.902},
+{"t": 42.5, "kmh": 151.3, "rpm": 4422, "gear": 4, "kw": 94.0, "charge": 18.889},
+{"t": 43.0, "kmh": 151.5, "rpm": 4425, "gear": 4, "kw": 94.0, "charge": 18.876},
+{"t": 43.5, "kmh": 151.7, "rpm": 4431, "gear": 4, "kw": 94.1, "charge": 18.863},
+{"t": 44.0, "kmh": 151.9, "rpm": 4436, "gear": 4, "kw": 94.2, "charge": 18.850},
+{"t": 44.5, "kmh": 152.0, "rpm": 4439, "gear": 4, "kw": 94.2, "charge": 18.837},
+{"t": 45.0, "kmh": 152.2, "rpm": 4444, "gear": 4, "kw": 94.3, "charge": 18.824},
+{"t": 45.5, "kmh": 152.3, "rpm": 4449, "gear": 4, "kw": 94.4, "charge": 18.811},
+{"t": 46.0, "kmh": 152.5, "rpm": 4453, "gear": 4, "kw": 94.4, "charge": 18.798},
+{"t": 46.5, "kmh": 152.6, "rpm": 4458, "gear": 4, "kw": 94.5, "charge": 18.785},
+{"t": 47.0, "kmh": 152.7, "rpm": 4461, "gear": 4, "kw": 94.5, "charge": 18.771},
+{"t": 47.5, "kmh": 152.9, "rpm": 4465, "gear": 4, "kw": 94.6, "charge": 18.758},
+{"t": 48.0, "kmh": 153.0, "rpm": 4469, "gear": 4, "kw": 94.6, "charge": 18.745},
+{"t": 48.5, "kmh": 153.1, "rpm": 4473, "gear": 4, "kw": 94.7, "charge": 18.732},
+{"t": 49.0, "kmh": 153.3, "rpm": 4476, "gear": 4, "kw": 94.7, "charge": 18.719},
+{"t": 49.5, "kmh": 153.4, "rpm": 4480, "gear": 4, "kw": 94.8, "charge": 18.706},
+{"t": 50.0, "kmh": 153.5, "rpm": 4484, "gear": 4, "kw": 94.8, "charge": 18.692},
+{"t": 50.5, "kmh": 153.6, "rpm": 4486, "gear": 4, "kw": 94.9, "charge": 18.679},
+{"t": 51.0, "kmh": 153.7, "rpm": 4489, "gear": 4, "kw": 94.9, "charge": 18.666},
+{"t": 51.5, "kmh": 153.8, "rpm": 4493, "gear": 4, "kw": 94.9, "charge": 18.653},
+{"t": 52.0, "kmh": 153.9, "rpm": 4496, "gear": 4, "kw": 95.0, "charge": 18.640},
+{"t": 52.5, "kmh": 154.0, "rpm": 4499, "gear": 4, "kw": 95.0, "charge": 18.627},
+{"t": 53.0, "kmh": 154.1, "rpm": 4501, "gear": 4, "kw": 95.0, "charge": 18.613},
+{"t": 53.5, "kmh": 154.2, "rpm": 4504, "gear": 4, "kw": 95.1, "charge": 18.600},
+{"t": 54.0, "kmh": 154.3, "rpm": 4507, "gear": 4, "kw": 95.1, "charge": 18.587},
+{"t": 54.5, "kmh": 154.4, "rpm": 4509, "gear": 4, "kw": 95.2, "charge": 18.574},
+{"t": 55.0, "kmh": 154.5, "rpm": 4512, "gear": 4, "kw": 95.2, "charge": 18.561},
+{"t": 55.5, "kmh": 154.6, "rpm": 4514, "gear": 4, "kw": 95.2, "charge": 18.547},
+{"t": 56.0, "kmh": 154.6, "rpm": 4517, "gear": 4, "kw": 95.3, "charge": 18.534},
+{"t": 56.5, "kmh": 154.7, "rpm": 4519, "gear": 4, "kw": 95.3, "charge": 18.521},
+{"t": 57.0, "kmh": 154.8, "rpm": 4521, "gear": 4, "kw": 95.3, "charge": 18.508},
+{"t": 57.5, "kmh": 154.9, "rpm": 4524, "gear": 4, "kw": 95.4, "charge": 18.494},
+{"t": 58.0, "kmh": 155.0, "rpm": 4525, "gear": 4, "kw": 95.4, "charge": 18.481},
+{"t": 58.5, "kmh": 155.0, "rpm": 4528, "gear": 4, "kw": 95.4, "charge": 18.468},
+{"t": 59.0, "kmh": 155.1, "rpm": 4529, "gear": 4, "kw": 95.4, "charge": 18.455},
+{"t": 59.5, "kmh": 155.2, "rpm": 4531, "gear": 4, "kw": 95.5, "charge": 18.441},
+{"t": 60.0, "kmh": 155.2, "rpm": 4534, "gear": 4, "kw": 95.5, "charge": 18.428},
+{"t": 60.5, "kmh": 155.3, "rpm": 4534, "gear": 4, "kw": 95.5, "charge": 18.415},
+{"t": 61.0, "kmh": 155.4, "rpm": 4537, "gear": 4, "kw": 95.5, "charge": 18.402},
+{"t": 61.5, "kmh": 155.4, "rpm": 4539, "gear": 4, "kw": 95.6, "charge": 18.388},
+{"t": 62.0, "kmh": 155.5, "rpm": 4540, "gear": 4, "kw": 95.6, "charge": 18.375},
+{"t": 62.5, "kmh": 155.5, "rpm": 4542, "gear": 4, "kw": 95.6, "charge": 18.362},
+{"t": 63.0, "kmh": 155.6, "rpm": 4544, "gear": 4, "kw": 95.6, "charge": 18.348},
+{"t": 63.5, "kmh": 155.6, "rpm": 4546, "gear": 4, "kw": 95.6, "charge": 18.335},
+{"t": 64.0, "kmh": 155.7, "rpm": 4546, "gear": 4, "kw": 95.6, "charge": 18.322},
+{"t": 64.5, "kmh": 155.7, "rpm": 4549, "gear": 4, "kw": 95.7, "charge": 18.309},
+{"t": 65.0, "kmh": 155.8, "rpm": 4548, "gear": 4, "kw": 95.7, "charge": 18.295},
+{"t": 65.5, "kmh": 155.8, "rpm": 4552, "gear": 4, "kw": 95.7, "charge": 18.282},
+{"t": 66.0, "kmh": 155.9, "rpm": 4552, "gear": 4, "kw": 95.7, "charge": 18.269},
+{"t": 66.5, "kmh": 155.9, "rpm": 4554, "gear": 4, "kw": 95.8, "charge": 18.256},
+{"t": 67.0, "kmh": 156.0, "rpm": 4555, "gear": 4, "kw": 95.8, "charge": 18.242},
+{"t": 67.5, "kmh": 156.0, "rpm": 4556, "gear": 4, "kw": 95.8, "charge": 18.229},
+{"t": 68.0, "kmh": 156.0, "rpm": 4557, "gear": 4, "kw": 95.8, "charge": 18.216},
+{"t": 68.5, "kmh": 156.1, "rpm": 4558, "gear": 4, "kw": 95.8, "charge": 18.202},
+{"t": 69.0, "kmh": 156.1, "rpm": 4559, "gear": 4, "kw": 95.8, "charge": 18.189},
+{"t": 69.5, "kmh": 156.2, "rpm": 4560, "gear": 4, "kw": 95.8, "charge": 18.176},
+{"t": 70.0, "kmh": 156.2, "rpm": 4563, "gear": 4, "kw": 95.9, "charge": 18.162}
+  ]},
+  "layer": [
+    {"mark": {"type": "line", "color": "#2f6db5", "tooltip": true},
+     "encoding": {"x": {"field": "t", "type": "quantitative", "title": "Time (s)"},
+                  "y": {"field": "kmh", "type": "quantitative", "title": "Speed (km/h)"}}},
+    {"mark": {"type": "line", "color": "#d9822b", "interpolate": "step-after", "tooltip": true},
+     "encoding": {"x": {"field": "t", "type": "quantitative"},
+                  "y": {"field": "gear", "type": "quantitative", "title": "Gear"}}}
+  ],
+  "resolve": {"scale": {"y": "independent"}}
+}
+```
+
+| Check (FATE-24) | Requirement | Result |
+| --- | --- | --- |
+| 0–100 km/h, stock pickup | 10–12 s | **11.95 s** |
+| Top speed | 150–165 km/h | **156 km/h** (4th gear, drag-limited) |
+| Drivetrain step cost | ≤ 5 µs per vehicle | **0.12 µs** (release, M1 Pro) |
+| Unit tests | curve, shift points, open split, LSD lock, locking ω within 1%, drained cell ≤ 35% | all pass (`fate-sim` `drivetrain::tests`) |
+
+??? warning "Differences from Plane (spec 06b §3, FATE-24)"
+    - **Once per tick, not per substep.** The clutch is locked or slipping
+      with a dead-beat limit (06b's clamp with an infinitely stiff $k_c$),
+      which keeps a 60 Hz step stable.
+    - **The auto-clutch holds `launch_rpm`** (3,500) while it slips, so the
+      truck pulls away instead of bogging down.
+    - **Auto shifting** reads the slowest wheel, holds a gear for 1 s, and
+      only downshifts if the lower gear stays under 0.85 × redline.
+    - **Gearbox fields** `clutch_max_nm`, `clutch_engage_s`, `low_range` and
+      `launch_rpm` are added.
+    - **Drag** (`aero`) is added: without it, top speed would be the
+      redline speed in 5th (280 km/h).
+    - **Rated power** comes from the curve: 106 kW (06b: about 95 kW).
+    - **The cell file** is `battery_lead_acid.ron` (Plane: `battery_leadacid.ron`),
+      which predates this item.
+    - **The scenarios** hold their target speed with a `SpeedGovernor`,
+      because throttle no longer caps speed. The mud hill uses low range.
+
 ## Suspension and stability
 
 FATE-23 (spec 06b §2) makes the pickup drivable. The tuning numbers and

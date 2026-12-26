@@ -13,6 +13,7 @@
 
 use bevy_ecs::prelude::*;
 use fate_core::{App, CurrentInputs, InputFrame, Vec3};
+use fate_sim::drivetrain::{DriveInput, Drivetrain, DrivetrainDef, DrivetrainTelemetry};
 use fate_sim::tire::{self, TireModelDef, TireState, TireTelemetry};
 use fate_sim::vehicle::{
     self, ControllerDef, PartLibrary, SteeringDef, VehicleAssembly, VehicleDef, VehicleError,
@@ -59,6 +60,14 @@ pub struct DebrisOf(pub Entity);
 
 /// `InputFrame::buttons` bit for the handbrake.
 pub const BUTTON_HANDBRAKE: u32 = 1 << 0;
+/// `InputFrame::buttons` bit: shift up (manual gearbox).
+pub const BUTTON_SHIFT_UP: u32 = 1 << 1;
+/// `InputFrame::buttons` bit: shift down (manual gearbox).
+pub const BUTTON_SHIFT_DOWN: u32 = 1 << 2;
+/// `InputFrame::buttons` bit: 4x4 low range (held state).
+pub const BUTTON_LOW_RANGE: u32 = 1 << 3;
+/// `InputFrame::buttons` bit: manual shifting instead of automatic.
+pub const BUTTON_MANUAL: u32 = 1 << 4;
 
 /// What the driver asks of a vehicle (spec 06b §2): throttle and brake 0..1,
 /// steer −1 (left) to 1 (right), handbrake on or off.
@@ -72,16 +81,32 @@ pub struct VehicleController {
     pub steer: f32,
     /// Handbrake.
     pub handbrake: bool,
+    /// Drive in reverse (a negative throttle input).
+    pub reverse: bool,
+    /// Manual shifting.
+    pub manual: bool,
+    /// Shift up (manual).
+    pub shift_up: bool,
+    /// Shift down (manual).
+    pub shift_down: bool,
+    /// 4x4 low range.
+    pub low_range: bool,
 }
 
 impl VehicleController {
-    /// The controls from one input frame.
+    /// The controls from one input frame. A negative throttle asks for reverse.
     pub fn from_input(i: &InputFrame) -> Self {
+        let raw = i.throttle_f32().clamp(-1.0, 1.0);
         Self {
-            throttle: i.throttle_f32().clamp(0.0, 1.0),
+            throttle: raw.abs(),
             brake: i.brake_f32(),
             steer: i.steer_f32().clamp(-1.0, 1.0),
             handbrake: i.buttons & BUTTON_HANDBRAKE != 0,
+            reverse: raw < -0.05,
+            manual: i.buttons & BUTTON_MANUAL != 0,
+            shift_up: i.buttons & BUTTON_SHIFT_UP != 0,
+            shift_down: i.buttons & BUTTON_SHIFT_DOWN != 0,
+            low_range: i.buttons & BUTTON_LOW_RANGE != 0,
         }
     }
 }
@@ -95,8 +120,6 @@ pub struct DriverInput(pub usize);
 pub struct ControlState {
     /// Commanded steering angle after the rate limit, rad (positive = left).
     pub steer_cmd: f32,
-    /// Throttle after the launch ramp, 0..1.
-    pub throttle_applied: f32,
     /// Integrated steering error of the front-left and front-right hubs, rad·s.
     pub steer_integral: [f32; 2],
 }
@@ -195,6 +218,14 @@ pub struct VehicleEntry {
     pub impact_break: Option<fate_sim::vehicle::ImpactBreakDef>,
     /// Tyres, same order as `assembly.wheels` (fl, fr, rl, rr).
     pub tires: Vec<WheelTire>,
+    /// The drivetrain, when the vehicle has an engine, gearbox, cell and diffs.
+    pub drivetrain: Option<(DrivetrainDef, Drivetrain)>,
+    /// What the drivetrain did on the last tick (HUD).
+    pub drive_telemetry: DrivetrainTelemetry,
+    /// Drag.
+    pub aero: Option<fate_sim::vehicle::AeroDef>,
+    /// Wheel torques from the drivetrain on the last tick, N·m (forward positive).
+    pub wheel_torque: [f32; 4],
 }
 
 /// Assembles `def` at `at` into the app's physics world and spawns its entities.
@@ -221,6 +252,10 @@ pub fn spawn_vehicle(
         anti_roll.push((find(&bar.left)?, find(&bar.right)?, bar.stiffness_nm_rad));
     }
     let tires = wheel_tires(&assembly, def, lib);
+    let drivetrain = drivetrain_def(&assembly, def, lib, &tires).map(|d| {
+        let s = Drivetrain::new(&d);
+        (d, s)
+    });
     let v = app
         .world
         .spawn((
@@ -259,6 +294,10 @@ pub fn spawn_vehicle(
         anti_roll,
         impact_break: def.impact_break.clone(),
         tires,
+        drivetrain,
+        drive_telemetry: DrivetrainTelemetry::default(),
+        aero: def.aero.clone(),
+        wheel_torque: [0.0; 4],
     });
     Ok(v)
 }
@@ -385,6 +424,91 @@ pub fn detach_broken_parts(
     }
 }
 
+/// The drivetrain from the mounted engine, gearbox and power cell and the
+/// vehicle's diff choices; `None` if any is missing.
+fn drivetrain_def(
+    a: &VehicleAssembly,
+    def: &VehicleDef,
+    lib: &PartLibrary,
+    tires: &[WheelTire],
+) -> Option<DrivetrainDef> {
+    use fate_sim::vehicle::PartStats;
+    let spec = def.drivetrain.as_ref()?;
+    let stats = |kind: fate_sim::vehicle::PartKind| {
+        a.parts
+            .iter()
+            .find(|p| p.kind == kind)
+            .and_then(|p| lib.part(&p.part_id))
+            .map(|d| d.stats.clone())
+    };
+    let engine = match stats(fate_sim::vehicle::PartKind::Engine)? {
+        PartStats::Engine(e) => e,
+        _ => return None,
+    };
+    let gearbox = match stats(fate_sim::vehicle::PartKind::Transmission)? {
+        PartStats::Gearbox(g) => g,
+        _ => return None,
+    };
+    let battery = match stats(fate_sim::vehicle::PartKind::Battery)? {
+        PartStats::Battery(b) => b,
+        _ => return None,
+    };
+    let diff = |id: &str| match lib.part(id).map(|d| &d.stats) {
+        Some(PartStats::Diff(d)) => Some(d.kind),
+        _ => None,
+    };
+    Some(DrivetrainDef {
+        engine,
+        gearbox,
+        front: diff(&spec.front_diff)?,
+        rear: diff(&spec.rear_diff)?,
+        centre: diff(&spec.centre_diff)?,
+        battery,
+        wheel_inertia: tires.first().map_or(1.0, |t| t.spin_inertia),
+    })
+}
+
+/// Steps the drivetrain from the wheel spin rates and the controls, and
+/// applies drag to the frame.
+fn step_drivetrain(
+    world: &mut fate_sim::RapierWorld,
+    entry: &mut VehicleEntry,
+    c: VehicleController,
+    dt: f32,
+) {
+    let a = &entry.assembly;
+    let mut omegas = [0.0f32; 4];
+    for (i, w) in a.wheels.iter().enumerate() {
+        if a.parts[w.part].attached {
+            let s = world.body_state(w.body);
+            omegas[i] = -s.ang_vel.dot(s.rot * Vec3::X);
+        }
+    }
+    if let Some((def, dt_state)) = &mut entry.drivetrain {
+        let input = DriveInput {
+            throttle: c.throttle,
+            reverse: c.reverse,
+            manual: c.manual,
+            shift_up: c.shift_up,
+            shift_down: c.shift_down,
+            low_range: c.low_range,
+        };
+        entry.wheel_torque = dt_state.step(def, dt, omegas, &input);
+        entry.drive_telemetry = dt_state.telemetry(def);
+    }
+    if let Some(aero) = &entry.aero {
+        let f = world.body_state(a.root);
+        let v = f.lin_vel;
+        let speed = v.length();
+        if speed > 0.1 {
+            let mass = a.attached_mass();
+            let drag =
+                0.5 * aero.air_density * aero.cd_a_m2 * speed * speed + aero.rolling * mass * 9.81;
+            world.apply_force_at(a.root, -v / speed * drag, f.pos);
+        }
+    }
+}
+
 fn wheel_tires(a: &VehicleAssembly, def: &VehicleDef, lib: &PartLibrary) -> Vec<WheelTire> {
     // Link joints follow the mounts, in `def.links` order.
     let first_link = a.joints.iter().position(|j| j.child.is_none());
@@ -499,9 +623,9 @@ pub fn read_driver_input(
 /// - **Steering:** the target angle is `−steer × steer_limit(speed)`; the
 ///   commanded angle moves toward it at most `rate_rad_s`; each front hub's
 ///   motor drives its angle to the command with a proportional gain.
-/// - **Temporary drive:** throttle (after a launch ramp) sets the wheel motors
-///   to `max_speed / radius`; the brake holds all four wheels and the
-///   handbrake the rear two. FATE-24 and FATE-25 replace this.
+/// - **Drivetrain (FATE-24):** the wheel torques from
+///   [`fate_sim::drivetrain`] go through the spin-joint motors; the brake
+///   holds all four wheels and the handbrake the rear two. Drag acts on the frame.
 /// - **Anti-roll bars:** a torque `k (θ_left − θ_right)` twists the two arms
 ///   of an axle toward each other about the frame's X axis.
 pub fn apply_vehicle_controls(
@@ -519,6 +643,10 @@ pub fn apply_vehicle_controls(
         {
             let controls = q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default();
             apply_tires(&mut p.world, &model.0, surfaces, entry, controls, dt);
+        }
+        if p.world.body_exists(entry.assembly.root) {
+            let controls = q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default();
+            step_drivetrain(&mut p.world, entry, controls, dt);
         }
         let entry = &*entry;
         let a = &entry.assembly;
@@ -558,31 +686,24 @@ pub fn apply_vehicle_controls(
                 let rate = s.gain * err + s.integral_gain * st.steer_integral[k];
                 p.world.set_motor(joint, rate, hold_torque);
             }
-            let d = &def.drive;
-            let ramp = d.throttle_rate * dt;
-            st.throttle_applied += (c.throttle - st.throttle_applied).clamp(-1.0, ramp);
+            let b = &def.brakes;
             for (i, w) in a.wheels.iter().enumerate() {
                 if !a.parts[w.part].attached || !p.world.joint_exists(w.joint) {
                     continue;
                 }
                 let rear = i >= 2;
                 if c.brake > 0.0 {
-                    p.world.set_motor(w.joint, 0.0, d.brake_torque_nm * c.brake);
+                    p.world.set_motor(w.joint, 0.0, b.brake_torque_nm * c.brake);
                 } else if c.handbrake && rear {
-                    p.world.set_motor(w.joint, 0.0, d.handbrake_torque_nm);
-                } else if st.throttle_applied <= 0.0 {
-                    p.world.set_motor(w.joint, 0.0, 0.0);
+                    p.world.set_motor(w.joint, 0.0, b.handbrake_torque_nm);
                 } else {
-                    // The drive torque goes through the spin joint's motor: a
-                    // target far beyond top speed with the torque as its limit
-                    // gives a constant torque (FATE-24 replaces the source).
-                    let ws = p.world.body_state(w.body);
-                    let tread = -ws.ang_vel.dot(ws.rot * Vec3::X) * w.radius;
-                    let cap = st.throttle_applied * d.max_speed_mps;
-                    let fade = ((cap - tread) / d.speed_fade_mps).clamp(0.0, 1.0);
-                    let torque = d.drive_torque_nm * st.throttle_applied * fade;
-                    p.world
-                        .set_motor(w.joint, -2.0 * d.max_speed_mps / w.radius, torque);
+                    // The drivetrain torque goes through the spin joint's
+                    // motor: a target far beyond any speed, in the torque's
+                    // direction, with the torque as the limit (forward spin
+                    // is negative about +X).
+                    let t = entry.wheel_torque[i];
+                    let target = if t >= 0.0 { -400.0 } else { 400.0 };
+                    p.world.set_motor(w.joint, target, t.abs());
                 }
             }
         }

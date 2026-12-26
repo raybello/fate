@@ -16,6 +16,11 @@
 //! | `test.tire.mud_hill_mud` | Mud tyres up a 25° mud slope |
 //! | `test.tire.mud_hill_street` | Street tyres up the same slope |
 //! | `test.tire.parked` | Brakes on, parked on a 20° asphalt slope for 62 s |
+//! | `test.pickup.accel` | Stock drivetrain, full throttle on a 3 km road (FATE-24) |
+//!
+//! Since the drivetrain (FATE-24), throttle no longer caps speed, so the
+//! slalom, crash and skidpad hold their target speed with a [`SpeedGovernor`]:
+//! a scenario system that lowers the driver's throttle above the target.
 
 use bevy_ecs::prelude::*;
 use fate_core::{App, InputFrame, Quat, Tick, Vec3};
@@ -39,7 +44,7 @@ pub const KMH_80: f32 = 80.0 / 3.6;
 /// Distance from the start to the crash wall's face, m.
 pub const WALL_AT: f32 = 200.0;
 /// Tick at which `test.tire.braking` brakes.
-pub const BRAKE_TICK: u32 = 720;
+pub const BRAKE_TICK: u32 = 840;
 /// Height of the top of the mud hill above the flat ground, m.
 pub const MUD_HILL_TOP: f32 = 21.1;
 
@@ -72,6 +77,42 @@ pub enum PickupTestKind {
     MudHillStreet,
     /// `test.tire.parked`.
     Parked,
+    /// `test.pickup.accel`.
+    Accel,
+}
+
+/// A scenario's target speed: the throttle is cut back above it.
+#[derive(Resource, Copy, Clone, Debug)]
+pub struct SpeedGovernor(pub PickupTestKind);
+
+impl SpeedGovernor {
+    /// Target speed at `tick`, m/s, or `None` for no limit.
+    pub fn target(&self, tick: u32) -> Option<f32> {
+        match self.0 {
+            PickupTestKind::Slalom => Some(15.0),
+            PickupTestKind::Crash => Some(KMH_80 + 0.5),
+            // Rising from 6 to 30 m/s over 60 s.
+            PickupTestKind::Skidpad => Some(6.0 + 24.0 * tick.saturating_sub(30) as f32 / 3570.0),
+            _ => None,
+        }
+    }
+}
+
+fn govern(
+    tick: Res<Tick>,
+    gov: Res<SpeedGovernor>,
+    p: Res<Physics>,
+    v: Res<Vehicles>,
+    mut q: Query<&mut vehicle::VehicleController>,
+) {
+    let Some(target) = gov.target(tick.0) else {
+        return;
+    };
+    let Some(entry) = v.0.first() else { return };
+    let speed = p.world.body_state(entry.assembly.root).lin_vel.length();
+    if let Ok(mut c) = q.get_mut(entry.entity) {
+        c.throttle = c.throttle.min(((target - speed) * 0.5).clamp(0.0, 1.0));
+    }
 }
 
 /// Per-tick record of the pickup, for the tests.
@@ -209,6 +250,7 @@ impl Scenario for PickupTest {
             PickupTestKind::MudHillMud => "test.tire.mud_hill_mud",
             PickupTestKind::MudHillStreet => "test.tire.mud_hill_street",
             PickupTestKind::Parked => "test.tire.parked",
+            PickupTestKind::Accel => "test.pickup.accel",
         }
     }
     fn description(&self) -> &'static str {
@@ -230,6 +272,9 @@ impl Scenario for PickupTest {
             PickupTestKind::MudHillMud => "mud tyres up a 25° mud slope (06b §4)",
             PickupTestKind::MudHillStreet => "street tyres up a 25° mud slope (06b §4)",
             PickupTestKind::Parked => "brakes on, parked on a 20° asphalt slope for 62 s (06b §4)",
+            PickupTestKind::Accel => {
+                "stock drivetrain: full throttle, 0-100 km/h and top speed (06b §3)"
+            }
         }
     }
     fn default_ticks(&self) -> u32 {
@@ -242,6 +287,7 @@ impl Scenario for PickupTest {
             PickupTestKind::Braking => 1200,
             PickupTestKind::MudHillMud | PickupTestKind::MudHillStreet => 1500,
             PickupTestKind::Parked => 3720,
+            PickupTestKind::Accel => 4200,
         }
     }
     fn build(&mut self, app: &mut App, _seed: u64) {
@@ -276,6 +322,16 @@ impl Scenario for PickupTest {
                     Surface::Mud,
                 );
             }
+            PickupTestKind::Accel => {
+                // 3 km of road for the top-speed run.
+                let _ = fixed_box(
+                    app,
+                    Vec3::new(100.0, 0.5, 1600.0),
+                    Vec3::new(0.0, -0.5, -1550.0),
+                    Quat::IDENTITY,
+                    Surface::Asphalt,
+                );
+            }
             _ => {
                 let _ = fixed_box(
                     app,
@@ -296,6 +352,13 @@ impl Scenario for PickupTest {
             );
         }
         self.spawn(app);
+        app.world.insert_resource(SpeedGovernor(self.0));
+        app.fixed.add_systems(
+            govern
+                .after(vehicle::read_driver_input)
+                .before(vehicle::apply_vehicle_controls)
+                .in_set(fate_core::FixedUpdate),
+        );
         app.world.init_resource::<PickupProbe>();
         app.fixed
             .add_systems(record.after(PhysicsStep).in_set(fate_core::FixedUpdate));
@@ -303,15 +366,19 @@ impl Scenario for PickupTest {
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
         let t = tick.0;
         let f = match self.0 {
-            PickupTestKind::Straight
-            | PickupTestKind::MudHillMud
-            | PickupTestKind::MudHillStreet => InputFrame {
+            PickupTestKind::Straight | PickupTestKind::Accel => InputFrame {
                 throttle: if t >= 30 { InputFrame::axis(1.0) } else { 0 },
                 ..Default::default()
             },
+            // A 25° mud climb is a low-range job: centre diff locked, ×2.6 gearing.
+            PickupTestKind::MudHillMud | PickupTestKind::MudHillStreet => InputFrame {
+                throttle: if t >= 30 { InputFrame::axis(1.0) } else { 0 },
+                buttons: vehicle::BUTTON_LOW_RANGE,
+                ..Default::default()
+            },
             PickupTestKind::Slalom => InputFrame {
-                // 0.45 throttle holds about 15 m/s (54 km/h) on the temporary drive.
-                throttle: if t >= 30 { InputFrame::axis(0.45) } else { 0 },
+                // Full throttle; the governor holds 15 m/s (54 km/h).
+                throttle: if t >= 30 { InputFrame::axis(1.0) } else { 0 },
                 // Gates every 30 m at 15 m/s: one left-right cycle per 4 s, after
                 // 6 s. Cosine phase (start at a peak) keeps the mean heading zero.
                 steer: if t >= 360 {
@@ -321,20 +388,15 @@ impl Scenario for PickupTest {
                 },
                 ..Default::default()
             },
-            // Throttle 0.59 caps the temporary drive at 85 km/h (0.59 × 40 m/s),
-            // so the truck meets the wall at just over 80 km/h.
+            // Full throttle; the governor holds just over 80 km/h to the wall.
             PickupTestKind::Crash => InputFrame {
-                throttle: if t >= 30 { InputFrame::axis(0.59) } else { 0 },
+                throttle: if t >= 30 { InputFrame::axis(1.0) } else { 0 },
                 ..Default::default()
             },
             // Half the lock to the right (a circle of about 16 m at the limit);
-            // the speed cap rises from 6 to 30 m/s over 60 s.
+            // the governor's target rises from 6 to 30 m/s over 60 s.
             PickupTestKind::Skidpad => InputFrame {
-                throttle: if t >= 30 {
-                    InputFrame::axis(0.15 + 0.6 * (t - 30) as f32 / 3570.0)
-                } else {
-                    0
-                },
+                throttle: if t >= 30 { InputFrame::axis(1.0) } else { 0 },
                 steer: InputFrame::axis(STEER),
                 ..Default::default()
             },

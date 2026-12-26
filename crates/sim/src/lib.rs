@@ -31,6 +31,7 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 pub const INTERNAL_DEPS: &[&str] = &[fate_core::CRATE_NAME];
 
 pub mod bench;
+pub mod drivetrain;
 pub mod hash;
 pub mod prepared;
 pub mod tire;

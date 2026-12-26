@@ -9,6 +9,9 @@
 | `bed.pickup_std` | Bed | compound | 90 | 1 | 1200 | 1 | 0 |
 | `bed.pickup_utility` | Bed | glb `bed`, 4 hulls | 215 | 1 | 1200 | 1 | 0 |
 | `chip.core` | CoreChip | box 0.08×0.03×0.08 | 12 | 1 | 500 | 0 | 0 |
+| `diff.locking` | Differential | box 0.2×0.15×0.15 | 40 | 1 | 900 | 0 | 0 |
+| `diff.lsd` | Differential | box 0.2×0.15×0.15 | 38 | 1 | 900 | 0 | 0 |
+| `diff.open` | Differential | box 0.2×0.15×0.15 | 35 | 1 | 900 | 0 | 0 |
 | `engine.inline4_rusted` | Engine | box 0.3×0.25×0.35 | 220 | 1 | 1500 | 0 | 0 |
 | `frame.ladder_pickup` | Frame | box 0.9×0.25×2.6 | 528 | 1 | 4000 | 19 | 0 |
 | `frame.pickup_art` | Frame | glb `frame`, 2 hulls | 403 | 1 | 4000 | 19 | 0 |

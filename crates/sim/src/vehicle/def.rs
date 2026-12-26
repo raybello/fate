@@ -71,23 +71,39 @@ pub struct SteeringDef {
     pub centred_torque_nm: f32,
 }
 
-/// The temporary wheel-motor drive used until the drivetrain (FATE-24) and
-/// tyre model (FATE-25) land.
+/// Brake torques.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TempDriveDef {
-    /// Wheel surface speed at full throttle, m/s.
-    pub max_speed_mps: f32,
-    /// Motor torque per wheel, N·m.
-    pub drive_torque_nm: f32,
+pub struct BrakeDef {
     /// Brake torque per wheel at full brake, N·m.
     pub brake_torque_nm: f32,
     /// Handbrake torque on each rear wheel, N·m.
     pub handbrake_torque_nm: f32,
-    /// Fastest rise of the applied throttle, per second (launch control).
-    pub throttle_rate: f32,
-    /// The drive torque fades to zero over this band below the speed cap, m/s.
-    pub speed_fade_mps: f32,
+}
+
+/// Which differential parts the drivetrain uses (FATE-24). The engine,
+/// gearbox and power cell are the mounted parts of those kinds.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DrivetrainSpec {
+    /// Front axle differential part id.
+    pub front_diff: String,
+    /// Rear axle differential part id.
+    pub rear_diff: String,
+    /// Centre differential part id (locked in low range).
+    pub centre_diff: String,
+}
+
+/// Aerodynamic and rolling drag (FATE-24).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AeroDef {
+    /// Drag area C_d·A, m².
+    pub cd_a_m2: f32,
+    /// Rolling-resistance coefficient.
+    pub rolling: f32,
+    /// Air density, kg/m³.
+    pub air_density: f32,
 }
 
 /// A vehicle's controller tuning.
@@ -96,8 +112,8 @@ pub struct TempDriveDef {
 pub struct ControllerDef {
     /// Steering.
     pub steering: SteeringDef,
-    /// Temporary drive.
-    pub drive: TempDriveDef,
+    /// Brakes.
+    pub brakes: BrakeDef,
 }
 
 /// An anti-roll bar: a torsion spring between the arms mounted at two anchors.
@@ -157,6 +173,12 @@ pub struct VehicleDef {
     /// Impact breakage (FATE-23, until FATE-31).
     #[serde(default)]
     pub impact_break: Option<ImpactBreakDef>,
+    /// Drivetrain differentials (FATE-24).
+    #[serde(default)]
+    pub drivetrain: Option<DrivetrainSpec>,
+    /// Drag (FATE-24).
+    #[serde(default)]
+    pub aero: Option<AeroDef>,
 }
 
 impl VehicleDef {

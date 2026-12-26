@@ -46,9 +46,13 @@
     // Steering (06b §2) and the temporary wheel-motor drive until FATE-24/25.
     controller: Some((
         steering: (max_rad: 0.6, rate_rad_s: 2.5, min_rad: 0.25, min_at_mps: 33.333, gain: 12.0, integral_gain: 40.0, max_torque_nm: 3000.0, caster_trail_m: 0.03, centred_torque_nm: 150.0),
-        drive: (max_speed_mps: 40.0, drive_torque_nm: 600.0, brake_torque_nm: 1500.0, handbrake_torque_nm: 2500.0, throttle_rate: 1.0, speed_fade_mps: 2.0),
+        brakes: (brake_torque_nm: 1500.0, handbrake_torque_nm: 2500.0),
     )),
     // Until the damage model (FATE-31): a frame or bed contact above
     // min_impulse_ns breaks off the panels mounted within radius_m of it.
     impact_break: Some((min_impulse_ns: 3000.0, radius_m: 1.6)),
+    // Drivetrain (FATE-24): the engine, gearbox and power cell are the mounted parts.
+    drivetrain: Some((front_diff: "diff.open", rear_diff: "diff.lsd", centre_diff: "diff.open")),
+    // Drag: C_d A of a pickup, rolling resistance, sea-level air.
+    aero: Some((cd_a_m2: 1.45, rolling: 0.015, air_density: 1.2)),
 )

@@ -1,4 +1,5 @@
-// Stock engine. Drivetrain numbers arrive with FATE-24.
+// Stock engine (spec 06b §3): torque curve N·m against rpm, about 95-105 kW.
+// Every number is tunable.
 (
     version: 1,
     id: "engine.inline4_rusted",
@@ -8,5 +9,7 @@
     inertia_scale: 1.0,
     health: 1500.0,
     anchors: [],
+    stats: Engine((torque_curve: [(1000.0, 140.0), (2500.0, 190.0), (4000.0, 210.0), (5500.0, 185.0), (6500.0, 150.0)],
+        idle_rpm: 800.0, redline_rpm: 6500.0, inertia: 0.25, engine_brake: 40.0, heat_per_kw: 1.0)),
     perk_slots: 0,
 )

@@ -148,3 +148,18 @@ fn crash() {
         p.max_joint_error()
     );
 }
+
+/// Accel (FATE-24): the stock inline-4 and five-speed reach 100 km/h in
+/// 10–12 s and top out at 150–165 km/h.
+#[test]
+fn accel() {
+    let (_app, p, _) = run(PickupTestKind::Accel);
+    let t100 = p
+        .first_tick_at_speed(KMH_100)
+        .map(|t| (t as f32 - 30.0) / 60.0);
+    let top = p.vel.iter().map(|v| v.length()).fold(0.0, f32::max) * 3.6;
+    eprintln!("accel: 0-100 km/h {t100:?} s, top speed {top:.1} km/h");
+    let t100 = t100.expect("never reached 100 km/h");
+    assert!((10.0..=12.0).contains(&t100), "0-100 in {t100} s");
+    assert!((150.0..=165.0).contains(&top), "top speed {top} km/h");
+}
