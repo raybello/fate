@@ -45,6 +45,91 @@ pub struct LinkDef {
     pub joint: JointTemplate,
 }
 
+/// Steering controller tuning (spec 06b §2).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SteeringDef {
+    /// Full lock when stopped, rad.
+    pub max_rad: f32,
+    /// Fastest change of the commanded angle, rad/s.
+    pub rate_rad_s: f32,
+    /// Full lock at and above `min_at_mps`, rad.
+    pub min_rad: f32,
+    /// Speed at which full lock reaches `min_rad`, m/s.
+    pub min_at_mps: f32,
+    /// Proportional gain from angle error to hub motor speed, 1/s.
+    pub gain: f32,
+    /// Integral gain, 1/s², which removes the steady toe error the tyres'
+    /// drag leaves under a proportional hold.
+    pub integral_gain: f32,
+    /// Torque limit of the steering motor, N·m.
+    pub max_torque_nm: f32,
+    /// Self-centring: with the wheel centred, steer against the yaw rate by
+    /// this many radians per rad/s, standing in for caster's aligning torque.
+    pub yaw_damping_s: f32,
+    /// Straight-line assist: with the wheel centred, steer back toward the
+    /// heading held when it was centred, rad per rad of heading error.
+    /// A driver aid standing in for tyre self-alignment; 0 turns it off.
+    pub heading_hold: f32,
+}
+
+/// The temporary wheel-motor drive used until the drivetrain (FATE-24) and
+/// tyre model (FATE-25) land.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TempDriveDef {
+    /// Wheel surface speed at full throttle, m/s.
+    pub max_speed_mps: f32,
+    /// Motor torque per wheel, N·m.
+    pub drive_torque_nm: f32,
+    /// Brake torque per wheel at full brake, N·m.
+    pub brake_torque_nm: f32,
+    /// Handbrake torque on each rear wheel, N·m.
+    pub handbrake_torque_nm: f32,
+    /// Fastest rise of the applied throttle, per second (launch control).
+    pub throttle_rate: f32,
+    /// Traction control: the wheel surface runs at most this much faster
+    /// than the ground, m/s.
+    pub max_slip_mps: f32,
+    /// Locked-diff coupling: each wheel gets `−lock × (ω − ω_mean)` extra
+    /// torque, N·m per rad/s (spec 06b §3 "Locking").
+    pub lock_nm_per_rad_s: f32,
+}
+
+/// A vehicle's controller tuning.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ControllerDef {
+    /// Steering.
+    pub steering: SteeringDef,
+    /// Temporary drive.
+    pub drive: TempDriveDef,
+}
+
+/// An anti-roll bar: a torsion spring between the arms mounted at two anchors.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AntiRollDef {
+    /// Anchor where the left arm is mounted, for example `ANCHOR_susp_fl`.
+    pub left: String,
+    /// Anchor where the right arm is mounted.
+    pub right: String,
+    /// Torsional stiffness, N·m per radian of arm-angle difference.
+    pub stiffness_nm_rad: f32,
+}
+
+/// Impact breakage until the damage model (FATE-31): a contact on the frame
+/// or bed above `min_impulse_ns` breaks off the panels mounted within
+/// `radius_m` of the contact point.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImpactBreakDef {
+    /// Contact impulse in one substep that counts as a crash, N·s.
+    pub min_impulse_ns: f32,
+    /// Panels mounted this close to the contact point break off, m.
+    pub radius_m: f32,
+}
+
 /// A vehicle: a frame, the parts mounted on it, and extra links.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +154,15 @@ pub struct VehicleDef {
     /// Extra joints, added after every mount.
     #[serde(default)]
     pub links: Vec<LinkDef>,
+    /// Anti-roll bars (FATE-23).
+    #[serde(default)]
+    pub anti_roll: Vec<AntiRollDef>,
+    /// Controller tuning (FATE-23).
+    #[serde(default)]
+    pub controller: Option<ControllerDef>,
+    /// Impact breakage (FATE-23, until FATE-31).
+    #[serde(default)]
+    pub impact_break: Option<ImpactBreakDef>,
 }
 
 impl VehicleDef {

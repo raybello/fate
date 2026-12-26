@@ -192,6 +192,63 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                 brk(&l.joint)
             );
         }
+        // Tuning (FATE-23).
+        if v.controller.is_some() || !v.anti_roll.is_empty() || v.impact_break.is_some() {
+            t.push_str("\n| Tuning | Value |\n| --- | --- |\n");
+            if let Some(c) = &v.controller {
+                let st = &c.steering;
+                let d = &c.drive;
+                let _ = writeln!(
+                    t,
+                    "| Steering lock, stopped / at {:.0} km/h | {} / {} rad |",
+                    st.min_at_mps * 3.6,
+                    st.max_rad,
+                    st.min_rad
+                );
+                let _ = writeln!(t, "| Steering rate | {} rad/s |", st.rate_rad_s);
+                let _ = writeln!(
+                    t,
+                    "| Steering hold: P, I, torque | {} 1/s, {} 1/s², {} N·m |",
+                    st.gain, st.integral_gain, st.max_torque_nm
+                );
+                let _ = writeln!(
+                    t,
+                    "| Self-centring: yaw damping, heading hold | {} s, {} rad/rad |",
+                    st.yaw_damping_s, st.heading_hold
+                );
+                let _ = writeln!(
+                    t,
+                    "| Temporary drive: torque per wheel, top speed | {} N·m, {} m/s |",
+                    d.drive_torque_nm, d.max_speed_mps
+                );
+                let _ = writeln!(
+                    t,
+                    "| Traction control slip, locked-diff coupling | {} m/s, {} N·m per rad/s |",
+                    d.max_slip_mps, d.lock_nm_per_rad_s
+                );
+                let _ = writeln!(
+                    t,
+                    "| Brake / handbrake torque per wheel | {} / {} N·m |",
+                    d.brake_torque_nm, d.handbrake_torque_nm
+                );
+                let _ = writeln!(t, "| Throttle rise | {} per s |", d.throttle_rate);
+            }
+            for b in &v.anti_roll {
+                let _ = writeln!(
+                    t,
+                    "| Anti-roll bar `{}` ↔ `{}` | {} N·m/rad |",
+                    b.left, b.right, b.stiffness_nm_rad
+                );
+            }
+            if let Some(i) = &v.impact_break {
+                let _ = writeln!(
+                    t,
+                    "| Impact breakage: contact impulse, radius | {} N·s, {} m |",
+                    i.min_impulse_ns, i.radius_m
+                );
+            }
+        }
+
         // Mass by part kind, as a bar chart.
         let mut by_kind: std::collections::BTreeMap<String, f32> = Default::default();
         for id in std::iter::once(&v.frame).chain(v.mounts.iter().map(|m| &m.part)) {

@@ -34,6 +34,20 @@
 | L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.45 m, k 45000 N/m, c 4500 N·s/m | — |
 | L4 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.45 m, k 45000 N/m, c 4500 N·s/m | — |
 
+| Tuning | Value |
+| --- | --- |
+| Steering lock, stopped / at 120 km/h | 0.6 / 0.25 rad |
+| Steering rate | 2.5 rad/s |
+| Steering hold: P, I, torque | 12 1/s, 40 1/s², 3000 N·m |
+| Self-centring: yaw damping, heading hold | 0.5 s, 1 rad/rad |
+| Temporary drive: torque per wheel, top speed | 600 N·m, 40 m/s |
+| Traction control slip, locked-diff coupling | 3 m/s, 300 N·m per rad/s |
+| Brake / handbrake torque per wheel | 1500 / 2500 N·m |
+| Throttle rise | 1 per s |
+| Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 8000 N·m/rad |
+| Anti-roll bar `ANCHOR_susp_rl` ↔ `ANCHOR_susp_rr` | 5000 N·m/rad |
+| Impact breakage: contact impulse, radius | 3000 N·s, 1.6 m |
+
 ```vegalite
 {
   "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
@@ -45,9 +59,9 @@
     {"kind": "Bed", "kg": 90},
     {"kind": "CoreChip", "kg": 12},
     {"kind": "Engine", "kg": 220},
-    {"kind": "Frame", "kg": 700},
+    {"kind": "Frame", "kg": 528},
     {"kind": "Panel", "kg": 150},
-    {"kind": "Suspension", "kg": 108},
+    {"kind": "Suspension", "kg": 280},
     {"kind": "Tire", "kg": 88},
     {"kind": "Transmission", "kg": 80},
     {"kind": "WeaponMount", "kg": 30}

@@ -290,6 +290,47 @@ classDiagram
 - **Cost.** Assembling the 25-body pickup takes 0.50 ms and loading every part
   7.1 ms (M1 Pro, release), against budgets of 2 ms and 100 ms.
 
+## Suspension and stability
+
+FATE-23 (spec 06b §2) makes the pickup drivable. The tuning numbers and
+their formulas are in the [tuning guide](../guides/tuning-vehicles.md).
+
+```mermaid
+flowchart LR
+  in["InputFrame (player 0)"] --> vc["VehicleController<br/>throttle, brake, steer, handbrake"]
+  vc --> st["steering: rate limit,<br/>speed-sensitive lock,<br/>PI hold per front hub,<br/>centred-wheel aids"]
+  vc --> dr["temporary drive: motor torque,<br/>traction fade, locked coupling,<br/>brake and handbrake"]
+  ar["anti-roll bars:<br/>τ = k(θl − θr)"] --> step
+  st --> step["PhysicsWorld::step<br/>(2 × 2 substeps)"]
+  dr --> step
+  step --> ib["impact_breakage<br/>(frame or bed contact → panels off)"]
+  ib --> dbp["detach_broken_parts → debris"]
+```
+
+The 25 bodies and 28 joints from FATE-22 make up the suspension:
+
+- each corner has a trailing arm on a revolute joint and a spring link from
+  the frame to the arm's hub end;
+- the front hubs steer on revolute joints with a motor;
+- each wheel spins on a revolute joint with a motor.
+
+The game side (`fate_game::vehicle`) adds the controller, anti-roll torques
+and impact breakage. The stability rules are applied as data:
+
+- **Mass conditioning (FATE-101).** Arms are 40 kg and hubs 30 kg, and the
+  frame is lighter to keep the 1,503 kg total. Hubs, arms and wheels have
+  inertia ×4. The largest joint mass ratio is 44:1.
+- **Multibody.** The hub → wheel spin joint is reduced-coordinate. Making the
+  whole chain multibody halves the jump error again, but costs 0.35 ms a step
+  against the 0.25 ms budget.
+- **Wheels collide as spheres** of the tyre radius and draw as tread
+  cylinders. Rapier's cylinder-on-box contact made cylinder wheels hop above
+  about 20 m/s; spheres roll smoothly to top speed.
+- **Collision filtering.** Attached panels ignore terrain and vehicle bodies.
+  Hidden parts are mass-only.
+- **Cost.** One pickup steps in 0.244 ms (p50, M1 Pro, release, including the
+  ground and ECS systems), against a 0.25 ms budget.
+
 ### Benchmark scenes
 
 `fate_sim::bench` builds scenario `bench.vehicles30` (spec 06a §4) through the

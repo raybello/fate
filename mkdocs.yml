@@ -156,6 +156,7 @@ nav:
       - Headless runner: guides/headless-runner.md
       - CI: guides/ci.md
       - Assets and Blender: guides/assets-and-blender.md
+      - Tuning vehicles: guides/tuning-vehicles.md
       - Contributing: guides/contributing.md
       - Agent workflow: guides/agent-workflow.md
       - Writing docs: guides/writing-docs.md

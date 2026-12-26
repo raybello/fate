@@ -28,7 +28,10 @@ pub use assembly::{
     AssembledJoint, AssembledPart, Debris, VehicleAssembly, WheelRef, assemble, detach,
     groups_attached, groups_debris, mount_joints,
 };
-pub use def::{LinkDef, MountDef, VehicleClass, VehicleDef};
+pub use def::{
+    AntiRollDef, ControllerDef, ImpactBreakDef, LinkDef, MountDef, SteeringDef, TempDriveDef,
+    VehicleClass, VehicleDef,
+};
 pub use model::{Model, ModelNode};
 pub use part::{
     AnchorDef, JointKindDef, JointTemplate, MeshRef, PartDef, PartKind, PartStats, Prim, PrimShape,

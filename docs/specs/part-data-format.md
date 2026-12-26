@@ -42,6 +42,15 @@ the checks. The code is `fate_sim::vehicle` (see
 
       Panel-to-other-vehicle contacts come back with per-vehicle filtering in
       Phase 3.
+    - **FATE-23 additions:**
+      - `PartDef::ccd` (off by default);
+      - `VehicleDef::anti_roll`, `controller` (steering and the temporary
+        drive) and `impact_break`.
+
+      `prim:wheel` now *collides as a sphere* of the tyre radius and draws as
+      the tread cylinder: cylinder wheels hopped above 20 m/s on Rapier.
+      Assembled parts carry `render_shapes`: the glb mesh as a render-only
+      `TriMesh`.
     - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup
       200 m. It uses a temporary wheel-motor drive with no tyre model, so the
       launch yaws the truck about 6° (18 m sideways over 224 m). FATE-23's
@@ -206,6 +215,7 @@ same test.
 | `attach` | m, part-local | The point that sits on the parent's anchor (primitive placement) |
 | `stats` | `Tire(...)` or omitted | Kind-specific stats |
 | `perk_slots` | `u8` | Perk slots |
+| `ccd` | `bool`, default false | Continuous collision detection on the body (FATE-23) |
 
 `AnchorDef` is `(name, joint: Option<JointTemplate>, pos, axis)`.
 `JointTemplate` is `(kind, break_impulse, motor, multibody)`, where `kind`
@@ -237,6 +247,9 @@ loads every file.
 | `frame`, `frame_at` | Root part id; frame origin in vehicle space when it has no model node |
 | `mounts` | `(anchor, part, suffix, mirror, node)` in order; each anchor must belong to an earlier part |
 | `links` | `(a, b, joint)`: extra joints between two anchors, such as springs |
+| `anti_roll` | `(left, right, stiffness_nm_rad)`: torsion springs between the arms mounted at two anchors (FATE-23) |
+| `controller` | `Some((steering: (...), drive: (...)))`: steering and temporary-drive tuning (FATE-23; see the [tuning guide](../guides/tuning-vehicles.md)) |
+| `impact_break` | `Some((min_impulse_ns, radius_m))`: a frame or bed contact above the impulse breaks off panels mounted within the radius (until FATE-31) |
 
 ### The primitive pickup (`test.assembly`)
 

@@ -12,9 +12,11 @@
 //! debris (spec 06b §10) and repoints its entity at the debris body.
 
 use bevy_ecs::prelude::*;
-use fate_core::App;
-use fate_sim::vehicle::{self, PartLibrary, VehicleAssembly, VehicleDef, VehicleError};
-use fate_sim::{BodyKind, Isometry, PhysicsEvent};
+use fate_core::{App, CurrentInputs, InputFrame, Vec3};
+use fate_sim::vehicle::{
+    self, ControllerDef, PartLibrary, SteeringDef, VehicleAssembly, VehicleDef, VehicleError,
+};
+use fate_sim::{BodyKind, Isometry, PhysicsEvent, PhysicsWorld};
 
 use crate::physics::{self, BodyShapes, Physics, PhysicsStep, SimBody};
 
@@ -52,6 +54,67 @@ pub struct PartSlot {
 #[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct DebrisOf(pub Entity);
 
+/// `InputFrame::buttons` bit for the handbrake.
+pub const BUTTON_HANDBRAKE: u32 = 1 << 0;
+
+/// What the driver asks of a vehicle (spec 06b §2): throttle and brake 0..1,
+/// steer −1 (left) to 1 (right), handbrake on or off.
+#[derive(Component, Copy, Clone, Debug, Default, PartialEq)]
+pub struct VehicleController {
+    /// Throttle, 0..1.
+    pub throttle: f32,
+    /// Brake, 0..1.
+    pub brake: f32,
+    /// Steering, −1 (left) to 1 (right).
+    pub steer: f32,
+    /// Handbrake.
+    pub handbrake: bool,
+}
+
+impl VehicleController {
+    /// The controls from one input frame.
+    pub fn from_input(i: &InputFrame) -> Self {
+        Self {
+            throttle: i.throttle_f32().clamp(0.0, 1.0),
+            brake: i.brake_f32(),
+            steer: i.steer_f32().clamp(-1.0, 1.0),
+            handbrake: i.buttons & BUTTON_HANDBRAKE != 0,
+        }
+    }
+}
+
+/// Which player's input drives this vehicle.
+#[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
+pub struct DriverInput(pub usize);
+
+/// Controller state carried between ticks.
+#[derive(Component, Copy, Clone, Debug, Default, PartialEq)]
+pub struct ControlState {
+    /// Commanded steering angle after the rate limit, rad (positive = left).
+    pub steer_cmd: f32,
+    /// Throttle after the launch ramp, 0..1.
+    pub throttle_applied: f32,
+    /// Integrated steering error of the front-left and front-right hubs, rad·s.
+    pub steer_integral: [f32; 2],
+    /// Forward direction held by the straight-line assist (zero when unset).
+    pub heading_ref: Vec3,
+}
+
+/// Full steering lock at `speed` m/s: `max_rad` when stopped, falling
+/// linearly to `min_rad` at `min_at_mps` and above.
+pub fn steer_limit(s: &SteeringDef, speed: f32) -> f32 {
+    let t = (speed / s.min_at_mps).clamp(0.0, 1.0);
+    s.max_rad + (s.min_rad - s.max_rad) * t
+}
+
+/// Small-angle rotation of `b` relative to `a` about `a`'s local `axis`
+/// (0 = X, 1 = Y), from the relative quaternion. No transcendental functions.
+fn rel_angle(a: fate_core::Quat, b: fate_core::Quat, axis: usize) -> f32 {
+    let r = a.inverse() * b;
+    let v = if axis == 0 { r.x } else { r.y };
+    2.0 * v * if r.w < 0.0 { -1.0 } else { 1.0 }
+}
+
 /// Every assembled vehicle, with the entity of each part.
 #[derive(Resource, Default)]
 pub struct Vehicles(pub Vec<VehicleEntry>);
@@ -64,6 +127,12 @@ pub struct VehicleEntry {
     pub assembly: VehicleAssembly,
     /// The entity of each part, same order as the assembly.
     pub parts: Vec<Entity>,
+    /// Controller tuning from the vehicle file.
+    pub controller: Option<ControllerDef>,
+    /// Anti-roll bars: (left arm, right arm, stiffness N·m/rad).
+    pub anti_roll: Vec<(usize, usize, f32)>,
+    /// Impact breakage tuning.
+    pub impact_break: Option<fate_sim::vehicle::ImpactBreakDef>,
 }
 
 /// Assembles `def` at `at` into the app's physics world and spawns its entities.
@@ -77,10 +146,34 @@ pub fn spawn_vehicle(
         let mut p = app.world.resource_mut::<Physics>();
         vehicle::assemble(&mut p.world, def, lib, at)?
     };
-    let v = app.world.spawn(Vehicle { id: def.id.clone() }).id();
+    let mut anti_roll = Vec::new();
+    for bar in &def.anti_roll {
+        let find = |a: &str| {
+            assembly
+                .mounted_at(a)
+                .ok_or_else(|| VehicleError::Assembly {
+                    vehicle: def.id.clone(),
+                    message: format!("anti-roll bar: nothing is mounted at {a}"),
+                })
+        };
+        anti_roll.push((find(&bar.left)?, find(&bar.right)?, bar.stiffness_nm_rad));
+    }
+    let v = app
+        .world
+        .spawn((
+            Vehicle { id: def.id.clone() },
+            VehicleController::default(),
+            ControlState::default(),
+        ))
+        .id();
     let mut parts = Vec::with_capacity(assembly.parts.len());
     for (i, part) in assembly.parts.iter().enumerate() {
-        let e = physics::track(app, part.body, BodyKind::Dynamic, part.shapes.clone());
+        let e = physics::track(
+            app,
+            part.body,
+            BodyKind::Dynamic,
+            part.render_shapes.clone(),
+        );
         app.world.entity_mut(e).insert((
             PartOf(v),
             PartHealth {
@@ -99,8 +192,83 @@ pub fn spawn_vehicle(
         entity: v,
         assembly,
         parts,
+        controller: def.controller.clone(),
+        anti_roll,
+        impact_break: def.impact_break.clone(),
     });
     Ok(v)
+}
+
+/// After the physics step: a hard contact on a frame or bed collider breaks
+/// off the panels mounted near the contact point (see `ImpactBreakDef`).
+/// Their joints are removed, so [`detach_broken_parts`] picks them up.
+pub fn impact_breakage(mut p: ResMut<Physics>, vehicles: Option<Res<Vehicles>>) {
+    let Some(vehicles) = vehicles else { return };
+    let hits: Vec<(
+        fate_sim::ColliderHandle,
+        fate_sim::ColliderHandle,
+        f32,
+        Vec3,
+    )> = p
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            PhysicsEvent::Contact {
+                a,
+                b,
+                impulse,
+                point,
+            } => Some((*a, *b, *impulse, *point)),
+            _ => None,
+        })
+        .collect();
+    let mut extra = Vec::new();
+    for entry in &vehicles.0 {
+        let Some(ib) = &entry.impact_break else {
+            continue;
+        };
+        let a = &entry.assembly;
+        let Some(owner) = a
+            .parts
+            .iter()
+            .position(|pt| pt.kind == fate_sim::vehicle::PartKind::Frame)
+        else {
+            continue;
+        };
+        let frame = &a.parts[owner];
+        if !p.world.body_exists(frame.body) {
+            continue;
+        }
+        let fs = p.world.body_state(frame.body);
+        for &(ca, cb, impulse, point) in &hits {
+            let hit_part = a.parts.iter().any(|pt| {
+                matches!(
+                    pt.kind,
+                    fate_sim::vehicle::PartKind::Frame | fate_sim::vehicle::PartKind::Bed
+                ) && (pt.colliders.contains(&ca) || pt.colliders.contains(&cb))
+            });
+            if !hit_part || impulse < ib.min_impulse_ns {
+                continue;
+            }
+            // Contact point in the frame's rest (vehicle) space.
+            let local = fs.rot.inverse() * (point - fs.pos);
+            let point_vs = frame.pose_vs.pos + frame.pose_vs.rot * local;
+            for pt in a
+                .parts
+                .iter()
+                .filter(|pt| pt.attached && pt.kind == fate_sim::vehicle::PartKind::Panel)
+            {
+                if pt.pose_vs.pos.distance(point_vs) <= ib.radius_m
+                    && let Some(j) = pt.joint
+                    && p.world.joint_exists(j)
+                {
+                    p.world.remove_joint(j);
+                    extra.push(PhysicsEvent::JointBroken { joint: j, impulse });
+                }
+            }
+        }
+    }
+    p.events.extend(extra);
 }
 
 /// After the physics step: every part whose joint broke becomes debris.
@@ -138,7 +306,11 @@ pub fn detach_broken_parts(
                 let e = entry.parts[i];
                 if let Ok((mut sb, mut shapes)) = q.get_mut(e) {
                     sb.0 = body;
-                    shapes.shapes = entry.assembly.parts[i].shapes.clone();
+                    let pt = &entry.assembly.parts[i];
+                    if shapes.shapes.is_empty() {
+                        // Hidden parts become visible once they break off.
+                        shapes.shapes = pt.shapes.clone();
+                    }
                 }
                 commands
                     .entity(e)
@@ -149,13 +321,162 @@ pub fn detach_broken_parts(
     }
 }
 
-/// Schedules [`detach_broken_parts`] after the physics step. Call after
-/// [`physics::install`].
+/// Copies each driven vehicle's player input into its [`VehicleController`].
+pub fn read_driver_input(
+    inputs: Option<Res<CurrentInputs>>,
+    mut q: Query<(&DriverInput, &mut VehicleController)>,
+) {
+    let Some(inputs) = inputs else { return };
+    for (d, mut c) in &mut q {
+        *c = inputs
+            .0
+            .get(d.0)
+            .map(VehicleController::from_input)
+            .unwrap_or_default();
+    }
+}
+
+/// Turns each vehicle's controls into joint motors and anti-roll torques,
+/// before the physics step:
+///
+/// - **Steering:** the target angle is `−steer × steer_limit(speed)`; the
+///   commanded angle moves toward it at most `rate_rad_s`; each front hub's
+///   motor drives its angle to the command with a proportional gain.
+/// - **Temporary drive:** throttle (after a launch ramp) sets the wheel motors
+///   to `max_speed / radius`; the brake holds all four wheels and the
+///   handbrake the rear two. FATE-24 and FATE-25 replace this.
+/// - **Anti-roll bars:** a torque `k (θ_left − θ_right)` twists the two arms
+///   of an axle toward each other about the frame's X axis.
+pub fn apply_vehicle_controls(
+    mut p: ResMut<Physics>,
+    vehicles: Option<Res<Vehicles>>,
+    mut q: Query<(&VehicleController, &mut ControlState)>,
+) {
+    let Some(vehicles) = vehicles else { return };
+    let dt = p.cfg.dt;
+    for entry in &vehicles.0 {
+        let a = &entry.assembly;
+        if !p.world.body_exists(a.root) {
+            continue;
+        }
+        let frame = p.world.body_state(a.root);
+        if let (Some(def), Ok((c, mut st))) = (&entry.controller, q.get_mut(entry.entity)) {
+            let speed = frame.lin_vel.length();
+            let s = &def.steering;
+            // Self-centring: with the wheel near centre, counter-steer the yaw
+            // rate (positive yaw rate turns left, so steer right: negative).
+            let centring = (1.0 - c.steer.abs() / 0.1).clamp(0.0, 1.0);
+            let yaw_rate = (frame.rot.inverse() * frame.ang_vel).y;
+            // Straight-line assist: hold the heading from when the wheel centred.
+            let fwd = frame.rot * Vec3::NEG_Z;
+            if centring < 1.0 || st.heading_ref == Vec3::ZERO {
+                st.heading_ref = fwd;
+            }
+            // Small-angle heading error, positive when turned left of the reference.
+            let heading_err = st.heading_ref.cross(fwd).y;
+            let target = -c.steer * steer_limit(s, speed)
+                - centring * (s.yaw_damping_s * yaw_rate + s.heading_hold * heading_err);
+            let step = s.rate_rad_s * dt;
+            st.steer_cmd += (target - st.steer_cmd).clamp(-step, step);
+            for (k, suffix) in ["fl", "fr"].into_iter().enumerate() {
+                let Some(hub) = a.find("hub.knuckle", suffix) else {
+                    continue;
+                };
+                let part = &a.parts[hub];
+                let (Some(joint), Some(arm)) = (part.joint, part.parent) else {
+                    continue;
+                };
+                if !part.attached || !p.world.joint_exists(joint) {
+                    continue;
+                }
+                let ra = p.world.body_state(a.parts[arm].body).rot;
+                let rh = p.world.body_state(part.body).rot;
+                let err = st.steer_cmd - rel_angle(ra, rh, 1);
+                // Anti-windup: the integral term may add at most 0.5 rad/s.
+                let cap = 0.5 / s.integral_gain.max(1e-6);
+                st.steer_integral[k] = (st.steer_integral[k] + err * dt).clamp(-cap, cap);
+                let rate = s.gain * err + s.integral_gain * st.steer_integral[k];
+                p.world.set_motor(joint, rate, s.max_torque_nm);
+            }
+            let d = &def.drive;
+            let ramp = d.throttle_rate * dt;
+            st.throttle_applied += (c.throttle - st.throttle_applied).clamp(-1.0, ramp);
+            // Ground speed along the frame's forward axis (−Z).
+            let v_fwd = -(frame.rot.inverse() * frame.lin_vel).z;
+            // Wheel spin rates (forward positive) for the locked-diff coupling.
+            let spin: Vec<f32> = a
+                .wheels
+                .iter()
+                .map(|w| {
+                    let ws = p.world.body_state(w.body);
+                    -ws.ang_vel.dot(ws.rot * Vec3::X)
+                })
+                .collect();
+            let mean_spin = spin.iter().sum::<f32>() / spin.len().max(1) as f32;
+            for (i, w) in a.wheels.iter().enumerate() {
+                if !a.parts[w.part].attached || !p.world.joint_exists(w.joint) {
+                    continue;
+                }
+                let rear = i >= 2;
+                if c.brake > 0.0 {
+                    p.world.set_motor(w.joint, 0.0, d.brake_torque_nm * c.brake);
+                } else if c.handbrake && rear {
+                    p.world.set_motor(w.joint, 0.0, d.handbrake_torque_nm);
+                } else {
+                    // The drive torque goes through the spin joint's motor: a
+                    // target far beyond top speed with the torque as its limit
+                    // gives a constant torque, which works for impulse and
+                    // multibody joints alike (FATE-24 replaces the source).
+                    if st.throttle_applied <= 0.0 {
+                        p.world.set_motor(w.joint, 0.0, 0.0);
+                        continue;
+                    }
+                    let ws = p.world.body_state(w.body);
+                    let axis = ws.rot * Vec3::X;
+                    // Wheel surface speed, forward positive (spin is negative about +X).
+                    let surface = -ws.ang_vel.dot(axis) * w.radius;
+                    // Traction control and the speed cap fade the torque out as
+                    // the wheel runs max_slip ahead of the ground or reaches top speed.
+                    let slip_room = (v_fwd.max(0.0) + d.max_slip_mps - surface) / d.max_slip_mps;
+                    let speed_room =
+                        (st.throttle_applied * d.max_speed_mps - surface) / d.max_slip_mps;
+                    let fade = slip_room.min(speed_room).clamp(0.0, 1.0);
+                    let lock = d.lock_nm_per_rad_s * (spin[i] - mean_spin);
+                    let base = d.drive_torque_nm * st.throttle_applied;
+                    let torque = ((base - lock).clamp(0.0, 1.5 * base)) * fade;
+                    p.world
+                        .set_motor(w.joint, -2.0 * d.max_speed_mps / w.radius, torque);
+                }
+            }
+        }
+        let axis = frame.rot * Vec3::X;
+        for &(l, r, k) in &entry.anti_roll {
+            let (pl, pr) = (&a.parts[l], &a.parts[r]);
+            if !pl.attached || !pr.attached {
+                continue;
+            }
+            let tl = rel_angle(frame.rot, p.world.body_state(pl.body).rot, 0);
+            let tr = rel_angle(frame.rot, p.world.body_state(pr.body).rot, 0);
+            let torque = k * (tl - tr);
+            p.world.apply_torque(pl.body, axis * -torque);
+            p.world.apply_torque(pr.body, axis * torque);
+        }
+    }
+}
+
+/// Schedules input reading and controls before the physics step and
+/// [`detach_broken_parts`] after it. Call after [`physics::install`].
 pub fn install(app: &mut App) {
     app.world.init_resource::<Vehicles>();
     app.fixed.add_systems(
-        detach_broken_parts
-            .after(PhysicsStep)
+        (
+            (read_driver_input, apply_vehicle_controls)
+                .chain()
+                .before(PhysicsStep),
+            (impact_breakage, detach_broken_parts)
+                .chain()
+                .after(PhysicsStep),
+        )
             .in_set(fate_core::FixedUpdate),
     );
 }
