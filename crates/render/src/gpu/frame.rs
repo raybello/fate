@@ -331,10 +331,6 @@ impl Renderer {
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
 
         let vfx_bind = self.vfx_prepare(&f.vfx);
-        let has_half_vfx = vfx_bind.is_some()
-            && f.vfx
-                .iter()
-                .any(|c| self.vfx.get(c.effect).is_some_and(|e| e.half_res));
         let mut vfx_calls = 0u32;
         let mut enc = self
             .device
@@ -416,11 +412,7 @@ impl Renderer {
                     view: &self.targets.depth,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        store: if has_half_vfx {
-                            wgpu::StoreOp::Store
-                        } else {
-                            wgpu::StoreOp::Discard
-                        },
+                        store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
                 }),
@@ -487,105 +479,9 @@ impl Renderer {
                 }
             }
             if let Some(b) = &vfx_bind {
-                vfx_calls = self.vfx_draw(&mut pass, &f.vfx, b, false);
+                vfx_calls = self.vfx_draw(&mut pass, &f.vfx, b);
                 draw_calls += vfx_calls;
             }
-        }
-
-        // Half-resolution VFX pass (FATE-115): downsample depth, render
-        // glow-heavy / soft effects at 1/4 pixels and 1x samples, then
-        // bilinearly composite onto HDR before impact-frame and bloom.
-        if has_half_vfx && let Some(b) = &vfx_bind {
-            let depth_bind = if self.pipes.formats.samples > 1 {
-                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("depth down"),
-                    layout: &self.pipes.depth_down_layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&self.targets.depth),
-                    }],
-                })
-            } else {
-                self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("depth down"),
-                    layout: &self.pipes.depth_down_layout,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(&self.targets.depth),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(
-                                &self.pipes.depth_down_sampler,
-                            ),
-                        },
-                    ],
-                })
-            };
-            {
-                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("vfx depth down"),
-                    color_attachments: &[],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &self.targets.vfx_half_depth,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(1.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_pipeline(&self.pipes.depth_down);
-                pass.set_bind_group(0, &depth_bind, &[]);
-                pass.draw(0..3, 0..1);
-                draw_calls += 1;
-            }
-            {
-                let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("vfx half"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &self.targets.vfx_half,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &self.targets.vfx_half_depth,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Load,
-                            store: wgpu::StoreOp::Discard,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                let c = self.vfx_draw(&mut pass, &f.vfx, b, true);
-                vfx_calls += c;
-                draw_calls += c;
-            }
-            let half = self.targets.vfx_half.clone();
-            let hdr = self.targets.hdr.clone();
-            let comp_bind =
-                self.fullscreen_bind(self.post_bufs.len() - 1, &half, &half, [[0.0; 4]; 4]);
-            let pipe = self.pipes.vfx_composite.clone();
-            self.fullscreen(
-                &mut enc,
-                "vfx composite",
-                &pipe,
-                &comp_bind,
-                &hdr,
-                wgpu::LoadOp::Load,
-                &mut draw_calls,
-            );
         }
 
         // Impact frame (FATE-105): reads the scene, writes the second HDR

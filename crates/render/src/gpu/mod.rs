@@ -178,10 +178,6 @@ struct Targets {
     /// Second HDR image: the impact-frame pass writes here.
     hdr2: wgpu::TextureView,
     depth: wgpu::TextureView,
-    /// Half-resolution offscreen target for glow-heavy / soft VFX.
-    vfx_half: wgpu::TextureView,
-    /// Half-resolution depth buffer downsampled from `depth` for `vfx_half`.
-    vfx_half_depth: wgpu::TextureView,
     ldr: [wgpu::TextureView; 2],
     /// Bloom chain, half resolution first: (view, width, height).
     bloom: Vec<(wgpu::TextureView, u32, u32)>,
@@ -1385,16 +1381,13 @@ fn targets(
     if bloom.is_empty() {
         bloom.push((make("bloom", 1, 1, hdr, 1, rt_tex), 1, 1));
     }
-    let (hw, hh) = ((w / 2).max(1), (h / 2).max(1));
     Targets {
         width: w,
         height: h,
         hdr_ms: (samples > 1).then(|| make("hdr msaa", w, h, hdr, samples, rt)),
         hdr: make("hdr", w, h, hdr, 1, rt_tex),
         hdr2: make("hdr impact", w, h, hdr, 1, rt_tex),
-        depth: make("depth", w, h, DEPTH, samples, rt_tex),
-        vfx_half: make("vfx half", hw, hh, hdr, 1, rt_tex),
-        vfx_half_depth: make("vfx half depth", hw, hh, DEPTH, 1, rt),
+        depth: make("depth", w, h, DEPTH, samples, rt),
         ldr: [
             make("ldr a", w, h, LDR, 1, rt_tex),
             make("ldr b", w, h, LDR, 1, rt_tex),

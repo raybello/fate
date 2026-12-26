@@ -42,22 +42,6 @@ pub struct PortedSource {
     pub shaders: &'static [(&'static str, &'static str)],
 }
 
-/// Whether effect `id` renders in the half-resolution VFX pass (soft glow,
-/// smoke and vortex effects) before bilinear premultiplied upsampling into
-/// the HDR target and bloom chain.
-pub fn is_half_res(id: &str) -> bool {
-    matches!(
-        id,
-        "energy-burst"
-            | "energy-vortex"
-            | "dust-devil"
-            | "smoke-column"
-            | "fire-explosion"
-            | "smoke-puff"
-            | "meteor-strike"
-    )
-}
-
 /// A ported effect by library id.
 pub fn ported(id: &str) -> Option<&'static PortedSource> {
     ported::PORTED.iter().find(|p| p.id == id)
@@ -1059,16 +1043,40 @@ impl VfxManager {
             for (name, v) in &frame.uniforms[k] {
                 set_uniform(d, &mut block, name, v);
             }
+            let total = d.instance_count.unwrap_or(0) as usize;
+            let keep = if total > 8 && density_scale < 0.999 {
+                ((total as f32 * density_scale).round() as usize).clamp(1, total)
+            } else {
+                total
+            };
+            // Uniform Bresenham decimation preserves every ring and plume of
+            // meteor-strike's choreography while scaling dense instanced pools.
+            let decimate = |vals: &[f32], stride: usize| -> Vec<f32> {
+                if keep >= total || vals.len() < total * stride {
+                    return vals.to_vec();
+                }
+                let mut out = Vec::with_capacity(keep * stride);
+                for i in 0..total {
+                    if i == 0 || (i * keep) / total != ((i - 1) * keep) / total {
+                        out.extend_from_slice(&vals[i * stride..(i + 1) * stride]);
+                    }
+                }
+                out
+            };
             let mut dynamic: Vec<(String, Vec<f32>)> = frame.attributes[k]
                 .iter()
                 .map(|(n, v)| {
                     // Accent colours are warm too.
                     let v = if *n == "aColor" {
-                        v.as_chunks::<3>()
+                        let recolored: Vec<f32> = v
+                            .as_chunks::<3>()
                             .0
                             .iter()
                             .flat_map(|c| meteor::recolor(*c, shift))
-                            .collect()
+                            .collect();
+                        decimate(&recolored, 3)
+                    } else if total > 0 && v.len() % total == 0 {
+                        decimate(v, v.len() / total)
                     } else {
                         v.clone()
                     };
@@ -1076,18 +1084,14 @@ impl VfxManager {
                 })
                 .collect();
             if let Some(m) = &frame.instances[k] {
-                dynamic.push(("instanceMatrix".into(), m.clone()));
+                dynamic.push(("instanceMatrix".into(), decimate(m, 16)));
             }
             let dist = world.w_axis.truncate().distance(eye);
-            // meteor-strike's choreography assigns specific instance ranges to
-            // rings and shock plumes, so keep its instance counts intact; GPU
-            // savings come from its fragment-shader optimisations.
-            let _ = density_scale;
             out.push(VfxDrawCmd {
                 effect: l.ported,
                 draw: k,
                 uniforms: block,
-                instances: d.instance_count,
+                instances: d.instance_count.map(|_| keep as u32),
                 count: None,
                 order: (d.render_order, -dist),
                 dynamic,

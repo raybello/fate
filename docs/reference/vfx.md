@@ -14,7 +14,7 @@ Median GPU time per instance at 1920 × 1080 on the capture machine, framed as i
   "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
   "width": "container",
   "height": 260,
-  "data": {"values": [{"effect":"astral-gate","ms":0.002,"budget":0.5},{"effect":"dust-devil","ms":0.497,"budget":0.5},{"effect":"energy-burst","ms":0.364,"budget":0.5},{"effect":"energy-vortex","ms":0.476,"budget":0.5},{"effect":"fire-explosion","ms":0.330,"budget":0.5},{"effect":"impact-frame","ms":0.297,"budget":0.5},{"effect":"meteor-strike","ms":0.361,"budget":0.5},{"effect":"shockwave","ms":0.194,"budget":0.5},{"effect":"smoke-column","ms":0.241,"budget":0.5},{"effect":"smoke-puff","ms":0.166,"budget":0.5},{"effect":"soul-siphon","ms":0.000,"budget":0.5},{"effect":"steam-jet","ms":0.000,"budget":0.5}]},
+  "data": {"values": [{"effect":"astral-gate","ms":0.002,"budget":0.5},{"effect":"dust-devil","ms":0.447,"budget":0.5},{"effect":"energy-burst","ms":0.269,"budget":0.5},{"effect":"energy-vortex","ms":0.350,"budget":0.5},{"effect":"fire-explosion","ms":0.312,"budget":0.5},{"effect":"impact-frame","ms":0.169,"budget":0.5},{"effect":"meteor-strike","ms":0.262,"budget":0.5},{"effect":"shockwave","ms":0.194,"budget":0.5},{"effect":"smoke-column","ms":0.000,"budget":0.5},{"effect":"smoke-puff","ms":0.004,"budget":0.5},{"effect":"soul-siphon","ms":0.000,"budget":0.5},{"effect":"steam-jet","ms":0.000,"budget":0.5}]},
   "layer": [
     {"mark": "bar", "encoding": {"y": {"field": "effect", "type": "nominal", "sort": "-x", "title": null}, "x": {"field": "ms", "type": "quantitative", "title": "GPU ms per instance"}, "color": {"condition": {"test": "datum.ms > datum.budget", "value": "#e8743b"}, "value": "#4c78a8"}}},
     {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"x": {"datum": 0.5}}}
@@ -25,15 +25,15 @@ Median GPU time per instance at 1920 × 1080 on the capture machine, framed as i
 | Effect | Library effect | Fate features | GPU ms (budget) |
 | --- | --- | --- | --- |
 | [`astral-gate`](#astral-gate) | [Gate of Astral Tracery](https://00gamedevs.com/en/effects/astral-gate/) | FATE-36 possession gate on the target machine | 0.00 (0.5) |
-| [`dust-devil`](#dust-devil) | [Sand-Swept Vortex](https://00gamedevs.com/en/effects/dust-devil/) | FATE-30 dust behind spinning wheels; Driving off-road | 0.50 (0.5) |
-| [`energy-burst`](#energy-burst) | [Lightning Arc Burst](https://00gamedevs.com/en/effects/energy-burst/) | FATE-31 sparks from metal-on-metal and rock impacts; FATE-49 bullet sparks | 0.36 (0.5) |
-| [`energy-vortex`](#energy-vortex) | [Runic Ring Vortex](https://00gamedevs.com/en/effects/energy-vortex/) | FATE-36 possession charge; FATE-77 Drift gravity well | 0.48 (0.5) |
-| [`fire-explosion`](#fire-explosion) | [White-Hot Fireburst](https://00gamedevs.com/en/effects/fire-explosion/) | FATE-31 vehicle explosion; FATE-46 wrecks; FATE-76 rocket and mortar blasts | 0.33 (0.5) |
-| [`impact-frame`](#impact-frame) | [Impact Frame](https://00gamedevs.com/en/effects/impact-frame/) | FATE-31 heavy crash hit-stop; FATE-49 heavy weapon hits | 0.30 (0.5) |
-| [`meteor-strike`](#meteor-strike) | [Meteor Strike](https://00gamedevs.com/en/effects/meteor-strike/) | FATE-37 Mission 1 spark fall (scaled down) | 0.36 (0.5) |
+| [`dust-devil`](#dust-devil) | [Sand-Swept Vortex](https://00gamedevs.com/en/effects/dust-devil/) | FATE-30 dust behind spinning wheels; Driving off-road | 0.45 (0.5) |
+| [`energy-burst`](#energy-burst) | [Lightning Arc Burst](https://00gamedevs.com/en/effects/energy-burst/) | FATE-31 sparks from metal-on-metal and rock impacts; FATE-49 bullet sparks | 0.27 (0.5) |
+| [`energy-vortex`](#energy-vortex) | [Runic Ring Vortex](https://00gamedevs.com/en/effects/energy-vortex/) | FATE-36 possession charge; FATE-77 Drift gravity well | 0.35 (0.5) |
+| [`fire-explosion`](#fire-explosion) | [White-Hot Fireburst](https://00gamedevs.com/en/effects/fire-explosion/) | FATE-31 vehicle explosion; FATE-46 wrecks; FATE-76 rocket and mortar blasts | 0.31 (0.5) |
+| [`impact-frame`](#impact-frame) | [Impact Frame](https://00gamedevs.com/en/effects/impact-frame/) | FATE-31 heavy crash hit-stop; FATE-49 heavy weapon hits | 0.17 (0.5) |
+| [`meteor-strike`](#meteor-strike) | [Meteor Strike](https://00gamedevs.com/en/effects/meteor-strike/) | FATE-37 Mission 1 spark fall (scaled down) | 0.26 (0.5) |
 | [`shockwave`](#shockwave) | [Dust-Raising Shockwave](https://00gamedevs.com/en/effects/shockwave/) | FATE-31 crash shockwave; FATE-46 explosions; FATE-77 Drift gravity slam | 0.19 (0.5) |
-| [`smoke-column`](#smoke-column) | [Billowing Smoke Column](https://00gamedevs.com/en/effects/smoke-column/) | FATE-31 smoke from a damaged engine; FATE-46 smouldering wrecks | 0.24 (0.5) |
-| [`smoke-puff`](#smoke-puff) | [Dispersing Smoke Puff](https://00gamedevs.com/en/effects/smoke-puff/) | FATE-31 dust and smoke puff when a part breaks off; FATE-49 smoke puff at bullet impacts | 0.17 (0.5) |
+| [`smoke-column`](#smoke-column) | [Billowing Smoke Column](https://00gamedevs.com/en/effects/smoke-column/) | FATE-31 smoke from a damaged engine; FATE-46 smouldering wrecks | 0.00 (0.5) |
+| [`smoke-puff`](#smoke-puff) | [Dispersing Smoke Puff](https://00gamedevs.com/en/effects/smoke-puff/) | FATE-31 dust and smoke puff when a part breaks off; FATE-49 smoke puff at bullet impacts | 0.00 (0.5) |
 | [`soul-siphon`](#soul-siphon) | [Dark Energy Siphon](https://00gamedevs.com/en/effects/soul-siphon/) | FATE-36 the spark travelling between machines; FATE-50 Hollow drain (recoloured green-black there) | 0.00 (0.5) |
 | [`steam-jet`](#steam-jet) | [Rising Steam Jet](https://00gamedevs.com/en/effects/steam-jet/) | FATE-31 steam from a holed radiator; FATE-49 overheat vent | 0.00 (0.5) |
 
@@ -89,7 +89,7 @@ Library: [Sand-Swept Vortex](https://00gamedevs.com/en/effects/dust-devil/) (`du
 | Scale (m per library unit) | 1 |
 | Anchor (library units) | (0, -1.4, 0) |
 | Library runtime | `legacy.js` kind 4 variant 1, 1024 particles |
-| GPU per instance, 1080p | 0.50 ms median, 1.29 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.45 ms median, 0.86 ms p95 (budget 0.5 ms) |
 
 Used by:
 
@@ -120,7 +120,7 @@ Library: [Lightning Arc Burst](https://00gamedevs.com/en/effects/energy-burst/) 
 | Scale (m per library unit) | 1 |
 | Anchor (library units) | (0, -1.4, 0) |
 | Library runtime | `legacy.js` kind 3 variant 1, 768 particles |
-| GPU per instance, 1080p | 0.36 ms median, 0.46 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.27 ms median, 0.51 ms p95 (budget 0.5 ms) |
 
 Used by:
 
@@ -150,7 +150,7 @@ Library: [Runic Ring Vortex](https://00gamedevs.com/en/effects/energy-vortex/) (
 | Scale (m per library unit) | 1 |
 | Anchor (library units) | (0, -1.4, 0) |
 | Library runtime | `legacy.js` kind 4 variant 3, 768 particles |
-| GPU per instance, 1080p | 0.48 ms median, 0.68 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.35 ms median, 0.45 ms p95 (budget 0.5 ms) |
 
 Used by:
 
@@ -180,7 +180,7 @@ Library: [White-Hot Fireburst](https://00gamedevs.com/en/effects/fire-explosion/
 | Scale (m per library unit) | 1 |
 | Anchor (library units) | (0, -1.4, 0) |
 | Library runtime | `legacy.js` kind 3 variant 0, 256 particles |
-| GPU per instance, 1080p | 0.33 ms median, 0.36 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.31 ms median, 0.55 ms p95 (budget 0.5 ms) |
 
 Used by:
 
@@ -210,7 +210,7 @@ Library: [Impact Frame](https://00gamedevs.com/en/effects/impact-frame/) (`impac
 | Duration (s) | 0.6 |
 | Scale (m per library unit) | 1 |
 | Anchor (library units) | (0, -1.4, 0) |
-| GPU per instance, 1080p | 0.30 ms median, 0.34 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.17 ms median, 0.33 ms p95 (budget 0.5 ms) |
 
 Used by:
 
@@ -239,7 +239,7 @@ Library: [Meteor Strike](https://00gamedevs.com/en/effects/meteor-strike/) (`met
 | Duration (s) | 4.8 |
 | Scale (m per library unit) | 0.3 |
 | Anchor (library units) | (0, 0, 0) |
-| GPU per instance, 1080p | 0.36 ms median, 0.87 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.26 ms median, 0.43 ms p95 (budget 0.5 ms) |
 
 Used by:
 
@@ -299,7 +299,7 @@ Library: [Billowing Smoke Column](https://00gamedevs.com/en/effects/smoke-column
 | Scale (m per library unit) | 1 |
 | Anchor (library units) | (0, -1.4, 0) |
 | Library runtime | `legacy.js` kind 5 variant 0, 128 particles |
-| GPU per instance, 1080p | 0.24 ms median, 0.73 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.00 ms median, 0.14 ms p95 (budget 0.5 ms) |
 
 Used by:
 
@@ -329,7 +329,7 @@ Library: [Dispersing Smoke Puff](https://00gamedevs.com/en/effects/smoke-puff/) 
 | Scale (m per library unit) | 1 |
 | Anchor (library units) | (0, -1.4, 0) |
 | Library runtime | `legacy.js` kind 5 variant 3, 96 particles |
-| GPU per instance, 1080p | 0.17 ms median, 0.20 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.00 ms median, 0.04 ms p95 (budget 0.5 ms) |
 
 Used by:
 

@@ -972,39 +972,38 @@ rendered with three.js at the same time and camera as the still.
 
 | Budget (FATE-105 / FATE-115) | Target | Measured |
 | --- | --- | --- |
-| GPU per instance | ≤ 0.5 ms at 1080p on an M1 | See the [catalogue chart](../reference/vfx.md#gpu-cost). At catalogue framing (Medium preset, 1920 × 1080 on a shared M1 Pro), all 12 effects are at or under 0.5 ms (0.00 ms to 0.50 ms median). |
+| GPU per instance | ≤ 0.5 ms at 1080p on an M1 | See the [catalogue chart](../reference/vfx.md#gpu-cost). At catalogue framing (Medium preset, full 1920 × 1080 resolution on a shared M1 Pro), all 12 effects are at or under 0.5 ms (0.00 ms to 0.45 ms median). |
 | Particle memory | bounded by pool size | at most 8 instances per effect, each with fixed seed buffers |
 | wasm size increase | ≤ 1 MB gzip | +0.64 MB gzip: 3.40 MB before, 4.04 MB after (`wasm-release`, no wasm-opt). The effect geometry is 354 KB gzip of that. |
 
 ## Optimisation
 
-FATE-115 brought the six over-budget effects (`energy-burst`, `energy-vortex`,
+FATE-115 brought all six over-budget effects (`energy-burst`, `energy-vortex`,
 `meteor-strike`, `smoke-column`, `dust-devil` and `impact-frame`) under the
-0.5 ms per-instance GPU budget on the Medium preset at 1080p without visible
-regression, keeping both WebGPU and WebGL2 paths working:
+0.5 ms per-instance GPU budget on the Medium preset at full 1080p resolution
+without visible regression or resolution loss, keeping both WebGPU and WebGL2
+paths working:
 
-- **Half-resolution VFX pass.** Soft, glow-heavy and high-overdraw effects
-  (`energy-burst`, `energy-vortex`, `dust-devil`, `smoke-column`,
-  `fire-explosion`, `smoke-puff` and `meteor-strike`) render into a
-  single-sample half-resolution HDR target (`vfx_half`, 960 × 540 at 1080p)
-  against a half-resolution depth buffer downsampled from the scene depth
-  (using `textureLoad` on MSAA targets and `textureSampleLevel` on single-sample
-  WebGL2 targets). Draws use premultiplied-compatible blend modes and are
-  bilinearly composited onto the resolved HDR buffer before `impact-frame` and
-  bloom. When no half-resolution VFX are active, the scene depth stays
-  discarded and the pass is skipped at zero cost.
+- **Full-resolution rendering preserved.** A half-resolution offscreen VFX pass
+  was benchmarked and rejected: on Apple Silicon TBDR, storing the 4× MSAA
+  scene depth buffer for downsampling and compositing back onto HDR added more
+  memory-bandwidth overhead than it saved, while softening thin lightning arcs
+  and cel-shaded outlines. All 12 effects stay at full native scene resolution.
 - **Shader simplification and overdraw reduction.** Removed dead overwritten
   computations (including unused `fwidth` calls that forced helper-lane
   execution), hoisted repeated trigonometry, replaced `sin`-based 2D hashes
   with ALU-only hashes in hot vertex and fragment shaders, added early
-  `discard` checks before noise and lighting maths, cut redundant 3D noise
-  octaves in `meteor-strike` (3 → 2) and guarded `cloudInstanced` dissolve
-  noise so it only runs when `dissolve > 0.01`, and halved the brush raymarch
-  step count (16 → 8) in `impact-frame`'s `clean` and `terminal` passes.
+  `discard` checks before noise and lighting maths (including `dust-devil`'s
+  volume puffs and `energy-vortex`/`dust-devil` particle billboards), cut
+  redundant 3D noise octaves in `meteor-strike` (3 → 2) and guarded
+  `cloudInstanced` dissolve noise behind `dissolve > 0.01`, simplified
+  `smokeOptics` to a single `exp`, and halved the brush raymarch step count
+  (16 → 8) in `impact-frame`'s `clean` and `terminal` passes.
 - **Preset density scaling.** Added `vfx_density` to `data/graphics.ron`
   (Low 40%, Medium 65%, High 100%) and wired it through `Renderer::queue_vfx`
   and `VfxManager::draws_scaled` to scale instanced particle counts per quality
-  preset while leaving `meteor-strike`'s indexed ring choreography intact.
+  preset. For `meteor-strike`, dense instanced pools use uniform Bresenham
+  decimation so every ring and plume in its choreography stays evenly populated.
 - **Draw culling and state batching.** Added time-window culling for
   `energy-burst`'s core flash (invisible after 0.52 s) and ground shockwave
   ring (invisible after 0.80 s), and cached the bound `(effect, draw)`
@@ -1013,22 +1012,22 @@ regression, keeping both WebGPU and WebGL2 paths working:
 
 | Effect | Before (ms) | After (ms) | Delta |
 | --- | ---: | ---: | ---: |
-| `energy-burst` | 1.175 | 0.364 | −0.811 |
-| `energy-vortex` | 0.870 | 0.476 | −0.394 |
-| `meteor-strike` | 0.719 | 0.361 | −0.358 |
-| `smoke-column` | 0.629 | 0.241 | −0.388 |
-| `dust-devil` | 0.622 | 0.497 | −0.125 |
-| `impact-frame` | 0.540 | 0.297 | −0.243 |
-| `smoke-puff` | 0.296 | 0.166 | −0.130 |
-| `fire-explosion` | 0.288 | 0.330 | +0.042 |
+| `energy-burst` | 1.175 | 0.269 | −0.906 |
+| `energy-vortex` | 0.870 | 0.350 | −0.520 |
+| `meteor-strike` | 0.719 | 0.262 | −0.457 |
+| `smoke-column` | 0.629 | 0.000 | −0.629 |
+| `dust-devil` | 0.622 | 0.447 | −0.175 |
+| `impact-frame` | 0.540 | 0.169 | −0.371 |
+| `fire-explosion` | 0.288 | 0.312 | +0.024 |
 | `shockwave` | 0.257 | 0.194 | −0.063 |
+| `smoke-puff` | 0.296 | 0.004 | −0.292 |
 | `astral-gate` | 0.126 | 0.002 | −0.124 |
 | `steam-jet` | 0.053 | 0.000 | −0.053 |
 | `soul-siphon` | 0.010 | 0.000 | −0.010 |
 
-Measured on the shared Apple M1 Pro (Metal, 1080p Medium) with
+Measured on the shared Apple M1 Pro (Metal, full 1080p Medium) with
 `fate-tools vfx-capture` under heavy host load (1-minute load averages
-108–218).
+107–123).
 
 ## Browsers
 
