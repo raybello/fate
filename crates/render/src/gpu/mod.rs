@@ -1,0 +1,1347 @@
+//! The wgpu side of the renderer: device setup, resources, and the frame
+//! graph (shadow cascades, the HDR scene pass, bloom, tone mapping, the post
+//! slot, presentation and the overlay).
+
+mod frame;
+mod pipelines;
+mod timer;
+
+use fate_core::visual::{GraphicsPreset, GraphicsTable, MAX_DECALS, PresetId};
+use fate_core::{Mat4, Vec3};
+use fate_world::Material;
+use wgpu::util::DeviceExt;
+
+use crate::decals::{DecalRaw, DecalSet};
+use crate::particles::{FeedMode, ParticlePool};
+use crate::textures::{TextureData, mip_chain, terrain_layer};
+use crate::{
+    Backend, BackendPreference, Blend, Camera, Decal, DecalId, Frame, Lighting, MaterialDesc,
+    MaterialId, MeshData, MeshId, PartGroupId, ParticleBurst, PostEffectId, RenderConfig,
+    RenderError, RenderStats, TextureId, lod,
+};
+
+use pipelines::{Formats, Layouts, Pipelines};
+#[cfg(test)]
+pub(crate) use pipelines::{post_source, sources as shader_sources};
+use timer::GpuTimer;
+
+pub(super) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(super) const SHADOW: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(super) const LDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// Terrain texture array layers: one per voxel material id (0 is air).
+const TERRAIN_LAYERS: u32 = 16;
+/// Post-pass uniform slots per frame.
+const POST_SLOTS: usize = 32;
+
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct Globals {
+    view_proj: [[f32; 4]; 4],
+    inv_view_proj: [[f32; 4]; 4],
+    cascade_vp: [[[f32; 4]; 4]; 4],
+    eye: [f32; 4],
+    cam_fwd: [f32; 4],
+    cam_right: [f32; 4],
+    cam_up: [f32; 4],
+    sun_dir: [f32; 4],
+    sun_color: [f32; 4],
+    zenith: [f32; 4],
+    horizon: [f32; 4],
+    ground: [f32; 4],
+    height_fog: [f32; 4],
+    splits: [f32; 4],
+    shadow: [f32; 4],
+    viewport: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct Vertex {
+    pos: [f32; 3],
+    normal: [f32; 3],
+    uv: [f32; 2],
+    color: [u8; 4],
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct TerrainVertex {
+    pos: [f32; 3],
+    normal: [f32; 3],
+    blend: [u8; 4],
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum MeshKind {
+    Lit { double_sided: bool },
+    Terrain,
+}
+
+struct GpuMesh {
+    vertices: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    index_count: u32,
+    kind: MeshKind,
+    centre: Vec3,
+    radius: f32,
+}
+
+/// A grow-only GPU buffer for per-frame data.
+struct Stream {
+    buf: wgpu::Buffer,
+    cap: u64,
+    label: &'static str,
+    usage: wgpu::BufferUsages,
+}
+
+impl Stream {
+    fn new(device: &wgpu::Device, label: &'static str, usage: wgpu::BufferUsages) -> Self {
+        let cap = 64 * 1024;
+        let usage = usage | wgpu::BufferUsages::COPY_DST;
+        Self {
+            buf: Self::alloc(device, label, cap, usage),
+            cap,
+            label,
+            usage,
+        }
+    }
+
+    fn alloc(
+        device: &wgpu::Device,
+        label: &str,
+        size: u64,
+        usage: wgpu::BufferUsages,
+    ) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size,
+            usage,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// Makes room for `need` bytes, dropping the contents if it grows.
+    fn reserve(&mut self, device: &wgpu::Device, need: u64) -> bool {
+        if need > self.cap {
+            self.cap = need.next_power_of_two();
+            self.buf = Self::alloc(device, self.label, self.cap, self.usage);
+            return true;
+        }
+        false
+    }
+
+    fn write(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bytes: &[u8]) {
+        self.reserve(device, bytes.len() as u64);
+        if !bytes.is_empty() {
+            queue.write_buffer(&self.buf, 0, bytes);
+        }
+    }
+}
+
+/// An RGBA8 (sRGB) image read back from the GPU, for screenshots and tests.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Row-major RGBA, 4 bytes per pixel, no padding.
+    pub rgba: Vec<u8>,
+}
+
+/// Settings in force: the preset clamped to the backend's caps.
+#[derive(Copy, Clone, Debug, PartialEq)]
+struct Effective {
+    cascades: u32,
+    shadow_size: u32,
+    shadow_distance: f32,
+    particles: u32,
+    decals: u32,
+    bloom: bool,
+    fxaa: bool,
+    samples: u32,
+    lod_distance: f32,
+    terrain_texture: u32,
+}
+
+/// Size-dependent targets.
+struct Targets {
+    width: u32,
+    height: u32,
+    /// Multisampled HDR colour, when MSAA is on.
+    hdr_ms: Option<wgpu::TextureView>,
+    /// Single-sample HDR colour (the resolve target).
+    hdr: wgpu::TextureView,
+    depth: wgpu::TextureView,
+    ldr: [wgpu::TextureView; 2],
+    /// Bloom chain, half resolution first: (view, width, height).
+    bloom: Vec<(wgpu::TextureView, u32, u32)>,
+}
+
+struct ShadowMaps {
+    size: u32,
+    array: wgpu::TextureView,
+    layer_views: Vec<wgpu::TextureView>,
+}
+
+struct PartGroup {
+    parts: Vec<(MeshId, MaterialId)>,
+    /// Merged meshes and their texture slots.
+    merged: Vec<(MeshId, u32)>,
+    roughness: f32,
+    metallic: f32,
+}
+
+/// The renderer: a surface (or none, headless), a device and the Phase 1
+/// frame graph.
+pub struct Renderer {
+    surface: Option<wgpu::Surface<'static>>,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    backend: Backend,
+    adapter_name: String,
+    msaa_cap: u32,
+    manual_srgb: bool,
+    preset: PresetId,
+    eff: Effective,
+    layouts: Layouts,
+    pipes: Pipelines,
+    targets: Targets,
+    shadow: ShadowMaps,
+    globals: wgpu::Buffer,
+    decals_buf: wgpu::Buffer,
+    scene_bind: wgpu::BindGroup,
+    light_bufs: Vec<wgpu::Buffer>,
+    light_binds: Vec<wgpu::BindGroup>,
+    post_bufs: Vec<wgpu::Buffer>,
+    linear_clamp: wgpu::Sampler,
+    material_sampler: wgpu::Sampler,
+    shadow_sampler: wgpu::Sampler,
+    /// Texture bind groups by slot: 0 is white, n is texture n − 1.
+    textures: Vec<wgpu::BindGroup>,
+    terrain_bind: Option<wgpu::BindGroup>,
+    terrain_params: wgpu::Buffer,
+    meshes: Vec<Option<GpuMesh>>,
+    materials: Vec<MaterialDesc>,
+    groups: Vec<PartGroup>,
+    post_effects: Vec<wgpu::RenderPipeline>,
+    instances: Stream,
+    terrain_instances: Stream,
+    rects: Stream,
+    particle_bufs: [Stream; 2],
+    pools: [ParticlePool; 2],
+    feed: FeedMode,
+    decal_set: DecalSet,
+    timer: Option<GpuTimer>,
+    time: f32,
+    stats: RenderStats,
+    /// Scene lighting, read every frame.
+    pub lighting: Lighting,
+}
+
+fn map_backend(b: wgpu::Backend) -> Backend {
+    match b {
+        wgpu::Backend::BrowserWebGpu => Backend::WebGpu,
+        wgpu::Backend::Vulkan => Backend::Vulkan,
+        wgpu::Backend::Metal => Backend::Metal,
+        wgpu::Backend::Dx12 => Backend::Dx12,
+        _ if cfg!(target_arch = "wasm32") => Backend::WebGl2,
+        _ => Backend::Gl,
+    }
+}
+
+async fn make_instance(pref: BackendPreference) -> wgpu::Instance {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    if pref == BackendPreference::Gl {
+        desc.backends = wgpu::Backends::GL;
+    }
+    if cfg!(target_arch = "wasm32") && pref == BackendPreference::Auto {
+        desc.backends = wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL;
+        // WebGPU must be detected before the instance exists; without it,
+        // wgpu builds the WebGL2 instance instead.
+        return wgpu::util::new_instance_with_webgpu_detection(desc).await;
+    }
+    wgpu::Instance::new(desc)
+}
+
+fn pick_hdr(adapter: &wgpu::Adapter) -> wgpu::TextureFormat {
+    let f = wgpu::TextureFormat::Rgba16Float;
+    let feat = adapter.get_texture_format_features(f);
+    if feat
+        .allowed_usages
+        .contains(wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING)
+        && feat
+            .flags
+            .contains(wgpu::TextureFormatFeatureFlags::FILTERABLE)
+    {
+        f
+    } else {
+        tracing::warn!("Rgba16Float is not renderable here; HDR falls back to Rgba8Unorm");
+        LDR
+    }
+}
+
+fn effective(
+    p: &GraphicsPreset,
+    t: &GraphicsTable,
+    backend: Backend,
+    msaa_cap: u32,
+    hdr_ms: bool,
+) -> Effective {
+    let gl = backend.is_gl();
+    Effective {
+        cascades: if gl {
+            p.cascades.min(t.webgl2_max_cascades)
+        } else {
+            p.cascades
+        },
+        shadow_size: p.shadow_size,
+        shadow_distance: p.shadow_distance,
+        particles: if gl {
+            p.particles.min(t.webgl2_max_particles)
+        } else {
+            p.particles
+        },
+        decals: p.decals.min(MAX_DECALS),
+        bloom: p.bloom,
+        fxaa: p.fxaa,
+        samples: if gl || !hdr_ms {
+            1
+        } else {
+            p.msaa.min(msaa_cap).max(1)
+        },
+        lod_distance: p.part_lod_distance,
+        terrain_texture: p.terrain_texture,
+    }
+}
+
+impl Renderer {
+    /// Creates a renderer drawing into `target`: a winit window
+    /// (`Arc<Window>`) natively, or `SurfaceTarget::Canvas` in a browser.
+    pub async fn new(
+        target: impl Into<wgpu::SurfaceTarget<'static>>,
+        cfg: RenderConfig,
+    ) -> Result<Self, RenderError> {
+        let instance = make_instance(cfg.backend).await;
+        let surface = instance.create_surface(target)?;
+        Self::build(instance, Some(surface), cfg).await
+    }
+
+    /// A renderer with no window: frames render offscreen and are read back
+    /// with [`Renderer::capture`]. Used by screenshot and capture tools.
+    pub async fn headless(cfg: RenderConfig) -> Result<Self, RenderError> {
+        let instance = make_instance(cfg.backend).await;
+        Self::build(instance, None, cfg).await
+    }
+
+    async fn build(
+        instance: wgpu::Instance,
+        surface: Option<wgpu::Surface<'static>>,
+        cfg: RenderConfig,
+    ) -> Result<Self, RenderError> {
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                force_fallback_adapter: false,
+                compatible_surface: surface.as_ref(),
+                apply_limit_buckets: false,
+            })
+            .await?;
+        let info = adapter.get_info();
+        let backend = map_backend(info.backend);
+        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let timing = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor {
+                label: Some("fate"),
+                required_features: if timing {
+                    wgpu::Features::TIMESTAMP_QUERY
+                } else {
+                    wgpu::Features::empty()
+                },
+                required_limits: limits,
+                ..Default::default()
+            })
+            .await?;
+
+        let (w, h) = (cfg.width.max(1), cfg.height.max(1));
+        let present_mode = if cfg.vsync {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        let config = match &surface {
+            Some(s) => {
+                let caps = s.get_capabilities(&adapter);
+                let format = caps
+                    .formats
+                    .iter()
+                    .copied()
+                    .find(|f| f.has_srgb_suffix())
+                    .unwrap_or(caps.formats[0]);
+                let c = wgpu::SurfaceConfiguration {
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    format,
+                    width: w,
+                    height: h,
+                    present_mode,
+                    desired_maximum_frame_latency: 2,
+                    alpha_mode: caps.alpha_modes[0],
+                    view_formats: vec![],
+                    ..s.get_default_config(&adapter, w, h)
+                        .expect("surface is supported by the adapter it was matched with")
+                };
+                s.configure(&device, &c);
+                c
+            }
+            None => wgpu::SurfaceConfiguration {
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                width: w,
+                height: h,
+                present_mode,
+                desired_maximum_frame_latency: 2,
+                alpha_mode: wgpu::CompositeAlphaMode::Auto,
+                view_formats: vec![],
+                color_space: wgpu::SurfaceColorSpace::Auto,
+            },
+        };
+        let manual_srgb = !config.format.has_srgb_suffix();
+        let hdr = pick_hdr(&adapter);
+        let hdr_ms = adapter
+            .get_texture_format_features(hdr)
+            .flags
+            .sample_count_supported(4);
+        let table = GraphicsTable::builtin();
+        let msaa_cap = cfg.msaa;
+        let eff = effective(table.preset(cfg.preset), table, backend, msaa_cap, hdr_ms);
+        let feed = if backend.is_gl() {
+            FeedMode::Cpu
+        } else {
+            FeedMode::Gpu
+        };
+        tracing::info!(
+            backend = backend.name(),
+            adapter = %info.name,
+            format = ?config.format,
+            ?hdr,
+            samples = eff.samples,
+            preset = cfg.preset.name(),
+            timing,
+            "renderer ready"
+        );
+
+        let layouts = Layouts::new(&device);
+        let pipes = Pipelines::new(
+            &device,
+            &layouts,
+            Formats {
+                hdr,
+                surface: config.format,
+                samples: eff.samples,
+            },
+        );
+        let uniform = |label, size: usize| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: size as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let globals = uniform("globals", std::mem::size_of::<Globals>());
+        let decals_buf = uniform(
+            "decals",
+            std::mem::size_of::<DecalRaw>() * MAX_DECALS as usize,
+        );
+        let light_bufs: Vec<wgpu::Buffer> = (0..4).map(|_| uniform("light", 64)).collect();
+        let light_binds = light_bufs
+            .iter()
+            .map(|b| {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("light"),
+                    layout: &layouts.light,
+                    entries: &[wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: b.as_entire_binding(),
+                    }],
+                })
+            })
+            .collect();
+        let post_bufs = (0..POST_SLOTS).map(|_| uniform("post", 64)).collect();
+        let terrain_params = uniform("terrain params", 16 * TERRAIN_LAYERS as usize);
+        let linear_clamp = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("linear clamp"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let material_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("material"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 8,
+            ..Default::default()
+        });
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+        let shadow = shadow_maps(&device, eff.shadow_size, eff.cascades);
+        let scene_bind = scene_bind(
+            &device,
+            &layouts,
+            &globals,
+            &decals_buf,
+            &shadow,
+            &shadow_sampler,
+        );
+        let targets = targets(&device, w, h, hdr, eff.samples);
+        let timer = timing.then(|| GpuTimer::new(&device, &queue));
+        let vertex = wgpu::BufferUsages::VERTEX;
+        let mut r = Self {
+            instances: Stream::new(&device, "instances", vertex),
+            terrain_instances: Stream::new(&device, "terrain instances", vertex),
+            rects: Stream::new(&device, "overlay", vertex),
+            particle_bufs: [
+                Stream::new(&device, "particles additive", vertex),
+                Stream::new(&device, "particles alpha", vertex),
+            ],
+            pools: [
+                ParticlePool::new(eff.particles as usize / 2),
+                ParticlePool::new(eff.particles as usize / 2),
+            ],
+            feed,
+            decal_set: DecalSet::new(eff.decals as usize),
+            surface,
+            adapter,
+            device,
+            queue,
+            config,
+            backend,
+            adapter_name: info.name,
+            msaa_cap,
+            manual_srgb,
+            preset: cfg.preset,
+            eff,
+            layouts,
+            pipes,
+            targets,
+            shadow,
+            globals,
+            decals_buf,
+            scene_bind,
+            light_bufs,
+            light_binds,
+            post_bufs,
+            linear_clamp,
+            material_sampler,
+            shadow_sampler,
+            textures: Vec::new(),
+            terrain_bind: None,
+            terrain_params,
+            meshes: Vec::new(),
+            materials: Vec::new(),
+            groups: Vec::new(),
+            post_effects: Vec::new(),
+            timer,
+            time: 0.0,
+            stats: RenderStats::default(),
+            lighting: Lighting::default(),
+        };
+        let white = r.texture_bind(&TextureData::solid([255; 4]));
+        r.textures.push(white);
+        Ok(r)
+    }
+
+    /// The API in use.
+    pub fn backend(&self) -> Backend {
+        self.backend
+    }
+
+    /// The GPU's name as the driver reports it.
+    pub fn adapter_name(&self) -> &str {
+        &self.adapter_name
+    }
+
+    /// MSAA samples per pixel (1 or 4).
+    pub fn msaa_samples(&self) -> u32 {
+        self.eff.samples
+    }
+
+    /// Drawable size in physical pixels.
+    pub fn size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
+    }
+
+    /// The graphics preset in force.
+    pub fn preset(&self) -> PresetId {
+        self.preset
+    }
+
+    /// Shadow cascades in force (the preset, capped on WebGL2).
+    pub fn cascades(&self) -> u32 {
+        self.eff.cascades
+    }
+
+    /// How particles reach the GPU on this backend.
+    pub fn particle_feed(&self) -> FeedMode {
+        self.feed
+    }
+
+    /// Whether GPU pass times are measured (timestamp queries).
+    pub fn gpu_timing(&self) -> bool {
+        self.timer.is_some()
+    }
+
+    /// What the last frame cost.
+    pub fn stats(&self) -> &RenderStats {
+        &self.stats
+    }
+
+    /// Seconds of renderer time (the particle clock).
+    pub fn time(&self) -> f32 {
+        self.time
+    }
+
+    /// Resizes the drawable; zero sizes (a minimised window) are ignored.
+    pub fn resize(&mut self, w: u32, h: u32) {
+        if w == 0 || h == 0 || (w, h) == self.size() {
+            return;
+        }
+        self.config.width = w;
+        self.config.height = h;
+        if let Some(s) = &self.surface {
+            s.configure(&self.device, &self.config);
+        }
+        self.targets = targets(&self.device, w, h, self.pipes.formats.hdr, self.eff.samples);
+    }
+
+    /// Switches graphics preset: shadow maps, MSAA, particle pools, decal
+    /// slots and terrain texture size follow. Live particles are dropped.
+    pub fn set_preset(&mut self, id: PresetId) {
+        let table = GraphicsTable::builtin();
+        let hdr = self.pipes.formats.hdr;
+        let hdr_ms = self
+            .adapter
+            .get_texture_format_features(hdr)
+            .flags
+            .sample_count_supported(4);
+        let eff = effective(table.preset(id), table, self.backend, self.msaa_cap, hdr_ms);
+        self.preset = id;
+        if eff == self.eff {
+            return;
+        }
+        let old = std::mem::replace(&mut self.eff, eff);
+        if (old.shadow_size, old.cascades) != (eff.shadow_size, eff.cascades) {
+            self.shadow = shadow_maps(&self.device, eff.shadow_size, eff.cascades);
+            self.scene_bind = scene_bind(
+                &self.device,
+                &self.layouts,
+                &self.globals,
+                &self.decals_buf,
+                &self.shadow,
+                &self.shadow_sampler,
+            );
+        }
+        if old.samples != eff.samples {
+            self.pipes = Pipelines::new(
+                &self.device,
+                &self.layouts,
+                Formats {
+                    samples: eff.samples,
+                    ..self.pipes.formats
+                },
+            );
+            let (w, h) = self.size();
+            self.targets = targets(&self.device, w, h, hdr, eff.samples);
+        }
+        if old.particles != eff.particles {
+            for p in &mut self.pools {
+                p.resize(eff.particles as usize / 2);
+            }
+        }
+        if old.decals != eff.decals {
+            self.decal_set.resize(eff.decals as usize);
+        }
+        if old.terrain_texture != eff.terrain_texture && self.terrain_bind.is_some() {
+            self.terrain_bind = None;
+            self.ensure_terrain();
+        }
+    }
+
+    /// Sets the sun: direction towards it and radiance (linear RGB).
+    pub fn set_sun(&mut self, dir: Vec3, color: Vec3) {
+        self.lighting.sun_dir = dir;
+        self.lighting.sun_color = color;
+    }
+
+    /// Advances renderer time by `dt` seconds: particles age and move.
+    pub fn update(&mut self, dt: f32) {
+        self.time += dt.max(0.0);
+    }
+
+    /// Emits a burst of particles now.
+    pub fn emit_particles(&mut self, b: &ParticleBurst) {
+        let i = match b.blend {
+            Blend::Additive => 0,
+            Blend::Alpha => 1,
+        };
+        self.pools[i].emit(b, self.time);
+    }
+
+    /// Drops every live particle.
+    pub fn clear_particles(&mut self) {
+        for p in &mut self.pools {
+            p.clear();
+        }
+    }
+
+    /// Adds a projected decal; the oldest is replaced when every slot is used.
+    pub fn add_decal(&mut self, d: Decal) -> DecalId {
+        self.decal_set.add(d)
+    }
+
+    /// Moves a decal (for one on a moving part).
+    pub fn set_decal_transform(&mut self, id: DecalId, transform: Mat4) {
+        self.decal_set.set_transform(id, transform);
+    }
+
+    /// Removes a decal.
+    pub fn remove_decal(&mut self, id: DecalId) {
+        self.decal_set.remove(id);
+    }
+
+    /// Removes every decal.
+    pub fn clear_decals(&mut self) {
+        self.decal_set.clear();
+    }
+
+    fn texture_bind(&self, t: &TextureData) -> wgpu::BindGroup {
+        let mips = mip_chain(t);
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("material texture"),
+            size: wgpu::Extent3d {
+                width: t.width,
+                height: t.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: mips.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: if t.srgb {
+                wgpu::TextureFormat::Rgba8UnormSrgb
+            } else {
+                wgpu::TextureFormat::Rgba8Unorm
+            },
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+        });
+        let (mut w, mut h) = (t.width, t.height);
+        for (level, data) in mips.iter().enumerate() {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * w),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            (w, h) = ((w / 2).max(1), (h / 2).max(1));
+        }
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("material texture"),
+            layout: &self.layouts.material,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.material_sampler),
+                },
+            ],
+        })
+    }
+
+    /// Uploads a texture (mipmapped) for [`MaterialDesc::texture`].
+    pub fn upload_texture(&mut self, t: &TextureData) -> TextureId {
+        let b = self.texture_bind(t);
+        self.textures.push(b);
+        TextureId(self.textures.len() as u32 - 2)
+    }
+
+    /// Generates the terrain texture array on first use.
+    fn ensure_terrain(&mut self) {
+        if self.terrain_bind.is_some() {
+            return;
+        }
+        let size = self.eff.terrain_texture;
+        let layers: Vec<TextureData> = (0..TERRAIN_LAYERS)
+            .map(|i| {
+                let m = if (1..Material::ALL.len() as u32).contains(&i) {
+                    Material::ALL[i as usize]
+                } else {
+                    Material::Dirt
+                };
+                terrain_layer(m, size)
+            })
+            .collect();
+        let mip_count = layers[0].width.ilog2() + 1;
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("terrain layers"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: TERRAIN_LAYERS,
+            },
+            mip_level_count: mip_count,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
+        });
+        for (layer, t) in layers.iter().enumerate() {
+            let mut s = size;
+            for (level, data) in mip_chain(t).iter().enumerate() {
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &tex,
+                        mip_level: level as u32,
+                        origin: wgpu::Origin3d {
+                            x: 0,
+                            y: 0,
+                            z: layer as u32,
+                        },
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    data,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(4 * s),
+                        rows_per_image: Some(s),
+                    },
+                    wgpu::Extent3d {
+                        width: s,
+                        height: s,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                s = (s / 2).max(1);
+            }
+        }
+        // Tile sizes and roughness per material.
+        let mut params = [[0f32; 4]; TERRAIN_LAYERS as usize];
+        for (i, p) in params.iter_mut().enumerate() {
+            let m = Material::ALL.get(i).copied().unwrap_or(Material::Dirt);
+            *p = match m {
+                Material::Asphalt | Material::Concrete => [3.0, 0.75, 0.0, 0.0],
+                Material::Rock | Material::OreIron | Material::OreCopper => [6.0, 0.8, 0.0, 0.0],
+                Material::Grass => [4.0, 0.95, 0.0, 0.0],
+                Material::Mud | Material::LithiumBrine => [4.0, 0.55, 0.0, 0.0],
+                _ => [5.0, 0.92, 0.0, 0.0],
+            };
+        }
+        self.queue
+            .write_buffer(&self.terrain_params, 0, bytemuck::cast_slice(&params));
+        let view = tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        self.terrain_bind = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("terrain"),
+            layout: &self.layouts.terrain,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.material_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: self.terrain_params.as_entire_binding(),
+                },
+            ],
+        }));
+    }
+
+    fn insert_mesh(&mut self, gpu: GpuMesh) -> MeshId {
+        if let Some(i) = self.meshes.iter().position(Option::is_none) {
+            self.meshes[i] = Some(gpu);
+            MeshId(i as u32)
+        } else {
+            self.meshes.push(Some(gpu));
+            MeshId(self.meshes.len() as u32 - 1)
+        }
+    }
+
+    fn buffers(&self, verts: &[u8], indices: &[u32]) -> (wgpu::Buffer, wgpu::Buffer) {
+        let v = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mesh vertices"),
+                contents: verts,
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let i = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("mesh indices"),
+                contents: bytemuck::cast_slice(indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        (v, i)
+    }
+
+    fn upload_lit(
+        &mut self,
+        m: &MeshData,
+        colors: Option<&[[u8; 4]]>,
+        double_sided: bool,
+    ) -> MeshId {
+        let verts: Vec<Vertex> = (0..m.positions.len())
+            .map(|i| Vertex {
+                pos: m.positions[i],
+                normal: m.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
+                uv: m.uvs.get(i).copied().unwrap_or([0.0, 0.0]),
+                color: colors.and_then(|c| c.get(i).copied()).unwrap_or([255; 4]),
+            })
+            .collect();
+        let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &m.indices);
+        let (centre, radius) = crate::culling::bounding_sphere(&m.positions);
+        self.insert_mesh(GpuMesh {
+            vertices,
+            indices,
+            index_count: m.indices.len() as u32,
+            kind: MeshKind::Lit { double_sided },
+            centre,
+            radius,
+        })
+    }
+
+    /// Uploads a mesh. The handle stays valid until [`Renderer::remove_mesh`].
+    pub fn upload_mesh(&mut self, m: &MeshData) -> MeshId {
+        self.upload_lit(m, None, false)
+    }
+
+    /// Uploads a mesh drawn from both sides (glTF `doubleSided`).
+    pub fn upload_mesh_double_sided(&mut self, m: &MeshData) -> MeshId {
+        self.upload_lit(m, None, true)
+    }
+
+    /// Uploads a terrain chunk mesh with its blend data (FATE-27
+    /// [`MeshData::blend`]); a mesh without blend data shows dirt.
+    pub fn upload_terrain_mesh(&mut self, m: &MeshData) -> MeshId {
+        self.ensure_terrain();
+        let dirt = Material::Dirt as u8;
+        let verts: Vec<TerrainVertex> = (0..m.positions.len())
+            .map(|i| TerrainVertex {
+                pos: m.positions[i],
+                normal: m.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]),
+                blend: m
+                    .blend
+                    .as_ref()
+                    .and_then(|b| b.get(i).copied())
+                    .unwrap_or([dirt, dirt, 0, 0]),
+            })
+            .collect();
+        let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &m.indices);
+        let (centre, radius) = crate::culling::bounding_sphere(&m.positions);
+        self.insert_mesh(GpuMesh {
+            vertices,
+            indices,
+            index_count: m.indices.len() as u32,
+            kind: MeshKind::Terrain,
+            centre,
+            radius,
+        })
+    }
+
+    /// Frees a mesh; its id may be reused by a later upload.
+    pub fn remove_mesh(&mut self, id: MeshId) {
+        if let Some(slot) = self.meshes.get_mut(id.0 as usize) {
+            *slot = None;
+        }
+    }
+
+    /// Registers a material.
+    pub fn upload_material(&mut self, m: &MaterialDesc) -> MaterialId {
+        self.materials.push(*m);
+        MaterialId(self.materials.len() as u32 - 1)
+    }
+
+    /// Loads a glb's drawable nodes: uploads its textures, materials and
+    /// meshes, and returns each node's `(mesh, material)` draws by name, in
+    /// node space.
+    pub fn upload_glb(
+        &mut self,
+        model: &crate::GlbModel,
+    ) -> std::collections::BTreeMap<String, Vec<(MeshId, MaterialId)>> {
+        let tex: Vec<TextureId> = model
+            .textures
+            .iter()
+            .map(|t| self.upload_texture(t))
+            .collect();
+        let mats: Vec<MaterialId> = model
+            .materials
+            .iter()
+            .map(|m| {
+                let mut d = m.desc;
+                d.texture = m.texture.and_then(|i| tex.get(i).copied());
+                self.upload_material(&d)
+            })
+            .collect();
+        let fallback = self.upload_material(&MaterialDesc::default());
+        model
+            .nodes
+            .iter()
+            .map(|(name, node)| {
+                let draws = node
+                    .primitives
+                    .iter()
+                    .map(|(mesh, mat)| {
+                        (
+                            self.upload_mesh_double_sided(mesh),
+                            mat.and_then(|i| mats.get(i).copied()).unwrap_or(fallback),
+                        )
+                    })
+                    .collect();
+                (name.clone(), draws)
+            })
+            .collect()
+    }
+
+    /// Registers a vehicle's parts for instanced drawing and distance LOD.
+    /// `parts` gives each part's mesh (also as CPU data, to build the merged
+    /// mesh), material, and rest pose relative to the vehicle root.
+    pub fn register_part_group(
+        &mut self,
+        parts: &[(MeshId, &MeshData, MaterialId, Mat4)],
+    ) -> PartGroupId {
+        let inputs: Vec<lod::MergeInput<'_>> = parts
+            .iter()
+            .map(|(_, mesh, mat, local)| {
+                let m = self
+                    .materials
+                    .get(mat.0 as usize)
+                    .copied()
+                    .unwrap_or_default();
+                lod::MergeInput {
+                    mesh,
+                    local: *local,
+                    albedo: m.base_color,
+                    texture: m.texture.map_or(0, |t| t.0 + 1),
+                }
+            })
+            .collect();
+        let merged: Vec<lod::Merged> = lod::merge(&inputs);
+        let n = parts.len().max(1) as f32;
+        let (rough, metal) = parts.iter().fold((0.0, 0.0), |(r, m), (_, _, mat, _)| {
+            let d = self
+                .materials
+                .get(mat.0 as usize)
+                .copied()
+                .unwrap_or_default();
+            (r + d.roughness, m + d.metallic)
+        });
+        let merged = merged
+            .iter()
+            .map(|m| (self.upload_lit(&m.mesh, Some(&m.colors), true), m.texture))
+            .collect();
+        self.groups.push(PartGroup {
+            parts: parts.iter().map(|p| (p.0, p.2)).collect(),
+            merged,
+            roughness: rough / n,
+            metallic: metal / n,
+        });
+        PartGroupId(self.groups.len() as u32 - 1)
+    }
+
+    /// Registers a post-process effect from WGSL that defines
+    /// `fn post_effect(uv: vec2<f32>) -> vec4<f32>` (see
+    /// `shaders/post_prelude.wgsl` for what it may read).
+    pub fn register_post_effect(&mut self, label: &str, wgsl: &str) -> PostEffectId {
+        let p = pipelines::post_pipeline(&self.device, &self.layouts, label, wgsl);
+        self.post_effects.push(p);
+        PostEffectId(self.post_effects.len() as u32 - 1)
+    }
+
+    /// Starts a frame seen through `cam`.
+    pub fn begin_frame(&mut self, cam: &Camera) -> Frame {
+        Frame::new(*cam, self.materials.clone())
+    }
+
+    /// Renders and presents the frame. A lost or outdated surface is
+    /// reconfigured and the frame skipped. Headless renderers render
+    /// nothing; use [`Renderer::capture`].
+    pub fn end_frame(&mut self, f: Frame) {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let tex = match surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                surface.configure(&self.device, &self.config);
+                return;
+            }
+            other => {
+                tracing::debug!(?other, "skipping frame");
+                return;
+            }
+        };
+        let view = tex
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+        let cmd = self.encode(&f, &view);
+        self.queue.submit([cmd]);
+        if let Some(t) = &mut self.timer {
+            t.after_submit();
+        }
+        self.queue.present(tex);
+        if let Some(t) = &mut self.timer {
+            let _ = self.device.poll(wgpu::PollType::Poll);
+            t.collect();
+            self.stats.gpu_ms = t.last.clone();
+            self.stats.gpu_frame_ms = t.span;
+        }
+    }
+
+    /// Renders the frame into an offscreen image instead of the surface and
+    /// reads it back. Blocks until the GPU is done (and fills this frame's
+    /// GPU times); native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn capture(&mut self, f: Frame) -> Image {
+        let (w, h) = self.size();
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("capture"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let cmd = self.encode(&f, &view);
+        let row = (w * 4).div_ceil(256) * 256;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("capture readback"),
+            size: u64::from(row * h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        enc.copy_texture_to_buffer(
+            tex.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit([cmd, enc.finish()]);
+        if let Some(t) = &mut self.timer {
+            t.after_submit();
+        }
+        let slice = buf.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+        if let Some(t) = &mut self.timer {
+            t.wait(&self.device);
+            self.stats.gpu_ms = t.last.clone();
+            self.stats.gpu_frame_ms = t.span;
+        }
+        let data = slice
+            .get_mapped_range()
+            .expect("readback buffer is mapped after poll");
+        let bgra = matches!(
+            self.config.format,
+            wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
+        );
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h {
+            let start = (y * row) as usize;
+            for px in data[start..start + (w * 4) as usize].as_chunks::<4>().0 {
+                if bgra {
+                    rgba.extend_from_slice(&[px[2], px[1], px[0], 255]);
+                } else {
+                    rgba.extend_from_slice(&[px[0], px[1], px[2], 255]);
+                }
+            }
+        }
+        Image {
+            width: w,
+            height: h,
+            rgba,
+        }
+    }
+}
+
+fn shadow_maps(device: &wgpu::Device, size: u32, cascades: u32) -> ShadowMaps {
+    // At least 2 layers so every backend treats it as an array.
+    let layers = cascades.max(2);
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("shadow maps"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: SHADOW,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
+    });
+    let array = tex.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    });
+    let layer_views = (0..layers)
+        .map(|i| {
+            tex.create_view(&wgpu::TextureViewDescriptor {
+                label: Some("shadow cascade"),
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: i,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        })
+        .collect();
+    ShadowMaps {
+        size,
+        array,
+        layer_views,
+    }
+}
+
+fn scene_bind(
+    device: &wgpu::Device,
+    l: &Layouts,
+    globals: &wgpu::Buffer,
+    decals: &wgpu::Buffer,
+    shadow: &ShadowMaps,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("scene"),
+        layout: &l.scene,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: decals.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&shadow.array),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(sampler),
+            },
+        ],
+    })
+}
+
+fn targets(
+    device: &wgpu::Device,
+    w: u32,
+    h: u32,
+    hdr: wgpu::TextureFormat,
+    samples: u32,
+) -> Targets {
+    let make = |label, width: u32, height: u32, format, samples, usage| {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: width.max(1),
+                    height: height.max(1),
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default())
+    };
+    let rt = wgpu::TextureUsages::RENDER_ATTACHMENT;
+    let rt_tex = rt | wgpu::TextureUsages::TEXTURE_BINDING;
+    let mut bloom = Vec::new();
+    let (mut bw, mut bh) = (w / 2, h / 2);
+    while bloom.len() < 6 && bw >= 8 && bh >= 8 {
+        bloom.push((make("bloom", bw, bh, hdr, 1, rt_tex), bw, bh));
+        bw /= 2;
+        bh /= 2;
+    }
+    if bloom.is_empty() {
+        bloom.push((make("bloom", 1, 1, hdr, 1, rt_tex), 1, 1));
+    }
+    Targets {
+        width: w,
+        height: h,
+        hdr_ms: (samples > 1).then(|| make("hdr msaa", w, h, hdr, samples, rt)),
+        hdr: make("hdr", w, h, hdr, 1, rt_tex),
+        depth: make("depth", w, h, DEPTH, samples, rt),
+        ldr: [
+            make("ldr a", w, h, LDR, 1, rt_tex),
+            make("ldr b", w, h, LDR, 1, rt_tex),
+        ],
+        bloom,
+    }
+}

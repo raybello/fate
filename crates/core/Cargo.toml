@@ -17,6 +17,7 @@ bevy_ecs.workspace = true
 rand_pcg.workspace = true
 rand_core.workspace = true
 serde.workspace = true
+ron.workspace = true
 xxhash-rust.workspace = true
 rayon.workspace = true
 

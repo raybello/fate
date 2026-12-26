@@ -1,199 +1,698 @@
 # render
 
-!!! abstract "Status: Phase 0 bootstrap (FATE-17)"
-    `fate-render` draws a lit, instanced scene on wgpu 31, natively (Metal,
-    Vulkan, DX12) and in the browser (WebGPU, falling back to WebGL2), with a
-    built-in debug overlay. Shadows, terrain materials and the rest of the
-    Phase 1 renderer come in FATE-30.
+!!! abstract "Status: Phase 1 renderer features (FATE-30)"
+    `fate-render` is an HDR forward renderer on wgpu 31. It runs natively
+    (Metal, Vulkan, DX12) and in the browser (WebGPU, with a WebGL2 fallback).
+    It draws cascaded shadows, metallic/roughness PBR-lite, triplanar
+    two-material terrain, and vehicle parts that are instanced and LOD-merged.
+    It also has projected decals, GPU particles (CPU-fed on WebGL2), a
+    gradient sky with distance and height fog, bloom, a post-process slot,
+    ACES tone mapping, FXAA and a debug overlay. Graphics presets come from
+    [`data/graphics.ron`](#presets).
 
-**Role:** the hand-rolled wgpu renderer: WebGPU, WebGL2, Vulkan, Metal and DX12.
+**Role:** the hand-rolled wgpu renderer for WebGPU, WebGL2, Vulkan, Metal and DX12.
 
-**Depends on:** `fate-core` (math) and `fate-world` (for `MeshData`); see the
-[dependency rules](overview.md#dependency-rules).
+**Depends on:** `fate-core` (maths, and the render data schemas in
+`fate_core::visual`) and `fate-world` (for `MeshData` and the voxel
+materials). See the [dependency rules](overview.md#dependency-rules).
 
-??? warning "Differences from Plane (spec 06a §8)"
-    - `RenderConfig` carries the initial drawable size (`width`, `height`), a
-      `BackendPreference` (`Auto` or `Gl`, which forces WebGL2 in a browser), the
-      MSAA sample count and vsync.
-    - `Backend` has a sixth variant, `Gl`, for native OpenGL (Linux and Windows
-      only; wgpu has no native GL on macOS).
-    - `MeshData` lives in `fate-world` (`fate_world::MeshData`, re-exported by
-      `fate-render`), so terrain meshing can produce it without depending on the
-      renderer. It has builders for cuboids, spheres, cylinders and capsules,
-      and `MeshData::from_shape` for physics shapes.
-    - `Renderer::capture(frame)` renders into an offscreen texture and reads it
-      back as RGBA8, natively only. The native client uses it for
-      reproducible screenshots.
-    - The overlay is part of the renderer: `Frame::text` draws with a built-in
-      5×7 bitmap font and `Frame::rect` draws panels, so the backend and frame
-      time show in screenshots on every platform.
-    - `MaterialDesc` is `{ base_color, roughness, metallic, checker }`, where
-      `checker` is a world-space checker cell size used by the ground plane.
+??? warning "Differences from Plane (spec 06b §9, FATE-30)"
+    - **Screenshots.** The screenshots use `render.showcase`, a client-only
+      scene on the FATE-26 test terrain, instead of the Dead Town. The Dead
+      Town lands with FATE-28 (PR #26, still open). Once it merges, the
+      showcase switches to it and the screenshots are retaken.
+    - **Decals** are evaluated in the forward lit and terrain shaders, not
+      drawn as deferred boxes. Each fragment tests the live decal boxes, up to
+      64, so decals work with MSAA and on WebGL2 without reading depth back.
+      The patterns (dirt, scorch, scratch) are procedural.
+    - **GPU particles** need no compute shaders. A particle is written once,
+      when it is emitted, and the vertex shader moves it in closed form. This
+      works within the WebGL2 downlevel limits that every backend shares.
+      WebGL2 (and native GL) still uses the spec's CPU-fed path.
+    - **Terrain textures** are generated at start-up from the debug colours
+      in `data/materials.ron`: one tileable 512² layer per voxel material, in
+      a 16-layer array. No texture files ship yet.
+    - **glTF part textures** are decoded by `fate-render` (`GlbModel`, PNG
+      only), and drawn double-sided as the glb asks.
+    - **Presets** add a *High* tier (4 cascades, 220 m) and set MSAA, FXAA,
+      bloom, decal slots and the part-LOD distance per preset. *Medium* is
+      the spec's budget target.
+    - **The schemas** for `data/graphics.ron` and `data/lighting.ron` live in
+      `fate_core::visual`. `fate-tools docs-gen` renders the tables below
+      from them, and it may never link the renderer.
+    - **The renderer API** follows the spec: `set_sun`, `add_decal`,
+      `emit_particles` and `set_preset`. It also adds `update(dt)` (the
+      particle clock), `upload_terrain_mesh`, `upload_texture`, `upload_glb`,
+      `register_part_group` with `Frame::draw_parts`, `register_post_effect`
+      with `Frame::post_effect`, `Renderer::headless` and `Renderer::stats`.
 
 ## Screenshots
 
-`smoke.pickup1` (one 700 kg frame and four motorised wheels, from
-`fate-game`) stepped by the real sim at 60 Hz and drawn with render
-interpolation. The overlay in the top-left corner shows the backend, the
-smoothed frame time, the MSAA level, the tick and whether the page is
-cross-origin isolated.
+`render.showcase` puts every feature in one frame:
 
-=== "Native (Metal)"
+- triplanar terrain blending under three shadow cascades;
+- the textured art pickup with mud, scorch and scratch decals;
+- dust behind the wheels (alpha particles) and spark bursts (additive);
+- glowing resonance crystals pushed through bloom;
+- a convoy of pickups going past the 60 m LOD distance, where they draw merged;
+- the sky with distance and height fog.
 
-    ![Native client on Metal, 4x MSAA](../assets/img/render/native-metal.jpg)
+=== "Native noon (Metal)"
 
-    `fate-client-native --screenshot native.png --frames 300` on an M1 Pro.
-    Screenshot mode advances exactly 1/60 s per frame, so the image is
-    reproducible. The overlay reads 16.7 ms because of that fixed step.
+    ![Showcase at noon, Metal, Medium](../assets/img/render/showcase-noon.jpg)
 
-=== "Web (WebGPU, Safari 26)"
+    `fate-client-native --scene render.showcase --time noon --screenshot noon.png --frames 150`
 
-    ![Web client on WebGPU in Safari 26](../assets/img/render/web-safari-webgpu.jpg)
+=== "Native dusk (Metal)"
 
-    `http://127.0.0.1:8080/` from `scripts/devserve.py`. `ISOLATED YES` means
-    `crossOriginIsolated` is true. Safari limits background windows to
-    30 fps; this window was captured in the background.
+    ![Showcase at dusk, Metal, Medium](../assets/img/render/showcase-dusk.jpg)
 
-=== "Web (WebGL2 fallback, Safari 26)"
+    `--time dusk`. The sun is 7° up in the west and fog is thicker. The
+    shadows are long.
 
-    ![Web client forced to WebGL2 in Safari 26](../assets/img/render/web-safari-webgl2.jpg)
+=== "WebGPU noon"
 
-    The same page with `?backend=webgl2`. MSAA is off on WebGL2.
+    ![Showcase on WebGPU](../assets/img/render/showcase-webgpu.jpg)
 
-=== "Web (Chromium WebGPU and WebGL2)"
+    `http://127.0.0.1:8080/?scene=render.showcase` in Chromium (Orca's
+    browser pane). The overlay's GPU time comes from WebGPU timestamp queries.
 
-    ![Chromium WebGPU](../assets/img/render/web-chromium-webgpu.jpg)
-    ![Chromium WebGL2](../assets/img/render/web-chromium-webgl2.jpg)
+=== "WebGL2 dusk"
 
-    Chromium 156 (Electron 45, Orca's embedded browser). That browser pane
-    caps every animated canvas at about 15 fps, an empty 2D-canvas loop
-    included, so the frame time here measures the pane and not the
-    renderer.
+    ![Showcase on WebGL2](../assets/img/render/showcase-webgl2.jpg)
+
+    `?scene=render.showcase&backend=webgl2&time=dusk`. WebGL2 has 2 cascades,
+    CPU-fed particles and no MSAA.
+
+=== "Presets"
+
+    | Low | High |
+    | --- | --- |
+    | ![Low](../assets/img/render/showcase-low.jpg) | ![High](../assets/img/render/showcase-high.jpg) |
+
+    Low has one 1024² cascade out to 60 m, no bloom (the crystals stop
+    glowing), no FXAA and no MSAA. High has four 2048² cascades out to 220 m.
+
+=== "Post slot"
+
+    ![Post slot flash](../assets/img/render/showcase-flash.jpg)
+
+    `--flash` runs the showcase's sample post effect: a white flash with a
+    chromatic split and vignette. FATE-105 plugs the library's impact frames
+    into the same slot.
+
+=== "Art pickup in the sim"
+
+    ![smoke.pickup_art](../assets/img/render/showcase-art.jpg)
+
+    `smoke.pickup_art`: the FATE-95 pickup assembled and driven by the sim.
+    The parts draw from their textured glb meshes as one part group.
 
 ## Frame
 
 ```mermaid
-sequenceDiagram
-  participant C as client loop
-  participant A as core::App
-  participant D as demo (client)
-  participant R as Renderer
-  participant G as GPU
-  C->>A: run_frame(dt)
-  Note over A: 0..5 fixed ticks:<br/>TickStart copies PrevTransform,<br/>scenario inputs, physics step,<br/>sync Transform from the body
-  C->>D: frame(renderer, dt)
-  D->>A: FrameTime.alpha
-  D->>R: begin_frame(camera)
-  D->>R: draw(mesh, material, interp(prev, cur, alpha))
-  D->>R: text(overlay)
-  C->>R: end_frame(frame)
-  R->>R: sort draws by mesh,<br/>write instance + overlay buffers
-  R->>G: one pass: instanced lit draws, then overlay rects
-  R->>G: present
+flowchart LR
+  subgraph cpu["CPU (end_frame)"]
+    groups["part groups:<br/>per part, or merged<br/>beyond LOD distance"] --> cull["frustum cull<br/>(main + each cascade)"]
+    cull --> batch["sort by pipeline, texture, mesh<br/>one instanced draw per run"]
+    batch --> up["upload instances, globals,<br/>decals, particles"]
+  end
+  up --> sh["shadow cascades<br/>depth only, 1–4 × 2048²"]
+  sh --> scene["scene (HDR, 4× MSAA)<br/>terrain · meshes · sky · particles"]
+  scene --> bloom["bloom<br/>prefilter, 13-tap down ×n,<br/>tent up ×n"]
+  bloom --> tone["tone map<br/>exposure, ACES, sRGB"]
+  tone --> post["post slot<br/>registered effects,<br/>LDR ping-pong"]
+  post --> present["present<br/>FXAA + overlay"]
 ```
 
-One render pass draws everything: the lit pipeline issues one instanced
-`draw_indexed` per mesh, then the overlay pipeline draws every overlay
-rectangle in one instanced call. Draws are grouped by `MeshId`, and each
-instance carries its model matrix and material (6 × `vec4`, 96 bytes).
+Every scene shader includes `shaders/common.wgsl`, which holds the globals,
+the shadow lookup, fog, decals and the shading model. The unit tests parse
+and validate every shader with naga, then translate each one to GLSL ES 3.00
+(the WebGL2 path). CI has no GPU, but shader errors still fail it.
 
-## API (spec 06a §8)
+| Pass | Target | Draws |
+| --- | --- | --- |
+| Shadow cascade *i* | `Depth32Float` array layer *i* | instanced terrain chunks and meshes inside the cascade's light frustum |
+| Scene | `Rgba16Float` (MSAA), resolved | terrain, lit meshes (single- and double-sided), sky triangle, alpha particles, additive particles |
+| Bloom | half-resolution `Rgba16Float` chain, up to 6 levels | full-screen triangles |
+| Tone map | `Rgba8Unorm` (sRGB-encoded, luma in alpha) | full-screen triangle |
+| Post slot | `Rgba8Unorm` ping-pong | one per registered effect this frame |
+| Present | swapchain | FXAA or copy, then the overlay |
+
+## API
 
 ```rust
-let mut r = Renderer::new(target, RenderConfig::new(w, h)).await?;  // Arc<Window> or SurfaceTarget::Canvas
-let wheel = r.upload_mesh(&MeshData::cylinder(0.14, 0.40, 24));
-let rubber = r.upload_material(&MaterialDesc::solid([0.03, 0.03, 0.035]));
+let mut r = Renderer::new(target, RenderConfig::new(w, h)).await?;  // or Renderer::headless(cfg)
+r.set_preset(PresetId::Low);
+r.lighting = Lighting::preset("dusk").unwrap();          // data/lighting.ron
+r.set_sun(dir, radiance);
+
+// Meshes and materials
+let tex = r.upload_texture(&TextureData::from_png(bytes)?);
+let mat = r.upload_material(&MaterialDesc { texture: Some(tex), emissive: [0.0; 3], ..MaterialDesc::solid([1.0; 3]) });
+let chunk = r.upload_terrain_mesh(&mesh_with_blend);    // FATE-27 MeshData::blend
+let draws = r.upload_glb(&GlbModel::parse(glb_bytes)?);  // node name -> [(mesh, material)]
+let pickup = r.register_part_group(&[(mesh, &mesh_data, mat, rest_pose), ...]);
+let flash = r.register_post_effect("flash", wgsl);      // defines fn post_effect(uv) -> vec4
+
+// Effects
+let d = r.add_decal(Decal::on_surface(point, normal, size, DecalKind::Scorch));
+r.set_decal_transform(d, part_pose * local);            // decals on moving parts
+r.emit_particles(&ParticleBurst { origin, count: 40, blend: Blend::Additive, shape: ParticleShape::Spark, .. });
+
+// Each frame
+r.update(dt);                                            // particle clock
 let mut f = r.begin_frame(&camera);
-f.draw(wheel, rubber, Mat4::from_rotation_translation(rot, pos));
-f.draw_instanced(wheel, rubber, &transforms);
-f.text(12.0, 12.0, 2.0, &format!("{} {:.1} MS", r.backend(), ms));
-r.end_frame(f);                  // or r.capture(f) -> Image, natively
-r.resize(w, h);
-r.backend();                     // WebGpu | WebGl2 | Vulkan | Metal | Dx12 | Gl
+f.draw_terrain(chunk, Mat4::from_translation(o));
+f.draw_parts(pickup, root, &part_poses);                // per part near, merged far
+f.draw(mesh, mat, transform);                           // instanced by (mesh, texture)
+f.post_effect(flash, [k, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+f.text(12.0, 12.0, 2.0, "HELLO");
+r.end_frame(f);                                          // or r.capture(f) -> Image, natively
+r.stats();                                               // draws, triangles, culled, merged, particles, GPU ms
 ```
 
-Cameras: `Camera::look_at(eye, target)` is the plain value the renderer
-takes. `OrbitCamera` (yaw, pitch, distance about a target) and `ChaseCamera`
-(behind, above and to the right of a body, exponentially smoothed) produce
-one each frame.
+## Presets
 
-## Backends
+--8<-- "reference/generated/render-presets.md"
 
-| Platform | Picked | MSAA | Surface format | Notes |
-| --- | --- | --- | --- | --- |
-| macOS | Metal | 4× | `Bgra8UnormSrgb` | |
-| Linux | Vulkan, else GL | 4× | sRGB when offered | `--backend gl` forces GL |
-| Windows | DX12 or Vulkan, else GL | 4× | sRGB when offered | |
-| Browser with WebGPU | WebGPU | 4× | `bgra8unorm` | sRGB encoded in the shader |
-| Browser without WebGPU, or `?backend=webgl2` | WebGL2 | off | `rgba8unorm-srgb` | WebGL2 downlevel limits |
+Switch presets with `Renderer::set_preset`, `--preset` on the native client,
+`?preset=` on the web client, or the keys `1` `2` `3` in the native client.
+The settings menu (FATE-38) will call the same function. The renderer
+applies the backend's caps on top of the preset.
 
-```mermaid
-flowchart TD
-  start["Renderer::new"] --> pref{"BackendPreference"}
-  pref -->|Gl| gl["Instance: GL only"]
-  pref -->|Auto, wasm32| detect{"navigator.gpu<br/>and an adapter?"}
-  detect -->|yes| webgpu["WebGPU instance"]
-  detect -->|no| webgl["WebGL2 instance"]
-  pref -->|Auto, native| primary["Metal / Vulkan / DX12,<br/>GL as last resort"]
-  gl & webgpu & webgl & primary --> dev["request_adapter(compatible_surface)<br/>request_device(webgl2 downlevel limits,<br/>raised to the adapter's resolution)"]
-```
+## Shadows
 
-The device always asks for the WebGL2 downlevel limits, raised to the
-adapter's texture size, so code that works on one backend works on all of
-them. The Phase 0 pipelines use no compute shaders and no storage buffers.
+Cascades split the view depth from the near plane to the preset's shadow
+distance \(f\) with the practical scheme, a blend of logarithmic and uniform
+splits:
+
+$$
+d_i = \lambda\, n \left(\frac{f}{n}\right)^{i/N} + (1-\lambda)\left(n + (f-n)\,\frac{i}{N}\right), \qquad i = 0..N
+$$
+
+**Worked example (Medium).** With \(n = 0.1\) m, \(f = 150\) m, \(N = 3\) and
+\(\lambda = 0.8\), the splits fall at 0.1, 10.9, 30.5 and 150 m. The nearest
+cascade spends its 2048 texels on the first 11 m, which works out to about
+1.2 cm per texel.
+
+--8<-- "reference/generated/render-cascades-chart.md"
+
+Each cascade fits an orthographic light frustum around the bounding sphere
+of its slice of the camera frustum. The sphere does not depend on the
+camera's rotation, and its centre snaps to whole texels in light space. A
+unit test checks this, so the shadow edges do not shimmer as the camera
+moves. The light frustum extends 120 m towards the sun so that tall casters
+outside the view still cast shadows. The lookup does 3×3 PCF with hardware
+comparison and a normal offset that grows with the cascade's texel size. It
+fades out over the last 10% of the shadow distance.
 
 ## Shading
 
-Lambert diffuse plus a GGX specular lobe for one directional light, a
-hemisphere ambient term and exponential distance fog, then a Reinhard tone
-map. With unit vectors \(n\) (normal), \(v\) (to the eye), \(l\) (to the sun),
-\(h = \frac{l+v}{\lVert l+v \rVert}\) and roughness \(r\), \(\alpha = r^2\):
+Lambert plus GGX for the sun (shadowed), hemisphere ambient, a sky-coloured
+specular ambient, and emission. The output is linear HDR. With unit vectors
+\(n\), \(v\) and \(l\), roughness \(r\), \(\alpha = r^2\), albedo \(c\),
+metallic \(m\), \(F_0 = \operatorname{mix}(0.04, c, m)\) and shadow factor \(s\):
 
 $$
-L = \Big(\underbrace{(1-m)\frac{c}{\pi}}_{\text{Lambert}}
-  + \underbrace{\frac{D\,G\,F}{4\,(n\cdot l)(n\cdot v)}}_{\text{GGX}}\Big)\,E_{\text{sun}}\,(n\cdot l)
-  + \operatorname{mix}\!\big(A_{\text{ground}}, A_{\text{sky}}, \tfrac{1+n_y}{2}\big)\,c\,(1-\tfrac{m}{2})
+L = \Big((1-m)\frac{c}{\pi} + \frac{D\,G\,F}{4\,(n\cdot l)(n\cdot v)}\Big)E_{\text{sun}}\,(n\cdot l)\,s
+  + \operatorname{mix}\!\big(A_{\text{ground}}, A_{\text{sky}}, \tfrac{1+n_y}{2}\big)\,c\,(1-m)
+  + \operatorname{sky}(\operatorname{reflect}(-v, n))\,F_r\,(1-0.7r) + E
 $$
 
+\(D\), \(G\) and \(F\) are the GGX distribution, Smith–Schlick geometry and
+Schlick Fresnel terms from Phase 0. \(F_r\) is the roughness-aware Schlick
+term for the ambient reflection. Tone mapping multiplies by the exposure,
+adds bloom, applies the ACES fit \(\frac{x(2.51x+0.03)}{x(2.43x+0.59)+0.14}\),
+and encodes to sRGB.
+
+## Terrain
+
+Terrain chunks are uploaded with `upload_terrain_mesh`. Each vertex carries
+FATE-27's blend entry `[a, b, w, 0]`: the triangle's two dominant materials
+and the weight of `b`. The fragment shader samples layers `a` and `b` of the
+terrain texture array with triplanar projection, using weights
+\(w_{x,y,z} \propto |n_{x,y,z}|^4\), so six fetches in all. It blends the
+two materials by \(\operatorname{smoothstep}(0.2, 0.8, w)\), which keeps the
+patches crisp. Tile sizes and roughness come per material (asphalt 3 m,
+grass 4 m, rock 6 m). Each layer is generated from the material's colour
+with tone noise, grain, and a per-material detail: pebbles, grass streaks,
+speckle, strata or ripples. The layers tile seamlessly, and a unit test
+checks it.
+
+## Sky and fog
+
+The sky is a full-screen triangle drawn at the far plane after the opaque
+meshes. Its gradient runs from the horizon colour to the zenith colour, with
+a sun glow, and adds a 0.6° sun disc bright enough to bloom. Fog blends
+towards the same sky colour in the view direction, so distant hills fade
+into the sky. Its amount combines distance fog with height fog integrated in
+closed form along the ray from the eye \(e\) to the point \(p\). The height
+fog has density \(\rho(y) = \rho_h\,e^{-(y-y_0)/H}\):
+
 $$
-D = \frac{\alpha^2}{\pi\big((n\cdot h)^2(\alpha^2-1)+1\big)^2},\quad
-G = G_1(n\cdot v)\,G_1(n\cdot l),\ G_1(x)=\frac{x}{x(1-k)+k},\ k=\frac{(r+1)^2}{8},\quad
-F = F_0 + (1-F_0)(1-h\cdot v)^5
+\tau = \rho_d\,d + \rho_h\,e^{-(e_y-y_0)/H}\,d\,\frac{1-e^{-k}}{k},\quad k = \frac{p_y-e_y}{H},\qquad \text{fog} = 1-e^{-\tau}
 $$
 
-where \(c\) is the albedo, \(m\) the metallic factor and \(F_0 = \operatorname{mix}(0.04, c, m)\).
-Fog blends towards the horizon colour by \(1 - e^{-0.0035\,d}\) at distance
-\(d\) metres, so at 200 m it covers \(1 - e^{-0.7} \approx 50\%\). The clear colour is
-the same horizon colour, so the ground fades into the sky.
+**Worked example (noon, 200 m, level ray 2 m above the base).** Here
+\(\tau = 0.0011 \cdot 200 + 0.0035\,e^{-2/14} \cdot 200 = 0.22 + 0.61 =
+0.83\), so fog covers \(1 - e^{-0.83} = 56\%\). Looking down from higher up
+gives less fog. Valleys collect it.
 
-Worked example: the pickup's top face (\(n = +Y\)) under the default sun
-(\(l \approx (0.45, 0.8, 0.35)\) normalised, so \(n\cdot l = 0.81\)), with
-albedo 0.8 in red and \(m = 0\), gets a diffuse red radiance of
-\(0.8/\pi \times 3.2 \times 0.81 = 0.66\) and an ambient term of
-\(0.20 \times 0.8 = 0.16\) (sky, since \(n_y = 1\)). That is 0.82 before the
-specular lobe, and the tone map gives \(0.82 / 1.82 = 0.45\) linear.
+```vegalite
+{
+ "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+ "description": "Fog fraction along a level ray from 2 m above the base",
+ "width": "container",
+ "height": 220,
+ "data": {
+  "values": [
+   {
+    "preset": "noon",
+    "d": 0,
+    "fog": 0.0
+   },
+   {
+    "preset": "noon",
+    "d": 25,
+    "fog": 0.098
+   },
+   {
+    "preset": "noon",
+    "d": 50,
+    "fog": 0.187
+   },
+   {
+    "preset": "noon",
+    "d": 75,
+    "fog": 0.267
+   },
+   {
+    "preset": "noon",
+    "d": 100,
+    "fog": 0.339
+   },
+   {
+    "preset": "noon",
+    "d": 125,
+    "fog": 0.404
+   },
+   {
+    "preset": "noon",
+    "d": 150,
+    "fog": 0.462
+   },
+   {
+    "preset": "noon",
+    "d": 175,
+    "fog": 0.515
+   },
+   {
+    "preset": "noon",
+    "d": 200,
+    "fog": 0.563
+   },
+   {
+    "preset": "noon",
+    "d": 225,
+    "fog": 0.606
+   },
+   {
+    "preset": "noon",
+    "d": 250,
+    "fog": 0.644
+   },
+   {
+    "preset": "noon",
+    "d": 275,
+    "fog": 0.679
+   },
+   {
+    "preset": "noon",
+    "d": 300,
+    "fog": 0.711
+   },
+   {
+    "preset": "noon",
+    "d": 325,
+    "fog": 0.739
+   },
+   {
+    "preset": "noon",
+    "d": 350,
+    "fog": 0.765
+   },
+   {
+    "preset": "noon",
+    "d": 375,
+    "fog": 0.788
+   },
+   {
+    "preset": "noon",
+    "d": 400,
+    "fog": 0.809
+   },
+   {
+    "preset": "noon",
+    "d": 425,
+    "fog": 0.827
+   },
+   {
+    "preset": "noon",
+    "d": 450,
+    "fog": 0.844
+   },
+   {
+    "preset": "noon",
+    "d": 475,
+    "fog": 0.86
+   },
+   {
+    "preset": "noon",
+    "d": 500,
+    "fog": 0.873
+   },
+   {
+    "preset": "dusk",
+    "d": 0,
+    "fog": 0.0
+   },
+   {
+    "preset": "dusk",
+    "d": 25,
+    "fog": 0.15
+   },
+   {
+    "preset": "dusk",
+    "d": 50,
+    "fog": 0.278
+   },
+   {
+    "preset": "dusk",
+    "d": 75,
+    "fog": 0.386
+   },
+   {
+    "preset": "dusk",
+    "d": 100,
+    "fog": 0.479
+   },
+   {
+    "preset": "dusk",
+    "d": 125,
+    "fog": 0.557
+   },
+   {
+    "preset": "dusk",
+    "d": 150,
+    "fog": 0.624
+   },
+   {
+    "preset": "dusk",
+    "d": 175,
+    "fog": 0.68
+   },
+   {
+    "preset": "dusk",
+    "d": 200,
+    "fog": 0.728
+   },
+   {
+    "preset": "dusk",
+    "d": 225,
+    "fog": 0.769
+   },
+   {
+    "preset": "dusk",
+    "d": 250,
+    "fog": 0.804
+   },
+   {
+    "preset": "dusk",
+    "d": 275,
+    "fog": 0.833
+   },
+   {
+    "preset": "dusk",
+    "d": 300,
+    "fog": 0.858
+   },
+   {
+    "preset": "dusk",
+    "d": 325,
+    "fog": 0.88
+   },
+   {
+    "preset": "dusk",
+    "d": 350,
+    "fog": 0.898
+   },
+   {
+    "preset": "dusk",
+    "d": 375,
+    "fog": 0.913
+   },
+   {
+    "preset": "dusk",
+    "d": 400,
+    "fog": 0.926
+   },
+   {
+    "preset": "dusk",
+    "d": 425,
+    "fog": 0.937
+   },
+   {
+    "preset": "dusk",
+    "d": 450,
+    "fog": 0.947
+   },
+   {
+    "preset": "dusk",
+    "d": 475,
+    "fog": 0.955
+   },
+   {
+    "preset": "dusk",
+    "d": 500,
+    "fog": 0.961
+   }
+  ]
+ },
+ "mark": {
+  "type": "line",
+  "point": true
+ },
+ "encoding": {
+  "x": {
+   "field": "d",
+   "type": "quantitative",
+   "title": "distance (m)"
+  },
+  "y": {
+   "field": "fog",
+   "type": "quantitative",
+   "title": "fog fraction",
+   "scale": {
+    "domain": [
+     0,
+     1
+    ]
+   }
+  },
+  "color": {
+   "field": "preset",
+   "type": "nominal"
+  }
+ }
+}
+```
+
+--8<-- "reference/generated/render-lighting.md"
+
+## Instancing and LOD
+
+Each frame, draws are sorted by pipeline (single- or double-sided), texture
+and mesh. Every run becomes one `draw_indexed` call with that many
+instances, so the parts of every vehicle that share a mesh and texture draw
+together. Each mesh has a bounding sphere, and every instance is tested
+against the main frustum and each cascade's light frustum.
+
+`register_part_group` takes a vehicle's parts with their rest poses and
+builds a merged mesh per texture. Each part's albedo is baked into the vertex
+colour. `Frame::draw_parts` draws the parts one by one when the vehicle is
+near. Beyond the preset's `part_lod_distance`, it draws the merged meshes at
+the vehicle root instead. A vehicle that has lost a part keeps drawing per
+part, so the lost part never reappears. The art pickup's 16 drawable nodes
+become 2 merged draws: the body texture and the hub texture.
+
+## Decals
+
+`add_decal` takes a box: a world transform of the unit cube, with local −Y
+as the projection direction. It also takes a kind (`Dirt`, `Scorch` or
+`Scratch`), a tint and a seed. When every preset slot is in use, the new
+decal replaces the oldest, and a stale `DecalId` is ignored. In the lit and
+terrain shaders, each fragment is moved into each live box. Fragments
+outside the box, or facing away from the projection, are skipped. The rest
+fade at the box edges and draw the kind's procedural pattern, which changes
+the albedo, roughness and metallic. Dirt is a noisy splatter, scorch a ragged
+radial burn, and scratch thin streaks of bare metal.
+
+## Particles
+
+`emit_particles` writes a burst into a ring pool, one pool per blend mode
+(additive for sparks and glow, alpha for dust and smoke). When a pool is
+full, the oldest particles are replaced. Motion has gravity \(g\) and linear
+drag \(k \ge 0.01\), in closed form:
+
+$$
+v(t) = \tfrac{G}{k} + \big(v_0 - \tfrac{G}{k}\big)e^{-kt},\qquad
+p(t) = p_0 + \tfrac{G}{k}\,t + \big(v_0 - \tfrac{G}{k}\big)\frac{1-e^{-kt}}{k},\qquad G = (0, -g, 0)
+$$
+
+On WebGPU and the native backends, a particle's start state is uploaded once
+and the vertex shader evaluates \(p(t)\). On WebGL2, the CPU evaluates the
+same formula, compacts the live particles and uploads them every frame.
+Sparks stretch along their screen-space velocity. Soft particles spin, and
+alpha particles are lit by the sun and sky.
+
+## Post-process slot
+
+`register_post_effect(label, wgsl)` compiles a full-screen pass. The WGSL
+defines `fn post_effect(uv: vec2<f32>) -> vec4<f32>` and can read `src` (the
+tone-mapped image), `post.p[0..1]` (the 8 parameters passed to
+`Frame::post_effect`) and `post.p[2]` (time, texel size, aspect). Effects run
+after tone mapping, before FXAA, in the order the frame adds them. FATE-105
+puts the VFX library's impact frames here.
+
+## Backends
+
+| Platform | Picked | MSAA | HDR target | Particles | Cascades |
+| --- | --- | --- | --- | --- | --- |
+| macOS | Metal | 4× | `Rgba16Float` | GPU | preset |
+| Linux | Vulkan, else GL | 4× (GL: 1×) | `Rgba16Float` | GPU (GL: CPU) | preset (GL: ≤ 2) |
+| Windows | DX12 or Vulkan, else GL | 4× (GL: 1×) | `Rgba16Float` | GPU (GL: CPU) | preset (GL: ≤ 2) |
+| Browser with WebGPU | WebGPU | 4× | `Rgba16Float` | GPU | preset |
+| Browser without WebGPU, or `?backend=webgl2` | WebGL2 | off | `Rgba16Float` (`Rgba8Unorm` without `EXT_color_buffer_float`) | CPU | ≤ 2 |
+
+The device always asks for the WebGL2 downlevel limits, raised to the
+adapter's texture size. Nothing uses compute shaders or storage buffers, so
+code that works on one backend works on all of them. Timestamp queries are
+requested when the adapter has them (Metal, Vulkan, DX12 and most WebGPU
+browsers), and `RenderStats::gpu_frame_ms` reports the GPU span of the
+frame.
+
+## Budgets and frame-time capture
+
+The capture command was `fate-client-native --scene render.showcase --frames 600 --stats --no-vsync --size 1920x1080 --preset <p>`.
+It prints one JSON line per frame (CPU ms, GPU ms, draws, triangles, culled
+instances, merged groups, particles) and a summary. The first 30 frames are
+skipped. These figures are from an M1 Pro on Metal:
+
+| Preset | GPU median | GPU p95 | Draw calls (shadow) | Triangles (main pass) |
+| --- | --- | --- | --- | --- |
+| Low | 4.68 ms | 5.72 ms | 534 (196) | 505 k |
+| Medium | 8.72 ms | 10.50 ms | 923 (574) | 504 k |
+| High | 8.84 ms | 10.15 ms | 1,255 (907) | 503 k |
+
+```vegalite
+{
+ "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+ "description": "GPU frame time per preset",
+ "width": "container",
+ "height": 160,
+ "data": {
+  "values": [
+   {
+    "preset": "Low",
+    "ms": 4.68,
+    "stat": "median"
+   },
+   {
+    "preset": "Low",
+    "ms": 5.72,
+    "stat": "p95"
+   },
+   {
+    "preset": "Medium",
+    "ms": 8.72,
+    "stat": "median"
+   },
+   {
+    "preset": "Medium",
+    "ms": 10.5,
+    "stat": "p95"
+   },
+   {
+    "preset": "High",
+    "ms": 8.84,
+    "stat": "median"
+   },
+   {
+    "preset": "High",
+    "ms": 10.15,
+    "stat": "p95"
+   }
+  ]
+ },
+ "mark": "bar",
+ "encoding": {
+  "y": {
+   "field": "preset",
+   "type": "nominal",
+   "sort": [
+    "Low",
+    "Medium",
+    "High"
+   ],
+   "title": null
+  },
+  "yOffset": {
+   "field": "stat"
+  },
+  "x": {
+   "field": "ms",
+   "type": "quantitative",
+   "title": "GPU ms per frame (M1 Pro, 1920x1080, render.showcase)"
+  },
+  "color": {
+   "field": "stat",
+   "type": "nominal"
+  }
+ }
+}
+```
+
+| Budget (spec 06b §9) | Target | Measured |
+| --- | --- | --- |
+| Frame rate at Medium, 1080p | 60 fps on an M1, Chrome WebGPU | Native Metal (M1 Pro): 8.7 ms GPU. In the browser, WebGPU in Orca's Chromium pane at 1280×720: 60 fps (the pane's cap), 5.3 ms GPU from timestamps. Not yet measured in desktop Chrome, which is not on the dev machine. |
+| Draw calls | ≤ 1,500 | 923 at Medium, 1,255 at High, in the showcase (terrain rings 128/256/512 m, 9 pickups) |
+| Triangles | ≤ 1.5 M | 504 k |
+| WebGL2 at Low | ≥ 45 fps | 60 fps (the pane's cap) at Medium and Low |
+| client-web wasm | ≤ 20 MB gzip | 3.40 MB gzip, `wasm-release`, no wasm-opt |
+
+Apple GPUs overlap passes, so per-pass timestamps can add up to more than
+the frame. The overlay and the capture report the span from the first pass's
+start to the last pass's end.
+
+## Tests
+
+- `fate-render`:
+    - every shader validates and translates to GLSL ES 3.00 for WebGL2, and the post-slot prelude accepts an effect;
+    - cascade splits run from near to far, every slice corner lands inside its cascade, and small camera moves shift shadows by whole texels;
+    - frustum culling keeps visible spheres and drops hidden ones;
+    - particle motion matches ballistics and terminal velocity, bursts are deterministic, the ring is bounded, dirty runs wrap, and CPU mode moves particles and drops the dead;
+    - decal sets replace the oldest, stale ids do nothing, the inverse maps the box to the unit cube, and shrinking keeps the newest;
+    - merged LOD meshes group by texture, and the merged mesh is used only far away and when the vehicle is whole;
+    - terrain layers tile seamlessly and average to the material colour, mip chains end at 1 texel, and sRGB round-trips;
+    - the pickup glb loads with its textures and without its hulls.
+- `fate-core`: `data/graphics.ron` and `data/lighting.ron` parse, presets get more expensive from Low to High, unknown fields are rejected, and the sun direction follows azimuth and elevation.
+- `fate-tools`: docs-gen renders a column per preset and the lighting table.
+- The GPU path is checked by the screenshots and the capture above.
 
 ## Debug overlay
 
 `Frame::text(x, y, scale, s)` draws a dark panel, then one rectangle per lit
-pixel of a built-in 5×7 bitmap font (upper case, digits and common
-punctuation; `fate_render::text`). The two-line overlay used by the clients is
-about 600 rectangles. Overlay colours are sRGB and are decoded when the
-target is an sRGB format, so text looks the same on every backend.
-
-## Budgets
-
-| Budget (FATE-17) | Target | Measured |
-| --- | --- | --- |
-| Frame rate, this scene, M1 | 60 fps in Chrome WebGPU and WebGL2 | Native Metal: 59.3 fps with vsync, 202 fps (4.96 ms) without, 2560×1440 at 4× MSAA, release. In the browser, 30 fps in a background Safari 26 window, which is Safari's background cap. 60 fps in a foreground Chrome is not measured yet: there is no Chrome on the dev machine. |
-| client-web wasm size | ≤ 8 MB gzip | 1.86 MB gzip (6.77 MB raw), `wasm-release`, no wasm-opt |
-
-## Tests
-
-- `fate-world`: the primitive meshes wind counter-clockwise outwards, have
-  the right bounds, and every primitive `Shape` has a mesh.
-- `fate-render`: the instance and overlay structs match the WGSL layouts,
-  the camera projects its target to the centre with depth in 0..1, orbit and
-  chase cameras behave, every overlay character has a glyph.
-- The GPU path is checked by the screenshots above. CI has no GPU, so it
-  builds both clients but does not render.
+pixel of a built-in 5×7 bitmap font. The client overlay shows the backend,
+frame time, MSAA, preset, draw calls, triangles, live particles and GPU time.
+Overlay colours are sRGB, decoded when the target is an sRGB format.

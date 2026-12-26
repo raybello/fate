@@ -16,6 +16,8 @@ fate-core.workspace = true
 fate-world.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
+gltf.workspace = true
+png.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
@@ -27,3 +29,6 @@ wgpu = { workspace = true, features = ["webgl"] }
 
 [dev-dependencies]
 pollster.workspace = true
+# Validates every shader and translates it to GLSL ES 3.00 (the WebGL2 path)
+# in unit tests, so CI catches shader errors without a GPU.
+naga = { version = "31", features = ["wgsl-in", "glsl-out"] }

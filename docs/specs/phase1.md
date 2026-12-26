@@ -231,6 +231,21 @@ pub struct ColliderBudget { pub max_rebuilds_per_frame: u32 /*2*/, pub max_ms_pe
     2. Once they rest for 2 s, they re-voxelise with an Add edit at their position.
 
 ## §9 Renderer features (FATE-30)
+
+??? warning "Differences from Plane: §9 renderer (FATE-30)"
+    - **Decals** are evaluated in the forward shaders, not drawn as deferred
+      boxes. This works with MSAA and on WebGL2.
+    - **GPU particles** are moved by the vertex shader in closed form, not by
+      compute shaders. WebGL2 keeps the CPU-fed path.
+    - **Presets** add a High tier. Medium is the spec's 3 × 2048² cascades
+      out to 150 m. The numbers live in `data/graphics.ron`.
+    - **Height fog** is added to distance fog. Bloom and a post-process slot
+      are added for FATE-105. Lighting presets live in `data/lighting.ron`.
+    - **Terrain textures** are generated from the material colours. The
+      screenshots use `render.showcase` until the Dead Town (FATE-28) lands.
+
+    See [render](../architecture/render.md) for the details and measurements.
+
 - Terrain: triplanar texturing with 2-material blend weights and stylized flat-ish albedo (texture arrays, 512² per material).
 - Instanced vehicle parts: one draw per mesh per material.
 - Cascaded shadow maps: 3 cascades, 2048², up to 150 m.

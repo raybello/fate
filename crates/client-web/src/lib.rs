@@ -6,7 +6,10 @@
 //! `fate-game` and runs it from a `requestAnimationFrame` loop. URL flags:
 //!
 //! - `?backend=webgl2` forces the WebGL2 fallback on a WebGPU browser;
-//! - `?scene=smoke.drop` picks another scenario, `?seed=N` its seed.
+//! - `?scene=smoke.drop` picks another scenario, `?seed=N` its seed;
+//! - `?preset=low|medium|high` picks the graphics preset (FATE-30);
+//! - `?time=noon|dusk` picks the lighting from `data/lighting.ron`;
+//! - `?flash=1` runs the post-slot flash in `render.showcase`.
 //!
 //! It builds as a `cdylib` for the browser and as an `rlib` so native tests
 //! can link it. `scripts/web-build.sh` produces `dist/web`.
@@ -34,6 +37,12 @@ pub struct UrlOptions {
     pub scene: String,
     /// World seed (`seed=`).
     pub seed: u64,
+    /// Graphics preset (`preset=`).
+    pub preset: String,
+    /// Time of day (`time=`).
+    pub time: String,
+    /// Post-slot flash in the showcase (`flash=1`).
+    pub flash: bool,
 }
 
 impl UrlOptions {
@@ -43,6 +52,9 @@ impl UrlOptions {
             force_webgl2: false,
             scene: "smoke.pickup1".into(),
             seed: 1,
+            preset: "medium".into(),
+            time: "noon".into(),
+            flash: false,
         };
         for pair in query.trim_start_matches('?').split('&') {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
@@ -50,6 +62,9 @@ impl UrlOptions {
                 "backend" => o.force_webgl2 = v.eq_ignore_ascii_case("webgl2"),
                 "scene" if !v.is_empty() => o.scene = v.to_string(),
                 "seed" => o.seed = v.parse().unwrap_or(1),
+                "preset" if !v.is_empty() => o.preset = v.to_ascii_lowercase(),
+                "time" if !v.is_empty() => o.time = v.to_ascii_lowercase(),
+                "flash" => o.flash = v != "0",
                 _ => {}
             }
         }
@@ -63,7 +78,9 @@ mod web {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    use fate_render::{BackendPreference, RenderConfig, Renderer, SurfaceTarget};
+    use fate_render::{
+        BackendPreference, Lighting, PresetId, RenderConfig, Renderer, SurfaceTarget,
+    };
     use wasm_bindgen::JsCast;
     use wasm_bindgen::prelude::*;
 
@@ -106,10 +123,17 @@ mod web {
         if opts.force_webgl2 {
             cfg.backend = BackendPreference::Gl;
         }
+        cfg.preset = PresetId::parse(&opts.preset).unwrap_or(PresetId::Medium);
         let mut renderer = Renderer::new(SurfaceTarget::Canvas(canvas.clone()), cfg)
             .await
             .map_err(err)?;
-        let demo = Demo::new(&mut renderer, &opts.scene, opts.seed).map_err(err)?;
+        if let Some(l) = Lighting::preset(&opts.time) {
+            renderer.lighting = l;
+        }
+        let mut demo = Demo::new(&mut renderer, &opts.scene, opts.seed).map_err(err)?;
+        if let Some(s) = demo.showcase.as_mut() {
+            s.flash_on = opts.flash;
+        }
         canvas.set_attribute("data-backend", renderer.backend().name())?;
         let status = format!("WEB  ISOLATED {}", if isolated { "YES" } else { "NO" });
 
@@ -195,5 +219,10 @@ mod tests {
         let o = UrlOptions::parse("?backend=webgl2&scene=smoke.drop&seed=9&x");
         assert!(o.force_webgl2);
         assert_eq!((o.scene.as_str(), o.seed), ("smoke.drop", 9));
+        let p = UrlOptions::parse("?preset=LOW&time=dusk&flash=1");
+        assert_eq!(
+            (p.preset.as_str(), p.time.as_str(), p.flash),
+            ("low", "dusk", true)
+        );
     }
 }

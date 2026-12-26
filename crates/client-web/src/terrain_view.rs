@@ -4,19 +4,18 @@
 //! Each frame: apply any scripted edit, turn world events into mesh
 //! requests, start jobs, and upload finished meshes. A chunk keeps drawing
 //! its old mesh until the new one is uploaded, then the old one is freed, so
-//! nothing flashes. The renderer has no terrain shader yet (FATE-30), so each
-//! chunk is split into one mesh per shown material.
+//! nothing flashes. Each chunk is one mesh drawn by the terrain shader, which
+//! blends the two materials each triangle carries (FATE-30).
 
 use std::collections::BTreeMap;
 
 use fate_core::{Mat4, Vec3, WorldPos};
-use fate_render::{Frame, MaterialDesc, MaterialId, MeshData, MeshId, Renderer};
+use fate_render::{Frame, MeshData, MeshId, Renderer};
 use fate_world::mesh_queue::MeshQueue;
 use fate_world::source::TestTerrain;
 use fate_world::voxel::I64Vec3;
 use fate_world::{
-    ChunkCoord, ChunkEvent, Edit, EditOp, Material, MaterialTable, Residency, ResidencyConfig,
-    WorldData,
+    ChunkCoord, ChunkEvent, Edit, EditOp, Material, Residency, ResidencyConfig, WorldData,
 };
 
 /// Wall clock in ms where one exists (native); edit latency is not timed on
@@ -44,23 +43,25 @@ type PendingEdit = (Vec<(ChunkCoord, u32)>, Option<f64>, u64);
 
 struct Shown {
     version: u32,
-    /// Each part's mesh, its material and the chunk's LOD.
-    parts: Vec<(MeshId, Material)>,
+    mesh: MeshId,
 }
 
-/// Render meshes for a set of chunks: the meshing queue, the uploaded parts
-/// and the debug materials. Shared by the terrain-only scenes and by
-/// scenarios that run the game's terrain ([`GameTerrainView`]).
+/// Render meshes for a set of chunks: the meshing queue and the uploaded
+/// meshes. Shared by the terrain-only scenes and by scenarios that run the
+/// game's terrain ([`GameTerrainView`]).
 pub struct ChunkMeshes {
     queue: MeshQueue,
     shown: BTreeMap<ChunkCoord, Shown>,
-    /// Material ids by (voxel material, variant): 0 plain, 1 to 3 tinted by
-    /// LOD, 4 tinted to mark a live collider.
-    materials: BTreeMap<(Material, u8), MaterialId>,
     tint_lod: bool,
 }
 
-const VARIANT_COLLIDER: u8 = 4;
+/// Debug tints: LOD 0, 1, 2, and a chunk with a live collider.
+const LOD_TINTS: [[f32; 4]; 3] = [
+    [0.35, 0.55, 1.0, 0.55],
+    [0.45, 1.0, 0.45, 0.55],
+    [1.0, 0.7, 0.3, 0.55],
+];
+const COLLIDER_TINT: [f32; 4] = [0.15, 0.75, 1.0, 0.3];
 
 impl ChunkMeshes {
     /// An empty set; `tint_lod` colours chunks by LOD.
@@ -68,45 +69,8 @@ impl ChunkMeshes {
         Self {
             queue: MeshQueue::new(fate_core::JobPool::global()),
             shown: BTreeMap::new(),
-            materials: BTreeMap::new(),
             tint_lod,
         }
-    }
-
-    fn ensure_material(&mut self, r: &mut Renderer, m: Material, variant: u8) {
-        if self.materials.contains_key(&(m, variant)) {
-            return;
-        }
-        let p = MaterialTable::builtin().get(m);
-        let mut rgb = p.map_or((1.0, 0.0, 1.0), |p| p.colour);
-        let tint = match variant {
-            1..=3 => {
-                Some([(0.35, 0.55, 1.0), (0.45, 1.0, 0.45), (1.0, 0.7, 0.3)][variant as usize - 1])
-            }
-            VARIANT_COLLIDER => Some((0.15, 0.75, 1.0)),
-            _ => None,
-        };
-        let k = if variant == VARIANT_COLLIDER {
-            0.3
-        } else {
-            0.55
-        };
-        if let Some(t) = tint {
-            rgb = (
-                rgb.0 * (1.0 - k) + t.0 * k,
-                rgb.1 * (1.0 - k) + t.1 * k,
-                rgb.2 * (1.0 - k) + t.2 * k,
-            );
-        }
-        let id = r.upload_material(&MaterialDesc {
-            roughness: 0.9,
-            ..MaterialDesc::solid([rgb.0, rgb.1, rgb.2])
-        });
-        self.materials.insert((m, variant), id);
-    }
-
-    fn variant(&self, lod: u8) -> u8 {
-        if self.tint_lod { lod.min(2) + 1 } else { 0 }
     }
 
     /// Uploads a finished mesh for chunk `c` and frees the one it replaces.
@@ -114,33 +78,10 @@ impl ChunkMeshes {
         if self.shown.get(&c).is_some_and(|s| s.version > version) {
             return; // an older job finished late
         }
-        // Split by each triangle's dominant material (`a` of its blend pair).
-        let mut by: BTreeMap<Material, MeshData> = BTreeMap::new();
-        let blend = mesh.blend.as_deref().unwrap_or(&[]);
-        for t in mesh.indices.chunks(3) {
-            let m = blend
-                .get(t[0] as usize)
-                .map_or(Material::Dirt, |b| Material::from_id(b[0]));
-            let dst = by.entry(m).or_default();
-            for &i in t {
-                dst.indices.push(dst.positions.len() as u32);
-                dst.positions.push(mesh.positions[i as usize]);
-                dst.normals.push(mesh.normals[i as usize]);
-                dst.uvs.push(mesh.uvs[i as usize]);
-            }
-        }
-        let mut parts = Vec::new();
-        let variant = self.variant(c.lod);
-        for (m, part) in by {
-            self.ensure_material(r, m, variant);
-            self.ensure_material(r, m, VARIANT_COLLIDER);
-            parts.push((r.upload_mesh(&part), m));
-        }
-        // Swap: the new parts are live; now free the old ones.
-        if let Some(old) = self.shown.insert(c, Shown { version, parts }) {
-            for (id, _) in old.parts {
-                r.remove_mesh(id);
-            }
+        let id = r.upload_terrain_mesh(mesh);
+        // Swap: the new mesh is live; now free the old one.
+        if let Some(old) = self.shown.insert(c, Shown { version, mesh: id }) {
+            r.remove_mesh(old.mesh);
         }
     }
 
@@ -166,9 +107,7 @@ impl ChunkMeshes {
             _ => None,
         }) {
             if let Some(old) = self.shown.remove(&c) {
-                for (id, _) in old.parts {
-                    r.remove_mesh(id);
-                }
+                r.remove_mesh(old.mesh);
             }
         }
         self.queue.pump(world, focus);
@@ -193,16 +132,14 @@ impl ChunkMeshes {
         for c in chunks {
             let Some(s) = self.shown.get(c) else { continue };
             let o = (c.min_lod0() - origin).as_vec3() * fate_core::CHUNK_SIZE;
-            let variant = if collider(*c) {
-                VARIANT_COLLIDER
+            let tint = if collider(*c) {
+                COLLIDER_TINT
+            } else if self.tint_lod {
+                LOD_TINTS[usize::from(c.lod.min(2))]
             } else {
-                self.variant(c.lod)
+                [0.0; 4]
             };
-            for (mesh, m) in &s.parts {
-                if let Some(mat) = self.materials.get(&(*m, variant)) {
-                    f.draw(*mesh, *mat, Mat4::from_translation(o));
-                }
-            }
+            f.draw_terrain_tinted(s.mesh, Mat4::from_translation(o), tint);
         }
     }
 }
@@ -276,6 +213,11 @@ impl TerrainView {
             frame: 0,
             latencies: Vec::new(),
         }
+    }
+
+    /// Ground height of the test terrain at `(x, z)`, metres.
+    pub fn height(&self, x: f32, z: f32) -> f32 {
+        self.terrain.height(x, z)
     }
 
     /// Meshes everything queued before the first frame, so screenshots and

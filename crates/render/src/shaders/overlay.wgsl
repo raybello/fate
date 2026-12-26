@@ -1,18 +1,8 @@
 // Debug overlay: solid screen-space rectangles, used for the bitmap-font text
 // and its backing panel. One instance per rectangle.
 
-struct Globals {
-    view_proj: mat4x4<f32>,
-    eye: vec4<f32>,
-    sun_dir: vec4<f32>,
-    sun_color: vec4<f32>,
-    sky: vec4<f32>,
-    ground: vec4<f32>,
-    fog: vec4<f32>,
-    viewport: vec4<f32>,
-};
-
-@group(0) @binding(0) var<uniform> g: Globals;
+// `common.wgsl` is prepended for the globals (viewport size and the
+// target's sRGB flag in `viewport.w`).
 
 struct Rect {
     // x, y, width, height in pixels from the top-left corner.
@@ -45,8 +35,8 @@ fn vs_main(@builtin(vertex_index) vi: u32, r: Rect) -> VsOut {
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // Colours are given in sRGB. An sRGB target encodes on write, so decode
-    // first; a non-sRGB target takes them as they are.
-    if g.viewport.z > 0.5 {
+    // first; a non-sRGB target (w = 1) takes them as they are.
+    if g.viewport.w > 0.5 {
         return in.color;
     }
     return vec4<f32>(pow(in.color.rgb, vec3<f32>(2.2)), in.color.a);

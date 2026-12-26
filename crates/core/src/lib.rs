@@ -17,6 +17,7 @@ pub mod origin;
 pub mod rng;
 pub mod time;
 pub mod transform;
+pub mod visual;
 
 pub use app::{
     App, FixedMain, FixedPostUpdate, FixedPreUpdate, FixedUpdate, Frame, FrameTime, TickStart,
