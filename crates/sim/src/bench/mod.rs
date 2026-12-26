@@ -10,6 +10,7 @@ mod pickup;
 
 pub use pickup::*;
 
+use fate_core::InputFrame;
 use fate_core::rng::{self, SCENARIO, WORLDGEN};
 use glam::{Quat, Vec3};
 use rand_core::Rng;
@@ -123,6 +124,7 @@ pub struct Driver {
 }
 
 /// The built scene.
+#[derive(Clone)]
 pub struct Scene {
     /// Parameters it was built with.
     pub params: SceneParams,
@@ -344,38 +346,67 @@ fn yaw_between(a: Quat, b: Quat) -> f32 {
 }
 
 impl Scene {
-    /// Applies tick `tick`'s scripted inputs: throttle 0.6–1.0 and steering
-    /// re-rolled every 2 s, one 1 s hard brake every 10 s, per vehicle phase.
-    pub fn drive<W: PhysicsWorld>(&mut self, w: &mut W, tick: u32) {
-        for (v, d) in self.vehicles.iter().zip(self.drivers.iter_mut()) {
-            let t = tick + d.phase;
-            if t.is_multiple_of(120) && tick > 0 {
-                d.throttle = range(&mut self.rng, 0.6, 1.0);
-                d.steer = range(&mut self.rng, -1.0, 1.0);
-            }
-            let braking = (t % 600) < 60 && tick >= 60;
+    /// The scripted inputs for `tick`, one [`InputFrame`] per pickup, quantised
+    /// like replay frames. Throttle 0.6–1.0 and steering are re-rolled every 2 s
+    /// and each pickup brakes hard for 1 s every 10 s, at a per-pickup phase.
+    /// Stateful: call once per tick, in order.
+    pub fn script(&mut self, tick: u32) -> Vec<InputFrame> {
+        self.drivers
+            .iter_mut()
+            .map(|d| {
+                let t = tick + d.phase;
+                if t.is_multiple_of(120) && tick > 0 {
+                    d.throttle = range(&mut self.rng, 0.6, 1.0);
+                    d.steer = range(&mut self.rng, -1.0, 1.0);
+                }
+                let braking = (t % 600) < 60 && tick >= 60;
+                InputFrame {
+                    throttle: if braking {
+                        0
+                    } else {
+                        InputFrame::axis(d.throttle)
+                    },
+                    brake: if braking { 255 } else { 0 },
+                    steer: InputFrame::axis(d.steer),
+                    ..Default::default()
+                }
+            })
+            .collect()
+    }
+
+    /// Applies one input frame per pickup (missing frames count as idle): wheel
+    /// velocity motors for throttle and brake, and a proportional steering motor.
+    pub fn apply<W: PhysicsWorld>(&self, w: &mut W, inputs: &[InputFrame]) {
+        for (k, v) in self.vehicles.iter().enumerate() {
+            let i = inputs.get(k).copied().unwrap_or_default();
             for &j in &v.wheel_joints {
                 if !w.joint_exists(j) {
                     continue;
                 }
-                if braking {
-                    w.set_motor(j, 0.0, BRAKE_TORQUE);
+                if i.brake > 0 {
+                    w.set_motor(j, 0.0, BRAKE_TORQUE * i.brake_f32());
                 } else {
                     // Forward is −Z; rolling that way spins the wheel about −X.
-                    w.set_motor(j, -d.throttle * V_MAX / WHEEL_R, DRIVE_TORQUE);
+                    w.set_motor(j, -i.throttle_f32() * V_MAX / WHEEL_R, DRIVE_TORQUE);
                 }
             }
-            let target = d.steer * STEER_MAX;
-            for (k, &j) in v.steer_joints.iter().enumerate() {
+            let target = i.steer_f32() * STEER_MAX;
+            for (s, &j) in v.steer_joints.iter().enumerate() {
                 if !w.joint_exists(j) {
                     continue;
                 }
-                let (arm, hub) = v.steer_bodies[k];
+                let (arm, hub) = v.steer_bodies[s];
                 let angle = yaw_between(w.body_state(arm).rot, w.body_state(hub).rot);
                 let vel = ((target - angle) * 8.0).clamp(-4.0, 4.0);
                 w.set_motor(j, vel, STEER_TORQUE);
             }
         }
+    }
+
+    /// [`script`](Self::script) then [`apply`](Self::apply) for `tick`.
+    pub fn drive<W: PhysicsWorld>(&mut self, w: &mut W, tick: u32) {
+        let inputs = self.script(tick);
+        self.apply(w, &inputs);
     }
 
     /// Runs the stability probes and accumulates them into `s`.

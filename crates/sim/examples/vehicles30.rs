@@ -194,7 +194,11 @@ fn main() {
             .count() as u32;
         scene.probe(&w, &mut stab);
         if a.hash_every > 0 && (tick + 1) % a.hash_every == 0 {
-            hashes.push((tick + 1, w.state_hash()));
+            // Same record as `fate-sim-run` (fate_tools::runner::tick_hash): xxh3 over
+            // the completed tick count and the world's state hash.
+            let mut h = fate_core::hash::StateHasher::new();
+            h.u32(tick + 1).u64(w.state_hash());
+            hashes.push((tick + 1, h.finish()));
         }
         if tick.is_multiple_of(30) {
             for (i, v) in scene.vehicles.iter().enumerate() {

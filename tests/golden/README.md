@@ -9,8 +9,7 @@ file with a release build of `fate-sim-run` and diffs the hashes.
 | --- | --- | --- | --- |
 | `smoke_drop` | `smoke.drop` | 1 | 600 |
 | `smoke_pickup1` | `smoke.pickup1` | 1 | 1200 |
-
-TODO(FATE-13): add `bench_vehicles30` once the benchmark scene is registered.
+| `bench_vehicles30` | `bench.vehicles30` | 1 | 600 (the full 3,600 ticks run in the `physics-bench` job) |
 
 **A changed hash fails CI and needs the owner's review.** If the change is
 intended, regenerate with

@@ -39,3 +39,7 @@ required-features = ["rapier"]
 # run only needs the example.
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 criterion.workspace = true
+
+[[example]]
+name = "vehicles30_pairs"
+required-features = ["rapier"]

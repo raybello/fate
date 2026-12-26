@@ -26,7 +26,7 @@ flowchart LR
 
 | Module | Role |
 | --- | --- |
-| `scenarios` | `Scenario` trait and registry (`smoke.drop`, `smoke.pickup1`) |
+| `scenarios` | `Scenario` trait and registry (`smoke.drop`, `smoke.pickup1`, `bench.vehicles30`) |
 | `physics` | Minimal ECS glue: `Physics` resource and `PhysicsStep` set in `FixedUpdate` (replaced by `sim::ecs` in FATE-22) |
 | `runner` | Run loop, tick hash, timing and `Report` |
 | `replay` | `.fatereplay` v1 codec, `Recorder`, `.hashes` parsing and diffing |

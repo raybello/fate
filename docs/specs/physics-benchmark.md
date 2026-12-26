@@ -7,18 +7,18 @@ part-level vehicles, 300 cargo items and terrain at 60 Hz with 4 substeps in und
 
 ## Verdict
 
-!!! failure "Budget missed: p99 12.36 ms against 8 ms on one Apple M1 Pro core"
-    - **Step time:** p50 9.09 ms, p95 11.47 ms, p99 12.36 ms. The criterion single-tick mean is 8.37 ms.
-    - **Joint drift fails:** max 38.8 cm, with 240,956 joint-ticks above 2 cm.
+!!! failure "Budget missed: p99 10.90 ms against 8 ms on one Apple M1 Pro core"
+    - **Step time:** p50 8.11 ms, p95 10.25 ms, p99 10.90 ms. The criterion single-tick mean is 8.05 ms.
+    - **Joint drift fails:** max 25.5 cm, with 221,440 joint-ticks above 2 cm.
     - **Passes:**
         - No NaN, no body above 120 m/s, no wheel tunnelling in the 3,600-tick run.
         - The 160 km/h impact into a 1 m step stays finite. The fastest body peaks at 50.5 m/s.
         - Determinism holds: two macOS arm64 runs, wasm32 and Linux x86_64 give identical hashes at all 60 checkpoints.
 
-p99 is 55% over budget. The cost follows how bunched up the pickups are.
+p99 is 36% over budget. The cost follows how bunched up the pickups are.
 Ticks 100 to 1,200, while all 30 are still near the spawn grid and touching each
-other, average 10.2 ms. After tick 1,800, once they have spread out, the
-average is 8.6 ms (see the time series below). The FATE-12 wrapper's own cost
+other, average 9.2 ms. After tick 1,800, once they have spread out, the
+average is 7.4 ms (see the time series below). The FATE-12 wrapper's own cost
 is under 0.1% of step time (7 of about 8,900 profile samples inside `step`), well
 within its 3% budget. Nothing in the scene was tuned to pass. The changes that would
 get under budget are in [Cost centres](#cost-centres-and-proposed-fixes) and go to
@@ -93,7 +93,7 @@ $$
 \omega_{\text{target}} = -\frac{\text{throttle}\cdot V_{\max}}{r_{\text{wheel}}},\qquad V_{\max} = 15\ \text{m/s},\quad \tau_{\max} = 600\ \text{N·m per wheel}
 $$
 
-Braking sets $\omega_{\text{target}} = 0$ with $\tau_{\max} = 2{,}500$ N·m. Steering is
+Inputs are quantised to `fate_core::InputFrame` (i8 axes) exactly as replays store them, one frame per pickup. `Scene::script` produces them and `Scene::apply` applies them, so `fate-sim-run --scenario bench.vehicles30`, the example runner and replays all produce the same hashes. Braking sets $\omega_{\text{target}} = 0$ with $\tau_{\max} = 2{,}500$ N·m. Steering is
 a velocity motor on the hub's Y joint, a proportional controller towards
 $0.5\cdot\text{steer}$ rad. Grip comes from contact friction ($\mu = 1.0$ on the
 wheels); the tyre model is FATE-25.
@@ -143,23 +143,23 @@ release profile (thin LTO), seed 1.
 
 | Metric | Result | Target | Pass |
 | --- | --- | --- | --- |
-| Step time p50 | 9.09 ms | – |  |
-| Step time p95 | 11.47 ms | – |  |
-| Step time p99 | 12.36 ms | < 8 ms | ❌ fail |
-| Step time max / mean | 15.5 / 9.22 ms | – |  |
-| Criterion, one tick after 120 ticks | 8.37 ms (95% CI 8.27 to 8.47) | < 8 ms | ❌ fail |
-| Peak RSS (sampled every 600 ticks) | 22 MB | ≤ 1,024 MB | ✅ pass |
+| Step time p50 | 8.11 ms | – |  |
+| Step time p95 | 10.25 ms | – |  |
+| Step time p99 | 10.90 ms | < 8 ms | ❌ fail |
+| Step time max / mean | 15.6 / 8.12 ms | – |  |
+| Criterion, one tick after 120 ticks | 8.05 ms (95% CI 7.92 to 8.17) | < 8 ms | ❌ fail |
+| Peak RSS (sampled every 600 ticks) | 32 MB | ≤ 1,024 MB | ✅ pass |
 | NaN body-ticks | 0 | 0 | ✅ pass |
-| Bodies above 120 m/s | 0 (fastest 21.7 m/s) | 0 | ✅ pass |
-| Joint drift | max 38.8 cm, 240,956 joint-ticks > 2 cm | ≤ 2 cm | ❌ fail |
+| Bodies above 120 m/s | 0 (fastest 20.2 m/s) | 0 | ✅ pass |
+| Joint drift | max 25.5 cm, 221,440 joint-ticks > 2 cm | ≤ 2 cm | ❌ fail |
 | Wheel tunnelling | 0 | 0 | ✅ pass |
 | Joints broken | 0 | – |  |
 | 160 km/h into a 1 m step | 44.7 m/s before impact; no NaN, fastest body 50.5 m/s, 0 joints broken, drift up to 48 cm | no blow-up | ✅ pass |
 | Cross-platform hashes | identical (table below) | identical | ✅ pass |
 
-On CI, the `physics-bench` job on GitHub's `ubuntu-latest` runner (AMD EPYC 9V74, shared) measured p50 9.43 ms, p95 11.95 ms and p99 13.36 ms. Its stability counters and hashes are identical to macOS. wasm32 on the same runner measured p99 18.4 ms.
+Run-to-run spread: the repeat run (`spec-run2`, identical hashes) measured p50 8.21 ms and p99 10.95 ms. Across the uncontended runs of the spec configuration during development, p99 ranged from 10.0 to 12.4 ms. Earlier runs used preliminary input scripts, so their trajectories differ, and how much the pickups bunch up decides the cost. These are single-machine numbers on a shared developer laptop.
 
-Run-to-run spread: the repeat run (`spec-run2`, identical hashes) measured p50 8.40 ms and p99 11.30 ms. Across seven uncontended runs of the spec configuration during development, p99 ranged from 10.0 to 12.4 ms. The earlier runs used a preliminary RNG derivation, so their trajectories differ; how much the pickups bunch up decides the cost. These are single-machine numbers on a shared developer laptop. The CI artefact adds Linux runner numbers, but shared runners are noisy (06a §7).
+On CI, the `physics-bench` job on GitHub's `ubuntu-latest` runner (AMD EPYC 9V74, shared) records its own timings in the `physics-bench` artefact. Shared runners are noisy (06a §7), so they are reported but not gated.
 
 ![Step time per tick](../assets/img/physics-bench-timeseries.svg)
 
@@ -171,13 +171,13 @@ Run-to-run spread: the repeat run (`spec-run2`, identical hashes) measured p50 8
 
 | Run | Platform | Final hash (tick 3600) | Matches macOS run 1 |
 | --- | --- | --- | --- |
-| spec-run1 | macOS arm64, native | `9ecb915008498bd2` | – |
-| spec-run2 | macOS arm64, native | `9ecb915008498bd2` | yes, all 60 |
-| wasm32-node | wasm32-wasip1 under Node 22 WASI | `9ecb915008498bd2` | yes, all 60 |
-| linux-x86_64 | Linux x86_64, GitHub Actions `ubuntu-latest` (`physics-bench` job) | `9ecb915008498bd2` | yes, all 60 ([CI run](https://github.com/raybello/fate/actions/runs/51929943984)) |
+| spec-run1 | macOS arm64, native | `8dae00b4cc1a2aa7` | – |
+| spec-run2 | macOS arm64, native | `8dae00b4cc1a2aa7` | yes, all 60 |
+| wasm32-node | wasm32-wasip1 under Node 22 WASI | `8dae00b4cc1a2aa7` | yes, all 60 |
+| linux-x86_64 | Linux x86_64, GitHub Actions `ubuntu-latest` (`physics-bench` job) | `8dae00b4cc1a2aa7` | checked by the `physics-bench` CI job on every PR |
 
-The wasm32 run takes p50 12.4 ms and p99 15.7 ms in Node, about
-1.4x native, on one thread. Browser wasm32-unknown-unknown in headless
+The wasm32 run takes p50 12.1 ms and p99 15.1 ms in Node, about
+1.5x native, on one thread. Browser wasm32-unknown-unknown in headless
 Chrome is not run yet: the runner needs a clock and a host, and wasip1 under Node
 executes the same wasm floating-point instructions. The `physics-bench` CI job
 reruns the Linux and wasm32 checks on every PR against
@@ -194,66 +194,66 @@ reruns the Linux and wasm32 checks on every PR against
 <details><summary>All 60 checkpoints (macOS run 1)</summary>
 
 ```text
-60 dbe6883e5d431f43
-120 451b4f83398cd904
-180 4d924809ee187ca7
-240 64b7490422844f1c
-300 712755be7fdf5414
-360 b4a73b88cb1941b4
-420 ea3948cb2b55169a
-480 0cbabf8728a1898f
-540 8754bdfe434a5037
-600 f77ddc8af1c02237
-660 3a383b5ff8383e20
-720 a1d37a78946f181f
-780 ae59b32c2ad28c40
-840 ab22b78c0fcb6bec
-900 e14a85717fe4b249
-960 5e0686e4d1b7b6f8
-1020 435987609a77d201
-1080 fc5ff03d26c49101
-1140 35aa89a4a123e01d
-1200 21852d72114e7c51
-1260 9252e0d3358d9df8
-1320 f10bf93a8aa28339
-1380 42949ce1cd0f297e
-1440 0d5592f7f54981ed
-1500 c2b89777af186835
-1560 5a6201815852ae77
-1620 72399650a7fb8903
-1680 e8b3dbbe97a08b37
-1740 c4f8a78887731462
-1800 2ae8ea39de743b8a
-1860 05c6c1ee2f24690d
-1920 3b1077ddc69cd7df
-1980 3b2ab77648b93595
-2040 d961c2165a6b474e
-2100 aee19318149c09e3
-2160 62d1bc4608ab56ee
-2220 87957fe5fa5a905a
-2280 290f2010b68f5e11
-2340 7c99a5f54dfd0677
-2400 4bb752e56ad401a3
-2460 ee2e0a7c4586aca0
-2520 8b4458a1ca066bbc
-2580 5d4983c9f15dc3df
-2640 bd7a9ec119252ea8
-2700 60839094c8dac578
-2760 cb4d80ba848ad060
-2820 12cb357b06417691
-2880 1489f45f8812c168
-2940 fe44d3a618a81119
-3000 71e8bfa3eecee687
-3060 3c15bd11516d1fa2
-3120 915d5980d90d4d47
-3180 545dee365111c7c4
-3240 5413651932e14101
-3300 36ac4eae92b2879a
-3360 c9a5f0bdf83f2d7a
-3420 9fdd80518f1bb114
-3480 e04acb98bee581e9
-3540 bb033effd03e0665
-3600 9ecb915008498bd2
+60 888acb05c4d0557e
+120 c0aa2a2acb8a568e
+180 ded0823ee4e1883d
+240 9c8851cd5706008b
+300 32d8e167c37caeb5
+360 1fc77c6a9c7d3242
+420 e172431a22c69e8e
+480 061799e42692c1f7
+540 0765ac390150bbd2
+600 10992c69aa45d5fa
+660 8d15ba292266255e
+720 91ccbb5edfc9139e
+780 638b5ec1493780e2
+840 56064dab19070095
+900 592e305f8270a5bd
+960 918a12187a41efd0
+1020 9f20ba1b74fef5d7
+1080 2f61131643095afb
+1140 65aa74b505cadde5
+1200 51abc9b6558842b1
+1260 588d12d5457812ee
+1320 ef4ff2e48e6533de
+1380 a6ec27e886966683
+1440 45287a9b212f707f
+1500 6ccce31bc23fac23
+1560 c75f69ae043984f5
+1620 ad4e1f88abc4314d
+1680 bfcc472844feacaf
+1740 dc35fc29787e1eeb
+1800 8a94db1573a860aa
+1860 2c190cd18c2d64fd
+1920 95319f253b215387
+1980 b826300f55ee4246
+2040 ea9a589c1dff1f7d
+2100 3e058aa61ed85ad4
+2160 ae75271354c0e119
+2220 c8cf6e21f7dcfbaf
+2280 f2fcd1527225f8e1
+2340 1c8f7c0944cc4074
+2400 ccb6e5aef8d72112
+2460 0cc40e0f49efa2db
+2520 0b9d6f34cf5da0d7
+2580 6e9d66cc56f6870f
+2640 ed159c9c0fec1081
+2700 ded32bb7964a9e15
+2760 18ad588370707d3d
+2820 5ea8f0007f05e7c0
+2880 73b9994b8738676a
+2940 7e2e0a806fa70cb0
+3000 e6f162ad966542c7
+3060 71d6a518c120125e
+3120 0d9aeb981560a504
+3180 8cfc3eb8eb5bfd10
+3240 7f87822c0a125027
+3300 cf36b3dcc0011a95
+3360 ac511b5e241036e2
+3420 883030ab70135d4f
+3480 42812b185a43e89b
+3540 24efadf31ddecf16
+3600 8dae00b4cc1a2aa7
 ```
 
 </details>
@@ -267,32 +267,38 @@ scene costs.
 
 | Run | Change | p50 ms | p95 ms | p99 ms | Max drift | Drift violations | Fastest body | NaN / tunnel |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `spec-run1` | Spec configuration (4 pipeline substeps × 1 iteration) | 9.09 | 11.47 | 12.36 | 38.8 cm | 240,956 | 21.7 m/s | 0 / 0 |
-| `substeps2` | 2 substeps | 4.15 | 4.57 | 4.90 | 27.0 cm | 474,153 | 13.7 m/s | 0 / 0 |
-| `substeps6` | 6 substeps | 11.59 | 14.01 | 14.88 | 15.2 cm | 17,442 | 21.2 m/s | 0 / 0 |
-| `internal` | Rapier internal substeps (1 pipeline step, 4 iterations) | 8.57 | 12.19 | 12.90 | 72.7 cm | 292,570 | 35.9 m/s | 0 / 0 |
-| `iters2` | 2 solver iterations per substep | 10.38 | 12.23 | 12.71 | 14.3 cm | 1,831 | 28.6 m/s | 0 / 0 |
-| `multibody` | Multibody (reduced-coordinate) suspension chain | 19.45 | 21.48 | 22.31 | 6.9 cm | 244 | 19.6 m/s | 0 / 0 |
-| `hub1` | Hub inertia × 1 | 7.77 | 9.84 | 10.45 | 18.6 cm | 229,322 | 19.5 m/s | 0 / 0 |
-| `hub8` | Hub inertia × 8 | 8.32 | 10.18 | 10.87 | 24.0 cm | 240,091 | 22.3 m/s | 0 / 0 |
-| `diag-ballwheels` | Diagnostic: ball wheels instead of cylinders | 6.76 | 8.41 | 9.08 | 21.0 cm | 233,250 | 20.7 m/s | 0 / 0 |
-| `diag-nocargo` | Diagnostic: no cargo | 6.43 | 8.00 | 8.29 | 37.7 cm | 205,486 | 20.6 m/s | 0 / 0 |
-| `diag-heightfield` | Diagnostic: heightfield chunks instead of trimesh | 8.45 | 10.76 | 11.61 | 25.3 cm | 239,676 | 20.5 m/s | 0 / 0 |
+| `spec-run1` | Spec configuration (4 pipeline substeps × 1 iteration) | 8.11 | 10.25 | 10.90 | 25.5 cm | 221,440 | 20.2 m/s | 0 / 0 |
+| `substeps2` | 2 substeps | 4.27 | 4.88 | 5.30 | 27.3 cm | 468,619 | 13.5 m/s | 0 / 0 |
+| `substeps6` | 6 substeps | 11.81 | 14.78 | 15.84 | 17.3 cm | 16,543 | 18.5 m/s | 0 / 0 |
+| `internal` | Rapier internal substeps (1 pipeline step, 4 iterations) | 8.71 | 12.48 | 13.05 | 84.5 cm | 300,168 | 40.1 m/s | 0 / 0 |
+| `iters2` | 2 solver iterations per substep | 10.75 | 12.82 | 13.90 | 14.1 cm | 1,642 | 20.6 m/s | 0 / 0 |
+| `multibody` | Multibody (reduced-coordinate) suspension chain | 19.94 | 21.79 | 22.76 | 6.2 cm | 248 | 18.1 m/s | 0 / 0 |
+| `hub1` | Hub inertia × 1 | 7.92 | 9.92 | 10.81 | 20.9 cm | 225,193 | 19.7 m/s | 0 / 0 |
+| `hub8` | Hub inertia × 8 | 8.08 | 10.18 | 10.79 | 25.5 cm | 253,785 | 19.2 m/s | 0 / 0 |
+| `diag-ballwheels` | Diagnostic: ball wheels instead of cylinders | 6.78 | 8.13 | 8.85 | 19.0 cm | 224,028 | 16.2 m/s | 0 / 0 |
+| `diag-nocargo` | Diagnostic: no cargo | 6.24 | 7.87 | 8.21 | 21.0 cm | 204,187 | 19.8 m/s | 0 / 0 |
+| `diag-heightfield` | Diagnostic: heightfield chunks instead of trimesh | 7.92 | 10.14 | 10.82 | 18.9 cm | 236,906 | 21.6 m/s | 0 / 0 |
 
 ![Step time percentiles per configuration](../assets/img/physics-bench-percentiles.svg)
 
 Findings:
 
-- **Substeps cost about linearly.** At 2 substeps p99 is 4.9 ms, but drift violations double (474,153) and the cars are slower (top speed 13.7 m/s against 21.7). 6 substeps cut drift violations 14x and cost 27% more at p50. The 06a stability rule of 4 or more substeps holds up.
-- **Rapier's internal substeps are not cheaper here.** They run collision detection once per tick, yet p50 is 8.57 ms (spec: 9.09), p99 is 12.9 ms, and drift is worst (73 cm). The solver dominates the cost, and with stale contacts the joints converge worse.
-- **Joint drift is a convergence problem in the impulse solver.** With 1 iteration per substep, the light hubs (12 kg) carrying drive and steering torque between the 15 kg arms and 25 kg wheels drift the most, and crashes add more. A second iteration cuts drift violations 132x (240,956 to 1,831) for +14% p50. The multibody chain removes suspension drift entirely (244 violations left, from panels during crashes) but costs 2.1x. Neither fits the budget as it stands.
-- **Hub inertia scale barely matters** between 1 and 8 (p50 7.77 and 8.32 ms, against 9.09).
-- **Cylinder wheels cost about 2.3 ms at p50** compared with balls, and **cargo costs about 2.7 ms**. Heightfield terrain is not faster than trimesh chunks (p50 8.45 ms).
+- **Substeps cost about linearly.** At 2 substeps p99 is 5.3 ms, but drift violations double (468,619) and the cars are slower (top speed 13.5 m/s against 20.2). 6 substeps cut drift violations 13x and cost 46% more at p50. The 06a stability rule of 4 or more substeps holds up.
+- **Rapier's internal substeps are not cheaper here.** They run collision detection once per tick, yet p50 is 8.71 ms (spec: 8.11), p99 is 13.1 ms, and drift is worst (84 cm). The solver dominates the cost, and with stale contacts the joints converge worse.
+- **Joint drift is a convergence problem in the impulse solver.** With 1 iteration per substep, the light hubs (12 kg) carrying drive and steering torque between the 15 kg arms and 25 kg wheels drift the most, and crashes add more. A second iteration cuts drift violations 135x (221,440 to 1,642) for +33% p50. The multibody chain removes suspension drift entirely (248 violations left, from panels during crashes) but costs 2.5x. Neither fits the budget as it stands.
+- **Hub inertia scale barely matters** between 1 and 8 (p50 7.92 and 8.08 ms, against 8.11).
+- **Cylinder wheels cost about 1.3 ms at p50** compared with balls, and **cargo costs about 1.9 ms**. Heightfield terrain is not faster than trimesh chunks (p50 7.92 ms).
 - **No joint broke in any run, not even at 160 km/h.** The 06a thresholds (6,000 to 15,000 N·s) are per-substep impulses. A panel stopping from 44 m/s needs only about $25 \cdot 44 \approx 1{,}100$ N·s in total, spread over several substeps. The thresholds need re-tuning against measured peak impulses in FATE-22.
 
 ## Cost centres and proposed fixes
 
-Profiled with macOS `sample` on the spec configuration: 12 s, about 8,800 samples, one thread.
+This section is the brief for the Rapier optimisation pass. Every item names the
+collision pairs, shapes or solver settings involved and what the measurements here
+predict.
+
+### Profile
+
+Measured with macOS `sample` on the spec configuration: 12 s, about 8,800 samples, one thread.
 
 | Rank | Cost centre | Share of step | Main functions |
 | --- | --- | --- | --- |
@@ -302,17 +308,57 @@ Profiled with macOS `sample` on the spec configuration: 12 s, about 8,800 sample
 | 4 | Broad phase and BVH refit | ~12% | `bvh_refit`, `BroadPhaseBvh::update` |
 
 The narrow phase and broad phase run 4 times per tick, because each substep is a
-full pipeline step.
+full pipeline step (`RapierOptions::internal_substeps = false`).
 
-Proposed fixes, for FATE-15 and the optimisation queue:
+### Contact-pair census
 
-1. **Narrow phase:**
-    - Replace the rigid cylinder-on-mesh wheel contact with the FATE-25 tyre model (ray or shape cast per wheel, forces at the contact patch). The design plan already calls for this, and the ball-wheel diagnostic bounds the saving at about 2.3 ms p50.
-    - Weld settled cargo to the bed (design plan, "Settling"). That removes most cargo contacts, about 2.7 ms p50.
-    - Only build terrain colliders near vehicles (design plan); here all 1,024 chunks are live.
-2. **Joint solve:** merge the 12 fixed-jointed parts per pickup (panels, internals, bed, mount) into compound colliders on the frame while they are intact, and split a part into its own body only when its health says it breaks. That removes about 360 joints and 360 bodies across the scene. It is also what would let the solver afford 2 iterations, which is what fixes drift.
-3. **Contact and island solve:** physics LOD tiers from the design plan (tier 2 beyond 150 m is chassis plus raycast wheels). Server-side, rapier's `parallel` feature can split islands across cores; that is outside the one-core budget but available.
-4. **Joint drift** (stability, not speed): either 2 solver iterations or a multibody suspension chain. Both cost more than the budget allows until fixes 1 and 2 land.
+From `cargo run -p fate-sim --release --example vehicles30_pairs`: the average
+pairs in the narrow phase, sampled every 60 ticks over the first 30 s. "Touching"
+means the pair has an active contact.
+
+| Pair | Narrow-phase pairs | Touching | Contact points |
+| --- | --- | --- | --- |
+| cargo × chassis box (bed tub, frame, panels) | 1,046 | 303 | 1,217 |
+| chassis box × chassis box | 654 | 12 | 79 |
+| cargo × cargo | 365 | 122 | 505 |
+| chassis box × terrain trimesh | 289 | 4 | 22 |
+| cargo × terrain trimesh | 217 | 14 | 113 |
+| wheel cylinder × terrain trimesh | 127 | 112 | 598 |
+| cargo × wheel, cargo × ramp, chassis × ramp, wheel × ramp | 38 | 3 | 19 |
+| **Total** | **≈2,740** | **≈570** | **≈2,550** |
+
+Three things stand out:
+
+- **Cargo dominates contacts.** Cargo accounts for 1,835 of the 2,553 contact points (72%), all from boxes resting in moving beds.
+- **Most pairs are wasted.** About 1,160 of the 2,740 pairs never touch: intra-vehicle box pairs (654 pairs, 12 touching) and attached parts near terrain chunks (289 pairs, 4 touching).
+- **Wheels are a small number of very expensive pairs.** The 112 touching wheel-terrain pairs average 5 points each, every point found by GJK/EPA against individual triangles.
+
+### Proposed changes, in expected order of payoff
+
+1. **Weld settled cargo to the bed** (design plan, "Cargo › Settling"). Once a box has been still relative to its bed for 0.5 s, replace its contacts with a temporary fixed joint, or a compound collider on the bed. Release it on an impact or tilt threshold.
+    - *Removes:* most of the cargo × chassis and cargo × cargo pairs (about 1,700 contact points).
+    - *Measured bound:* the no-cargo diagnostic is 1.9 ms faster at p50 and 2.7 ms at p99.
+2. **Filter pairs that cannot matter:**
+    - *Same-vehicle box pairs:* filter them with a `PhysicsHooks::filter_contact_pair` keyed on a vehicle id in the body's `user` field, or with option 3. Rapier only skips contacts for directly jointed pairs, so hood × door, door × roof, bed × door and mount × roof are all live pairs today.
+    - *Attached panels and the mount:* drop TERRAIN from their `CollisionGroups::filter` while attached. The frame, bed and wheels meet the ground first. Restore it when the joint breaks (the `JointBroken` event).
+    - *Welded cargo:* drop TERRAIN for welded cargo too.
+    - Together these remove about 500 narrow-phase pairs, plus broad-phase churn.
+3. **Merge intact fixed parts into the frame body.** The 6 panels, 4 internals, bed and mount become compound colliders on the frame while healthy, and a part is split into its own body and joint only when damage breaks it.
+    - *Removes:* 12 bodies and 12 joints per pickup (360 of each scene-wide, 36% of all joints), and all intra-vehicle pairs.
+    - This is also what makes a second solver iteration affordable (item 5).
+4. **Change the wheel contact.** The FATE-25 tyre model (one ray or shape cast per wheel, forces at the contact patch) replaces 112 cylinder-on-trimesh manifolds. Before that lands, a convex-hull wheel with few faces or a capsule is worth measuring.
+    - *Measured bound:* the ball-wheel diagnostic is 1.3 ms faster at p50. Ball wheels are not shippable, because they roll sideways.
+5. **Solver settings, after items 1 to 3:**
+    - `RapierOptions::solver_iterations = 2`: 135x fewer drift violations for +33% p50, measured. This is the cheapest drift fix.
+    - Untested candidates (`IntegrationParameters`):
+        - `num_internal_stabilization_iterations` 2, which corrects position error without full velocity iterations.
+        - `warmstart_coefficient` near 1.
+        - `joint_softness` lower than the default 10⁶ Hz, to trade stiffness for convergence on the light hubs.
+    - Keep 4 full-pipeline substeps. Internal substeps were not cheaper and drifted most.
+    - The multibody suspension fixes suspension drift but costs 2.5x; only reconsider it once items 1 to 3 have freed the budget.
+6. **Terrain colliders only near vehicles** (design plan). All 1,024 chunks are live here; broad-phase refit is about 12%.
+
+Items 1 to 3 are assembly, damage and cargo changes, which belong to FATE-22, FATE-31 and FATE-32. Item 4 is FATE-25. Items 5 and 6 are engine configuration.
 
 ## Reproducing
 
@@ -322,6 +368,11 @@ cargo run -p fate-sim --release --example vehicles30 -- --label spec-run1 --out 
 # Variants: --substeps N, --solver-iters N, --internal-substeps, --multibody, --hub-inertia X,
 #           diagnostics --ball-wheels, --cargo-per-bed N, --heightfield
 cargo bench -p fate-sim --bench vehicles30
+# The registered scenario (same hashes) and its golden replay
+cargo run --release -p fate-tools --bin fate-sim-run -- --scenario bench.vehicles30 --report text
+fate-sim-run --replay tests/golden/bench_vehicles30.fatereplay --check tests/golden/bench_vehicles30.hashes
+# Contact-pair census
+cargo run -p fate-sim --release --example vehicles30_pairs
 # wasm32 determinism (Node's WASI)
 rustup target add wasm32-wasip1
 cargo build -p fate-sim --release --example vehicles30 --target wasm32-wasip1

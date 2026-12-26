@@ -10,9 +10,11 @@ use fate_core::{App, InputFrame, Tick};
 
 mod drop;
 mod pickup;
+mod vehicles30;
 
 pub use drop::SmokeDrop;
 pub use pickup::SmokePickup1;
+pub use vehicles30::BenchVehicles30;
 
 /// A runnable scenario.
 pub trait Scenario {
@@ -37,9 +39,11 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 2] = [|| Box::new(SmokeDrop), || Box::new(SmokePickup1::default())];
-    // TODO(FATE-13): register `bench.vehicles30` once the benchmark scene lands,
-    // and add it to tests/golden/.
+    let all: [Factory; 3] = [
+        || Box::new(SmokeDrop),
+        || Box::new(SmokePickup1::default()),
+        || Box::new(BenchVehicles30::default()),
+    ];
     all.iter()
         .map(|f| {
             let s = f();
