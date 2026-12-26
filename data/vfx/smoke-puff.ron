@@ -1,0 +1,33 @@
+// Dispersing Smoke Puff from the 00GameDevs VFX Library (MIT), recoloured for Fate (FATE-105).
+// Regenerate the catalogue entry after editing:
+//   cargo run -p fate-tools -- vfx-capture smoke-puff
+//   cargo run -p fate-tools -- docs-gen
+(
+    version: 1,
+    id: "smoke-puff",
+    source: (
+        id: "smoke-puff",
+        name: "Dispersing Smoke Puff",
+        preview: "https://00gamedevs.com/en/effects/smoke-puff/",
+        color: "#b1afc8",
+        kind: 5,
+        variant: 3,
+        max_particles: 96,
+    ),
+    color: "#a7b0bd",
+    size: 1.0,
+    speed: 1.0,
+    detail: 1.0,
+    density: 0.5,
+    quantity: None,
+    start: 0.35,
+    end: 1.575,
+    duration: Some(3.5),
+    scale: 1.0,
+    anchor: (0.0, -1.4, 0.0),
+    features: [
+        "FATE-31 dust and smoke puff when a part breaks off",
+        "FATE-49 smoke puff at bullet impacts",
+    ],
+    gpu_budget_ms: 0.5,
+)

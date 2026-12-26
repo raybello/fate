@@ -330,6 +330,8 @@ impl Renderer {
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
 
+        let vfx_bind = self.vfx_prepare(&f.vfx);
+        let mut vfx_calls = 0u32;
         let mut enc = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -476,7 +478,21 @@ impl Renderer {
                     draw_calls += 1;
                 }
             }
+            if let Some(b) = &vfx_bind {
+                vfx_calls = self.vfx_draw(&mut pass, &f.vfx, b);
+                draw_calls += vfx_calls;
+            }
         }
+
+        // Impact frame (FATE-105): reads the scene, writes the second HDR
+        // image, which bloom and tone mapping then read.
+        let (hdr_a, hdr_b) = (self.targets.hdr.clone(), self.targets.hdr2.clone());
+        let scene_view = if self.impact_pass(&mut enc, f, &hdr_a, &hdr_b) {
+            draw_calls += 1;
+            hdr_b
+        } else {
+            hdr_a
+        };
 
         // Bloom.
         let tex_size = |w: u32, h: u32| [1.0 / w as f32, 1.0 / h as f32];
@@ -489,9 +505,8 @@ impl Renderer {
                 [0.0; 4],
                 [0.0; 4],
             ];
-            let hdr = self.targets.hdr.clone();
             let b0 = self.targets.bloom[0].0.clone();
-            let bind = self.fullscreen_bind(0, &hdr, &hdr, p);
+            let bind = self.fullscreen_bind(0, &scene_view, &scene_view, p);
             let pipe = self.pipes.bloom_prefilter.clone();
             self.fullscreen(
                 &mut enc,
@@ -553,7 +568,7 @@ impl Renderer {
 
         // Tone map into LDR A.
         let mut slot = 2 * bloom_levels + 1;
-        let hdr = self.targets.hdr.clone();
+        let hdr = scene_view.clone();
         let b0 = self.targets.bloom[0].0.clone();
         let ldr = self.targets.ldr.clone();
         let bind = self.fullscreen_bind(
@@ -678,6 +693,7 @@ impl Renderer {
             merged_groups,
             particles: live as u32,
             decals: n_decals as u32,
+            vfx_draws: vfx_calls,
             gpu_ms: std::mem::take(&mut self.stats.gpu_ms),
             gpu_frame_ms: self.stats.gpu_frame_ms,
         };

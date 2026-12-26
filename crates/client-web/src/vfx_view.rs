@@ -1,0 +1,124 @@
+//! `vfx.<id>` scenes (FATE-105): one ported effect on a plain ground, cycled
+//! through its whole lifecycle (start, loop, stop, end) for viewing and for
+//! `--vfx-capture`.
+
+use fate_core::{Mat4, Vec3};
+use fate_render::vfx::impact::ImpactFrame;
+use fate_render::vfx::{Phase, VfxHandle, VfxManager, preset};
+use fate_render::{MaterialDesc, MaterialId, MeshData, MeshId, OrbitCamera, Renderer};
+
+/// A single-effect scene.
+pub struct VfxView {
+    /// The effect manager.
+    pub manager: VfxManager,
+    /// Fate id.
+    pub id: String,
+    handle: Option<VfxHandle>,
+    /// Seconds since the current cycle began.
+    pub cycle_t: f32,
+    /// Seconds a looping effect runs before `stop`.
+    pub loop_for: f32,
+    ground: (MeshId, MaterialId),
+    /// `vfx.impact-frame`: the post pass, over a fire explosion.
+    pub impact: Option<ImpactFrame>,
+    /// The effect spawned each cycle.
+    shown: String,
+}
+
+impl VfxView {
+    /// The scene for preset `id`, or `None` if it has no ported draws.
+    pub fn new(r: &mut Renderer, id: &str) -> Option<(Self, OrbitCamera)> {
+        let p = preset(id)?;
+        let mut manager = VfxManager::new();
+        let impact = (id == "impact-frame").then(ImpactFrame::default);
+        let shown = if impact.is_some() {
+            "fire-explosion"
+        } else {
+            id
+        };
+        let handle = manager.spawn(shown, Mat4::IDENTITY, 1.0)?;
+        let ground = (
+            r.upload_mesh(&MeshData::cuboid(Vec3::new(40.0, 0.05, 40.0))),
+            r.upload_material(&MaterialDesc {
+                roughness: 0.95,
+                checker: 1.0,
+                ..MaterialDesc::solid([0.08, 0.085, 0.10])
+            }),
+        );
+        let cam = OrbitCamera {
+            target: Vec3::new(0.0, 1.3 * p.scale, 0.0),
+            yaw: 0.55,
+            pitch: 0.22,
+            distance: 7.5 * p.scale,
+        };
+        Some((
+            Self {
+                manager,
+                id: id.to_string(),
+                handle: Some(handle),
+                cycle_t: 0.0,
+                loop_for: 2.5,
+                ground,
+                impact,
+                shown: shown.to_string(),
+            },
+            cam,
+        ))
+    }
+
+    /// Seconds one full cycle lasts: a burst's duration, or loop then fade.
+    pub fn cycle_len(&self) -> f32 {
+        let p = preset(&self.shown).expect("view has a preset");
+        match p.duration {
+            Some(d) => d / p.speed,
+            None => (self.loop_for + p.end) / p.speed + 0.05,
+        }
+    }
+
+    /// Advances by `dt`: stops looping effects after `loop_for`, and starts a
+    /// new cycle once the effect finishes.
+    pub fn update(&mut self, dt: f32) {
+        let before = self.cycle_t;
+        self.cycle_t += dt;
+        self.manager.update(dt);
+        if let Some(fx) = self.impact.as_mut() {
+            // Hit at the explosion's flash, 0.15 s in.
+            if before < 0.15 && self.cycle_t >= 0.15 {
+                fx.trigger([0.5, 0.45], None);
+            }
+            fx.update(dt);
+        }
+        if let Some(h) = self.handle {
+            let done = self
+                .manager
+                .get_mut(h)
+                .is_none_or(|e| e.phase() == Phase::Finished);
+            if !done && self.cycle_t >= self.loop_for {
+                self.manager.stop(h);
+            }
+            if done {
+                self.handle = self.manager.spawn(&self.shown, Mat4::IDENTITY, 1.0);
+                self.cycle_t = 0.0;
+            }
+        }
+    }
+
+    /// Removes the effect and stops respawning it (the empty baseline for
+    /// GPU timing).
+    pub fn clear(&mut self) {
+        self.manager = VfxManager::new();
+        self.handle = None;
+    }
+
+    /// Queues the ground.
+    pub fn draw(&self, f: &mut fate_render::Frame) {
+        f.draw(
+            self.ground.0,
+            self.ground.1,
+            Mat4::from_translation(Vec3::new(0.0, -0.05, 0.0)),
+        );
+        if let Some(fx) = &self.impact {
+            f.impact_frame(fx);
+        }
+    }
+}

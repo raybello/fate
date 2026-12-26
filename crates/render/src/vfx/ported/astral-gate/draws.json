@@ -4,6 +4,37 @@
       "blend_dst": 205,
       "blend_src": 204,
       "blending": 1,
+      "defaults": {
+        "uColor": {
+          "color": [
+            0.5332764040016892,
+            0.4793201830913402,
+            1
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 0.8,
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uPanelCount": 0,
+        "uQuantity": 1,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
       "defines": {
         "KIND": 8,
         "TOON": 0,
@@ -187,6 +218,37 @@
       "blend_dst": 205,
       "blend_src": 204,
       "blending": 1,
+      "defaults": {
+        "uColor": {
+          "color": [
+            0.5332764040016892,
+            0.4793201830913402,
+            1
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 0.8,
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uPanelCount": 0,
+        "uQuantity": 1,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
       "defines": {
         "KIND": 8,
         "TOON": 0,
@@ -370,6 +432,37 @@
       "blend_dst": 205,
       "blend_src": 204,
       "blending": 1,
+      "defaults": {
+        "uColor": {
+          "color": [
+            0.5332764040016892,
+            0.4793201830913402,
+            1
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 0.8,
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uPanelCount": 0,
+        "uQuantity": 1,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
       "defines": {
         "KIND": 8,
         "TOON": 0,

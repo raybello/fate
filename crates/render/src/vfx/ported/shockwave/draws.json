@@ -4,6 +4,77 @@
       "blend_dst": 205,
       "blend_src": 204,
       "blending": 1,
+      "defaults": {
+        "uClipToGroup": {
+          "mat4": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uColor": {
+          "color": [
+            0.8713671191959567,
+            0.623960391667596,
+            0.3371636150376657
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 1.26,
+        "uGroupToClip": {
+          "mat4": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uPanelCount": 0,
+        "uQuantity": 1,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
       "defines": {
         "CLOUD": 0,
         "KIND": 3,
@@ -201,6 +272,77 @@
       "blend_dst": 205,
       "blend_src": 204,
       "blending": 1,
+      "defaults": {
+        "uClipToGroup": {
+          "mat4": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uColor": {
+          "color": [
+            0.8713671191959567,
+            0.623960391667596,
+            0.3371636150376657
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 1.26,
+        "uGroupToClip": {
+          "mat4": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uPanelCount": 0,
+        "uQuantity": 1,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
       "defines": {
         "CLOUD": 1,
         "KIND": 3,
@@ -398,6 +540,37 @@
       "blend_dst": 205,
       "blend_src": 204,
       "blending": 1,
+      "defaults": {
+        "uColor": {
+          "color": [
+            0.8713671191959567,
+            0.623960391667596,
+            0.3371636150376657
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 1.26,
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uPanelCount": 0,
+        "uQuantity": 1,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
       "defines": {
         "KIND": 3,
         "TOON": 1,
@@ -505,6 +678,77 @@
       "blend_dst": 205,
       "blend_src": 204,
       "blending": 1,
+      "defaults": {
+        "uClipToGroup": {
+          "mat4": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uColor": {
+          "color": [
+            0.8713671191959567,
+            0.623960391667596,
+            0.3371636150376657
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 1.26,
+        "uGroupToClip": {
+          "mat4": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uPanelCount": 0,
+        "uQuantity": 1,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
       "defines": {
         "CLOUD": 1,
         "KIND": 3,
@@ -660,6 +904,77 @@
       "blend_dst": 205,
       "blend_src": 204,
       "blending": 1,
+      "defaults": {
+        "uClipToGroup": {
+          "mat4": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uColor": {
+          "color": [
+            0.8713671191959567,
+            0.623960391667596,
+            0.3371636150376657
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 1.26,
+        "uGroupToClip": {
+          "mat4": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uPanelCount": 0,
+        "uQuantity": 1,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
       "defines": {
         "KIND": 3,
         "TOON": 1,
@@ -814,6 +1129,77 @@
       "blend_dst": 205,
       "blend_src": 204,
       "blending": 1,
+      "defaults": {
+        "uClipToGroup": {
+          "mat4": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uColor": {
+          "color": [
+            0.8713671191959567,
+            0.623960391667596,
+            0.3371636150376657
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 1.26,
+        "uGroupToClip": {
+          "mat4": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uPanelCount": 0,
+        "uQuantity": 1,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
       "defines": {
         "KIND": 3,
         "TOON": 1,

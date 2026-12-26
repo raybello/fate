@@ -1,0 +1,33 @@
+// Runic Ring Vortex from the 00GameDevs VFX Library (MIT), recoloured for Fate (FATE-105).
+// Regenerate the catalogue entry after editing:
+//   cargo run -p fate-tools -- vfx-capture energy-vortex
+//   cargo run -p fate-tools -- docs-gen
+(
+    version: 1,
+    id: "energy-vortex",
+    source: (
+        id: "energy-vortex",
+        name: "Runic Ring Vortex",
+        preview: "https://00gamedevs.com/en/effects/energy-vortex/",
+        color: "#bba5ff",
+        kind: 4,
+        variant: 3,
+        max_particles: 768,
+    ),
+    color: "#9b6bff",
+    size: 1.0,
+    speed: 1.0,
+    detail: 1.0,
+    density: 0.5,
+    quantity: None,
+    start: 1.7,
+    end: 1.4,
+    duration: None,
+    scale: 1.0,
+    anchor: (0.0, -1.4, 0.0),
+    features: [
+        "FATE-36 possession charge",
+        "FATE-77 Drift gravity well",
+    ],
+    gpu_budget_ms: 0.5,
+)

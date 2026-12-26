@@ -283,3 +283,189 @@ mod tests {
         assert!((p.sun_dir().z + 1.0).abs() < 1e-5);
     }
 }
+
+/// Where a ported effect comes from in the 00GameDevs VFX Library (FATE-105).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VfxSource {
+    /// Library effect id.
+    pub id: String,
+    /// Library display name.
+    pub name: String,
+    /// The library's live preview page.
+    pub preview: String,
+    /// The library's own colour, sRGB hex.
+    pub color: String,
+    /// Library runtime: kind and variant (`legacy.js`), or 0 for effects with
+    /// their own runtime.
+    pub kind: u32,
+    /// Library runtime variant.
+    pub variant: u32,
+    /// Particle cap the library preset asks for.
+    pub max_particles: u32,
+}
+
+/// One `data/vfx/<id>.ron`: a ported effect's final, recoloured preset.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VfxPreset {
+    /// File format version.
+    pub version: u32,
+    /// Fate id (the file name).
+    pub id: String,
+    /// Where it comes from.
+    pub source: VfxSource,
+    /// Fate colour, sRGB hex (the alien-tech recolour).
+    pub color: String,
+    /// Size multiplier, 0.25 to 2.
+    pub size: f32,
+    /// Animation speed multiplier, 0.25 to 2.
+    pub speed: f32,
+    /// Decoration strength, 0.25 to 2.
+    pub detail: f32,
+    /// Particle density, 0.125 to 1.
+    pub density: f32,
+    /// Strands or bolts, for effects that have them.
+    pub quantity: Option<u32>,
+    /// Seconds to reach the loop (or burst peak).
+    pub start: f32,
+    /// Seconds to fade out after `stop` (or at the end of a burst).
+    pub end: f32,
+    /// A burst's total length in seconds; `None` loops until stopped.
+    pub duration: Option<f32>,
+    /// Metres per library unit.
+    pub scale: f32,
+    /// Library-space point placed at the spawn position (most effects stand
+    /// on y = −1.4).
+    pub anchor: (f32, f32, f32),
+    /// Fate features that use it, as `FATE-N description`.
+    pub features: Vec<String>,
+    /// GPU budget per instance at 1080p, ms.
+    pub gpu_budget_ms: f32,
+}
+
+impl VfxPreset {
+    /// Parses and validates a preset.
+    pub fn parse(src: &str) -> Result<Self, String> {
+        let p: VfxPreset = ron::from_str(src).map_err(|e| e.to_string())?;
+        if p.version != 1 {
+            return Err(format!("unsupported version {}", p.version));
+        }
+        let hex = |s: &str| {
+            s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+        };
+        if !hex(&p.color) || !hex(&p.source.color) {
+            return Err(format!("{}: colours must be #rrggbb", p.id));
+        }
+        if !(0.25..=2.0).contains(&p.size)
+            || !(0.25..=2.0).contains(&p.speed)
+            || !(0.25..=2.0).contains(&p.detail)
+        {
+            return Err(format!(
+                "{}: size, speed and detail must be 0.25 to 2",
+                p.id
+            ));
+        }
+        if !(0.125..=1.0).contains(&p.density) {
+            return Err(format!("{}: density must be 0.125 to 1", p.id));
+        }
+        if p.start <= 0.0
+            || p.end <= 0.0
+            || p.scale <= 0.0
+            || p.duration.is_some_and(|d| d <= p.end)
+        {
+            return Err(format!(
+                "{}: start, end and scale must be positive and a burst outlast its end",
+                p.id
+            ));
+        }
+        if p.features.is_empty() {
+            return Err(format!("{}: list the features that use it", p.id));
+        }
+        Ok(p)
+    }
+
+    /// The Fate colour as linear RGB.
+    pub fn color_linear(&self) -> [f32; 3] {
+        hex_to_linear(&self.color)
+    }
+}
+
+/// `#rrggbb` (sRGB) to linear RGB; black when malformed.
+pub fn hex_to_linear(s: &str) -> [f32; 3] {
+    let c = |i: usize| {
+        let v = s
+            .get(i..i + 2)
+            .and_then(|h| u8::from_str_radix(h, 16).ok())
+            .unwrap_or(0);
+        let v = f32::from(v) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    [c(1), c(3), c(5)]
+}
+
+/// What each [`crate::vfx::VfxKind`] shows: `data/vfx_events.ron`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VfxEventTable {
+    /// File format version.
+    pub version: u32,
+    /// (kind name, effect ids to start, size at intensity 0 and 1).
+    pub events: Vec<VfxEventMap>,
+}
+
+/// One row of [`VfxEventTable`].
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VfxEventMap {
+    /// `VfxKind` variant name, such as `Sparks`.
+    pub kind: String,
+    /// Effects to start, by Fate id.
+    pub effects: Vec<String>,
+    /// Size multiplier at intensity 0 and at intensity 1.
+    pub size: (f32, f32),
+}
+
+/// `data/vfx_events.ron`, compiled in.
+pub const VFX_EVENTS_RON: &str = include_str!("../../../data/vfx_events.ron");
+
+impl VfxEventTable {
+    /// Parses a table.
+    pub fn parse(src: &str) -> Result<Self, String> {
+        let t: VfxEventTable = ron::from_str(src).map_err(|e| e.to_string())?;
+        if t.version != 1 {
+            return Err(format!("unsupported version {}", t.version));
+        }
+        Ok(t)
+    }
+}
+
+#[cfg(test)]
+mod vfx_data_tests {
+    use super::*;
+
+    #[test]
+    fn every_vfx_preset_and_the_event_table_parse() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/vfx");
+        let mut n = 0;
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            let p = VfxPreset::parse(&std::fs::read_to_string(&path).unwrap())
+                .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+            assert_eq!(
+                format!("{}.ron", p.id),
+                path.file_name().unwrap().to_string_lossy()
+            );
+            n += 1;
+        }
+        assert_eq!(n, 12);
+        let t = VfxEventTable::parse(VFX_EVENTS_RON).unwrap();
+        assert!(t.events.iter().any(|e| e.kind == "Sparks"));
+        let c = hex_to_linear("#ffffff");
+        assert!((c[0] - 1.0).abs() < 1e-6);
+    }
+}

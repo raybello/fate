@@ -17,6 +17,7 @@ pub mod origin;
 pub mod rng;
 pub mod time;
 pub mod transform;
+pub mod vfx;
 pub mod visual;
 
 pub use app::{

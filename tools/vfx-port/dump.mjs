@@ -1,6 +1,8 @@
+// FATE-105: run from a clone of the 00GameDevs VFX Library with three@0.187
+// installed: `node dump.mjs <id>...` writes /tmp/fate-vfx-src/dump/<id>.json.
 // Dumps each effect's draw list: shaders, defines, uniforms, geometry, blend
 // state, and uniform values sampled over its lifecycle.
-import * as THREE from '/tmp/fate-vfx-src/harness/node_modules/three/build/three.module.js';
+const THREE = await import(process.cwd() + '/node_modules/three/build/three.module.js');
 import fs from 'node:fs';
 const ids = process.argv.slice(2);
 const files = {
@@ -22,10 +24,12 @@ function val(v){
   return {other:String(v.constructor?.name)};
 }
 for (const id of ids) {
-  const mod = await import('/tmp/fate-vfx-src/lib/effects/'+files[id]+'.js');
+  const mod = await import(process.cwd() + '/effects/'+files[id]+'.js');
   const fx = mod.default({});
   const out = {id, keys:Object.keys(fx), draws:[]};
   const root = fx.group || fx.scene || null;
+  // Some runtimes (meteor-strike) build meshes on the first updates.
+  if (process.env.WARM) for (let i = 0; i < Number(process.env.WARM); i++) fx.update(1/60);
   const mats = new Map();
   if (root) {
     root.updateMatrixWorld(true);
@@ -38,7 +42,8 @@ for (const id of ids) {
         instanceCount:g.instanceCount===Infinity?null:g.instanceCount, index:g.index?Array.from(g.index.array):null, attrs,
         material:{type:m.type, uuid:m.uuid, transparent:m.transparent, depthWrite:m.depthWrite, depthTest:m.depthTest, side:m.side, blending:m.blending,
           blendSrc:m.blendSrc, blendDst:m.blendDst, blendEquation:m.blendEquation, defines:m.defines, vertexShader:m.vertexShader, fragmentShader:m.fragmentShader,
-          uniformNames:Object.keys(m.uniforms||{}), color:m.color?[m.color.r,m.color.g,m.color.b]:null, opacity:m.opacity}};
+          uniformNames:Object.keys(m.uniforms||{}),
+          uniformValues:Object.fromEntries(Object.entries(m.uniforms||{}).map(([n,x])=>[n,val(x.value)])), color:m.color?[m.color.r,m.color.g,m.color.b]:null, opacity:m.opacity}};
       out.draws.push(d); mats.set(m.uuid, m);
     });
   }

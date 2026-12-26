@@ -34,6 +34,8 @@ mod demo;
 
 use demo::{CameraMode, Demo};
 
+mod vfx_capture;
+
 // Package names of the internal crates this crate depends on, in
 // dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
 const INTERNAL_DEPS: &[&str] = &[
@@ -117,6 +119,13 @@ struct Args {
     /// Showcase only: run the post-slot flash.
     #[arg(long)]
     flash: bool,
+    /// Capture a ported effect's GIF, still and GPU cost headless, then exit
+    /// (see `fate-tools vfx-capture`).
+    #[arg(long, value_name = "ID")]
+    vfx_capture: Option<String>,
+    /// Output folder for `--vfx-capture`.
+    #[arg(long, default_value = "docs/assets/vfx")]
+    out: PathBuf,
     /// Print the version line and exit.
     #[arg(long)]
     print_version: bool,
@@ -398,6 +407,9 @@ fn main() -> Result<()> {
     if args.print_version {
         println!("{}", version_line());
         return Ok(());
+    }
+    if let Some(id) = &args.vfx_capture {
+        return vfx_capture::run(id, &args.out);
     }
     tracing_subscriber::fmt()
         .with_env_filter(

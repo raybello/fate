@@ -5,6 +5,7 @@
 mod frame;
 mod pipelines;
 mod timer;
+mod vfx;
 
 use fate_core::visual::{GraphicsPreset, GraphicsTable, MAX_DECALS, PresetId};
 use fate_core::{Mat4, Vec3};
@@ -172,6 +173,8 @@ struct Targets {
     hdr_ms: Option<wgpu::TextureView>,
     /// Single-sample HDR colour (the resolve target).
     hdr: wgpu::TextureView,
+    /// Second HDR image: the impact-frame pass writes here.
+    hdr2: wgpu::TextureView,
     depth: wgpu::TextureView,
     ldr: [wgpu::TextureView; 2],
     /// Bloom chain, half resolution first: (view, width, height).
@@ -235,6 +238,10 @@ pub struct Renderer {
     feed: FeedMode,
     decal_set: DecalSet,
     timer: Option<GpuTimer>,
+    vfx: Vec<vfx::GpuEffect>,
+    vfx_layout: wgpu::BindGroupLayout,
+    vfx_uniforms: Stream,
+    impact: Option<vfx::ImpactGpu>,
     time: f32,
     stats: RenderStats,
     /// Scene lighting, read every frame.
@@ -508,6 +515,8 @@ impl Renderer {
         let targets = targets(&device, w, h, hdr, eff.samples);
         let timer = timing.then(|| GpuTimer::new(&device, &queue));
         let vertex = wgpu::BufferUsages::VERTEX;
+        let vfx_layout = vfx::bind_layout(&device);
+        let vfx_uniforms = Stream::new(&device, "vfx uniforms", wgpu::BufferUsages::UNIFORM);
         let mut r = Self {
             instances: Stream::new(&device, "instances", vertex),
             terrain_instances: Stream::new(&device, "terrain instances", vertex),
@@ -554,6 +563,10 @@ impl Renderer {
             groups: Vec::new(),
             post_effects: Vec::new(),
             timer,
+            vfx: Vec::new(),
+            vfx_layout,
+            vfx_uniforms,
+            impact: None,
             time: 0.0,
             stats: RenderStats::default(),
             lighting: Lighting::default(),
@@ -1337,6 +1350,7 @@ fn targets(
         height: h,
         hdr_ms: (samples > 1).then(|| make("hdr msaa", w, h, hdr, samples, rt)),
         hdr: make("hdr", w, h, hdr, 1, rt_tex),
+        hdr2: make("hdr impact", w, h, hdr, 1, rt_tex),
         depth: make("depth", w, h, DEPTH, samples, rt),
         ldr: [
             make("ldr a", w, h, LDR, 1, rt_tex),

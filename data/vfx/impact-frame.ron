@@ -1,0 +1,33 @@
+// Impact Frame from the 00GameDevs VFX Library (MIT), recoloured for Fate (FATE-105).
+// Regenerate the catalogue entry after editing:
+//   cargo run -p fate-tools -- vfx-capture impact-frame
+//   cargo run -p fate-tools -- docs-gen
+(
+    version: 1,
+    id: "impact-frame",
+    source: (
+        id: "impact-frame",
+        name: "Impact Frame",
+        preview: "https://00gamedevs.com/en/effects/impact-frame/",
+        color: "#ffffff",
+        kind: 0,
+        variant: 0,
+        max_particles: 0,
+    ),
+    color: "#ffffff",
+    size: 1.0,
+    speed: 1.0,
+    detail: 1.0,
+    density: 0.5,
+    quantity: None,
+    start: 0.05,
+    end: 0.35,
+    duration: Some(0.6),
+    scale: 1.0,
+    anchor: (0.0, -1.4, 0.0),
+    features: [
+        "FATE-31 heavy crash hit-stop",
+        "FATE-49 heavy weapon hits",
+    ],
+    gpu_budget_ms: 0.5,
+)

@@ -1,0 +1,33 @@
+// Dark Energy Siphon from the 00GameDevs VFX Library (MIT), recoloured for Fate (FATE-105).
+// Regenerate the catalogue entry after editing:
+//   cargo run -p fate-tools -- vfx-capture soul-siphon
+//   cargo run -p fate-tools -- docs-gen
+(
+    version: 1,
+    id: "soul-siphon",
+    source: (
+        id: "soul-siphon",
+        name: "Dark Energy Siphon",
+        preview: "https://00gamedevs.com/en/effects/soul-siphon/",
+        color: "#a883e8",
+        kind: 1,
+        variant: 5,
+        max_particles: 512,
+    ),
+    color: "#b07bff",
+    size: 1.0,
+    speed: 1.0,
+    detail: 1.0,
+    density: 0.5,
+    quantity: Some(9),
+    start: 0.35,
+    end: 0.65,
+    duration: None,
+    scale: 1.0,
+    anchor: (0.0, -1.4, 0.0),
+    features: [
+        "FATE-36 the spark travelling between machines",
+        "FATE-50 Hollow drain (recoloured green-black there)",
+    ],
+    gpu_budget_ms: 0.5,
+)
