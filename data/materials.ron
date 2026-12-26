@@ -1,0 +1,28 @@
+// Voxel terrain materials (FATE-26, spec 06b §5). Every number is tunable.
+// Source of truth for docs/architecture/world.md "Materials": run
+// `cargo run -p fate-tools -- docs-gen` after editing and commit the regenerated
+// files under docs/reference/generated/.
+//
+// - density: kg per m³ of solid voxel, used by `WorldData::mined_yield`.
+// - surface: the tyre surface class the tire model reads (06b §4).
+// - yields: what one kilogram of mined voxel turns into. Ores are 30% pure;
+//   the rest is the host rock.
+// - colour: linear RGB used by the debug terrain renderer until FATE-30.
+(
+    version: 1,
+    materials: [
+        (id: Dirt,         density: 1500.0, surface: Dirt,    yields: [(Dirt, 1.0)],                          colour: (0.36, 0.25, 0.15)),
+        (id: Rock,         density: 2600.0, surface: Rock,    yields: [(Rock, 1.0)],                          colour: (0.42, 0.41, 0.40)),
+        (id: Sand,         density: 1600.0, surface: Sand,    yields: [(Sand, 1.0)],                          colour: (0.76, 0.66, 0.44)),
+        (id: Asphalt,      density: 2300.0, surface: Asphalt, yields: [(Asphalt, 1.0)],                       colour: (0.09, 0.09, 0.10)),
+        (id: Concrete,     density: 2400.0, surface: Asphalt, yields: [(Concrete, 1.0)],                      colour: (0.58, 0.57, 0.54)),
+        (id: Grass,        density: 1400.0, surface: Dirt,    yields: [(Dirt, 1.0)],                          colour: (0.24, 0.40, 0.14)),
+        (id: Mud,          density: 1800.0, surface: Mud,     yields: [(Mud, 1.0)],                           colour: (0.24, 0.18, 0.11)),
+        (id: OreIron,      density: 2600.0, surface: Rock,    yields: [(OreIron, 0.3), (Rock, 0.7)],          colour: (0.55, 0.27, 0.16)),
+        (id: OreCopper,    density: 2600.0, surface: Rock,    yields: [(OreCopper, 0.3), (Rock, 0.7)],        colour: (0.20, 0.52, 0.42)),
+        (id: OreBauxite,   density: 2600.0, surface: Rock,    yields: [(OreBauxite, 0.3), (Rock, 0.7)],       colour: (0.66, 0.38, 0.24)),
+        (id: SilicaSand,   density: 1600.0, surface: Sand,    yields: [(SilicaSand, 0.3), (Sand, 0.7)],       colour: (0.86, 0.84, 0.78)),
+        (id: LithiumBrine, density: 1200.0, surface: Mud,     yields: [(LithiumBrine, 0.3), (Mud, 0.7)],      colour: (0.62, 0.72, 0.78)),
+        (id: RareEarth,    density: 2600.0, surface: Rock,    yields: [(RareEarth, 0.3), (Rock, 0.7)],        colour: (0.44, 0.30, 0.48)),
+    ],
+)

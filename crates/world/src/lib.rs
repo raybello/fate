@@ -1,15 +1,37 @@
 //! Fate world: chunked terrain, world streaming and the floating origin.
 //!
-//! Today it holds [`mesh::MeshData`], the triangle mesh type the renderer
-//! uploads and terrain meshing will produce, with builders for primitive
-//! shapes; per-chunk SDF sampling ([`sdf`]) and naive surface nets
-//! ([`surface_nets`]); and the FATE-18 threading benchmarks ([`bench`]). See `docs/architecture/world.md`.
+//! - [`voxel`]: chunk coordinates, the quantised 33³ SDF [`Chunk`] and
+//!   [`Material`] ids (FATE-26).
+//! - [`materials`]: material properties from `data/materials.ron`.
+//! - [`edit`]: brushes and edits; [`world_data`]: [`WorldData`], the loaded
+//!   chunks plus the edit log, with `apply`, `sample` and `mined_yield`.
+//! - [`residency`]: which chunks stay loaded, at which LOD.
+//! - [`serial`]: chunk save records (RLE + zstd).
+//! - [`source`]: placeholder terrain until the generator (FATE-28), and
+//!   [`preview`], its debug meshes for the clients' `terrain.*` scenes.
+//! - [`mesh::MeshData`], the triangle mesh the renderer uploads, and the
+//!   FATE-18 spike: [`sdf`], naive [`surface_nets`] and [`bench`].
+//!
+//! See `docs/architecture/world.md`.
 
 pub mod bench;
+pub mod edit;
+pub mod materials;
 pub mod mesh;
+pub mod preview;
+pub mod residency;
 pub mod sdf;
+pub mod serial;
+pub mod source;
 pub mod surface_nets;
+pub mod voxel;
+pub mod world_data;
+pub use edit::{Brush, Edit, EditOp};
+pub use materials::{MaterialProps, MaterialTable, TireSurface};
 pub use mesh::MeshData;
+pub use residency::{Residency, ResidencyConfig};
+pub use voxel::{CHUNK, Chunk, ChunkCoord, Material, VOXEL};
+pub use world_data::{ChunkEvent, ChunkSource, WorldData};
 
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

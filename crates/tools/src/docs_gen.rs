@@ -206,11 +206,95 @@ pub fn render_rarity(file: &RarityFile) -> Vec<GeneratedFile> {
     ]
 }
 
+/// Linear RGB to an sRGB hex colour, for swatches.
+fn srgb_hex((r, g, b): (f32, f32, f32)) -> String {
+    let enc = |c: f32| {
+        let c = c.clamp(0.0, 1.0);
+        let s = if c <= 0.003_130_8 {
+            12.92 * c
+        } else {
+            1.055 * c.powf(1.0 / 2.4) - 0.055
+        };
+        (s * 255.0).round() as u8
+    };
+    format!("#{:02x}{:02x}{:02x}", enc(r), enc(g), enc(b))
+}
+
+/// Renders the terrain material table and the density chart from
+/// `data/materials.ron` (FATE-26).
+pub fn render_materials(t: &fate_world::MaterialTable) -> Vec<GeneratedFile> {
+    let mut table = String::from(BANNER);
+    table.push_str("<!-- Source: data/materials.ron -->\n\n");
+    table.push_str(
+        "| Id | Material | Colour | Density (kg/m³) | Tyre surface | Mining yields (per kg) |\n",
+    );
+    table.push_str("| --- | --- | --- | --- | --- | --- |\n");
+    for m in &t.materials {
+        let yields: Vec<String> = m
+            .yields
+            .iter()
+            .map(|(y, f)| format!("{:.0}% {:?}", f * 100.0, y))
+            .collect();
+        let hex = srgb_hex(m.colour);
+        let _ = writeln!(
+            table,
+            "| {} | {:?} | <span style=\"display:inline-block;width:2.5em;height:1em;background:{hex};border:1px solid #8888\"></span> `{hex}` | {:.0} | {:?} | {} |",
+            m.id as u8,
+            m.id,
+            m.density,
+            m.surface,
+            yields.join(", ")
+        );
+    }
+    let mut chart = String::from(BANNER);
+    chart.push_str("<!-- Source: data/materials.ron -->\n\n```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n");
+    chart.push_str("  \"description\": \"Voxel material density (tunable)\",\n  \"width\": \"container\",\n  \"height\": 240,\n  \"data\": {\"values\": [\n");
+    let rows: Vec<String> = t
+        .materials
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            format!(
+                "    {{\"material\": \"{:?}\", \"order\": {i}, \"density\": {:.0}, \"colour\": \"{}\"}}",
+                m.id,
+                m.density,
+                srgb_hex(m.colour)
+            )
+        })
+        .collect();
+    chart.push_str(&rows.join(",\n"));
+    chart.push_str(
+        "\n  ]},\n  \"mark\": {\"type\": \"bar\", \"tooltip\": true},\n  \"encoding\": {\n",
+    );
+    chart.push_str("    \"x\": {\"field\": \"material\", \"type\": \"nominal\", \"sort\": {\"field\": \"order\"}, \"title\": null, \"axis\": {\"labelAngle\": -40}},\n");
+    chart.push_str("    \"y\": {\"field\": \"density\", \"type\": \"quantitative\", \"title\": \"Density (kg/m³)\"},\n");
+    chart.push_str("    \"color\": {\"field\": \"colour\", \"type\": \"nominal\", \"scale\": null}\n  }\n}\n```\n");
+    vec![
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/terrain-materials.md"),
+            contents: table,
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/terrain-material-density.md"),
+            contents: chart,
+        },
+    ]
+}
+
 /// Generates every reference snippet from the data files under `root`.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let rel = "data/rarity.ron";
     let rarity = parse_rarity(&read(root, rel)?, &root.join(rel))?;
-    Ok(render_rarity(&rarity))
+    let mut out = render_rarity(&rarity);
+    let rel = "data/materials.ron";
+    let materials = fate_world::MaterialTable::parse(&read(root, rel)?).map_err(|message| {
+        DocsGenError::Data {
+            path: root.join(rel),
+            message,
+        }
+    })?;
+    out.extend(render_materials(&materials));
+    Ok(out)
 }
 
 /// Writes the generated files; returns the paths that changed.

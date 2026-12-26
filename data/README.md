@@ -9,6 +9,6 @@ Rules (conventions page 05):
 - Loaders reject unknown fields.
 - A unit test loads every file.
 
-`rarity.ron` is the first file. `fate-tools docs-gen` renders it into
+`rarity.ron` is the first file. `materials.ron` (FATE-26) holds the voxel terrain materials. `fate-tools docs-gen` renders it into
 `docs/reference/generated/`; regenerate after every data change (see
 `docs/guides/writing-docs.md`).
