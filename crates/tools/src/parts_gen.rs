@@ -557,6 +557,18 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                     a.cd_a_m2, a.rolling, a.air_density
                 );
             }
+            if let Some(b) = &v.impact_boost {
+                let _ = writeln!(
+                    t,
+                    "| Impact solver boost: trigger impulse, Δv, look-ahead | {} N·s, {} m/s, {} s above {} m/s |",
+                    b.contact_impulse_ns, b.delta_v_mps, b.lookahead_s, b.min_speed_mps
+                );
+                let _ = writeln!(
+                    t,
+                    "| Impact solver boost: extra iterations × ticks | {} × {} |",
+                    b.iterations, b.ticks
+                );
+            }
             if let Some(i) = &v.impact_break {
                 let _ = writeln!(
                     t,

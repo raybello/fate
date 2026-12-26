@@ -563,7 +563,14 @@ The per-wheel telemetry (`VehicleEntry::tires`) shows the lateral imbalance.
 Results near the limit are sensitive to small mass and geometry changes; see
 [Tuning vehicles](../guides/tuning-vehicles.md#the-four-acceptance-tests).
 
-## Known issue: bimodal crash joint error (FATE-24)
+## Resolved: bimodal crash joint error (FATE-24, fixed in FATE-106)
+
+!!! success "Fixed by the impact solver boost"
+    [ADR 0005](../adr/0005-impact-solver-boost.md): extra solver iterations
+    around impacts keep the crash at or under 1.4 mm across a ten-variant
+    sweep, checked in CI by `crates/game/tests/crash_sweep.rs`. The text
+    below records the original finding.
+
 
 `test.pickup.crash`'s peak joint error is bimodal. It is either 1–3 mm or
 35–80 mm, always on a rear trailing-arm pivot at the moment of impact. Which

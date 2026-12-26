@@ -84,6 +84,10 @@ pub struct BodyDesc {
     pub inertia_scale: f32,
     /// Continuous collision detection, for fast or thin bodies.
     pub ccd: bool,
+    /// Extra solver iterations for the constraints that touch this body
+    /// (Rapier's per-body `additional_solver_iterations`; Jolt ignores it).
+    /// Vehicles raise it so a crash does not stretch their joints (FATE-106).
+    pub extra_solver_iterations: u32,
     /// Opaque game data, for example an entity id.
     pub user: u64,
 }
@@ -99,6 +103,7 @@ impl Default for BodyDesc {
             mass: None,
             inertia_scale: 1.0,
             ccd: false,
+            extra_solver_iterations: 0,
             user: 0,
         }
     }

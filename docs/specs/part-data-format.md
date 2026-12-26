@@ -58,6 +58,9 @@ the checks. The code is `fate_sim::vehicle` (see
       - `PartStats` gains `Engine`, `Gearbox`, `Diff` and `Battery`;
       - `VehicleDef` gains `drivetrain` (diff part ids) and `aero`;
       - the controller's temporary drive is replaced by `brakes`.
+    - **FATE-106:** `VehicleDef::impact_boost` (contact impulse, Δv,
+      iterations, ticks, look-ahead time, minimum speed, probe box), as
+      described in [ADR 0005](../adr/0005-impact-solver-boost.md).
       Assembled parts carry `render_shapes`: the glb mesh as a render-only
       `TriMesh`.
     - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup
