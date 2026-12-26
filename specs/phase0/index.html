@@ -1569,6 +1569,8 @@
       
         
       
+        
+      
     
     
     
@@ -1876,6 +1878,34 @@
     
   
     Phase 1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../replay-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Replay format
   
 
     
@@ -2552,6 +2582,7 @@
 <li>§1: the toolchain is pinned to <code>1.100.1</code>. glam is pinned to 0.33 to match rapier 0.36 (FATE-12), bincode to 2 and winit to 0.30. <code>crates/sim</code> was created by FATE-12, not FATE-8.</li>
 <li>§1 and §6: <code>fate-tools</code> has a second binary, <code>fate-tools</code>, with the <code>docs-gen</code> subcommand that page 08 asks for, alongside <code>fate-sim-run</code>.</li>
 <li>§2 (FATE-11): <code>Tick</code> is also an ECS resource holding completed ticks. <code>App</code> adds a <code>TickStart</code> set before <code>FixedPreUpdate</code> that copies <code>PrevTransform</code>, a <code>FrameTime</code> resource (<code>frame_dt</code>, <code>alpha</code>, <code>ticks_this_frame</code>) for frame systems, and <code>tick()</code> and <code>fixed_step()</code> accessors. <code>DT_F64</code> and <code>MAX_STEPS_PER_FRAME</code> are public constants. <code>rng</code> adds a <code>SCENARIO</code> stream id (5) and seeds with xxh3-128 of (seed, stream id). <code>hash</code> adds an incremental <code>StateHasher</code>. See <a href="../../architecture/core/">core</a>.</li>
+<li>§6 (FATE-16): <code>fate-sim-run</code> adds <code>--write-hashes [path]</code> and <code>--list</code>. The replay is one zstd frame over the whole layout, with sparse frames and an end-marker frame (see <a href="../replay-format/">Replay format</a>). The codec lives in <code>fate_tools::replay</code>. The tick hash is <code>xxh3_64(tick ‖ physics.state_hash())</code>. Golden replays are recorded with seed 1, and <code>bench.vehicles30</code> waits for FATE-13.</li>
 <li>§5: the physics engine ADR is <code>docs/adr/0002-physics-engine.md</code>, not 0001. ADR 0001 records the technical conventions (lead decision, 2026-12-26, noted on FATE-15).</li>
 <li>§7: as built in FATE-9, <code>test</code> runs on ubuntu and macos, and <code>native</code> builds client-native and both servers on ubuntu, macos and windows. <code>lint</code> also runs <code>fate-tools docs-gen --check</code>. <code>golden</code> and <code>perf</code> are skipped placeholders until FATE-16 and FATE-20.</li>
 <li>§11: the install is <code>pipx install mkdocs</code> plus <code>pipx inject mkdocs mkdocs-material mkdocs-charts-plugin</code>, because current pipx refuses <code>mkdocs-material</code> on its own. Mermaid uses the pymdownx.superfences custom fence instead of mkdocs-mermaid2-plugin. Page 08 also adds math (arithmatex with KaTeX), Vega-Lite charts and a Reference section to the nav.</li>

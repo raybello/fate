@@ -1641,6 +1641,8 @@
       
         
       
+        
+      
     
     
     
@@ -1766,6 +1768,34 @@
     
   
     Phase 1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../specs/replay-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Replay format
   
 
     
@@ -2323,8 +2353,8 @@
 
 <h1 id="tools">tools<a class="headerlink" href="#tools" title="Permanent link">&para;</a></h1>
 <div class="admonition abstract">
-<p class="admonition-title">Status: skeleton</p>
-<p><code>fate-tools</code> exists as a crate skeleton (FATE-8). <code>docs-gen</code> already works (see below); FATE-16 builds the runner.</p>
+<p class="admonition-title">Status</p>
+<p><code>fate-sim-run</code> (FATE-16) and <code>docs-gen</code> (FATE-10) work.</p>
 </div>
 <p><strong>Role:</strong> developer tools: the <code>fate-sim-run</code> headless runner, and the <code>fate-tools</code> command with <code>docs-gen</code>.</p>
 <p><strong>Depends on:</strong> see the <a href="../overview/#dependency-rules">dependency rules</a>.</p>
@@ -2339,7 +2369,34 @@ output. See <a href="../../guides/writing-docs/#reference-pages-are-generated">W
   gen --&gt;|"--check in CI"| ci{"stale?"}
   ci -- yes --&gt; fail["lint job fails"]</code></pre>
 <h2 id="fate-sim-run"><code>fate-sim-run</code><a class="headerlink" href="#fate-sim-run" title="Permanent link">&para;</a></h2>
-<p>See the <a href="../../guides/headless-runner/">headless runner guide</a>.</p>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>scenarios</code></td>
+<td><code>Scenario</code> trait and registry (<code>smoke.drop</code>, <code>smoke.pickup1</code>)</td>
+</tr>
+<tr>
+<td><code>physics</code></td>
+<td>Minimal ECS glue: <code>Physics</code> resource and <code>PhysicsStep</code> set in <code>FixedUpdate</code> (replaced by <code>sim::ecs</code> in FATE-22)</td>
+</tr>
+<tr>
+<td><code>runner</code></td>
+<td>Run loop, tick hash, timing and <code>Report</code></td>
+</tr>
+<tr>
+<td><code>replay</code></td>
+<td><code>.fatereplay</code> v1 codec, <code>Recorder</code>, <code>.hashes</code> parsing and diffing</td>
+</tr>
+</tbody>
+</table>
+<p>See the <a href="../../guides/headless-runner/">headless runner guide</a> and the
+<a href="../../specs/replay-format/">replay format</a>.</p>
 
 
 

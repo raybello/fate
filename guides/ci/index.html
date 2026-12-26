@@ -1567,6 +1567,8 @@
       
         
       
+        
+      
     
     
     
@@ -1692,6 +1694,34 @@
     
   
     Phase 1
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../specs/replay-format/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Replay format
   
 
     
@@ -2412,7 +2442,7 @@ older run.</p>
   setup --&gt; native["native&lt;br/&gt;ubuntu, macos, windows"]
   wasm --&gt; size["wasm-size.sh&lt;br/&gt;gzip size in summary"]
   wasm --&gt; art[("artefact&lt;br/&gt;fate-client-web, 7 days")]
-  golden["golden&lt;br/&gt;(skipped until FATE-16)"]:::off
+  golden["golden&lt;br/&gt;replay tests/golden, diff hashes"]
   perf["perf&lt;br/&gt;(skipped until FATE-20)"]:::off
   classDef off stroke-dasharray: 4 4,color:#888</code></pre>
 <p>The jobs run in parallel. A green run looks like this:</p>
@@ -2449,7 +2479,7 @@ older run.</p>
 <tr>
 <td><code>golden</code></td>
 <td>ubuntu</td>
-<td>Placeholder, skipped. FATE-16 turns it on to replay <code>tests/golden/</code> and diff state hashes</td>
+<td>Builds <code>fate-sim-run</code> (release) and runs <code>scripts/ci/golden.sh</code>: replays every <code>tests/golden/*.fatereplay</code> and diffs its <code>.hashes</code>. A mismatch fails with the first diverging tick and a note that owner review is needed</td>
 </tr>
 <tr>
 <td><code>perf</code></td>
@@ -2484,7 +2514,8 @@ with <code>=</code> in <code>[workspace.dependencies]</code>.</p>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>mkdocs<span class="w"> </span>build<span class="w"> </span>--strict
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>cargo<span class="w"> </span>wasm<span class="w">                       </span><span class="c1"># wasm-release build of the browser client</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>scripts/ci/wasm-size.sh<span class="w"> </span>target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>fate-client-native<span class="w"> </span>-p<span class="w"> </span>fate-server-activity<span class="w"> </span>-p<span class="w"> </span>fate-server-world
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>fate-tools<span class="w"> </span>--bin<span class="w"> </span>fate-sim-run<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>scripts/ci/golden.sh
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>cargo<span class="w"> </span>build<span class="w"> </span>--release<span class="w"> </span>-p<span class="w"> </span>fate-client-native<span class="w"> </span>-p<span class="w"> </span>fate-server-activity<span class="w"> </span>-p<span class="w"> </span>fate-server-world
 </code></pre></div>
 <p>To run <code>wasm-bindgen</code> yourself, install the CLI once, globally, at the version
 in <code>Cargo.lock</code> (<code>cargo install wasm-bindgen-cli --version &lt;v&gt;</code>).</p>
@@ -2502,8 +2533,8 @@ with a rule for <code>main</code>:</p>
 <li>Require a pull request before merging.</li>
 <li>Require these status checks to pass: <code>lint</code>, <code>test (ubuntu-latest)</code>,
   <code>test (macos-latest)</code>, <code>wasm</code>, <code>native (ubuntu-latest)</code>,
-  <code>native (macos-latest)</code> and <code>native (windows-latest)</code>. Add <code>golden</code> and
-  <code>perf</code> when they stop being placeholders, and <code>docs build</code>.</li>
+  <code>native (macos-latest)</code> and <code>native (windows-latest)</code>. Add <code>golden</code> now, and
+  <code>perf</code> when it stops being a placeholder, and <code>docs build</code>.</li>
 <li>Require branches to be up to date before merging.</li>
 <li>Do not allow force pushes to <code>main</code>.</li>
 </ul>
