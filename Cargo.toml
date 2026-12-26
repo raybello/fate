@@ -34,7 +34,7 @@ fate-audio = { path = "crates/audio" }
 fate-ui = { path = "crates/ui" }
 
 # Engine
-glam = { version = "0.34", features = ["serde"] }
+glam = { version = "0.33", features = ["serde"] }
 bevy_ecs = { version = "0.20", default-features = false, features = ["std"] }
 rapier3d = { version = "0.36", default-features = false, features = ["dim3", "f32", "enhanced-determinism", "serde-serialize"] }
 

@@ -9,7 +9,6 @@
 use std::sync::Mutex;
 
 use glam::{Quat, Vec3};
-use rapier3d::glamx;
 use rapier3d::parry::query::ShapeCastOptions;
 use rapier3d::parry::utils::Array2;
 use rapier3d::pipeline::PhysicsWorld as RWorld;
@@ -20,28 +19,11 @@ use crate::hash::StateHasher;
 use crate::types::*;
 use crate::world::PhysicsWorld;
 
-type RVec = glamx::Vec3;
-type RQuat = glamx::Rot3;
-
-#[inline]
-fn rv(v: Vec3) -> RVec {
-    RVec::new(v.x, v.y, v.z)
-}
-#[inline]
-fn gv(v: RVec) -> Vec3 {
-    Vec3::new(v.x, v.y, v.z)
-}
-#[inline]
-fn rq(q: Quat) -> RQuat {
-    RQuat::from_xyzw(q.x, q.y, q.z, q.w)
-}
-#[inline]
-fn gq(q: RQuat) -> Quat {
-    Quat::from_xyzw(q.x, q.y, q.z, q.w)
-}
+// The workspace pins the same glam as rapier's glamx, so engine and wrapper
+// share `Vec3` and `Quat` and nothing is converted at the seam.
 #[inline]
 fn pose(pos: Vec3, rot: Quat) -> r::Pose {
-    r::Pose::from_parts(rv(pos), rq(rot))
+    r::Pose::from_parts(pos, rot)
 }
 
 /// Tuning knobs specific to the Rapier backend.
@@ -220,7 +202,7 @@ impl RapierWorld {
             } else {
                 // No volume to distribute the mass over: treat it as a 1 m sphere.
                 let i = 0.4 * m * 0.25;
-                mp = r::MassProperties::new(RVec::ZERO, m, RVec::splat(i));
+                mp = r::MassProperties::new(Vec3::ZERO, m, Vec3::splat(i));
             }
         }
         if slot.inertia_scale != 1.0 && slot.inertia_scale > 0.0 {
@@ -236,12 +218,10 @@ impl RapierWorld {
             Shape::Capsule { half_h, r } => r::SharedShape::capsule_y(*half_h, *r),
             Shape::Cylinder { half_h, r } => r::SharedShape::cylinder(*half_h, *r),
             Shape::ConvexHull(pts) => {
-                let pts: Vec<RVec> = pts.iter().copied().map(rv).collect();
-                r::SharedShape::convex_hull(&pts).expect("degenerate convex hull")
+                r::SharedShape::convex_hull(pts).expect("degenerate convex hull")
             }
             Shape::TriMesh { verts, idx } => {
-                let verts: Vec<RVec> = verts.iter().copied().map(rv).collect();
-                r::SharedShape::trimesh(verts, idx.clone()).expect("invalid trimesh")
+                r::SharedShape::trimesh(verts.clone(), idx.clone()).expect("invalid trimesh")
             }
             Shape::HeightField {
                 rows,
@@ -258,7 +238,7 @@ impl RapierWorld {
                         data.push(heights[row * cols + c]);
                     }
                 }
-                r::SharedShape::heightfield(Array2::new(rows, cols, data), rv(*scale))
+                r::SharedShape::heightfield(Array2::new(rows, cols, data), *scale)
             }
         }
     }
@@ -417,7 +397,7 @@ impl RapierWorld {
 /// Collects contact force events during a pipeline step.
 #[derive(Default)]
 struct ContactCollector {
-    hits: Mutex<Vec<(u128, u128, f32, RVec)>>,
+    hits: Mutex<Vec<(u128, u128, f32, Vec3)>>,
 }
 
 impl r::EventHandler for ContactCollector {
@@ -443,7 +423,7 @@ impl r::EventHandler for ContactCollector {
             return;
         };
         // The contact point carrying the largest impulse, in world space.
-        let mut best = (-1.0f32, RVec::ZERO);
+        let mut best = (-1.0f32, Vec3::ZERO);
         for m in pair.manifolds() {
             for p in &m.points {
                 if p.data.impulse > best.0 {
@@ -477,8 +457,8 @@ impl PhysicsWorld for RapierWorld {
         };
         let rb = builder
             .pose(pose(d.pos, d.rot))
-            .linvel(rv(d.lin_vel))
-            .angvel(rv(d.ang_vel))
+            .linvel(d.lin_vel)
+            .angvel(d.ang_vel)
             .ccd_enabled(d.ccd)
             .user_data(((idx as u128) << 64) | d.user as u128)
             .build();
@@ -616,14 +596,14 @@ impl PhysicsWorld for RapierWorld {
     }
 
     fn apply_force_at(&mut self, b: BodyHandle, f: Vec3, point: Vec3) {
-        self.rb_mut(b).add_force_at_point(rv(f), rv(point), true);
+        self.rb_mut(b).add_force_at_point(f, point, true);
         if !self.t.forced.contains(&b.0) {
             self.t.forced.push(b.0);
         }
     }
 
     fn apply_torque(&mut self, b: BodyHandle, t: Vec3) {
-        self.rb_mut(b).add_torque(rv(t), true);
+        self.rb_mut(b).add_torque(t, true);
         if !self.t.forced.contains(&b.0) {
             self.t.forced.push(b.0);
         }
@@ -632,10 +612,10 @@ impl PhysicsWorld for RapierWorld {
     fn body_state(&self, b: BodyHandle) -> BodyState {
         let rb = self.rb(b);
         BodyState {
-            pos: gv(rb.translation()),
-            rot: gq(*rb.rotation()),
-            lin_vel: gv(rb.linvel()),
-            ang_vel: gv(rb.angvel()),
+            pos: rb.translation(),
+            rot: *rb.rotation(),
+            lin_vel: rb.linvel(),
+            ang_vel: rb.angvel(),
             sleeping: rb.is_sleeping(),
         }
     }
@@ -647,8 +627,8 @@ impl PhysicsWorld for RapierWorld {
             rb.set_next_kinematic_position(p);
         } else {
             rb.set_position(p, !s.sleeping);
-            rb.set_linvel(rv(s.lin_vel), !s.sleeping);
-            rb.set_angvel(rv(s.ang_vel), !s.sleeping);
+            rb.set_linvel(s.lin_vel, !s.sleeping);
+            rb.set_angvel(s.ang_vel, !s.sleeping);
         }
         if s.sleeping {
             rb.sleep();
@@ -664,7 +644,7 @@ impl PhysicsWorld for RapierWorld {
         } else {
             (substeps, iters)
         };
-        self.w.gravity = rv(cfg.gravity);
+        self.w.gravity = cfg.gravity;
         self.w.integration_parameters.dt = cfg.dt / outer as f32;
         self.w.integration_parameters.num_solver_iterations = per_step_iters;
         let collector = ContactCollector::default();
@@ -692,7 +672,7 @@ impl PhysicsWorld for RapierWorld {
                         a: ColliderHandle(c1),
                         b: ColliderHandle(c2),
                         impulse,
-                        point: gv(point),
+                        point,
                     });
                 }
             }
@@ -718,7 +698,7 @@ impl PhysicsWorld for RapierWorld {
             return None;
         }
         let q = self.filter_for(&filter);
-        let ray = r::Ray::new(rv(origin), rv(dir));
+        let ray = r::Ray::new(origin, dir);
         let (co, hit) = self.w.cast_ray_and_get_normal(&ray, max, true, q)?;
         let (collider, body) = self.collider_ids(co);
         Some(RayHit {
@@ -726,7 +706,7 @@ impl PhysicsWorld for RapierWorld {
             body,
             toi: hit.time_of_impact,
             point: origin + dir * hit.time_of_impact,
-            normal: gv(hit.normal),
+            normal: hit.normal,
         })
     }
 
@@ -751,14 +731,14 @@ impl PhysicsWorld for RapierWorld {
         };
         let (co, hit) = self
             .w
-            .cast_shape(&pose(pos, rot), rv(dir), s.as_ref(), opts, q)?;
+            .cast_shape(&pose(pos, rot), dir, s.as_ref(), opts, q)?;
         let (collider, body) = self.collider_ids(co);
         Some(ShapeHit {
             collider,
             body,
             toi: hit.time_of_impact,
-            point: gv(hit.witness1),
-            normal: gv(hit.normal1),
+            point: hit.witness1,
+            normal: hit.normal1,
         })
     }
 

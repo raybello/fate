@@ -235,7 +235,7 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "fate-core",
- "glam 0.34.4",
+ "glam 0.33.12",
  "rapier3d",
  "serde",
  "xxhash-rust",
@@ -299,15 +299,6 @@ checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
 dependencies = [
  "approx",
  "libm",
- "serde_core",
-]
-
-[[package]]
-name = "glam"
-version = "0.34.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
-dependencies = [
  "serde_core",
 ]
 
