@@ -16,12 +16,8 @@ warn_regression_pct = 10
 
 [sim]
 # p99 step time in ms over a 600-tick run, keyed by scenario id with dots as
-# underscores. The perf job runs bench.vehicles30.
-# NOT ENFORCED until FATE-101 (Rapier optimisation): FATE-13 measured p99 at
-# 10.9 ms on M1 Pro over 3,600 ticks (range 10.0 to 12.4 ms across runs) and
-# 13.4 ms on CI Linux. Flip to enforce = true (or back to a
-# plain 8.0) in the PR where FATE-101 meets 8 ms.
-bench_vehicles30_p99_ms = { value = 8.0, enforce = false }
+# underscores. The perf job runs bench.vehicles30. Enforced as of FATE-101.
+bench_vehicles30_p99_ms = 8.0
 # Stand-in until FATE-13 lands (proposal, tunable): tight enough that a 5 ms
 # stall fails.
 smoke_pickup1_p99_ms = 2.0

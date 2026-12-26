@@ -57,6 +57,8 @@ pub struct SceneParams {
     pub pickup: PickupParams,
     /// Diagnostic only: heightfield chunks instead of trimesh chunks.
     pub heightfield_terrain: bool,
+    /// Enable the cargo settle-weld rule (weld resting cargo to its bed).
+    pub settle_cargo: bool,
 }
 
 impl Default for SceneParams {
@@ -70,6 +72,7 @@ impl Default for SceneParams {
             ramps: 20,
             pickup: PickupParams::default(),
             heightfield_terrain: false,
+            settle_cargo: true,
         }
     }
 }
@@ -123,6 +126,32 @@ pub struct Driver {
     pub phase: u32,
 }
 
+/// Per-crate settle-weld state (design plan "Cargo > Settling").
+#[derive(Copy, Clone, Debug)]
+struct CargoSlot {
+    body: BodyHandle,
+    vehicle: usize,
+    still_ticks: u16,
+    /// When settled and welded to the bed, stores the crate's bed-local pose
+    /// while its dynamic body is parked (mass/weight still applied to the bed).
+    welded_local: Option<Isometry>,
+    /// Strap joint (if this crate is strapped) and its anchor on the bed.
+    strap: Option<(JointHandle, Vec3)>,
+}
+
+/// Ticks a crate must be still relative to its bed before welding (0.5 s at 60 Hz).
+const SETTLE_TICKS: u16 = 30;
+/// Relative linear speed threshold for settling, m/s.
+const SETTLE_LIN_VEL: f32 = 0.6;
+/// Relative angular speed threshold for settling, rad/s.
+const SETTLE_ANG_VEL: f32 = 1.5;
+/// Cosine of the friction angle (atan(0.6) ≈ 31°): tilt past this releases welded crates.
+const BED_TILT_COS: f32 = 0.8575;
+/// Sudden bed velocity change (m/s per tick, ~18 g) that breaks welded crates free.
+const WELD_BREAK_DV: f32 = 3.0;
+/// Mass of one cargo crate, kg.
+const CARGO_MASS: f32 = 20.0;
+
 /// The built scene.
 #[derive(Clone)]
 pub struct Scene {
@@ -143,6 +172,9 @@ pub struct Scene {
     /// Collider count.
     pub colliders: u32,
     drivers: Vec<Driver>,
+    cargo_slots: Vec<CargoSlot>,
+    /// Previous tick's bed linear velocity per vehicle, to detect crash impulses.
+    prev_bed_vel: Vec<Vec3>,
     rng: Pcg64Mcg,
 }
 
@@ -264,10 +296,12 @@ pub fn vehicles30<W: PhysicsWorld>(w: &mut W, params: &SceneParams) -> Scene {
     let (gx, gz) = params.grid;
     let mut vehicles = Vec::new();
     let mut cargo = Vec::new();
+    let mut cargo_slots = Vec::new();
     let mut straps = Vec::new();
     let mut drivers = Vec::new();
     for vz in 0..gz {
         for vx in 0..gx {
+            let vehicle_idx = vehicles.len();
             let x = (vx as f32 - (gx - 1) as f32 * 0.5) * params.spacing;
             let z = (vz as f32 - (gz - 1) as f32 * 0.5) * params.spacing;
             let ground_y = [-1.0f32, 1.0]
@@ -278,7 +312,7 @@ pub fn vehicles30<W: PhysicsWorld>(w: &mut W, params: &SceneParams) -> Scene {
             let origin = Vec3::new(x, ground_y + RIDE_HEIGHT + 0.05, z);
             let pk = build_pickup(w, origin, Quat::IDENTITY, Vec3::ZERO, &params.pickup);
             bodies += pk.bodies.len() as u32;
-            colliders += 25 + 4;
+            colliders += 17;
             // Cargo in two columns along the bed.
             let rows = params.cargo_per_bed.div_ceil(2);
             for k in 0..params.cargo_per_bed {
@@ -298,14 +332,15 @@ pub fn vehicles30<W: PhysicsWorld>(w: &mut W, params: &SceneParams) -> Scene {
                 bodies += 1;
                 colliders += 1;
                 cargo.push(cb);
+                let mut strap_slot = None;
                 if k < params.strapped_per_bed {
                     // Strap from the box centre to the bed floor below it.
                     let floor = p - Vec3::Y * 0.16;
-                    let bed_pos = origin + Vec3::new(0.0, 0.33, 1.3);
+                    let anchor = floor - origin;
                     let mut d = JointDesc::new(
                         pk.bed,
                         cb,
-                        Isometry::from_pos(floor - bed_pos),
+                        Isometry::from_pos(anchor),
                         Isometry::IDENTITY,
                         JointKind::Distance {
                             min: 0.0,
@@ -313,8 +348,17 @@ pub fn vehicles30<W: PhysicsWorld>(w: &mut W, params: &SceneParams) -> Scene {
                         },
                     );
                     d.multibody = false;
-                    straps.push(w.add_joint(&d));
+                    let jh = w.add_joint(&d);
+                    straps.push(jh);
+                    strap_slot = Some((jh, anchor));
                 }
+                cargo_slots.push(CargoSlot {
+                    body: cb,
+                    vehicle: vehicle_idx,
+                    still_ticks: 0,
+                    welded_local: None,
+                    strap: strap_slot,
+                });
             }
             drivers.push(Driver {
                 throttle: range(&mut rng, 0.6, 1.0),
@@ -325,6 +369,7 @@ pub fn vehicles30<W: PhysicsWorld>(w: &mut W, params: &SceneParams) -> Scene {
         }
     }
     let joints = vehicles.iter().map(|v| v.joints.len() as u32).sum::<u32>() + straps.len() as u32;
+    let prev_bed_vel = vec![Vec3::ZERO; vehicles.len()];
     Scene {
         params: *params,
         terrain,
@@ -335,6 +380,8 @@ pub fn vehicles30<W: PhysicsWorld>(w: &mut W, params: &SceneParams) -> Scene {
         joints,
         colliders,
         drivers,
+        cargo_slots,
+        prev_bed_vel,
         rng,
     }
 }
@@ -375,8 +422,9 @@ impl Scene {
     }
 
     /// Applies one input frame per pickup (missing frames count as idle): wheel
-    /// velocity motors for throttle and brake, and a proportional steering motor.
-    pub fn apply<W: PhysicsWorld>(&self, w: &mut W, inputs: &[InputFrame]) {
+    /// velocity motors for throttle and brake, proportional steering motors,
+    /// and the settle-weld rule for resting cargo.
+    pub fn apply<W: PhysicsWorld>(&mut self, w: &mut W, inputs: &[InputFrame]) {
         for (k, v) in self.vehicles.iter().enumerate() {
             let i = inputs.get(k).copied().unwrap_or_default();
             for &j in &v.wheel_joints {
@@ -399,6 +447,116 @@ impl Scene {
                 let angle = yaw_between(w.body_state(arm).rot, w.body_state(hub).rot);
                 let vel = ((target - angle) * 8.0).clamp(-4.0, 4.0);
                 w.set_motor(j, vel, STEER_TORQUE);
+            }
+        }
+        self.update_cargo_welds(w);
+    }
+
+    /// Settle-weld rule: a crate that stays still relative to its bed for 0.5 s
+    /// welds to the bed (removing its loose dynamic body while transferring its
+    /// weight to the bed), and releases back into a live dynamic body on a hard
+    /// impact (bed delta-v above threshold) or when the bed tilts past its
+    /// friction angle.
+    fn update_cargo_welds<W: PhysicsWorld>(&mut self, w: &mut W) {
+        if !self.params.settle_cargo {
+            return;
+        }
+        // Snapshot each bed's state once per tick and detect impact delta-v.
+        let n_veh = self.vehicles.len();
+        let mut bed_states = Vec::with_capacity(n_veh);
+        let mut bed_release = Vec::with_capacity(n_veh);
+        for (i, v) in self.vehicles.iter().enumerate() {
+            let bs = w.body_state(v.bed);
+            let bed_up = bs.rot * Vec3::Y;
+            let tilted = bed_up.y < BED_TILT_COS;
+            let dv_sq = (bs.lin_vel - self.prev_bed_vel[i]).length_squared();
+            self.prev_bed_vel[i] = bs.lin_vel;
+            let shock = dv_sq > WELD_BREAK_DV * WELD_BREAK_DV;
+            bed_states.push(bs);
+            bed_release.push(tilted || shock);
+        }
+
+        let gravity = Vec3::new(0.0, -9.81, 0.0);
+        for (idx, slot) in self.cargo_slots.iter_mut().enumerate() {
+            let bs = bed_states[slot.vehicle];
+            let release = bed_release[slot.vehicle];
+            let bed = self.vehicles[slot.vehicle].bed;
+
+            if let Some(local) = slot.welded_local {
+                let world_pos = bs.pos + bs.rot * local.pos;
+                if release {
+                    // Respawn the dynamic crate body with the bed's velocity at its position.
+                    let r = world_pos - bs.pos;
+                    let cb = w.add_body(&BodyDesc {
+                        pos: world_pos,
+                        rot: bs.rot * local.rot,
+                        lin_vel: bs.lin_vel + bs.ang_vel.cross(r),
+                        ang_vel: bs.ang_vel,
+                        mass: Some(CARGO_MASS),
+                        ..Default::default()
+                    });
+                    let mut c = ColliderDesc::new(Shape::Cuboid(Vec3::new(0.2, 0.15, 0.15)));
+                    c.groups = CollisionGroups::new(groups::CARGO, groups::ALL);
+                    c.friction = 0.6;
+                    w.add_collider(cb, &c);
+                    slot.body = cb;
+                    self.cargo[idx] = cb;
+                    slot.welded_local = None;
+                    slot.still_ticks = 0;
+                    if let Some((ref mut sj, anchor)) = slot.strap {
+                        let d = JointDesc::new(
+                            bed,
+                            cb,
+                            Isometry::from_pos(anchor),
+                            Isometry::IDENTITY,
+                            JointKind::Distance {
+                                min: 0.0,
+                                max: 0.16 + 0.05,
+                            },
+                        );
+                        *sj = w.add_joint(&d);
+                    }
+                } else {
+                    // Apply the welded crate's weight to the bed at its world position.
+                    w.apply_force_at(bed, gravity * CARGO_MASS, world_pos);
+                }
+                continue;
+            }
+
+            if release {
+                slot.still_ticks = 0;
+                continue;
+            }
+            let cs = w.body_state(slot.body);
+            let r = cs.pos - bs.pos;
+            let local_pos = bs.rot.inverse() * r;
+            let in_bed = local_pos.x.abs() <= 0.85
+                && (0.35..=1.1).contains(&local_pos.y)
+                && (0.05..=2.55).contains(&local_pos.z);
+            if !in_bed {
+                slot.still_ticks = 0;
+                continue;
+            }
+            let bed_vel_at_crate = bs.lin_vel + bs.ang_vel.cross(r);
+            let rel_lin_sq = (cs.lin_vel - bed_vel_at_crate).length_squared();
+            let rel_ang_sq = (cs.ang_vel - bs.ang_vel).length_squared();
+            if rel_lin_sq <= SETTLE_LIN_VEL * SETTLE_LIN_VEL
+                && rel_ang_sq <= SETTLE_ANG_VEL * SETTLE_ANG_VEL
+            {
+                slot.still_ticks = slot.still_ticks.saturating_add(1);
+                if slot.still_ticks >= SETTLE_TICKS {
+                    let local = Isometry {
+                        pos: local_pos,
+                        rot: bs.rot.inverse() * cs.rot,
+                    };
+                    // Removing the loose body also removes any strap joint attached to it.
+                    w.remove_body(slot.body);
+                    slot.welded_local = Some(local);
+                    let world_pos = bs.pos + bs.rot * local.pos;
+                    w.apply_force_at(bed, gravity * CARGO_MASS, world_pos);
+                }
+            } else {
+                slot.still_ticks = 0;
             }
         }
     }
@@ -467,7 +625,9 @@ impl Scene {
             }
         }
         for &b in &self.cargo {
-            check(&w.body_state(b), &mut tick_nan, &mut over, &mut max_speed);
+            if w.body_exists(b) {
+                check(&w.body_state(b), &mut tick_nan, &mut over, &mut max_speed);
+            }
         }
         s.nan_bodies += tick_nan;
         s.overspeed_bodies += over;
@@ -562,6 +722,8 @@ pub fn high_speed_impact<W: PhysicsWorld>(
         joints: pk.joints.len() as u32,
         colliders: 0,
         drivers: Vec::new(),
+        cargo_slots: Vec::new(),
+        prev_bed_vel: Vec::new(),
         rng: rng::stream(0, SCENARIO),
     };
     let mut out = ImpactResult::default();

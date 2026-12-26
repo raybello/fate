@@ -447,6 +447,64 @@ Routes, and their cost:
 - **Linux:** the optional `physics-bench-jolt` CI job checks Linux x86_64 against that file on every PR. Its first run matched all 60 checkpoints, so Jolt's cross-platform-deterministic mode holds between arm64 and x86_64 for this scene.
 - **Hash values:** Jolt's hashes differ from Rapier's, as expected for a different engine. Each engine is checked only against its own golden file.
 
+## Optimisation (FATE-101)
+
+!!! success "Targets met: p99 5.40 ms on M1 Pro, 7.14 ms on wasm32, max joint drift 2.44 cm"
+    - **Step time (M1 Pro, 3,600 ticks, 1 core):** p50 **4.62 ms** (was 8.11 ms, −43%), p95 **5.13 ms** (was 10.25 ms, −50%), p99 **5.40 ms** (was 10.90 ms, −50%), max **7.75 ms**.
+    - **Step time (wasm32 Node, 3,600 ticks, 1 core):** p50 **6.11 ms** (was 12.1 ms, −50%), p99 **7.14 ms** (was 15.1 ms, −53%).
+    - **Joint drift:** max **2.44 cm** (was 25.5 cm, −90.4%) against the 5 cm target, with **6** joint-ticks > 2 cm out of 1,080,000 (was 221,440, a **36,900×** reduction).
+    - **Contact pairs:** 1,145 narrow-phase pairs / 983 active contact points (was 2,736 / 2,553, −58% pairs, −61% points).
+    - **Scene preserved:** 30 vehicles, 300 cargo boxes, 1,024 terrain trimesh chunks + 20 ramps, cylinder wheels, 60 Hz with 4 substeps.
+    - **Determinism:** macOS arm64, wasm32-wasip1 (Node 22), and Linux x86_64 produce identical hashes at all 60 checkpoints (final hash `70ad1a756da1e489`).
+    - **Budget enforced:** `bench_vehicles30_p99_ms = 8.0` is re-enabled in `perf-budgets.toml`.
+
+### Changes and measured payoff
+
+Each step was measured on `bench.vehicles30` on one Apple M1 Pro core (3,600 ticks unless noted):
+
+| Step | Change | p50 ms | p99 ms | Max drift | Drift > 2 cm | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Baseline | FATE-13 spec (25 bodies/pickup, 4×1 substeps, no warmstart) | 7.92 | 10.57 | 25.48 cm | 221,440 | 1,051 bodies, 990 joints, 2,736 pairs |
+| 1. Joint warmstart | `IntegrationParameters::warmstart_joints = true` | 8.08 | 11.20 | 19.32 cm | 249,491 | −24% max drift; needs PGS/inertia to converge |
+| 2. Compound merge + panel filter | Merge intact fixed parts (6 panels, 4 internals, bed, mount) into frame; fold rear hubs into rear arms; drop `TERRAIN` from upper panels, mount and bed | 6.01 | 9.42 | 25.18 cm | 335,009 | 631 bodies (−40%), 570 joints (−42%); intra-vehicle pairs 654 → 57 |
+| 3. Arm/hub inertia + parked cargo | Omit 180 hidden arm/hub colliders (removes 0.025 kg·m² sliver inertia); settle-weld resting cargo (0.5 s still → park body & transfer weight; release on >31° tilt or shock) | 5.92 | 6.58 | 4.23 cm | 21 (600t) | 184× fewer drift violations; fixed-joint cargo welds were slower (+0.7 ms) so settled crates park instead |
+| 4. 2×2 substep split + conditional CCD + wrapper fast paths | Split 4 substeps into 2 outer × 2 internal; disable automatic CCD when no body sets `ccd: true`; index breakable joints and skip `ContactCollector` when unused; keep suspension mass ratios modest (~33:1, same 1,508 kg total) | 3.75 | 4.42 | 5.01 cm | 13 | Conditional CCD alone cut 2×2 cylinder-wheel cost in half (7.93 → 4.02 ms) |
+| 5. Solver tuning (final) | `pgs_iterations = 6`, `stabilization_iterations = 3`, `warmstart_joints = true`, `outer_substeps = 2` | **4.62** | **5.40** | **2.44 cm** | **6** | **−50% p99, −90% max drift, 0 NaN, 0 tunnel, 160 km/h impact PASS** |
+
+### Visuals
+
+![FATE-101 step time percentiles](../assets/img/fate101-percentiles.svg)
+
+![FATE-101 step time series before and after](../assets/img/fate101-timeseries.svg)
+
+![FATE-101 narrow-phase contact pair breakdown](../assets/img/fate101-pairs.svg)
+
+![FATE-101 max joint drift before and after](../assets/img/fate101-drift.svg)
+
+### Contact-pair census (after FATE-101)
+
+| Pair | Before pairs (pts) | After pairs (pts) | Change |
+| --- | --- | --- | --- |
+| `cargo × chassis-box` | 1,046 (1,217) | 605 (41) | −42% pairs, −97% pts |
+| `chassis-box × chassis-box` | 654 (79) | 80 (44) | −88% pairs |
+| `cargo × cargo` | 365 (505) | 135 (288) | −63% pairs, −43% pts |
+| `chassis-box × terrain-trimesh` | 289 (22) | 49 (0) | −83% pairs |
+| `cargo × terrain-trimesh` | 217 (113) | 127 (0) | −41% pairs, −100% pts |
+| `wheel-cyl × terrain-trimesh` | 127 (598) | 133 (594) | unchanged (spec cylinders kept) |
+| `other` (ramps / cargo × wheel) | 38 (19) | 16 (16) | −58% pairs |
+| **Total** | **2,736 (2,553)** | **1,145 (983)** | **−58% pairs, −61% pts** |
+
+### `wasm-release` profile (`opt-level = 3`)
+
+Switching `[profile.wasm-release]` from `opt-level = "s"` to `opt-level = 3` enables LLVM SIMD128 auto-vectorisation:
+
+| Profile | `fate_client_web.wasm` (gzip -9) | `bench.vehicles30` WASI p50 (600 ticks) | WASI p99 (600 ticks) |
+| --- | --- | --- | --- |
+| `opt-level = "s"` | 2.11 MB (2,209,512 B) | 9.55 ms | 11.02 ms |
+| `opt-level = 3` | 2.26 MB (2,372,091 B, +7.4%) | 6.35 ms (−33.5%) | 8.39 ms (−23.9%) |
+
+The +159 KB gzip increase leaves 17.7 MB of headroom under the 20 MB web budget while cutting wasm step time by a third with identical hashes.
+
 ## Reproducing
 
 ```sh

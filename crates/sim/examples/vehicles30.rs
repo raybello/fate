@@ -31,7 +31,11 @@ struct Args {
     seed: u64,
     substeps: u32,
     solver_iters: usize,
+    pgs_iters: usize,
+    stab_iters: usize,
+    warmstart: bool,
     internal: bool,
+    outer_substeps: u32,
     multibody: bool,
     hub_inertia: f32,
     hash_every: u32,
@@ -40,6 +44,8 @@ struct Args {
     impact: bool,
     heightfield: bool,
     ball_wheels: bool,
+    wheel_hull: u32,
+    settle_cargo: bool,
     cargo: Option<u32>,
     check: Option<String>,
     write_hashes: Option<String>,
@@ -49,12 +55,17 @@ struct Args {
 }
 
 fn parse() -> Args {
+    let def = RapierOptions::default();
     let mut a = Args {
         ticks: 3600,
         seed: 1,
         substeps: 4,
-        solver_iters: 1,
-        internal: false,
+        solver_iters: def.solver_iterations,
+        pgs_iters: def.pgs_iterations,
+        stab_iters: def.stabilization_iterations,
+        warmstart: def.warmstart_joints,
+        internal: def.internal_substeps,
+        outer_substeps: def.outer_substeps,
         multibody: false,
         hub_inertia: 4.0,
         hash_every: 60,
@@ -63,6 +74,8 @@ fn parse() -> Args {
         impact: true,
         heightfield: false,
         ball_wheels: false,
+        wheel_hull: 0,
+        settle_cargo: true,
         cargo: None,
         check: None,
         write_hashes: None,
@@ -78,7 +91,11 @@ fn parse() -> Args {
             "--seed" => a.seed = v().parse().expect("seed"),
             "--substeps" => a.substeps = v().parse().expect("substeps"),
             "--solver-iters" => a.solver_iters = v().parse().expect("solver iters"),
+            "--pgs-iters" => a.pgs_iters = v().parse().expect("pgs iters"),
+            "--stab-iters" => a.stab_iters = v().parse().expect("stab iters"),
+            "--no-warmstart" => a.warmstart = false,
             "--internal-substeps" => a.internal = true,
+            "--outer-substeps" => a.outer_substeps = v().parse().expect("outer substeps"),
             "--multibody" => a.multibody = true,
             "--hub-inertia" => a.hub_inertia = v().parse().expect("hub inertia"),
             "--hash-every" => a.hash_every = v().parse().expect("hash every"),
@@ -92,6 +109,8 @@ fn parse() -> Args {
             "--write-hashes" => a.write_hashes = Some(v()),
             "--heightfield" => a.heightfield = true,
             "--ball-wheels" => a.ball_wheels = true,
+            "--wheel-hull" => a.wheel_hull = v().parse().expect("wheel hull sides"),
+            "--no-settle-cargo" => a.settle_cargo = false,
             "--cargo-per-bed" => a.cargo = Some(v().parse().expect("cargo per bed")),
             "--scenario" => assert_eq!(v(), "bench.vehicles30", "only bench.vehicles30"),
             "--report" => assert_eq!(v(), "json", "only json reports"),
@@ -166,6 +185,10 @@ fn main() {
     let opts = RapierOptions {
         solver_iterations: a.solver_iters,
         internal_substeps: a.internal,
+        outer_substeps: a.outer_substeps,
+        warmstart_joints: a.warmstart,
+        pgs_iterations: a.pgs_iters,
+        stabilization_iterations: a.stab_iters,
     };
     let mut params = SceneParams {
         seed: a.seed,
@@ -174,7 +197,9 @@ fn main() {
     params.pickup.multibody_suspension = a.multibody;
     params.pickup.hub_inertia_scale = a.hub_inertia;
     params.pickup.ball_wheels = a.ball_wheels;
+    params.pickup.wheel_hull_sides = a.wheel_hull;
     params.heightfield_terrain = a.heightfield;
+    params.settle_cargo = a.settle_cargo;
     if let Some(c) = a.cargo {
         params.cargo_per_bed = c;
         params.strapped_per_bed = params.strapped_per_bed.min(c);

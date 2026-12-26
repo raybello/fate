@@ -376,7 +376,13 @@ mod tests {
 
     #[test]
     fn non_enforced_budgets_warn_but_never_fail() {
-        let b = Budgets::parse(BUDGETS).unwrap();
+        let b = Budgets::parse(
+            "[tolerance]\nfail_over_pct = 15\nwarn_regression_pct = 10\n\
+             [sim]\nbench_vehicles30_p99_ms = { value = 8.0, enforce = false }\n\
+             smoke_pickup1_p99_ms = 2.0\n\
+             [web]\nwasm_gz_mb = 20\n[mem]\nrunner_rss_mb = 1024\n[docs]\nbuild_s = 60\n",
+        )
+        .unwrap();
         assert_eq!(
             b.budget("sim", "bench_vehicles30_p99_ms"),
             Some((8.0, false))

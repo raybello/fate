@@ -55,6 +55,9 @@ pub struct PickupParams {
     /// Diagnostic only: ball wheels instead of the spec's cylinders, to measure
     /// what cylinder-vs-terrain contacts cost. Not part of `bench.vehicles30`.
     pub ball_wheels: bool,
+    /// When non-zero, build each wheel as an N-sided convex-hull prism instead
+    /// of a smooth cylinder (avoids GJK/EPA on cylinder-vs-trimesh).
+    pub wheel_hull_sides: u32,
 }
 
 impl Default for PickupParams {
@@ -70,6 +73,7 @@ impl Default for PickupParams {
             bed_break: 10_000.0,
             wheel_friction: 1.0,
             ball_wheels: false,
+            wheel_hull_sides: 0,
         }
     }
 }
@@ -112,16 +116,20 @@ pub struct Pickup {
     pub rigid: Vec<RigidJoint>,
 }
 
-/// Collision groups for the pickup's parts.
+/// Collision groups for the pickup's main chassis (frame and bed).
 fn chassis_groups() -> CollisionGroups {
     CollisionGroups::new(
         groups::VEHICLE,
         groups::TERRAIN | groups::VEHICLE | groups::CARGO | groups::DEBRIS | groups::PROJECTILE,
     )
 }
-fn hidden_groups() -> CollisionGroups {
-    // Internals, arms and hubs sit inside the frame or the wheels: no contacts.
-    CollisionGroups::new(groups::VEHICLE, 0)
+/// Collision groups for intact upper panels and weapon mount: the frame, bed
+/// and wheels meet the ground first, so TERRAIN is filtered out while attached.
+fn panel_groups() -> CollisionGroups {
+    CollisionGroups::new(
+        groups::VEHICLE,
+        groups::VEHICLE | groups::CARGO | groups::DEBRIS | groups::PROJECTILE,
+    )
 }
 fn wheel_groups() -> CollisionGroups {
     CollisionGroups::new(
@@ -158,9 +166,18 @@ impl<W: PhysicsWorld> Builder<'_, W> {
         self.pos.iter().find(|(b, _)| *b == h).expect("body").1
     }
 
-    fn cuboid(&mut self, b: BodyHandle, half: Vec3, offset: Vec3, groups: CollisionGroups) {
+    fn cuboid_with_mass(
+        &mut self,
+        b: BodyHandle,
+        half: Vec3,
+        offset: Vec3,
+        mass: f32,
+        groups: CollisionGroups,
+    ) {
+        let vol = 8.0 * half.x * half.y * half.z;
         let mut c = ColliderDesc::new(Shape::Cuboid(half));
         c.offset = offset;
+        c.density = mass / vol;
         c.groups = groups;
         self.w.add_collider(b, &c);
     }
@@ -230,17 +247,22 @@ pub fn build_pickup<W: PhysicsWorld>(
         pos: Vec::with_capacity(25),
     };
 
-    // Frame.
-    let frame = b.body(Vec3::ZERO, 700.0, 1.0);
-    b.cuboid(
+    // Frame with intact fixed parts merged as compound colliders (FATE-101):
+    // Total pickup mass stays 1,508 kg (1,154 frame + 2×40 front arms + 2×35
+    // front hubs + 2×52 rear arms + 4×25 wheels), keeping impulse-solver mass
+    // ratios modest (~33:1 instead of 108:1) so joint drift stays under 5 cm.
+    let frame = b.body(Vec3::ZERO, 1_154.0, 1.0);
+    b.cuboid_with_mass(
         frame,
         Vec3::new(0.9, 0.25, 2.6),
         Vec3::ZERO,
+        1_030.0, // frame + internals seated inside the frame
         chassis_groups(),
     );
     b.out.frame = frame;
+    b.out.bed = frame;
 
-    // Panels: (centre, half-extents).
+    // Panels merged into the frame while intact; TERRAIN is filtered out until detached.
     let panels = [
         (Vec3::new(0.0, 0.35, -2.0), Vec3::new(0.85, 0.08, 0.55)), // hood
         (Vec3::new(0.0, 1.25, -0.75), Vec3::new(0.8, 0.05, 0.45)), // roof
@@ -250,23 +272,46 @@ pub fn build_pickup<W: PhysicsWorld>(
         (Vec3::new(WHEEL_X, 0.4, -1.7), Vec3::new(0.18, 0.03, 0.45)), // right fender
     ];
     for (c, half) in panels {
-        let h = b.body(c, 25.0, 1.0);
-        b.cuboid(h, half, Vec3::ZERO, chassis_groups());
-        b.joint(frame, h, c, JointKind::Fixed, Some(p.panel_break), false);
+        b.cuboid_with_mass(frame, half, c, 25.0, panel_groups());
     }
 
-    // Internals.
-    let internals = [
-        (Vec3::new(0.0, 0.0, -2.0), Vec3::new(0.4, 0.2, 0.4), 220.0), // engine
-        (Vec3::new(0.0, 0.0, -1.2), Vec3::new(0.2, 0.15, 0.35), 80.0), // transmission
-        (Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.3, 0.1, 0.2), 25.0),   // battery
-        (Vec3::new(0.0, 0.0, 0.5), Vec3::new(0.1, 0.03, 0.1), 5.0),   // core chip
-    ];
-    for (c, half, m) in internals {
-        let h = b.body(c, m, 1.0);
-        b.cuboid(h, half, Vec3::ZERO, hidden_groups());
-        b.joint(frame, h, c, JointKind::Fixed, Some(p.internal_break), false);
-    }
+    // Bed tub (5 colliders) merged into the frame while intact; the frame
+    // underneath handles terrain contact, so TERRAIN is filtered out here too.
+    let bed_c = Vec3::new(0.0, 0.33, 1.3);
+    let g = panel_groups();
+    b.cuboid_with_mass(frame, Vec3::new(0.88, 0.06, 1.25), bed_c, 34.0, g);
+    b.cuboid_with_mass(
+        frame,
+        Vec3::new(0.04, 0.25, 1.25),
+        bed_c + Vec3::new(-0.84, 0.31, 0.0),
+        16.0,
+        g,
+    );
+    b.cuboid_with_mass(
+        frame,
+        Vec3::new(0.04, 0.25, 1.25),
+        bed_c + Vec3::new(0.84, 0.31, 0.0),
+        16.0,
+        g,
+    );
+    b.cuboid_with_mass(
+        frame,
+        Vec3::new(0.8, 0.25, 0.04),
+        bed_c + Vec3::new(0.0, 0.31, -1.21),
+        12.0,
+        g,
+    );
+    b.cuboid_with_mass(
+        frame,
+        Vec3::new(0.8, 0.25, 0.04),
+        bed_c + Vec3::new(0.0, 0.31, 1.21),
+        12.0,
+        g,
+    );
+
+    // Weapon mount above the roof, merged into the frame while intact.
+    let mount_c = Vec3::new(0.0, 1.47, -0.75);
+    b.cuboid_with_mass(frame, Vec3::splat(0.15), mount_c, 30.0, panel_groups());
 
     // Suspension corners: FL, FR, RL, RR.
     let mb = p.multibody_suspension;
@@ -283,13 +328,13 @@ pub fn build_pickup<W: PhysicsWorld>(
         let arm_x = side * 0.97;
         let pivot = Vec3::new(arm_x, AXLE_Y, z + towards_centre * 0.5);
         let hub_p = Vec3::new(arm_x, AXLE_Y, z);
-        let arm = b.body((pivot + hub_p) * 0.5, 15.0, 1.0);
-        b.cuboid(
-            arm,
-            Vec3::new(0.05, 0.05, 0.25),
-            Vec3::ZERO,
-            hidden_groups(),
-        );
+        // Rear hubs are fixed to the rear trailing arms, so fold their 12 kg mass
+        // into the arm directly to avoid an extra fixed joint in the suspension chain.
+        // Arms and hubs sit inside the frame/wheels and never collide, so omit
+        // their hidden colliders (saves 180 broad-phase entries and gives modest
+        // spherical inertia from BodyDesc::mass instead of a 0.025 kg·m² sliver).
+        let arm_mass = if front { 40.0 } else { 52.0 };
+        let arm = b.body((pivot + hub_p) * 0.5, arm_mass, 4.0);
         b.joint(
             frame,
             arm,
@@ -301,12 +346,9 @@ pub fn build_pickup<W: PhysicsWorld>(
             None,
             mb,
         );
-        // Hub.
-        let hub = b.body(hub_p, 12.0, p.hub_inertia_scale);
-        let mut c = ColliderDesc::new(Shape::Ball(0.12));
-        c.groups = hidden_groups();
-        b.w.add_collider(hub, &c);
-        if front {
+        // Front hub (steered); rear wheel mounts straight to the trailing arm.
+        let wheel_parent = if front {
+            let hub = b.body(hub_p, 35.0, p.hub_inertia_scale);
             let j = b.joint(
                 arm,
                 hub,
@@ -320,14 +362,28 @@ pub fn build_pickup<W: PhysicsWorld>(
             );
             b.out.steer_joints[i] = j;
             b.out.steer_bodies[i] = (arm, hub);
+            hub
         } else {
-            b.joint(arm, hub, hub_p, JointKind::Fixed, None, mb);
-        }
+            arm
+        };
         // Wheel, spinning about X to match the initial velocity.
         let wheel_p = Vec3::new(side * WHEEL_X, AXLE_Y, z);
         let wheel = b.body(wheel_p, 25.0, 1.0);
         let mut c = if p.ball_wheels {
             ColliderDesc::new(Shape::Ball(WHEEL_R))
+        } else if p.wheel_hull_sides >= 6 {
+            let n = p.wheel_hull_sides;
+            let mut pts = Vec::with_capacity((n * 2) as usize);
+            for k in 0..n {
+                let ang = (k as f32) * std::f32::consts::TAU / (n as f32);
+                let x = WHEEL_R * libm::cosf(ang);
+                let z = WHEEL_R * libm::sinf(ang);
+                pts.push(Vec3::new(x, -WHEEL_HALF_W, z));
+                pts.push(Vec3::new(x, WHEEL_HALF_W, z));
+            }
+            let mut c = ColliderDesc::new(Shape::ConvexHull(pts));
+            c.rot = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+            c
         } else {
             let mut c = ColliderDesc::new(Shape::Cylinder {
                 half_h: WHEEL_HALF_W,
@@ -346,7 +402,7 @@ pub fn build_pickup<W: PhysicsWorld>(
             b.w.set_body_state(wheel, &s);
         }
         let wj = b.joint(
-            hub,
+            wheel_parent,
             wheel,
             wheel_p,
             JointKind::Revolute {
@@ -375,58 +431,6 @@ pub fn build_pickup<W: PhysicsWorld>(
         b.out.joints.push(j);
     }
 
-    // Bed: floor plus two sides, front wall and tailgate.
-    let bed_c = Vec3::new(0.0, 0.33, 1.3);
-    let bed = b.body(bed_c, 90.0, 1.0);
-    let g = chassis_groups();
-    b.cuboid(bed, Vec3::new(0.88, 0.06, 1.25), Vec3::ZERO, g);
-    b.cuboid(
-        bed,
-        Vec3::new(0.04, 0.25, 1.25),
-        Vec3::new(-0.84, 0.31, 0.0),
-        g,
-    );
-    b.cuboid(
-        bed,
-        Vec3::new(0.04, 0.25, 1.25),
-        Vec3::new(0.84, 0.31, 0.0),
-        g,
-    );
-    b.cuboid(
-        bed,
-        Vec3::new(0.8, 0.25, 0.04),
-        Vec3::new(0.0, 0.31, -1.21),
-        g,
-    );
-    b.cuboid(
-        bed,
-        Vec3::new(0.8, 0.25, 0.04),
-        Vec3::new(0.0, 0.31, 1.21),
-        g,
-    );
-    b.joint(
-        frame,
-        bed,
-        bed_c,
-        JointKind::Fixed,
-        Some(p.bed_break),
-        false,
-    );
-    b.out.bed = bed;
-
-    // Weapon mount above the roof.
-    let mount_c = Vec3::new(0.0, 1.47, -0.75);
-    let mount = b.body(mount_c, 30.0, 1.0);
-    b.cuboid(mount, Vec3::splat(0.15), Vec3::ZERO, chassis_groups());
-    b.joint(
-        frame,
-        mount,
-        mount_c,
-        JointKind::Fixed,
-        Some(p.bed_break),
-        false,
-    );
-
-    debug_assert_eq!(b.out.bodies.len(), 25);
+    debug_assert_eq!(b.out.bodies.len(), 11);
     b.out
 }

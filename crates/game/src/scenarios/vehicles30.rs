@@ -14,7 +14,7 @@ use crate::physics::{self, Physics, PhysicsStep};
 #[derive(Resource)]
 struct Bench(Scene);
 
-fn drive(inputs: Res<CurrentInputs>, bench: Res<Bench>, mut p: ResMut<Physics>) {
+fn drive(inputs: Res<CurrentInputs>, mut bench: ResMut<Bench>, mut p: ResMut<Physics>) {
     bench.0.apply(&mut p.world, &inputs.0);
 }
 
