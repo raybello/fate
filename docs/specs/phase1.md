@@ -28,6 +28,13 @@
       FATE-22 too. Wheels use cylinders, not hulls. Hubs are generated meshes.
       `ANCHOR_spring_*` and `ANCHOR_steer_fl/fr` are added. See
       [Asset pipeline](asset-pipeline.md).
+    - **§1 (FATE-22):** anchors carry an optional part-local `pos` and `axis`,
+      and `joint` is optional. Names take `{s}` suffixes, and mounts can mirror
+      in X. `VehicleDef` adds `model`, `frame_at` and `links` (springs), and
+      `MountDef` adds `suffix`, `mirror` and `node`. `detach` returns
+      `Debris { part, body, carried }`. The centre of mass follows the
+      colliders. The core chip is 12 kg and tyres are 0.375 m. See
+      [Part data format](part-data-format.md).
 
 *This page is the implementation detail behind FATE-22 to FATE-40 and the new Phase 1 items. Numbers marked **tunable** are proposals. Page 06a is the base it builds on, and the conventions in page 05 apply.*
 

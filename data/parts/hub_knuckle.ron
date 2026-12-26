@@ -1,0 +1,14 @@
+// Hub (knuckle). The wheel spins on a motorised revolute about X. Mirror on the left.
+(
+    version: 1,
+    id: "hub.knuckle",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 12.0,
+    inertia_scale: 4.0,
+    health: 800.0,
+    anchors: [
+        (name: "ANCHOR_wheel_{s}", joint: Some((kind: Revolute(None), motor: true)), pos: (0.18, 0.0, 0.0)),
+    ],
+    perk_slots: 0,
+)

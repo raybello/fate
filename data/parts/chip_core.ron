@@ -1,0 +1,13 @@
+// The alien core chip. 12 kg rather than 06a's 5 kg keeps the frame-to-chip
+// mass ratio under 1:60 (58:1).
+(
+    version: 1,
+    id: "chip.core",
+    kind: CoreChip,
+    mesh: "prim:box(0.08,0.03,0.08)",
+    mass: 12.0,
+    inertia_scale: 1.0,
+    health: 500.0,
+    anchors: [],
+    perk_slots: 0,
+)

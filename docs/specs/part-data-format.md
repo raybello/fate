@@ -1,0 +1,260 @@
+# Part data format and vehicle assembly
+
+FATE-22, Plane spec 06b §1. A vehicle is a frame plus parts mounted at named
+anchors. Every part is its own rigid body, joined to its parent by the joint
+its anchor names. This page covers the file formats, the assembly rules, and
+the checks. The code is `fate_sim::vehicle` (see
+[sim architecture](../architecture/sim.md#vehicle-assembly)).
+
+??? warning "Differences from Plane (spec 06b §1 and FATE-22)"
+    - **`AnchorDef` carries geometry.** Besides `name` and `joint`, an anchor
+      has an optional part-local `pos` and `axis`, so primitive parts work
+      without a glb. `joint` is optional: an anchor without one is a link end
+      (a spring mount).
+    - **`{s}` suffixes and mirroring.** Anchor names, hull names and glb node
+      names can contain `{s}`, which the mount's `suffix` replaces. A mount
+      can set `mirror: true` to flip the part's positions in X. One arm, hub
+      or door definition then serves both sides.
+    - **`VehicleDef` has `model`, `frame_at` and `links`.** `model` is the
+      vehicle glb whose `ANCHOR_*` empties and part nodes give positions.
+      `frame_at` places a primitive frame. `links` are extra joints between
+      two anchors; springs are links. A mount can also name a `node` in the
+      model that places and draws the part.
+    - **Geometry strings:** `prim:cylinder(r, half_width)` (along X),
+      `prim:ball(r)`, `prim:compound` (uses `prims`), `prim:wheel` (sized
+      from the tyre stats) and `prim:none` (mass only), as well as Plane's
+      `prim:box(hx, hy, hz)`.
+    - **Centre of mass.** Mass and inertia come from the part data
+      (`BodyDesc::mass` and `inertia_scale`). The centre of mass still comes
+      from the collider shapes, because `PhysicsWorld` has no centre-of-mass
+      override. Mass-only parts have it at the body origin.
+    - **`detach` returns `Debris { part, body, carried }`.** Parts mounted on
+      the detached part come off with it.
+    - **The core chip is 12 kg, not 5 kg**, so the frame-to-chip mass ratio
+      stays under 1:60 (58:1). Tyres are 0.375 m in radius, matching the art
+      wheel (Plane: about 0.40 m, tunable).
+    - **Collision filtering by kind** (FATE-101):
+      - attached panels, utilities and weapon mounts skip terrain and other
+        vehicles' bodies;
+      - hidden parts (engine, gearbox, battery, chip, arms, hubs) have no
+        colliders until they break off;
+      - debris collides with everything.
+
+      Panel-to-other-vehicle contacts come back with per-vehicle filtering in
+      Phase 3.
+    - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup
+      200 m. It uses a temporary wheel-motor drive with no tyre model, so the
+      launch yaws the truck about 6° (18 m sideways over 224 m). FATE-23's
+      straight-line test bounds drift.
+
+## How a vehicle is assembled
+
+```mermaid
+flowchart TB
+  parts["data/parts/*.ron<br/>PartDef"] --> lib["PartLibrary<br/>parts + glb Models"]
+  glb["assets/vehicles/pickup/pickup.glb<br/>part nodes, COL_*, ANCHOR_*"] --> lib
+  vdef["data/vehicles/*.ron<br/>VehicleDef"] --> asm
+  lib --> asm["assemble(world, def, lib, at)"]
+  asm --> f["1. frame body<br/>(model node or frame_at)"]
+  f --> m["2. each mount in order:<br/>find the anchor on an earlier part,<br/>place the child, add the anchor's joint"]
+  m --> l["3. links (springs)"]
+  l --> out["VehicleAssembly<br/>parts, joints, wheels fl/fr/rl/rr"]
+  out --> ecs["fate_game::vehicle::spawn_vehicle<br/>entity per part: PartOf, PartHealth, PartSlot, Transform"]
+  out --> det["detach(world, v, part) → Debris"]
+```
+
+**Anchor frame.** If the vehicle model has an empty with the anchor's name,
+its transform is used. Otherwise the anchor's `pos` and `axis` on the owning
+part are used, with `pos.x` negated when that part was mirrored. The
+anchor's local X is the joint axis.
+
+**Child placement**, first match:
+
+1. The mount names a `node`: the body goes at that model node (wheels, hubs).
+2. The part's mesh is a node of the vehicle model: the body goes at that node
+   (frame, panels, bed).
+3. Otherwise the part's `attach` point goes on the anchor, so the body sits at
+   $\mathbf{p}_\text{anchor} - R_\text{parent}\,\mathbf{a}$ (primitive parts).
+
+**Joint frames.** Both joint anchors are the same world frame $W$, written in
+each body's space: $A_a = P_a^{-1} W$ and $A_b = P_b^{-1} W$.
+
+**Mass ratio.** The ratio of the heavier to the lighter body of each joint is
+recorded. The stability rule (06b §2) keeps it at or under 60:
+
+$$
+r_j = \frac{\max(m_a, m_b)}{\min(m_a, m_b)} \le 60
+$$
+
+*Worked example:* the frame (700 kg) and the core chip (12 kg) give
+$r = 700 / 12 = 58.3$. The 5 kg chip in 06a would give 140. The primitive
+pickup's largest ratio is that 58.3.
+
+**Joint error** is the largest separation of the two anchor points over the
+rigid joints (all but springs and distances):
+
+$$
+e = \max_j \left\lVert (\mathbf{x}_a + R_a \mathbf{a}_j) - (\mathbf{x}_b + R_b \mathbf{b}_j) \right\rVert
+$$
+
+## `test.assembly`: drop and settle
+
+`test.assembly` assembles the primitive pickup 1 m above flat ground and lets
+it fall. The landing peaks at 25.7 mm. From 4 s on, the error stays at
+**0.93 mm**, against a 10 mm limit. The art pickup settles at 1.26 mm in the
+same test.
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "test.assembly: joint error and frame height after a 1 m drop",
+  "width": "container",
+  "height": 220,
+  "data": {"values": [
+      {"t": 0.10, "mm": 0.00, "y": 1.599},
+      {"t": 0.20, "mm": 0.00, "y": 1.450},
+      {"t": 0.30, "mm": 0.00, "y": 1.202},
+      {"t": 0.40, "mm": 0.00, "y": 0.857},
+      {"t": 0.50, "mm": 3.91, "y": 0.486},
+      {"t": 0.60, "mm": 0.87, "y": 0.480},
+      {"t": 0.70, "mm": 0.36, "y": 0.553},
+      {"t": 0.80, "mm": 0.66, "y": 0.575},
+      {"t": 0.90, "mm": 0.90, "y": 0.566},
+      {"t": 1.00, "mm": 1.01, "y": 0.554},
+      {"t": 1.10, "mm": 0.96, "y": 0.548},
+      {"t": 1.20, "mm": 0.93, "y": 0.548},
+      {"t": 1.30, "mm": 0.92, "y": 0.550},
+      {"t": 1.40, "mm": 0.92, "y": 0.551},
+      {"t": 1.50, "mm": 0.91, "y": 0.552},
+      {"t": 1.60, "mm": 0.93, "y": 0.552},
+      {"t": 1.70, "mm": 0.93, "y": 0.552},
+      {"t": 1.80, "mm": 0.93, "y": 0.552},
+      {"t": 1.90, "mm": 0.93, "y": 0.552},
+      {"t": 2.00, "mm": 0.93, "y": 0.552},
+      {"t": 2.10, "mm": 0.93, "y": 0.552},
+      {"t": 2.20, "mm": 0.93, "y": 0.552},
+      {"t": 2.30, "mm": 0.93, "y": 0.552},
+      {"t": 2.40, "mm": 0.93, "y": 0.552},
+      {"t": 2.50, "mm": 0.93, "y": 0.552},
+      {"t": 2.60, "mm": 0.93, "y": 0.552},
+      {"t": 2.70, "mm": 0.93, "y": 0.552},
+      {"t": 2.80, "mm": 0.93, "y": 0.552},
+      {"t": 2.90, "mm": 0.93, "y": 0.552},
+      {"t": 3.00, "mm": 0.93, "y": 0.552},
+      {"t": 3.10, "mm": 0.93, "y": 0.552},
+      {"t": 3.20, "mm": 0.93, "y": 0.552},
+      {"t": 3.30, "mm": 0.93, "y": 0.552},
+      {"t": 3.40, "mm": 0.93, "y": 0.552},
+      {"t": 3.50, "mm": 0.93, "y": 0.552},
+      {"t": 3.60, "mm": 0.93, "y": 0.552},
+      {"t": 3.70, "mm": 0.93, "y": 0.552},
+      {"t": 3.80, "mm": 0.93, "y": 0.552},
+      {"t": 3.90, "mm": 0.93, "y": 0.552},
+      {"t": 4.00, "mm": 0.93, "y": 0.552},
+      {"t": 4.10, "mm": 0.93, "y": 0.552},
+      {"t": 4.20, "mm": 0.93, "y": 0.552},
+      {"t": 4.30, "mm": 0.93, "y": 0.552},
+      {"t": 4.40, "mm": 0.93, "y": 0.552},
+      {"t": 4.50, "mm": 0.93, "y": 0.552},
+      {"t": 4.60, "mm": 0.93, "y": 0.552},
+      {"t": 4.70, "mm": 0.93, "y": 0.552},
+      {"t": 4.80, "mm": 0.93, "y": 0.552},
+      {"t": 4.90, "mm": 0.93, "y": 0.552},
+      {"t": 5.00, "mm": 0.93, "y": 0.552},
+      {"t": 5.10, "mm": 0.93, "y": 0.552},
+      {"t": 5.20, "mm": 0.93, "y": 0.552},
+      {"t": 5.30, "mm": 0.93, "y": 0.552},
+      {"t": 5.40, "mm": 0.93, "y": 0.552},
+      {"t": 5.50, "mm": 0.93, "y": 0.552},
+      {"t": 5.60, "mm": 0.93, "y": 0.552},
+      {"t": 5.70, "mm": 0.93, "y": 0.552},
+      {"t": 5.80, "mm": 0.93, "y": 0.552},
+      {"t": 5.90, "mm": 0.93, "y": 0.552},
+      {"t": 6.00, "mm": 0.93, "y": 0.552}
+  ]},
+  "layer": [
+    {"mark": {"type": "line", "point": false, "tooltip": true},
+     "encoding": {"x": {"field": "t", "type": "quantitative", "title": "Time (s)"},
+                  "y": {"field": "mm", "type": "quantitative", "title": "Max joint error (mm)"}}},
+    {"mark": {"type": "rule", "strokeDash": [4, 4], "color": "#c0392b"},
+     "encoding": {"y": {"datum": 10}}}
+  ]
+}
+```
+
+| Budget (FATE-22) | Measured (M1 Pro, release) | Limit |
+| --- | --- | --- |
+| Assemble the 25-body primitive pickup | 0.50 ms | 2 ms |
+| Load all 25 part files and the pickup glb | 7.1 ms | 100 ms |
+| Settled joint error, primitive / art | 0.93 / 1.26 mm | 10 mm |
+| Largest joint mass ratio | 58.3 | 60 |
+
+## `PartDef`: `data/parts/*.ron`
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `version` | `u32` | Must be 1 |
+| `id` | string | Unique, for example `tire.all_terrain` |
+| `kind` | `PartKind` | `Frame`, `Panel`, `Engine`, `Transmission`, `Differential`, `Suspension`, `Tire`, `Wheel`, `Brake`, `Battery`, `CoreChip`, `Cooling`, `Utility`, `WeaponMount`, `Bed` |
+| `mesh` | string | `path.glb#node` or `prim:box(hx,hy,hz)`, `prim:cylinder(r,hw)`, `prim:ball(r)`, `prim:compound`, `prim:wheel`, `prim:none` |
+| `prims` | list of `(shape, at)` | Shapes for `prim:compound` (`Box(hx,hy,hz)`, `Cylinder(r,hw)`, `Ball(r)`) |
+| `hulls` | list of strings | `COL_*` nodes in the mesh's glb; `{s}` allowed |
+| `mass` | kg | Overrides collider density |
+| `inertia_scale` | × | Multiplies the angular inertia (4 on arms and hubs) |
+| `health` | hit points | Damage arrives in FATE-31 |
+| `anchors` | list of `AnchorDef` | Where children mount |
+| `attach` | m, part-local | The point that sits on the parent's anchor (primitive placement) |
+| `stats` | `Tire(...)` or omitted | Kind-specific stats |
+| `perk_slots` | `u8` | Perk slots |
+
+`AnchorDef` is `(name, joint: Option<JointTemplate>, pos, axis)`.
+`JointTemplate` is `(kind, break_impulse, motor, multibody)`, where `kind`
+is one of:
+
+- `Fixed`;
+- `Revolute(limits)` or `Prismatic(limits)`, about the anchor's local X;
+- `Spring(rest, stiffness, damping)`;
+- `Spherical`;
+- `Distance(min, max)`.
+
+Loaders reject unknown fields, and `fate-sim`'s `vehicle_assembly` test
+loads every file.
+
+### Every part
+
+--8<-- "reference/generated/parts-all.md"
+
+### Tyres
+
+--8<-- "reference/generated/parts-tires.md"
+
+## `VehicleDef`: `data/vehicles/*.ron`
+
+| Field | Meaning |
+| --- | --- |
+| `version`, `id`, `class` | Format version 1, unique id, `Pickup4x4` |
+| `model` | Optional vehicle glb that gives anchor and part positions |
+| `frame`, `frame_at` | Root part id; frame origin in vehicle space when it has no model node |
+| `mounts` | `(anchor, part, suffix, mirror, node)` in order; each anchor must belong to an earlier part |
+| `links` | `(a, b, joint)`: extra joints between two anchors, such as springs |
+
+### The primitive pickup (`test.assembly`)
+
+--8<-- "reference/generated/vehicle-pickup_4x4.md"
+
+### The art pickup (`smoke.pickup_art`)
+
+--8<-- "reference/generated/vehicle-pickup_4x4_art.md"
+
+## Breaking off: `detach`
+
+`detach(world, &mut assembly, part)` does three things:
+
+1. It removes the part's body, and with it the joint to its parent.
+2. It creates a debris body with the same pose and velocity, the part's mass
+   and inertia, and debris collision groups. Hidden parts get their
+   primitive shape.
+3. It does the same for every part mounted on the detached part.
+
+In the game, `fate_game::vehicle::detach_broken_parts` calls it for every
+`JointBroken` event and repoints the part's entity at the debris body.

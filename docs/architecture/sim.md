@@ -1,13 +1,13 @@
 # fate-sim
 
-`fate-sim` owns the simulation below the game rules. Today that is the
-engine-agnostic physics wrapper from spec 06a §3 (FATE-12). Vehicle assembly
-(FATE-22), damage and the ECS glue systems (`sim::ecs`) come later and build on
-this API.
+`fate-sim` owns the simulation below the game rules: the engine-agnostic
+physics wrapper from spec 06a §3 (FATE-12), and vehicle assembly from part
+data (FATE-22, [below](#vehicle-assembly)). Damage and the ECS glue systems
+come later and build on this API.
 
 Dependencies:
 - **Internal:** `fate-core` only.
-- **Always:** `glam`, `serde`, `bincode`, `libm`, `rand_pcg` and `xxhash-rust`.
+- **Always:** `glam`, `serde`, `bincode`, `libm`, `rand_pcg`, `xxhash-rust`, and for vehicle assembly `ron`, `thiserror` and `gltf` (no default features: no image decoding or file import).
 - **`rapier` feature (default):** `rapier3d` 0.36 with `enhanced-determinism`.
 - **`jolt` feature (off by default, FATE-14):** `joltphysics-rs` 0.3.3, which builds Jolt 5.7 from vendored C++ in cross-platform-deterministic mode and needs a C++17 compiler.
 
@@ -215,6 +215,80 @@ the f32 spacing is 0.06 mm.
 
 Large static geometry must come in chunk-sized pieces. A single collider whose own local
 coordinates reach kilometres loses precision wherever the origin is.
+
+## Vehicle assembly
+
+`fate_sim::vehicle` (FATE-22, spec 06b §1) builds vehicles from data, using
+only the `PhysicsWorld` trait. The file formats, placement rules and
+generated tables are in the [part data format spec](../specs/part-data-format.md).
+
+```mermaid
+classDiagram
+  direction LR
+  class PartDef {
+    id, kind: PartKind
+    mesh: "path.glb#node" | "prim:..."
+    prims, hulls: COL_*
+    mass, inertia_scale, health
+    anchors: AnchorDef[]
+    attach, stats, perk_slots
+  }
+  class AnchorDef {
+    name: ANCHOR_* ({s} suffix)
+    joint: Option~JointTemplate~
+    pos, axis (part-local)
+  }
+  class VehicleDef {
+    id, class, model: Option~glb~
+    frame, frame_at
+    mounts: MountDef[]
+    links: LinkDef[]
+  }
+  class PartLibrary {
+    parts: BTreeMap~id, PartDef~
+    models: BTreeMap~path, Model~
+    load_dir(root)
+  }
+  class VehicleAssembly {
+    root: BodyHandle
+    parts: AssembledPart[]
+    joints: AssembledJoint[]
+    wheels: [WheelRef; 4]
+    max_mass_ratio
+    joint_error(world)
+  }
+  PartDef *-- AnchorDef
+  PartLibrary o-- PartDef
+  VehicleDef ..> PartLibrary : assemble()
+  PartLibrary ..> VehicleAssembly : assemble()
+  VehicleAssembly ..> VehicleAssembly : detach() → Debris
+```
+
+- **Bodies.** One body per part. `BodyDesc::mass` comes from the part data and
+  `inertia_scale` is applied, so collider density only spreads the mass. The
+  centre of mass still follows the colliders: the trait has no override.
+- **Colliders.** These come from the part's `COL_*` hulls (convex hulls of
+  the glb mesh points, deduplicated to 0.1 mm), its primitives, a wheel
+  cylinder sized from the tyre stats, or, failing those, a box around the
+  node's mesh.
+- **Collision groups by kind**, following FATE-101:
+  - frame and bed meet terrain and other vehicles;
+  - panels, utilities and weapon mounts skip terrain and vehicle bodies while
+    attached;
+  - wheels meet terrain, cargo and debris;
+  - hidden parts (engine, gearbox, battery, chip, arms, hubs) carry mass
+    only;
+  - debris (`groups_debris`) meets everything.
+- **Joints.** Each mount uses its anchor's `JointTemplate`, about the
+  anchor's local X. Breakable joints carry `break_impulse`; wheel spin and
+  steering carry a zero-torque motor for the controller. Links add springs
+  between two anchors.
+- **Determinism.** Parts, models and nodes live in `BTreeMap`s. glb points are
+  sorted, and assembly follows the mount order. No transcendental functions
+  are called: rotations come from `Quat::from_rotation_arc` and matrix
+  decomposition, which use only `sqrt`.
+- **Cost.** Assembling the 25-body pickup takes 0.50 ms and loading every part
+  7.1 ms (M1 Pro, release), against budgets of 2 ms and 100 ms.
 
 ### Benchmark scenes
 

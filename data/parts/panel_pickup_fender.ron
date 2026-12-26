@@ -1,0 +1,13 @@
+// Art pickup front fender; mount with suffix fl or fr.
+(
+    version: 1,
+    id: "panel.pickup_fender",
+    kind: Panel,
+    mesh: "assets/vehicles/pickup/pickup.glb#panel_fender_{s}",
+    hulls: ["COL_panel_fender_{s}"],
+    mass: 25.0,
+    inertia_scale: 1.0,
+    health: 250.0,
+    anchors: [],
+    perk_slots: 0,
+)

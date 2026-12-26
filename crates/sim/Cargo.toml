@@ -26,6 +26,10 @@ xxhash-rust.workspace = true
 rand_pcg.workspace = true
 libm.workspace = true
 rand_core.workspace = true
+# Vehicle assembly (FATE-22): part and vehicle RON files, glTF part models.
+ron.workspace = true
+thiserror.workspace = true
+gltf.workspace = true
 rapier3d = { workspace = true, optional = true }
 jolt = { workspace = true, optional = true }
 

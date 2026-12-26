@@ -61,7 +61,7 @@ impl Scenario for SmokeDrop {
             seen.push((b, BodyKind::Dynamic, shape));
         }
         for (b, kind, shape) in seen {
-            physics::track(app, b, kind, vec![(shape, Isometry::IDENTITY)]);
+            let _ = physics::track(app, b, kind, vec![(shape, Isometry::IDENTITY)]);
         }
     }
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {

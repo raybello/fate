@@ -1,0 +1,12 @@
+// Primitive front fender, used on both sides.
+(
+    version: 1,
+    id: "panel.fender",
+    kind: Panel,
+    mesh: "prim:box(0.18,0.03,0.45)",
+    mass: 25.0,
+    inertia_scale: 1.0,
+    health: 250.0,
+    anchors: [],
+    perk_slots: 0,
+)

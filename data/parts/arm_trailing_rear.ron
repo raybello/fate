@@ -1,0 +1,15 @@
+// Rear trailing arm: pivot 0.5 m ahead of the axle. The hub is fixed to it.
+(
+    version: 1,
+    id: "arm.trailing_rear",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 15.0,
+    inertia_scale: 4.0,
+    health: 800.0,
+    anchors: [
+        (name: "ANCHOR_hub_{s}", joint: Some((kind: Fixed)), pos: (0.0, 0.0, 0.25)),
+    ],
+    attach: (0.0, 0.0, -0.25),
+    perk_slots: 0,
+)

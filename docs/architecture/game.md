@@ -1,7 +1,7 @@
 # game
 
 !!! abstract "Status: scenarios and physics glue"
-    `fate-game` holds the Phase 0 scenarios (`smoke.drop`, `smoke.pickup1`, `bench.vehicles30`, `test.longdrive`), the minimal ECS glue to the physics world (`fate_game::physics`: `install`, `PhysicsStep`, `track`) and the floating-origin system (`fate_game::origin`, FATE-19), shared by the [headless runner](../guides/headless-runner.md) and the [clients](clients.md) since FATE-17. Phase 1 adds vehicle stats (FATE-33), damage (FATE-31), crafting (FATE-35) and Mission 1 (FATE-37). The numbers are in [Reference](../reference/README.md).
+    `fate-game` holds the scenarios (`smoke.drop`, `smoke.pickup1`, `bench.vehicles30`, `test.longdrive`, and from FATE-22 `test.assembly` and `smoke.pickup_art`), the minimal ECS glue to the physics world (`fate_game::physics`: `install`, `PhysicsStep`, `track`), vehicles assembled from part data (`fate_game::vehicle`, `fate_game::content`, FATE-22) and the floating-origin system (`fate_game::origin`, FATE-19), shared by the [headless runner](../guides/headless-runner.md) and the [clients](clients.md) since FATE-17. Phase 1 adds vehicle stats (FATE-33), damage (FATE-31), crafting (FATE-35) and Mission 1 (FATE-37). The numbers are in [Reference](../reference/README.md).
 
 **Role:** game rules: vehicle stats from parts, damage and part loss, perks, loot, crafting, missions and abilities.
 
@@ -15,6 +15,28 @@ flowchart LR
   health -->|0 health| loss["part stops working<br/>or breaks off"]
   loss --> wreck{"wrecked?"}
 ```
+
+## Vehicles from part data (FATE-22)
+
+`fate_game::content` compiles every `data/parts/*.ron`, every
+`data/vehicles/*.ron` and the pickup glb into the binary. The web client and
+the headless runner then load identical data without file access, and a test
+checks that the lists match the directories. `fate_game::vehicle::spawn_vehicle`
+assembles a `VehicleDef` through `fate_sim::vehicle::assemble` and spawns:
+
+- a `Vehicle` entity;
+- an entity per part with `PartOf(vehicle)`, `PartHealth`, `PartSlot` and the
+  tracked `SimBody`, `BodyShapes`, `Transform` and `PrevTransform`.
+
+`detach_broken_parts` runs after the physics step. For each `JointBroken` event
+it detaches the part, repoints its entity at the debris body and swaps
+`PartOf` for `DebrisOf`. The formats and rules are in the
+[part data format spec](../specs/part-data-format.md).
+
+| Scenario | What it does |
+| --- | --- |
+| `test.assembly` | The primitive 25-body pickup, dropped 1 m. `AssemblyProbe` records the settled joint error (0.93 mm, limit 10 mm) |
+| `smoke.pickup_art` | The FATE-95 art pickup on a temporary wheel-motor drive. It covers 224 m in 20 s |
 
 ## Floating origin
 

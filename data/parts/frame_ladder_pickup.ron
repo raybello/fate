@@ -1,0 +1,33 @@
+// Primitive ladder frame for the 4x4 pickup (spec 06a §4). Anchors are frame-local:
+// metres, forward -Z, right +X. Panel, internal and bed break impulses are tunable.
+(
+    version: 1,
+    id: "frame.ladder_pickup",
+    kind: Frame,
+    mesh: "prim:box(0.9,0.25,2.6)",
+    mass: 700.0,
+    inertia_scale: 1.0,
+    health: 4000.0,
+    anchors: [
+        (name: "ANCHOR_hood", joint: Some((kind: Fixed, break_impulse: Some(6000.0))), pos: (0.0, 0.35, -2.0)),
+        (name: "ANCHOR_roof", joint: Some((kind: Fixed, break_impulse: Some(6000.0))), pos: (0.0, 1.25, -0.75)),
+        (name: "ANCHOR_door_l", joint: Some((kind: Fixed, break_impulse: Some(6000.0))), pos: (-0.88, 0.75, -0.75)),
+        (name: "ANCHOR_door_r", joint: Some((kind: Fixed, break_impulse: Some(6000.0))), pos: (0.88, 0.75, -0.75)),
+        (name: "ANCHOR_fender_fl", joint: Some((kind: Fixed, break_impulse: Some(6000.0))), pos: (-1.15, 0.4, -1.7)),
+        (name: "ANCHOR_fender_fr", joint: Some((kind: Fixed, break_impulse: Some(6000.0))), pos: (1.15, 0.4, -1.7)),
+        (name: "ANCHOR_engine", joint: Some((kind: Fixed, break_impulse: Some(15000.0))), pos: (0.0, 0.15, -1.7)),
+        (name: "ANCHOR_trans", joint: Some((kind: Fixed, break_impulse: Some(15000.0))), pos: (0.0, 0.0, -0.8)),
+        (name: "ANCHOR_battery", joint: Some((kind: Fixed, break_impulse: Some(15000.0))), pos: (0.55, 0.2, -2.25)),
+        (name: "ANCHOR_chip", joint: Some((kind: Fixed, break_impulse: Some(15000.0))), pos: (0.0, 0.2, -0.3)),
+        (name: "ANCHOR_susp_fl", joint: Some((kind: Revolute(Some((-0.35, 0.35))))), pos: (-0.97, -0.25, -1.2)),
+        (name: "ANCHOR_susp_fr", joint: Some((kind: Revolute(Some((-0.35, 0.35))))), pos: (0.97, -0.25, -1.2)),
+        (name: "ANCHOR_susp_rl", joint: Some((kind: Revolute(Some((-0.35, 0.35))))), pos: (-0.97, -0.25, 1.2)),
+        (name: "ANCHOR_susp_rr", joint: Some((kind: Revolute(Some((-0.35, 0.35))))), pos: (0.97, -0.25, 1.2)),
+        (name: "ANCHOR_spring_fl", pos: (-0.97, 0.2, -1.7)),
+        (name: "ANCHOR_spring_fr", pos: (0.97, 0.2, -1.7)),
+        (name: "ANCHOR_spring_rl", pos: (-0.97, 0.2, 1.7)),
+        (name: "ANCHOR_spring_rr", pos: (0.97, 0.2, 1.7)),
+        (name: "ANCHOR_bed", joint: Some((kind: Fixed, break_impulse: Some(10000.0))), pos: (0.0, 0.33, 1.3)),
+    ],
+    perk_slots: 0,
+)

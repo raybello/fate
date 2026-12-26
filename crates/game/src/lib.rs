@@ -1,12 +1,15 @@
 //! Fate game rules: vehicles, parts, damage, perks, loot and missions.
 //!
-//! Today it holds the minimal ECS glue to the physics world ([`physics`]) and
-//! the scripted scenes ([`scenarios`]) shared by the headless runner and the
+//! Today it holds the minimal ECS glue to the physics world ([`physics`]),
+//! vehicles assembled from part data ([`vehicle`], [`content`]) and the
+//! scripted scenes ([`scenarios`]) shared by the headless runner and the
 //! clients. See `docs/architecture/game.md`.
 
+pub mod content;
 pub mod origin;
 pub mod physics;
 pub mod scenarios;
+pub mod vehicle;
 
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

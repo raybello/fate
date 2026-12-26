@@ -1,0 +1,21 @@
+// Primitive bed tub: floor, two sides, front wall and tailgate.
+(
+    version: 1,
+    id: "bed.pickup_std",
+    kind: Bed,
+    mesh: "prim:compound",
+    prims: [
+        (shape: Box(0.88, 0.06, 1.25), at: (0.0, 0.0, 0.0)),
+        (shape: Box(0.04, 0.25, 1.25), at: (-0.84, 0.31, 0.0)),
+        (shape: Box(0.04, 0.25, 1.25), at: (0.84, 0.31, 0.0)),
+        (shape: Box(0.8, 0.25, 0.04), at: (0.0, 0.31, -1.21)),
+        (shape: Box(0.8, 0.25, 0.04), at: (0.0, 0.31, 1.21)),
+    ],
+    mass: 90.0,
+    inertia_scale: 1.0,
+    health: 1200.0,
+    anchors: [
+        (name: "ANCHOR_mount_bed", joint: Some((kind: Fixed, break_impulse: Some(10000.0))), pos: (0.0, 0.06, 0.0), axis: (0.0, 1.0, 0.0)),
+    ],
+    perk_slots: 0,
+)

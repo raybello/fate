@@ -1,0 +1,706 @@
+//! [`assemble`] and [`detach`]: vehicle definitions to bodies and joints.
+
+use std::f32::consts::FRAC_1_SQRT_2;
+
+use glam::{Quat, Vec3};
+
+use super::def::VehicleDef;
+use super::part::{AnchorDef, JointKindDef, JointTemplate, MeshRef, PartDef, PartKind, PrimShape};
+use super::{Model, PartLibrary, VehicleError, iso_inv, iso_mul};
+use crate::types::*;
+use crate::world::PhysicsWorld;
+
+/// One part of an assembled vehicle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssembledPart {
+    /// Part id from the library.
+    pub part_id: String,
+    /// Part kind.
+    pub kind: PartKind,
+    /// Mount suffix (`fl`, `fr`, ...), empty for unsuffixed parts.
+    pub suffix: String,
+    /// Whether the mount mirrored the part in X.
+    pub mirror: bool,
+    /// Its body. After [`detach`] this is the debris body.
+    pub body: BodyHandle,
+    /// Index of the parent part; `None` for the frame.
+    pub parent: Option<usize>,
+    /// The joint to the parent while attached.
+    pub joint: Option<JointHandle>,
+    /// Current health.
+    pub health: f32,
+    /// Maximum health.
+    pub max_health: f32,
+    /// False once the part has broken off.
+    pub attached: bool,
+    /// Rest pose in vehicle space.
+    pub pose_vs: Isometry,
+    /// Colliders while attached (empty for hidden parts), body-local.
+    pub shapes: Vec<(Shape, Isometry)>,
+    /// Colliders as debris, body-local.
+    pub debris_shapes: Vec<(Shape, Isometry)>,
+    /// Mass, kg.
+    pub mass: f32,
+    /// Inertia multiplier.
+    pub inertia_scale: f32,
+    /// The model node that draws this part: (glb path, node name).
+    pub visual: Option<(String, String)>,
+}
+
+/// One joint of an assembled vehicle, with the anchors needed to measure drift.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AssembledJoint {
+    /// Joint handle.
+    pub joint: JointHandle,
+    /// First (parent) body.
+    pub a: BodyHandle,
+    /// Second (child) body.
+    pub b: BodyHandle,
+    /// Anchor in `a`'s frame.
+    pub anchor_a: Vec3,
+    /// Anchor in `b`'s frame.
+    pub anchor_b: Vec3,
+    /// Whether the anchors must coincide (everything but springs and distances).
+    pub rigid: bool,
+    /// The part this joint mounts, or `None` for a link.
+    pub child: Option<usize>,
+    /// Heavier over lighter body mass.
+    pub mass_ratio: f32,
+    /// False once removed or broken.
+    pub alive: bool,
+}
+
+/// A wheel and its spin joint.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct WheelRef {
+    /// Index into [`VehicleAssembly::parts`].
+    pub part: usize,
+    /// Wheel body.
+    pub body: BodyHandle,
+    /// Spin joint (revolute about X, with a motor).
+    pub joint: JointHandle,
+    /// Rolling radius, m.
+    pub radius: f32,
+}
+
+/// An assembled vehicle (spec 06b §1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehicleAssembly {
+    /// Vehicle id.
+    pub id: String,
+    /// The frame body.
+    pub root: BodyHandle,
+    /// Parts in assembly order; index 0 is the frame.
+    pub parts: Vec<AssembledPart>,
+    /// Mount joints and links, in creation order.
+    pub joints: Vec<AssembledJoint>,
+    /// Wheels: front-left, front-right, rear-left, rear-right.
+    pub wheels: [WheelRef; 4],
+    /// Largest mass ratio across any joint.
+    pub max_mass_ratio: f32,
+}
+
+/// What [`detach`] returns: the part's new debris body, plus any parts that
+/// were mounted on it and came off with it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Debris {
+    /// Index of the detached part.
+    pub part: usize,
+    /// Its debris body.
+    pub body: BodyHandle,
+    /// Parts mounted on it, now debris too: (part index, body).
+    pub carried: Vec<(usize, BodyHandle)>,
+}
+
+impl VehicleAssembly {
+    /// Number of live bodies.
+    pub fn body_count(&self) -> usize {
+        self.parts.len()
+    }
+
+    /// Total mass of attached parts, kg.
+    pub fn attached_mass(&self) -> f32 {
+        self.parts
+            .iter()
+            .filter(|p| p.attached)
+            .map(|p| p.mass)
+            .sum()
+    }
+
+    /// Index of the first part with this id and suffix.
+    pub fn find(&self, part_id: &str, suffix: &str) -> Option<usize> {
+        self.parts
+            .iter()
+            .position(|p| p.part_id == part_id && p.suffix == suffix)
+    }
+
+    /// Largest anchor separation over live rigid joints, m.
+    pub fn joint_error<W: PhysicsWorld + ?Sized>(&self, world: &W) -> f32 {
+        self.joints
+            .iter()
+            .filter(|j| j.alive && j.rigid && world.joint_exists(j.joint))
+            .map(|j| {
+                let sa = world.body_state(j.a);
+                let sb = world.body_state(j.b);
+                (sa.pos + sa.rot * j.anchor_a).distance(sb.pos + sb.rot * j.anchor_b)
+            })
+            .fold(0.0, f32::max)
+    }
+}
+
+/// Collision groups for an attached part, or `None` when it has no colliders.
+///
+/// - Frame and bed meet the ground and other vehicles.
+/// - Panels, utilities and weapon mounts skip terrain and other vehicle
+///   bodies while attached (FATE-101): the frame, bed and wheels meet the
+///   ground first, and overlapping panels must not push each other apart.
+/// - Wheels meet terrain, cargo and debris only.
+pub fn groups_attached(kind: PartKind) -> Option<CollisionGroups> {
+    use groups::*;
+    match kind {
+        PartKind::Frame | PartKind::Bed => Some(CollisionGroups::new(
+            VEHICLE,
+            TERRAIN | VEHICLE | CARGO | DEBRIS | PROJECTILE,
+        )),
+        PartKind::Panel | PartKind::Utility | PartKind::WeaponMount => {
+            Some(CollisionGroups::new(VEHICLE, CARGO | DEBRIS | PROJECTILE))
+        }
+        PartKind::Tire | PartKind::Wheel => {
+            Some(CollisionGroups::new(VEHICLE, TERRAIN | CARGO | DEBRIS))
+        }
+        _ => None,
+    }
+}
+
+/// Collision groups for a part that broke off.
+pub fn groups_debris() -> CollisionGroups {
+    use groups::*;
+    CollisionGroups::new(DEBRIS, TERRAIN | VEHICLE | CARGO | DEBRIS | PROJECTILE)
+}
+
+/// Y-aligned cylinder turned to spin about X.
+const ON_X: Quat = Quat::from_xyzw(0.0, 0.0, FRAC_1_SQRT_2, FRAC_1_SQRT_2);
+
+fn mirror(v: (f32, f32, f32), m: bool) -> Vec3 {
+    let v = Vec3::from(v);
+    if m { Vec3::new(-v.x, v.y, v.z) } else { v }
+}
+
+fn prim_shape(s: &PrimShape, at: Vec3) -> (Shape, Isometry) {
+    match *s {
+        PrimShape::Box(x, y, z) => (Shape::Cuboid(Vec3::new(x, y, z)), Isometry::from_pos(at)),
+        PrimShape::Ball(r) => (Shape::Ball(r), Isometry::from_pos(at)),
+        PrimShape::Cylinder(r, hw) => (
+            Shape::Cylinder { half_h: hw, r },
+            Isometry { pos: at, rot: ON_X },
+        ),
+    }
+}
+
+/// Body-local shapes for `part` with its body at `body_vs`.
+fn part_shapes(
+    lib: &PartLibrary,
+    part: &PartDef,
+    body_vs: &Isometry,
+    suffix: &str,
+    mirrored: bool,
+    vehicle: &str,
+) -> Result<Vec<(Shape, Isometry)>, VehicleError> {
+    let err = |message: String| VehicleError::Assembly {
+        vehicle: vehicle.into(),
+        message,
+    };
+    Ok(match part.mesh_ref_for(suffix) {
+        MeshRef::None => Vec::new(),
+        MeshRef::Prim(s) => vec![prim_shape(&s, Vec3::ZERO)],
+        MeshRef::Compound => part
+            .prims
+            .iter()
+            .map(|p| prim_shape(&p.shape, mirror(p.at, mirrored)))
+            .collect(),
+        MeshRef::Wheel => {
+            let t = part
+                .tire()
+                .ok_or_else(|| err(format!("{} has no tyre stats", part.id)))?;
+            vec![prim_shape(
+                &PrimShape::Cylinder(t.radius_m, t.width_m / 2.0),
+                Vec3::ZERO,
+            )]
+        }
+        MeshRef::Node { path, node } => {
+            let model = lib
+                .models
+                .get(&path)
+                .ok_or_else(|| err(format!("model {path} is not loaded")))?;
+            if part.hulls.is_empty() {
+                // No hulls: a box around the node's mesh.
+                let n = model
+                    .node(&node)
+                    .ok_or_else(|| err(format!("{path} has no node {node}")))?;
+                let (lo, hi) = n
+                    .bounds()
+                    .ok_or_else(|| err(format!("{path}#{node} has no mesh")))?;
+                let rel = iso_mul(&iso_inv(body_vs), &n.world);
+                let half = ((hi - lo) * 0.5).max(Vec3::splat(0.01));
+                vec![(
+                    Shape::Cuboid(half),
+                    Isometry {
+                        pos: rel.pos + rel.rot * ((lo + hi) * 0.5),
+                        rot: rel.rot,
+                    },
+                )]
+            } else {
+                let mut out = Vec::new();
+                for h in &part.hulls {
+                    let name = h.replace("{s}", suffix);
+                    let pts = model
+                        .points_in(&name, body_vs)
+                        .ok_or_else(|| err(format!("{path} has no hull {name}")))?;
+                    if pts.len() < 4 {
+                        return Err(err(format!("hull {name} has {} points", pts.len())));
+                    }
+                    out.push((Shape::ConvexHull(pts), Isometry::IDENTITY));
+                }
+                out
+            }
+        }
+    })
+}
+
+fn joint_kind(t: &JointTemplate) -> JointKind {
+    match t.kind {
+        JointKindDef::Fixed => JointKind::Fixed,
+        JointKindDef::Revolute(limits) => JointKind::Revolute {
+            axis: Vec3::X,
+            limits,
+        },
+        JointKindDef::Prismatic(limits) => JointKind::Prismatic {
+            axis: Vec3::X,
+            limits,
+        },
+        JointKindDef::Spring {
+            rest,
+            stiffness,
+            damping,
+        } => JointKind::Spring {
+            rest,
+            stiffness,
+            damping,
+        },
+        JointKindDef::Spherical => JointKind::Spherical,
+        JointKindDef::Distance(min, max) => JointKind::Distance { min, max },
+    }
+}
+
+struct Builder<'a, W: PhysicsWorld + ?Sized> {
+    world: &'a mut W,
+    lib: &'a PartLibrary,
+    def: &'a VehicleDef,
+    model: Option<&'a Model>,
+    at: Isometry,
+    parts: Vec<AssembledPart>,
+    joints: Vec<AssembledJoint>,
+}
+
+impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
+    fn err(&self, message: String) -> VehicleError {
+        VehicleError::Assembly {
+            vehicle: self.def.id.clone(),
+            message,
+        }
+    }
+
+    fn part_def(&self, id: &str) -> Result<&PartDef, VehicleError> {
+        self.lib
+            .part(id)
+            .ok_or_else(|| self.err(format!("unknown part {id}")))
+    }
+
+    /// The anchor called `name` on an assembled part: (part index, definition).
+    fn find_anchor(&self, name: &str) -> Result<(usize, &AnchorDef), VehicleError> {
+        for (i, p) in self.parts.iter().enumerate() {
+            let def = self.part_def(&p.part_id)?;
+            if let Some(a) = def
+                .anchors
+                .iter()
+                .find(|a| a.name.replace("{s}", &p.suffix) == name)
+            {
+                return Ok((i, a));
+            }
+        }
+        Err(self.err(format!("no mounted part has anchor {name}")))
+    }
+
+    /// Anchor frame in vehicle space: the model's empty, else the part data.
+    fn anchor_vs(&self, owner: usize, a: &AnchorDef, name: &str) -> Isometry {
+        if let Some(n) = self.model.and_then(|m| m.node(name)) {
+            return n.world;
+        }
+        let p = &self.parts[owner];
+        let local = Isometry {
+            pos: mirror(a.pos, p.mirror),
+            rot: Quat::from_rotation_arc(Vec3::X, Vec3::from(a.axis).normalize()),
+        };
+        iso_mul(&p.pose_vs, &local)
+    }
+
+    fn model_node(&self, path: &str, node: &str) -> Result<Isometry, VehicleError> {
+        self.lib
+            .models
+            .get(path)
+            .and_then(|m| m.node(node))
+            .map(|n| n.world)
+            .ok_or_else(|| self.err(format!("{path} has no node {node}")))
+    }
+
+    fn add_part(
+        &mut self,
+        id: &str,
+        pose_vs: Isometry,
+        suffix: &str,
+        mirrored: bool,
+        parent: Option<usize>,
+        visual: Option<(String, String)>,
+    ) -> Result<usize, VehicleError> {
+        let def = self.part_def(id)?.clone();
+        let debris_shapes = part_shapes(self.lib, &def, &pose_vs, suffix, mirrored, &self.def.id)?;
+        let attached_groups = groups_attached(def.kind);
+        let shapes = if attached_groups.is_some() {
+            debris_shapes.clone()
+        } else {
+            Vec::new()
+        };
+        let world_pose = iso_mul(&self.at, &pose_vs);
+        let body = self.world.add_body(&BodyDesc {
+            pos: world_pose.pos,
+            rot: world_pose.rot,
+            mass: Some(def.mass),
+            inertia_scale: def.inertia_scale,
+            user: self.parts.len() as u64,
+            ..Default::default()
+        });
+        if let Some(g) = attached_groups {
+            for (shape, iso) in &shapes {
+                let mut c = ColliderDesc::new(shape.clone());
+                c.offset = iso.pos;
+                c.rot = iso.rot;
+                c.groups = g;
+                if def.kind.is_wheel() {
+                    c.friction = 1.0;
+                }
+                self.world.add_collider(body, &c);
+            }
+        }
+        let visual = visual.or_else(|| match def.mesh_ref_for(suffix) {
+            MeshRef::Node { path, node } => Some((path, node)),
+            _ => None,
+        });
+        self.parts.push(AssembledPart {
+            part_id: def.id.clone(),
+            kind: def.kind,
+            suffix: suffix.into(),
+            mirror: mirrored,
+            body,
+            parent,
+            joint: None,
+            health: def.health,
+            max_health: def.health,
+            attached: true,
+            pose_vs,
+            shapes,
+            debris_shapes,
+            mass: def.mass,
+            inertia_scale: def.inertia_scale,
+            visual,
+        });
+        Ok(self.parts.len() - 1)
+    }
+
+    fn add_joint(
+        &mut self,
+        a: usize,
+        b: usize,
+        frame_a_vs: Isometry,
+        frame_b_vs: Isometry,
+        t: &JointTemplate,
+        child: Option<usize>,
+    ) -> JointHandle {
+        let (pa, pb) = (&self.parts[a], &self.parts[b]);
+        let anchor_a = iso_mul(&iso_inv(&pa.pose_vs), &frame_a_vs);
+        let anchor_b = iso_mul(&iso_inv(&pb.pose_vs), &frame_b_vs);
+        let kind = joint_kind(t);
+        let mut d = JointDesc::new(pa.body, pb.body, anchor_a, anchor_b, kind);
+        d.break_impulse = t.break_impulse;
+        d.multibody = t.multibody;
+        if t.motor {
+            d.motor = Some(Motor {
+                target_vel: 0.0,
+                max_force: 0.0,
+            });
+        }
+        let (ma, mb) = (pa.mass, pb.mass);
+        let rec = AssembledJoint {
+            joint: JointHandle(0),
+            a: pa.body,
+            b: pb.body,
+            anchor_a: anchor_a.pos,
+            anchor_b: anchor_b.pos,
+            rigid: !matches!(kind, JointKind::Spring { .. } | JointKind::Distance { .. }),
+            child,
+            mass_ratio: ma.max(mb) / ma.min(mb),
+            alive: true,
+        };
+        let j = self.world.add_joint(&d);
+        self.joints.push(AssembledJoint { joint: j, ..rec });
+        j
+    }
+}
+
+/// Builds `def` from `lib` into `world` with its vehicle-space origin at `at`.
+///
+/// The frame goes first, at its model node or `frame_at`. Each mount then
+/// finds its anchor on an earlier part and places the child:
+///
+/// 1. at `mount.node` in the vehicle model, if given;
+/// 2. at the child's own node, if its mesh is a node of the vehicle model;
+/// 3. otherwise with its `attach` point on the anchor.
+///
+/// The child joins its parent with the anchor's joint template, whose axis is
+/// the anchor's local X. Links (springs) follow. Every body gets its mass and
+/// inertia scale from the part data.
+pub fn assemble<W: PhysicsWorld + ?Sized>(
+    world: &mut W,
+    def: &VehicleDef,
+    lib: &PartLibrary,
+    at: Isometry,
+) -> Result<VehicleAssembly, VehicleError> {
+    let model = match &def.model {
+        Some(p) => Some(lib.models.get(p).ok_or_else(|| VehicleError::Assembly {
+            vehicle: def.id.clone(),
+            message: format!("model {p} is not loaded"),
+        })?),
+        None => None,
+    };
+    let mut b = Builder {
+        world,
+        lib,
+        def,
+        model,
+        at,
+        parts: Vec::with_capacity(def.mounts.len() + 1),
+        joints: Vec::with_capacity(def.mounts.len() + def.links.len()),
+    };
+
+    let frame = b.part_def(&def.frame)?.clone();
+    let frame_vs = match frame.mesh_ref() {
+        MeshRef::Node { path, node } => b.model_node(&path, &node)?,
+        _ => Isometry::from_pos(Vec3::from(def.frame_at)),
+    };
+    b.add_part(&def.frame, frame_vs, "", false, None, None)?;
+
+    for m in &def.mounts {
+        let (owner, anchor) = b.find_anchor(&m.anchor)?;
+        let anchor = anchor.clone();
+        let template = anchor.joint.clone().ok_or_else(|| {
+            b.err(format!(
+                "anchor {} has no joint; it is for links only",
+                m.anchor
+            ))
+        })?;
+        let frame_vs = b.anchor_vs(owner, &anchor, &m.anchor);
+        let child = b.part_def(&m.part)?.clone();
+        let (pose_vs, visual) = if let Some(node) = &m.node {
+            let path = def.model.clone().ok_or_else(|| {
+                b.err(format!(
+                    "mount {} names a node but there is no model",
+                    m.part
+                ))
+            })?;
+            (b.model_node(&path, node)?, Some((path, node.clone())))
+        } else {
+            match child.mesh_ref_for(&m.suffix) {
+                MeshRef::Node { path, node } if Some(&path) == def.model.as_ref() => {
+                    (b.model_node(&path, &node)?, None)
+                }
+                _ => {
+                    let parent = b.parts[owner].pose_vs;
+                    let attach = mirror(child.attach, m.mirror);
+                    (
+                        Isometry {
+                            pos: frame_vs.pos - parent.rot * attach,
+                            rot: parent.rot,
+                        },
+                        None,
+                    )
+                }
+            }
+        };
+        let idx = b.add_part(&m.part, pose_vs, &m.suffix, m.mirror, Some(owner), visual)?;
+        let j = b.add_joint(owner, idx, frame_vs, frame_vs, &template, Some(idx));
+        b.parts[idx].joint = Some(j);
+    }
+
+    for l in &def.links {
+        let (ia, aa) = b.find_anchor(&l.a)?;
+        let aa = aa.clone();
+        let (ib, ab) = b.find_anchor(&l.b)?;
+        let ab = ab.clone();
+        let fa = b.anchor_vs(ia, &aa, &l.a);
+        let fb = b.anchor_vs(ib, &ab, &l.b);
+        b.add_joint(ia, ib, fa, fb, &l.joint, None);
+    }
+
+    // Wheels in fl, fr, rl, rr order, by mount suffix.
+    let mut wheels = Vec::with_capacity(4);
+    for corner in ["fl", "fr", "rl", "rr"] {
+        let Some(i) = b
+            .parts
+            .iter()
+            .position(|p| p.kind.is_wheel() && p.suffix == corner)
+        else {
+            return Err(b.err(format!("no wheel with suffix {corner}")));
+        };
+        let p = &b.parts[i];
+        let radius = b
+            .lib
+            .part(&p.part_id)
+            .and_then(|d| d.tire())
+            .map_or(0.4, |t| t.radius_m);
+        wheels.push(WheelRef {
+            part: i,
+            body: p.body,
+            joint: p
+                .joint
+                .ok_or_else(|| b.err(format!("wheel {corner} has no joint")))?,
+            radius,
+        });
+    }
+    let max_mass_ratio = b.joints.iter().map(|j| j.mass_ratio).fold(1.0, f32::max);
+    Ok(VehicleAssembly {
+        id: def.id.clone(),
+        root: b.parts[0].body,
+        parts: b.parts,
+        joints: b.joints,
+        wheels: [wheels[0], wheels[1], wheels[2], wheels[3]],
+        max_mass_ratio,
+    })
+}
+
+/// The joint each mount gets, without building anything: for every mount in
+/// `def`, the id of the part that owns the anchor and the anchor's joint
+/// template. Used by the docs generator and by tools that check vehicles.
+pub fn mount_joints(
+    def: &VehicleDef,
+    lib: &PartLibrary,
+) -> Result<Vec<(String, JointTemplate)>, VehicleError> {
+    let err = |message: String| VehicleError::Assembly {
+        vehicle: def.id.clone(),
+        message,
+    };
+    let mut mounted: Vec<(&str, &str)> = vec![(def.frame.as_str(), "")];
+    let mut out = Vec::with_capacity(def.mounts.len());
+    for m in &def.mounts {
+        let mut found = None;
+        for (id, suffix) in &mounted {
+            let p = lib
+                .part(id)
+                .ok_or_else(|| err(format!("unknown part {id}")))?;
+            if let Some(a) = p
+                .anchors
+                .iter()
+                .find(|a| a.name.replace("{s}", suffix) == m.anchor)
+            {
+                found = Some(((*id).to_owned(), a.joint.clone()));
+                break;
+            }
+        }
+        let (owner, joint) =
+            found.ok_or_else(|| err(format!("no part has anchor {}", m.anchor)))?;
+        let joint = joint.ok_or_else(|| err(format!("anchor {} has no joint", m.anchor)))?;
+        out.push((owner, joint));
+        mounted.push((m.part.as_str(), m.suffix.as_str()));
+    }
+    Ok(out)
+}
+
+/// Breaks `part` off `v`: removes its joint and body, and creates a debris
+/// body in the same state with debris collision groups. Parts mounted on it
+/// come off too and are returned in [`Debris::carried`].
+pub fn detach<W: PhysicsWorld + ?Sized>(
+    world: &mut W,
+    v: &mut VehicleAssembly,
+    part: usize,
+) -> Result<Debris, VehicleError> {
+    let Some(p) = v.parts.get(part) else {
+        return Err(VehicleError::Detach(format!("no part {part}")));
+    };
+    if p.parent.is_none() {
+        return Err(VehicleError::Detach("the frame cannot be detached".into()));
+    }
+    if !p.attached {
+        return Err(VehicleError::Detach(format!(
+            "{} is already off",
+            p.part_id
+        )));
+    }
+    // The part and everything mounted on it, in assembly order.
+    let in_subtree = |mut i: usize, parts: &[AssembledPart]| loop {
+        if i == part {
+            return true;
+        }
+        match parts[i].parent {
+            Some(up) => i = up,
+            None => return false,
+        }
+    };
+    let subtree: Vec<usize> = (0..v.parts.len())
+        .filter(|&i| v.parts[i].attached && in_subtree(i, &v.parts))
+        .collect();
+    let mut out = Debris {
+        part,
+        body: v.parts[part].body,
+        carried: Vec::new(),
+    };
+    for &i in &subtree {
+        let old = v.parts[i].body;
+        let state = world.body_state(old);
+        world.remove_body(old);
+        for j in v.joints.iter_mut().filter(|j| j.a == old || j.b == old) {
+            j.alive = false;
+        }
+        let p = &v.parts[i];
+        let body = world.add_body(&BodyDesc {
+            pos: state.pos,
+            rot: state.rot,
+            lin_vel: state.lin_vel,
+            ang_vel: state.ang_vel,
+            mass: Some(p.mass),
+            inertia_scale: p.inertia_scale,
+            user: i as u64,
+            ..Default::default()
+        });
+        let shapes = if p.debris_shapes.is_empty() {
+            vec![(Shape::Ball(0.1), Isometry::IDENTITY)]
+        } else {
+            p.debris_shapes.clone()
+        };
+        for (shape, iso) in &shapes {
+            let mut c = ColliderDesc::new(shape.clone());
+            c.offset = iso.pos;
+            c.rot = iso.rot;
+            c.groups = groups_debris();
+            world.add_collider(body, &c);
+        }
+        let p = &mut v.parts[i];
+        p.body = body;
+        p.joint = None;
+        p.attached = false;
+        p.shapes = shapes;
+        if i == part {
+            out.body = body;
+        } else {
+            out.carried.push((i, body));
+        }
+    }
+    Ok(out)
+}
