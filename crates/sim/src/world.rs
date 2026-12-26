@@ -85,6 +85,11 @@ pub trait PhysicsWorld {
     fn restore(&mut self, bytes: &[u8]);
     /// Hash of every live body's state, in handle order (see [`crate::hash`]).
     fn state_hash(&self) -> u64;
+    /// Changes a spring joint's rest length, stiffness and damping (FATE-107).
+    /// The game re-linearises each suspension spring every tick, so
+    /// progressive springs, bump stops and two-rate dampers stay implicit in
+    /// the solver. Panics if `j` is not a live spring joint.
+    fn set_spring(&mut self, j: JointHandle, rest: f32, stiffness: f32, damping: f32);
     /// Sets extra solver iterations for the constraints touching `b` (ADR
     /// 0005). The game raises a vehicle's for a few ticks after an impact.
     /// Backends without the knob ignore it.

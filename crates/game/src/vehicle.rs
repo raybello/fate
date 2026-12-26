@@ -139,6 +139,23 @@ fn rel_angle(a: fate_core::Quat, b: fate_core::Quat, axis: usize) -> f32 {
     2.0 * v * if r.w < 0.0 { -1.0 } else { 1.0 }
 }
 
+/// Rotation of `b` relative to `a` about `axis` (in `a`'s frame), rad: the
+/// twist part of the relative quaternion. Exact for a hinge about `axis`,
+/// such as a steering axis tilted by caster and kingpin inclination.
+fn twist_angle(a: fate_core::Quat, b: fate_core::Quat, axis: Vec3) -> f32 {
+    let r = a.inverse() * b;
+    let s = Vec3::new(r.x, r.y, r.z).dot(axis.normalize_or_zero());
+    let ang = 2.0 * libm::atan2f(s, r.w);
+    // Shortest way round.
+    if ang > std::f32::consts::PI {
+        ang - std::f32::consts::TAU
+    } else if ang < -std::f32::consts::PI {
+        ang + std::f32::consts::TAU
+    } else {
+        ang
+    }
+}
+
 /// Tyre-model constants (`data/tire_model.ron`).
 #[derive(Resource, Clone, Debug)]
 pub struct TireModel(pub TireModelDef);
@@ -198,6 +215,28 @@ pub struct WheelTire {
     pub telemetry: TireTelemetry,
 }
 
+/// What one corner's suspension did on the last tick (FATE-107).
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct SuspensionTelemetry {
+    /// Spring compression from its rest length, m (positive is bump).
+    pub compression_m: f32,
+    /// Wheel travel from ride height, m (positive is bump): the compression
+    /// less its value at assembly, which is the design ride height.
+    pub travel_m: f32,
+    /// Compression speed, m/s (positive in bump).
+    pub speed_mps: f32,
+    /// Spring and end-stop force, N (positive pushes the ends apart).
+    pub spring_n: f32,
+    /// Damper force, N.
+    pub damper_n: f32,
+    /// The bump stop is touching.
+    pub bump_stop: bool,
+    /// The droop stop is touching.
+    pub droop_stop: bool,
+    /// Arm angle about the frame's X axis, rad (0 with the spring at rest).
+    pub arm_angle: f32,
+}
+
 /// Every assembled vehicle, with the entity of each part.
 #[derive(Resource, Default)]
 pub struct Vehicles(pub Vec<VehicleEntry>);
@@ -232,6 +271,18 @@ pub struct VehicleEntry {
     pub boost_left: u32,
     /// Frame velocity after the last step, for the Δv trigger.
     pub prev_vel: Vec3,
+    /// Suspension feel (FATE-107); `None` keeps the spring links linear.
+    pub suspension: Option<fate_sim::vehicle::SuspensionDef>,
+    /// Each corner's suspension on the last tick (fl, fr, rl, rr).
+    pub susp: [SuspensionTelemetry; 4],
+    /// Wheelbase and front kingpin track for Ackermann steering, m.
+    pub steer_geometry: (f32, f32),
+    /// Anti-roll bars as wheel rates (FATE-107): (left corner, right corner,
+    /// `k / lever²` N/m), so the tyre load sees the bar's share of the
+    /// load transfer.
+    pub anti_roll_rate: Vec<(usize, usize, f32)>,
+    /// Each corner's spring compression at assembly (design ride height), m.
+    pub ride_compression: [f32; 4],
 }
 
 /// Assembles `def` at `at` into the app's physics world and spawns its entities.
@@ -258,6 +309,38 @@ pub fn spawn_vehicle(
         anti_roll.push((find(&bar.left)?, find(&bar.right)?, bar.stiffness_nm_rad));
     }
     let tires = wheel_tires(&assembly, def, lib);
+    let steer_geometry = steer_geometry(&assembly);
+    let mut ride_compression = [0.0; 4];
+    for (i, t) in tires.iter().enumerate() {
+        if let Some((ji, rest, _)) = t.spring {
+            let j = &assembly.joints[ji];
+            let pose = |b: BodyHandle| {
+                assembly
+                    .parts
+                    .iter()
+                    .find(|p| p.body == b)
+                    .map(|p| p.pose_vs)
+                    .unwrap_or(Isometry::IDENTITY)
+            };
+            let (pa, pb) = (pose(j.a), pose(j.b));
+            let len = (pa.pos + pa.rot * j.anchor_a).distance(pb.pos + pb.rot * j.anchor_b);
+            ride_compression[i] = rest - len;
+        }
+    }
+    let anti_roll_rate = anti_roll
+        .iter()
+        .filter_map(|&(l, r, k)| {
+            let corner = |arm: usize| {
+                (0..4).find(|&i| {
+                    let w = &assembly.parts[assembly.wheels[i].part];
+                    w.parent.and_then(|h| assembly.parts[h].parent) == Some(arm)
+                })
+            };
+            let (cl, cr) = (corner(l)?, corner(r)?);
+            let lever = arm_lever(&assembly, &tires[cl])?;
+            Some((cl, cr, k / (lever * lever)))
+        })
+        .collect();
     let drivetrain = drivetrain_def(&assembly, def, lib, &tires).map(|d| {
         let s = Drivetrain::new(&d);
         (d, s)
@@ -307,6 +390,11 @@ pub fn spawn_vehicle(
         impact_boost: def.impact_boost.clone(),
         boost_left: 0,
         prev_vel: Vec3::ZERO,
+        suspension: def.suspension.clone(),
+        susp: [SuspensionTelemetry::default(); 4],
+        steer_geometry,
+        anti_roll_rate,
+        ride_compression,
     });
     Ok(v)
 }
@@ -631,6 +719,112 @@ fn wheel_tires(a: &VehicleAssembly, def: &VehicleDef, lib: &PartLibrary) -> Vec<
         .collect()
 }
 
+/// Wheelbase (front steering axes to rear wheel centres) and front kingpin
+/// track (between the steering axes), m, in vehicle space at assembly.
+fn steer_geometry(a: &VehicleAssembly) -> (f32, f32) {
+    let steer_at = |corner: usize| -> Option<Vec3> {
+        let w = &a.parts[a.wheels[corner].part];
+        let hub = w.parent?;
+        let arm = a.parts[hub].parent?;
+        let j = a.joints.iter().find(|j| j.child == Some(hub))?;
+        let arm_pose = a.parts[arm].pose_vs;
+        Some(arm_pose.pos + arm_pose.rot * j.anchor_a)
+    };
+    let (Some(fl), Some(fr)) = (steer_at(0), steer_at(1)) else {
+        return (0.0, 0.0);
+    };
+    let rear =
+        0.5 * (a.parts[a.wheels[2].part].pose_vs.pos + a.parts[a.wheels[3].part].pose_vs.pos);
+    let front = 0.5 * (fl + fr);
+    ((front.z - rear.z).abs(), (fl.x - fr.x).abs())
+}
+
+/// Lever of a corner's arm, m: from its pivot to where the spring acts on it.
+fn arm_lever(a: &VehicleAssembly, tire: &WheelTire) -> Option<f32> {
+    let (ji, _, _) = tire.spring?;
+    let spring = &a.joints[ji];
+    let arm = a.parts.iter().position(|p| p.body == spring.b)?;
+    let mount = a.joints.iter().find(|j| j.child == Some(arm))?;
+    Some(spring.anchor_b.distance(mount.anchor_b).max(0.05))
+}
+
+/// Velocity of a body's point `p` (world space).
+fn point_vel(s: &fate_sim::BodyState, p: Vec3) -> Vec3 {
+    s.lin_vel + s.ang_vel.cross(p - s.pos)
+}
+
+/// Re-linearises each corner's spring link for this tick (FATE-107): the
+/// progressive spring, end stops and two-rate damper become the joint's
+/// rate, rest length and damping, so the solver keeps them implicit. Fills
+/// [`VehicleEntry::susp`] either way; the tyre load uses its spring force.
+fn apply_suspension(world: &mut fate_sim::RapierWorld, entry: &mut VehicleEntry) {
+    let a = &entry.assembly;
+    let frame = world.body_state(a.root);
+    for i in 0..4 {
+        let mut t = SuspensionTelemetry::default();
+        let arm = a.parts[a.wheels[i].part]
+            .parent
+            .and_then(|h| a.parts[h].parent);
+        if let Some(arm) = arm {
+            t.arm_angle = rel_angle(frame.rot, world.body_state(a.parts[arm].body).rot, 0);
+        }
+        let Some((ji, rest, k)) = entry.tires[i].spring else {
+            entry.susp[i] = t;
+            continue;
+        };
+        let j = &a.joints[ji];
+        if !j.alive || !world.joint_exists(j.joint) {
+            entry.susp[i] = t;
+            continue;
+        }
+        let sa = world.body_state(j.a);
+        let sb = world.body_state(j.b);
+        let (pa, pb) = (sa.pos + sa.rot * j.anchor_a, sb.pos + sb.rot * j.anchor_b);
+        let d = pb - pa;
+        let len = d.length();
+        let dir = d / len.max(1e-6);
+        let c = rest - len;
+        let v = -(point_vel(&sb, pb) - point_vel(&sa, pa)).dot(dir);
+        t.compression_m = c;
+        t.travel_m = c - entry.ride_compression[i];
+        t.speed_mps = v;
+        match &entry.suspension {
+            Some(s) => {
+                let cd = if i < 2 { &s.front } else { &s.rear };
+                let (f, rate) = cd.spring(k, c);
+                let fd = cd.damper(v);
+                let damping = if v.abs() > 1e-4 {
+                    fd / v
+                } else if v >= 0.0 {
+                    cd.bump_low_ns_m
+                } else {
+                    cd.rebound_low_ns_m
+                };
+                // Tangent at this length: F ≈ rate · ((len + f / rate) − l).
+                world.set_spring(j.joint, len + f / rate, rate, damping);
+                t.spring_n = f;
+                t.damper_n = fd;
+                t.bump_stop = c > cd.bump_stop_at_m;
+                t.droop_stop = -c > cd.droop_at_m;
+            }
+            None => t.spring_n = k * c,
+        }
+        entry.susp[i] = t;
+    }
+}
+
+/// Wheel load from the anti-roll bars, N per corner: the more compressed
+/// side of an axle carries `k_w (c_i − c_j)` more.
+fn anti_roll_load(entry: &VehicleEntry) -> [f32; 4] {
+    let mut out = [0.0; 4];
+    for &(l, r, kw) in &entry.anti_roll_rate {
+        let d = entry.susp[l].compression_m - entry.susp[r].compression_m;
+        out[l] += kw * d;
+        out[r] -= kw * d;
+    }
+    out
+}
+
 /// Runs the tyre model on every wheel of every vehicle (spec 06b §4).
 fn apply_tires(
     world: &mut fate_sim::RapierWorld,
@@ -648,6 +842,7 @@ fn apply_tires(
         .controller
         .as_ref()
         .map_or(0.0, |c| c.steering.caster_trail_m);
+    let arb = anti_roll_load(entry);
     for (i, w) in a.wheels.iter().enumerate() {
         let wt = &mut entry.tires[i];
         let part = &a.parts[w.part];
@@ -659,15 +854,12 @@ fn apply_tires(
             wt.telemetry = TireTelemetry::default();
             continue;
         }
-        let spring_n = wt.spring.map_or(corner_mass * 9.81, |(ji, rest, k)| {
-            let j = &a.joints[ji];
-            if !j.alive {
-                return 0.0;
+        let spring_n = wt.spring.map_or(corner_mass * 9.81, |(ji, _, _)| {
+            if a.joints[ji].alive {
+                entry.susp[i].spring_n + arb[i]
+            } else {
+                0.0
             }
-            let sa = world.body_state(j.a);
-            let sb = world.body_state(j.b);
-            let len = (sa.pos + sa.rot * j.anchor_a).distance(sb.pos + sb.rot * j.anchor_b);
-            k * (rest - len)
         });
         let input = tire::WheelInput {
             wheel: part.body,
@@ -737,6 +929,9 @@ pub fn apply_vehicle_controls(
         surfaces.as_ref().map_or(Surface::Asphalt, |s| s.at(h))
     };
     for entry in vehicles.0.iter_mut() {
+        if p.world.body_exists(entry.assembly.root) {
+            apply_suspension(&mut p.world, entry);
+        }
         if let (Some(model), Some(_)) = (&model, &surfaces)
             && p.world.body_exists(entry.assembly.root)
         {
@@ -765,6 +960,8 @@ pub fn apply_vehicle_controls(
             let hold_torque = s.max_torque_nm + (s.centred_torque_nm - s.max_torque_nm) * centring;
             let step = s.rate_rad_s * dt;
             st.steer_cmd += (target - st.steer_cmd).clamp(-step, step);
+            let (wheelbase, track) = entry.steer_geometry;
+            let angles = s.wheel_angles(st.steer_cmd, wheelbase, track);
             for (k, suffix) in ["fl", "fr"].into_iter().enumerate() {
                 let Some(hub) = a.find("hub.knuckle", suffix) else {
                     continue;
@@ -778,12 +975,25 @@ pub fn apply_vehicle_controls(
                 }
                 let ra = p.world.body_state(a.parts[arm].body).rot;
                 let rh = p.world.body_state(part.body).rot;
-                let err = st.steer_cmd - rel_angle(ra, rh, 1);
+                // Bump steer: a compressed wheel steers outward (left wheel
+                // left, right wheel right) for a positive coefficient.
+                let outward = if k == 0 { 1.0 } else { -1.0 };
+                let bump = s.bump_steer_rad_per_m * entry.susp[k].travel_m * outward;
+                let err = angles[k] + bump - twist_angle(ra, rh, part.joint_axis);
                 // Anti-windup: the integral term may add at most 0.5 rad/s.
                 let cap = 0.5 / s.integral_gain.max(1e-6);
                 st.steer_integral[k] = (st.steer_integral[k] + err * dt).clamp(-cap, cap);
                 let rate = s.gain * err + s.integral_gain * st.steer_integral[k];
                 p.world.set_motor(joint, rate, hold_torque);
+                if s.damper_nms_rad > 0.0 {
+                    let arm_s = p.world.body_state(a.parts[arm].body);
+                    let hub_s = p.world.body_state(part.body);
+                    let axis = arm_s.rot * part.joint_axis.normalize_or_zero();
+                    let w = (hub_s.ang_vel - arm_s.ang_vel).dot(axis);
+                    let t = axis * (-s.damper_nms_rad * w);
+                    p.world.apply_torque(part.body, t);
+                    p.world.apply_torque(a.parts[arm].body, -t);
+                }
             }
             let b = &def.brakes;
             for (i, w) in a.wheels.iter().enumerate() {

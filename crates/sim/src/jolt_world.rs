@@ -71,6 +71,7 @@ enum Op {
     RemoveBody(u32),
     RemoveJoint(u32),
     SetMotor(u32, f32, f32),
+    SetSpring(u32, f32, f32, f32),
     /// Pending bodies were created at this point.
     Flush,
 }
@@ -744,6 +745,34 @@ impl PhysicsWorld for JoltWorld {
         Self::apply_motor(self.wm(), &id, target_vel, max_torque);
     }
 
+    fn set_spring(&mut self, j: JointHandle, rest: f32, stiffness: f32, damping: f32) {
+        let slot = self.joints[j.0 as usize]
+            .clone()
+            .unwrap_or_else(|| panic!("dead or unknown joint {j:?}"));
+        assert!(
+            matches!(slot.desc.kind, JointKind::Spring { .. }),
+            "joint {j:?} is not a spring"
+        );
+        self.log.push(Op::SetSpring(j.0, rest, stiffness, damping));
+        let id = slot.id.expect("joint");
+        let w = self.wm();
+        w.set_joint_limits(
+            &id,
+            JointAxis::Main,
+            jolt::JointLimits {
+                min: rest,
+                max: rest,
+            },
+        )
+        .expect("spring rest");
+        w.set_joint_limit_spring(
+            &id,
+            JointAxis::Main,
+            Spring::Stiffness { stiffness, damping },
+        )
+        .expect("spring");
+    }
+
     fn apply_force_at(&mut self, b: BodyHandle, f: Vec3, point: Vec3) {
         self.flush();
         let id = self.id(b).clone();
@@ -953,6 +982,7 @@ impl PhysicsWorld for JoltWorld {
                     fresh.remove_joint_inner(*j);
                 }
                 Op::SetMotor(j, t, m) => fresh.set_motor(JointHandle(*j), *t, *m),
+                Op::SetSpring(j, r, k, c) => fresh.set_spring(JointHandle(*j), *r, *k, *c),
                 Op::Flush => fresh.flush(),
             }
         }

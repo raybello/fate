@@ -251,6 +251,18 @@ impl Demo {
                     c.distance = 15.0;
                     c.height = 9.0;
                 }
+                if id.starts_with("test.pickup.bumps") {
+                    // Low and from the right (the kerb side), to see the wheels move.
+                    c.distance = 3.0;
+                    c.height = 1.0;
+                    c.side = 7.0;
+                }
+                if id == "test.pickup.turn_circle" {
+                    // In front and above, to see both front wheels at full lock.
+                    c.distance = -6.0;
+                    c.height = 4.0;
+                    c.side = 2.5;
+                }
                 c
             },
             focus: chase_scene.then_some(focus).flatten(),

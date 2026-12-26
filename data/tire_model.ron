@@ -21,6 +21,9 @@
     deadbeat: 0.8,
     // Pneumatic trail at zero slip, m (self-aligning torque Mz = -t_p Fy).
     pneumatic_trail_m: 0.035,
+    // Camber thrust as an equivalent slip angle (FATE-107): a wheel leaning
+    // by 1 rad pulls like a slip of 0.1 rad toward its lean, about 1% of Fz per degree.
+    camber_slip_per_rad: 0.1,
     // Punctured tyre (spec 06b §10): grip x0.4, rolling radius x0.85.
     puncture_grip: 0.4,
     puncture_radius: 0.85,

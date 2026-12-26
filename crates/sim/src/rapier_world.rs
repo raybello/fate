@@ -313,7 +313,13 @@ impl RapierWorld {
                         data.push(heights[row * cols + c]);
                     }
                 }
-                r::SharedShape::heightfield(Array2::new(rows, cols, data), *scale)
+                // Internal-edge fixing: without it, wheels rolling over the
+                // shared edges of flat triangles get small vertical kicks.
+                r::SharedShape::heightfield_with_flags(
+                    Array2::new(rows, cols, data),
+                    *scale,
+                    r::HeightFieldFlags::FIX_INTERNAL_EDGES,
+                )
             }
         }
     }
@@ -660,6 +666,13 @@ impl PhysicsWorld for RapierWorld {
         g.set_motor_model(ax, r::MotorModel::ForceBased);
         g.set_motor_velocity(ax, target_vel, MOTOR_DAMPING);
         g.set_motor_max_force(ax, max_torque);
+    }
+
+    fn set_spring(&mut self, j: JointHandle, rest: f32, stiffness: f32, damping: f32) {
+        let slot = self.joint(j).clone();
+        let g = self.generic_joint_mut(slot.j).expect("live joint");
+        g.set_motor_model(r::JointAxis::LinX, r::MotorModel::ForceBased);
+        g.set_motor_position(r::JointAxis::LinX, rest, stiffness, damping);
     }
 
     fn apply_force_at(&mut self, b: BodyHandle, f: Vec3, point: Vec3) {

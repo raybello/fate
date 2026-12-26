@@ -69,6 +69,162 @@ pub struct SteeringDef {
     /// Steering-motor torque limit with the wheel centred, N·m: low enough
     /// that the aligning torque centres the wheels, as with hands off.
     pub centred_torque_nm: f32,
+    /// Ackermann percentage (FATE-107): 0 steers both front wheels to the
+    /// same angle, 100 puts the turn centre on the rear axle line, and
+    /// negative values give anti-Ackermann.
+    #[serde(default)]
+    pub ackermann_pct: f32,
+    /// Bump steer (FATE-107): toe change of a front wheel per metre of
+    /// bump travel, rad/m. Positive steers a compressed wheel outward (toe-out).
+    #[serde(default)]
+    pub bump_steer_rad_per_m: f32,
+    /// Steering damper (FATE-107), N·m·s/rad: a torque against each front
+    /// hub's steering rate relative to its arm, which stops shimmy while the
+    /// hold eases off around centre.
+    #[serde(default)]
+    pub damper_nms_rad: f32,
+}
+
+impl SteeringDef {
+    /// Front wheel steering angles `[left, right]`, rad (positive turns
+    /// left), for a mean angle `delta` (FATE-107).
+    ///
+    /// Full Ackermann puts both wheels square to radii from one centre on the
+    /// rear axle line: `cot δo − cot δi = T / L`, with `R = L / tan δ` to the
+    /// centre line, `δi = atan(L / (R − T/2))` and `δo = atan(L / (R + T/2))`.
+    /// `ackermann_pct` blends from parallel (0) toward that (100).
+    pub fn wheel_angles(&self, delta: f32, wheelbase_m: f32, track_m: f32) -> [f32; 2] {
+        let mag = delta.abs();
+        if mag < 1e-6 || wheelbase_m <= 0.0 {
+            return [delta, delta];
+        }
+        let r = wheelbase_m / libm::tanf(mag);
+        let inner = libm::atanf(wheelbase_m / (r - 0.5 * track_m).max(1e-3));
+        let outer = libm::atanf(wheelbase_m / (r + 0.5 * track_m));
+        let p = self.ackermann_pct / 100.0;
+        let inner = mag + p * (inner - mag);
+        let outer = mag + p * (outer - mag);
+        if delta > 0.0 {
+            // Turning left: the left wheel is inside.
+            [inner, outer]
+        } else {
+            [-outer, -inner]
+        }
+    }
+}
+
+/// Static toe and camber of one axle (FATE-107).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AxleAlignmentDef {
+    /// Toe per wheel, degrees; positive is toe-in (the front of the wheel points inward).
+    pub toe_deg: f32,
+    /// Camber, degrees; negative leans the top of the wheel inward.
+    pub camber_deg: f32,
+}
+
+/// Wheel alignment (FATE-107), applied when the vehicle is assembled.
+///
+/// Toe and camber turn each wheel's spin axis. Caster and kingpin
+/// inclination tilt the steering axes (the revolute joints at the
+/// `ANCHOR_steer_*` anchors), so steering also changes camber, as on a car.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AlignmentDef {
+    /// Front axle.
+    pub front: AxleAlignmentDef,
+    /// Rear axle.
+    pub rear: AxleAlignmentDef,
+    /// Caster angle, degrees: the top of the steering axis leans rearward.
+    pub caster_deg: f32,
+    /// Kingpin inclination, degrees: the top of the steering axis leans inward.
+    pub kpi_deg: f32,
+}
+
+/// Damper and end-stop tuning of one axle's corners (FATE-107). Compression
+/// `c` is measured from the spring link's rest length (positive is bump);
+/// compression speed `v` is positive in bump and negative in rebound.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CornerSuspensionDef {
+    /// Progressive spring: the rate rises by this fraction per metre of
+    /// compression, 1/m. `F = k c (1 + p c)` for `c > 0`; 0 is linear.
+    #[serde(default)]
+    pub progressive_per_m: f32,
+    /// Bump damping below `knee_mps`, N·s/m.
+    pub bump_low_ns_m: f32,
+    /// Bump damping above `knee_mps`, N·s/m.
+    pub bump_high_ns_m: f32,
+    /// Rebound damping below `knee_mps`, N·s/m.
+    pub rebound_low_ns_m: f32,
+    /// Rebound damping above `knee_mps`, N·s/m.
+    pub rebound_high_ns_m: f32,
+    /// Damper speed where the low-speed rate gives way to the high-speed rate, m/s.
+    pub knee_mps: f32,
+    /// Compression at which the bump stop touches, m.
+    pub bump_stop_at_m: f32,
+    /// Bump-stop rate: `F = k e²` for `e` metres past touch, N/m².
+    pub bump_stop_n_m2: f32,
+    /// Extension (negative compression) at which the droop stop touches, m.
+    pub droop_at_m: f32,
+    /// Droop-stop rate: `F = −k e²` for `e` metres past touch, N/m².
+    pub droop_stop_n_m2: f32,
+}
+
+impl CornerSuspensionDef {
+    /// Spring and end-stop force at compression `c` m for a linear rate `k`
+    /// N/m, and its slope `dF/dc` (FATE-107). Positive force pushes the
+    /// spring's ends apart.
+    ///
+    /// `F = k c (1 + p c⁺) + k_b ((c − c_b)⁺)² − k_d ((−c − d)⁺)²`, where
+    /// `x⁺ = max(x, 0)`, `c_b` is `bump_stop_at_m` and `d` is `droop_at_m`.
+    pub fn spring(&self, k: f32, c: f32) -> (f32, f32) {
+        let p = self.progressive_per_m;
+        let (mut f, mut rate) = if c > 0.0 {
+            (k * c * (1.0 + p * c), k * (1.0 + 2.0 * p * c))
+        } else {
+            (k * c, k)
+        };
+        let e = c - self.bump_stop_at_m;
+        if e > 0.0 {
+            f += self.bump_stop_n_m2 * e * e;
+            rate += 2.0 * self.bump_stop_n_m2 * e;
+        }
+        let e = -c - self.droop_at_m;
+        if e > 0.0 {
+            f -= self.droop_stop_n_m2 * e * e;
+            rate += 2.0 * self.droop_stop_n_m2 * e;
+        }
+        (f, rate)
+    }
+
+    /// Damper force at compression speed `v` m/s (positive in bump), N:
+    /// the low-speed rate up to the knee, then the high-speed rate.
+    pub fn damper(&self, v: f32) -> f32 {
+        let (low, high) = if v >= 0.0 {
+            (self.bump_low_ns_m, self.bump_high_ns_m)
+        } else {
+            (self.rebound_low_ns_m, self.rebound_high_ns_m)
+        };
+        let s = v.abs();
+        let f = if s <= self.knee_mps {
+            low * s
+        } else {
+            low * self.knee_mps + high * (s - self.knee_mps)
+        };
+        f * v.signum()
+    }
+}
+
+/// Suspension feel (FATE-107): progressive springs, two-rate bump and
+/// rebound damping and progressive end stops on the spring links.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SuspensionDef {
+    /// Front corners.
+    pub front: CornerSuspensionDef,
+    /// Rear corners.
+    pub rear: CornerSuspensionDef,
 }
 
 /// Brake torques.
@@ -205,6 +361,12 @@ pub struct VehicleDef {
     /// Impact solver boost (FATE-106).
     #[serde(default)]
     pub impact_boost: Option<ImpactBoostDef>,
+    /// Wheel alignment (FATE-107).
+    #[serde(default)]
+    pub alignment: Option<AlignmentDef>,
+    /// Suspension feel (FATE-107).
+    #[serde(default)]
+    pub suspension: Option<SuspensionDef>,
 }
 
 impl VehicleDef {
@@ -221,5 +383,98 @@ impl VehicleDef {
             });
         }
         Ok(v)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn steering(pct: f32) -> SteeringDef {
+        SteeringDef {
+            max_rad: 0.6,
+            rate_rad_s: 2.5,
+            min_rad: 0.25,
+            min_at_mps: 33.3,
+            gain: 12.0,
+            integral_gain: 40.0,
+            max_torque_nm: 3000.0,
+            caster_trail_m: 0.03,
+            centred_torque_nm: 150.0,
+            ackermann_pct: pct,
+            bump_steer_rad_per_m: 0.0,
+            damper_nms_rad: 0.0,
+        }
+    }
+
+    #[test]
+    fn full_ackermann_meets_the_cot_rule() {
+        let (l, t) = (3.081, 1.297);
+        for delta in [0.05_f32, 0.3, 0.6, -0.4] {
+            let [left, right] = steering(100.0).wheel_angles(delta, l, t);
+            let (inner, outer) = if delta > 0.0 {
+                (left, right)
+            } else {
+                (-right, -left)
+            };
+            let lhs = 1.0 / outer.tan() - 1.0 / inner.tan();
+            assert!((lhs - t / l).abs() < 1e-4, "{delta}: {lhs} vs {}", t / l);
+            assert!(inner > outer);
+        }
+    }
+
+    #[test]
+    fn parallel_and_anti_ackermann() {
+        let [l, r] = steering(0.0).wheel_angles(0.4, 3.0, 1.5);
+        assert_eq!(l, r);
+        let [l, r] = steering(-50.0).wheel_angles(0.4, 3.0, 1.5);
+        // Anti-Ackermann: the outer (right) wheel steers more.
+        assert!(r > l);
+        assert_eq!(steering(100.0).wheel_angles(0.0, 3.0, 1.5), [0.0, 0.0]);
+    }
+
+    fn corner() -> CornerSuspensionDef {
+        CornerSuspensionDef {
+            progressive_per_m: 1.0,
+            bump_low_ns_m: 3000.0,
+            bump_high_ns_m: 1500.0,
+            rebound_low_ns_m: 4500.0,
+            rebound_high_ns_m: 2500.0,
+            knee_mps: 0.15,
+            bump_stop_at_m: 0.2,
+            bump_stop_n_m2: 2.5e7,
+            droop_at_m: 0.03,
+            droop_stop_n_m2: 2.5e7,
+        }
+    }
+
+    #[test]
+    fn spring_rate_is_the_slope_of_the_force() {
+        let c = corner();
+        for x in [-0.06_f32, -0.01, 0.0, 0.05, 0.12, 0.21, 0.25] {
+            let h = 1e-4;
+            let (f0, rate) = c.spring(28_000.0, x);
+            let (f1, _) = c.spring(28_000.0, x + h);
+            let (fm, _) = c.spring(28_000.0, x - h);
+            let numeric = (f1 - fm) / (2.0 * h);
+            assert!(
+                (numeric - rate).abs() / rate < 0.02,
+                "at {x}: {numeric} vs {rate} (F {f0})"
+            );
+        }
+        // Worked example: 5 cm into the bump stop adds 2.5e7 × 0.05² N.
+        let (with, _) = c.spring(28_000.0, 0.25);
+        let base = 28_000.0 * 0.25 * 1.25;
+        assert!((with - base - 62_500.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn damper_has_two_rates_each_way() {
+        let c = corner();
+        assert!((c.damper(0.1) - 300.0).abs() < 1e-3);
+        assert!((c.damper(0.35) - (450.0 + 1500.0 * 0.2)).abs() < 1e-3);
+        assert!((c.damper(-0.1) + 450.0).abs() < 1e-3);
+        assert!((c.damper(-0.35) + (675.0 + 2500.0 * 0.2)).abs() < 1e-3);
+        assert_eq!(c.damper(0.0), 0.0);
     }
 }

@@ -4,7 +4,7 @@ use std::f32::consts::FRAC_1_SQRT_2;
 
 use glam::{Quat, Vec3};
 
-use super::def::VehicleDef;
+use super::def::{MountDef, VehicleDef};
 use super::part::{AnchorDef, JointKindDef, JointTemplate, MeshRef, PartDef, PartKind, PrimShape};
 use super::{Model, PartLibrary, VehicleError, iso_inv, iso_mul};
 use crate::types::*;
@@ -47,6 +47,9 @@ pub struct AssembledPart {
     pub visual: Option<(String, String)>,
     /// The anchor this part is mounted at; `None` for the frame.
     pub anchor: Option<String>,
+    /// The mount joint's axis (its frame's X) in the parent body's frame:
+    /// the hinge of a revolute joint. `X` for the frame.
+    pub joint_axis: Vec3,
     /// Its colliders while attached.
     pub colliders: Vec<ColliderHandle>,
     /// What to draw, body-local: the visual node's mesh as a `TriMesh`, the
@@ -442,6 +445,7 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
             inertia_scale: def.inertia_scale,
             visual,
             anchor: None,
+            joint_axis: Vec3::X,
             colliders,
             render_shapes,
         });
@@ -517,6 +521,51 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
         self.joints.push(AssembledJoint { joint: j, ..rec });
         j
     }
+}
+
+/// The alignment's turn of a mount's joint frame in vehicle space (FATE-107),
+/// or `None` when the mount is not aligned:
+///
+/// - **Wheels** at a corner (`fl`, `fr`, `rl`, `rr`): toe about the vertical,
+///   then camber about the forward axis.
+/// - **Steering hinges** (revolute mounts at `ANCHOR_steer_*`): the axis
+///   tilts rearward by the caster angle and inward by the kingpin inclination.
+fn alignment_rotation(
+    def: &VehicleDef,
+    m: &MountDef,
+    child: &PartDef,
+    template: &JointTemplate,
+) -> Option<Quat> {
+    let al = def.alignment.as_ref()?;
+    let corner = m.suffix.as_str();
+    if !matches!(corner, "fl" | "fr" | "rl" | "rr") {
+        return None;
+    }
+    // +1 on the right (+X), -1 on the left.
+    let side = if corner.ends_with('r') { 1.0 } else { -1.0 };
+    if child.kind.is_wheel() {
+        let axle = if corner.starts_with('f') {
+            &al.front
+        } else {
+            &al.rear
+        };
+        // Lean: the top of the wheel toward +X. Toe-in turns a right wheel's
+        // front toward -X, which is a positive turn about +Y.
+        let lean = side * axle.camber_deg.to_radians();
+        let toe = side * axle.toe_deg.to_radians();
+        return Some(Quat::from_rotation_y(toe) * Quat::from_rotation_z(-lean));
+    }
+    if m.anchor.starts_with("ANCHOR_steer_") && matches!(template.kind, JointKindDef::Revolute(_)) {
+        // Forward is -Z, so rearward is +Z; inward is -X on the right.
+        let axis = Vec3::new(
+            -side * libm::tanf(al.kpi_deg.to_radians()),
+            1.0,
+            libm::tanf(al.caster_deg.to_radians()),
+        )
+        .normalize();
+        return Some(Quat::from_rotation_arc(Vec3::Y, axis));
+    }
+    None
 }
 
 /// Builds `def` from `lib` into `world` with its vehicle-space origin at `at`.
@@ -599,9 +648,29 @@ pub fn assemble<W: PhysicsWorld + ?Sized>(
             }
         };
         let idx = b.add_part(&m.part, pose_vs, &m.suffix, m.mirror, Some(owner), visual)?;
+        let mut frame_vs = frame_vs;
+        if let Some(r) = alignment_rotation(def, m, &child, &template) {
+            frame_vs.rot = r * frame_vs.rot;
+            if child.kind.is_wheel() {
+                // Turn the wheel with its spin axis, about the anchor, so its
+                // centre stays on the new axis.
+                let p = &mut b.parts[idx];
+                p.pose_vs = Isometry {
+                    pos: frame_vs.pos + r * (p.pose_vs.pos - frame_vs.pos),
+                    rot: r * p.pose_vs.rot,
+                };
+                let world_pose = iso_mul(&b.at, &p.pose_vs);
+                let body = p.body;
+                let mut s = b.world.body_state(body);
+                s.pos = world_pose.pos;
+                s.rot = world_pose.rot;
+                b.world.set_body_state(body, &s);
+            }
+        }
         let j = b.add_joint(owner, idx, frame_vs, frame_vs, &template, Some(idx));
         b.parts[idx].joint = Some(j);
         b.parts[idx].anchor = Some(m.anchor.clone());
+        b.parts[idx].joint_axis = b.parts[owner].pose_vs.rot.inverse() * (frame_vs.rot * Vec3::X);
     }
 
     for l in &def.links {

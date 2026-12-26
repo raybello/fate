@@ -16,10 +16,10 @@
 | 9 | `ANCHOR_battery` | `frame.ladder_pickup` | `battery.lead_acid` | Fixed | 15000 |
 | 10 | `ANCHOR_chip` | `frame.ladder_pickup` | `chip.core` | Fixed | 15000 |
 | 11 | `ANCHOR_susp_fl` | `frame.ladder_pickup` | `arm.trailing_front` | Revolute, -0.35 to 0.35 rad | — |
-| 12 | `ANCHOR_steer_fl` | `arm.trailing_front` | `hub.knuckle` | Revolute, -0.6 to 0.6 rad, motor | — |
+| 12 | `ANCHOR_steer_fl` | `arm.trailing_front` | `hub.knuckle` | Revolute, -0.75 to 0.75 rad, motor | — |
 | 13 | `ANCHOR_wheel_fl` | `hub.knuckle` | `tire.all_terrain` | Revolute, free, motor | — |
 | 14 | `ANCHOR_susp_fr` | `frame.ladder_pickup` | `arm.trailing_front` | Revolute, -0.35 to 0.35 rad | — |
-| 15 | `ANCHOR_steer_fr` | `arm.trailing_front` | `hub.knuckle` | Revolute, -0.6 to 0.6 rad, motor | — |
+| 15 | `ANCHOR_steer_fr` | `arm.trailing_front` | `hub.knuckle` | Revolute, -0.75 to 0.75 rad, motor | — |
 | 16 | `ANCHOR_wheel_fr` | `hub.knuckle` | `tire.all_terrain` | Revolute, free, motor | — |
 | 17 | `ANCHOR_susp_rl` | `frame.ladder_pickup` | `arm.trailing_rear` | Revolute, -0.35 to 0.35 rad | — |
 | 18 | `ANCHOR_hub_rl` | `arm.trailing_rear` | `hub.knuckle` | Fixed | — |
@@ -29,20 +29,26 @@
 | 22 | `ANCHOR_wheel_rr` | `hub.knuckle` | `tire.all_terrain` | Revolute, free, motor | — |
 | 23 | `ANCHOR_bed` | `frame.ladder_pickup` | `bed.pickup_std` | Fixed | 10000 |
 | 24 | `ANCHOR_mount_bed` | `bed.pickup_std` | `mount.heavy_bed` | Fixed | 10000 |
-| L1 | `ANCHOR_spring_fl` ↔ `ANCHOR_hub_fl` | | link | Spring, rest 0.45 m, k 45000 N/m, c 4500 N·s/m | — |
-| L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.45 m, k 45000 N/m, c 4500 N·s/m | — |
-| L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.45 m, k 45000 N/m, c 4500 N·s/m | — |
-| L4 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.45 m, k 45000 N/m, c 4500 N·s/m | — |
+| L1 | `ANCHOR_spring_fl` ↔ `ANCHOR_hub_fl` | | link | Spring, rest 0.5705 m, k 28000 N/m, c 3000 N·s/m | — |
+| L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.5705 m, k 28000 N/m, c 3000 N·s/m | — |
+| L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.5418 m, k 22000 N/m, c 2000 N·s/m | — |
+| L4 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.5418 m, k 22000 N/m, c 2000 N·s/m | — |
 
 | Tuning | Value |
 | --- | --- |
 | Steering lock, stopped / at 120 km/h | 0.6 / 0.25 rad |
 | Steering rate | 2.5 rad/s |
 | Steering hold: P, I, torque | 12 1/s, 40 1/s², 3000 N·m |
-| Caster trail, centred hold torque | 0.03 m, 150 N·m |
+| Caster trail, centred hold torque | 0.13 m, 150 N·m |
+| Ackermann, bump steer, steering damper | 100%, 0.02 rad/m, 200 N·m·s/rad |
 | Brake / handbrake torque per wheel | 1500 / 2500 N·m |
-| Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 8000 N·m/rad |
-| Anti-roll bar `ANCHOR_susp_rl` ↔ `ANCHOR_susp_rr` | 5000 N·m/rad |
+| Toe-in, camber: front / rear | 0.1°, -0.5° / 0.15°, 0° |
+| Caster, kingpin inclination | 8°, 6° |
+| Damper front: bump low / high, rebound low / high, knee | 3000 / 1500, 4500 / 2500 N·s/m, 0.15 m/s |
+| Spring and stops front: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.256 m / 25000000 N/m², 0.024 m / 25000000 N/m² |
+| Damper rear: bump low / high, rebound low / high, knee | 2000 / 1000, 3000 / 1700 N·s/m, 0.15 m/s |
+| Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.227 m / 25000000 N/m², 0.053 m / 25000000 N/m² |
+| Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 3000 N·m/rad |
 | Differentials: front, rear, centre | `diff.open`, `diff.lsd`, `diff.open` |
 | Drag: C_d·A, rolling, air density | 1.45 m², 0.015, 1.2 kg/m³ |
 | Impact solver boost: trigger impulse, Δv, look-ahead | 1500 N·s, 3 m/s, 0.3 s above 8 m/s |
@@ -60,9 +66,9 @@
     {"kind": "Bed", "kg": 90},
     {"kind": "CoreChip", "kg": 12},
     {"kind": "Engine", "kg": 220},
-    {"kind": "Frame", "kg": 528},
+    {"kind": "Frame", "kg": 672},
     {"kind": "Panel", "kg": 150},
-    {"kind": "Suspension", "kg": 280},
+    {"kind": "Suspension", "kg": 136},
     {"kind": "Tire", "kg": 88},
     {"kind": "Transmission", "kg": 80},
     {"kind": "WeaponMount", "kg": 30}

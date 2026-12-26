@@ -5,11 +5,11 @@
     id: "arm.trailing_front",
     kind: Suspension,
     mesh: "prim:none",
-    mass: 40.0,
+    mass: 20.0,
     inertia_scale: 4.0,
     health: 800.0,
     anchors: [
-        (name: "ANCHOR_steer_{s}", joint: Some((kind: Revolute(Some((-0.6, 0.6))), motor: true)), pos: (0.0, 0.0, -0.25), axis: (0.0, 1.0, 0.0)),
+        (name: "ANCHOR_steer_{s}", joint: Some((kind: Revolute(Some((-0.75, 0.75))), motor: true)), pos: (0.0, 0.0, -0.25), axis: (0.0, 1.0, 0.0)),
         (name: "ANCHOR_hub_{s}", pos: (0.0, 0.0, -0.25)),
     ],
     attach: (0.0, 0.0, 0.25),

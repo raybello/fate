@@ -50,7 +50,16 @@
       - *Crash:* panels break by an impact rule (a frame contact over
         3,000 N·s breaks panels within 1.6 m) until FATE-31's damage model.
         Panel joints keep 6,000 N·s.
-      - *Arms and hubs* are 40 kg and 30 kg (FATE-101 mass conditioning).
+      - *Arms and hubs* are 20 kg and 14 kg: FATE-101 conditioning set 40 kg
+        and 30 kg, and FATE-107 lightened them to keep the wheels on the ground
+        over bumps.
+    - **FATE-107:** Ackermann steering, wheel alignment (toe, camber, caster,
+      kingpin inclination), bump steer, a steering damper, progressive springs
+      with a ride preload, two-rate bump and rebound damping, and bump and
+      droop stops. The bump-course contact bar is 95%, except the kerb-side
+      wheels on the 90 km/h kerb strike, which need 93% (rigid sphere tyres;
+      tyre compliance is a FATE-109 follow-up). See
+      [the sim architecture](../architecture/sim.md#steering-geometry-fate-107).
       - See [Tuning vehicles](../guides/tuning-vehicles.md).
     - **§4 (FATE-25):** the tyre model runs once per tick with dead-beat
       limits, because forces last a whole tick in `PhysicsWorld`. Load comes

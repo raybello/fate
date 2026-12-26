@@ -17,6 +17,8 @@
 //! | `test.tire.mud_hill_street` | Street tyres up the same slope |
 //! | `test.tire.parked` | Brakes on, parked on a 20° asphalt slope for 62 s |
 //! | `test.pickup.accel` | Stock drivetrain, full throttle on a 3 km road (FATE-24) |
+//! | `test.pickup.turn_circle` | Full lock left at 2.5 m/s on asphalt (FATE-107) |
+//! | `test.pickup.bumps_30`, `_60`, `_90` | The bump course at 30, 60 and 90 km/h (FATE-107) |
 //!
 //! Since the drivetrain (FATE-24), throttle no longer caps speed, so the
 //! slalom, crash and skidpad hold their target speed with a [`SpeedGovernor`]:
@@ -24,7 +26,7 @@
 
 use bevy_ecs::prelude::*;
 use fate_core::{App, InputFrame, Quat, Tick, Vec3};
-use fate_sim::vehicle::Surface;
+use fate_sim::vehicle::{Surface, VehicleDef};
 use fate_sim::{
     BodyDesc, BodyHandle, BodyKind, ColliderDesc, CollisionGroups, Isometry, PhysicsWorld, Shape,
     groups,
@@ -53,6 +55,24 @@ const TILT_25: Quat = Quat::from_xyzw(0.216_439_6, 0.0, 0.0, 0.976_296);
 /// Rotation about X by 20°, exact constants.
 const TILT_20: Quat = Quat::from_xyzw(0.173_648_18, 0.0, 0.0, 0.984_807_7);
 
+/// Turn-circle test speed, m/s.
+pub const TURN_SPEED: f32 = 2.5;
+/// Bump course: distance from the start to the speed hump, m. The pickup
+/// drives toward −Z, so a distance `d` is at `z = −d`.
+pub const HUMP_AT: f32 = 250.0;
+/// Speed hump length and height, m.
+pub const HUMP: (f32, f32) = (1.2, 0.06);
+/// Kerb under the right wheels: from, to (distance, m) and height, m.
+pub const KERB: (f32, f32, f32) = (320.0, 330.0, 0.10);
+/// Washboard: from, to (distance, m), wavelength and amplitude, m.
+pub const WASHBOARD: (f32, f32, f32, f32) = (400.0, 440.0, 0.75, 0.015);
+/// Potholes (left wheels, then right): start distances, m.
+pub const POTHOLES: [f32; 2] = [520.0, 560.0];
+/// Pothole length and depth, m.
+pub const POTHOLE: (f32, f32) = (0.8, 0.06);
+/// Bump course end: the last feature is behind by here, m.
+pub const COURSE_END: f32 = 640.0;
+
 /// Skidpad steering input.
 const STEER: f32 = 0.5;
 
@@ -79,6 +99,26 @@ pub enum PickupTestKind {
     Parked,
     /// `test.pickup.accel`.
     Accel,
+    /// `test.pickup.turn_circle`.
+    TurnCircle,
+    /// `test.pickup.bumps_30`.
+    Bumps30,
+    /// `test.pickup.bumps_60`.
+    Bumps60,
+    /// `test.pickup.bumps_90`.
+    Bumps90,
+}
+
+impl PickupTestKind {
+    /// Bump-course speed, m/s, for the bump-course tests.
+    pub fn bump_speed(self) -> Option<f32> {
+        match self {
+            PickupTestKind::Bumps30 => Some(30.0 / 3.6),
+            PickupTestKind::Bumps60 => Some(60.0 / 3.6),
+            PickupTestKind::Bumps90 => Some(90.0 / 3.6),
+            _ => None,
+        }
+    }
 }
 
 /// A scenario's target speed: the throttle is cut back above it.
@@ -93,7 +133,8 @@ impl SpeedGovernor {
             PickupTestKind::Crash => Some(KMH_80 + 0.5),
             // Rising from 6 to 30 m/s over 60 s.
             PickupTestKind::Skidpad => Some(6.0 + 24.0 * tick.saturating_sub(30) as f32 / 3570.0),
-            _ => None,
+            PickupTestKind::TurnCircle => Some(TURN_SPEED),
+            k => k.bump_speed(),
         }
     }
 }
@@ -112,6 +153,20 @@ fn govern(
     let speed = p.world.body_state(entry.assembly.root).lin_vel.length();
     if let Ok(mut c) = q.get_mut(entry.entity) {
         c.throttle = c.throttle.min(((target - speed) * 0.5).clamp(0.0, 1.0));
+        // On the bump course, keep to the middle of the road: a lateral
+        // position controller (ωn 0.8 rad/s, ζ 0.8) turned into a
+        // steering angle with δ = −a L / v² (a toward −X, the left, needs a
+        // positive, leftward, angle).
+        if gov.0.bump_speed().is_some()
+            && let Some(ctrl) = &entry.controller
+        {
+            let s = p.world.body_state(entry.assembly.root);
+            let a = -0.64 * s.pos.x - 1.28 * s.lin_vel.x;
+            let delta = -a * entry.steer_geometry.0 / (speed.max(3.0) * speed.max(3.0));
+            // Positive steer input turns right, which is a negative angle.
+            let lock = vehicle::steer_limit(&ctrl.steering, speed);
+            c.steer = (-delta / lock).clamp(-0.3, 0.3);
+        }
     }
 }
 
@@ -128,6 +183,31 @@ pub struct PickupProbe {
     pub joint_error: Vec<f32>,
     /// Parts attached each tick.
     pub attached: Vec<u32>,
+    /// Each wheel each tick (fl, fr, rl, rr) (FATE-107).
+    pub wheels: Vec<[WheelSample; 4]>,
+    /// Frame roll each tick, rad (positive: right side down).
+    pub roll: Vec<f32>,
+    /// Frame pitch each tick, rad (positive: nose up).
+    pub pitch: Vec<f32>,
+    /// Mean front steering command each tick, rad (positive: left).
+    pub steer: Vec<f32>,
+}
+
+/// One wheel on one tick, for the FATE-107 tests.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct WheelSample {
+    /// The tyre touches the ground.
+    pub contact: bool,
+    /// tan of the slip angle.
+    pub tan_alpha: f32,
+    /// Normal load, N.
+    pub fz: f32,
+    /// Lateral force, N.
+    pub fy: f32,
+    /// Lean against the ground, rad.
+    pub lean: f32,
+    /// Suspension on this tick.
+    pub susp: vehicle::SuspensionTelemetry,
 }
 
 impl PickupProbe {
@@ -141,13 +221,39 @@ impl PickupProbe {
     }
 }
 
-fn record(p: Res<Physics>, v: Res<Vehicles>, mut probe: ResMut<PickupProbe>) {
+fn record(
+    p: Res<Physics>,
+    v: Res<Vehicles>,
+    mut probe: ResMut<PickupProbe>,
+    q: Query<&vehicle::ControlState>,
+) {
     let Some(entry) = v.0.first() else { return };
+    let mut w = [WheelSample::default(); 4];
+    for (i, s) in w.iter_mut().enumerate() {
+        let t = &entry.tires[i].telemetry;
+        *s = WheelSample {
+            contact: t.contact,
+            tan_alpha: t.tan_alpha,
+            fz: t.fz,
+            fy: t.fy,
+            lean: t.lean,
+            susp: entry.susp[i],
+        };
+    }
+    probe.wheels.push(w);
+    probe
+        .steer
+        .push(q.get(entry.entity).map_or(0.0, |c| c.steer_cmd));
     let a = &entry.assembly;
     let s = p.world.body_state(a.root);
     probe.pos.push(s.pos);
     probe.vel.push(s.lin_vel);
     probe.yaw_rate.push((s.rot.inverse() * s.ang_vel).y);
+    // Roll and pitch from the frame's right and forward axes.
+    let right = s.rot * Vec3::X;
+    let fwd = s.rot * Vec3::NEG_Z;
+    probe.roll.push(libm::asinf((-right.y).clamp(-1.0, 1.0)));
+    probe.pitch.push(libm::asinf(fwd.y.clamp(-1.0, 1.0)));
     probe.joint_error.push(a.joint_error(&p.world));
     probe
         .attached
@@ -183,6 +289,126 @@ fn fixed_box(app: &mut App, half: Vec3, pos: Vec3, rot: Quat, surface: Surface) 
     body
 }
 
+/// Height of the bump course at `x` (right) and distance `d` along the road, m.
+pub fn course_height(x: f32, d: f32) -> f32 {
+    use std::f32::consts::TAU;
+    let mut h = 0.0;
+    if (HUMP_AT..HUMP_AT + HUMP.0).contains(&d) {
+        h += HUMP.1 * 0.5 * (1.0 - libm::cosf(TAU * (d - HUMP_AT) / HUMP.0));
+    }
+    if (KERB.0..KERB.1).contains(&d) && x >= 0.45 {
+        h += KERB.2;
+    }
+    if (WASHBOARD.0..WASHBOARD.1).contains(&d) {
+        h += WASHBOARD.3 * libm::sinf(TAU * (d - WASHBOARD.0) / WASHBOARD.2);
+    }
+    for (k, &at) in POTHOLES.iter().enumerate() {
+        let side = if k == 0 {
+            x < -0.3 && x > -1.5
+        } else {
+            x > 0.3 && x < 1.5
+        };
+        if side && (at..at + POTHOLE.0).contains(&d) {
+            h -= POTHOLE.1 * 0.5 * (1.0 - libm::cosf(TAU * (d - at) / POTHOLE.0));
+        }
+    }
+    h
+}
+
+/// The bump course: a 12 m asphalt heightfield road from 20 m behind the
+/// start to 900 m ahead, 0.1 m between rows, on a flat box 0.3 m lower.
+fn bump_course(app: &mut App) {
+    let (width, back, ahead) = (12.0_f32, 20.0_f32, 900.0_f32);
+    let len = back + ahead;
+    let rows = (len / 0.1).round() as u32 + 1;
+    let cols = (width / 0.25).round() as u32 + 1; // 0.25 m between columns
+    let mut heights = Vec::with_capacity((rows * cols) as usize);
+    for r in 0..rows {
+        // Row 0 is at local z = −len/2, the far end (distance `ahead`).
+        let z = -ahead + len * r as f32 / (rows - 1) as f32;
+        for c in 0..cols {
+            let x = -0.5 * width + width * c as f32 / (cols - 1) as f32;
+            heights.push(course_height(x, -z));
+        }
+    }
+    let shape = Shape::HeightField {
+        rows,
+        cols,
+        heights,
+        scale: Vec3::new(width, 1.0, len),
+    };
+    let body = {
+        let mut p = app.world.resource_mut::<Physics>();
+        let g = p.world.add_body(&BodyDesc {
+            kind: BodyKind::Fixed,
+            pos: Vec3::new(0.0, 0.0, 0.5 * (back - ahead)),
+            ..Default::default()
+        });
+        let mut c = ColliderDesc::new(shape.clone());
+        c.friction = 1.0;
+        c.groups = CollisionGroups::new(groups::TERRAIN, groups::ALL);
+        p.world.add_collider(g, &c);
+        g
+    };
+    app.world
+        .resource_mut::<GroundSurfaces>()
+        .by_body
+        .insert(body, Surface::Asphalt);
+    // Render-only mesh (clients draw no heightfields): fine rows around the
+    // features, 10 m rows between them.
+    let fine = [
+        (HUMP_AT, HUMP_AT + HUMP.0),
+        (KERB.0, KERB.1),
+        (WASHBOARD.0, WASHBOARD.1),
+        (POTHOLES[0], POTHOLES[0] + POTHOLE.0),
+        (POTHOLES[1], POTHOLES[1] + POTHOLE.0),
+    ];
+    let mut ds = Vec::new();
+    let mut d = -back;
+    while d <= ahead {
+        ds.push(d);
+        let near = fine.iter().any(|&(a, b)| d >= a - 0.5 && d < b + 0.5);
+        let step = if near { 0.1 } else { 10.0 };
+        // Land exactly on the start of the next fine stretch.
+        let next = fine
+            .iter()
+            .map(|&(a, _)| a - 0.5)
+            .filter(|&a| a > d + 1e-3)
+            .fold(f32::MAX, f32::min);
+        d = (d + step).min(next);
+    }
+    let origin_z = 0.5 * (back - ahead);
+    let mut verts = Vec::with_capacity(ds.len() * cols as usize);
+    for &d in &ds {
+        for c in 0..cols {
+            let x = -0.5 * width + width * c as f32 / (cols - 1) as f32;
+            verts.push(Vec3::new(x, course_height(x, d), -d - origin_z));
+        }
+    }
+    let mut idx = Vec::new();
+    for r in 0..ds.len() as u32 - 1 {
+        for c in 0..cols - 1 {
+            let (a, b) = (r * cols + c, (r + 1) * cols + c);
+            idx.push([a, b, a + 1]);
+            idx.push([a + 1, b, b + 1]);
+        }
+    }
+    let _ = shape;
+    let _ = physics::track(
+        app,
+        body,
+        BodyKind::Fixed,
+        vec![(Shape::TriMesh { verts, idx }, Isometry::IDENTITY)],
+    );
+    let _ = fixed_box(
+        app,
+        Vec3::new(100.0, 0.5, 700.0),
+        Vec3::new(0.0, -0.8, -650.0),
+        Quat::IDENTITY,
+        Surface::Asphalt,
+    );
+}
+
 /// Triangle wave in [−1, 1] with period `period` ticks, exact in integers.
 fn triangle(t: u32, period: u32) -> f32 {
     let q = period / 4;
@@ -212,9 +438,14 @@ impl PickupTest {
         }
     }
 
-    fn spawn(&self, app: &mut App, lib: Option<fate_sim::vehicle::PartLibrary>) {
+    fn spawn(
+        &self,
+        app: &mut App,
+        lib: Option<fate_sim::vehicle::PartLibrary>,
+        def: Option<VehicleDef>,
+    ) {
         let lib = lib.unwrap_or_else(|| content::library().expect("embedded part data"));
-        let mut def = content::vehicle(PICKUP).expect("embedded vehicle");
+        let mut def = def.unwrap_or_else(|| content::vehicle(PICKUP).expect("embedded vehicle"));
         if let Some(t) = self.tire() {
             for m in def
                 .mounts
@@ -241,8 +472,20 @@ impl PickupTest {
     pub fn build_with_library(
         &mut self,
         app: &mut App,
+        seed: u64,
+        lib: Option<fate_sim::vehicle::PartLibrary>,
+    ) {
+        self.build_with(app, seed, lib, None);
+    }
+
+    /// Builds the scenario with `lib` and the vehicle `def` instead of the
+    /// embedded ones, so tests can sweep vehicle tuning (FATE-107).
+    pub fn build_with(
+        &mut self,
+        app: &mut App,
         _seed: u64,
         lib: Option<fate_sim::vehicle::PartLibrary>,
+        def: Option<VehicleDef>,
     ) {
         physics::install(app);
         vehicle::install(app);
@@ -285,6 +528,9 @@ impl PickupTest {
                     Surface::Asphalt,
                 );
             }
+            PickupTestKind::Bumps30 | PickupTestKind::Bumps60 | PickupTestKind::Bumps90 => {
+                bump_course(app);
+            }
             _ => {
                 let _ = fixed_box(
                     app,
@@ -304,7 +550,7 @@ impl PickupTest {
                 Surface::Asphalt,
             );
         }
-        self.spawn(app, lib);
+        self.spawn(app, lib, def);
         app.world.insert_resource(SpeedGovernor(self.0));
         app.fixed.add_systems(
             govern
@@ -331,6 +577,10 @@ impl Scenario for PickupTest {
             PickupTestKind::MudHillStreet => "test.tire.mud_hill_street",
             PickupTestKind::Parked => "test.tire.parked",
             PickupTestKind::Accel => "test.pickup.accel",
+            PickupTestKind::TurnCircle => "test.pickup.turn_circle",
+            PickupTestKind::Bumps30 => "test.pickup.bumps_30",
+            PickupTestKind::Bumps60 => "test.pickup.bumps_60",
+            PickupTestKind::Bumps90 => "test.pickup.bumps_90",
         }
     }
     fn description(&self) -> &'static str {
@@ -355,6 +605,18 @@ impl Scenario for PickupTest {
             PickupTestKind::Accel => {
                 "stock drivetrain: full throttle, 0-100 km/h and top speed (06b §3)"
             }
+            PickupTestKind::TurnCircle => {
+                "full lock left at 2.5 m/s: Ackermann and slip (FATE-107)"
+            }
+            PickupTestKind::Bumps30 => {
+                "bump course at 30 km/h: hump, kerb, washboard, potholes (FATE-107)"
+            }
+            PickupTestKind::Bumps60 => {
+                "bump course at 60 km/h: hump, kerb, washboard, potholes (FATE-107)"
+            }
+            PickupTestKind::Bumps90 => {
+                "bump course at 90 km/h: hump, kerb, washboard, potholes (FATE-107)"
+            }
         }
     }
     fn default_ticks(&self) -> u32 {
@@ -368,6 +630,11 @@ impl Scenario for PickupTest {
             PickupTestKind::MudHillMud | PickupTestKind::MudHillStreet => 1500,
             PickupTestKind::Parked => 3720,
             PickupTestKind::Accel => 4200,
+            PickupTestKind::TurnCircle => 1500,
+            // Long enough to pass the course end at the target speed.
+            PickupTestKind::Bumps30 => 5400,
+            PickupTestKind::Bumps60 => 3000,
+            PickupTestKind::Bumps90 => 2400,
         }
     }
     fn build(&mut self, app: &mut App, seed: u64) {
@@ -376,6 +643,19 @@ impl Scenario for PickupTest {
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
         let t = tick.0;
         let f = match self.0 {
+            // Full lock left after 1 s; the governor holds 2.5 m/s.
+            PickupTestKind::TurnCircle => InputFrame {
+                throttle: if t >= 30 { InputFrame::axis(1.0) } else { 0 },
+                steer: if t >= 60 { InputFrame::axis(-1.0) } else { 0 },
+                ..Default::default()
+            },
+            // Full throttle; the governor holds the speed and keeps the lane.
+            PickupTestKind::Bumps30 | PickupTestKind::Bumps60 | PickupTestKind::Bumps90 => {
+                InputFrame {
+                    throttle: if t >= 30 { InputFrame::axis(1.0) } else { 0 },
+                    ..Default::default()
+                }
+            }
             PickupTestKind::Straight | PickupTestKind::Accel => InputFrame {
                 throttle: if t >= 30 { InputFrame::axis(1.0) } else { 0 },
                 ..Default::default()
