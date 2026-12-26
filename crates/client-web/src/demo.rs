@@ -39,6 +39,8 @@ pub struct Demo {
     focus: Option<Entity>,
     scenario: String,
     frame_ms: f64,
+    /// Static meshes drawn at the origin: the terrain of `terrain.*` scenes.
+    statics: Vec<(MeshId, MaterialId)>,
 }
 
 const PAINT: [[f32; 3]; 6] = [
@@ -53,6 +55,9 @@ const PAINT: [[f32; 3]; 6] = [
 impl Demo {
     /// Builds scenario `id` with `seed` and uploads its meshes to `r`.
     pub fn new(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
+        if id.starts_with("terrain.") {
+            return Self::terrain(r, id, seed);
+        }
         let scenario = scenarios::make(id).ok_or_else(|| {
             let known: Vec<_> = scenarios::registry().iter().map(|s| s.0).collect();
             format!("unknown scene {id:?}; known: {}", known.join(", "))
@@ -123,6 +128,94 @@ impl Demo {
             focus: chase_scene.then_some(focus).flatten(),
             scenario: id.to_string(),
             frame_ms: 16.7,
+            statics: Vec::new(),
+        })
+    }
+
+    /// A terrain-only scene (FATE-26): the test terrain around the origin
+    /// with a few edits, meshed by the debug preview.
+    fn terrain(r: &mut Renderer, id: &str, seed: u64) -> Result<Self, String> {
+        use fate_core::{IVec3, Vec3, WorldPos};
+        use fate_world::source::TestTerrain;
+        use fate_world::voxel::I64Vec3;
+        use fate_world::{
+            ChunkCoord, ChunkSource, Edit, EditOp, Material, MaterialTable, WorldData,
+        };
+        let orbit = match id {
+            "terrain.test" => OrbitCamera {
+                target: Vec3::new(4.0, 0.0, 14.0),
+                yaw: 0.75,
+                pitch: 0.42,
+                distance: 75.0,
+            },
+            // Close on the crater, the trench and the rock pile.
+            "terrain.crater" => OrbitCamera {
+                target: Vec3::new(-2.0, 0.0, 14.0),
+                yaw: 0.35,
+                pitch: 0.55,
+                distance: 32.0,
+            },
+            _ => {
+                return Err(format!(
+                    "unknown scene {id:?}; terrain scenes: terrain.test, terrain.crater"
+                ));
+            }
+        };
+        let t = TestTerrain::new(seed);
+        let mut world = WorldData::new(seed, Box::new(t));
+        for z in -6..6 {
+            for x in -6..6 {
+                let (lo, hi) = t.surface_layers(x, z, 0);
+                for y in lo..=hi {
+                    world.load(ChunkCoord::new(x, y, z));
+                }
+            }
+        }
+        let at = |x: f32, z: f32, dy: f32| {
+            WorldPos::new(I64Vec3::ZERO, Vec3::new(x, t.height(x, z) + dy, z))
+        };
+        // A crater, a trench of shovel digs, and a rock pile.
+        world.apply(&Edit::sphere(
+            at(-18.0, 10.0, 0.5),
+            5.0,
+            EditOp::Remove,
+            Material::Air,
+        ));
+        for k in 0..14 {
+            let x = 6.0 + k as f32 * 1.2;
+            world.apply(&Edit::sphere(
+                at(x, 14.0, 0.0),
+                1.0,
+                EditOp::Remove,
+                Material::Air,
+            ));
+        }
+        world.apply(&Edit::sphere(
+            at(-6.0, 22.0, 0.0),
+            3.0,
+            EditOp::Add,
+            Material::Rock,
+        ));
+        let table = MaterialTable::builtin();
+        r.lighting.fog_density = 0.0015;
+        let mut statics = Vec::new();
+        for (mat, mesh) in fate_world::preview::lod0_meshes(&world, IVec3::ZERO) {
+            let rgb = table.get(mat).map_or((1.0, 0.0, 1.0), |p| p.colour);
+            let m = r.upload_material(&MaterialDesc {
+                roughness: 0.9,
+                ..MaterialDesc::solid([rgb.0, rgb.1, rgb.2])
+            });
+            statics.push((r.upload_mesh(&mesh), m));
+        }
+        Ok(Self {
+            app: App::new(),
+            orbit,
+            mode: CameraMode::Orbit,
+            chase: ChaseCamera::default(),
+            focus: None,
+            scenario: id.to_string(),
+            frame_ms: 16.7,
+            statics,
         })
     }
 
@@ -176,6 +269,9 @@ impl Demo {
             for (mesh, mat, local) in &vis.0 {
                 f.draw(*mesh, *mat, body * *local);
             }
+        }
+        for (mesh, mat) in &self.statics {
+            f.draw(*mesh, *mat, Mat4::IDENTITY);
         }
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms

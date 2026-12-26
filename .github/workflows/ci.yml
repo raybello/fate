@@ -75,6 +75,10 @@ jobs:
         env:
           CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
         run: cargo test -p fate-core --target wasm32-unknown-unknown --test cross_platform
+      - name: fate-world terrain hashes in Node (wasm32)
+        env:
+          CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER: wasm-bindgen-test-runner
+        run: cargo test -p fate-world --release --target wasm32-unknown-unknown --test cross_platform
       - name: wasm-bindgen
         run: |
           wasm-bindgen --target web --no-typescript --out-dir dist/web \

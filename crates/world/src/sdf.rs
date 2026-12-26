@@ -91,7 +91,7 @@ fn hash3(x: i32, y: i32, z: i32, seed: u32) -> f32 {
 }
 
 /// Smooth value noise in [-1, 1].
-fn value_noise(p: Vec3, seed: u32) -> f32 {
+pub(crate) fn value_noise(p: Vec3, seed: u32) -> f32 {
     let i = p.floor();
     let f = p - i;
     let u = f * f * (Vec3::splat(3.0) - 2.0 * f);

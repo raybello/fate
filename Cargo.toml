@@ -58,6 +58,9 @@ serde_json = "1"
 toml = "1"
 bincode = { version = "2", features = ["serde"] }
 zstd = "0.14"
+# Pure-Rust zstd for chunk saves (FATE-26): builds on wasm32 with no C toolchain.
+ruzstd = "0.9"
+smallvec = "1"
 libm = "0.2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 

@@ -1,0 +1,721 @@
+//! [`WorldData`]: the loaded chunks, the edit log and the chunk event stream
+//! (FATE-26, spec 06b §5).
+//!
+//! A world is a seed, a [`ChunkSource`] that turns the seed into terrain, and
+//! the ordered edit list. Loading a chunk generates it and replays every edit
+//! that overlaps it, so a chunk that is evicted and reloaded comes back
+//! bit-identical, and so do the shared apron samples in both of its
+//! neighbours: every sample position is computed from integer sample indices,
+//! never from a chunk's float origin.
+
+use std::collections::BTreeMap;
+
+use fate_core::{Vec3, WorldPos};
+use smallvec::SmallVec;
+
+use crate::edit::{Edit, EditOp};
+use crate::materials::MaterialTable;
+use crate::voxel::{CHUNK, Chunk, ChunkCoord, I64Vec3, Material, dequantise, index, quantise};
+
+/// Produces base terrain for a chunk. Must be a pure function of the source's
+/// seed and the coordinate, identical on every platform.
+pub trait ChunkSource: Send + Sync {
+    /// The chunk at `coord`, before edits.
+    fn chunk(&self, coord: ChunkCoord) -> Chunk;
+
+    /// The chunk layers (y range, inclusive, in chunks of `lod`) that may hold
+    /// the surface in the column of LOD `lod` chunks at `(x, z)`. The
+    /// residency manager loads only these layers.
+    fn surface_layers(&self, x: i64, z: i64, lod: u8) -> (i64, i64);
+}
+
+/// A change to the set of loaded chunks or their contents.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ChunkEvent {
+    /// The chunk was generated (with edits replayed) and is now resident.
+    Loaded(ChunkCoord),
+    /// An edit changed the chunk or a neighbour its mesh reads: remesh it.
+    Dirty(ChunkCoord),
+    /// The chunk was dropped from memory.
+    Evicted(ChunkCoord),
+}
+
+/// The dirty set returned by [`WorldData::apply`].
+pub type DirtySet = SmallVec<[ChunkCoord; 8]>;
+
+/// Loaded terrain plus the edit log.
+pub struct WorldData {
+    /// World seed.
+    pub seed: u64,
+    chunks: BTreeMap<ChunkCoord, Chunk>,
+    /// Every edit applied so far, in order.
+    pub edits: Vec<Edit>,
+    source: Box<dyn ChunkSource>,
+    events: Vec<ChunkEvent>,
+}
+
+impl std::fmt::Debug for WorldData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorldData")
+            .field("seed", &self.seed)
+            .field("chunks", &self.chunks.len())
+            .field("edits", &self.edits.len())
+            .finish()
+    }
+}
+
+/// The absolute sample index of sample `(x, y, z)` of chunk `c`, in samples of
+/// `c`'s LOD. Shared apron samples get the same index from both chunks.
+#[inline]
+pub fn sample_index(c: ChunkCoord, x: usize, y: usize, z: usize) -> I64Vec3 {
+    c.xyz() * CHUNK as i64 + I64Vec3::new(x as i64, y as i64, z as i64)
+}
+
+/// The edit position split into a whole number of samples at `lod` and a
+/// metre offset, so brush maths uses small, chunk-independent numbers.
+fn edit_anchor(e: &Edit, lod: u8) -> I64Vec3 {
+    // CHUNK >> lod samples per LOD 0 chunk; exact for lod <= 5.
+    e.pos.chunk * (CHUNK as i64 >> lod)
+}
+
+/// Sub-samples per cell edge when [`WorldData::mined_yield`] integrates the
+/// removed volume: 4³ points per cell, each solid before and inside the brush.
+const YIELD_SUB: usize = 4;
+
+/// Trilinear interpolation of the eight cell corners `d` (bit 0 = x, bit 1 =
+/// y, bit 2 = z) at fraction `f` of the cell.
+#[inline]
+fn trilinear(d: &[f32; 8], f: Vec3) -> f32 {
+    let x00 = d[0] + (d[1] - d[0]) * f.x;
+    let x10 = d[2] + (d[3] - d[2]) * f.x;
+    let x01 = d[4] + (d[5] - d[4]) * f.x;
+    let x11 = d[6] + (d[7] - d[6]) * f.x;
+    let y0 = x00 + (x10 - x00) * f.y;
+    let y1 = x01 + (x11 - x01) * f.y;
+    y0 + (y1 - y0) * f.z
+}
+
+/// The sample range `[lo, hi]` of chunk `c` that an edit can touch, or `None`.
+/// `pad` widens it by whole samples.
+fn touched_range(c: ChunkCoord, e: &Edit, pad: f32, max: i64) -> Option<([usize; 3], [usize; 3])> {
+    let h = c.voxel();
+    let centre = (edit_anchor(e, c.lod) - c.xyz() * CHUNK as i64).as_vec3() + e.pos.local / h;
+    let ext = e.half_extent() / h + Vec3::splat(2.0 + pad);
+    let lo = (centre - ext).floor();
+    let hi = (centre + ext).ceil();
+    let mut a = [0usize; 3];
+    let mut b = [0usize; 3];
+    for k in 0..3 {
+        let l = (lo[k] as i64).max(0);
+        let u = (hi[k] as i64).min(max);
+        if l > u {
+            return None;
+        }
+        a[k] = l as usize;
+        b[k] = u as usize;
+    }
+    Some((a, b))
+}
+
+/// Applies `e` to one chunk at `c`. Returns true if any sample changed.
+pub fn apply_to_chunk(chunk: &mut Chunk, c: ChunkCoord, e: &Edit) -> bool {
+    let Some((lo, hi)) = touched_range(c, e, 0.0, CHUNK as i64) else {
+        return false;
+    };
+    let h = c.voxel();
+    let anchor = edit_anchor(e, c.lod);
+    let smooth_src = (e.op == EditOp::Smooth).then(|| chunk.sdf.clone());
+    let mut changed = false;
+    for z in lo[2]..=hi[2] {
+        for y in lo[1]..=hi[1] {
+            for x in lo[0]..=hi[0] {
+                let rel = (sample_index(c, x, y, z) - anchor).as_vec3() * h - e.pos.local;
+                let db = e.brush_distance(rel);
+                let i = index(x, y, z);
+                let d = dequantise(chunk.sdf[i]) * h;
+                let old_mat = chunk.mat[i];
+                let (nd, nm) = match e.op {
+                    EditOp::Add => {
+                        let nd = d.min(db);
+                        let m = if nd >= 0.0 {
+                            Material::Air as u8
+                        } else if db < d {
+                            e.material as u8
+                        } else {
+                            old_mat
+                        };
+                        (nd, m)
+                    }
+                    EditOp::Remove => {
+                        let nd = d.max(-db);
+                        (
+                            nd,
+                            if nd >= 0.0 {
+                                Material::Air as u8
+                            } else {
+                                old_mat
+                            },
+                        )
+                    }
+                    EditOp::Paint => {
+                        let m = if db < 0.0 && d < 0.0 {
+                            e.material as u8
+                        } else {
+                            old_mat
+                        };
+                        (d, m)
+                    }
+                    EditOp::Smooth => {
+                        let src = smooth_src.as_ref().expect("smooth copy");
+                        let w = (-db / h).clamp(0.0, 1.0) * 0.5;
+                        if w <= 0.0 {
+                            continue;
+                        }
+                        let at = |dx: i64, dy: i64, dz: i64| {
+                            let cl =
+                                |v: usize, dv: i64| (v as i64 + dv).clamp(0, CHUNK as i64) as usize;
+                            dequantise(src[index(cl(x, dx), cl(y, dy), cl(z, dz))]) * h
+                        };
+                        let avg = (at(-1, 0, 0)
+                            + at(1, 0, 0)
+                            + at(0, -1, 0)
+                            + at(0, 1, 0)
+                            + at(0, 0, -1)
+                            + at(0, 0, 1))
+                            / 6.0;
+                        let nd = d + (avg - d) * w;
+                        let m = if nd >= 0.0 {
+                            Material::Air as u8
+                        } else if old_mat == Material::Air as u8 {
+                            solid_neighbour_material(chunk, x, y, z).unwrap_or(Material::Dirt) as u8
+                        } else {
+                            old_mat
+                        };
+                        (nd, m)
+                    }
+                };
+                let q = quantise(nd / h);
+                if q != chunk.sdf[i] || nm != old_mat {
+                    chunk.sdf[i] = q;
+                    chunk.mat[i] = nm;
+                    changed = true;
+                }
+            }
+        }
+    }
+    if changed {
+        chunk.version = chunk.version.wrapping_add(1);
+    }
+    changed
+}
+
+/// The material of the most solid of the six neighbours of sample `(x, y, z)`.
+fn solid_neighbour_material(chunk: &Chunk, x: usize, y: usize, z: usize) -> Option<Material> {
+    let mut best: Option<(i8, u8)> = None;
+    let n = CHUNK as i64;
+    for (dx, dy, dz) in [
+        (-1, 0, 0),
+        (1, 0, 0),
+        (0, -1, 0),
+        (0, 1, 0),
+        (0, 0, -1),
+        (0, 0, 1),
+    ] {
+        let (a, b, c) = (x as i64 + dx, y as i64 + dy, z as i64 + dz);
+        if !(0..=n).contains(&a) || !(0..=n).contains(&b) || !(0..=n).contains(&c) {
+            continue;
+        }
+        let i = index(a as usize, b as usize, c as usize);
+        if chunk.sdf[i] < 0 && best.is_none_or(|(d, _)| chunk.sdf[i] < d) {
+            best = Some((chunk.sdf[i], chunk.mat[i]));
+        }
+    }
+    best.map(|(_, m)| Material::from_id(m))
+}
+
+impl WorldData {
+    /// An empty world: nothing loaded, no edits.
+    pub fn new(seed: u64, source: Box<dyn ChunkSource>) -> Self {
+        Self {
+            seed,
+            chunks: BTreeMap::new(),
+            edits: Vec::new(),
+            source,
+            events: Vec::new(),
+        }
+    }
+
+    /// The terrain source.
+    pub fn source(&self) -> &dyn ChunkSource {
+        &*self.source
+    }
+
+    /// The loaded chunk at `c`.
+    pub fn chunk(&self, c: ChunkCoord) -> Option<&Chunk> {
+        self.chunks.get(&c)
+    }
+
+    /// Every loaded chunk, in coordinate order.
+    pub fn chunks(&self) -> impl Iterator<Item = (&ChunkCoord, &Chunk)> {
+        self.chunks.iter()
+    }
+
+    /// Number of loaded chunks.
+    pub fn loaded(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// True if `c` is loaded.
+    pub fn is_loaded(&self, c: ChunkCoord) -> bool {
+        self.chunks.contains_key(&c)
+    }
+
+    /// Generates `c` and replays the edit log onto it. Does nothing if it is
+    /// already loaded.
+    pub fn load(&mut self, c: ChunkCoord) {
+        if self.chunks.contains_key(&c) {
+            return;
+        }
+        let chunk = self.build(c);
+        self.insert(c, chunk);
+    }
+
+    /// The chunk `c` would have if loaded now: generated, then edited. Pure,
+    /// so it can run on a worker; pass the result to [`WorldData::insert`].
+    pub fn build(&self, c: ChunkCoord) -> Chunk {
+        build_chunk(&*self.source, &self.edits, c)
+    }
+
+    /// Inserts a chunk built by [`WorldData::build`] (or [`build_chunk`]) and
+    /// emits [`ChunkEvent::Loaded`].
+    pub fn insert(&mut self, c: ChunkCoord, chunk: Chunk) {
+        self.chunks.insert(c, chunk);
+        self.events.push(ChunkEvent::Loaded(c));
+    }
+
+    /// Drops chunk `c` and emits [`ChunkEvent::Evicted`].
+    pub fn evict(&mut self, c: ChunkCoord) {
+        if self.chunks.remove(&c).is_some() {
+            self.events.push(ChunkEvent::Evicted(c));
+        }
+    }
+
+    /// Takes the events since the last call, oldest first.
+    pub fn drain_events(&mut self) -> Vec<ChunkEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Applies an edit: records it in the log (assigning [`Edit::seq`]),
+    /// changes every loaded chunk it touches, at every LOD, and returns the
+    /// loaded chunks whose meshes must be rebuilt. That includes neighbours
+    /// across chunk borders: a mesh reads one sample past its positive faces,
+    /// so a change at a chunk's first sample row dirties the chunk below it.
+    pub fn apply(&mut self, e: &Edit) -> DirtySet {
+        let mut e = *e;
+        e.seq = self.edits.len() as u64;
+        self.edits.push(e);
+
+        let mut dirty = DirtySet::new();
+        for (c, chunk) in self.chunks.iter_mut() {
+            // Mesh dependency: samples 0..=CHUNK+1, so one extra row.
+            if touched_range(*c, &e, 0.0, CHUNK as i64 + 1).is_none() {
+                continue;
+            }
+            apply_to_chunk(chunk, *c, &e);
+            dirty.push(*c);
+        }
+        for c in &dirty {
+            self.events.push(ChunkEvent::Dirty(*c));
+        }
+        dirty
+    }
+
+    /// The signed distance (metres) and material at `p`, interpolated
+    /// trilinearly from the finest loaded chunk that contains it. The
+    /// material is that of the solid sample nearest the surface among the
+    /// eight around `p` (what a wheel touching the surface reads), or air. Unloaded
+    /// space reads as air far from the surface.
+    pub fn sample(&self, p: WorldPos) -> (f32, Material) {
+        for lod in 0..=crate::voxel::MAX_LOD {
+            let c = ChunkCoord::containing(p.chunk, lod);
+            let Some(chunk) = self.chunks.get(&c) else {
+                continue;
+            };
+            let h = c.voxel();
+            let g = (c.local(p) / h).clamp(Vec3::ZERO, Vec3::splat(CHUNK as f32));
+            let i0 = g.floor().min(Vec3::splat(CHUNK as f32 - 1.0));
+            let f = g - i0;
+            let (x, y, z) = (i0.x as usize, i0.y as usize, i0.z as usize);
+            let mut d = 0.0;
+            let mut best = (i8::MIN, Material::Air as u8);
+            for k in 0..8usize {
+                let (dx, dy, dz) = (k & 1, (k >> 1) & 1, (k >> 2) & 1);
+                let i = index(x + dx, y + dy, z + dz);
+                let w = (if dx == 1 { f.x } else { 1.0 - f.x })
+                    * (if dy == 1 { f.y } else { 1.0 - f.y })
+                    * (if dz == 1 { f.z } else { 1.0 - f.z });
+                d += w * dequantise(chunk.sdf[i]) * h;
+                if chunk.sdf[i] < 0 && chunk.sdf[i] > best.0 {
+                    best = (chunk.sdf[i], chunk.mat[i]);
+                }
+            }
+            return (d, Material::from_id(best.1));
+        }
+        (f32::MAX, Material::Air)
+    }
+
+    /// What a [`EditOp::Remove`] edit would dig out of the loaded LOD 0
+    /// chunks: kilograms per output material, from removed volume × density,
+    /// split by each material's yields. Other operations yield nothing.
+    /// Does not change the world.
+    pub fn mined_yield(&self, e: &Edit) -> Vec<(Material, f32)> {
+        if e.op != EditOp::Remove {
+            return Vec::new();
+        }
+        let table = MaterialTable::builtin();
+        let mut volume: BTreeMap<Material, f32> = BTreeMap::new();
+        for (c, chunk) in self.chunks.iter().filter(|(c, _)| c.lod == 0) {
+            // Cells 0..CHUNK-1 belong to this chunk, so each counts once.
+            let Some((lo, hi)) = touched_range(*c, e, 0.0, CHUNK as i64 - 1) else {
+                continue;
+            };
+            let h = c.voxel();
+            let step = h / YIELD_SUB as f32;
+            let sub_volume = step * step * step;
+            let anchor = edit_anchor(e, c.lod);
+            for z in lo[2]..=hi[2] {
+                for y in lo[1]..=hi[1] {
+                    for x in lo[0]..=hi[0] {
+                        let mut d = [0f32; 8];
+                        let mut best: Option<(i8, u8)> = None;
+                        for (k, dk) in d.iter_mut().enumerate() {
+                            let i = index(x + (k & 1), y + ((k >> 1) & 1), z + ((k >> 2) & 1));
+                            *dk = dequantise(chunk.sdf[i]) * h;
+                            if chunk.sdf[i] < 0 && best.is_none_or(|(b, _)| chunk.sdf[i] < b) {
+                                best = Some((chunk.sdf[i], chunk.mat[i]));
+                            }
+                        }
+                        let Some((_, mat)) = best else { continue };
+                        let corner =
+                            (sample_index(*c, x, y, z) - anchor).as_vec3() * h - e.pos.local;
+                        if e.brush_distance(corner + Vec3::splat(0.5 * h)) > 0.87 * h {
+                            continue;
+                        }
+                        let mut n = 0u32;
+                        for sz in 0..YIELD_SUB {
+                            for sy in 0..YIELD_SUB {
+                                for sx in 0..YIELD_SUB {
+                                    let f = (Vec3::new(sx as f32, sy as f32, sz as f32) + 0.5)
+                                        / YIELD_SUB as f32;
+                                    if trilinear(&d, f) < 0.0
+                                        && e.brush_distance(corner + f * h) < 0.0
+                                    {
+                                        n += 1;
+                                    }
+                                }
+                            }
+                        }
+                        if n > 0 {
+                            *volume.entry(Material::from_id(mat)).or_default() +=
+                                n as f32 * sub_volume;
+                        }
+                    }
+                }
+            }
+        }
+        let mut out: BTreeMap<Material, f32> = BTreeMap::new();
+        for (m, v) in volume {
+            let Some(p) = table.get(m) else { continue };
+            for (ym, frac) in &p.yields {
+                *out.entry(*ym).or_default() += v * p.density * frac;
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// Stable hash over the loaded chunks' coordinates and contents, in
+    /// coordinate order.
+    pub fn hash(&self) -> u64 {
+        let mut h = fate_core::hash::StateHasher::new();
+        for (c, chunk) in &self.chunks {
+            h.u64(c.x as u64)
+                .u64(c.y as u64)
+                .u64(c.z as u64)
+                .u32(c.lod as u32)
+                .u64(chunk.hash());
+        }
+        h.finish()
+    }
+}
+
+/// Generates chunk `c` from `source` and replays `edits` onto it. Pure; the
+/// residency manager and later the job pool call it.
+pub fn build_chunk(source: &dyn ChunkSource, edits: &[Edit], c: ChunkCoord) -> Chunk {
+    let mut chunk = source.chunk(c);
+    for e in edits {
+        apply_to_chunk(&mut chunk, c, e);
+    }
+    chunk
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source::{FlatSource, TestTerrain};
+    use crate::voxel::SAMPLES;
+
+    fn flat_world(height: f32, mat: Material) -> WorldData {
+        WorldData::new(
+            1,
+            Box::new(FlatSource {
+                height,
+                material: mat,
+            }),
+        )
+    }
+
+    fn pos(x: f32, y: f32, z: f32) -> WorldPos {
+        WorldPos::new(I64Vec3::ZERO, Vec3::new(x, y, z))
+    }
+
+    #[test]
+    fn sample_interpolates_between_samples() {
+        let mut w = flat_world(4.2, Material::Dirt);
+        w.load(ChunkCoord::new(0, 0, 0));
+        // A plane: the field is linear in y, so interpolation is exact up to
+        // quantisation (1/127 m).
+        for y in [3.6, 4.0, 4.2, 4.45, 4.9] {
+            let (d, m) = w.sample(pos(7.3, y, 2.9));
+            assert!((d - (y - 4.2)).abs() < 0.01, "y {y}: {d}");
+            // Any point in a cell with a solid corner reads that solid (wheels touch
+            // the surface from above).
+            assert_eq!(
+                m,
+                if y < 4.5 {
+                    Material::Dirt
+                } else {
+                    Material::Air
+                },
+                "y {y}"
+            );
+        }
+        assert_eq!(w.sample(pos(7.0, 100.0, 2.0)).1, Material::Air);
+    }
+
+    #[test]
+    fn add_and_remove_flip_the_sign() {
+        let mut w = flat_world(4.0, Material::Dirt);
+        for c in [ChunkCoord::new(0, 0, 0), ChunkCoord::new(0, -1, 0)] {
+            w.load(c);
+        }
+        let dig = pos(8.0, 4.0, 8.0);
+        assert!(w.sample(pos(8.0, 3.5, 8.0)).0 < 0.0);
+        w.apply(&Edit::sphere(dig, 1.0, EditOp::Remove, Material::Air));
+        let (d, m) = w.sample(pos(8.0, 3.5, 8.0));
+        assert!(d > 0.0, "dug out: {d}");
+        assert_eq!(m, Material::Air);
+        assert!(
+            w.sample(pos(8.0, 2.5, 8.0)).0 < 0.0,
+            "below the hole is solid"
+        );
+
+        let pile = pos(2.0, 5.0, 2.0);
+        assert!(w.sample(pile).0 > 0.0);
+        w.apply(&Edit::sphere(pile, 1.0, EditOp::Add, Material::Rock));
+        let (d, m) = w.sample(pile);
+        assert!(d < 0.0, "piled up: {d}");
+        assert_eq!(m, Material::Rock);
+        assert_eq!(w.edits.len(), 2);
+        assert_eq!(w.edits[1].seq, 1);
+    }
+
+    #[test]
+    fn paint_changes_material_not_shape() {
+        let mut w = flat_world(4.0, Material::Dirt);
+        w.load(ChunkCoord::new(0, 0, 0));
+        let before = w.chunk(ChunkCoord::new(0, 0, 0)).unwrap().sdf.clone();
+        w.apply(&Edit::sphere(
+            pos(8.0, 4.0, 8.0),
+            2.0,
+            EditOp::Paint,
+            Material::Asphalt,
+        ));
+        let c = w.chunk(ChunkCoord::new(0, 0, 0)).unwrap();
+        assert_eq!(c.sdf, before);
+        assert_eq!(w.sample(pos(8.0, 3.7, 8.0)).1, Material::Asphalt);
+    }
+
+    #[test]
+    fn smooth_relaxes_a_step() {
+        let mut w = flat_world(4.0, Material::Dirt);
+        w.load(ChunkCoord::new(0, 0, 0));
+        w.apply(&Edit {
+            brush: crate::edit::Brush::Box,
+            size: Vec3::new(1.0, 1.0, 1.0),
+            ..Edit::sphere(pos(8.0, 4.0, 8.0), 1.0, EditOp::Remove, Material::Air)
+        });
+        let edge = pos(9.0, 3.6, 8.0);
+        let before = w.sample(edge).0;
+        for _ in 0..4 {
+            w.apply(&Edit::sphere(
+                pos(9.0, 3.5, 8.0),
+                1.5,
+                EditOp::Smooth,
+                Material::Air,
+            ));
+        }
+        assert_ne!(w.sample(edge).0, before);
+    }
+
+    #[test]
+    fn dirty_set_covers_neighbours_across_borders() {
+        let mut w = flat_world(15.9, Material::Dirt);
+        for z in -1..=1 {
+            for y in -1..=1 {
+                for x in -1..=1 {
+                    w.load(ChunkCoord::new(x, y, z));
+                }
+            }
+        }
+        w.drain_events();
+        // On the corner shared by eight chunks (0 or −1 on every axis).
+        let dirty = w.apply(&Edit::sphere(
+            pos(0.0, 0.0, 0.0),
+            1.0,
+            EditOp::Remove,
+            Material::Air,
+        ));
+        let mut want: Vec<ChunkCoord> = Vec::new();
+        for z in -1..=0 {
+            for y in -1..=0 {
+                for x in -1..=0 {
+                    want.push(ChunkCoord::new(x, y, z));
+                }
+            }
+        }
+        let mut got = dirty.to_vec();
+        got.sort();
+        want.sort();
+        assert_eq!(got, want);
+        let events = w.drain_events();
+        assert_eq!(events.len(), 8);
+        assert!(events.iter().all(|e| matches!(e, ChunkEvent::Dirty(_))));
+
+        // Near a face but inside chunk 0: the chunk below reads row 0 and 1
+        // of chunk 0 for its mesh, so it is dirty too.
+        let dirty = w.apply(&Edit::sphere(
+            pos(8.0, 2.4, 8.0),
+            1.0,
+            EditOp::Remove,
+            Material::Air,
+        ));
+        assert!(dirty.contains(&ChunkCoord::new(0, 0, 0)));
+        assert!(dirty.contains(&ChunkCoord::new(0, -1, 0)));
+        assert!(!dirty.contains(&ChunkCoord::new(1, 0, 0)));
+    }
+
+    #[test]
+    fn shared_apron_samples_agree() {
+        let mut w = WorldData::new(7, Box::new(TestTerrain::new(7)));
+        let a = ChunkCoord::new(0, 0, 0);
+        let b = ChunkCoord::new(1, 0, 0);
+        w.load(a);
+        w.load(b);
+        // An edit across the border.
+        w.apply(&Edit::sphere(
+            pos(16.1, 3.0, 7.7),
+            2.3,
+            EditOp::Remove,
+            Material::Air,
+        ));
+        let (ca, cb) = (w.chunk(a).unwrap(), w.chunk(b).unwrap());
+        for z in 0..SAMPLES {
+            for y in 0..SAMPLES {
+                assert_eq!(ca.sdf[index(CHUNK, y, z)], cb.sdf[index(0, y, z)]);
+                assert_eq!(ca.mat[index(CHUNK, y, z)], cb.mat[index(0, y, z)]);
+            }
+        }
+    }
+
+    #[test]
+    fn reloading_replays_edits_exactly() {
+        let mut w = WorldData::new(3, Box::new(TestTerrain::new(3)));
+        let c = ChunkCoord::new(0, 0, 0);
+        w.load(c);
+        w.apply(&Edit::sphere(
+            pos(5.0, 2.0, 5.0),
+            2.0,
+            EditOp::Remove,
+            Material::Air,
+        ));
+        w.apply(&Edit::sphere(
+            pos(9.0, 4.0, 5.0),
+            1.5,
+            EditOp::Add,
+            Material::Concrete,
+        ));
+        let live = w.chunk(c).unwrap().hash();
+        w.evict(c);
+        w.load(c);
+        assert_eq!(w.chunk(c).unwrap().hash(), live);
+    }
+
+    #[test]
+    fn mined_yield_matches_volume_times_density() {
+        // Deep solid dirt, so the whole sphere is inside the ground.
+        let mut w = flat_world(100.0, Material::Dirt);
+        for z in -1..=0 {
+            for y in -1..=0 {
+                for x in -1..=0 {
+                    w.load(ChunkCoord::new(x, y, z));
+                }
+            }
+        }
+        for (r, centre) in [
+            (1.0, pos(0.3, 0.1, -0.2)),
+            (2.0, pos(0.0, 0.0, 0.0)),
+            (3.0, pos(-1.7, 0.4, 2.2)),
+        ] {
+            let e = Edit::sphere(centre, r, EditOp::Remove, Material::Air);
+            let y = w.mined_yield(&e);
+            assert_eq!(y.len(), 1);
+            assert_eq!(y[0].0, Material::Dirt);
+            let want = e.volume() * 1500.0;
+            let err = (y[0].1 - want).abs() / want;
+            assert!(
+                err < 0.02,
+                "r {r}: {} kg vs {want} kg ({:.2}%)",
+                y[0].1,
+                err * 100.0
+            );
+        }
+    }
+
+    #[test]
+    fn ore_yields_split_by_purity() {
+        let mut w = flat_world(100.0, Material::OreIron);
+        w.load(ChunkCoord::new(0, 0, 0));
+        let e = Edit::sphere(pos(8.0, 8.0, 8.0), 2.0, EditOp::Remove, Material::Air);
+        let y = w.mined_yield(&e);
+        let get = |m| y.iter().find(|(k, _)| *k == m).map(|v| v.1).unwrap();
+        let total = e.volume() * 2600.0;
+        assert!((get(Material::OreIron) / total - 0.3).abs() < 0.01);
+        assert!((get(Material::Rock) / total - 0.7).abs() < 0.02);
+    }
+
+    #[test]
+    fn lod_chunks_take_edits_too() {
+        let mut w = flat_world(4.0, Material::Dirt);
+        let c = ChunkCoord::at_lod(0, 0, 0, 1);
+        w.load(c);
+        let before = w.chunk(c).unwrap().hash();
+        let dirty = w.apply(&Edit::sphere(
+            pos(10.0, 4.0, 10.0),
+            3.0,
+            EditOp::Remove,
+            Material::Air,
+        ));
+        assert_eq!(dirty.as_slice(), &[c]);
+        assert_ne!(w.chunk(c).unwrap().hash(), before);
+    }
+}

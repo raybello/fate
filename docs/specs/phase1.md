@@ -3,7 +3,15 @@
 !!! info "Mirrors Plane"
     This page mirrors Plane page "06b · Spec: Phase 1 (vehicle, world, render, game slice)" as of 2026-12-26. The text below is unchanged apart from heading levels. Where the repo differs, the difference is listed here so Plane can be updated.
 
-No differences from Plane are known.
+??? warning "Differences from Plane: §5 voxel terrain (FATE-26)"
+    The code in `fate-world` differs from the §5 text as follows. Details and numbers are on [world](../architecture/world.md).
+
+    - **`ChunkCoord` uses `i64`**, not `i32`, matching `WorldPos::chunk` (conventions page 05: i64 chunk coordinates plus an f32 offset). An LOD `k` coordinate counts chunks of `16·2ᵏ` m.
+    - **`Edit::pos` is a `WorldPos`** (there is no `DVec3Local` type), and `Edit` has a `rot: Quat` so Box, Capsule and Blade brushes can be oriented.
+    - **`WorldData::sample` takes a `WorldPos`.** It reads the finest loaded LOD; the material is that of the solid sample nearest the surface among the eight around the point.
+    - **`WorldData` holds a `ChunkSource`** (the generator) and the `ChunkEvent` stream; `load` generates a chunk and replays the edit log. `apply` edits loaded chunks at every LOD and its dirty set includes the negative-side neighbours whose meshes read the changed samples.
+    - **Residency rings are horizontal** (a column quadtree). When the rings want more than the 3,000-chunk cap, the farthest are dropped: on the test terrain the full rings want 3,794, so LOD 2 reaches about 750 m. To be revisited with real terrain in FATE-28.
+    - **Saves** add a column-prediction step before RLE, and zstd is the pure-Rust `ruzstd` (fastest level only). Typical chunks are 3.5 KB; 2.4% of surface chunks on the test terrain are just over 8 KB.
 
 *This page is the implementation detail behind FATE-22 to FATE-40 and the new Phase 1 items. Numbers marked **tunable** are proposals. Page 06a is the base it builds on, and the conventions in page 05 apply.*
 
