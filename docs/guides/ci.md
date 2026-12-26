@@ -41,8 +41,8 @@ The Jolt fallback engine (ADR 0002) has its own workflow, `.github/workflows/jol
 
 A further workflow, `.github/workflows/docs.yml`, builds the site with
 `mkdocs build --strict` on every PR and push (`docs build`; any warning,
-including a broken link, fails it). On push to `main` it then runs
-`mkdocs gh-deploy --force` to publish the `gh-pages` branch to
+including a broken link, fails it). On push to `main` it then
+deploys the built site with `actions/upload-pages-artifact` and `actions/deploy-pages` (GitHub Pages is set to deploy from Actions; FATE-21 found the old `mkdocs gh-deploy` push to `gh-pages` was never served) to
 <https://raybello.github.io/fate/> (`docs deploy`). The docs toolchain is
 pinned in `docs/requirements.txt`.
 

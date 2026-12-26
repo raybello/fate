@@ -3,9 +3,21 @@
 !!! info "Mirrors Plane"
     This page mirrors Plane page "05 · Technical conventions" as of 2026-12-26. The text below is unchanged apart from heading levels. Where the repo differs, the difference is listed here so Plane can be updated.
 
-??? warning "Differences from Plane"
-    - Docs tooling: current pipx refuses `pipx install mkdocs-material` because the package has no entry point. The shared install is `pipx install mkdocs` and then `pipx inject mkdocs mkdocs-material mkdocs-charts-plugin` (see [Writing docs](../guides/writing-docs.md)).
-    - This record is ADR [0001](../adr/0001-technical-conventions.md).
+??? success "Differences from Plane: applied to Plane on 2026-12-26 (FATE-21)"
+    These were copied into Plane page 05 at the Phase 0 gate and are kept here as the change record.
+
+    - **Docs tooling:** current pipx refuses `pipx install mkdocs-material` because the package has no entry point. The shared install is `pipx install mkdocs` and then `pipx inject mkdocs mkdocs-material mkdocs-charts-plugin` (see [Writing docs](../guides/writing-docs.md)).
+    - **ADR numbering:** this record is ADR [0001](../adr/0001-technical-conventions.md).
+    - **Toolchain:** pinned to `1.100.1` in `rust-toolchain.toml`. glam is pinned to 0.33 to match rapier 0.36, with its `libm` feature.
+    - **Determinism (FATE-13):** code under `sim` and the scenarios never calls `std`'s transcendental functions (`sin`, `cos`, `atan2`, …). Those come from the platform's maths library and differ between macOS, Linux and wasm. Use the `libm` crate; glam's `libm` feature covers quaternion constructors.
+    - **Large worlds (FATE-19, [ADR 0004](../adr/0004-large-world-precision.md)):** f32 with a floating origin is confirmed. It re-centres when the focus is more than 1,024 m out, by whole 16 m chunks, after the physics step.
+    - **Physics engine:** Rapier ships ([ADR 0002](../adr/0002-physics-engine.md)). Jolt is the fallback behind the `jolt` feature. Web threads are [ADR 0003](../adr/0003-web-threads.md).
+    - **CI:**
+        - The macOS tests run inside `native (macos-latest)`, so there is one macOS runner per run.
+        - `physics-bench` checks `bench.vehicles30` hashes on Linux and wasm32. `golden` replays four golden files.
+        - The perf budgets are all enforced, including `bench.vehicles30` p99 8 ms since FATE-101.
+        - The Jolt fallback (`jolt.yml`) and the f64 comparison (`precision.yml`) run weekly and on demand, not on PRs.
+        - The docs site deploys with `actions/deploy-pages`.
 
 *Lead decisions made 2026-12-26. They apply to every crate and spec. Change them only through an ADR in `docs/adr/`.*
 
