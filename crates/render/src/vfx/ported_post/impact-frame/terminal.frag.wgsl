@@ -1032,12 +1032,12 @@ fn terminalInk(p_2: vec2<f32>, scale_4: vec2<f32>, shock_2: bool) -> f32 {
             hasBlast = ((_e590 != 0i) || _e593);
             loop {
                 let _e598 = i_2;
-                if !((_e598 <= 16i)) {
+                if !((_e598 <= 8i)) {
                     break;
                 }
                 {
                     let _e605 = i_2;
-                    t_4 = (f32(_e605) / 16f);
+                    t_4 = (f32(_e605) / 8f);
                     let _e610 = t_4;
                     let _e611 = fine_3;
                     let _e612 = brushTaper(_e610, _e611);

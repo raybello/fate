@@ -57,3 +57,9 @@ fn fs_up(in: VsOut) -> @location(0) vec4<f32> {
         + textureSampleLevel(src, samp, in.uv + vec2<f32>(t.x, t.y), 0.0).rgb;
     return vec4<f32>(c / 16.0, 1.0);
 }
+
+@fragment
+fn fs_vfx_composite(in: VsOut) -> @location(0) vec4<f32> {
+    let c = textureSampleLevel(src, samp, in.uv, 0.0);
+    return vec4<f32>(c.rgb, clamp(c.a, 0.0, 1.0));
+}

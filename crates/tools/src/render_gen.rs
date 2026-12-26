@@ -69,6 +69,9 @@ pub fn render_graphics(t: &GraphicsTable) -> Vec<GeneratedFile> {
     row(&mut table, "Merged vehicle LOD beyond (m)", &|p| {
         format!("{}", p.part_lod_distance)
     });
+    row(&mut table, "VFX particle density", &|p| {
+        format!("{}%", (p.vfx_density * 100.0).round() as u32)
+    });
     let _ = writeln!(
         table,
         "\nWebGL2 caps: at most {} cascades and {} particles, CPU-fed particles, no MSAA. \

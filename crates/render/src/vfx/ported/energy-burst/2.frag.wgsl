@@ -130,52 +130,23 @@ fn styleHeat(tint_2: vec3<f32>, heat: f32) -> vec3<f32> {
 }
 
 fn main_1() {
-    var edge_2: f32;
-    var core: f32;
-    var sheath: f32;
-    var halo: f32;
-    var cyan: vec3<f32>;
-    var c_2: vec3<f32>;
-    var alpha: f32;
-
-    let _e21 = vStroke_1;
-    let _e24 = vHalfLength_1;
-    let _e27 = vStroke_1;
-    edge_2 = length(vec2<f32>(max(0f, (abs(_e21.x) - _e24)), _e27.y));
-    let _e32 = edge_2;
-    let _e34 = edge_2;
-    core = exp(((-(_e32) * _e34) * 180f));
-    let _e40 = edge_2;
-    let _e42 = edge_2;
-    sheath = exp(((-(_e40) * _e42) * 40f));
-    let _e48 = edge_2;
-    let _e50 = edge_2;
-    halo = exp(((-(_e48) * _e50) * 6f));
-    let _e56 = global.uColor;
-    cyan = (pow(_e56, vec3(0.55f)) * vec3<f32>(0.65f, 1.4f, 1f));
-    let _e66 = global.uColor;
-    let _e67 = cyan;
-    let _e68 = sheath;
-    let _e71 = core;
-    c_2 = (mix(_e66, _e67, vec3(_e68)) + vec3((_e71 * 1.5f)));
-    let _e77 = core;
-    let _e78 = sheath;
-    let _e82 = halo;
-    let _e89 = edge_2;
-    let _e93 = vFade_1;
-    alpha = ((((_e77 + (_e78 * 0.65f)) + (_e82 * 0.18f)) * (1f - smoothstep(0.8f, 1f, _e89))) * _e93);
-    let _e96 = c_2;
-    let _e97 = alpha;
-    fxFragColor = vec4<f32>(_e96.x, _e96.y, _e96.z, _e97);
-    let _e102 = fxFragColor;
-    let _e104 = fxFragColor;
-    let _e107 = fxFragColor;
-    let _e110 = (_e104.xyz * min(1f, _e107.w));
-    fxFragColor.x = _e110.x;
-    fxFragColor.y = _e110.y;
-    fxFragColor.z = _e110.z;
-    let _e119 = fxFragColor;
-    fxFragColor.w = (min(1f, _e119.w) * 0.6f);
+    if (vFade_1 <= 0.002f) {
+        discard;
+    }
+    let sv = vec2<f32>(max(0f, (abs(vStroke_1.x) - vHalfLength_1)), vStroke_1.y);
+    let e2 = dot(sv, sv);
+    if (e2 >= 1f) {
+        discard;
+    }
+    let edge_2 = sqrt(e2);
+    let core = exp((-(e2) * 180f));
+    let sheath = exp((-(e2) * 40f));
+    let halo = exp((-(e2) * 6f));
+    let cyan = (pow(global.uColor, vec3(0.55f)) * vec3<f32>(0.65f, 1.4f, 1f));
+    let c_2 = (mix(global.uColor, cyan, vec3(sheath)) + vec3((core * 1.5f)));
+    let alpha = ((((core + (sheath * 0.65f)) + (halo * 0.18f)) * (1f - smoothstep(0.8f, 1f, edge_2))) * vFade_1);
+    let a = min(1f, alpha);
+    fxFragColor = vec4<f32>((c_2 * a), (a * 0.6f));
     return;
 }
 

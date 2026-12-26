@@ -13,5 +13,6 @@
 | FXAA | off | on | on |
 | MSAA | 1× | 4× | 4× |
 | Merged vehicle LOD beyond (m) | 40 | 60 | 90 |
+| VFX particle density | 40% | 65% | 100% |
 
 WebGL2 caps: at most 2 cascades and 4096 particles, CPU-fed particles, no MSAA. Cascade split λ = 0.8. Bloom threshold 1, knee 0.5, intensity 0.35.

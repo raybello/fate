@@ -87,12 +87,10 @@ var<private> vFade: f32;
 var<private> vHeight: f32;
 var<private> gl_Position: vec4<f32>;
 
-fn hash(p: vec2<f32>) -> f32 {
-    var p_1: vec2<f32>;
-
-    p_1 = p;
-    let _e32 = p_1;
-    return fract((sin(dot(_e32, vec2<f32>(127.1f, 311.7f))) * 43758.547f));
+fn hash(p_h: vec2<f32>) -> f32 {
+    var p3: vec3<f32> = fract(vec3<f32>(p_h.x, p_h.y, p_h.x) * 0.1031f);
+    p3 = (p3 + vec3(dot(p3, (p3.yzx + vec3(33.33f)))));
+    return fract(((p3.x + p3.y) * p3.z));
 }
 
 fn noise2_(p_2: vec2<f32>) -> f32 {

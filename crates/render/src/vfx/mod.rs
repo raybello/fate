@@ -42,6 +42,22 @@ pub struct PortedSource {
     pub shaders: &'static [(&'static str, &'static str)],
 }
 
+/// Whether effect `id` renders in the half-resolution VFX pass (soft glow,
+/// smoke and vortex effects) before bilinear premultiplied upsampling into
+/// the HDR target and bloom chain.
+pub fn is_half_res(id: &str) -> bool {
+    matches!(
+        id,
+        "energy-burst"
+            | "energy-vortex"
+            | "dust-devil"
+            | "smoke-column"
+            | "fire-explosion"
+            | "smoke-puff"
+            | "meteor-strike"
+    )
+}
+
 /// A ported effect by library id.
 pub fn ported(id: &str) -> Option<&'static PortedSource> {
     ported::PORTED.iter().find(|p| p.id == id)
@@ -907,8 +923,30 @@ impl VfxManager {
         (self.spawned, self.recycled)
     }
 
-    /// Builds this frame's draw list for `cam` at `aspect`.
+    /// Per-draw visibility window including draw index for unnamed draws whose
+    /// shader fades to zero early in the burst.
+    fn draw_window_at(id: &str, draw: usize, name: &str, t: f32) -> (bool, Option<u32>) {
+        if id == "energy-burst" {
+            return match draw {
+                // Core flash fades to zero by t = 0.52 s.
+                4 => (t > 0.0 && t < 0.52, None),
+                // Ground shockwave ring fades to zero by t = 0.80 s.
+                5 => (t > 0.0 && t < 0.80, None),
+                _ => (true, None),
+            };
+        }
+        draw_window(id, name, t)
+    }
+
+    /// Builds this frame's draw list for `cam` at `aspect` (full density).
     pub fn draws(&self, cam: &Camera, aspect: f32) -> Vec<VfxDrawCmd> {
+        self.draws_scaled(cam, aspect, 1.0)
+    }
+
+    /// Builds this frame's draw list for `cam` at `aspect`, scaling instanced
+    /// particle counts by `density_scale` (from `data/graphics.ron`).
+    pub fn draws_scaled(&self, cam: &Camera, aspect: f32, density_scale: f32) -> Vec<VfxDrawCmd> {
+        let density_scale = density_scale.clamp(0.1, 1.0);
         let view = glam::camera::rh::view::look_at_mat4(cam.eye, cam.target, cam.up);
         let proj = cam.view_proj(aspect) * view.inverse();
         let mut out = Vec::new();
@@ -924,11 +962,11 @@ impl VfxManager {
             let t = l.effect.time();
             let life = l.effect.life();
             if l.preset.source.id == "meteor-strike" {
-                self.meteor_draws(l, pe, group, view, proj, cam.eye, &mut out);
+                self.meteor_draws(l, pe, group, view, proj, cam.eye, density_scale, &mut out);
                 continue;
             }
             for (k, d) in pe.draws.iter().enumerate() {
-                let (visible, count) = draw_window(&l.preset.source.id, &d.name, t);
+                let (visible, count) = Self::draw_window_at(&l.preset.source.id, k, &d.name, t);
                 if !visible {
                     continue;
                 }
@@ -955,7 +993,7 @@ impl VfxManager {
                     instances: instances_at(
                         d.instance_count,
                         pe.geometry[k].max_instances,
-                        opts.density,
+                        opts.density * density_scale,
                     ),
                     count,
                     order: (d.render_order, -dist),
@@ -964,12 +1002,15 @@ impl VfxManager {
             }
         }
         // Three.js draws transparent objects by render order, then back to
-        // front.
+        // front; tie-break by (effect, draw) so same-effect instances batch
+        // pipeline and vertex-buffer state.
         out.sort_by(|a, b| {
             a.order
                 .0
                 .cmp(&b.order.0)
                 .then(a.order.1.total_cmp(&b.order.1))
+                .then(a.effect.cmp(&b.effect))
+                .then(a.draw.cmp(&b.draw))
         });
         out
     }
@@ -984,6 +1025,7 @@ impl VfxManager {
         view: Mat4,
         proj: Mat4,
         eye: Vec3,
+        density_scale: f32,
         out: &mut Vec<VfxDrawCmd>,
     ) {
         let g = meteor::Graph::builtin();
@@ -1037,6 +1079,10 @@ impl VfxManager {
                 dynamic.push(("instanceMatrix".into(), m.clone()));
             }
             let dist = world.w_axis.truncate().distance(eye);
+            // meteor-strike's choreography assigns specific instance ranges to
+            // rings and shock plumes, so keep its instance counts intact; GPU
+            // savings come from its fragment-shader optimisations.
+            let _ = density_scale;
             out.push(VfxDrawCmd {
                 effect: l.ported,
                 draw: k,

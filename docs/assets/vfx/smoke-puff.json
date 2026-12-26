@@ -3,8 +3,8 @@
   "gif_fps": 20,
   "gif_frames": 70,
   "gpu_method": "throughput",
-  "gpu_ms_median": 0.296,
-  "gpu_ms_p95": 0.488,
+  "gpu_ms_median": 0.166,
+  "gpu_ms_p95": 0.196,
   "id": "smoke-puff",
   "source_hash": "f4fad624b7781b5e"
 }

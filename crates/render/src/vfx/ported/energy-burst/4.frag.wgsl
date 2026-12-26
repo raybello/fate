@@ -188,65 +188,26 @@ fn band(x: f32, width: f32) -> f32 {
 }
 
 fn main_1() {
-    var p_6: vec2<f32>;
-    var r: f32;
-    var a: f32;
-    var t: f32;
-    var hot: f32;
-    var inner: f32;
-    var halo: f32;
-    var spokes: f32;
-    var fade: f32;
-    var c_2: vec3<f32>;
-
-    let _e16 = vUv_1;
-    p_6 = ((_e16 * 2f) - vec2(1f));
-    let _e23 = p_6;
-    r = length(_e23);
-    let _e26 = p_6;
-    let _e28 = p_6;
-    a = atan2(_e26.y, _e28.x);
-    let _e32 = global.uTime;
-    t = _e32;
-    let _e34 = r;
-    let _e36 = r;
-    hot = exp(((-(_e34) * _e36) * 160f));
-    let _e42 = r;
-    let _e44 = r;
-    inner = exp(((-(_e42) * _e44) * 40f));
-    let _e50 = r;
-    let _e52 = r;
-    halo = exp(((-(_e50) * _e52) * 5f));
-    let _e58 = a;
-    let _e65 = r;
-    let _e71 = p_6;
-    let _e74 = p_6;
-    let _e79 = p_6;
-    spokes = ((pow(abs(cos((_e58 * 3f))), 35f) * exp((-(_e65) * 6f))) + exp((((-(_e71.y) * _e74.y) * 1500f) - (abs(_e79.x) * 4f))));
-    let _e90 = t;
-    let _e95 = t;
-    fade = (smoothstep(0f, 0.035f, _e90) * (1f - smoothstep(0.18f, 0.52f, _e95)));
-    let _e100 = global.uColor;
-    let _e101 = global.uColor;
-    let _e110 = inner;
-    let _e113 = hot;
-    c_2 = (mix(_e100, (pow(_e101, vec3(0.55f)) * vec3<f32>(0.65f, 1.4f, 1f)), vec3(_e110)) + vec3((_e113 * 2f)));
-    let _e119 = c_2;
-    let _e120 = hot;
-    let _e121 = inner;
-    let _e125 = halo;
-    let _e129 = spokes;
-    let _e133 = fade;
-    fxFragColor = vec4<f32>(_e119.x, _e119.y, _e119.z, ((((_e120 + (_e121 * 0.6f)) + (_e125 * 0.22f)) + (_e129 * 0.32f)) * _e133));
-    let _e139 = fxFragColor;
-    let _e141 = fxFragColor;
-    let _e144 = fxFragColor;
-    let _e147 = (_e141.xyz * min(1f, _e144.w));
-    fxFragColor.x = _e147.x;
-    fxFragColor.y = _e147.y;
-    fxFragColor.z = _e147.z;
-    let _e156 = fxFragColor;
-    fxFragColor.w = (min(1f, _e156.w) * 0.6f);
+    let t = global.uTime;
+    let fade = (smoothstep(0f, 0.035f, t) * (1f - smoothstep(0.18f, 0.52f, t)));
+    if (fade <= 0.001f) {
+        discard;
+    }
+    let p_6 = ((vUv_1 * 2f) - vec2(1f));
+    let r2 = dot(p_6, p_6);
+    if (r2 > 1f) {
+        discard;
+    }
+    let r = sqrt(r2);
+    let a = atan2(p_6.y, p_6.x);
+    let hot = exp((-(r2) * 160f));
+    let inner = exp((-(r2) * 40f));
+    let halo = exp((-(r2) * 5f));
+    let spokes = ((pow(abs(cos((a * 3f))), 35f) * exp((-(r) * 6f))) + exp((((-(p_6.y) * p_6.y) * 1500f) - (abs(p_6.x) * 4f))));
+    let c_2 = (mix(global.uColor, (pow(global.uColor, vec3(0.55f)) * vec3<f32>(0.65f, 1.4f, 1f)), vec3(inner)) + vec3((hot * 2f)));
+    let alpha = ((((hot + (inner * 0.6f)) + (halo * 0.22f)) + (spokes * 0.32f)) * fade);
+    let cl = min(1f, alpha);
+    fxFragColor = vec4<f32>((c_2 * cl), (cl * 0.6f));
     return;
 }
 

@@ -244,7 +244,7 @@ fn fbm3_(p_8: vec3<f32>) -> f32 {
     p_9 = p_8;
     loop {
         let _e39 = i_2;
-        if !((_e39 < 3i)) {
+        if !((_e39 < 2i)) {
             break;
         }
         {
@@ -277,7 +277,7 @@ fn ridgeFbm3_(p_10: vec3<f32>) -> f32 {
     p_11 = p_10;
     loop {
         let _e39 = i_3;
-        if !((_e39 < 3i)) {
+        if !((_e39 < 2i)) {
             break;
         }
         {
@@ -415,17 +415,15 @@ fn main_1() {
     seed = _e37.z;
     let _e40 = vParams_1;
     isDust = _e40.w;
-    let _e43 = vLocalPos_1;
-    let _e46 = seed;
-    let _e49 = global.uTime;
-    let _e53 = seed;
-    let _e58 = ridgeFbm3_(((_e43 * 2.05f) + vec3<f32>((_e46 * 0.5f), (-(_e49) * 0.85f), (_e53 * 0.3f))));
-    erodeNoise = _e58;
-    let _e60 = dissolve;
-    let _e63 = erodeNoise;
-    let _e64 = dissolve;
-    if ((_e60 > 0.01f) && (_e63 < _e64)) {
-        discard;
+    if (dissolve > 0.01f) {
+        let _e43 = vLocalPos_1;
+        let _e46 = seed;
+        let _e49 = global.uTime;
+        let _e53 = seed;
+        erodeNoise = ridgeFbm3_(((_e43 * 2.05f) + vec3<f32>((_e46 * 0.5f), (-(_e49) * 0.85f), (_e53 * 0.3f))));
+        if (erodeNoise < dissolve) {
+            discard;
+        }
     }
     let _e68 = vNormalW_1;
     let _e70 = gl_FrontFacing_1;

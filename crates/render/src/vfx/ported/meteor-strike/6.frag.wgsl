@@ -237,7 +237,7 @@ fn fbm3_(p_8: vec3<f32>) -> f32 {
     p_9 = p_8;
     loop {
         let _e27 = i_2;
-        if !((_e27 < 3i)) {
+        if !((_e27 < 2i)) {
             break;
         }
         {
@@ -270,7 +270,7 @@ fn ridgeFbm3_(p_10: vec3<f32>) -> f32 {
     p_11 = p_10;
     loop {
         let _e27 = i_3;
-        if !((_e27 < 3i)) {
+        if !((_e27 < 2i)) {
             break;
         }
         {

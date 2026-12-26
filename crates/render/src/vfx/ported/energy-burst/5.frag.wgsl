@@ -126,11 +126,9 @@ fn styleHeat(tint_2: vec3<f32>, heat: f32) -> vec3<f32> {
 }
 
 fn hash(p: vec2<f32>) -> f32 {
-    var p_1: vec2<f32>;
-
-    p_1 = p;
-    let _e16 = p_1;
-    return fract((sin(dot(_e16, vec2<f32>(127.1f, 311.7f))) * 43758.547f));
+    var p3: vec3<f32> = fract(vec3<f32>(p.x, p.y, p.x) * 0.1031f);
+    p3 = (p3 + vec3(dot(p3, (p3.yzx + vec3(33.33f)))));
+    return fract(((p3.x + p3.y) * p3.z));
 }
 
 fn noise2_(p_2: vec2<f32>) -> f32 {
@@ -162,16 +160,9 @@ fn noise2_(p_2: vec2<f32>) -> f32 {
 }
 
 fn fbm(p_4: vec2<f32>) -> f32 {
-    var p_5: vec2<f32>;
-
-    p_5 = p_4;
-    let _e16 = p_5;
-    let _e17 = noise2_(_e16);
-    let _e20 = p_5;
-    let _e26 = noise2_(((_e20 * 2.07f) + vec2(3.1f)));
-    let _e30 = p_5;
-    let _e36 = noise2_(((_e30 * 4.13f) - vec2(1.7f)));
-    return (((_e17 * 0.57f) + (_e26 * 0.29f)) + (_e36 * 0.14f));
+    let a = noise2_(p_4);
+    let b = noise2_(((p_4 * 2.07f) + vec2(3.1f)));
+    return ((a * 0.66f) + (b * 0.34f));
 }
 
 fn band(x: f32, width: f32) -> f32 {
@@ -187,58 +178,32 @@ fn band(x: f32, width: f32) -> f32 {
 }
 
 fn main_1() {
-    var p_6: vec2<f32>;
-    var r: f32;
-    var t: f32;
-    var radius: f32;
-    var wave: f32;
-    var dust: f32;
-    var fade: f32;
-    var alpha: f32;
-    var c_2: vec3<f32>;
-
-    let _e14 = vUv_1;
-    p_6 = ((_e14 * 2f) - vec2(1f));
-    let _e21 = p_6;
-    r = length(_e21);
-    let _e24 = global.uTime;
-    t = _e24;
-    let _e27 = t;
-    radius = ((1f - exp((-(_e27) * 3.5f))) * 0.82f);
-    let _e36 = r;
-    let _e37 = radius;
-    wave = exp(-(pow(((_e36 - _e37) * 45f), 2f)));
-    let _e46 = r;
-    let _e47 = radius;
-    let _e57 = p_6;
-    let _e60 = fbm((_e57 * 8f));
-    dust = ((exp(-(pow((((_e46 - _e47) + 0.07f) * 14f), 2f))) * _e60) * 0.45f);
-    let _e67 = t;
-    fade = pow(max(0f, (1f - (_e67 / 2.4f))), 2f);
-    let _e75 = wave;
-    let _e78 = dust;
-    let _e80 = fade;
-    alpha = (((_e75 * 0.7f) + _e78) * _e80);
-    let _e83 = wave;
-    let _e86 = dust;
-    let _e90 = r;
-    let _e92 = r;
-    let _e102 = t;
-    let _e108 = t;
-    alpha = (((((_e83 * 0.22f) + (_e86 * 0.28f)) + (exp(((-(_e90) * _e92) * 12f)) * 0.18f)) * smoothstep(0f, 0.08f, _e102)) * (1f - smoothstep(0.32f, 0.8f, _e108)));
-    let _e112 = global.uColor;
-    let _e114 = wave;
-    c_2 = (_e112 * (0.7f + _e114));
-    let _e118 = global.uColor;
-    let _e120 = wave;
-    let _e124 = styleColor(_e118, (0.35f + (_e120 * 0.5f)));
-    c_2 = _e124;
-    let _e125 = global.uColor;
-    let _e134 = wave;
-    c_2 = ((pow(_e125, vec3(0.55f)) * vec3<f32>(0.65f, 1.4f, 1f)) + vec3((_e134 * 0.2f)));
-    let _e139 = c_2;
-    let _e140 = alpha;
-    fxFragColor = vec4<f32>(_e139.x, _e139.y, _e139.z, _e140);
+    let t = global.uTime;
+    let env = (smoothstep(0f, 0.08f, t) * (1f - smoothstep(0.32f, 0.8f, t)));
+    if (env <= 0.001f) {
+        discard;
+    }
+    let p_6 = ((vUv_1 * 2f) - vec2(1f));
+    let r2 = dot(p_6, p_6);
+    if (r2 > 1f) {
+        discard;
+    }
+    let r = sqrt(r2);
+    let radius = ((1f - exp((-(t) * 3.5f))) * 0.82f);
+    let dr = (r - radius);
+    let dw = (dr * 45f);
+    let wave = exp((-(dw) * dw));
+    let dd = ((dr + 0.07f) * 14f);
+    var dust: f32 = 0f;
+    if ((dd * dd) < 9f) {
+        dust = ((exp((-(dd) * dd)) * fbm((p_6 * 8f))) * 0.45f);
+    }
+    let alpha = ((((wave * 0.22f) + (dust * 0.28f)) + (exp((-(r2) * 12f)) * 0.18f)) * env);
+    if (alpha <= 0.001f) {
+        discard;
+    }
+    let c_2 = ((pow(global.uColor, vec3(0.55f)) * vec3<f32>(0.65f, 1.4f, 1f)) + vec3((wave * 0.2f)));
+    fxFragColor = vec4<f32>(c_2.x, c_2.y, c_2.z, alpha);
     return;
 }
 

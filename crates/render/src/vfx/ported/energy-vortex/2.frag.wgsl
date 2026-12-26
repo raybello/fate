@@ -172,12 +172,10 @@ fn styleHeat(tint_2: vec3<f32>, heat: f32) -> vec3<f32> {
     return mix(_e56, mix(_e57, vec3<f32>(1f, 0.88f, 0.51f), vec3(0.62f)), vec3(_e67));
 }
 
-fn hash(p_2: vec2<f32>) -> f32 {
-    var p_3: vec2<f32>;
-
-    p_3 = p_2;
-    let _e42 = p_3;
-    return fract((sin(dot(_e42, vec2<f32>(127.1f, 311.7f))) * 43758.547f));
+fn hash(p_h: vec2<f32>) -> f32 {
+    var p3: vec3<f32> = fract(vec3<f32>(p_h.x, p_h.y, p_h.x) * 0.1031f);
+    p3 = (p3 + vec3(dot(p3, (p3.yzx + vec3(33.33f)))));
+    return fract(((p3.x + p3.y) * p3.z));
 }
 
 fn noise2_(p_4: vec2<f32>) -> f32 {
@@ -324,139 +322,41 @@ fn curlFlow(p_10: vec3<f32>, t: f32) -> vec3<f32> {
 }
 
 fn smokeOptics(q: vec2<f32>, densityGradient: vec2<f32>, density: f32, lightDir: vec3<f32>) -> vec2<f32> {
-    var q_1: vec2<f32>;
-    var densityGradient_1: vec2<f32>;
-    var density_1: f32;
-    var lightDir_1: vec3<f32>;
-    var dome: f32;
-    var n: vec3<f32>;
-    var wrap: f32;
-    var thickness: f32;
-    var transmission: f32;
-    var rim: f32;
-
-    q_1 = q;
-    densityGradient_1 = densityGradient;
-    density_1 = density;
-    lightDir_1 = lightDir;
-    let _e50 = q_1;
-    let _e51 = q_1;
-    dome = sqrt(max(0.015f, (1f - dot(_e50, _e51))));
-    let _e57 = q_1;
-    let _e58 = densityGradient_1;
-    let _e61 = (_e57 - (_e58 * 0.13f));
-    let _e62 = dome;
-    n = normalize(vec3<f32>(_e61.x, _e61.y, _e62));
-    let _e68 = n;
-    let _e69 = lightDir_1;
-    wrap = clamp(((dot(_e68, _e69) * 0.7f) + 0.3f), 0f, 1f);
-    let _e79 = dome;
-    let _e81 = density_1;
-    thickness = (_e79 * (0.3f + (_e81 * 1.1f)));
-    let _e87 = thickness;
-    transmission = exp((-(_e87) * 1.7f));
-    let _e94 = dome;
-    let _e98 = wrap;
-    rim = ((pow((1f - _e94), 2f) * _e98) * 0.2f);
-    let _e104 = wrap;
-    let _e110 = transmission;
-    let _e113 = rim;
-    let _e116 = thickness;
-    return vec2<f32>((((0.16f + (_e104 * 0.7f)) * mix(0.55f, 1f, _e110)) + _e113), (1f - exp((-(_e116) * 1.8f))));
+    let dome = sqrt(max(0.015f, (1f - dot(q, q))));
+    let g = (q - (densityGradient * 0.13f));
+    let n = normalize(vec3<f32>(g.x, g.y, dome));
+    let wrap = clamp(((dot(n, lightDir) * 0.7f) + 0.3f), 0f, 1f);
+    let thickness = (dome * (0.3f + (density * 1.1f)));
+    let transmission = exp((-(thickness) * 1.75f));
+    let om = (1f - dome);
+    let rim = (((om * om) * wrap) * 0.2f);
+    return vec2<f32>((((0.16f + (wrap * 0.7f)) * mix(0.55f, 1f, transmission)) + rim), (1f - transmission));
 }
 
 fn steadyMain() {
-    var q_2: vec2<f32>;
-    var original: vec2<f32>;
-    var spin: f32;
-    var broad: vec3<f32>;
-    var fine: vec3<f32>;
-    var n_1: f32;
-    var gradient: vec2<f32>;
-    var d_1: f32;
-    var optics: vec2<f32>;
-    var a_2: f32;
-    var c_3: vec3<f32>;
-
-    let _e40 = vUv_1;
-    q_2 = ((_e40 * 2f) - vec2(1f));
-    let _e47 = q_2;
-    original = _e47;
-    let _e49 = vSeed_1;
-    let _e52 = global.uTime;
-    let _e54 = vSeed_1;
-    spin = ((_e49 * 6.28f) - (_e52 * (0.4f + (_e54 * 0.3f))));
-    let _e61 = spin;
-    let _e63 = spin;
-    let _e66 = spin;
-    let _e68 = spin;
-    let _e73 = q_2;
-    q_2 = (mat2x2<f32>(vec2<f32>(cos(_e61), -(sin(_e63))), vec2<f32>(sin(_e66), cos(_e68))) * _e73);
-    let _e75 = q_2;
-    let _e78 = vSeed_1;
-    let _e81 = global.uTime;
-    let _e87 = noiseGradient(((_e75 * 2.8f) + vec2<f32>((_e78 * 27f), (-(_e81) * 0.25f))));
-    broad = _e87;
-    let _e89 = broad;
-    fine = _e89;
-    let _e91 = broad;
-    let _e95 = fine;
-    n_1 = ((_e91.x * 0.72f) + (_e95.x * 0.28f));
-    let _e101 = spin;
-    let _e103 = spin;
-    let _e105 = spin;
-    let _e108 = spin;
-    let _e113 = broad;
-    let _e119 = fine;
-    gradient = (mat2x2<f32>(vec2<f32>(cos(_e101), sin(_e103)), vec2<f32>(-(sin(_e105)), cos(_e108))) * (((_e113.yz * 2.8f) * 0.72f) + ((_e119.yz * 6.1f) * 0.28f)));
-    let _e128 = q_2;
-    let _e130 = n_1;
-    d_1 = (length(_e128) + ((_e130 - 0.5f) * 0.45f));
-    let _e137 = original;
-    let _e138 = gradient;
-    let _e139 = n_1;
-    let _e140 = vKeyLight_1;
-    let _e141 = smokeOptics(_e137, _e138, _e139, _e140);
-    optics = _e141;
-    let _e146 = d_1;
-    let _e151 = n_1;
-    let _e154 = optics;
-    let _e157 = vFade_1;
-    a_2 = (((((1f - smoothstep(0.3f, 1f, _e146)) * smoothstep(0.15f, 0.65f, _e151)) * _e154.y) * _e157) * 1.35f);
-    let _e162 = global.uColor;
-    let _e164 = optics;
-    c_3 = (_e162 * (0.05f + (_e164.x * 0.6f)));
-    let _e171 = c_3;
-    let _e172 = global.uColor;
-    let _e173 = vInner_1;
-    c_3 = (_e171 + ((_e172 * _e173) * 0.13f));
-    let _e178 = a_2;
-    a_2 = (_e178 * 0.45f);
-    let _e181 = global.uColor;
-    let _e185 = optics;
-    let _e190 = n_1;
-    let _e194 = styleColor((_e181 * 0.48f), ((0.16f + (_e185.x * 0.6f)) + (_e190 * 0.2f)));
-    c_3 = _e194;
-    let _e195 = global.uColor;
-    let _e199 = optics;
-    let _e204 = vInner_1;
-    let _e208 = styleColor((_e195 * 0.55f), ((0.18f + (_e199.x * 0.6f)) + (_e204 * 0.2f)));
-    c_3 = _e208;
-    let _e212 = d_1;
-    let _e217 = n_1;
-    let _e220 = vFade_1;
-    a_2 = ((((1f - smoothstep(0.62f, 0.94f, _e212)) * smoothstep(0.2f, 0.4f, _e217)) * _e220) * 0.8f);
-    let _e227 = d_1;
-    let _e232 = n_1;
-    let _e234 = d_1;
-    let _e241 = vFade_1;
-    a_2 = ((((1f - smoothstep(0.7f, 0.98f, _e227)) * smoothstep(0.05f, 0.22f, (_e232 + ((1f - _e234) * 0.25f)))) * _e241) * 0.73f);
-    let _e245 = a_2;
-    a_2 = (_e245 * 0.45f);
-    let _e248 = c_3;
-    let _e249 = a_2;
-    let _e250 = global.uDetail;
-    fxFragColor = vec4<f32>(_e248.x, _e248.y, _e248.z, (_e249 * _e250));
+    if (vFade_1 < 0.002f) {
+        discard;
+    }
+    let original = ((vUv_1 * 2f) - vec2(1f));
+    let r2 = dot(original, original);
+    if (r2 > 1.45f) {
+        discard;
+    }
+    let spin = ((vSeed_1 * 6.28f) - (global.uTime * (0.4f + (vSeed_1 * 0.3f))));
+    let ca = cos(spin);
+    let sa = sin(spin);
+    let q_2 = (mat2x2<f32>(vec2<f32>(ca, -(sa)), vec2<f32>(sa, ca)) * original);
+    let broad = noiseGradient(((q_2 * 2.8f) + vec2<f32>((vSeed_1 * 27f), (-(global.uTime) * 0.25f))));
+    let n_1 = broad.x;
+    let d_1 = (sqrt(r2) + ((n_1 - 0.5f) * 0.45f));
+    if (d_1 >= 0.98f) {
+        discard;
+    }
+    let a_2 = ((((1f - smoothstep(0.7f, 0.98f, d_1)) * smoothstep(0.05f, 0.22f, (n_1 + ((1f - d_1) * 0.25f)))) * vFade_1) * 0.3285f);
+    let gradient = (mat2x2<f32>(vec2<f32>(ca, sa), vec2<f32>(-(sa), ca)) * (broad.yz * 3.724f));
+    let optics = smokeOptics(original, gradient, n_1, vKeyLight_1);
+    let c_3 = styleColor((global.uColor * 0.55f), ((0.18f + (optics.x * 0.6f)) + (vInner_1 * 0.2f)));
+    fxFragColor = vec4<f32>(c_3.x, c_3.y, c_3.z, (a_2 * global.uDetail));
     return;
 }
 

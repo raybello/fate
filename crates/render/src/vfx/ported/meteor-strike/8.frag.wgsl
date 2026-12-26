@@ -241,7 +241,7 @@ fn fbm3_(p_8: vec3<f32>) -> f32 {
     p_9 = p_8;
     loop {
         let _e34 = i_2;
-        if !((_e34 < 3i)) {
+        if !((_e34 < 2i)) {
             break;
         }
         {
@@ -274,7 +274,7 @@ fn ridgeFbm3_(p_10: vec3<f32>) -> f32 {
     p_11 = p_10;
     loop {
         let _e34 = i_3;
-        if !((_e34 < 3i)) {
+        if !((_e34 < 2i)) {
             break;
         }
         {
@@ -398,6 +398,9 @@ fn main_1() {
     var coreBand: f32;
     var col: vec3<f32>;
 
+    if (vLocalPos_1.y < -0.01f) {
+        discard;
+    }
     let _e26 = vLocalPos_1;
     let _e28 = vLocalPos_1;
     let _e33 = vLocalPos_1;
@@ -415,8 +418,7 @@ fn main_1() {
     let _e69 = global.uDissolve;
     cut = (((_e59 * 0.75f) + (smoothstep(0f, 0.25f, _e64) * 0.25f)) - _e69);
     let _e72 = cut;
-    let _e75 = vLocalPos_1;
-    if ((_e72 < 0f) || (_e75.y < -0.01f)) {
+    if (_e72 < 0f) {
         discard;
     }
     let _e82 = vNormalW_1;

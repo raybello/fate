@@ -3,8 +3,8 @@
   "gif_fps": 20,
   "gif_frames": 67,
   "gpu_method": "throughput",
-  "gpu_ms_median": 0.126,
-  "gpu_ms_p95": 0.433,
+  "gpu_ms_median": 0.002,
+  "gpu_ms_p95": 0.059,
   "id": "astral-gate",
   "source_hash": "3ca52354df7f0ce3"
 }

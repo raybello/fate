@@ -23,6 +23,7 @@ pub(super) struct GpuDraw {
 pub(super) struct GpuEffect {
     id: String,
     samples: u32,
+    pub(super) half_res: bool,
     draws: Vec<GpuDraw>,
 }
 
@@ -94,6 +95,42 @@ pub(crate) fn blend(d: &DrawDesc) -> Option<wgpu::BlendState> {
     }
 }
 
+/// Premultiplied-compatible blend state for the half-resolution VFX target.
+fn blend_half(d: &DrawDesc) -> Option<wgpu::BlendState> {
+    let comp = |src, dst| wgpu::BlendComponent {
+        src_factor: src,
+        dst_factor: dst,
+        operation: wgpu::BlendOperation::Add,
+    };
+    use wgpu::BlendFactor as F;
+    match d.blending {
+        0 => None,
+        2 => Some(wgpu::BlendState {
+            color: comp(F::SrcAlpha, F::One),
+            alpha: comp(F::Zero, F::One),
+        }),
+        5 => {
+            let (s, t) = (
+                factor(d.blend_src.unwrap_or(204)),
+                factor(d.blend_dst.unwrap_or(205)),
+            );
+            let alpha = if t == F::One {
+                comp(F::Zero, F::One)
+            } else {
+                comp(s, t)
+            };
+            Some(wgpu::BlendState {
+                color: comp(s, t),
+                alpha,
+            })
+        }
+        _ => Some(wgpu::BlendState {
+            color: comp(F::SrcAlpha, F::OneMinusSrcAlpha),
+            alpha: comp(F::One, F::OneMinusSrcAlpha),
+        }),
+    }
+}
+
 /// A library texture by uniform name (only meteor-strike has any).
 fn texture_for(name: &str) -> crate::TextureData {
     match name {
@@ -138,7 +175,8 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
             entries: &entries,
         })
     };
-    let samples = r.eff.samples;
+    let half_res = crate::vfx::is_half_res(&e.id);
+    let samples = if half_res { 1 } else { r.eff.samples };
     let draws = e
         .draws
         .iter()
@@ -242,7 +280,7 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: r.pipes.formats.hdr,
-                        blend: blend(d),
+                        blend: if half_res { blend_half(d) } else { blend(d) },
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -357,7 +395,8 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
         .collect();
     GpuEffect {
         id: e.id.clone(),
-        samples,
+        samples: r.eff.samples,
+        half_res,
         draws,
     }
 }
@@ -381,7 +420,7 @@ impl Renderer {
             }
         }
         let (w, h) = self.size();
-        f.vfx = m.draws(&f.camera, w as f32 / h.max(1) as f32);
+        f.vfx = m.draws_scaled(&f.camera, w as f32 / h.max(1) as f32, self.eff.vfx_density);
     }
 
     /// Writes the frame's VFX uniform blocks; returns the bind group.
@@ -424,30 +463,45 @@ impl Renderer {
         }))
     }
 
-    /// Records the VFX draws into the scene pass; returns draw calls.
+    /// Records VFX draws into a pass (`want_half` selects half-res vs full-res
+    /// effects); returns draw calls.
     pub(super) fn vfx_draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
         cmds: &[VfxDrawCmd],
         bind: &wgpu::BindGroup,
+        want_half: bool,
     ) -> u32 {
         let mut calls = 0;
+        let mut bound: Option<(usize, usize)> = None;
         for (i, c) in cmds.iter().enumerate() {
-            let Some(d) = self.vfx.get(c.effect).and_then(|e| e.draws.get(c.draw)) else {
+            let Some(eff) = self.vfx.get(c.effect) else {
                 continue;
             };
-            pass.set_pipeline(&d.pipeline);
+            if eff.half_res != want_half {
+                continue;
+            }
+            let Some(d) = eff.draws.get(c.draw) else {
+                continue;
+            };
+            let key = (c.effect, c.draw);
+            if bound != Some(key) {
+                pass.set_pipeline(&d.pipeline);
+                if let Some(t) = &d.textures {
+                    pass.set_bind_group(1, t, &[]);
+                }
+                for (slot, b) in d.buffers.iter().enumerate() {
+                    pass.set_vertex_buffer(slot as u32, b.slice(..));
+                }
+                if let Some((ib, _)) = &d.index {
+                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                }
+                bound = Some(key);
+            }
             pass.set_bind_group(0, bind, &[(i as u64 * UNIFORM_STRIDE) as u32]);
-            if let Some(t) = &d.textures {
-                pass.set_bind_group(1, t, &[]);
-            }
-            for (slot, b) in d.buffers.iter().enumerate() {
-                pass.set_vertex_buffer(slot as u32, b.slice(..));
-            }
             let instances = c.instances.unwrap_or(1);
             match &d.index {
-                Some((ib, n)) => {
-                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                Some((_, n)) => {
                     let count = c.count.map_or(*n, |k| k.min(*n));
                     pass.draw_indexed(0..count, 0, 0..instances);
                 }

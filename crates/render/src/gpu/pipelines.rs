@@ -25,10 +25,44 @@ pub(crate) fn sources() -> Vec<(&'static str, String)> {
         ("overlay", scene(include_str!("../shaders/overlay.wgsl"))),
         ("shadow", include_str!("../shaders/shadow.wgsl").to_string()),
         ("bloom", full(include_str!("../shaders/bloom.wgsl"))),
+        ("depth_down", depth_down_wgsl(false)),
         ("tonemap", full(include_str!("../shaders/tonemap.wgsl"))),
         ("present", full(include_str!("../shaders/present.wgsl"))),
         ("ui", include_str!("../shaders/ui.wgsl").to_string()),
     ]
+}
+
+fn depth_down_wgsl(msaa: bool) -> String {
+    if msaa {
+        "@group(0) @binding(0) var src_depth: texture_depth_multisampled_2d;\n\
+         @vertex fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {\n\
+             let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));\n\
+             return vec4<f32>(uv * 2.0 - vec2<f32>(1.0), 0.0, 1.0);\n\
+         }\n\
+         @fragment fn fs_depth(@builtin(position) pos: vec4<f32>) -> @builtin(frag_depth) f32 {\n\
+             let p = vec2<i32>(pos.xy) * 2;\n\
+             return textureLoad(src_depth, p, 0);\n\
+         }"
+        .to_string()
+    } else {
+        "@group(0) @binding(0) var src_depth: texture_depth_2d;\n\
+         @group(0) @binding(1) var src_samp: sampler;\n\
+         struct VsOut {\n\
+             @builtin(position) clip: vec4<f32>,\n\
+             @location(0) uv: vec2<f32>,\n\
+         };\n\
+         @vertex fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {\n\
+             let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));\n\
+             var out: VsOut;\n\
+             out.clip = vec4<f32>(uv * 2.0 - vec2<f32>(1.0), 0.0, 1.0);\n\
+             out.uv = vec2<f32>(uv.x, 1.0 - uv.y);\n\
+             return out;\n\
+         }\n\
+         @fragment fn fs_depth(in: VsOut) -> @builtin(frag_depth) f32 {\n\
+             return textureSampleLevel(src_depth, src_samp, in.uv, 0);\n\
+         }"
+        .to_string()
+    }
 }
 
 /// The source of a registered post effect, with its preludes.
@@ -165,6 +199,10 @@ pub(super) struct Pipelines {
     pub bloom_prefilter: wgpu::RenderPipeline,
     pub bloom_down: wgpu::RenderPipeline,
     pub bloom_up: wgpu::RenderPipeline,
+    pub vfx_composite: wgpu::RenderPipeline,
+    pub depth_down_layout: wgpu::BindGroupLayout,
+    pub depth_down_sampler: wgpu::Sampler,
+    pub depth_down: wgpu::RenderPipeline,
     pub tonemap: wgpu::RenderPipeline,
     pub present: wgpu::RenderPipeline,
     pub overlay: wgpu::RenderPipeline,
@@ -465,6 +503,85 @@ impl Pipelines {
         );
         let bloom_down = full("bloom down", &bloom_m, "fs_down", formats.hdr, None);
         let bloom_up = full("bloom up", &bloom_m, "fs_up", formats.hdr, Some(ADDITIVE));
+        let premul = wgpu::BlendState {
+            color: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+            alpha: wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::One,
+                dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+                operation: wgpu::BlendOperation::Add,
+            },
+        };
+        let vfx_composite = full(
+            "vfx composite",
+            &bloom_m,
+            "fs_vfx_composite",
+            formats.hdr,
+            Some(premul),
+        );
+        let depth_down_entries_ms = [wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: true,
+            },
+            count: None,
+        }];
+        let depth_down_entries_1x = [
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            sampler(1, wgpu::SamplerBindingType::NonFiltering),
+        ];
+        let depth_down_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("depth down"),
+            entries: if formats.samples > 1 {
+                &depth_down_entries_ms
+            } else {
+                &depth_down_entries_1x
+            },
+        });
+        let depth_down_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("depth down"),
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            ..Default::default()
+        });
+        let depth_down_m = module(device, "depth down", depth_down_wgsl(formats.samples > 1));
+        let depth_down_pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("depth down"),
+            bind_group_layouts: &[Some(&depth_down_layout)],
+            immediate_size: 0,
+        });
+        let depth_down = build(
+            device,
+            Desc {
+                label: "depth down",
+                layout: &depth_down_pl,
+                module: &depth_down_m,
+                vs: "vs_main",
+                fs: Some("fs_depth"),
+                buffers: &[],
+                target: None,
+                blend: None,
+                cull: None,
+                depth: Some((true, wgpu::CompareFunction::Always, Default::default())),
+                depth_format: DEPTH,
+                samples: 1,
+            },
+        );
         let tonemap = full("tonemap", &tonemap_m, "fs_main", LDR, None);
         let present = full("present", &present_m, "fs_main", formats.surface, None);
         let overlay = build(
@@ -497,6 +614,10 @@ impl Pipelines {
             bloom_prefilter,
             bloom_down,
             bloom_up,
+            vfx_composite,
+            depth_down_layout,
+            depth_down_sampler,
+            depth_down,
             tonemap,
             present,
             overlay,

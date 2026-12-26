@@ -136,12 +136,10 @@ fn styleHeat(tint_2: vec3<f32>, heat: f32) -> vec3<f32> {
     return mix(_e45, mix(_e46, vec3<f32>(1f, 0.88f, 0.51f), vec3(0.62f)), vec3(_e56));
 }
 
-fn hash(p: vec2<f32>) -> f32 {
-    var p_1: vec2<f32>;
-
-    p_1 = p;
-    let _e31 = p_1;
-    return fract((sin(dot(_e31, vec2<f32>(127.1f, 311.7f))) * 43758.547f));
+fn hash(p_h: vec2<f32>) -> f32 {
+    var p3: vec3<f32> = fract(vec3<f32>(p_h.x, p_h.y, p_h.x) * 0.1031f);
+    p3 = (p3 + vec3(dot(p3, (p3.yzx + vec3(33.33f)))));
+    return fract(((p3.x + p3.y) * p3.z));
 }
 
 fn noise2_(p_2: vec2<f32>) -> f32 {
@@ -415,233 +413,33 @@ fn flameColor(tint_4: vec3<f32>, heat_3: f32) -> vec3<f32> {
 }
 
 fn main_1() {
-    var s: f32;
-    var w: f32;
-    var skew: vec2<f32>;
-    var warp_1: f32;
-    var family: f32;
-    var n_1: f32;
-    var fiber: f32;
-    var rim_1: f32;
-    var silhouette: f32;
-    var split: f32;
-    var tip: f32;
-    var departure: f32;
-    var alpha: f32;
-    var crest: f32;
-    var streak: f32;
-    var c_4: vec3<f32>;
-    var lum: f32;
-    var gaps: f32;
-    var packet: f32;
-    var contour: f32;
-    var pixel: f32;
-    var ink: f32;
-    var edgeCoverage: f32;
-    var inkColor: vec3<f32>;
-    var local: f32;
-    var track: f32;
-    var stripe: f32;
-    var chargePhase: f32;
-    var pulse: f32;
-    var light_2: f32;
-    var cut: f32;
-    var islands: f32;
-
-    let _e29 = vUv_1;
-    s = _e29.x;
-    let _e32 = vUv_1;
-    w = _e32.y;
-    let _e35 = s;
-    let _e36 = w;
-    let _e40 = w;
-    let _e41 = s;
-    skew = vec2<f32>((_e35 + (_e36 * 0.28f)), (_e40 + (_e41 * 0.16f)));
-    let _e47 = skew;
-    let _e52 = global.uTime;
-    let _e56 = vSeed_1;
-    let _e61 = noise2_(((_e47 * vec2<f32>(8f, 3f)) + vec2<f32>((-(_e52) * 0.55f), (_e56 * 2.3f))));
-    warp_1 = _e61;
-    let _e63 = vSeed_1;
-    family = _e63;
-    let _e65 = s;
-    let _e68 = global.uTime;
-    let _e72 = w;
-    let _e75 = family;
-    let _e79 = warp_1;
-    let _e84 = noise2_(vec2<f32>(((_e65 * 7f) - (_e68 * 0.95f)), (((_e72 * 2.1f) + (_e75 * 3.7f)) + (_e79 * 0.6f))));
-    n_1 = _e84;
-    let _e86 = s;
-    let _e89 = global.uTime;
-    let _e93 = w;
-    let _e96 = vSeed_1;
-    let _e99 = noise2_(vec2<f32>(((_e86 * 10f) - (_e89 * 2f)), ((_e93 * 31f) + _e96)));
-    fiber = _e99;
-    let _e101 = w;
-    rim_1 = abs(((_e101 * 2f) - 1f));
-    let _e110 = n_1;
-    let _e115 = n_1;
-    let _e119 = rim_1;
-    silhouette = (1f - smoothstep((0.56f + (_e110 * 0.3f)), (0.72f + (_e115 * 0.28f)), _e119));
-    let _e125 = n_1;
-    let _e126 = w;
-    let _e129 = s;
-    split = smoothstep(0.2f, 0.46f, (_e125 + (sin(((_e126 * 29f) + (_e129 * 7f))) * 0.09f)));
-    let _e141 = n_1;
-    split = smoothstep(0.18f, 0.36f, _e141);
-    let _e145 = s;
-    let _e150 = s;
-    tip = (smoothstep(0f, 0.04f, _e145) * (1f - smoothstep(0.8f, 1f, _e150)));
-    let _e155 = global.uRetire;
-    let _e160 = global.uRetire;
-    let _e165 = n_1;
-    let _e169 = s;
-    departure = smoothstep(((_e155 * 0.85f) - 0.15f), ((_e160 * 0.85f) + 0.08f), ((_e165 * 0.55f) + ((1f - _e169) * 0.45f)));
-    let _e176 = silhouette;
-    let _e177 = split;
-    let _e179 = tip;
-    let _e181 = vFade_1;
-    let _e183 = departure;
-    alpha = ((((_e176 * _e177) * _e179) * _e181) * _e183);
-    let _e186 = w;
-    let _e189 = n_1;
-    crest = exp(-(pow((((_e186 - 0.68f) - ((_e189 - 0.5f) * 0.32f)) * 18f), 2f)));
-    let _e203 = w;
-    let _e206 = n_1;
-    let _e210 = s;
-    streak = pow(max(0f, sin((((_e203 * 48f) + (_e206 * 6f)) + (_e210 * 3f)))), 16f);
-    let _e221 = vLight_1;
-    lum = (0.25f + (_e221 * 0.75f));
-    let _e227 = s;
-    let _e230 = vSeed_1;
-    gaps = step(0.12f, fract(((_e227 * 7f) + (_e230 * 0.3f))));
-    let _e237 = global.uColor;
-    let _e239 = lum;
-    let _e243 = crest;
-    c_4 = (_e237 * ((0.1f + (_e239 * 0.7f)) + (_e243 * 1.2f)));
-    let _e248 = global.uColor;
-    let _e250 = vLight_1;
-    let _e254 = n_1;
-    let _e258 = crest;
-    let _e262 = styleColor(_e248, (((0.15f + (_e250 * 0.6f)) + (_e254 * 0.18f)) + (_e258 * 0.16f)));
-    c_4 = _e262;
-    let _e264 = s;
-    let _e267 = global.uTime;
-    let _e271 = vSeed_1;
-    packet = pow(max(0f, sin((((_e264 * 12f) - (_e267 * 4.5f)) + (_e271 * 1.3f)))), 6f);
-    let _e280 = global.uColor;
-    let _e282 = vLight_1;
-    let _e286 = packet;
-    let _e290 = crest;
-    let _e294 = styleColor(_e280, (((0.2f + (_e282 * 0.36f)) + (_e286 * 0.33f)) + (_e290 * 0.12f)));
-    c_4 = _e294;
-    let _e295 = global.uGlow;
-    if (_e295 > 0.5f) {
-        {
-            let _e298 = alpha;
-            let _e299 = crest;
-            let _e301 = lum;
-            let _e306 = streak;
-            alpha = (_e298 * ((_e299 * (0.25f + (_e301 * 0.75f))) + (_e306 * 0.1f)));
-            let _e312 = gl_FrontFacing_1;
-            if !(_e312) {
-                let _e314 = alpha;
-                alpha = (_e314 * 0.3f);
-            }
-            let _e317 = global.uColor;
-            let _e324 = crest;
-            c_4 = ((_e317 * 1.7f) + (vec3<f32>(0.3f, 0.19f, 0.07f) * _e324));
-            let _e327 = alpha;
-            let _e328 = global.uDetail;
-            alpha = (_e327 * (_e328 * 0.8f));
-        }
+    let s = vUv_1.x;
+    let w = vUv_1.y;
+    let rim_1 = abs(((w * 2f) - 1f));
+    if ((vFade_1 < 0.002f) || (rim_1 > 0.995f)) {
+        discard;
     }
-    let _e332 = global.uGlow;
-    if (_e332 > 0.5f) {
-        {
-            let _e335 = global.uColor;
-            let _e337 = styleColor(_e335, 0.82f);
-            c_4 = _e337;
-            let _e338 = alpha;
-            alpha = (_e338 * 0.28f);
-        }
+    let skew = vec2<f32>((s + (w * 0.28f)), (w + (s * 0.16f)));
+    let warp_1 = noise2_(((skew * vec2<f32>(8f, 3f)) + vec2<f32>((-(global.uTime) * 0.55f), (vSeed_1 * 2.3f))));
+    let n_1 = noise2_(vec2<f32>(((s * 7f) - (global.uTime * 0.95f)), (((w * 2.1f) + (vSeed_1 * 3.7f)) + (warp_1 * 0.6f))));
+    let silhouette = (1f - smoothstep((0.56f + (n_1 * 0.3f)), (0.72f + (n_1 * 0.28f)), rim_1));
+    let split = smoothstep(0.18f, 0.36f, n_1);
+    let tip = (smoothstep(0f, 0.04f, s) * (1f - smoothstep(0.8f, 1f, s)));
+    let departure = smoothstep(((global.uRetire * 0.85f) - 0.15f), ((global.uRetire * 0.85f) + 0.08f), ((n_1 * 0.55f) + ((1f - s) * 0.45f)));
+    let baseAlpha = ((((silhouette * split) * tip) * vFade_1) * departure);
+    if (baseAlpha < 0.002f) {
+        discard;
     }
-    let _e342 = n_1;
-    let _e346 = rim_1;
-    contour = ((0.65f + (_e342 * 0.28f)) - _e346);
-    let _e349 = contour;
-    let _e350 = s;
-    let _e354 = s;
-    contour = min(_e349, min((_e350 * 5f), ((1f - _e354) * 2f)));
-    let _e360 = contour;
-    let _e361 = fwidth(_e360);
-    pixel = max(_e361, 0.002f);
-    let _e366 = pixel;
-    let _e369 = pixel;
-    let _e372 = contour;
-    ink = (1f - smoothstep((_e366 * 0.5f), (_e369 * 1.9f), _e372));
-    let _e376 = pixel;
-    let _e378 = pixel;
-    let _e379 = contour;
-    edgeCoverage = smoothstep(-(_e376), _e378, _e379);
-    let _e382 = alpha;
-    let _e383 = edgeCoverage;
-    alpha = (_e382 * _e383);
-    let _e389 = global.uColor;
-    inkColor = mix(vec3<f32>(0.012f, 0.016f, 0.022f), (_e389 * 0.055f), vec3(0.65f));
-    let _e396 = c_4;
-    let _e397 = inkColor;
-    let _e398 = ink;
-    if false {
-        local = 0.55f;
-    } else {
-        local = 0.25f;
-    }
-    let _e405 = local;
-    let _e408 = global.uRetire;
-    c_4 = mix(_e396, _e397, vec3(((_e398 * _e405) * (1f - (_e408 * 0.7f)))));
-    let _e417 = s;
-    let _e420 = global.uTime;
-    let _e424 = vSeed_1;
-    track = (0.49f + (0.15f * sin((((_e417 * 5f) - (_e420 * 0.6f)) + (_e424 * 1.3f)))));
-    let _e435 = w;
-    let _e436 = track;
-    stripe = (1f - smoothstep(0.035f, 0.15f, abs((_e435 - _e436))));
-    let _e442 = s;
-    let _e445 = global.uTime;
-    let _e449 = vSeed_1;
-    chargePhase = fract((((_e442 * 2.4f) - (_e445 * 0.8f)) + (_e449 * 0.23f)));
-    let _e457 = chargePhase;
-    let _e462 = chargePhase;
-    pulse = (smoothstep(0.05f, 0.24f, _e457) * (1f - smoothstep(0.68f, 0.94f, _e462)));
-    let _e468 = vLight_1;
-    let _e472 = stripe;
-    let _e474 = pulse;
-    light_2 = ((0.29f + (_e468 * 0.13f)) + (_e472 * (0.24f + (_e474 * 0.33f))));
-    let _e481 = global.uColor;
-    let _e482 = light_2;
-    let _e483 = styleColor(_e481, _e482);
-    c_4 = _e483;
-    let _e486 = global.uRetire;
-    cut = smoothstep(0.08f, 0.8f, _e486);
-    let _e490 = cut;
-    let _e495 = cut;
-    let _e499 = s;
-    let _e502 = global.uTime;
-    let _e506 = vSeed_1;
-    let _e510 = noise2_(vec2<f32>(((_e499 * 9f) - (_e502 * 0.6f)), (_e506 * 2.7f)));
-    islands = smoothstep((0.15f + (_e490 * 0.4f)), (0.27f + (_e495 * 0.42f)), _e510);
-    let _e513 = silhouette;
-    let _e514 = split;
-    let _e516 = tip;
-    let _e518 = vFade_1;
-    let _e520 = departure;
-    let _e523 = stripe;
-    let _e528 = islands;
-    alpha = ((((((_e513 * _e514) * _e516) * _e518) * _e520) * (0.84f + (_e523 * 0.1f))) * _e528);
-    let _e530 = c_4;
-    let _e531 = alpha;
-    fxFragColor = vec4<f32>(_e530.x, _e530.y, _e530.z, _e531);
+    let track = (0.49f + (0.15f * sin((((s * 5f) - (global.uTime * 0.6f)) + (vSeed_1 * 1.3f)))));
+    let stripe = (1f - smoothstep(0.035f, 0.15f, abs((w - track))));
+    let chargePhase = fract((((s * 2.4f) - (global.uTime * 0.8f)) + (vSeed_1 * 0.23f)));
+    let pulse = (smoothstep(0.05f, 0.24f, chargePhase) * (1f - smoothstep(0.68f, 0.94f, chargePhase)));
+    let light_2 = ((0.29f + (vLight_1 * 0.13f)) + (stripe * (0.24f + (pulse * 0.33f))));
+    let c_4 = styleColor(global.uColor, light_2);
+    let cut = smoothstep(0.08f, 0.8f, global.uRetire);
+    let islands = smoothstep((0.15f + (cut * 0.4f)), (0.27f + (cut * 0.42f)), noise2_(vec2<f32>(((s * 9f) - (global.uTime * 0.6f)), (vSeed_1 * 2.7f))));
+    let alpha = ((baseAlpha * (0.84f + (stripe * 0.1f))) * islands);
+    fxFragColor = vec4<f32>(c_4.x, c_4.y, c_4.z, alpha);
     return;
 }
 

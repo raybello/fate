@@ -71,6 +71,8 @@ pub struct GraphicsPreset {
     pub msaa: u32,
     /// Distance beyond which vehicles draw merged, metres.
     pub part_lod_distance: f32,
+    /// Multiplier on ported VFX instanced particle counts (0.1 to 1.0).
+    pub vfx_density: f32,
 }
 
 /// Most decals any preset may ask for (the shader's uniform array size).
@@ -131,6 +133,9 @@ impl GraphicsTable {
             }
             if p.shadow_distance <= 0.0 || p.part_lod_distance <= 0.0 {
                 return Err(format!("{:?}: distances must be positive", p.id));
+            }
+            if !(0.1..=1.0).contains(&p.vfx_density) {
+                return Err(format!("{:?}: vfx_density must be in 0.1..=1.0", p.id));
             }
         }
         if !(0.0..=1.0).contains(&t.cascade_lambda) {
