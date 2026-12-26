@@ -258,8 +258,7 @@ pub struct ColliderBudget { pub max_rebuilds_per_frame: u32 /*2*/, pub max_ms_pe
       out to 150 m. The numbers live in `data/graphics.ron`.
     - **Height fog** is added to distance fog. Bloom and a post-process slot
       are added for FATE-105. Lighting presets live in `data/lighting.ron`.
-    - **Terrain textures** are generated from the material colours. The
-      screenshots use `render.showcase` until the Dead Town (FATE-28) lands.
+    - **Terrain textures** are generated from the material colours.
 
     See [render](../architecture/render.md) for the details and measurements.
 

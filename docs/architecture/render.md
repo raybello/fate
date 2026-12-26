@@ -17,10 +17,6 @@
 materials). See the [dependency rules](overview.md#dependency-rules).
 
 ??? warning "Differences from Plane (spec 06b §9, FATE-30)"
-    - **Screenshots.** The screenshots use `render.showcase`, a client-only
-      scene on the FATE-26 test terrain, instead of the Dead Town. The Dead
-      Town lands with FATE-28 (PR #26, still open). Once it merges, the
-      showcase switches to it and the screenshots are retaken.
     - **Decals** are evaluated in the forward lit and terrain shaders, not
       drawn as deferred boxes. Each fragment tests the live decal boxes, up to
       64, so decals work with MSAA and on WebGL2 without reading depth back.
@@ -48,13 +44,14 @@ materials). See the [dependency rules](overview.md#dependency-rules).
 
 ## Screenshots
 
-`render.showcase` puts every feature in one frame:
+`render.showcase` stands in the Dead Town at the spawn (FATE-28), in front of
+the gas station, and puts every feature in one frame:
 
-- triplanar terrain blending under three shadow cascades;
+- the town's roads, lots and placeholder buildings and wrecks, with triplanar terrain blending under three shadow cascades;
 - the textured art pickup with mud, scorch and scratch decals;
 - dust behind the wheels (alpha particles) and spark bursts (additive);
 - glowing resonance crystals pushed through bloom;
-- a convoy of pickups going past the 60 m LOD distance, where they draw merged;
+- a convoy of pickups down the street, going past the 60 m LOD distance, where they draw merged;
 - the sky with distance and height fog.
 
 === "Native noon (Metal)"
@@ -592,9 +589,9 @@ skipped. These figures are from an M1 Pro on Metal:
 
 | Preset | GPU median | GPU p95 | Draw calls (shadow) | Triangles (main pass) |
 | --- | --- | --- | --- | --- |
-| Low | 4.68 ms | 5.72 ms | 534 (196) | 505 k |
-| Medium | 8.72 ms | 10.50 ms | 923 (574) | 504 k |
-| High | 8.84 ms | 10.15 ms | 1,255 (907) | 503 k |
+| Low | 4.73 ms | 5.85 ms | 479 (189) | 466 k |
+| Medium | 9.67 ms | 11.42 ms | 828 (527) | 465 k |
+| High | 9.33 ms | 11.28 ms | 1,082 (783) | 465 k |
 
 ```vegalite
 {
@@ -606,32 +603,32 @@ skipped. These figures are from an M1 Pro on Metal:
   "values": [
    {
     "preset": "Low",
-    "ms": 4.68,
+    "ms": 4.73,
     "stat": "median"
    },
    {
     "preset": "Low",
-    "ms": 5.72,
+    "ms": 5.85,
     "stat": "p95"
    },
    {
     "preset": "Medium",
-    "ms": 8.72,
+    "ms": 9.67,
     "stat": "median"
    },
    {
     "preset": "Medium",
-    "ms": 10.5,
+    "ms": 11.42,
     "stat": "p95"
    },
    {
     "preset": "High",
-    "ms": 8.84,
+    "ms": 9.33,
     "stat": "median"
    },
    {
     "preset": "High",
-    "ms": 10.15,
+    "ms": 11.28,
     "stat": "p95"
    }
   ]
@@ -666,9 +663,9 @@ skipped. These figures are from an M1 Pro on Metal:
 
 | Budget (spec 06b §9) | Target | Measured |
 | --- | --- | --- |
-| Frame rate at Medium, 1080p | 60 fps on an M1, Chrome WebGPU | Native Metal (M1 Pro): 8.7 ms GPU. In the browser, WebGPU in Orca's Chromium pane at 1280×720: 60 fps (the pane's cap), 5.3 ms GPU from timestamps. Not yet measured in desktop Chrome, which is not on the dev machine. |
-| Draw calls | ≤ 1,500 | 923 at Medium, 1,255 at High, in the showcase (terrain rings 128/256/512 m, 9 pickups) |
-| Triangles | ≤ 1.5 M | 504 k |
+| Frame rate at Medium, 1080p | 60 fps on an M1, Chrome WebGPU | Native Metal (M1 Pro): 9.7 ms GPU in the Dead Town. In the browser, WebGPU in Orca's Chromium pane at 1280×720: 60 fps (the pane's cap), 7.4 ms GPU from timestamps. Not yet measured in desktop Chrome, which is not on the dev machine. |
+| Draw calls | ≤ 1,500 | 828 at Medium, 1,082 at High, in the Dead Town showcase (terrain rings 128/256/512 m, the town's prefabs, 9 pickups) |
+| Triangles | ≤ 1.5 M | 465 k |
 | WebGL2 at Low | ≥ 45 fps | 60 fps (the pane's cap) at Medium and Low |
 | client-web wasm | ≤ 20 MB gzip | 3.40 MB gzip, `wasm-release`, no wasm-opt |
 

@@ -155,7 +155,6 @@ pub struct TerrainView {
     /// Prefab pieces as boxes: mesh, material, transform relative to the focus chunk.
     prefabs: Vec<(MeshId, MaterialId, Mat4)>,
     /// Whether [`TerrainView::prime`] uploads the generator's prefabs.
-    show_prefabs: bool,
     /// Edits waiting for their chunks' meshes: (chunks, start ms, frame).
     waiting: Vec<PendingEdit>,
     dig: Option<u64>,
@@ -231,18 +230,11 @@ impl TerrainView {
             focus,
             terrain,
             prefabs: Vec::new(),
-            show_prefabs: true,
             waiting: Vec::new(),
             dig,
             frame: 0,
             latencies: Vec::new(),
         }
-    }
-
-    /// Turns drawing the generator's prefabs (the Dead Town's buildings and
-    /// wrecks) on or off; call before [`TerrainView::prime`].
-    pub fn set_prefabs(&mut self, on: bool) {
-        self.show_prefabs = on;
     }
 
     /// Ground height at `(x, z)`, metres.
@@ -253,6 +245,22 @@ impl TerrainView {
     /// Ground height at `(x, z)`.
     pub fn ground(&self, x: f32, z: f32) -> f32 {
         self.terrain.column(x, z).height
+    }
+
+    /// Where the generator placed prefabs whose id starts with `prefix`, in
+    /// view metres (relative to [`TerrainView::origin_offset`]), with their
+    /// rotation.
+    pub fn placements(&self, prefix: &str) -> Vec<(Vec3, fate_core::Quat)> {
+        self.terrain
+            .placements()
+            .iter()
+            .filter(|p| p.prefab_id.starts_with(prefix))
+            .map(|p| {
+                let at = (p.pos.chunk - self.focus.chunk).as_vec3() * fate_core::CHUNK_SIZE
+                    + p.pos.local;
+                (at, p.rot)
+            })
+            .collect()
     }
 
     /// The focus chunk's minimum corner, which the view's metres are relative to.
@@ -266,11 +274,7 @@ impl TerrainView {
         self.meshes.prime(r, &self.world, self.focus);
         // The generator's prefab placements, as boxes until the art arrives.
         let mut mats: BTreeMap<[u32; 3], MaterialId> = BTreeMap::new();
-        let placements = if self.show_prefabs {
-            self.terrain.placements()
-        } else {
-            &[]
-        };
+        let placements = self.terrain.placements();
         for pl in placements {
             let Some(def) = fate_world::prefab::get(&pl.prefab_id) else {
                 continue;
