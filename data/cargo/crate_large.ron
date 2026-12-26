@@ -1,0 +1,2 @@
+// Large wooden crate, 0.8 × 0.6 × 0.6 m.
+(version: 1, id: "cargo.crate_large", name: "Large crate", shape: Box((0.4, 0.3, 0.3)), mass_kg: 60.0, friction: 0.6, restitution: 0.1)

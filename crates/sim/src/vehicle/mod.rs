@@ -29,9 +29,9 @@ pub use assembly::{
     groups_attached, groups_debris, mount_joints,
 };
 pub use def::{
-    AeroDef, AlignmentDef, AntiRollDef, AxleAlignmentDef, BrakeDef, ControllerDef,
-    CornerSuspensionDef, DrivetrainSpec, ImpactBoostDef, ImpactBreakDef, LinkDef, MountDef,
-    SteeringDef, SuspensionDef, VehicleClass, VehicleDef,
+    AeroDef, AlignmentDef, AntiRollDef, AxleAlignmentDef, BrakeDef, CargoAreaDef, CargoWallDef,
+    ControllerDef, CornerSuspensionDef, DrivetrainSpec, ImpactBoostDef, ImpactBreakDef, LinkDef,
+    MountDef, SteeringDef, SuspensionDef, VehicleClass, VehicleDef,
 };
 pub use model::{Model, ModelNode};
 pub use part::{

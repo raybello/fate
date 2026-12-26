@@ -16,6 +16,14 @@
     health: 1200.0,
     anchors: [
         (name: "ANCHOR_mount_bed", joint: Some((kind: Fixed, break_impulse: Some(10000.0))), pos: (0.0, 0.06, 0.0), axis: (0.0, 1.0, 0.0)),
+        (name: "ANCHOR_tie_l1", pos: (-0.76, 0.08, -1.0)),
+        (name: "ANCHOR_tie_l2", pos: (-0.76, 0.08, -0.35)),
+        (name: "ANCHOR_tie_l3", pos: (-0.76, 0.08, 0.35)),
+        (name: "ANCHOR_tie_l4", pos: (-0.76, 0.08, 1.0)),
+        (name: "ANCHOR_tie_r1", pos: (0.76, 0.08, -1.0)),
+        (name: "ANCHOR_tie_r2", pos: (0.76, 0.08, -0.35)),
+        (name: "ANCHOR_tie_r3", pos: (0.76, 0.08, 0.35)),
+        (name: "ANCHOR_tie_r4", pos: (0.76, 0.08, 1.0)),
     ],
     perk_slots: 0,
 )

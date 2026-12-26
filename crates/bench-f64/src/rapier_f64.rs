@@ -101,6 +101,10 @@ struct ColliderSlot {
     co: r::ColliderHandle,
     body: u32,
     contact_event_impulse: Option<f32>,
+    /// Density for the body's mass distribution (FATE-32: rebuilt when a
+    /// collider is removed).
+    #[serde(default)]
+    density: f32,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -305,7 +309,7 @@ impl RapierWorld {
         let mut b = r::GenericJointBuilder::new(locked)
             .local_frame1(f1)
             .local_frame2(f2)
-            .contacts_enabled(false);
+            .contacts_enabled(d.contacts);
         match d.kind {
             JointKind::Revolute {
                 limits: Some((lo, hi)),
@@ -549,6 +553,7 @@ impl PhysicsWorld for RapierWorld {
             co,
             body: body.0,
             contact_event_impulse: d.contact_event_impulse,
+            density: d.density,
         }));
         self.t.bodies[body.0 as usize]
             .as_mut()
@@ -646,6 +651,50 @@ impl PhysicsWorld for RapierWorld {
         let g = self.generic_joint_mut(slot.j).expect("live joint");
         g.set_motor_model(r::JointAxis::LinX, r::MotorModel::ForceBased);
         g.set_motor_position(r::JointAxis::LinX, rest as f64, stiffness as f64, damping as f64);
+    }
+
+    fn remove_collider(&mut self, c: ColliderHandle) {
+        let slot = self.t.colliders[c.0 as usize]
+            .take()
+            .unwrap_or_else(|| panic!("dead or unknown collider {c:?}"));
+        if slot.contact_event_impulse.is_some() {
+            self.t.contact_event_colliders = self.t.contact_event_colliders.saturating_sub(1);
+        }
+        self.w.remove_collider(slot.co);
+        let body = BodyHandle(slot.body);
+        let Some(Some(b)) = self.t.bodies.get(slot.body as usize) else {
+            return;
+        };
+        let rest: Vec<u32> = b.colliders.iter().copied().filter(|&i| i != c.0).collect();
+        // Rebuild the mass distribution from the colliders left.
+        let mut base = r::MassProperties::default();
+        let dynamic = self.rb(body).is_dynamic();
+        for &i in &rest {
+            if let Some(cs) = &self.t.colliders[i as usize]
+                && let Some(co) = self.w.colliders.get(cs.co)
+                && dynamic
+                && !co.is_sensor()
+            {
+                let local = co.position_wrt_parent().copied().unwrap_or_default();
+                base += co.shape().mass_properties(cs.density as f64).transform_by(&local);
+            }
+        }
+        let b = self.t.bodies[slot.body as usize].as_mut().expect("live body");
+        b.colliders = rest;
+        b.base = base;
+        if dynamic {
+            self.apply_mass(body);
+        }
+    }
+
+    fn set_body_mass(&mut self, b: BodyHandle, mass: f32) {
+        self.t.bodies[b.0 as usize]
+            .as_mut()
+            .unwrap_or_else(|| panic!("dead or unknown body {b:?}"))
+            .mass = Some(mass);
+        if self.rb(b).is_dynamic() {
+            self.apply_mass(b);
+        }
     }
 
     fn apply_force_at(&mut self, b: BodyHandle, f: Vec3, point: Vec3) {

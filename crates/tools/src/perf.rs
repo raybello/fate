@@ -186,6 +186,9 @@ pub struct Extra {
     pub gen_chunk_ms: Option<f64>,
     /// Time to generate the 512 m spawn region on the job pool, s.
     pub spawn_region_s: Option<f64>,
+    /// Step-time increase of 10 crates in the bed over an empty bed, %
+    /// (`cargo run -p fate-game --example cargo_bench`).
+    pub cargo_overhead_pct: Option<f64>,
 }
 
 /// Collects every metric that has both a measurement and a budget.
@@ -286,6 +289,14 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.gen_chunk_ms,
         "world",
         "gen_chunk_ms",
+    );
+    push(
+        "sim.cargo_overhead_pct",
+        "10 crates in the bed over an empty bed, p50 step (test.cargo.offroad)",
+        "%",
+        extra.cargo_overhead_pct,
+        "sim",
+        "cargo_overhead_pct",
     );
     push(
         "world.spawn_region_s",

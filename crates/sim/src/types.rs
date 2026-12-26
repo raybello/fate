@@ -334,6 +334,10 @@ pub struct JointDesc {
     /// Ask for a reduced-coordinate (multibody) joint when the engine supports it.
     /// Breakable joints always use the maximal-coordinate solver.
     pub multibody: bool,
+    /// Keep contacts between the two bodies (FATE-32 straps: a strapped crate
+    /// still rests on the bed). Off by default: jointed parts overlap.
+    #[serde(default)]
+    pub contacts: bool,
 }
 
 impl JointDesc {
@@ -354,6 +358,7 @@ impl JointDesc {
             motor: None,
             break_impulse: None,
             multibody: false,
+            contacts: false,
         }
     }
 }

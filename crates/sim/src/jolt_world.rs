@@ -72,6 +72,8 @@ enum Op {
     RemoveJoint(u32),
     SetMotor(u32, f32, f32),
     SetSpring(u32, f32, f32, f32),
+    RemoveCollider(u32),
+    SetMass(u32, f32),
     /// Pending bodies were created at this point.
     Flush,
 }
@@ -678,6 +680,29 @@ impl PhysicsWorld for JoltWorld {
         ColliderHandle(idx)
     }
 
+    fn remove_collider(&mut self, c: ColliderHandle) {
+        let (body, _) = self.colliders[c.0 as usize]
+            .take()
+            .unwrap_or_else(|| panic!("dead or unknown collider {c:?}"));
+        self.log.push(Op::RemoveCollider(c.0));
+        let slot = self.bodies[body as usize].as_mut().expect("live body");
+        slot.colliders.retain(|&i| i != c.0);
+        if slot.id.is_some() {
+            slot.reshape = true;
+        }
+    }
+
+    fn set_body_mass(&mut self, b: BodyHandle, mass: f32) {
+        self.log.push(Op::SetMass(b.0, mass));
+        let slot = self.bodies[b.0 as usize]
+            .as_mut()
+            .unwrap_or_else(|| panic!("dead or unknown body {b:?}"));
+        slot.desc.mass = Some(mass);
+        if slot.id.is_some() {
+            slot.reshape = true;
+        }
+    }
+
     fn add_joint(&mut self, d: &JointDesc) -> JointHandle {
         let idx = self.joints.len() as u32;
         let _ = (self.slot(d.a), self.slot(d.b));
@@ -983,6 +1008,8 @@ impl PhysicsWorld for JoltWorld {
                 }
                 Op::SetMotor(j, t, m) => fresh.set_motor(JointHandle(*j), *t, *m),
                 Op::SetSpring(j, r, k, c) => fresh.set_spring(JointHandle(*j), *r, *k, *c),
+                Op::RemoveCollider(c) => fresh.remove_collider(ColliderHandle(*c)),
+                Op::SetMass(b, m) => fresh.set_body_mass(BodyHandle(*b), *m),
                 Op::Flush => fresh.flush(),
             }
         }

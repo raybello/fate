@@ -70,4 +70,8 @@
         front: (progressive_per_m: 1.0, bump_low_ns_m: 3000.0, bump_high_ns_m: 1500.0, rebound_low_ns_m: 4500.0, rebound_high_ns_m: 2500.0, knee_mps: 0.15, bump_stop_at_m: 0.254, bump_stop_n_m2: 25000000.0, droop_at_m: 0.026, droop_stop_n_m2: 25000000.0),
         rear: (progressive_per_m: 1.0, bump_low_ns_m: 2000.0, bump_high_ns_m: 1000.0, rebound_low_ns_m: 3000.0, rebound_high_ns_m: 1700.0, knee_mps: 0.15, bump_stop_at_m: 0.229, bump_stop_n_m2: 25000000.0, droop_at_m: 0.051, droop_stop_n_m2: 25000000.0),
     )),
+    // Cargo area (FATE-32): load surfaces on the bed that meet only cargo, the
+    // load volume, and the tie-down anchors for straps.
+    cargo: Some((part: "bed.pickup_utility", walls: [(name: "floor", half: (0.715, 0.04, 1.26), at: (0.0, 0.8425, 1.658)), (name: "headboard", half: (0.715, 0.3, 0.03), at: (0.0, 1.1825, 0.41)), (name: "tailgate", half: (0.715, 0.2, 0.03), at: (0.0, 1.0825, 2.905))],
+        volume: ((0.0, 1.2325, 1.658), (0.715, 0.35, 1.26)), ties: ["ANCHOR_tie_l1", "ANCHOR_tie_l2", "ANCHOR_tie_l3", "ANCHOR_tie_l4", "ANCHOR_tie_r1", "ANCHOR_tie_r2", "ANCHOR_tie_r3", "ANCHOR_tie_r4"])),
 )

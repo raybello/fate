@@ -34,6 +34,8 @@ classDiagram
     +apply_force_at(BodyHandle, f, point)
     +apply_torque(BodyHandle, t)
     +set_spring(JointHandle, rest, stiffness, damping)
+    +remove_collider(ColliderHandle)
+    +set_body_mass(BodyHandle, mass)
     +set_extra_solver_iterations(BodyHandle, n)
     +body_state(BodyHandle) BodyState
     +set_body_state(BodyHandle, &BodyState)
@@ -1012,6 +1014,143 @@ differ from Rapier are:
 5. Run the FATE-13 bench scene through it; the scene builder only uses the trait.
 
 Changing the trait's signatures needs an ADR (`docs/adr/`).
+
+## Cargo in the bed (FATE-32)
+
+Spec 06b §11. Crates and salvage ride in a vehicle's cargo area as rigid
+bodies (`fate_game::cargo`, data in `data/cargo/`), optionally strapped to
+the bed's tie-down anchors, and weld to the bed once they settle so a loaded
+truck costs almost nothing to step.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Body: load (CargoQueue)
+  Body --> Welded: still relative to the bed for 0.5 s
+  Welded --> Body: apparent gravity past atan μ, or n below 0.25 g,<br/>a contact over 400 N·s, or a crash
+  Body --> Pickup: outside the load volume, no strap left
+  Body --> Stowed: parked 30 s, or far from the focus
+  Welded --> Stowed: parked 30 s, or far from the focus
+  Stowed --> Welded: the vehicle moves again
+  Pickup --> [*]
+```
+
+**Cargo area.** `VehicleDef::cargo` names the part that carries the load,
+the load surfaces added to its body (they meet only cargo, and they are
+massless), the load volume, and the `ANCHOR_tie_*` anchors. The art bed's own
+hull floor is partial, so its area adds a floor, a headboard and a 0.4 m
+tailgate; the primitive tub's prims hold the load as they are. Truck and van
+cargo areas (FATE-109) are the same data.
+
+**Straps.** A strapped item gets four distance joints: from the two
+tie-downs on each side that bracket it along the bed, over its top edges,
+each at most its strapped length plus 5 cm of slack. They break above
+3,000 N·s, and keep contacts on, so the item still rests on the bed.
+
+**Settle-weld.** An item whose velocity relative to the bed stays under
+0.05 m/s (and 0.1 rad/s) for 0.5 s welds: its body goes away, its collider
+joins the bed's body, and the bed's mass grows by the item's. Its entity
+follows the bed (`CargoFollow`). That is what saves the CPU: Rapier's fixed
+and multibody joints cost more than an item resting on its own.
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "Step time added by 10 crates in the bed while cruising off-road, by how settled crates are held (p50, M1 Pro); the budget is 10%", "width": "container", "height": 180, "data": {"values": [{"how": "multibody fixed joint", "pct": 44.0}, {"how": "impulse fixed joint (spec 06b)", "pct": 34.0}, {"how": "no weld, strapped", "pct": 24.0}, {"how": "no weld, unstrapped", "pct": 14.0}, {"how": "compound weld (shipping)", "pct": 1.9}]}, "layer": [{"mark": {"type": "bar", "tooltip": true}, "encoding": {"y": {"field": "how", "type": "nominal", "sort": null, "title": null}, "x": {"field": "pct", "type": "quantitative", "title": "Step time over an empty bed (%)"}}}, {"mark": {"type": "rule", "strokeDash": [4, 4], "color": "#c0392b"}, "encoding": {"x": {"datum": 10}}}]}
+```
+
+**Release.** Static friction holds an item while the bed's apparent gravity
+$\mathbf g_a = \mathbf g - \mathbf a_\text{bed}$ presses it into the floor
+hard enough. With $n = -\mathbf g_a\cdot\hat{\mathbf u}$ along the floor
+normal and $t = \lVert \mathbf g_a + n\,\hat{\mathbf u}\rVert$ along the floor,
+the weld lets go when
+
+$$
+t > \mu\,n \qquad\text{or}\qquad n < 0.25\,g
+$$
+
+or on a contact over 400 N·s on the item or the bed, or a vehicle velocity
+change over 3 m/s in one tick. On a still bed the first test is the spec's
+tilt rule, $\theta > \arctan\mu$ (31° for μ 0.6); moving, it covers braking,
+turns and bumps. $\mathbf a_\text{bed}$ is the bed body's velocity change per
+tick, smoothed over 0.05 s so single-tick solver spikes do not count.
+
+*Worked examples (μ 0.6):*
+
+- **Braking at 0.8 g** on level ground: $n = 9.81$, $t = 7.85$, so
+  $t/n = 0.80 > 0.6$ and the weld lets go. The crate keeps
+  $0.8g - 0.6g = 1.96$ m/s² of relative deceleration and slides forward:
+  0.62 m to the headboard in `test.cargo.brake`.
+- **Parked at 31.5°:** $n = g\cos\theta = 8.37$, $t = g\sin\theta = 5.12$,
+  $t/n = \tan\theta = 0.61 > 0.6$. In `test.cargo.tilt` the loose crates start
+  sliding at 31.6° to 32.9° and leave the open bed after 33°; the strapped
+  ones take up their slack (7 cm) and stay.
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "test.cargo.tilt: a loose and a strapped crate's position along the bed as the parked pickup tilts nose-up (tailgate off); the loose crate leaves the bed after 33°", "width": "container", "height": 220, "data": {"values": [{"tilt": 0.0, "crate": "loose", "z": 0.81}, {"tilt": 0.0, "crate": "strapped", "z": -0.35}, {"tilt": 0.0, "crate": "loose", "z": 0.81}, {"tilt": 0.0, "crate": "strapped", "z": -0.35}, {"tilt": 0.0, "crate": "loose", "z": 0.81}, {"tilt": 0.0, "crate": "strapped", "z": -0.35}, {"tilt": 1.0, "crate": "loose", "z": 0.81}, {"tilt": 1.0, "crate": "strapped", "z": -0.35}, {"tilt": 2.0, "crate": "loose", "z": 0.81}, {"tilt": 2.0, "crate": "strapped", "z": -0.35}, {"tilt": 3.0, "crate": "loose", "z": 0.81}, {"tilt": 3.0, "crate": "strapped", "z": -0.35}, {"tilt": 4.0, "crate": "loose", "z": 0.81}, {"tilt": 4.0, "crate": "strapped", "z": -0.35}, {"tilt": 5.0, "crate": "loose", "z": 0.81}, {"tilt": 5.0, "crate": "strapped", "z": -0.35}, {"tilt": 6.0, "crate": "loose", "z": 0.81}, {"tilt": 6.0, "crate": "strapped", "z": -0.35}, {"tilt": 7.0, "crate": "loose", "z": 0.81}, {"tilt": 7.0, "crate": "strapped", "z": -0.35}, {"tilt": 8.0, "crate": "loose", "z": 0.81}, {"tilt": 8.0, "crate": "strapped", "z": -0.35}, {"tilt": 9.0, "crate": "loose", "z": 0.81}, {"tilt": 9.0, "crate": "strapped", "z": -0.35}, {"tilt": 10.0, "crate": "loose", "z": 0.81}, {"tilt": 10.0, "crate": "strapped", "z": -0.35}, {"tilt": 11.0, "crate": "loose", "z": 0.81}, {"tilt": 11.0, "crate": "strapped", "z": -0.35}, {"tilt": 12.0, "crate": "loose", "z": 0.81}, {"tilt": 12.0, "crate": "strapped", "z": -0.35}, {"tilt": 13.0, "crate": "loose", "z": 0.81}, {"tilt": 13.0, "crate": "strapped", "z": -0.35}, {"tilt": 14.0, "crate": "loose", "z": 0.81}, {"tilt": 14.0, "crate": "strapped", "z": -0.35}, {"tilt": 15.0, "crate": "loose", "z": 0.81}, {"tilt": 15.0, "crate": "strapped", "z": -0.35}, {"tilt": 16.0, "crate": "loose", "z": 0.81}, {"tilt": 16.0, "crate": "strapped", "z": -0.35}, {"tilt": 17.0, "crate": "loose", "z": 0.81}, {"tilt": 17.0, "crate": "strapped", "z": -0.35}, {"tilt": 18.0, "crate": "loose", "z": 0.81}, {"tilt": 18.0, "crate": "strapped", "z": -0.35}, {"tilt": 19.0, "crate": "loose", "z": 0.81}, {"tilt": 19.0, "crate": "strapped", "z": -0.35}, {"tilt": 20.0, "crate": "loose", "z": 0.81}, {"tilt": 20.0, "crate": "strapped", "z": -0.35}, {"tilt": 21.0, "crate": "loose", "z": 0.81}, {"tilt": 21.0, "crate": "strapped", "z": -0.35}, {"tilt": 22.0, "crate": "loose", "z": 0.81}, {"tilt": 22.0, "crate": "strapped", "z": -0.35}, {"tilt": 23.0, "crate": "loose", "z": 0.81}, {"tilt": 23.0, "crate": "strapped", "z": -0.35}, {"tilt": 24.0, "crate": "loose", "z": 0.81}, {"tilt": 24.0, "crate": "strapped", "z": -0.35}, {"tilt": 25.0, "crate": "loose", "z": 0.81}, {"tilt": 25.0, "crate": "strapped", "z": -0.35}, {"tilt": 26.0, "crate": "loose", "z": 0.81}, {"tilt": 26.0, "crate": "strapped", "z": -0.35}, {"tilt": 27.0, "crate": "loose", "z": 0.81}, {"tilt": 27.0, "crate": "strapped", "z": -0.35}, {"tilt": 28.0, "crate": "loose", "z": 0.81}, {"tilt": 28.0, "crate": "strapped", "z": -0.35}, {"tilt": 29.0, "crate": "loose", "z": 0.81}, {"tilt": 29.0, "crate": "strapped", "z": -0.35}, {"tilt": 30.0, "crate": "loose", "z": 0.81}, {"tilt": 30.0, "crate": "strapped", "z": -0.35}, {"tilt": 31.0, "crate": "loose", "z": 0.811}, {"tilt": 31.0, "crate": "strapped", "z": -0.349}, {"tilt": 32.0, "crate": "loose", "z": 0.82}, {"tilt": 32.0, "crate": "strapped", "z": -0.305}, {"tilt": 33.0, "crate": "loose", "z": 0.832}, {"tilt": 33.0, "crate": "strapped", "z": -0.281}, {"tilt": 34.0, "crate": "loose", "z": 0.849}, {"tilt": 34.0, "crate": "strapped", "z": -0.281}, {"tilt": 35.0, "crate": "loose", "z": 0.951}, {"tilt": 35.0, "crate": "strapped", "z": -0.281}]}, "layer": [{"mark": {"type": "line", "tooltip": true}, "encoding": {"x": {"field": "tilt", "type": "quantitative", "title": "Tilt (°)"}, "y": {"field": "z", "type": "quantitative", "title": "Position along the bed (m, rear +)"}, "color": {"field": "crate", "type": "nominal", "title": null}}}, {"mark": {"type": "rule", "strokeDash": [4, 4], "color": "#c0392b"}, "encoding": {"x": {"datum": 30.96}}}]}
+```
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "test.cargo.brake: full brake at 12 s from 58 km/h; the loose crate slides forward until it meets the headboard", "width": "container", "height": 220, "data": {"values": [{"t": 10.0, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 10.0, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 10.1, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 10.1, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 10.2, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 10.2, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 10.3, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 10.3, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 10.4, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 10.4, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 10.5, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 10.5, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 10.6, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 10.6, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 10.7, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 10.7, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 10.8, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 10.8, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 10.9, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 10.9, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 11.0, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 11.0, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 11.1, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 11.1, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 11.2, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 11.2, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 11.3, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 11.3, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 11.4, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 11.4, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 11.5, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 11.5, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 11.6, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 11.6, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 11.7, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 11.7, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 11.8, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 11.8, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 11.9, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 11.9, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 12.0, "what": "front-left crate along the bed (m)", "v": -0.35}, {"t": 12.0, "what": "speed (km/h ÷ 100)", "v": 0.585}, {"t": 12.1, "what": "front-left crate along the bed (m)", "v": -0.355}, {"t": 12.1, "what": "speed (km/h ÷ 100)", "v": 0.5529999999999999}, {"t": 12.2, "what": "front-left crate along the bed (m)", "v": -0.387}, {"t": 12.2, "what": "speed (km/h ÷ 100)", "v": 0.517}, {"t": 12.3, "what": "front-left crate along the bed (m)", "v": -0.446}, {"t": 12.3, "what": "speed (km/h ÷ 100)", "v": 0.484}, {"t": 12.4, "what": "front-left crate along the bed (m)", "v": -0.532}, {"t": 12.4, "what": "speed (km/h ÷ 100)", "v": 0.451}, {"t": 12.5, "what": "front-left crate along the bed (m)", "v": -0.646}, {"t": 12.5, "what": "speed (km/h ÷ 100)", "v": 0.419}, {"t": 12.6, "what": "front-left crate along the bed (m)", "v": -0.788}, {"t": 12.6, "what": "speed (km/h ÷ 100)", "v": 0.387}, {"t": 12.7, "what": "front-left crate along the bed (m)", "v": -0.955}, {"t": 12.7, "what": "speed (km/h ÷ 100)", "v": 0.355}, {"t": 12.8, "what": "front-left crate along the bed (m)", "v": -0.969}, {"t": 12.8, "what": "speed (km/h ÷ 100)", "v": 0.327}, {"t": 12.9, "what": "front-left crate along the bed (m)", "v": -0.969}, {"t": 12.9, "what": "speed (km/h ÷ 100)", "v": 0.294}, {"t": 13.0, "what": "front-left crate along the bed (m)", "v": -0.969}, {"t": 13.0, "what": "speed (km/h ÷ 100)", "v": 0.261}, {"t": 13.1, "what": "front-left crate along the bed (m)", "v": -0.969}, {"t": 13.1, "what": "speed (km/h ÷ 100)", "v": 0.228}, {"t": 13.2, "what": "front-left crate along the bed (m)", "v": -0.969}, {"t": 13.2, "what": "speed (km/h ÷ 100)", "v": 0.19699999999999998}, {"t": 13.3, "what": "front-left crate along the bed (m)", "v": -0.969}, {"t": 13.3, "what": "speed (km/h ÷ 100)", "v": 0.16399999999999998}, {"t": 13.4, "what": "front-left crate along the bed (m)", "v": -0.969}, {"t": 13.4, "what": "speed (km/h ÷ 100)", "v": 0.129}, {"t": 13.5, "what": "front-left crate along the bed (m)", "v": -0.969}, {"t": 13.5, "what": "speed (km/h ÷ 100)", "v": 0.094}, {"t": 13.6, "what": "front-left crate along the bed (m)", "v": -0.969}, {"t": 13.6, "what": "speed (km/h ÷ 100)", "v": 0.063}, {"t": 13.7, "what": "front-left crate along the bed (m)", "v": -0.968}, {"t": 13.7, "what": "speed (km/h ÷ 100)", "v": 0.042}, {"t": 13.8, "what": "front-left crate along the bed (m)", "v": -0.968}, {"t": 13.8, "what": "speed (km/h ÷ 100)", "v": 0.027000000000000003}, {"t": 13.9, "what": "front-left crate along the bed (m)", "v": -0.968}, {"t": 13.9, "what": "speed (km/h ÷ 100)", "v": 0.013999999999999999}, {"t": 14.0, "what": "front-left crate along the bed (m)", "v": -0.968}, {"t": 14.0, "what": "speed (km/h ÷ 100)", "v": 0.004}, {"t": 14.1, "what": "front-left crate along the bed (m)", "v": -0.968}, {"t": 14.1, "what": "speed (km/h ÷ 100)", "v": 0.015}, {"t": 14.2, "what": "front-left crate along the bed (m)", "v": -0.968}, {"t": 14.2, "what": "speed (km/h ÷ 100)", "v": 0.016}, {"t": 14.3, "what": "front-left crate along the bed (m)", "v": -0.968}, {"t": 14.3, "what": "speed (km/h ÷ 100)", "v": 0.013999999999999999}, {"t": 14.4, "what": "front-left crate along the bed (m)", "v": -0.968}, {"t": 14.4, "what": "speed (km/h ÷ 100)", "v": 0.009000000000000001}, {"t": 14.5, "what": "front-left crate along the bed (m)", "v": -0.968}, {"t": 14.5, "what": "speed (km/h ÷ 100)", "v": 0.002}]}, "mark": {"type": "line", "tooltip": true}, "encoding": {"x": {"field": "t", "type": "quantitative", "title": "Time (s)"}, "y": {"field": "v", "type": "quantitative", "title": null}, "color": {"field": "what", "type": "nominal", "title": null}}}
+```
+
+**Manifest.** `Manifest { entries: Vec<CargoEntry { item_id, local_pos,
+local_rot, strapped }> }` (serializable, for Phase 3 net) is kept current
+every tick in the cargo part's frame. After 30 s parked, or farther than
+250 m from the `CargoFocus`, the vehicle stows its items into it; when it
+moves again they respawn from it, welded. The round trip in
+`test.cargo.stow` moves no item at all (0.00 mm). An item that leaves the
+load volume by 0.3 m with no strap left drops out of the manifest and becomes
+a `WorldPickup`.
+
+**Loading.** `CargoQueue` takes load requests: tests and scenarios place items
+at exact poses; without a pose the item is swept down onto the lowest free
+spot in the load volume (so loads fill the floor, then stack). In the native
+client, `L` loads the next prefab loose and `K` strapped.
+
+--8<-- "reference/generated/cargo.md"
+
+### Cargo tests
+
+| Test | What happens | Result |
+| --- | --- | --- |
+| `test.cargo.offroad` (06b §11) | 10 small crates, 6 strapped, 2 minutes at 40 km/h on rolling dirt | Strapped 6 of 6 stay; welded 100% of item-ticks while cruising (≥ 80%); +1.9% step time (≤ 10%) |
+| `test.cargo.brake` | 4 loose crates, full brake from 58 km/h | Front pair slides 0.62 m into the headboard, back pair 0.70 m |
+| `test.cargo.turn` | 2 loose crates, full lock at 50 km/h | Both slide 0.53 m sideways |
+| `test.cargo.bump` | 4 loose crates over the 6 cm hump at 60 km/h | They leave the floor by 1–4 cm and settle and weld again |
+| `test.cargo.tilt` | Tailgate off, tilted nose-up at 1°/s | Loose crates slide at 31.6–32.9° and fall out; strapped stay |
+| `test.cargo.stow` | Parked 32 s, then driving off | Stowed at 37.3 s, respawned at 40.5 s, 0.00 mm moved |
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "test.cargo.offroad: welded crates of 10 over the 2-minute drive at 40 km/h", "width": "container", "height": 160, "data": {"values": [{"t": 0.0, "welded": 0}, {"t": 0.5, "welded": 0}, {"t": 1.0, "welded": 10}, {"t": 1.5, "welded": 10}, {"t": 2.0, "welded": 10}, {"t": 2.5, "welded": 10}, {"t": 3.0, "welded": 10}, {"t": 3.5, "welded": 10}, {"t": 4.0, "welded": 10}, {"t": 4.5, "welded": 10}, {"t": 5.0, "welded": 10}, {"t": 5.5, "welded": 10}, {"t": 6.0, "welded": 10}, {"t": 6.5, "welded": 10}, {"t": 7.0, "welded": 10}, {"t": 7.5, "welded": 10}, {"t": 8.0, "welded": 10}, {"t": 8.5, "welded": 10}, {"t": 9.0, "welded": 10}, {"t": 9.5, "welded": 10}, {"t": 10.0, "welded": 10}, {"t": 10.5, "welded": 10}, {"t": 11.0, "welded": 10}, {"t": 11.5, "welded": 10}, {"t": 12.0, "welded": 10}, {"t": 12.5, "welded": 10}, {"t": 13.0, "welded": 10}, {"t": 13.5, "welded": 10}, {"t": 14.0, "welded": 10}, {"t": 14.5, "welded": 10}, {"t": 15.0, "welded": 10}, {"t": 15.5, "welded": 10}, {"t": 16.0, "welded": 10}, {"t": 16.5, "welded": 10}, {"t": 17.0, "welded": 10}, {"t": 17.5, "welded": 10}, {"t": 18.0, "welded": 10}, {"t": 18.5, "welded": 10}, {"t": 19.0, "welded": 10}, {"t": 19.5, "welded": 10}, {"t": 20.0, "welded": 10}, {"t": 20.5, "welded": 10}, {"t": 21.0, "welded": 10}, {"t": 21.5, "welded": 10}, {"t": 22.0, "welded": 10}, {"t": 22.5, "welded": 10}, {"t": 23.0, "welded": 10}, {"t": 23.5, "welded": 10}, {"t": 24.0, "welded": 10}, {"t": 24.5, "welded": 10}, {"t": 25.0, "welded": 10}, {"t": 25.5, "welded": 10}, {"t": 26.0, "welded": 10}, {"t": 26.5, "welded": 10}, {"t": 27.0, "welded": 10}, {"t": 27.5, "welded": 10}, {"t": 28.0, "welded": 10}, {"t": 28.5, "welded": 10}, {"t": 29.0, "welded": 10}, {"t": 29.5, "welded": 10}, {"t": 30.0, "welded": 10}, {"t": 30.5, "welded": 10}, {"t": 31.0, "welded": 10}, {"t": 31.5, "welded": 10}, {"t": 32.0, "welded": 10}, {"t": 32.5, "welded": 10}, {"t": 33.0, "welded": 10}, {"t": 33.5, "welded": 10}, {"t": 34.0, "welded": 10}, {"t": 34.5, "welded": 10}, {"t": 35.0, "welded": 10}, {"t": 35.5, "welded": 10}, {"t": 36.0, "welded": 10}, {"t": 36.5, "welded": 10}, {"t": 37.0, "welded": 10}, {"t": 37.5, "welded": 10}, {"t": 38.0, "welded": 10}, {"t": 38.5, "welded": 10}, {"t": 39.0, "welded": 10}, {"t": 39.5, "welded": 10}, {"t": 40.0, "welded": 10}, {"t": 40.5, "welded": 10}, {"t": 41.0, "welded": 10}, {"t": 41.5, "welded": 10}, {"t": 42.0, "welded": 10}, {"t": 42.5, "welded": 10}, {"t": 43.0, "welded": 10}, {"t": 43.5, "welded": 10}, {"t": 44.0, "welded": 10}, {"t": 44.5, "welded": 10}, {"t": 45.0, "welded": 10}, {"t": 45.5, "welded": 10}, {"t": 46.0, "welded": 10}, {"t": 46.5, "welded": 10}, {"t": 47.0, "welded": 10}, {"t": 47.5, "welded": 10}, {"t": 48.0, "welded": 10}, {"t": 48.5, "welded": 10}, {"t": 49.0, "welded": 10}, {"t": 49.5, "welded": 10}, {"t": 50.0, "welded": 10}, {"t": 50.5, "welded": 10}, {"t": 51.0, "welded": 10}, {"t": 51.5, "welded": 10}, {"t": 52.0, "welded": 10}, {"t": 52.5, "welded": 10}, {"t": 53.0, "welded": 10}, {"t": 53.5, "welded": 10}, {"t": 54.0, "welded": 10}, {"t": 54.5, "welded": 10}, {"t": 55.0, "welded": 10}, {"t": 55.5, "welded": 10}, {"t": 56.0, "welded": 10}, {"t": 56.5, "welded": 10}, {"t": 57.0, "welded": 10}, {"t": 57.5, "welded": 10}, {"t": 58.0, "welded": 10}, {"t": 58.5, "welded": 10}, {"t": 59.0, "welded": 10}, {"t": 59.5, "welded": 10}, {"t": 60.0, "welded": 10}, {"t": 60.5, "welded": 10}, {"t": 61.0, "welded": 10}, {"t": 61.5, "welded": 10}, {"t": 62.0, "welded": 10}, {"t": 62.5, "welded": 10}, {"t": 63.0, "welded": 10}, {"t": 63.5, "welded": 10}, {"t": 64.0, "welded": 10}, {"t": 64.5, "welded": 10}, {"t": 65.0, "welded": 10}, {"t": 65.5, "welded": 10}, {"t": 66.0, "welded": 10}, {"t": 66.5, "welded": 10}, {"t": 67.0, "welded": 10}, {"t": 67.5, "welded": 10}, {"t": 68.0, "welded": 10}, {"t": 68.5, "welded": 10}, {"t": 69.0, "welded": 10}, {"t": 69.5, "welded": 10}, {"t": 70.0, "welded": 10}, {"t": 70.5, "welded": 10}, {"t": 71.0, "welded": 10}, {"t": 71.5, "welded": 10}, {"t": 72.0, "welded": 10}, {"t": 72.5, "welded": 10}, {"t": 73.0, "welded": 10}, {"t": 73.5, "welded": 10}, {"t": 74.0, "welded": 10}, {"t": 74.5, "welded": 10}, {"t": 75.0, "welded": 10}, {"t": 75.5, "welded": 10}, {"t": 76.0, "welded": 10}, {"t": 76.5, "welded": 10}, {"t": 77.0, "welded": 10}, {"t": 77.5, "welded": 10}, {"t": 78.0, "welded": 10}, {"t": 78.5, "welded": 10}, {"t": 79.0, "welded": 10}, {"t": 79.5, "welded": 10}, {"t": 80.0, "welded": 10}, {"t": 80.5, "welded": 10}, {"t": 81.0, "welded": 10}, {"t": 81.5, "welded": 10}, {"t": 82.0, "welded": 10}, {"t": 82.5, "welded": 10}, {"t": 83.0, "welded": 10}, {"t": 83.5, "welded": 10}, {"t": 84.0, "welded": 10}, {"t": 84.5, "welded": 10}, {"t": 85.0, "welded": 10}, {"t": 85.5, "welded": 10}, {"t": 86.0, "welded": 10}, {"t": 86.5, "welded": 10}, {"t": 87.0, "welded": 10}, {"t": 87.5, "welded": 10}, {"t": 88.0, "welded": 10}, {"t": 88.5, "welded": 10}, {"t": 89.0, "welded": 10}, {"t": 89.5, "welded": 10}, {"t": 90.0, "welded": 10}, {"t": 90.5, "welded": 10}, {"t": 91.0, "welded": 10}, {"t": 91.5, "welded": 10}, {"t": 92.0, "welded": 10}, {"t": 92.5, "welded": 10}, {"t": 93.0, "welded": 10}, {"t": 93.5, "welded": 10}, {"t": 94.0, "welded": 10}, {"t": 94.5, "welded": 10}, {"t": 95.0, "welded": 10}, {"t": 95.5, "welded": 10}, {"t": 96.0, "welded": 10}, {"t": 96.5, "welded": 10}, {"t": 97.0, "welded": 10}, {"t": 97.5, "welded": 10}, {"t": 98.0, "welded": 10}, {"t": 98.5, "welded": 10}, {"t": 99.0, "welded": 10}, {"t": 99.5, "welded": 10}, {"t": 100.0, "welded": 10}, {"t": 100.5, "welded": 10}, {"t": 101.0, "welded": 10}, {"t": 101.5, "welded": 10}, {"t": 102.0, "welded": 10}, {"t": 102.5, "welded": 10}, {"t": 103.0, "welded": 10}, {"t": 103.5, "welded": 10}, {"t": 104.0, "welded": 10}, {"t": 104.5, "welded": 10}, {"t": 105.0, "welded": 10}, {"t": 105.5, "welded": 10}, {"t": 106.0, "welded": 10}, {"t": 106.5, "welded": 10}, {"t": 107.0, "welded": 10}, {"t": 107.5, "welded": 10}, {"t": 108.0, "welded": 10}, {"t": 108.5, "welded": 10}, {"t": 109.0, "welded": 10}, {"t": 109.5, "welded": 10}, {"t": 110.0, "welded": 10}, {"t": 110.5, "welded": 10}, {"t": 111.0, "welded": 10}, {"t": 111.5, "welded": 10}, {"t": 112.0, "welded": 10}, {"t": 112.5, "welded": 10}, {"t": 113.0, "welded": 10}, {"t": 113.5, "welded": 10}, {"t": 114.0, "welded": 10}, {"t": 114.5, "welded": 10}, {"t": 115.0, "welded": 10}, {"t": 115.5, "welded": 10}, {"t": 116.0, "welded": 10}, {"t": 116.5, "welded": 10}, {"t": 117.0, "welded": 10}, {"t": 117.5, "welded": 10}, {"t": 118.0, "welded": 10}, {"t": 118.5, "welded": 10}, {"t": 119.0, "welded": 10}, {"t": 119.5, "welded": 10}, {"t": 120.0, "welded": 10}, {"t": 120.5, "welded": 10}, {"t": 121.0, "welded": 10}, {"t": 121.5, "welded": 10}, {"t": 122.0, "welded": 10}, {"t": 122.5, "welded": 10}, {"t": 123.0, "welded": 10}, {"t": 123.5, "welded": 10}, {"t": 124.0, "welded": 10}, {"t": 124.5, "welded": 10}, {"t": 125.0, "welded": 10}, {"t": 125.5, "welded": 10}, {"t": 126.0, "welded": 10}, {"t": 126.5, "welded": 10}, {"t": 127.0, "welded": 10}, {"t": 127.5, "welded": 10}, {"t": 128.0, "welded": 10}, {"t": 128.5, "welded": 10}, {"t": 129.0, "welded": 10}, {"t": 129.5, "welded": 10}]}, "mark": {"type": "area", "line": true, "tooltip": true, "interpolate": "step-after"}, "encoding": {"x": {"field": "t", "type": "quantitative", "title": "Time (s)"}, "y": {"field": "welded", "type": "quantitative", "title": "Welded crates", "scale": {"domain": [0, 10]}}}}
+```
+
+![Loose crates sliding into the headboard under braking, then hopping over a hump (test.cargo.brake and test.cargo.bump, native client)](../assets/img/fate-32/cargo.gif)
+
+The CI `perf` job runs `cargo_bench` (the off-road drive with and without
+its crates) against `[sim] cargo_overhead_pct = 10` in `perf-budgets.toml`,
+and `tests/golden/cargo_brake` replays the brake test.
+
+??? warning "Differences from Plane (spec 06b §11, FATE-32)"
+    - **Welds are compound, not a temporary Fixed joint.** The welded item's
+      collider joins the bed's body. Fixed joints (impulse or multibody)
+      cost more than letting the crates rest (+34% and +44% against +14%),
+      so they could not meet the 10% budget; the compound weld adds 1.9%.
+      The bed's mass grows by the item's, but it is spread like the bed's
+      own (massless collider), not at the item's exact spot.
+    - **Release generalises the tilt rule** to the bed's apparent gravity, so
+      welded cargo also lets go under hard braking, in turns and over bumps
+      (the owner's FATE-32 additions), plus a crash rule (Δv over 3 m/s).
+    - **Bed contacts** count at the bed's existing report threshold
+      (1,500 N·s, from the impact boost), not 400 N·s; item contacts use 400.
+    - **Press E to grab, and the forklift,** wait for an on-foot player and
+      possession. Loading is a debug action now (`L`/`K` in the native client),
+      and scavenging (FATE-34) will feed it.
+    - **The off-road track** is a 12 m dirt heightfield with 4 cm rolls at
+      9 m, 2 cm at 4.3 m, a cross-slope component and 8 mm ripples.
+    - **The tilt test chocks the truck** to its tilting platform and takes the
+      tailgate off: the test is about the cargo, not the tyres at 40°.
+    - **The bump test runs at 60 km/h.** At 40–50 km/h a 6 cm hump does not
+      unload the bed enough for a crate to leave the floor.
+    - **`JointDesc::contacts`** (default off) keeps contacts between strapped
+      bodies, and `PhysicsWorld` gains `remove_collider` and `set_body_mass`
+      for the compound weld (Rapier, Jolt and bench-f64).
 
 ## Prepared colliders (FATE-29)
 

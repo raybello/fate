@@ -119,6 +119,7 @@ every push to `main`.
 | --- | --- | --- | --- | --- |
 | Sim step time, p99 over 600 ticks | `[sim] bench_vehicles30_p99_ms` | 8.0 ms | **no**, until FATE-101 | `fate-sim-run --scenario bench.vehicles30 --ticks 600 --report json` |
 | Stand-in until FATE-13 | `[sim] smoke_pickup1_p99_ms` | 2.0 ms (proposal) | yes | the same, on `smoke.pickup1` |
+| Cargo overhead (FATE-32) | `[sim] cargo_overhead_pct` | 10% | yes | `cargo run --release -p fate-game --example cargo_bench`: p50 step time of `test.cargo.offroad` with its 10 crates over the same drive with an empty bed |
 | Browser download | `[web] wasm_gz_mb` | 20 MB | yes | `gzip -9` of the wasm-bindgen output |
 | Runner memory | `[mem] runner_rss_mb` | 1024 MB | yes | peak RSS (`VmHWM`) of `fate-sim-run` |
 | Docs build | `[docs] build_s` | 60 s | yes | wall time of `mkdocs build --strict` |

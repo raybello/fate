@@ -289,6 +289,7 @@ pub struct ColliderBudget { pub max_rebuilds_per_frame: u32 /*2*/, pub max_ms_pe
     - bed tilt passes the item's friction angle, atan(μ), with μ 0.6 giving 31°.
 - Manifest: `Vec<CargoEntry{item_id, local_pos, local_rot, strapped}>`, always kept current. Far away, or once the vehicle is parked for more than 30 s, cargo bodies despawn into the manifest and respawn from it.
 - Test `test.cargo.offroad`: 10 crates, 2 minutes off-road at 40 km/h. Strapped crates stay in, the sleeping or welded count is ≥ 80% while cruising, and the step-time increase over an empty bed is ≤ 10%.
+- *As built (FATE-32):* the weld is compound (the item's collider joins the bed's body) rather than a Fixed joint, and it also releases when the bed's apparent gravity tilts past atan(μ) under braking or in turns, or drops under 0.25 g over a bump. See [Cargo in the bed](../architecture/sim.md#cargo-in-the-bed-fate-32).
 
 ## §12 Vehicle stats from parts (FATE-33)
 Every stat is computed from physical values and shown on a 0 to 100 scale, s = clamp(100·(x − x_min)/(x_max − x_min)). Constants are tunable and live in `data/stats.ron`.

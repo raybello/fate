@@ -251,6 +251,8 @@ jobs:
           node --no-warnings crates/tools/scripts/run_wasi.mjs "$wasm" mesh-out -- --out /out/mesh-wasm.json
       - name: Terrain edit benchmark (collider work, dig spike, real-time job wait)
         run: cargo run --release -p fate-game --example dig_bench -- --out "$GITHUB_WORKSPACE/dig.json" --realtime
+      - name: Cargo overhead benchmark (10 crates against an empty bed)
+        run: cargo run --release -p fate-game --example cargo_bench -- --out "$GITHUB_WORKSPACE/cargo.json"
       - name: World generation benchmark
         run: cargo run --release -p fate-world --example worldgen_bench -- --out "$GITHUB_WORKSPACE/gen.json"
       - name: Time the docs build
@@ -268,6 +270,7 @@ jobs:
             --mesh-wasm-json mesh-out/mesh-wasm.json \
             --dig-json dig.json \
             --gen-json gen.json \
+            --cargo-json cargo.json \
             --baseline baseline/perf-result.json \
             --out perf-result.json
       - name: Store result (history on main, 90 days)

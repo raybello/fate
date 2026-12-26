@@ -49,6 +49,36 @@ pub const VEHICLES: &[(&str, &str)] = files![
     "data/vehicles/pickup_4x4_art.ron",
 ];
 
+/// Every cargo file (FATE-32): the prefabs and `rules.ron`.
+pub const CARGO: &[(&str, &str)] = files![
+    "data/cargo/barrel.ron",
+    "data/cargo/crate_large.ron",
+    "data/cargo/crate_small.ron",
+    "data/cargo/pipe.ron",
+    "data/cargo/rules.ron",
+];
+
+/// The cargo prefabs.
+pub fn cargo_library() -> Result<fate_sim::cargo::CargoLibrary, VehicleError> {
+    let mut lib = fate_sim::cargo::CargoLibrary::default();
+    lib.add(
+        CARGO
+            .iter()
+            .copied()
+            .filter(|(p, _)| !p.ends_with("rules.ron")),
+    )?;
+    Ok(lib)
+}
+
+/// The cargo tuning.
+pub fn cargo_rules() -> Result<fate_sim::cargo::CargoRules, VehicleError> {
+    let (path, text) = CARGO
+        .iter()
+        .find(|(p, _)| p.ends_with("rules.ron"))
+        .expect("rules.ron is embedded");
+    fate_sim::cargo::CargoRules::parse(text, path)
+}
+
 /// Every glb a part or vehicle references: (repo path, bytes).
 pub const MODELS: &[(&str, &[u8])] = &[(
     "assets/vehicles/pickup/pickup.glb",
@@ -121,6 +151,14 @@ mod tests {
             listed("data/vehicles"),
             "add new vehicle files to content::VEHICLES"
         );
+        let cargo: Vec<String> = CARGO.iter().map(|(p, _)| (*p).to_owned()).collect();
+        assert_eq!(
+            cargo,
+            listed("data/cargo"),
+            "add new cargo files to content::CARGO"
+        );
+        assert_eq!(cargo_library().expect("cargo").items.len(), 4);
+        assert!(cargo_rules().is_ok());
     }
 
     #[test]
