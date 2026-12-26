@@ -99,7 +99,11 @@ Three modules, all inside the fixed tick and all deterministic:
   inventory to start from. `spawn_prefab` places a `data/prefabs/` structure
   as a fixed body, and a prefab with a loot table gets a `SalvageNode`.
   `drop_pickup` throws a `Pickup` on the ground. `Player` names the body that
-  scavenges and collects.
+  scavenges and collects. `Pickup` is the one pickup path: its contents are
+  either material (scavenged debris, dropped material) or a cargo item that
+  fell out of a bed (FATE-32, `Pickup::cargo`, which waits 5 s before it can
+  be collected). Collected cargo becomes an `ItemInstance` with the cargo id
+  as its archetype and the `CARGO` flag.
 
 ```mermaid
 flowchart LR

@@ -23,7 +23,10 @@ use fate_core::{
 use fate_sim::{BodyDesc, BodyHandle, BodyKind, ColliderDesc, Isometry, PhysicsWorld, Shape};
 use fate_world::prefab::PrefabDef;
 
-use crate::items::{Clamp, Inventory, MaterialDefs, ScavengeRules, YieldGuard, credit};
+use crate::items::{
+    Clamp, Inventory, ItemInstance, MaterialDefs, Rarity, ScavengeRules, YieldGuard, credit,
+    item_flags,
+};
 use crate::loot::{self, Roll};
 use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody};
 use crate::scenarios::uniform;
@@ -58,18 +61,59 @@ impl SalvageNode {
     }
 }
 
-/// A loose bundle of material that is collected by driving within
-/// `pickup_radius_m` of it.
+/// What a pickup holds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PickupContents {
+    /// A bundle of material: scavenged debris, or material the player drops.
+    Material {
+        /// Material id.
+        id: String,
+        /// Grams.
+        grams: u32,
+    },
+    /// A cargo item that fell out of a vehicle (FATE-32). Collected, it
+    /// becomes an inventory item whose archetype is the cargo id.
+    Cargo {
+        /// Cargo prefab id (`data/cargo`).
+        item_id: String,
+    },
+}
+
+/// Something lying in the world that is collected by driving within
+/// `pickup_radius_m` of it: the one pickup path for scavenged debris,
+/// dropped material and cargo that fell out of a bed.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct Pickup {
-    /// Material id.
-    pub material: String,
-    /// Grams.
-    pub grams: u32,
-    /// Its body: fixed, with a sensor ball of the pickup radius.
+    /// What it holds.
+    pub contents: PickupContents,
+    /// Its body, carrying a sensor ball of the pickup radius: a fixed body
+    /// for material, the item's own dynamic body for cargo.
     pub body: BodyHandle,
     /// Ticks since it appeared.
     pub age_ticks: u32,
+    /// Ticks before it can be collected.
+    pub delay_ticks: u32,
+}
+
+impl Pickup {
+    /// Turns cargo that fell out of a bed into a pickup: adds the sensor
+    /// ball to its body and returns the component for its entity. It waits
+    /// `cargo_pickup_delay_s`, so the vehicle that lost it can drive off
+    /// first.
+    pub fn cargo(world: &mut dyn PhysicsWorld, item_id: &str, body: BodyHandle) -> Self {
+        let rules = ScavengeRules::builtin();
+        let mut sensor = ColliderDesc::new(Shape::Ball(rules.pickup_radius_m));
+        sensor.sensor = true;
+        world.add_collider(body, &sensor);
+        Self {
+            contents: PickupContents::Cargo {
+                item_id: item_id.to_string(),
+            },
+            body,
+            age_ticks: 0,
+            delay_ticks: (rules.cargo_pickup_delay_s * fate_core::TICK_HZ as f32) as u32,
+        }
+    }
 }
 
 /// The body whose position scavenges and collects: the player's vehicle.
@@ -112,12 +156,19 @@ pub enum ScavengeEvent {
         /// Material id and grams added.
         rolls: Vec<Roll>,
     },
-    /// A pickup was collected.
+    /// A material pickup was collected.
     Collected {
         /// Material id.
         material: String,
         /// Grams added.
         grams: u32,
+    },
+    /// A cargo pickup was collected into the inventory as an item.
+    CollectedItem {
+        /// Cargo prefab id, the item's archetype.
+        item_id: String,
+        /// The new item's instance id.
+        instance_id: u64,
     },
     /// Mining added material.
     Mined {
@@ -360,27 +411,45 @@ fn scavenge_post(
     }
 
     // Pickups in reach.
-    let delay = (rules.pickup_delay_s * fate_core::TICK_HZ as f32) as u32;
     let r2 = rules.pickup_radius_m * rules.pickup_radius_m;
-    let mut ready: Vec<(Entity, String, u32, BodyHandle)> = Vec::new();
+    let mut ready: Vec<(Entity, PickupContents, BodyHandle)> = Vec::new();
     for (e, mut p) in &mut pickups {
         p.age_ticks += 1;
-        if p.age_ticks < delay || !physics.world.body_exists(p.body) {
+        if p.age_ticks < p.delay_ticks || !physics.world.body_exists(p.body) {
             continue;
         }
         let pos = physics.world.body_state(p.body).pos;
         if (pos - at).length_squared() <= r2 {
-            ready.push((e, p.material.clone(), p.grams, p.body));
+            ready.push((e, p.contents.clone(), p.body));
         }
     }
     ready.sort_by_key(|r| r.0);
-    for (e, id, grams, body) in ready {
-        let added = give(inv, guard, stats, events, &id, grams, t, rules);
+    for (e, contents, body) in ready {
+        match contents {
+            PickupContents::Material { id, grams } => {
+                let added = give(inv, guard, stats, events, &id, grams, t, rules);
+                events.events.push(ScavengeEvent::Collected {
+                    material: id,
+                    grams: added,
+                });
+            }
+            PickupContents::Cargo { item_id } => {
+                let instance_id = inv.add_item(ItemInstance {
+                    instance_id: 0,
+                    archetype: item_id.clone(),
+                    rarity: Rarity::Common,
+                    perks: Vec::new(),
+                    health: 1.0,
+                    flags: item_flags::CARGO,
+                });
+                stats.generation += 1;
+                events.events.push(ScavengeEvent::CollectedItem {
+                    item_id,
+                    instance_id,
+                });
+            }
+        }
         stats.pickups_collected += 1;
-        events.events.push(ScavengeEvent::Collected {
-            material: id,
-            grams: added,
-        });
         commands.entity(e).despawn();
         dead.0.push(body);
     }
@@ -412,10 +481,13 @@ fn spawn_pickup_at(
     commands
         .spawn((
             Pickup {
-                material: material.to_string(),
-                grams,
+                contents: PickupContents::Material {
+                    id: material.to_string(),
+                    grams,
+                },
                 body,
                 age_ticks: 0,
+                delay_ticks: (rules.pickup_delay_s * fate_core::TICK_HZ as f32) as u32,
             },
             SimBody(body),
             BodyShapes {

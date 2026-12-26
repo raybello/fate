@@ -7,5 +7,6 @@
 | Scavenge range, from the node's footprint | 4 m |
 | Pickup collection radius | 3 m |
 | Pickup delay after it appears | 0.5 s |
+| Delay before fallen-out cargo can be collected | 5 s |
 | Inventory cap per material | 5 t |
 | Yield guard per material | 600 kg/min |

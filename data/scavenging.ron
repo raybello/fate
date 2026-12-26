@@ -9,6 +9,9 @@
     pickup_radius_m: 3.0,
     // Seconds a debris pickup waits before it can be collected (so it is seen).
     pickup_delay_s: 0.5,
+    // Cargo that fell out of a bed (FATE-32) waits longer, so the vehicle
+    // that lost it is not standing over it when it becomes collectable.
+    cargo_pickup_delay_s: 5.0,
     // Inventory cap per material, grams (5 t in Phase 1).
     material_cap_g: 5000000,
     // Plausibility guard: at most this much of one material per minute

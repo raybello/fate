@@ -130,6 +130,8 @@ pub struct ScavengeRules {
     pub pickup_radius_m: f32,
     /// Delay before a new pickup can be collected, s.
     pub pickup_delay_s: f32,
+    /// Delay before cargo that fell out of a bed can be collected, s.
+    pub cargo_pickup_delay_s: f32,
     /// Inventory cap per material, g.
     pub material_cap_g: u32,
     /// Plausibility guard per material, kg per minute.
@@ -151,6 +153,7 @@ impl ScavengeRules {
         ];
         if positive.iter().any(|v| v.is_nan() || *v <= 0.0)
             || r.pickup_delay_s < 0.0
+            || r.cargo_pickup_delay_s < 0.0
             || r.material_cap_g == 0
         {
             return Err("times, distances and caps must be positive".into());
@@ -188,6 +191,9 @@ pub mod item_flags {
     pub const LOCKED: u32 = 1 << 1;
     /// Made at a workbench (FATE-35).
     pub const CRAFTED: u32 = 1 << 2;
+    /// A cargo item picked up from the world (FATE-32); its archetype is a
+    /// cargo prefab id.
+    pub const CARGO: u32 = 1 << 3;
 }
 
 /// One item: a part or tool the player owns.

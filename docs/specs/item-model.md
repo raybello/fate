@@ -19,6 +19,11 @@ The systems themselves are described in
       centre: 4 m from a circle around the prefab's boxes (2.3 m for a car
       wreck). From the centre, a driver beside a 4.2 m wreck would be out of
       range.
+    - **Cargo that falls out of a bed is a pickup too.** FATE-32's fall-out
+      uses the same `Pickup` component and collection system as debris. It
+      waits 5 s (`cargo_pickup_delay_s`), so the vehicle that lost it can drive
+      off, and is collected as an `ItemInstance` with the cargo id as its
+      archetype and the `CARGO` flag.
     - **Pickups are collected by a distance test.** Each pickup has a sensor
       ball of the pickup radius, as Plane asks, but `PhysicsWorld` reports no
       sensor overlaps, so the game compares the player's distance with the
@@ -57,7 +62,7 @@ pub struct ItemInstance {
     pub rarity: Rarity,        // Common, Uncommon, Rare, Legendary, Exotic (data/rarity.ron)
     pub perks: Vec<PerkRoll>,  // empty in Phase 1; Phase 2 rolls them server-side (FATE-44)
     pub health: f32,           // condition, 0 to 1
-    pub flags: u32,            // item_flags: EQUIPPED, LOCKED, CRAFTED
+    pub flags: u32,            // item_flags: EQUIPPED, LOCKED, CRAFTED, CARGO
 }
 
 pub struct PerkRoll {

@@ -191,6 +191,11 @@ pub fn render_rules(r: &ScavengeRules) -> GeneratedFile {
     );
     let _ = writeln!(
         t,
+        "| Delay before fallen-out cargo can be collected | {} s |",
+        r.cargo_pickup_delay_s
+    );
+    let _ = writeln!(
+        t,
         "| Inventory cap per material | {} t |",
         f64::from(r.material_cap_g) / 1e6
     );

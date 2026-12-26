@@ -123,3 +123,48 @@ fn pickups_within_3_m_are_collected() {
     assert!(app.world.get::<Pickup>(far).is_some());
     assert_eq!(app.world.resource::<ScavengeStats>().pickups_collected, 1);
 }
+
+#[test]
+fn fallen_cargo_is_collected_as_an_item_after_its_delay() {
+    use fate_game::items::item_flags;
+    use fate_game::physics::Physics;
+    use fate_game::scavenge::{Pickup, Player};
+    use fate_sim::{BodyDesc, BodyKind, ColliderDesc, PhysicsWorld, Shape};
+    let mut s = scenarios::make("test.scavenge").expect("registered");
+    let mut app = App::new();
+    s.build(&mut app, 1);
+    let frame = app.world.resource::<Player>().body;
+    let pickup = {
+        let mut p = app.world.resource_mut::<Physics>();
+        let at = p.world.body_state(frame).pos + fate_core::Vec3::new(2.0, 1.0, 0.0);
+        let body = p.world.add_body(&BodyDesc {
+            kind: BodyKind::Dynamic,
+            pos: at,
+            mass: Some(20.0),
+            ..Default::default()
+        });
+        p.world.add_collider(
+            body,
+            &ColliderDesc::new(Shape::Cuboid(fate_core::Vec3::splat(0.3))),
+        );
+        Pickup::cargo(&mut p.world, "cargo.crate_small", body)
+    };
+    let e = app.world.spawn(pickup).id();
+    let parked = s.inputs(Tick(300));
+    let step = |app: &mut App, n: u32| {
+        for _ in 0..n {
+            app.world.insert_resource(CurrentInputs(parked.clone()));
+            app.step_ticks(1);
+        }
+    };
+    // Not before the 5 s cargo delay...
+    step(&mut app, 280);
+    assert!(app.world.resource::<Inventory>().items.is_empty());
+    // ...then into the inventory as an item.
+    step(&mut app, 40);
+    let inv = app.world.resource::<Inventory>();
+    assert_eq!(inv.items.len(), 1);
+    assert_eq!(inv.items[0].archetype, "cargo.crate_small");
+    assert_eq!(inv.items[0].flags, item_flags::CARGO);
+    assert!(app.world.get::<Pickup>(e).is_none());
+}
