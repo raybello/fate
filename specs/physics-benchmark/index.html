@@ -80,7 +80,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#physics-benchmark-rapier-benchvehicles30" class="md-skip">
+        <a href="#physics-benchmark-benchvehicles30-on-rapier-and-jolt" class="md-skip">
           Skip to content
         </a>
       
@@ -1989,6 +1989,67 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#jolt-comparison-fate-14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Jolt comparison (FATE-14)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Jolt comparison (FATE-14)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#side-by-side" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Side by side
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#jolt-tuning-experiments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Jolt tuning experiments
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wasm-feasibility-no" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        wasm feasibility: no
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#determinism" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Determinism
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reproducing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2714,6 +2775,67 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#jolt-comparison-fate-14" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Jolt comparison (FATE-14)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Jolt comparison (FATE-14)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#side-by-side" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Side by side
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#jolt-tuning-experiments" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Jolt tuning experiments
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#wasm-feasibility-no" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        wasm feasibility: no
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#determinism" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Determinism
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#reproducing" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2749,11 +2871,11 @@
   
 
 
-<h1 id="physics-benchmark-rapier-benchvehicles30">Physics benchmark: Rapier, <code>bench.vehicles30</code><a class="headerlink" href="#physics-benchmark-rapier-benchvehicles30" title="Permanent link">&para;</a></h1>
+<h1 id="physics-benchmark-benchvehicles30-on-rapier-and-jolt">Physics benchmark: <code>bench.vehicles30</code> on Rapier and Jolt<a class="headerlink" href="#physics-benchmark-benchvehicles30-on-rapier-and-jolt" title="Permanent link">&para;</a></h1>
 <p>FATE-13. This page answers the project's biggest technical risk: can Rapier step 30
 part-level vehicles, 300 cargo items and terrain at 60 Hz with 4 substeps in under
 8 ms on one core, stably and deterministically? The scene is spec 06a §4. Jolt
-(FATE-14) runs the same scene and gets its own section here.</p>
+(FATE-14) runs the same scene: see <a href="#jolt-comparison-fate-14">Jolt comparison</a>.</p>
 <h2 id="verdict">Verdict<a class="headerlink" href="#verdict" title="Permanent link">&para;</a></h2>
 <div class="admonition failure">
 <p class="admonition-title">Budget missed: p99 10.90 ms against 8 ms on one Apple M1 Pro core</p>
@@ -3475,6 +3597,296 @@ means the pair has an active contact.</p>
 <li><strong>Terrain colliders only near vehicles</strong> (design plan). All 1,024 chunks are live here; broad-phase refit is about 12%.</li>
 </ol>
 <p>Items 1 to 3 are assembly, damage and cargo changes, which belong to FATE-22, FATE-31 and FATE-32. Item 4 is FATE-25. Items 5 and 6 are engine configuration.</p>
+<h2 id="jolt-comparison-fate-14">Jolt comparison (FATE-14)<a class="headerlink" href="#jolt-comparison-fate-14" title="Permanent link">&para;</a></h2>
+<p>The same <code>bench.vehicles30</code> scene, inputs, probes and harness, run through <code>JoltWorld</code>
+(feature <code>jolt</code>): Jolt 5.7.0 through
+<a href="https://crates.io/crates/joltphysics-rs"><code>joltphysics-rs</code></a> 0.3.3. The bindings build
+Jolt from vendored C++ with the <code>cc</code> crate; the build uses
+<code>cross-platform-deterministic</code> and no worker threads (one core).</p>
+<div class="admonition info">
+<p class="admonition-title">Summary for FATE-15</p>
+<ul>
+<li><strong>Speed:</strong> Jolt is not faster. p99 is 10.01 ms against Rapier's 10.63 ms (6% lower), but p50 is 8.67 against 7.94 ms and the criterion tick is 8.94 against 8.24 ms. Both miss 8 ms. The FATE-15 rule needs 30% faster at p99.</li>
+<li><strong>Stability:</strong> Jolt is clearly more stable at its default settings: 56 drift violations (max 3.7 cm) against Rapier's 221,440. Jolt spends 10 velocity and 2 position iterations per collision step; Rapier spends 1. At Rapier's effort (1 + 1), Jolt is faster (p50 5.29 ms) but drifts too (29,600 violations) and the pickups barely drive. At 4 + 1 iterations it <strong>exploded</strong>.</li>
+<li><strong>Browser:</strong> Jolt does not build for <code>wasm32-unknown-unknown</code>, the web client's target. Running Jolt in the browser means a separate Emscripten toolchain or JoltPhysics.js, either of which breaks the "same simulation crates everywhere" architecture.</li>
+<li><strong>Recommendation:</strong> keep Rapier. The ADR is FATE-15's call. Jolt's stability says the drift is a solver-effort problem rather than a modelling one, and Rapier's 2-iteration run (FATE-101's starting point) already cuts drift violations 135x. Jolt cannot run in the web client, which outweighs its stability edge. Keep the <code>jolt</code> feature and its optional CI job as a reference while FATE-101 works on Rapier.</li>
+</ul>
+</div>
+<h3 id="side-by-side">Side by side<a class="headerlink" href="#side-by-side" title="Permanent link">&para;</a></h3>
+<p>Same machine and session (Apple M1 Pro, one thread, macOS 26.6.2, load 4 to 5), spec
+configuration for both, 3,600 ticks, seed 1.</p>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th>Rapier 0.36</th>
+<th>Jolt 5.7</th>
+<th>Target</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Step time p50</td>
+<td>7.94 ms</td>
+<td>8.67 ms</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Step time p95</td>
+<td>9.99 ms</td>
+<td>9.66 ms</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Step time p99</td>
+<td>10.63 ms ❌</td>
+<td>10.01 ms ❌</td>
+<td>&lt; 8 ms</td>
+</tr>
+<tr>
+<td>Step time max</td>
+<td>11.5 ms</td>
+<td>15.2 ms</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Criterion, one tick</td>
+<td>8.24 ms (95% CI 8.09 to 8.42)</td>
+<td>8.94 ms (95% CI 8.83 to 9.06)</td>
+<td>&lt; 8 ms</td>
+</tr>
+<tr>
+<td>Peak RSS</td>
+<td>34 MB</td>
+<td>59 MB</td>
+<td>≤ 1,024 MB</td>
+</tr>
+<tr>
+<td>NaN body-ticks</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>Bodies above 120 m/s</td>
+<td>0 (fastest 20.2 m/s)</td>
+<td>0 (fastest 16.9 m/s)</td>
+<td>0</td>
+</tr>
+<tr>
+<td>Joint drift</td>
+<td>max 25.5 cm, 221,440 joint-ticks &gt; 2 cm ❌</td>
+<td>max 3.7 cm, 56 joint-ticks &gt; 2 cm ❌</td>
+<td>≤ 2 cm</td>
+</tr>
+<tr>
+<td>Wheel tunnelling</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+</tr>
+<tr>
+<td>160 km/h into a 1 m step</td>
+<td>pass; fastest body 50.5 m/s, drift up to 48 cm</td>
+<td>pass; fastest body 45.6 m/s, drift up to 3 cm</td>
+<td>no blow-up</td>
+</tr>
+<tr>
+<td>Determinism, macOS arm64 ×2</td>
+<td>identical</td>
+<td>identical</td>
+<td>identical</td>
+</tr>
+<tr>
+<td>Determinism, Linux x86_64 (CI)</td>
+<td>identical (<code>physics-bench</code>)</td>
+<td>identical: <code>physics-bench-jolt</code> matched all 60 checkpoints of <code>vehicles30-jolt.hashes</code> (<a href="https://github.com/raybello/fate/actions/runs/51944793695">CI run</a>)</td>
+<td>identical</td>
+</tr>
+<tr>
+<td>wasm32 build for the browser client</td>
+<td>yes; identical hashes</td>
+<td><strong>no</strong> (see below)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>Cold build of the backend</td>
+<td>rapier3d is part of the normal build</td>
+<td>+22.6 s wall (83 s CPU) for Jolt's C++</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Binary size (runner)</td>
+<td>3.2 MB</td>
+<td>5.1 MB (+1.9 MB)</td>
+<td>–</td>
+</tr>
+<tr>
+<td>Backend code</td>
+<td><code>rapier_world.rs</code>, 760 lines</td>
+<td><code>jolt_world.rs</code>, 945 lines (about 75 lines of <code>unsafe</code> FFI, for state bytes and solver settings)</td>
+<td>–</td>
+</tr>
+</tbody>
+</table>
+<p><img alt="Rapier vs Jolt step time per tick" src="../../assets/img/physics-bench-rapier-vs-jolt.svg" /></p>
+<h3 id="jolt-tuning-experiments">Jolt tuning experiments<a class="headerlink" href="#jolt-tuning-experiments" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Run</th>
+<th>Change</th>
+<th>p50 ms</th>
+<th>p95 ms</th>
+<th>p99 ms</th>
+<th>Max drift</th>
+<th>Drift violations</th>
+<th>Fastest body</th>
+<th>NaN / broken</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>jolt-spec-run1</code></td>
+<td>Jolt defaults: 4 collision steps, 10 velocity + 2 position iterations</td>
+<td>8.67</td>
+<td>9.66</td>
+<td>10.01</td>
+<td>3.7 cm</td>
+<td>56</td>
+<td>16.9 m/s</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td><code>jolt-v4p1</code></td>
+<td>4 velocity + 1 position iterations</td>
+<td>9.61</td>
+<td>10.72</td>
+<td>26.12</td>
+<td>17527.2 cm</td>
+<td>54,059</td>
+<td>10000.0 m/s</td>
+<td>41,457 / 12</td>
+</tr>
+<tr>
+<td><code>jolt-v2p1</code></td>
+<td>2 velocity + 1 position iterations</td>
+<td>6.26</td>
+<td>10.25</td>
+<td>23.04</td>
+<td>12.7 cm</td>
+<td>44,774</td>
+<td>15.6 m/s</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td><code>jolt-v1p1</code></td>
+<td>1 velocity + 1 position iteration (Rapier's effort)</td>
+<td>5.29</td>
+<td>5.92</td>
+<td>7.27</td>
+<td>9.5 cm</td>
+<td>29,600</td>
+<td>5.3 m/s</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td><code>jolt-substeps1</code></td>
+<td>1 collision step</td>
+<td>2.37</td>
+<td>2.72</td>
+<td>5.55</td>
+<td>10.4 cm</td>
+<td>142,269</td>
+<td>7.7 m/s</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td><code>jolt-substeps2</code></td>
+<td>2 collision steps</td>
+<td>4.84</td>
+<td>6.07</td>
+<td>10.35</td>
+<td>15.5 cm</td>
+<td>69,121</td>
+<td>15.9 m/s</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td><code>jolt-substeps6</code></td>
+<td>6 collision steps</td>
+<td>12.36</td>
+<td>14.10</td>
+<td>14.48</td>
+<td>4.0 cm</td>
+<td>7</td>
+<td>19.6 m/s</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td><code>jolt-hub1</code></td>
+<td>Hub inertia × 1</td>
+<td>8.51</td>
+<td>9.57</td>
+<td>9.90</td>
+<td>4.8 cm</td>
+<td>330</td>
+<td>17.1 m/s</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td><code>jolt-diag-ballwheels</code></td>
+<td>Diagnostic: ball wheels</td>
+<td>8.01</td>
+<td>8.49</td>
+<td>8.76</td>
+<td>5.3 cm</td>
+<td>107</td>
+<td>18.0 m/s</td>
+<td>0 / 0</td>
+</tr>
+<tr>
+<td><code>jolt-diag-nocargo</code></td>
+<td>Diagnostic: no cargo</td>
+<td>4.93</td>
+<td>5.94</td>
+<td>6.17</td>
+<td>11.6 cm</td>
+<td>76</td>
+<td>18.4 m/s</td>
+<td>0 / 0</td>
+</tr>
+</tbody>
+</table>
+<p><img alt="Jolt step time percentiles per configuration" src="../../assets/img/physics-bench-jolt-percentiles.svg" /></p>
+<p>Findings:</p>
+<ul>
+<li><strong>Jolt's stability comes from solver effort.</strong> At its defaults it is the only configuration on either engine that nearly meets the 2 cm drift rule. Reducing iterations brings its cost below Rapier's and its drift up to Rapier's level.</li>
+<li><strong>The 4 + 1 iteration run blew up.</strong> It has 41,457 NaN body-ticks, bodies hit the 10⁴ m/s speed clamp and 12 joints broke. The 2 + 1 run has p99 spikes of 23 ms. Jolt is not stable at every setting, and these jointed vehicles are sensitive to it.</li>
+<li><strong>Cargo dominates on Jolt too.</strong> Without cargo, Jolt runs p50 4.93 ms and p99 6.17 ms, which is under budget. That puts the cargo weld (item 1 of the Rapier brief) first for either engine.</li>
+<li><strong>Ball wheels help Jolt less than Rapier:</strong> −0.7 ms at p50 (8.01 ms), against −1.3 ms on Rapier. Jolt's cylinder-against-mesh contacts cost less.</li>
+<li><strong>Collision steps scale linearly</strong>, as on Rapier. At 2 steps the cost is p50 4.84 ms but drift violations jump to 69,121.</li>
+<li><strong>No crashes or panics.</strong> One bug was in my own wrapper: rebuilding the world mid-flush replayed operations that Jolt had not run yet. It is fixed and covered by the snapshot tests.</li>
+</ul>
+<h3 id="wasm-feasibility-no">wasm feasibility: no<a class="headerlink" href="#wasm-feasibility-no" title="Permanent link">&para;</a></h3>
+<p>The web client is <code>wasm32-unknown-unknown</code> with wasm-bindgen (FATE-17), and Jolt does not
+build for it:</p>
+<ul>
+<li><strong>The target itself:</strong> <code>cargo build -p fate-sim --features jolt --target wasm32-unknown-unknown</code> fails in Jolt's own headers: <code>Core.h:270: error: Unsupported CPU architecture</code>, <code>Core.h:477: error: Unknown platform</code> and <code>Core.h:518: fatal error: 'string.h' file not found</code>. Jolt only recognises wasm through Emscripten or WASI, and that target has no C or C++ standard library.</li>
+<li><strong>Emscripten:</strong> <code>wasm32-unknown-emscripten</code>, with emsdk 3.1.38 installed on the dev machine, also fails. <code>joltphysics-sys</code> bundles bindings for 64-bit targets only, so a 32-bit wasm target regenerates them with its own header parser. That parser ignores the Emscripten sysroot, so the bindings never get as far as compiling Jolt.</li>
+</ul>
+<p>Routes, and their cost:</p>
+<ol>
+<li><strong>Fork the bindings for 32-bit plus a sysroot, and build the whole client for <code>wasm32-unknown-emscripten</code>.</strong> This leaves the wasm-bindgen toolchain the client uses (FATE-17) and needs an Emscripten-matched Rust build. Several days, plus a second web toolchain to maintain.</li>
+<li><strong>JoltPhysics.js in the browser, driven from Rust through <code>js-sys</code>.</strong> Every body transform crosses the wasm boundary every tick, which is the cost the design plan rejected three.js for. Client prediction would also need JoltPhysics.js built in cross-platform-deterministic mode, from the same Jolt version, to match native servers bit for bit. That is not the published build.</li>
+<li><strong>Jolt on the servers only, another engine in the browser.</strong> This rules out bit-identical client prediction.</li>
+</ol>
+<h3 id="determinism">Determinism<a class="headerlink" href="#determinism" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>macOS:</strong> two runs on macOS arm64 give identical hashes at all 60 checkpoints. <code>vehicles30-jolt.hashes</code> holds them.</li>
+<li><strong>Linux:</strong> the optional <code>physics-bench-jolt</code> CI job checks Linux x86_64 against that file on every PR. Its first run matched all 60 checkpoints, so Jolt's cross-platform-deterministic mode holds between arm64 and x86_64 for this scene.</li>
+<li><strong>Hash values:</strong> Jolt's hashes differ from Rapier's, as expected for a different engine. Each engine is checked only against its own golden file.</li>
+</ul>
 <h2 id="reproducing">Reproducing<a class="headerlink" href="#reproducing" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="c1"># Spec run (writes the JSON report the charts read)</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>cargo<span class="w"> </span>run<span class="w"> </span>-p<span class="w"> </span>fate-sim<span class="w"> </span>--release<span class="w"> </span>--example<span class="w"> </span>vehicles30<span class="w"> </span>--<span class="w"> </span>--label<span class="w"> </span>spec-run1<span class="w"> </span>--out<span class="w"> </span>bench-results/rapier-macos-aarch64.json
@@ -3494,6 +3906,10 @@ means the pair has an active contact.</p>
 <a id="__codelineno-1-16" name="__codelineno-1-16" href="#__codelineno-1-16"></a>docker<span class="w"> </span>run<span class="w"> </span>--rm<span class="w"> </span>--platform<span class="w"> </span>linux/amd64<span class="w"> </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">"</span>:/src:ro<span class="w"> </span>-v<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/bench-results"</span>:/out<span class="w"> </span>-w<span class="w"> </span>/src<span class="w"> </span>rust:1.100.1-slim<span class="w"> </span><span class="se">\</span>
 <a id="__codelineno-1-17" name="__codelineno-1-17" href="#__codelineno-1-17"></a><span class="w">  </span>bash<span class="w"> </span>-c<span class="w"> </span><span class="s1">'CARGO_TARGET_DIR=/tmp/t cargo build --release -p fate-sim --example vehicles30 &amp;&amp; /tmp/t/release/examples/vehicles30 --no-impact --out /out/rapier-linux-x86_64.json'</span>
 <a id="__codelineno-1-18" name="__codelineno-1-18" href="#__codelineno-1-18"></a>python3<span class="w"> </span>crates/tools/scripts/plot_physics_bench.py<span class="w"> </span>bench-results<span class="w"> </span>docs/assets/img
+<a id="__codelineno-1-19" name="__codelineno-1-19" href="#__codelineno-1-19"></a><span class="c1"># Jolt (FATE-14): needs a C++17 compiler</span>
+<a id="__codelineno-1-20" name="__codelineno-1-20" href="#__codelineno-1-20"></a>cargo<span class="w"> </span>run<span class="w"> </span>-p<span class="w"> </span>fate-sim<span class="w"> </span>--release<span class="w"> </span>--features<span class="w"> </span>jolt<span class="w"> </span>--example<span class="w"> </span>vehicles30<span class="w"> </span>--<span class="w"> </span>--engine<span class="w"> </span>jolt<span class="w"> </span><span class="se">\</span>
+<a id="__codelineno-1-21" name="__codelineno-1-21" href="#__codelineno-1-21"></a><span class="w">  </span>--out<span class="w"> </span>bench-results/jolt-macos-aarch64.json<span class="w"> </span>--check<span class="w"> </span>crates/sim/benches/vehicles30-jolt.hashes
+<a id="__codelineno-1-22" name="__codelineno-1-22" href="#__codelineno-1-22"></a>cargo<span class="w"> </span>bench<span class="w"> </span>-p<span class="w"> </span>fate-sim<span class="w"> </span>--features<span class="w"> </span>jolt<span class="w"> </span>--bench<span class="w"> </span>vehicles30
 </code></pre></div>
 <p><code>bench-results/</code> is gitignored. The JSON reports belong to CI artefacts once the
 bench job exists (FATE-9 and FATE-20).</p>

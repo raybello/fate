@@ -2599,6 +2599,7 @@ older run.</p>
   setup --&gt; wt["wasm-threads (optional)&lt;br/&gt;nightly build-std"]
   setup --&gt; pbench["physics-bench&lt;br/&gt;linux + wasm32 hashes"]
   pbench --&gt; part[("artefact&lt;br/&gt;physics-bench, 30 days")]
+  setup --&gt; jbench["physics-bench-jolt&lt;br/&gt;(optional)"]:::off
   golden["golden&lt;br/&gt;replay tests/golden, diff hashes"]
   wasm --&gt; perf["perf&lt;br/&gt;step time, RSS, wasm gz, docs build&lt;br/&gt;vs perf-budgets.toml"]</code></pre>
 <p>The jobs run in parallel. A green run looks like this:</p>
@@ -2636,6 +2637,11 @@ older run.</p>
 <td><code>physics-bench</code></td>
 <td>ubuntu</td>
 <td>Runs <code>bench.vehicles30</code> (3,600 ticks) natively and as wasm32-wasip1 under Node, and checks both against <code>crates/sim/benches/vehicles30.hashes</code>. Uploads the JSON reports as the <code>physics-bench</code> artefact (kept 30 days). Timing is not gated here; see <a href="../../specs/physics-benchmark/">Physics benchmark</a></td>
+</tr>
+<tr>
+<td><code>physics-bench-jolt</code></td>
+<td>ubuntu</td>
+<td><strong>Optional</strong> (<code>continue-on-error</code>). Builds the <code>jolt</code> feature (Jolt 5.7 from C++), runs clippy and the conformance and bench-scene tests on Jolt, then <code>bench.vehicles30</code> on Jolt checked against <code>crates/sim/benches/vehicles30-jolt.hashes</code>. Uploads <code>physics-bench-jolt</code> (30 days)</td>
 </tr>
 <tr>
 <td><code>golden</code></td>

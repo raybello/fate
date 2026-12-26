@@ -1082,6 +1082,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#the-jolt-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Jolt backend
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#adding-an-engine" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2553,6 +2564,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#the-jolt-backend" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The Jolt backend
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#adding-an-engine" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2598,9 +2620,11 @@
 engine-agnostic physics wrapper from spec 06a §3 (FATE-12). Vehicle assembly
 (FATE-22), damage and the ECS glue systems (<code>sim::ecs</code>) come later and build on
 this API.</p>
-<p>Dependencies: <code>fate-core</code> only (internal), plus <code>glam</code>, <code>serde</code>, <code>bincode</code>,
-<code>xxhash-rust</code> and, behind the default <code>rapier</code> feature, <code>rapier3d</code> 0.36 with
-<code>enhanced-determinism</code>.</p>
+<p>Dependencies:
+- <strong>Internal:</strong> <code>fate-core</code> only.
+- <strong>Always:</strong> <code>glam</code>, <code>serde</code>, <code>bincode</code>, <code>libm</code>, <code>rand_pcg</code> and <code>xxhash-rust</code>.
+- <strong><code>rapier</code> feature (default):</strong> <code>rapier3d</code> 0.36 with <code>enhanced-determinism</code>.
+- <strong><code>jolt</code> feature (off by default, FATE-14):</strong> <code>joltphysics-rs</code> 0.3.3, which builds Jolt 5.7 from vendored C++ in cross-platform-deterministic mode and needs a C++17 compiler.</p>
 <h2 id="physics-wrapper">Physics wrapper<a class="headerlink" href="#physics-wrapper" title="Permanent link">&para;</a></h2>
 <p>Game code talks to physics only through the <code>PhysicsWorld</code> trait and the
 plain-data descriptions in <code>fate_sim::types</code>. No engine type crosses the seam,
@@ -2636,7 +2660,10 @@ today and on Jolt in FATE-14.</p>
     -opts: RapierOptions
   }
   class JoltWorld {
-    feature "jolt" (FATE-14)
+    feature "jolt" (FATE-14, off by default)
+    -world: jolt World (lazy)
+    -log: structural ops (for restore)
+    -layers: CollisionGroups per object layer
   }
   PhysicsWorld &lt;|.. RapierWorld
   PhysicsWorld &lt;|.. JoltWorld
@@ -2740,6 +2767,7 @@ so their own principal axis (X in Rapier) lines up with it.</p>
 <th>Limits</th>
 <th>Motor</th>
 <th>Rapier mapping</th>
+<th>Jolt mapping</th>
 <th>Used for (06a §4)</th>
 </tr>
 </thead>
@@ -2750,6 +2778,7 @@ so their own principal axis (X in Rapier) lines up with it.</p>
 <td>–</td>
 <td>–</td>
 <td>all axes locked</td>
+<td><code>FixedConstraint</code></td>
 <td>panels, engine, battery, bed, rear hubs</td>
 </tr>
 <tr>
@@ -2758,6 +2787,7 @@ so their own principal axis (X in Rapier) lines up with it.</p>
 <td>angle, rad</td>
 <td>velocity on the hinge</td>
 <td><code>LOCKED_REVOLUTE_AXES</code>, <code>AngX</code></td>
+<td><code>HingeConstraint</code> (no limits: ±π)</td>
 <td>control arms, steering, wheel spin</td>
 </tr>
 <tr>
@@ -2766,6 +2796,7 @@ so their own principal axis (X in Rapier) lines up with it.</p>
 <td>position, m</td>
 <td>velocity on the slide</td>
 <td><code>LOCKED_PRISMATIC_AXES</code>, <code>LinX</code></td>
+<td><code>SliderConstraint</code></td>
 <td>dampers, cranes</td>
 </tr>
 <tr>
@@ -2774,6 +2805,7 @@ so their own principal axis (X in Rapier) lines up with it.</p>
 <td>–</td>
 <td>–</td>
 <td>coupled linear axes, force-based position motor on <code>LinX</code></td>
+<td><code>DistanceConstraint</code>, min = max = rest, soft limit (stiffness, damping)</td>
 <td>suspension springs</td>
 </tr>
 <tr>
@@ -2782,6 +2814,7 @@ so their own principal axis (X in Rapier) lines up with it.</p>
 <td>–</td>
 <td>–</td>
 <td><code>LOCKED_SPHERICAL_AXES</code></td>
+<td><code>PointConstraint</code></td>
 <td>tow hitches, ragdoll debris</td>
 </tr>
 <tr>
@@ -2790,6 +2823,7 @@ so their own principal axis (X in Rapier) lines up with it.</p>
 <td>distance, m</td>
 <td>–</td>
 <td>coupled linear axes, <code>LinX</code> limits</td>
+<td><code>DistanceConstraint</code></td>
 <td>cargo straps, ropes</td>
 </tr>
 </tbody>
@@ -2860,6 +2894,34 @@ trait only: <code>bench::vehicles30(&amp;mut world, &amp;SceneParams::default())
 test. <code>Scene::drive</code> applies the seeded scripted inputs and <code>Scene::probe</code> runs
 the stability checks. Results and method are in
 <a href="../../specs/physics-benchmark/">the physics benchmark spec</a>.</p>
+<h3 id="the-jolt-backend">The Jolt backend<a class="headerlink" href="#the-jolt-backend" title="Permanent link">&para;</a></h3>
+<p><code>JoltWorld</code> (feature <code>jolt</code>) passes the same conformance tests as <code>RapierWorld</code>,
+except contact events. Its module docs describe the mapping; the points that
+differ from Rapier are:</p>
+<ul>
+<li><strong>Bodies:</strong> a Jolt body has one shape, fixed at creation. Bodies are therefore
+  created lazily, in handle order, the first time a joint, step, force or query needs
+  them, and several colliders become one static compound. Friction, restitution and
+  the sensor flag are per body in Jolt, taken from the first collider. Collider
+  <code>density</code> is ignored: Jolt uses its shape default (1,000 kg/m³) unless the body
+  sets <code>mass</code>. <code>inertia_scale</code> applies to single-primitive bodies only.</li>
+<li><strong>Collision groups:</strong> each distinct <code>CollisionGroups</code> value is one Jolt object layer
+  (at most 64). The layer pair table allows exactly the interacting pairs. If a group
+  first appears after the world exists, the world rebuilds itself through
+  snapshot and restore.</li>
+<li><strong>Snapshots:</strong> Jolt only restores state into an identical world, so a snapshot is the
+  log of structural operations plus Jolt's state bytes, and <code>restore</code> replays the
+  log first. The bytes come from Jolt's <code>StateRecorder</code> through the raw bindings;
+  that is the only <code>unsafe</code> in the crate.</li>
+<li><strong>Breakable joints:</strong> checked once per tick, after the update, against the linear
+  impulse of the last collision step.</li>
+<li><strong>Contact events:</strong> not reported, because Jolt has no post-solve contact impulse.</li>
+<li><strong><code>multibody</code>:</strong> ignored. Jolt has no reduced-coordinate joints for this use; its ragdoll skeletons are a different API.</li>
+<li><strong>Solver effort:</strong> Jolt's defaults are 10 velocity and 2 position iterations per
+  collision step, against Rapier's 1 iteration per substep here. <code>JoltOptions</code> changes
+  them. See <a href="../../specs/physics-benchmark/#jolt-comparison-fate-14">the benchmark</a>.</li>
+<li><strong>No wasm32-unknown-unknown build.</strong> See the benchmark page.</li>
+</ul>
 <h3 id="adding-an-engine">Adding an engine<a class="headerlink" href="#adding-an-engine" title="Permanent link">&para;</a></h3>
 <ol>
 <li>Add an optional dependency and a feature (for example <code>jolt</code>) to
