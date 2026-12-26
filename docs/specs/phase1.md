@@ -357,6 +357,8 @@ Implemented in FATE-35: see [Recipes](recipes.md) for the format, swaps, repair 
 - Machine possession: a timed control of 20 s, cooldown 30 s. Machines expose an `Possessable` component with a `verbs` list such as "pump on" and "rotate", used by mission scripts.
 - Phase 1 scope: possessing vehicles and the pump. Turrets and drones arrive in Phase 2.
 
+Implemented in FATE-36: see [Possession](possession.md) for the rules, the state diagram and the differences from this section.
+
 ## §17 Mission 1 "First Host" (FATE-37)
 Data file `data/missions/m1_first_host.ron` holds a list of beats. Each beat has a trigger, a set of objectives, and events such as cutscene, spawn, dialogue text or unlock.
 

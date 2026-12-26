@@ -1,0 +1,897 @@
+//! Possession (FATE-36, spec 06b §16): the alien jumps from the machine it
+//! inhabits to a nearby one.
+//!
+//! - **Targeting.** Every tick, the best [`Possessable`] within `range_m` of
+//!   the host with a clear line of sight: the lowest
+//!   `distance / range + angle_weight · angle / π`, where the angle is off the
+//!   host's forward axis. Only static world geometry blocks the view.
+//! - **Transfer.** Hold Possess ([`BUTTON_POSSESS`]) on the same target for
+//!   `hold_s`. A vehicle becomes the new home for good, and the old one parks
+//!   with the handbrake on. A machine is controlled for its `duration_s`, then
+//!   control returns home and machines are locked out for its `cooldown_s`.
+//! - **Machines.** Their verbs map to inputs: Drive to throttle and steer;
+//!   Lift / PumpOn / Rotate-left to [`BUTTON_VERB_A`]; Lower / PumpOff /
+//!   Rotate-right to [`BUTTON_VERB_B`]. Phase 1 has the forklift, the pump
+//!   and a turret stub.
+//! - **Events.** [`PossessionEvent`]s for mission scripts, and `VfxEvent`s:
+//!   `PossessSiphon` while charging, `PossessSpark` on the jump and
+//!   `PossessGate` at the new host.
+
+use std::sync::OnceLock;
+
+use bevy_ecs::message::Messages;
+use bevy_ecs::prelude::*;
+use fate_core::vfx::{VfxEvent, VfxKind};
+use fate_core::{App, CurrentInputs, FixedUpdate, PrevTransform, Quat, Tick, Transform, Vec3};
+use fate_sim::{
+    BodyDesc, BodyHandle, BodyKind, ColliderDesc, CollisionGroups, Isometry, PhysicsWorld,
+    QueryFilter, Shape, groups,
+};
+use serde::Deserialize;
+
+use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody};
+use crate::scavenge::Player;
+use crate::terrain::Terrain;
+use crate::vehicle::{DriverInput, VehicleController, Vehicles};
+
+/// `InputFrame::buttons` bit: Possess (hold).
+pub const BUTTON_POSSESS: u32 = 1 << 6;
+/// `InputFrame::buttons` bit: a machine's first verb (Lift, PumpOn, rotate left).
+pub const BUTTON_VERB_A: u32 = 1 << 7;
+/// `InputFrame::buttons` bit: a machine's second verb (Lower, PumpOff, rotate right).
+pub const BUTTON_VERB_B: u32 = 1 << 8;
+
+/// Every possessable file, compiled in: (repo path, text).
+pub const POSSESSABLE_FILES: &[(&str, &str)] = &[
+    (
+        "data/possessables/forklift.ron",
+        include_str!("../../../data/possessables/forklift.ron"),
+    ),
+    (
+        "data/possessables/pump.ron",
+        include_str!("../../../data/possessables/pump.ron"),
+    ),
+    (
+        "data/possessables/turret.ron",
+        include_str!("../../../data/possessables/turret.ron"),
+    ),
+    (
+        "data/possessables/vehicle.ron",
+        include_str!("../../../data/possessables/vehicle.ron"),
+    ),
+];
+
+/// `data/possession.ron`, compiled in.
+pub const POSSESSION: (&str, &str) = (
+    "data/possession.ron",
+    include_str!("../../../data/possession.ron"),
+);
+
+/// What possessing it gives.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+pub enum PossessKind {
+    /// Full, permanent control.
+    Vehicle,
+    /// Timed control, then a cooldown.
+    Machine,
+}
+
+/// A machine action mapped to an input.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+pub enum Verb {
+    /// Throttle and steer.
+    Drive,
+    /// Raise the forks.
+    Lift,
+    /// Lower the forks.
+    Lower,
+    /// Switch the pump on.
+    PumpOn,
+    /// Switch the pump off.
+    PumpOff,
+    /// Turn the turret.
+    Rotate,
+}
+
+/// One `data/possessables/*.ron` file.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PossessableDef {
+    /// Format version (1).
+    pub version: u32,
+    /// Id, `possess.<name>`.
+    pub id: String,
+    /// Vehicle or machine.
+    pub kind: PossessKind,
+    /// Verbs while possessed.
+    pub verbs: Vec<Verb>,
+    /// Control time for machines, s (0 for vehicles: permanent).
+    pub duration_s: f32,
+    /// Lock-out after a machine possession, s.
+    pub cooldown_s: f32,
+}
+
+/// `data/possession.ron`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PossessionRules {
+    /// Format version (1).
+    pub version: u32,
+    /// Targeting range, m.
+    pub range_m: f32,
+    /// Hold time to transfer, s.
+    pub hold_s: f32,
+    /// Camera transition after a transfer, s.
+    pub camera_transition_s: f32,
+    /// Weight of the angle term in the target score.
+    pub angle_weight: f32,
+    /// Ray start height above the host, m.
+    pub eye_height_m: f32,
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(text: &str) -> Result<T, String> {
+    ron::from_str(text).map_err(|e| e.to_string())
+}
+
+/// Parses a `data/possessables/*.ron` file (docs-gen reads them from disk).
+pub fn parse_def(text: &str) -> Result<PossessableDef, String> {
+    let d: PossessableDef = parse(text)?;
+    if d.version != 1 {
+        return Err(format!("unsupported version {}", d.version));
+    }
+    if d.kind == PossessKind::Machine && d.duration_s <= 0.0 {
+        return Err(format!("{}: machines need a duration", d.id));
+    }
+    Ok(d)
+}
+
+/// Parses `data/possession.ron`.
+pub fn parse_rules(text: &str) -> Result<PossessionRules, String> {
+    let r: PossessionRules = parse(text)?;
+    if r.version != 1 || r.range_m <= 0.0 || r.hold_s <= 0.0 {
+        return Err("version 1, positive range and hold time".into());
+    }
+    Ok(r)
+}
+
+impl PossessionRules {
+    /// The compiled-in rules.
+    pub fn builtin() -> &'static Self {
+        static R: OnceLock<PossessionRules> = OnceLock::new();
+        R.get_or_init(|| {
+            let r: Self = parse(POSSESSION.1).expect("data/possession.ron");
+            assert!(
+                r.version == 1 && r.range_m > 0.0 && r.hold_s > 0.0,
+                "data/possession.ron"
+            );
+            r
+        })
+    }
+
+    /// Ticks of holding Possess that transfer.
+    pub fn hold_ticks(&self) -> u32 {
+        (self.hold_s * fate_core::TICK_HZ as f32).round() as u32
+    }
+}
+
+/// Every compiled-in possessable.
+pub fn library() -> &'static [PossessableDef] {
+    static L: OnceLock<Vec<PossessableDef>> = OnceLock::new();
+    L.get_or_init(|| {
+        POSSESSABLE_FILES
+            .iter()
+            .map(|(p, t)| {
+                let d: PossessableDef = parse(t).unwrap_or_else(|e| panic!("{p}: {e}"));
+                assert_eq!(d.version, 1, "{p}");
+                assert!(
+                    d.kind == PossessKind::Vehicle || d.duration_s > 0.0,
+                    "{p}: machines need a duration"
+                );
+                d
+            })
+            .collect()
+    })
+}
+
+/// A possessable by id.
+pub fn def(id: &str) -> Option<&'static PossessableDef> {
+    library().iter().find(|d| d.id == id)
+}
+
+/// Something that can be possessed. For a vehicle it sits on the vehicle
+/// entity; for a machine, on the machine's entity.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct Possessable {
+    /// Its `data/possessables/` id.
+    pub def: String,
+    /// The body whose pose is its position and forward axis.
+    pub body: BodyHandle,
+    /// Horizontal radius: a ray that stops within this of the centre has
+    /// reached it.
+    pub radius: f32,
+}
+
+/// A vehicle left behind: its controller is held at full brake with the
+/// handbrake on.
+#[derive(Component, Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Parked;
+
+/// A machine's moving state.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub enum Machine {
+    /// Drives and lifts. Both bodies are kinematic.
+    Forklift {
+        /// The chassis.
+        base: BodyHandle,
+        /// The fork plate.
+        fork: BodyHandle,
+        /// Fork plate centre height above the base origin, m.
+        fork_h: f32,
+        /// Heading about +Y, rad (0 faces −Z).
+        yaw: f32,
+    },
+    /// Pumps when on.
+    Pump {
+        /// Running.
+        on: bool,
+    },
+    /// Turns (Phase 2 adds the weapon).
+    Turret {
+        /// Heading, rad.
+        yaw: f32,
+    },
+}
+
+/// Forklift tuning.
+pub mod forklift {
+    /// Base half-extents, m.
+    pub const BASE_HALF: [f32; 3] = [0.6, 0.5, 1.0];
+    /// Fork plate half-extents, m.
+    pub const FORK_HALF: [f32; 3] = [0.45, 0.04, 0.55];
+    /// Fork centre ahead of the base centre, m.
+    pub const FORK_AHEAD: f32 = 1.55;
+    /// Top speed, m/s.
+    pub const SPEED_MPS: f32 = 2.5;
+    /// Turn rate at full steer, rad/s.
+    pub const YAW_RATE: f32 = 0.8;
+    /// Fork speed, m/s.
+    pub const LIFT_MPS: f32 = 0.5;
+    /// Fork centre height range above the ground, m.
+    pub const FORK_RANGE: (f32, f32) = (0.06, 2.4);
+}
+
+/// Who the alien inhabits.
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct Possession {
+    /// The vehicle it drives when not in a machine.
+    pub home: Entity,
+    /// What it inhabits now (the home vehicle or a machine).
+    pub host: Entity,
+    /// The best target this tick.
+    pub target: Option<Entity>,
+    /// Ticks Possess has been held on `target`.
+    pub hold_ticks: u32,
+    /// Tick a machine possession ends on.
+    pub machine_until: Option<u32>,
+    /// Machines can be possessed again from this tick.
+    pub machine_ready_tick: u32,
+    /// Possess must be released before the next hold counts.
+    pub needs_release: bool,
+    /// The last transfer: (host position before it, tick), for the camera.
+    pub transition: Option<(Vec3, u32)>,
+}
+
+/// Why a transfer was refused.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Machines are cooling down.
+    Cooldown,
+}
+
+/// What mission scripts and the HUD hear.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PossessionEvent {
+    /// Control moved to `entity`.
+    Possessed {
+        /// The new host.
+        entity: Entity,
+        /// Vehicle or machine.
+        kind: PossessKind,
+    },
+    /// A machine possession ended; control is back home.
+    Released {
+        /// The machine.
+        entity: Entity,
+    },
+    /// A hold completed but the transfer was refused.
+    Refused {
+        /// The target.
+        entity: Entity,
+        /// Why.
+        why: Refusal,
+    },
+}
+
+/// Possession events. Cleared every tick unless `keep` is set.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct PossessionEvents {
+    /// Events, oldest first.
+    pub events: Vec<PossessionEvent>,
+    /// Keep them across ticks (a client or mission drains them).
+    pub keep: bool,
+}
+
+/// The possession systems.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PossessSet;
+
+/// Starts possession with the player in vehicle `home` (an entity in
+/// [`Vehicles`] with [`DriverInput`]), and schedules the systems. Call after
+/// [`crate::vehicle::install`].
+pub fn install(app: &mut App, home: Entity) {
+    fate_core::vfx::install(app);
+    app.world.insert_resource(Possession {
+        home,
+        host: home,
+        target: None,
+        hold_ticks: 0,
+        machine_until: None,
+        machine_ready_tick: 0,
+        needs_release: false,
+        transition: None,
+    });
+    app.world.init_resource::<PossessionEvents>();
+    app.fixed.add_systems(
+        (
+            possess
+                .in_set(PossessSet)
+                .before(crate::vehicle::read_driver_input),
+            hold_parked
+                .after(crate::vehicle::read_driver_input)
+                .before(crate::vehicle::apply_vehicle_controls),
+            drive_machines.before(PhysicsStep),
+        )
+            .in_set(FixedUpdate),
+    );
+}
+
+/// Makes vehicle entity `e` possessable (the `possess.vehicle` data).
+pub fn make_possessable_vehicle(app: &mut App, e: Entity) {
+    let root = {
+        let v = app.world.resource::<Vehicles>();
+        v.0.iter().find(|x| x.entity == e).map(|x| x.assembly.root)
+    };
+    if let Some(body) = root {
+        app.world.entity_mut(e).insert(Possessable {
+            def: "possess.vehicle".into(),
+            body,
+            radius: 2.8,
+        });
+    }
+}
+
+fn track_kinematic(
+    app: &mut App,
+    pos: Vec3,
+    rot: Quat,
+    half: Vec3,
+    filter: u32,
+) -> (BodyHandle, Entity) {
+    let body = {
+        let mut p = app.world.resource_mut::<Physics>();
+        let b = p.world.add_body(&BodyDesc {
+            kind: BodyKind::Kinematic,
+            pos,
+            rot,
+            ..Default::default()
+        });
+        let mut c = ColliderDesc::new(Shape::Cuboid(half));
+        c.friction = 1.0;
+        // Like world geometry to cargo, but never touching vehicles, so the
+        // forks reach into a bed without shoving the truck.
+        c.groups = CollisionGroups::new(groups::TERRAIN, filter);
+        p.world.add_collider(b, &c);
+        b
+    };
+    let e = crate::physics::track(
+        app,
+        body,
+        BodyKind::Kinematic,
+        vec![(Shape::Cuboid(half), Isometry::IDENTITY)],
+    );
+    (body, e)
+}
+
+/// Spawns the forklift at `pos` (on the ground) facing `yaw` (0 faces −Z),
+/// forks down. Returns the possessable entity (the base).
+pub fn spawn_forklift(app: &mut App, pos: Vec3, yaw: f32) -> Entity {
+    use forklift::*;
+    let rot = Quat::from_rotation_y(yaw);
+    let not_vehicles = groups::ALL & !groups::VEHICLE;
+    let base_half = Vec3::from(BASE_HALF);
+    let (base, e) = track_kinematic(
+        app,
+        pos + Vec3::new(0.0, base_half.y, 0.0),
+        rot,
+        base_half,
+        not_vehicles,
+    );
+    let fork_h = FORK_RANGE.0;
+    let fork_pos = pos + rot * Vec3::new(0.0, fork_h, -FORK_AHEAD);
+    let (fork, _) = track_kinematic(app, fork_pos, rot, Vec3::from(FORK_HALF), not_vehicles);
+    app.world.entity_mut(e).insert((
+        Possessable {
+            def: "possess.forklift".into(),
+            body: base,
+            radius: 2.0,
+        },
+        Machine::Forklift {
+            base,
+            fork,
+            fork_h,
+            yaw,
+        },
+    ));
+    e
+}
+
+/// Spawns a pump (or, with `turret`, a turret stub): a fixed box with a
+/// machine state.
+pub fn spawn_machine_stub(app: &mut App, pos: Vec3, turret: bool) -> Entity {
+    let half = if turret {
+        Vec3::new(0.6, 0.6, 0.6)
+    } else {
+        Vec3::new(0.5, 0.8, 0.5)
+    };
+    let body = {
+        let mut p = app.world.resource_mut::<Physics>();
+        let b = p.world.add_body(&BodyDesc {
+            kind: BodyKind::Fixed,
+            pos: pos + Vec3::new(0.0, half.y, 0.0),
+            ..Default::default()
+        });
+        p.world
+            .add_collider(b, &ColliderDesc::new(Shape::Cuboid(half)));
+        b
+    };
+    let e = crate::physics::track(
+        app,
+        body,
+        BodyKind::Fixed,
+        vec![(Shape::Cuboid(half), Isometry::IDENTITY)],
+    );
+    let (def, machine) = if turret {
+        ("possess.turret", Machine::Turret { yaw: 0.0 })
+    } else {
+        ("possess.pump", Machine::Pump { on: false })
+    };
+    app.world.entity_mut(e).insert((
+        Possessable {
+            def: def.into(),
+            body,
+            radius: 1.0,
+        },
+        machine,
+    ));
+    e
+}
+
+/// The best target for a host at `at` facing `fwd`: in range, visible, and
+/// lowest in `distance / range + angle_weight · angle / π`.
+pub fn best_target(
+    world: &dyn PhysicsWorld,
+    host: Entity,
+    at: Vec3,
+    fwd: Vec3,
+    candidates: &[(Entity, Vec3, f32, BodyHandle)],
+) -> Option<Entity> {
+    let r = PossessionRules::builtin();
+    let eye = at + Vec3::new(0.0, r.eye_height_m, 0.0);
+    let flat_fwd = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+    let mut best: Option<(f32, Entity)> = None;
+    for &(e, pos, radius, body) in candidates {
+        if e == host {
+            continue;
+        }
+        let to = pos - at;
+        let d = Vec3::new(to.x, 0.0, to.z).length();
+        if d > r.range_m || d < 1e-3 {
+            continue;
+        }
+        // Line of sight: only static world geometry blocks it.
+        let aim = pos + Vec3::new(0.0, r.eye_height_m * 0.5, 0.0) - eye;
+        let len = aim.length();
+        let filter = QueryFilter {
+            groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
+            exclude_body: None,
+            exclude_sensors: true,
+        };
+        if let Some(hit) = world.raycast(eye, aim / len, len, filter)
+            && hit.body != body
+            && hit.toi < len - radius
+        {
+            continue;
+        }
+        let dir = Vec3::new(to.x, 0.0, to.z) / d;
+        let angle = libm::acosf(dir.dot(flat_fwd).clamp(-1.0, 1.0));
+        let score = d / r.range_m + r.angle_weight * angle / core::f32::consts::PI;
+        if best.is_none_or(|(s, be)| score < s || (score == s && e < be)) {
+            best = Some((score, e));
+        }
+    }
+    best.map(|(_, e)| e)
+}
+
+/// The body, position and forward axis of an entity that can host: a
+/// vehicle's frame or a machine's body.
+fn host_pose(world: &World, e: Entity) -> Option<(BodyHandle, Vec3, Vec3)> {
+    let body = world.get::<Possessable>(e).map(|p| p.body).or_else(|| {
+        world
+            .get_resource::<Vehicles>()?
+            .0
+            .iter()
+            .find(|v| v.entity == e)
+            .map(|v| v.assembly.root)
+    })?;
+    let s = world.resource::<Physics>().world.body_state(body);
+    Some((body, s.pos, s.rot * Vec3::NEG_Z))
+}
+
+/// The entity a looping effect follows: a vehicle's frame part, or the
+/// machine itself.
+fn fx_anchor(world: &World, e: Entity) -> Entity {
+    world
+        .get_resource::<Vehicles>()
+        .and_then(|v| {
+            v.0.iter()
+                .find(|x| x.entity == e)
+                .and_then(|x| x.parts.first().copied())
+        })
+        .unwrap_or(e)
+}
+
+fn vfx(
+    world: &mut World,
+    kind: VfxKind,
+    pos: Vec3,
+    normal: Vec3,
+    intensity: f32,
+    attach: Option<Entity>,
+) {
+    let tick = world.resource::<Tick>().0;
+    if let Some(mut m) = world.get_resource_mut::<Messages<VfxEvent>>() {
+        m.write(VfxEvent {
+            kind,
+            pos,
+            normal,
+            intensity,
+            attach,
+            tick,
+        });
+    }
+}
+
+/// Moves the driver to vehicle `to` and parks `from`.
+fn hand_over(world: &mut World, from: Entity, to: Entity) {
+    if let Ok(mut e) = world.get_entity_mut(from) {
+        e.remove::<DriverInput>();
+        e.insert(Parked);
+    }
+    if let Ok(mut e) = world.get_entity_mut(to) {
+        e.remove::<Parked>();
+        e.insert(DriverInput(0));
+    }
+}
+
+fn possess(world: &mut World) {
+    let tick = world.resource::<Tick>().0;
+    let rules = PossessionRules::builtin();
+    let held = world
+        .get_resource::<CurrentInputs>()
+        .and_then(|i| i.0.first().copied())
+        .is_some_and(|f| f.buttons & BUTTON_POSSESS != 0);
+    let mut events = Vec::new();
+    let mut st = world.resource::<Possession>().clone();
+
+    // A machine possession running out sends control home.
+    if let Some(until) = st.machine_until
+        && tick >= until
+    {
+        let machine = st.host;
+        st.host = st.home;
+        st.machine_until = None;
+        let cd = world
+            .get::<Possessable>(machine)
+            .and_then(|p| def(&p.def))
+            .map_or(0.0, |d| d.cooldown_s);
+        st.machine_ready_tick = tick + (cd * fate_core::TICK_HZ as f32).round() as u32;
+        let home = st.home;
+        if let Ok(mut e) = world.get_entity_mut(home) {
+            e.remove::<Parked>();
+            e.insert(DriverInput(0));
+        }
+        events.push(PossessionEvent::Released { entity: machine });
+    }
+
+    let Some((_, at, fwd)) = host_pose(world, st.host) else {
+        *world.resource_mut::<Possession>() = st;
+        return;
+    };
+    let mut q = world.query::<(Entity, &Possessable)>();
+    let candidates: Vec<(Entity, Vec3, f32, BodyHandle)> = q
+        .iter(world)
+        .map(|(e, p)| (e, p.body, p.radius))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .filter(|(_, b, _)| world.resource::<Physics>().world.body_exists(*b))
+        .map(|(e, b, r)| (e, world.resource::<Physics>().world.body_state(b).pos, r, b))
+        .collect();
+    let target = best_target(
+        &world.resource::<Physics>().world,
+        st.host,
+        at,
+        fwd,
+        &candidates,
+    );
+    let anchor = fx_anchor(world, st.host);
+
+    if !held {
+        st.needs_release = false;
+    }
+    let charging = held && !st.needs_release && target.is_some();
+    if !charging || target != st.target {
+        if st.hold_ticks > 0 {
+            vfx(world, VfxKind::Stop, at, Vec3::Y, 0.0, Some(anchor));
+        }
+        st.hold_ticks = 0;
+    }
+    st.target = target;
+    if charging {
+        if st.hold_ticks == 0 {
+            vfx(
+                world,
+                VfxKind::PossessSiphon,
+                at,
+                Vec3::Y,
+                1.0,
+                Some(anchor),
+            );
+        }
+        st.hold_ticks += 1;
+        if st.hold_ticks >= rules.hold_ticks()
+            && let Some(t) = target
+        {
+            vfx(world, VfxKind::Stop, at, Vec3::Y, 0.0, Some(anchor));
+            st.hold_ticks = 0;
+            st.needs_release = true;
+            let kind = world
+                .get::<Possessable>(t)
+                .and_then(|p| def(&p.def))
+                .map_or(PossessKind::Machine, |d| d.kind);
+            let to_pos = candidates.iter().find(|c| c.0 == t).map_or(at, |c| c.1);
+            if kind == PossessKind::Machine && tick < st.machine_ready_tick {
+                events.push(PossessionEvent::Refused {
+                    entity: t,
+                    why: Refusal::Cooldown,
+                });
+            } else {
+                let dir = (to_pos - at).normalize_or_zero();
+                let dist = (to_pos - at).length() / rules.range_m;
+                vfx(world, VfxKind::PossessSpark, at, dir, dist.min(1.0), None);
+                vfx(world, VfxKind::PossessGate, to_pos, Vec3::Y, 1.0, None);
+                st.transition = Some((at, tick));
+                match kind {
+                    PossessKind::Vehicle => {
+                        // From a machine, control goes straight to the new
+                        // vehicle; the old home stays parked.
+                        let old_home = st.home;
+                        hand_over(world, old_home, t);
+                        if st.machine_until.take().is_some() {
+                            // Leaving a machine early still starts its cooldown.
+                            let cd = world
+                                .get::<Possessable>(st.host)
+                                .and_then(|p| def(&p.def))
+                                .map_or(0.0, |d| d.cooldown_s);
+                            st.machine_ready_tick =
+                                tick + (cd * fate_core::TICK_HZ as f32).round() as u32;
+                            events.push(PossessionEvent::Released { entity: st.host });
+                        }
+                        st.home = t;
+                        st.host = t;
+                        retarget_player(world, t);
+                    }
+                    PossessKind::Machine => {
+                        let home = st.home;
+                        if let Ok(mut e) = world.get_entity_mut(home) {
+                            e.remove::<DriverInput>();
+                            e.insert(Parked);
+                        }
+                        let dur = world
+                            .get::<Possessable>(t)
+                            .and_then(|p| def(&p.def))
+                            .map_or(20.0, |d| d.duration_s);
+                        st.host = t;
+                        st.machine_until =
+                            Some(tick + (dur * fate_core::TICK_HZ as f32).round() as u32);
+                    }
+                }
+                events.push(PossessionEvent::Possessed { entity: t, kind });
+            }
+        }
+    }
+    *world.resource_mut::<Possession>() = st;
+    let mut ev = world.resource_mut::<PossessionEvents>();
+    if !ev.keep {
+        ev.events.clear();
+    }
+    ev.events.extend(events);
+}
+
+/// After a vehicle transfer: scavenging follows the new frame, and the
+/// terrain colliders follow the new vehicle as well as the old one.
+fn retarget_player(world: &mut World, vehicle: Entity) {
+    let Some((root, wheels)) = world
+        .get_resource::<Vehicles>()
+        .and_then(|v| v.0.iter().find(|x| x.entity == vehicle))
+        .map(|x| (x.assembly.root, x.assembly.wheels.map(|w| w.body)))
+    else {
+        return;
+    };
+    if let Some(mut p) = world.get_resource_mut::<Player>() {
+        p.body = root;
+    }
+    if let Some(mut t) = world.get_resource_mut::<Terrain>() {
+        if !t.focus.iter().any(|(b, _)| *b == root) {
+            t.focus.insert(0, (root, false));
+            t.focus.extend(wheels.iter().map(|w| (*w, true)));
+        } else if let Some(i) = t.focus.iter().position(|(b, _)| *b == root) {
+            // The first focus centres residency: move the player's frame there.
+            let f = t.focus.remove(i);
+            t.focus.insert(0, f);
+        }
+    }
+}
+
+fn hold_parked(mut q: Query<&mut VehicleController, With<Parked>>) {
+    for mut c in &mut q {
+        *c = VehicleController {
+            brake: 1.0,
+            handbrake: true,
+            ..Default::default()
+        };
+    }
+}
+
+fn drive_machines(
+    st: Res<Possession>,
+    inputs: Option<Res<CurrentInputs>>,
+    mut physics: ResMut<Physics>,
+    mut machines: Query<(Entity, &mut Machine)>,
+) {
+    let dt = physics.cfg.dt;
+    let input = inputs
+        .as_ref()
+        .and_then(|i| i.0.first().copied())
+        .unwrap_or_default();
+    for (e, mut m) in &mut machines {
+        let ours = st.host == e && st.machine_until.is_some();
+        let a = ours && input.buttons & BUTTON_VERB_A != 0;
+        let b = ours && input.buttons & BUTTON_VERB_B != 0;
+        match &mut *m {
+            Machine::Forklift {
+                base,
+                fork,
+                fork_h,
+                yaw,
+            } => {
+                use forklift::*;
+                let (throttle, steer) = if ours {
+                    (input.throttle_f32(), input.steer_f32())
+                } else {
+                    (0.0, 0.0)
+                };
+                let w = -steer * YAW_RATE;
+                *yaw += w * dt;
+                let rot = Quat::from_rotation_y(*yaw);
+                let v = rot * Vec3::new(0.0, 0.0, -throttle * SPEED_MPS);
+                let lift = (f32::from(u8::from(a)) - f32::from(u8::from(b))) * LIFT_MPS;
+                let new_h = (*fork_h + lift * dt).clamp(FORK_RANGE.0, FORK_RANGE.1);
+                let vy = (new_h - *fork_h) / dt;
+                *fork_h = new_h;
+                let mut bs = physics.world.body_state(*base);
+                bs.pos += v * dt;
+                bs.rot = rot;
+                bs.lin_vel = v;
+                bs.ang_vel = Vec3::new(0.0, w, 0.0);
+                // A body copied while at rest reads `sleeping`; passing that
+                // back would put the forklift to sleep again every tick.
+                bs.sleeping = false;
+                physics.world.set_body_state(*base, &bs);
+                let ground = bs.pos - Vec3::new(0.0, BASE_HALF[1], 0.0);
+                let mut fs = physics.world.body_state(*fork);
+                fs.pos = ground + rot * Vec3::new(0.0, *fork_h, -FORK_AHEAD);
+                fs.rot = rot;
+                fs.lin_vel = v + Vec3::new(0.0, vy, 0.0);
+                fs.ang_vel = bs.ang_vel;
+                fs.sleeping = false;
+                physics.world.set_body_state(*fork, &fs);
+            }
+            Machine::Pump { on } => {
+                if a {
+                    *on = true;
+                } else if b {
+                    *on = false;
+                }
+            }
+            Machine::Turret { yaw } => {
+                *yaw += (f32::from(u8::from(a)) - f32::from(u8::from(b))) * 1.0 * dt;
+            }
+        }
+    }
+}
+
+/// A dynamic crate (cargo group) for scenes and tests: `half` extents, at `pos`.
+pub fn spawn_crate(app: &mut App, pos: Vec3, half: Vec3, mass: f32) -> (BodyHandle, Entity) {
+    let body = {
+        let mut p = app.world.resource_mut::<Physics>();
+        let b = p.world.add_body(&BodyDesc {
+            pos,
+            mass: Some(mass),
+            ..Default::default()
+        });
+        let mut c = ColliderDesc::new(Shape::Cuboid(half));
+        c.friction = 0.9;
+        c.groups = CollisionGroups::new(groups::CARGO, groups::ALL);
+        p.world.add_collider(b, &c);
+        b
+    };
+    let tr = Transform {
+        pos,
+        rot: Quat::IDENTITY,
+    };
+    let e = app
+        .world
+        .spawn((
+            SimBody(body),
+            BodyShapes {
+                shapes: vec![(Shape::Cuboid(half), Isometry::IDENTITY)],
+                kind: BodyKind::Dynamic,
+            },
+            tr,
+            PrevTransform(tr),
+        ))
+        .id();
+    (body, e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_data_parses_and_every_file_is_listed() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/possessables");
+        let mut on_disk: Vec<String> = std::fs::read_dir(dir)
+            .expect("data/possessables")
+            .flatten()
+            .map(|e| format!("data/possessables/{}", e.file_name().to_string_lossy()))
+            .collect();
+        on_disk.sort();
+        let listed: Vec<String> = POSSESSABLE_FILES
+            .iter()
+            .map(|(p, _)| p.to_string())
+            .collect();
+        assert_eq!(on_disk, listed);
+        let f = def("possess.forklift").expect("forklift");
+        assert_eq!(
+            (f.kind, f.duration_s, f.cooldown_s),
+            (PossessKind::Machine, 20.0, 30.0)
+        );
+        assert_eq!(
+            def("possess.vehicle").map(|d| d.kind),
+            Some(PossessKind::Vehicle)
+        );
+        let r = PossessionRules::builtin();
+        assert_eq!((r.range_m, r.hold_ticks()), (15.0, 60));
+    }
+}

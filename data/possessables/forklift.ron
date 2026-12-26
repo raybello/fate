@@ -1,0 +1,11 @@
+// The old forklift (FATE-36): 20 s of control, then 30 s before any machine
+// can be possessed again. Drive with throttle and steer; lift and lower the
+// forks. Speeds are tunable.
+(
+    version: 1,
+    id: "possess.forklift",
+    kind: Machine,
+    verbs: [Drive, Lift, Lower],
+    duration_s: 20.0,
+    cooldown_s: 30.0,
+)

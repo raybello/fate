@@ -358,7 +358,8 @@ impl Demo {
             || id.starts_with("test.pickup")
             || id.starts_with("test.cargo")
             || id == "test.dig.drive"
-            || id == "test.scavenge";
+            || id == "test.scavenge"
+            || id.starts_with("test.possess");
         let game_terrain = terrain_view::GameTerrainView::new(r, &mut app);
         let late_material = Some(r.upload_material(&MaterialDesc {
             roughness: 0.95,
@@ -538,13 +539,60 @@ impl Demo {
             .map(|r| r.0.clone())
     }
 
-    /// The player's vehicle: its entry in `Vehicles`.
+    /// The player's vehicle: its entry in `Vehicles` (the possessed home
+    /// vehicle when the scene has possession, else the first).
     fn vehicle(&self) -> Option<&fate_game::vehicle::VehicleEntry> {
-        self.app
+        let vs = &self
+            .app
             .world
             .get_resource::<fate_game::vehicle::Vehicles>()?
-            .0
-            .first()
+            .0;
+        let home = self
+            .app
+            .world
+            .get_resource::<fate_game::possess::Possession>()
+            .map(|p| p.home);
+        home.and_then(|h| vs.iter().find(|v| v.entity == h))
+            .or_else(|| vs.first())
+    }
+
+    /// Possession (FATE-36): the current target's name, and the machine
+    /// cooldown left as a fraction (0 when ready).
+    pub fn possession_target(&self) -> (Option<String>, f32) {
+        let w = &self.app.world;
+        let Some(p) = w.get_resource::<fate_game::possess::Possession>() else {
+            return (None, 0.0);
+        };
+        let name = p.target.and_then(|t| {
+            let d = w.get::<fate_game::possess::Possessable>(t)?;
+            Some(d.def.trim_start_matches("possess.").replace('_', " "))
+        });
+        let tick = w.resource::<Tick>().0;
+        let left = p.machine_ready_tick.saturating_sub(tick) as f32;
+        let full = fate_game::possess::def("possess.forklift").map_or(1.0, |d| d.cooldown_s)
+            * fate_core::TICK_HZ as f32;
+        (name, (left / full).clamp(0.0, 1.0))
+    }
+
+    /// After a possession jump the camera follows the new host: a vehicle's
+    /// frame part or the machine itself.
+    fn follow_host(&mut self) {
+        let w = &self.app.world;
+        let Some(p) = w.get_resource::<fate_game::possess::Possession>() else {
+            return;
+        };
+        let host = p.host;
+        let target = w
+            .get_resource::<fate_game::vehicle::Vehicles>()
+            .and_then(|v| v.0.iter().find(|x| x.entity == host))
+            .and_then(|x| x.parts.first().copied())
+            .unwrap_or(host);
+        if self.focus.is_some()
+            && self.focus != Some(target)
+            && w.get::<Transform>(target).is_some()
+        {
+            self.focus = Some(target);
+        }
     }
 
     /// The focus body's velocity along its forward axis (−Z), m/s.
@@ -756,6 +804,7 @@ impl Demo {
         r.update(dt as f32);
         self.app.run_frame(dt);
         self.autosave(dt);
+        self.follow_host();
         if let Some(s) = self.showcase.as_mut() {
             s.update(r);
         }

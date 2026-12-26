@@ -13,6 +13,7 @@ pub mod items;
 pub mod loot;
 pub mod origin;
 pub mod physics;
+pub mod possess;
 pub mod save;
 pub mod scavenge;
 pub mod scenarios;

@@ -1,0 +1,9 @@
+// The old pump station (FATE-36; Mission 1 uses it): switch it on or off.
+(
+    version: 1,
+    id: "possess.pump",
+    kind: Machine,
+    verbs: [PumpOn, PumpOff],
+    duration_s: 20.0,
+    cooldown_s: 30.0,
+)

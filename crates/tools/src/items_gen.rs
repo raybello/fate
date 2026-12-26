@@ -285,6 +285,51 @@ pub fn render_recipes(recipes: &[(String, Recipe)], rules: &CraftRules) -> Vec<G
     ]
 }
 
+/// Renders the possession rules and every possessable (FATE-36).
+pub fn render_possession(
+    rules: &fate_game::possess::PossessionRules,
+    defs: &[fate_game::possess::PossessableDef],
+) -> GeneratedFile {
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/possession.ron, data/possessables/*.ron -->\n\n| Rule | Value |\n| --- | --- |\n");
+    let _ = writeln!(t, "| Range (with line of sight) | {} m |", rules.range_m);
+    let _ = writeln!(t, "| Hold Possess to jump | {} s |", rules.hold_s);
+    let _ = writeln!(t, "| Camera transition | {} s |", rules.camera_transition_s);
+    let _ = writeln!(
+        t,
+        "| Target score | distance / range + {} × angle / π |",
+        rules.angle_weight
+    );
+    let _ = writeln!(t, "| Line-of-sight ray height | {} m |", rules.eye_height_m);
+    t.push_str(
+        "\n| Possessable | Kind | Verbs | Control | Cooldown |\n| --- | --- | --- | --- | --- |\n",
+    );
+    for d in defs {
+        let verbs: Vec<String> = d.verbs.iter().map(|v| format!("{v:?}")).collect();
+        let control = if d.duration_s > 0.0 {
+            format!("{} s", d.duration_s)
+        } else {
+            "permanent".into()
+        };
+        let cooldown = if d.cooldown_s > 0.0 {
+            format!("{} s", d.cooldown_s)
+        } else {
+            "—".into()
+        };
+        let _ = writeln!(
+            t,
+            "| `{}` | {:?} | {} | {control} | {cooldown} |",
+            d.id,
+            d.kind,
+            verbs.join(", ")
+        );
+    }
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/possession.md"),
+        contents: t,
+    }
+}
+
 /// Generates every FATE-34 and FATE-35 reference file from the data under `root`.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let rel = "data/materials_items.ron";
@@ -332,5 +377,29 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let rel = "data/crafting.ron";
     let crules = CraftRules::parse(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?;
     out.extend(render_recipes(&recipes, &crules));
+
+    let dir = root.join("data/possessables");
+    let mut names: Vec<String> = std::fs::read_dir(&dir)
+        .map_err(|source| DocsGenError::Io {
+            path: dir.clone(),
+            source,
+        })?
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".ron"))
+        .collect();
+    names.sort();
+    let mut pdefs = Vec::new();
+    for n in names {
+        let rel = format!("data/possessables/{n}");
+        pdefs.push(
+            fate_game::possess::parse_def(&read(root, &rel)?)
+                .map_err(|e| err(&root.join(&rel), e))?,
+        );
+    }
+    let rel = "data/possession.ron";
+    let prules =
+        fate_game::possess::parse_rules(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?;
+    out.push(render_possession(&prules, &pdefs));
     Ok(out)
 }

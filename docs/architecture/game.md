@@ -168,3 +168,23 @@ their health. The garage functions take `&mut World`, so a scenario's
 exclusive system or the UI can call them. `test.craft.fit` runs the whole
 loop. Formats, the repair formula and the differences from Plane are in
 [Recipes](../specs/recipes.md).
+
+## Possession (FATE-36)
+
+`fate_game::possess` gives the alien its core ability. `possess::install(app,
+home)` starts it with the player in vehicle `home`. `make_possessable_vehicle`,
+`spawn_forklift` and `spawn_machine_stub` (the pump and the turret) add
+targets. Three systems run in the fixed step:
+
+- `possess`, before the driver input is read: targeting, hold-to-jump, the
+  machine timer and the hand-over of `DriverInput`;
+- `hold_parked`, between reading the input and applying it: it keeps every
+  `Parked` vehicle at full brake with the handbrake on;
+- `drive_machines`, before the physics step: the possessed machine's verbs
+  move the forklift's kinematic bodies, or switch the pump or turn the turret.
+
+The buttons are `BUTTON_POSSESS` (bit 6), `BUTTON_VERB_A` (7) and
+`BUTTON_VERB_B` (8). The client maps them from the Possess, Weapon 1 and
+Weapon 2 actions. Missions read `PossessionEvents`. The rules, the targeting
+formula, the state diagram and the differences from Plane are in
+[Possession](../specs/possession.md).
