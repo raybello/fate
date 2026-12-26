@@ -1097,7 +1097,9 @@ every tick in the cargo part's frame. After 30 s parked, or farther than
 moves again they respawn from it, welded. The round trip in
 `test.cargo.stow` moves no item at all (0.00 mm). An item that leaves the
 load volume by 0.3 m with no strap left drops out of the manifest and becomes
-a `WorldPickup`.
+a `fate_game::scavenge::Pickup`, the same pickup as scavenged debris: after
+5 s it is collected within 3 m into the inventory as an item (FATE-34, see
+[game, Inventory and scavenging](game.md#inventory-and-scavenging-fate-34)).
 
 **Loading.** `CargoQueue` takes load requests: tests and scenarios place items
 at exact poses; without a pose the item is swept down onto the lowest free

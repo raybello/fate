@@ -10,6 +10,7 @@ pub fn version() -> String {
 
 pub mod asset_check;
 pub mod docs_gen;
+pub mod items_gen;
 pub mod parts_gen;
 pub mod perf;
 pub mod render_gen;

@@ -1,0 +1,31 @@
+// Crafting materials held in the inventory (FATE-34, spec 06b §14; design
+// plan 01b "Crafting materials", Common tier). Every number is tunable.
+// Source of truth for docs/reference/materials.md: run
+// `cargo run -p fate-tools -- docs-gen` after editing.
+//
+// - unit_g: grams in one unit. Loot tables count units; the inventory stores grams.
+// - from_voxel: the voxel material (data/materials.ron yields) mining turns into this item.
+// - icon: the HUD icon (art arrives with the UI work).
+(
+    version: 1,
+    materials: [
+        (id: "mat.scrap_steel",   name: "Scrap steel",   tier: Common, unit_g: 1000, from_voxel: None,               icon: "ui/icons/mat_scrap_steel.png"),
+        (id: "mat.rubber",        name: "Rubber",        tier: Common, unit_g: 1000, from_voxel: None,               icon: "ui/icons/mat_rubber.png"),
+        (id: "mat.copper_wire",   name: "Copper wire",   tier: Common, unit_g: 500,  from_voxel: None,               icon: "ui/icons/mat_copper_wire.png"),
+        (id: "mat.glass",         name: "Glass",         tier: Common, unit_g: 1000, from_voxel: None,               icon: "ui/icons/mat_glass.png"),
+        (id: "mat.polymer",       name: "Polymer",       tier: Common, unit_g: 500,  from_voxel: None,               icon: "ui/icons/mat_polymer.png"),
+        (id: "mat.cloth",         name: "Cloth",         tier: Common, unit_g: 500,  from_voxel: None,               icon: "ui/icons/mat_cloth.png"),
+        (id: "mat.dirt",          name: "Dirt",          tier: Common, unit_g: 1000, from_voxel: Some(Dirt),         icon: "ui/icons/mat_dirt.png"),
+        (id: "mat.stone",         name: "Stone",         tier: Common, unit_g: 1000, from_voxel: Some(Rock),         icon: "ui/icons/mat_stone.png"),
+        (id: "mat.sand",          name: "Sand",          tier: Common, unit_g: 1000, from_voxel: Some(Sand),         icon: "ui/icons/mat_sand.png"),
+        (id: "mat.asphalt",       name: "Asphalt rubble", tier: Common, unit_g: 1000, from_voxel: Some(Asphalt),     icon: "ui/icons/mat_asphalt.png"),
+        (id: "mat.concrete",      name: "Concrete rubble", tier: Common, unit_g: 1000, from_voxel: Some(Concrete),   icon: "ui/icons/mat_concrete.png"),
+        (id: "mat.mud",           name: "Mud",           tier: Common, unit_g: 1000, from_voxel: Some(Mud),          icon: "ui/icons/mat_mud.png"),
+        (id: "mat.iron_ore",      name: "Iron ore",      tier: Common, unit_g: 1000, from_voxel: Some(OreIron),      icon: "ui/icons/mat_iron_ore.png"),
+        (id: "mat.copper_ore",    name: "Copper ore",    tier: Common, unit_g: 1000, from_voxel: Some(OreCopper),    icon: "ui/icons/mat_copper_ore.png"),
+        (id: "mat.bauxite",       name: "Bauxite",       tier: Common, unit_g: 1000, from_voxel: Some(OreBauxite),   icon: "ui/icons/mat_bauxite.png"),
+        (id: "mat.silica_sand",   name: "Silica sand",   tier: Common, unit_g: 1000, from_voxel: Some(SilicaSand),   icon: "ui/icons/mat_silica_sand.png"),
+        (id: "mat.lithium_brine", name: "Lithium brine", tier: Common, unit_g: 1000, from_voxel: Some(LithiumBrine), icon: "ui/icons/mat_lithium_brine.png"),
+        (id: "mat.rare_earth",    name: "Rare earth",    tier: Common, unit_g: 1000, from_voxel: Some(RareEarth),    icon: "ui/icons/mat_rare_earth.png"),
+    ],
+)

@@ -118,6 +118,10 @@ pub struct Terrain {
     pub keep_events: bool,
     /// Chunk events since the renderer last took them.
     pub events: Vec<ChunkEvent>,
+    /// What external Remove edits dug out this tick, kg per voxel material
+    /// ([`WorldData::mined_yield`]); `scavenge` moves it into the inventory
+    /// (FATE-34). Clump re-voxelising never counts.
+    pub mined: Vec<(Material, f32)>,
 }
 
 impl Terrain {
@@ -137,6 +141,7 @@ impl Terrain {
             stats: TerrainStats::default(),
             keep_events: false,
             events: Vec::new(),
+            mined: Vec::new(),
         }
     }
 
@@ -242,15 +247,29 @@ fn focus_list(t: &Terrain, physics: &dyn PhysicsWorld) -> Vec<Focus> {
         .collect()
 }
 
+/// Kilograms per voxel material yielded by removed volumes (the same sum as
+/// [`WorldData::mined_yield`], from volumes already measured).
+fn mined_yield(volumes: &std::collections::BTreeMap<Material, f32>) -> Vec<(Material, f32)> {
+    let table = MaterialTable::builtin();
+    let mut out: std::collections::BTreeMap<Material, f32> = std::collections::BTreeMap::new();
+    for (m, v) in volumes {
+        let Some(p) = table.get(*m) else { continue };
+        for (ym, frac) in &p.yields {
+            *out.entry(*ym).or_default() += v * p.density * frac;
+        }
+    }
+    out.into_iter().collect()
+}
+
 fn spawn_clumps(
     t: &mut Terrain,
     e: &Edit,
+    volumes: &std::collections::BTreeMap<Material, f32>,
     origin: WorldOrigin,
     physics: &mut dyn PhysicsWorld,
     commands: &mut Commands,
 ) {
     let rules = EditTuning::builtin().clumps;
-    let volumes = t.world.removed_volumes(e);
     let total: f32 = volumes.values().sum();
     if total <= rules.min_removed_m3 {
         return;
@@ -334,6 +353,8 @@ fn terrain_pre(
     for b in std::mem::take(&mut t.dead) {
         world.remove_body(b);
     }
+    // Anything no scavenge system took last tick.
+    t.mined.clear();
     // Clump edits from last tick first, then external edits in order.
     let internal = std::mem::take(&mut t.internal);
     let external = std::mem::take(&mut t.pending);
@@ -343,7 +364,11 @@ fn terrain_pre(
         .chain(external.iter().map(|e| (e, true)))
     {
         if e.op == EditOp::Remove {
-            spawn_clumps(t, e, origin, world, &mut commands);
+            let volumes = t.world.removed_volumes(e);
+            if logged {
+                t.mined.extend(mined_yield(&volumes));
+            }
+            spawn_clumps(t, e, &volumes, origin, world, &mut commands);
         }
         t.world.apply(e);
         t.stats.edits += 1;

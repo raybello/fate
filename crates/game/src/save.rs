@@ -1,0 +1,209 @@
+//! Local saves (FATE-34, spec 06b §14): the inventory as RON text in a slot,
+//! behind a small [`SaveStore`] trait. Native writes `save/<slot>.ron`; the
+//! web client stores the same text in IndexedDB. Phase 2 replaces this with
+//! fate-meta (FATE-43).
+
+use serde::{Deserialize, Serialize};
+
+use crate::items::Inventory;
+
+/// The slot Phase 1 uses.
+pub const SLOT0: &str = "slot0";
+
+/// What a save holds.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SaveFile {
+    /// Format version (1).
+    pub version: u32,
+    /// The inventory.
+    pub inventory: Inventory,
+}
+
+impl SaveFile {
+    /// A save of `inventory`.
+    pub fn new(inventory: Inventory) -> Self {
+        Self {
+            version: 1,
+            inventory,
+        }
+    }
+
+    /// RON text, pretty-printed so a save can be read and diffed.
+    pub fn to_text(&self) -> Result<String, SaveError> {
+        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+            .map_err(|e| SaveError::Format(e.to_string()))
+    }
+
+    /// Parses RON text; rejects other versions.
+    pub fn from_text(text: &str) -> Result<Self, SaveError> {
+        let s: Self = ron::from_str(text).map_err(|e| SaveError::Format(e.to_string()))?;
+        if s.version != 1 {
+            return Err(SaveError::Format(format!(
+                "unsupported save version {}",
+                s.version
+            )));
+        }
+        Ok(s)
+    }
+}
+
+/// A save that could not be read or written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveError {
+    /// The store failed (disk, IndexedDB).
+    Store(String),
+    /// The text is not a save.
+    Format(String),
+}
+
+impl std::fmt::Display for SaveError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Store(m) => write!(f, "save store: {m}"),
+            Self::Format(m) => write!(f, "save format: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for SaveError {}
+
+/// Where saves live. Text in, text out; the format is [`SaveFile`].
+pub trait SaveStore {
+    /// The text in `slot`, or `None` if it was never written.
+    fn load_text(&mut self, slot: &str) -> Result<Option<String>, SaveError>;
+    /// Replaces the text in `slot`.
+    fn store_text(&mut self, slot: &str, text: &str) -> Result<(), SaveError>;
+
+    /// Loads the save in `slot`, if any.
+    fn load(&mut self, slot: &str) -> Result<Option<SaveFile>, SaveError> {
+        self.load_text(slot)?
+            .map(|t| SaveFile::from_text(&t))
+            .transpose()
+    }
+
+    /// Writes `save` to `slot`.
+    fn store(&mut self, slot: &str, save: &SaveFile) -> Result<(), SaveError> {
+        self.store_text(slot, &save.to_text()?)
+    }
+}
+
+/// Saves kept in memory: tests, and the web client's cache in front of
+/// IndexedDB.
+#[derive(Clone, Debug, Default)]
+pub struct MemoryStore {
+    /// Text by slot.
+    pub slots: std::collections::BTreeMap<String, String>,
+}
+
+impl SaveStore for MemoryStore {
+    fn load_text(&mut self, slot: &str) -> Result<Option<String>, SaveError> {
+        Ok(self.slots.get(slot).cloned())
+    }
+    fn store_text(&mut self, slot: &str, text: &str) -> Result<(), SaveError> {
+        self.slots.insert(slot.to_string(), text.to_string());
+        Ok(())
+    }
+}
+
+/// Saves as files: `<dir>/<slot>.ron`. Writes go to a temporary file that
+/// is then renamed, so a crash never leaves half a save.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub struct FileStore {
+    /// The directory, `save/` by default.
+    pub dir: std::path::PathBuf,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FileStore {
+    /// A store in `dir`.
+    pub fn new(dir: impl Into<std::path::PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+
+    fn path(&self, slot: &str) -> std::path::PathBuf {
+        self.dir.join(format!("{slot}.ron"))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for FileStore {
+    fn default() -> Self {
+        Self::new("save")
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SaveStore for FileStore {
+    fn load_text(&mut self, slot: &str) -> Result<Option<String>, SaveError> {
+        match std::fs::read_to_string(self.path(slot)) {
+            Ok(t) => Ok(Some(t)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(SaveError::Store(e.to_string())),
+        }
+    }
+    fn store_text(&mut self, slot: &str, text: &str) -> Result<(), SaveError> {
+        let err = |e: std::io::Error| SaveError::Store(e.to_string());
+        std::fs::create_dir_all(&self.dir).map_err(err)?;
+        let tmp = self.dir.join(format!("{slot}.ron.tmp"));
+        std::fs::write(&tmp, text).map_err(err)?;
+        std::fs::rename(&tmp, self.path(slot)).map_err(err)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::items::{ItemInstance, PerkRoll, Rarity, item_flags};
+
+    fn sample() -> Inventory {
+        let mut inv = Inventory::default();
+        inv.add_material("mat.scrap_steel", 23_000, 5_000_000);
+        inv.add_material("mat.rubber", 7_000, 5_000_000);
+        inv.add_item(ItemInstance {
+            instance_id: 0,
+            archetype: "tire.all_terrain".into(),
+            rarity: Rarity::Common,
+            perks: vec![PerkRoll {
+                column: 0,
+                perk_id: "perk.grip_fixed".into(),
+            }],
+            health: 0.75,
+            flags: item_flags::CRAFTED,
+        });
+        inv
+    }
+
+    #[test]
+    fn memory_round_trip() {
+        let mut s = MemoryStore::default();
+        assert_eq!(s.load(SLOT0).unwrap(), None);
+        let save = SaveFile::new(sample());
+        s.store(SLOT0, &save).unwrap();
+        assert_eq!(s.load(SLOT0).unwrap(), Some(save));
+    }
+
+    #[test]
+    fn file_round_trip() {
+        let dir = std::env::temp_dir().join(format!("fate-save-test-{}", std::process::id()));
+        let mut s = FileStore::new(&dir);
+        let save = SaveFile::new(sample());
+        s.store(SLOT0, &save).unwrap();
+        let text = std::fs::read_to_string(dir.join("slot0.ron")).unwrap();
+        assert!(text.contains("mat.scrap_steel"));
+        assert_eq!(FileStore::new(&dir).load(SLOT0).unwrap(), Some(save));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn other_versions_are_rejected() {
+        let text = SaveFile::new(sample())
+            .to_text()
+            .unwrap()
+            .replace("version: 1", "version: 9");
+        assert!(matches!(
+            SaveFile::from_text(&text),
+            Err(SaveError::Format(_))
+        ));
+    }
+}

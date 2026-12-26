@@ -1,0 +1,16 @@
+// Loot for the ruined gas station (FATE-34, spec 06b §14; Mission 1 sends
+// the player here for tyres). Every number is tunable.
+(
+    version: 1,
+    id: "loot.gas_station",
+    charges: 3,
+    entries: [
+        (material: "mat.rubber",      min: 3, max: 6, chance: 1.0),
+        (material: "mat.scrap_steel", min: 4, max: 8, chance: 1.0),
+        (material: "mat.polymer",     min: 1, max: 3, chance: 0.7),
+        (material: "mat.copper_wire", min: 1, max: 2, chance: 0.5),
+    ],
+    debris: [
+        (material: "mat.rubber", min: 1, max: 2, chance: 0.5),
+    ],
+)

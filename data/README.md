@@ -19,6 +19,9 @@ Files:
 - `tire_model.ron`: tyre-model constants (FATE-25).
 - `graphics.ron`: the Low, Medium and High graphics presets (FATE-30). Schema in `fate_core::visual`.
 - `lighting.ron`: time-of-day lighting presets, `noon` and `dusk` (FATE-30).
+- `materials_items.ron`: crafting materials held in the inventory, with grams per unit and the voxel each is mined from (FATE-34).
+- `loot/salvage_*.ron`: salvage loot tables for wrecks, ruins and the gas station (FATE-34).
+- `scavenging.ron`: scavenge hold time and range, pickup radius, the 5 t cap and the 600 kg/min yield guard (FATE-34).
 - Engine, gearbox, differential and power-cell stats live in their part files (FATE-24): `parts/engine_*.ron`, `trans_*.ron`, `diff_*.ron`, `battery_*.ron`. Per-surface grip lives in `parts/tire_*.ron`.
 
 A new file under `parts/` or `vehicles/` must also be added to

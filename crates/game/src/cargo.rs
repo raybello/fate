@@ -12,7 +12,7 @@
 //! Each vehicle keeps a [`Manifest`]. A vehicle parked for 30 s, or far from
 //! the [`CargoFocus`], stows its items into the manifest and respawns them,
 //! welded, when it moves again. Items that leave the cargo volume become
-//! [`WorldPickup`]s.
+//! [`crate::scavenge::Pickup`]s (the same pickups as scavenged debris).
 //!
 //! Load items with [`CargoQueue`]: tests and scenarios place them at exact
 //! spots, and the client's debug key drops one onto the lowest free spot.
@@ -60,13 +60,6 @@ pub struct CargoFollow {
     pub body: BodyHandle,
     /// The item's pose in the bed's frame.
     pub local: Isometry,
-}
-
-/// An item that fell out of a vehicle and lies in the world.
-#[derive(Component, Clone, Debug, PartialEq)]
-pub struct WorldPickup {
-    /// Prefab id.
-    pub item_id: String,
 }
 
 /// One load request.
@@ -735,10 +728,13 @@ pub fn update_cargo(
                     if cargo.items[k].strap_specs.is_empty() && off.max_element() > 0.0 {
                         let id = cargo.manifest.entries.remove(k).item_id;
                         let item = cargo.items.remove(k);
+                        // The one pickup path (FATE-34): collected within
+                        // the pickup radius into the inventory as an item.
+                        let pickup = crate::scavenge::Pickup::cargo(&mut p.world, &id, body);
                         commands
                             .entity(item.entity)
                             .remove::<CargoItem>()
-                            .insert(WorldPickup { item_id: id });
+                            .insert(pickup);
                         cargo.fallen += 1;
                         continue;
                     }

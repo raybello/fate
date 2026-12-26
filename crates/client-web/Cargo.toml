@@ -39,6 +39,7 @@ fate-render = { workspace = true, optional = true }
 fate-audio.workspace = true
 fate-ui.workspace = true
 bevy_ecs = { workspace = true, optional = true }
+tracing.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
@@ -48,9 +49,21 @@ console_error_panic_hook = { workspace = true, optional = true }
 tracing-wasm = { workspace = true, optional = true }
 wasm-bindgen-rayon = { workspace = true, optional = true }
 web-sys = { workspace = true, optional = true, features = [
+    "console",
     "Document",
+    "DomStringList",
     "Element",
+    "Event",
+    "EventTarget",
     "HtmlCanvasElement",
+    "IdbDatabase",
+    "IdbFactory",
+    "IdbObjectStore",
+    "IdbOpenDbRequest",
+    "IdbRequest",
+    "IdbTransaction",
+    "IdbTransactionMode",
+    "IdbVersionChangeEvent",
     "Location",
     "Performance",
     "UrlSearchParams",
