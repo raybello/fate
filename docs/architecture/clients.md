@@ -49,7 +49,10 @@ accumulator's alpha. Tracking only reads the physics world, so the golden
 hashes did not change.
 
 `smoke.pickup1` uses the chase camera on the frame. Other scenes orbit the
-origin.
+origin. `bench.vehicles30` (FATE-13) does not track its bodies yet: its scene
+lives in `fate_sim::bench`, its terrain is a trimesh with no primitive mesh,
+and drawing it waits for terrain meshing. The clients show an empty view for
+it.
 
 ## client-native
 
