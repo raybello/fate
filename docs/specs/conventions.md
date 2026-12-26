@@ -19,6 +19,9 @@
         - The Jolt fallback (`jolt.yml`) and the f64 comparison (`precision.yml`) run weekly and on demand, not on PRs.
         - The docs site deploys with `actions/deploy-pages`.
 
+??? warning "Differences from Plane: macOS CI (not yet in Plane)"
+    - **macOS no longer runs on pull requests.** `native (macos-latest)` moved to `.github/workflows/macos.yml`: it runs on every push to `main`, nightly at 04:00 UTC and on demand, and it is not a required check. Queued macOS runners were the main delay on every PR. Workers build and test on macOS locally before opening a PR. See [CI, macOS](../guides/ci.md#macos).
+
 *Lead decisions made 2026-12-26. They apply to every crate and spec. Change them only through an ADR in `docs/adr/`.*
 
 ## Workspace

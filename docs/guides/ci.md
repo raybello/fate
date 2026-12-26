@@ -2,7 +2,9 @@
 
 CI is GitHub Actions, in `.github/workflows/ci.yml`. It runs on every pull
 request and on every push to `main`. A newer push to a PR cancels that PR's
-older run.
+older run. The macOS build and tests are in their own workflow,
+`.github/workflows/macos.yml`, which does **not** run on pull requests (see
+[macOS](#macos)).
 
 ## Jobs
 
@@ -12,7 +14,7 @@ flowchart LR
   setup --> lint["lint<br/>fmt + clippy -D warnings"]
   setup --> test["test<br/>ubuntu"]
   setup --> wasm["wasm<br/>wasm-release + wasm-bindgen"]
-  setup --> native["native<br/>ubuntu, windows;<br/>macos builds + tests"]
+  setup --> native["native<br/>ubuntu, windows"]
   wasm --> size["wasm-size.sh<br/>gzip size in summary"]
   wasm --> art[("artefact<br/>fate-client-web, 7 days")]
   setup --> wt["wasm-threads (optional)<br/>nightly build-std"]
@@ -31,11 +33,34 @@ The jobs run in parallel. A green run looks like this:
 | `lint` | ubuntu | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, clippy on the wasm32 client, and `fate-tools docs-gen --check` (reference pages must match `data/*.ron`) |
 | `test` | ubuntu | `cargo test --workspace`, including the dependency-rule test in `fate-tools` |
 | `wasm` | ubuntu | Builds `fate-client-web` for `wasm32-unknown-unknown` with the `wasm-release` profile, runs `wasm-bindgen --target web`, copies `index.html`, reports the gzip size and uploads `dist/web` as the `fate-client-web` artefact (kept 7 days). The artefact is a runnable page: unzip it and serve it with `scripts/devserve.py --dir <dir>` |
-| `native` | ubuntu, macos, windows | Release build of `fate-client-native`, `fate-server-activity` and `fate-server-world`. On macOS it also runs `cargo test --workspace`, so only one macOS runner is needed per run |
+| `native` | ubuntu, windows | Release build of `fate-client-native`, `fate-server-activity` and `fate-server-world`. macOS is in `macos.yml`, below |
 | `physics-bench` | ubuntu | Runs `bench.vehicles30` (3,600 ticks) natively and as wasm32-wasip1 under Node, and checks both against `crates/sim/benches/vehicles30.hashes`. Uploads the JSON reports as the `physics-bench` artefact (kept 30 days). Timing is not gated here; see [Physics benchmark](../specs/physics-benchmark.md) |
 | `golden` | ubuntu | Builds `fate-sim-run` (release) and runs `scripts/ci/golden.sh`: replays every `tests/golden/*.fatereplay` and diffs its `.hashes`. A mismatch fails with the first diverging tick and a note that owner review is needed |
 | `wasm-threads` | ubuntu | Optional, not required (ADR 0003). Installs the pinned `nightly-2026-08-21` with `rust-src`, runs `scripts/web-build-bench.sh` (the four threads/SIMD spike variants, the threaded ones with `-Z build-std`), checks the threaded module carries the wasm-bindgen-rayon pool, and uploads `dist/web` as `fate-threads-spike` (7 days) |
 | `perf` | ubuntu, after `wasm` | Runs the benchmark scenario for 600 ticks, runs the terrain meshing benchmark natively and as wasm32-wasip1 under Node (FATE-27), times `mkdocs build --strict`, takes the wasm from the `wasm` artefact, and runs `fate-tools perf-check` against `perf-budgets.toml`. Posts the table to the run summary and stores `perf-result` (90 days) |
+
+## macOS
+
+`native (macos-latest)` lives in `.github/workflows/macos.yml`. It builds the client and both servers in release, then runs `cargo test --workspace`. It runs:
+
+- on every push to `main`,
+- every night at 04:00 UTC,
+- on demand: `gh workflow run macos.yml -R raybello/fate`.
+
+It does not run on pull requests. macOS runners are scarce: in December 2026 the macOS job often sat queued long after every other job had finished (about 5 minutes), once for 15 minutes before it was cancelled, and it needed restarts on most PRs. It was the main delay on every merge. Workers develop on Macs and build and test there before opening a PR, so pull requests keep macOS coverage.
+
+```mermaid
+flowchart LR
+  pr["pull request"] --> ci["ci.yml<br/>lint · test · wasm · native (ubuntu, windows)<br/>physics-bench · golden · perf"]
+  main["push to main"] --> ci
+  main --> mac["macos.yml<br/>native (macos-latest):<br/>release build + cargo test"]
+  nightly["nightly 04:00 UTC"] --> mac
+  manual["workflow_dispatch"] --> mac
+  local["worker's Mac:<br/>cargo build + cargo test<br/>before every PR"] -.->|"covers PRs"| pr
+  mac -->|failure| red["README badge turns red<br/>summary starts with ❌ and the failing tests<br/>GitHub emails the pusher"]
+```
+
+A red macOS run on `main` is a broken build: fix it before merging anything else. The run summary names the trigger and commit, and lists the failing tests or the first build errors. The **macOS** badge in the README shows the latest result on `main`.
 
 The Jolt fallback engine (ADR 0002) has its own workflow, `.github/workflows/jolt.yml`. It runs on Mondays at 06:00 UTC and on demand (`gh workflow run jolt.yml -R raybello/fate`), not on PRs. Its `physics-bench-jolt` job builds the `jolt` feature (Jolt 5.7 from C++), runs clippy and the Jolt conformance and bench-scene tests, then runs `bench.vehicles30` on Jolt against `crates/sim/benches/vehicles30-jolt.hashes`, and uploads the `physics-bench-jolt` artefact.
 
@@ -315,9 +340,9 @@ with a rule for `main`:
 
 - Require a pull request before merging.
 - Require these status checks to pass: `lint`, `test (ubuntu-latest)`,
-  `wasm`, `native (ubuntu-latest)`, `native (macos-latest)`,
-  `native (windows-latest)`, `golden`, `perf` and `docs build`.
-  `test (macos-latest)` no longer exists: since FATE-20 the macOS tests run
-  inside `native (macos-latest)`.
+  `wasm`, `native (ubuntu-latest)`, `native (windows-latest)`, `golden`,
+  `perf` and `docs build`. `native (macos-latest)` is not required: it no
+  longer runs on pull requests (see [macOS](#macos)). `test (macos-latest)`
+  has not existed since FATE-20.
 - Require branches to be up to date before merging.
 - Do not allow force pushes to `main`.

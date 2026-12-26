@@ -1,0 +1,83 @@
+name: macOS
+
+# The macOS build and tests (FATE-9 follow-up). macOS runners queue for minutes
+# to hours and were the main delay on every PR, so this no longer runs on pull
+# requests. It runs on every push to main, nightly, and on demand
+# (`gh workflow run macos.yml -R raybello/fate`). Workers build and test on
+# macOS locally before opening a PR, so PRs keep macOS coverage.
+#
+# A failure is visible three ways: the macOS badge in the README goes red, the
+# run summary starts with a failure banner and the failing test output, and
+# GitHub notifies whoever pushed to main.
+on:
+  push:
+    branches: [main]
+  schedule:
+    # Every night at 04:00 UTC, so main is checked even on quiet days.
+    - cron: "0 4 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  native-macos:
+    name: native (macos-latest)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: native
+      - name: Build client and servers
+        id: build
+        run: |
+          set -o pipefail
+          cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world 2>&1 | tee build.log
+      - name: cargo test --workspace
+        id: test
+        run: |
+          set -o pipefail
+          cargo test --workspace 2>&1 | tee test.log
+      - name: Summary
+        if: always()
+        run: |
+          {
+            if [ "${{ job.status }}" = "success" ]; then
+              echo "## ✅ macOS build and tests passed"
+            else
+              echo "## ❌ macOS failed on \`${GITHUB_REF_NAME}\`"
+              echo
+              echo "Main is red on macOS. Fix it before merging more PRs; see docs/guides/ci.md, \"macOS\"."
+            fi
+            echo
+            echo "| | |"
+            echo "| --- | --- |"
+            echo "| Trigger | \`${{ github.event_name }}\` |"
+            echo "| Commit | \`${GITHUB_SHA::12}\` |"
+            echo "| Build | ${{ steps.build.outcome }} |"
+            echo "| Tests | ${{ steps.test.outcome }} |"
+            if [ -f test.log ]; then
+              echo
+              echo "Test results:"
+              echo
+              echo '```text'
+              grep -E "^test result:|FAILED|panicked" test.log | head -40 || true
+              echo '```'
+            fi
+            if [ "${{ steps.build.outcome }}" = "failure" ] && [ -f build.log ]; then
+              echo
+              echo '```text'
+              grep -E "^error" -A6 build.log | head -60 || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

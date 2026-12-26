@@ -1,6 +1,7 @@
 # Fate
 
 [![CI](https://github.com/raybello/fate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/raybello/fate/actions/workflows/ci.yml)
+[![macOS](https://github.com/raybello/fate/actions/workflows/macos.yml/badge.svg?branch=main)](https://github.com/raybello/fate/actions/workflows/macos.yml)
 [![Docs](https://github.com/raybello/fate/actions/workflows/docs.yml/badge.svg?branch=main)](https://raybello.github.io/fate/)
 
 Fate is an open-world game about building, driving and wrecking alien vehicles,
