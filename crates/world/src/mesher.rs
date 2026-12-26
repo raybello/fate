@@ -48,7 +48,7 @@ pub const fn input_index(x: usize, y: usize, z: usize) -> usize {
 pub struct MeshInput {
     /// The chunk.
     pub coord: ChunkCoord,
-    /// The chunk's [`crate::Chunk::version`] when gathered.
+    /// The mesh input version when gathered; see [`input_version`].
     pub version: u32,
     /// 34³ quantised distances, indexed by [`input_index`].
     pub sdf: Vec<i8>,
@@ -128,12 +128,33 @@ impl MeshInput {
         }
         Some(Self {
             coord: c,
-            version: chunk.version,
+            version: input_version(world, c)?,
             sdf,
             mat,
             missing,
         })
     }
+}
+
+/// The version of everything chunk `c`'s mesh reads: its own
+/// [`crate::Chunk::version`] plus, for each of its seven positive neighbours
+/// at the same LOD, that neighbour's version + 1 if it is loaded. Versions
+/// only grow, so this grows whenever an input changes; a mesh or collider
+/// built from an older value is stale. `None` if `c` is not loaded.
+pub fn input_version(world: &WorldData, c: ChunkCoord) -> Option<u32> {
+    let mut v = world.chunk(c)?.version;
+    for k in 1..8i64 {
+        let n = ChunkCoord::at_lod(
+            c.x + (k & 1),
+            c.y + ((k >> 1) & 1),
+            c.z + ((k >> 2) & 1),
+            c.lod,
+        );
+        if let Some(ch) = world.chunk(n) {
+            v = v.wrapping_add(ch.version.wrapping_add(1));
+        }
+    }
+    Some(v)
 }
 
 /// Meshing switches.

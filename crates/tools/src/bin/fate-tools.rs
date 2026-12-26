@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -69,15 +69,20 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `mesh_lod0_ms` from a `fate-world` mesh benchmark JSON file.
-fn mesh_ms(path: &str) -> Result<f64> {
+/// Number `key` from a JSON file written by a benchmark.
+fn json_f64(path: &str, key: &str) -> Result<f64> {
     let v: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?,
     )
     .with_context(|| format!("parsing {path}"))?;
-    v["mesh_lod0_ms"]
+    v[key]
         .as_f64()
-        .with_context(|| format!("{path} has no mesh_lod0_ms"))
+        .with_context(|| format!("{path} has no {key}"))
+}
+
+/// `mesh_lod0_ms` from a `fate-world` mesh benchmark JSON file.
+fn mesh_ms(path: &str) -> Result<f64> {
+    json_f64(path, "mesh_lod0_ms")
 }
 
 fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {
@@ -135,6 +140,11 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
             "--mesh-json" => extra.mesh_lod0_ms = Some(mesh_ms(&val("--mesh-json")?)?),
             "--mesh-wasm-json" => {
                 extra.mesh_lod0_wasm_ms = Some(mesh_ms(&val("--mesh-wasm-json")?)?)
+            }
+            "--dig-json" => {
+                let path = val("--dig-json")?;
+                extra.collider_ms_max = Some(json_f64(&path, "collider_ms_max")?);
+                extra.dig_spike_p99_ms = Some(json_f64(&path, "dig_spike_p99_ms")?);
             }
             "--baseline" => baseline = Some(val("--baseline")?),
             "--out" => out = Some(val("--out")?),

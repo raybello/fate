@@ -364,15 +364,13 @@ impl WorldData {
         (f32::MAX, Material::Air)
     }
 
-    /// What a [`EditOp::Remove`] edit would dig out of the loaded LOD 0
-    /// chunks: kilograms per output material, from removed volume × density,
-    /// split by each material's yields. Other operations yield nothing.
-    /// Does not change the world.
-    pub fn mined_yield(&self, e: &Edit) -> Vec<(Material, f32)> {
+    /// The solid volume, m³ per material, that a [`EditOp::Remove`] edit
+    /// would take out of the loaded LOD 0 chunks (empty for other
+    /// operations). Does not change the world.
+    pub fn removed_volumes(&self, e: &Edit) -> BTreeMap<Material, f32> {
         if e.op != EditOp::Remove {
-            return Vec::new();
+            return BTreeMap::new();
         }
-        let table = MaterialTable::builtin();
         let mut volume: BTreeMap<Material, f32> = BTreeMap::new();
         for (c, chunk) in self.chunks.iter().filter(|(c, _)| c.lod == 0) {
             // Cells 0..CHUNK-1 belong to this chunk, so each counts once.
@@ -423,6 +421,16 @@ impl WorldData {
                 }
             }
         }
+        volume
+    }
+
+    /// What a [`EditOp::Remove`] edit would dig out of the loaded LOD 0
+    /// chunks: kilograms per output material, from removed volume × density,
+    /// split by each material's yields. Other operations yield nothing.
+    /// Does not change the world.
+    pub fn mined_yield(&self, e: &Edit) -> Vec<(Material, f32)> {
+        let table = MaterialTable::builtin();
+        let volume = self.removed_volumes(e);
         let mut out: BTreeMap<Material, f32> = BTreeMap::new();
         for (m, v) in volume {
             let Some(p) = table.get(m) else { continue };

@@ -390,3 +390,7 @@ differ from Rapier are:
 5. Run the FATE-13 bench scene through it; the scene builder only uses the trait.
 
 Changing the trait's signatures needs an ADR (`docs/adr/`).
+
+## Prepared colliders (FATE-29)
+
+`PreparedCollider::new(desc)` builds a collider's engine geometry ahead of time, on any thread. For Rapier that is the shape, including a trimesh's bounding-volume tree. `PhysicsWorld::add_prepared_collider(body, prepared)` then inserts it, with the same result as `add_collider(body, &prepared.desc)`. Backends that can't use prebuilt geometry fall back to `add_collider` (the trait's default method), so Jolt is unchanged. The terrain colliders ([world, Edits and colliders](world.md#edits-and-colliders)) use it to keep the 0.4 to 0.7 ms trimesh build off the main thread.

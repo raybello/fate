@@ -10,6 +10,7 @@ use bevy_ecs::prelude::*;
 use fate_core::{App, CurrentInputs, FixedPreUpdate, InputFrame, Tick};
 
 mod assembly;
+mod dig_drive;
 mod drop;
 mod longdrive;
 mod pickup;
@@ -17,6 +18,7 @@ mod pickup_tests;
 mod vehicles30;
 
 pub use assembly::{AssemblyProbe, SETTLE_TICK, SmokePickupArt, TestAssembly};
+pub use dig_drive::{DigDrive, DigProbe};
 pub use drop::SmokeDrop;
 pub use longdrive::{LongDrive, LongDriveCar, LongDriveProbe};
 pub use pickup::SmokePickup1;
@@ -46,7 +48,7 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 10] = [
+    let all: [Factory; 11] = [
         || Box::new(SmokeDrop),
         || Box::new(SmokePickup1::default()),
         || Box::new(BenchVehicles30::default()),
@@ -57,6 +59,7 @@ pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
         || Box::new(PickupTest(PickupTestKind::Slalom)),
         || Box::new(PickupTest(PickupTestKind::Jump)),
         || Box::new(PickupTest(PickupTestKind::Crash)),
+        || Box::new(DigDrive),
     ];
     all.iter()
         .map(|f| {

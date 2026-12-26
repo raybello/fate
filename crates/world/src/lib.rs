@@ -6,6 +6,8 @@
 //! - [`edit`]: brushes and edits; [`world_data`]: [`WorldData`], the loaded
 //!   chunks plus the edit log, with `apply`, `sample` and `mined_yield`.
 //! - [`residency`]: which chunks stay loaded, at which LOD.
+//! - [`colliders`]: budgeted trimesh colliders near dynamic bodies, and
+//!   [`tuning`], their numbers from `data/terrain_edits.ron` (FATE-29).
 //! - [`serial`]: chunk save records (RLE + zstd).
 //! - [`source`]: placeholder terrain until the generator (FATE-28).
 //! - [`mesher`]: production surface nets with seams, skirts and blend data,
@@ -16,6 +18,7 @@
 //! See `docs/architecture/world.md`.
 
 pub mod bench;
+pub mod colliders;
 pub mod edit;
 pub mod materials;
 pub mod mesh;
@@ -26,6 +29,7 @@ pub mod sdf;
 pub mod serial;
 pub mod source;
 pub mod surface_nets;
+pub mod tuning;
 pub mod voxel;
 pub mod world_data;
 pub use edit::{Brush, Edit, EditOp};

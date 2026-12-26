@@ -160,6 +160,56 @@ impl Default for RapierWorld {
 }
 
 impl RapierWorld {
+    /// `add_collider` with the engine shape already built.
+    fn add_collider_with(
+        &mut self,
+        body: BodyHandle,
+        d: &ColliderDesc,
+        shape: r::SharedShape,
+    ) -> ColliderHandle {
+        let idx = self.t.colliders.len() as u32;
+        let local = pose(d.offset, d.rot);
+        let dynamic = self.rb(body).is_dynamic();
+        if dynamic && !d.sensor {
+            let mp = shape.mass_properties(d.density).transform_by(&local);
+            let slot = self.t.bodies[body.0 as usize].as_mut().expect("live body");
+            slot.base += mp;
+        }
+        let mut events = r::ActiveEvents::empty();
+        if d.contact_event_impulse.is_some() {
+            events |= r::ActiveEvents::CONTACT_FORCE_EVENTS;
+            self.t.contact_event_colliders += 1;
+        }
+        let co = r::ColliderBuilder::new(shape)
+            .position(local)
+            .friction(d.friction)
+            .restitution(d.restitution)
+            // Mass comes from `apply_mass`, not from rapier's density.
+            .density(0.0)
+            .collision_groups(Self::groups(d.groups))
+            .sensor(d.sensor)
+            .active_events(events)
+            .contact_force_event_threshold(0.0)
+            .user_data(((body.0 as u128) << 32) | idx as u128)
+            .build();
+        let rb = self.body(body).rb;
+        let co = self.w.insert_collider(co, Some(rb));
+        self.t.colliders.push(Some(ColliderSlot {
+            co,
+            body: body.0,
+            contact_event_impulse: d.contact_event_impulse,
+        }));
+        self.t.bodies[body.0 as usize]
+            .as_mut()
+            .expect("live body")
+            .colliders
+            .push(idx);
+        if dynamic {
+            self.apply_mass(body);
+        }
+        ColliderHandle(idx)
+    }
+
     /// An empty world with default options.
     pub fn new() -> Self {
         Self::with_options(RapierOptions::default())
@@ -230,7 +280,7 @@ impl RapierWorld {
         self.w.bodies[slot.rb].set_additional_mass_properties(mp, true);
     }
 
-    fn shared_shape(shape: &Shape) -> r::SharedShape {
+    pub(crate) fn shared_shape(shape: &Shape) -> r::SharedShape {
         match shape {
             Shape::Ball(radius) => r::SharedShape::ball(*radius),
             Shape::Cuboid(h) => r::SharedShape::cuboid(h.x, h.y, h.z),
@@ -509,48 +559,20 @@ impl PhysicsWorld for RapierWorld {
     }
 
     fn add_collider(&mut self, body: BodyHandle, d: &ColliderDesc) -> ColliderHandle {
-        let idx = self.t.colliders.len() as u32;
         let shape = Self::shared_shape(&d.shape);
-        let local = pose(d.offset, d.rot);
-        let dynamic = self.rb(body).is_dynamic();
-        if dynamic && !d.sensor {
-            let mp = shape.mass_properties(d.density).transform_by(&local);
-            let slot = self.t.bodies[body.0 as usize].as_mut().expect("live body");
-            slot.base += mp;
-        }
-        let mut events = r::ActiveEvents::empty();
-        if d.contact_event_impulse.is_some() {
-            events |= r::ActiveEvents::CONTACT_FORCE_EVENTS;
-            self.t.contact_event_colliders += 1;
-        }
-        let co = r::ColliderBuilder::new(shape)
-            .position(local)
-            .friction(d.friction)
-            .restitution(d.restitution)
-            // Mass comes from `apply_mass`, not from rapier's density.
-            .density(0.0)
-            .collision_groups(Self::groups(d.groups))
-            .sensor(d.sensor)
-            .active_events(events)
-            .contact_force_event_threshold(0.0)
-            .user_data(((body.0 as u128) << 32) | idx as u128)
-            .build();
-        let rb = self.body(body).rb;
-        let co = self.w.insert_collider(co, Some(rb));
-        self.t.colliders.push(Some(ColliderSlot {
-            co,
-            body: body.0,
-            contact_event_impulse: d.contact_event_impulse,
-        }));
-        self.t.bodies[body.0 as usize]
-            .as_mut()
-            .expect("live body")
-            .colliders
-            .push(idx);
-        if dynamic {
-            self.apply_mass(body);
-        }
-        ColliderHandle(idx)
+        self.add_collider_with(body, d, shape)
+    }
+
+    fn add_prepared_collider(
+        &mut self,
+        body: BodyHandle,
+        p: crate::PreparedCollider,
+    ) -> ColliderHandle {
+        let shape = p
+            .rapier
+            .clone()
+            .unwrap_or_else(|| Self::shared_shape(&p.desc.shape));
+        self.add_collider_with(body, &p.desc, shape)
     }
 
     fn add_joint(&mut self, d: &JointDesc) -> JointHandle {

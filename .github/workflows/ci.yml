@@ -249,6 +249,8 @@ jobs:
           wasm=$(find target/wasm32-wasip1/release -name 'mesh-*.wasm' | head -1)
           mkdir -p mesh-out
           node --no-warnings crates/tools/scripts/run_wasi.mjs "$wasm" mesh-out -- --out /out/mesh-wasm.json
+      - name: Terrain edit benchmark (collider work, dig spike)
+        run: cargo run --release -p fate-game --example dig_bench -- --out "$GITHUB_WORKSPACE/dig.json"
       - name: Time the docs build
         id: docs
         run: |
@@ -262,6 +264,7 @@ jobs:
             --docs-build-s "${{ steps.docs.outputs.seconds }}" \
             --mesh-json mesh-native.json \
             --mesh-wasm-json mesh-out/mesh-wasm.json \
+            --dig-json dig.json \
             --baseline baseline/perf-result.json \
             --out perf-result.json
       - name: Store result (history on main, 90 days)

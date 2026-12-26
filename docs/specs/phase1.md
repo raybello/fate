@@ -51,6 +51,14 @@
       - *Arms and hubs* are 40 kg and 30 kg (FATE-101 mass conditioning).
       - See [Tuning vehicles](../guides/tuning-vehicles.md).
 
+??? warning "Differences from Plane: §8 edits and colliders (FATE-29)"
+    - **Swaps are deterministic by count, not time, in headless runs.** The 1.5 ms per-frame limit depends on the machine, so in the runner and golden replays only the 2-per-tick limit decides; time is measured and checked by the `perf` job instead. Clients can use the time limit (`SwapMode::Live`) and log their swaps, and a replay follows the log (`SwapMode::Follow`).
+    - **Colliders are picked one tick and swapped the next** in deterministic mode, so the main thread never waits for meshing. Their BVHs are built in the job through a new `fate_sim::PreparedCollider`.
+    - **Colliders follow every dynamic body the game registers** (the vehicle frame, its wheels, soil clumps), within 48 m, and are freed beyond 56 m (an 8 m margin, from `data/terrain_edits.ron`).
+    - **Soil clumps** are boxes (they don't roll), at most 0.15 m³ each and 36 alive at once. An explosion's soil beyond 12 clumps is scattered, not conserved. A shovel dig only throws clumps when it removes more than 0.5 m³.
+    - **Replays** use format version 2, with terrain events in a block after the frames, rather than a new frame type.
+    - **`test.dig.drive` uses a primitive pickup** built in the scenario (the `smoke.pickup1` layout). It was written while FATE-23 was in review; switching it to the FATE-23 pickup is a follow-up.
+
 *This page is the implementation detail behind FATE-22 to FATE-40 and the new Phase 1 items. Numbers marked **tunable** are proposals. Page 06a is the base it builds on, and the conventions in page 05 apply.*
 
 ## §1 Part definitions and vehicle assembly (FATE-22)

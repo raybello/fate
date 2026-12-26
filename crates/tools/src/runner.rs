@@ -144,6 +144,7 @@ pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
 
     let mut app = App::new();
     scenario.build(&mut app, seed);
+    let swaps = opts.replay.as_ref().map(Replay::swaps).unwrap_or_default();
     let mut recorder = opts.record.then(|| {
         Recorder::new(Header {
             build_hash: sha_bytes(&git_sha()),
@@ -166,9 +167,17 @@ pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
         if let Some(rec) = recorder.as_mut() {
             rec.record(t, &inputs);
         }
+        if let Some(r) = &opts.replay {
+            fate_game::terrain::feed_replay(&mut app, &swaps, &r.events_at(t));
+        }
         app.world.insert_resource(CurrentInputs(inputs));
         let t0 = Instant::now();
         app.step_ticks(1);
+        if let Some(rec) = recorder.as_mut()
+            && let Some(terrain) = app.world.get_resource::<fate_game::terrain::Terrain>()
+        {
+            rec.record_events(t, terrain.events_at(t));
+        }
         step_ms.push(t0.elapsed().as_secs_f64() * 1e3);
         if (t + 1) % hash_every == 0 {
             hashes.push(HashLine {

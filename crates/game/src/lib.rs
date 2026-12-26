@@ -9,6 +9,7 @@ pub mod content;
 pub mod origin;
 pub mod physics;
 pub mod scenarios;
+pub mod terrain;
 pub mod vehicle;
 
 /// The crate's package name, used by tools and logs.

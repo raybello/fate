@@ -25,9 +25,51 @@ impl ChunkSource for FlatSource {
     }
 
     fn surface_layers(&self, _x: i64, _z: i64, lod: u8) -> (i64, i64) {
-        let size = ChunkCoord::at_lod(0, 0, 0, lod).size();
-        let y = (self.height / size).floor() as i64;
-        (y, y)
+        let c = ChunkCoord::at_lod(0, 0, 0, lod);
+        // The layers within the quantisation band (two cells) of the ground.
+        let band = 2.0 * c.voxel();
+        (
+            ((self.height - band) / c.size()).floor() as i64,
+            ((self.height + band) / c.size()).floor() as i64,
+        )
+    }
+}
+
+/// Flat ground with a top layer: `top` for the first `top_depth` metres,
+/// `below` under it. Digs expose the lower material.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct LayeredFlatSource {
+    /// Ground height, metres.
+    pub height: f32,
+    /// Surface material.
+    pub top: Material,
+    /// Thickness of the surface layer, metres.
+    pub top_depth: f32,
+    /// Material under the surface layer.
+    pub below: Material,
+}
+
+impl ChunkSource for LayeredFlatSource {
+    fn chunk(&self, c: ChunkCoord) -> Chunk {
+        fill(c, |p| {
+            let d = p.y - self.height;
+            (
+                d,
+                if -d < self.top_depth {
+                    self.top
+                } else {
+                    self.below
+                },
+            )
+        })
+    }
+
+    fn surface_layers(&self, x: i64, z: i64, lod: u8) -> (i64, i64) {
+        FlatSource {
+            height: self.height,
+            material: self.top,
+        }
+        .surface_layers(x, z, lod)
     }
 }
 

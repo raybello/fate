@@ -44,6 +44,10 @@ pub struct Demo {
     frame_ms: f64,
     /// The terrain of `terrain.*` scenes.
     pub terrain: Option<terrain_view::TerrainView>,
+    /// The game's terrain, in scenarios that run it (`test.dig.drive`).
+    game_terrain: Option<terrain_view::GameTerrainView>,
+    /// Material for bodies spawned after the scene started (soil clumps).
+    late_material: Option<MaterialId>,
 }
 
 const PAINT: [[f32; 3]; 6] = [
@@ -118,7 +122,14 @@ impl Demo {
             app.world.entity_mut(e).insert(Visual(parts));
         }
 
-        let chase_scene = id.starts_with("smoke.pickup") || id.starts_with("test.pickup");
+        let chase_scene = id.starts_with("smoke.pickup")
+            || id.starts_with("test.pickup")
+            || id == "test.dig.drive";
+        let game_terrain = terrain_view::GameTerrainView::new(r, &mut app);
+        let late_material = Some(r.upload_material(&MaterialDesc {
+            roughness: 0.95,
+            ..MaterialDesc::solid([0.30, 0.21, 0.13])
+        }));
         Ok(Self {
             app,
             orbit: OrbitCamera::default(),
@@ -127,11 +138,21 @@ impl Demo {
             } else {
                 CameraMode::Orbit
             },
-            chase: ChaseCamera::default(),
+            chase: {
+                let mut c = ChaseCamera::default();
+                if id == "test.dig.drive" {
+                    // Higher and further back, to see the digs around the pickup.
+                    c.distance = 15.0;
+                    c.height = 9.0;
+                }
+                c
+            },
             focus: chase_scene.then_some(focus).flatten(),
             scenario: id.to_string(),
             frame_ms: 16.7,
             terrain: None,
+            game_terrain,
+            late_material,
         })
     }
 
@@ -208,6 +229,8 @@ impl Demo {
             scenario: id.to_string(),
             frame_ms: 16.7,
             terrain: Some(view),
+            game_terrain: None,
+            late_material: None,
         })
     }
 
@@ -233,6 +256,35 @@ impl Demo {
         self.app.run_frame(dt);
         if let Some(t) = self.terrain.as_mut() {
             t.frame(r);
+        }
+        if let Some(g) = self.game_terrain.as_mut() {
+            g.frame(r, &mut self.app);
+        }
+        // Bodies spawned since the scene started (soil clumps) get meshes.
+        if let Some(mat) = self.late_material {
+            let mut q = self
+                .app
+                .world
+                .query_filtered::<(Entity, &BodyShapes), Without<Visual>>();
+            let new: Vec<(Entity, BodyShapes)> = q
+                .iter(&self.app.world)
+                .map(|(e, b)| (e, b.clone()))
+                .collect();
+            for (e, b) in new {
+                let parts = b
+                    .shapes
+                    .iter()
+                    .filter_map(|(shape, iso)| {
+                        let mesh = MeshData::from_shape(shape)?;
+                        Some((
+                            r.upload_mesh(&mesh),
+                            mat,
+                            Mat4::from_rotation_translation(iso.rot, iso.pos),
+                        ))
+                    })
+                    .collect();
+                self.app.world.entity_mut(e).insert(Visual(parts));
+            }
         }
         let alpha = self.app.world.resource::<FrameTime>().alpha;
         let tick = *self.app.world.resource::<Tick>();
@@ -268,6 +320,9 @@ impl Demo {
         if let Some(t) = &self.terrain {
             t.draw(&mut f);
         }
+        if let Some(g) = &self.game_terrain {
+            g.draw(&mut f, &self.app);
+        }
         let fps = if self.frame_ms > 0.0 {
             1e3 / self.frame_ms
         } else {
@@ -281,9 +336,10 @@ impl Demo {
             r.msaa_samples(),
             self.scenario,
             tick.0,
-            match &self.terrain {
-                Some(t) => format!("{status}\n{}", t.status()),
-                None => status.to_string(),
+            match (&self.terrain, &self.game_terrain) {
+                (Some(t), _) => format!("{status}\n{}", t.status()),
+                (_, Some(g)) => format!("{status}\n{}", g.status(&self.app)),
+                _ => status.to_string(),
             }
         );
         f.text(12.0, 12.0, 2.0, &text);

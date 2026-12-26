@@ -417,6 +417,88 @@ pub fn render_vehicle_asset(
     ]
 }
 
+/// Renders the terrain edit tuning table from `data/terrain_edits.ron`
+/// (FATE-29).
+pub fn render_terrain_edits(t: &fate_world::tuning::EditTuning) -> GeneratedFile {
+    let c = t.colliders;
+    let b = t.brushes;
+    let k = t.clumps;
+    let rows: Vec<(&str, String, &str)> = vec![
+        (
+            "Collider rebuilds per tick",
+            c.max_rebuilds_per_frame.to_string(),
+            "count",
+        ),
+        (
+            "Collider work per tick (live clients stop here)",
+            format!("{}", c.max_ms_per_frame),
+            "ms",
+        ),
+        (
+            "Collider radius around dynamic bodies",
+            format!("{}", c.radius_m),
+            "m",
+        ),
+        (
+            "Free colliders beyond radius plus",
+            format!("{}", c.free_margin_m),
+            "m",
+        ),
+        (
+            "Under a wheel (rebuilt first) within",
+            format!("{}", c.wheel_reach_m),
+            "m",
+        ),
+        (
+            "Shovel radius (sphere Remove)",
+            format!("{}", b.shovel_radius_m),
+            "m",
+        ),
+        (
+            "Explosion radius (sphere Remove)",
+            format!("{}", b.explosion_radius_m),
+            "m",
+        ),
+        (
+            "Clumps when a Remove takes out more than",
+            format!("{}", k.min_removed_m3),
+            "m³",
+        ),
+        ("Clumps per edit, at most", k.max_count.to_string(), "count"),
+        (
+            "Clumps alive at once, at most",
+            k.max_live.to_string(),
+            "count",
+        ),
+        (
+            "Volume per clump, at most",
+            format!("{}", k.volume_per_clump_m3),
+            "m³",
+        ),
+        (
+            "Clump density, fraction of the solid's",
+            format!("{}", k.density_scale),
+            "",
+        ),
+        (
+            "Resting below",
+            format!("{} m/s, {} rad/s", k.rest_speed, k.rest_spin),
+            "",
+        ),
+        ("Re-voxelise after resting", format!("{}", k.rest_s), "s"),
+        ("Re-voxelise anyway after", format!("{}", k.max_life_s), "s"),
+    ];
+    let mut out = String::from(BANNER);
+    out.push_str("<!-- Source: data/terrain_edits.ron -->\n\n| Setting | Value | Unit |\n| --- | --- | --- |\n");
+    for (name, v, unit) in rows {
+        let _ = writeln!(out, "| {name} | {v} | {unit} |");
+    }
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/terrain-edits.md"),
+        contents: out,
+    }
+}
+
 /// Generates every reference snippet from the data files under `root`.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let data_err = |path: &str, e: crate::asset_check::AssetError| DocsGenError::Data {
@@ -446,6 +528,14 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         crate::asset_check::parse_manifest(&read(root, rel)?, rel).map_err(|e| data_err(rel, e))?;
     files.extend(render_vehicle_asset("pickup", rel, &pickup));
 
+    let rel = "data/terrain_edits.ron";
+    let edits = fate_world::tuning::EditTuning::parse(&read(root, rel)?).map_err(|message| {
+        DocsGenError::Data {
+            path: root.join(rel),
+            message,
+        }
+    })?;
+    files.push(render_terrain_edits(&edits));
     files.extend(crate::parts_gen::generate(root)?);
     Ok(files)
 }

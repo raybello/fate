@@ -1,0 +1,52 @@
+// Terrain edits in play (FATE-29, spec 06b §8). Every number is tunable.
+// Source of truth for docs/architecture/world.md "Edits and colliders": run
+// `cargo run -p fate-tools -- docs-gen` after editing and commit the regenerated
+// files under docs/reference/generated/.
+(
+    version: 1,
+    // Trimesh colliders for LOD 0 chunks near dynamic bodies.
+    colliders: (
+        // Rebuilds (swaps) per tick at most.
+        max_rebuilds_per_frame: 2,
+        // Main-thread collider work per tick, ms. Live clients stop swapping
+        // for the tick once this is used; headless runs only report it.
+        max_ms_per_frame: 1.5,
+        // Chunks within this distance of a dynamic body get colliders, m.
+        radius_m: 48.0,
+        // Colliders are freed beyond radius + this margin, m (hysteresis).
+        free_margin_m: 8.0,
+        // A chunk within this distance of a wheel is "under a wheel" and
+        // rebuilt first, m.
+        wheel_reach_m: 1.5,
+    ),
+    brushes: (
+        // Debug shovel: a sphere Remove.
+        shovel_radius_m: 1.0,
+        // Explosion: a sphere Remove.
+        explosion_radius_m: 2.0,
+    ),
+    // Moved material: dug-out soil is thrown out around the hole as clumps
+    // that settle and re-voxelise.
+    clumps: (
+        // A Remove that takes out more than this spawns clumps, m³.
+        min_removed_m3: 0.5,
+        // At most this many clumps per edit.
+        max_count: 12,
+        // At most this many clumps alive at once; past it, the oldest
+        // re-voxelise where they are.
+        max_live: 36,
+        // Each clump carries at most this volume; more volume means more
+        // clumps, up to max_count. Soil beyond max_count clumps is scattered
+        // (an explosion's crater is not refilled), m³.
+        volume_per_clump_m3: 0.15,
+        // Clump density as a fraction of the solid material's (loose soil).
+        density_scale: 0.6,
+        // A clump is resting below these speeds (m/s, rad/s)...
+        rest_speed: 0.15,
+        rest_spin: 0.6,
+        // ...and re-voxelises after resting this long, s.
+        rest_s: 2.0,
+        // Clumps that never rest are re-voxelised where they are after this, s.
+        max_life_s: 20.0,
+    ),
+)

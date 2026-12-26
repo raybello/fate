@@ -28,6 +28,12 @@ smoke_pickup1_p99_ms = 2.0
 # Node (no SIMD, no threads).
 mesh_lod0_ms = 1.0
 mesh_lod0_wasm_ms = 2.5
+# Terrain edits in play (06b §8, FATE-29), from
+# `cargo run --release -p fate-game --example dig_bench`: the most collider
+# work in one tick of test.dig.drive, and how much digging raises the p99
+# step time over the same drive without digging.
+collider_ms_max = 1.5
+dig_spike_p99_ms = 4.0
 
 [web]
 # Browser client, gzip -9 of the wasm-bindgen output. scripts/ci/wasm-size.sh
