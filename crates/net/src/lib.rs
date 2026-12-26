@@ -8,7 +8,11 @@ pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
 /// Package names of the internal crates this crate depends on, in
 /// dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
-pub const INTERNAL_DEPS: &[&str] = &[fate_core::CRATE_NAME, fate_game::CRATE_NAME];
+pub const INTERNAL_DEPS: &[&str] = &[
+    fate_core::CRATE_NAME,
+    fate_sim::CRATE_NAME,
+    fate_game::CRATE_NAME,
+];
 
 #[cfg(test)]
 mod tests {
