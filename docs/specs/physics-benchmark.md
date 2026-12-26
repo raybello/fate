@@ -7,7 +7,10 @@ part-level vehicles, 300 cargo items and terrain at 60 Hz with 4 substeps in und
 
 ## Verdict
 
-!!! failure "Budget missed: p99 10.90 ms against 8 ms on one Apple M1 Pro core"
+!!! success "Superseded: FATE-101 meets the target"
+    This verdict is the FATE-13 baseline. After [the FATE-101 optimisation](#optimisation-fate-101), `bench.vehicles30` runs at p99 5.40 ms on the M1 Pro, 7.14 ms on wasm32 and 3.54 ms on the CI runner, with 2.44 cm max joint drift. The perf job enforces the 8 ms budget on every PR.
+
+!!! failure "FATE-13 baseline: budget missed, p99 10.90 ms against 8 ms on one Apple M1 Pro core"
     - **Step time:** p50 8.11 ms, p95 10.25 ms, p99 10.90 ms. The criterion single-tick mean is 8.05 ms.
     - **Joint drift fails:** max 25.5 cm, with 221,440 joint-ticks above 2 cm.
     - **Passes:**

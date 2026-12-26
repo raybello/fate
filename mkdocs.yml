@@ -157,4 +157,6 @@ nav:
       - Contributing: guides/contributing.md
       - Agent workflow: guides/agent-workflow.md
       - Writing docs: guides/writing-docs.md
+  - Phase gates:
+      - Phase 0: phase-gates/phase-0.md
   - Roadmap: roadmap.md
