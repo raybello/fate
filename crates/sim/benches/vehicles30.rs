@@ -6,9 +6,8 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use fate_sim::bench::{self, SceneParams};
 use fate_sim::*;
 
-fn step(c: &mut Criterion) {
+fn bench_engine<W: PhysicsWorld>(c: &mut Criterion, name: &str, mut w: W) {
     let cfg = StepConfig::default();
-    let mut w = RapierWorld::new();
     let mut scene = bench::vehicles30(&mut w, &SceneParams::default());
     let mut events = Vec::new();
     let mut tick = 0u32;
@@ -19,7 +18,7 @@ fn step(c: &mut Criterion) {
     }
     let mut g = c.benchmark_group("vehicles30");
     g.sample_size(100);
-    g.bench_function("step_60hz_4substeps", |b| {
+    g.bench_function(name, |b| {
         b.iter(|| {
             scene.drive(&mut w, tick);
             events.clear();
@@ -28,6 +27,12 @@ fn step(c: &mut Criterion) {
         })
     });
     g.finish();
+}
+
+fn step(c: &mut Criterion) {
+    bench_engine(c, "step_60hz_4substeps", RapierWorld::new());
+    #[cfg(feature = "jolt")]
+    bench_engine(c, "jolt_step_60hz_4substeps", JoltWorld::new());
 }
 
 criterion_group!(benches, step);

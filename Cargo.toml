@@ -38,6 +38,8 @@ fate-ui = { path = "crates/ui" }
 # target, so native and wasm agree bit for bit (FATE-13 determinism check).
 glam = { version = "0.33", features = ["serde", "libm"] }
 bevy_ecs = { version = "0.20", default-features = false, features = ["std"] }
+# Optional second physics backend (FATE-14). Builds Jolt 5.7 from vendored C++.
+jolt = { package = "joltphysics-rs", version = "=0.3.3", default-features = false, features = ["cross-platform-deterministic"] }
 rapier3d = { version = "0.36", default-features = false, features = ["dim3", "f32", "enhanced-determinism", "serde-serialize"] }
 
 # Rendering and windowing

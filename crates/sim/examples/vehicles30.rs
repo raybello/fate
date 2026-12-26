@@ -7,7 +7,8 @@
 //! cargo run -p fate-sim --release --example vehicles30 -- \
 //!     [--ticks 3600] [--seed 1] [--substeps 4] [--solver-iters 1] [--internal-substeps]
 //!     [--multibody] [--hub-inertia 4] [--hash-every 60] [--out report.json] [--label name]
-//!     [--check golden.hashes] [--write-hashes out.hashes]
+//!     [--check golden.hashes] [--write-hashes out.hashes] [--engine rapier|jolt]
+//!     [--jolt-velocity-steps 10] [--jolt-position-steps 2]
 //! ```
 //!
 //! Hash files hold one `tick hex64` line per 60 ticks (spec 06a §6). `--check`
@@ -42,6 +43,9 @@ struct Args {
     cargo: Option<u32>,
     check: Option<String>,
     write_hashes: Option<String>,
+    engine: String,
+    jolt_vel: u32,
+    jolt_pos: u32,
 }
 
 fn parse() -> Args {
@@ -62,6 +66,9 @@ fn parse() -> Args {
         cargo: None,
         check: None,
         write_hashes: None,
+        engine: "rapier".into(),
+        jolt_vel: 10,
+        jolt_pos: 2,
     };
     let mut it = std::env::args().skip(1);
     while let Some(k) = it.next() {
@@ -79,6 +86,9 @@ fn parse() -> Args {
             "--label" => a.label = v(),
             "--no-impact" => a.impact = false,
             "--check" => a.check = Some(v()),
+            "--engine" => a.engine = v(),
+            "--jolt-velocity-steps" => a.jolt_vel = v().parse().expect("velocity steps"),
+            "--jolt-position-steps" => a.jolt_pos = v().parse().expect("position steps"),
             "--write-hashes" => a.write_hashes = Some(v()),
             "--heightfield" => a.heightfield = true,
             "--ball-wheels" => a.ball_wheels = true,
@@ -170,7 +180,36 @@ fn main() {
         params.strapped_per_bed = params.strapped_per_bed.min(c);
     }
 
-    let mut w = RapierWorld::with_options(opts);
+    match a.engine.as_str() {
+        "rapier" => run(a, cfg, params, "rapier3d 0.36", || {
+            RapierWorld::with_options(opts)
+        }),
+        #[cfg(feature = "jolt")]
+        "jolt" => {
+            let o = JoltOptions {
+                velocity_steps: a.jolt_vel,
+                position_steps: a.jolt_pos,
+            };
+            run(
+                a,
+                cfg,
+                params,
+                "jolt 5.7 (joltphysics-rs 0.3.3)",
+                move || JoltWorld::with_options(o),
+            )
+        }
+        e => panic!("unknown engine {e} (rapier, or jolt with --features jolt)"),
+    }
+}
+
+fn run<W: PhysicsWorld>(
+    a: Args,
+    cfg: StepConfig,
+    params: SceneParams,
+    engine: &str,
+    make: impl Fn() -> W,
+) {
+    let mut w = make();
     let t_build = Instant::now();
     let mut scene = bench::vehicles30(&mut w, &params);
     let build_ms = t_build.elapsed().as_secs_f64() * 1e3;
@@ -219,14 +258,14 @@ fn main() {
     let mean = step_ms.iter().sum::<f64>() / step_ms.len().max(1) as f64;
 
     let impact = a.impact.then(|| {
-        let mut w2 = RapierWorld::with_options(opts);
+        let mut w2 = make();
         bench::high_speed_impact(&mut w2, &cfg, &params.pickup)
     });
 
     let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
     let mut j = String::new();
-    write!(j, "{{\"scenario\":\"bench.vehicles30\",\"engine\":\"rapier3d 0.36\",\"label\":\"{}\",\"platform\":\"{}\",\"cpu\":\"{}\",", a.label, platform, cpu_name()).unwrap();
-    write!(j, "\"seed\":{},\"ticks\":{},\"dt\":{},\"substeps\":{},\"solver_iterations\":{},\"internal_substeps\":{},\"multibody_suspension\":{},\"hub_inertia_scale\":{},\"heightfield_terrain\":{},\"ball_wheels\":{},", a.seed, a.ticks, cfg.dt, a.substeps, a.solver_iters, a.internal, a.multibody, a.hub_inertia, a.heightfield, a.ball_wheels).unwrap();
+    write!(j, "{{\"scenario\":\"bench.vehicles30\",\"engine\":\"{}\",\"label\":\"{}\",\"platform\":\"{}\",\"cpu\":\"{}\",", engine, a.label, platform, cpu_name()).unwrap();
+    write!(j, "\"seed\":{},\"ticks\":{},\"dt\":{},\"substeps\":{},\"solver_iterations\":{},\"internal_substeps\":{},\"multibody_suspension\":{},\"hub_inertia_scale\":{},\"heightfield_terrain\":{},\"ball_wheels\":{},\"jolt_velocity_steps\":{},\"jolt_position_steps\":{},", a.seed, a.ticks, cfg.dt, a.substeps, a.solver_iters, a.internal, a.multibody, a.hub_inertia, a.heightfield, a.ball_wheels, a.jolt_vel, a.jolt_pos).unwrap();
     write!(j, "\"bodies\":{},\"joints\":{},\"colliders\":{},\"vehicles\":{},\"cargo\":{},\"build_ms\":{:.1},", scene.bodies, scene.joints, scene.colliders, scene.vehicles.len(), scene.cargo.len(), build_ms).unwrap();
     write!(j, "\"step_ms\":{{\"p50\":{p50:.4},\"p95\":{p95:.4},\"p99\":{p99:.4},\"max\":{max:.4},\"mean\":{mean:.4}}},\"budget_ms\":8.0,\"budget_pass\":{},", p99 < 8.0).unwrap();
     write!(
@@ -263,7 +302,7 @@ fn main() {
     j.push_str("]}\n");
 
     eprintln!(
-        "bench.vehicles30 [{}] {platform}: {} bodies, {} joints, {} colliders\n  step ms p50 {p50:.3} p95 {p95:.3} p99 {p99:.3} max {max:.3} mean {mean:.3} -> {}\n  peak RSS {peak_rss:.0} MB, joints broken {broken}, stability {}\n  final hash {:016x}",
+        "bench.vehicles30 [{}] {engine} {platform}: {} bodies, {} joints, {} colliders\n  step ms p50 {p50:.3} p95 {p95:.3} p99 {p99:.3} max {max:.3} mean {mean:.3} -> {}\n  peak RSS {peak_rss:.0} MB, joints broken {broken}, stability {}\n  final hash {:016x}",
         a.label,
         scene.bodies,
         scene.joints,

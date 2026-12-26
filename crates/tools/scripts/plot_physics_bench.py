@@ -8,6 +8,9 @@ the results dir, and writes:
   physics-bench-percentiles.svg  p50/p95/p99 step time per configuration
   physics-bench-timeseries.svg   step time per tick across the spec run
   physics-bench-trace.svg        top-down trace of the 30 frames
+and, when jolt-macos-aarch64.json is present (FATE-14):
+  physics-bench-rapier-vs-jolt.svg     step time per tick, both engines
+  physics-bench-jolt-percentiles.svg   p50/p95/p99 per Jolt configuration
 """
 import json, os, sys
 
@@ -94,6 +97,36 @@ def timeseries(r, out):
     open(out, "w").write(svg(W, H, "".join(b), "Step time per tick"))
 
 
+def compare(series, out):
+    """series: [(label, colour, report)]"""
+    W, H, left, top, bot = 820, 320, 50, 56, 40
+    pw, ph = W - left - 20, H - top - bot
+    n = max(len(r["step_ms_series"]) for _, _, r in series)
+    ymax = nice_max(max(max(max(r["step_ms_series"]) for _, _, r in series), 8) * 1.05)
+    X = lambda i: left + i / (n - 1) * pw
+    Y = lambda v: top + ph - v / ymax * ph
+    b = [f"<text x='16' y='24' font-size='15' font-weight='600' fill='{INK}'>Step time per tick: Rapier vs Jolt, same scene and inputs ({n} ticks)</text>"]
+    lx = 16
+    for label, col, r in series:
+        p = r["step_ms"]
+        b.append(f"<rect x='{lx}' y='34' width='10' height='10' rx='2' fill='{col}'/><text x='{lx+14}' y='43' fill='{INK2}'>{esc(label)}: p50 {p['p50']:.2f} · p99 {p['p99']:.2f} ms</text>")
+        lx += 300
+    gs = 2 if ymax <= 20 else 5
+    v = 0
+    while v <= ymax:
+        b.append(f"<line x1='{left}' x2='{W-20}' y1='{Y(v):.1f}' y2='{Y(v):.1f}' stroke='{GRID}'/><text x='{left-6}' y='{Y(v)+4:.1f}' text-anchor='end' fill='{INK2}'>{v}</text>")
+        v += gs
+    for t in range(0, n + 1, 600):
+        b.append(f"<text x='{X(min(t, n-1)):.1f}' y='{H-bot+16}' text-anchor='middle' fill='{INK2}'>{t}</text>")
+    for label, col, r in series:
+        pts = " ".join(f"{X(i):.1f},{Y(v):.1f}" for i, v in enumerate(r["step_ms_series"]))
+        b.append(f"<polyline points='{pts}' fill='none' stroke='{col}' stroke-width='1.2' stroke-opacity='0.85'><title>{esc(label)}</title></polyline>")
+    b.append(f"<line x1='{left}' x2='{W-20}' y1='{Y(8):.1f}' y2='{Y(8):.1f}' stroke='{INK}' stroke-dasharray='4 3' stroke-width='1.5'/>")
+    b.append(f"<text x='{left+6}' y='{Y(8)-5:.1f}' fill='{INK}'>8 ms budget</text>")
+    b.append(f"<text x='{left+pw/2:.0f}' y='{H-6}' text-anchor='middle' fill='{INK2}'>tick (60 Hz, 4 substeps)</text>")
+    open(out, "w").write(svg(W, H, "".join(b), "Rapier vs Jolt step time per tick"))
+
+
 def trace(r, out):
     tr = r["trace"]
     W = H = 620
@@ -118,7 +151,24 @@ def trace(r, out):
 def main():
     src, dst = sys.argv[1], sys.argv[2]
     os.makedirs(dst, exist_ok=True)
-    spec = json.load(open(os.path.join(src, "rapier-macos-aarch64.json")))
+    jolt_path = os.path.join(src, "jolt-macos-aarch64.json")
+    if os.path.exists(jolt_path):
+        reps = {}
+        for f in os.listdir(src):
+            if f.endswith(".json"):
+                r = json.load(open(os.path.join(src, f)))
+                reps[r["label"]] = r
+        compare([("Rapier", S1, reps["rapier-ref"]), ("Jolt", S2, reps["jolt-spec-run1"])],
+                os.path.join(dst, "physics-bench-rapier-vs-jolt.svg"))
+        order = ["rapier-ref", "jolt-spec-run1", "jolt-v4p1", "jolt-v2p1", "jolt-v1p1",
+                 "jolt-substeps1", "jolt-substeps2", "jolt-substeps6", "jolt-hub1",
+                 "jolt-diag-ballwheels", "jolt-diag-nocargo"]
+        percentiles([reps[k] for k in order if k in reps],
+                    os.path.join(dst, "physics-bench-jolt-percentiles.svg"))
+    rapier_path = os.path.join(src, "rapier-macos-aarch64.json")
+    if not os.path.exists(rapier_path):
+        return
+    spec = json.load(open(rapier_path))
     order = ["spec-run1", "multibody", "substeps2", "substeps6", "internal", "iters2", "hub1", "hub8",
              "diag-ballwheels", "diag-nocargo", "diag-heightfield"]
     reps = {}

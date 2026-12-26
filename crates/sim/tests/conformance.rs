@@ -416,13 +416,16 @@ fn mass_and_inertia<W: PhysicsWorld>(mut w: W) {
 }
 
 macro_rules! backends {
-    ($($name:ident => $make:expr),* $(,)?) => {$(
+    ($($name:ident => $make:expr, contacts: $contacts:expr);* $(;)?) => {$(
         mod $name {
             use super::*;
             #[test] fn free_fall() { super::free_fall($make) }
             #[test] fn revolute_limit_holds() { super::revolute_limit_holds($make, false) }
             #[test] fn revolute_limit_holds_multibody() { super::revolute_limit_holds($make, true) }
-            #[test] fn contact_events() { super::contact_events($make) }
+            #[test] fn contact_events() {
+                // Backends without post-solve contact impulses (Jolt) skip this.
+                if $contacts { super::contact_events($make) }
+            }
             #[test] fn fixed_joint_breaks_at_threshold() { super::breakable_joint(|| $make) }
             #[test] fn broken_joint_is_removed() { super::breakable_joint_is_removed($make) }
             #[test] fn snapshot_restore_same_hash() { super::snapshot_restore(|| $make) }
@@ -436,6 +439,11 @@ macro_rules! backends {
 
 #[cfg(feature = "rapier")]
 backends! {
-    rapier => RapierWorld::new(),
-    rapier_internal_substeps => RapierWorld::with_options(RapierOptions { internal_substeps: true, ..Default::default() }),
+    rapier => RapierWorld::new(), contacts: true;
+    rapier_internal_substeps => RapierWorld::with_options(RapierOptions { internal_substeps: true, ..Default::default() }), contacts: true;
+}
+
+#[cfg(feature = "jolt")]
+backends! {
+    jolt => JoltWorld::new(), contacts: false;
 }

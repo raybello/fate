@@ -34,9 +34,13 @@ pub mod hash;
 pub mod types;
 pub mod world;
 
+#[cfg(feature = "jolt")]
+mod jolt_world;
 #[cfg(feature = "rapier")]
 mod rapier_world;
 
+#[cfg(feature = "jolt")]
+pub use jolt_world::{JoltOptions, JoltWorld};
 #[cfg(feature = "rapier")]
 pub use rapier_world::{RapierOptions, RapierWorld};
 pub use types::*;
