@@ -12,3 +12,12 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+glam.workspace = true
+bevy_ecs.workspace = true
+rand_pcg.workspace = true
+rand_core.workspace = true
+serde.workspace = true
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+wasm-bindgen-test.workspace = true
