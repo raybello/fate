@@ -3,10 +3,11 @@
 !!! abstract "Status: Phase 1 VFX runtime and first effect set (FATE-105)"
     `fate_render::vfx` runs effects ported from the
     [00GameDevs VFX Library](https://github.com/00vchannel/00GameDevs-VFX-Library)
-    (MIT), the library the owner chose. Twelve effects ship: smoke-puff,
+    (MIT), the library the owner chose. The effects that ship: smoke-puff,
     smoke-column, steam-jet, energy-burst, fire-explosion, shockwave,
-    dust-devil, astral-gate, energy-vortex, soul-siphon, meteor-strike and
-    impact-frame. Each is recoloured to Fate's alien-tech palette and has a
+    dust-devil, astral-gate, energy-vortex, soul-siphon, meteor-strike,
+    impact-frame, astral-convergence and ground-fog (FATE-37), and
+    plasma-bolt (FATE-49, the tracer). Each is recoloured to Fate's alien-tech palette and has a
     catalogue entry: [VFX catalogue](../reference/vfx.md).
 
 ??? warning "Differences from Plane (FATE-105, page 09)"
@@ -43,6 +44,14 @@
       `density / 0.5`, instead of re-running the library's allocation weights.
     - **GPU cost** is measured on the dev machine, not in CI: see
       [budgets](#budgets).
+    - **Machine gun hits use ported effects, not crimson-slash-hit**
+      (FATE-49, Tiny's decision on 2026-12-27). Page 09 maps machine gun
+      tracers and impacts to plasma-bolt, crimson-slash-hit, impact-frame,
+      energy-burst, smoke-puff and steam-jet. crimson-slash-hit runs on its
+      own 3,819-line runtime and reads as a red melee slash, so it is
+      reserved for a later melee or alien ability hit. Bullet hits are
+      energy-burst sparks, with impact-frame on heavy hits; see
+      [weapons](#weapons-fate-49).
 
 ## How a ported effect runs
 
@@ -928,6 +937,38 @@ value and a stopped smoke-column against the library's own values.
  }
 }
 ```
+
+## Weapons (FATE-49)
+
+The machine gun effects, as page 09 maps them after Tiny's decision on
+crimson-slash-hit:
+
+| What happens | Game event (`fate_game::weapons`, PR 90) | Effect |
+| --- | --- | --- |
+| A tracer round in flight (one in three) | the `Projectiles` resource, rounds with `tracer` | [`plasma-bolt`](../reference/vfx.md#plasma-bolt), placed on the round each frame |
+| A round hits a vehicle | `VfxEvent` `Sparks` | [`energy-burst`](../reference/vfx.md#energy-burst) |
+| A heavy hit | `Sparks` at high intensity | [`impact-frame`](../reference/vfx.md#impact-frame) |
+| A round hits the ground | `VfxEvent` `ImpactDust` | [`smoke-puff`](../reference/vfx.md#smoke-puff) |
+| The gun overheats | the mount's overheat lock | [`steam-jet`](../reference/vfx.md#steam-jet) |
+| *(reserved)* | — | crimson-slash-hit: a later melee or alien ability hit |
+
+plasma-bolt is the first library projectile (kind 0) in the port, so
+`LegacyEffect` now has the projectile parts of the library's lifecycle:
+
+- `set_travel(dir, speed)` is the library's `setDirection(vector, speed)`:
+  it turns the effect and sets it flying. `update` moves it by
+  `velocity × dt` (the real step, as in the library) until it stops.
+- `hit(point, normal)` ends the flight: the effect moves to the contact, its
+  impact draws (`lifecycle-impact`, `lifecycle-contact-glow`) show, and it
+  fades. Other kinds ignore hits, as in the library.
+- A preset's `hide_draws` leaves library draws out by name. The tracer
+  drops the dart's lightning (`projectile-envelope`, `projectile-trails`),
+  which reads as a spell rather than a round, and keeps the hot-orange core,
+  halo and spark trail.
+
+The catalogue flies it across the view and hits it at the end of the loop.
+The event mapping, the tracers drawn from `Projectiles`, and the HUD weapon
+block come with the weapon sim (PR 90).
 
 ## Events from the game
 

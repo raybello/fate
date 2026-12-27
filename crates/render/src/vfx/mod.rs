@@ -339,7 +339,15 @@ pub struct LegacyEffect {
     /// Beam stretch (`uStretch`), 1 unless endpoints are set.
     pub stretch: f32,
     life: LifeUniforms,
+    /// A library projectile (kind 0, FATE-49): it travels until it is
+    /// stopped or hits.
+    projectile: bool,
+    /// Travel velocity, m/s (projectiles; zero until `set_direction`).
+    travel: Vec3,
 }
+
+/// The library's `setDirection` default speed, units/s.
+pub const PROJECTILE_SPEED: f32 = 4.0;
 
 impl LegacyEffect {
     /// A new instance of `preset`, at the origin.
@@ -359,9 +367,26 @@ impl LegacyEffect {
             transform: Mat4::IDENTITY,
             stretch: 1.0,
             life: LifeUniforms::default(),
+            projectile: preset.source.kind == 0,
+            travel: Vec3::ZERO,
         };
         e.sync();
         e
+    }
+
+    /// Whether it has hit (projectiles).
+    pub fn has_hit(&self) -> bool {
+        self.impact
+    }
+
+    /// Points a projectile along `dir` and sets it travelling at `speed`
+    /// (the library's `setDirection(vector, speed)`). Other effects only
+    /// turn.
+    pub fn set_travel(&mut self, dir: Vec3, speed: f32) {
+        self.set_direction(dir);
+        if self.projectile && !matches!(self.phase, Phase::Ending | Phase::Finished) {
+            self.travel = dir.normalize_or(Vec3::X) * speed.max(0.0);
+        }
     }
 
     /// The current phase.
@@ -454,6 +479,11 @@ impl Vfx for LegacyEffect {
         if self.stop_time >= 0.0 {
             self.end_time += visual;
         }
+        // A projectile flies on until it stops (the library moves its group
+        // by the real, not the speed-scaled, step).
+        if self.projectile && self.stop_time < 0.0 && self.travel != Vec3::ZERO {
+            self.transform = Mat4::from_translation(self.travel * dt) * self.transform;
+        }
         self.sync();
     }
 
@@ -461,9 +491,17 @@ impl Vfx for LegacyEffect {
         self.phase == Phase::Finished
     }
 
-    fn hit(&mut self, _point: Vec3, _normal: Vec3) {
-        // The ported set has no projectiles (library kind 0); like the
-        // library, non-projectiles ignore hits.
+    fn hit(&mut self, point: Vec3, _normal: Vec3) {
+        // Like the library: only projectiles (kind 0) hit. The impact draws
+        // show at the contact, and the flight ends.
+        if !self.projectile || matches!(self.phase, Phase::Ending | Phase::Finished) {
+            return;
+        }
+        let (s, r, _) = self.transform.to_scale_rotation_translation();
+        self.transform = Mat4::from_scale_rotation_translation(s, r, point);
+        self.impact = true;
+        self.travel = Vec3::ZERO;
+        self.stop();
     }
 
     fn stop(&mut self) {
@@ -660,6 +698,7 @@ pub const PRESET_FILES: &[(&str, &str)] = presets![
     "ground-fog",
     "impact-frame",
     "meteor-strike",
+    "plasma-bolt",
     "shockwave",
     "smoke-column",
     "smoke-puff",
@@ -929,7 +968,18 @@ impl VfxManager {
 
     /// Per-draw visibility window including draw index for unnamed draws whose
     /// shader fades to zero early in the burst.
-    fn draw_window_at(id: &str, draw: usize, name: &str, t: f32) -> (bool, Option<u32>) {
+    fn draw_window_at(
+        id: &str,
+        draw: usize,
+        name: &str,
+        t: f32,
+        impact: bool,
+    ) -> (bool, Option<u32>) {
+        // A projectile's impact draws show only after it hits (the library's
+        // lifecycle-impact visibility).
+        if name.starts_with("lifecycle-impact") || name == "lifecycle-contact-glow" {
+            return (impact, None);
+        }
         if id == "energy-burst" {
             return match draw {
                 // Core flash fades to zero by t = 0.52 s.
@@ -970,7 +1020,11 @@ impl VfxManager {
                 continue;
             }
             for (k, d) in pe.draws.iter().enumerate() {
-                let (visible, count) = Self::draw_window_at(&l.preset.source.id, k, &d.name, t);
+                if l.preset.hide_draws.iter().any(|h| h == &d.name) {
+                    continue;
+                }
+                let (visible, count) =
+                    Self::draw_window_at(&l.preset.source.id, k, &d.name, t, l.effect.has_hit());
                 if !visible {
                     continue;
                 }
@@ -1126,7 +1180,7 @@ mod tests {
 
     #[test]
     fn every_ported_effect_loads_and_matches_its_shaders() {
-        assert_eq!(ported::PORTED.len(), 13);
+        assert_eq!(ported::PORTED.len(), 14);
         for src in ported::PORTED {
             let e = PortedEffect::load(src).unwrap();
             for (d, g) in e.draws.iter().zip(&e.geometry) {
@@ -1156,7 +1210,7 @@ mod tests {
         on_disk.sort();
         let listed: Vec<String> = PRESET_FILES.iter().map(|p| p.0.to_string()).collect();
         assert_eq!(on_disk, listed);
-        assert_eq!(presets().len(), 14);
+        assert_eq!(presets().len(), 15);
     }
 
     #[test]
@@ -1274,5 +1328,53 @@ mod tests {
         );
         assert_eq!(instances_at(Some(48), 96, 1.0), Some(96));
         assert_eq!(instances_at(Some(48), 96, 0.125), Some(12));
+    }
+
+    #[test]
+    fn a_projectile_flies_until_it_hits_then_shows_its_impact() {
+        let p = preset("plasma-bolt").expect("plasma-bolt preset");
+        assert_eq!(p.source.kind, 0, "a library projectile");
+        let mut e = LegacyEffect::new(p);
+        e.set_travel(Vec3::X, 2.0);
+        for _ in 0..30 {
+            e.update(1.0 / 60.0);
+        }
+        let at = e.transform.w_axis.truncate();
+        assert!((at.x - 1.0).abs() < 1e-4 && at.y.abs() < 1e-6, "{at:?}");
+        // Impact draws stay hidden in flight, show after the hit.
+        let name = "lifecycle-impact";
+        assert!(!VfxManager::draw_window_at("plasma-bolt", 5, name, 0.5, e.has_hit()).0);
+        e.hit(Vec3::new(1.5, 0.2, 0.0), Vec3::NEG_X);
+        assert!(e.has_hit());
+        assert!(VfxManager::draw_window_at("plasma-bolt", 5, name, 0.5, e.has_hit()).0);
+        assert_eq!(e.transform.w_axis.truncate(), Vec3::new(1.5, 0.2, 0.0));
+        // The flight ended: it no longer moves, and it fades out.
+        e.update(1.0 / 60.0);
+        assert_eq!(e.transform.w_axis.truncate(), Vec3::new(1.5, 0.2, 0.0));
+        assert_eq!(e.phase(), Phase::Ending);
+        for _ in 0..120 {
+            e.update(1.0 / 60.0);
+        }
+        assert!(e.finished());
+    }
+
+    #[test]
+    fn effects_that_are_not_projectiles_ignore_travel_and_hits() {
+        let mut e = LegacyEffect::new(preset("energy-burst").unwrap());
+        e.set_travel(Vec3::X, 3.0);
+        e.update(0.5);
+        assert_eq!(e.transform.w_axis.truncate(), Vec3::ZERO);
+        e.hit(Vec3::ONE, Vec3::Y);
+        assert!(!e.has_hit());
+    }
+
+    #[test]
+    fn the_tracer_hides_the_darts_lightning() {
+        let p = preset("plasma-bolt").unwrap();
+        assert!(p.hide_draws.contains(&"projectile-envelope".to_string()));
+        let fx = PortedEffect::load(ported("plasma-bolt").expect("ported")).expect("loads");
+        for h in &p.hide_draws {
+            assert!(fx.draws.iter().any(|d| &d.name == h), "no draw {h}");
+        }
     }
 }

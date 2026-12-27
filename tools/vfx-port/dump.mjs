@@ -11,7 +11,10 @@ const files = {
   'dust-devil':'vortices/dust-devil','astral-gate':'portals/astral-gate','energy-vortex':'vortices/energy-vortex',
   'soul-siphon':'beams/soul-siphon','meteor-strike':'area/meteor-strike','impact-frame':'screen/impact-frame',
   // Mission 1 (FATE-37): the seed's arrival and the valley fog.
-  'astral-convergence':'explosions/astral-convergence','ground-fog':'smoke/ground-fog'};
+  'astral-convergence':'explosions/astral-convergence','ground-fog':'smoke/ground-fog',
+  // FATE-49: machine gun rounds (tracers). crimson-slash-hit is reserved for a
+  // later ability hit.
+  'plasma-bolt':'projectiles/plasma-bolt'};
 function val(v){
   if (v===null||v===undefined) return null;
   if (typeof v==='number'||typeof v==='boolean') return v;
