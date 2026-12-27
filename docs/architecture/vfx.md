@@ -968,11 +968,22 @@ it the CI docs check, when any capture is missing or its hash is stale. The
 library-preview images (`<id>-library.png`) come from the library itself,
 rendered with three.js at the same time and camera as the still.
 
+## Mission 1 additions
+
+Two more library effects are ported the same way for Mission 1 (FATE-37), through `tools/vfx-port` (`dump.mjs` knows their files), with presets in `data/vfx/`:
+
+| Effect | Library | For | Fate colour |
+| --- | --- | --- | --- |
+| `astral-convergence` | Astral Ring Detonation | The seed's impact (`SparkImpact`), in place of the astral-gate and energy-vortex stand-in | `#7fe6ff`, the possession cyan |
+| `ground-fog` | Ground-Hugging Mist | Low mist in the valley and at the crash site (`GroundFog`) | `#9fb4bc`, a cool grey that sits with the dusk light |
+
+The mission's `VfxKind` rows in `data/vfx_events.ron` switch to them when FATE-37 merges.
+
 ## Budgets
 
 | Budget (FATE-105 / FATE-115) | Target | Measured |
 | --- | --- | --- |
-| GPU per instance | ≤ 0.5 ms at 1080p on an M1 | See the [catalogue chart](../reference/vfx.md#gpu-cost). At catalogue framing (Medium preset, full 1920 × 1080 resolution on a shared M1 Pro), all 12 effects are at or under 0.5 ms (0.00 ms to 0.45 ms median). |
+| GPU per instance | ≤ 0.5 ms at 1080p on an M1 | See the [catalogue chart](../reference/vfx.md#gpu-cost). At catalogue framing (Medium preset, full 1920 × 1080 resolution on a shared M1 Pro), all 14 effects are at or under 0.5 ms (0.00 ms to 0.45 ms median). astral-convergence and ground-fog, ported later for Mission 1, measure 0.03 ms (p95 0.10 ms) and 0.19 ms. |
 | Particle memory | bounded by pool size | at most 8 instances per effect, each with fixed seed buffers |
 | wasm size increase | ≤ 1 MB gzip | +0.64 MB gzip: 3.40 MB before, 4.04 MB after (`wasm-release`, no wasm-opt). The effect geometry is 354 KB gzip of that. |
 
@@ -988,7 +999,7 @@ paths working:
   was benchmarked and rejected: on Apple Silicon TBDR, storing the 4× MSAA
   scene depth buffer for downsampling and compositing back onto HDR added more
   memory-bandwidth overhead than it saved, while softening thin lightning arcs
-  and cel-shaded outlines. All 12 effects stay at full native scene resolution.
+  and cel-shaded outlines. All 14 effects stay at full native scene resolution.
 - **Shader simplification and overdraw reduction.** Removed dead overwritten
   computations (including unused `fwidth` calls that forced helper-lane
   execution), hoisted repeated trigonometry, replaced `sin`-based 2D hashes
@@ -1057,6 +1068,6 @@ into the scene. No console errors appeared on either backend.
     - fire-explosion's parts follow the library's time windows.
 - `fate-render` `vfx::meteor`: the hand port matches the library's own `seek(t)` at six times (world matrices, instance matrices, visibility, scene darkening); the recolour turns fire cyan and leaves smoke; the textures draw rings and cracks.
 - `fate-render` `vfx::impact`: the default sequence runs 400 ms through the library's poses; the three passes share one uniform layout.
-- `fate-render` `shader_tests`: every ported shader (all 12 effects and the impact passes) validates and translates to GLSL ES 3.00 for WebGL2.
+- `fate-render` `shader_tests`: every ported shader (all 14 effects and the impact passes) validates and translates to GLSL ES 3.00 for WebGL2.
 - `fate-core` `vfx`: clients drain events, and headless runs stay bounded. `visual`: every preset and the event table parse.
 - `fate-tools` `vfx_gen`: hashes follow the preset and shaders, and every capture is present and fresh.

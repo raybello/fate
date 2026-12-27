@@ -121,6 +121,10 @@ pub struct MenuData {
     pub credits: Vec<(String, String, String)>,
     /// A save exists (the title shows Continue).
     pub can_continue: bool,
+    /// The title's wordmark (`assets/ui/logo_fate.png`), once registered.
+    pub logo: Option<egui::TextureId>,
+    /// The title's backdrop (`assets/ui/title_bg.png`), once registered.
+    pub backdrop: Option<egui::TextureId>,
 }
 
 /// Menu state between frames.
@@ -521,12 +525,35 @@ impl MenuState {
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("fate-menu"));
         let p = ctx.layer_painter(layer);
         let is_title = self.screen() == Some(Screen::Title);
+        let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+        let backdrop = data.backdrop.filter(|_| is_title);
+        if let Some(tex) = backdrop {
+            // The backdrop covers the screen (cropped to keep its aspect);
+            // its dark left third sits under the menu column.
+            let aspect = 16.0 / 9.0;
+            let (w, h) = (screen.width(), screen.height());
+            let size = if w / h > aspect {
+                vec2(w, w / aspect)
+            } else {
+                vec2(h * aspect, h)
+            };
+            p.image(
+                tex,
+                Rect::from_center_size(screen.center(), size),
+                uv,
+                egui::Color32::WHITE,
+            );
+        }
         p.rect_filled(
             screen,
             0.0,
             Theme::fade(
                 egui::Color32::from_rgb(4, 7, 11),
-                if is_title { 0.92 } else { 0.72 },
+                match (is_title, backdrop.is_some()) {
+                    (true, true) => 0.25,
+                    (true, false) => 0.92,
+                    _ => 0.72,
+                },
             ),
         );
         let m = t.px(t.file.margin * 2.5);
@@ -554,15 +581,30 @@ impl MenuState {
         );
         let mut y = screen.top() + m;
         if is_title {
-            // Placeholder wordmark until assets/ui/logo_fate.png lands.
-            p.text(
-                pos2(screen.left() + m, y),
-                Align2::LEFT_TOP,
-                "FATE",
-                egui::FontId::new(t.px(96.0), egui::FontFamily::Name("semibold".into())),
-                t.text,
-            );
-            y += t.px(120.0);
+            match data.logo {
+                // The wordmark from the image worker (4:1).
+                Some(tex) => {
+                    let w = t.px(440.0).min(w);
+                    p.image(
+                        tex,
+                        Rect::from_min_size(pos2(screen.left() + m, y), vec2(w, w / 4.0)),
+                        uv,
+                        egui::Color32::WHITE,
+                    );
+                    y += w / 4.0 + t.px(10.0);
+                }
+                // A text wordmark until it is delivered.
+                None => {
+                    p.text(
+                        pos2(screen.left() + m, y),
+                        Align2::LEFT_TOP,
+                        "FATE",
+                        egui::FontId::new(t.px(96.0), egui::FontFamily::Name("semibold".into())),
+                        t.text,
+                    );
+                    y += t.px(120.0);
+                }
+            }
             p.line_segment(
                 [
                     pos2(screen.left() + m, y),
@@ -901,6 +943,8 @@ pub fn demo_data() -> MenuData {
             ),
         ],
         can_continue: true,
+        logo: None,
+        backdrop: None,
     }
 }
 

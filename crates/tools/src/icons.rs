@@ -60,6 +60,129 @@ pub struct IconsFile {
     pub kinds: Vec<KindDef>,
     /// Every icon the UI asks for.
     pub icons: Vec<IconDef>,
+    /// Full images for the UI (the title's logo and backdrop).
+    #[serde(default)]
+    pub ui: Vec<UiImageDef>,
+}
+
+/// How a delivered UI image becomes an asset.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+pub enum Keying {
+    /// Coloured art on black (the logo): alpha is the brightest channel,
+    /// and the colour is un-premultiplied, so tints such as the cyan
+    /// fracture survive (a luminance alpha would wash them out).
+    MaxChannel,
+    /// A picture (the title backdrop): no transparency, only resized.
+    Opaque,
+}
+
+/// One full UI image.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiImageDef {
+    /// Id: the delivered file's stem and `assets/ui/<id>.png`.
+    pub id: String,
+    /// Imported size, pixels (the aspect is kept and the image centred).
+    pub size: (u32, u32),
+    /// How it is keyed.
+    pub key: Keying,
+    /// Where the UI shows it.
+    pub usage: String,
+}
+
+/// `assets/ui/<id>.png` for a UI image.
+pub fn ui_path(id: &str) -> String {
+    format!("assets/ui/{id}.png")
+}
+
+/// Resizes an RGBA image by area averaging, in premultiplied alpha.
+fn resize_rgba(img: &Image, w: u32, h: u32) -> Image {
+    let n = (img.width * img.height) as usize;
+    let mut planes: Vec<Vec<f32>> = vec![vec![0.0; n]; 4];
+    for (i, p) in img.rgba.as_chunks::<4>().0.iter().enumerate() {
+        let a = f32::from(p[3]) / 255.0;
+        for c in 0..3 {
+            planes[c][i] = f32::from(p[c]) / 255.0 * a;
+        }
+        planes[3][i] = a;
+    }
+    let small: Vec<Vec<f32>> = planes
+        .iter()
+        .map(|pl| resize_area(pl, img.width, img.height, w, h))
+        .collect();
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for i in 0..(w * h) as usize {
+        let a = small[3][i];
+        for pl in small.iter().take(3) {
+            let c = if a > 0.0 { pl[i] / a } else { 0.0 };
+            rgba.push((c * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+        rgba.push((a * 255.0).round().clamp(0.0, 255.0) as u8);
+    }
+    Image {
+        width: w,
+        height: h,
+        rgba,
+    }
+}
+
+/// Turns a delivered UI image into its asset of `size`.
+pub fn import_ui_image(src: &Image, size: (u32, u32), key: Keying) -> Image {
+    let keyed = match key {
+        Keying::Opaque => Image {
+            rgba: src
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[1], p[2], 255])
+                .collect(),
+            ..src.clone()
+        },
+        Keying::MaxChannel => Image {
+            rgba: src
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| {
+                    // On black, a pixel is its colour times its coverage:
+                    // the brightest channel is the coverage, and dividing by
+                    // it gives the colour back. Near-black noise keys out.
+                    let m = f32::from(p[0].max(p[1]).max(p[2])) / 255.0;
+                    let a = ((m - 0.03) / 0.94).clamp(0.0, 1.0);
+                    let un = |c: u8| {
+                        if m > 0.0 {
+                            (f32::from(c) / 255.0 / m * 255.0).round().clamp(0.0, 255.0) as u8
+                        } else {
+                            0
+                        }
+                    };
+                    [un(p[0]), un(p[1]), un(p[2]), (a * 255.0).round() as u8]
+                })
+                .collect(),
+            ..src.clone()
+        },
+    };
+    let (fw, fh) = fit(src.width, src.height, size.0, size.1);
+    let small = resize_rgba(&keyed, fw, fh);
+    if (fw, fh) == size {
+        return small;
+    }
+    // Centre in the target, transparent (or black, for opaque) around it.
+    let mut out = Image {
+        width: size.0,
+        height: size.1,
+        rgba: [0, 0, 0, if key == Keying::Opaque { 255 } else { 0 }]
+            .repeat((size.0 * size.1) as usize),
+    };
+    let (ox, oy) = ((size.0 - fw) / 2, (size.1 - fh) / 2);
+    for y in 0..fh {
+        let s = (y * fw * 4) as usize;
+        let d = (((y + oy) * size.0 + ox) * 4) as usize;
+        out.rgba[d..d + (fw * 4) as usize].copy_from_slice(&small.rgba[s..s + (fw * 4) as usize]);
+    }
+    out
 }
 
 impl IconsFile {
@@ -292,6 +415,25 @@ pub fn import(root: &Path, src: &Path) -> Result<ImportReport, String> {
         }
         rep.imported.push(icon.id.clone());
     }
+    for ui in &file.ui {
+        let from = src.join(format!("{}.png", ui.id));
+        let Ok(bytes) = std::fs::read(&from) else {
+            rep.missing.push(ui.id.clone());
+            continue;
+        };
+        let img = decode_png(&bytes).map_err(|e| format!("{}: {e}", from.display()))?;
+        let dest = root.join(ui_path(&ui.id));
+        std::fs::create_dir_all(dest.parent().expect("has a folder")).map_err(|e| e.to_string())?;
+        std::fs::write(&dest, encode_png(&import_ui_image(&img, ui.size, ui.key)))
+            .map_err(|e| format!("{}: {e}", dest.display()))?;
+        match std::fs::read_to_string(src.join(format!("{}.prompt.md", ui.id))) {
+            Ok(text) => {
+                std::fs::write(dest.with_extension("prompt.md"), text).map_err(|e| e.to_string())?
+            }
+            Err(_) => rep.no_prompt.push(ui.id.clone()),
+        }
+        rep.imported.push(ui.id.clone());
+    }
     let mut entries: Vec<PathBuf> = std::fs::read_dir(src)
         .map_err(|e| format!("{}: {e}", src.display()))?
         .filter_map(|e| e.ok().map(|e| e.path()))
@@ -303,6 +445,7 @@ pub fn import(root: &Path, src: &Path) -> Result<ImportReport, String> {
         };
         if let Some(id) = name.strip_suffix(".png")
             && !file.icons.iter().any(|i| i.id == id)
+            && !file.ui.iter().any(|u| u.id == id)
         {
             rep.unknown.push(id.to_string());
         }
@@ -316,9 +459,16 @@ pub fn import(root: &Path, src: &Path) -> Result<ImportReport, String> {
 fn update_credits(root: &Path, file: &IconsFile) -> Result<(), String> {
     let path = root.join("assets/CREDITS.md");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let ui_rows: Vec<String> = file
+        .ui
+        .iter()
+        .map(|u| format!("| `{}` |", ui_path(&u.id)))
+        .collect();
     let mut lines: Vec<String> = text
         .lines()
-        .filter(|l| !l.starts_with("| `assets/icons/"))
+        .filter(|l| {
+            !l.starts_with("| `assets/icons/") && !ui_rows.iter().any(|r| l.starts_with(r.as_str()))
+        })
         .map(str::to_string)
         .collect();
     let rows: Vec<String> = file
@@ -344,6 +494,26 @@ fn update_credits(root: &Path, file: &IconsFile) -> Result<(), String> {
             })
         })
         .collect();
+    let mut rows = rows;
+    for u in file
+        .ui
+        .iter()
+        .filter(|u| root.join(ui_path(&u.id)).exists())
+    {
+        rows.push(format!(
+            "| `{}` | Fate UI image: {} | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompt in `assets/ui/{}.prompt.md` | 2026-12-26 | cleared | {}, imported at {}×{} by `fate-tools icon-import` ({}). |",
+            ui_path(&u.id),
+            u.id,
+            u.id,
+            u.usage,
+            u.size.0,
+            u.size.1,
+            match u.key {
+                Keying::MaxChannel => "keyed: alpha from the brightest channel",
+                Keying::Opaque => "not keyed",
+            }
+        ));
+    }
     // After the last row of the first table under "## Assets".
     let start = lines
         .iter()
@@ -550,6 +720,27 @@ pub fn sheets(root: &Path) -> Result<Vec<(String, Vec<u8>)>, DocsGenError> {
         })
         .collect::<Result<Vec<_>, DocsGenError>>()?;
     out.push((GRAIN.to_string(), encode_png(&panel_grain())));
+    // A thumbnail of each delivered UI image, on the panel colour.
+    for u in &file.ui {
+        let Ok(bytes) = std::fs::read(root.join(ui_path(&u.id))) else {
+            continue;
+        };
+        let img = decode_png(&bytes).map_err(|message| DocsGenError::Data {
+            path: root.join(ui_path(&u.id)),
+            message,
+        })?;
+        let (w, h) = fit(img.width, img.height, 640, 360);
+        let small = resize_rgba(&img, w, h);
+        let mut thumb = Image {
+            width: w,
+            height: h,
+            rgba: TILE_BG.repeat((w * h) as usize),
+        };
+        for (i, p) in small.rgba.as_chunks::<4>().0.iter().enumerate() {
+            blend(&mut thumb, i as u32 % w, i as u32 / w, *p);
+        }
+        out.push((format!("{SHEETS}/ui-{}.png", u.id), encode_png(&thumb)));
+    }
     Ok(out)
 }
 
@@ -604,6 +795,31 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         }
         md.push('\n');
     }
+    if !file.ui.is_empty() {
+        let _ = writeln!(md, "### UI images\n");
+        let _ = writeln!(
+            md,
+            "| Id | Status | Size | Used by | Preview |\n| --- | --- | --- | --- | --- |"
+        );
+        for u in &file.ui {
+            let ok = root.join(ui_path(&u.id)).exists();
+            let preview = if ok {
+                format!("![{}](../assets/icons/ui-{}.png)", u.id, u.id)
+            } else {
+                "–".to_string()
+            };
+            let _ = writeln!(
+                md,
+                "| `{}` | {} | {} × {} | {} | {preview} |",
+                u.id,
+                if ok { "delivered" } else { "placeholder" },
+                u.size.0,
+                u.size.1,
+                u.usage
+            );
+        }
+        md.push('\n');
+    }
     let mut rs = String::new();
     let _ = writeln!(
         rs,
@@ -618,17 +834,28 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         rs,
         "/// `(id, png)` for every delivered icon, in `{DATA}` order."
     );
-    if delivered == 0 {
+    // Icons by id, then UI images as `ui.<id>`.
+    let mut entries: Vec<(String, String)> = file
+        .icons
+        .iter()
+        .filter(|i| have(&i.id))
+        .map(|i| (i.id.clone(), asset_path(&i.id)))
+        .collect();
+    entries.extend(
+        file.ui
+            .iter()
+            .filter(|u| root.join(ui_path(&u.id)).exists())
+            .map(|u| (format!("ui.{}", u.id), ui_path(&u.id))),
+    );
+    if entries.is_empty() {
         let _ = writeln!(rs, "pub const ALL: &[(&str, &[u8])] = &[];");
     } else {
         let _ = writeln!(rs, "pub const ALL: &[(&str, &[u8])] = &[");
-        for icon in file.icons.iter().filter(|i| have(&i.id)) {
+        for (id, path) in &entries {
             let _ = writeln!(
                 rs,
                 // The layout rustfmt gives, so `cargo fmt` leaves it alone.
-                "    (\n        \"{}\",\n        include_bytes!(\"../../../{}\"),\n    ),",
-                icon.id,
-                asset_path(&icon.id)
+                "    (\n        \"{id}\",\n        include_bytes!(\"../../../{path}\"),\n    ),"
             );
         }
         let _ = writeln!(rs, "];");
@@ -657,6 +884,7 @@ mod tests {
     fn the_icon_list_parses_with_a_kind_for_every_id() {
         let f = load(&root()).expect("parses");
         assert_eq!(f.icons.len(), 47);
+        assert_eq!(f.ui.len(), 2);
         assert_eq!(
             f.kind("weapon.autocannon").map(|k| k.size),
             Some((256, 128))
@@ -758,6 +986,29 @@ mod tests {
             / g.height as f32;
         assert!(seam < inner * 1.5, "seam {seam} vs neighbours {inner}");
         assert_eq!(encode_png(&g), encode_png(&panel_grain()), "deterministic");
+    }
+
+    #[test]
+    fn the_logo_keying_keeps_its_cyan() {
+        // Full and half-covered cyan, and black, on a 3×1 image.
+        let img = Image {
+            width: 3,
+            height: 1,
+            rgba: vec![63, 230, 255, 255, 32, 115, 128, 255, 0, 0, 0, 255],
+        };
+        let out = import_ui_image(&img, (3, 1), Keying::MaxChannel);
+        let px = |i: usize| &out.rgba[i * 4..i * 4 + 4];
+        assert_eq!(px(0), &[63, 230, 255, 255]);
+        let half = px(1);
+        assert!((i32::from(half[3]) - 128).abs() <= 6, "{half:?}");
+        assert!(
+            (i32::from(half[1]) - 230).abs() <= 3 && half[2] == 255,
+            "{half:?}"
+        );
+        assert_eq!(px(2)[3], 0);
+        // Opaque stays opaque.
+        let o = import_ui_image(&img, (3, 1), Keying::Opaque);
+        assert!(o.rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
     }
 
     #[test]

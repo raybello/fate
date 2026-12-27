@@ -6,6 +6,21 @@ use super::PortedSource;
 /// Every ported effect, by library id.
 pub const PORTED: &[PortedSource] = &[
     PortedSource {
+        id: "astral-convergence",
+        draws: include_str!("astral-convergence/draws.json"),
+        geometry: include_bytes!("../../../../../assets/vfx/astral-convergence.vfxgeo"),
+        shaders: &[
+            (
+                include_str!("astral-convergence/0.vert.wgsl"),
+                include_str!("astral-convergence/0.frag.wgsl"),
+            ),
+            (
+                include_str!("astral-convergence/1.vert.wgsl"),
+                include_str!("astral-convergence/1.frag.wgsl"),
+            ),
+        ],
+    },
+    PortedSource {
         id: "astral-gate",
         draws: include_str!("astral-gate/draws.json"),
         geometry: include_bytes!("../../../../../assets/vfx/astral-gate.vfxgeo"),
@@ -135,6 +150,15 @@ pub const PORTED: &[PortedSource] = &[
                 include_str!("fire-explosion/4.frag.wgsl"),
             ),
         ],
+    },
+    PortedSource {
+        id: "ground-fog",
+        draws: include_str!("ground-fog/draws.json"),
+        geometry: include_bytes!("../../../../../assets/vfx/ground-fog.vfxgeo"),
+        shaders: &[(
+            include_str!("ground-fog/0.vert.wgsl"),
+            include_str!("ground-fog/0.frag.wgsl"),
+        )],
     },
     PortedSource {
         id: "meteor-strike",

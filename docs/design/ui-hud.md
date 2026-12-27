@@ -13,7 +13,6 @@ Each screen below lists the conventions it uses. How it is built: [ui architectu
     - The HUD carries a full combat layer (radar, weapons, abilities, super, boss bar, hit numbers, feed) beyond §18's driving list, by the lead's FATE-38 scope. Its values are representative until the combat items land; the driving values (speed, gear, rpm, charge, heat, part health) are live.
     - The damage silhouette is the real vehicle seen from above, rendered from `pickup.glb` in Blender, not a drawn outline.
     - The workbench menu shows representative data. The inventory and the garage are one full screen since FATE-111: see [Inventory and garage](ui-inventory.md).
-    - The title shows a text wordmark until the image worker delivers `logo_fate` and `title_bg`.
 
 ## HUD
 
@@ -88,7 +87,7 @@ Everything works with a mouse, a keyboard or a gamepad alone.
 
 | Screen | Conventions it uses |
 | --- | --- |
-| Title | Wordmark over the live scene, vertical list (Continue, Settings, Credits, Quit) |
+| Title | The Fate wordmark (`logo_fate`, cyan fracture kept) over the generated backdrop of the ruined town (`title_bg`), its dark left third under the vertical list (Continue, Settings, Credits, Quit) |
 | Pause | Dims the game; Resume first; quick routes to the [inventory and garage screen](ui-inventory.md) |
 | Settings | Tabs as the first rows (Graphics, Audio, Controls); sliders adjust with ← →; rebinding asks "press a key"; Esc cancels |
 | Workbench | Recipe rows with have/need counts; missing inputs flagged |

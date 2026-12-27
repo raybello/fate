@@ -1,0 +1,10 @@
+{
+  "cycle_s": 3.4,
+  "gif_fps": 20,
+  "gif_frames": 68,
+  "gpu_method": "throughput",
+  "gpu_ms_median": 0.0,
+  "gpu_ms_p95": 0.016,
+  "id": "astral-convergence",
+  "source_hash": "8a0df81b7eba2b5b"
+}

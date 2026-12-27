@@ -1,0 +1,375 @@
+{
+  "draws": [
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColor": {
+          "color": [
+            0.5332764040016892,
+            0.4793201830913402,
+            1
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 1.53,
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uOpening": 0,
+        "uPanelCount": 0,
+        "uQuantity": 10,
+        "uRetire": 0,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
+      "defines": {
+        "KIND": 3,
+        "SPELL": 10,
+        "TOON": 0,
+        "VARIANT": 7
+      },
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 0,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 2,
+          "location": 2,
+          "name": "uv"
+        },
+        {
+          "components": 1,
+          "location": 3,
+          "name": "aPart"
+        },
+        {
+          "components": 1,
+          "location": 4,
+          "name": "aPhase"
+        },
+        {
+          "components": 1,
+          "location": 5,
+          "name": "aUnit"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "school-body",
+      "render_order": 2,
+      "side": 2,
+      "textures": [],
+      "transparent": true,
+      "uniform_block_size": 352,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "normalMatrix",
+          "offset": 128,
+          "size": 48,
+          "type": "mat3"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 176,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColor",
+          "offset": 240,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDetail",
+          "offset": 252,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uOpening",
+          "offset": 256,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uQuantity",
+          "offset": 260,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uRetire",
+          "offset": 264,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uSize",
+          "offset": 268,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uStopTime",
+          "offset": 272,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uStretch",
+          "offset": 276,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 280,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "viewMatrix",
+          "offset": 288,
+          "size": 64,
+          "type": "mat4"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uColor": {
+          "color": [
+            0.5332764040016892,
+            0.4793201830913402,
+            1
+          ]
+        },
+        "uCrackBloom": 1,
+        "uCrackBloomSpread": 1,
+        "uDensity": 0.5,
+        "uDetail": 1,
+        "uEmitterTime": 0,
+        "uEndDuration": 1.53,
+        "uImpact": 0,
+        "uImpactAge": 0,
+        "uImpactProgress": 0,
+        "uLifeEnd": 0,
+        "uLifeOrigin": 1,
+        "uLifeStage": 0,
+        "uLifeStart": 0,
+        "uPanelCount": 0,
+        "uQuantity": 10,
+        "uSize": 1,
+        "uSpread": 1,
+        "uSpriteChains": 0,
+        "uStopTime": -1,
+        "uStretch": 1,
+        "uTextureDensity": 1,
+        "uTime": 0
+      },
+      "defines": {
+        "KIND": 3,
+        "SPELL": 10,
+        "TOON": 0,
+        "VARIANT": 7
+      },
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 1,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        },
+        {
+          "components": 4,
+          "location": 2,
+          "name": "seed"
+        }
+      ],
+      "instance_count": 256,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "school-particles",
+      "render_order": 3,
+      "side": 2,
+      "textures": [],
+      "transparent": true,
+      "uniform_block_size": 176,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uColor",
+          "offset": 128,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uDetail",
+          "offset": 140,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeEnd",
+          "offset": 144,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLifeStart",
+          "offset": 148,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uQuantity",
+          "offset": 152,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uSize",
+          "offset": 156,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uStopTime",
+          "offset": 160,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uStretch",
+          "offset": 164,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 168,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    }
+  ],
+  "id": "astral-convergence"
+}
