@@ -793,8 +793,24 @@ fn settings_tabs() -> Vec<Row> {
 
 /// The credits rows `(title, author, licence)` from the asset table of
 /// `assets/CREDITS.md` (FATE-96's format), with Markdown links reduced to
-/// their text.
+/// their text. In the author cell a parenthesised profile link, as in
+/// `Randonavt ([sketchfab.com/Randonavt](…))`, is dropped, so every author's
+/// name fits the row (FATE-116).
 pub fn credits_from_markdown(md: &str) -> Vec<(String, String, String)> {
+    // `name ([text](url))` → `name`.
+    fn names(cell: &str) -> String {
+        let mut out = String::new();
+        let mut rest = cell;
+        while let Some(open) = rest.find(" ([") {
+            let Some(close) = rest[open..].find("))") else {
+                break;
+            };
+            out.push_str(&rest[..open]);
+            rest = &rest[open + close + 2..];
+        }
+        out.push_str(rest);
+        out
+    }
     fn plain(cell: &str) -> String {
         let mut out = String::new();
         let mut rest = cell.trim();
@@ -834,7 +850,7 @@ pub fn credits_from_markdown(md: &str) -> Vec<(String, String, String)> {
             (cells.len() >= 4).then(|| {
                 (
                     short(&plain(cells[1]), 48),
-                    short(&plain(cells[2]), 40),
+                    short(&plain(&names(cells[2])), 48),
                     plain(cells[3]),
                 )
             })
@@ -985,6 +1001,17 @@ mod tests {
             rows.iter()
                 .all(|(t, a, _)| !t.contains("](") && !a.contains("]("))
         );
+        // Every author shows in full: the crane's row names both the crane's
+        // and the magnet's author.
+        assert!(rows.iter().all(|(_, a, _)| !a.ends_with('…')), "{rows:?}");
+        assert!(
+            rows.iter()
+                .any(|(t, a, l)| t.starts_with("K-51 mobile crane")
+                    && a == "Randonavt (crane); C.U.V (magnet)"
+                    && l == "CC-BY-4.0"),
+            "{rows:?}"
+        );
+        assert!(rows.iter().any(|(_, a, _)| a == "Leafia dev"));
     }
 
     #[test]
