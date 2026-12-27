@@ -129,6 +129,7 @@ nav:
       - audio: architecture/audio.md
       - Clients: architecture/clients.md
       - Servers: architecture/servers.md
+      - Persistence: architecture/persistence.md
       - tools: architecture/tools.md
   - Reference:
       - reference/README.md
@@ -171,6 +172,8 @@ nav:
       - 0003 Web threads and SIMD: adr/0003-web-threads.md
       - 0004 Large-world precision: adr/0004-large-world-precision.md
       - 0005 Impact solver boost: adr/0005-impact-solver-boost.md
+      - 0010 SpacetimeDB hosting: adr/0010-spacetimedb-hosting.md
+      - 0010 Vendor question: adr/0010-vendor-question.md
   - Guides:
       - Building: guides/building.md
       - Running: guides/running.md
