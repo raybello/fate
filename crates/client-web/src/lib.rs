@@ -26,7 +26,7 @@ pub mod demo;
 #[cfg(target_arch = "wasm32")]
 mod bench;
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
-mod idb;
+pub mod idb;
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
 mod web_audio;
 

@@ -420,6 +420,8 @@ At the cap, samples and meshes take \(3000 \times (70 + 56)\) KB = 369 MB, and 2
 
 ## Saves
 
+Solo world saves (FATE-47) are on their own page, [World persistence](world-persistence.md): per-chunk edit logs of 16-byte records, compacted into these snapshots.
+
 `serial::encode` writes one chunk as a record for Phase 2 saves:
 
 ```text
@@ -459,6 +461,7 @@ Generation and edits use only `+ − × ÷`, `floor` and `sqrt`, all exact in IE
 | `world_data.rs` | `WorldData` (`apply`, `sample`, `mined_yield`, `load`, `evict`), `ChunkSource`, `ChunkEvent` |
 | `residency.rs` | `Residency`, `ResidencyConfig` |
 | `serial.rs` | chunk records |
+| `persist.rs` | world saves: edit records, `WorldStore`, the memory and file stores, journal and loading (FATE-47) |
 | `source.rs` | `FlatSource`, `LayeredFlatSource`, `TestTerrain`: simple sources for tests |
 | `worldgen.rs` | `Generator`, `WorldgenParams`, `PrefabPlacement`, `Biome` |
 | `noise.rs` | hand-rolled 2D gradient noise, fBm, ridged fBm, 3D value noise |
