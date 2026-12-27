@@ -48,9 +48,32 @@ struct Loop {
     frames: u64,
     /// Sound (FATE-39).
     audio: crate::web_audio::WebAudio,
-    /// The save store is still opening: the scene does not step yet.
-    save_pending: bool,
+    /// The save store (IndexedDB): while it opens the scene does not step,
+    /// so a saved checkpoint resumes before play.
+    save: SaveState,
+    /// When the store started opening, ms since navigation.
+    save_wait_from: f64,
 }
+
+/// Where the save store is.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum SaveState {
+    /// Opening; the scene waits (at most [`SAVE_WAIT_MS`]).
+    Pending,
+    /// Attached, or the scene keeps no saves.
+    Ready,
+    /// IndexedDB failed or did not open in time (private mode, storage
+    /// blocked): the game plays without saves.
+    Unavailable,
+}
+
+/// How long the scene waits for the save store before playing without it,
+/// ms. A first-visit open is usually well under a second.
+const SAVE_WAIT_MS: f64 = 3000.0;
+
+/// The notice when saves are off.
+const SAVES_OFF: &str =
+    "Saves are unavailable in this browser (storage blocked); playing without saves.";
 
 /// Starts the client on the canvas with id `canvas_id`. Resolves once the
 /// renderer is up and the frame loop is running; the canvas then carries
@@ -165,26 +188,52 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         frame_log: std::collections::VecDeque::new(),
         frames: 0,
         audio,
-        save_pending: save_slot.is_some(),
+        save: if save_slot.is_some() {
+            SaveState::Pending
+        } else {
+            SaveState::Ready
+        },
+        save_wait_from: now(),
     }));
     listen(&window, &document, &canvas, &state)?;
     if let Some(slot) = save_slot {
         let (state, canvas) = (state.clone(), canvas.clone());
+        let saves_off = opts.saves_off;
         wasm_bindgen_futures::spawn_local(async move {
-            let opened = crate::idb::IdbStore::open(&slot).await;
+            let opened = if saves_off {
+                Err(JsValue::from_str("saves=off"))
+            } else {
+                crate::idb::IdbStore::open(&slot).await
+            };
             let mut s = state.borrow_mut();
+            // Too late: the scene already started without saves.
+            if s.save != SaveState::Pending {
+                return;
+            }
             let found = match opened {
-                Ok(store) => s.demo.attach_save(Box::new(store)).unwrap_or_else(|e| {
-                    web_sys::console::warn_1(&e.into());
-                    false
-                }),
+                Ok(store) => match s.demo.attach_save(Box::new(store)) {
+                    Ok(found) => Some(found),
+                    Err(e) => {
+                        web_sys::console::warn_1(&e.into());
+                        None
+                    }
+                },
                 Err(e) => {
                     web_sys::console::warn_1(&e);
-                    false
+                    None
                 }
             };
-            s.save_pending = false;
-            let _ = canvas.set_attribute("data-save", if found { "loaded" } else { "new" });
+            match found {
+                Some(found) => {
+                    s.save = SaveState::Ready;
+                    let _ = canvas.set_attribute("data-save", if found { "loaded" } else { "new" });
+                }
+                None => {
+                    s.save = SaveState::Unavailable;
+                    s.ui.notice(SAVES_OFF);
+                    let _ = canvas.set_attribute("data-save", "unavailable");
+                }
+            }
             let t = web_sys::window()
                 .and_then(|w| w.performance())
                 .map_or(0.0, |p| p.now());
@@ -211,6 +260,11 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
 
 /// Frames kept in `data-frame-log`.
 const FRAME_LOG: usize = 3600;
+
+/// Milliseconds since navigation.
+fn now_since_nav(win: &web_sys::Window) -> f64 {
+    win.performance().map_or(0.0, |p| p.now())
+}
 
 /// One frame: input, the demo, the UI, present.
 fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loop, now_ms: f64) {
@@ -247,7 +301,13 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     {
         let _ = canvas.set_attribute("data-audio", if running { "running" } else { "waiting" });
     }
-    s.demo.paused = (s.demo.playing() && s.ui.menu.is_open()) || s.save_pending;
+    // A store that has not opened in time: play without saves.
+    if s.save == SaveState::Pending && now_since_nav(win) - s.save_wait_from > SAVE_WAIT_MS {
+        s.save = SaveState::Unavailable;
+        s.ui.notice(SAVES_OFF);
+        let _ = canvas.set_attribute("data-save", "unavailable");
+    }
+    s.demo.paused = (s.demo.playing() && s.ui.menu.is_open()) || s.save == SaveState::Pending;
     let mut f = s.demo.frame(&mut s.renderer, dt, &s.status);
     let req = s.ui.end(&mut s.renderer, &mut f, &mut s.demo);
     // The lock needs a click to take (see `mousedown`); a menu gives it back.

@@ -332,6 +332,16 @@ start at once; the store opens in a background task and attaches when it
 resolves, and until then the scene does not step (the same pause the title
 menu uses), so a saved Mission 1 checkpoint still resumes before play.
 
+**Without IndexedDB.** If the open fails (private mode, storage blocked) or
+has not finished after 3 s (`SAVE_WAIT_MS`), the scene starts and plays
+without saves, `data-save` reads `unavailable`, and a one-line notice says
+so: "Saves are unavailable in this browser (storage blocked); playing
+without saves." A store that opens after the 3 s is dropped, so a late
+checkpoint cannot jump the game mid-play. `?saves=off` takes the same path,
+for testing it.
+
+![The notice when saves are unavailable (`?saves=off`), below the intro's letterbox](../assets/img/fate-37-startup/saves-off.jpg)
+
 $$
 t_{\text{ui}} - t_{\text{scene}} = t_{\text{audio}} + t_{\text{GameUi}} \quad\text{(was } {} + t_{\text{IndexedDB}}\text{)}
 $$

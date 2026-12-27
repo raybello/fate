@@ -76,8 +76,11 @@ pub fn draw_toast(ctx: &egui::Context, t: &Theme, msg: &str, alpha: f32) {
     );
     let p = ctx.layer_painter(layer);
     let galley = p.layout_no_wrap(msg.to_string(), t.body(), t.text);
+    // Below the cutscene letterbox's top bar (about 11 % of the height), so
+    // a notice shown during the intro is not covered.
+    let y = (screen.top() + t.px(120.0)).max(screen.top() + screen.height() * 0.12 + t.px(28.0));
     let r = Rect::from_center_size(
-        pos2(screen.center().x, screen.top() + t.px(120.0)),
+        pos2(screen.center().x, y),
         galley.size() + vec2(t.px(32.0), t.px(16.0)),
     );
     p.rect_filled(
