@@ -1,11 +1,12 @@
-// The old forklift (FATE-36): 20 s of control, then 30 s before any machine
-// can be possessed again. Drive with throttle and steer; lift and lower the
-// forks. Speeds are tunable.
+// The old forklift (FATE-36): a tool since the FATE-37 playtest. Control
+// lasts until the alien jumps back (duration 0 = no limit), and there is no
+// cooldown, so it can be swapped into and out of freely within range. Drive
+// with throttle and steer; lift and lower the forks. Speeds are tunable.
 (
     version: 1,
     id: "possess.forklift",
     kind: Machine,
     verbs: [Drive, Lift, Lower],
-    duration_s: 20.0,
-    cooldown_s: 30.0,
+    duration_s: 0.0,
+    cooldown_s: 0.0,
 )

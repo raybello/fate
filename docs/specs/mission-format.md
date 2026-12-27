@@ -28,15 +28,27 @@ the fixed step, so a mission replays exactly and its golden replay
       skips a cutscene (0.6 s).
     - **Possession is gated.** It works from the Possession beat on, and the
       `possession` unlock keeps it on afterwards.
-    - **Wreck rule.** A wheel off, or the vehicle on its roof or side for 4 s,
-      respawns the player at the last checkpoint. Phase 1 has no damage-based
-      wreck state yet (FATE-31).
+    - **Wreck and stuck rules.** The player respawns at the last checkpoint,
+      with the parts they had fitted, in any of these cases:
+        - a wheel comes off;
+        - the vehicle lies on its roof or side for 4 s;
+        - damage wrecks it (FATE-31, after damage's respawn delay);
+        - the throttle is held for 8 s without moving (playtest QA).
+      `WreckRespawn` is inserted too, with its camp kept on the current
+      checkpoint, as a fallback.
     - **The cutscene's headlights flicker is a cue only.** There is no
       headlight rendering yet. `m1.pickup.headlights` plays the sound, and the
       SparkWake effect lights the cab.
-    - **Effects.** astral-convergence and ground-fog are not ported yet.
-      `SparkWake` uses astral-gate and energy-vortex, and `GroundFog` has no
-      row; the render worker swaps them in `data/vfx_events.ron`.
+    - **Effects.** `SparkImpact` is astral-convergence plus the impact
+      flash, `SparkWake` is astral-convergence, and `GroundFog` is ground-fog.
+      The fog is placed in the world at the spawn, not attached, so it stays
+      in the town after the intro.
+    - **The forklift is a tool** (owner, playtest QA). It has no control
+      limit and no cooldown, unlike FATE-36's 20 s and 30 s. A crate resting
+      on its forks moves with them, and holding E in the forklift puts a
+      fallen crate back on the forks (a mission action, `reload`).
+    - **Menus pause the scene in play mode**, so the intro waits behind the
+      title menu.
     - **`cutscene-preview` scrubs the camera and subtitles over a frozen
       scene.** Effects fire only when the scene plays, in the mission itself.
     - **Completion time.** The autopilot finishes in 3 min 16 s. A person

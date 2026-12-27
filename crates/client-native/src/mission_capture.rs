@@ -28,7 +28,7 @@ const STILL_H: u32 = 540;
 
 /// Ticks to the last capture: the mission completes at 11,764, and the
 /// camp shows for a few seconds after.
-const END_TICK: u32 = 12_000;
+const END_TICK: u32 = 12_600;
 
 fn renderer(w: u32, h: u32) -> Result<Renderer> {
     let mut cfg = RenderConfig::new(w, h);

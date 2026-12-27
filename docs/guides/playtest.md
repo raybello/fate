@@ -57,14 +57,15 @@ The essentials. Every binding is in [Controls](controls.md) and can be changed i
 
 ## What to try
 
-**In Mission 1 ("First Host", once FATE-37 lands):**
+**In Mission 1 ("First Host"):** the full list and the last playtest's findings are in the
+[Phase 1 playtest report](playtest-report-phase1.md).
 
-1. Watch the intro cutscene, or skip it.
-2. Learn the pickup on the road out of the Dead Town.
-3. Scavenge a first set of tyres at the gas station (hold E by a wreck).
-4. Reach the settlement site; it unlocks the camp, the workbench and Possession.
-5. At the workbench, fit the tyres in the garage screen (I) and watch the stats change.
-6. Possess the forklift (hold F when the prompt shows).
+1. Watch the intro cutscene, or skip it (hold E).
+2. Drive 50 m, then scavenge the gas station twice (stop in reach and hold E; the hint says how close).
+3. Craft and fit all-terrain tyres with the field toolkit (hold E for each).
+4. Follow the dirt road through the ford to the settlement site; the seed cutscene plays.
+5. Park in the loading bay, possess the forklift (hold F), lift the crate onto your bed (1 up, 2 down; hold E puts a fallen crate back), then jump back and deliver it to the camp pad.
+6. The camp, the workbench and Possession unlock. A stuck or wrecked truck respawns at the last checkpoint.
 
 Completion takes 15 to 20 minutes.
 

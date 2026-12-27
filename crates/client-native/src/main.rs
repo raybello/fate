@@ -470,6 +470,7 @@ impl Client {
         let s = &r.ui.settings;
         r.demo
             .set_volumes(s.master_volume, s.effects_volume, s.music_volume);
+        r.demo.paused = r.demo.playing() && r.ui.menu.is_open();
         let mut frame = r.demo.frame(&mut r.renderer, dt, "NATIVE");
         let ui_start = Instant::now();
         let req = r.ui.end(&mut r.renderer, &mut frame, &mut r.demo);

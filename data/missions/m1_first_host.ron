@@ -21,6 +21,11 @@
         flip_respawn_s: 4.0,
         // Its up axis below this counts as flipped.
         flip_up_y: 0.3,
+        // Throttle held this long without the vehicle moving is stuck: it
+        // respawns at the last checkpoint.
+        stuck_respawn_s: 8.0,
+        // ...slower than this, m/s.
+        stuck_mps: 0.4,
         // A Load objective is met once the item has rested in the bed this long.
         load_settle_s: 0.75,
         // ...moving slower than this relative to the bed, m/s.
@@ -40,6 +45,9 @@
     areas: [
         (id: "spawn",        anchor: Spawn,      offset: (0.0, 0.0),   radius_m: 6.0,  facing: Toward("gas_station")),
         (id: "gas_station",  anchor: GasStation, offset: (0.0, 0.0),   radius_m: 16.0, facing: Toward("ford")),
+        // On the road on the town side of the station, clear of its pieces:
+        // where the craft and road checkpoints respawn the truck.
+        (id: "gas_station_road", anchor: GasStation, offset: (0.0, -21.0), radius_m: 6.0, facing: Toward("ford")),
         (id: "ford",         anchor: Ford,       offset: (0.0, 0.0),   radius_m: 14.0, facing: Road((0.0, 1.0))),
         (id: "site",         anchor: Settlement, offset: (0.0, -14.0), radius_m: 26.0, facing: Road((0.0, 1.0))),
         (id: "loading_bay",  anchor: Settlement, offset: (6.0, -4.0),  radius_m: 3.0,  facing: Road((0.0, 1.0))),
@@ -90,7 +98,7 @@
             id: "craft_tires",
             title: "Craft tyres",
             trigger: Previous,
-            events: [FieldToolkit(true), Waypoint(None), Checkpoint("gas_station")],
+            events: [FieldToolkit(true), Waypoint(None), Checkpoint("gas_station_road")],
             objectives: [
                 (kind: Craft("recipe.tire.all_terrain.common"), text: "Craft all-terrain tyres", hint: Some("Hold E: craft with the field toolkit")),
             ],
@@ -111,7 +119,7 @@
             title: "The road out",
             trigger: Previous,
             events: [
-                Checkpoint("gas_station"),
+                Checkpoint("gas_station_road"),
                 Subtitle((text: "Something calls from beyond the river. Follow the dirt road.", secs: 5.0)),
                 Audio("m1.music.drive"),
             ],

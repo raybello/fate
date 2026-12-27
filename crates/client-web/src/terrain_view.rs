@@ -369,6 +369,9 @@ impl TerrainView {
 /// that have a live collider.
 pub struct GameTerrainView {
     meshes: ChunkMeshes,
+    /// Tint chunks with a live collider (a debug view for the dig tests; off
+    /// in Mission 1, where it hid the roads).
+    pub tint_colliders: bool,
 }
 
 impl GameTerrainView {
@@ -385,7 +388,10 @@ impl GameTerrainView {
         }
         t.events.clear();
         meshes.prime(r, &t.world, WorldPos::default());
-        Some(Self { meshes })
+        Some(Self {
+            meshes,
+            tint_colliders: true,
+        })
     }
 
     /// Remeshes what changed since the last frame.
@@ -418,8 +424,9 @@ impl GameTerrainView {
             .map(|(c, _)| *c)
             .filter(|c| c.lod == 0)
             .collect();
-        self.meshes
-            .draw(f, chunks.iter(), origin, |c| live.contains(&c));
+        self.meshes.draw(f, chunks.iter(), origin, |c| {
+            self.tint_colliders && live.contains(&c)
+        });
     }
 
     /// A status line for the overlay.

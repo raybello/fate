@@ -1,9 +1,10 @@
 //! FATE-36 acceptance (spec 06b §16): possess an abandoned pickup and drive
 //! it 50 m while the old one stays parked; possess the forklift and lift a
-//! crate onto the bed; the machine cooldown is enforced.
+//! crate onto the bed. Since the FATE-37 playtest the forklift is a tool: no
+//! time limit and no cooldown (the pump and turret keep theirs).
 
 use fate_core::{App, CurrentInputs, Tick};
-use fate_game::possess::{PossessKind, Possession, PossessionEvent, Refusal};
+use fate_game::possess::{PossessKind, Possession, PossessionEvent};
 use fate_game::scenarios::{self, PossessProbe};
 use fate_game::vehicle::{DriverInput, Vehicles};
 
@@ -58,7 +59,7 @@ fn possess_a_pickup_drive_50_m_and_the_old_one_stays_parked() {
 }
 
 #[test]
-fn the_forklift_lifts_a_crate_onto_the_bed_and_the_cooldown_holds() {
+fn the_forklift_lifts_a_crate_onto_the_bed_and_swaps_freely() {
     let app = run("test.possess.forklift", 2700);
     let p = app.world.resource::<PossessProbe>().clone();
     eprintln!("{:?}", p.events);
@@ -75,7 +76,8 @@ fn the_forklift_lifts_a_crate_onto_the_bed_and_the_cooldown_holds() {
     assert!((0.7..2.6).contains(&c.z), "{c:?}");
     assert!((1.0..1.4).contains(&c.y), "crate height {}", c.y);
     assert!(p.crate_speed[690] < 0.05);
-    // Possessed the forklift, went home at 700+, refused at 900+, allowed at 2600+.
+    // Possessed the forklift, went home at 700+, back in at 900+ (a tool: no
+    // cooldown), and home again at 2600+.
     let kinds: Vec<(u32, String)> = p
         .events
         .iter()
@@ -97,19 +99,20 @@ fn the_forklift_lifts_a_crate_onto_the_bed_and_the_cooldown_holds() {
         has(750, 770, "possessed Vehicle") && has(750, 770, "released"),
         "{kinds:?}"
     );
+    assert!(has(950, 970, "possessed Machine"), "{kinds:?}");
     assert!(
-        has(950, 970, &format!("refused {:?}", Refusal::Cooldown)),
+        !kinds.iter().any(|(_, k)| k.starts_with("refused")),
         "{kinds:?}"
     );
-    assert!(has(2650, 2670, "possessed Machine"), "{kinds:?}");
+    assert!(has(2650, 2670, "possessed Vehicle"), "{kinds:?}");
 }
 
 #[test]
-fn machine_possession_times_out_after_20_s() {
+fn the_forklift_has_no_time_limit() {
     let mut s = scenarios::make("test.possess.forklift").expect("registered");
     let mut app = App::new();
     s.build(&mut app, 1);
-    // Possess, then sit still: control returns home 1200 ticks later.
+    // Possess, then sit still: the forklift is a tool, so control stays.
     for t in 0..1400 {
         let input = if t < 95 {
             s.inputs(Tick(t))
@@ -126,9 +129,10 @@ fn machine_possession_times_out_after_20_s() {
         .filter(|(_, e)| matches!(e, PossessionEvent::Released { .. }))
         .map(|(t, _)| *t)
         .collect();
-    assert_eq!(released, vec![89 + 1200], "{:?}", p.events);
+    assert!(released.is_empty(), "{:?}", p.events);
     let st = app.world.resource::<Possession>();
-    assert_eq!(st.host, st.home);
+    assert_ne!(st.host, st.home);
+    assert_eq!(st.machine_until, None);
 }
 
 #[test]

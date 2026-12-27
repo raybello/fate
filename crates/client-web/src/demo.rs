@@ -307,6 +307,9 @@ pub struct Demo {
     letterbox: f32,
     /// The cutscene layer for the UI, updated every frame (FATE-37).
     pub cinema: fate_ui::cinema::CinemaState,
+    /// Play mode with a menu open (title, pause, garage): the scene does not
+    /// step, so the intro cutscene waits for Continue (FATE-37 playtest).
+    pub paused: bool,
 }
 
 /// A cutscene scrubbed by hand: the scene does not step, the camera and
@@ -428,6 +431,7 @@ impl Demo {
                 preview: None,
                 letterbox: 0.0,
                 cinema: Default::default(),
+                paused: false,
             });
         }
         if let Some(fx) = id.strip_prefix("vfx.") {
@@ -470,6 +474,7 @@ impl Demo {
                 preview: None,
                 letterbox: 0.0,
                 cinema: Default::default(),
+                paused: false,
             });
         }
         let scenario = scenarios::make(id).ok_or_else(|| {
@@ -571,7 +576,11 @@ impl Demo {
             || id.starts_with("test.possess")
             || id.starts_with("m1.")
             || id == "test.m1.autoplay";
-        let game_terrain = terrain_view::GameTerrainView::new(r, &mut app);
+        let mut game_terrain = terrain_view::GameTerrainView::new(r, &mut app);
+        // The collider tint is a debug view; the mission shows plain ground.
+        if let Some(g) = game_terrain.as_mut() {
+            g.tint_colliders = !id.starts_with("m1.") && id != "test.m1.autoplay";
+        }
         let late_material = Some(r.upload_material(&MaterialDesc {
             roughness: 0.95,
             ..MaterialDesc::solid([0.30, 0.21, 0.13])
@@ -656,6 +665,7 @@ impl Demo {
             preview: None,
             letterbox: 0.0,
             cinema: Default::default(),
+            paused: false,
         })
     }
 
@@ -737,6 +747,7 @@ impl Demo {
             preview: None,
             letterbox: 0.0,
             cinema: Default::default(),
+            paused: false,
         })
     }
 
@@ -952,7 +963,11 @@ impl Demo {
         });
         let tick = w.resource::<Tick>().0;
         let left = p.machine_ready_tick.saturating_sub(tick) as f32;
-        let full = fate_game::possess::def("possess.forklift").map_or(1.0, |d| d.cooldown_s)
+        // The longest machine cooldown (the forklift, a tool, has none).
+        let full = fate_game::possess::library()
+            .iter()
+            .map(|d| d.cooldown_s)
+            .fold(1.0, f32::max)
             * fate_core::TICK_HZ as f32;
         (
             name,
@@ -1497,6 +1512,7 @@ impl Demo {
                     p.t = (p.t + dt as f32).min(p.timeline.duration_s);
                 }
             }
+            None if self.paused => {}
             None => self.app.run_frame(dt),
         }
         self.autosave(dt);

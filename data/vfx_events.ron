@@ -18,12 +18,13 @@
         (kind: "PossessSiphon", effects: ["soul-siphon"],                size: (0.5, 1.0)),
         (kind: "PossessSpark",  effects: ["energy-vortex"],              size: (0.35, 0.7)),
         (kind: "PossessGate",   effects: ["astral-gate"],                size: (0.6, 1.1)),
-        // Mission 1 (FATE-37). astral-convergence and ground-fog are not ported
-        // yet: astral-gate and energy-vortex stand in for the wake, and
-        // GroundFog has no row until ground-fog lands (render worker).
+        // Mission 1 (FATE-37): the spark falls, lands in an astral-convergence
+        // ring with the impact flash, and wakes in the pickup; low mist hangs
+        // in the Dead Town.
         (kind: "SparkFall",     effects: ["meteor-strike"],              size: (0.35, 0.6)),
-        (kind: "SparkImpact",   effects: ["impact-frame", "shockwave", "energy-burst"], size: (0.3, 0.6)),
-        (kind: "SparkWake",     effects: ["astral-gate", "energy-vortex"], size: (0.25, 0.4)),
+        (kind: "SparkImpact",   effects: ["astral-convergence", "impact-frame"], size: (1.4, 2.4)),
+        (kind: "SparkWake",     effects: ["astral-convergence"],         size: (0.7, 1.1)),
+        (kind: "GroundFog",     effects: ["ground-fog"],                 size: (1.6, 3.0)),
         (kind: "CrystalSeed",   effects: ["energy-vortex"],              size: (0.4, 0.7)),
     ],
 )

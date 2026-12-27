@@ -24,7 +24,8 @@
     ],
     events: [
         (t: 0.0,  cue: Audio("m1.intro.wind")),
-        (t: 0.0,  cue: Vfx((kind: "GroundFog", at: (0.0, 0.0, 0.0), intensity: 0.6, attach: Host))),
+        // The mist stays in the town after the scene (not attached).
+        (t: 0.0,  cue: Vfx((kind: "GroundFog", at: (0.0, 0.0, 0.0), intensity: 0.6, attach: World))),
         (t: 3.0,  cue: Audio("m1.spark.whistle")),
         // meteor-strike takes about 4.8 s from the sky to the ground, so the
         // fall starts at 4.2 s to land on the impact flash at 9 s.

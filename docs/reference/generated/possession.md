@@ -11,7 +11,7 @@
 
 | Possessable | Kind | Verbs | Control | Cooldown |
 | --- | --- | --- | --- | --- |
-| `possess.forklift` | Machine | Drive, Lift, Lower | 20 s | 30 s |
+| `possess.forklift` | Machine | Drive, Lift, Lower | permanent | — |
 | `possess.pump` | Machine | PumpOn, PumpOff | 20 s | 30 s |
 | `possess.turret` | Machine | Rotate | 20 s | 30 s |
 | `possess.vehicle` | Vehicle | Drive | permanent | — |
