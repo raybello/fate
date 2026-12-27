@@ -17,6 +17,7 @@ pub mod possess;
 pub mod save;
 pub mod scavenge;
 pub mod scenarios;
+pub mod sound;
 pub mod stats;
 pub mod terrain;
 pub mod vehicle;

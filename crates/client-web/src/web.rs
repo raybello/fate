@@ -40,6 +40,8 @@ struct Loop {
     locked: bool,
     /// Smoothed main-thread time of our frame callback, ms.
     cpu_ms: f64,
+    /// Sound (FATE-39).
+    audio: crate::web_audio::WebAudio,
 }
 
 /// Starts the client on the canvas with id `canvas_id`. Resolves once the
@@ -81,6 +83,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         s.flash_on = opts.flash;
     }
     canvas.set_attribute("data-backend", renderer.backend().name())?;
+    // Sound (FATE-39): the mixer runs now; Web Audio starts on the first gesture.
+    let audio = crate::web_audio::WebAudio::new(&window)?;
+    demo.attach_audio(audio.mixer.clone());
     // Scenes with an inventory (test.scavenge) load and save it in
     // IndexedDB (FATE-34); `data-save` says whether a save was found.
     if demo.inventory_grams().is_some() {
@@ -130,6 +135,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         pad: [false; 16],
         locked: false,
         cpu_ms: 0.0,
+        audio,
     }));
     listen(&window, &document, &canvas, &state)?;
 
@@ -174,6 +180,16 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     }
     if s.ui.input.actions().pressed.contains(&Action::Camera) {
         s.demo.toggle_camera();
+    }
+    let v = &s.ui.settings;
+    s.demo
+        .set_volumes(v.master_volume, v.effects_volume, v.music_volume);
+    // For tests: whether Web Audio has started (it needs a user gesture).
+    let running = s.audio.running();
+    if canvas.get_attribute("data-audio").as_deref()
+        != Some(if running { "running" } else { "waiting" })
+    {
+        let _ = canvas.set_attribute("data-audio", if running { "running" } else { "waiting" });
     }
     let mut f = s.demo.frame(&mut s.renderer, dt, &s.status);
     let req = s.ui.end(&mut s.renderer, &mut f, &mut s.demo);

@@ -330,6 +330,119 @@ pub fn render_possession(
     }
 }
 
+/// Renders `data/audio.ron` (FATE-39) as a table, and a chart of the four
+/// engine loops' gains against rpm. Read as generic RON: the tools may not
+/// depend on `fate-audio`.
+pub fn render_audio(text: &str) -> Result<Vec<GeneratedFile>, String> {
+    let v: ron::Value = ron::from_str(text).map_err(|e| e.to_string())?;
+    let ron::Value::Map(map) = v else {
+        return Err("data/audio.ron is not a struct".into());
+    };
+    fn show(v: &ron::Value) -> String {
+        match v {
+            ron::Value::Number(n) => {
+                let f = n.into_f64();
+                if f.fract() == 0.0 {
+                    format!("{f:.0}")
+                } else {
+                    format!("{f}")
+                }
+            }
+            ron::Value::Seq(s) => {
+                format!("({})", s.iter().map(show).collect::<Vec<_>>().join(", "))
+            }
+            ron::Value::Map(m) => m
+                .iter()
+                .map(|(k, v)| format!("{}: {}", show(k), show(v)))
+                .collect::<Vec<_>>()
+                .join(", "),
+            ron::Value::String(s) => s.clone(),
+            other => format!("{other:?}"),
+        }
+    }
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/audio.ron -->\n\n| Setting | Value |\n| --- | --- |\n");
+    let mut layers = Vec::new();
+    for (k, v) in map.iter() {
+        let key = show(k);
+        if key == "version" {
+            continue;
+        }
+        if key == "engine_layers_rpm"
+            && let ron::Value::Seq(s) = v
+        {
+            layers = s
+                .iter()
+                .filter_map(|x| match x {
+                    ron::Value::Number(n) => Some(n.into_f64()),
+                    _ => None,
+                })
+                .collect();
+        }
+        let _ = writeln!(t, "| `{key}` | {} |", show(v));
+    }
+    if layers.len() != 4 {
+        return Err("engine_layers_rpm needs four centres".into());
+    }
+    // The equal-power crossfade of crates/audio/src/synth.rs.
+    let gain = |rpm: f64, i: usize| -> f64 {
+        if rpm <= layers[0] {
+            return f64::from(u8::from(i == 0));
+        }
+        if rpm >= layers[3] {
+            return f64::from(u8::from(i == 3));
+        }
+        for k in 0..3 {
+            if rpm >= layers[k] && rpm <= layers[k + 1] {
+                let a =
+                    (rpm - layers[k]) / (layers[k + 1] - layers[k]) * core::f64::consts::FRAC_PI_2;
+                if i == k {
+                    return a.cos();
+                }
+                if i == k + 1 {
+                    return a.sin();
+                }
+            }
+        }
+        0.0
+    };
+    let names = ["idle", "low", "mid", "high"];
+    let mut c = String::from(BANNER);
+    c.push_str("<!-- Source: data/audio.ron -->\n\n```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n");
+    c.push_str("  \"description\": \"Engine loop gains against rpm (equal-power crossfade)\",\n");
+    c.push_str("  \"width\": \"container\",\n  \"height\": 220,\n  \"data\": {\"values\": [\n");
+    let mut rows = Vec::new();
+    let mut rpm = 600.0;
+    while rpm <= 6500.0 {
+        for (i, n) in names.iter().enumerate() {
+            rows.push(format!(
+                "    {{\"rpm\": {rpm:.0}, \"loop\": \"{n}\", \"gain\": {:.3}}}",
+                gain(rpm, i)
+            ));
+        }
+        rpm += 100.0;
+    }
+    c.push_str(&rows.join(",\n"));
+    c.push_str(
+        "\n  ]},\n  \"mark\": {\"type\": \"line\", \"tooltip\": true},\n  \"encoding\": {\n",
+    );
+    c.push_str("    \"x\": {\"field\": \"rpm\", \"type\": \"quantitative\", \"title\": \"Engine speed (rpm)\"},\n");
+    c.push_str(
+        "    \"y\": {\"field\": \"gain\", \"type\": \"quantitative\", \"title\": \"Loop gain\"},\n",
+    );
+    c.push_str("    \"color\": {\"field\": \"loop\", \"type\": \"nominal\", \"sort\": [\"idle\", \"low\", \"mid\", \"high\"], \"title\": \"Loop\"}\n  }\n}\n```\n");
+    Ok(vec![
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/audio.md"),
+            contents: t,
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/audio-engine-chart.md"),
+            contents: c,
+        },
+    ])
+}
+
 /// Generates every FATE-34 and FATE-35 reference file from the data under `root`.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let rel = "data/materials_items.ron";
@@ -401,5 +514,7 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let prules =
         fate_game::possess::parse_rules(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?;
     out.push(render_possession(&prules, &pdefs));
+    let rel = "data/audio.ron";
+    out.extend(render_audio(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?);
     Ok(out)
 }
