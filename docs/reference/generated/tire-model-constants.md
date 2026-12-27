@@ -15,3 +15,4 @@
 | Pneumatic trail at zero slip | 0.035 m |
 | Puncture grip | × 0.4 |
 | Puncture rolling radius | × 0.85 |
+| Foot-brake ABS slip target (FATE-121) | κ = -0.12 |

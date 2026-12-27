@@ -1113,20 +1113,106 @@ fn apply_tires(
                 0.0
             }
         });
+        let braked = controls.brake > 0.0 || (controls.handbrake && w.axle != 'f');
+        let jack = arm_jacking(world, a, wt, w, up, braked);
         let input = tire::WheelInput {
             wheel: part.body,
             hub: hub.body,
             radius: w.radius,
             spin_inertia: wt.spin_inertia,
             tire: stats,
-            load_n: spring_n + wt.unsprung_kg * 9.81,
+            // The spring carries the contact load plus the moment the tyre's
+            // longitudinal force puts on the arm (FATE-121); take that out.
+            load_n: (spring_n + wt.unsprung_kg * 9.81 - jack * wt.telemetry.fx).max(0.0),
             corner_mass,
             up,
-            brake_hold: controls.brake > 0.0 || (controls.handbrake && w.axle != 'f'),
+            brake_hold: braked,
             caster_trail_m: if w.axle == 'f' { caster } else { 0.0 },
         };
         wt.telemetry = tire::apply(world, model, &input, &mut wt.state, dt, surfaces);
     }
+}
+
+/// Below this wheel speed the foot brake holds without ABS, m/s: slip
+/// ratios mean nothing near a standstill, and a parked vehicle must hold.
+pub const ABS_MIN_SPEED_MPS: f32 = 3.0;
+
+/// Ticks the ABS takes to correct a slip error: 6 (0.1 s) keeps a heavy
+/// rig's wheels from chattering; 3 shook the semi's coupling.
+const ABS_TICKS: f32 = 6.0;
+
+/// The foot brake's torque on wheel `i` (FATE-121), as ABS gives it: the
+/// tyre's own torque `|Fx| r` plus a correction that drives the slip ratio
+/// to `abs_slip` (near peak grip) within [`ABS_TICKS`], capped by the
+/// pedal's `full` torque. Each wheel's brake force then follows its own
+/// load, so the lightly loaded rear does not lock first and the front keeps
+/// steering. Below [`ABS_MIN_SPEED_MPS`] the pedal acts directly.
+fn foot_brake(
+    entry: &VehicleEntry,
+    i: usize,
+    full: f32,
+    abs_slip: f32,
+    speed: f32,
+    dt: f32,
+) -> f32 {
+    let (Some(t), Some(w)) = (entry.tires.get(i), entry.assembly.wheels.get(i)) else {
+        return full;
+    };
+    let tl = &t.telemetry;
+    if !tl.contact || speed < ABS_MIN_SPEED_MPS {
+        return full;
+    }
+    // Torque per unit of slip error that closes it in ABS_TICKS: a slip
+    // change Δκ needs Δω = Δκ v / r.
+    let gain = t.spin_inertia * speed / (w.radius * ABS_TICKS * dt);
+    (tl.fx.abs() * w.radius + gain * (tl.kappa - abs_slip)).clamp(0.0, full)
+}
+
+/// How much of a braked tyre's longitudinal force the spring mistakes for
+/// load (FATE-121): the spring reads `N + jack · Fx`. The brake reacts on the
+/// hub or arm, so the wheel and arm turn as one about the arm's pivot, so `Fx` at the contact patch has a moment about
+/// the pivot that compresses or extends the spring as a change in the normal
+/// force `N` would (anti-dive, anti-lift and anti-squat).
+///
+/// `jack = ((d_patch × heading) · x) / ((d_patch × up) · x)`, with `d_patch`
+/// from the pivot to the patch and `x` the pivot axis. 0 when the wheel is
+/// not braked or has no sprung arm. An unbraked wheel passes `Fx` to the arm
+/// at its axle, near the pivot's height; that small term is left out,
+/// because feeding a one-tick-old `Fx` back into the load only added noise
+/// over kerbs. A live axle's drive torque also reacts on the arm (the
+/// pickup); its tests are calibrated without the term, so it is left out
+/// too (see docs/architecture/sim.md, FATE-121).
+fn arm_jacking(
+    world: &fate_sim::RapierWorld,
+    a: &VehicleAssembly,
+    wt: &WheelTire,
+    w: &vehicle::WheelRef,
+    up: Vec3,
+    braked: bool,
+) -> f32 {
+    if !braked {
+        return 0.0;
+    }
+    let Some((ji, _, _)) = wt.spring else {
+        return 0.0;
+    };
+    let spring = &a.joints[ji];
+    let Some(arm) = a.parts.iter().position(|p| p.body == spring.b) else {
+        return 0.0;
+    };
+    let Some(mount) = a.joints.iter().find(|j| j.child == Some(arm) && j.alive) else {
+        return 0.0;
+    };
+    let parent = world.body_state(mount.a);
+    let pivot = parent.pos + parent.rot * mount.anchor_a;
+    let x = parent.rot * a.parts[arm].joint_axis.normalize_or_zero();
+    let patch = world.body_state(w.body).pos - up * w.radius;
+    let heading = up.cross(x).normalize_or_zero();
+    let lever = (patch - pivot).cross(up).dot(x);
+    if lever.abs() < 0.05 {
+        return 0.0;
+    }
+    (patch - pivot).cross(heading).dot(x) / lever
 }
 
 /// Copies each driven vehicle's player input into its [`VehicleController`].
@@ -1292,6 +1378,7 @@ pub fn apply_vehicle_controls(
                 }
             }
             let b = &def.brakes;
+            let abs_slip = model.as_ref().map_or(-0.12, |m| m.0.abs_slip);
             for (i, w) in a.wheels.iter().enumerate() {
                 if !a.parts[w.part].attached || !p.world.joint_exists(w.joint) {
                     continue;
@@ -1299,7 +1386,10 @@ pub fn apply_vehicle_controls(
                 let rear = w.axle != 'f';
                 let brake = tow_brake.unwrap_or(c.brake);
                 if brake > 0.0 {
-                    p.world.set_motor(w.joint, 0.0, b.brake_torque_nm * brake);
+                    let full = b.brake_torque_nm * brake;
+                    let speed = p.world.body_state(w.body).lin_vel.length();
+                    let t = foot_brake(entry, i, full, abs_slip, speed, dt);
+                    p.world.set_motor(w.joint, 0.0, t);
                 } else if c.handbrake && rear {
                     p.world.set_motor(w.joint, 0.0, b.handbrake_torque_nm);
                 } else {

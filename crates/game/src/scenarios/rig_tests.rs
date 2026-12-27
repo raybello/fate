@@ -80,7 +80,9 @@ fn govern(
     if let Ok(mut c) = q.get_mut(e.entity)
         && (kind.0 == RigTestKind::Crash || tick.0 < RIG_BRAKE_AT)
     {
-        let target = if kind.0 == RigTestKind::Crash {
+        // The jackknife enters at 70 km/h too (FATE-121): at 60 the locked
+        // tandem stopped the rig before the trailer could fold it.
+        let target = if matches!(kind.0, RigTestKind::Crash | RigTestKind::Jackknife) {
             RIG_SPEED
         } else {
             RIG_STOP_SPEED
@@ -148,7 +150,7 @@ impl Scenario for RigTest {
                 "semi and trailer: a balanced stop from 60 km/h in a curve (FATE-109)"
             }
             RigTestKind::Jackknife => {
-                "the same curve on full brake with the trailer's brakes off: the trailer pushes (FATE-109)"
+                "the same curve at 70 km/h, the tractor's handbrake on and the trailer unbraked: it jackknifes (FATE-121)"
             }
         }
     }
@@ -216,10 +218,17 @@ impl Scenario for RigTest {
             },
             brake: match (braking, self.0) {
                 (false, _) => 0,
-                (true, RigTestKind::Jackknife) => 255,
+                // The tractor's handbrake locks its drive axles (the foot
+                // brake works like ABS and never locks them, FATE-121).
+                (true, RigTestKind::Jackknife) => 0,
                 (true, _) => (RIG_BRAKE * 255.0) as u8,
             },
             // Into a curve a second before the stop, held through it.
+            buttons: if braking && self.0 == RigTestKind::Jackknife {
+                vehicle::BUTTON_HANDBRAKE
+            } else {
+                0
+            },
             steer: if self.0 != RigTestKind::Crash && t + 60 >= RIG_BRAKE_AT {
                 InputFrame::axis(RIG_CURVE_STEER)
             } else {

@@ -1,8 +1,9 @@
 //! FATE-109: the semi and its trailer. The coupling follows the tractor
 //! through a full-lock turn, holds through a balanced stop in a curve, and
 //! breaks in a wall crash, after which the trailer's spring brakes stop it.
-//! The classic jackknife waits on FATE-121 (a locked tyre keeps its lateral
-//! grip), so its test is ignored until then.
+//! The classic jackknife (FATE-121): at 70 km/h in a curve, the tractor's
+//! handbrake locks its drive axles with the trailer unbraked, and the
+//! trailer folds the rig.
 //!
 //! Release-only, like the fleet tests: `cargo test --release -p fate-game --test rig`.
 
@@ -118,7 +119,7 @@ fn a_balanced_stop_in_a_curve_stays_straight() {
 }
 
 #[test]
-#[ignore = "FATE-121: a locked tyre keeps its lateral grip, so the tractor's locked axles hold the rig straight"]
+#[cfg_attr(debug_assertions, ignore = "release only")]
 fn an_under_braked_trailer_jackknifes_the_rig() {
     let (_app, p) = run(RigTestKind::Jackknife);
     let f = fold(&p);
