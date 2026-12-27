@@ -12,18 +12,32 @@ vehicle's `chip.core` part is where the alien sits, and has no slots.
       them. 07a leaves open where the four slots live.
     - **Chips drop; nothing crafts them.** Their points are rolled by the
       server's loot roller (`fate_meta::loot`), like every valuable roll.
-    - **Points spread evenly over the six stats**, one at a time. See
-      [what four chips sum to](#what-four-chips-sum-to): with an even spread
-      a stat almost never reaches the cap, so chips are generalists. Per-slot
-      stat weights would be the lever to make the cap matter; that is a
-      tuning decision for the owner.
+    - **Each chip has a primary and a secondary stat** (owner decision,
+      FATE-51 review). It rolls them from its slot's options, and they take
+      most of its points: 50 % and 30 %, with the rest spread over the other
+      four. Every stat is a primary option in two slots and a secondary
+      option in the other two, so a matched set can reach the cap. With an
+      even spread a stat almost never reached it. See
+      [what four chips sum to](#what-four-chips-sum-to).
     - **Exotic chips** roll Legendary's range, plus their table entry's
       fixed perk.
 
 ## Points
 
-A chip of tier $r$ rolls a total $T$ uniformly in that tier's range, then
-places each point on one of the six stats at random. A stat's points are
+A chip of tier $r$ rolls a total $T$ uniformly in that tier's range. It
+picks a primary stat from its slot's primary options and a secondary stat
+from its secondary options. Each point then goes to the primary with
+probability $w_p = 0.5$, to the secondary with $w_s = 0.3$, and otherwise
+to one of the other four stats ($0.05$ each):
+
+| Slot | Primary options | Secondary options |
+| --- | --- | --- |
+| Cortex | Resonance, Pulse, Integrity | Surge, Sync, Overclock |
+| Sensor | Pulse, Surge, Sync | Resonance, Integrity, Overclock |
+| Conduit | Resonance, Surge, Overclock | Pulse, Integrity, Sync |
+| Heart | Integrity, Sync, Overclock | Resonance, Pulse, Surge |
+
+The points are summed over the four slots, and each sum is capped at 100. A stat's points are
 summed over the four slots, and the sum is capped at 100:
 
 $$
@@ -55,8 +69,18 @@ cooldown is 15 s. That is the floor.
 
 ## What four chips sum to
 
-With $T$ points spread evenly, one stat of one chip is
-$\text{Binomial}(T, 1/6)$. Over four chips of about $\bar T$ points each,
-it is $\text{Binomial}(4\bar T, 1/6)$, with mean $4\bar T/6$:
+A **matched set** has two chips with the stat as their primary and two
+with it as their secondary. Over four chips of about $\bar T$ points, it
+gets
+
+$$
+\mathbb{E}[S] = 2\,w_p\,\bar T + 2\,w_s\,\bar T = 1.6\,\bar T
+$$
+
+**Worked example.** Four Legendary chips of 64 points each give
+$1.6 \times 64 = 102.4$ points: the cap, about two times in three. Before
+the slot weights, the same four chips gave a stat $\text{Binomial}(256, 1/6)$
+points, with a mean of 42.7, and never reached the cap. A random set, with
+no attention to primaries, still averages 42.7.
 
 --8<-- "reference/generated/core-chip-totals.md"

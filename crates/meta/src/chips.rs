@@ -19,6 +19,21 @@ pub struct ChipDef {
     pub slot: ChipSlot,
     /// Shown name.
     pub name: String,
+    /// The stats a chip of this slot can roll as its primary.
+    pub primaries: Vec<ChipStat>,
+    /// The stats it can roll as its secondary.
+    pub secondaries: Vec<ChipStat>,
+}
+
+/// How a chip's points split between its primary, its secondary and the
+/// other four stats.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChipWeights {
+    /// The chance a point goes to the primary.
+    pub primary: f32,
+    /// The chance it goes to the secondary.
+    pub secondary: f32,
 }
 
 /// `data/core_chips.ron`.
@@ -29,6 +44,8 @@ pub struct CoreChipFile {
     pub version: u32,
     /// One archetype per slot.
     pub chips: Vec<ChipDef>,
+    /// The primary and secondary split.
+    pub weights: ChipWeights,
     /// Total points a chip rolls, `[min, max]`, by rarity.
     pub totals: Vec<(Rarity, (u8, u8))>,
     /// The cap on a stat summed over the four chips.
@@ -60,6 +77,21 @@ impl CoreChipFile {
             if f.chips.iter().filter(|c| c.slot == s).count() != 1 {
                 return Err(format!("core_chips.ron: one chip per slot ({s:?})"));
             }
+        }
+        for c in &f.chips {
+            if c.primaries.is_empty()
+                || c.secondaries.is_empty()
+                || c.primaries.iter().any(|p| c.secondaries.contains(p))
+            {
+                return Err(format!(
+                    "core_chips.ron: {} needs distinct primaries and secondaries",
+                    c.id
+                ));
+            }
+        }
+        let w = f.weights;
+        if w.primary < 0.0 || w.secondary < 0.0 || w.primary + w.secondary > 1.0 {
+            return Err("core_chips.ron: weights must be at least 0 and sum to at most 1".into());
         }
         for r in Rarity::ALL {
             match f.totals.iter().find(|t| t.0 == r) {

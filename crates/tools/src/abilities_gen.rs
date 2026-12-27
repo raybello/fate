@@ -11,6 +11,7 @@ use fate_meta::Rarity;
 use crate::docs_gen::{BANNER, DocsGenError, GENERATED_DIR, GeneratedFile};
 
 /// P(X >= k) for X ~ Binomial(n, p), by direct summation.
+#[allow(dead_code)]
 fn binom_tail(n: u32, p: f64, k: u32) -> f64 {
     let mut pmf = (1.0 - p).powi(n as i32);
     let mut tail = 0.0;
@@ -24,18 +25,91 @@ fn binom_tail(n: u32, p: f64, k: u32) -> f64 {
 }
 
 /// The smallest k with P(X <= k) >= q.
+#[allow(dead_code)]
 fn binom_quantile(n: u32, p: f64, q: f64) -> u32 {
     (0..=n)
         .find(|k| 1.0 - binom_tail(n, p, k + 1) >= q)
         .unwrap_or(n)
 }
 
+/// The pmf of Binomial(n, p).
+fn binom_pmf(n: u32, p: f64) -> Vec<f64> {
+    let mut out = vec![0.0; n as usize + 1];
+    let mut pmf = (1.0 - p).powi(n as i32);
+    for (i, slot) in out.iter_mut().enumerate() {
+        *slot = pmf;
+        let i = i as u32;
+        if i < n {
+            pmf *= (n - i) as f64 / (i + 1) as f64 * p / (1.0 - p);
+        }
+    }
+    out
+}
+
+fn convolve(a: &[f64], b: &[f64]) -> Vec<f64> {
+    let mut out = vec![0.0; a.len() + b.len() - 1];
+    for (i, x) in a.iter().enumerate() {
+        for (j, y) in b.iter().enumerate() {
+            out[i + j] += x * y;
+        }
+    }
+    out
+}
+
+fn mix(parts: &[(f64, Vec<f64>)]) -> Vec<f64> {
+    let len = parts.iter().map(|p| p.1.len()).max().unwrap_or(0);
+    let mut out = vec![0.0; len];
+    for (w, pmf) in parts {
+        for (i, x) in pmf.iter().enumerate() {
+            out[i] += w * x;
+        }
+    }
+    out
+}
+
+/// One stat's points over four chips of `m` points each, three ways: the
+/// old even spread, a random set with the slot weights, and a matched set
+/// (two chips with it as primary, two as secondary).
+fn chip_models(m: u32) -> [Vec<f64>; 3] {
+    let c = abilities::chips();
+    let (wp, ws) = (c.weights.primary as f64, c.weights.secondary as f64);
+    let other = (1.0 - wp - ws) / 4.0;
+    let even = binom_pmf(4 * m, 1.0 / 6.0);
+    // In a slot that lists the stat as a primary option it is the primary a
+    // third of the time; in a slot that lists it as a secondary option it is
+    // the secondary a third of the time; otherwise it is one of the four.
+    let as_primary_slot = mix(&[
+        (1.0 / 3.0, binom_pmf(m, wp)),
+        (2.0 / 3.0, binom_pmf(m, other)),
+    ]);
+    let as_secondary_slot = mix(&[
+        (1.0 / 3.0, binom_pmf(m, ws)),
+        (2.0 / 3.0, binom_pmf(m, other)),
+    ]);
+    let random = convolve(
+        &convolve(&as_primary_slot, &as_primary_slot),
+        &convolve(&as_secondary_slot, &as_secondary_slot),
+    );
+    let p = binom_pmf(m, wp);
+    let q = binom_pmf(m, ws);
+    let matched = convolve(&convolve(&p, &p), &convolve(&q, &q));
+    [even, random, matched]
+}
+
+fn mean(pmf: &[f64]) -> f64 {
+    pmf.iter().enumerate().map(|(i, x)| i as f64 * x).sum()
+}
+
+fn at_least(pmf: &[f64], k: usize) -> f64 {
+    pmf.iter().skip(k).sum()
+}
+
 fn chips_page() -> GeneratedFile {
     let c = abilities::chips();
+    let cap = c.stat_cap as usize;
     let mut t = String::from(BANNER);
     t.push_str("<!-- Source: data/core_chips.ron -->\n\n");
-    t.push_str("| Rarity | Points per chip | Mean per stat (one chip) | Four chips: mean per stat | Four chips: 95th percentile | Chance a stat reaches the cap (100) |\n| --- | --- | --- | --- | --- | --- |\n");
-    let mut points = vec![];
+    t.push_str("| Rarity | Points per chip | Before (even spread): mean, chance of the cap | After, a random set: mean, chance of the cap | After, a matched set: mean, chance of the cap |\n| --- | --- | --- | --- | --- |\n");
     for r in [
         Rarity::Common,
         Rarity::Uncommon,
@@ -43,32 +117,40 @@ fn chips_page() -> GeneratedFile {
         Rarity::Legendary,
     ] {
         let (lo, hi) = c.total(r);
-        let mid = (lo as u32 + hi as u32) / 2;
-        // Each point lands on one of six stats, so a stat over four chips of
-        // about `mid` points is Binomial(4 mid, 1/6).
-        let n = 4 * mid;
-        let p = 1.0 / 6.0;
-        let mean = n as f64 * p;
-        let q95 = binom_quantile(n, p, 0.95);
-        let cap = binom_tail(n, p, c.stat_cap as u32);
+        let m = (lo as u32 + hi as u32) / 2;
+        let [even, random, matched] = chip_models(m);
+        let cell = |pmf: &[f64]| format!("{:.1}, {:.1} %", mean(pmf), 100.0 * at_least(pmf, cap));
         let _ = writeln!(
             t,
-            "| {r:?} | {lo}–{hi} | {:.1} | {mean:.1} | {q95} | {:.1e} |",
-            mid as f64 / 6.0,
-            cap
+            "| {r:?} | {lo}–{hi} | {} | {} | {} |",
+            cell(&even),
+            cell(&random),
+            cell(&matched)
         );
-        for k in (0..=n.min(140)).step_by(2) {
-            let pk = binom_tail(n, p, k) - binom_tail(n, p, k + 1);
+    }
+    let (lo, hi) = c.total(Rarity::Legendary);
+    let [even, random, matched] = chip_models((lo as u32 + hi as u32) / 2);
+    let mut points = vec![];
+    for (name, pmf) in [
+        ("before: even spread", &even),
+        ("after: a random set", &random),
+        ("after: a matched set", &matched),
+    ] {
+        for (k, p) in pmf
+            .iter()
+            .enumerate()
+            .filter(|(k, _)| k % 2 == 0 && *k <= 160)
+        {
             points.push(format!(
-                "{{\"rarity\": \"{r:?}\", \"points\": {k}, \"p\": {:.5}}}",
-                100.0 * pk
+                "{{\"model\": \"{name}\", \"points\": {k}, \"p\": {:.5}}}",
+                100.0 * p
             ));
         }
     }
     t.push_str(
         "\n```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
     );
-    t.push_str("  \"description\": \"Distribution of one stat summed over four chips of the same rarity (tunable)\",\n");
+    t.push_str("  \"description\": \"One stat summed over four Legendary chips: before the slot weights, and after them for a random set and a matched set (tunable)\",\n");
     t.push_str("  \"width\": \"container\",\n  \"height\": 240,\n");
     let _ = writeln!(
         t,
@@ -78,15 +160,16 @@ fn chips_page() -> GeneratedFile {
     t.push_str(
         "  \"layer\": [\n    {\"mark\": {\"type\": \"line\", \"tooltip\": true}, \"encoding\": {\n",
     );
-    t.push_str("      \"x\": {\"field\": \"points\", \"type\": \"quantitative\", \"title\": \"points in one stat, four chips\"},\n");
+    t.push_str("      \"x\": {\"field\": \"points\", \"type\": \"quantitative\", \"title\": \"points in one stat, four Legendary chips\"},\n");
     t.push_str("      \"y\": {\"field\": \"p\", \"type\": \"quantitative\", \"title\": \"% of loadouts\"},\n");
-    t.push_str("      \"color\": {\"field\": \"rarity\", \"type\": \"nominal\", \"sort\": [\"Common\", \"Uncommon\", \"Rare\", \"Legendary\"], \"scale\": {\"range\": [\"#9e9e9e\", \"#43a047\", \"#1e88e5\", \"#8e24aa\"]}}}},\n");
+    t.push_str(
+        "      \"color\": {\"field\": \"model\", \"type\": \"nominal\", \"title\": null}}},\n",
+    );
     let _ = writeln!(
         t,
-        "    {{\"data\": {{\"values\": [{{\"x\": {}}}]}}, \"mark\": {{\"type\": \"rule\", \"strokeDash\": [6, 4], \"color\": \"#c62828\"}}, \"encoding\": {{\"x\": {{\"field\": \"x\", \"type\": \"quantitative\"}}}}}}\n  ]\n}}\n```",
-        c.stat_cap
+        "    {{\"data\": {{\"values\": [{{\"x\": {cap}}}]}}, \"mark\": {{\"type\": \"rule\", \"strokeDash\": [6, 4], \"color\": \"#c62828\"}}, \"encoding\": {{\"x\": {{\"field\": \"x\", \"type\": \"quantitative\"}}}}}}\n  ]\n}}\n```"
     );
-    t.push_str("\nThe dashed line is the cap. A stat only reaches it when the player stacks chips that favour it.\n");
+    t.push_str("\nThe dashed line is the cap. With the slot weights, a matched set of four chips reaches it; a random set, and the old even spread, almost never do.\n");
     GeneratedFile {
         path: format!("{GENERATED_DIR}/core-chip-totals.md"),
         contents: t,

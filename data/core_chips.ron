@@ -3,13 +3,25 @@
 // the player from vehicle to vehicle. Every number is tunable.
 (
     version: 1,
-    // A chip archetype per slot. Chips drop; no recipe makes them.
+    // A chip archetype per slot. Chips drop; no recipe makes them. Each chip
+    // rolls a primary stat from its slot's `primaries` and a secondary from
+    // its `secondaries`; those two get most of its points (`weights`). Every
+    // stat is a primary option in two slots and a secondary option in the
+    // other two, so a matched set (two chips with it as primary, two as
+    // secondary) can reach the cap.
     chips: [
-        (id: "chip.cortex", slot: Cortex, name: "Cortex chip"),
-        (id: "chip.sensor", slot: Sensor, name: "Sensor chip"),
-        (id: "chip.conduit", slot: Conduit, name: "Conduit chip"),
-        (id: "chip.heart", slot: Heart, name: "Heart chip"),
+        (id: "chip.cortex", slot: Cortex, name: "Cortex chip",
+         primaries: [Resonance, Pulse, Integrity], secondaries: [Surge, Sync, Overclock]),
+        (id: "chip.sensor", slot: Sensor, name: "Sensor chip",
+         primaries: [Pulse, Surge, Sync], secondaries: [Resonance, Integrity, Overclock]),
+        (id: "chip.conduit", slot: Conduit, name: "Conduit chip",
+         primaries: [Resonance, Surge, Overclock], secondaries: [Pulse, Integrity, Sync]),
+        (id: "chip.heart", slot: Heart, name: "Heart chip",
+         primaries: [Integrity, Sync, Overclock], secondaries: [Resonance, Pulse, Surge]),
     ],
+    // Each point goes to the primary with this chance, to the secondary with
+    // this one, and otherwise evenly to the other four stats.
+    weights: (primary: 0.5, secondary: 0.3),
     // Points a chip rolls in total, by rarity: [min, max], spread over the
     // six stats one point at a time. Exotic is Legendary's range plus a
     // unique perk.
