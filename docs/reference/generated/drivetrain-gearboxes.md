@@ -122,7 +122,7 @@
 | 6 | 0.68 | 3.55 | 159 | 1660 |
 | R | 3.5 | 18.26 | 31 | 8545 |
 
-`trans.semi_tractor`: final drive 4.065, efficiency 0.9, shift 0.4 s, clutch 5000 N·m (engages in 0.35 s, launch 1210 rpm), low range ×2.6, auto upshift at 0.92 to 0.92 of the redline.
+`trans.semi_tractor`: final drive 4.065, efficiency 0.9, shift 0.4 s, clutch 5000 N·m (engages in 0.35 s, launch 1210 rpm), low range ×2.6, auto upshift at 0.3 to 0.92 of the redline.
 
 | Gear | Ratio | Overall | Road speed at redline (km/h) | Wheel torque at peak (N·m, all four) |
 | --- | --- | --- | --- | --- |

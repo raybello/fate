@@ -117,6 +117,11 @@ struct JointSlot {
     a: u32,
     b: u32,
     break_impulse: Option<f32>,
+    /// The break window, s, and the windowed impulse so far, N·s.
+    #[serde(default)]
+    break_window: Option<f32>,
+    #[serde(default)]
+    break_sum: f32,
     motor_axis: Option<MotorAxis>,
 }
 
@@ -515,8 +520,10 @@ impl RapierWorld {
         if self.t.breakable.is_empty() {
             return;
         }
+        let h_step = self.w.integration_parameters.dt;
         let mut broken = Vec::new();
-        for &i in &self.t.breakable {
+        for k in 0..self.t.breakable.len() {
+            let i = self.t.breakable[k];
             let Some(slot) = self.t.joints[i as usize].as_ref() else {
                 continue;
             };
@@ -528,8 +535,19 @@ impl RapierWorld {
             };
             let imp = j.impulses;
             let lin = (imp[0] * imp[0] + imp[1] * imp[1] + imp[2] * imp[2]).sqrt();
-            if lin > limit {
-                broken.push((i, lin));
+            let Some(slot) = self.t.joints[i as usize].as_mut() else {
+                continue;
+            };
+            // One substep's impulse, or the sum over the joint's window.
+            let load = match slot.break_window {
+                Some(tau) => {
+                    slot.break_sum = slot.break_sum * (-h_step / tau.max(1e-4)).exp() + lin;
+                    slot.break_sum
+                }
+                None => lin,
+            };
+            if load > limit {
+                broken.push((i, load));
             }
         }
         for (i, impulse) in broken {
@@ -685,6 +703,8 @@ impl PhysicsWorld for RapierWorld {
             a: d.a.0,
             b: d.b.0,
             break_impulse: d.break_impulse,
+            break_window: d.break_window_s,
+            break_sum: 0.0,
             motor_axis,
         }));
         if d.break_impulse.is_some() && matches!(j, JointRef::Impulse(_)) {

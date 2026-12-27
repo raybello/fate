@@ -314,6 +314,11 @@ pub struct PartDef {
     /// `COL_*` hull nodes in the glb. `{s}` is replaced by the mount suffix.
     #[serde(default)]
     pub hulls: Vec<String>,
+    /// Part-local height below which the hulls' points are raised to it, m:
+    /// for flexible bits of the art (mud flaps) that must not carry the part
+    /// on the ground. `None` keeps the hulls as modelled.
+    #[serde(default)]
+    pub hull_floor_m: Option<f32>,
     /// Mass, kg. Overrides collider density.
     pub mass: f32,
     /// Multiplier on the angular inertia.

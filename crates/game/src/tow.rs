@@ -91,6 +91,7 @@ pub fn couple(world: &mut World, tractor: usize, trailer: usize) -> Result<Joint
             kind,
         );
         d.break_impulse = Some(def.break_impulse_ns);
+        d.break_window_s = def.break_window_s;
         (d, t.entity, r.entity)
     };
     let joint = world.resource_mut::<Physics>().world.add_joint(&desc);

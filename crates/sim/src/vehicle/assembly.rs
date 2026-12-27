@@ -302,6 +302,13 @@ fn part_shapes(
                     if pts.len() < 4 {
                         return Err(err(format!("hull {name} has {} points", pts.len())));
                     }
+                    let pts = match part.hull_floor_m {
+                        Some(floor) => pts
+                            .into_iter()
+                            .map(|p| Vec3::new(p.x, p.y.max(floor), p.z))
+                            .collect(),
+                        None => pts,
+                    };
                     out.push((Shape::ConvexHull(pts), Isometry::IDENTITY));
                 }
                 out

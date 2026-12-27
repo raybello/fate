@@ -67,8 +67,9 @@
     // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class
     // centre-of-mass height and front weight share (tunable).
     frame_com: Some((0.0177, 1.1312, -0.9175)),
-    // Coupling (FATE-109): the trailer's kingpin locks onto the fifth-wheel plate.
-    hitch: Some((anchor: "ANCHOR_fifth_wheel", yaw_limit_rad: 1.4, break_impulse_ns: 15000.0)),
+    // Coupling (FATE-109): the trailer's kingpin locks onto the fifth-wheel plate. It
+    // breaks on its impulse summed over break_window_s.
+    hitch: Some((anchor: "ANCHOR_fifth_wheel", yaw_limit_rad: 1.4, break_impulse_ns: 9500.0, break_window_s: Some(0.025))),
     // Walking-beam tandem: each beam shares the load between its two axles.
     walking_beams: [(front: "ml", rear: "rl", share: 0.6), (front: "mr", rear: "rr", share: 0.6)],
     // Weapon mounts: the class sets how many and what size (FATE-109).

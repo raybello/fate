@@ -34,14 +34,45 @@ are sized to 0.6 of a wheel's grip at rest (3,290 N·m), so a normal stop
 does not lock them.
 
 **The break threshold** is compared with the coupling's linear solver
-impulse in a substep (`PhysicsWorld::joint_impulse`, Rapier). At rest it
-carries the kingpin load, 35% of the trailer's 7 t, about
-$0.35 \times 7000 \times 9.81 / 240 \approx 100$ N·s a substep. The peaks in
-the rig scenes set the threshold at 15,000 N·s, with margin both ways:
+impulse summed over a short window (`HitchDef::break_window_s`, 0.025 s):
+each substep $h$,
+
+$$
+S \leftarrow S\,e^{-h/\tau} + J, \qquad \text{break when } S > J_\text{break}
+$$
+
+One substep's impulse spikes with solver noise: with a fixed threshold the
+70 km/h wall crash broke the coupling in ninth gear and not in tenth. The
+window follows the load instead. At rest the coupling carries the kingpin
+load, 35% of the trailer's 7 t, about
+$0.35 \times 7000 \times 9.81 / 120 \approx 200$ N·s a substep, so
+$S \approx 200 / (1 - e^{-h/\tau}) = 200 / 0.284 = 700$ N·s.
+
+The thresholds sit at the geometric mean of each coupling's 70 km/h wall
+crash and its hardest drive that must not break, measured with breaking off:
+
+| Coupling | Must break: wall crash | Must hold: hardest drive | Threshold | Margins |
+| --- | --- | --- | --- | --- |
+| Fifth wheel | 15,540 N·s | 5,977 N·s (jackknife) | 9,500 N·s | 1.64× under, 1.59× over |
+| Box body (fixed) | 2,917 N·s | 300 N·s (a stop) | 950 N·s | 3.1× under, 3.2× over |
 
 ```vegalite
-{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "Coupling impulse per substep, median and peak, in each rig scene, against the 15,000 N·s break threshold", "width": "container", "height": 220, "data": {"values": [{"scene": "fleet.semi_trailer (full-lock turn)", "kind": "median", "ns": 108}, {"scene": "fleet.semi_trailer (full-lock turn)", "kind": "peak", "ns": 2842}, {"scene": "test.rig.brake (balanced stop)", "kind": "median", "ns": 105}, {"scene": "test.rig.brake (balanced stop)", "kind": "peak", "ns": 5878}, {"scene": "test.rig.jackknife (full stop, trailer unbraked)", "kind": "median", "ns": 102}, {"scene": "test.rig.jackknife (full stop, trailer unbraked)", "kind": "peak", "ns": 7198}, {"scene": "test.rig.crash (70 km/h into a wall)", "kind": "median", "ns": 100}, {"scene": "test.rig.crash (70 km/h into a wall)", "kind": "peak", "ns": 27928}]}, "layer": [{"mark": {"type": "bar", "tooltip": true}, "encoding": {"y": {"field": "scene", "type": "nominal", "title": null}, "yOffset": {"field": "kind"}, "x": {"field": "ns", "type": "quantitative", "title": "Impulse per substep (N·s)", "scale": {"type": "symlog"}}, "color": {"field": "kind", "type": "nominal", "title": null}}}, {"mark": {"type": "rule", "color": "#c0392b", "strokeDash": [4, 3]}, "encoding": {"x": {"datum": 15000}}}]}
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "The fifth wheel's peak coupling impulse in each rig scene, windowed and in one substep, against the 9,500 N·s threshold (breaking off)", "width": "container", "height": 160, "data": {"values": [{"scene": "test.rig.crash (70 km/h into a wall)", "kind": "windowed (0.025 s)", "ns": 15540}, {"scene": "test.rig.crash (70 km/h into a wall)", "kind": "one substep", "ns": 11512}, {"scene": "test.rig.jackknife (handbrake, trailer unbraked)", "kind": "windowed (0.025 s)", "ns": 5977}, {"scene": "test.rig.jackknife (handbrake, trailer unbraked)", "kind": "one substep", "ns": 2712}, {"scene": "test.rig.brake (balanced stop)", "kind": "windowed (0.025 s)", "ns": 672}, {"scene": "test.rig.brake (balanced stop)", "kind": "one substep", "ns": 247}]}, "layer": [{"mark": {"type": "bar", "tooltip": true}, "encoding": {"y": {"field": "scene", "type": "nominal", "title": null}, "yOffset": {"field": "kind"}, "x": {"field": "ns", "type": "quantitative", "title": "Coupling impulse, peak (N·s)", "scale": {"type": "symlog"}}, "color": {"field": "kind", "type": "nominal", "title": null}}}, {"mark": {"type": "rule", "color": "#c0392b", "strokeDash": [4, 3]}, "encoding": {"x": {"datum": 9500}}}]}
 ```
+
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "The box body's peak coupling impulse, windowed and in one substep, against the 950 N·s threshold (breaking off)", "width": "container", "height": 160, "data": {"values": [{"scene": "test.boxrig.crash (70 km/h into a wall)", "kind": "windowed (0.025 s)", "ns": 2917}, {"scene": "test.boxrig.crash (70 km/h into a wall)", "kind": "one substep", "ns": 2567}, {"scene": "test.boxrig.brake (a stop)", "kind": "windowed (0.025 s)", "ns": 300}, {"scene": "test.boxrig.brake (a stop)", "kind": "one substep", "ns": 86}]}, "layer": [{"mark": {"type": "bar", "tooltip": true}, "encoding": {"y": {"field": "scene", "type": "nominal", "title": null}, "yOffset": {"field": "kind"}, "x": {"field": "ns", "type": "quantitative", "title": "Coupling impulse, peak (N·s)", "scale": {"type": "symlog"}}, "color": {"field": "kind", "type": "nominal", "title": null}}}, {"mark": {"type": "rule", "color": "#c0392b", "strokeDash": [4, 3]}, "encoding": {"x": {"datum": 950}}}]}
+```
+
+
+**The mud flaps no longer touch the road.** The semi frame's collision hull
+included its rubber mud flaps, 9 cm off the road. Braking hard in the
+jackknife's curve the rear squats 8 cm and leans 2.5°, and the left flap
+struck the road at 70 km/h: one substep of 120,000 N·s, which stopped the
+tractor dead and read as a 37,000 N·s spike at the coupling. Its hull points
+below 1.45 m under the frame origin (`PartDef::hull_floor_m`) are raised to
+it, which only moves the flaps: they now clear the road by about 30 cm.
 
 A tractor and its trailer always overlap, so the impact boost's look-ahead
 between vehicles skips coupled pairs.
@@ -50,8 +81,8 @@ between vehicles skips coupled pairs.
 `fleet.semi_trailer` the coupling holds, the trailer swings up to 73° at full
 lock and never past the limit, with joint error and hitch gap under 2 cm;
 that a balanced stop from 60 km/h in a curve moves the articulation 2°;
-and that a 70 km/h wall crash breaks the coupling. The jackknife test is
-there but ignored until FATE-121 (below).
+that a 70 km/h wall crash breaks the coupling; and that the jackknife
+folds the rig more than 15° with the coupling holding throughout.
 
 ## Walking beams
 
@@ -122,8 +153,10 @@ rear never slides out.
     - **The fifth wheel is a hinge and a swivel, not a ball joint**: pitch on
       the plate's hinge, yaw on the kingpin, roll locked, as on a real
       fifth wheel. The articulation limit is 80° either way.
-    - **The jackknife test is ignored** until FATE-121: a locked tyre keeps
-      its lateral grip, so neither a too-hard trailer nor an under-braked
-      one folds the rig. The balanced stop and the crash break are tested.
+    - **The couplings break on an impulse summed over 0.025 s**, not one
+      substep's: one substep's spikes with solver noise, so a wall crash broke
+      the coupling or not depending on the gear.
+    - **The semi's mud flaps are left out of its collision hull** below
+      1.45 m under the frame origin.
     - **The box body** rides on the cab truck with a fixed, breakable
       coupling (third PR; see [Physics props](props.md#the-box-body-on-the-cab-truck)).

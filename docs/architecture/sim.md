@@ -821,11 +821,10 @@ first, 1,206 rpm in second.
 }
 ```
 
-The semi tractor keeps a fixed shift point (both 0.92): with the
-throttle-following point it reached the jackknife's handbrake and the wall
-in tenth gear rather than ninth, and its coupling then broke on the
-handbrake and held at the wall. The hitch's break test is a single substep's
-impulse, which a gear changes; that is a follow-up.
+The semi tractor shifts like every other vehicle: its coupling breaks on a
+windowed impulse and its mud flaps are out of the hull
+([couplings](towing.md)), so the jackknife and the wall crash no longer
+depend on the gear it is in.
 
 **Differentials.** Each splits its input $T$ between sides $a$ and $b$:
 
@@ -1056,7 +1055,7 @@ at the wheels.
     - **Auto shifting** reads the slowest wheel, holds a gear for 1 s, and
       shifts up at a point that follows the throttle (`upshift_light` 0.30
       to `upshift_full` 0.92 of the redline); down only into a gear it would
-      not leave again at once. The semi keeps a fixed point.
+      not leave again at once.
     - **The engine cools** (`cool_s`, 60 s), and the HUD shows heat as a
       share of where sustained rated power settles.
     - **Gearbox fields** `clutch_max_nm`, `clutch_engage_s`, `low_range` and

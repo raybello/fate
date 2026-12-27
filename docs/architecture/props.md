@@ -52,10 +52,10 @@ neighbour, six pickups in all.
 The cab truck's frame carries the box body at its `ANCHOR_mount_body` node
 on a **fixed** coupling (`HitchDef::kind: Fixed`), the box body's kingpin
 being its `ANCHOR_mount`. A hitch anchor may now be a model node on the
-frame as well as a part's anchor. The coupling breaks above 600 N·s: in a
-60 km/h stop in a curve its impulse peaks at 85 N·s (median 61, the body's
-weight over a substep), and in a 70 km/h wall crash at 1,293 N·s, so the
-body stays on in driving and is thrown off in a crash (`box_rig.rs`). The cab
+frame as well as a part's anchor. The coupling breaks when its impulse
+summed over 0.025 s passes 950 N·s ([couplings](towing.md)): in a stop it
+peaks at 300 N·s, and in a 70 km/h wall crash at 2,917 N·s, so the body stays
+on in driving and is thrown off in a crash (`box_rig.rs`). The cab
 truck's weapon mount moved from `ANCHOR_mount_body` to its roof
 (`ROOF H`), where the body does not cover it.
 

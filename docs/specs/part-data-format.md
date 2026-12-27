@@ -294,6 +294,7 @@ same test.
 | `stats` | `Tire(...)` or omitted | Kind-specific stats |
 | `perk_slots` | `u8` | Perk slots |
 | `ccd` | `bool`, default false | Continuous collision detection on the body (FATE-23) |
+| `hull_floor_m` | `Option<f32>`, default none | Part-local height below which the hulls' points are raised to it, m: flexible art (the semi's mud flaps) that must not carry the part on the ground |
 
 `AnchorDef` is `(name, joint: Option<JointTemplate>, pos, axis)`.
 `JointTemplate` is `(kind, break_impulse, motor, multibody)`, where `kind`
@@ -342,7 +343,7 @@ semi tractor's drive tyres are rated for the trailer's kingpin load as well.
 | `drivetrain` | `Some((front_diff, rear_diff, centre_diff, driven, reaction))`: diff part ids (FATE-24); driven axle letters and drive reaction (FATE-109) |
 | `targets` | `Some((accel_to_kmh, accel_s, top_kmh))`: class bands for the fleet tests (FATE-109) |
 | `frame_com` | `Some((x, y, z))`: the frame's centre of mass, vehicle space, m (FATE-109) |
-| `hitch` | `Some((anchor, yaw_limit_rad, break_impulse_ns))`: where a towed vehicle's kingpin locks (FATE-109) |
+| `hitch` | `Some((anchor, kind, yaw_limit_rad, break_impulse_ns, break_window_s))`: where a towed vehicle's kingpin locks (FATE-109). `break_window_s` (default none) sums the coupling's impulse over about that long before comparing it with `break_impulse_ns` |
 | `towed` | `Some((kingpin))`: the model anchor that locks into a hitch (FATE-109) |
 | `walking_beams` | `[(front, rear, share)]`: tandem corners on one beam (FATE-109) |
 | `weapon_mounts` | `[(anchor, size: Light \| Medium \| Heavy, label, pos)]`: the weapon mounts, labelled for the HUD (FATE-109) |
