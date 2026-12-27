@@ -412,7 +412,12 @@ pub fn compute(def: &VehicleDef, a: &VehicleAssembly, lib: &PartLibrary) -> Vehi
     } else {
         mass * g / tires.len() as f32
     };
-    let load_factor = (1.0 - ls * (fz / nominal - 1.0)).max(0.0);
+    // Load sensitivity per tyre, against its own nominal load when it has
+    // one (as the tyre model does), so a bus on bus tyres is not judged
+    // against a car tyre's 3,700 N.
+    let load_factor = |t: &fate_sim::vehicle::TireStats| {
+        (1.0 - ls * (fz / t.nominal_load_n.unwrap_or(nominal) - 1.0)).max(0.0)
+    };
     let mean = |f: &dyn Fn(&fate_sim::vehicle::TireStats) -> f32| {
         if tires.is_empty() {
             0.0
@@ -423,7 +428,8 @@ pub fn compute(def: &VehicleDef, a: &VehicleAssembly, lib: &PartLibrary) -> Vehi
     let mu = |t: &fate_sim::vehicle::TireStats, s: Surface| {
         t.surfaces.get(&s).map_or(0.0, |g| g.mu_peak)
     };
-    let asphalt_mu = mean(&|t| mu(t, Surface::Asphalt));
+    // Asphalt μ at this vehicle's static load.
+    let asphalt_grip = mean(&|t| mu(t, Surface::Asphalt) * load_factor(t));
     let offroad_mu = mean(&|t| {
         (mu(t, Surface::Dirt) + mu(t, Surface::Sand) + mu(t, Surface::Mud) + mu(t, Surface::Rock))
             / 4.0
@@ -481,7 +487,7 @@ pub fn compute(def: &VehicleDef, a: &VehicleAssembly, lib: &PartLibrary) -> Vehi
                 cd_a,
                 rolling,
                 rho,
-                traction_limit_n: asphalt_mu * load_factor * mass * g * if awd { 1.0 } else { 0.5 },
+                traction_limit_n: asphalt_grip * mass * g * if awd { 1.0 } else { 0.5 },
                 g,
             };
             let t100 = drive.time_to(100.0 / 3.6, c.accel_dt_s, c.shift_rpm_frac);
@@ -611,7 +617,7 @@ pub fn compute(def: &VehicleDef, a: &VehicleAssembly, lib: &PartLibrary) -> Vehi
             raw: handling,
             score: (100.0 * handling).clamp(0.0, 100.0),
         },
-        grip: Stat::new(asphalt_mu * load_factor, c.grip_mu),
+        grip: Stat::new(asphalt_grip, c.grip_mu),
         traction: Stat::new(offroad_mu * diff_mean, c.traction_mu),
         durability: Stat::new(durability, c.durability),
         payload: Stat::new(payload, c.payload_kg),

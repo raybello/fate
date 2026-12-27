@@ -28,6 +28,11 @@ and the tuning rules are in
     - **`stats::preview(def, lib)`** assembles a definition in a scratch world
       to get its stats without a live vehicle. The garage's comparison and
       docs-gen use it.
+    - **Grip is nearly flat across the fleet (FATE-33 follow-up).** Every pack
+      vehicle's tyres have a nominal load near their static load and asphalt
+      $\mu_\text{peak}$ 1.0, so grip reads μ 0.98–1.00 for every class.
+      Differences between classes would come from tyre data (for example a
+      lower $\mu_\text{peak}$ for truck compounds), not from this formula.
     - **FATE-35's interim tyre means are gone.** `garage::stats_of` returns
       these stats, and `test.craft.fit` checks the street → all-terrain change
       through `stats::compare`.
@@ -75,9 +80,21 @@ inverse of the centre-of-gravity height (mass-weighted from the parts'
 poses) and roll stiffness
 $K = \sum_\text{axles} k\,t^2/2 + \sum K_\text{bars}$.
 
-**Grip.** The tyres' asphalt $\mu_\text{peak}$ times the tyre model's load
-factor at the static load $F_z = mg/4$:
-$f_\text{load} = 1 - 0.10\,(F_z / 3700 - 1)$.
+**Grip.** The mean over the tyres of each tyre's asphalt $\mu_\text{peak}$
+times its load factor at the static load $F_z = mg/n_\text{tyres}$, judged
+against that tyre's own nominal load $F_0$ (the tyre model's 3,700 N when
+the tyre has none), as the tyre model does:
+
+$$
+\mu_\text{grip} = \frac{1}{n}\sum_i \mu_{\text{peak},i}
+\left(1 - 0.10\left(\frac{F_z}{F_{0,i}} - 1\right)\right)
+$$
+
+**Worked example.** The city bus is 12,220 kg on four tyres, so
+$F_z = 12{,}220 \times 9.81 / 4 = 29{,}970$ N per tyre. Against the car
+tyre's 3,700 N the factor is $1 - 0.10 \times (8.10 - 1) = 0.29$, which is
+what FATE-33 showed. Against its own tyres, 22,367 N front and 36,493 N rear,
+the factors are 0.966 and 1.018, so μ is 0.99.
 
 **Traction.** The tyres' mean off-road $\mu_\text{peak}$ (dirt, sand, mud,
 rock), times the mean diff factor of the two axles.

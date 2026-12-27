@@ -98,3 +98,24 @@ fn compute_fits_in_a_tenth_of_a_millisecond() {
         assert!(ms <= 0.1, "{ms} ms");
     }
 }
+
+/// Grip judges each tyre's load against its own nominal load: a bus or box
+/// truck on tyres sized for it grips like a car on car tyres (the FATE-33
+/// version used the car tyre's 3,700 N for everything: bus μ 0.29).
+#[test]
+fn heavy_vehicles_grip_on_their_own_tyres() {
+    for id in [
+        "vehicle.city_bus",
+        "vehicle.box_truck",
+        "vehicle.semi_tractor",
+        "vehicle.sedan",
+    ] {
+        let def = fate_game::content::vehicle(id).expect(id);
+        let s = stats::preview(&def, fate_game::garage::library()).expect("stats");
+        assert!(
+            (0.95..=1.05).contains(&s.grip.raw),
+            "{id}: grip μ {}",
+            s.grip.raw
+        );
+    }
+}
