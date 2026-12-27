@@ -346,6 +346,11 @@ pub struct JointDesc {
     pub motor: Option<Motor>,
     /// Break the joint when its solver impulse in one substep exceeds this, in N·s.
     pub break_impulse: Option<f32>,
+    /// With a window, compare `break_impulse` with the impulse summed over
+    /// about this long instead of one substep's, s: an exponential window,
+    /// `S ← S·e^(−h/τ) + J` each substep (FATE-109). One substep's impulse
+    /// spikes with solver noise; the sum follows the load. Rapier only.
+    pub break_window_s: Option<f32>,
     /// Ask for a reduced-coordinate (multibody) joint when the engine supports it.
     /// Breakable joints always use the maximal-coordinate solver.
     pub multibody: bool,
@@ -372,6 +377,7 @@ impl JointDesc {
             kind,
             motor: None,
             break_impulse: None,
+            break_window_s: None,
             multibody: false,
             contacts: false,
         }

@@ -124,5 +124,7 @@ fn an_under_braked_trailer_jackknifes_the_rig() {
     let (_app, p) = run(RigTestKind::Jackknife);
     let f = fold(&p);
     eprintln!("rig jackknife: articulation moved {:.1}°", f.to_degrees());
+    // Folded on the coupling: a broken one would read any angle at all.
+    assert!(p.coupled.iter().all(|c| *c), "the coupling broke");
     assert!(f > 15f32.to_radians(), "folded only {f} rad");
 }

@@ -508,9 +508,15 @@ pub struct HitchDef {
     pub kind: HitchKind,
     /// Articulation limit either way about the vertical, rad.
     pub yaw_limit_rad: f32,
-    /// The coupling breaks when its solver impulse in one substep exceeds
-    /// this, N·s.
+    /// The coupling breaks when its solver impulse exceeds this, N·s: in one
+    /// substep, or summed over `break_window_s`.
     pub break_impulse_ns: f32,
+    /// Sum the coupling's impulse over about this long before comparing it
+    /// with `break_impulse_ns`, s (an exponential window). One substep's
+    /// impulse spikes with solver noise; the sum follows the load. `None`
+    /// compares one substep's.
+    #[serde(default)]
+    pub break_window_s: Option<f32>,
 }
 
 /// How a coupling moves (FATE-109).
