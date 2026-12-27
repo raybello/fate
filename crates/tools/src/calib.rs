@@ -66,7 +66,7 @@ fn block() -> f32 {
             // A floor, so the particles stay bounded.
             if pos[i][1] < 0.0 {
                 pos[i][1] = 0.0;
-                vel[i][1] = -0.5 * vel[i][1];
+                vel[i][1] *= -0.5;
             }
         }
     }
