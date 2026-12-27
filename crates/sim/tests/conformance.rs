@@ -415,6 +415,38 @@ fn mass_and_inertia<W: PhysicsWorld>(mut w: W) {
     assert!((w.body_state(a).ang_vel.y - wa).abs() < 1e-4);
 }
 
+/// A body with a mass but no collider (the vehicle arms and hubs since
+/// FATE-101) has a 1 m sphere's inertia, 0.4·m·0.5², times `inertia_scale`,
+/// on every backend (FATE-114: Jolt used a 1 cm sphere's, which let the
+/// suspension chain diverge).
+fn colliderless_inertia<W: PhysicsWorld>(mut w: W) {
+    let mk = |w: &mut W, x: f32, scale: f32| {
+        w.add_body(&BodyDesc {
+            pos: Vec3::new(x, 0.0, 0.0),
+            mass: Some(40.0),
+            inertia_scale: scale,
+            ..Default::default()
+        })
+    };
+    let a = mk(&mut w, 0.0, 1.0);
+    let b = mk(&mut w, 5.0, 4.0);
+    let cfg = StepConfig {
+        gravity: Vec3::ZERO,
+        ..CFG
+    };
+    w.apply_torque(a, Vec3::Y);
+    w.apply_torque(b, Vec3::Y);
+    w.step(&cfg, &mut Vec::new());
+    // ω = τ·dt / I with I = 0.4 × 40 × 0.25 = 4 kg·m².
+    let expect = CFG.dt / 4.0;
+    let (wa, wb) = (w.body_state(a).ang_vel.y, w.body_state(b).ang_vel.y);
+    assert!(
+        (wa / expect - 1.0).abs() < 0.02,
+        "ω {wa}, expected {expect}"
+    );
+    assert!((wa / wb - 4.0).abs() < 0.05, "ratio {}", wa / wb);
+}
+
 /// Shifting the origin moves every body by the same offset and changes nothing else:
 /// a shifted run stays within float rounding of an unshifted one, and it is
 /// deterministic.
@@ -473,6 +505,7 @@ macro_rules! backends {
             #[test] fn raycast_and_shape_cast() { super::raycast_hits_ground($make) }
             #[test] fn remove_body_cleans_up() { super::remove_body_cleans_up($make) }
             #[test] fn mass_and_inertia() { super::mass_and_inertia($make) }
+            #[test] fn colliderless_inertia() { super::colliderless_inertia($make) }
             #[test] fn shift_origin_moves_everything() { super::shift_origin_moves_everything(|| $make) }
         }
     )*};

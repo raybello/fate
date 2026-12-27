@@ -283,8 +283,8 @@ impl RapierWorld {
             if mp.mass() > 0.0 {
                 mp.set_mass(m, true);
             } else {
-                // No volume to distribute the mass over: treat it as a 1 m sphere.
-                let i = 0.4 * m * 0.25;
+                // No volume to distribute the mass over.
+                let i = colliderless_inertia(m);
                 mp = r::MassProperties::new(Vec3::ZERO, m, Vec3::splat(i));
             }
         }
