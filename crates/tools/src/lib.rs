@@ -14,6 +14,7 @@ pub mod damage_gen;
 pub mod docs_gen;
 pub mod icons;
 pub mod items_gen;
+pub mod lod_gen;
 pub mod mission_gen;
 pub mod parts_gen;
 pub mod perf;

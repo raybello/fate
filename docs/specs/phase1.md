@@ -451,6 +451,8 @@ Implemented in FATE-39: see [audio](../architecture/audio.md) for the mixer, the
 - Other vehicles: parked or AI vehicles within 150 m are tier 1 with full parts, 150 to 600 m are tier 2 with the chassis and raycast wheels, and beyond that tier 3 is a kinematic pose only.
 - Switching tiers keeps the pose and velocities. Part health is kept in the component, never lost.
 
+Implemented: see [LOD tiers](lod-tiers.md) for the tiers, the tier 2 chassis, the cost and the differences from this section.
+
 ## §21 Phase 1 gate (FATE-40)
 Before the owner playtests, Tiny checks that:
 

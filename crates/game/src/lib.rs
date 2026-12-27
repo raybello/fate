@@ -13,6 +13,7 @@ pub mod cutscene;
 pub mod damage;
 pub mod garage;
 pub mod items;
+pub mod lod;
 pub mod loot;
 pub mod mission;
 pub mod origin;

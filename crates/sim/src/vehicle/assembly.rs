@@ -79,6 +79,9 @@ pub struct AssembledJoint {
     pub mass_ratio: f32,
     /// False once removed or broken.
     pub alive: bool,
+    /// What created it, so it can be made again (§20: a vehicle's parts are
+    /// set aside at a lower LOD tier and rejoined on the way back up).
+    pub desc: JointDesc,
 }
 
 /// A wheel and its spin joint.
@@ -616,6 +619,7 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
             child,
             mass_ratio: ma.max(mb) / ma.min(mb),
             alive: true,
+            desc: d.clone(),
         };
         let j = self.world.add_joint(&d);
         self.joints.push(AssembledJoint { joint: j, ..rec });

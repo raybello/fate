@@ -20,7 +20,7 @@ separately by Tiny.
 
     These are flagged:
 
-    - §20 (single-player LOD tiers) is not implemented;
+    - §20 (single-player LOD tiers) is implemented but not yet on in Mission 1;
     - four playtest findings are still open;
     - no desktop pre-release has been published yet.
 
@@ -38,7 +38,7 @@ separately by Tiny.
 | 8 | **Every scenario runs** | `fate-sim-run --scenario <id>` at default length for all 52 registered scenarios | **52 of 52 complete** without a panic (the slowest: `test.m1.autoplay` 113 s, `bench.fleet30` 77 s) | **pass** |
 | 9 | **Build sizes** | The CI `wasm` job; `scripts/ci/wasm-size.sh` | wasm 21.64 MB raw, **6.79 MB gzip** against the 8 MB budget (spec ceiling 20 MB). Desktop: row 3 | **pass** |
 | 10 | **Docs are current** | `mkdocs build --strict`; `fate-tools docs-gen --check`; `fate-tools credits-check`; one doc page per Phase 1 section (below) | The strict build is clean, 81 pages (2.49 s in CI). The 86 generated reference files are up to date. Credits pass. Every §1–§19 section has its page, and §20 has none (row 11) | **pass**, with the §20 gap |
-| 11 | **Phase 1 scope is in** | Merged PRs on main for each spec section | FATE-22 to FATE-39 and FATE-95 are all merged. **§20 "LOD tiers in single player"** (tier 0/1/2/3 by distance, keeping pose and health) has no FATE item and no implementation. Mission 1 runs few vehicles, so it does not bite yet | **flag**: needs an item or an owner decision to defer |
+| 11 | **Phase 1 scope is in** | Merged PRs on main for each spec section | FATE-22 to FATE-39 and FATE-95 are all merged. **§20 "LOD tiers in single player"** is implemented, opt-in per scene ([LOD tiers](../specs/lod-tiers.md)); Mission 1 turns it on as a separate step | **pass**, Mission 1 turn-on pending |
 | 12 | **The owner approves the slice as fun** | The owner's playtest in browser and desktop | — | **needs-owner** |
 
 ## Performance budgets (CI, main 877d69b)
@@ -78,7 +78,7 @@ not measure it, so it is not shown.
 | §17 Mission 1 | [Mission 1](../design/mission-1.md) |
 | §18 Input, HUD, menus | [ui](../architecture/ui.md), [Controls](controls.md) |
 | §19 Audio | [audio](../architecture/audio.md) |
-| §20 LOD tiers | none (not implemented) |
+| §20 LOD tiers | [LOD tiers](../specs/lod-tiers.md) (opt-in; Mission 1 turns it on separately) |
 
 ## Open issues found along the way
 

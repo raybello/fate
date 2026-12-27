@@ -343,6 +343,16 @@ pub struct VehicleEntry {
     pub cargo: Option<crate::cargo::VehicleCargo>,
     /// What destroyed parts have stopped (FATE-31).
     pub effects: PartEffects,
+    /// Its LOD tier (§20, [`crate::lod`]): 0 and 1 run the full simulation;
+    /// at 2 and 3 its parts are set aside and the systems here skip it.
+    pub lod_tier: u8,
+}
+
+impl VehicleEntry {
+    /// Whether the full simulation runs it (§20: LOD tier 0 or 1).
+    pub fn full_sim(&self) -> bool {
+        self.lod_tier < 2
+    }
 }
 
 /// Assembles `def` at `at` into the app's physics world and spawns its entities.
@@ -547,6 +557,7 @@ pub fn spawn_vehicle_in(
         ride_compression,
         cargo,
         effects: PartEffects::default(),
+        lod_tier: 0,
     });
     Ok(v)
 }
@@ -1167,6 +1178,7 @@ fn apply_tires(
             wt.ray = Some(springs.len());
             springs.push(RaySpring {
                 body: part.body,
+                origin: Vec3::ZERO,
                 dir: -up,
                 length: w.radius + nominal / v.stiffness_n_m.max(1.0),
                 max_compression: nominal / v.stiffness_n_m.max(1.0) + v.travel_m,
@@ -1374,6 +1386,10 @@ pub fn apply_vehicle_controls(
     }
     let mut springs = Vec::new();
     for entry in vehicles.0.iter_mut() {
+        // At LOD tier 2 and 3 its parts are set aside (§20, `crate::lod`).
+        if !entry.full_sim() {
+            continue;
+        }
         let tow_brake = couplings.as_ref().and_then(|c| c.brake_for(entry.entity));
         if p.world.body_exists(entry.assembly.root) {
             apply_suspension(&mut p.world, entry);

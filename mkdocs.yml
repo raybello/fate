@@ -160,6 +160,7 @@ nav:
       - Vehicle stats: specs/vehicle-stats.md
       - Damage model: specs/damage-model.md
       - Possession: specs/possession.md
+      - LOD tiers: specs/lod-tiers.md
       - Mobile crane: specs/crane.md
       - Mission and cutscene format: specs/mission-format.md
   - ADRs:

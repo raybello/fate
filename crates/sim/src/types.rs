@@ -452,6 +452,11 @@ pub struct BodyState {
 pub struct RaySpring {
     /// The body pushed (the wheel), and where the ray starts (its origin).
     pub body: BodyHandle,
+    /// Where the ray starts and the force acts, in the body's frame (§20: a
+    /// chassis corner at a low LOD tier). Zero is the body's origin, with
+    /// the force through its centre of mass, as for a wheel.
+    #[serde(default)]
+    pub origin: Vec3,
     /// World direction of the ray, unit length (down).
     pub dir: Vec3,
     /// Free length, m (the tyre's radius plus its preload).
