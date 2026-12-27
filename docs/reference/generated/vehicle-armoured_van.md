@@ -43,7 +43,7 @@
 | Steering trim (FATE-109) | -0.00004 rad (-0.0023°) |
 | Toe-in, camber: front / rear | 0.1°, -0.5° / 0.15°, 0° |
 | Caster, kingpin inclination | 8°, 6° |
-| Damper front: bump low / high, rebound low / high, knee | 6470 / 3140, 10170 / 5550 N·s/m, 0.15 m/s |
+| Damper front: bump low / high, rebound low / high, knee | 6470 / 3140, 10170 / 5540 N·s/m, 0.15 m/s |
 | Spring and stops front: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.304 m / 86666664 N/m², 0.046 m / 86666664 N/m² |
 | Damper rear: bump low / high, rebound low / high, knee | 7790 / 3780, 12240 / 6680 N·s/m, 0.15 m/s |
 | Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.272 m / 86666664 N/m², 0.077 m / 86666664 N/m² |

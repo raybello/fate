@@ -1,0 +1,14 @@
+// Trailer panel door rear (FATE-109).
+(
+    version: 1,
+    id: "trailer.panel_door_rear",
+    kind: Panel,
+    mesh: "assets/vehicles/trailer/trailer.glb#panel_door_rear",
+    hulls: ["COL_panel_door_rear"],
+    mass: 150.0,
+    inertia_scale: 1.0,
+    health: 1400.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

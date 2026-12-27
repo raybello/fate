@@ -53,7 +53,7 @@
         lookahead_s: 0.3, min_speed_mps: 8.0, probe_half_extents: (1.37, 0.6, 3.25))),
     alignment: Some((front: (toe_deg: 0.1, camber_deg: -0.5), rear: (toe_deg: 0.15, camber_deg: 0.0), caster_deg: 8.0, kpi_deg: 6.0)),
     suspension: Some((
-        front: (progressive_per_m: 1.0, bump_low_ns_m: 6470.0, bump_high_ns_m: 3140.0, rebound_low_ns_m: 10170.0, rebound_high_ns_m: 5550.0, knee_mps: 0.15, bump_stop_at_m: 0.304, bump_stop_n_m2: 86666666.666667, droop_at_m: 0.046, droop_stop_n_m2: 86666666.666667),
+        front: (progressive_per_m: 1.0, bump_low_ns_m: 6470.0, bump_high_ns_m: 3140.0, rebound_low_ns_m: 10170.0, rebound_high_ns_m: 5540.0, knee_mps: 0.15, bump_stop_at_m: 0.304, bump_stop_n_m2: 86666666.666667, droop_at_m: 0.046, droop_stop_n_m2: 86666666.666667),
         rear: (progressive_per_m: 1.0, bump_low_ns_m: 7790.0, bump_high_ns_m: 3780.0, rebound_low_ns_m: 12240.0, rebound_high_ns_m: 6680.0, knee_mps: 0.15, bump_stop_at_m: 0.272, bump_stop_n_m2: 86666666.666667, droop_at_m: 0.077, droop_stop_n_m2: 86666666.666667),
     )),
     // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class

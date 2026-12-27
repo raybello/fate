@@ -25,10 +25,10 @@
 | 18 | `ANCHOR_susp_rr` | `frame.box_truck` | `arm.box_truck_r` | Revolute, -0.35 to 0.35 rad | — |
 | 19 | `ANCHOR_hub_rr` | `arm.box_truck_r` | `hub.box_truck` (node `hub_rr`) | Fixed | — |
 | 20 | `ANCHOR_wheel_rr` | `hub.box_truck` | `tire.box_truck_r` (node `wheel_rr`) | Revolute, free, motor | — |
-| L1 | `ANCHOR_spring_fl` ↔ `ANCHOR_hub_fl` | | link | Spring, rest 0.6181 m, k 106700 N/m, c 8660 N·s/m | — |
-| L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.618 m, k 106700 N/m, c 8660 N·s/m | — |
-| L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.5919 m, k 192400 N/m, c 13610 N·s/m | — |
-| L4 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.5917 m, k 192400 N/m, c 13610 N·s/m | — |
+| L1 | `ANCHOR_spring_fl` ↔ `ANCHOR_hub_fl` | | link | Spring, rest 0.6178 m, k 106700 N/m, c 8650 N·s/m | — |
+| L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.6178 m, k 106700 N/m, c 8650 N·s/m | — |
+| L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.5914 m, k 192400 N/m, c 13580 N·s/m | — |
+| L4 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.5913 m, k 192400 N/m, c 13580 N·s/m | — |
 
 | Tuning | Value |
 | --- | --- |
@@ -41,9 +41,9 @@
 | Steering trim (FATE-109) | 0.00001 rad (0.0006°) |
 | Toe-in, camber: front / rear | 0.1°, -0.5° / 0.15°, 0° |
 | Caster, kingpin inclination | 8°, 6° |
-| Damper front: bump low / high, rebound low / high, knee | 9530 / 4630, 14970 / 8170 N·s/m, 0.15 m/s |
-| Spring and stops front: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.306 m / 125000000 N/m², 0.08 m / 125000000 N/m² |
-| Damper rear: bump low / high, rebound low / high, knee | 14970 / 7270, 23530 / 12830 N·s/m, 0.15 m/s |
+| Damper front: bump low / high, rebound low / high, knee | 9520 / 4620, 14960 / 8160 N·s/m, 0.15 m/s |
+| Spring and stops front: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.305 m / 125000000 N/m², 0.08 m / 125000000 N/m² |
+| Damper rear: bump low / high, rebound low / high, knee | 14940 / 7260, 23470 / 12800 N·s/m, 0.15 m/s |
 | Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.279 m / 125000000 N/m², 0.106 m / 125000000 N/m² |
 | Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 63380 N·m/rad |
 | Anti-roll bar `ANCHOR_susp_rl` ↔ `ANCHOR_susp_rr` | 50700 N·m/rad |

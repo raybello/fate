@@ -66,7 +66,10 @@
       list, drive reaction per vehicle (`Axle` for the pickup's live axles,
       `Chassis` for the fleet), a tie-rod toe hold, a frame centre of mass
       set from the class's centre-of-mass height, per-tyre nominal load,
-      per-corner preload and a steering trim capped at 0.5°. The bus is
+      per-corner preload and a steering trim capped at 0.5°. The second PR
+      adds the trailer and its fifth-wheel coupling (breakable, 80° limit,
+      air-brake lag), walking beams on the semi's tandem and per-class tyre
+      grip; the jackknife test waits on FATE-121. The bus is
       timed 0-80 km/h. FATE-113 (tyre compliance) is evaluated in the third
       FATE-109 PR. See [The fleet](../architecture/sim.md#the-fleet-fate-109)
       and the [fleet reference](../reference/fleet.md).

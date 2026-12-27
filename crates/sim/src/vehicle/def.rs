@@ -468,6 +468,52 @@ pub struct VehicleDef {
     /// how many and what size.
     #[serde(default)]
     pub weapon_mounts: Vec<WeaponMountDef>,
+    /// The coupling a towed vehicle locks onto (FATE-109): the semi's fifth
+    /// wheel.
+    #[serde(default)]
+    pub hitch: Option<HitchDef>,
+    /// How this vehicle is towed (FATE-109): the trailer's kingpin.
+    #[serde(default)]
+    pub towed: Option<TowedDef>,
+    /// Walking-beam tandems (FATE-109): two corners on one beam, which
+    /// shares the load between them.
+    #[serde(default)]
+    pub walking_beams: Vec<WalkingBeamDef>,
+}
+
+/// A walking beam (FATE-109): the two corners of a tandem on one side.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WalkingBeamDef {
+    /// The front corner, `ml`.
+    pub front: String,
+    /// The rear corner, `rl`.
+    pub rear: String,
+    /// How much of the springs' stiffness the beam takes out of the mode
+    /// where the two axles move opposite ways, 0 to 1 (1: an ideal beam).
+    pub share: f32,
+}
+
+/// A tractor's coupling (FATE-109): a part anchor the towed vehicle's
+/// kingpin locks onto, swivelling about the anchor's up axis.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HitchDef {
+    /// The anchor on a mounted part (the fifth-wheel plate), `ANCHOR_fifth_wheel`.
+    pub anchor: String,
+    /// Articulation limit either way about the vertical, rad.
+    pub yaw_limit_rad: f32,
+    /// The coupling breaks when its solver impulse in one substep exceeds
+    /// this, N·s.
+    pub break_impulse_ns: f32,
+}
+
+/// How a vehicle is towed (FATE-109).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TowedDef {
+    /// The model anchor that locks into the hitch, `ANCHOR_kingpin`.
+    pub kingpin: String,
 }
 
 /// How big a weapon a mount takes (FATE-109).

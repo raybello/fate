@@ -1,0 +1,16 @@
+// Fifth-wheel plate of the semi tractor (FATE-109): rocks fore and aft on the frame;
+// the trailer's kingpin locks at ANCHOR_fifth_wheel and swivels about its up axis.
+(
+    version: 1,
+    id: "semi_tractor.fifth_wheel",
+    kind: Utility,
+    mesh: "prim:box(0.45,0.04,0.45)",
+    mass: 400.0,
+    inertia_scale: 8.0,
+    health: 16000.0,
+    anchors: [
+        (name: "ANCHOR_fifth_wheel", pos: (0.0, 0.04, 0.0)),
+    ],
+    attach: (0.0, -0.04, 0.0),
+    perk_slots: 0,
+)

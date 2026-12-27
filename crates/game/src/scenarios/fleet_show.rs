@@ -108,3 +108,58 @@ impl Scenario for FleetShow {
         }]
     }
 }
+
+/// `fleet.semi_trailer` (FATE-109): the semi tractor towing its trailer
+/// through the same drive as the other `fleet.*` scenes.
+#[derive(Default)]
+pub struct RigShow;
+
+impl Scenario for RigShow {
+    fn id(&self) -> &'static str {
+        "fleet.semi_trailer"
+    }
+    fn description(&self) -> &'static str {
+        "the semi tows its trailer: pulls away, changes lane and turns at full lock (FATE-109)"
+    }
+    fn default_ticks(&self) -> u32 {
+        1200
+    }
+    fn build(&mut self, app: &mut App, _seed: u64) {
+        physics::install(app);
+        vehicle::install(app);
+        let _ = fixed_box(
+            app,
+            Vec3::new(150.0, 0.5, 300.0),
+            Vec3::new(0.0, -0.5, -200.0),
+            Quat::IDENTITY,
+            Surface::Asphalt,
+        );
+        let lib = content::library().expect("embedded part data");
+        let semi = content::vehicle("vehicle.semi_tractor").expect("semi");
+        let trailer = content::vehicle("vehicle.trailer").expect("trailer");
+        let (t, _) = crate::tow::spawn_rig(
+            &mut app.world,
+            &semi,
+            &trailer,
+            &lib,
+            Isometry::from_pos(Vec3::new(0.0, 0.05, 0.0)),
+        )
+        .expect("assemble the rig");
+        app.world.entity_mut(t).insert(DriverInput(0));
+        app.world.init_resource::<super::RigProbe>();
+        app.fixed.add_systems(
+            govern
+                .after(vehicle::read_driver_input)
+                .before(vehicle::apply_vehicle_controls)
+                .in_set(fate_core::FixedUpdate),
+        );
+        app.fixed.add_systems(
+            super::rig_tests::record
+                .after(crate::physics::PhysicsStep)
+                .in_set(fate_core::FixedUpdate),
+        );
+    }
+    fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
+        FleetShow(0).inputs(tick)
+    }
+}

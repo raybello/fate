@@ -21,10 +21,10 @@
 | 14 | `ANCHOR_susp_rr` | `frame.city_bus` | `arm.city_bus_r` | Revolute, -0.35 to 0.35 rad | — |
 | 15 | `ANCHOR_hub_rr` | `arm.city_bus_r` | `hub.city_bus` (node `hub_rr`) | Fixed | — |
 | 16 | `ANCHOR_wheel_rr` | `hub.city_bus` | `tire.city_bus_r` (node `wheel_rr`) | Revolute, free, motor | — |
-| L1 | `ANCHOR_spring_fl` ↔ `ANCHOR_hub_fl` | | link | Spring, rest 0.6818 m, k 131800 N/m, c 11430 N·s/m | — |
-| L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.684 m, k 131800 N/m, c 11430 N·s/m | — |
-| L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.6662 m, k 255700 N/m, c 20680 N·s/m | — |
-| L4 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.6683 m, k 255700 N/m, c 20680 N·s/m | — |
+| L1 | `ANCHOR_spring_fl` ↔ `ANCHOR_hub_fl` | | link | Spring, rest 0.6825 m, k 131800 N/m, c 11430 N·s/m | — |
+| L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.6833 m, k 131800 N/m, c 11430 N·s/m | — |
+| L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.6669 m, k 255700 N/m, c 20680 N·s/m | — |
+| L4 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.6676 m, k 255700 N/m, c 20680 N·s/m | — |
 
 | Tuning | Value |
 | --- | --- |
@@ -34,7 +34,7 @@
 | Caster trail, centred hold torque | 0.183 m, 1200 N·m |
 | Ackermann, bump steer, steering damper | 100%, 0.02 rad/m, 1600 N·m·s/rad |
 | Brake / handbrake torque per wheel | 20290 / 32460 N·m |
-| Steering trim (FATE-109) | 0.00006 rad (0.0034°) |
+| Steering trim (FATE-109) | 0.00009 rad (0.0052°) |
 | Toe-in, camber: front / rear | 0.1°, -0.5° / 0.15°, 0° |
 | Caster, kingpin inclination | 8°, 6° |
 | Damper front: bump low / high, rebound low / high, knee | 11430 / 5550, 17960 / 9800 N·s/m, 0.15 m/s |

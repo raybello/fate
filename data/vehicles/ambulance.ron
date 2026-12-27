@@ -32,17 +32,17 @@
     ],
     // Spring links; rest lengths include the ride preload (FATE-107).
     links: [
-        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.6326, stiffness: 55500.0, damping: 4810.0))),
-        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.6332, stiffness: 55500.0, damping: 4810.0))),
-        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.6029, stiffness: 88500.0, damping: 6680.0))),
-        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.604, stiffness: 88500.0, damping: 6680.0))),
+        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.6329, stiffness: 55500.0, damping: 4810.0))),
+        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.6329, stiffness: 55500.0, damping: 4810.0))),
+        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.6032, stiffness: 88500.0, damping: 6680.0))),
+        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.6037, stiffness: 88500.0, damping: 6680.0))),
     ],
     anti_roll: [
         (left: "ANCHOR_susp_fl", right: "ANCHOR_susp_fr", stiffness_nm_rad: 12100.0),
     ],
     controller: Some((
         steering: (max_rad: 0.6, rate_rad_s: 1.8, min_rad: 0.2, min_at_mps: 33.333, gain: 12.0, integral_gain: 40.0, max_torque_nm: 8400.0, caster_trail_m: 0.144, centred_torque_nm: 420.0,
-            ackermann_pct: 100.0, bump_steer_rad_per_m: 0.02, damper_nms_rad: 560.0, trim_rad: 0.00052),
+            ackermann_pct: 100.0, bump_steer_rad_per_m: 0.02, damper_nms_rad: 560.0, trim_rad: 0.00054),
         brakes: (brake_torque_nm: 5590.0, handbrake_torque_nm: 8940.0),
     )),
     impact_break: Some((min_impulse_ns: 8400.0, radius_m: 2.21)),
@@ -52,7 +52,7 @@
         lookahead_s: 0.3, min_speed_mps: 8.0, probe_half_extents: (1.17, 0.6, 3.66))),
     alignment: Some((front: (toe_deg: 0.1, camber_deg: -0.5), rear: (toe_deg: 0.15, camber_deg: 0.0), caster_deg: 8.0, kpi_deg: 6.0)),
     suspension: Some((
-        front: (progressive_per_m: 1.0, bump_low_ns_m: 4810.0, bump_high_ns_m: 2340.0, rebound_low_ns_m: 7560.0, rebound_high_ns_m: 4120.0, knee_mps: 0.15, bump_stop_at_m: 0.303, bump_stop_n_m2: 70000000.0, droop_at_m: 0.047, droop_stop_n_m2: 70000000.0),
+        front: (progressive_per_m: 1.0, bump_low_ns_m: 4810.0, bump_high_ns_m: 2340.0, rebound_low_ns_m: 7560.0, rebound_high_ns_m: 4130.0, knee_mps: 0.15, bump_stop_at_m: 0.303, bump_stop_n_m2: 70000000.0, droop_at_m: 0.047, droop_stop_n_m2: 70000000.0),
         rear: (progressive_per_m: 1.0, bump_low_ns_m: 6680.0, bump_high_ns_m: 3250.0, rebound_low_ns_m: 10500.0, rebound_high_ns_m: 5730.0, knee_mps: 0.15, bump_stop_at_m: 0.274, bump_stop_n_m2: 70000000.0, droop_at_m: 0.077, droop_stop_n_m2: 70000000.0),
     )),
     // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class

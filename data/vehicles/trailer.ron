@@ -1,0 +1,55 @@
+// The trailer (FATE-109, FATE-108 model): every number is a tunable class value
+// from tools' gen_fleet (mass 7000 kg, about 0 kW).
+(
+    version: 1,
+    id: "vehicle.trailer",
+    class: Trailer,
+    model: Some("assets/vehicles/trailer/trailer.glb"),
+    frame: "frame.trailer",
+    mounts: [
+        (anchor: "ANCHOR_door_rear", part: "trailer.panel_door_rear"),
+        (anchor: "ANCHOR_susp_fl", part: "arm.trailer_f", suffix: "fl", mirror: true),
+        (anchor: "ANCHOR_hub_fl", part: "hub.trailer", suffix: "fl", mirror: true, node: Some("hub_fl")),
+        (anchor: "ANCHOR_wheel_fl", part: "tire.trailer_f", suffix: "fl", node: Some("wheel_fl")),
+        (anchor: "ANCHOR_susp_fr", part: "arm.trailer_f", suffix: "fr"),
+        (anchor: "ANCHOR_hub_fr", part: "hub.trailer", suffix: "fr", node: Some("hub_fr")),
+        (anchor: "ANCHOR_wheel_fr", part: "tire.trailer_f", suffix: "fr", node: Some("wheel_fr")),
+        (anchor: "ANCHOR_susp_rl", part: "arm.trailer_r", suffix: "rl", mirror: true),
+        (anchor: "ANCHOR_hub_rl", part: "hub.trailer", suffix: "rl", mirror: true, node: Some("hub_rl")),
+        (anchor: "ANCHOR_wheel_rl", part: "tire.trailer_r", suffix: "rl", node: Some("wheel_rl")),
+        (anchor: "ANCHOR_susp_rr", part: "arm.trailer_r", suffix: "rr"),
+        (anchor: "ANCHOR_hub_rr", part: "hub.trailer", suffix: "rr", node: Some("hub_rr")),
+        (anchor: "ANCHOR_wheel_rr", part: "tire.trailer_r", suffix: "rr", node: Some("wheel_rr")),
+    ],
+    // Spring links; rest lengths include the ride preload (FATE-107).
+    links: [
+        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.5392, stiffness: 85300.0, damping: 5940.0))),
+        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.5392, stiffness: 85300.0, damping: 5940.0))),
+        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.5392, stiffness: 85300.0, damping: 5940.0))),
+        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.5392, stiffness: 85300.0, damping: 5940.0))),
+    ],
+    anti_roll: [
+        (left: "ANCHOR_susp_fl", right: "ANCHOR_susp_fr", stiffness_nm_rad: 20160.0),
+    ],
+    controller: Some((
+        steering: (max_rad: 0.0, rate_rad_s: 1.0, min_rad: 0.0, min_at_mps: 33.333, gain: 12.0, integral_gain: 40.0, max_torque_nm: 14000.0, caster_trail_m: 0.0, centred_torque_nm: 700.0,
+            ackermann_pct: 100.0, bump_steer_rad_per_m: 0.02, damper_nms_rad: 930.0, trim_rad: 0.0),
+        brakes: (brake_torque_nm: 3290.0, handbrake_torque_nm: 5260.0),
+    )),
+    impact_break: Some((min_impulse_ns: 14000.0, radius_m: 3.62)),
+    aero: Some((cd_a_m2: 2.0, rolling: 0.012, air_density: 1.2)),
+    impact_boost: Some((contact_impulse_ns: 7000.0, delta_v_mps: 3.0, iterations: 4, ticks: 30,
+        lookahead_s: 0.3, min_speed_mps: 8.0, probe_half_extents: (1.19, 0.6, 6.0))),
+    alignment: Some((front: (toe_deg: 0.1, camber_deg: -0.5), rear: (toe_deg: 0.15, camber_deg: 0.0), caster_deg: 8.0, kpi_deg: 6.0)),
+    suspension: Some((
+        front: (progressive_per_m: 1.0, bump_low_ns_m: 5940.0, bump_high_ns_m: 2890.0, rebound_low_ns_m: 9340.0, rebound_high_ns_m: 5090.0, knee_mps: 0.15, bump_stop_at_m: 0.259, bump_stop_n_m2: 116666666.666667, droop_at_m: 0.091, droop_stop_n_m2: 116666666.666667),
+        rear: (progressive_per_m: 1.0, bump_low_ns_m: 5940.0, bump_high_ns_m: 2890.0, rebound_low_ns_m: 9340.0, rebound_high_ns_m: 5090.0, knee_mps: 0.15, bump_stop_at_m: 0.259, bump_stop_n_m2: 116666666.666667, droop_at_m: 0.091, droop_stop_n_m2: 116666666.666667),
+    )),
+    // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class
+    // centre-of-mass height and front weight share (tunable).
+    frame_com: Some((0.0, 1.7542, -3.9079)),
+    towed: Some((kingpin: "ANCHOR_kingpin")),
+    // Weapon mounts: the class sets how many and what size (FATE-109).
+    weapon_mounts: [
+    ],
+)

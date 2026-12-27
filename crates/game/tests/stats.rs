@@ -100,10 +100,12 @@ fn compute_fits_in_a_tenth_of_a_millisecond() {
 }
 
 /// Grip judges each tyre's load against its own nominal load: a bus or box
-/// truck on tyres sized for it grips like a car on car tyres (the FATE-33
-/// version used the car tyre's 3,700 N for everything: bus μ 0.29).
+/// truck on tyres sized for it grips at its tyres' own μ, like a car on car
+/// tyres (the FATE-33 version used the car tyre's 3,700 N for everything:
+/// bus μ 0.29). Since FATE-109 each class has its own tyre μ.
 #[test]
 fn heavy_vehicles_grip_on_their_own_tyres() {
+    let lib = fate_game::garage::library();
     for id in [
         "vehicle.city_bus",
         "vehicle.box_truck",
@@ -111,10 +113,23 @@ fn heavy_vehicles_grip_on_their_own_tyres() {
         "vehicle.sedan",
     ] {
         let def = fate_game::content::vehicle(id).expect(id);
-        let s = stats::preview(&def, fate_game::garage::library()).expect("stats");
+        let s = stats::preview(&def, lib).expect("stats");
+        // The tyres' own asphalt μ, averaged over the mounted tyres.
+        let mus: Vec<f32> = def
+            .mounts
+            .iter()
+            .filter_map(|m| match lib.part(&m.part).map(|p| &p.stats) {
+                Some(fate_sim::vehicle::PartStats::Tire(t)) => t
+                    .surfaces
+                    .get(&fate_sim::vehicle::Surface::Asphalt)
+                    .map(|g| g.mu_peak),
+                _ => None,
+            })
+            .collect();
+        let mu = mus.iter().sum::<f32>() / mus.len() as f32;
         assert!(
-            (0.95..=1.05).contains(&s.grip.raw),
-            "{id}: grip μ {}",
+            (s.grip.raw - mu).abs() <= 0.05 * mu,
+            "{id}: grip μ {} against its tyres' {mu}",
             s.grip.raw
         );
     }

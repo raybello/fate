@@ -1,0 +1,15 @@
+// Trailer tyre, axle r, dual (FATE-109).
+(
+    version: 1,
+    id: "tire.trailer_r",
+    kind: Tire,
+    mesh: "prim:wheel",
+    mass: 180.0,
+    inertia_scale: 4.0,
+    health: 2800.0,
+    anchors: [
+    ],
+    stats: Tire((asphalt_grip: 70, offroad_traction: 40, durability: 60, radius_m: 0.491, width_m: 0.589,
+        surfaces: { Asphalt: (mu_peak: 0.84, mu_slide: 0.714, cs: 227641.0, ca: 204877.0), Dirt: (mu_peak: 0.6, mu_slide: 0.51, cs: 187469.0, ca: 168722.0), Sand: (mu_peak: 0.42, mu_slide: 0.357, cs: 107125.0, ca: 96413.0), Mud: (mu_peak: 0.32, mu_slide: 0.272, cs: 93735.0, ca: 84361.0), Rock: (mu_peak: 0.85, mu_slide: 0.722, cs: 241032.0, ca: 216929.0) }, nominal_load_n: Some(11159.0))),
+    perk_slots: 0,
+)

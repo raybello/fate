@@ -15,6 +15,7 @@
         (anchor: "ANCHOR_trans", part: "trans.semi_tractor"),
         (anchor: "ANCHOR_battery", part: "battery.semi_tractor"),
         (anchor: "ANCHOR_chip", part: "chip.core"),
+        (anchor: "ANCHOR_hitch", part: "semi_tractor.fifth_wheel"),
         (anchor: "ANCHOR_susp_fl", part: "arm.semi_tractor_f", suffix: "fl", mirror: true),
         (anchor: "ANCHOR_steer_fl", part: "hub.semi_tractor", suffix: "fl", mirror: true, node: Some("hub_fl")),
         (anchor: "ANCHOR_wheel_fl", part: "tire.semi_tractor_f", suffix: "fl", node: Some("wheel_fl")),
@@ -36,11 +37,11 @@
     ],
     // Spring links; rest lengths include the ride preload (FATE-107).
     links: [
-        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.6564, stiffness: 175900.0, damping: 13480.0))),
-        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.6561, stiffness: 175900.0, damping: 13480.0))),
-        (a: "ANCHOR_spring_ml", b: "ANCHOR_hub_ml", joint: (kind: Spring(rest: 0.6375, stiffness: 67300.0, damping: 4630.0))),
-        (a: "ANCHOR_spring_mr", b: "ANCHOR_hub_mr", joint: (kind: Spring(rest: 0.6372, stiffness: 67300.0, damping: 4630.0))),
-        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.6329, stiffness: 67300.0, damping: 4500.0))),
+        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.656, stiffness: 175900.0, damping: 13460.0))),
+        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.6559, stiffness: 175900.0, damping: 13460.0))),
+        (a: "ANCHOR_spring_ml", b: "ANCHOR_hub_ml", joint: (kind: Spring(rest: 0.6375, stiffness: 67300.0, damping: 4640.0))),
+        (a: "ANCHOR_spring_mr", b: "ANCHOR_hub_mr", joint: (kind: Spring(rest: 0.6374, stiffness: 67300.0, damping: 4640.0))),
+        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.6328, stiffness: 67300.0, damping: 4500.0))),
         (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.6326, stiffness: 67300.0, damping: 4500.0))),
     ],
     anti_roll: [
@@ -56,16 +57,20 @@
     impact_break: Some((min_impulse_ns: 16000.0, radius_m: 2.37)),
     drivetrain: Some((front_diff: "diff.open", rear_diff: "diff.open", centre_diff: "diff.open", driven: ["m", "r"], reaction: Chassis)),
     aero: Some((cd_a_m2: 5.2, rolling: 0.012, air_density: 1.2)),
-    impact_boost: Some((contact_impulse_ns: 8000.0, delta_v_mps: 3.0, iterations: 4, ticks: 30,
+    impact_boost: Some((contact_impulse_ns: 8000.0, delta_v_mps: 3.0, iterations: 6, ticks: 30,
         lookahead_s: 0.3, min_speed_mps: 8.0, probe_half_extents: (1.08, 0.6, 3.93))),
     alignment: Some((front: (toe_deg: 0.1, camber_deg: -0.5), rear: (toe_deg: 0.15, camber_deg: 0.0), caster_deg: 8.0, kpi_deg: 6.0)),
     suspension: Some((
-        front: (progressive_per_m: 1.0, bump_low_ns_m: 14830.0, bump_high_ns_m: 7200.0, rebound_low_ns_m: 23300.0, rebound_high_ns_m: 12710.0, knee_mps: 0.15, bump_stop_at_m: 0.311, bump_stop_n_m2: 133333333.333333, droop_at_m: 0.109, droop_stop_n_m2: 133333333.333333),
-        rear: (progressive_per_m: 1.0, bump_low_ns_m: 5100.0, bump_high_ns_m: 2480.0, rebound_low_ns_m: 8010.0, rebound_high_ns_m: 4370.0, knee_mps: 0.15, bump_stop_at_m: 0.292, bump_stop_n_m2: 133333333.333333, droop_at_m: 0.128, droop_stop_n_m2: 133333333.333333),
+        front: (progressive_per_m: 1.0, bump_low_ns_m: 14800.0, bump_high_ns_m: 7190.0, rebound_low_ns_m: 23260.0, rebound_high_ns_m: 12690.0, knee_mps: 0.15, bump_stop_at_m: 0.311, bump_stop_n_m2: 133333333.333333, droop_at_m: 0.109, droop_stop_n_m2: 133333333.333333),
+        rear: (progressive_per_m: 1.0, bump_low_ns_m: 5100.0, bump_high_ns_m: 2480.0, rebound_low_ns_m: 8020.0, rebound_high_ns_m: 4370.0, knee_mps: 0.15, bump_stop_at_m: 0.292, bump_stop_n_m2: 133333333.333333, droop_at_m: 0.128, droop_stop_n_m2: 133333333.333333),
     )),
     // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class
     // centre-of-mass height and front weight share (tunable).
-    frame_com: Some((0.0158, 1.1328, -0.494)),
+    frame_com: Some((0.0177, 1.1312, -0.9175)),
+    // Coupling (FATE-109): the trailer's kingpin locks onto the fifth-wheel plate.
+    hitch: Some((anchor: "ANCHOR_fifth_wheel", yaw_limit_rad: 1.4, break_impulse_ns: 15000.0)),
+    // Walking-beam tandem: each beam shares the load between its two axles.
+    walking_beams: [(front: "ml", rear: "rl", share: 0.6), (front: "mr", rear: "rr", share: 0.6)],
     // Weapon mounts: the class sets how many and what size (FATE-109).
     weapon_mounts: [
         (anchor: "ANCHOR_mount_cab", size: Heavy, label: "CAB H", pos: Some((0.0, 3.38, -1.0))),

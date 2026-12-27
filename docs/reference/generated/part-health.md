@@ -30,6 +30,8 @@
 | `arm.semi_tractor_f` | Suspension | 108 | 4,267 | 214,833 | scrap_steel 29.2 kg, rubber 3.2 kg |
 | `arm.semi_tractor_m` | Suspension | 108 | 4,267 | 214,833 | scrap_steel 29.2 kg, rubber 3.2 kg |
 | `arm.semi_tractor_r` | Suspension | 108 | 4,267 | 214,833 | scrap_steel 29.2 kg, rubber 3.2 kg |
+| `arm.trailer_f` | Suspension | 94 | 3,733 | 188,167 | scrap_steel 25.4 kg, rubber 2.8 kg |
+| `arm.trailer_r` | Suspension | 94 | 3,733 | 188,167 | scrap_steel 25.4 kg, rubber 2.8 kg |
 | `arm.trailing_front` | Suspension | 20 | 800 | 41,500 | scrap_steel 5.4 kg, rubber 0.6 kg |
 | `arm.trailing_rear` | Suspension | 20 | 800 | 41,500 | scrap_steel 5.4 kg, rubber 0.6 kg |
 | `armoured_car.armour_glacis` | Panel | 220 | 3,840 | 193,500 | scrap_steel 56.1 kg, glass 6.6 kg, polymer 3.3 kg |
@@ -91,7 +93,8 @@
 | `frame.pickup_art` | Frame | 547 | 4,000 | 201,500 | scrap_steel 164.1 kg |
 | `frame.police_sedan` | Frame | 965 | 4,533 | 228,167 | scrap_steel 289.5 kg |
 | `frame.sedan` | Frame | 796 | 3,733 | 188,167 | scrap_steel 238.8 kg |
-| `frame.semi_tractor` | Frame | 3,794 | 21,333 | 1,068,167 | scrap_steel 1138.2 kg |
+| `frame.semi_tractor` | Frame | 3,394 | 21,333 | 1,068,167 | scrap_steel 1018.2 kg |
+| `frame.trailer` | Frame | 5,850 | 18,667 | 934,833 | scrap_steel 1755.0 kg |
 | `hub.ambulance` | Suspension | 40 | 2,240 | 113,500 | scrap_steel 10.8 kg, rubber 1.2 kg |
 | `hub.armoured_car` | Suspension | 29 | 2,560 | 129,500 | scrap_steel 7.8 kg, rubber 0.9 kg |
 | `hub.armoured_van` | Suspension | 49 | 2,773 | 140,167 | scrap_steel 13.2 kg, rubber 1.5 kg |
@@ -103,6 +106,7 @@
 | `hub.police_sedan` | Suspension | 16 | 907 | 46,833 | scrap_steel 4.3 kg, rubber 0.5 kg |
 | `hub.sedan` | Suspension | 14 | 747 | 38,833 | scrap_steel 3.8 kg, rubber 0.4 kg |
 | `hub.semi_tractor` | Suspension | 76 | 4,267 | 214,833 | scrap_steel 20.5 kg, rubber 2.3 kg |
+| `hub.trailer` | Suspension | 66 | 3,733 | 188,167 | scrap_steel 17.8 kg, rubber 2.0 kg |
 | `mount.heavy_bed` | WeaponMount | 30 | 800 | 41,500 | scrap_steel 9.0 kg |
 | `panel.armour_sheet` | Panel | 45 | 700 | 36,500 | scrap_steel 11.5 kg, glass 1.4 kg, polymer 0.7 kg |
 | `panel.door` | Panel | 25 | 300 | 16,500 | scrap_steel 6.4 kg, glass 0.8 kg, polymer 0.4 kg |
@@ -139,6 +143,7 @@
 | `sedan.panel_roof` | Panel | 20 | 280 | 15,500 | scrap_steel 5.1 kg, glass 0.6 kg, polymer 0.3 kg |
 | `sedan.panel_trunk` | Panel | 20 | 280 | 15,500 | scrap_steel 5.1 kg, glass 0.6 kg, polymer 0.3 kg |
 | `semi_tractor.body_sleeper` | Bed | 600 | 4,800 | 241,500 | scrap_steel 180.0 kg |
+| `semi_tractor.fifth_wheel` | Utility | 400 | 16,000 | 801,500 | scrap_steel 108.0 kg, polymer 12.0 kg |
 | `semi_tractor.panel_door_l` | Panel | 140 | 1,600 | 81,500 | scrap_steel 35.7 kg, glass 4.2 kg, polymer 2.1 kg |
 | `semi_tractor.panel_door_r` | Panel | 140 | 1,600 | 81,500 | scrap_steel 35.7 kg, glass 4.2 kg, polymer 2.1 kg |
 | `semi_tractor.panel_hood` | Panel | 140 | 1,600 | 81,500 | scrap_steel 35.7 kg, glass 4.2 kg, polymer 2.1 kg |
@@ -168,6 +173,9 @@
 | `tire.semi_tractor_r` | Tire | 180 | 3,200 | 161,500 | rubber 37.8 kg, scrap_steel 16.2 kg |
 | `tire.solid_industrial` | Tire | 40 | 600 | 31,500 | rubber 8.4 kg, scrap_steel 3.6 kg |
 | `tire.street` | Tire | 18 | 600 | 31,500 | rubber 3.8 kg, scrap_steel 1.6 kg |
+| `tire.trailer_f` | Tire | 180 | 2,800 | 141,500 | rubber 37.8 kg, scrap_steel 16.2 kg |
+| `tire.trailer_r` | Tire | 180 | 2,800 | 141,500 | rubber 37.8 kg, scrap_steel 16.2 kg |
+| `trailer.panel_door_rear` | Panel | 150 | 1,400 | 71,500 | scrap_steel 38.2 kg, glass 4.5 kg, polymer 2.2 kg |
 | `trans.ambulance` | Transmission | 110 | 3,360 | 169,500 | scrap_steel 31.4 kg, rubber 1.6 kg |
 | `trans.armoured_car` | Transmission | 140 | 3,840 | 193,500 | scrap_steel 39.9 kg, rubber 2.1 kg |
 | `trans.armoured_van` | Transmission | 130 | 4,160 | 209,500 | scrap_steel 37.0 kg, rubber 2.0 kg |

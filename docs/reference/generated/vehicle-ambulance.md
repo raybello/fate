@@ -27,10 +27,10 @@
 | 20 | `ANCHOR_susp_rr` | `frame.ambulance` | `arm.ambulance_r` | Revolute, -0.35 to 0.35 rad | — |
 | 21 | `ANCHOR_hub_rr` | `arm.ambulance_r` | `hub.ambulance` (node `hub_rr`) | Fixed | — |
 | 22 | `ANCHOR_wheel_rr` | `hub.ambulance` | `tire.ambulance_r` (node `wheel_rr`) | Revolute, free, motor | — |
-| L1 | `ANCHOR_spring_fl` ↔ `ANCHOR_hub_fl` | | link | Spring, rest 0.6326 m, k 55500 N/m, c 4810 N·s/m | — |
-| L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.6332 m, k 55500 N/m, c 4810 N·s/m | — |
-| L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.6029 m, k 88500 N/m, c 6680 N·s/m | — |
-| L4 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.604 m, k 88500 N/m, c 6680 N·s/m | — |
+| L1 | `ANCHOR_spring_fl` ↔ `ANCHOR_hub_fl` | | link | Spring, rest 0.6329 m, k 55500 N/m, c 4810 N·s/m | — |
+| L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.6329 m, k 55500 N/m, c 4810 N·s/m | — |
+| L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.6032 m, k 88500 N/m, c 6680 N·s/m | — |
+| L4 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.6037 m, k 88500 N/m, c 6680 N·s/m | — |
 
 | Tuning | Value |
 | --- | --- |
@@ -40,10 +40,10 @@
 | Caster trail, centred hold torque | 0.144 m, 420 N·m |
 | Ackermann, bump steer, steering damper | 100%, 0.02 rad/m, 560 N·m·s/rad |
 | Brake / handbrake torque per wheel | 5590 / 8940 N·m |
-| Steering trim (FATE-109) | 0.00052 rad (0.0298°) |
+| Steering trim (FATE-109) | 0.00054 rad (0.0309°) |
 | Toe-in, camber: front / rear | 0.1°, -0.5° / 0.15°, 0° |
 | Caster, kingpin inclination | 8°, 6° |
-| Damper front: bump low / high, rebound low / high, knee | 4810 / 2340, 7560 / 4120 N·s/m, 0.15 m/s |
+| Damper front: bump low / high, rebound low / high, knee | 4810 / 2340, 7560 / 4130 N·s/m, 0.15 m/s |
 | Spring and stops front: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.303 m / 70000000 N/m², 0.047 m / 70000000 N/m² |
 | Damper rear: bump low / high, rebound low / high, knee | 6680 / 3250, 10500 / 5730 N·s/m, 0.15 m/s |
 | Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.274 m / 70000000 N/m², 0.077 m / 70000000 N/m² |

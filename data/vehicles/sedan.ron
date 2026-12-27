@@ -56,7 +56,7 @@
     alignment: Some((front: (toe_deg: 0.1, camber_deg: -0.5), rear: (toe_deg: 0.15, camber_deg: 0.0), caster_deg: 8.0, kpi_deg: 6.0)),
     suspension: Some((
         front: (progressive_per_m: 1.0, bump_low_ns_m: 3420.0, bump_high_ns_m: 1660.0, rebound_low_ns_m: 5370.0, rebound_high_ns_m: 2930.0, knee_mps: 0.15, bump_stop_at_m: 0.24, bump_stop_n_m2: 23333333.333333, droop_at_m: 0.02, droop_stop_n_m2: 23333333.333333),
-        rear: (progressive_per_m: 1.0, bump_low_ns_m: 2320.0, bump_high_ns_m: 1130.0, rebound_low_ns_m: 3650.0, rebound_high_ns_m: 1990.0, knee_mps: 0.15, bump_stop_at_m: 0.225, bump_stop_n_m2: 23333333.333333, droop_at_m: 0.02, droop_stop_n_m2: 23333333.333333),
+        rear: (progressive_per_m: 1.0, bump_low_ns_m: 2330.0, bump_high_ns_m: 1130.0, rebound_low_ns_m: 3650.0, rebound_high_ns_m: 1990.0, knee_mps: 0.15, bump_stop_at_m: 0.225, bump_stop_n_m2: 23333333.333333, droop_at_m: 0.02, droop_stop_n_m2: 23333333.333333),
     )),
     // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class
     // centre-of-mass height and front weight share (tunable).

@@ -3,18 +3,19 @@
 
 | Vehicle | Class | Mass (kg) | Engine (kW) | kW/t | Axles (wheels) | Driven | Drive reaction | Accel target | Top speed target | Trim (°) | Weapon mounts |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| [`ambulance`](#ambulance) | Van | 4290 | 160 | 37 | 2 (4) | r | Chassis | 0-100 km/h in 16–27 s | 120–150 km/h | 0.0298 | ROOF M |
+| [`ambulance`](#ambulance) | Van | 4290 | 160 | 37 | 2 (4) | r | Chassis | 0-100 km/h in 16–27 s | 120–150 km/h | 0.0309 | ROOF M |
 | [`armoured_car`](#armoured_car) | Armoured | 4800 | 250 | 52 | 2 (4) | f, r | Chassis | 0-100 km/h in 12–18 s | 120–145 km/h | 0.0023 | TURRET H |
 | [`armoured_van`](#armoured_van) | Armoured | 5300 | 205 | 39 | 2 (4) | r | Chassis | 0-100 km/h in 16–25 s | 120–145 km/h | -0.0023 | ROOF M |
 | [`box_truck`](#box_truck) | Truck | 7650 | 211 | 28 | 2 (4) | r | Chassis | 0-100 km/h in 26–42 s | 100–115 km/h | 0.0006 | ROOF H |
 | [`cab_truck`](#cab_truck) | Truck | 6640 | 201 | 30 | 2 (4) | r | Chassis | 0-100 km/h in 24–40 s | 100–115 km/h | 0.0006 | FRAME H |
-| [`city_bus`](#city_bus) | Bus | 12220 | 251 | 21 | 2 (4) | r | Chassis | 0-80 km/h in 20–45 s | 93–105 km/h | 0.0034 | ROOF F M, ROOF R M |
+| [`city_bus`](#city_bus) | Bus | 12220 | 251 | 21 | 2 (4) | r | Chassis | 0-80 km/h in 20–45 s | 93–105 km/h | 0.0052 | ROOF F M, ROOF R M |
 | [`panel_van`](#panel_van) | Van | 2400 | 130 | 54 | 2 (4) | r | Chassis | 0-100 km/h in 12–19 s | 140–165 km/h | 0.0000 | ROOF M |
 | `pickup_4x4` | Pickup4x4 | 1503 | 107 | 71 | 2 (4) | all | Axle | — | — | 0.0000 | BED H, HOOD L |
 | `pickup_4x4_art` | Pickup4x4 | 1503 | 107 | 71 | 2 (4) | all | Axle | — | — | -0.0086 | BED H, HOOD L |
-| [`police_sedan`](#police_sedan) | Car | 1700 | 200 | 118 | 2 (4) | r | Chassis | 0-100 km/h in 8–11.5 s | 190–235 km/h | -0.0011 | HOOD L |
+| [`police_sedan`](#police_sedan) | Car | 1700 | 200 | 118 | 2 (4) | r | Chassis | 0-100 km/h in 8–11.5 s | 190–235 km/h | -0.0017 | HOOD L |
 | [`sedan`](#sedan) | Car | 1400 | 115 | 82 | 2 (4) | f | Chassis | 0-100 km/h in 9–13.5 s | 170–210 km/h | 0.0011 | HOOD L |
 | [`semi_tractor`](#semi_tractor) | SemiTractor | 8360 | 395 | 47 | 3 (6) | m, r | Chassis | 0-100 km/h in 16–28 s | 110–125 km/h | 0.0000 | CAB H |
+| `trailer` | Trailer | 7360 | 0 | 0 | 2 (4) | — | — | — | — | 0.0000 | — |
 
 ```vegalite
 {
@@ -34,7 +35,8 @@
     {"vehicle": "pickup_4x4_art", "class": "Pickup4x4", "kw_per_t": 70.9, "tonnes": 1.50},
     {"vehicle": "police_sedan", "class": "Car", "kw_per_t": 117.6, "tonnes": 1.70},
     {"vehicle": "sedan", "class": "Car", "kw_per_t": 82.2, "tonnes": 1.40},
-    {"vehicle": "semi_tractor", "class": "SemiTractor", "kw_per_t": 47.3, "tonnes": 8.36}
+    {"vehicle": "semi_tractor", "class": "SemiTractor", "kw_per_t": 47.3, "tonnes": 8.36},
+    {"vehicle": "trailer", "class": "Trailer", "kw_per_t": 0.0, "tonnes": 7.36}
   ]},
   "mark": {"type": "bar", "tooltip": true},
   "encoding": {
