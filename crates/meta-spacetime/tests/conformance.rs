@@ -331,6 +331,26 @@ fn production_build_refuses_non_owners() {
             Err(MetaError::Unauthorized),
             "production builds refuse dev calls even from the publisher"
         );
+        // The production build has the real content (FATE-45): a player
+        // signs in and gets the starter pickup with all its stock parts.
+        let me = stranger
+            .sign_in(Credential::Dev {
+                subject: format!("prod-{nonce}"),
+                display_name: "Prod".into(),
+            })
+            .await
+            .expect("sign in on the production build");
+        let inv = stranger.inventory(&me).await.expect("inventory");
+        assert!(
+            inv.items.len() > 20,
+            "{} starter items on the production build",
+            inv.items.len()
+        );
+        let garage = stranger.garage(&me).await.expect("garage");
+        assert!(
+            garage.iter().any(|v| !v.loaner && v.fitted.len() > 20),
+            "starter pickup is not fully fitted"
+        );
         // A key registered by a stranger on a dev build is refused too.
         let (Some((_, dev)),) = (server(),) else {
             return;

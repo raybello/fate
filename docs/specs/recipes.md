@@ -19,9 +19,13 @@ The materials come from scavenging (see the [item model](item-model.md)).
       assembles the edited definition at the same pose. That keeps the mount
       order valid for any part, and the measured rebuild still fits in 5 ms
       (see [Part swaps](#part-swaps)). A loaded bed must be unloaded first.
-    - **Crafted items carry no fixed perk yet.** Common items should carry
-      one fixed perk, but there is no perk data until `data/perks/`
-      (FATE-45). Items have an empty `perks` list.
+    - **Crafted items carry no fixed perk yet.** Dropped Commons carry
+      their perk file's stock perk (FATE-44); crafted Commons have an empty
+      `perks` list.
+    - **The format and the repair formula are shared with the store**
+      (`fate_meta::craft`, FATE-45). Refining recipes (`refine_*.ron`) make
+      a material, at the smelter or fabricator; the Phase 1 workbench never
+      runs them.
     - **Repair needs a recipe.** The material bill is the recipe that makes
       the part, so the pickup's stock panels, which no recipe makes, cannot
       be repaired yet.

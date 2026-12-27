@@ -9,6 +9,7 @@
 //! fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]   (FATE-37)
 //! fate-tools mission-capture [--out <dir>]   (FATE-37; Mission 1 GIFs and stills)
 //! fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]   (FATE-44)
+//! fate-tools balance craft --archetype <id> [--rarity <tier>]   (FATE-45)
 //! fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file.wasm>]
 //!            [--docs-build-s <s>] [--baseline <perf-result.json>] [--out <perf-result.json>]
 //! ```
@@ -19,7 +20,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--fleet30-json <json>]... [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--fleet30-json <json>]... [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -571,8 +572,32 @@ fn mission_capture(args: Vec<String>) -> Result<ExitCode> {
 /// `fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]`.
 fn balance(args: Vec<String>) -> Result<ExitCode> {
     let mut it = args.into_iter();
-    if it.next().as_deref() != Some("loot") {
-        bail!("{USAGE}");
+    match it.next().as_deref() {
+        Some("loot") => {}
+        Some("craft") => {
+            let (mut archetype, mut rarity) = (String::new(), fate_meta::Rarity::Rare);
+            let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--archetype" => archetype = it.next().context("--archetype needs an id")?,
+                    "--rarity" => {
+                        rarity = ron::from_str(&it.next().context("--rarity needs a tier")?)?
+                    }
+                    "--root" => root = it.next().context("--root needs a path")?.into(),
+                    other => bail!("unknown argument {other}\n{USAGE}"),
+                }
+            }
+            if archetype.is_empty() {
+                bail!("--archetype is required\n{USAGE}");
+            }
+            print!(
+                "{}",
+                fate_tools::balance::craft_cmd(&root, &archetype, rarity)
+                    .map_err(anyhow::Error::msg)?
+            );
+            return Ok(ExitCode::SUCCESS);
+        }
+        _ => bail!("{USAGE}"),
     }
     let mut run = fate_tools::balance::LootRun {
         table: String::new(),

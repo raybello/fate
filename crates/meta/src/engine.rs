@@ -109,6 +109,10 @@ pub enum Outcome {
     Unit,
     /// A new item.
     Item(ItemId),
+    /// New items (a craft makes a recipe's count).
+    Items(Vec<ItemId>),
+    /// Materials made, in grams.
+    Materials(Vec<(MaterialId, u32)>),
     /// What an unequip removed.
     Unequipped(Option<ItemId>),
     /// A tuning level.
@@ -594,19 +598,29 @@ impl Engine {
             },
         );
         tx.log(db, acc, AuditKind::Vehicle, None, Some(vid), None, 0);
+        // The class's stock parts, with the kit's parts in place of them
+        // by anchor (FATE-98: every fitted part is an item row).
+        let mut fit: BTreeMap<MountSlot, ArchetypeId> = self
+            .catalog
+            .vehicles
+            .get(&class)
+            .map_or(BTreeMap::new(), |c| c.stock.iter().copied().collect());
         for (slot, key) in &kit.fitted {
+            fit.insert(MountSlot::of(slot), ArchetypeId::of(key));
+        }
+        for (slot, archetype) in fit {
             let id = self.create_item(
                 db,
                 &mut tx,
                 acc,
-                ArchetypeId::of(key),
+                archetype,
                 Rarity::Common,
                 vec![],
                 None,
                 ItemSource::Starter,
             );
             let mut row = db.item(id).expect("just made");
-            row.equipped = Some((vid, MountSlot::of(slot)));
+            row.equipped = Some((vid, slot));
             db.put_item(id, row);
         }
         for key in &kit.items {
@@ -622,7 +636,14 @@ impl Engine {
             );
         }
         for (key, n) in &kit.materials {
-            add_mat(db, &mut tx, acc, MaterialId::of(key), *n as i64);
+            let m = MaterialId::of(key);
+            add_mat(
+                db,
+                &mut tx,
+                acc,
+                m,
+                *n as i64 * self.catalog.unit_g(m) as i64,
+            );
         }
         for key in &kit.patterns {
             let a = ArchetypeId::of(key);
@@ -877,6 +898,7 @@ impl Engine {
         tx: &mut Tx,
         acc: AccountId,
         drops: Vec<Drop>,
+        grams: Vec<(MaterialId, u64)>,
         solo_cap: Option<Rarity>,
         receipt: &mut GrantReceipt,
     ) {
@@ -907,18 +929,28 @@ impl Engine {
                         .items
                         .push(view(id, &db.item(id).expect("just made")));
                 }
-                Drop::Material { id, amount } => *mats.entry(id).or_default() += amount as u64,
+                // Loot counts units; the store holds grams.
+                Drop::Material { id, amount } => {
+                    *mats.entry(id).or_default() += amount as u64 * self.catalog.unit_g(id) as u64
+                }
             }
+        }
+        for (m, g) in grams {
+            *mats.entry(m).or_default() += g;
         }
         for (m, amount) in mats {
             let mut grant = amount;
             if solo_cap.is_some() {
-                let tier = self.catalog.materials[&m];
-                let cap = self.rules().daily_caps.get(&tier).copied().unwrap_or(0);
+                // The caps count units per tier; the day's total is kept in
+                // thousandths of a unit, so mixed unit sizes add up exactly.
+                let tier = self.catalog.tier(m).unwrap_or(Rarity::Common);
+                let unit = self.catalog.unit_g(m) as u64;
+                let cap = self.rules().daily_caps.get(&tier).copied().unwrap_or(0) * 1000;
                 let day = utc_day(tx.at_ms);
                 let used = db.daily(acc, day, tier);
-                grant = amount.min(cap.saturating_sub(used));
-                db.set_daily(acc, day, tier, used + grant);
+                let left_g = cap.saturating_sub(used) * unit / 1000;
+                grant = amount.min(left_g);
+                db.set_daily(acc, day, tier, used + grant * 1000 / unit);
                 if grant < amount {
                     receipt.refused.push((m, (amount - grant) as u32));
                 }
@@ -964,7 +996,9 @@ impl Engine {
                 .get(&(c.vehicle_class, m))
                 .copied()
                 .unwrap_or(0.0) as f64;
-            if n as f64 > t / 60.0 * y * margin {
+            // The yield table is in units per minute; claims are grams.
+            let units = n as f64 / self.catalog.unit_g(m) as f64;
+            if units > t / 60.0 * y * margin {
                 return Err(MetaError::Implausible);
             }
         }
@@ -1010,19 +1044,19 @@ impl Engine {
                 }));
             }
         }
-        drops.extend(
-            claim
-                .materials
-                .iter()
-                .map(|&(id, amount)| Drop::Material { id, amount }),
-        );
         self.check_drops(&drops)?;
+        // Claimed materials are grams, as the client inventory holds them.
+        let grams: Vec<(MaterialId, u64)> = claim
+            .materials
+            .iter()
+            .map(|&(m, g)| (m, g as u64))
+            .collect();
         let mut tx = Self::tx(db, claim.request_id, acc, None, "claim_solo_rewards");
         let mut receipt = GrantReceipt {
             account: acc,
             ..GrantReceipt::default()
         };
-        self.apply_drops(db, &mut tx, acc, drops, Some(cap), &mut receipt);
+        self.apply_drops(db, &mut tx, acc, drops, grams, Some(cap), &mut receipt);
         let mut row = db.account(acc).expect("checked");
         row.last_claim = Some((claim.end_tick, now));
         db.put_account(acc, row);
@@ -1078,7 +1112,7 @@ impl Engine {
                 account: acc,
                 ..GrantReceipt::default()
             };
-            self.apply_drops(db, &mut tx, acc, drops, None, &mut r);
+            self.apply_drops(db, &mut tx, acc, drops, vec![], None, &mut r);
             let pity = db.pity(acc, report.activity);
             db.set_pity(
                 acc,
@@ -1099,9 +1133,9 @@ impl Engine {
     }
 
     /// `MetaStore::craft`.
-    pub fn craft(&self, db: &mut dyn Db, acc: AccountId, req: CraftRequest) -> R<ItemId> {
+    pub fn craft(&self, db: &mut dyn Db, acc: AccountId, req: CraftRequest) -> R<Vec<ItemId>> {
         let h = args_hash("craft", &&req);
-        replay!(db, req.request_id, acc, h, "craft", Item);
+        replay!(db, req.request_id, acc, h, "craft", Items);
         let rules = self.rules();
         let def = self
             .catalog
@@ -1113,10 +1147,16 @@ impl Engine {
         if account.utilities & gate.bit() == 0 {
             return Err(MetaError::Locked);
         }
-        let pattern = db
-            .pattern(acc, req.archetype)
-            .filter(|p| p.unlocked)
-            .ok_or(MetaError::Locked)?;
+        if def.base_cost.is_empty() {
+            // No recipe makes it.
+            return Err(MetaError::Locked);
+        }
+        let pattern = db.pattern(acc, req.archetype).filter(|p| p.unlocked);
+        let needs_pattern = req.rarity != Rarity::Common || def.common_needs_pattern;
+        if needs_pattern && pattern.is_none() {
+            return Err(MetaError::Locked);
+        }
+        let unlocked = pattern.map_or(vec![], |p| p.perks);
         let cols = rules.perk_columns[&req.rarity];
         let mut chosen: BTreeMap<u8, PerkId> = BTreeMap::new();
         for &(col, p) in &req.perk_choices {
@@ -1127,10 +1167,10 @@ impl Engine {
         if chosen.len() != cols as usize {
             return Err(MetaError::NotFound);
         }
-        if chosen.values().any(|p| !pattern.perks.contains(p)) {
+        if chosen.values().any(|p| !unlocked.contains(p)) {
             return Err(MetaError::Locked);
         }
-        let cost = rules.craft_cost(def, req.rarity);
+        let cost = rules.craft_cost(&self.catalog, def, req.rarity);
         if !has(db, acc, &cost) {
             return Err(MetaError::InsufficientMaterials);
         }
@@ -1138,7 +1178,7 @@ impl Engine {
         for &(m, n) in &cost {
             add_mat(db, &mut tx, acc, m, -(n as i64));
         }
-        let perks = chosen
+        let perks: Vec<PerkSlotRoll> = chosen
             .into_iter()
             .map(|(column, p)| PerkSlotRoll {
                 column,
@@ -1146,18 +1186,30 @@ impl Engine {
                 selected: 0,
             })
             .collect();
-        let id = self.create_item(
+        // One craft makes the recipe's count (a set of four tyres).
+        let ids: Vec<ItemId> = (0..def.craft_count.max(1))
+            .map(|_| {
+                self.create_item(
+                    db,
+                    &mut tx,
+                    acc,
+                    req.archetype,
+                    req.rarity,
+                    perks.clone(),
+                    None,
+                    ItemSource::Craft,
+                )
+            })
+            .collect();
+        store(
             db,
-            &mut tx,
+            req.request_id,
             acc,
-            req.archetype,
-            req.rarity,
-            perks,
-            None,
-            ItemSource::Craft,
+            h,
+            "craft",
+            Outcome::Items(ids.clone()),
         );
-        store(db, req.request_id, acc, h, "craft", Outcome::Item(id));
-        Ok(id)
+        Ok(ids)
     }
 
     /// `MetaStore::dismantle`.
@@ -1184,9 +1236,12 @@ impl Engine {
             .archetypes
             .get(&it.archetype)
             .ok_or(MetaError::NotFound)?;
-        let scale = rules.file.dismantle_return as f64 * it.condition as f64 / 1000.0;
+        // One item's share of the craft cost.
+        let scale = rules.file.dismantle_return as f64 * it.condition as f64
+            / 1000.0
+            / def.craft_count.max(1) as f64;
         let back: Vec<_> = rules
-            .craft_cost(def, it.rarity)
+            .craft_cost(&self.catalog, def, it.rarity)
             .into_iter()
             .map(|(m, n)| (m, (n as f64 * scale).floor() as u32))
             .filter(|&(_, n)| n > 0)
@@ -1251,7 +1306,8 @@ impl Engine {
             .tier_material
             .get(&it.rarity)
             .ok_or(MetaError::NotFound)?;
-        let cost = level as u32 * per;
+        // Units of the tier material, held in grams.
+        let cost = level as u32 * per * self.catalog.unit_g(m);
         if !has(db, acc, &[(m, cost)]) {
             return Err(MetaError::InsufficientMaterials);
         }
@@ -1276,18 +1332,17 @@ impl Engine {
             .archetypes
             .get(&it.archetype)
             .ok_or(MetaError::NotFound)?;
+        if def.base_cost.is_empty() {
+            // Repair needs a recipe (06b §15).
+            return Err(MetaError::Locked);
+        }
         let missing = (1000 - it.condition.min(1000)) as f64 / 1000.0;
-        let cost: Vec<_> = rules
-            .craft_cost(def, it.rarity)
-            .into_iter()
-            .map(|(m, n)| {
-                (
-                    m,
-                    (missing * rules.repair_fraction as f64 * n as f64).ceil() as u32,
-                )
-            })
-            .filter(|&(_, n)| n > 0)
-            .collect();
+        let cost = crate::craft::repair_cost(
+            &rules.craft_cost(&self.catalog, def, it.rarity),
+            def.craft_count,
+            missing,
+            rules.repair_fraction,
+        );
         if !has(db, acc, &cost) {
             return Err(MetaError::InsufficientMaterials);
         }
@@ -1405,7 +1460,11 @@ impl Engine {
                     .archetypes
                     .get(&f.archetype)
                     .ok_or(MetaError::NotFound)?;
-                let total: u32 = rules.craft_cost(def, f.rarity).iter().map(|x| x.1).sum();
+                let total: u32 = rules
+                    .craft_cost(&self.catalog, def, f.rarity)
+                    .iter()
+                    .map(|x| x.1)
+                    .sum();
                 (total as f64 * rules.file.frame_scrap_fraction as f64).floor() as u32
             }
             None => 0,
@@ -1866,6 +1925,39 @@ impl Engine {
         db.put_account(acc, a);
         store(db, req, acc, h, "release_vehicle", Outcome::Unit);
         Ok(())
+    }
+
+    /// `MetaStore::refine`: a refining recipe at a settlement station.
+    pub fn refine(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        recipe: String,
+    ) -> R<Vec<(MaterialId, u32)>> {
+        let h = args_hash("refine", &&recipe);
+        replay!(db, req, acc, h, "refine", Materials);
+        let r = self
+            .catalog
+            .refining
+            .get(&recipe)
+            .ok_or(MetaError::NotFound)?;
+        let account = db.account(acc).ok_or(MetaError::NotFound)?;
+        if account.utilities & r.station.bit() == 0 {
+            return Err(MetaError::Locked);
+        }
+        if !has(db, acc, &r.inputs) {
+            return Err(MetaError::InsufficientMaterials);
+        }
+        let mut tx = Self::tx(db, req, acc, None, "refine");
+        for &(m, g) in &r.inputs {
+            add_mat(db, &mut tx, acc, m, -(g as i64));
+        }
+        let g = r.count * self.catalog.unit_g(r.output);
+        add_mat(db, &mut tx, acc, r.output, g as i64);
+        let out = vec![(r.output, g)];
+        store(db, req, acc, h, "refine", Outcome::Materials(out.clone()));
+        Ok(out)
     }
 }
 

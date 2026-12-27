@@ -11,6 +11,7 @@ pub fn version() -> String {
 pub mod asset_check;
 pub mod balance;
 pub mod calib;
+pub mod craft_gen;
 pub mod credits_check;
 pub mod damage_gen;
 pub mod docs_gen;

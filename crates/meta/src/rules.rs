@@ -76,6 +76,10 @@ pub struct MetaFile {
     pub pattern_dismantles: u16,
     /// Units of the tier material per tuning level, by rarity.
     pub tune_cost: Vec<(Rarity, u32)>,
+    /// The material each tier's extra craft cost and tuning cost are paid in.
+    pub tier_materials: Vec<(Rarity, String)>,
+    /// Stats tuning can raise, in `StatId` order (`data/stats.ron` names).
+    pub tunable_stats: Vec<String>,
     /// Runs of one activity without a Legendary before pity applies.
     pub pity_runs: u16,
     /// The Legendary weight multiplier under pity.
@@ -328,19 +332,29 @@ impl MetaRules {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data")
     }
 
-    /// The craft cost of an archetype at a rarity: the base cost times the
-    /// rarity factor, rounded up per material, plus the extra tier
-    /// materials. Sorted by material.
-    pub fn craft_cost(&self, a: &ArchetypeDef, rarity: Rarity) -> Vec<(MaterialId, u32)> {
+    /// The cost of one craft of an archetype at a rarity, in grams: the
+    /// Common recipe's inputs (`base_cost`, for `craft_count` items) times
+    /// the rarity factor, rounded up per material, plus the extra tier
+    /// materials, given in units and converted with each material's
+    /// `unit_g`. Sorted by material.
+    pub fn craft_cost(
+        &self,
+        catalog: &Catalog,
+        a: &ArchetypeDef,
+        rarity: Rarity,
+    ) -> Vec<(MaterialId, u32)> {
         let mut out: BTreeMap<MaterialId, u32> = BTreeMap::new();
         let cost = self.rarity_cost.get(&rarity);
-        let factor = cost.map_or(1.0, |c| c.factor);
+        let factor = cost.map_or(1.0, |c| c.factor) as f64;
         for &(m, n) in &a.base_cost {
-            *out.entry(m).or_default() += (n as f32 * factor).ceil() as u32;
+            // Rounded to a millionth first, so f32 noise in the factor
+            // cannot push a whole gram up.
+            let exact = ((n as f64 * factor) * 1e6).round() / 1e6;
+            *out.entry(m).or_default() += exact.ceil() as u32;
         }
         for &(tier, n) in cost.map_or(&[][..], |c| &c.extra[..]) {
             if let Some(&m) = a.tier_material.get(&tier) {
-                *out.entry(m).or_default() += n;
+                *out.entry(m).or_default() += n * catalog.unit_g(m);
             }
         }
         out.into_iter().collect()
@@ -368,12 +382,39 @@ pub struct ArchetypeDef {
     pub kind: ItemKind,
     /// The slot kind it fits (none for frames).
     pub slot: Option<SlotKind>,
-    /// The Common craft cost.
+    /// The Common recipe's inputs in grams, for `craft_count` items.
     pub base_cost: Vec<(MaterialId, u32)>,
+    /// Items one craft makes (a set of four tyres).
+    #[serde(default = "one")]
+    pub craft_count: u32,
+    /// Whether a Common craft needs the pattern (`requires_pattern` in
+    /// its recipe). Higher tiers always do.
+    #[serde(default = "yes")]
+    pub common_needs_pattern: bool,
     /// The material each tier's extra cost is paid in.
     pub tier_material: BTreeMap<Rarity, MaterialId>,
     /// Stats that tuning can raise.
     pub tunable: Vec<StatId>,
+}
+
+/// A material (`data/materials_items.ron`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MaterialDef {
+    /// The data key.
+    pub key: String,
+    /// Its tier (the daily caps are per tier).
+    pub tier: Rarity,
+    /// Grams in one unit. Stores hold grams; loot tables, caps, yields and
+    /// the starter kit count units.
+    pub unit_g: u32,
+}
+
+fn one() -> u32 {
+    1
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// A vehicle class: its frame and slots.
@@ -385,6 +426,10 @@ pub struct VehicleClassDef {
     pub frame: ArchetypeId,
     /// Mounts and the slot kind each takes.
     pub slots: Vec<(MountSlot, SlotKind)>,
+    /// The stock part at each mount (`data/vehicles` mounts). A new
+    /// vehicle gets them as Common items.
+    #[serde(default)]
+    pub stock: Vec<(MountSlot, ArchetypeId)>,
 }
 
 /// A settlement project.
@@ -405,10 +450,26 @@ pub struct Catalog {
     pub archetypes: BTreeMap<ArchetypeId, ArchetypeDef>,
     /// Vehicle classes.
     pub vehicles: BTreeMap<VehicleClass, VehicleClassDef>,
-    /// Material tiers (for the daily caps).
-    pub materials: BTreeMap<MaterialId, Rarity>,
+    /// Materials: tier (for the daily caps) and grams per unit.
+    pub materials: BTreeMap<MaterialId, MaterialDef>,
     /// Settlement projects.
     pub projects: BTreeMap<ProjectId, ProjectDef>,
+    /// Refining recipes (a material out), by recipe id.
+    #[serde(default)]
+    pub refining: BTreeMap<String, RefineDef>,
+}
+
+/// A refining recipe: materials in, a material out, at a station.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RefineDef {
+    /// The utility (station) it needs.
+    pub station: Utility,
+    /// Grams in.
+    pub inputs: Vec<(MaterialId, u32)>,
+    /// The material made.
+    pub output: MaterialId,
+    /// Units made per run.
+    pub count: u32,
 }
 
 impl Catalog {
@@ -438,11 +499,33 @@ impl Catalog {
         Ok(id)
     }
 
-    /// Adds a material with its tier.
+    /// Adds a material with its tier, one gram per unit (test fixtures).
     pub fn add_material(&mut self, key: &str, tier: Rarity) -> MaterialId {
+        self.add_material_g(key, tier, 1)
+    }
+
+    /// Adds a material with its tier and grams per unit.
+    pub fn add_material_g(&mut self, key: &str, tier: Rarity, unit_g: u32) -> MaterialId {
         let id = MaterialId::of(key);
-        self.materials.insert(id, tier);
+        self.materials.insert(
+            id,
+            MaterialDef {
+                key: key.into(),
+                tier,
+                unit_g: unit_g.max(1),
+            },
+        );
         id
+    }
+
+    /// A material's tier.
+    pub fn tier(&self, m: MaterialId) -> Option<Rarity> {
+        self.materials.get(&m).map(|d| d.tier)
+    }
+
+    /// Grams in one unit of a material (1 if unknown).
+    pub fn unit_g(&self, m: MaterialId) -> u32 {
+        self.materials.get(&m).map_or(1, |d| d.unit_g)
     }
 
     /// Adds a project.

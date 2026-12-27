@@ -92,8 +92,17 @@ pub trait MetaStore: Send + Sync {
 
     // crafting
 
-    /// Crafts an item from an unlocked pattern.
-    async fn craft(&self, s: &Session, req: CraftRequest) -> Result<ItemId, MetaError>;
+    /// Crafts from a recipe or an unlocked pattern: one craft makes the
+    /// recipe's count (a set of four tyres).
+    async fn craft(&self, s: &Session, req: CraftRequest) -> Result<Vec<ItemId>, MetaError>;
+    /// Runs a refining recipe (ore to ingot, sand to wafer) at a station
+    /// the account's settlement has, returning the grams made.
+    async fn refine(
+        &self,
+        req: RequestId,
+        s: &Session,
+        recipe: String,
+    ) -> Result<Vec<(MaterialId, u32)>, MetaError>;
     /// Dismantles an item into materials and pattern progress.
     async fn dismantle(
         &self,

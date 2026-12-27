@@ -68,6 +68,10 @@ flowchart LR
     - **A repeat must match.** The engine stores a hash of each call's
       arguments with its result. Reusing a request id (or a match id) with
       different contents is `Conflict`, even when a server signed it.
+    - **Material amounts are grams** (FATE-45), as in the Phase 1
+      inventory. Caps, yields, loot amounts and the starter kit are in units,
+      converted with each material's `unit_g`.
+    - **`refine`** runs a refining recipe (FATE-45).
     - **Rate limiting (20 calls a second) is not in the memory store.** It
       belongs to the reducer layer (FATE-48).
 
@@ -275,7 +279,7 @@ identical audit logs (`runs_are_deterministic`). `check_invariants` runs
 | Budget (FATE-42) | Limit | Measured |
 | --- | --- | --- |
 | One memory-store call | 50 µs | about 3 µs (debug build, M-series Mac) |
-| The conformance suite on the memory store | 5 s | about 3 ms (21 cases) |
+| The conformance suite on the memory store | 5 s | about 3 ms (23 cases) |
 
 ## The conformance suite
 
@@ -307,6 +311,8 @@ ignores the rarity cap, so the suite checks that the store enforces it.
 | `inventory_subscription` | deltas arrive; another account's changes do not |
 | `matchmaking_queue` | one ticket per account |
 | `replays_do_nothing_new` | a captured signed report, wreck or edit batch replayed later changes nothing; the same match or request id with different contents is `Conflict`, even when validly signed; so is a player id reused with other arguments |
+| `pity_counts_dry_runs_per_activity` | the pity counter counts dry runs per account and activity and resets on a Legendary (FATE-44) |
+| `refine_needs_the_station` | refining needs its station, spends its inputs once, and refuses unknown recipes and short materials (FATE-45) |
 | `assemble_select_release` | `assemble` from a loose frame and parts (mount kinds, one part per mount, parts already fitted, frames in use); the run lock from `select_vehicle` and `enqueue` blocks refits until `release_vehicle` or `dequeue` |
 
 ## Adding an adapter

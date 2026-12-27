@@ -1,0 +1,99 @@
+# Crafting, dismantling, patterns and tuning
+
+FATE-45, spec 07a §4. Crafting is the progression loop that keeps a
+well-rolled Rare useful. The rules live once, in the store engine
+(`fate_meta::engine`) and `fate_meta::craft`. The game's Mission 1
+workbench uses the same recipe format and the same repair formula, so a
+repair costs the same grams offline and online.
+
+??? warning "Differences from Plane (spec 07a §4 and FATE-45)"
+    - **Stores hold grams.** Phase 1's inventory and recipes are in grams
+      (06b §14), so the store keeps grams too. 07a's unit amounts (the
+      tier materials in a craft cost, tuning costs, loot amounts, daily caps,
+      yields and the starter kit) are converted with each material's
+      `unit_g`. The conformance fixtures use `unit_g = 1`.
+    - **Costs come from the recipes.** A Common craft costs its
+      `data/recipes` inputs. 07a's "Common all-terrain tyres cost 12 rubber,
+      4 scrap steel and 2 polymer" is replaced by the FATE-35 recipe: 6 kg of
+      rubber, 1.5 kg of steel and 0.5 kg of polymer for a set of four.
+    - **One craft makes the recipe's `count`.** `craft` returns every new
+      item.
+    - **A Common recipe with `requires_pattern: false` needs no pattern.**
+      Mission 1's tyres are like this. Every higher tier needs the pattern.
+    - **The tier materials are one per tier** (`tier_materials` in
+      `data/meta.ron`): aluminium, salvaged microchips, superalloy and
+      resonant crystal. Per-family tier materials can come later.
+    - **Crafted Commons carry no stock perk yet.** A dropped Common carries
+      its perk file's stock perk.
+    - **The workbench screen** (pattern list, perk pickers, cost preview,
+      dismantle confirm) is UI work for the render worker. It calls these
+      store methods.
+
+## Stations
+
+The rarity a settlement can craft depends on its utilities. Refining uses
+the same stations.
+
+| Rarity | Station | Unlocked by |
+| --- | --- | --- |
+| Common | Workbench | Mission 1 |
+| Uncommon | Smelter | Mission 2 (Water works) |
+| Rare | Fabricator | Mission 3 |
+| Legendary | Foundry | Mission 4 |
+| Exotic | never crafted | named sources only |
+
+## Costs
+
+A craft of tier $r$ costs the Common recipe's grams $g_m$ (for `count`
+items) times the tier factor $f_r$, plus $e_{r,t}$ units of tier $t$'s
+material at $u_t$ grams a unit:
+
+$$
+\text{cost}_m(r) = \lceil f_r\, g_m \rceil, \qquad
+\text{cost}_{t}(r) = e_{r,t}\, u_t
+$$
+
+with $f$ = 1, 1.5, 2.5 and 4 for Common, Uncommon, Rare and Legendary.
+
+**Worked example: Rare all-terrain tyres.** The recipe is 6 kg of rubber,
+1.5 kg of steel and 0.5 kg of polymer for four tyres. At Rare,
+$f = 2.5$, plus 6 units of salvaged microchips at 50 g each:
+
+$$
+15\ \text{kg rubber} + 3.75\ \text{kg steel} + 1.25\ \text{kg polymer} + 6 \times 50\ \text{g} = 300\ \text{g of microchips}
+$$
+
+**Dismantling** one item returns 40 % of its share of the craft cost,
+scaled by condition $c$ (per-mille), rounded down:
+
+$$
+\text{back}_m = \left\lfloor 0.4 \cdot \frac{\text{cost}_m}{\text{count}} \cdot \frac{c}{1000} \right\rfloor
+$$
+
+**Repair** from condition $c$ to 1000 costs, rounded up:
+
+$$
+\text{repair}_m = \left\lceil \frac{1000 - c}{1000} \cdot 0.3 \cdot \frac{\text{cost}_m}{\text{count}} \right\rceil
+$$
+
+**Tuning** level $k$ costs $k \times$ the tier's tune cost, in units of the
+item's tier material. The tier's cap is 0, 2, 5 or 10.
+
+--8<-- "reference/generated/craft-costs.md"
+
+## Patterns
+
+- An archetype's pattern unlocks after **3 dismantles** of it, at any
+  rarity. Each dismantle merges that copy's perks into `unlocked_perks`.
+- A crafted item takes one perk per random column, chosen from
+  `unlocked_perks`. It never has two options in a column; only drops can.
+
+## Refining
+
+Refining recipes turn ore into the tier materials (plan 01b's chains). They
+are `data/recipes/refine_*.ron`, gated by station, and run with
+`MetaStore::refine`.
+
+--8<-- "reference/generated/refining.md"
+
+See [Progression](progression.md) for how long all this takes.

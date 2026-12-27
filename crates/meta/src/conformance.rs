@@ -77,6 +77,9 @@ pub mod keys {
     pub const SRC_DOUBLE: &str = "test.source.double";
     /// Source: Legendary once the pity counter reaches 3, else Common.
     pub const SRC_PITY: &str = "test.source.pity";
+    /// A refining recipe: 10 scrap steel to 3 uncommon-tier units, at the
+    /// smelter.
+    pub const REFINE: &str = "refine.test_ingot";
     /// Source: a loose pickup frame.
     pub const SRC_FRAME: &str = "test.source.frame";
     /// Source: a solo enemy that (wrongly) rolls Rare; the store caps it.
@@ -149,6 +152,8 @@ pub fn catalog() -> Catalog {
         ],
         tier_material: tiers.clone(),
         tunable: vec![StatId(0), StatId(1)],
+        craft_count: 1,
+        common_needs_pattern: true,
     };
     for a in [
         part(keys::PICKUP_FRAME, ItemKind::Frame, None),
@@ -168,14 +173,25 @@ pub fn catalog() -> Catalog {
             .zip([tire, tire, tire, tire, armour, armour, weapon, weapon])
             .map(|(a, k)| (MountSlot::of(a), k))
             .collect(),
+        stock: vec![],
     })
     .expect("distinct");
     c.add_vehicle(VehicleClassDef {
         key: keys::EXCAVATOR.into(),
         frame: ArchetypeId::of("frame.excavator"),
         slots: vec![],
+        stock: vec![],
     })
     .expect("distinct");
+    c.refining.insert(
+        keys::REFINE.into(),
+        crate::rules::RefineDef {
+            station: Utility::Smelter,
+            inputs: vec![(mat("mat.scrap_steel"), 10)],
+            output: mat(keys::MAT_UNCOMMON),
+            count: 3,
+        },
+    );
     c.add_project(ProjectDef {
         key: keys::SMELTER_PROJECT.into(),
         needs: vec![(mat("mat.scrap_steel"), 40)],
@@ -406,6 +422,7 @@ const CASES: &[(&str, Case)] = cases![
     matchmaking_queue,
     replays_do_nothing_new,
     pity_counts_dry_runs_per_activity,
+    refine_needs_the_station,
     assemble_select_release,
 ];
 
@@ -640,10 +657,12 @@ async fn craft_needs_materials_pattern_and_tier(c: &Ctx<'_>) -> Result<(), Strin
         "craft an Exotic",
     )?;
     let rubber = c.amount(&a, "mat.rubber").await?;
-    let id =
+    let ids =
         c.s.craft(&a, craft(Rarity::Common, tire, vec![]))
             .await
             .map_err(|e| e.to_string())?;
+    ensure!(ids.len() == 1, "a fixture craft made {} items", ids.len());
+    let id = ids[0];
     let item = c
         .inv(&a)
         .await?
@@ -716,10 +735,12 @@ async fn craft_one_option_per_column(c: &Ctx<'_>) -> Result<(), String> {
         &[MetaError::NotFound, MetaError::Conflict],
         "two choices in one column",
     )?;
-    let id =
+    let ids =
         c.s.craft(&a, craft(choices))
             .await
             .map_err(|e| e.to_string())?;
+    ensure!(ids.len() == 1, "a fixture craft made {} items", ids.len());
+    let id = ids[0];
     let item = c
         .inv(&a)
         .await?
@@ -1043,7 +1064,11 @@ async fn wreck_then_breakdown_keeps_perks(c: &Ctx<'_>) -> Result<(), String> {
         "break down the loaner",
     )?;
     // Repair restores condition at ceil((1000 - c) / 1000 x fraction x cost).
-    let cost = rules.craft_cost(&catalog().archetypes[&back.archetype], Rarity::Rare);
+    let cost = rules.craft_cost(
+        &catalog(),
+        &catalog().archetypes[&back.archetype],
+        Rarity::Rare,
+    );
     let rubber = cost
         .iter()
         .find(|(m, _)| *m == mat("mat.rubber"))
@@ -1943,6 +1968,55 @@ async fn pity_counts_dry_runs_per_activity(c: &Ctx<'_>) -> Result<(), String> {
     ensure!(
         run("activity.pity_b").await? == C,
         "pity leaked across activities"
+    );
+    Ok(())
+}
+
+async fn refine_needs_the_station(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("refiner").await?;
+    let recipe = || keys::REFINE.to_string();
+    expect_err(
+        c.s.refine(c.req(), &a, recipe()).await,
+        &[MetaError::Locked],
+        "refine without a smelter",
+    )?;
+    expect_err(
+        c.s.refine(c.req(), &a, "refine.nothing".into()).await,
+        &[MetaError::NotFound],
+        "an unknown recipe",
+    )?;
+    c.s.contribute(
+        c.req(),
+        &a,
+        ProjectId::of(keys::SMELTER_PROJECT),
+        vec![(mat("mat.scrap_steel"), 40)],
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let scrap = c.amount(&a, "mat.scrap_steel").await?;
+    ensure!(scrap == 10, "scrap after the project: {scrap}");
+    let r = c.req();
+    let got =
+        c.s.refine(r, &a, recipe())
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(got == vec![(mat(keys::MAT_UNCOMMON), 3)], "refined {got:?}");
+    let again =
+        c.s.refine(r, &a, recipe())
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(
+        again == got && c.amount(&a, keys::MAT_UNCOMMON).await? == 3,
+        "a repeat refined twice"
+    );
+    expect_err(
+        c.s.refine(c.req(), &a, recipe()).await,
+        &[MetaError::InsufficientMaterials],
+        "refine with no scrap left",
+    )?;
+    ensure!(
+        c.amount(&a, "mat.scrap_steel").await? == 0,
+        "scrap not spent"
     );
     Ok(())
 }

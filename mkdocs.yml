@@ -107,6 +107,8 @@ nav:
       - Multiplayer: design/multiplayer.md
       - Loot sandbox: design/loot-sandbox.md
       - Loot tables and tiers: design/loot.md
+      - Crafting: design/crafting.md
+      - Progression: design/progression.md
       - Story and loop: design/story-and-loop.md
       - "Mission 1: First Host": design/mission-1.md
       - UI and HUD: design/ui-hud.md

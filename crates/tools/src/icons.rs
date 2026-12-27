@@ -919,7 +919,7 @@ mod tests {
     #[test]
     fn the_icon_list_parses_with_a_kind_for_every_id() {
         let f = load(&root()).expect("parses");
-        assert_eq!(f.icons.len(), 47);
+        assert_eq!(f.icons.len(), 59);
         assert_eq!(f.ui.len(), 2);
         assert_eq!(
             f.kind("weapon.autocannon").map(|k| k.size),

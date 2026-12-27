@@ -1,0 +1,13 @@
+// Refining (FATE-45, plan 01b: wafers with copper make microchips) at the
+// fabricator. Every number is tunable. One chip unit is 50 g.
+(
+    version: 1,
+    id: "refine.microchip",
+    output: "mat.salvaged_microchip",
+    count: 2,
+    rarity: Rare,
+    station: Fabricator,
+    inputs: [("mat.silicon_wafer", 100), ("mat.copper_ingot", 200)],
+    time_s: 12.0,
+    requires_pattern: false,
+)

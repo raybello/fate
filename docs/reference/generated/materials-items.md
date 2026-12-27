@@ -21,3 +21,15 @@
 | `mat.silica_sand` | Silica sand | Common | 1 kg | `SilicaSand` voxels |
 | `mat.lithium_brine` | Lithium brine | Common | 1 kg | `LithiumBrine` voxels |
 | `mat.rare_earth` | Rare earth | Common | 1 kg | `RareEarth` voxels |
+| `mat.aluminium` | Aluminium | Uncommon | 1 kg | — |
+| `mat.copper_ingot` | Copper ingot | Uncommon | 1 kg | — |
+| `mat.lithium` | Lithium | Uncommon | 500 g | — |
+| `mat.silicon_wafer` | Silicon wafer | Rare | 100 g | — |
+| `mat.rare_earth_magnet` | Rare-earth magnet | Rare | 100 g | — |
+| `mat.carbon_fibre` | Carbon fibre | Rare | 500 g | — |
+| `mat.salvaged_microchip` | Salvaged microchip | Rare | 50 g | — |
+| `mat.fabricated_processor` | Fabricated processor | Legendary | 50 g | — |
+| `mat.superalloy` | Superalloy | Legendary | 500 g | — |
+| `mat.graphene` | Graphene | Legendary | 100 g | — |
+| `mat.resonant_crystal` | Resonant crystal | Exotic | 100 g | — |
+| `mat.corrupted_core` | Corrupted core | Exotic | 100 g | — |

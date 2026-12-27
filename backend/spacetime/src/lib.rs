@@ -363,8 +363,8 @@ fn rules() -> Arc<MetaRules> {
 }
 
 /// The content catalog and loot roller. The conformance build uses the
-/// suite's fixtures. The production build rolls with the loot bundle
-/// (`content/loot.ron`, FATE-44); its catalog comes from FATE-45.
+/// suite's fixtures. The production build uses the content bundle
+/// (`content/content.ron`: catalog, loot, recipes).
 fn content() -> (Arc<Catalog>, Arc<dyn LootRoller>) {
     #[cfg(feature = "conformance")]
     {
@@ -375,18 +375,17 @@ fn content() -> (Arc<Catalog>, Arc<dyn LootRoller>) {
     }
     #[cfg(not(feature = "conformance"))]
     {
-        // The loot tables and perk pools, resolved by `fate-tools docs-gen`
-        // from data/ (FATE-44). The catalog comes with FATE-45.
-        static LOOT: OnceLock<Arc<fate_meta::loot::LootLibrary>> = OnceLock::new();
-        let loot = LOOT
-            .get_or_init(|| {
-                Arc::new(
-                    ron::from_str(include_str!("../content/loot.ron"))
-                        .expect("content/loot.ron parses"),
-                )
-            })
-            .clone();
-        (Arc::new(Catalog::default()), loot)
+        // The catalog, loot tables and perk pools, resolved by
+        // `fate-tools docs-gen` from data/ (FATE-44, FATE-45).
+        static CONTENT: OnceLock<(Arc<Catalog>, Arc<fate_meta::loot::LootLibrary>)> =
+            OnceLock::new();
+        let (catalog, loot) = CONTENT.get_or_init(|| {
+            let c: fate_meta::content::Content =
+                ron::from_str(include_str!("../content/content.ron"))
+                    .expect("content/content.ron parses");
+            (Arc::new(c.catalog), Arc::new(c.loot))
+        });
+        (catalog.clone(), loot.clone())
     }
 }
 
