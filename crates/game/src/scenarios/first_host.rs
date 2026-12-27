@@ -132,6 +132,11 @@ pub fn build(app: &mut App, seed: u64) {
         vehicle: def.start.vehicle.clone(),
     });
     mission::install(app, def, &anchors);
+    // LOD tiers (§20): vehicles far from the player drop to cheaper tiers.
+    // Mission 1's only other vehicle, the crane, stays within 40 m of the
+    // player (and a crane stays at tier 1), so this changes nothing yet;
+    // it is on for the vehicles later missions add.
+    crate::lod::install(app);
     terrain::prime(app);
 }
 

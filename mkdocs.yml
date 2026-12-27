@@ -188,4 +188,5 @@ nav:
       - Writing docs: guides/writing-docs.md
   - Phase gates:
       - Phase 0: phase-gates/phase-0.md
+      - "Phase 1 gate report": guides/phase1-gate-report.md
   - Roadmap: roadmap.md
