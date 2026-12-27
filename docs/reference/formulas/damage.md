@@ -16,6 +16,10 @@ $$
 
 A 4,000 N·s crash does \(0.02 \times 2500 = 50\) damage to the part hit.
 
+FATE-31 implements it: the [Damage model](../../specs/damage-model.md) adds
+the spread to nearby parts, the underbody rule, and the generated per-part
+health table.
+
 ## Weapon damage and range falloff
 
 Machine guns do full damage out to 120 m, then fall off linearly to 50% at

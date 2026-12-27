@@ -1,0 +1,173 @@
+# Damage model
+
+FATE-31, Plane spec 06b §10. Every part has health. Hard contacts damage the
+parts near them; a part at 0 health falls off or stops working; parts that
+fall off lie as debris, then turn into salvage; and a vehicle that loses its
+frame or too many vital parts is wrecked. The code is `fate_game::damage`;
+every number is in `data/damage.ron`.
+
+![The art pickup hitting a wall at 80 km/h: the hood and the left fender come off (test.pickup.crash, native client)](../assets/img/fate-31/crash.gif)
+
+??? warning "Differences from Plane (spec 06b §10 and FATE-31)"
+    - **Damage spreads to nearby parts, and an underbody hit loads the
+      running gear.** Plane gives the per-contact formula only. While
+      intact, only the frame and the bed touch the world (FATE-101), so
+      damage has to reach the other parts by where the hit lands. It also
+      tells the two acceptance cases apart. The 80 km/h wall crash is one
+      34,718 N·s contact at the nose, and the 30 m drop is 40,281 N·s in two
+      contacts under the floor. These are within 16 % of each other, so the
+      impulse alone could not wreck one and spare the other.
+    - **There is no bumper part.** The art pickup's bumper is part of the
+      frame mesh, so the crash test checks the hood and a front fender.
+    - **Material bills are per kind, in grams per kilogram of part**, in
+      `data/damage.ron`. They are not `materials: [(id, grams)]` in each part
+      file. That keeps sim's `PartDef` unchanged (the vehicle worker owns
+      it), and 180 part files do not need hand-written bills. A per-part
+      override can come later.
+    - **A dead battery only sets a flag.** `PartEffects::no_ability_energy`
+      is the flag, and no ability spends energy yet.
+    - **Damage is opt-in per scene** (`damage::install`). It is on in
+      `test.pickup.crash`, `test.pickup.drop30` and the `test.possess`
+      playtest scene. Other scenes keep the FATE-23 impact rule, which stands
+      down wherever damage is installed, so no existing golden replay changed.
+    - **The camp respawn needs a `WreckRespawn` from the scene.**
+      `test.possess` uses its start position; `m1.first_host` can opt in the
+      same way.
+    - **Dents are data only.** `DentMap` (8 slots per panel) is the render
+      hook; the vertex shader that reads it belongs to the render work.
+    - **Radiator steam** comes from a `Cooling` part if the vehicle has one.
+      None does yet, so the engine steams.
+    - **The wreck uses the heavy impact sound**, because there is no
+      explosion sound yet.
+
+## Damage from a contact
+
+For each contact with impulse $J$ (N·s, over one substep) on a vehicle's
+collider:
+
+$$
+D = k \cdot \max(0,\ J - J_0), \qquad k = 0.02,\ J_0 = 1500\ \text{N·s}
+$$
+
+The part whose collider was hit takes $D$. Every other attached part at
+distance $d$ from the contact (in vehicle space) takes
+
+$$
+D_i = D \cdot \max\!\left(0,\ 1 - \frac{d_i}{r}\right), \qquad r = 2\ \text{m}
+$$
+
+When the contact is lower than the wheel centres, the underbody has bottomed
+out. That happens on a landing, and the whole running gear took the load, so
+every tyre and suspension part takes at least $s\,D$ with $s = 1$.
+
+**Worked example: the 80 km/h wall crash.** At tick 789 the frame meets the
+wall with $J = 34{,}718$ N·s at the front left, $(-0.50, 0.73, -2.26)$ m in
+vehicle space. So $D = 0.02 \times 33{,}218 = 664$:
+
+| Part | $d$ (m) | Share | Damage | Health | Result |
+| --- | --- | --- | --- | --- | --- |
+| Frame (hit) | n/a | 1 | 664 | 4,000 | 3,336 left |
+| Hood | 0.87 | 0.565 | 375 | 300 | **falls off** |
+| Left fender | 0.82 | 0.590 | 392 | 250 | **falls off** |
+| Right fender | 1.56 | 0.220 | 146 | 250 | 104 left |
+| Battery | 0.59 | 0.705 | 468 | 400 | destroyed: no ability energy |
+| Engine | 0.95 | 0.525 | 349 | 1,500 | 1,152 left |
+| Front-left tyre | 0.89 | 0.555 | 369 | 600 | 231 left |
+
+One vital part is damaged and none is destroyed, so the pickup is not wrecked.
+
+**Worked example: the 30 m drop.** The pickup lands flat on rock at
+24.3 m/s. The floor takes two contacts, 27,742 and 12,539 N·s, at
+$y = 0.20$ m, below the wheel centres at 0.37 m, so both count as underbody
+hits. The damage is $D = 525 + 221 = 746$ in total. Every tyre takes all of
+it, more than its 600 health, so four vital parts are destroyed and the
+vehicle is wrecked.
+
+--8<-- "reference/generated/damage-chart.md"
+
+A direct hit has to pass $J_0 + h/k$ to destroy a part of health $h$: the
+hood needs 16,500 N·s and the frame 201,500 N·s.
+
+--8<-- "reference/generated/damage-rules.md"
+
+## At 0 health
+
+| Kind | At 0 health |
+| --- | --- |
+| Panel, utility, weapon mount on a breakable mount | The joint is removed and the part falls off as debris |
+| Engine | No torque (throttle 0 into the drivetrain); fire |
+| Transmission | Stuck in its current gear (manual, no shifts) |
+| Tyre | Punctured: grip ×0.4 and rolling radius ×0.85 (the tyre model, FATE-25) |
+| Battery | No ability energy; fire |
+| Frame | The vehicle is wrecked |
+
+**Wrecked** means the frame is at 0, or three vital parts (engine,
+transmission, tyres) are destroyed. The vehicle gets a `Wrecked` component,
+which is the FATE-46 hook for permanent wrecks, and a `VehicleWrecked`
+message. In Phase 1, a scene with a `WreckRespawn` gives the player a fresh
+stock vehicle at camp after 3 s.
+
+## Debris and salvage
+
+A part that falls off is debris for 20 s, then its body is removed and it
+becomes salvage pickups, through the same `scavenge::Pickup` path as
+scavenged loot. The salvage is 30 % of its material bill:
+$g = 0.3 \cdot m \cdot b$, with $m$ in kg and $b$ in grams per kg.
+
+**Worked example.** The 25 kg hood has the panel bill of 850 g steel, 100 g
+glass and 50 g polymer per kg. It leaves
+$0.3 \times 25 \times 850 = 6{,}375$ g of scrap steel, 750 g of glass and
+375 g of polymer.
+
+## Events and effects
+
+```mermaid
+flowchart LR
+  c["Physics contacts<br/>(frame and bed, J > 1,500)"] --> a["apply_damage"]
+  a -->|PartDamaged| hud["HUD silhouette"]
+  a -->|"VfxEvent Sparks"| fx["client effects"]
+  a -->|"0 health"| e["part_effects<br/>engine, gearbox, tyre, battery"]
+  a -->|"0 health, breakable"| d["detach → debris"]
+  e -->|"EngineSmoke, RadiatorSteam, Fire"| fx
+  d --> g["age_debris"]
+  g -->|"PartBroken, VfxEvent PartBreak"| fx
+  g -->|"after 20 s"| s["salvage pickups"]
+  e --> w["check_wrecks"]
+  w -->|"VehicleWrecked, Explosion, Wreck"| fx
+  w --> r["respawn at camp (Phase 1)"]
+```
+
+| What | Message | Effect (`VfxKind`) | Sound |
+| --- | --- | --- | --- |
+| A damaging contact | `PartDamaged` per part | `Sparks` at the contact, intensity $(J - 1500)/10000$ | the contact's impact sound (FATE-39) |
+| A part falls off | `PartBroken { detached: true }` | `PartBreak` at the part | `PartBreak` |
+| A part stops working | `PartBroken { detached: false }` | engine or battery: `Fire`, attached | `PartBreak` |
+| Engine below 60 % (no cooling part) | | `RadiatorSteam`, attached | |
+| Engine below 30 % | | `EngineSmoke`, attached, intensity = the damage share | |
+| Wrecked | `VehicleWrecked` | `Explosion` and `Wreck` (attached to the frame) | heavy impact |
+
+Looping effects end with a `Stop` when the part is repaired, or when its
+entity goes. The messages are written in `FixedPostUpdate` and never read in
+the fixed step, so they stay out of the state hash.
+
+## Per-part health
+
+--8<-- "reference/generated/part-health.md"
+
+## Budgets
+
+| Budget | Measured |
+| --- | --- |
+| ≤ 0.05 ms per vehicle per tick | 0.003 to 0.010 ms over runs: 30 art pickups with a hard frame contact each, every tick (release, M1 Pro; a release-build test asserts the budget) |
+
+## Tests
+
+`cargo test -p fate-game --test damage` runs these checks:
+
+- the 80 km/h crash breaks off the hood and a fender, the frame survives, and the events fire;
+- the 30 m drop wrecks the vehicle, with four punctured tyres;
+- debris lasts exactly 20 s and leaves its salvage;
+- a dead engine gives no torque and a stuck gearbox holds its gear;
+- the camp respawn works.
+
+The `pickup_crash` golden replay records `test.pickup.crash` with damage on.

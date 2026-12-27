@@ -282,6 +282,11 @@ pub struct ColliderBudget { pub max_rebuilds_per_frame: u32 /*2*/, pub max_ms_pe
 - Budgets (tunable): 60 fps at 1080p on an M1 in browser WebGPU, ≤ 1,500 draw calls, ≤ 1.5 M triangles.
 
 ## §10 Damage and part loss (FATE-31)
+
+!!! abstract "Status: FATE-31"
+    Implemented in `fate_game::damage`; see the [Damage model](damage-model.md)
+    for the formulas, the differences from this section, and the tests.
+
 - Every part has health. Damage per contact is max(0, impulse − 1,500 N·s)·0.02 for blunt impact, and weapon damage applies directly (Phase 2).
 - A part at 0 health either:
     - stops working (engine: torque ×0; tire: puncture, so grip ×0.4 and radius −15%), or

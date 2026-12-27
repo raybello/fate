@@ -66,7 +66,7 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 44] = [
+    let all: [Factory; 45] = [
         || Box::new(SmokeDrop),
         || Box::new(SmokePickup1::default()),
         || Box::new(BenchVehicles30::default()),
@@ -88,6 +88,7 @@ pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
         || Box::new(PickupTest(PickupTestKind::Slalom)),
         || Box::new(PickupTest(PickupTestKind::Jump)),
         || Box::new(PickupTest(PickupTestKind::Crash)),
+        || Box::new(PickupTest(PickupTestKind::Drop30)),
         || Box::new(DigDrive),
         || Box::new(PickupTest(PickupTestKind::Skidpad)),
         || Box::new(PickupTest(PickupTestKind::Braking)),

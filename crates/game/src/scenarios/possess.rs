@@ -141,6 +141,17 @@ impl Scenario for TestPossess {
         app.world.entity_mut(home).insert(DriverInput(0));
         let (_, b) = pickup_at(app, Vec3::new(5.0, 0.02, -8.0));
         possess::install(app, home);
+        // A playtest scene: damage on, and a wreck respawns at the start (FATE-31).
+        crate::damage::install(app);
+        let id = app
+            .world
+            .get::<crate::vehicle::Vehicle>(home)
+            .map(|v| v.id.clone())
+            .unwrap_or_default();
+        app.world.insert_resource(crate::damage::WreckRespawn {
+            camp: fate_sim::Isometry::from_pos(Vec3::new(0.0, 0.02, 0.0)),
+            vehicle: id,
+        });
         finish(app, vec![a, b], None);
     }
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {

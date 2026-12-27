@@ -156,6 +156,7 @@ nav:
       - Item model: specs/item-model.md
       - Recipes: specs/recipes.md
       - Vehicle stats: specs/vehicle-stats.md
+      - Damage model: specs/damage-model.md
       - Possession: specs/possession.md
       - Mission and cutscene format: specs/mission-format.md
   - ADRs:

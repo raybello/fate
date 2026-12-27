@@ -1,0 +1,862 @@
+//! Damage and part loss (FATE-31, spec 06b §10).
+//!
+//! After the physics step, in `FixedPostUpdate`, [`apply_damage`] turns the
+//! hard contacts on each vehicle into part damage:
+//!
+//! $$ D = k \cdot \max(0,\ J - J_0) $$
+//!
+//! The part whose collider was hit takes `D`; every other attached part
+//! within `spread_m` takes `D · (1 − d / spread_m)`; a contact lower than the
+//! wheel centres (the underbody bottoming out) also loads every tyre and
+//! suspension part. Numbers are in `data/damage.ron`.
+//!
+//! A part at 0 health either falls off (a panel, utility or weapon mount on a
+//! breakable joint) or stops working: no engine torque, a gearbox stuck in
+//! gear, a punctured tyre, a battery with no ability energy. Broken-off parts
+//! are debris for `debris_life_s`, then become salvage pickups worth
+//! `salvage_fraction` of their material bill ([`age_debris`]). A vehicle is
+//! [`Wrecked`] when its frame reaches 0 or `wreck_vital_count` vital parts are
+//! destroyed; with a [`WreckRespawn`] the player gets a fresh vehicle at camp.
+//!
+//! Opt-in ([`install`]): scenes that want damage add it; until then the
+//! FATE-23 impact rule ([`crate::vehicle::impact_breakage`]) breaks panels.
+//! Damage writes [`PartDamaged`], [`PartBroken`] and [`VehicleWrecked`] for
+//! the HUD, `VfxEvent`s for the client's effects and `AudioEvent`s for part
+//! breaks. Nothing in the fixed step reads the messages back.
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use bevy_ecs::message::{Message, MessageWriter, Messages};
+use bevy_ecs::prelude::*;
+use fate_core::audio::{self, AudioEvent, AudioEventKind};
+use fate_core::vfx::{self, VfxEvent, VfxKind};
+use fate_core::{App, FixedPostUpdate, Tick, Vec3};
+use fate_sim::vehicle::{PartKind, PartLibrary};
+use fate_sim::{Isometry, PhysicsEvent, PhysicsWorld};
+use serde::Deserialize;
+
+use crate::physics::{BodyShapes, Physics, SimBody};
+use crate::vehicle::{self, DebrisOf, DriverInput, PartHealth, PartSlot, Vehicles};
+
+/// `data/damage.ron`, compiled in.
+pub const DAMAGE: (&str, &str) = ("data/damage.ron", include_str!("../../../data/damage.ron"));
+
+/// The damage rules (`data/damage.ron`). Its presence as a resource switches
+/// the damage model on.
+#[derive(Resource, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DamageRules {
+    /// Format version (1).
+    pub version: u32,
+    /// Contact impulse below which nothing is damaged, N·s per substep.
+    pub threshold_ns: f32,
+    /// Damage per N·s above the threshold.
+    pub per_ns: f32,
+    /// Radius around a contact within which other parts are damaged, m.
+    pub spread_m: f32,
+    /// Share of an underbody hit that every tyre and suspension part takes.
+    pub underbody_share: f32,
+    /// Kinds that fall off at 0 health when their mount joint is breakable.
+    pub detach_at_zero: Vec<PartKind>,
+    /// Kinds that count towards a wreck when destroyed.
+    pub vital: Vec<PartKind>,
+    /// Destroyed vital parts that wreck the vehicle.
+    pub wreck_vital_count: u32,
+    /// Phase 1: seconds from a wreck to the player's fresh vehicle at camp.
+    pub respawn_after_s: f32,
+    /// Seconds a broken-off part lies as debris.
+    pub debris_life_s: f32,
+    /// Share of the material bill a debris part gives as salvage.
+    pub salvage_fraction: f32,
+    /// Material bill by kind: (material id, grams per kg of part).
+    pub bills: BTreeMap<PartKind, Vec<(String, f32)>>,
+    /// Steam below this share of health (engine or cooling part).
+    pub steam_below: f32,
+    /// Smoke below this share of health (engine).
+    pub smoke_below: f32,
+}
+
+impl DamageRules {
+    /// Parses and validates the file.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let r: Self = ron::from_str(text).map_err(|e| e.to_string())?;
+        if r.version != 1 {
+            return Err(format!("unsupported version {}", r.version));
+        }
+        if !(r.threshold_ns >= 0.0 && r.per_ns > 0.0 && r.spread_m > 0.0) {
+            return Err("threshold_ns ≥ 0, per_ns > 0 and spread_m > 0".into());
+        }
+        if !(r.debris_life_s > 0.0 && (0.0..=1.0).contains(&r.salvage_fraction)) {
+            return Err("debris_life_s > 0 and salvage_fraction in 0..=1".into());
+        }
+        if !(r.smoke_below < r.steam_below && r.steam_below <= 1.0 && r.smoke_below > 0.0) {
+            return Err("0 < smoke_below < steam_below ≤ 1".into());
+        }
+        if r.wreck_vital_count == 0 {
+            return Err("wreck_vital_count must be at least 1".into());
+        }
+        Ok(r)
+    }
+
+    /// The compiled-in file.
+    pub fn builtin() -> &'static Self {
+        static R: OnceLock<DamageRules> = OnceLock::new();
+        R.get_or_init(|| Self::parse(DAMAGE.1).expect("data/damage.ron"))
+    }
+
+    /// Damage from one contact of impulse `j`, N·s.
+    pub fn damage(&self, j: f32) -> f32 {
+        self.per_ns * (j - self.threshold_ns).max(0.0)
+    }
+
+    /// The share of a contact's damage a part `d` metres away takes.
+    pub fn spread(&self, d: f32) -> f32 {
+        (1.0 - d / self.spread_m).max(0.0)
+    }
+
+    /// Effect intensity for a contact (the agreed VFX rule): the impulse
+    /// over the threshold per 10,000 N·s, 0 to 1.
+    pub fn intensity(&self, j: f32) -> f32 {
+        ((j - self.threshold_ns) / 10_000.0).clamp(0.0, 1.0)
+    }
+
+    /// The salvage a part of `kind` and `mass_kg` gives: (material, grams).
+    pub fn salvage(&self, kind: PartKind, mass_kg: f32) -> Vec<(String, u32)> {
+        let steel = [("mat.scrap_steel".to_string(), 1000.0)];
+        let bill = self.bills.get(&kind).map_or(&steel[..], Vec::as_slice);
+        bill.iter()
+            .map(|(m, g_per_kg)| {
+                let g = (g_per_kg * mass_kg * self.salvage_fraction).round() as u32;
+                (m.clone(), g)
+            })
+            .filter(|(_, g)| *g > 0)
+            .collect()
+    }
+}
+
+/// A part took damage.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct PartDamaged {
+    /// The vehicle.
+    pub vehicle: Entity,
+    /// The part entity.
+    pub part: Entity,
+    /// What the part is.
+    pub kind: PartKind,
+    /// Damage dealt.
+    pub amount: f32,
+    /// Health left.
+    pub health: f32,
+    /// The tick.
+    pub tick: u32,
+}
+
+/// A part reached 0 health, or came off.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct PartBroken {
+    /// The vehicle it belonged to.
+    pub vehicle: Entity,
+    /// The part entity.
+    pub part: Entity,
+    /// What the part is.
+    pub kind: PartKind,
+    /// It fell off (debris); otherwise it stopped working in place.
+    pub detached: bool,
+    /// The tick.
+    pub tick: u32,
+}
+
+/// Why a vehicle was wrecked.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum WreckCause {
+    /// The frame reached 0 health.
+    Frame,
+    /// This many vital parts were destroyed.
+    Vital(u32),
+}
+
+/// A vehicle was wrecked.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct VehicleWrecked {
+    /// The vehicle.
+    pub vehicle: Entity,
+    /// Why.
+    pub cause: WreckCause,
+    /// The tick.
+    pub tick: u32,
+}
+
+/// On a vehicle entity: wrecked (the hook for FATE-46's permanent wrecks).
+#[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Wrecked {
+    /// Why.
+    pub cause: WreckCause,
+    /// The tick it happened.
+    pub tick: u32,
+    /// The player has been given a fresh vehicle (Phase 1 respawn).
+    pub respawned: bool,
+}
+
+/// On a part entity at 0 health.
+#[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Destroyed;
+
+/// On a broken-off part: how long it has been debris.
+#[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Debris {
+    /// Ticks since it came off.
+    pub age_ticks: u32,
+}
+
+/// Dent slots per part (spec 06b §10).
+pub const DENT_SLOTS: usize = 8;
+
+/// One dent: a part-local point pushed in.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct Dent {
+    /// Part-local centre, m.
+    pub pos: Vec3,
+    /// Depth, m.
+    pub depth: f32,
+}
+
+/// Cosmetic dents on a panel: the render hook. The vertex shader pushes
+/// vertices near each slot in by its depth; the newest dent overwrites the
+/// oldest.
+#[derive(Component, Copy, Clone, Debug, Default, PartialEq)]
+pub struct DentMap {
+    /// The slots.
+    pub dents: [Dent; DENT_SLOTS],
+    /// The slot the next dent goes into.
+    pub next: u8,
+}
+
+impl DentMap {
+    /// Records a dent.
+    pub fn push(&mut self, d: Dent) {
+        self.dents[self.next as usize % DENT_SLOTS] = d;
+        self.next = ((self.next as usize + 1) % DENT_SLOTS) as u8;
+    }
+}
+
+/// Deepest dent, m, reached when a hit takes a panel's whole health.
+pub const MAX_DENT_M: f32 = 0.08;
+
+/// Looping effects running on a part entity (bits of [`LoopFx`]).
+#[derive(Component, Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoopFx(pub u8);
+
+impl LoopFx {
+    const STEAM: u8 = 1;
+    const SMOKE: u8 = 2;
+    const FIRE: u8 = 4;
+}
+
+/// Phase 1: when the player's vehicle is wrecked, a fresh `vehicle` is
+/// spawned at `camp` after `respawn_after_s` and the player drives it.
+/// FATE-46 replaces this with permanent wrecks.
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct WreckRespawn {
+    /// Where the camp is (local coordinates).
+    pub camp: Isometry,
+    /// The stock vehicle id.
+    pub vehicle: String,
+}
+
+/// The damage systems, in `FixedPostUpdate`.
+#[derive(bevy_ecs::schedule::SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct DamagePost;
+
+/// What damage needs per vehicle, worked out once from its parts.
+#[derive(Clone, Debug, Default)]
+struct VehicleInfo {
+    /// Per part: falls off at 0 health.
+    detaches: Vec<bool>,
+    /// Per part: the wheel index of a tyre part.
+    wheel: Vec<Option<usize>>,
+    /// Vehicle-space height of the wheel centres, m.
+    wheel_y: f32,
+}
+
+#[derive(Resource, Default)]
+struct DamageCache(BTreeMap<Entity, VehicleInfo>);
+
+fn info(rules: &DamageRules, lib: &PartLibrary, entry: &vehicle::VehicleEntry) -> VehicleInfo {
+    let a = &entry.assembly;
+    let breakable = |i: usize| {
+        let pt = &a.parts[i];
+        let (Some(parent), Some(anchor)) = (pt.parent, pt.anchor.as_deref()) else {
+            return false;
+        };
+        lib.part(&a.parts[parent].part_id)
+            .and_then(|d| d.anchors.iter().find(|an| an.name == anchor))
+            .and_then(|an| an.joint.as_ref())
+            .is_some_and(|j| j.break_impulse.is_some())
+    };
+    let detaches = (0..a.parts.len())
+        .map(|i| rules.detach_at_zero.contains(&a.parts[i].kind) && breakable(i))
+        .collect();
+    let mut wheel = vec![None; a.parts.len()];
+    for (w, wr) in a.wheels.iter().enumerate() {
+        wheel[wr.part] = Some(w);
+    }
+    let ys: Vec<f32> = a
+        .wheels
+        .iter()
+        .map(|w| a.parts[w.part].pose_vs.pos.y)
+        .collect();
+    let wheel_y = if ys.is_empty() {
+        f32::NEG_INFINITY
+    } else {
+        ys.iter().sum::<f32>() / ys.len() as f32
+    };
+    VehicleInfo {
+        detaches,
+        wheel,
+        wheel_y,
+    }
+}
+
+/// Registers the messages and schedules the damage systems in
+/// `FixedPostUpdate`, before the floating-origin shift. Call after
+/// [`vehicle::install`].
+pub fn install(app: &mut App) {
+    if app.world.contains_resource::<DamageRules>() {
+        return;
+    }
+    app.world.insert_resource(DamageRules::builtin().clone());
+    app.world.init_resource::<DamageCache>();
+    app.world.init_resource::<Messages<PartDamaged>>();
+    app.world.init_resource::<Messages<PartBroken>>();
+    app.world.init_resource::<Messages<VehicleWrecked>>();
+    vfx::install(app);
+    audio::install(app);
+    app.fixed.configure_sets(
+        DamagePost
+            .in_set(FixedPostUpdate)
+            .before(crate::origin::floating_origin),
+    );
+    app.fixed.add_systems(
+        (
+            apply_damage,
+            part_effects,
+            check_wrecks,
+            age_debris,
+            respawn_wrecked,
+            bound_messages,
+        )
+            .chain()
+            .in_set(DamagePost),
+    );
+}
+
+/// The damage systems alone, in order, so a test can time them (the cost
+/// budget is 0.05 ms per vehicle per tick). The app needs [`install`] first.
+#[doc(hidden)]
+pub fn timing_schedule() -> bevy_ecs::schedule::Schedule {
+    let mut s = bevy_ecs::schedule::Schedule::default();
+    s.add_systems((apply_damage, part_effects, check_wrecks, age_debris).chain());
+    s
+}
+
+/// Keeps the HUD messages bounded when no client reads them (headless).
+fn bound_messages(
+    mut a: ResMut<Messages<PartDamaged>>,
+    mut b: ResMut<Messages<PartBroken>>,
+    mut c: ResMut<Messages<VehicleWrecked>>,
+) {
+    if a.len() > 4096 {
+        a.update();
+    }
+    if b.len() > 4096 {
+        b.update();
+    }
+    if c.len() > 4096 {
+        c.update();
+    }
+}
+
+/// Contacts → part damage, dents, sparks, and breaking off parts at 0.
+#[allow(clippy::too_many_arguments)]
+fn apply_damage(
+    mut commands: Commands,
+    rules: Res<DamageRules>,
+    tick: Res<Tick>,
+    mut p: ResMut<Physics>,
+    vehicles: Option<ResMut<Vehicles>>,
+    mut cache: ResMut<DamageCache>,
+    mut health: Query<(&mut PartHealth, Option<&mut DentMap>)>,
+    mut bodies: Query<(&mut SimBody, &mut BodyShapes)>,
+    mut damaged: MessageWriter<PartDamaged>,
+    mut broken: MessageWriter<PartBroken>,
+    mut vfx_out: MessageWriter<VfxEvent>,
+    mut audio_out: MessageWriter<AudioEvent>,
+) {
+    let Some(mut vehicles) = vehicles else { return };
+    let tick = tick.0;
+    let hits: Vec<_> = p
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            PhysicsEvent::Contact {
+                a,
+                b,
+                impulse,
+                point,
+            } if *impulse > rules.threshold_ns => Some((*a, *b, *impulse, *point)),
+            _ => None,
+        })
+        .collect();
+    let lib = crate::garage::library();
+    for entry in vehicles.0.iter_mut() {
+        let info = cache
+            .0
+            .entry(entry.entity)
+            .or_insert_with(|| info(&rules, lib, entry))
+            .clone();
+        let n = entry.assembly.parts.len();
+        let mut dmg = vec![0.0f32; n];
+        let mut dents: Vec<(usize, Vec3, f32)> = Vec::new();
+        {
+            let a = &entry.assembly;
+            let Some(frame) = a.parts.iter().find(|pt| pt.kind == PartKind::Frame) else {
+                continue;
+            };
+            if !p.world.body_exists(frame.body) {
+                continue;
+            }
+            let fs = p.world.body_state(frame.body);
+            for &(ca, cb, j, point) in &hits {
+                let Some(struck) = a.parts.iter().position(|pt| {
+                    pt.attached && (pt.colliders.contains(&ca) || pt.colliders.contains(&cb))
+                }) else {
+                    continue;
+                };
+                let d = rules.damage(j);
+                // The contact in the frame's rest (vehicle) space.
+                let local = fs.rot.inverse() * (point - fs.pos);
+                let pvs = frame.pose_vs.pos + frame.pose_vs.rot * local;
+                let underbody = pvs.y < info.wheel_y;
+                for (i, pt) in a.parts.iter().enumerate() {
+                    if !pt.attached {
+                        continue;
+                    }
+                    let mut take = if i == struck {
+                        d
+                    } else {
+                        d * rules.spread(pt.pose_vs.pos.distance(pvs))
+                    };
+                    if underbody && matches!(pt.kind, PartKind::Tire | PartKind::Suspension) {
+                        take = take.max(d * rules.underbody_share);
+                    }
+                    if take > 0.0 {
+                        dmg[i] += take;
+                        if pt.kind == PartKind::Panel {
+                            let at = pt.pose_vs.rot.inverse() * (pvs - pt.pose_vs.pos);
+                            dents.push((i, at, take));
+                        }
+                    }
+                }
+                vfx_out.write(VfxEvent {
+                    kind: VfxKind::Sparks,
+                    pos: point,
+                    normal: Vec3::Y,
+                    intensity: rules.intensity(j),
+                    attach: None,
+                    tick,
+                });
+            }
+        }
+        let mut detach = Vec::new();
+        for (i, &amount) in dmg.iter().enumerate() {
+            if amount <= 0.0 {
+                continue;
+            }
+            let e = entry.parts[i];
+            let Ok((mut h, dent_map)) = health.get_mut(e) else {
+                continue;
+            };
+            if h.current <= 0.0 {
+                continue;
+            }
+            h.current = (h.current - amount).max(0.0);
+            let left = h.current;
+            let max = h.max.max(1e-3);
+            entry.assembly.parts[i].health = left;
+            let kind = entry.assembly.parts[i].kind;
+            damaged.write(PartDamaged {
+                vehicle: entry.entity,
+                part: e,
+                kind,
+                amount,
+                health: left,
+                tick,
+            });
+            if let Some(mut m) = dent_map {
+                for &(_, at, take) in dents.iter().filter(|(k, _, _)| *k == i) {
+                    m.push(Dent {
+                        pos: at,
+                        depth: (take / max).min(1.0) * MAX_DENT_M,
+                    });
+                }
+            } else if kind == PartKind::Panel {
+                let mut m = DentMap::default();
+                for &(_, at, take) in dents.iter().filter(|(k, _, _)| *k == i) {
+                    m.push(Dent {
+                        pos: at,
+                        depth: (take / max).min(1.0) * MAX_DENT_M,
+                    });
+                }
+                commands.entity(e).insert(m);
+            }
+            if left > 0.0 {
+                continue;
+            }
+            commands.entity(e).insert(Destroyed);
+            let pos = p.world.body_state(entry.assembly.parts[i].body).pos;
+            audio_out.write(AudioEvent {
+                kind: AudioEventKind::PartBreak,
+                pos,
+                intensity: 1.0,
+                tick,
+            });
+            if info.detaches[i] && entry.assembly.parts[i].attached {
+                detach.push(i);
+            } else {
+                // Stops working in place; [`part_effects`] applies what that means.
+                broken.write(PartBroken {
+                    vehicle: entry.entity,
+                    part: e,
+                    kind,
+                    detached: false,
+                    tick,
+                });
+                if let Some(w) = info.wheel[i]
+                    && let Some(t) = entry.tires.get_mut(w)
+                {
+                    t.state.punctured = true;
+                }
+            }
+        }
+        for i in detach {
+            if !entry.assembly.parts[i].attached {
+                continue;
+            }
+            if let Some(j) = entry.assembly.parts[i].joint
+                && p.world.joint_exists(j)
+            {
+                p.world.remove_joint(j);
+            }
+            vehicle::detach_part(&mut commands, &mut p.world, entry, i, &mut bodies);
+        }
+    }
+}
+
+/// Destroyed parts → what the vehicle loses, and the looping smoke, steam
+/// and fire on damaged engines, cooling parts and batteries.
+fn part_effects(
+    rules: Res<DamageRules>,
+    tick: Res<Tick>,
+    p: Res<Physics>,
+    vehicles: Option<ResMut<Vehicles>>,
+    mut q: Query<(&PartHealth, Option<&mut LoopFx>)>,
+    mut commands: Commands,
+    mut vfx_out: MessageWriter<VfxEvent>,
+) {
+    let Some(mut vehicles) = vehicles else { return };
+    for entry in vehicles.0.iter_mut() {
+        let mut fx = vehicle::PartEffects::default();
+        let has_cooling = entry
+            .assembly
+            .parts
+            .iter()
+            .any(|pt| pt.attached && pt.kind == PartKind::Cooling);
+        for (i, pt) in entry.assembly.parts.iter().enumerate() {
+            if !pt.attached {
+                continue;
+            }
+            let e = entry.parts[i];
+            let Ok((h, loops)) = q.get_mut(e) else {
+                continue;
+            };
+            let frac = h.current / h.max.max(1e-3);
+            let dead = h.current <= 0.0;
+            match pt.kind {
+                PartKind::Engine => fx.engine_dead |= dead,
+                PartKind::Transmission => fx.gear_stuck |= dead,
+                PartKind::Battery => fx.no_ability_energy |= dead,
+                _ => {}
+            }
+            // Which loops this part should run now.
+            let want = match pt.kind {
+                PartKind::Engine => {
+                    let steam = !has_cooling && frac < rules.steam_below;
+                    (if steam { LoopFx::STEAM } else { 0 })
+                        | (if frac < rules.smoke_below {
+                            LoopFx::SMOKE
+                        } else {
+                            0
+                        })
+                        | (if dead { LoopFx::FIRE } else { 0 })
+                }
+                PartKind::Cooling if frac < rules.steam_below => LoopFx::STEAM,
+                PartKind::Battery if dead => LoopFx::FIRE,
+                _ => 0,
+            };
+            let have = loops.as_ref().map_or(0, |l| l.0);
+            if want == have {
+                continue;
+            }
+            let pos = p.world.body_state(pt.body).pos;
+            let ev = |kind, intensity| VfxEvent {
+                kind,
+                pos,
+                normal: Vec3::Y,
+                intensity,
+                attach: Some(e),
+                tick: tick.0,
+            };
+            // A loop that should stop (a repair) ends them all, then the
+            // rest restart; otherwise only the new ones start.
+            let stopping = have & !want != 0;
+            if stopping {
+                vfx_out.write(ev(VfxKind::Stop, 0.0));
+            }
+            let start = if stopping { want } else { want & !have };
+            for (bit, kind) in [
+                (LoopFx::STEAM, VfxKind::RadiatorSteam),
+                (LoopFx::SMOKE, VfxKind::EngineSmoke),
+                (LoopFx::FIRE, VfxKind::Fire),
+            ] {
+                if start & bit != 0 {
+                    vfx_out.write(ev(kind, (1.0 - frac).clamp(0.0, 1.0)));
+                }
+            }
+            match loops {
+                Some(mut l) => l.0 = want,
+                None => {
+                    commands.entity(e).insert(LoopFx(want));
+                }
+            }
+        }
+        entry.effects = fx;
+    }
+}
+
+/// The frame at 0, or enough vital parts destroyed → [`Wrecked`].
+#[allow(clippy::too_many_arguments)]
+fn check_wrecks(
+    mut commands: Commands,
+    rules: Res<DamageRules>,
+    tick: Res<Tick>,
+    p: Res<Physics>,
+    vehicles: Option<Res<Vehicles>>,
+    health: Query<&PartHealth>,
+    wrecked: Query<(), With<Wrecked>>,
+    mut out: MessageWriter<VehicleWrecked>,
+    mut vfx_out: MessageWriter<VfxEvent>,
+    mut audio_out: MessageWriter<AudioEvent>,
+) {
+    let Some(vehicles) = vehicles else { return };
+    for entry in &vehicles.0 {
+        if wrecked.contains(entry.entity) {
+            continue;
+        }
+        let a = &entry.assembly;
+        let hp = |i: usize| health.get(entry.parts[i]).map_or(1.0, |h| h.current);
+        let frame = a.parts.iter().position(|pt| pt.kind == PartKind::Frame);
+        let vital = (0..a.parts.len())
+            .filter(|&i| rules.vital.contains(&a.parts[i].kind) && hp(i) <= 0.0)
+            .count() as u32;
+        let cause = if frame.is_some_and(|f| hp(f) <= 0.0) {
+            WreckCause::Frame
+        } else if vital >= rules.wreck_vital_count {
+            WreckCause::Vital(vital)
+        } else {
+            continue;
+        };
+        commands.entity(entry.entity).insert(Wrecked {
+            cause,
+            tick: tick.0,
+            respawned: false,
+        });
+        out.write(VehicleWrecked {
+            vehicle: entry.entity,
+            cause,
+            tick: tick.0,
+        });
+        let (pos, attach) = frame.map_or((Vec3::ZERO, None), |f| {
+            (
+                p.world.body_state(a.parts[f].body).pos,
+                Some(entry.parts[f]),
+            )
+        });
+        for (kind, attach) in [(VfxKind::Explosion, None), (VfxKind::Wreck, attach)] {
+            vfx_out.write(VfxEvent {
+                kind,
+                pos,
+                normal: Vec3::Y,
+                intensity: 1.0,
+                attach,
+                tick: tick.0,
+            });
+        }
+        audio_out.write(AudioEvent {
+            kind: AudioEventKind::Impact,
+            pos,
+            intensity: 1.0e5,
+            tick: tick.0,
+        });
+    }
+}
+
+/// New debris → [`PartBroken`] and a `PartBreak` effect; old debris →
+/// salvage pickups.
+#[allow(clippy::too_many_arguments)]
+fn age_debris(
+    mut commands: Commands,
+    rules: Res<DamageRules>,
+    tick: Res<Tick>,
+    mut p: ResMut<Physics>,
+    vehicles: Option<Res<Vehicles>>,
+    mut q: Query<(Entity, &DebrisOf, &SimBody, &PartSlot, Option<&mut Debris>)>,
+    mut broken: MessageWriter<PartBroken>,
+    mut vfx_out: MessageWriter<VfxEvent>,
+) {
+    let Some(vehicles) = vehicles else { return };
+    let life = (rules.debris_life_s * fate_core::TICK_HZ as f32).round() as u32;
+    let scav = crate::items::ScavengeRules::builtin();
+    let mut done = Vec::new();
+    for (e, of, body, slot, debris) in q.iter_mut() {
+        let Some(entry) = vehicles.0.iter().find(|v| v.entity == of.0) else {
+            continue;
+        };
+        let pt = &entry.assembly.parts[slot.index];
+        match debris {
+            None => {
+                commands.entity(e).insert(Debris { age_ticks: 0 });
+                broken.write(PartBroken {
+                    vehicle: of.0,
+                    part: e,
+                    kind: pt.kind,
+                    detached: true,
+                    tick: tick.0,
+                });
+                if p.world.body_exists(body.0) {
+                    vfx_out.write(VfxEvent {
+                        kind: VfxKind::PartBreak,
+                        pos: p.world.body_state(body.0).pos,
+                        normal: Vec3::Y,
+                        intensity: 1.0,
+                        attach: None,
+                        tick: tick.0,
+                    });
+                }
+            }
+            Some(mut d) => {
+                d.age_ticks += 1;
+                if d.age_ticks >= life {
+                    done.push((e, body.0, pt.kind, pt.mass));
+                }
+            }
+        }
+    }
+    for (e, b, kind, mass) in done {
+        if !p.world.body_exists(b) {
+            commands.entity(e).despawn();
+            continue;
+        }
+        let pos = p.world.body_state(b).pos;
+        p.world.remove_body(b);
+        commands.entity(e).despawn();
+        for (k, (material, grams)) in rules.salvage(kind, mass).into_iter().enumerate() {
+            // Side by side, so they do not overlap.
+            let at = pos + Vec3::new(0.6 * k as f32, 0.0, 0.0);
+            crate::scavenge::spawn_pickup_at(
+                &mut p.world,
+                &mut commands,
+                &material,
+                grams,
+                at,
+                scav,
+            );
+        }
+    }
+}
+
+/// Phase 1: the player's wrecked vehicle is replaced by a fresh one at camp.
+fn respawn_wrecked(world: &mut World) {
+    let Some(rs) = world.get_resource::<WreckRespawn>().cloned() else {
+        return;
+    };
+    let tick = world.resource::<Tick>().0;
+    let after = (world.resource::<DamageRules>().respawn_after_s * fate_core::TICK_HZ as f32)
+        .round() as u32;
+    let due: Vec<(Entity, DriverInput)> = world
+        .query::<(Entity, &Wrecked, &DriverInput)>()
+        .iter(world)
+        .filter(|(_, w, _)| !w.respawned && tick >= w.tick + after)
+        .map(|(e, _, d)| (e, *d))
+        .collect();
+    for (wreck, driver) in due {
+        let Ok(def) = crate::content::vehicle(&rs.vehicle) else {
+            continue;
+        };
+        let Ok(fresh) = vehicle::spawn_vehicle_in(world, &def, crate::garage::library(), rs.camp)
+        else {
+            continue;
+        };
+        world.entity_mut(wreck).remove::<DriverInput>();
+        if let Some(mut w) = world.get_mut::<Wrecked>(wreck) {
+            w.respawned = true;
+        }
+        world.entity_mut(fresh).insert(driver);
+        // The scavenging player follows the new chassis.
+        let root = world
+            .resource::<Vehicles>()
+            .0
+            .iter()
+            .find(|v| v.entity == fresh)
+            .map(|v| v.assembly.root);
+        if let (Some(root), Some(mut pl)) =
+            (root, world.get_resource_mut::<crate::scavenge::Player>())
+        {
+            pl.body = root;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_parses_and_the_formula_matches_the_spec() {
+        let r = DamageRules::builtin();
+        assert_eq!(r.damage(1_000.0), 0.0);
+        // 06b §10 worked example: 4,000 N·s does 50.
+        assert!((r.damage(4_000.0) - 50.0).abs() < 1e-3);
+        assert!((r.spread(1.0) - 0.5).abs() < 1e-6);
+        assert_eq!(r.spread(3.0), 0.0);
+        assert_eq!(r.intensity(11_500.0), 1.0);
+        // A 25 kg panel: 30% of 21.25 kg steel, 2.5 kg glass, 1.25 kg polymer.
+        let s = r.salvage(PartKind::Panel, 25.0);
+        assert_eq!(s[0], ("mat.scrap_steel".into(), 6375));
+        assert_eq!(s.len(), 3);
+    }
+
+    #[test]
+    fn dents_wrap_after_eight() {
+        let mut m = DentMap::default();
+        for i in 0..10 {
+            m.push(Dent {
+                pos: Vec3::X * i as f32,
+                depth: 0.01,
+            });
+        }
+        assert_eq!(m.dents[0].pos.x, 8.0);
+        assert_eq!(m.dents[1].pos.x, 9.0);
+        assert_eq!(m.next, 2);
+    }
+}

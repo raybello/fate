@@ -17,6 +17,7 @@ listed at the top of the page so the lead can update Plane.
 | [Possession](possession.md) | 06b §16, FATE-36 | Targeting, hold-to-jump, vehicles and timed machines, cooldown, the forklift, events and VFX |
 | [Mission and cutscene format](mission-format.md) | 06b §17, FATE-37 | Mission beats, objectives, events and areas; cutscene timelines and the camera spline; saves and resume |
 | [Vehicle stats](vehicle-stats.md) | 06b §12, FATE-33 | The nine 0–100 stats from parts: estimators, constants, a worked example and every vehicle's stats |
+| [Damage model](damage-model.md) | 06b §10, FATE-31 | Part health and damage from contacts, part loss, debris and salvage, wrecks, the events and effects; worked examples and every part's health |
 | [Recipes](recipes.md) | 06b §15, FATE-35 | Recipe format, workbench crafting, part swaps in the garage, repair costs |
 | [Item model](item-model.md) | 06b §14, FATE-34 | Materials, items and perk shapes, the inventory, salvage loot rolls, the yield guard and saves |
 | [Vehicle assets](vehicle-assets.md) | FATE-108 | Splitting all 16 other pack meshes: config-driven `split_vehicle.py`, axles, panels, hulls, anchors, hitch and kingpin |

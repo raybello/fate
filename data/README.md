@@ -26,6 +26,7 @@ Files:
 - `missions/`: story missions as beats with triggers, objectives and events, placed by named areas (FATE-37, Mission 1 `m1_first_host.ron`).
 - `cutscenes/`: in-engine cutscene timelines: camera spline keys, event keys and subtitles (FATE-37).
 - `stats.ron`: the 0–100 stat ranges and estimator constants (FATE-33). See `docs/specs/vehicle-stats.md`.
+- `damage.ron`: contact damage, spread and underbody rules, wreck rules, debris life, salvage share and material bills per part kind (FATE-31). See `docs/specs/damage-model.md`.
 - `recipes/`: one crafting recipe per file (FATE-35). See `docs/specs/recipes.md`.
 - `crafting.ron`: the workbench radius and the repair fraction (FATE-35).
 - `scavenging.ron`: scavenge hold time and range, pickup radius, the 5 t cap and the 600 kg/min yield guard (FATE-34).
