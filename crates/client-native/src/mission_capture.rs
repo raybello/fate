@@ -26,7 +26,7 @@ const GIF_H: u32 = 180;
 const STILL_W: u32 = 960;
 const STILL_H: u32 = 540;
 
-/// Ticks to the last capture: the mission completes at 11,777, and the
+/// Ticks to the last capture: the mission completes at 11,764, and the
 /// camp shows for a few seconds after.
 const END_TICK: u32 = 12_000;
 

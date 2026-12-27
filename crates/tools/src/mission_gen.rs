@@ -386,7 +386,7 @@ mod tests {
         let beats = get("mission-m1_first_host-beats.md");
         assert_eq!(beats.lines().filter(|l| l.starts_with("| ")).count(), 12);
         let objectives = get("mission-m1_first_host-objectives.md");
-        assert!(objectives.contains("9. **Deliver the crate to the camp pad**"));
+        assert!(objectives.contains("10. **Deliver the crate to the camp pad**"));
         assert!(get("mission-m1_first_host-diagram.md").contains("```mermaid"));
         assert!(get("cutscene-m1_intro.md").contains("| 9 | ✨ `SparkImpact`"));
         assert!(get("cutscene-m1_intro-chart.md").contains("vegalite"));

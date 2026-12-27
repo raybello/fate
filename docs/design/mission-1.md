@@ -59,14 +59,14 @@ replay (`tests/golden/test_m1_autoplay`). Seed 1, beat end times:
 | --- | --- | --- |
 | Spark fall | 25.0 s | 25.0 s (the whole cutscene) |
 | Wake up | 34.0 s | 9.0 s |
-| Find tyres | 50.1 s | 16.1 s (two gas-station scavenges) |
-| Craft tyres | 58.9 s | 8.8 s (0.8 s hold, 8 s craft) |
+| Find tyres | 50.2 s | 16.2 s (two gas-station scavenges) |
+| Craft tyres | 59.0 s | 8.8 s (0.8 s hold, 8 s craft) |
 | Fit tyres | 59.8 s | 0.8 s |
-| The road out | 156.6 s | 96.8 s (1.2 km, the ford at 54 %) |
+| The road out | 156.6 s | 96.8 s (1.2 km, the ford at 55 %) |
 | The seed | 164.6 s | 8.0 s |
-| Possession | 186.7 s | 22.1 s (park, possess, lift, drive, lower) |
-| Deliver | 196.3 s | 9.6 s |
-| First Host | 196.3 s | complete |
+| Possession | 186.4 s | 21.8 s (park, possess, lift, drive, lower) |
+| Deliver | 196.1 s | 9.7 s |
+| First Host | 196.1 s | complete |
 
 ```vegalite
 {
@@ -76,10 +76,10 @@ replay (`tests/golden/test_m1_autoplay`). Seed 1, beat end times:
   "height": 60,
   "data": {"values": [
     {"beat": "1 Spark fall", "s": 25.0}, {"beat": "2 Wake up", "s": 9.0},
-    {"beat": "3 Find tyres", "s": 16.1}, {"beat": "4 Craft", "s": 8.8},
+    {"beat": "3 Find tyres", "s": 16.2}, {"beat": "4 Craft", "s": 8.8},
     {"beat": "5 Fit", "s": 0.8}, {"beat": "6 The road out", "s": 96.8},
-    {"beat": "7 The seed", "s": 8.0}, {"beat": "8 Possession", "s": 22.1},
-    {"beat": "9 Deliver", "s": 9.6}
+    {"beat": "7 The seed", "s": 8.0}, {"beat": "8 Possession", "s": 21.8},
+    {"beat": "9 Deliver", "s": 9.7}
   ]},
   "mark": {"type": "bar", "tooltip": true},
   "encoding": {
@@ -132,7 +132,7 @@ scene. The player's truck waits with its brakes on. Scrub one with
 | The crystal seed | `CrystalSeed` | energy-vortex |
 | Possession | `PossessSiphon`, `PossessSpark`, `PossessGate` | FATE-36 |
 
-Audio (FATE-39) plays the `AudioCue` messages the mission writes. Mission 1
+Audio (FATE-39) gets an `AudioCue` message per cue, with a stable name to map to a sound. Until those sounds exist, the music cues also send FATE-39's generic `Stinger` `AudioEvent`. Mission 1
 sends `m1.music.intro`, `m1.music.explore`, `m1.music.drive` and
 `m1.music.complete` (not positional). It sends `m1.objective.done`. The
 cutscene cues are positional: `m1.intro.wind`, `m1.spark.whistle`,

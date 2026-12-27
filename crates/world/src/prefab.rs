@@ -118,8 +118,16 @@ mod tests {
         let mut built: Vec<String> = PREFAB_FILES.iter().map(|(n, _)| n.to_string()).collect();
         built.sort();
         assert_eq!(on_disk, built, "add new prefab files to PREFAB_FILES");
-        assert_eq!(library().len(), 4);
-        for id in ["house.small", "house.large", "gas_station", "wreck.car"] {
+        assert_eq!(library().len(), 7);
+        for id in [
+            "house.small",
+            "house.large",
+            "gas_station",
+            "wreck.car",
+            "crystal_seed",
+            "camp_tent",
+            "workbench",
+        ] {
             assert!(get(id).is_some(), "{id}");
         }
         assert!(

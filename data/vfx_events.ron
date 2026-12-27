@@ -13,13 +13,11 @@
         (kind: "Explosion",     effects: ["fire-explosion", "shockwave", "impact-frame"], size: (0.6, 1.2)),
         (kind: "Wreck",         effects: ["smoke-column"],               size: (0.6, 1.0)),
         (kind: "TyreDust",      effects: ["dust-devil"],                 size: (0.25, 0.45)),
-<<<<<<< HEAD
         // Possession (FATE-36): the siphon loops on the target while the
         // player holds Possess, the spark is the jump, the gate the arrival.
         (kind: "PossessSiphon", effects: ["soul-siphon"],                size: (0.5, 1.0)),
         (kind: "PossessSpark",  effects: ["energy-vortex"],              size: (0.35, 0.7)),
         (kind: "PossessGate",   effects: ["astral-gate"],                size: (0.6, 1.1)),
-=======
         // Mission 1 (FATE-37). astral-convergence and ground-fog are not ported
         // yet: astral-gate and energy-vortex stand in for the wake, and
         // GroundFog has no row until ground-fog lands (render worker).
@@ -27,6 +25,5 @@
         (kind: "SparkImpact",   effects: ["impact-frame", "shockwave", "energy-burst"], size: (0.3, 0.6)),
         (kind: "SparkWake",     effects: ["astral-gate", "energy-vortex"], size: (0.25, 0.4)),
         (kind: "CrystalSeed",   effects: ["energy-vortex"],              size: (0.4, 0.7)),
->>>>>>> 3e2783f ([FATE-37] Mission 1 "First Host" with its in-engine cutscene)
     ],
 )

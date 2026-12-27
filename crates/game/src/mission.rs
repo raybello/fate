@@ -867,6 +867,19 @@ fn audio(world: &mut World, cue: &str, pos: Option<Vec3>) {
             tick,
         });
     }
+    // FATE-39's mixer has a generic stinger on the music bus: the music cues
+    // (`<mission>.music.*`) play it until audio maps the named cues.
+    if cue.contains(".music.") {
+        fate_core::audio::send(
+            world,
+            fate_core::audio::AudioEvent {
+                kind: fate_core::audio::AudioEventKind::Stinger,
+                pos: pos.unwrap_or(Vec3::ZERO),
+                intensity: 1.0,
+                tick,
+            },
+        );
+    }
 }
 
 fn vfx(world: &mut World, kind: VfxKind, pos: Vec3, intensity: f32, attach: Option<Entity>) {

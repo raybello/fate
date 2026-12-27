@@ -117,7 +117,7 @@ Each objective has the HUD's `text` and an optional contextual `hint`.
 | `Unlock(flag)` | sets a profile flag (`camp`, `workbench`, `possession`, `m1_complete`) |
 | `Checkpoint(area)` | the mission resumes here, and a wreck respawns the player here; the client saves at once |
 | `FieldToolkit(on)` | part swaps away from a workbench on or off |
-| `Audio(cue)` | an `AudioCue` message for FATE-39 |
+| `Audio(cue)` | an `AudioCue` message (a named cue for FATE-39 to map); `*.music.*` cues also send FATE-39's generic `AudioEvent` stinger |
 
 ### Areas
 
