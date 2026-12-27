@@ -10,6 +10,7 @@
 //! See `docs/architecture/core.md` for diagrams and the determinism rules.
 
 pub mod app;
+pub mod audio;
 pub mod hash;
 pub mod input;
 pub mod jobs;

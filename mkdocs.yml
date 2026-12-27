@@ -123,7 +123,7 @@ nav:
       - VFX: architecture/vfx.md
       - Threading: architecture/threading.md
       - ui: architecture/ui.md
-      - audio: architecture/audio-ui.md
+      - audio: architecture/audio.md
       - Clients: architecture/clients.md
       - Servers: architecture/servers.md
       - tools: architecture/tools.md

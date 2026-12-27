@@ -41,6 +41,7 @@ use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo};
 
 mod garage_capture;
+mod audio_out;
 mod vfx_capture;
 
 // Package names of the internal crates this crate depends on, in
@@ -103,6 +104,11 @@ struct Args {
     /// by exactly 1/60 s, so the image is reproducible.
     #[arg(long)]
     screenshot: Option<PathBuf>,
+    /// Record `--frames` frames to `<stem>.mp4` with sound (FATE-39): frames
+    /// advance by exactly 1/60 s, audio is rendered offline in step, and
+    /// ffmpeg muxes them. Needs ffmpeg on PATH.
+    #[arg(long)]
+    record: Option<PathBuf>,
     /// Frames to run before the screenshot (default 240), or before exiting
     /// with a frame-time summary when no screenshot is asked for.
     #[arg(long)]
@@ -197,6 +203,10 @@ struct Running {
     ui: GameUi,
     gilrs: Option<gilrs::Gilrs>,
     grabbed: bool,
+    /// The live audio stream (kept alive while running).
+    _live_audio: Option<audio_out::Live>,
+    /// `--record`: audio and video being captured.
+    recorder: Option<audio_out::Recorder>,
 }
 
 struct Client {
@@ -298,12 +308,26 @@ impl Client {
         }
         // Scenes with an inventory (test.scavenge) load and save save/slot0.ron;
         // captures never touch it.
-        if self.args.screenshot.is_none() && !self.args.stats {
+        if self.args.screenshot.is_none() && !self.args.stats && self.args.record.is_none() {
             match demo.attach_save(Box::new(fate_game::save::FileStore::default())) {
                 Ok(true) => println!("fate-client-native: loaded save/slot0.ron"),
                 Ok(false) => {}
                 Err(e) => eprintln!("fate-client-native: save/slot0.ron not loaded: {e}"),
             }
+        }
+        // Sound (FATE-39): recorded offline with --record, live otherwise
+        // (captures and benchmarks stay silent).
+        let (mut live_audio, mut recorder) = (None, None);
+        if let Some(stem) = &self.args.record {
+            let rec = audio_out::Recorder::new(stem);
+            demo.attach_audio(rec.mixer.clone());
+            recorder = Some(rec);
+        } else if self.args.screenshot.is_none()
+            && !self.args.stats
+            && let Some((live, mixer)) = audio_out::live()
+        {
+            demo.attach_audio(mixer);
+            live_audio = Some(live);
         }
         println!(
             "fate-client-native: {} on {} ({}x MSAA, {} preset, {} cascades, GPU timing {})",
@@ -329,6 +353,8 @@ impl Client {
             ui,
             gilrs,
             grabbed: false,
+            _live_audio: live_audio,
+            recorder,
         });
         Ok(())
     }
@@ -343,7 +369,7 @@ impl Client {
         r.frames += 1;
         let shot = self.args.screenshot.clone();
         let shot = shot.as_ref();
-        let dt = if shot.is_some() {
+        let dt = if shot.is_some() || r.recorder.is_some() {
             fate_core::DT_F64
         } else {
             real_dt
@@ -373,6 +399,9 @@ impl Client {
         {
             r.demo.toggle_camera();
         }
+        let s = &r.ui.settings;
+        r.demo
+            .set_volumes(s.master_volume, s.effects_volume, s.music_volume);
         let mut frame = r.demo.frame(&mut r.renderer, dt, "NATIVE");
         let ui_start = Instant::now();
         let req = r.ui.end(&mut r.renderer, &mut frame, &mut r.demo);
@@ -397,6 +426,23 @@ impl Client {
             el.exit();
         }
         let limit = self.args.frames.unwrap_or(240);
+        if let Some(rec) = r.recorder.as_mut() {
+            rec.audio_frame();
+            if r.frames % 2 == 0 {
+                let img = r.renderer.capture(frame);
+                rec.video_frame(&img)?;
+            } else {
+                r.renderer.end_frame(frame);
+            }
+            if r.frames >= limit
+                && let Some(rec) = r.recorder.take()
+            {
+                let out = rec.finish()?;
+                println!("recorded {}", out.display());
+                el.exit();
+            }
+            return Ok(());
+        }
         match shot {
             Some(path) if r.frames >= limit => {
                 let img = r.renderer.capture(frame);

@@ -7,3 +7,4 @@
 *.blend binary
 *.fatereplay binary
 *.wasm binary
+*.mp4 binary

@@ -27,6 +27,8 @@ pub mod demo;
 mod bench;
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
 mod idb;
+#[cfg(all(target_arch = "wasm32", feature = "render"))]
+mod web_audio;
 
 #[cfg(all(target_arch = "wasm32", feature = "threads"))]
 pub use wasm_bindgen_rayon::init_thread_pool;

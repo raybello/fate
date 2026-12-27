@@ -13,3 +13,6 @@ workspace = true
 
 [dependencies]
 fate-core.workspace = true
+libm.workspace = true
+ron.workspace = true
+serde.workspace = true

@@ -188,3 +188,10 @@ The buttons are `BUTTON_POSSESS` (bit 6), `BUTTON_VERB_A` (7) and
 Weapon 2 actions. Missions read `PossessionEvents`. The rules, the targeting
 formula, the state diagram and the differences from Plane are in
 [Possession](../specs/possession.md).
+
+## Sound events (FATE-39)
+
+`fate_game::sound::install` adds one system after the physics step. It turns
+contacts (by impulse), broken joints, scavenging, pickups and possession
+jumps into `fate_core::audio::AudioEvent`s. The clients install it when they
+attach audio; headless runs never do. See [audio](audio.md).

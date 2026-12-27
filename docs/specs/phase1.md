@@ -417,6 +417,8 @@ Fail and retry: if the vehicle is wrecked, respawn at the last beat checkpoint. 
 - Assets are free CC0 sources, recorded in CREDITS.md, stored as Ogg Vorbis in `assets/audio/`.
 - Budget: ≤ 32 voices and ≤ 1 ms per audio callback.
 
+Implemented in FATE-39: see [audio](../architecture/audio.md) for the mixer, the synthesis, the captures and the differences from this section.
+
 ## §20 LOD tiers in single player
 - The player's vehicle runs at tier 0 (full).
 - Other vehicles: parked or AI vehicles within 150 m are tier 1 with full parts, 150 to 600 m are tier 2 with the chassis and raycast wheels, and beyond that tier 3 is a kinematic pose only.

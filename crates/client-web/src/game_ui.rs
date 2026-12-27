@@ -413,6 +413,10 @@ impl GameUi {
                 });
             }
         });
+        // Turning and zooming the turntable are drags, not clicks.
+        let garage_click = garage_events
+            .iter()
+            .any(|e| matches!(e, GarageEvent::Equip { .. } | GarageEvent::Close));
         for e in garage_events {
             match e {
                 GarageEvent::Equip { slot, card } => {
@@ -431,6 +435,10 @@ impl GameUi {
             Some(Screen::Inventory) => self.open_garage(GarageTab::Inventory),
             Some(Screen::Garage) => self.open_garage(GarageTab::Vehicle),
             _ => {}
+        }
+        if !menu_events.is_empty() || garage_click {
+            // A click for every menu or garage action (FATE-39).
+            demo.ui_click();
         }
         for e in menu_events {
             match e {
