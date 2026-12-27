@@ -1,0 +1,25 @@
+// The garage and pre-activity vehicle selection (FATE-98, spec 07a §9).
+// Every number is tunable. Source of truth for docs/design/garage.md: run
+// `cargo run -p fate-tools -- docs-gen` after editing.
+(
+    version: 1,
+    // Vehicles a garage holds: capacity_base + capacity_per_tier · tier.
+    capacity_base: 6,
+    capacity_per_tier: 2,
+    // At most this many exotic parts, and exotic weapons, on one vehicle.
+    max_exotic_parts: 1,
+    max_exotic_weapons: 1,
+    // The frame carries at most frame_rating times the mass of its stock
+    // parts (everything but the frame, from its vehicle file).
+    frame_rating: 1.25,
+    // Construction machines: no weapon mounts and never in a garage.
+    construction: ["vehicle.crane_k51"],
+    // A vehicle cannot go without these: Assemble needs every mount of
+    // these kinds, and they can be swapped but not taken off.
+    needs: [Engine, Transmission, Battery, CoreChip, Suspension, Tire, Bed],
+    name_max_chars: 24,
+    // The loaner: offered when no garage vehicle can go, and after a wreck
+    // in an activity (FATE-46). A Common pickup with stock parts, no perks;
+    // it is never in the garage, so it cannot be broken down.
+    loaner: (vehicle: "vehicle.pickup_4x4_art", name: "Scrap loaner"),
+)

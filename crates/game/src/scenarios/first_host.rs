@@ -99,7 +99,7 @@ pub fn build(app: &mut App, seed: u64) {
     let e = vehicle::spawn_vehicle(app, &vdef, garage::library(), at).expect("assemble the pickup");
     app.world
         .entity_mut(e)
-        .insert((DriverInput(0), garage::Loadout(vdef)));
+        .insert((DriverInput(0), garage::Assembled(vdef)));
     mission::wear_start_tires(&mut app.world, def, 0);
     possess::make_possessable_vehicle(app, e);
     possess::install(app, e);
