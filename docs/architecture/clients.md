@@ -158,8 +158,9 @@ flowchart LR
   UI images. `web-build.sh`, `web-play-package.sh`, the CI `wasm` job and
   `package-desktop.sh` run it.
 - **Load-time marks.** The canvas gets `data-first-frame-ms` and
-  `data-models-ms` (ms since navigation), and the console logs the start-up
-  phases: wasm ready, renderer, scene, UI.
+  `data-models-ms` (ms since navigation), `data-startup-ms` with the start-up
+  phases (wasm ready, renderer, scene, audio, UI; the console logs them
+  too) and `data-save-ms`, when the save store attached.
 
 The first download of a scene is the wasm and its JS plus the streamed files
 the scene shows:
@@ -317,3 +318,50 @@ fate-client-native [--scene smoke.pickup1] [--seed 1] [--backend auto|gl]
     - `crates/client-web/web/index.html` is the page. On a host that can't send COOP/COEP headers, it registers `coi-sw.js`, a service worker that adds them, and reloads once.
     - `scripts/web-build.sh` builds `dist/web`.
     - `scripts/web-play-package.sh` packs the hosted playtest build that Pages serves at `/play/`.
+
+
+### Start-up without waiting for the save store
+
+A cold first visit to the hosted build once spent 2.3 s between the scene
+being built and the UI coming up (another cold run took 0.12 s). Fonts and
+icons are compiled in and the title backdrop streams without blocking, so
+the one wait in that gap was the save store: `IdbStore::open` (IndexedDB),
+which on a first visit can take seconds while the browser sets up the
+origin's storage. `start` no longer awaits it. The frame loop and the UI
+start at once; the store opens in a background task and attaches when it
+resolves, and until then the scene does not step (the same pause the title
+menu uses), so a saved Mission 1 checkpoint still resumes before play.
+
+**Without IndexedDB.** If the open fails (private mode, storage blocked) or
+has not finished after 3 s (`SAVE_WAIT_MS`), the scene starts and plays
+without saves, `data-save` reads `unavailable`, and a one-line notice says
+so: "Saves are unavailable in this browser (storage blocked); playing
+without saves." A store that opens after the 3 s is dropped, so a late
+checkpoint cannot jump the game mid-play. `?saves=off` takes the same path,
+for testing it.
+
+![The notice when saves are unavailable (`?saves=off`), below the intro's letterbox](../assets/img/fate-37-startup/saves-off.jpg)
+
+$$
+t_{\text{ui}} - t_{\text{scene}} = t_{\text{audio}} + t_{\text{GameUi}} \quad\text{(was } {} + t_{\text{IndexedDB}}\text{)}
+$$
+
+!!! example "Worked example: three cold visits each (fresh browser profile, empty cache and storage)"
+    Before: scene → UI 71, 78 and 77 ms, of which IndexedDB 49–55 ms; first
+    frame 205–213 ms after the scene. After: scene → UI 21–22 ms, first frame
+    72–79 ms after the scene, and the store attaches 89–191 ms after the UI,
+    in parallel. A slow first-visit IndexedDB now delays only the first
+    step of the scene, not the first frame or the UI.
+
+| Cold visit (playtest package, `devserve.py`) | Scene → UI | Scene → first frame | Save store |
+| --- | --- | --- | --- |
+| Before 1 / 2 / 3 | 71 / 78 / 77 ms | 205 / 213 / 212 ms | awaited (49 / 55 / 54 ms) |
+| After 1 / 2 / 3 | 22 / 22 / 21 ms | 79 / 76 / 72 ms | in the background, attached 98 / 89 / 191 ms after the UI |
+
+??? warning "Differences from the task"
+    - **Not reproduced:** six cold local visits and two cold hosted ones
+      show 37–78 ms between scene and UI, not 2.3 s; the fix removes the one
+      wait there that can take that long.
+    - **Measured in Orca's Chromium** with a fresh isolated profile per
+      visit (cache and storage empty), not headless Chromium, which is not
+      on the dev machine.

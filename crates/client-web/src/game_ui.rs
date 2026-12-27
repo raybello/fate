@@ -300,6 +300,13 @@ impl GameUi {
         }
     }
 
+    /// A one-line notice, shown for a few seconds (the same toast as a
+    /// saved feedback note). Used by the web client (saves unavailable).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub fn notice(&mut self, msg: &str) {
+        self.feedback_toast = Some((msg.to_string(), self.time));
+    }
+
     /// The client saved a feedback note to `place`; shows it for a while.
     pub fn feedback_saved(&mut self, place: &str) {
         self.feedback_toast = Some((format!("Feedback saved: {place}"), self.time));

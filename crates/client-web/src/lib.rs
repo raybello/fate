@@ -66,6 +66,9 @@ pub struct UrlOptions {
     /// Playtest build (`playtest=1`): scene, play mode and menu from
     /// `data/playtest.ron` unless given in the URL.
     pub playtest: bool,
+    /// Play without saves, as when IndexedDB is unavailable (`saves=off`;
+    /// for testing that path).
+    pub saves_off: bool,
 }
 
 impl UrlOptions {
@@ -82,6 +85,7 @@ impl UrlOptions {
             hud: "game".into(),
             menu: None,
             playtest: false,
+            saves_off: false,
         };
         for pair in query.trim_start_matches('?').split('&') {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
@@ -96,6 +100,7 @@ impl UrlOptions {
                 "hud" if !v.is_empty() => o.hud = v.to_ascii_lowercase(),
                 "menu" if !v.is_empty() => o.menu = Some(v.to_ascii_lowercase()),
                 "playtest" => o.playtest = v != "0",
+                "saves" => o.saves_off = v.eq_ignore_ascii_case("off"),
                 _ => {}
             }
         }
@@ -159,6 +164,8 @@ mod tests {
         let d = UrlOptions::parse("");
         assert!(!d.force_webgl2);
         assert_eq!(d.scene, "smoke.pickup1");
+        assert!(!d.saves_off);
+        assert!(UrlOptions::parse("?saves=OFF").saves_off);
         let o = UrlOptions::parse("?backend=webgl2&scene=smoke.drop&seed=9&x");
         assert!(o.force_webgl2);
         assert_eq!((o.scene.as_str(), o.seed), ("smoke.drop", 9));
