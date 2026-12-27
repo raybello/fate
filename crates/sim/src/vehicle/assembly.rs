@@ -340,6 +340,8 @@ struct Builder<'a, W: PhysicsWorld + ?Sized> {
     at: Isometry,
     parts: Vec<AssembledPart>,
     joints: Vec<AssembledJoint>,
+    /// Weapon-mount anchors no part defines, on the frame (FATE-109).
+    mount_anchors: Vec<AnchorDef>,
 }
 
 impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
@@ -368,7 +370,63 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
                 return Ok((i, a));
             }
         }
+        if let Some(a) = self.mount_anchors.iter().find(|a| a.name == name) {
+            return Ok((0, a));
+        }
         Err(self.err(format!("no mounted part has anchor {name}")))
+    }
+
+    /// Frame anchors for the weapon mounts no part defines (FATE-109): at
+    /// the model node of that name if there is one, else at the mount's
+    /// vehicle-space `pos`, with the anchor's X up so a weapon turns about it.
+    fn add_mount_anchors(&mut self) -> Result<(), VehicleError> {
+        let frame = self.parts[0].pose_vs;
+        let mut anchors = Vec::new();
+        for m in &self.def.weapon_mounts {
+            // A part the vehicle mounts (the frame, or a bed mounted later)
+            // may define the anchor itself.
+            let defined = std::iter::once((self.def.frame.as_str(), ""))
+                .chain(
+                    self.def
+                        .mounts
+                        .iter()
+                        .map(|x| (x.part.as_str(), x.suffix.as_str())),
+                )
+                .filter_map(|(id, suffix)| self.lib.part(id).map(|p| (p, suffix)))
+                .any(|(p, suffix)| {
+                    p.anchors
+                        .iter()
+                        .any(|a| a.name.replace("{s}", suffix) == m.anchor)
+                });
+            if defined {
+                continue;
+            }
+            let in_model = self.model.is_some_and(|md| md.node(&m.anchor).is_some());
+            let pos = match (m.pos, in_model) {
+                (_, true) => Vec3::ZERO,
+                (Some(p), false) => frame.rot.inverse() * (Vec3::from(p) - frame.pos),
+                (None, false) => {
+                    return Err(self.err(format!(
+                        "weapon mount {} has no model node, part anchor or pos",
+                        m.anchor
+                    )));
+                }
+            };
+            let axis = frame.rot.inverse() * Vec3::Y;
+            anchors.push(AnchorDef {
+                name: m.anchor.clone(),
+                joint: Some(JointTemplate {
+                    kind: JointKindDef::Fixed,
+                    break_impulse: Some(MOUNT_BREAK_NS),
+                    motor: false,
+                    multibody: false,
+                }),
+                pos: pos.into(),
+                axis: axis.into(),
+            });
+        }
+        self.mount_anchors = anchors;
+        Ok(())
     }
 
     /// Anchor frame in vehicle space: the model's empty, else the part data.
@@ -597,6 +655,10 @@ fn alignment_rotation(
     None
 }
 
+/// Break impulse of a weapon mount the vehicle file places (FATE-109), N·s:
+/// the pickup's bed mount.
+const MOUNT_BREAK_NS: f32 = 10_000.0;
+
 /// Builds `def` from `lib` into `world` with its vehicle-space origin at `at`.
 ///
 /// The frame goes first, at its model node or `frame_at`. Each mount then
@@ -630,6 +692,7 @@ pub fn assemble<W: PhysicsWorld + ?Sized>(
         at,
         parts: Vec::with_capacity(def.mounts.len() + 1),
         joints: Vec::with_capacity(def.mounts.len() + def.links.len()),
+        mount_anchors: Vec::new(),
     };
 
     let frame = b.part_def(&def.frame)?.clone();
@@ -638,6 +701,7 @@ pub fn assemble<W: PhysicsWorld + ?Sized>(
         _ => Isometry::from_pos(Vec3::from(def.frame_at)),
     };
     b.add_part(&def.frame, frame_vs, "", false, None, None)?;
+    b.add_mount_anchors()?;
 
     for m in &def.mounts {
         let (owner, anchor) = b.find_anchor(&m.anchor)?;

@@ -1567,16 +1567,22 @@ pub fn demo_view() -> GarageView {
         class: "Light truck · Possessed".into(),
         lineage_icon: "super.resonance_overload".into(),
         slots: vec![
-            slot("weapon.light", "Light mount", Column::Left, None, vec![], 1),
             slot(
-                "weapon.medium",
-                "Medium mount",
+                "mount:ANCHOR_mount_bed",
+                "BED H",
                 Column::Left,
                 None,
                 vec![],
                 1,
             ),
-            slot("weapon.heavy", "Heavy mount", Column::Left, None, vec![], 1),
+            slot(
+                "mount:ANCHOR_mount_hood",
+                "HOOD L",
+                Column::Left,
+                None,
+                vec![],
+                1,
+            ),
             slot(
                 "chip",
                 "Core chip",

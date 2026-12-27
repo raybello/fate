@@ -1415,6 +1415,38 @@ cars lift most, so the kerb-side contact rule (93%) is what they pass on.
     or tyre compliance (FATE-113, evaluated in the third) should give it
     margin.
 
+### Weapon mounts
+
+Weapons belong to the vehicle: each vehicle file lists its weapon mounts,
+and the class sets how many and what size (owner rule, FATE-109). A weapon
+is a `WeaponMount` part mounted at the mount's anchor; with none there the
+mount is empty and the garage shows an empty slot. Weapon models and firing
+come in Phase 2 (FATE-49).
+
+| Vehicle | Mounts |
+| --- | --- |
+| Sedan, police car | `HOOD L` |
+| Panel van, ambulance, armoured van | `ROOF M` |
+| Armoured car | `TURRET H` (the asset's turret anchor) |
+| Cab truck | `FRAME H` (the asset's body anchor behind the cab) |
+| Box truck | `ROOF H` |
+| City bus | `ROOF F M`, `ROOF R M` |
+| Semi tractor | `CAB H` |
+| Pickup | `BED H` (the bed mount), `HOOD L` |
+
+The positions are the hood or roof tops from `examples/mount_points.rs`. An
+anchor that no part defines is added to the frame (a fixed joint that breaks
+at 10,000 N·s, like the bed mount), at the model's node of that name or the
+mount's vehicle-space `pos`. `garage::fit` fits a weapon to an empty mount
+when its id carries the mount's size word (`light`, `medium`, `heavy`) and
+refuses another size; `garage::weapon_mounts` lists the mounts with what is
+fitted, for the garage screen and the HUD, which shows only the mounts the
+current vehicle has. Every mount is swappable.
+
+![The pickup in the garage: BED H holds the bed mount, HOOD L is empty](../assets/img/fate-109/mounts-garage.png)
+
+![The bus HUD: its two roof mounts, both empty](../assets/img/fate-109/mounts-hud.png)
+
 ??? warning "Differences from Plane (FATE-109)"
     - **Class masses.** Plane suggests about 2.5 t for a van or ambulance and
       3–5 t for armoured cars. The panel van is 2.4 t, but the ambulance is

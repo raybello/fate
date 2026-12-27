@@ -74,4 +74,9 @@
     // load volume, and the tie-down anchors for straps.
     cargo: Some((part: "bed.pickup_std", walls: [],
         volume: ((0.0, 1.29, 1.3), (0.8, 0.25, 1.17)), ties: ["ANCHOR_tie_l1", "ANCHOR_tie_l2", "ANCHOR_tie_l3", "ANCHOR_tie_l4", "ANCHOR_tie_r1", "ANCHOR_tie_r2", "ANCHOR_tie_r3", "ANCHOR_tie_r4"])),
+    // Weapon mounts: the class sets how many and what size (FATE-109).
+    weapon_mounts: [
+        (anchor: "ANCHOR_mount_bed", size: Heavy, label: "BED H"),
+        (anchor: "ANCHOR_mount_hood", size: Light, label: "HOOD L", pos: Some((0.0, 1.24, -1.64))),
+    ],
 )

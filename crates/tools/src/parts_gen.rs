@@ -724,6 +724,14 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                     dt.reaction
                 );
             }
+            if !v.weapon_mounts.is_empty() {
+                let list: Vec<String> = v
+                    .weapon_mounts
+                    .iter()
+                    .map(|m| format!("{} (`{}`, {:?})", m.label, m.anchor, m.size))
+                    .collect();
+                let _ = writeln!(t, "| Weapon mounts (FATE-109) | {} |", list.join(", "));
+            }
             if let Some((x, y, z)) = v.frame_com {
                 let _ = writeln!(
                     t,
@@ -830,6 +838,7 @@ struct FleetRow {
     reaction: String,
     targets: Option<fate_sim::vehicle::TargetsDef>,
     trim_rad: f32,
+    mounts: String,
 }
 
 fn fleet_row(stem: &str, v: &VehicleDef, lib: &PartLibrary, mass: f32) -> FleetRow {
@@ -871,6 +880,15 @@ fn fleet_row(stem: &str, v: &VehicleDef, lib: &PartLibrary, mass: f32) -> FleetR
             .map_or("—".into(), |d| format!("{:?}", d.reaction)),
         targets: v.targets.clone(),
         trim_rad: v.controller.as_ref().map_or(0.0, |c| c.steering.trim_rad),
+        mounts: if v.weapon_mounts.is_empty() {
+            "—".into()
+        } else {
+            v.weapon_mounts
+                .iter()
+                .map(|m| m.label.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
     }
 }
 
@@ -878,8 +896,8 @@ fn fleet_row(stem: &str, v: &VehicleDef, lib: &PartLibrary, mass: f32) -> FleetR
 fn fleet_table(rows: &[FleetRow]) -> GeneratedFile {
     let mut t = String::from(BANNER);
     t.push_str("<!-- Source: data/vehicles/*.ron, data/parts/*.ron -->\n\n");
-    t.push_str("| Vehicle | Class | Mass (kg) | Engine (kW) | kW/t | Axles (wheels) | Driven | Drive reaction | Accel target | Top speed target | Trim (°) |\n");
-    t.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    t.push_str("| Vehicle | Class | Mass (kg) | Engine (kW) | kW/t | Axles (wheels) | Driven | Drive reaction | Accel target | Top speed target | Trim (°) | Weapon mounts |\n");
+    t.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for r in rows {
         let (accel, top) = r.targets.as_ref().map_or(("—".into(), "—".into()), |tg| {
             (
@@ -898,7 +916,7 @@ fn fleet_table(rows: &[FleetRow]) -> GeneratedFile {
         };
         let _ = writeln!(
             t,
-            "| {name} | {} | {:.0} | {:.0} | {:.0} | {} ({}) | {} | {} | {accel} | {top} | {:.4} |",
+            "| {name} | {} | {:.0} | {:.0} | {:.0} | {} ({}) | {} | {} | {accel} | {top} | {:.4} | {} |",
             r.class,
             r.mass,
             r.kw,
@@ -908,6 +926,7 @@ fn fleet_table(rows: &[FleetRow]) -> GeneratedFile {
             r.driven,
             r.reaction,
             r.trim_rad.to_degrees(),
+            r.mounts,
         );
     }
     t.push_str(

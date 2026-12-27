@@ -7,7 +7,8 @@ The layout is our own and follows the conventions of loadout screens in looter g
 ??? warning "Differences from Plane (FATE-111)"
     - **References.** The layout follows genre conventions, by the lead's FATE-38 decision; no reference screenshots were used or committed.
     - **The turntable is the vehicle in the world.** The camera circles the player's vehicle where it stands, with the sides of the screen dimmed, rather than drawing a copy into a separate render target. So the model is always the live, part-level vehicle, and swaps show at once.
-    - **Empty slots.** No weapons, brakes, cooling or utility parts exist yet, so those slots show as empty mounts. The heavy mount shows the pickup's bed mount.
+    - **Empty slots.** No weapons, brakes, cooling or utility parts exist yet, so those slots show as empty mounts. The pickup's `BED H` mount shows its bed mount.
+    - **Weapon mounts come from the vehicle** (FATE-109): one slot per mount in its file, labelled as on the HUD (`HOOD L`, `ROOF M`), not a fixed light, medium and heavy trio. A weapon fits an empty mount of its size (the size word in its id); `garage::fit` refuses another size.
     - **Perks, tuning and mods** are Phase 2 (FATE-44). The detail view draws the perk grid from the part's perk columns and the item's rolls, and leaves out tuning and mods until parts have them. Today's parts have no perk columns, so the grid appears with representative data only (`--garage-demo`).
     - **Lineage icon.** It shows the super icon until lineages exist.
     - **The exotic limit** is enforced in `garage::fit` (one exotic part and one exotic weapon), not only in the UI.
@@ -34,9 +35,9 @@ The GIF is rendered headless by `fate-client-native --garage-capture docs/assets
 │ ✦ Utility pickup            [ VEHICLE ] [ INVENTORY ]                     │
 │   4×4 pickup · Possessed                                                  │
 │ WEAPONS AND CORE                                 DRIVETRAIN AND SYSTEMS    │
-│ ┌ Light mount ┐                                  ┌ Engine        ┐        │
-│ ┌ Medium mount┐            vehicle on a          ┌ Transmission  ┐        │
-│ ┌ Heavy mount ┐            turntable             ┌ Differential  ┐        │
+│ ┌ BED H       ┐                                  ┌ Engine        ┐        │
+│ ┌ HOOD L      ┐            vehicle on a          ┌ Transmission  ┐        │
+│                            turntable             ┌ Differential  ┐        │
 │ ┌ Core chip   ┐       (drag / right stick,       ┌ Suspension    ┐        │
 │                         wheel / triggers)  ▢ ▢ ▢ ┌ Tyres ×4      ┐ ← fan  │
 │                    ┌ tooltip ──────┐             ┌ Brakes        ┐        │
@@ -53,7 +54,7 @@ The GIF is rendered headless by `fate-client-native --garage-capture docs/assets
 | --- | --- | --- |
 | Centre | The vehicle on a turntable | Model centre stage; it turns slowly by itself after 2 s idle; drag or the right stick turns it, the wheel or the triggers zoom |
 | Header | Vehicle name and class, lineage icon; Vehicle and Inventory tabs | Name top-left; tabs top-centre, switched with RB/LB (Shift/Ctrl) or a click |
-| Left column | Light, medium and heavy weapon mounts; core chip | Weapons on one side, the rest on the other; empty mounts drawn dashed |
+| Left column | The vehicle's weapon mounts (FATE-109); core chip | Weapons on one side, the rest on the other; empty mounts drawn dashed |
 | Right column | Engine, transmission, differential, suspension, tyres, brakes, armour, power cell, cooling, utility | One slot per system; the fitted part's name in its rarity colour; condition bar; "n owned" when spares exist |
 | Fan | Owned parts that fit the focused slot | Tiles fan out towards the model; rarity strip along the bottom; ×n for sets |
 | Tooltip | The focused part | Rarity-coloured header, archetype, key stat bars, main perk, then the vehicle stat changes against the fitted part in green and red |

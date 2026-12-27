@@ -464,6 +464,63 @@ pub struct VehicleDef {
     /// (a box truck's box, a bus) is far higher than the real chassis mass.
     #[serde(default)]
     pub frame_com: Option<(f32, f32, f32)>,
+    /// Weapon mounts (FATE-109): where swappable weapons go. The class sets
+    /// how many and what size.
+    #[serde(default)]
+    pub weapon_mounts: Vec<WeaponMountDef>,
+}
+
+/// How big a weapon a mount takes (FATE-109).
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+pub enum MountSize {
+    /// A light machine gun.
+    Light,
+    /// An autocannon.
+    Medium,
+    /// A rocket pod or heavy gun.
+    Heavy,
+}
+
+impl MountSize {
+    /// The size word in a weapon part's id (`weapon.mg_light`).
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Medium => "medium",
+            Self::Heavy => "heavy",
+        }
+    }
+
+    /// The HUD's one-letter size (`L`, `M`, `H`).
+    pub fn letter(self) -> char {
+        match self {
+            Self::Light => 'L',
+            Self::Medium => 'M',
+            Self::Heavy => 'H',
+        }
+    }
+
+    /// Whether a weapon part with id `part_id` fits a mount of this size.
+    pub fn fits(self, part_id: &str) -> bool {
+        part_id.contains(self.word())
+    }
+}
+
+/// One weapon mount on a vehicle (FATE-109). A part mounted at `anchor` in
+/// `mounts` is the fitted weapon; with none there the mount is empty.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeaponMountDef {
+    /// The anchor a weapon mounts at, `ANCHOR_mount_<place>`.
+    pub anchor: String,
+    /// The weapon size it takes.
+    pub size: MountSize,
+    /// Short label for the HUD and garage, `HOOD L`.
+    pub label: String,
+    /// Vehicle-space position when no model node or part anchor has this
+    /// name; the mount then sits on the frame, its X along the vehicle's up.
+    #[serde(default)]
+    pub pos: Option<(f32, f32, f32)>,
 }
 
 impl VehicleDef {
@@ -491,6 +548,34 @@ impl VehicleDef {
                     c.steering.trim_rad
                 ),
             });
+        }
+        // Weapon mounts: unique anchors and labels, short labels.
+        let mut seen = std::collections::BTreeSet::new();
+        for m in &v.weapon_mounts {
+            let bad = if !m.anchor.starts_with("ANCHOR_mount") {
+                Some(format!(
+                    "weapon mount {} must be an ANCHOR_mount_* anchor",
+                    m.anchor
+                ))
+            } else if !seen.insert(m.anchor.clone()) || !seen.insert(format!("label:{}", m.label)) {
+                Some(format!(
+                    "weapon mount {} or label {} repeats",
+                    m.anchor, m.label
+                ))
+            } else if m.label.is_empty() || m.label.chars().count() > 8 {
+                Some(format!(
+                    "weapon mount label {:?} must be 1 to 8 characters",
+                    m.label
+                ))
+            } else {
+                None
+            };
+            if let Some(message) = bad {
+                return Err(VehicleError::Invalid {
+                    path: path.into(),
+                    message,
+                });
+            }
         }
         Ok(v)
     }
