@@ -1451,9 +1451,16 @@ impl Demo {
             }
         };
         // A cutscene owns the camera (FATE-37).
-        let origin = *self.app.world.resource::<fate_core::WorldOrigin>();
         let shot = match &self.preview {
-            Some(p) => Some(p.frame.shot_local(&origin, p.timeline.camera_at(p.t))),
+            Some(p) => {
+                let origin = self
+                    .app
+                    .world
+                    .get_resource::<fate_core::WorldOrigin>()
+                    .copied()
+                    .unwrap_or_default();
+                Some(p.frame.shot_local(&origin, p.timeline.camera_at(p.t)))
+            }
             None => mission::cutscene_shot(&self.app.world, alpha),
         };
         if let Some(s) = shot {
