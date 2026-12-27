@@ -45,6 +45,47 @@ pub mod vfx_view;
 #[derive(Component)]
 struct Visual(Vec<(MeshId, MaterialId, Mat4)>);
 
+/// The plasma dart's length at its preset scale, m: a tracer's stretch is
+/// the path covered in a tick over this (FATE-49).
+const TRACER_LIBRARY_LEN_M: f32 = 1.2;
+
+/// A HUD weapon slot from a fitted weapon's live state (FATE-49).
+fn weapon_slot(
+    label: &str,
+    w: &fate_game::weapons::Mount,
+    s: &fate_game::weapons::SharedStats,
+    rarity: String,
+) -> fate_ui::hud::WeaponSlot {
+    let name = match w.profile.archetype.as_str() {
+        "mg.rapid" => "Rapid MG",
+        "mg.balanced" => "Balanced MG",
+        "mg.heavy" => "Heavy MG",
+        other => other,
+    };
+    fate_ui::hud::WeaponSlot {
+        label: label.to_string(),
+        icon: "weapon.mg_light".into(),
+        name: name.to_string(),
+        mag: w.rounds,
+        reserve: 0,
+        rarity,
+        capacity: w.profile.magazine,
+        heat: (w.heat / s.heat_capacity.max(1e-3)).clamp(0.0, 1.0),
+        cool_wait: if s.cool_delay_s > 0.0 {
+            (1.0 - w.idle_s / s.cool_delay_s).clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+        lock: if s.overheat_lock_s > 0.0 {
+            (w.lock_left / s.overheat_lock_s).clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+        reload: (w.reload_left > 0.0 && w.profile.reload_s > 0.0)
+            .then(|| (1.0 - w.reload_left / w.profile.reload_s).clamp(0.0, 1.0)),
+    }
+}
+
 /// On a structure entity whose glb draws replaced its boxes (FATE-98).
 #[derive(Component)]
 struct StructureDrawn;
@@ -85,6 +126,44 @@ struct VehicleGroup {
     /// The frame entity and the inverse of its rest pose in vehicle space.
     frame: Entity,
     frame_inv: Mat4,
+    /// Per member: its weapon joint, for a turret's yoke and gun (FATE-49).
+    turrets: Vec<Option<Turret>>,
+}
+
+/// A weapon's moving node (FATE-49): the yoke yaws about the mount's up
+/// axis, and the gun yaws with it and pitches about its hinge, by the
+/// mount's live `yaw` and `pitch` (`fate_game::weapons::Mount`).
+#[derive(Clone, Copy, Debug)]
+struct Turret {
+    /// The weapon part.
+    part: Entity,
+    /// The gun (pitches) or the yoke.
+    gun: bool,
+    /// The weapon glb's space to the part's frame.
+    frame_inv: Mat4,
+    /// The node's rest pose in the weapon glb.
+    node: Mat4,
+    /// The hinge the gun pitches about, weapon space; the yoke yaws about
+    /// the vertical through it.
+    pivot: fate_core::Vec3,
+}
+
+impl Turret {
+    /// The node's pose in the part's frame at `yaw` and `pitch`, rad.
+    fn pose(&self, yaw: f32, pitch: f32) -> Mat4 {
+        let p = self.pivot;
+        let up = fate_core::Vec3::new(p.x, 0.0, p.z);
+        let about = |at: fate_core::Vec3, r: Mat4| {
+            Mat4::from_translation(at) * r * Mat4::from_translation(-at)
+        };
+        // As fate_game::weapons aims: the turret turns by -yaw about +Y,
+        // the barrel by +pitch about +X.
+        let mut r = about(up, Mat4::from_rotation_y(-yaw));
+        if self.gun {
+            r *= about(p, Mat4::from_rotation_x(pitch));
+        }
+        self.frame_inv * r * self.node
+    }
 }
 
 fn iso_mat(i: &Isometry) -> Mat4 {
@@ -130,7 +209,7 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
             // (entity, the frame its node is drawn against, glb, node, whole
             // glb): a part from its own glb (a weapon, FATE-49) draws every
             // mesh node of that glb, its moving parts included.
-            let parts: Vec<(Entity, Isometry, Isometry, String, String, bool)> = v
+            let parts: Vec<(Entity, Isometry, Isometry, String, String, bool, String)> = v
                 .assembly
                 .parts
                 .iter()
@@ -138,7 +217,15 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
                 .filter_map(|(p, e)| {
                     let (path, node) = p.visual.clone()?;
                     let own_glb = p.visual_frame != p.pose_vs;
-                    Some((*e, p.pose_vs, p.visual_frame, path, node, own_glb))
+                    Some((
+                        *e,
+                        p.pose_vs,
+                        p.visual_frame,
+                        path,
+                        node,
+                        own_glb,
+                        p.part_id.clone(),
+                    ))
                 })
                 .collect();
             if parts.is_empty() {
@@ -210,7 +297,12 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
             })
         };
         let mut group_parts: Vec<(MeshId, MeshData, MaterialId, Mat4)> = Vec::new();
-        for (e, pose, frame, path, node, own_glb) in &parts {
+        let mut turrets: Vec<Option<Turret>> = Vec::new();
+        for (e, pose, frame, path, node, own_glb, part_id) in &parts {
+            let pivot = fate_game::garage::library()
+                .part(part_id)
+                .and_then(|d| d.weapon())
+                .map(|w| fate_core::Vec3::from(w.pitch_pivot_m));
             let m = models
                 .entry(path.clone())
                 .or_insert_with(|| showcase::UploadedModel::load(r, path));
@@ -235,9 +327,20 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
                 } else {
                     gn.world
                 };
+                let turret = match (pivot, name.as_str()) {
+                    (Some(pivot), "yoke" | "gun") if *own_glb => Some(Turret {
+                        part: *e,
+                        gun: name == "gun",
+                        frame_inv: iso_mat(frame).inverse(),
+                        node: gn.world,
+                        pivot,
+                    }),
+                    _ => None,
+                };
                 for ((mesh, mat), (data, _)) in draws.iter().zip(&gn.primitives) {
                     let mat = finish_mat(r, *mat);
                     members.push((*e, rel, *mesh, mat));
+                    turrets.push(turret);
                     group_parts.push((*mesh, data.clone(), mat, vs));
                 }
             }
@@ -269,6 +372,7 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
             members,
             frame,
             frame_inv: iso_mat(&frame_pose).inverse(),
+            turrets,
         });
     }
 }
@@ -370,6 +474,15 @@ pub struct Demo {
     /// Vehicles shown last frame without their glb yet (FATE-119): their
     /// part group fades in from primer when it arrives.
     model_waiting: std::collections::BTreeSet<Entity>,
+    /// The impact-frame pass events trigger (FATE-49).
+    impact_fx: fate_render::vfx::impact::ImpactFrame,
+    /// Real seconds of the frame being built.
+    frame_dt: f32,
+    /// Tracer effects (FATE-49), one per tracer round in flight, reused,
+    /// with where each one's round was last frame.
+    tracers: Vec<(fate_render::vfx::VfxHandle, Option<fate_core::Vec3>)>,
+    /// Weapon parts whose gun is overheated, venting steam (FATE-49).
+    venting: std::collections::BTreeSet<Entity>,
     /// Structures' glbs (FATE-98), loaded once each.
     structure_models: std::collections::BTreeMap<String, showcase::UploadedModel>,
     /// Keep the chase camera out of walls (playtest finding 12); off only
@@ -545,6 +658,10 @@ impl Demo {
                 dents: true,
                 model_waiting: Default::default(),
                 structure_models: Default::default(),
+                tracers: Vec::new(),
+                impact_fx: Default::default(),
+                frame_dt: 0.0,
+                venting: Default::default(),
                 vfx_warm: VfxWarm::FirstFrame,
                 vfx_textures_given: Vec::new(),
                 vfx_warm_done_ms: None,
@@ -597,6 +714,10 @@ impl Demo {
                 dents: true,
                 model_waiting: Default::default(),
                 structure_models: Default::default(),
+                tracers: Vec::new(),
+                impact_fx: Default::default(),
+                frame_dt: 0.0,
+                venting: Default::default(),
                 vfx_warm: VfxWarm::FirstFrame,
                 vfx_textures_given: Vec::new(),
                 vfx_warm_done_ms: None,
@@ -827,6 +948,10 @@ impl Demo {
             dents: true,
             model_waiting: Default::default(),
             structure_models: Default::default(),
+            tracers: Vec::new(),
+            impact_fx: Default::default(),
+            frame_dt: 0.0,
+            venting: Default::default(),
             vfx_warm: VfxWarm::FirstFrame,
             vfx_textures_given: Vec::new(),
             vfx_warm_done_ms: None,
@@ -918,6 +1043,10 @@ impl Demo {
             dents: true,
             model_waiting: Default::default(),
             structure_models: Default::default(),
+            tracers: Vec::new(),
+            impact_fx: Default::default(),
+            frame_dt: 0.0,
+            venting: Default::default(),
             vfx_warm: VfxWarm::FirstFrame,
             vfx_textures_given: Vec::new(),
             vfx_warm_done_ms: None,
@@ -1244,22 +1373,57 @@ impl Demo {
             h.heading = f.x.atan2(-f.z);
         }
         h.speed_kmh = self.forward_speed() * 3.6;
-        // Only the mounts this vehicle has, labelled as in its file; no
-        // weapon models yet (Phase 2), so a fitted part shows by name.
-        h.weapons = fate_game::garage::weapon_mounts(&self.app.world, self.vehicle_index())
+        // Only the mounts this vehicle has, labelled as in its file, each
+        // with its weapon's live state (FATE-49) when one is fitted.
+        let v = self.vehicle_index();
+        let entity = self.vehicle().map(|e| e.entity);
+        let arm = entity.and_then(|e| {
+            self.app
+                .world
+                .get_resource::<fate_game::weapons::Armaments>()
+                .and_then(|a| a.0.get(&e).cloned())
+        });
+        let shared = fate_game::weapons::WeaponsConfig::builtin().weapons.shared;
+        let fitted_items = entity
+            .and_then(|e| self.app.world.get::<fate_game::garage::Fitted>(e))
+            .map(|f| f.0.clone())
+            .unwrap_or_default();
+        h.weapons = fate_game::garage::weapon_mounts(&self.app.world, v)
             .into_iter()
-            .map(|m| WeaponSlot {
-                label: m.label,
-                icon: if m.fitted.is_some() {
-                    "part.weapon_mount".into()
-                } else {
-                    String::new()
-                },
-                name: m.fitted.map_or_else(|| "Empty".into(), |f| f.part_id),
-                rarity: "Common".into(),
-                ..Default::default()
+            .map(|m| {
+                let live = arm
+                    .as_ref()
+                    .and_then(|a| a.mounts.iter().find(|x| x.anchor == m.anchor));
+                let rarity = fitted_items
+                    .get(&m.anchor)
+                    .map_or("Common".to_string(), |i| format!("{:?}", i.rarity));
+                match (live, &m.fitted) {
+                    (Some(w), _) => weapon_slot(&m.label, w, &shared, rarity),
+                    (None, Some(f)) => WeaponSlot {
+                        label: m.label,
+                        icon: "part.weapon_mount".into(),
+                        name: fate_ui::garage::part_name(&f.part_id),
+                        rarity,
+                        ..Default::default()
+                    },
+                    (None, None) => WeaponSlot {
+                        label: m.label,
+                        name: "Empty".into(),
+                        rarity: "Common".into(),
+                        ..Default::default()
+                    },
+                }
             })
             .collect();
+        h.active_weapon = arm.as_ref().map_or(0, |a| {
+            // The HUD lists every mount; the armament only the fitted ones.
+            a.mounts.get(a.active).map_or(0, |w| {
+                h.weapons
+                    .iter()
+                    .position(|s| s.label == w.label)
+                    .unwrap_or(0)
+            })
+        });
         if let Some(v) = self.vehicle() {
             let tel = &v.drive_telemetry;
             h.rpm = tel.rpm;
@@ -1441,6 +1605,146 @@ impl Demo {
         fate_game::garage::sync_to_garage(&mut self.app.world, v);
         self.refresh_vehicles(r);
         Ok(msg)
+    }
+
+    /// The weapons' effects the game does not send as events (FATE-49):
+    /// a plasma-bolt on every tracer round in flight (one in three), and
+    /// steam from a gun while it is locked by an overheat.
+    fn weapon_fx(&mut self) {
+        use fate_core::vfx::{VfxEvent, VfxKind};
+        let rounds: Vec<(fate_core::Vec3, fate_core::Vec3)> = self
+            .app
+            .world
+            .get_resource::<fate_game::weapons::Projectiles>()
+            .map(|p| {
+                p.0.iter()
+                    .filter(|r| r.tracer)
+                    .map(|r| (r.pos, r.vel))
+                    .collect()
+            })
+            .unwrap_or_default();
+        // One tracer per round. A round crosses a 25 m range in about two
+        // ticks (15 m a tick), so the dart is drawn stretched over the
+        // stretch of its path the round covered in the last tick, ending
+        // where the round is between ticks: a streak, as a tracer reads. When
+        // its round lands the instance fades out where it was (the sim's
+        // sparks mark the hit).
+        // The pool keeps live instances (plasma-bolt fades in over 0.35 s):
+        // new ones skip the fade-in, and spare ones are parked at zero scale.
+        let alpha = self
+            .app
+            .world
+            .get_resource::<fate_core::FrameTime>()
+            .map_or(1.0, |t| t.alpha);
+        let dt = fate_core::DT_F64 as f32;
+        for k in rounds.len()..self.tracers.len() {
+            let (h, last) = self.tracers[k];
+            if let (Some(_), Some(e)) = (last, self.vfx.get_mut(h)) {
+                fate_render::vfx::Vfx::stop(e);
+                // A fresh instance takes its place in the pool.
+                self.tracers[k].0 = fate_render::vfx::VfxHandle::NONE;
+            }
+            self.tracers[k].1 = None;
+        }
+        for k in 0..self.tracers.len() {
+            if (self.tracers[k].0 == fate_render::vfx::VfxHandle::NONE
+                || self.vfx.get_mut(self.tracers[k].0).is_none())
+                && let Some(h) = self.vfx.spawn("plasma-bolt", Mat4::ZERO, 1.0)
+            {
+                if let Some(e) = self.vfx.get_mut(h) {
+                    fate_render::vfx::Vfx::update(e, 0.4);
+                }
+                self.tracers[k].0 = h;
+            }
+        }
+        while self.tracers.len() < rounds.len() {
+            let Some(h) = self.vfx.spawn("plasma-bolt", Mat4::ZERO, 1.0) else {
+                break;
+            };
+            if let Some(e) = self.vfx.get_mut(h) {
+                fate_render::vfx::Vfx::update(e, 0.4);
+            }
+            self.tracers.push((h, None));
+        }
+        for k in 0..self.tracers.len() {
+            let (h, _) = self.tracers[k];
+            let Some(e) = self.vfx.get_mut(h) else {
+                continue;
+            };
+            match rounds.get(k) {
+                Some((pos, vel)) => {
+                    // The head between ticks, and the streak behind it.
+                    let head = *pos - *vel * (dt * (1.0 - alpha));
+                    let tail = head - *vel * dt;
+                    e.transform = Mat4::from_rotation_translation(
+                        fate_core::Quat::from_rotation_arc(
+                            fate_core::Vec3::X,
+                            vel.normalize_or(fate_core::Vec3::NEG_Z),
+                        ),
+                        (head + tail) * 0.5,
+                    );
+                    e.stretch = (head.distance(tail) / TRACER_LIBRARY_LEN_M).max(1.0);
+                    self.tracers[k].1 = Some(*pos);
+                }
+                None => e.transform = Mat4::ZERO,
+            }
+        }
+        // Overheat: steam from the weapon while its lock lasts.
+        let mut locked: Vec<(Entity, fate_core::Vec3)> = Vec::new();
+        if let (Some(arms), Some(vs)) = (
+            self.app
+                .world
+                .get_resource::<fate_game::weapons::Armaments>(),
+            self.app
+                .world
+                .get_resource::<fate_game::vehicle::Vehicles>(),
+        ) {
+            for (ve, arm) in &arms.0 {
+                let Some(entry) = vs.0.iter().find(|v| v.entity == *ve) else {
+                    continue;
+                };
+                for m in arm.mounts.iter().filter(|m| m.lock_left > 0.0) {
+                    let Some(pe) = entry.parts.get(m.part).copied() else {
+                        continue;
+                    };
+                    let Some(t) = self.app.world.get::<Transform>(pe) else {
+                        continue;
+                    };
+                    locked.push((pe, t.pos + t.rot * m.pivot));
+                }
+            }
+        }
+        let tick = self.app.world.resource::<fate_core::Tick>().0;
+        for (pe, pos) in &locked {
+            if self.venting.insert(*pe) {
+                self.vfx.handle_event(&VfxEvent {
+                    kind: VfxKind::RadiatorSteam,
+                    pos: *pos,
+                    normal: fate_core::Vec3::Y,
+                    intensity: 0.4,
+                    attach: Some(*pe),
+                    tick,
+                });
+            }
+            self.vfx.follow(*pe, *pos);
+        }
+        let cooled: Vec<Entity> = self
+            .venting
+            .iter()
+            .filter(|e| !locked.iter().any(|(l, _)| l == *e))
+            .copied()
+            .collect();
+        for pe in cooled {
+            self.venting.remove(&pe);
+            self.vfx.handle_event(&VfxEvent {
+                kind: VfxKind::Stop,
+                pos: fate_core::Vec3::ZERO,
+                normal: fate_core::Vec3::Y,
+                intensity: 0.0,
+                attach: Some(pe),
+                tick,
+            });
+        }
     }
 
     /// Gives each structure entity (FATE-98) its glb node's textured
@@ -1913,6 +2217,7 @@ impl Demo {
     /// it to [`Renderer::end_frame`] or [`Renderer::capture`].
     pub fn frame(&mut self, r: &mut Renderer, dt: f64, status: &str) -> Frame {
         self.frame_ms += (dt * 1e3 - self.frame_ms) * 0.1;
+        self.frame_dt = dt as f32;
         r.update(dt as f32);
         match self.preview.as_mut() {
             Some(p) => {
@@ -1944,6 +2249,7 @@ impl Demo {
                 self.vfx.handle_event(ev);
             }
         }
+        self.weapon_fx();
         self.vfx.update(dt as f32);
         if let Some(t) = self.terrain.as_mut() {
             t.frame(r);
@@ -2089,6 +2395,22 @@ impl Demo {
         self.aim = (cam.target - cam.eye).normalize_or_zero();
 
         let mut f = r.begin_frame(&cam);
+        // Post-process effects events asked for (FATE-49): the impact frame
+        // over the screen at the event's point (an explosion, a heavy hit).
+        {
+            let (w, h) = r.size();
+            let vp = cam.view_proj(w as f32 / h.max(1) as f32);
+            for (id, pos) in self.vfx.take_post() {
+                let c = vp * pos.extend(1.0);
+                if id == "impact-frame" && c.w > 0.0 {
+                    let ndc = c.truncate() / c.w;
+                    self.impact_fx
+                        .trigger([ndc.x * 0.5 + 0.5, ndc.y * 0.5 + 0.5], None);
+                }
+            }
+            self.impact_fx.update(self.frame_dt);
+            f.impact_frame(&self.impact_fx);
+        }
         let mut q = self.app.world.query_filtered::<(
             &Transform,
             &PrevTransform,
@@ -2106,6 +2428,26 @@ impl Demo {
                 f.draw(*mesh, *mat, body * *local);
             }
         }
+        // Each weapon part's turret angles (FATE-49), for its yoke and gun.
+        let mut aim: std::collections::BTreeMap<Entity, (f32, f32)> = Default::default();
+        if let (Some(arms), Some(vs)) = (
+            self.app
+                .world
+                .get_resource::<fate_game::weapons::Armaments>(),
+            self.app
+                .world
+                .get_resource::<fate_game::vehicle::Vehicles>(),
+        ) {
+            for (ve, arm) in &arms.0 {
+                if let Some(entry) = vs.0.iter().find(|v| v.entity == *ve) {
+                    for m in &arm.mounts {
+                        if let Some(pe) = entry.parts.get(m.part) {
+                            aim.insert(*pe, (m.yaw, m.pitch));
+                        }
+                    }
+                }
+            }
+        }
         let mut gq = self.app.world.query::<&VehicleGroup>();
         for g in gq.iter(&self.app.world) {
             let body = |e: Entity| {
@@ -2121,7 +2463,16 @@ impl Demo {
             let poses: Vec<Mat4> = g
                 .members
                 .iter()
-                .map(|(e, rel, ..)| body(*e).unwrap_or(frame) * *rel)
+                .enumerate()
+                .map(|(k, (e, rel, ..))| {
+                    let local = match g.turrets.get(k).copied().flatten() {
+                        Some(tu) => aim
+                            .get(&tu.part)
+                            .map_or(*rel, |(yaw, pitch)| tu.pose(*yaw, *pitch)),
+                        None => *rel,
+                    };
+                    body(*e).unwrap_or(frame) * local
+                })
                 .collect();
             // Dents (FATE-31): each dented part's dents in world space, one
             // slot per part, shared by its meshes.
@@ -2365,4 +2716,87 @@ fn tint_material(
             ..MaterialDesc::solid(c)
         })
     })
+}
+
+#[cfg(test)]
+mod weapon_hud_tests {
+    use super::*;
+    use fate_game::weapons::{self, Mount, WeaponsConfig};
+
+    fn mount() -> Mount {
+        let cfg = WeaponsConfig::builtin();
+        let profile = weapons::resolve(cfg, "mg.heavy", &[]).expect("profile");
+        Mount {
+            anchor: "ANCHOR_mount_hood".into(),
+            label: "HOOD L".into(),
+            size: fate_sim::vehicle::MountSize::Light,
+            part: 0,
+            rounds: 84,
+            profile,
+            yaw: 0.0,
+            pitch: 0.0,
+            pivot: fate_core::Vec3::ZERO,
+            muzzle: fate_core::Vec3::ZERO,
+            reload_left: 0.0,
+            heat: 50.0,
+            lock_left: 0.0,
+            cooldown: 0.0,
+            fired: 36,
+            idle_s: 0.0,
+        }
+    }
+
+    #[test]
+    fn the_hud_slot_shows_rounds_heat_the_cooling_delay_the_lock_and_reload() {
+        let s = WeaponsConfig::builtin().weapons.shared;
+        let mut m = mount();
+        let w = weapon_slot("HOOD L", &m, &s, "Rare".into());
+        assert_eq!((w.mag, w.capacity), (84, m.profile.magazine));
+        assert!((w.heat - 50.0 / s.heat_capacity).abs() < 1e-6);
+        assert_eq!(w.cool_wait, 1.0, "just fired: the whole delay to wait");
+        assert_eq!(w.name, "Heavy MG");
+        assert!(w.reload.is_none() && w.lock == 0.0);
+        // Half the delay waited, then cooling.
+        m.idle_s = s.cool_delay_s * 0.5;
+        assert!((weapon_slot("", &m, &s, String::new()).cool_wait - 0.5).abs() < 1e-5);
+        m.idle_s = s.cool_delay_s * 2.0;
+        assert_eq!(weapon_slot("", &m, &s, String::new()).cool_wait, 0.0);
+        // Overheated: the lock drains from 1.
+        m.lock_left = s.overheat_lock_s * 0.25;
+        assert!((weapon_slot("", &m, &s, String::new()).lock - 0.25).abs() < 1e-5);
+        // Reloading: progress from 0.
+        m.lock_left = 0.0;
+        m.reload_left = m.profile.reload_s * 0.75;
+        let r = weapon_slot("", &m, &s, String::new())
+            .reload
+            .expect("reloading");
+        assert!((r - 0.25).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_turret_yaws_the_yoke_and_pitches_the_gun_about_their_pivots() {
+        let pivot = fate_core::Vec3::new(0.0, 0.25, 0.0);
+        let base = Turret {
+            part: Entity::PLACEHOLDER,
+            gun: false,
+            frame_inv: Mat4::IDENTITY,
+            node: Mat4::IDENTITY,
+            pivot,
+        };
+        // Yaw a quarter turn right: the barrel's -Z turns to +X... as
+        // fate_game::weapons turns its muzzle (Quat::from_rotation_y(-yaw)).
+        let yoke = base.pose(std::f32::consts::FRAC_PI_2, 0.3);
+        let fwd = yoke.transform_vector3(fate_core::Vec3::NEG_Z);
+        let sim =
+            fate_core::Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) * fate_core::Vec3::NEG_Z;
+        assert!((fwd - sim).length() < 1e-5, "{fwd:?} vs {sim:?}");
+        // The yoke ignores pitch; the gun pitches up about its hinge, which
+        // stays put.
+        let gun = Turret { gun: true, ..base };
+        let g = gun.pose(0.0, 0.5);
+        let up = g.transform_vector3(fate_core::Vec3::NEG_Z);
+        assert!(up.y > 0.4, "{up:?}");
+        assert!((g.transform_point3(pivot) - pivot).length() < 1e-5);
+        assert!((yoke.transform_vector3(fate_core::Vec3::Y) - fate_core::Vec3::Y).length() < 1e-5);
+    }
 }

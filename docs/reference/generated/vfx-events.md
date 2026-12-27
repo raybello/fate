@@ -12,6 +12,7 @@
 | `Explosion` | [`fire-explosion`](../reference/vfx.md#fire-explosion), [`shockwave`](../reference/vfx.md#shockwave), [`impact-frame`](../reference/vfx.md#impact-frame) | 0.6 → 1.2 | once |
 | `Wreck` | [`smoke-column`](../reference/vfx.md#smoke-column) | 0.6 → 1 | until `Stop` or the entity despawns |
 | `TyreDust` | [`dust-devil`](../reference/vfx.md#dust-devil) | 0.25 → 0.45 | until `Stop` or the entity despawns |
+| `MuzzleFlash` | [`muzzle-flash`](../reference/vfx.md#muzzle-flash) | 0.7 → 1.2 | once |
 | `PossessSiphon` | [`soul-siphon`](../reference/vfx.md#soul-siphon) | 0.5 → 1 | until `Stop` or the entity despawns |
 | `PossessSpark` | [`energy-vortex`](../reference/vfx.md#energy-vortex) | 0.35 → 0.7 | once |
 | `PossessGate` | [`astral-gate`](../reference/vfx.md#astral-gate) | 0.6 → 1.1 | once |

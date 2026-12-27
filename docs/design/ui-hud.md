@@ -54,6 +54,35 @@ The representative values (`--hud demo`) at noon in the Dead Town, native at 160
 
 ![HUD in play](../assets/img/ui/play.jpg)
 
+### Weapon block (FATE-49)
+
+The bottom-left block shows only the mounts the vehicle has, labelled as in
+its file (`HOOD L`, `BED H`). The active weapon (Weapon next cycles it) takes
+the large slot; the rest follow in mount order. A slot with a gun shows its
+live state from `fate_game::weapons::Armaments`:
+
+| State | Shown |
+| --- | --- |
+| Firing or ready | rounds left (large: `84 / 120`), and the heat bar along the bottom |
+| Waiting to cool | a thin bar above the heat that shrinks over the cooling delay |
+| Overheated | **OVERHEAT** in the danger colour; the bar turns red and drains with the lock |
+| Reloading | **RELOAD** with its progress |
+| A bare mount or an empty one | the mount glyph, or **EMPTY** |
+
+The gun cools only when it is not firing, and only after a delay (Tiny's
+heat rule; `cool_delay_s` 0.3 s and `heat_dissipation_per_s` in
+`data/weapons/mg.ron`). So the bar holds at its level while the trigger is
+down, and the thin bar shows how long until it starts to fall. Overheating
+past `heat_capacity` (100) locks the gun for `overheat_lock_s` (2 s).
+
+| Live (`test.weapons.mg`) | Every state (`--hud demo`) |
+| --- | --- |
+| ![Hood gun firing: 100 / 120 and the heat bar](../assets/img/fate-49/mg-hud.jpg) | ![Heat with the cooling wait, overheat and reload](../assets/img/fate-49/hud-weapon-states.jpg) |
+
+The HUD's glyphs from art round 5 are in: `hud.objective` is the compass's
+objective marker (it falls back to `hud.waypoint`), `hud.scavenge` sits in
+the scavenge ring, and `hud.charge` marks the power cell's charge row.
+
 ### Damage silhouette
 
 ![Silhouette and regions mask](../assets/img/ui/topdown-pickup.png)

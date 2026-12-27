@@ -698,6 +698,7 @@ pub const PRESET_FILES: &[(&str, &str)] = presets![
     "ground-fog",
     "impact-frame",
     "meteor-strike",
+    "muzzle-flash",
     "plasma-bolt",
     "shockwave",
     "smoke-column",
@@ -706,11 +707,23 @@ pub const PRESET_FILES: &[(&str, &str)] = presets![
     "steam-jet",
 ];
 
+/// Effects that are post-process passes, not instanced draws: an event
+/// that asks for one queues it for the client ([`VfxManager::take_post`]).
+pub const POST_EFFECTS: &[&str] = &["impact-frame"];
+
 /// Handle to a live effect instance.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct VfxHandle {
     slot: u32,
     generation: u32,
+}
+
+impl VfxHandle {
+    /// A handle that names no instance.
+    pub const NONE: Self = Self {
+        slot: u32::MAX,
+        generation: u32::MAX,
+    };
 }
 
 /// One draw of one live instance, for the renderer.
@@ -774,6 +787,8 @@ pub struct VfxManager {
     events: VfxEventTable,
     spawned: u64,
     recycled: u64,
+    /// Post-process effects queued by events ([`Self::take_post`]).
+    post: Vec<(String, Vec3)>,
 }
 
 impl Default for VfxManager {
@@ -796,6 +811,7 @@ impl VfxManager {
                 .expect("data/vfx_events.ron is valid"),
             spawned: 0,
             recycled: 0,
+            post: Vec::new(),
         }
     }
 
@@ -911,7 +927,19 @@ impl VfxManager {
         let size = row.size.0 + (row.size.1 - row.size.0) * t;
         let up = ev.normal.normalize_or(Vec3::Y);
         let rot = Quat::from_rotation_arc(Vec3::Y, up);
-        for id in &row.effects {
+        let heavy = row
+            .heavy
+            .as_ref()
+            .filter(|h| t >= h.at)
+            .map(|h| h.effects.clone())
+            .unwrap_or_default();
+        for id in row.effects.iter().chain(&heavy) {
+            // Post-process effects are not instances: the client runs them
+            // (impact-frame over the screen at the event's point).
+            if POST_EFFECTS.contains(&id.as_str()) {
+                self.post.push((id.clone(), ev.pos));
+                continue;
+            }
             if let Some(h) = self.spawn(id, Mat4::from_rotation_translation(rot, ev.pos), size)
                 && ev.kind.looping()
                 && let Some(Some(l)) = self.slots.get_mut(h.slot as usize)
@@ -950,6 +978,13 @@ impl VfxManager {
         for l in self.slots.iter_mut().flatten() {
             l.effect.update(dt);
         }
+    }
+
+    /// Post-process effects events asked for since the last call, with the
+    /// world point each is centred on (FATE-49: impact-frame on a heavy hit
+    /// or an explosion).
+    pub fn take_post(&mut self) -> Vec<(String, Vec3)> {
+        std::mem::take(&mut self.post)
     }
 
     /// Live (unfinished) instances.
@@ -1020,7 +1055,12 @@ impl VfxManager {
                 continue;
             }
             for (k, d) in pe.draws.iter().enumerate() {
-                if l.preset.hide_draws.iter().any(|h| h == &d.name) {
+                // By name, or `#<index>` for the library's unnamed draws.
+                if l.preset
+                    .hide_draws
+                    .iter()
+                    .any(|h| h == &d.name || h.strip_prefix('#') == Some(&k.to_string()))
+                {
                     continue;
                 }
                 let (visible, count) =
@@ -1210,7 +1250,7 @@ mod tests {
         on_disk.sort();
         let listed: Vec<String> = PRESET_FILES.iter().map(|p| p.0.to_string()).collect();
         assert_eq!(on_disk, listed);
-        assert_eq!(presets().len(), 15);
+        assert_eq!(presets().len(), 16);
     }
 
     #[test]
@@ -1376,5 +1416,41 @@ mod tests {
         for h in &p.hide_draws {
             assert!(fx.draws.iter().any(|d| &d.name == h), "no draw {h}");
         }
+    }
+
+    #[test]
+    fn a_heavy_hit_adds_the_impact_frame() {
+        let ev = |intensity| VfxEvent {
+            kind: VfxKind::Sparks,
+            pos: Vec3::ZERO,
+            normal: Vec3::Y,
+            intensity,
+            attach: None,
+            tick: 0,
+        };
+        let mut m = VfxManager::new();
+        m.handle_event(&ev(0.75));
+        assert_eq!(m.live(), 1, "a heavy MG round (30 damage): sparks only");
+        assert!(m.take_post().is_empty());
+        let mut m = VfxManager::new();
+        m.handle_event(&ev(0.97));
+        assert_eq!(m.live(), 1, "sparks");
+        let post = m.take_post();
+        assert_eq!(post, vec![("impact-frame".to_string(), Vec3::ZERO)]);
+        assert!(m.take_post().is_empty(), "taken once");
+    }
+
+    #[test]
+    fn the_muzzle_flash_hides_its_ground_ring_by_index() {
+        let p = preset("muzzle-flash").expect("muzzle-flash");
+        assert_eq!(p.source.id, "energy-burst");
+        assert_eq!(p.hide_draws, vec!["#5".to_string()]);
+        let mut m = VfxManager::new();
+        m.spawn("muzzle-flash", Mat4::IDENTITY, 1.0).unwrap();
+        m.update(0.1);
+        let cam = Camera::look_at(Vec3::new(0.0, 2.0, 6.0), Vec3::ZERO);
+        let draws = m.draws(&cam, 16.0 / 9.0);
+        assert!(draws.iter().all(|d| d.draw != 5), "draw 5 hidden");
+        assert!(!draws.is_empty());
     }
 }

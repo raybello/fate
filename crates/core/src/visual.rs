@@ -372,8 +372,9 @@ pub struct VfxPreset {
     pub features: Vec<String>,
     /// GPU budget per instance at 1080p, ms.
     pub gpu_budget_ms: f32,
-    /// Library draws left out, by name (FATE-49: the plasma dart's lightning
-    /// envelope, which reads as a spell rather than a round).
+    /// Library draws left out, by name or as `#<index>` for unnamed ones
+    /// (FATE-49: the plasma dart's lightning envelope, which reads as a spell
+    /// rather than a round; the muzzle flash's ground ring).
     #[serde(default)]
     pub hide_draws: Vec<String>,
 }
@@ -452,6 +453,16 @@ pub struct VfxEventTable {
     pub events: Vec<VfxEventMap>,
 }
 
+/// Extra effects for strong events (see [`VfxEventMap::heavy`]).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeavyEffects {
+    /// Intensity, 0 to 1, from which they start.
+    pub at: f32,
+    /// Effects to start, by Fate id.
+    pub effects: Vec<String>,
+}
+
 /// One row of [`VfxEventTable`].
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -462,6 +473,10 @@ pub struct VfxEventMap {
     pub effects: Vec<String>,
     /// Size multiplier at intensity 0 and at intensity 1.
     pub size: (f32, f32),
+    /// More effects when the intensity reaches a threshold (FATE-49: a heavy
+    /// round's hit adds impact-frame).
+    #[serde(default)]
+    pub heavy: Option<HeavyEffects>,
 }
 
 /// `data/vfx_events.ron`, compiled in.
@@ -496,7 +511,7 @@ mod vfx_data_tests {
             );
             n += 1;
         }
-        assert_eq!(n, 15);
+        assert_eq!(n, 16);
         let t = VfxEventTable::parse(VFX_EVENTS_RON).unwrap();
         assert!(t.events.iter().any(|e| e.kind == "Sparks"));
         let c = hex_to_linear("#ffffff");

@@ -83,6 +83,18 @@ pub struct WeaponSlot {
     pub reserve: u32,
     /// Rarity tier name.
     pub rarity: String,
+    /// Magazine size (FATE-49); 0 for a weapon without one, or none fitted.
+    pub capacity: u32,
+    /// Heat, 0 to 1 of the gun's capacity.
+    pub heat: f32,
+    /// How much of the cooling delay is still to wait, 0 to 1 (1 just after
+    /// a round; at 0 the gun is shedding heat). The gun cools only when it
+    /// is not firing, after the delay (Tiny's heat rule, FATE-49).
+    pub cool_wait: f32,
+    /// Overheat lock left, 0 to 1 (0: not locked).
+    pub lock: f32,
+    /// Reload progress, 0 to 1, while reloading.
+    pub reload: Option<f32>,
 }
 
 /// A boss or elite health bar.
@@ -266,7 +278,7 @@ pub fn draw(ctx: &egui::Context, s: &HudState, t: &Theme, icons: Icons<'_>) {
     let cluster_top = cluster(&p, t, s, icons, screen);
     feed(&p, t, s, pos2(screen.left() + m, cluster_top - t.px(12.0)));
     health(&p, t, s, icons, screen);
-    readouts(&p, t, s, screen);
+    readouts(&p, t, s, icons, screen);
     if let Some(tex) = icons("vehicle.damage") {
         silhouette(&p, t, screen, tex);
     }
@@ -277,6 +289,15 @@ pub fn draw(ctx: &egui::Context, s: &HudState, t: &Theme, icons: Icons<'_>) {
         let c = pos2(screen.center().x, screen.center().y + t.px(70.0));
         t.ring(&p, c, t.px(22.0), 1.0, t.px(3.0), Theme::fade(t.text, 0.2));
         t.ring(&p, c, t.px(22.0), f, t.px(3.0), t.cyan);
+        if let Some(tex) = icons("hud.scavenge") {
+            let ic = Rect::from_center_size(c, vec2(t.px(22.0), t.px(22.0)));
+            p.image(
+                tex,
+                ic,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                t.text,
+            );
+        }
         t.label(
             &p,
             pos2(c.x - t.px(40.0), c.y + t.px(30.0)),
@@ -438,7 +459,8 @@ fn compass(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
             cx - w * 0.5
         });
         let y = top + t.px(30.0);
-        match icons("hud.waypoint") {
+        // The objective's glyph (FATE-112 round 5), else the waypoint's.
+        match icons("hud.objective").or_else(|| icons("hud.waypoint")) {
             Some(tex) => {
                 let r =
                     Rect::from_center_size(pos2(x, y + t.px(3.0)), vec2(t.px(16.0), t.px(16.0)));
@@ -537,6 +559,98 @@ fn crosshair(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
 }
 
 /// Returns the cluster's top edge.
+/// A filled weapon slot's live state (FATE-49): the rounds (the first, large
+/// slot shows them big), then a heat bar along the bottom. Overheated, the
+/// bar turns to the danger colour and drains with the lock; while the gun
+/// waits out its cooling delay a thin bar above the heat shrinks to nothing;
+/// reloading replaces the rounds with the reload's progress.
+fn weapon_state(p: &Painter, t: &Theme, wpn: &WeaponSlot, r: Rect, large: bool, active: bool) {
+    let ink = if active { t.text } else { t.dim };
+    let right = r.right() - t.px(if large { 12.0 } else { 10.0 });
+    let mid = r.center().y + t.px(if large { 0.0 } else { 4.0 });
+    if let Some(prog) = wpn.reload {
+        t.text(
+            p,
+            pos2(right, mid - t.px(4.0)),
+            Align2::RIGHT_CENTER,
+            "RELOAD",
+            t.label_font(),
+            t.cyan,
+        );
+        let bar = Rect::from_min_max(
+            pos2(r.center().x, mid + t.px(6.0)),
+            pos2(right, mid + t.px(9.0)),
+        );
+        t.bar(p, bar, prog, t.cyan);
+    } else if wpn.lock > 0.0 {
+        t.text(
+            p,
+            pos2(right, mid),
+            Align2::RIGHT_CENTER,
+            "OVERHEAT",
+            t.label_font(),
+            t.danger,
+        );
+    } else if wpn.capacity > 0 {
+        if large {
+            t.text(
+                p,
+                pos2(right - t.px(48.0), mid),
+                Align2::RIGHT_CENTER,
+                wpn.mag.to_string(),
+                t.display(),
+                ink,
+            );
+            t.text(
+                p,
+                pos2(right, mid + t.px(8.0)),
+                Align2::RIGHT_CENTER,
+                format!("/ {}", wpn.capacity),
+                t.body(),
+                t.dim,
+            );
+        } else {
+            t.text(
+                p,
+                pos2(right, mid),
+                Align2::RIGHT_CENTER,
+                wpn.mag.to_string(),
+                t.body(),
+                ink,
+            );
+        }
+    } else if wpn.reserve > 0 {
+        // Weapons without a magazine keep the reserve count.
+        t.text(
+            p,
+            pos2(right, mid),
+            Align2::RIGHT_CENTER,
+            wpn.reserve.to_string(),
+            t.body(),
+            ink,
+        );
+    }
+    // Heat along the bottom, above the rarity line.
+    let x0 = r.left() + t.px(10.0);
+    let x1 = r.right() - t.px(10.0);
+    let y = r.bottom() - t.px(7.0);
+    let heat = Rect::from_min_max(pos2(x0, y - t.px(3.0)), pos2(x1, y));
+    if wpn.lock > 0.0 {
+        t.bar(p, heat, wpn.lock, t.danger);
+    } else {
+        t.bar(p, heat, wpn.heat.clamp(0.0, 1.0), t.heat);
+        if wpn.heat > 0.0 && wpn.cool_wait > 0.0 {
+            let wait = Rect::from_min_max(pos2(x0, y - t.px(6.0)), pos2(x1, y - t.px(4.5)));
+            t.bar(
+                p,
+                wait,
+                wpn.cool_wait.clamp(0.0, 1.0),
+                Theme::fade(t.text, 0.6),
+            );
+        }
+    }
+}
+
 fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect) -> f32 {
     let m = t.px(t.file.margin);
     let left = screen.left() + m;
@@ -567,7 +681,13 @@ fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
         }
     }
     let top = rects.first().map_or(bottom, |r| r.top());
-    for (i, r) in rects.into_iter().enumerate() {
+    // The active weapon takes the large slot; the rest follow in mount order.
+    let active_i = s.active_weapon.min(n.saturating_sub(1));
+    let order: Vec<usize> = std::iter::once(active_i)
+        .chain((0..n).filter(|&i| i != active_i))
+        .collect();
+    for (slot, r) in rects.into_iter().enumerate() {
+        let i = order[slot];
         let wpn = &s.weapons[i];
         t.panel(p, r);
         let active = s.active_weapon == i;
@@ -614,32 +734,8 @@ fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
                 t.body(),
                 t.dim,
             );
-        } else if i == 0 {
-            t.text(
-                p,
-                pos2(r.right() - t.px(84.0), r.center().y),
-                Align2::RIGHT_CENTER,
-                wpn.mag.to_string(),
-                t.display(),
-                t.text,
-            );
-            t.text(
-                p,
-                pos2(r.right() - t.px(12.0), r.center().y + t.px(8.0)),
-                Align2::RIGHT_CENTER,
-                wpn.reserve.to_string(),
-                t.body(),
-                t.dim,
-            );
         } else {
-            t.text(
-                p,
-                pos2(r.right() - t.px(10.0), r.center().y),
-                Align2::RIGHT_CENTER,
-                wpn.reserve.to_string(),
-                t.body(),
-                if active { t.text } else { t.dim },
-            );
+            weapon_state(p, t, wpn, r, slot == 0, active);
         }
     }
     // Super and abilities above the weapons.
@@ -839,7 +935,7 @@ fn silhouette(p: &Painter, t: &Theme, screen: Rect, tex: egui::TextureId) {
     );
 }
 
-fn readouts(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
+fn readouts(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect) {
     let m = t.px(t.file.margin);
     let w = t.px(300.0);
     let h = t.px(140.0);
@@ -918,6 +1014,21 @@ fn readouts(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
             t.small(),
             t.dim,
         );
+        // The charge row's glyph (FATE-112 round 5), just before its bar.
+        if i == 1
+            && let Some(tex) = icons("hud.charge")
+        {
+            let ic = Rect::from_center_size(
+                pos2(r.left() + t.px(86.0), y),
+                vec2(t.px(12.0), t.px(12.0)),
+            );
+            p.image(
+                tex,
+                ic,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                colour,
+            );
+        }
         t.bar(
             p,
             Rect::from_min_size(
@@ -1097,6 +1208,10 @@ pub fn demo_state(t: f32) -> HudState {
                 mag: 42,
                 reserve: 380,
                 rarity: "Uncommon".into(),
+                capacity: 120,
+                heat: 0.55,
+                cool_wait: 0.6,
+                ..Default::default()
             },
             WeaponSlot {
                 label: "ROOF M".into(),
@@ -1105,6 +1220,9 @@ pub fn demo_state(t: f32) -> HudState {
                 mag: 6,
                 reserve: 24,
                 rarity: "Rare".into(),
+                lock: 0.4,
+                heat: 1.0,
+                ..Default::default()
             },
             WeaponSlot {
                 label: "BED H".into(),
@@ -1113,6 +1231,8 @@ pub fn demo_state(t: f32) -> HudState {
                 mag: 4,
                 reserve: 8,
                 rarity: "Legendary".into(),
+                reload: Some(0.35),
+                ..Default::default()
             },
         ],
         active_weapon: 0,

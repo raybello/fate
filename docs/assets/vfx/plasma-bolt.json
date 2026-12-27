@@ -3,8 +3,8 @@
   "gif_fps": 20,
   "gif_frames": 67,
   "gpu_method": "throughput",
-  "gpu_ms_median": 0.0,
-  "gpu_ms_p95": 1.164,
+  "gpu_ms_median": 0.28,
+  "gpu_ms_p95": 0.529,
   "id": "plasma-bolt",
-  "source_hash": "c989a99666db44a6"
+  "source_hash": "7e4418b667c71774"
 }

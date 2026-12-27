@@ -18,7 +18,8 @@
         max_particles: 512,
     ),
     color: "#ff9a3c",
-    size: 0.6,
+    // Large enough to read as a streak at 20–30 m (FATE-49 part 2).
+    size: 1.2,
     speed: 1.0,
     // Fewer lightning arcs than the library's dart: a bullet, not a spell.
     detail: 0.35,
