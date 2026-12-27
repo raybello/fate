@@ -12,7 +12,7 @@ Game art lives here (the owner's rule), as glTF 2.0 binary (`.glb`). Git treats
 | `assets/source/inventory.md` | Table of every mesh in the vehicle pack, generated with the previews. |
 | `assets/vehicles/<name>/` | Game-ready, part-level vehicles: `<name>.glb` and its `<name>.ron` manifest, written by `tools/blender/split_pickup.py` (the pickup, FATE-95) or `tools/blender/split_vehicle.py` from `tools/blender/vehicles/<name>.toml` (the other 16 pack meshes, FATE-108). |
 | `assets/CREDITS.md` | Source, author and licence for every third-party file. |
-| `assets/ORIGINAL.md` | Globs covering in-house work (FATE-96). |
+| `assets/ORIGINAL.md` | Globs covering in-house work. `fate-tools credits-check` (FATE-96) fails CI when a file is in neither file. |
 
 Game-ready exports derived from the originals (split per part, with collision
 and anchors) go in `assets/vehicles/`. The scripts under `tools/blender/` make

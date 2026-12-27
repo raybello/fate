@@ -1,8 +1,10 @@
 # Asset credits
 
-Every third-party file under `assets/` has a row here. In-house work will be
-listed in `assets/ORIGINAL.md` (FATE-96). The in-game credits screen reads this
-file, so keep the table format.
+Every third-party file under `assets/` has a row here, and every in-house
+file matches a glob in `assets/ORIGINAL.md`. `fate-tools credits-check` (FATE-96)
+enforces both in CI. The in-game credits screen reads this file through
+`fate_core::credits`, so keep the table format: one row per asset or group,
+backticked paths or globs in the first cell, eight cells.
 
 ## Policy
 
@@ -35,10 +37,11 @@ file, so keep the table format.
 | `assets/vehicles/semi_tractor/semi_tractor.glb` | Source Engine Vehicles: semi tractor, split into parts | Leafia dev ([sketchfab.com/Leaf_dev](https://sketchfab.com/Leaf_dev)) | CC-BY-4.0 | [Sketchfab](https://sketchfab.com/3d-models/source-engine-vehicles-b65bffadb23448ab83010eca278bbb29) | 2026-12-26 | cleared | Modified from source_engine_vehicles.glb: mesh `Object_11` rescaled to 7.85 m and split into 5 body parts and 6 wheels, with generated hubs, `COL_*` hulls and `ANCHOR_*` empties added by `tools/blender/split_vehicle.py` from `tools/blender/vehicles/semi_tractor.toml` (FATE-108). |
 | `assets/vehicles/trailer/trailer.glb` | Source Engine Vehicles: semi trailer, split into parts | Leafia dev ([sketchfab.com/Leaf_dev](https://sketchfab.com/Leaf_dev)) | CC-BY-4.0 | [Sketchfab](https://sketchfab.com/3d-models/source-engine-vehicles-b65bffadb23448ab83010eca278bbb29) | 2026-12-26 | cleared | Modified from source_engine_vehicles.glb: mesh `Object_2` rescaled to 12.00 m and split into 2 body parts and 4 wheels, with generated hubs, `COL_*` hulls and `ANCHOR_*` empties added by `tools/blender/split_vehicle.py` from `tools/blender/vehicles/trailer.toml` (FATE-108). |
 | `assets/vehicles/wreck_shell/wreck_shell.glb` | Source Engine Vehicles: wreck chunks, split into parts | Leafia dev ([sketchfab.com/Leaf_dev](https://sketchfab.com/Leaf_dev)) | CC-BY-4.0 | [Sketchfab](https://sketchfab.com/3d-models/source-engine-vehicles-b65bffadb23448ab83010eca278bbb29) | 2026-12-26 | cleared | Modified from source_engine_vehicles.glb: mesh `Object_18` rescaled to 4.47 m and split into 4 body parts, with `COL_*` hulls and `ANCHOR_*` empties added by `tools/blender/split_vehicle.py` from `tools/blender/vehicles/wreck_shell.toml` (FATE-108). |
-| `assets/fonts/Inter-Regular.ttf`, `assets/fonts/Inter-SemiBold.ttf` | Inter 4.1 | Rasmus Andersson and the Inter project authors | OFL-1.1 | [GitHub rsms/inter v4.1](https://github.com/rsms/inter/releases/tag/v4.1) | 2026-12-26 | cleared | UI typeface for the HUD and menus (FATE-38), unmodified static fonts. Licence text in `assets/fonts/Inter-OFL.txt`. |
+| `assets/fonts/Inter-Regular.ttf`, `assets/fonts/Inter-SemiBold.ttf`, `assets/fonts/Inter-OFL.txt` | Inter 4.1 | Rasmus Andersson and the Inter project authors | OFL-1.1 | [GitHub rsms/inter v4.1](https://github.com/rsms/inter/releases/tag/v4.1) | 2026-12-26 | cleared | UI typeface for the HUD and menus (FATE-38), unmodified static fonts. Licence text in `assets/fonts/Inter-OFL.txt`. |
 | `assets/icons/super/*.png` | Fate UI icons: super (resonance_overload) | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/super/*.prompt.md` | 2026-12-26 | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to 256×256 by `fate-tools icon-import`. |
 | `assets/icons/ability/*.png` | Fate UI icons: abilities (pulse, surge, possession) | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/ability/*.prompt.md` | 2026-12-26 | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to 128×128 by `fate-tools icon-import`. |
 | `assets/icons/weapon/*.png` | Fate UI icons: weapons (mg_light, autocannon, rocket_pod) | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/weapon/*.prompt.md` | 2026-12-26 | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to 256×128 by `fate-tools icon-import`. |
+| `assets/ui/vehicle_topdown_pickup.png`, `assets/ui/vehicle_topdown_pickup_regions.png` | Source Engine Vehicles: utility pickup, top-down silhouette and part-regions mask | Leafia dev ([sketchfab.com/Leaf_dev](https://sketchfab.com/Leaf_dev)) | CC-BY-4.0 | [Sketchfab](https://sketchfab.com/3d-models/source-engine-vehicles-b65bffadb23448ab83010eca278bbb29) | 2026-12-26 | cleared | Rendered from `assets/vehicles/pickup/pickup.glb` by `tools/blender/topdown_pickup.py` (FATE-38): a flat silhouette and one flat colour per part node. Modified from source_engine_vehicles.glb. |
 
 ## Attribution text
 

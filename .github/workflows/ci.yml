@@ -39,6 +39,8 @@ jobs:
         run: cargo run -p fate-tools -- docs-gen --check
       - name: Game-ready assets pass fate-tools asset-check (every vehicle)
         run: cargo run -p fate-tools -- asset-check --all
+      - name: Every asset is credited or in-house (fate-tools credits-check)
+        run: cargo run -p fate-tools -- credits-check
 
   test:
     # macOS builds and tests run in macos.yml: on main, nightly and on demand.

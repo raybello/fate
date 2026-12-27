@@ -116,5 +116,44 @@ attribution and the note "modified from <original>".
 | CC-BY | Yes, with attribution in CREDITS.md and the in-game credits |
 | CC-BY-NC, CC-BY-ND, unclear provenance | Prototype only; never in a public release |
 
-FATE-96 adds `fate-tools credits-check`, which fails CI when a file under
-`assets/` has no CREDITS row.
+Status is one of `cleared`, `prototype-only` or `replace-before-release`.
+Only `cleared` assets may ship in a public build. The vehicle pack is
+`cleared`: the owner decided to commit it with its CC-BY credit, and that
+decision is recorded in its row.
+
+### Adding an asset
+
+1. Put the file under `assets/` in the folder for its kind (see
+   `assets/README.md`). Keep third-party originals unchanged in
+   `assets/source/`.
+2. **Third-party, or derived from third-party** (a split, render or
+   re-texture): add a row to the table under `## Assets` in
+   `assets/CREDITS.md`. The row has eight cells: backticked path or glob,
+   title, author, SPDX licence id, source link, date added, status and notes.
+   A derived file says what it was made from. CC-BY needs an attribution
+   paragraph under `## Attribution text` for the credits screen.
+3. **Made in-house** (generated textures, manifests, prompts, docs): make
+   sure a glob in `assets/ORIGINAL.md` covers it, or add a bullet with the
+   glob.
+4. Run `cargo run -p fate-tools -- credits-check`. It runs in the CI lint
+   job and fails when:
+    - a file under `assets/` (except `assets/source/previews/`) matches no
+      CREDITS row and no ORIGINAL glob;
+    - a CREDITS path or ORIGINAL glob matches no file (a stale entry);
+    - a row with a restricted licence (NC, ND, or unknown provenance) is
+      marked `cleared`;
+    - a row is malformed (wrong cell count, unknown status, no backticked
+      path).
+
+```mermaid
+flowchart LR
+  file["new file under assets/"] --> q{"made by us?"}
+  q -- yes --> orig["assets/ORIGINAL.md<br/>glob"]
+  q -- no, or derived --> cred["assets/CREDITS.md<br/>row + attribution"]
+  orig & cred --> check["fate-tools credits-check<br/>(CI lint)"]
+  cred --> screen["in-game credits screen<br/>(fate_core::credits)"]
+```
+
+The in-game credits screen (FATE-38) reads the same file:
+`fate_core::credits::parse_credits` returns the rows with their status, and
+`parse_original` returns the in-house globs.
