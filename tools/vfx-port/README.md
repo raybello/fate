@@ -34,6 +34,13 @@ cargo run --release -- post /tmp/fate-vfx-src/dump/impact-frame.json ../..
 Then recapture the catalogue (`cargo run -p fate-tools -- vfx-capture --all`)
 and run `fate-tools docs-gen`. Delete the clone afterwards.
 
+The catalogue's library-preview images (`docs/assets/vfx/<id>-library.png`)
+are the library's own rendering at the still's time and camera.
+`library-preview.html` does this for plasma-bolt (FATE-49): copy it into the
+clone, serve the clone (`python3 -m http.server 8765 --bind 127.0.0.1`), open
+`http://127.0.0.1:8765/library-preview.html?id=plasma-bolt` in a browser and
+save the canvas (`canvas.toDataURL()`).
+
 The meteor-strike scene graph and test fixture (`graph.json`,
 `crates/render/src/vfx/testdata/meteor-fixture.json`) are trimmed from
 `/tmp/fate-vfx-src/dump/meteor-graph.json`; see `docs/architecture/vfx.md`.
