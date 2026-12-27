@@ -53,7 +53,7 @@ impl UploadedModel {
     /// by [`super::assets`]). `None` while it is still on its way (web) or
     /// when it failed; callers try again on a later frame.
     pub fn load(r: &mut Renderer, path: &str) -> Option<Self> {
-        let super::assets::Fetch::Ready(bytes) = super::assets::glb(path) else {
+        let super::assets::Fetch::Ready(bytes) = super::assets::file(path) else {
             return None;
         };
         let model = GlbModel::parse(&bytes)

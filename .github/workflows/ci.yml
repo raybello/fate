@@ -96,7 +96,7 @@ jobs:
           wasm-bindgen --target web --no-typescript --out-dir dist/web \
             target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm
           cp crates/client-web/web/index.html crates/client-web/web/coi-sw.js dist/web/
-          scripts/copy-vehicle-assets.sh dist/web
+          scripts/copy-streamed-assets.sh dist/web
       - name: Package the hosted playtest build (as the docs deploy does)
         run: scripts/web-play-package.sh dist/web "$RUNNER_TEMP/play"
       - name: Size report

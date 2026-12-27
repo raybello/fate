@@ -1,14 +1,15 @@
-//! Vehicle render assets (FATE-119): the full glb files, with their meshes
-//! and textures, are no longer compiled in. `fate_game::content::MODELS`
-//! keeps a geometry-only copy for the sim; the clients load the full file
-//! by its repo path the first time a vehicle needs it:
+//! Streamed assets (FATE-119): the full vehicle and prop glbs, with their
+//! meshes and textures, and the `stream: true` UI images (the title
+//! backdrop) are no longer compiled in. `fate_game::content::MODELS` keeps a
+//! geometry-only copy of each glb for the sim; the clients load the full
+//! file by its repo path the first time they need it:
 //!
 //! - **native** reads `assets/…` from disk, synchronously, under the first
 //!   of: `$FATE_ASSETS`, the executable's folder, the macOS bundle's
 //!   `Contents/Resources`, the current folder, and the source checkout;
 //! - **web** fetches it relative to the page (`scripts/web-build.sh` and
 //!   `scripts/web-play-package.sh` copy the files next to the wasm), in the
-//!   background; [`glb`] answers [`Fetch::Pending`] until it arrives.
+//!   background; [`file`] answers [`Fetch::Pending`] until it arrives.
 //!
 //! Callers poll each frame and draw a placeholder until the bytes are in.
 
@@ -34,7 +35,7 @@ thread_local! {
 
 /// The file at repo path `path` (for example
 /// `assets/vehicles/pickup/pickup.glb`), requesting it on first use.
-pub fn glb(path: &str) -> Fetch {
+pub fn file(path: &str) -> Fetch {
     if let Some(f) = FILES.with(|m| m.borrow().get(path).cloned()) {
         return f;
     }
@@ -43,12 +44,12 @@ pub fn glb(path: &str) -> Fetch {
     f
 }
 
-/// How many requested files are still on their way.
-pub fn pending() -> usize {
+/// How many requested glb models are still on their way.
+pub fn pending_models() -> usize {
     FILES.with(|m| {
         m.borrow()
-            .values()
-            .filter(|f| matches!(f, Fetch::Pending))
+            .iter()
+            .filter(|(p, f)| p.ends_with(".glb") && matches!(f, Fetch::Pending))
             .count()
     })
 }
@@ -124,11 +125,11 @@ mod tests {
 
     #[test]
     fn native_reads_the_checkout() {
-        match glb("assets/vehicles/pickup/pickup.glb") {
+        match file("assets/vehicles/pickup/pickup.glb") {
             Fetch::Ready(b) => assert_eq!(&b[0..4], b"glTF"),
             f => panic!("{f:?}"),
         }
-        assert!(matches!(glb("assets/nope.glb"), Fetch::Failed));
-        assert_eq!(pending(), 0);
+        assert!(matches!(file("assets/nope.glb"), Fetch::Failed));
+        assert_eq!(pending_models(), 0);
     }
 }

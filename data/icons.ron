@@ -68,9 +68,11 @@
     ],
     // Full images (assets/ui/<id>.png). The logo has colour, so its alpha is
     // the brightest channel (a luminance alpha would wash out the cyan); the
-    // backdrop is a picture and stays opaque.
+    // backdrop is a picture and stays opaque. `stream: true` images are not
+    // compiled in: the clients load them on demand (FATE-119; the backdrop
+    // is 1.1 MB of incompressible PNG).
     ui: [
         (id: "logo_fate", size: (1024, 256), key: MaxChannel, usage: "Title screen wordmark"),
-        (id: "title_bg",  size: (1280, 720), key: Opaque,     usage: "Title screen backdrop"),
+        (id: "title_bg",  size: (1280, 720), key: Opaque,     usage: "Title screen backdrop", stream: true),
     ],
 )

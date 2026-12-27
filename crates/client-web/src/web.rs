@@ -240,7 +240,7 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     if !canvas.has_attribute("data-first-frame-ms") {
         let _ = canvas.set_attribute("data-first-frame-ms", &format!("{since_nav:.0}"));
     }
-    if !canvas.has_attribute("data-models-ms") && crate::demo::assets::pending() == 0 {
+    if !canvas.has_attribute("data-models-ms") && crate::demo::assets::pending_models() == 0 {
         let _ = canvas.set_attribute("data-models-ms", &format!("{since_nav:.0}"));
     }
     if let Some(g) = s.renderer.stats().gpu_total_ms() {

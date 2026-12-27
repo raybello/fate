@@ -88,6 +88,11 @@ pub struct UiImageDef {
     pub key: Keying,
     /// Where the UI shows it.
     pub usage: String,
+    /// Loaded by the clients on demand instead of compiled in (FATE-119):
+    /// listed in the client table's `STREAMED`, and shipped beside the
+    /// client by `scripts/copy-streamed-assets.sh`.
+    #[serde(default)]
+    pub stream: bool,
 }
 
 /// `assets/ui/<id>.png` for a UI image.
@@ -841,12 +846,21 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         .filter(|i| have(&i.id))
         .map(|i| (i.id.clone(), asset_path(&i.id)))
         .collect();
+    let delivered = |u: &&UiImageDef| root.join(ui_path(&u.id)).exists();
     entries.extend(
         file.ui
             .iter()
-            .filter(|u| root.join(ui_path(&u.id)).exists())
+            .filter(delivered)
+            .filter(|u| !u.stream)
             .map(|u| (format!("ui.{}", u.id), ui_path(&u.id))),
     );
+    let streamed: Vec<(String, String)> = file
+        .ui
+        .iter()
+        .filter(delivered)
+        .filter(|u| u.stream)
+        .map(|u| (format!("ui.{}", u.id), ui_path(&u.id)))
+        .collect();
     if entries.is_empty() {
         let _ = writeln!(rs, "pub const ALL: &[(&str, &[u8])] = &[];");
     } else {
@@ -857,6 +871,28 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                 // The layout rustfmt gives, so `cargo fmt` leaves it alone.
                 "    (\n        \"{id}\",\n        include_bytes!(\"../../../{path}\"),\n    ),"
             );
+        }
+        let _ = writeln!(rs, "];");
+    }
+    let _ = writeln!(
+        rs,
+        "\n/// `(id, repo path)` for the UI images the clients load on demand\n/// (`stream: true`, FATE-119)."
+    );
+    // The layout rustfmt gives: one line when it fits in 100 columns.
+    let items: Vec<String> = streamed
+        .iter()
+        .map(|(id, path)| format!("(\"{id}\", \"{path}\")"))
+        .collect();
+    let one_line = format!(
+        "pub const STREAMED: &[(&str, &str)] = &[{}];",
+        items.join(", ")
+    );
+    if one_line.len() <= 100 {
+        let _ = writeln!(rs, "{one_line}");
+    } else {
+        let _ = writeln!(rs, "pub const STREAMED: &[(&str, &str)] = &[");
+        for item in &items {
+            let _ = writeln!(rs, "    {item},");
         }
         let _ = writeln!(rs, "];");
     }

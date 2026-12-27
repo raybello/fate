@@ -403,7 +403,7 @@ mod tests {
     fn stripped_models_match_the_sources() {
         use fate_sim::vehicle::Model;
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for (path, stripped) in MODELS {
+        for (path, stripped) in MODELS.iter().chain(PROP_MODELS) {
             let full = std::fs::read(root.join(path)).expect("source glb");
             assert!(stripped.len() * 2 < full.len(), "{path}: not stripped");
             assert_eq!(

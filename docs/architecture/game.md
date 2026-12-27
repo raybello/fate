@@ -20,7 +20,8 @@ flowchart LR
 
 `fate_game::content` compiles every `data/parts/*.ron`, every
 `data/vehicles/*.ron` and a geometry-only copy of every vehicle glb into the
-binary. The web client and the headless runner then load identical data
+binary (`MODELS`, and `PROP_MODELS` for the props). The web client and the
+headless runner then load identical data
 without file access, and a test checks that the lists match the directories.
 `build.rs` strips the glbs' textures, normals and UVs (FATE-119) and keeps the
 node tree, positions and triangles, so hulls, anchors and render shapes are

@@ -80,8 +80,8 @@ pub const ALL: &[(&str, &[u8])] = &[
         "ui.logo_fate",
         include_bytes!("../../../assets/ui/logo_fate.png"),
     ),
-    (
-        "ui.title_bg",
-        include_bytes!("../../../assets/ui/title_bg.png"),
-    ),
 ];
+
+/// `(id, repo path)` for the UI images the clients load on demand
+/// (`stream: true`, FATE-119).
+pub const STREAMED: &[(&str, &str)] = &[("ui.title_bg", "assets/ui/title_bg.png")];

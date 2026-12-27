@@ -522,22 +522,7 @@ impl Demo {
             roughness: 0.8,
             ..MaterialDesc::solid(fate_render::GraphicsTable::builtin().loading_primer)
         });
-        let art_parts: std::collections::BTreeSet<Entity> = app
-            .world
-            .get_resource::<fate_game::vehicle::Vehicles>()
-            .map(|vs| {
-                vs.0.iter()
-                    .flat_map(|v| {
-                        v.assembly
-                            .parts
-                            .iter()
-                            .zip(&v.parts)
-                            .filter(|(p, _)| p.visual.is_some())
-                            .map(|(_, e)| *e)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let art_parts = art_part_set(&app.world);
         let mut q = app.world.query::<(Entity, &BodyShapes, Option<&Tint>)>();
         let bodies: Vec<(Entity, BodyShapes, Option<Tint>)> = q
             .iter(&app.world)
@@ -1551,17 +1536,25 @@ impl Demo {
                 .iter(&self.app.world)
                 .map(|(e, b, t)| (e, b.clone(), t.cloned()))
                 .collect();
+            // Vehicles spawned in play (Mission 1's pickup) wait for their
+            // glb in primer grey too (FATE-119).
+            let art = art_part_set(&self.app.world);
+            let primer = fate_render::GraphicsTable::builtin().loading_primer;
             for (e, b, tint) in new {
+                let is_art = art.contains(&e);
                 let parts = b
                     .shapes
                     .iter()
                     .enumerate()
                     .filter_map(|(k, (shape, iso))| {
                         let mesh = MeshData::from_shape(shape)?;
-                        let m = tint
-                            .as_ref()
-                            .and_then(|t| t.0.get(k).or(t.0.last()).copied())
-                            .map_or(mat, |c| tint_material(r, &mut self.tints, c));
+                        let m = if is_art {
+                            tint_material(r, &mut self.tints, primer)
+                        } else {
+                            tint.as_ref()
+                                .and_then(|t| t.0.get(k).or(t.0.last()).copied())
+                                .map_or(mat, |c| tint_material(r, &mut self.tints, c))
+                        };
                         Some((
                             r.upload_mesh(&mesh),
                             m,
@@ -1784,7 +1777,7 @@ impl Demo {
         }
         // Vehicle models still streaming in (FATE-119): their parts draw in
         // primer grey until then.
-        let waiting = assets::pending();
+        let waiting = assets::pending_models();
         if waiting > 0 {
             // Centred below the compass and the cutscene letterbox's top
             // bar (the 5 × 7 font is 12 px a character at scale 2).
@@ -1799,6 +1792,26 @@ impl Demo {
         }
         f
     }
+}
+
+/// Every vehicle part drawn from a glb (FATE-119: these wait for it in
+/// primer grey).
+fn art_part_set(world: &World) -> std::collections::BTreeSet<Entity> {
+    world
+        .get_resource::<fate_game::vehicle::Vehicles>()
+        .map(|vs| {
+            vs.0.iter()
+                .flat_map(|v| {
+                    v.assembly
+                        .parts
+                        .iter()
+                        .zip(&v.parts)
+                        .filter(|(p, _)| p.visual.is_some())
+                        .map(|(_, e)| *e)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// The material for a [`Tint`] colour, made once per colour.

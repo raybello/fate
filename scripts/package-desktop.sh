@@ -51,7 +51,7 @@ macos)
 exec "$(dirname "$0")/fate-client-native" --playtest "$@"
 EOF
   chmod +x "$app/Contents/MacOS/Fate" "$app/Contents/MacOS/fate-client-native"
-  scripts/copy-vehicle-assets.sh "$app/Contents/Resources"
+  scripts/copy-streamed-assets.sh "$app/Contents/Resources"
   cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -79,7 +79,7 @@ windows)
   d="$stage/$name-windows"
   mkdir -p "$d"
   cp target/release/fate-client-native.exe "$d/"
-  scripts/copy-vehicle-assets.sh "$d"
+  scripts/copy-streamed-assets.sh "$d"
   printf '@echo off\r\nstart "" "%%~dp0fate-client-native.exe" --playtest %%*\r\n' > "$d/Play Fate.bat"
   readme | sed 's/$/\r/' > "$d/README.txt"
   printf 'Double-click "Play Fate.bat". If SmartScreen warns, choose More info, then Run anyway.\r\n' >> "$d/README.txt"
@@ -90,7 +90,7 @@ linux)
   d="$stage/$name-linux"
   mkdir -p "$d"
   cp target/release/fate-client-native "$d/"
-  scripts/copy-vehicle-assets.sh "$d"
+  scripts/copy-streamed-assets.sh "$d"
   cat > "$d/play.sh" <<'EOF'
 #!/bin/sh
 exec "$(dirname "$0")/fate-client-native" --playtest "$@"
