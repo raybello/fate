@@ -15,6 +15,7 @@ get an ADR here, linked from their Plane decision item.
 | [0003](0003-web-threads.md) | Web threads and SIMD (FATE-18) | Accepted |
 | [0004](0004-large-world-precision.md) | Large-world precision: f32 with a floating origin (FATE-19) | Accepted |
 | [0005](0005-impact-solver-boost.md) | Impact solver boost (FATE-106) | Accepted |
+| [0010](0010-spacetimedb-hosting.md) | SpacetimeDB licence and hosting (FATE-41) | Accepted |
 
 To write one, copy [the template](0000-template.md) to `NNNN-short-title.md`
 and add it to the table and to `nav` in `mkdocs.yml`.
@@ -32,3 +33,4 @@ stateDiagram-v2
     Spec 06a names the physics ADR `0001-physics-engine.md`. The lead
     reassigned 0001 to the technical conventions on 2026-12-26, so the
     physics decision is 0002. The later ADRs in 06a move up by one.
+    Plane fixes the hosting ADR at 0010, so 0006 to 0009 are unused for now.
