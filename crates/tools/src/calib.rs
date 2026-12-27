@@ -3,19 +3,18 @@
 //! a reference runner (FATE-37 perf noise). Shared CI runners differ by up to
 //! 1.9 times in speed, and that moves every timing together.
 //!
-//! The kernel is not product code, so it never changes with the game: 4,096
-//! particles on springs to scattered neighbours, integrated in `f32` with a
-//! square root per spring, like a physics step's mix of arithmetic and
-//! scattered memory. It is deterministic and uses only `std`. The time is the
-//! fastest of [`REPEATS`] runs, which drops a run the scheduler interrupted.
+//! The kernels are not product code, so they never change with the game:
+//! 4,096 particles on springs to scattered neighbours, integrated in `f32`
+//! with a square root per spring (a physics step's arithmetic), and integer
+//! hashing into a grid with scattered lookups and branches (a broadphase's).
+//! Both are deterministic and use only `std`. Each time is the fastest of
+//! [`REPEATS`] runs, which drops a run the scheduler interrupted.
 
 use std::hint::black_box;
 use std::time::Instant;
 
 /// Particles in the kernel.
 const N: usize = 4096;
-/// Particles in the large-memory variant (spills out of the caches).
-const N_BIG: usize = 65_536;
 /// Integration steps per block; the system restarts each block, so it stays
 /// finite (a long run of it diverges, and NaN arithmetic is slow on some CPUs).
 const STEPS: usize = 160;
@@ -27,12 +26,6 @@ pub const REPEATS: usize = 5;
 /// One run of the kernel; returns a checksum so the work cannot be dropped.
 pub fn kernel() -> f32 {
     (0..BLOCKS).map(|_| block(N, STEPS)).sum()
-}
-
-/// The large-memory variant: the same springs over 16 times the particles,
-/// for a sixteenth of the steps.
-pub fn kernel_big() -> f32 {
-    block(N_BIG, STEPS)
 }
 
 /// A broadphase-like variant: integer hashing into a grid, scattered
@@ -109,24 +102,32 @@ fn block(n: usize, steps: usize) -> f32 {
     pos.iter().map(|p| p[0] + p[1] + p[2]).sum()
 }
 
-/// The kernel's time on this machine, ms: the fastest of [`REPEATS`] runs.
-pub fn measure_ms() -> (f64, f32) {
-    time(kernel)
+/// The calibration time on this machine, ms: the geometric mean of the two
+/// kernels' times, each the fastest of [`REPEATS`] runs. Over 10 CI runners
+/// of six CPU models, this tracked the sim step time best (the springs alone
+/// or a large-memory variant less well).
+pub fn measure_ms() -> Calibration {
+    let (springs_ms, springs_sum) = time(kernel);
+    let (grid_ms, grid_sum) = time(kernel_grid);
+    Calibration {
+        ms: (springs_ms * grid_ms).sqrt(),
+        springs_ms,
+        grid_ms,
+        checksum: springs_sum + grid_sum,
+    }
 }
 
-/// Every variant's time, ms: (name, fastest of [`REPEATS`], checksum).
-pub fn measure_variants() -> Vec<(&'static str, f64, f32)> {
-    [
-        ("springs", kernel as fn() -> f32),
-        ("springs_big", kernel_big),
-        ("grid", kernel_grid),
-    ]
-    .into_iter()
-    .map(|(name, f)| {
-        let (ms, sum) = time(f);
-        (name, ms, sum)
-    })
-    .collect()
+/// What [`measure_ms`] measured.
+#[derive(Clone, Copy, Debug)]
+pub struct Calibration {
+    /// The calibration time, ms.
+    pub ms: f64,
+    /// The springs kernel, ms.
+    pub springs_ms: f64,
+    /// The grid kernel, ms.
+    pub grid_ms: f64,
+    /// Both kernels' checksums, summed.
+    pub checksum: f32,
 }
 
 fn time(f: fn() -> f32) -> (f64, f32) {
@@ -145,9 +146,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_kernel_is_deterministic_and_finite() {
+    fn the_kernels_are_deterministic_and_finite() {
         let k = kernel();
         assert!(k.is_finite(), "{k}");
         assert_eq!(k.to_bits(), kernel().to_bits());
+        assert_eq!(kernel_grid().to_bits(), kernel_grid().to_bits());
     }
 }

@@ -240,16 +240,14 @@ fn calibrate(args: Vec<String>) -> Result<ExitCode> {
             other => bail!("unknown argument {other}\n{USAGE}"),
         }
     }
-    let variants = fate_tools::calib::measure_variants();
-    let (ms, sum) = (variants[0].1, variants[0].2);
-    let others: Vec<String> = variants
-        .iter()
-        .map(|(n, ms, sum)| format!("\"{n}_ms\": {ms:.3}, \"{n}_checksum\": {sum}"))
-        .collect();
+    let c = fate_tools::calib::measure_ms();
     let json = format!(
-        "{{\"calib_ms\": {ms:.3}, \"repeats\": {}, \"checksum\": {sum}, {}}}\n",
+        "{{\"calib_ms\": {:.3}, \"springs_ms\": {:.3}, \"grid_ms\": {:.3}, \"repeats\": {}, \"checksum\": {}}}\n",
+        c.ms,
+        c.springs_ms,
+        c.grid_ms,
         fate_tools::calib::REPEATS,
-        others.join(", ")
+        c.checksum
     );
     print!("{json}");
     if let Some(p) = out {
