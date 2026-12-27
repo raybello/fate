@@ -121,6 +121,37 @@ pub struct DrivetrainDef {
     pub battery: BatteryDef,
     /// Wheel spin inertia, kg·m² (for the locking couplings).
     pub wheel_inertia: f32,
+    /// The axles, front to back (FATE-109).
+    pub axles: Vec<DriveAxle>,
+}
+
+/// One axle as the drivetrain sees it (FATE-109).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct DriveAxle {
+    /// Indices of its left and right wheels in the wheel-speed slice.
+    pub wheels: (usize, usize),
+    /// In the front group (the centre diff's front output) rather than the rear.
+    pub front: bool,
+    /// Driven.
+    pub driven: bool,
+}
+
+impl DriveAxle {
+    /// The pickup's layout: wheels `fl, fr, rl, rr`, both axles driven.
+    pub fn four_by_four() -> Vec<DriveAxle> {
+        vec![
+            DriveAxle {
+                wheels: (0, 1),
+                front: true,
+                driven: true,
+            },
+            DriveAxle {
+                wheels: (2, 3),
+                front: false,
+                driven: true,
+            },
+        ]
+    }
 }
 
 /// The driver's drivetrain controls.
@@ -287,29 +318,55 @@ impl Drivetrain {
         }
     }
 
-    /// Advances `dt` seconds. `wheel_omegas` are fl, fr, rl, rr spin rates,
-    /// forward positive (rad/s). Returns the four wheel torques, forward
-    /// positive (N·m).
+    /// Advances `dt` seconds. `wheel_omegas` are the wheels' spin rates in
+    /// [`DrivetrainDef::axles`] order, forward positive (rad/s). Returns each
+    /// wheel's torque, forward positive (N·m); undriven wheels get 0.
+    ///
+    /// Torque reaches the driven axles of the front and rear groups through
+    /// the centre diff (all of it, when only one group is driven), is shared
+    /// equally between a group's axles (an open inter-axle diff, as on a
+    /// tandem), and is split between each axle's wheels by its diff.
     pub fn step(
         &mut self,
         def: &DrivetrainDef,
         dt: f32,
-        wheel_omegas: [f32; 4],
+        wheel_omegas: &[f32],
         input: &DriveInput,
-    ) -> [f32; 4] {
+    ) -> Vec<f32> {
         let e = &def.engine;
         let g = &def.gearbox;
         let w = wheel_omegas;
-        let front_w = 0.5 * (w[0] + w[1]);
-        let rear_w = 0.5 * (w[2] + w[3]);
-        let shaft_w = 0.5 * (front_w + rear_w); // driveshaft speed at the wheels
+        let group_w = |front: bool| {
+            let (mut sum, mut n) = (0.0_f32, 0u32);
+            for a in def.axles.iter().filter(|a| a.driven && a.front == front) {
+                sum += 0.5 * (w[a.wheels.0] + w[a.wheels.1]);
+                n += 1;
+            }
+            (n > 0).then(|| sum / n as f32)
+        };
+        let (gf, gr) = (group_w(true), group_w(false));
+        let front_w = gf.unwrap_or(0.0);
+        let rear_w = gr.unwrap_or(0.0);
+        // Driveshaft speed at the wheels.
+        let shaft_w = match (gf, gr) {
+            (Some(f), Some(r)) => 0.5 * (f + r),
+            (Some(f), None) => f,
+            (None, Some(r)) => r,
+            (None, None) => 0.0,
+        };
+        let driven: Vec<usize> = def
+            .axles
+            .iter()
+            .filter(|a| a.driven)
+            .flat_map(|a| [a.wheels.0, a.wheels.1])
+            .collect();
 
         // Gear selection. Auto shifts read the slowest wheel, so a spinning
         // wheel does not trigger an upshift, and a gear is held for at least
         // `MIN_GEAR_S` so the box does not hunt.
         self.shift_timer = (self.shift_timer - dt).max(0.0);
         self.since_shift += dt;
-        let slowest = w.iter().fold(f32::MAX, |m, x| m.min(x.abs()));
+        let slowest = driven.iter().fold(f32::MAX, |m, &i| m.min(w[i].abs()));
         let wheel_rpm = slowest * RPM_PER_RAD_S;
         let slow = shaft_w.abs() * 0.375 < 1.0;
         if input.reverse && slow && self.gear > 0 {
@@ -396,7 +453,7 @@ impl Drivetrain {
             // Dead-beat limit: no more than closes the slip within one tick,
             // with the wheels' spin inertia reflected through the ratio.
             let wheels_at_engine =
-                4.0 * def.wheel_inertia / (ratio * ratio * g.efficiency).max(1e-6);
+                driven.len() as f32 * def.wheel_inertia / (ratio * ratio * g.efficiency).max(1e-6);
             let sync = slip.abs() / dt / (1.0 / e.inertia + 1.0 / wheels_at_engine);
             let carry = carry.min(0.8 * sync);
             t_clutch = if ratio == 0.0 || slip == 0.0 {
@@ -431,10 +488,30 @@ impl Drivetrain {
             def.centre
         };
         let iw = def.wheel_inertia;
-        let (tf, tr) = split(centre, t_out, front_w, rear_w, 2.0 * iw, dt);
-        let (tfl, tfr) = split(def.front, tf, w[0], w[1], iw, dt);
-        let (trl, trr) = split(def.rear, tr, w[2], w[3], iw, dt);
-        [tfl, tfr, trl, trr]
+        let (tf, tr) = match (gf, gr) {
+            (Some(_), Some(_)) => split(centre, t_out, front_w, rear_w, 2.0 * iw, dt),
+            (Some(_), None) => (t_out, 0.0),
+            _ => (0.0, t_out),
+        };
+        let mut out = vec![0.0; w.len()];
+        for front in [true, false] {
+            let axles: Vec<&DriveAxle> = def
+                .axles
+                .iter()
+                .filter(|a| a.driven && a.front == front)
+                .collect();
+            if axles.is_empty() {
+                continue;
+            }
+            let share = if front { tf } else { tr } / axles.len() as f32;
+            let kind = if front { def.front } else { def.rear };
+            for a in axles {
+                let (l, r) = split(kind, share, w[a.wheels.0], w[a.wheels.1], iw, dt);
+                out[a.wheels.0] = l;
+                out[a.wheels.1] = r;
+            }
+        }
+        out
     }
 }
 
@@ -480,6 +557,7 @@ mod tests {
                 limp_power_frac: 0.35,
             },
             wheel_inertia: 4.0,
+            axles: DriveAxle::four_by_four(),
         }
     }
 
@@ -506,21 +584,21 @@ mod tests {
         };
         // Wheel speed putting first gear at 0.93 × redline: shift up.
         let w = 0.93 * 6500.0 / RPM_PER_RAD_S / (3.6 * 4.1);
-        dt.step(&d, 1.0 / 60.0, [w; 4], &inp);
+        dt.step(&d, 1.0 / 60.0, &[w; 4], &inp);
         assert_eq!(dt.gear, 2);
         // Blocked during the shift time.
         let w2 = 0.95 * 6500.0 / RPM_PER_RAD_S / (2.1 * 4.1);
-        dt.step(&d, 1.0 / 60.0, [w2; 4], &inp);
+        dt.step(&d, 1.0 / 60.0, &[w2; 4], &inp);
         assert_eq!(dt.gear, 2);
         // Held for MIN_GEAR_S (1 s) after a shift.
         for _ in 0..70 {
-            dt.step(&d, 1.0 / 60.0, [w2; 4], &inp);
+            dt.step(&d, 1.0 / 60.0, &[w2; 4], &inp);
         }
         assert_eq!(dt.gear, 3);
         // Down at 0.45 × redline after the shift time.
         let w3 = 0.40 * 6500.0 / RPM_PER_RAD_S / (1.4 * 4.1);
         for _ in 0..70 {
-            dt.step(&d, 1.0 / 60.0, [w3; 4], &inp);
+            dt.step(&d, 1.0 / 60.0, &[w3; 4], &inp);
         }
         assert_eq!(dt.gear, 2);
     }
@@ -578,7 +656,7 @@ mod tests {
         // Wheels at 4000 rpm in third.
         let w = 4000.0 / RPM_PER_RAD_S / (1.4 * 4.1);
         dt.rpm = 4000.0;
-        let t = dt.step(&d, 1.0 / 60.0, [w; 4], &inp);
+        let t = dt.step(&d, 1.0 / 60.0, &[w; 4], &inp);
         let tel = dt.telemetry(&d);
         assert!(tel.limp);
         let cap = 0.35 * d.engine.rated_kw();
@@ -598,7 +676,7 @@ mod tests {
         let t0 = std::time::Instant::now();
         for i in 0..n {
             let w = 20.0 + (i % 50) as f32 * 0.1;
-            let _ = dt.step(&d, 1.0 / 60.0, [w, w + 0.3, w - 0.2, w + 0.1], &inp);
+            let _ = dt.step(&d, 1.0 / 60.0, &[w, w + 0.3, w - 0.2, w + 0.1], &inp);
         }
         let us = t0.elapsed().as_secs_f64() * 1e6 / f64::from(n);
         eprintln!("drivetrain step: {us:.3} µs");
@@ -619,7 +697,7 @@ mod tests {
             ..Default::default()
         };
         for _ in 0..60 {
-            dt.step(&d, 1.0 / 60.0, [w; 4], &inp);
+            dt.step(&d, 1.0 / 60.0, &[w; 4], &inp);
         }
         // About 88 kW for 1 s.
         let used = d.battery.capacity_kwh - dt.charge_kwh;

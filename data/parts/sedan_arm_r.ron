@@ -1,0 +1,15 @@
+// Sedan trailing arm, axle r: 0.45 m from pivot to hub (FATE-109).
+(
+    version: 1,
+    id: "arm.sedan_r",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 20.0,
+    inertia_scale: 4.0,
+    health: 746.666667,
+    anchors: [
+        (name: "ANCHOR_hub_{s}", joint: Some((kind: Fixed)), pos: (0.0, 0.0, 0.225)),
+    ],
+    attach: (0.0, 0.0, -0.225),
+    perk_slots: 0,
+)

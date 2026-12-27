@@ -1154,6 +1154,247 @@ and `tests/golden/cargo_brake` replays the brake test.
       bodies, and `PhysicsWorld` gains `remove_collider` and `set_body_mass`
       for the compound weld (Rapier, Jolt and bench-f64).
 
+## The fleet (FATE-109)
+
+FATE-109 gives the ten drivable pack vehicles (FATE-108) the pickup's
+part-level physics: sedan, police car, panel van, ambulance, armoured van,
+armoured car, cab truck, box truck, city bus and semi tractor. Their data is
+in `data/vehicles/<id>.ron` and `data/parts/<id>_*.ron`; the
+[fleet reference](../reference/fleet.md) has a GIF of each, the spec table
+generated from those files, and the stat charts. The trailer, hitch and
+props follow in later FATE-109 PRs.
+
+### Generalised axles
+
+`VehicleAssembly::wheels` is now a list. Each `WheelRef` carries its axle
+letter (`f`, `m`, `r`, from the `ANCHOR_wheel_<axle><side>` name) and side,
+sorted front to rear, left before right; a vehicle needs at least four wheels.
+The front axle steers (Ackermann about the mean of the other axles' wheel
+centres), every other axle is fixed, and the handbrake works on all non-front
+axles.
+
+The drivetrain sees a list of `DriveAxle { wheels, front, driven }`.
+`DrivetrainSpec::driven` names the driven axles by letter (empty: all). The
+centre diff splits the gearbox output $T$ between the driven front and rear
+groups only when both are driven; a group's torque is shared equally between
+its axles (an open inter-axle diff, as on a tandem), and each axle's diff
+splits its share between its wheels:
+
+$$
+T_g = \begin{cases}\text{centre split of } T & \text{both groups driven}\\ T & \text{only group } g \text{ driven}\end{cases},\qquad
+T_a = \frac{T_g}{n_g},\qquad (T_{a,l},\ T_{a,r}) = \text{diff}_a(T_a)
+$$
+
+*Worked example:* the semi tractor drives `m` and `r`, both in the rear
+group. At 2,500 N·m in 1st (11.0) with a 4.065 final drive at 90% efficiency,
+$T = 2500 \times 11.0 \times 4.065 \times 0.9 = 100{,}609$ N·m at the wheels;
+no front group, so $T_r = T$; $n_r = 2$, so each tandem axle gets 50.3 kN·m
+and each wheel 25.2 kN·m through its open diff.
+
+### Where the drive torque reacts
+
+The drive torque reaches a wheel through its spin joint's motor, which puts
+the reaction $-\tau$ on the hub, so it loads the arm. That is right for a
+**live axle**, whose differential sits in the axle housing, and it is what
+the pickup's tests (spec 06b) are calibrated on. With **independent
+suspension** the differential is on the chassis, and the driveshaft puts the
+reaction there. `DrivetrainSpec::reaction` chooses: `Axle` (the default, and
+the pickup) or `Chassis` (all ten fleet vehicles). With `Chassis`, each tick
+adds $-\tau\hat a$ to the hub and $+\tau\hat a$ to the frame, about the wheel's
+spin axis $\hat a$, which moves the reaction to the chassis.
+
+Left on the arm, the reaction torque changes the force the arm presses into
+the spring and the ground, by about the torque over the arm's length $\ell$:
+
+$$
+\Delta F_z \approx \frac{\tau}{\ell}
+$$
+
+*Worked example:* the police car makes 320 N·m; in 1st (3.0, final drive
+4.925, 90%) that is $320 \times 3.0 \times 4.925 \times 0.9 = 4{,}255$ N·m
+through the open rear diff, 2,128 N·m per wheel. Its rear arms are
+$\ell = 0.50$ m long, so $\Delta F_z \approx 4.3$ kN, more than the 3.5 kN
+static load on that corner. On the arm, launch would push the rear tyres down
+far beyond the real squat. On the chassis, the same torque pitches the body
+and the tyres see the load a real independent rear end gives.
+
+A tyre-load correction instead (adding $\sigma\tau/\ell$ to the load the tyre
+model sees, with no matching force) was tried first and dropped: it gave a
+lifting inside wheel grip it did not have, and the pickup rolled over in
+`steady_cornering` instead of sliding.
+
+### Tie rods
+
+The front hubs had independent PI holds that eased off around centre. On a
+front-drive car the drive force at the scrub radius then splayed the wheels
+to 27° of toe. A real rack lets the steering go light but holds toe through
+the tie rods. Each tick splits the two hubs' angle errors into a common part
+(steering) and a differential part (toe), and raises the hold torque from the
+soft hold $H_s$ to the full hold $H$ with the toe's share:
+
+$$
+e_c = \tfrac12(e_l + e_r),\quad e_d = \tfrac12(e_l - e_r),\qquad
+H' = H_s + (H - H_s)\,\frac{|e_d|}{|e_c| + |e_d| + 10^{-4}}
+$$
+
+*Worked example:* the sedan ($H_s$ 140 N·m centred, $H$ 2,800 N·m). Steering
+both wheels 0.01 rad off: $e_d = 0$, so $H' = 140$ N·m and the wheel stays
+light. Toe opening $\pm0.01$ rad: $e_c = 0$, share $0.01/0.0101 = 0.99$, so
+$H' = 140 + 2660 \times 0.99 = 2{,}773$ N·m holds it.
+
+### Tyre load
+
+**Nominal load per tyre.** Grip falls with load as
+$1 - \lambda(F_z/F_{z0} - 1)$ with $\lambda = 0.10$ (see the tyre model). The
+tyre model's $F_{z0}$ is 3,700 N, a car tyre. `TireStats::nominal_load_n`
+gives a tyre its own: each fleet tyre's is its static corner load, so a truck
+tyre is not judged against a car's. *Worked example:* a box-truck rear tyre
+at 9,270 N against 3,700 N would lose
+$0.10 \times (9270/3700 - 1) = 15\%$ of its grip at rest; against its own
+9,270 N it loses none.
+
+**Per-corner preload.** Each spring link's rest length carries its own
+corner's static load (measured by `examples/vehicle_settle.rs`), not the
+axle mean, so a body whose mass is off-centre still sits level.
+
+### Centre of mass
+
+Each part's mass sits at its hulls' centroid. For a frame whose hulls are the
+whole body shell, that is far too high: the box truck's frame hull is the cab
+and the box, so its 3.7 t sat 1.9 m up and the whole truck's centre of mass
+1.6 m above the ground, with a static rollover threshold $T/2h$ of 0.57 g.
+It lifted both right wheels turning in at full lock at 17 km/h, and the bus
+(1.44 m) went over the same way. `VehicleDef::frame_com` sets where the
+frame's centre of mass sits (vehicle space; `BodyDesc::com` in the physics
+layer, which Jolt ignores). `examples/frame_com.rs` solves it from two class
+values, the whole vehicle's centre-of-mass height $h$ and front weight share
+$f$, counting the other parts at their body origins:
+
+$$
+\mathbf c_\text{frame} = \frac{M\,\mathbf c^* - \sum_{i \ne \text{frame}} m_i\,\mathbf p_i}{m_\text{frame}},\qquad
+\mathbf c^* = \big(0,\ y_\text{ground} + h,\ z_f + (1 - f)(z_r - z_f)\big)
+$$
+
+*Worked example:* the box truck, $M$ = 7,650 kg with a 3,715 kg frame,
+$h$ = 1.20 m and $f$ = 0.42: the frame's centre of mass goes to
+$(0.01, 1.11, 0.65)$ m, and $T/2h = 1.81 / 2.40 = 0.75$ g. The targets are
+empty-vehicle figures: 0.55 m for the cars, 0.8 m for the panel van, about
+1.0 m for the vans, armoured vehicles, cab truck and semi, 1.1 m for the bus
+and 1.2 m for the box truck. Every vehicle is now at 0.75 g (box truck) or
+more.
+
+### Steering trim
+
+`SteeringDef::trim_rad` is a fixed offset on the steering target: the thrust
+angle an alignment shop would set. It is capped at `MAX_TRIM_RAD` = 0.5°
+(parse rejects more) so it cannot hide a geometry fault, and every value is
+in the fleet table.
+
+The wheel and suspension anchors of every vehicle are mirror images to
+0.1 mm, so the pull a trim cancels is not geometry. Most of it was **mass**:
+with each frame's mass at its hull centroid the ambulance carried 54.6% of
+its weight on the right and the bus 54%, and the unequal loads gave the
+load-sensitive tyres unequal cornering stiffness and aligning torque. Putting
+the frame's centre of mass on the centreline (above) balanced the loads to
+within 1% and cut the untrimmed drift over 500 m from 38 m to 15 m on the
+ambulance, 14.5 m to 1.5 m on the police car and 9.3 m to 1.2 m on the bus.
+A steady steer angle $\delta$ gives a curvature $\kappa \approx \delta/L$, and
+over a distance $s$ a drift of $\kappa s^2/2$.
+
+*Worked example:* untrimmed, the ambulance still drifts 15.0 m over 500 m, a
+curvature $\kappa = 2 \times 15.0 / 500^2 = 1.2\times10^{-4}$ 1/m. Its
+wheelbase is 3.97 m, so $\delta = \kappa L = 4.8\times10^{-4}$ rad: the trim
+`examples/vehicle_trim.rs` found is 0.00052 rad (0.030°), which leaves
+0.06 m. Its remaining pull is not explained by load or anchors (its one
+asymmetric part, the side door, weighs little); at 0.030° it is the largest
+trim in the fleet, a seventeenth of the cap. Every other trim is under
+0.004°.
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "Drift over 500 m of straight road with and without the steering trim", "width": "container", "height": 260, "data": {"values": [{"vehicle": "sedan", "untrimmed_m": 0.507, "trimmed_m": 0.0}, {"vehicle": "police_sedan", "untrimmed_m": 1.539, "trimmed_m": 0.06}, {"vehicle": "panel_van", "untrimmed_m": 0.099, "trimmed_m": 0.099}, {"vehicle": "ambulance", "untrimmed_m": 14.968, "trimmed_m": 0.061}, {"vehicle": "armoured_van", "untrimmed_m": 1.094, "trimmed_m": 0.034}, {"vehicle": "armoured_car", "untrimmed_m": 0.963, "trimmed_m": 0.057}, {"vehicle": "cab_truck", "untrimmed_m": 0.289, "trimmed_m": 0.012}, {"vehicle": "box_truck", "untrimmed_m": 0.237, "trimmed_m": 0.009}, {"vehicle": "city_bus", "untrimmed_m": 1.178, "trimmed_m": 0.005}, {"vehicle": "semi_tractor", "untrimmed_m": 0.128, "trimmed_m": 0.128}]}, "transform": [{"fold": ["untrimmed_m", "trimmed_m"], "as": ["case", "m"]}], "mark": {"type": "bar", "tooltip": true}, "encoding": {"y": {"field": "vehicle", "type": "nominal", "title": null}, "yOffset": {"field": "case"}, "x": {"field": "m", "type": "quantitative", "title": "Drift over 500 m (m)", "scale": {"type": "symlog"}}, "color": {"field": "case", "type": "nominal", "title": null}}}
+```
+
+### Impact boost look-ahead between vehicles
+
+The impact boost (ADR 0005) raised the solver iterations after a hit or when
+a frame ray found terrain ahead. Two vehicles closing fast could still meet
+on a normal tick. Each tick, for every pair, each vehicle's
+`probe_half_extents` box is turned into a world AABB
+($\mathbf e = |R|\,\mathbf h$) and the pair's relative velocity
+$\mathbf v = \mathbf v_b - \mathbf v_a$ sweeps one against the other over
+`lookahead_s`, when the vehicles are closing faster than `min_speed_mps`.
+Overlap anywhere in the sweep (a slab test per axis) starts the boost on both.
+
+*Worked example:* two sedans flat out at each other from 80 m apart
+(`tests/v2v_boost.rs`) meet near the middle; with
+`lookahead_s` = 0.3 s the boost starts at tick 298 and the frames first touch
+at tick 316, 18 ticks (0.30 s) later, with 0.35 mm of joint error.
+
+### Tests and tuning
+
+`crates/game/tests/fleet.rs` runs every vehicle through the pickup's tests:
+straight drift ≤ 0.5 m over 500 m, slalom, 0-100 km/h (0-80 for the bus) and
+top speed in its class band, an 80 km/h wall crash with joint error ≤ 2 cm,
+and the FATE-107 bump course at 30, 60 and 90 km/h. They run hundreds of
+thousands of ticks, so they are release-only (`cargo test --release -p
+fate-game --test fleet`, a CI step); in a debug build they are ignored. The
+worst crash joint error is the cab truck's, 7 mm.
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "Acceleration time against each vehicle's class band (0-100 km/h; 0-80 for the bus)", "width": "container", "height": 300, "data": {"values": [{"vehicle": "sedan", "s": 12.3, "lo": 9.0, "hi": 13.5}, {"vehicle": "police_sedan", "s": 10.02, "lo": 8.0, "hi": 11.5}, {"vehicle": "panel_van", "s": 17.63, "lo": 12, "hi": 19}, {"vehicle": "ambulance", "s": 23.27, "lo": 16, "hi": 27}, {"vehicle": "armoured_van", "s": 21.1, "lo": 16, "hi": 25}, {"vehicle": "armoured_car", "s": 14.28, "lo": 12, "hi": 18}, {"vehicle": "cab_truck", "s": 29.02, "lo": 24, "hi": 40}, {"vehicle": "box_truck", "s": 31.9, "lo": 26, "hi": 42}, {"vehicle": "city_bus", "s": 24.92, "lo": 20, "hi": 45}, {"vehicle": "semi_tractor", "s": 20.03, "lo": 16, "hi": 28}]}, "layer": [{"mark": {"type": "rule", "strokeWidth": 8, "opacity": 0.35}, "encoding": {"y": {"field": "vehicle", "type": "nominal", "title": null}, "x": {"field": "lo", "type": "quantitative", "title": "Acceleration time (s)"}, "x2": {"field": "hi"}}}, {"mark": {"type": "point", "filled": true, "size": 80, "tooltip": true}, "encoding": {"y": {"field": "vehicle", "type": "nominal"}, "x": {"field": "s", "type": "quantitative"}}}]}
+```
+
+**Box truck settle sweep.** The box truck's kerb settle at 90 km/h (the
+bump-course rule: roll and pitch rates under 3°/s within 1 s, here held to
+0.9 s) was chaotic, 0.67 to 1.4 s, until its rear anti-roll bar went to 4×
+the class value and its centre of mass came down to 1.2 m. The sweep below
+varies the damping scale and the front anti-roll scale (rear 4×). Every
+point is at or under 0.90 s. The shipped point (damping 1.1, front 2.5)
+settles in 0.47 s, and the whole block from damping 1.05 to 1.15 and front
+2.0 to 3.0 settles in 0.45 to 0.53 s, with every wheel over 95% contact.
+Above damping 1.2 the settle measure catches a second roll-rate peak just
+over 3°/s and reads 0.75–0.90 s.
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "Box truck kerb settle at 90 km/h against damping scale and front anti-roll scale (rear 4x); shipped point 1.1, 2.5", "width": "container", "height": 220, "data": {"values": [{"damp": 1.05, "arb_f": 2.0, "settle_s": 0.5}, {"damp": 1.05, "arb_f": 2.5, "settle_s": 0.53}, {"damp": 1.05, "arb_f": 3.0, "settle_s": 0.53}, {"damp": 1.1, "arb_f": 2.0, "settle_s": 0.48}, {"damp": 1.1, "arb_f": 2.5, "settle_s": 0.47}, {"damp": 1.1, "arb_f": 3.0, "settle_s": 0.53}, {"damp": 1.15, "arb_f": 2.0, "settle_s": 0.48}, {"damp": 1.15, "arb_f": 2.5, "settle_s": 0.57}, {"damp": 1.15, "arb_f": 3.0, "settle_s": 0.45}, {"damp": 1.2, "arb_f": 2.0, "settle_s": 0.88}, {"damp": 1.2, "arb_f": 2.5, "settle_s": 0.85}, {"damp": 1.2, "arb_f": 3.0, "settle_s": 0.85}, {"damp": 1.25, "arb_f": 2.0, "settle_s": 0.87}, {"damp": 1.25, "arb_f": 2.5, "settle_s": 0.75}, {"damp": 1.25, "arb_f": 3.0, "settle_s": 0.8}, {"damp": 1.3, "arb_f": 2.0, "settle_s": 0.9}, {"damp": 1.3, "arb_f": 2.5, "settle_s": 0.88}, {"damp": 1.3, "arb_f": 3.0, "settle_s": 0.87}, {"damp": 1.35, "arb_f": 2.0, "settle_s": 0.9}, {"damp": 1.35, "arb_f": 2.5, "settle_s": 0.87}, {"damp": 1.35, "arb_f": 3.0, "settle_s": 0.82}]}, "layer": [{"mark": "rect", "encoding": {"x": {"field": "damp", "type": "ordinal", "title": "Damping scale"}, "y": {"field": "arb_f", "type": "ordinal", "title": "Front anti-roll scale", "sort": "descending"}, "color": {"field": "settle_s", "type": "quantitative", "title": "Settle (s)", "scale": {"domain": [0.3, 1.1], "scheme": "redyellowgreen", "reverse": true}}}}, {"mark": {"type": "text", "fontSize": 12}, "encoding": {"x": {"field": "damp", "type": "ordinal"}, "y": {"field": "arb_f", "type": "ordinal", "sort": "descending"}, "text": {"field": "settle_s", "type": "quantitative", "format": ".2f"}}}]}
+```
+
+The light cars needed more damping than the class formula gave (sedan and
+police car 1.5×: at 1.2× the sedan took 1.02 s to settle after the kerb), and
+the semi a 2× rear anti-roll bar. Every vehicle leaves the 10 cm kerb at
+90 km/h on two wheels for a moment, as the pickup does (FATE-107); the light
+cars lift most, so the kerb-side contact rule (93%) is what they pass on.
+
+!!! warning "The semi's tandem is at the contact bar"
+    At 90 km/h the semi's left tandem wheels (not kerb side, so the bar is
+    95%) are in contact 94.2–96.0% of the course across damping scales 1.0
+    to 1.3, with no trend: 1.0 and 1.1 pass, 1.05, 1.2 and 1.3 do not. The
+    shipped 1.1 passes (95.3% worst). Two independent axles on one rigid
+    frame share the bumps badly; a walking-beam tandem (second FATE-109 PR)
+    or tyre compliance (FATE-113, evaluated in the third) should give it
+    margin.
+
+??? warning "Differences from Plane (FATE-109)"
+    - **Class masses.** Plane suggests about 2.5 t for a van or ambulance and
+      3–5 t for armoured cars. The panel van is 2.4 t, but the ambulance is
+      4.3 t (a box body on a truck chassis) and the armoured van 5.3 t. The
+      bus (12.2 t), box truck (7.7 t), semi (8.4 t) and police car (1.7 t)
+      are near Plane's figures.
+    - **The bus is timed 0-80 km/h** (20–45 s), not 0-100: it is governed to
+      about 100 km/h, so 0-100 would time the governor.
+    - **Only the front axle steers.** None of the ten needs rear steering;
+      the assembly supports it, but no data uses it yet.
+    - **New model pieces** not in Plane: drive reaction per vehicle, tie-rod
+      toe hold, frame centre of mass, per-tyre nominal load, per-corner
+      preload and steering trim (capped at 0.5°).
+    - **Split into three PRs.** This PR is the ten drivable vehicles. The
+      trailer, fifth-wheel hitch, jackknife test, semi-with-trailer golden
+      and the 30-vehicle 8 ms budget come in the second PR; the props and
+      the FATE-113 tyre-compliance evaluation in the third. `bench.fleet30`
+      and the per-vehicle step cost are recorded in CI now.
+    - **Plan stats** (speed, handling, durability, payload) come from
+      FATE-33, which reads these files.
+
 ## Prepared colliders (FATE-29)
 
 `PreparedCollider::new(desc)` builds a collider's engine geometry ahead of time, on any thread. For Rapier that is the shape, including a trimesh's bounding-volume tree. `PhysicsWorld::add_prepared_collider(body, prepared)` then inserts it, with the same result as `add_collider(body, &prepared.desc)`. Backends that can't use prebuilt geometry fall back to `add_collider` (the trait's default method), so Jolt is unchanged. The terrain colliders ([world, Edits and colliders](world.md#edits-and-colliders)) use it to keep the 0.4 to 0.7 ms trimesh build off the main thread.

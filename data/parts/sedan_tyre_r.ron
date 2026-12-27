@@ -1,0 +1,15 @@
+// Sedan tyre, axle r (FATE-109).
+(
+    version: 1,
+    id: "tire.sedan_r",
+    kind: Tire,
+    mesh: "prim:wheel",
+    mass: 14.0,
+    inertia_scale: 4.0,
+    health: 560.0,
+    anchors: [
+    ],
+    stats: Tire((asphalt_grip: 70, offroad_traction: 40, durability: 60, radius_m: 0.3056, width_m: 0.374,
+        surfaces: { Asphalt: (mu_peak: 1.0, mu_slide: 0.85, cs: 65923.0, ca: 59331.0), Dirt: (mu_peak: 0.6, mu_slide: 0.51, cs: 46146.0, ca: 41532.0), Sand: (mu_peak: 0.42, mu_slide: 0.357, cs: 26369.0, ca: 23732.0), Mud: (mu_peak: 0.32, mu_slide: 0.272, cs: 23073.0, ca: 20766.0), Rock: (mu_peak: 0.85, mu_slide: 0.722, cs: 59331.0, ca: 53398.0) }, nominal_load_n: Some(2747.0))),
+    perk_slots: 0,
+)

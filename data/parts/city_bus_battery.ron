@@ -1,0 +1,14 @@
+// Power cell of the city bus (FATE-109).
+(
+    version: 1,
+    id: "battery.city_bus",
+    kind: Battery,
+    mesh: "prim:box(0.15,0.12,0.2)",
+    mass: 80.0,
+    inertia_scale: 1.0,
+    health: 3200.0,
+    anchors: [
+    ],
+    stats: Battery((capacity_kwh: 69.6, limp_power_frac: 0.35)),
+    perk_slots: 0,
+)

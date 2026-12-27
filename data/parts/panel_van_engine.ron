@@ -1,0 +1,16 @@
+// Engine of the panel van (FATE-109): about 130 kW and 380 N·m, tunable.
+(
+    version: 1,
+    id: "engine.panel_van",
+    kind: Engine,
+    mesh: "prim:box(0.3,0.25,0.35)",
+    mass: 230.0,
+    inertia_scale: 1.0,
+    health: 2400.0,
+    anchors: [
+        (name: "ANCHOR_chip", joint: Some((kind: Fixed, break_impulse: Some(24000.0)))),
+    ],
+    stats: Engine((torque_curve: [(750.0, 266.0), (2025.0, 380.0), (3150.0, 372.0), (3960.0, 290.0), (4500.0, 276.0)],
+        idle_rpm: 750.0, redline_rpm: 4500.0, inertia: 0.391803, engine_brake: 76.0, heat_per_kw: 1.0)),
+    perk_slots: 0,
+)

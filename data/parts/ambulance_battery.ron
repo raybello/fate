@@ -1,0 +1,14 @@
+// Power cell of the ambulance (FATE-109).
+(
+    version: 1,
+    id: "battery.ambulance",
+    kind: Battery,
+    mesh: "prim:box(0.15,0.12,0.2)",
+    mass: 40.0,
+    inertia_scale: 1.0,
+    health: 1120.0,
+    anchors: [
+    ],
+    stats: Battery((capacity_kwh: 37.1, limp_power_frac: 0.35)),
+    perk_slots: 0,
+)

@@ -1,0 +1,14 @@
+// Armoured car turret (FATE-109).
+(
+    version: 1,
+    id: "armoured_car.turret",
+    kind: WeaponMount,
+    mesh: "assets/vehicles/armoured_car/armoured_car.glb#turret",
+    hulls: ["COL_turret"],
+    mass: 350.0,
+    inertia_scale: 1.0,
+    health: 2880.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

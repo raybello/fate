@@ -1,0 +1,14 @@
+// Cab truck panel hood (FATE-109).
+(
+    version: 1,
+    id: "cab_truck.panel_hood",
+    kind: Panel,
+    mesh: "assets/vehicles/cab_truck/cab_truck.glb#panel_hood",
+    hulls: ["COL_panel_hood"],
+    mass: 110.0,
+    inertia_scale: 1.0,
+    health: 1300.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

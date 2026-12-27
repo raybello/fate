@@ -1,0 +1,14 @@
+// Hub of the panel van; the wheel spins on a motorised revolute (FATE-109).
+(
+    version: 1,
+    id: "hub.panel_van",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 23.0,
+    inertia_scale: 4.0,
+    health: 1280.0,
+    anchors: [
+        (name: "ANCHOR_wheel_{s}", joint: Some((kind: Revolute(None), motor: true, multibody: true)), pos: (0.18, 0.0, 0.0)),
+    ],
+    perk_slots: 0,
+)

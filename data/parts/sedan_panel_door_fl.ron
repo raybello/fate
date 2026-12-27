@@ -1,0 +1,14 @@
+// Sedan panel door fl (FATE-109).
+(
+    version: 1,
+    id: "sedan.panel_door_fl",
+    kind: Panel,
+    mesh: "assets/vehicles/sedan/sedan.glb#panel_door_fl",
+    hulls: ["COL_panel_door_fl"],
+    mass: 20.0,
+    inertia_scale: 1.0,
+    health: 280.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

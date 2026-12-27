@@ -1,0 +1,15 @@
+// Armoured van tyre, axle r, dual (FATE-109).
+(
+    version: 1,
+    id: "tire.armoured_van_r",
+    kind: Tire,
+    mesh: "prim:wheel",
+    mass: 100.0,
+    inertia_scale: 4.0,
+    health: 2080.0,
+    anchors: [
+    ],
+    stats: Tire((asphalt_grip: 70, offroad_traction: 40, durability: 60, radius_m: 0.3949, width_m: 0.525,
+        surfaces: { Asphalt: (mu_peak: 1.0, mu_slide: 0.85, cs: 318315.0, ca: 286483.0), Dirt: (mu_peak: 0.6, mu_slide: 0.51, cs: 222820.0, ca: 200538.0), Sand: (mu_peak: 0.42, mu_slide: 0.357, cs: 127326.0, ca: 114593.0), Mud: (mu_peak: 0.32, mu_slide: 0.272, cs: 111410.0, ca: 100269.0), Rock: (mu_peak: 0.85, mu_slide: 0.722, cs: 286483.0, ca: 257835.0) }, nominal_load_n: Some(13263.0))),
+    perk_slots: 0,
+)

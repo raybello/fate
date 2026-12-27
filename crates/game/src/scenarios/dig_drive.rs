@@ -37,7 +37,7 @@ pub const GROUND: f32 = 4.25;
 #[derive(Resource)]
 struct Car {
     frame: BodyHandle,
-    wheels: [BodyHandle; 4],
+    wheels: Vec<BodyHandle>,
 }
 
 /// What the run measured; see the module docs.
@@ -127,7 +127,7 @@ fn probe(
     origin: Res<WorldOrigin>,
     mut probe: ResMut<DigProbe>,
 ) {
-    for w in car.wheels {
+    for &w in &car.wheels {
         let pos = p.world.body_state(w).pos;
         let (d, _) = t.world.sample(origin.to_world(pos));
         if d < probe.min_wheel_clearance {
@@ -194,7 +194,7 @@ impl Scenario for DigDrive {
             let a = &v.0.last().expect("spawned").assembly;
             Car {
                 frame: a.root,
-                wheels: a.wheels.map(|w| w.body),
+                wheels: a.wheels.iter().map(|w| w.body).collect(),
             }
         };
         {

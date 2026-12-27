@@ -1,0 +1,15 @@
+// Armoured car trailing arm, axle r: 0.60 m from pivot to hub (FATE-109).
+(
+    version: 1,
+    id: "arm.armoured_car_r",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 43.0,
+    inertia_scale: 4.0,
+    health: 2560.0,
+    anchors: [
+        (name: "ANCHOR_hub_{s}", joint: Some((kind: Fixed)), pos: (0.0, 0.0, 0.3)),
+    ],
+    attach: (0.0, 0.0, -0.3),
+    perk_slots: 0,
+)

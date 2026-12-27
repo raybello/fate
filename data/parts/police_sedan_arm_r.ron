@@ -1,0 +1,15 @@
+// Police sedan trailing arm, axle r: 0.50 m from pivot to hub (FATE-109).
+(
+    version: 1,
+    id: "arm.police_sedan_r",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 23.0,
+    inertia_scale: 4.0,
+    health: 906.666667,
+    anchors: [
+        (name: "ANCHOR_hub_{s}", joint: Some((kind: Fixed)), pos: (0.0, 0.0, 0.25)),
+    ],
+    attach: (0.0, 0.0, -0.25),
+    perk_slots: 0,
+)

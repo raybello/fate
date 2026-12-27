@@ -1,0 +1,15 @@
+// Panel van trailing arm, axle r: 0.55 m from pivot to hub (FATE-109).
+(
+    version: 1,
+    id: "arm.panel_van_r",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 32.0,
+    inertia_scale: 4.0,
+    health: 1280.0,
+    anchors: [
+        (name: "ANCHOR_hub_{s}", joint: Some((kind: Fixed)), pos: (0.0, 0.0, 0.275)),
+    ],
+    attach: (0.0, 0.0, -0.275),
+    perk_slots: 0,
+)

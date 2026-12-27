@@ -1,0 +1,14 @@
+// Panel van panel door rear (FATE-109).
+(
+    version: 1,
+    id: "panel_van.panel_door_rear",
+    kind: Panel,
+    mesh: "assets/vehicles/panel_van/panel_van.glb#panel_door_rear",
+    hulls: ["COL_panel_door_rear"],
+    mass: 40.0,
+    inertia_scale: 1.0,
+    health: 480.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

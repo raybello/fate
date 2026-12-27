@@ -88,6 +88,24 @@ the checks. The code is `fate_sim::vehicle` (see
         `set_body_mass`.
 
       See [Cargo in the bed](../architecture/sim.md#cargo-in-the-bed-fate-32).
+    - **FATE-109:**
+      - `VehicleClass` gains `Car`, `Van`, `Armoured`, `Truck`, `Bus`,
+        `SemiTractor`, `Trailer` and `Prop`;
+      - wheels are any number of axles `f`, `m`, `r` (anchors
+        `ANCHOR_wheel_<axle><side>`), at least four wheels;
+      - `DrivetrainSpec` gains `driven` (axle letters, empty for all) and
+        `reaction` (`Axle`, the default, or `Chassis`: where the drive
+        torque reacts);
+      - `SteeringDef` gains `trim_rad` (default 0, capped at 0.5°);
+      - `TireStats` gains `nominal_load_n` (default: the tyre model's);
+      - `VehicleDef` gains `targets` (the class bands the fleet tests check:
+        `accel_to_kmh`, `accel_s`, `top_kmh`) and `frame_com` (where the
+        frame's centre of mass sits, vehicle space; default the hulls'
+        centroid);
+      - `BodyDesc` gains `com`, a body-local centre-of-mass override (Rapier;
+        Jolt ignores it).
+
+      See [The fleet](../architecture/sim.md#the-fleet-fate-109).
     - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup
       200 m. It uses a temporary wheel-motor drive with no tyre model, so the
       launch yaws the truck about 6° (18 m sideways over 224 m). FATE-23's
@@ -279,7 +297,7 @@ loads every file.
 
 | Field | Meaning |
 | --- | --- |
-| `version`, `id`, `class` | Format version 1, unique id, `Pickup4x4` |
+| `version`, `id`, `class` | Format version 1, unique id, `Pickup4x4`, `Car`, `Van`, `Armoured`, `Truck`, `Bus`, `SemiTractor`, `Trailer` or `Prop` |
 | `model` | Optional vehicle glb that gives anchor and part positions |
 | `frame`, `frame_at` | Root part id; frame origin in vehicle space when it has no model node |
 | `mounts` | `(anchor, part, suffix, mirror, node)` in order; each anchor must belong to an earlier part |
@@ -287,6 +305,9 @@ loads every file.
 | `anti_roll` | `(left, right, stiffness_nm_rad)`: torsion springs between the arms mounted at two anchors (FATE-23) |
 | `controller` | `Some((steering: (...), drive: (...)))`: steering and temporary-drive tuning (FATE-23; see the [tuning guide](../guides/tuning-vehicles.md)) |
 | `impact_break` | `Some((min_impulse_ns, radius_m))`: a frame or bed contact above the impulse breaks off panels mounted within the radius (until FATE-31) |
+| `drivetrain` | `Some((front_diff, rear_diff, centre_diff, driven, reaction))`: diff part ids (FATE-24); driven axle letters and drive reaction (FATE-109) |
+| `targets` | `Some((accel_to_kmh, accel_s, top_kmh))`: class bands for the fleet tests (FATE-109) |
+| `frame_com` | `Some((x, y, z))`: the frame's centre of mass, vehicle space, m (FATE-109) |
 
 ### The primitive pickup (`test.assembly`)
 

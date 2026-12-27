@@ -14,6 +14,8 @@ mod cargo_tests;
 mod craft_fit;
 mod dig_drive;
 mod drop;
+mod fleet30;
+mod fleet_show;
 mod longdrive;
 mod pickup;
 mod pickup_tests;
@@ -26,6 +28,8 @@ pub use cargo_tests::{CargoProbe, CargoTest, CargoTestKind, load_plan, offroad_h
 pub use craft_fit::{CraftFit, CraftProbe, WHEELS, starting_inventory, street_pickup};
 pub use dig_drive::{DigDrive, DigProbe};
 pub use drop::SmokeDrop;
+pub use fleet_show::{FLEET_SHOW, FleetShow};
+pub use fleet30::{BenchFleet30, FLEET30};
 pub use longdrive::{LongDrive, LongDriveCar, LongDriveProbe};
 pub use pickup::SmokePickup1;
 pub use pickup_tests::{
@@ -60,10 +64,21 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 31] = [
+    let all: [Factory; 42] = [
         || Box::new(SmokeDrop),
         || Box::new(SmokePickup1::default()),
         || Box::new(BenchVehicles30::default()),
+        || Box::new(BenchFleet30),
+        || Box::new(FleetShow(0)),
+        || Box::new(FleetShow(1)),
+        || Box::new(FleetShow(2)),
+        || Box::new(FleetShow(3)),
+        || Box::new(FleetShow(4)),
+        || Box::new(FleetShow(5)),
+        || Box::new(FleetShow(6)),
+        || Box::new(FleetShow(7)),
+        || Box::new(FleetShow(8)),
+        || Box::new(FleetShow(9)),
         || Box::new(LongDrive::default()),
         || Box::new(TestAssembly),
         || Box::new(SmokePickupArt),

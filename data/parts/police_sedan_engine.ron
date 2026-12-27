@@ -1,0 +1,16 @@
+// Engine of the police sedan (FATE-109): about 200 kW and 320 N·m, tunable.
+(
+    version: 1,
+    id: "engine.police_sedan",
+    kind: Engine,
+    mesh: "prim:box(0.3,0.25,0.35)",
+    mass: 210.0,
+    inertia_scale: 1.0,
+    health: 1700.0,
+    anchors: [
+        (name: "ANCHOR_chip", joint: Some((kind: Fixed, break_impulse: Some(17000.0)))),
+    ],
+    stats: Engine((torque_curve: [(750.0, 224.0), (2790.0, 320.0), (4340.0, 314.0), (5456.0, 323.0), (6200.0, 308.0)],
+        idle_rpm: 750.0, redline_rpm: 6200.0, inertia: 0.347395, engine_brake: 64.0, heat_per_kw: 1.0)),
+    perk_slots: 0,
+)

@@ -1,0 +1,61 @@
+// The cab truck (FATE-109, FATE-108 model): every number is a tunable class value
+// from tools' gen_fleet (mass 6500 kg, about 200 kW).
+(
+    version: 1,
+    id: "vehicle.cab_truck",
+    class: Truck,
+    model: Some("assets/vehicles/cab_truck/cab_truck.glb"),
+    frame: "frame.cab_truck",
+    mounts: [
+        (anchor: "ANCHOR_door_l", part: "cab_truck.panel_door_l"),
+        (anchor: "ANCHOR_door_r", part: "cab_truck.panel_door_r"),
+        (anchor: "ANCHOR_hood", part: "cab_truck.panel_hood"),
+        (anchor: "ANCHOR_engine", part: "engine.cab_truck"),
+        (anchor: "ANCHOR_trans", part: "trans.cab_truck"),
+        (anchor: "ANCHOR_battery", part: "battery.cab_truck"),
+        (anchor: "ANCHOR_chip", part: "chip.core"),
+        (anchor: "ANCHOR_susp_fl", part: "arm.cab_truck_f", suffix: "fl", mirror: true),
+        (anchor: "ANCHOR_steer_fl", part: "hub.cab_truck", suffix: "fl", mirror: true, node: Some("hub_fl")),
+        (anchor: "ANCHOR_wheel_fl", part: "tire.cab_truck_f", suffix: "fl", node: Some("wheel_fl")),
+        (anchor: "ANCHOR_susp_fr", part: "arm.cab_truck_f", suffix: "fr"),
+        (anchor: "ANCHOR_steer_fr", part: "hub.cab_truck", suffix: "fr", node: Some("hub_fr")),
+        (anchor: "ANCHOR_wheel_fr", part: "tire.cab_truck_f", suffix: "fr", node: Some("wheel_fr")),
+        (anchor: "ANCHOR_susp_rl", part: "arm.cab_truck_r", suffix: "rl", mirror: true),
+        (anchor: "ANCHOR_hub_rl", part: "hub.cab_truck", suffix: "rl", mirror: true, node: Some("hub_rl")),
+        (anchor: "ANCHOR_wheel_rl", part: "tire.cab_truck_r", suffix: "rl", node: Some("wheel_rl")),
+        (anchor: "ANCHOR_susp_rr", part: "arm.cab_truck_r", suffix: "rr"),
+        (anchor: "ANCHOR_hub_rr", part: "hub.cab_truck", suffix: "rr", node: Some("hub_rr")),
+        (anchor: "ANCHOR_wheel_rr", part: "tire.cab_truck_r", suffix: "rr", node: Some("wheel_rr")),
+    ],
+    // Spring links; rest lengths include the ride preload (FATE-107).
+    links: [
+        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.6674, stiffness: 112100.0, damping: 9070.0))),
+        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.6671, stiffness: 112100.0, damping: 9070.0))),
+        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.6417, stiffness: 139400.0, damping: 9850.0))),
+        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.6416, stiffness: 139400.0, damping: 9850.0))),
+    ],
+    anti_roll: [
+        (left: "ANCHOR_susp_fl", right: "ANCHOR_susp_fr", stiffness_nm_rad: 25480.0),
+        (left: "ANCHOR_susp_rl", right: "ANCHOR_susp_rr", stiffness_nm_rad: 12740.0),
+    ],
+    controller: Some((
+        steering: (max_rad: 0.6, rate_rad_s: 1.8, min_rad: 0.2, min_at_mps: 33.333, gain: 12.0, integral_gain: 40.0, max_torque_nm: 13000.0, caster_trail_m: 0.161, centred_torque_nm: 650.0,
+            ackermann_pct: 100.0, bump_steer_rad_per_m: 0.02, damper_nms_rad: 870.0, trim_rad: 1e-05),
+        brakes: (brake_torque_nm: 9690.0, handbrake_torque_nm: 15500.0),
+    )),
+    impact_break: Some((min_impulse_ns: 13000.0, radius_m: 1.86)),
+    drivetrain: Some((front_diff: "diff.open", rear_diff: "diff.open", centre_diff: "diff.open", driven: ["r"], reaction: Chassis)),
+    aero: Some((cd_a_m2: 5.0, rolling: 0.012, air_density: 1.2)),
+    impact_boost: Some((contact_impulse_ns: 6500.0, delta_v_mps: 3.0, iterations: 4, ticks: 30,
+        lookahead_s: 0.3, min_speed_mps: 8.0, probe_half_extents: (1.34, 0.6, 3.08))),
+    alignment: Some((front: (toe_deg: 0.1, camber_deg: -0.5), rear: (toe_deg: 0.15, camber_deg: 0.0), caster_deg: 8.0, kpi_deg: 6.0)),
+    suspension: Some((
+        front: (progressive_per_m: 1.0, bump_low_ns_m: 9070.0, bump_high_ns_m: 4400.0, rebound_low_ns_m: 14250.0, rebound_high_ns_m: 7770.0, knee_mps: 0.15, bump_stop_at_m: 0.322, bump_stop_n_m2: 108333333.333333, droop_at_m: 0.098, droop_stop_n_m2: 108333333.333333),
+        rear: (progressive_per_m: 1.0, bump_low_ns_m: 9850.0, bump_high_ns_m: 4790.0, rebound_low_ns_m: 15480.0, rebound_high_ns_m: 8450.0, knee_mps: 0.15, bump_stop_at_m: 0.297, bump_stop_n_m2: 108333333.333333, droop_at_m: 0.123, droop_stop_n_m2: 108333333.333333),
+    )),
+    // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class
+    // centre-of-mass height and front weight share (tunable).
+    frame_com: Some((0.0073, 1.1086, 0.4801)),
+    // Class band the tests check (tunable): 0-100 km/h time and top speed.
+    targets: Some((accel_to_kmh: 100.0, accel_s: (24.0, 40.0), top_kmh: (100.0, 115.0))),
+)

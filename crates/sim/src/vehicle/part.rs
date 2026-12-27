@@ -252,6 +252,11 @@ pub struct TireStats {
     pub width_m: f32,
     /// Grip per surface.
     pub surfaces: BTreeMap<Surface, SurfaceGrip>,
+    /// The load the grip figures are for, N (FATE-109): load sensitivity
+    /// counts from here. `None` uses the tyre model's `nominal_load_n`, so a
+    /// truck tyre is not judged against a car's load.
+    #[serde(default)]
+    pub nominal_load_n: Option<f32>,
 }
 
 /// Kind-specific stats. Parts without stats omit the field.

@@ -1,0 +1,15 @@
+// Gearbox of the police sedan (FATE-109), 6 speeds.
+(
+    version: 1,
+    id: "trans.police_sedan",
+    kind: Transmission,
+    mesh: "prim:box(0.2,0.2,0.4)",
+    mass: 70.0,
+    inertia_scale: 1.0,
+    health: 1360.0,
+    anchors: [
+    ],
+    stats: Gearbox((ratios: [3.0, 1.95, 1.4, 1.1, 0.88, 0.7], reverse: 3.0, final_drive: 4.925, shift_time_s: 0.4,
+        efficiency: 0.9, clutch_max_nm: 640.0, clutch_engage_s: 0.35, low_range: 2.6, launch_rpm: 2170.0)),
+    perk_slots: 0,
+)

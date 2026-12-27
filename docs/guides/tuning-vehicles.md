@@ -514,6 +514,35 @@ joint error rose to 52–62 mm, and with 100 kg braking took 45.8 m.
 }
 ```
 
+## Tuning a fleet vehicle (FATE-109)
+
+The ten pack vehicles' files are written from class values (mass, front
+weight share, engine, gears, damping and anti-roll scales, targets), so a
+change is one class number, not ten file edits. The order that works:
+
+1. **Ride height.** `cargo run --release -p fate-game --example
+   vehicle_settle -- vehicle.<id>` prints each corner's static load. Each
+   spring's rest length carries its own corner's load, so the body sits
+   level even when its mass is off-centre.
+2. **Steering trim.** `cargo run --release -p fate-game --example
+   vehicle_trim -- vehicle.<id>` prints the trim that makes the straight
+   test drift least, the drift with it and the drift without it. Keep it
+   under the 0.5° cap; a large trim means a load imbalance or a geometry
+   fault, and the anchors should be checked first (see
+   [sim: steering trim](../architecture/sim.md#steering-trim)).
+3. **Damping and anti-roll.** The 90 km/h kerb settle is the hardest test
+   to pass. If a change moves it, run a small sweep (for example damping
+   ±0.05 and front anti-roll ±0.5) and ship a point inside a block that
+   passes, not an isolated one.
+4. **The tests:** `cargo test --release -p fate-game --test fleet --
+   --nocapture`, then the pickup suites, which must not move.
+5. **Step cost:** `cargo run --release -p fate-game --example fleet_cost`
+   (time it in CI; the local machine is often loaded).
+
+`reaction: Chassis` belongs on a vehicle with independent suspension
+(a differential on the chassis); `Axle` on a live axle. Changing it moves
+squat and the tyre loads under power, so re-run all the tests after.
+
 ## The tuning tables
 
 Generated from `data/vehicles/pickup_4x4_art.ron`:

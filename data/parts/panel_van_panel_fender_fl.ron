@@ -1,0 +1,14 @@
+// Panel van panel fender fl (FATE-109).
+(
+    version: 1,
+    id: "panel_van.panel_fender_fl",
+    kind: Panel,
+    mesh: "assets/vehicles/panel_van/panel_van.glb#panel_fender_fl",
+    hulls: ["COL_panel_fender_fl"],
+    mass: 40.0,
+    inertia_scale: 1.0,
+    health: 480.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

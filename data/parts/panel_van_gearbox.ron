@@ -1,0 +1,15 @@
+// Gearbox of the panel van (FATE-109), 6 speeds.
+(
+    version: 1,
+    id: "trans.panel_van",
+    kind: Transmission,
+    mesh: "prim:box(0.2,0.2,0.4)",
+    mass: 80.0,
+    inertia_scale: 1.0,
+    health: 1920.0,
+    anchors: [
+    ],
+    stats: Gearbox((ratios: [4.2, 2.4, 1.5, 1.0, 0.8, 0.68], reverse: 4.2, final_drive: 5.554, shift_time_s: 0.4,
+        efficiency: 0.9, clutch_max_nm: 760.0, clutch_engage_s: 0.35, low_range: 2.6, launch_rpm: 2475.0)),
+    perk_slots: 0,
+)

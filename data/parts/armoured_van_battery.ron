@@ -1,0 +1,14 @@
+// Power cell of the armoured van (FATE-109).
+(
+    version: 1,
+    id: "battery.armoured_van",
+    kind: Battery,
+    mesh: "prim:box(0.15,0.12,0.2)",
+    mass: 45.0,
+    inertia_scale: 1.0,
+    health: 1386.666667,
+    anchors: [
+    ],
+    stats: Battery((capacity_kwh: 42.2, limp_power_frac: 0.35)),
+    perk_slots: 0,
+)

@@ -50,6 +50,7 @@
 | Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.227 m / 25000000 N/m², 0.053 m / 25000000 N/m² |
 | Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 3000 N·m/rad |
 | Differentials: front, rear, centre | `diff.open`, `diff.lsd`, `diff.open` |
+| Driven axles, drive reaction (FATE-109) | all, Axle |
 | Drag: C_d·A, rolling, air density | 1.45 m², 0.015, 1.2 kg/m³ |
 | Impact solver boost: trigger impulse, Δv, look-ahead | 1500 N·s, 3 m/s, 0.3 s above 8 m/s |
 | Impact solver boost: extra iterations × ticks | 2 × 30 |

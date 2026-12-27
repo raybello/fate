@@ -1,0 +1,14 @@
+// Panel van panel roof (FATE-109).
+(
+    version: 1,
+    id: "panel_van.panel_roof",
+    kind: Panel,
+    mesh: "assets/vehicles/panel_van/panel_van.glb#panel_roof",
+    hulls: ["COL_panel_roof"],
+    mass: 40.0,
+    inertia_scale: 1.0,
+    health: 480.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

@@ -1,0 +1,15 @@
+// Ambulance trailing arm, axle r: 0.60 m from pivot to hub (FATE-109).
+(
+    version: 1,
+    id: "arm.ambulance_r",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 57.0,
+    inertia_scale: 4.0,
+    health: 2240.0,
+    anchors: [
+        (name: "ANCHOR_hub_{s}", joint: Some((kind: Fixed)), pos: (0.0, 0.0, 0.3)),
+    ],
+    attach: (0.0, 0.0, -0.3),
+    perk_slots: 0,
+)

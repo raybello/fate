@@ -309,9 +309,17 @@ fn steady_cornering() {
     let mut us_pts = Vec::new();
     let mut lt_pts = Vec::new();
     let mut rows = Vec::new();
-    // Up to the limit: stop when a rear tyre first slides past 6°.
+    // Up to the limit: stop when a rear tyre first slides past 6°, or (an
+    // understeering car, whose rear never slides) once the lateral
+    // acceleration has fallen 5% below its peak.
+    let ay_at = |t: usize| (p.vel[t].length() * p.yaw_rate[t]).abs() / 9.81;
+    let mut peak = 0.0_f32;
     let limit = (120..p.pos.len())
-        .find(|&t| (2..4).any(|i| p.wheels[t][i].tan_alpha.atan().abs() > 6f32.to_radians()))
+        .find(|&t| {
+            peak = peak.max(ay_at(t));
+            (2..4).any(|i| p.wheels[t][i].tan_alpha.atan().abs() > 6f32.to_radians())
+                || (peak > 0.3 && ay_at(t) < 0.95 * peak)
+        })
         .unwrap_or(p.pos.len());
     for t in (120..limit).step_by(6) {
         let speed = p.vel[t].length();

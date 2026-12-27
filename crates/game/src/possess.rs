@@ -733,7 +733,12 @@ fn retarget_player(world: &mut World, vehicle: Entity) {
     let Some((root, wheels)) = world
         .get_resource::<Vehicles>()
         .and_then(|v| v.0.iter().find(|x| x.entity == vehicle))
-        .map(|x| (x.assembly.root, x.assembly.wheels.map(|w| w.body)))
+        .map(|x| {
+            (
+                x.assembly.root,
+                x.assembly.wheels.iter().map(|w| w.body).collect::<Vec<_>>(),
+            )
+        })
     else {
         return;
     };

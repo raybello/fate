@@ -10,6 +10,35 @@ use super::part::JointTemplate;
 pub enum VehicleClass {
     /// The Phase 1 4x4 pickup.
     Pickup4x4,
+    /// Saloon and police car (FATE-109).
+    Car,
+    /// Panel van and ambulance.
+    Van,
+    /// Armoured car and cash van.
+    Armoured,
+    /// Box or cab truck.
+    Truck,
+    /// City bus.
+    Bus,
+    /// Semi tractor (tows a trailer).
+    SemiTractor,
+    /// Towed trailer.
+    Trailer,
+    /// A prop: rigid bodies, no driving.
+    Prop,
+}
+
+/// Performance targets a vehicle's tests check (FATE-109): its class band.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetsDef {
+    /// Acceleration is timed from rest to this speed, km/h (100, or 80 for
+    /// a governed bus).
+    pub accel_to_kmh: f32,
+    /// Acceleration time band, s.
+    pub accel_s: (f32, f32),
+    /// Top speed band, km/h.
+    pub top_kmh: (f32, f32),
 }
 
 /// One part mounted at an anchor.
@@ -83,6 +112,11 @@ pub struct SteeringDef {
     /// hold eases off around centre.
     #[serde(default)]
     pub damper_nms_rad: f32,
+    /// Steering trim, rad (FATE-109): a fixed offset on the steering target,
+    /// the alignment shop's thrust-angle correction, so a vehicle whose mass
+    /// is not centred still tracks straight with the wheel straight.
+    #[serde(default)]
+    pub trim_rad: f32,
 }
 
 impl SteeringDef {
@@ -112,6 +146,9 @@ impl SteeringDef {
         }
     }
 }
+
+/// Largest steering trim a vehicle file may set, rad (0.5°, FATE-109).
+pub const MAX_TRIM_RAD: f32 = 0.008_726_646;
 
 /// Static toe and camber of one axle (FATE-107).
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
@@ -248,6 +285,25 @@ pub struct DrivetrainSpec {
     pub rear_diff: String,
     /// Centre differential part id (locked in low range).
     pub centre_diff: String,
+    /// Driven axles by letter (`f`, `m`, `r`, FATE-109); empty drives every axle.
+    #[serde(default)]
+    pub driven: Vec<String>,
+    /// Where the drive torque reacts (FATE-109). Defaults to the axle.
+    #[serde(default)]
+    pub reaction: DriveReaction,
+}
+
+/// Where a driven wheel's torque reaction goes (FATE-109): to the body the
+/// differential is mounted on.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum DriveReaction {
+    /// A live axle: the diff is in the axle housing, so the reaction loads
+    /// the suspension arm (the pickup).
+    #[default]
+    Axle,
+    /// Independent suspension: the diff is on the chassis, so the reaction
+    /// pitches the chassis and the arm carries only the tyre's force.
+    Chassis,
 }
 
 /// Aerodynamic and rolling drag (FATE-24).
@@ -400,6 +456,14 @@ pub struct VehicleDef {
     /// Cargo area (FATE-32).
     #[serde(default)]
     pub cargo: Option<CargoAreaDef>,
+    /// Performance targets (FATE-109).
+    #[serde(default)]
+    pub targets: Option<TargetsDef>,
+    /// Where the frame's centre of mass sits, vehicle space, m (FATE-109).
+    /// `None` puts it at the frame hulls' centroid, which for a body shell
+    /// (a box truck's box, a bus) is far higher than the real chassis mass.
+    #[serde(default)]
+    pub frame_com: Option<(f32, f32, f32)>,
 }
 
 impl VehicleDef {
@@ -413,6 +477,19 @@ impl VehicleDef {
             return Err(VehicleError::Invalid {
                 path: path.into(),
                 message: format!("unsupported version {}", v.version),
+            });
+        }
+        // The steering trim corrects a small thrust angle; a large one would
+        // hide a geometry bug (FATE-109).
+        if let Some(c) = &v.controller
+            && c.steering.trim_rad.abs() > MAX_TRIM_RAD
+        {
+            return Err(VehicleError::Invalid {
+                path: path.into(),
+                message: format!(
+                    "steering trim {} rad is over the {MAX_TRIM_RAD} rad (0.5°) cap",
+                    c.steering.trim_rad
+                ),
             });
         }
         Ok(v)
@@ -437,6 +514,7 @@ mod tests {
             ackermann_pct: pct,
             bump_steer_rad_per_m: 0.0,
             damper_nms_rad: 0.0,
+            trim_rad: 0.0,
         }
     }
 

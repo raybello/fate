@@ -1,0 +1,15 @@
+// City bus trailing arm, axle r: 0.80 m from pivot to hub (FATE-109).
+(
+    version: 1,
+    id: "arm.city_bus_r",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 162.0,
+    inertia_scale: 4.0,
+    health: 6400.0,
+    anchors: [
+        (name: "ANCHOR_hub_{s}", joint: Some((kind: Fixed)), pos: (0.0, 0.0, 0.4)),
+    ],
+    attach: (0.0, 0.0, -0.4),
+    perk_slots: 0,
+)

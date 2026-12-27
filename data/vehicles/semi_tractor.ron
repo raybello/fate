@@ -1,0 +1,71 @@
+// The semi tractor (FATE-109, FATE-108 model): every number is a tunable class value
+// from tools' gen_fleet (mass 8000 kg, about 380 kW).
+(
+    version: 1,
+    id: "vehicle.semi_tractor",
+    class: SemiTractor,
+    model: Some("assets/vehicles/semi_tractor/semi_tractor.glb"),
+    frame: "frame.semi_tractor",
+    mounts: [
+        (anchor: "ANCHOR_door_l", part: "semi_tractor.panel_door_l"),
+        (anchor: "ANCHOR_door_r", part: "semi_tractor.panel_door_r"),
+        (anchor: "ANCHOR_body_sleeper", part: "semi_tractor.body_sleeper"),
+        (anchor: "ANCHOR_hood", part: "semi_tractor.panel_hood"),
+        (anchor: "ANCHOR_engine", part: "engine.semi_tractor"),
+        (anchor: "ANCHOR_trans", part: "trans.semi_tractor"),
+        (anchor: "ANCHOR_battery", part: "battery.semi_tractor"),
+        (anchor: "ANCHOR_chip", part: "chip.core"),
+        (anchor: "ANCHOR_susp_fl", part: "arm.semi_tractor_f", suffix: "fl", mirror: true),
+        (anchor: "ANCHOR_steer_fl", part: "hub.semi_tractor", suffix: "fl", mirror: true, node: Some("hub_fl")),
+        (anchor: "ANCHOR_wheel_fl", part: "tire.semi_tractor_f", suffix: "fl", node: Some("wheel_fl")),
+        (anchor: "ANCHOR_susp_fr", part: "arm.semi_tractor_f", suffix: "fr"),
+        (anchor: "ANCHOR_steer_fr", part: "hub.semi_tractor", suffix: "fr", node: Some("hub_fr")),
+        (anchor: "ANCHOR_wheel_fr", part: "tire.semi_tractor_f", suffix: "fr", node: Some("wheel_fr")),
+        (anchor: "ANCHOR_susp_ml", part: "arm.semi_tractor_m", suffix: "ml", mirror: true),
+        (anchor: "ANCHOR_hub_ml", part: "hub.semi_tractor", suffix: "ml", mirror: true, node: Some("hub_ml")),
+        (anchor: "ANCHOR_wheel_ml", part: "tire.semi_tractor_m", suffix: "ml", node: Some("wheel_ml")),
+        (anchor: "ANCHOR_susp_mr", part: "arm.semi_tractor_m", suffix: "mr"),
+        (anchor: "ANCHOR_hub_mr", part: "hub.semi_tractor", suffix: "mr", node: Some("hub_mr")),
+        (anchor: "ANCHOR_wheel_mr", part: "tire.semi_tractor_m", suffix: "mr", node: Some("wheel_mr")),
+        (anchor: "ANCHOR_susp_rl", part: "arm.semi_tractor_r", suffix: "rl", mirror: true),
+        (anchor: "ANCHOR_hub_rl", part: "hub.semi_tractor", suffix: "rl", mirror: true, node: Some("hub_rl")),
+        (anchor: "ANCHOR_wheel_rl", part: "tire.semi_tractor_r", suffix: "rl", node: Some("wheel_rl")),
+        (anchor: "ANCHOR_susp_rr", part: "arm.semi_tractor_r", suffix: "rr"),
+        (anchor: "ANCHOR_hub_rr", part: "hub.semi_tractor", suffix: "rr", node: Some("hub_rr")),
+        (anchor: "ANCHOR_wheel_rr", part: "tire.semi_tractor_r", suffix: "rr", node: Some("wheel_rr")),
+    ],
+    // Spring links; rest lengths include the ride preload (FATE-107).
+    links: [
+        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.6564, stiffness: 175900.0, damping: 13480.0))),
+        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.6561, stiffness: 175900.0, damping: 13480.0))),
+        (a: "ANCHOR_spring_ml", b: "ANCHOR_hub_ml", joint: (kind: Spring(rest: 0.6375, stiffness: 67300.0, damping: 4630.0))),
+        (a: "ANCHOR_spring_mr", b: "ANCHOR_hub_mr", joint: (kind: Spring(rest: 0.6372, stiffness: 67300.0, damping: 4630.0))),
+        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.6329, stiffness: 67300.0, damping: 4500.0))),
+        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.6326, stiffness: 67300.0, damping: 4500.0))),
+    ],
+    anti_roll: [
+        (left: "ANCHOR_susp_fl", right: "ANCHOR_susp_fr", stiffness_nm_rad: 31360.0),
+        (left: "ANCHOR_susp_ml", right: "ANCHOR_susp_mr", stiffness_nm_rad: 31360.0),
+        (left: "ANCHOR_susp_rl", right: "ANCHOR_susp_rr", stiffness_nm_rad: 31360.0),
+    ],
+    controller: Some((
+        steering: (max_rad: 0.6, rate_rad_s: 1.8, min_rad: 0.2, min_at_mps: 33.333, gain: 12.0, integral_gain: 40.0, max_torque_nm: 16000.0, caster_trail_m: 0.161, centred_torque_nm: 800.0,
+            ackermann_pct: 100.0, bump_steer_rad_per_m: 0.02, damper_nms_rad: 1070.0, trim_rad: 0.0),
+        brakes: (brake_torque_nm: 7920.0, handbrake_torque_nm: 12670.0),
+    )),
+    impact_break: Some((min_impulse_ns: 16000.0, radius_m: 2.37)),
+    drivetrain: Some((front_diff: "diff.open", rear_diff: "diff.open", centre_diff: "diff.open", driven: ["m", "r"], reaction: Chassis)),
+    aero: Some((cd_a_m2: 5.2, rolling: 0.012, air_density: 1.2)),
+    impact_boost: Some((contact_impulse_ns: 8000.0, delta_v_mps: 3.0, iterations: 4, ticks: 30,
+        lookahead_s: 0.3, min_speed_mps: 8.0, probe_half_extents: (1.08, 0.6, 3.93))),
+    alignment: Some((front: (toe_deg: 0.1, camber_deg: -0.5), rear: (toe_deg: 0.15, camber_deg: 0.0), caster_deg: 8.0, kpi_deg: 6.0)),
+    suspension: Some((
+        front: (progressive_per_m: 1.0, bump_low_ns_m: 14830.0, bump_high_ns_m: 7200.0, rebound_low_ns_m: 23300.0, rebound_high_ns_m: 12710.0, knee_mps: 0.15, bump_stop_at_m: 0.311, bump_stop_n_m2: 133333333.333333, droop_at_m: 0.109, droop_stop_n_m2: 133333333.333333),
+        rear: (progressive_per_m: 1.0, bump_low_ns_m: 5100.0, bump_high_ns_m: 2480.0, rebound_low_ns_m: 8010.0, rebound_high_ns_m: 4370.0, knee_mps: 0.15, bump_stop_at_m: 0.292, bump_stop_n_m2: 133333333.333333, droop_at_m: 0.128, droop_stop_n_m2: 133333333.333333),
+    )),
+    // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class
+    // centre-of-mass height and front weight share (tunable).
+    frame_com: Some((0.0158, 1.1328, -0.494)),
+    // Class band the tests check (tunable): 0-100 km/h time and top speed.
+    targets: Some((accel_to_kmh: 100.0, accel_s: (16.0, 28.0), top_kmh: (110.0, 125.0))),
+)

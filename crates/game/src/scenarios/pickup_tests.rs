@@ -183,8 +183,9 @@ pub struct PickupProbe {
     pub joint_error: Vec<f32>,
     /// Parts attached each tick.
     pub attached: Vec<u32>,
-    /// Each wheel each tick (fl, fr, rl, rr) (FATE-107).
-    pub wheels: Vec<[WheelSample; 4]>,
+    /// Each wheel each tick, in assembly order (FATE-107; any number of
+    /// wheels since FATE-109).
+    pub wheels: Vec<Vec<WheelSample>>,
     /// Frame roll each tick, rad (positive: right side down).
     pub roll: Vec<f32>,
     /// Frame pitch each tick, rad (positive: nose up).
@@ -228,18 +229,22 @@ fn record(
     q: Query<&vehicle::ControlState>,
 ) {
     let Some(entry) = v.0.first() else { return };
-    let mut w = [WheelSample::default(); 4];
-    for (i, s) in w.iter_mut().enumerate() {
-        let t = &entry.tires[i].telemetry;
-        *s = WheelSample {
-            contact: t.contact,
-            tan_alpha: t.tan_alpha,
-            fz: t.fz,
-            fy: t.fy,
-            lean: t.lean,
-            susp: entry.susp[i],
-        };
-    }
+    let w: Vec<WheelSample> = entry
+        .tires
+        .iter()
+        .zip(&entry.susp)
+        .map(|(tire, susp)| {
+            let t = &tire.telemetry;
+            WheelSample {
+                contact: t.contact,
+                tan_alpha: t.tan_alpha,
+                fz: t.fz,
+                fy: t.fy,
+                lean: t.lean,
+                susp: *susp,
+            }
+        })
+        .collect();
     probe.wheels.push(w);
     probe
         .steer

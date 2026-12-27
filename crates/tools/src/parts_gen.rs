@@ -568,6 +568,7 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         .filter(|p| p.extension().is_some_and(|x| x == "ron"))
         .collect();
     names.sort();
+    let mut fleet = Vec::new();
     for path in names {
         let text = std::fs::read_to_string(&path).map_err(|e| err(&path, e))?;
         let v = VehicleDef::parse(&text, &path.display().to_string()).map_err(|e| err(&path, e))?;
@@ -660,6 +661,14 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                     "| Brake / handbrake torque per wheel | {} / {} N·m |",
                     b.brake_torque_nm, b.handbrake_torque_nm
                 );
+                if st.trim_rad != 0.0 {
+                    let _ = writeln!(
+                        t,
+                        "| Steering trim (FATE-109) | {} rad ({:.4}°) |",
+                        st.trim_rad,
+                        st.trim_rad.to_degrees()
+                    );
+                }
             }
             if let Some(al) = &v.alignment {
                 let _ = writeln!(
@@ -707,6 +716,25 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                     t,
                     "| Differentials: front, rear, centre | `{}`, `{}`, `{}` |",
                     dt.front_diff, dt.rear_diff, dt.centre_diff
+                );
+                let _ = writeln!(
+                    t,
+                    "| Driven axles, drive reaction (FATE-109) | {}, {:?} |",
+                    driven_label(&dt.driven),
+                    dt.reaction
+                );
+            }
+            if let Some((x, y, z)) = v.frame_com {
+                let _ = writeln!(
+                    t,
+                    "| Frame centre of mass, vehicle space (FATE-109) | ({x}, {y}, {z}) m |"
+                );
+            }
+            if let Some(tg) = &v.targets {
+                let _ = writeln!(
+                    t,
+                    "| Class targets: 0-{} km/h, top speed (FATE-109) | {}–{} s, {}–{} km/h |",
+                    tg.accel_to_kmh, tg.accel_s.0, tg.accel_s.1, tg.top_kmh.0, tg.top_kmh.1
                 );
             }
             if let Some(a) = &v.aero {
@@ -775,6 +803,138 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
             path: format!("{GENERATED_DIR}/vehicle-{stem}.md"),
             contents: t,
         });
+        fleet.push(fleet_row(&stem, &v, &lib, mass));
     }
+    files.push(fleet_table(&fleet));
     Ok(files)
+}
+
+/// `f, r` for a driven-axle list; empty means every axle.
+fn driven_label(driven: &[String]) -> String {
+    if driven.is_empty() {
+        "all".into()
+    } else {
+        driven.join(", ")
+    }
+}
+
+/// One row of the fleet table (FATE-109).
+struct FleetRow {
+    stem: String,
+    class: String,
+    mass: f32,
+    kw: f32,
+    axles: usize,
+    wheels: usize,
+    driven: String,
+    reaction: String,
+    targets: Option<fate_sim::vehicle::TargetsDef>,
+    trim_rad: f32,
+}
+
+fn fleet_row(stem: &str, v: &VehicleDef, lib: &PartLibrary, mass: f32) -> FleetRow {
+    use fate_sim::vehicle::PartStats;
+    let kw = v
+        .mounts
+        .iter()
+        .filter_map(|m| lib.part(&m.part))
+        .find_map(|p| match &p.stats {
+            PartStats::Engine(e) => Some(e.rated_kw()),
+            _ => None,
+        })
+        .unwrap_or(0.0);
+    let wheel_anchors: Vec<&str> = v
+        .mounts
+        .iter()
+        .filter_map(|m| m.anchor.strip_prefix("ANCHOR_wheel_"))
+        .collect();
+    let mut axles: Vec<char> = wheel_anchors
+        .iter()
+        .filter_map(|a| a.chars().next())
+        .collect();
+    axles.sort_unstable();
+    axles.dedup();
+    FleetRow {
+        stem: stem.to_owned(),
+        class: format!("{:?}", v.class),
+        mass,
+        kw,
+        axles: axles.len(),
+        wheels: wheel_anchors.len(),
+        driven: v
+            .drivetrain
+            .as_ref()
+            .map_or("—".into(), |d| driven_label(&d.driven)),
+        reaction: v
+            .drivetrain
+            .as_ref()
+            .map_or("—".into(), |d| format!("{:?}", d.reaction)),
+        targets: v.targets.clone(),
+        trim_rad: v.controller.as_ref().map_or(0.0, |c| c.steering.trim_rad),
+    }
+}
+
+/// Every vehicle file side by side, with a power-to-weight chart (FATE-109).
+fn fleet_table(rows: &[FleetRow]) -> GeneratedFile {
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/vehicles/*.ron, data/parts/*.ron -->\n\n");
+    t.push_str("| Vehicle | Class | Mass (kg) | Engine (kW) | kW/t | Axles (wheels) | Driven | Drive reaction | Accel target | Top speed target | Trim (°) |\n");
+    t.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    for r in rows {
+        let (accel, top) = r.targets.as_ref().map_or(("—".into(), "—".into()), |tg| {
+            (
+                format!(
+                    "0-{} km/h in {}–{} s",
+                    tg.accel_to_kmh, tg.accel_s.0, tg.accel_s.1
+                ),
+                format!("{}–{} km/h", tg.top_kmh.0, tg.top_kmh.1),
+            )
+        });
+        // The fleet vehicles have sections on the page; the pickups do not.
+        let name = if r.targets.is_some() {
+            format!("[`{0}`](#{0})", r.stem)
+        } else {
+            format!("`{}`", r.stem)
+        };
+        let _ = writeln!(
+            t,
+            "| {name} | {} | {:.0} | {:.0} | {:.0} | {} ({}) | {} | {} | {accel} | {top} | {:.4} |",
+            r.class,
+            r.mass,
+            r.kw,
+            r.kw / (r.mass / 1000.0),
+            r.axles,
+            r.wheels,
+            r.driven,
+            r.reaction,
+            r.trim_rad.to_degrees(),
+        );
+    }
+    t.push_str(
+        "\n```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
+    );
+    t.push_str(
+        "  \"description\": \"Power to weight (kW per tonne) and mass of every vehicle\",\n",
+    );
+    t.push_str("  \"width\": \"container\",\n  \"height\": 280,\n  \"data\": {\"values\": [\n");
+    let n = rows.len();
+    for (i, r) in rows.iter().enumerate() {
+        let sep = if i + 1 < n { "," } else { "" };
+        let _ = writeln!(
+            t,
+            "    {{\"vehicle\": \"{}\", \"class\": \"{}\", \"kw_per_t\": {:.1}, \"tonnes\": {:.2}}}{sep}",
+            r.stem,
+            r.class,
+            r.kw / (r.mass / 1000.0),
+            r.mass / 1000.0
+        );
+    }
+    t.push_str("  ]},\n  \"mark\": {\"type\": \"bar\", \"tooltip\": true},\n  \"encoding\": {\n");
+    t.push_str("    \"y\": {\"field\": \"vehicle\", \"type\": \"nominal\", \"sort\": \"-x\", \"title\": null},\n");
+    t.push_str("    \"x\": {\"field\": \"kw_per_t\", \"type\": \"quantitative\", \"title\": \"Power to weight (kW/t)\"},\n");
+    t.push_str("    \"color\": {\"field\": \"class\", \"type\": \"nominal\", \"title\": \"Class\"}\n  }\n}\n```\n");
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/vehicle-fleet.md"),
+        contents: t,
+    }
 }

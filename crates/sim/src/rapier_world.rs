@@ -91,6 +91,9 @@ struct BodySlot {
     rb: r::RigidBodyHandle,
     mass: Option<f32>,
     inertia_scale: f32,
+    /// Centre-of-mass override, body-local (FATE-109).
+    #[serde(default)]
+    com: Option<Vec3>,
     /// Mass properties accumulated from the colliders' densities.
     base: r::MassProperties,
     colliders: Vec<u32>,
@@ -287,6 +290,9 @@ impl RapierWorld {
         }
         if slot.inertia_scale != 1.0 && slot.inertia_scale > 0.0 {
             mp.inv_principal_inertia /= slot.inertia_scale;
+        }
+        if let Some(c) = slot.com {
+            mp.local_com = c;
         }
         self.w.bodies[slot.rb].set_additional_mass_properties(mp, true);
     }
@@ -562,6 +568,7 @@ impl PhysicsWorld for RapierWorld {
             rb,
             mass: d.mass,
             inertia_scale: d.inertia_scale,
+            com: d.com,
             base: r::MassProperties::default(),
             colliders: Vec::new(),
             joints: Vec::new(),
