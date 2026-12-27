@@ -175,3 +175,69 @@ fn every_chunk_can_be_scavenged() {
         assert!(left >= 1, "{prop}: no charges");
     }
 }
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only")]
+fn a_pushed_chunk_is_scavenged_where_it_lies() {
+    use fate_core::InputFrame;
+    use fate_game::items::Inventory;
+    use fate_game::scavenge::{self, BUTTON_INTERACT, Player};
+    let (mut app, mut s) = settled();
+    scavenge::install(&mut app, Inventory::default());
+    // The lightest wreck chunk, pushed 12 m along +Z, clear of the others.
+    let (chunk_e, chunk, start) = {
+        let mut q = app
+            .world
+            .query::<(bevy_ecs::entity::Entity, &PropChunk, &SimBody)>();
+        let (e, _, b) = q
+            .iter(&app.world)
+            .filter(|(_, c, _)| c.prop == "prop.wreck_shell")
+            .min_by(|a, b| a.1.mass.total_cmp(&b.1.mass))
+            .expect("a wreck chunk");
+        let pos = app.world.resource::<Physics>().world.body_state(b.0).pos;
+        (e, b.0, pos)
+    };
+    let target = start + Vec3::new(0.0, 0.0, 12.0);
+    for t in 0..240u32 {
+        let p = app.world.resource::<Physics>().world.body_state(chunk);
+        let push = ((target - p.pos).z * 400.0 - p.lin_vel.z * 300.0).clamp(-3000.0, 3000.0);
+        app.world.resource_mut::<Physics>().world.apply_force_at(
+            chunk,
+            Vec3::new(0.0, 0.0, push),
+            p.pos,
+        );
+        step(&mut app, &mut s, 600 + t, 1);
+    }
+    let at = app.world.resource::<Physics>().world.body_state(chunk).pos;
+    assert!(
+        at.distance(start) > 9.0,
+        "the chunk did not move far: {at:?}"
+    );
+    // The player beside where it lies now, far from where it started.
+    let player = app
+        .world
+        .resource_mut::<Physics>()
+        .world
+        .add_body(&BodyDesc {
+            kind: BodyKind::Fixed,
+            pos: at + Vec3::new(0.0, 0.5, 1.5),
+            ..Default::default()
+        });
+    app.world.insert_resource(Player { body: player });
+    let hold = InputFrame {
+        buttons: BUTTON_INTERACT,
+        ..Default::default()
+    };
+    for _ in 0..240u32 {
+        app.world.insert_resource(CurrentInputs(vec![hold]));
+        app.step_ticks(1);
+    }
+    let used = app.world.get::<SalvageNode>(chunk_e).map_or(0, |n| n.used);
+    let grams: u32 = app.world.resource::<Inventory>().materials.values().sum();
+    eprintln!(
+        "pushed chunk: moved {:.1} m, its node used {used} times, scavenged {grams} g",
+        at.distance(start)
+    );
+    assert_eq!(used, 1, "the pushed chunk was not the one scavenged");
+    assert!(grams > 0, "nothing scavenged where the chunk lies");
+}
