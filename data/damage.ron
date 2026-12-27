@@ -1,0 +1,53 @@
+// Damage and part loss (FATE-31, spec 06b §10). Every number is tunable.
+// Source of truth for docs/specs/damage-model.md: run
+// `cargo run -p fate-tools -- docs-gen` after editing.
+(
+    version: 1,
+    // Damage per contact: per_ns · max(0, J − threshold_ns), J in N·s over
+    // one substep (spec 06b §10).
+    threshold_ns: 1500.0,
+    per_ns: 0.02,
+    // The part whose collider was hit takes the full damage. Every other
+    // attached part within spread_m of the contact (vehicle space) takes
+    // D · (1 − d / spread_m): a nose hit crushes what is at the nose.
+    spread_m: 2.0,
+    // A contact lower than the wheel centres is the underbody bottoming out
+    // (a landing): every tyre and suspension part also takes
+    // D · underbody_share, because the whole running gear took the load.
+    underbody_share: 1.0,
+    // Kinds that fall off at 0 health, when their mount joint is breakable.
+    // Every other kind stays on and stops working (spec 06b §10).
+    detach_at_zero: [Panel, Utility, WeaponMount],
+    // Wrecked: the frame at 0 health, or this many vital parts destroyed.
+    vital: [Engine, Transmission, Tire],
+    wreck_vital_count: 3,
+    // Phase 1: seconds from a wreck to the player's fresh vehicle at camp.
+    respawn_after_s: 3.0,
+    // Broken-off parts lie as debris this long, then turn into salvage.
+    debris_life_s: 20.0,
+    // Salvage is this share of the part's material bill.
+    salvage_fraction: 0.3,
+    // Material bill in grams per kilogram of part, by kind. A kind that is
+    // missing yields scrap steel only.
+    bills: {
+        Frame:        [("mat.scrap_steel", 1000.0)],
+        Panel:        [("mat.scrap_steel", 850.0), ("mat.glass", 100.0), ("mat.polymer", 50.0)],
+        Engine:       [("mat.scrap_steel", 900.0), ("mat.copper_wire", 60.0), ("mat.rubber", 40.0)],
+        Transmission: [("mat.scrap_steel", 950.0), ("mat.rubber", 50.0)],
+        Differential: [("mat.scrap_steel", 1000.0)],
+        Suspension:   [("mat.scrap_steel", 900.0), ("mat.rubber", 100.0)],
+        Tire:         [("mat.rubber", 700.0), ("mat.scrap_steel", 300.0)],
+        Wheel:        [("mat.scrap_steel", 1000.0)],
+        Brake:        [("mat.scrap_steel", 1000.0)],
+        Battery:      [("mat.scrap_steel", 400.0), ("mat.copper_wire", 300.0), ("mat.polymer", 300.0)],
+        CoreChip:     [("mat.copper_wire", 500.0), ("mat.polymer", 500.0)],
+        Cooling:      [("mat.scrap_steel", 600.0), ("mat.copper_wire", 400.0)],
+        Utility:      [("mat.scrap_steel", 900.0), ("mat.polymer", 100.0)],
+        WeaponMount:  [("mat.scrap_steel", 1000.0)],
+        Bed:          [("mat.scrap_steel", 1000.0)],
+    },
+    // Looping effects on a damaged engine (or cooling part), by the share of
+    // health left: steam below the first, smoke below the second, fire at 0.
+    steam_below: 0.6,
+    smoke_below: 0.3,
+)

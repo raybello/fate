@@ -39,7 +39,7 @@ pub struct LastShift {
     pub count: u32,
 }
 
-fn floating_origin(
+pub(crate) fn floating_origin(
     rule: Res<FloatingOrigin>,
     focus: Option<Res<Focus>>,
     mut origin: ResMut<WorldOrigin>,

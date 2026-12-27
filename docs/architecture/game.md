@@ -189,6 +189,31 @@ Weapon 2 actions. Missions read `PossessionEvents`. The rules, the targeting
 formula, the state diagram and the differences from Plane are in
 [Possession](../specs/possession.md).
 
+## Damage and part loss (FATE-31)
+
+`fate_game::damage::install(app)` switches the damage model on for a scene,
+after `vehicle::install`. Its systems run in the `DamagePost` set, inside
+`FixedPostUpdate` and before the floating-origin shift, in this order:
+
+1. `apply_damage` turns the frame and bed contacts over 1,500 N·s into part
+   damage (the hit part, the parts within 2 m, and the running gear on an
+   underbody hit). It records dents, writes `PartDamaged` and `Sparks`, and
+   detaches panels at 0 health through `vehicle::detach_part`, the same
+   path joint breaks take.
+2. `part_effects` sets each vehicle's `PartEffects`: a dead engine, a stuck
+   gearbox, or a battery with no ability energy. `step_drivetrain` reads
+   them, and the tyre is punctured in `apply_damage`. It also starts and stops the
+   looping steam, smoke and fire effects.
+3. `check_wrecks` adds `Wrecked` and writes `VehicleWrecked`.
+4. `age_debris` sends `PartBroken` for new debris. After 20 s it turns the
+   debris into salvage `Pickup`s.
+5. `respawn_wrecked` (with a `WreckRespawn`) gives the player a fresh
+   vehicle at camp.
+
+With damage installed, `vehicle::impact_breakage` (the FATE-23 rule) does
+nothing. Formulas, worked examples and tables are in
+[Damage model](../specs/damage-model.md).
+
 ## Sound events (FATE-39)
 
 `fate_game::sound::install` adds one system after the physics step. It turns

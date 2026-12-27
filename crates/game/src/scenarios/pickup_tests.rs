@@ -87,6 +87,8 @@ pub enum PickupTestKind {
     Jump,
     /// `test.pickup.crash`.
     Crash,
+    /// `test.pickup.drop30`: dropped 30 m onto rock (FATE-31).
+    Drop30,
     /// `test.tire.skidpad`.
     Skidpad,
     /// `test.tire.braking`.
@@ -481,6 +483,7 @@ impl PickupTest {
         }
         let at = match self.0 {
             PickupTestKind::Jump => Isometry::from_pos(Vec3::new(0.0, 2.0, 0.0)),
+            PickupTestKind::Drop30 => Isometry::from_pos(Vec3::new(0.0, 30.0, 0.0)),
             // On the 20° slope: its top surface passes through the origin.
             PickupTestKind::Parked => Isometry {
                 pos: TILT_20 * Vec3::new(0.0, 0.02, 0.0),
@@ -555,6 +558,15 @@ impl PickupTest {
             PickupTestKind::Bumps30 | PickupTestKind::Bumps60 | PickupTestKind::Bumps90 => {
                 bump_course(app);
             }
+            PickupTestKind::Drop30 => {
+                let _ = fixed_box(
+                    app,
+                    Vec3::new(30.0, 0.5, 30.0),
+                    Vec3::new(0.0, -0.5, 0.0),
+                    Quat::IDENTITY,
+                    Surface::Rock,
+                );
+            }
             _ => {
                 let _ = fixed_box(
                     app,
@@ -573,6 +585,10 @@ impl PickupTest {
                 Quat::IDENTITY,
                 Surface::Asphalt,
             );
+        }
+        // The damage model (FATE-31) runs where it is under test.
+        if matches!(self.0, PickupTestKind::Crash | PickupTestKind::Drop30) {
+            crate::damage::install(app);
         }
         self.spawn(app, lib, def);
         app.world.insert_resource(SpeedGovernor(self.0));
@@ -594,6 +610,7 @@ impl Scenario for PickupTest {
             PickupTestKind::Straight => "test.pickup.straight",
             PickupTestKind::Slalom => "test.pickup.slalom",
             PickupTestKind::Jump => "test.pickup.jump",
+            PickupTestKind::Drop30 => "test.pickup.drop30",
             PickupTestKind::Crash => "test.pickup.crash",
             PickupTestKind::Skidpad => "test.tire.skidpad",
             PickupTestKind::Braking => "test.tire.braking",
@@ -614,6 +631,7 @@ impl Scenario for PickupTest {
                 "art pickup: slalom at about 50 km/h, a gate every 30 m (06b §2)"
             }
             PickupTestKind::Jump => "art pickup: dropped from 2 m, settles (06b §2)",
+            PickupTestKind::Drop30 => "art pickup: dropped 30 m onto rock, wrecked (06b §10)",
             PickupTestKind::Crash => {
                 "art pickup: into a wall at 80 km/h, panels break off (06b §2)"
             }
@@ -648,6 +666,7 @@ impl Scenario for PickupTest {
             PickupTestKind::Straight => 2400,
             PickupTestKind::Slalom => 1800,
             PickupTestKind::Jump => 300,
+            PickupTestKind::Drop30 => 300,
             PickupTestKind::Crash => 1200,
             PickupTestKind::Skidpad => 3600,
             PickupTestKind::Braking => 1200,
@@ -727,7 +746,7 @@ impl Scenario for PickupTest {
                     }
                 }
             }
-            PickupTestKind::Jump => InputFrame::default(),
+            PickupTestKind::Jump | PickupTestKind::Drop30 => InputFrame::default(),
             PickupTestKind::Parked => InputFrame {
                 brake: 255,
                 ..Default::default()

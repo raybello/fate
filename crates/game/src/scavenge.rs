@@ -458,7 +458,7 @@ fn scavenge_post(
 /// Half-size of a pickup's visible box, m.
 const PICKUP_HALF: f32 = 0.25;
 
-fn spawn_pickup_at(
+pub(crate) fn spawn_pickup_at(
     world: &mut dyn PhysicsWorld,
     commands: &mut Commands,
     material: &str,

@@ -1,0 +1,308 @@
+//! FATE-31 acceptance (spec 06b §10): damage from contact impulses, part
+//! loss, debris turning into salvage, wrecks and the events they send.
+
+use bevy_ecs::message::Messages;
+use fate_core::audio::{AudioEvent, AudioEventKind};
+use fate_core::vfx::{VfxEvent, VfxKind};
+use fate_core::{App, CurrentInputs, Tick};
+use fate_game::damage::{self, PartBroken, PartDamaged, VehicleWrecked, WreckCause, Wrecked};
+use fate_game::scavenge::{Pickup, PickupContents};
+use fate_game::scenarios::{PickupTest, PickupTestKind, Scenario};
+use fate_game::vehicle::{DebrisOf, DriverInput, PartHealth, Vehicles};
+use fate_sim::vehicle::PartKind;
+
+fn build(kind: PickupTestKind) -> (App, PickupTest) {
+    let mut s = PickupTest(kind);
+    let mut app = App::new();
+    s.build(&mut app, 1);
+    (app, s)
+}
+
+fn step(app: &mut App, s: &mut PickupTest, from: u32, to: u32) {
+    for t in from..to {
+        app.world.insert_resource(CurrentInputs(s.inputs(Tick(t))));
+        app.step_ticks(1);
+    }
+}
+
+fn drain<M: bevy_ecs::message::Message>(app: &mut App) -> Vec<M> {
+    app.world.resource_mut::<Messages<M>>().drain().collect()
+}
+
+fn health(app: &App, kind: PartKind) -> Vec<(bool, f32)> {
+    let v = &app.world.resource::<Vehicles>().0[0];
+    v.assembly
+        .parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.kind == kind)
+        .map(|(i, p)| {
+            let h = app
+                .world
+                .get::<PartHealth>(v.parts[i])
+                .map_or(0.0, |h| h.current);
+            (p.attached, h)
+        })
+        .collect()
+}
+
+fn part_id_off(app: &App, id: &str) -> usize {
+    let v = &app.world.resource::<Vehicles>().0[0];
+    v.assembly
+        .parts
+        .iter()
+        .filter(|p| p.part_id == id && !p.attached)
+        .count()
+}
+
+/// 80 km/h into a wall: the hood and a fender break off, the frame
+/// survives, the vehicle is not wrecked, and the events fire.
+#[test]
+fn crash_breaks_the_hood_and_a_fender_and_the_frame_survives() {
+    let (mut app, mut s) = build(PickupTestKind::Crash);
+    let n = s.default_ticks();
+    step(&mut app, &mut s, 0, n);
+    let frame = health(&app, PartKind::Frame)[0];
+    let engine = health(&app, PartKind::Engine)[0];
+    eprintln!(
+        "crash: frame {:.0}, engine {:.0}, hood off {}, fenders off {}, tyres {:?}",
+        frame.1,
+        engine.1,
+        part_id_off(&app, "panel.pickup_hood"),
+        part_id_off(&app, "panel.pickup_fender"),
+        health(&app, PartKind::Tire)
+    );
+    assert_eq!(
+        part_id_off(&app, "panel.pickup_hood"),
+        1,
+        "the hood stayed on"
+    );
+    assert!(
+        part_id_off(&app, "panel.pickup_fender") >= 1,
+        "no fender came off"
+    );
+    assert!(frame.0 && frame.1 > 0.5 * 4000.0, "frame {frame:?}");
+    assert!(engine.0 && engine.1 > 0.0, "engine {engine:?}");
+    let v = app.world.resource::<Vehicles>().0[0].entity;
+    assert!(
+        app.world.get::<Wrecked>(v).is_none(),
+        "wrecked by an 80 km/h crash"
+    );
+
+    let damaged = drain::<PartDamaged>(&mut app);
+    let broken = drain::<PartBroken>(&mut app);
+    let vfx = drain::<VfxEvent>(&mut app);
+    let audio = drain::<AudioEvent>(&mut app);
+    let count = |k: VfxKind| vfx.iter().filter(|e| e.kind == k).count();
+    eprintln!(
+        "events: {} damaged, {} broken ({} detached), sparks {}, part breaks {}, fire {}, audio part breaks {}",
+        damaged.len(),
+        broken.len(),
+        broken.iter().filter(|b| b.detached).count(),
+        count(VfxKind::Sparks),
+        count(VfxKind::PartBreak),
+        count(VfxKind::Fire),
+        audio
+            .iter()
+            .filter(|a| a.kind == AudioEventKind::PartBreak)
+            .count()
+    );
+    assert!(damaged.iter().any(|d| d.kind == PartKind::Frame));
+    assert!(broken.iter().filter(|b| b.detached).count() >= 2);
+    assert!(count(VfxKind::Sparks) >= 1);
+    assert!(count(VfxKind::PartBreak) >= 2);
+    assert!(
+        audio
+            .iter()
+            .filter(|a| a.kind == AudioEventKind::PartBreak)
+            .count()
+            >= 2
+    );
+    assert!(vfx.iter().all(|e| (0.0..=1.0).contains(&e.intensity)));
+}
+
+/// A 30 m drop onto rock wrecks the vehicle: the landing destroys the tyres.
+#[test]
+fn a_30_m_drop_onto_rock_wrecks_the_vehicle() {
+    let (mut app, mut s) = build(PickupTestKind::Drop30);
+    let n = s.default_ticks();
+    step(&mut app, &mut s, 0, n);
+    let v = &app.world.resource::<Vehicles>().0[0];
+    let e = v.entity;
+    let punctured = v.tires.iter().filter(|t| t.state.punctured).count();
+    let w = app.world.get::<Wrecked>(e).copied();
+    eprintln!(
+        "drop30: {w:?}, punctured {punctured}, tyres {:?}",
+        health(&app, PartKind::Tire)
+    );
+    let w = w.expect("not wrecked");
+    assert!(matches!(w.cause, WreckCause::Vital(n) if n >= 3), "{w:?}");
+    assert_eq!(punctured, 4);
+    let wrecks = drain::<VehicleWrecked>(&mut app);
+    assert_eq!(wrecks.len(), 1);
+    let vfx = drain::<VfxEvent>(&mut app);
+    assert!(vfx.iter().any(|e| e.kind == VfxKind::Explosion));
+    assert!(
+        vfx.iter()
+            .any(|e| e.kind == VfxKind::Wreck && e.attach.is_some())
+    );
+}
+
+/// Debris lies for exactly 20 s, then turns into salvage worth 30 % of the
+/// part's material bill.
+#[test]
+fn debris_turns_into_salvage_after_20_s() {
+    let (mut app, mut s) = build(PickupTestKind::Crash);
+    // Drive until the first part comes off.
+    let mut t = 0;
+    let off = loop {
+        step(&mut app, &mut s, t, t + 1);
+        t += 1;
+        let b = drain::<PartBroken>(&mut app);
+        if let Some(b) = b.into_iter().find(|b| b.detached) {
+            break b;
+        }
+        assert!(t < 1200, "nothing came off");
+    };
+    let life = (damage::DamageRules::builtin().debris_life_s * 60.0) as u32;
+    step(&mut app, &mut s, t, t + life - 1);
+    assert!(
+        app.world.get::<DebrisOf>(off.part).is_some(),
+        "gone before 20 s"
+    );
+    step(&mut app, &mut s, t + life - 1, t + life + 1);
+    assert!(
+        app.world.get_entity(off.part).is_err(),
+        "still debris after 20 s"
+    );
+    let mut q = app.world.query::<&Pickup>();
+    let steel: u32 = q
+        .iter(&app.world)
+        .filter_map(|p| match &p.contents {
+            PickupContents::Material { id, grams } if id == "mat.scrap_steel" => Some(*grams),
+            _ => None,
+        })
+        .sum();
+    eprintln!(
+        "salvage: {steel} g of scrap steel from the first {:?}",
+        off.kind
+    );
+    // A 25 kg panel: 25 × 850 g/kg × 30 %.
+    assert!(steel >= 6375, "{steel} g");
+}
+
+/// A destroyed engine gives no torque; a destroyed gearbox holds its gear.
+#[test]
+fn a_dead_engine_and_a_stuck_gearbox_stop_working() {
+    let (mut app, mut s) = build(PickupTestKind::Accel);
+    damage::install(&mut app);
+    // Three seconds at full throttle, then the gearbox dies.
+    step(&mut app, &mut s, 0, 210);
+    let set = |app: &mut App, kind: PartKind| {
+        let v = &app.world.resource::<Vehicles>().0[0];
+        let i = v
+            .assembly
+            .parts
+            .iter()
+            .position(|p| p.kind == kind)
+            .unwrap();
+        let e = v.parts[i];
+        app.world.get_mut::<PartHealth>(e).unwrap().current = 0.0;
+    };
+    set(&mut app, PartKind::Transmission);
+    step(&mut app, &mut s, 210, 211);
+    let gear = |app: &App| app.world.resource::<Vehicles>().0[0].drive_telemetry.gear;
+    let g0 = gear(&app);
+    step(&mut app, &mut s, 211, 1200);
+    assert!(app.world.resource::<Vehicles>().0[0].effects.gear_stuck);
+    assert_eq!(gear(&app), g0, "the stuck gearbox shifted");
+    // Then the engine: no wheel torque at full throttle.
+    set(&mut app, PartKind::Engine);
+    step(&mut app, &mut s, 1200, 1260);
+    let v = &app.world.resource::<Vehicles>().0[0];
+    assert!(v.effects.engine_dead);
+    let torque: f32 = v.wheel_torque.iter().map(|t| t.max(0.0)).sum();
+    assert!(torque < 1.0, "a dead engine drives {torque} N·m");
+    let vfx = drain::<VfxEvent>(&mut app);
+    assert!(
+        vfx.iter()
+            .any(|e| e.kind == VfxKind::Fire && e.attach.is_some())
+    );
+}
+
+/// Phase 1: the player's wrecked vehicle is replaced at camp after 3 s.
+#[test]
+fn a_wreck_respawns_the_player_at_camp() {
+    let (mut app, mut s) = build(PickupTestKind::Drop30);
+    app.world.insert_resource(damage::WreckRespawn {
+        camp: fate_sim::Isometry::from_pos(fate_core::Vec3::new(10.0, 0.05, 0.0)),
+        vehicle: "vehicle.pickup_4x4_art".into(),
+    });
+    step(&mut app, &mut s, 0, 400);
+    let vs = &app.world.resource::<Vehicles>().0;
+    assert_eq!(vs.len(), 2, "no fresh vehicle");
+    let (wreck, fresh) = (vs[0].entity, vs[1].entity);
+    assert!(app.world.get::<DriverInput>(wreck).is_none());
+    assert!(app.world.get::<DriverInput>(fresh).is_some());
+    assert!(app.world.get::<Wrecked>(wreck).is_some_and(|w| w.respawned));
+}
+
+/// The damage systems cost at most 0.05 ms per vehicle per tick (release):
+/// 30 art pickups, each with a hard frame contact every tick.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn damage_costs_under_50_us_per_vehicle_per_tick() {
+    use fate_game::physics::{self, Physics};
+    use fate_sim::{Isometry, PhysicsEvent, PhysicsWorld};
+    let mut app = App::new();
+    physics::install(&mut app);
+    fate_game::vehicle::install(&mut app);
+    damage::install(&mut app);
+    let def = fate_game::content::vehicle("vehicle.pickup_4x4_art").unwrap();
+    let lib = fate_game::garage::library();
+    for k in 0..30 {
+        let at = Isometry::from_pos(fate_core::Vec3::new(
+            (k % 6) as f32 * 6.0,
+            0.5,
+            (k / 6) as f32 * 8.0,
+        ));
+        fate_game::vehicle::spawn_vehicle(&mut app, &def, lib, at).unwrap();
+    }
+    app.step_ticks(1);
+    let contacts: Vec<PhysicsEvent> = {
+        let p = app.world.resource::<Physics>();
+        app.world
+            .resource::<Vehicles>()
+            .0
+            .iter()
+            .map(|v| {
+                let f = v
+                    .assembly
+                    .parts
+                    .iter()
+                    .find(|p| p.kind == PartKind::Frame)
+                    .unwrap();
+                PhysicsEvent::Contact {
+                    a: f.colliders[0],
+                    b: f.colliders[0],
+                    impulse: 1_600.0,
+                    point: p.world.body_state(f.body).pos,
+                }
+            })
+            .collect()
+    };
+    app.world.resource_mut::<Physics>().events = contacts;
+    let mut sched = damage::timing_schedule();
+    sched.run(&mut app.world);
+    let runs = 300;
+    let t0 = std::time::Instant::now();
+    for _ in 0..runs {
+        sched.run(&mut app.world);
+    }
+    let per = t0.elapsed().as_secs_f64() * 1e3 / (runs as f64 * 30.0);
+    eprintln!(
+        "damage: {:.4} ms per vehicle per tick (30 vehicles, a contact each)",
+        per
+    );
+    assert!(per <= 0.05, "{per} ms per vehicle per tick");
+}

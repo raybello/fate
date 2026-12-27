@@ -58,6 +58,18 @@ pub struct PartSlot {
 #[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct DebrisOf(pub Entity);
 
+/// What destroyed parts have stopped (FATE-31, spec 06b §10). The damage
+/// model ([`crate::damage`]) sets these; the drivetrain reads them.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PartEffects {
+    /// The engine is destroyed: no torque.
+    pub engine_dead: bool,
+    /// The transmission is destroyed: stuck in its current gear.
+    pub gear_stuck: bool,
+    /// The battery is destroyed: no ability energy.
+    pub no_ability_energy: bool,
+}
+
 /// `InputFrame::buttons` bit for the handbrake.
 pub const BUTTON_HANDBRAKE: u32 = 1 << 0;
 /// `InputFrame::buttons` bit: shift up (manual gearbox).
@@ -289,6 +301,8 @@ pub struct VehicleEntry {
     pub ride_compression: Vec<f32>,
     /// Cargo in the bed (FATE-32), when the vehicle has a cargo area.
     pub cargo: Option<crate::cargo::VehicleCargo>,
+    /// What destroyed parts have stopped (FATE-31).
+    pub effects: PartEffects,
 }
 
 /// Assembles `def` at `at` into the app's physics world and spawns its entities.
@@ -418,6 +432,7 @@ pub fn spawn_vehicle_in(
         weapon_mounts: def.weapon_mounts.clone(),
         ride_compression,
         cargo,
+        effects: PartEffects::default(),
     });
     Ok(v)
 }
@@ -425,8 +440,18 @@ pub fn spawn_vehicle_in(
 /// After the physics step: a hard contact on a frame or bed collider breaks
 /// off the panels mounted near the contact point (see `ImpactBreakDef`).
 /// Their joints are removed, so [`detach_broken_parts`] picks them up.
-pub fn impact_breakage(mut p: ResMut<Physics>, vehicles: Option<Res<Vehicles>>) {
+///
+/// It stands down when the damage model is installed ([`crate::damage`]),
+/// which breaks panels by their health instead.
+pub fn impact_breakage(
+    mut p: ResMut<Physics>,
+    vehicles: Option<Res<Vehicles>>,
+    damage: Option<Res<crate::damage::DamageRules>>,
+) {
     let Some(vehicles) = vehicles else { return };
+    if damage.is_some() {
+        return;
+    }
     let hits: Vec<(
         fate_sim::ColliderHandle,
         fate_sim::ColliderHandle,
@@ -648,26 +673,43 @@ pub fn detach_broken_parts(
             else {
                 continue;
             };
-            let Ok(d) = vehicle::detach(&mut p.world, &mut entry.assembly, idx) else {
-                continue;
-            };
-            for (i, body) in std::iter::once((d.part, d.body)).chain(d.carried) {
-                let e = entry.parts[i];
-                if let Ok((mut sb, mut shapes)) = q.get_mut(e) {
-                    sb.0 = body;
-                    let pt = &entry.assembly.parts[i];
-                    if shapes.shapes.is_empty() {
-                        // Hidden parts become visible once they break off.
-                        shapes.shapes = pt.shapes.clone();
-                    }
-                }
-                commands
-                    .entity(e)
-                    .remove::<PartOf>()
-                    .insert(DebrisOf(entry.entity));
-            }
+            detach_part(&mut commands, &mut p.world, entry, idx, &mut q);
         }
     }
+}
+
+/// Detaches part `idx` (and the parts mounted on it) from `entry` as debris:
+/// repoints each part entity at its debris body and swaps [`PartOf`] for
+/// [`DebrisOf`]. Returns the part indices that came off, or none if the part
+/// could not be detached.
+pub fn detach_part(
+    commands: &mut Commands,
+    world: &mut fate_sim::RapierWorld,
+    entry: &mut VehicleEntry,
+    idx: usize,
+    q: &mut Query<(&mut SimBody, &mut BodyShapes)>,
+) -> Vec<usize> {
+    let Ok(d) = vehicle::detach(world, &mut entry.assembly, idx) else {
+        return Vec::new();
+    };
+    let mut off = Vec::new();
+    for (i, body) in std::iter::once((d.part, d.body)).chain(d.carried) {
+        let e = entry.parts[i];
+        if let Ok((mut sb, mut shapes)) = q.get_mut(e) {
+            sb.0 = body;
+            let pt = &entry.assembly.parts[i];
+            if shapes.shapes.is_empty() {
+                // Hidden parts become visible once they break off.
+                shapes.shapes = pt.shapes.clone();
+            }
+        }
+        commands
+            .entity(e)
+            .remove::<PartOf>()
+            .insert(DebrisOf(entry.entity));
+        off.push(i);
+    }
+    off
 }
 
 /// The drivetrain from the mounted engine, gearbox and power cell and the
@@ -731,13 +773,20 @@ fn step_drivetrain(
             omegas[i] = -s.ang_vel.dot(s.rot * Vec3::X);
         }
     }
+    let fx = entry.effects;
     if let Some((def, dt_state)) = &mut entry.drivetrain {
+        // A stuck gearbox holds its gear: manual, no shifts, and reverse
+        // only if it is already in reverse.
         let input = DriveInput {
-            throttle: c.throttle,
-            reverse: c.reverse,
-            manual: c.manual,
-            shift_up: c.shift_up,
-            shift_down: c.shift_down,
+            throttle: if fx.engine_dead { 0.0 } else { c.throttle },
+            reverse: if fx.gear_stuck {
+                dt_state.gear < 0
+            } else {
+                c.reverse
+            },
+            manual: c.manual || fx.gear_stuck,
+            shift_up: c.shift_up && !fx.gear_stuck,
+            shift_down: c.shift_down && !fx.gear_stuck,
             low_range: c.low_range,
         };
         entry.wheel_torque = dt_state.step(def, dt, &omegas, &input);
