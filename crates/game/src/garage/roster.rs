@@ -495,9 +495,7 @@ pub fn grant_stock(
 pub fn run_loadout(g: &Garage, rules: &GarageRules, s: Selected) -> Option<Loadout> {
     match s {
         Selected::Owned(id) => g.get(id).map(|v| v.loadout.clone()),
-        Selected::Loaner => crate::content::vehicle(&rules.loaner.vehicle)
-            .ok()
-            .map(|b| Loadout::stock(&b, None)),
+        Selected::Loaner => rules.loaner.loadout(super::library()).ok(),
     }
 }
 

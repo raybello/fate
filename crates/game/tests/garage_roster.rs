@@ -472,7 +472,7 @@ fn selection_takes_exactly_one_ready_vehicle_and_locks_it() {
     let r = op(&mut g, &mut inv, &lib, GarageOp::Select(Choice::Loaner)).expect("loaner");
     assert_eq!(r, Receipt::Selected(Selected::Loaner));
     let l = roster::run_loadout(&g, rules(), Selected::Loaner).unwrap();
-    assert_eq!(l, stock(&rules().loaner.vehicle));
+    assert_eq!(l, rules().loaner.loadout(&lib).unwrap());
     assert!(
         l.fitted
             .values()
@@ -614,4 +614,90 @@ fn a_granted_vehicle_has_every_stock_part_as_a_numbered_item() {
         assert_eq!(i.rarity, Rarity::Common);
         assert_ne!(i.flags & item_flags::EQUIPPED, 0);
     }
+}
+
+#[test]
+fn the_loaner_is_scrap_worn_lower_tier_and_unarmed() {
+    let lib = lib();
+    let r = &rules().loaner;
+    let l = r.loadout(&lib).expect("loaner");
+    let file = base(&r.vehicle);
+    // No weapons: the file's bed mount weapon is gone, every mount empty.
+    for m in &file.weapon_mounts {
+        assert!(l.part_at(&m.anchor).is_none(), "{} armed", m.label);
+    }
+    assert!(l.fitted.values().all(|i| {
+        lib.part(&i.archetype)
+            .is_some_and(|p| p.kind != PartKind::WeaponMount)
+    }));
+    // Lower-tier swaps.
+    for (a, p) in &r.parts {
+        assert_eq!(l.part_at(a), Some(p.as_str()), "{a}");
+    }
+    // Worn: every part inside the range, and not all the same.
+    let (lo, hi) = r.condition;
+    for (a, i) in &l.fitted {
+        assert!((lo..=hi).contains(&i.health), "{a}: {}", i.health);
+        assert_eq!(i.rarity, Rarity::Common);
+        assert!(i.perks.is_empty());
+    }
+    let mut hs: Vec<u32> = l
+        .fitted
+        .values()
+        .map(|i| (i.health * 1000.0) as u32)
+        .collect();
+    hs.sort_unstable();
+    hs.dedup();
+    assert!(hs.len() > 5, "conditions vary by part");
+    // The same every time.
+    assert_eq!(l, r.loadout(&lib).unwrap());
+    // A visible finish.
+    assert!(r.look.amount > 0.3);
+}
+
+#[test]
+fn a_spawned_loaner_carries_its_wear_and_finish() {
+    use fate_game::garage::{self, Finish};
+    use fate_game::vehicle::PartHealth;
+    let mut app = world();
+    let l = rules().loaner.loadout(garage::library()).unwrap();
+    let e = garage::spawn_loadout(
+        &mut app.world,
+        &l,
+        Selected::Loaner,
+        Isometry::from_pos(Vec3::new(0.0, 0.05, 0.0)),
+    )
+    .expect("spawns");
+    assert_eq!(app.world.get::<Finish>(e), Some(&rules().loaner.look));
+    let parts: Vec<(String, bevy_ecs::entity::Entity)> = {
+        let entry = &app.world.resource::<Vehicles>().0[0];
+        entry
+            .assembly
+            .parts
+            .iter()
+            .zip(&entry.parts)
+            .filter_map(|(p, pe)| Some((p.anchor.clone()?, *pe)))
+            .collect()
+    };
+    let (lo, hi) = rules().loaner.condition;
+    let mut checked = 0;
+    for (a, pe) in &parts {
+        let h = app.world.get::<PartHealth>(*pe).unwrap();
+        let frac = h.current / h.max;
+        assert!(frac >= lo - 1e-4 && frac <= hi + 1e-4, "{a}: {frac}");
+        assert!((frac - l.fitted[a].health).abs() < 1e-4);
+        checked += 1;
+    }
+    assert_eq!(checked, l.fitted.len());
+    // A garage vehicle gets its id instead.
+    let (g, _, v) = one("vehicle.sedan");
+    let e = garage::spawn_loadout(
+        &mut app.world,
+        &g.get(v).unwrap().loadout,
+        Selected::Owned(v),
+        Isometry::from_pos(Vec3::new(8.0, 0.05, 0.0)),
+    )
+    .unwrap();
+    assert_eq!(app.world.get::<GarageId>(e), Some(&GarageId(v)));
+    assert!(app.world.get::<Finish>(e).is_none());
 }

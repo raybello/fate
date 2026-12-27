@@ -21,7 +21,7 @@
 pub mod fitting;
 pub mod roster;
 
-pub use fitting::{FitError, GarageRules, Loadout, validate_fit};
+pub use fitting::{Finish, FitError, GarageRules, Loadout, validate_fit};
 pub use roster::{
     Choice, Garage, GarageError, GarageId, GarageOp, GarageStore, GarageVehicle, Receipt, Selected,
     SoloGarage, VehicleState,
@@ -510,6 +510,62 @@ pub fn rebuild(
         }
     }
     Ok((new_entity, rebuild_ms))
+}
+
+/// Spawns a vehicle from `loadout` at `at` (FATE-98): its parts as fitted
+/// items ([`Fitted`]), each part's health from its item's condition, and
+/// `selected` marking it ([`GarageId`] for a garage vehicle, the loaner's
+/// [`Finish`] for the loaner). Returns the entity; it is the last entry in
+/// [`Vehicles`].
+pub fn spawn_loadout(
+    world: &mut World,
+    loadout: &Loadout,
+    selected: Selected,
+    at: Isometry,
+) -> Result<Entity, CraftError> {
+    let base =
+        content::vehicle(&loadout.vehicle).map_err(|e| CraftError::Unknown(e.to_string()))?;
+    let def = loadout.def(&base);
+    let e = crate::vehicle::spawn_vehicle_in(world, &def, library(), at)
+        .map_err(|e| CraftError::Incompatible(e.to_string()))?;
+    world
+        .entity_mut(e)
+        .insert((Assembled(def), Fitted(loadout.fitted.clone())));
+    match selected {
+        Selected::Owned(id) => {
+            world.entity_mut(e).insert(GarageId(id));
+        }
+        Selected::Loaner => {
+            world
+                .entity_mut(e)
+                .insert(GarageRules::builtin().loaner.look);
+        }
+    }
+    // Each part's health from its item.
+    let v = world.resource::<Vehicles>().0.len() - 1;
+    let parts: Vec<(usize, Entity, f32)> = {
+        let entry = &world.resource::<Vehicles>().0[v];
+        entry
+            .assembly
+            .parts
+            .iter()
+            .zip(&entry.parts)
+            .enumerate()
+            .filter_map(|(i, (p, pe))| {
+                let item = loadout.fitted.get(p.anchor.as_ref()?)?;
+                Some((i, *pe, item.health.clamp(0.0, 1.0)))
+            })
+            .collect()
+    };
+    for (i, pe, frac) in parts {
+        if let Some(mut h) = world.get_mut::<PartHealth>(pe) {
+            h.current = h.max * frac;
+        }
+        let mut vs = world.resource_mut::<Vehicles>();
+        let p = &mut vs.0[v].assembly.parts[i];
+        p.health = p.max_health * frac;
+    }
+    Ok(e)
 }
 
 /// Repairs the part mounted at `anchor` on vehicle `v` to full health,

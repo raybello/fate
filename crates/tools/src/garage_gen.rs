@@ -82,7 +82,28 @@ fn render_rules(r: &GarageRules) -> GeneratedFile {
         ("Longest name", format!("{} characters", r.name_max_chars)),
         (
             "Loaner",
-            format!("{} (`{}`)", r.loaner.name, r.loaner.vehicle),
+            format!(
+                "{} (`{}`): {}; every part at {:.0}–{:.0} % condition; no weapons; scrap finish (tint {:?}, {:.0} % mix, roughness ≥ {})",
+                r.loaner.name,
+                r.loaner.vehicle,
+                if r.loaner.parts.is_empty() {
+                    "stock parts".to_string()
+                } else {
+                    let mut swaps: Vec<String> = r
+                        .loaner
+                        .parts
+                        .iter()
+                        .map(|(_, p)| format!("`{p}`"))
+                        .collect();
+                    swaps.dedup();
+                    format!("{} in place of the file's", swaps.join(", "))
+                },
+                r.loaner.condition.0 * 100.0,
+                r.loaner.condition.1 * 100.0,
+                r.loaner.look.tint,
+                r.loaner.look.amount * 100.0,
+                r.loaner.look.roughness,
+            ),
         ),
     ];
     for (k, v) in rows {
