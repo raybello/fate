@@ -11,7 +11,8 @@
 # the client with --playtest (scene, play mode and title menu from
 # data/playtest.ron; saves in the per-user data folder). The client embeds
 # its data; the vehicle models ship beside it in assets/ (FATE-119), in
-# Contents/Resources on macOS.
+# Contents/Resources on macOS. assets/CREDITS.md ships as CREDITS.md next to
+# README.txt, so the CC-BY attribution travels with every download.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -71,8 +72,9 @@ EOF
 EOF
   readme > "$stage/README.txt"
   echo "Unsigned for now: the first time, right-click Fate.app and choose Open." >> "$stage/README.txt"
+  cp assets/CREDITS.md "$stage/CREDITS.md"
   (cd "$stage" && ditto -c -k --keepParent Fate.app "$out/$name-macos.zip" \
-    && zip -q "$out/$name-macos.zip" README.txt)
+    && zip -q "$out/$name-macos.zip" README.txt CREDITS.md)
   lipo -info "$app/Contents/MacOS/fate-client-native"
   ;;
 windows)
@@ -83,6 +85,7 @@ windows)
   printf '@echo off\r\nstart "" "%%~dp0fate-client-native.exe" --playtest %%*\r\n' > "$d/Play Fate.bat"
   readme | sed 's/$/\r/' > "$d/README.txt"
   printf 'Double-click "Play Fate.bat". If SmartScreen warns, choose More info, then Run anyway.\r\n' >> "$d/README.txt"
+  sed 's/\r*$/\r/' assets/CREDITS.md > "$d/CREDITS.md"
   (cd "$stage" && 7z a -tzip -bso0 "$out/$name-windows.zip" "$name-windows" >/dev/null 2>&1 \
     || powershell -NoProfile -Command "Compress-Archive -Path '$name-windows' -DestinationPath '$(cygpath -w "$out")\\$name-windows.zip' -Force")
   ;;
@@ -98,6 +101,7 @@ EOF
   chmod +x "$d/play.sh" "$d/fate-client-native"
   readme > "$d/README.txt"
   echo "Run ./play.sh. Needs Vulkan drivers and libudev (installed on most desktops)." >> "$d/README.txt"
+  cp assets/CREDITS.md "$d/CREDITS.md"
   tar -C "$stage" -czf "$out/$name-linux.tar.gz" "$name-linux"
   ;;
 *)
