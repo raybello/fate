@@ -11,12 +11,11 @@ The code is `fate_game::garage` and every number is in `data/garage.ron`:
 - `fitting` holds the rules and [`validate_fit`](#fitting-rules).
 - `roster` holds the garage itself and its ops.
 
-!!! info "This page grows with FATE-98"
-    Landed so far: the model (the garage, the fitting rules, the ops, the
-    solo save), the scrap loaner, and the garage screen with the pick
-    before a run. Still to come: the garage pad's own props at the camp
-    (a workshop bay with a sliding door and a parts shelf, made with the
-    GenCraft and TRELLIS.2 pipeline).
+!!! info "FATE-98 in parts"
+    The model (the garage, the fitting rules, the ops, the solo save), the
+    scrap loaner, the garage screen with the pick before a run, and the
+    garage pad (the workshop bay with its up-and-over door and the parts
+    shelf, made with GenCraft and TRELLIS.2).
 
 ??? warning "Differences from Plane (spec 07a §9 and FATE-98)"
     - **The garage lives in the solo save until FATE-43.** Plane puts it in
@@ -63,6 +62,14 @@ The code is `fate_game::garage` and every number is in `data/garage.ron`:
       (false). When it completes, that pickup becomes the first garage
       vehicle, so Mission 2 and later can ask for the pick. Until FATE-60's
       matchmaking, the solo mission start is the only activity.
+    - **The garage pad stands in `test.garage` for now, not yet at the Mission 1
+      camp.** Placing the bay at the camp adds fixed colliders to the
+      `m1.first_host` scene, which may change its golden hash, and that needs
+      the owner's approval. `structure::spawn` places it wherever a scene or a
+      mission spawn asks for it.
+    - **The door is up-and-over, not a roll-up shutter.** A shutter sliding
+      straight up would stand above the 3.4 m roof. The door turns 90° about a
+      hinge at the top of the opening and lies flat under the roof.
     - **Break down and repair wait for FATE-46 and FATE-45.** The model has
       the `Wrecked` and `BrokenDown` states, and the sim marks a garage
       vehicle wrecked (`roster::note_wrecks`, on the existing
@@ -175,6 +182,65 @@ Mission 1 starts in its story pickup, and on `m1_complete` that pickup, as
 the player left it, becomes the first garage vehicle ("Utility pickup").
 The garage rides in the solo save, and a garage change saves like an
 inventory change.
+
+## The garage pad
+
+The settlement's garage is a one-car workshop bay with an up-and-over door
+and a parts shelf beside it. Both are made with the owner's GenCraft →
+TRELLIS.2 → Blender pipeline. `tools/blender/assemble_garage_bay.py` fits
+the separately generated door into the bay's opening as its own node.
+
+![The pickup drives up to the bay: the door swings open about its hinge and the pickup stops on the pad, where the HUD offers the garage](../assets/img/fate-98/garage-pad.gif)
+
+*`fate-client-native --pad-capture docs/assets/img/fate-98` in `test.garage.drive`.*
+
+| Door shut | Door open | On the pad |
+| --- | --- | --- |
+| ![Shut](../assets/img/fate-98/garage-bay-shut.jpg) | ![Open](../assets/img/fate-98/garage-bay-open.jpg) | ![Prompt](../assets/img/fate-98/garage-pad-prompt.jpg) |
+
+| Bay (`assets/props/garage_bay/garage_bay.glb`) | Shelf (`assets/props/parts_shelf/parts_shelf.glb`) |
+| --- | --- |
+| ![Bay preview](../assets/img/fate-98/garage-bay-preview.png) | ![Shelf preview](../assets/img/fate-98/parts-shelf-preview.png) |
+
+**Moving parts.**
+
+| Part | glTF node | Pivot (model space, m) | Axis | Limits | Collision |
+| --- | --- | --- | --- | --- | --- |
+| Bay | `bay` | origin, on the ground at the centre | fixed | — | `COL_bay_left`, `COL_bay_right`, `COL_bay_back`, `COL_bay_roof` |
+| Door | `door` | (0, 2.50, −1.56): the hinge at the top of the opening, `ANCHOR_door` | local X (across the opening); the bottom swings into the bay | 0° (shut) to 90° (open, flat under the roof) | `COL_door`, moving with it |
+| Shelf | `shelf` | origin | fixed | — | `COL_shelf` |
+
+**Budgets** (asset-3d: a prop is 8–12k triangles and at most 2 MB):
+
+| Model | Triangles | Texture | GLB |
+| --- | --- | --- | --- |
+| `garage_bay.glb` (bay + door) | 10,500 (9,000 + 1,500) | base colour, 512 px PNG, ×2 | 1.31 MB |
+| `parts_shelf.glb` | 8,000 | base colour, 512 px PNG | 0.86 MB |
+
+The renderer draws albedo only and decodes PNG (FATE-52 adds JPEG), so the
+assembly keeps the base colour textures and drops the normal and
+metal-roughness maps. The raw TRELLIS.2 output (33–46 MB each) stays out of
+the repo. Prompts, GenCraft asset ids and settings are in
+`assets/props/*/*.prompt.md`.
+
+**In the game.** `data/structures/garage_bay.ron` and `parts_shelf.ron`
+describe each structure: its glb, its fixed node and hulls, its doors (node,
+hulls, open angle, open time, trigger distance) and, for a garage, the pad's
+reach. `structure::spawn` builds a fixed body from the hulls and a kinematic
+body for each door, at the hinge. `structure::drive_doors` turns a door open
+while the player, on foot or in the vehicle they drive, is within
+`trigger_m` (7 m) of the hinge, and shut otherwise, taking `open_s` (1.6 s)
+from shut to open:
+
+$$
+\theta(t) = \theta_{\max}\,\operatorname{clamp}\!\left(\theta(t - \Delta t) / \theta_{\max} \pm \frac{\Delta t}{t_{\text{open}}},\ 0,\ 1\right)
+$$
+
+With $\theta_{\max} = 90°$, $t_{\text{open}} = 1.6$ s and $\Delta t = 1/60$ s, the
+door turns 0.94° a tick and is open after 96 ticks. On the pad (within
+`pad_m`, 7 m, of the front) the HUD shows "Garage", and a tap of Interact
+opens the roster. Clients draw each structure's glb node on its bodies; until
+the glb has streamed in on the web, the collision boxes show.
 
 ## Fitting rules
 
@@ -292,6 +358,18 @@ The UI flow, scripted through the real screens with no GPU
 4. Focus swaps the pad and writes the last vehicle back. Rename goes
    through the op, and an empty name is refused.
 5. Assemble picks parts from the inventory and builds a sedan.
+
+`cargo test -p fate-game --test structure` covers the pad:
+
+- Every structure parses, its model, nodes and hulls load, and every file is
+  compiled in.
+- The door's foot swings inward (+Z) and lies flat at the hinge's height
+  when open.
+- It opens near the player in `open_s`, its body follows, and it shuts
+  again away from them.
+- The pad is in front of the bay only.
+- In `test.garage.drive` the pickup drives up, the door is open, and it
+  stops on the pad, short of the bay.
 
 `fate-ui`'s `roster` tests cover the screen alone: focus, rename, the wreck
 refusing Parts, the pick refusing a wreck and taking the loaner, and

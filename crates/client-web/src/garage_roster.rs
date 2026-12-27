@@ -288,7 +288,7 @@ mod tests {
     /// (1), a sedan (2) and a wrecked van (3), and mud tyres to fit.
     fn scene() -> fate_core::App {
         let mut app = fate_core::App::new();
-        scenarios::GaragePad.build(&mut app, 1);
+        scenarios::GaragePad(false).build(&mut app, 1);
         app.step_ticks(30);
         app
     }

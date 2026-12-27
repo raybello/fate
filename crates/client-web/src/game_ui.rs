@@ -445,6 +445,11 @@ impl GameUi {
         } else {
             demo.hud()
         };
+        // On a garage pad (FATE-98): a tap of Interact opens the roster.
+        let at_pad = !self.demo_hud && self.playing() && demo.at_garage_pad();
+        if at_pad && self.input.actions().tapped.contains(&Action::Interact) {
+            self.open_roster(RosterMode::Manage);
+        }
         if !self.demo_hud {
             // The possession prompt while the Possess action is held.
             let a = self.input.actions();
@@ -465,6 +470,21 @@ impl GameUi {
                     cooldown,
                     cooldown_frac,
                     press: false,
+                });
+            }
+            if at_pad && self.hud.prompt.is_none() {
+                self.hud.prompt = Some(hud::Prompt {
+                    verb: "Garage".into(),
+                    target: "Your vehicles".into(),
+                    button: if self.input.using_pad {
+                        "X".into()
+                    } else {
+                        "E".into()
+                    },
+                    progress: 0.0,
+                    cooldown: 0.0,
+                    cooldown_frac: 0.0,
+                    press: true,
                 });
             }
         }

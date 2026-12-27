@@ -45,6 +45,10 @@ pub mod vfx_view;
 #[derive(Component)]
 struct Visual(Vec<(MeshId, MaterialId, Mat4)>);
 
+/// On a structure entity whose glb draws replaced its boxes (FATE-98).
+#[derive(Component)]
+struct StructureDrawn;
+
 /// Where the VFX prewarm is (FATE-37).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum VfxWarm {
@@ -337,6 +341,8 @@ pub struct Demo {
     /// Vehicles shown last frame without their glb yet (FATE-119): their
     /// part group fades in from primer when it arrives.
     model_waiting: std::collections::BTreeSet<Entity>,
+    /// Structures' glbs (FATE-98), loaded once each.
+    structure_models: std::collections::BTreeMap<String, showcase::UploadedModel>,
     /// Keep the chase camera out of walls (playtest finding 12); off only
     /// for before/after captures.
     pub chase_collision: bool,
@@ -506,6 +512,7 @@ impl Demo {
                 turntable: None,
                 dents: true,
                 model_waiting: Default::default(),
+                structure_models: Default::default(),
                 vfx_warm: VfxWarm::FirstFrame,
                 vfx_textures_given: Vec::new(),
                 vfx_warm_done_ms: None,
@@ -554,6 +561,7 @@ impl Demo {
                 turntable: None,
                 dents: true,
                 model_waiting: Default::default(),
+                structure_models: Default::default(),
                 vfx_warm: VfxWarm::FirstFrame,
                 vfx_textures_given: Vec::new(),
                 vfx_warm_done_ms: None,
@@ -780,6 +788,7 @@ impl Demo {
             turntable: None,
             dents: true,
             model_waiting: Default::default(),
+            structure_models: Default::default(),
             vfx_warm: VfxWarm::FirstFrame,
             vfx_textures_given: Vec::new(),
             vfx_warm_done_ms: None,
@@ -867,6 +876,7 @@ impl Demo {
             turntable: None,
             dents: true,
             model_waiting: Default::default(),
+            structure_models: Default::default(),
             vfx_warm: VfxWarm::FirstFrame,
             vfx_textures_given: Vec::new(),
             vfx_warm_done_ms: None,
@@ -1390,6 +1400,61 @@ impl Demo {
         Ok(msg)
     }
 
+    /// Gives each structure entity (FATE-98) its glb node's textured
+    /// draws in place of its collision boxes, once the glb is here (it
+    /// streams in on the web; until then the boxes show).
+    fn draw_structures(&mut self, r: &mut Renderer) {
+        use fate_game::structure::StructureModel;
+        let todo: Vec<(Entity, StructureModel)> = {
+            let mut q = self
+                .app
+                .world
+                .query_filtered::<(Entity, &StructureModel), Without<StructureDrawn>>();
+            q.iter(&self.app.world)
+                .map(|(e, m)| (e, m.clone()))
+                .collect()
+        };
+        for (e, m) in todo {
+            if !self.structure_models.contains_key(&m.model) {
+                let Some(loaded) = showcase::UploadedModel::load(r, &m.model) else {
+                    continue;
+                };
+                self.structure_models.insert(m.model.clone(), loaded);
+            }
+            let model = &self.structure_models[&m.model];
+            let Some(draws) = model.draws.get(&m.node) else {
+                continue;
+            };
+            let local = iso_mat(&m.local);
+            let parts = draws
+                .iter()
+                .map(|(mesh, mat)| (*mesh, *mat, local))
+                .collect();
+            self.app
+                .world
+                .entity_mut(e)
+                .insert((Visual(parts), StructureDrawn));
+        }
+    }
+
+    /// Whether the player's vehicle is on a garage pad (FATE-98): the
+    /// roster opens from here.
+    pub fn at_garage_pad(&mut self) -> bool {
+        let Some(root) = self.vehicle().map(|v| v.assembly.root) else {
+            return false;
+        };
+        let pos = {
+            use fate_sim::PhysicsWorld as _;
+            self.app
+                .world
+                .resource::<fate_game::physics::Physics>()
+                .world
+                .body_state(root)
+                .pos
+        };
+        fate_game::structure::on_garage_pad(&mut self.app.world, pos)
+    }
+
     /// The garage roster for `mode` (FATE-98).
     pub fn roster_view(
         &self,
@@ -1771,6 +1836,7 @@ impl Demo {
             None => self.app.run_frame(dt),
         }
         self.autosave(dt);
+        self.draw_structures(r);
         self.follow_host();
         self.cinema = self.update_cinema(dt as f32);
         if let Some(s) = self.showcase.as_mut() {

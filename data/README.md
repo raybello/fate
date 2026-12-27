@@ -32,6 +32,7 @@ Files:
 - `recipes/`: one crafting recipe per file (FATE-35), including the refining recipes `refine_*.ron` whose output is a material (FATE-45). See `docs/specs/recipes.md` and `docs/design/crafting.md`.
 - `progression.ron`: the story pacing and income model behind `fate-tools balance craft` (FATE-45). Nothing in the game reads it. See `docs/design/progression.md`.
 - `crafting.ron`: the workbench radius and the repair fraction (FATE-35).
+- `structures/`: fixed buildings drawn from a glb, with doors: the garage bay and its pad, the parts shelf (FATE-98). A new file must also be added to `fate_game::structure::STRUCTURES` (a test checks this).
 - `garage.ron`: garage capacity, the exotic limits, the frame rating, construction machines, needed part kinds and the loaner (FATE-98). See `docs/design/garage.md`.
 - `economy.ron`: economy safety (FATE-48): the daily caps, the plausibility margin and yield table, the claim rate and the rate limit. See `docs/design/economy-safety.md`.
 - `meta.ron`: the meta-game store rules (FATE-42): the starter kit, the daily caps and solo yield table, crafting costs by rarity, tuning, dismantling, wrecks and the Exotic limits. See `docs/architecture/meta.md`.

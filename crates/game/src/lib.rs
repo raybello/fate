@@ -25,6 +25,7 @@ pub mod scavenge;
 pub mod scenarios;
 pub mod sound;
 pub mod stats;
+pub mod structure;
 pub mod terrain;
 pub mod tow;
 pub mod vehicle;

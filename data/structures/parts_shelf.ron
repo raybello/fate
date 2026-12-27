@@ -1,0 +1,11 @@
+// A salvaged parts shelf for the garage pad (FATE-98): static dressing made
+// with GenCraft + TRELLIS.2 (assets/props/parts_shelf).
+(
+    version: 1,
+    id: "structure.parts_shelf",
+    model: "assets/props/parts_shelf/parts_shelf.glb",
+    node: "shelf",
+    hulls: ["COL_shelf"],
+    doors: [],
+    pad_m: 0.0,
+)

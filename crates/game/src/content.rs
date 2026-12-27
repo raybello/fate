@@ -282,10 +282,13 @@ macro_rules! sim_models {
     };
 }
 
-/// The props' models (FATE-109): class `Prop` vehicles and `data/props`,
+/// The props' models (FATE-109): class `Prop` vehicles, `data/props` and
+/// `data/structures` (FATE-98),
 /// geometry only like [`MODELS`] (FATE-119), in every build including the
 /// web, where the full glbs stream in for drawing.
 pub static PROP_MODELS: &[(&str, &[u8])] = sim_models![
+    "assets/props/garage_bay/garage_bay.glb",
+    "assets/props/parts_shelf/parts_shelf.glb",
     "assets/vehicles/box_body/box_body.glb",
     "assets/vehicles/bus_chassis/bus_chassis.glb",
     "assets/vehicles/loco_bogies/loco_bogies.glb",
