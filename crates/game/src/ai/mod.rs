@@ -39,6 +39,7 @@ use serde::Deserialize;
 use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody, Tint};
 use crate::vehicle::{DriverInput, Vehicles};
 
+pub mod anim;
 pub mod nav;
 pub mod spawn;
 pub mod steer;
@@ -108,6 +109,12 @@ pub struct KindDef {
     pub flee_below_hp_frac: Option<f32>,
     /// The loot source a kill claims.
     pub loot: String,
+    /// Its model (FATE-50 part 2), split into moving parts.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// How each moving part moves (see [`anim`]).
+    #[serde(default)]
+    pub parts: Vec<anim::PartDef>,
 }
 
 /// When a drone notices a target, and when it gives up.
@@ -194,6 +201,8 @@ pub struct AvoidDef {
     pub horizon_s: f32,
     /// Extra gap kept between drones, m.
     pub separation_m: f32,
+    /// Skitters crowding closer than that push apart at up to this, m/s.
+    pub push_mps: f32,
 }
 
 /// `data/enemies/hollow.ron`.
@@ -322,6 +331,12 @@ pub struct Drone {
     pub ram_rearm: u32,
     /// A Skitter's way to its target was clear when it last looked.
     pub clear: bool,
+    /// Ground covered, m: the Skitter's gait phase (drawing only).
+    pub gait_m: f32,
+    /// Unit heading in the ground plane, turned toward the velocity
+    /// (drawing only; the body itself never turns, so the state hash does
+    /// not see it).
+    pub facing: Vec3,
     /// Its kinematic body.
     pub body: BodyHandle,
     /// Position, m (the body follows it).
@@ -552,6 +567,8 @@ pub fn spawn_drone(world: &mut World, kind: usize, pos: Vec3, nest: Option<usize
                 disabled_until: 0,
                 ram_rearm: 0,
                 clear: true,
+                gait_m: 0.0,
+                facing: Vec3::NEG_Z,
                 body,
                 pos,
                 vel: Vec3::ZERO,
@@ -1009,6 +1026,14 @@ fn hollow_tick(
                 &others,
                 &r.avoid,
             );
+        } else if !disabled {
+            // Skitters push apart where they crowd, so a pack spreads
+            // around its target instead of stacking on one spot.
+            want += steer::separate(d.id, d.pos, def.radius_m, &others, &r.avoid);
+            let len = want.length();
+            if len > def.speed_mps {
+                want *= def.speed_mps / len;
+            }
         }
         let vel = steer::accelerate(d.vel, want, def.accel_mps2 * dt);
         let mut next = d.pos + vel * dt;
@@ -1029,6 +1054,12 @@ fn hollow_tick(
         }
         d.vel = (next - d.pos) / dt;
         d.pos = next;
+        let flat = Vec3::new(d.vel.x, 0.0, d.vel.z);
+        let flat_len = flat.length();
+        d.gait_m += flat_len * dt;
+        if flat_len > 0.5 {
+            d.facing = (d.facing + (flat / flat_len - d.facing) * 0.15).normalize_or(d.facing);
+        }
         let body = d.body;
         p.world.set_body_state(
             body,

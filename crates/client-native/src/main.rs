@@ -49,6 +49,7 @@ mod audio_out;
 mod camp_capture;
 mod dent_capture;
 mod garage_capture;
+mod hollow_capture;
 mod mission_capture;
 mod vfx_capture;
 
@@ -164,6 +165,10 @@ struct Args {
     /// HUD weapon block) headless into this folder, then exit (FATE-49).
     #[arg(long, value_name = "DIR")]
     weapons_capture: Option<PathBuf>,
+    /// Capture the Hollow drones' orbit GIF and stills headless into this
+    /// folder, then exit (FATE-50 part 2).
+    #[arg(long, value_name = "DIR")]
+    hollow_capture: Option<PathBuf>,
     /// Capture the panel-dent GIF, stills and cost headless into this
     /// folder, then exit (FATE-31 follow-up).
     #[arg(long, value_name = "DIR")]
@@ -1014,6 +1019,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.camp_capture {
         return camp_capture::run(dir);
+    }
+    if let Some(dir) = &args.hollow_capture {
+        return hollow_capture::run(dir);
     }
     if let Some(dir) = &args.garage_capture {
         return garage_capture::run(dir);

@@ -20,7 +20,7 @@ const W: u32 = 1280;
 const H: u32 = 720;
 
 /// Halves an RGBA image with a 2 × 2 box filter.
-fn halve(img: &Image) -> Vec<u8> {
+pub(crate) fn halve(img: &Image) -> Vec<u8> {
     let (w, h) = (img.width / 2, img.height / 2);
     let mut out = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {

@@ -20,3 +20,4 @@
 | Nav grid | 2 m cells, 16 × 16 per tile, ground normal up ≥ 0.766, step ≤ 0.9 m |
 | Flow field | 96 m around the target, rebuilt every 0.25 s as it moves |
 | Wasp avoidance | 16 headings, 1.5 s horizon, 2 m gap |
+| Skitter separation | closer than both radii plus 2 m: push apart at up to 6 m/s |

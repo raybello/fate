@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use fate_game::ai::anim::PartMotion;
 use fate_game::ai::{Attack, HollowFile, Motion};
 
 use crate::docs_gen::{BANNER, DocsGenError, GENERATED_DIR, GeneratedFile};
@@ -141,6 +142,13 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
                 f.avoid.samples, f.avoid.horizon_s, f.avoid.separation_m
             ),
         ),
+        (
+            "Skitter separation",
+            format!(
+                "closer than both radii plus {} m: push apart at up to {} m/s",
+                f.avoid.separation_m, f.avoid.push_mps
+            ),
+        ),
     ];
     for (k, v) in rows {
         let _ = writeln!(rules, "| {k} | {v} |");
@@ -208,5 +216,49 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
             path: format!("{GENERATED_DIR}/hollow-ram.md"),
             contents: ram,
         },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/hollow-parts.md"),
+            contents: parts_page(&f),
+        },
     ])
+}
+
+/// The moving parts of each kind's model, from `parts` in the RON.
+fn parts_page(f: &HollowFile) -> String {
+    let mut out = String::from(BANNER);
+    out.push_str("<!-- Source: data/enemies/hollow.ron (model, parts) -->\n\n");
+    out.push_str(
+        "| Kind | Model | Node | Hangs from | Motion |\n| --- | --- | --- | --- | --- |\n",
+    );
+    for k in &f.kinds {
+        let model = k.model.as_deref().unwrap_or("–");
+        for p in &k.parts {
+            let motion = match &p.motion {
+                PartMotion::Spin { rpm } => format!("spins about up at {rpm} rpm"),
+                PartMotion::Bank { axis, max_deg } => format!(
+                    "banks up to ±{max_deg}° about its length ({:.3}, {:.3}, {:.3}) into the flight direction",
+                    axis.0, axis.1, axis.2
+                ),
+                PartMotion::Gait {
+                    swing_deg,
+                    lift_deg,
+                    stride_m,
+                    group,
+                    ..
+                } => format!(
+                    "walks: swings ±{swing_deg}° about up, lifts up to {lift_deg}°, {stride_m} m stride, tripod {group}"
+                ),
+            };
+            let _ = writeln!(
+                out,
+                "| {} | `{model}` | `{}` | {} | {motion} |",
+                k.name,
+                p.node,
+                p.parent
+                    .as_deref()
+                    .map_or("the root".to_string(), |x| format!("`{x}`"))
+            );
+        }
+    }
+    out
 }

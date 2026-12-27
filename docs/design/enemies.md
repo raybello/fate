@@ -6,10 +6,15 @@ ship in Phase 2: the ground **Skitter** and the flying **Wasp**. Every
 number comes from `data/enemies/hollow.ron` and can be tuned there.
 
 ??? warning "Differences from Plane (spec 07a §11 and FATE-50), and what is next"
-    - **This is part 1: the data, the AI, the spawner and the scenarios.**
-      Part 2 adds the drone models through the asset pipeline (rotors, arms
-      and core as separate parts, with pivots). Part 3 fills the Mission 2
+    - **Parts 1 and 2 are in: the data, the AI, the spawner, the scenarios
+      and the models** (see [Models](#models)). Part 3 fills the Mission 2
       wave hook (FATE-52) with `fate_game::ai::spawn_group`.
+    - **The corrupted-glow material is not in yet.** The models carry
+      TRELLIS's own textures, with the sickly green eye and dome; a shared
+      glow material and the audio come with the render and audio work.
+    - **The parts move only in the clients.** Rotor spin, arm bank and leg
+      gait are drawn from the drone's state; the sim body never turns, so
+      the golden replays do not see them.
     - **Drone hits on vehicles do not apply damage yet.** Drones write a
       `DroneAttack` message. The vehicle worker turns it into a `HitEvent`
       with the armour mitigation once PR 90 lands. Weapons hitting drones
@@ -42,6 +47,51 @@ A Skitter runs at 14 m/s, about 50 km/h. A vehicle driving slower than that
 cannot outrun one, and a faster vehicle can. The two chase tests check this
 from both sides (see [Tests](#tests)).
 
+## Models
+
+Both drones come from the owner's GenCraft → TRELLIS.2 → Blender pipeline
+(`assets/enemies/hollow_*`, prompts and settings in each `*.prompt.md`), at
+12k triangles and 1024 px textures, about 1.25 MB each.
+`tools/blender/split_hollow.py` cuts the one TRELLIS mesh into its moving
+parts, with each part's origin at its hinge.
+
+| Wasp | Skitter |
+| --- | --- |
+| ![The Wasp: rotors spinning, arms banking](../assets/img/fate-50/hollow_wasp.gif) | ![The Skitter: six legs walking in two tripods](../assets/img/fate-50/hollow_skitter.gif) |
+
+The **Wasp** is a core with four arms. Each arm carries a ducted rotor and
+banks about its own length to lean its duct into the flight direction. The
+**Skitter** is a body with six legs that walk in two tripods (l1, r2, l3
+against r1, l2, r3). Each leg swings about its hip and lifts at the top of
+its step, and the gait advances with the ground covered, so a standing
+Skitter keeps still. The data says how each part moves:
+
+--8<-- "reference/generated/hollow-parts.md"
+
+A part's angle at time $t$:
+
+$$
+\theta_\text{rotor} = 2\pi\,\frac{\text{rpm}}{60}\,t, \qquad
+\theta_\text{arm} = \theta_\text{max}\,\operatorname{clamp}\!\left(\frac{\mathbf v\cdot\hat{\mathbf s}}{v_\text{top}}, -1, 1\right), \qquad
+\varphi_\text{leg} = 2\pi\,\frac{d}{\text{stride}} + g\,\pi ,
+$$
+
+where $\hat{\mathbf s}$ is the horizontal direction across the arm, $d$ is
+the ground covered and $g$ is the leg's tripod. A leg swings by
+$20° \sin\varphi$ and lifts by $15° \max(0, \cos\varphi)$, both scaled by
+how close the Skitter is to 30 % of its top speed.
+
+**Worked example.** A Wasp at full speed (22 m/s) flying straight across its
+front-left arm banks that arm the full 25°. Flying at 45° to the arm, it
+banks $25° \times \cos 45° = 17.7°$. A Skitter pacing a pickup at
+13.4 m/s covers 2.4 m, one stride, in 0.18 s, so its legs cycle 5.6 times
+a second. Below 4.2 m/s (30 % of top speed) the steps shrink in proportion.
+
+In the game, at 16 Skitters and 8 Wasps chasing a pickup (`bench.hollow24`,
+captured by `fate-client-native --hollow-capture`):
+
+![The pack around the pickup](../assets/img/fate-50/hollow-orbit.gif)
+
 ## Behaviour
 
 Each drone runs a small state machine, `HollowBrain`:
@@ -73,7 +123,7 @@ match the vehicle's speed, it matches the vehicle's velocity and closes at
 4 m/s at most, well under the ram threshold. In reach, it keeps pace beside
 the vehicle and hits every 1.5 s. A Skitter within 45° of the vehicle's nose
 does not slow down, so **a driver kills Skitters by driving at them** and
-shakes off the ones alongside by swerving into them. In `test.hollow.chase50`,
+shakes off the ones alongside by swerving into them. Skitters closer than their two radii plus 2 m push apart at up to 6 m/s, so a pack spreads around its target. In `test.hollow.chase50`,
 8 of the 10 meet the pickup's nose and are rammed, and 2 pace it at the side
 and keep hitting.
 

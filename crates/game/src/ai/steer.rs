@@ -118,6 +118,39 @@ fn time_to_hit(p: Vec3, v: Vec3, r: f32, horizon: f32) -> Option<f32> {
     (t <= horizon).then_some(t)
 }
 
+/// A push away from crowding drones (Skitters): for each other drone
+/// closer than the two radii plus `separation_m`, a velocity away from it
+/// that grows from 0 at that gap to `push_mps` when they touch. Horizontal
+/// only; `me` skips itself.
+pub fn separate(
+    me: u32,
+    pos: Vec3,
+    radius: f32,
+    others: &[(u32, Vec3, Vec3, f32)],
+    d: &AvoidDef,
+) -> Vec3 {
+    let mut out = Vec3::ZERO;
+    for o in others.iter().filter(|o| o.0 != me) {
+        let gap = radius + o.3 + d.separation_m;
+        let away = Vec3::new(pos.x - o.1.x, 0.0, pos.z - o.1.z);
+        let dist = away.length();
+        if dist >= gap {
+            continue;
+        }
+        // Exactly on top: split them by id, the same way every run.
+        let dir = if dist > 1e-4 {
+            away / dist
+        } else if me < o.0 {
+            Vec3::X
+        } else {
+            Vec3::NEG_X
+        };
+        let k = ((gap - dist) / (gap - radius - o.3).max(1e-3)).min(1.0);
+        out += dir * (d.push_mps * k);
+    }
+    out
+}
+
 /// A velocity near `pref` that does not hit another drone within the
 /// horizon (velocity obstacles, sampled): the preferred velocity, then each
 /// heading at full and half speed, scored by the distance from `pref` plus
