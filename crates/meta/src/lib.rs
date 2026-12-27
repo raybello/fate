@@ -13,6 +13,7 @@ pub mod audit;
 pub mod engine;
 pub mod error;
 pub mod ids;
+pub mod loot;
 pub mod rules;
 pub mod signing;
 pub mod store;

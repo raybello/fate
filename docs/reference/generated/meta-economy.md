@@ -20,4 +20,5 @@
 | Repair cost | 0.3 × craft cost × missing condition |
 | Least wreck damage per part | 300 of 1000 |
 | Frame scrap | 50 % of its craft cost, as mat.scrap_steel |
+| Pity | Legendary weight x4 after 8 dry runs of one activity |
 | Garage, Exotic limits, needed parts, loaner | from data/garage.ron (see the garage design page) |

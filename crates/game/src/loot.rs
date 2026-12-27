@@ -177,7 +177,8 @@ mod tests {
             .expect("data/loot")
             .flatten()
             .map(|e| format!("data/loot/{}", e.file_name().to_string_lossy()))
-            .filter(|p| p.ends_with(".ron"))
+            // Phase 2's server loot tables (fate_meta::loot) share the folder.
+            .filter(|p| p.ends_with(".ron") && p.contains("/salvage_"))
             .collect();
         on_disk.sort();
         let listed: Vec<String> = LOOT_FILES.iter().map(|(p, _)| p.to_string()).collect();

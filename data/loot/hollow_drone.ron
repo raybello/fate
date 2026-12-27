@@ -1,0 +1,13 @@
+// A Hollow drone kill (FATE-44, Plane spec 07a §11): mostly Common materials,
+// sometimes a part. Solo kills are claimed by the client and rolled by the
+// server, capped at Uncommon (07a §6). Every number is tunable.
+(
+    version: 1,
+    source: "enemy.hollow_drone",
+    drops: (base: 1, per_drop: 0, max: 1),
+    entries: [
+        (weight: 70, pool: ["mat.scrap_steel", "mat.copper_wire"], amount: Some((1, 3))),
+        (weight: 20, pool: ["mat.polymer", "mat.glass"], amount: Some((1, 2))),
+        (weight: 10, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Generic)),
+    ],
+)

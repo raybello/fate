@@ -1733,6 +1733,8 @@ dependencies = [
  "bincode",
  "futures-core",
  "pollster",
+ "rand_core 0.10.1",
+ "rand_pcg",
  "ron",
  "serde",
  "smallvec",

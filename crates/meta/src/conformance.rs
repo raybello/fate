@@ -75,6 +75,8 @@ pub mod keys {
     pub const SRC_EXOTICS: &str = "test.source.exotics";
     /// Source: a Legendary with two options in column 0.
     pub const SRC_DOUBLE: &str = "test.source.double";
+    /// Source: Legendary once the pity counter reaches 3, else Common.
+    pub const SRC_PITY: &str = "test.source.pity";
     /// Source: a loose pickup frame.
     pub const SRC_FRAME: &str = "test.source.frame";
     /// Source: a solo enemy that (wrongly) rolls Rare; the store caps it.
@@ -256,6 +258,13 @@ impl LootRoller for FixtureRoller {
                 Rarity::Legendary,
                 vec![double, col(1, 2), col(2, 3), col(3, 0)],
             )]
+        } else if src == LootSourceId::of(keys::SRC_PITY) {
+            let r = if req.pity_runs >= 3 {
+                Rarity::Legendary
+            } else {
+                Rarity::Common
+            };
+            vec![item(keys::TIRE, r, vec![])]
         } else if src == LootSourceId::of(keys::SRC_FRAME) {
             vec![item(keys::PICKUP_FRAME, Rarity::Common, vec![])]
         } else if src == LootSourceId::of(keys::SRC_SOLO_DRONE) {
@@ -396,6 +405,7 @@ const CASES: &[(&str, Case)] = cases![
     inventory_subscription,
     matchmaking_queue,
     replays_do_nothing_new,
+    pity_counts_dry_runs_per_activity,
     assemble_select_release,
 ];
 
@@ -1894,6 +1904,45 @@ async fn assemble_select_release(c: &Ctx<'_>) -> Result<(), String> {
             .selected
             .is_none(),
         "dequeue kept the run lock"
+    );
+    Ok(())
+}
+
+/// The store keeps the pity counter per account and activity: dry runs
+/// count up, a Legendary resets it, and another activity has its own.
+async fn pity_counts_dry_runs_per_activity(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("unlucky").await?;
+    let run = |activity: &'static str| {
+        let report = MatchResultReport {
+            match_id: c.req() as u64 ^ (c.h.run_nonce() << 32),
+            activity: ActivityId::of(activity),
+            source: LootSourceId::of(keys::SRC_PITY),
+            origin: None,
+            players: vec![PlayerResult {
+                account: a.account,
+                contribution: 1,
+                completed: true,
+            }],
+        };
+        let auth =
+            c.h.sign(ServerRole::Activity, &signing::grant_loot(&report));
+        async move {
+            let r =
+                c.s.grant_loot(&auth, report)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            Ok::<Rarity, String>(r[0].items.first().ok_or("no drop")?.rarity)
+        }
+    };
+    let mut got = vec![];
+    for _ in 0..5 {
+        got.push(run("activity.pity_a").await?);
+    }
+    use Rarity::{Common as C, Legendary as L};
+    ensure!(got == vec![C, C, C, L, C], "pity sequence {got:?}");
+    ensure!(
+        run("activity.pity_b").await? == C,
+        "pity leaked across activities"
     );
     Ok(())
 }

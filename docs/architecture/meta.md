@@ -93,7 +93,7 @@ The rules every backend keeps:
 
 - **Server-authoritative.** No method takes an item, a rarity or a perk roll
   from a client. Rolls run inside the store through the injected
-  `LootRoller`, which FATE-44's `fate_game::loot` will implement.
+  `LootRoller`, which `fate_meta::loot::LootLibrary` implements ([loot rolls](loot.md), FATE-44).
 - **Idempotent.** Repeating a call that succeeded returns its first result
   and applies nothing. Reusing a request id for a different call, or for
   the same call with different arguments, is `Conflict`. A failed call changed nothing, so it can be retried.

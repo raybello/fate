@@ -85,6 +85,13 @@ fn economy(r: &MetaRules) -> GeneratedFile {
             ),
         ),
         (
+            "Pity",
+            format!(
+                "Legendary weight x{} after {} dry runs of one activity",
+                f.pity_legendary_multiplier, f.pity_runs
+            ),
+        ),
+        (
             "Garage, Exotic limits, needed parts, loaner",
             "from data/garage.ron (see the garage design page)".to_string(),
         ),

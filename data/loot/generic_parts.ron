@@ -1,0 +1,12 @@
+// The generic part table (FATE-44): the generic weights of data/rarity.ron
+// (Common 60, Uncommon 28, Rare 10, Legendary 2, Exotic 0). Every number is
+// tunable.
+(
+    version: 1,
+    source: "generic.parts",
+    drops: (base: 1, per_drop: 0, max: 1),
+    entries: [
+        (weight: 1, pool: ["tire.all_terrain", "tire.mud", "tire.street", "tire.sand_paddle", "tire.solid_industrial", "panel.armour_*"],
+         rarity: Some(Generic)),
+    ],
+)

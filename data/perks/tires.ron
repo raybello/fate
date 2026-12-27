@@ -1,0 +1,45 @@
+// Tyre perks (FATE-44, Plane spec 07a §3 and the design plan's tyre
+// columns). Every number is tunable. A tier with n random columns rolls the
+// first n columns; a perk appears at most once per item. Stats are the 0-100
+// stats of data/stats.ron. Adds apply before Muls.
+(
+    version: 1,
+    applies_to: ["tire.*"],
+    stock: (id: "perk.tire.stock", name: "Stock tread", weight: 1),
+    columns: [
+        (name: "compound", perks: [
+            (id: "perk.tire.soft_compound", name: "Soft compound", weight: 30,
+             mods: [(stat: "grip", op: Add, value: 6.0), (stat: "durability", op: Mul, value: 0.9)]),
+            (id: "perk.tire.hard_compound", name: "Hard compound", weight: 30,
+             mods: [(stat: "durability", op: Mul, value: 1.15), (stat: "grip", op: Add, value: -2.0)]),
+            (id: "perk.tire.silica_blend", name: "Silica blend", weight: 25,
+             mods: [(stat: "grip", op: Add, value: 3.0), (stat: "efficiency", op: Add, value: 3.0)]),
+            (id: "perk.tire.self_sealing", name: "Self-sealing", weight: 15,
+             mods: [(stat: "durability", op: Mul, value: 1.25)], tags: ["puncture_proof"]),
+        ]),
+        (name: "tread", perks: [
+            (id: "perk.tire.siped", name: "Siped", weight: 40,
+             mods: [(stat: "grip", op: Add, value: 3.0)]),
+            (id: "perk.tire.deep_lug", name: "Deep lug", weight: 35,
+             mods: [(stat: "traction", op: Add, value: 6.0), (stat: "speed", op: Add, value: -2.0)]),
+            (id: "perk.tire.directional", name: "Directional", weight: 25,
+             mods: [(stat: "handling", op: Add, value: 4.0)]),
+        ]),
+        (name: "trait_1", perks: [
+            (id: "perk.tire.drift_charger", name: "Drift charger", weight: 40,
+             mods: [(stat: "resonance", op: Add, value: 5.0)], tags: ["drift"]),
+            (id: "perk.tire.scrappers_tread", name: "Scrapper's tread", weight: 40,
+             mods: [(stat: "traction", op: Add, value: 3.0)], tags: ["salvage"]),
+            (id: "perk.tire.cold_weld", name: "Cold weld", weight: 20,
+             mods: [(stat: "durability", op: Mul, value: 1.1)], tags: ["repair"]),
+        ]),
+        (name: "trait_2", perks: [
+            (id: "perk.tire.drift_charger", name: "Drift charger", weight: 40,
+             mods: [(stat: "resonance", op: Add, value: 5.0)], tags: ["drift"]),
+            (id: "perk.tire.scrappers_tread", name: "Scrapper's tread", weight: 40,
+             mods: [(stat: "traction", op: Add, value: 3.0)], tags: ["salvage"]),
+            (id: "perk.tire.cold_weld", name: "Cold weld", weight: 20,
+             mods: [(stat: "durability", op: Mul, value: 1.1)], tags: ["repair"]),
+        ]),
+    ],
+)
