@@ -12,7 +12,7 @@ macro_rules! files {
 }
 
 /// Every part file: (repo path, text).
-pub const PARTS: &[(&str, &str)] = files![
+pub static PARTS: &[(&str, &str)] = files![
     "data/parts/ambulance_arm_f.ron",
     "data/parts/ambulance_arm_r.ron",
     "data/parts/ambulance_battery.ron",
@@ -192,7 +192,7 @@ pub const PARTS: &[(&str, &str)] = files![
 ];
 
 /// Every vehicle file: (repo path, text).
-pub const VEHICLES: &[(&str, &str)] = files![
+pub static VEHICLES: &[(&str, &str)] = files![
     "data/vehicles/ambulance.ron",
     "data/vehicles/armoured_car.ron",
     "data/vehicles/armoured_van.ron",
@@ -208,7 +208,7 @@ pub const VEHICLES: &[(&str, &str)] = files![
 ];
 
 /// Every cargo file (FATE-32): the prefabs and `rules.ron`.
-pub const CARGO: &[(&str, &str)] = files![
+pub static CARGO: &[(&str, &str)] = files![
     "data/cargo/barrel.ron",
     "data/cargo/crate_large.ron",
     "data/cargo/crate_small.ron",
@@ -238,7 +238,7 @@ pub fn cargo_rules() -> Result<fate_sim::cargo::CargoRules, VehicleError> {
 }
 
 /// Every glb a part or vehicle references: (repo path, bytes).
-pub const MODELS: &[(&str, &[u8])] = &[
+pub static MODELS: &[(&str, &[u8])] = &[
     (
         "assets/vehicles/ambulance/ambulance.glb",
         include_bytes!("../../../assets/vehicles/ambulance/ambulance.glb"),

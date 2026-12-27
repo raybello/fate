@@ -890,9 +890,15 @@ fn fleet_table(rows: &[FleetRow]) -> GeneratedFile {
                 format!("{}–{} km/h", tg.top_kmh.0, tg.top_kmh.1),
             )
         });
+        // The fleet vehicles have sections on the page; the pickups do not.
+        let name = if r.targets.is_some() {
+            format!("[`{0}`](#{0})", r.stem)
+        } else {
+            format!("`{}`", r.stem)
+        };
         let _ = writeln!(
             t,
-            "| [`{s}`](#{s}) | {} | {:.0} | {:.0} | {:.0} | {} ({}) | {} | {} | {accel} | {top} | {:.4} |",
+            "| {name} | {} | {:.0} | {:.0} | {:.0} | {} ({}) | {} | {} | {accel} | {top} | {:.4} |",
             r.class,
             r.mass,
             r.kw,
@@ -902,7 +908,6 @@ fn fleet_table(rows: &[FleetRow]) -> GeneratedFile {
             r.driven,
             r.reaction,
             r.trim_rad.to_degrees(),
-            s = r.stem,
         );
     }
     t.push_str(

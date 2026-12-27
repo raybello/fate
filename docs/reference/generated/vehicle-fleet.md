@@ -10,8 +10,8 @@
 | [`cab_truck`](#cab_truck) | Truck | 6640 | 201 | 30 | 2 (4) | r | Chassis | 0-100 km/h in 24–40 s | 100–115 km/h | 0.0006 |
 | [`city_bus`](#city_bus) | Bus | 12220 | 251 | 21 | 2 (4) | r | Chassis | 0-80 km/h in 20–45 s | 93–105 km/h | 0.0034 |
 | [`panel_van`](#panel_van) | Van | 2400 | 130 | 54 | 2 (4) | r | Chassis | 0-100 km/h in 12–19 s | 140–165 km/h | 0.0000 |
-| [`pickup_4x4`](#pickup_4x4) | Pickup4x4 | 1503 | 107 | 71 | 2 (4) | all | Axle | — | — | 0.0000 |
-| [`pickup_4x4_art`](#pickup_4x4_art) | Pickup4x4 | 1503 | 107 | 71 | 2 (4) | all | Axle | — | — | -0.0086 |
+| `pickup_4x4` | Pickup4x4 | 1503 | 107 | 71 | 2 (4) | all | Axle | — | — | 0.0000 |
+| `pickup_4x4_art` | Pickup4x4 | 1503 | 107 | 71 | 2 (4) | all | Axle | — | — | -0.0086 |
 | [`police_sedan`](#police_sedan) | Car | 1700 | 200 | 118 | 2 (4) | r | Chassis | 0-100 km/h in 8–11.5 s | 190–235 km/h | -0.0011 |
 | [`sedan`](#sedan) | Car | 1400 | 115 | 82 | 2 (4) | f | Chassis | 0-100 km/h in 9–13.5 s | 170–210 km/h | 0.0011 |
 | [`semi_tractor`](#semi_tractor) | SemiTractor | 8360 | 395 | 47 | 3 (6) | m, r | Chassis | 0-100 km/h in 16–28 s | 110–125 km/h | 0.0000 |
