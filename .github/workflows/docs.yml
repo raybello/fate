@@ -52,9 +52,18 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           cargo build -p fate-client-web --target wasm32-unknown-unknown --profile wasm-release
-          wasm-bindgen --target web --no-typescript --out-dir dist/web \
-            target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm
+          scripts/wasm-bindgen.sh \
+            target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm dist/web
           scripts/web-play-package.sh dist/web site/play
+      # The deployed wasm has no function names (FATE-132); this copy does,
+      # for reading panic stacks from the hosted build.
+      - name: Upload the named wasm for the deployed build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: fate-client-web-names-${{ github.sha }}
+          path: dist/web/fate_client_web_bg.names.wasm
+          retention-days: 90
       # GitHub Pages is set to deploy from Actions ("build_type: workflow"), so the
       # site goes out as a Pages artefact, not through a gh-pages branch.
       - name: Upload the site as a Pages artefact

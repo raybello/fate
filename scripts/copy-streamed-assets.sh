@@ -12,7 +12,9 @@
 # - every UI image marked `stream: true` in data/icons.ron (the title
 #   backdrop);
 # - the meteor-strike's baked textures, assets/vfx/meteor-*.png (FATE-37:
-#   painting them took over a second).
+#   painting them took over a second);
+# - every ported effect's geometry, assets/vfx/*.vfxgeo (the wasm diet: it
+#   was 2.7 MB of the wasm's embedded data).
 #
 # The web client fetches them relative to the page; the native client reads
 # them from assets/ next to the executable (or Contents/Resources on macOS).
@@ -26,7 +28,7 @@ models=$(grep -ohE '"assets/(vehicles|props|weapons|enemies)/[^"]*\.glb' data/pa
   data/structures/*.ron data/prefabs/*.ron data/enemies/*.ron data/excavator.ron | tr -d '"' | sort -u)
 [ -n "$models" ] || { echo "no vehicle models referenced" >&2; exit 1; }
 ui=$(grep 'stream: true' data/icons.ron | sed -n 's/.*id: *"\([^"]*\)".*/assets\/ui\/\1.png/p')
-vfx=$(ls assets/vfx/meteor-*.png)
+vfx=$(ls assets/vfx/meteor-*.png assets/vfx/*.vfxgeo)
 n=0
 for p in $models $ui $vfx; do
   [ -f "$p" ] || { echo "missing $p" >&2; exit 1; }

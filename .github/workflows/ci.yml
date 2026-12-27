@@ -95,8 +95,8 @@ jobs:
         run: cargo test -p fate-world --release --target wasm32-unknown-unknown --test cross_platform
       - name: wasm-bindgen
         run: |
-          wasm-bindgen --target web --no-typescript --out-dir dist/web \
-            target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm
+          scripts/wasm-bindgen.sh \
+            target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm dist/web
           cp crates/client-web/web/index.html crates/client-web/web/coi-sw.js dist/web/
           scripts/copy-streamed-assets.sh dist/web
       - name: Package the hosted playtest build (as the docs deploy does)

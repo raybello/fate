@@ -30,21 +30,103 @@ use serde::Deserialize;
 
 use crate::Camera;
 
-/// One ported effect as compiled in: its draw list, shaders and geometry.
+/// One ported effect as compiled in: its draw list and shaders. Its
+/// geometry, `assets/vfx/<id>.vfxgeo`, is streamed (see [`geometry`]).
 pub struct PortedSource {
     /// Library id.
     pub id: &'static str,
     /// `draws.json` from `tools/vfx-port`.
     pub draws: &'static str,
-    /// `assets/vfx/<id>.vfxgeo`.
-    pub geometry: &'static [u8],
     /// (vertex, fragment) WGSL per draw.
     pub shaders: &'static [(&'static str, &'static str)],
+}
+
+impl PortedSource {
+    /// The repo path of its geometry, `assets/vfx/<id>.vfxgeo`.
+    pub fn geometry_path(&self) -> String {
+        format!("assets/vfx/{}.vfxgeo", self.id)
+    }
 }
 
 /// A ported effect by library id.
 pub fn ported(id: &str) -> Option<&'static PortedSource> {
     ported::PORTED.iter().find(|p| p.id == id)
+}
+
+/// Geometry by library id: handed over by the client, or read from disk
+/// (`None`: not on disk, so not read again; a later hand-over replaces it).
+type GeometryStore = BTreeMap<&'static str, Option<std::sync::Arc<Vec<u8>>>>;
+static GEOMETRY: std::sync::Mutex<GeometryStore> = std::sync::Mutex::new(BTreeMap::new());
+
+/// Hands over the `.vfxgeo` bytes of ported effect `id`
+/// ([`PortedSource::geometry_path`]). The web client fetches them like the
+/// vehicle models (FATE-119, FATE-132); until they arrive the effect neither loads nor
+/// spawns. Unknown ids are ignored.
+pub fn provide_geometry(id: &str, bytes: Vec<u8>) {
+    if let Some(src) = ported(id) {
+        let mut g = GEOMETRY
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let slot = g.entry(src.id).or_insert(None);
+        if slot.is_none() {
+            *slot = Some(std::sync::Arc::new(bytes));
+        }
+    }
+}
+
+/// Ported effects whose geometry has not been provided yet, by library id.
+/// On native, the ones found on disk are read in first.
+pub fn geometry_missing() -> Vec<&'static str> {
+    ported::PORTED
+        .iter()
+        .filter(|s| geometry(s.id).is_none())
+        .map(|s| s.id)
+        .collect()
+}
+
+/// The `.vfxgeo` bytes of ported effect `id`: the provided ones or, on
+/// native, `assets/vfx/<id>.vfxgeo` read from disk (under `$FATE_ASSETS`,
+/// the executable's folder, the macOS bundle's `Contents/Resources`, the
+/// current folder or the source checkout, as the client's streamed assets).
+pub fn geometry(id: &str) -> Option<std::sync::Arc<Vec<u8>>> {
+    let src = ported(id)?;
+    let mut g = GEOMETRY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(b) = g.get(src.id) {
+        return b.clone();
+    }
+    let b = read_geometry(&src.geometry_path()).map(std::sync::Arc::new);
+    if cfg!(not(target_arch = "wasm32")) {
+        g.insert(src.id, b.clone());
+    }
+    b
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_geometry(path: &str) -> Option<Vec<u8>> {
+    use std::path::PathBuf;
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Some(d) = std::env::var_os("FATE_ASSETS") {
+        roots.push(d.into());
+    }
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(PathBuf::from))
+    {
+        roots.push(dir.join("../Resources"));
+        roots.push(dir);
+    }
+    if let Ok(d) = std::env::current_dir() {
+        roots.push(d);
+    }
+    roots.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")));
+    roots.iter().find_map(|r| std::fs::read(r.join(path)).ok())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn read_geometry(_path: &str) -> Option<Vec<u8>> {
+    None
 }
 
 /// A uniform's slot in a draw's block.
@@ -210,10 +292,12 @@ pub struct PortedEffect {
 }
 
 impl PortedEffect {
-    /// Parses a compiled-in source.
+    /// Parses a compiled-in source with its streamed geometry; fails while
+    /// the geometry has not arrived ([`geometry`]).
     pub fn load(src: &PortedSource) -> Result<Self, String> {
+        let bytes = geometry(src.id).ok_or_else(|| format!("{}: geometry not loaded", src.id))?;
         let f: DrawsFile = serde_json::from_str(src.draws).map_err(|e| e.to_string())?;
-        let geometry = parse_geometry(src.geometry)?;
+        let geometry = parse_geometry(&bytes)?;
         if geometry.len() != f.draws.len() || src.shaders.len() != f.draws.len() {
             return Err(format!(
                 "{}: draw, shader and geometry counts differ",
@@ -829,18 +913,34 @@ impl VfxManager {
     /// renderer can build them ahead of their first use
     /// ([`crate::Renderer::prewarm_vfx`], FATE-37). Effects not on the ported
     /// path are skipped.
-    pub fn preload_events(&mut self) {
-        let ids: Vec<String> = self
+    ///
+    /// Parses at most one effect per call, so a large one arriving from the
+    /// network costs one slice of a frame; returns whether every such effect
+    /// is loaded (false while some geometry is still on its way).
+    pub fn preload_events(&mut self) -> bool {
+        let mut ids: Vec<&'static str> = self
             .events
             .events
             .iter()
-            .flat_map(|r| r.effects.iter().cloned())
+            .flat_map(|r| r.effects.iter())
+            .filter_map(|id| preset(id))
+            .map(|p| p.source.id.as_str())
+            .filter_map(|id| ported(id).map(|s| s.id))
             .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let (mut parsed, mut done) = (false, true);
         for id in ids {
-            if let Some(p) = preset(&id) {
-                self.ported_index(&p.source.id);
+            if self.effects.iter().any(|e| e.id == id) {
+                continue;
+            }
+            if !parsed && geometry(id).is_some() && self.ported_index(id).is_some() {
+                parsed = true;
+            } else {
+                done = false;
             }
         }
+        done
     }
 
     /// Starts preset `id` with its group at `transform`, size multiplied by
@@ -1217,6 +1317,31 @@ impl VfxManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn geometry_streams_from_assets_and_loads_one_effect_a_call() {
+        // Native reads every effect's geometry from the checkout.
+        assert!(geometry_missing().is_empty());
+        let disk = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/vfx/plasma-bolt.vfxgeo"
+        ))
+        .unwrap();
+        assert_eq!(*geometry("plasma-bolt").unwrap(), disk);
+        // A hand-over does not replace geometry already loaded.
+        provide_geometry("plasma-bolt", vec![0; 4]);
+        assert_eq!(*geometry("plasma-bolt").unwrap(), disk);
+        assert!(geometry("no-such-effect").is_none());
+        // The prewarm's preload parses one effect per call until done.
+        let mut m = VfxManager::new();
+        let mut calls = 0;
+        while !m.preload_events() {
+            calls += 1;
+            assert_eq!(m.effects.len(), calls);
+            assert!(calls < 20, "preload never finished");
+        }
+        assert!(m.effects.len() >= 2);
+    }
 
     #[test]
     fn every_ported_effect_loads_and_matches_its_shaders() {

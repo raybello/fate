@@ -155,7 +155,8 @@ flowchart LR
 
 - **Packaging.** `scripts/copy-streamed-assets.sh <dir>` copies the glbs that
   `data/parts`, `data/vehicles` and `data/props` reference, and the streamed
-  UI images. `web-build.sh`, `web-play-package.sh`, the CI `wasm` job and
+  UI images, the meteor textures and (FATE-132) the VFX geometry.
+  `web-build.sh`, `web-play-package.sh`, the CI `wasm` job and
   `package-desktop.sh` run it.
 - **Load-time marks.** The canvas gets `data-first-frame-ms` and
   `data-models-ms` (ms since navigation), `data-startup-ms` with the start-up
@@ -191,7 +192,7 @@ $$
 | Local `devserve.py`, cached, same machine | 9.4–9.8 s | 9.4–9.5 s |
 
 Sizes are MB = 2²⁰ bytes, measured with `gzip -9` on the wasm-bindgen output
-(no wasm-opt), as `scripts/ci/wasm-size.sh` does. CI enforces 8 MB (`perf-budgets.toml`),
+(no wasm-opt), as `scripts/ci/wasm-size.sh` does. CI enforced 8 MB then (`perf-budgets.toml`; 7.5 MB since FATE-132),
 below the spec's 20 MB ceiling, so a regression like FATE-109's fails early. Times are first contentful paint in Orca's
 Chromium pane (M1 Pro). The download is what streaming saves. Once the wasm
 is in, building the Mission 1 scene takes about 9.1 s on the main thread
@@ -282,6 +283,89 @@ frame times, so no reservation is made.
     - **Load order can never change the simulation**, by construction: the
       synchronous ring holds everything physics reads, and a test proves it.
       No golden replay changed.
+
+### Wasm diet (FATE-132)
+
+By the end of 2026-12-27 the wasm had grown back from 6.68 to 8.15 MB gzip
+(VFX, Mission 2, the Hollow AI, the light weapons). `twiggy top` on the served wasm showed two
+blocks that the browser does not need in the download:
+
+- **The VFX geometry.** The 14 ported effects' `assets/vfx/<id>.vfxgeo`
+  (2.7 MB raw, float data) were `include_bytes!` in `fate_render::vfx::ported`.
+  They now stream like the vehicle glbs: `copy-streamed-assets.sh` copies
+  them, the web demo fetches them on the first frame and hands each over with
+  `fate_render::vfx::provide_geometry`, and native reads them from `assets/`
+  on first use (the same roots as the glbs). The prewarm parses one effect a
+  frame as it arrives, inside the 4 ms `vfx_prewarm_ms` budget, then builds
+  its pipelines as before. An effect whose geometry has not arrived does not
+  spawn (the event is dropped, as for any unported effect), and a
+  `vfx.<id>` scene waits for it. Captures are unchanged: their hash covers the
+  same geometry files.
+
+    ![fire-explosion in the browser, drawn from streamed geometry](../assets/img/fate-132/vfx-streamed.jpg)
+
+    *`?scene=vfx.fire-explosion` served from `dist/web`: the scene waits for
+    `fire-explosion.vfxgeo`, then cycles the effect.*
+
+- **The function-name section** (3.15 MB raw).
+  `scripts/wasm-bindgen.sh` serves the wasm without it and keeps a named
+  copy for reading panic stacks: see
+  [CI, Reading a web panic](../guides/ci.md#reading-a-web-panic).
+
+The saving of a cut is measured, not summed: it is about the gzip size of
+the removed bytes on their own, give or take what they shared with the rest
+of the module:
+
+$$
+\Delta = gz(M) - gz(M \setminus X) \;\approx\; gz(X)
+$$
+
+!!! example "Worked example: the VFX geometry"
+    On its own the geometry gzips to $gz(X)$ = 0.43 MB (430,012 bytes; float
+    data compresses poorly). Removing it took the wasm from $gz(M)$ = 8.154 to
+    7.694 MB: $\Delta$ = 8.154 − 7.694 = **0.46 MB**. This is slightly more than
+    $gz(X)$, because the `include_bytes!` table and the alignment padding went
+    with it. The geometry still downloads, but only on the web, after the first frame, and
+    the browser caches it apart from the wasm, so a new build does not
+    download it again.
+
+```mermaid
+xychart-beta
+    title "Served wasm, MB gzip -9 (no wasm-opt)"
+    x-axis ["main (4fecc63)", "+ VFX geometry streamed", "+ no name section"]
+    y-axis "MB" 0 --> 9
+    bar [8.154, 7.694, 7.264]
+    line [7.5, 7.5, 7.5]
+```
+
+*The line is the new CI budget, `[web] wasm_gz_mb` = 7.5 (it was 9).*
+
+| Web build | main (4fecc63) | VFX geometry streamed | And no name section |
+| --- | --- | --- | --- |
+| wasm, raw | 24.78 MB | 22.16 MB | 19.08 MB |
+| wasm, gzip -9 | 8.154 MB | 7.694 MB | **7.264 MB** |
+| name section, raw | 3.15 MB | 3.15 MB | 0 (in `.names.wasm`) |
+
+What is left in `.rodata`, raw: the sim's geometry-only glbs
+(`content::MODELS` and `PROP_MODELS`, 25 files, 4.1 MB; 1.22 MB gzip for
+the vehicles and 1.50 MB for the props), the ported WGSL and draw lists
+(1.9 MB, 0.19 MB gzip), fonts (0.83 MB, 0.40 MB gzip) and icons (0.34 MB).
+Part 2 streams the sim's copies on the web only, fetching only the ones the
+scene needs. Native, the tests and the goldens keep `include_bytes!`, so the
+golden hashes do not change.
+
+??? warning "Differences from Plane (FATE-132)"
+    - **The VFX geometry saves 0.46 MB, not 4.6 MB.** The 4.57 MB in the PR 96
+      twiggy notes is raw bytes, and includes the WGSL and draw lists. The
+      geometry is 2.7 MB raw but only 0.43 MB gzip.
+    - **The name section goes too**, which was not in the plan: 0.43 MB gzip.
+      Panic stacks are read with the named copy instead (FATE-119 had kept
+      the section in the served wasm for this).
+    - **The WGSL and draw lists stay compiled in** (0.19 MB gzip). The
+      pipelines need them, and streaming them would add a second wait before
+      an effect can build.
+    - **Under 7 MB comes in part 2.** Part 1 reaches 7.26 MB. The sim's
+      geometry copies are the largest block left, about 2.7 MB gzip.
 
 ## client-native
 
