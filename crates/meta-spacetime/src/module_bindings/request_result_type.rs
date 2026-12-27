@@ -10,6 +10,7 @@ pub struct RequestResult {
     pub request_id: u128,
     pub owner: u64,
     pub method: String,
+    pub args_hash: u64,
     pub outcome: Vec<u8>,
 }
 
@@ -24,6 +25,7 @@ pub struct RequestResultCols {
     pub request_id: __sdk::__query_builder::Col<RequestResult, u128>,
     pub owner: __sdk::__query_builder::Col<RequestResult, u64>,
     pub method: __sdk::__query_builder::Col<RequestResult, String>,
+    pub args_hash: __sdk::__query_builder::Col<RequestResult, u64>,
     pub outcome: __sdk::__query_builder::Col<RequestResult, Vec<u8>>,
 }
 
@@ -34,6 +36,7 @@ impl __sdk::__query_builder::HasCols for RequestResult {
             request_id: __sdk::__query_builder::Col::new(table_name, "request_id"),
             owner: __sdk::__query_builder::Col::new(table_name, "owner"),
             method: __sdk::__query_builder::Col::new(table_name, "method"),
+            args_hash: __sdk::__query_builder::Col::new(table_name, "args_hash"),
             outcome: __sdk::__query_builder::Col::new(table_name, "outcome"),
         }
     }

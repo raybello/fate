@@ -25,12 +25,19 @@ fn server() -> Option<(String, String)> {
     Some((url, db))
 }
 
+/// The publisher's token (`tools/dev/spacetime.sh test` exports it): only
+/// the publisher may register server keys or use the dev calls.
+fn owner_token() -> String {
+    std::env::var("FATE_SPACETIME_OWNER_TOKEN")
+        .expect("FATE_SPACETIME_OWNER_TOKEN (run through tools/dev/spacetime.sh test)")
+}
+
 fn harness(url: &str, db: &str) -> Stdb {
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("clock")
         .as_millis() as u64;
-    let store = Arc::new(SpacetimeStore::new(url, db));
+    let store = Arc::new(SpacetimeStore::new(url, db).with_service_token(owner_token()));
     let secret = |tag: u8| {
         let mut s = [tag; 32];
         s[..8].copy_from_slice(&nonce.to_le_bytes());
@@ -277,5 +284,66 @@ fn budgets_with_200_and_500_items() {
                 );
             }
         }
+    });
+}
+
+/// Security (FATE-43 review): the production build refuses `register_server`
+/// from anyone but the publisher, and refuses the dev calls from everyone.
+#[test]
+fn production_build_refuses_non_owners() {
+    let (Some((url, _)), Ok(prod)) = (server(), std::env::var("FATE_SPACETIME_PROD_DB")) else {
+        eprintln!("skipped: set FATE_SPACETIME_URL and FATE_SPACETIME_PROD_DB");
+        return;
+    };
+    pollster::block_on(async {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_millis() as u64;
+        let key = ServerKey::from_secret(
+            (nonce % 1_000_000) as u32 * 4 + 3,
+            ServerRole::Activity,
+            [9; 32],
+        );
+        let stranger = SpacetimeStore::new(&url, &prod);
+        let err = stranger
+            .register_server(&key)
+            .await
+            .expect_err("a stranger registered a server key");
+        assert!(err.to_string().contains("Unauthorized"), "{err}");
+        assert_eq!(
+            stranger.dev_advance_clock(60).await,
+            Err(MetaError::Unauthorized),
+            "dev clock on a production build"
+        );
+        assert_eq!(
+            stranger.dev_check_invariants().await,
+            Err(MetaError::Unauthorized),
+            "dev call on a production build"
+        );
+        let owner = SpacetimeStore::new(&url, &prod).with_service_token(owner_token());
+        owner
+            .register_server(&key)
+            .await
+            .expect("the publisher registers a key");
+        assert_eq!(
+            owner.dev_advance_clock(60).await,
+            Err(MetaError::Unauthorized),
+            "production builds refuse dev calls even from the publisher"
+        );
+        // A key registered by a stranger on a dev build is refused too.
+        let (Some((_, dev)),) = (server(),) else {
+            return;
+        };
+        let dev_stranger = SpacetimeStore::new(&url, &dev);
+        assert!(
+            dev_stranger.register_server(&key).await.is_err(),
+            "a stranger registered a key on the dev build"
+        );
+        assert_eq!(
+            dev_stranger.dev_advance_clock(60).await,
+            Err(MetaError::Unauthorized),
+            "a stranger moved the dev clock"
+        );
     });
 }

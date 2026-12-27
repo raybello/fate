@@ -12,6 +12,7 @@ pub struct Config {
     pub seed: u64,
     pub next_id: u64,
     pub clock_offset_ms: u64,
+    pub dev_build: bool,
 }
 
 impl __sdk::InModule for Config {
@@ -27,6 +28,7 @@ pub struct ConfigCols {
     pub seed: __sdk::__query_builder::Col<Config, u64>,
     pub next_id: __sdk::__query_builder::Col<Config, u64>,
     pub clock_offset_ms: __sdk::__query_builder::Col<Config, u64>,
+    pub dev_build: __sdk::__query_builder::Col<Config, bool>,
 }
 
 impl __sdk::__query_builder::HasCols for Config {
@@ -38,6 +40,7 @@ impl __sdk::__query_builder::HasCols for Config {
             seed: __sdk::__query_builder::Col::new(table_name, "seed"),
             next_id: __sdk::__query_builder::Col::new(table_name, "next_id"),
             clock_offset_ms: __sdk::__query_builder::Col::new(table_name, "clock_offset_ms"),
+            dev_build: __sdk::__query_builder::Col::new(table_name, "dev_build"),
         }
     }
 }

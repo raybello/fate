@@ -17,8 +17,8 @@ use fate_meta::rules::{LootRoller, MetaRules, ServerVerifier};
 use fate_meta::wire::{self, Call, Reply};
 use fate_meta::*;
 use spacetimedb::{
-    Identity, ProcedureContext, ReducerContext, SpacetimeType, Table, TxContext, ViewContext,
-    procedure, reducer, table, view,
+    AnonymousViewContext, Identity, ProcedureContext, ReducerContext, SpacetimeType, Table,
+    TxContext, ViewContext, procedure, reducer, table, view,
 };
 
 // ---------------------------------------------------------------- tables
@@ -33,6 +33,9 @@ pub struct Config {
     pub seed: u64,
     pub next_id: u64,
     pub clock_offset_ms: u64,
+    /// Built with the `dev` feature (the conformance build). Only
+    /// `tools/dev/spacetime.sh up` publishes one, and only to 127.0.0.1.
+    pub dev_build: bool,
 }
 
 #[table(accessor = account)]
@@ -283,6 +286,21 @@ pub struct AuditLog {
 
 fn me(ctx: &ViewContext) -> Option<u64> {
     ctx.db.account().identity().find(ctx.sender()).map(|a| a.id)
+}
+
+/// Whether this is a dev build, for the publish script's check.
+#[derive(SpacetimeType)]
+pub struct BuildInfo {
+    pub dev_build: bool,
+    pub version: String,
+}
+
+#[view(accessor = build_info, public)]
+fn build_info(ctx: &AnonymousViewContext) -> Option<BuildInfo> {
+    ctx.db.config().id().find(0).map(|c| BuildInfo {
+        dev_build: c.dev_build,
+        version: env!("CARGO_PKG_VERSION").into(),
+    })
 }
 
 #[view(accessor = my_account, public)]
@@ -1064,7 +1082,10 @@ impl Db for TxDb<'_> {
 
     fn request(&self, req: RequestId) -> Option<StoredRequest> {
         let r = self.tx.db.request_result().request_id().find(req)?;
-        Some(StoredRequest { owner: r.owner, method: r.method, args: r.args_hash,
+        Some(StoredRequest {
+            owner: r.owner,
+            method: r.method,
+            args: r.args_hash,
             outcome: wire::decode::<Outcome>(&r.outcome).ok()?,
         })
     }
@@ -1163,11 +1184,13 @@ pub fn init(ctx: &ReducerContext) {
         seed: ctx.random(),
         next_id: 1,
         clock_offset_ms: 0,
+        dev_build: cfg!(feature = "dev"),
     });
 }
 
 /// Registers or revokes a trusted server's ed25519 key (`fate-tools admin
-/// register-server`). Only the publisher may call it, except in dev builds.
+/// register-server`). Only the publisher may call it, in every build: a
+/// key lets a server grant loot, so nobody else can add one.
 #[reducer]
 pub fn register_server(
     ctx: &ReducerContext,
@@ -1177,7 +1200,7 @@ pub fn register_server(
     revoked: bool,
 ) -> Result<(), String> {
     let owner = ctx.db.config().id().find(0).ok_or("not initialised")?.owner;
-    if ctx.sender() != owner && !cfg!(feature = "dev") {
+    if ctx.sender() != owner {
         return Err("Unauthorized".into());
     }
     if pubkey.len() != 32 || role > 2 {
@@ -1250,7 +1273,7 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
             Ok(Reply::Account(engine.account(&db, id)?))
         }
         Call::DevAdvanceClock { secs } => {
-            if !cfg!(feature = "dev") {
+            if !cfg!(feature = "dev") || sender != cfg.owner {
                 return Err(MetaError::Unauthorized);
             }
             let mut c = db.config();
@@ -1259,7 +1282,7 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
             Ok(Reply::Unit)
         }
         Call::DevCheckInvariants => {
-            if !cfg!(feature = "dev") {
+            if !cfg!(feature = "dev") || sender != cfg.owner {
                 return Err(MetaError::Unauthorized);
             }
             let audit: Vec<AuditRow> = tx

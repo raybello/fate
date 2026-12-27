@@ -9,6 +9,8 @@ use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 pub mod account_type;
 pub mod activity_pity_type;
 pub mod audit_log_type;
+pub mod build_info_table;
+pub mod build_info_type;
 pub mod chunk_edit_log_type;
 pub mod chunk_snapshot_type;
 pub mod config_type;
@@ -39,6 +41,8 @@ pub mod world_type;
 pub use account_type::Account;
 pub use activity_pity_type::ActivityPity;
 pub use audit_log_type::AuditLog;
+pub use build_info_table::*;
+pub use build_info_type::BuildInfo;
 pub use chunk_edit_log_type::ChunkEditLog;
 pub use chunk_snapshot_type::ChunkSnapshot;
 pub use config_type::Config;
@@ -116,6 +120,7 @@ impl __sdk::Reducer for Reducer {
 #[allow(non_snake_case)]
 #[doc(hidden)]
 pub struct DbUpdate {
+    build_info: __sdk::TableUpdate<BuildInfo>,
     my_account: __sdk::TableUpdate<Account>,
     my_garage: __sdk::TableUpdate<Vehicle>,
     my_items: __sdk::TableUpdate<ItemInstance>,
@@ -131,6 +136,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
         let mut db_update = DbUpdate::default();
         for table_update in __sdk::transaction_update_iter_table_updates(raw) {
             match &table_update.table_name[..] {
+                "build_info" => db_update
+                    .build_info
+                    .append(build_info_table::parse_table_update(table_update)?),
                 "my_account" => db_update
                     .my_account
                     .append(my_account_table::parse_table_update(table_update)?),
@@ -178,6 +186,7 @@ impl __sdk::DbUpdate for DbUpdate {
     ) -> AppliedDiff<'_> {
         let mut diff = AppliedDiff::default();
 
+        diff.build_info = cache.apply_diff_to_table::<BuildInfo>("build_info", &self.build_info);
         diff.my_account = cache.apply_diff_to_table::<Account>("my_account", &self.my_account);
         diff.my_garage = cache.apply_diff_to_table::<Vehicle>("my_garage", &self.my_garage);
         diff.my_items = cache.apply_diff_to_table::<ItemInstance>("my_items", &self.my_items);
@@ -194,6 +203,9 @@ impl __sdk::DbUpdate for DbUpdate {
         let mut db_update = DbUpdate::default();
         for table_rows in raw.tables {
             match &table_rows.table[..] {
+                "build_info" => db_update
+                    .build_info
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "my_account" => db_update
                     .my_account
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
@@ -228,6 +240,9 @@ impl __sdk::DbUpdate for DbUpdate {
         let mut db_update = DbUpdate::default();
         for table_rows in raw.tables {
             match &table_rows.table[..] {
+                "build_info" => db_update
+                    .build_info
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "my_account" => db_update
                     .my_account
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
@@ -264,6 +279,7 @@ impl __sdk::DbUpdate for DbUpdate {
 #[allow(non_snake_case)]
 #[doc(hidden)]
 pub struct AppliedDiff<'r> {
+    build_info: __sdk::TableAppliedDiff<'r, BuildInfo>,
     my_account: __sdk::TableAppliedDiff<'r, Account>,
     my_garage: __sdk::TableAppliedDiff<'r, Vehicle>,
     my_items: __sdk::TableAppliedDiff<'r, ItemInstance>,
@@ -284,6 +300,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
         event: &EventContext,
         callbacks: &mut __sdk::DbCallbacks<RemoteModule>,
     ) {
+        callbacks.invoke_table_row_callbacks::<BuildInfo>("build_info", &self.build_info, event);
         callbacks.invoke_table_row_callbacks::<Account>("my_account", &self.my_account, event);
         callbacks.invoke_table_row_callbacks::<Vehicle>("my_garage", &self.my_garage, event);
         callbacks.invoke_table_row_callbacks::<ItemInstance>("my_items", &self.my_items, event);
@@ -1023,6 +1040,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
     type QueryBuilder = __sdk::QueryBuilder;
 
     fn register_tables(client_cache: &mut __sdk::ClientCache<Self>) {
+        build_info_table::register_table(client_cache);
         my_account_table::register_table(client_cache);
         my_garage_table::register_table(client_cache);
         my_items_table::register_table(client_cache);
@@ -1032,6 +1050,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
         my_tuning_table::register_table(client_cache);
     }
     const ALL_TABLE_NAMES: &'static [&'static str] = &[
+        "build_info",
         "my_account",
         "my_garage",
         "my_items",

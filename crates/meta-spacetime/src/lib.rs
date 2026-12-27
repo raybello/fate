@@ -96,6 +96,7 @@ pub struct SpacetimeStore {
     subjects: Mutex<BTreeMap<String, String>>,
     sessions: Mutex<BTreeMap<u128, Arc<Conn>>>,
     service: Mutex<Option<Arc<Conn>>>,
+    service_token: Option<String>,
     counter: AtomicU64,
 }
 
@@ -115,8 +116,17 @@ impl SpacetimeStore {
             subjects: Mutex::new(BTreeMap::new()),
             sessions: Mutex::new(BTreeMap::new()),
             service: Mutex::new(None),
+            service_token: None,
             counter: AtomicU64::new(1),
         }
+    }
+
+    /// Runs trusted and admin calls as the identity behind `token`: the
+    /// module's publisher for `register_server` and the dev calls. Without
+    /// it, the service connection is anonymous and only signed calls work.
+    pub fn with_service_token(mut self, token: impl Into<String>) -> Self {
+        self.service_token = Some(token.into());
+        self
     }
 
     async fn connect(&self, token: Option<String>) -> R<(DbConnection, String)> {
@@ -170,7 +180,7 @@ impl SpacetimeStore {
         if let Some(c) = self.service.lock().expect("lock").clone() {
             return Ok(c);
         }
-        let (conn, _) = self.connect(None).await?;
+        let (conn, _) = self.connect(self.service_token.clone()).await?;
         let c = Arc::new(Conn { conn, account: 0 });
         *self.service.lock().expect("lock") = Some(c.clone());
         Ok(c)
@@ -196,7 +206,7 @@ impl SpacetimeStore {
     }
 
     /// Registers a trusted server's public key. The module accepts this only
-    /// from its publisher, or from anyone in a dev build.
+    /// from its publisher (see [`Self::with_service_token`]).
     pub async fn register_server(&self, key: &ServerKey) -> R<()> {
         let c = self.service().await?;
         let (tx, rx) = oneshot::channel();
@@ -218,14 +228,15 @@ impl SpacetimeStore {
             .map_err(MetaError::Backend)
     }
 
-    /// Dev builds only: moves the module's clock forward.
+    /// Dev builds only, publisher only: moves the module's clock forward.
     pub async fn dev_advance_clock(&self, secs: u64) -> R<()> {
         self.service_call(Call::DevAdvanceClock { secs })
             .await
             .map(|_| ())
     }
 
-    /// Dev builds only: runs the audit invariants (07a §6) in the module.
+    /// Dev builds only, publisher only: runs the audit invariants (07a §6)
+    /// in the module.
     pub async fn dev_check_invariants(&self) -> R<()> {
         self.service_call(Call::DevCheckInvariants)
             .await

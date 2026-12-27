@@ -275,7 +275,7 @@ identical audit logs (`runs_are_deterministic`). `check_invariants` runs
 | Budget (FATE-42) | Limit | Measured |
 | --- | --- | --- |
 | One memory-store call | 50 µs | about 3 µs (debug build, M-series Mac) |
-| The conformance suite on the memory store | 5 s | about 4 ms (20 cases) |
+| The conformance suite on the memory store | 5 s | about 3 ms (21 cases) |
 
 ## The conformance suite
 

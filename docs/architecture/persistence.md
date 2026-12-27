@@ -26,7 +26,8 @@ flowchart LR
       `fate_meta::wire::Call` in, and a `Result<Reply, MetaError>` out. It
       runs the shared `fate_meta::engine` in one transaction. Procedures
       return values, which reducers cannot, so receipts and new ids come
-      straight back. The only reducers are `init` and `register_server`.
+      straight back. The only reducers are `init` and `register_server`; the
+      only public view besides `my_*` is `build_info`.
     - **The rules are not written in the module.** The module is storage
       and identity. The same engine runs in `fate-meta-memory`, so the two
       backends cannot drift.
@@ -123,9 +124,25 @@ An update arrives as a delete and then an insert.
   calls from a world server) carry an ed25519 signature over
   `fate_meta::signing::<call>`. The module checks it against `server_key`,
   whatever connection the call arrives on.
-- **`register_server`** is publisher-only. The dev build opens it, and
-  `DevAdvanceClock` and `DevCheckInvariants`, to the conformance harness.
-  The production build (no `dev` feature) refuses all three.
+- **`register_server`** answers only the publisher (`config.owner`, the
+  identity that ran `init`), in every build. A server key can grant loot, so
+  nobody else can add one.
+- **The dev calls** (`DevAdvanceClock`, `DevCheckInvariants`) exist only in
+  the dev build, and answer only its publisher. The production build refuses
+  them even from the publisher. `production_build_refuses_non_owners` checks
+  both builds in CI.
+- **A repeat must match.** `request_result` keeps a hash of each call's
+  arguments. A captured signed call replayed later returns its first result
+  and changes nothing. The same request or match id with different
+  contents is `Conflict`, even when validly signed (`replays_do_nothing_new`).
+- **Publishing has one path.** Only `tools/dev/spacetime.sh up` publishes
+  the dev build, and only to `127.0.0.1`. `tools/dev/spacetime.sh publish
+  <server> <database>` is the only path anywhere else. It always builds
+  without dev features, and afterwards checks the public `build_info` view
+  (`dev_build`, recorded in `config` at `init`) and fails if it is true. The
+  module cannot see which host it runs on, so it cannot refuse a dev build
+  away from localhost itself. Its dev calls answer the publisher alone, so a
+  dev build published by mistake still gives nobody else any power.
 - **Sandbox sign-in** is refused by the adapter, and the module never writes
   a sandbox row.
 
@@ -138,6 +155,6 @@ v2.19.0 on an M-series Mac:
 | --- | --- | --- |
 | A call with 200 items (client round trip, so the reducer time is less) | 1 ms in the module | 1.5–1.9 ms round trip p50 |
 | The initial `my_items` subscription, 500 items, localhost | 300 ms | 4–7 ms |
-| The conformance suite, 20 cases | 5 s | 1.6 s |
+| The conformance suite, 21 cases | 5 s | 1.3 s |
 
 Running it locally is covered in [the dev backend guide](../guides/dev-backend.md).
