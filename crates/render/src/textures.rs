@@ -71,6 +71,32 @@ impl TextureData {
         })
     }
 
+    /// Decodes a baseline or progressive JPEG to sRGB RGBA (FATE-52: the
+    /// GenCraft + TRELLIS.2 pipeline exports JPEG textures, a quarter the
+    /// size of PNG at the same resolution). Grey and CMYK images come out
+    /// as RGBA too.
+    pub fn from_jpeg(bytes: &[u8]) -> Result<Self, String> {
+        use zune_jpeg::zune_core::bytestream::ZCursor;
+        use zune_jpeg::zune_core::colorspace::ColorSpace;
+        use zune_jpeg::zune_core::options::DecoderOptions;
+        let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGBA);
+        let mut dec = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
+        let rgba = dec.decode().map_err(|e| format!("{e:?}"))?;
+        let (w, h) = dec.dimensions().ok_or("jpeg has no dimensions")?;
+        if rgba.len() != w * h * 4 {
+            return Err(format!(
+                "jpeg decoded to {} bytes for {w} × {h}",
+                rgba.len()
+            ));
+        }
+        Ok(Self {
+            width: w as u32,
+            height: h as u32,
+            rgba,
+            srgb: true,
+        })
+    }
+
     /// Average colour, as linear RGB (for merged LOD meshes).
     pub fn average_linear(&self) -> [f32; 3] {
         let mut sum = [0f64; 3];
