@@ -18,7 +18,7 @@
 | t (s) | Event |
 | --- | --- |
 | 0 | 🔊 `m1.intro.wind` |
-| 0 | ✨ `GroundFog` at (0, 0, 0) on the pickup, intensity 0.6 |
+| 0 | ✨ `GroundFog` at (0, 0, 0) in the world, intensity 0.6 |
 | 3 | 🔊 `m1.spark.whistle` |
 | 4.2 | ✨ `SparkFall` at (0, 0, 0) in the world, intensity 0 |
 | 9 | ✨ `SparkImpact` at (0, 0.4, 0) in the world, intensity 0.5 |

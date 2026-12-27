@@ -129,6 +129,14 @@ pub fn build(app: &mut App, seed: u64) {
     app.world.insert_resource(Player { body: frame });
     app.world.insert_resource(origin::Focus(frame));
     app.world.init_resource::<CurrentInputs>();
+    // Damage and part loss (FATE-31). A wreck respawns at the last mission
+    // checkpoint with its fitted parts (the mission does it); damage's own
+    // respawn is the fallback, and the checkpoint events move its camp.
+    crate::damage::install(app);
+    app.world.insert_resource(crate::damage::WreckRespawn {
+        camp: at,
+        vehicle: def.start.vehicle.clone(),
+    });
     mission::install(app, def, &anchors);
     terrain::prime(app);
 }
@@ -496,6 +504,20 @@ fn forklift(world: &mut World, ap: &mut Autopilot, run: &MissionRun, _tag: &str)
         .get("crate")
         .and_then(|t| t.body)
         .map(|b| world.resource::<Physics>().world.body_state(b).pos);
+    // The crate fell off: put it back on the forks (hold Interact) and
+    // start the lift again.
+    if run.action.verb.as_deref() == Some("reload") {
+        ap.fork_stage = 0;
+        ap.fork_ticks = 0;
+        return if run.action.needs_release {
+            InputFrame::default()
+        } else {
+            InputFrame {
+                buttons: BUTTON_INTERACT,
+                ..Default::default()
+            }
+        };
+    }
     let b = world.resource::<Physics>().world.body_state(base);
     let fwd = b.rot * Vec3::NEG_Z;
     ap.fork_ticks += 1;
@@ -573,7 +595,7 @@ pub struct M1Autoplay {
 
 /// Ticks `test.m1.autoplay` runs: the mission completes before this (the
 /// acceptance test checks it).
-pub const AUTOPLAY_TICKS: u32 = 12_000;
+pub const AUTOPLAY_TICKS: u32 = 12_600;
 
 fn build_with_autopilot(app: &mut App, seed: u64, slot: &AutopilotSlot) {
     build(app, seed);

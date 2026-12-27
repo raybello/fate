@@ -206,6 +206,7 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     {
         let _ = canvas.set_attribute("data-audio", if running { "running" } else { "waiting" });
     }
+    s.demo.paused = s.demo.playing() && s.ui.menu.is_open();
     let mut f = s.demo.frame(&mut s.renderer, dt, &s.status);
     let req = s.ui.end(&mut s.renderer, &mut f, &mut s.demo);
     // The lock needs a click to take (see `mousedown`); a menu gives it back.

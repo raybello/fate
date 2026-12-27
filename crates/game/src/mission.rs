@@ -77,6 +77,10 @@ pub struct MissionRules {
     pub flip_respawn_s: f32,
     /// The frame's up axis below this (world y) counts as flipped.
     pub flip_up_y: f32,
+    /// Throttle held this long without moving is stuck: respawn, s.
+    pub stuck_respawn_s: f32,
+    /// ...slower than this, m/s.
+    pub stuck_mps: f32,
     /// A Load objective is met once the item rested in the bed this long, s.
     pub load_settle_s: f32,
     /// ...moving slower than this relative to the bed, m/s.
@@ -630,6 +634,8 @@ pub struct MissionRun {
     pub action: ActionHold,
     /// Ticks the player's vehicle has been flipped.
     pub flipped_ticks: u32,
+    /// Ticks the player has held throttle without moving.
+    pub stuck_ticks: u32,
     /// Respawns so far.
     pub respawns: u32,
     /// Done.
@@ -698,6 +704,7 @@ pub fn install(app: &mut App, def: &'static MissionDef, anchors: &Anchors) {
         cutscene: None,
         action: ActionHold::default(),
         flipped_ticks: 0,
+        stuck_ticks: 0,
         respawns: 0,
         complete: false,
         log: Vec::new(),
@@ -749,9 +756,122 @@ fn in_home(world: &World) -> bool {
         .is_none_or(|p| p.host == p.home)
 }
 
+/// The possessed forklift: its entity and fork body, while the alien is in
+/// one.
+fn forklift_host(world: &World) -> Option<(Entity, fate_sim::BodyHandle)> {
+    let p = world.get_resource::<Possession>()?;
+    if p.host == p.home {
+        return None;
+    }
+    match world.get::<possess::Machine>(p.host)? {
+        possess::Machine::Forklift { fork, .. } => Some((p.host, *fork)),
+        _ => None,
+    }
+}
+
+/// Where a crate of half-extents `half` sits on forklift `e`'s forks: the
+/// pose of its centre on the fork plate.
+fn on_forks_pose(world: &World, e: Entity, half: Vec3) -> Option<Isometry> {
+    let possess::Machine::Forklift { fork, .. } = world.get::<possess::Machine>(e)? else {
+        return None;
+    };
+    let f = world.resource::<Physics>().world.body_state(*fork);
+    Some(Isometry {
+        pos: f.pos + f.rot * Vec3::new(0.0, possess::forklift::FORK_HALF[1] + half.y + 0.005, 0.0),
+        rot: f.rot,
+    })
+}
+
+/// The tagged loose crate of a Load objective: its body and half-extents.
+fn load_crate(world: &World, run: &MissionRun) -> Option<(fate_sim::BodyHandle, Vec3)> {
+    let ObjectiveKind::Load(tag) = &run.objective_def()?.kind else {
+        return None;
+    };
+    let t = run.tags.get(tag)?;
+    let body = t.body?;
+    if t.loaded || !world.resource::<Physics>().world.body_exists(body) {
+        return None;
+    }
+    let half = world
+        .get_resource::<crate::cargo::CargoContent>()
+        .and_then(|cc| cc.lib.get(t.item.as_ref()?))
+        .and_then(|d| match d.shape {
+            fate_sim::cargo::CargoShape::Box((x, y, z)) => Some(Vec3::new(x, y, z)),
+            _ => None,
+        })?;
+    Some((body, half))
+}
+
+/// Whether the crate rests on the forks of forklift `e` (in the plate's
+/// footprint, just above it).
+fn crate_on_forks(world: &World, e: Entity, body: fate_sim::BodyHandle, half: Vec3) -> bool {
+    let Some(possess::Machine::Forklift { fork, .. }) = world.get::<possess::Machine>(e).cloned()
+    else {
+        return false;
+    };
+    let ph = &world.resource::<Physics>().world;
+    let f = ph.body_state(fork);
+    let c = ph.body_state(body).pos;
+    let l = f.rot.inverse() * (c - f.pos);
+    let fh = possess::forklift::FORK_HALF;
+    l.x.abs() <= fh[0] + 0.1
+        && l.z.abs() <= fh[2] + 0.15
+        && l.y >= fh[1]
+        && l.y <= fh[1] + 2.0 * half.y + 0.12
+}
+
+/// Carry assist: a crate resting on the possessed forklift's forks moves
+/// with them (kinematic forks carry little by friction, so every turn or
+/// stop slid it off). Gravity still acts, so it settles when lowered.
+fn carry_on_forks(world: &mut World, run: &MissionRun) {
+    let (Some((e, fork)), Some((body, half))) = (forklift_host(world), load_crate(world, run))
+    else {
+        return;
+    };
+    if !crate_on_forks(world, e, body, half) {
+        return;
+    }
+    let mut p = world.resource_mut::<Physics>();
+    let f = p.world.body_state(fork);
+    let mut c = p.world.body_state(body);
+    let carried = f.lin_vel + f.ang_vel.cross(c.pos - f.pos);
+    c.lin_vel = Vec3::new(
+        carried.x,
+        c.lin_vel.y.min(carried.y.max(c.lin_vel.y)),
+        carried.z,
+    );
+    c.ang_vel = f.ang_vel;
+    c.sleeping = false;
+    p.world.set_body_state(body, &c);
+}
+
 /// The action the current objective offers now, if any.
 fn offered_action(world: &World, run: &MissionRun) -> Option<&'static str> {
-    if run.cutscene.is_some() || !in_home(world) {
+    if run.cutscene.is_some() {
+        return None;
+    }
+    // In the forklift: a crate that fell off goes back on the forks.
+    if let (Some((e, _)), Some((body, half))) = (forklift_host(world), load_crate(world, run)) {
+        let ph = &world.resource::<Physics>().world;
+        let fork_at = on_forks_pose(world, e, half).map(|p| p.pos);
+        let c = ph.body_state(body).pos;
+        let near = fork_at.is_some_and(|f| (f - c).length() < 8.0);
+        let in_bed = player_vehicle(world)
+            .and_then(|v| bed(world, v))
+            .is_some_and(|(pose, centre, h)| {
+                let l = iso_mul(
+                    &iso_inv(&pose),
+                    &Isometry {
+                        pos: c,
+                        rot: Quat::IDENTITY,
+                    },
+                )
+                .pos - centre;
+                l.x.abs() <= h.x && l.z.abs() <= h.z && l.y.abs() <= h.y + 0.3
+            });
+        return (near && !in_bed && !crate_on_forks(world, e, body, half)).then_some("reload");
+    }
+    if !in_home(world) {
         return None;
     }
     let speed = player_frame(world).map_or(0.0, |s| s.lin_vel.length());
@@ -809,6 +929,10 @@ pub fn mission_input(world: &mut World) {
         let a = &mut run.action;
         if !interact {
             a.needs_release = false;
+        } else if offered.is_some() && offered.map(String::from) != a.verb {
+            // An action offered while Interact is already held (from a
+            // scavenge, say) waits for a fresh press.
+            a.needs_release = true;
         }
         if offered.is_some() && offered.map(String::from) == a.verb && interact && !a.needs_release
         {
@@ -817,6 +941,10 @@ pub fn mission_input(world: &mut World) {
             a.ticks = 0;
         }
         a.verb = offered.map(String::from);
+        if a.needs_release && interact {
+            // The press that ran an action does not start a scavenge too.
+            frame.buttons &= !BUTTON_INTERACT;
+        }
         if a.verb.is_some() {
             // The mission owns Interact while it offers an action.
             frame.buttons &= !BUTTON_INTERACT;
@@ -827,6 +955,9 @@ pub fn mission_input(world: &mut World) {
                 a.needs_release = true;
             }
         }
+    }
+    if run.cutscene.is_none() {
+        carry_on_forks(world, &run);
     }
     *world.resource_mut::<MissionRun>() = run;
     if let Some(mut i) = world.get_resource_mut::<CurrentInputs>()
@@ -1157,6 +1288,13 @@ fn fire(world: &mut World, run: &mut MissionRun, e: &EventDef, resuming: bool) {
         }
         EventDef::Checkpoint(area) => {
             run.checkpoint = Some((run.beat, area.clone()));
+            // Damage's own wreck respawn (a fallback; the mission respawns
+            // first) goes to the checkpoint too.
+            let origin = *world.resource::<WorldOrigin>();
+            let at = start_pose(&run.areas[area], &origin);
+            if let Some(mut w) = world.get_resource_mut::<crate::damage::WreckRespawn>() {
+                w.camp = at;
+            }
             if !resuming {
                 emit(world, MissionEvent::Checkpoint { beat: run.beat });
             }
@@ -1461,6 +1599,23 @@ fn run_action(world: &mut World, run: &mut MissionRun) {
     };
     let Some(o) = run.objective_def() else { return };
     let error = match (&o.kind, verb.as_str()) {
+        (ObjectiveKind::Load(_), "reload") => {
+            let (Some((e, _)), Some((body, half))) = (forklift_host(world), load_crate(world, run))
+            else {
+                return;
+            };
+            if let Some(at) = on_forks_pose(world, e, half) {
+                let mut p = world.resource_mut::<Physics>();
+                let mut c = p.world.body_state(body);
+                c.pos = at.pos;
+                c.rot = at.rot;
+                c.lin_vel = Vec3::ZERO;
+                c.ang_vel = Vec3::ZERO;
+                c.sleeping = false;
+                p.world.set_body_state(body, &c);
+            }
+            None
+        }
         (ObjectiveKind::Craft(r), "craft") => {
             let Some(r) = craft::recipe(r) else { return };
             world.resource_scope(|world, mut inv: Mut<Inventory>| {
@@ -1494,6 +1649,7 @@ fn run_action(world: &mut World, run: &mut MissionRun) {
 fn check_wreck(world: &mut World, run: &mut MissionRun) {
     if run.cutscene.is_some() || !in_home(world) {
         run.flipped_ticks = 0;
+        run.stuck_ticks = 0;
         return;
     }
     let Some(v) = player_vehicle(world) else {
@@ -1513,11 +1669,36 @@ fn check_wreck(world: &mut World, run: &mut MissionRun) {
             .iter()
             .any(|w| !e.assembly.parts[w.part].attached)
     };
+    // A vehicle damage wrecked (FATE-31) respawns here too, after damage's
+    // own delay, so the mission keeps its checkpoint and fitted parts.
+    let tick = world.resource::<Tick>().0;
+    let entity = world.resource::<Vehicles>().0[v].entity;
+    let damage_wreck = world
+        .get::<crate::damage::Wrecked>(entity)
+        .is_some_and(|w| {
+            let after = world
+                .get_resource::<crate::damage::DamageRules>()
+                .map_or(0.0, |r| r.respawn_after_s);
+            !w.respawned && tick >= w.tick + (after * fate_core::TICK_HZ as f32).round() as u32
+        });
+    // Throttle held without moving (wedged on a bank, beached): stuck.
+    let throttle = world
+        .get_resource::<CurrentInputs>()
+        .and_then(|i| i.0.first().copied())
+        .map_or(0.0, |f| f.throttle_f32().abs());
+    if throttle > 0.3 && s.lin_vel.length() < rules.stuck_mps {
+        run.stuck_ticks += 1;
+    } else {
+        run.stuck_ticks = 0;
+    }
+    let stuck =
+        run.stuck_ticks >= (rules.stuck_respawn_s * fate_core::TICK_HZ as f32).round() as u32;
     let flip = (rules.flip_respawn_s * fate_core::TICK_HZ as f32).round() as u32;
-    if run.flipped_ticks < flip && !wheel_off {
+    if run.flipped_ticks < flip && !wheel_off && !damage_wreck && !stuck {
         return;
     }
     run.flipped_ticks = 0;
+    run.stuck_ticks = 0;
     let area = run
         .checkpoint
         .as_ref()
@@ -1710,6 +1891,18 @@ pub fn hud(world: &World, alpha: f32) -> Option<MissionHud> {
             if waypoint.is_none() {
                 waypoint = nearest_node(world);
             }
+            // Whether a node is in reach: the scavenge only starts there.
+            if let Some(p) = player
+                && let Some(node) = useful_node(world, p, &wanted)
+            {
+                let range = crate::items::ScavengeRules::builtin().scavenge_range_m;
+                let gap = Vec3::new(node.pos.x - p.x, 0.0, node.pos.z - p.z).length() - node.reach;
+                hint = Some(if gap <= range {
+                    "In reach: stop and hold E to scavenge".to_string()
+                } else {
+                    format!("Drive {:.0} m closer, then stop and hold E", gap - range)
+                });
+            }
         }
         ObjectiveKind::ReachArea(a) => waypoint = Some(run.areas[a].local(&origin)),
         ObjectiveKind::Deliver(_, a) => waypoint = Some(run.areas[a].local(&origin)),
@@ -1759,6 +1952,15 @@ pub fn hud(world: &World, alpha: f32) -> Option<MissionHud> {
         h.action = Some((
             verb.clone(),
             (run.action.ticks as f32 / need).clamp(0.0, 1.0),
+        ));
+    }
+    // Throttle held without moving: say a respawn is coming.
+    let stuck_after = run.def.rules.stuck_respawn_s * fate_core::TICK_HZ as f32;
+    if run.stuck_ticks as f32 > stuck_after * 0.4 {
+        let left = (stuck_after - run.stuck_ticks as f32) / fate_core::TICK_HZ as f32;
+        hint = Some(format!(
+            "Stuck? Back to the last checkpoint in {:.0} s",
+            left.max(0.0).ceil()
         ));
     }
     h.objective = Some(line);

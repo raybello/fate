@@ -9,6 +9,8 @@
 //!   `hold_s`. A vehicle becomes the new home for good, and the old one parks
 //!   with the handbrake on. A machine is controlled for its `duration_s`, then
 //!   control returns home and machines are locked out for its `cooldown_s`.
+//!   A `duration_s` of 0 makes the machine a tool (the forklift): controlled
+//!   until the alien jumps back, with no limit.
 //! - **Machines.** Their verbs map to inputs: Drive to throttle and steer;
 //!   Lift / PumpOn / Rotate-left to [`BUTTON_VERB_A`]; Lower / PumpOff /
 //!   Rotate-right to [`BUTTON_VERB_B`]. Phase 1 has the forklift, the pump
@@ -139,8 +141,8 @@ pub fn parse_def(text: &str) -> Result<PossessableDef, String> {
     if d.version != 1 {
         return Err(format!("unsupported version {}", d.version));
     }
-    if d.kind == PossessKind::Machine && d.duration_s <= 0.0 {
-        return Err(format!("{}: machines need a duration", d.id));
+    if d.duration_s < 0.0 || d.cooldown_s < 0.0 {
+        return Err(format!("{}: negative duration or cooldown", d.id));
     }
     Ok(d)
 }
@@ -184,8 +186,8 @@ pub fn library() -> &'static [PossessableDef] {
                 let d: PossessableDef = parse(t).unwrap_or_else(|e| panic!("{p}: {e}"));
                 assert_eq!(d.version, 1, "{p}");
                 assert!(
-                    d.kind == PossessKind::Vehicle || d.duration_s > 0.0,
-                    "{p}: machines need a duration"
+                    d.duration_s >= 0.0 && d.cooldown_s >= 0.0,
+                    "{p}: negative duration or cooldown"
                 );
                 d
             })
@@ -702,7 +704,9 @@ fn possess(world: &mut World) {
                         // vehicle; the old home stays parked.
                         let old_home = st.home;
                         hand_over(world, old_home, t);
-                        if st.machine_until.take().is_some() {
+                        let from_machine = st.host != st.home;
+                        st.machine_until = None;
+                        if from_machine {
                             // Leaving a machine early still starts its cooldown.
                             let cd = world
                                 .get::<Possessable>(st.host)
@@ -727,8 +731,10 @@ fn possess(world: &mut World) {
                             .and_then(|p| def(&p.def))
                             .map_or(20.0, |d| d.duration_s);
                         st.host = t;
-                        st.machine_until =
-                            Some(tick + (dur * fate_core::TICK_HZ as f32).round() as u32);
+                        // A duration of 0 is a tool: controlled until the
+                        // alien jumps back (FATE-37 playtest).
+                        st.machine_until = (dur > 0.0)
+                            .then(|| tick + (dur * fate_core::TICK_HZ as f32).round() as u32);
                     }
                 }
                 events.push(PossessionEvent::Possessed { entity: t, kind });
@@ -811,7 +817,7 @@ fn drive_machines(
         .and_then(|i| i.0.first().copied())
         .unwrap_or_default();
     for (e, mut m) in &mut machines {
-        let ours = st.host == e && st.machine_until.is_some();
+        let ours = st.host == e && st.host != st.home;
         let a = ours && input.buttons & BUTTON_VERB_A != 0;
         let b = ours && input.buttons & BUTTON_VERB_B != 0;
         match &mut *m {
@@ -924,11 +930,14 @@ mod tests {
             .map(|(p, _)| p.to_string())
             .collect();
         assert_eq!(on_disk, listed);
+        // The forklift is a tool (no limit, no cooldown); the pump is timed.
         let f = def("possess.forklift").expect("forklift");
         assert_eq!(
             (f.kind, f.duration_s, f.cooldown_s),
-            (PossessKind::Machine, 20.0, 30.0)
+            (PossessKind::Machine, 0.0, 0.0)
         );
+        let p = def("possess.pump").expect("pump");
+        assert_eq!((p.duration_s, p.cooldown_s), (20.0, 30.0));
         assert_eq!(
             def("possess.vehicle").map(|d| d.kind),
             Some(PossessKind::Vehicle)

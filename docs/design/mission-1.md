@@ -126,9 +126,9 @@ scene. The player's truck waits with its brakes on. Scrub one with
 | Moment | `VfxKind` | Effect (`data/vfx_events.ron`) |
 | --- | --- | --- |
 | The spark falls | `SparkFall` | meteor-strike, scaled down, recoloured cyan |
-| The impact flash | `SparkImpact` | impact-frame, shockwave, energy-burst |
-| The spark wakes in the pickup | `SparkWake` | astral-gate + energy-vortex, standing in for astral-convergence until it is ported |
-| Dead Town fog | `GroundFog` | none yet: ground-fog is not ported |
+| The impact flash | `SparkImpact` | astral-convergence (the ring) and impact-frame |
+| The spark wakes in the pickup | `SparkWake` | astral-convergence |
+| Dead Town fog | `GroundFog` | ground-fog, left at the spawn after the intro |
 | The crystal seed | `CrystalSeed` | energy-vortex |
 | Possession | `PossessSiphon`, `PossessSpark`, `PossessGate` | FATE-36 |
 

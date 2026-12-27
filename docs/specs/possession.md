@@ -7,6 +7,12 @@ cool down. The systems are described in
 [game, Possession](../architecture/game.md#possession-fate-36).
 
 ??? warning "Differences from Plane (spec 06b §16 and FATE-36)"
+    - **The forklift is a tool** (owner, FATE-37 playtest). A machine with
+      `duration_s: 0` is controlled until the alien jumps back, and the
+      forklift also has no cooldown, so it can be swapped into and out of
+      freely within range. The pump and turret keep 20 s of control and a 30 s
+      cooldown. Mission 1's carry assist and crate reset are described in
+      [Mission and cutscene format](mission-format.md).
     - **Only static world geometry blocks the line of sight.** The ray ignores
       vehicles, cargo and the host itself, so a truck parked in between does
       not hide a target. A ray that stops within the target's radius counts as

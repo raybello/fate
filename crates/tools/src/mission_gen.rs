@@ -204,6 +204,11 @@ pub fn render_mission(rel: &str, m: &MissionDef) -> Vec<GeneratedFile> {
     );
     let _ = writeln!(
         rules,
+        "| Throttle held without moving (below {} m/s) this long is stuck: respawn | {} s |",
+        r.stuck_mps, r.stuck_respawn_s
+    );
+    let _ = writeln!(
+        rules,
         "| A loaded item must rest in the bed | {} s, below {} m/s |",
         r.load_settle_s, r.load_rest_mps
     );

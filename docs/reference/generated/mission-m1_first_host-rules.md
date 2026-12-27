@@ -6,6 +6,7 @@
 | Hold Interact for a mission action (craft, fit) | 0.8 s |
 | Hold Interact to skip a cutscene | 0.6 s |
 | Flipped (up axis y below 0.3) for this long is wrecked | 4 s |
+| Throttle held without moving (below 0.4 m/s) this long is stuck: respawn | 8 s |
 | A loaded item must rest in the bed | 0.75 s, below 0.25 m/s |
 | Deliver needs the vehicle at most | 1.5 m/s |
 | Areas reach above and below their centre | 12 m |
@@ -15,6 +16,7 @@
 | --- | --- | --- | --- |
 | `spawn` | Spawn | (0, 0) m | 6 m |
 | `gas_station` | GasStation | (0, 0) m | 16 m |
+| `gas_station_road` | GasStation | (0, -21) m | 6 m |
 | `ford` | Ford | (0, 0) m | 14 m |
 | `site` | Settlement | (0, -14) m | 26 m |
 | `loading_bay` | Settlement | (6, -4) m | 3 m |

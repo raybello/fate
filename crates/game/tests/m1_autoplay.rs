@@ -79,6 +79,21 @@ impl Run {
                         .body_state(root)
                         .pos
                 });
+                if let Some(v) = mission::player_vehicle(&self.app.world) {
+                    let e = &self.app.world.resource::<Vehicles>().0[v];
+                    let t = &e.drive_telemetry;
+                    eprintln!(
+                        "      gear {} rpm {:.0} heat {:.2} limp {}",
+                        t.gear, t.rpm, t.heat, t.limp
+                    );
+                }
+                {
+                    let p = self.app.world.resource::<fate_game::possess::Possession>();
+                    eprintln!(
+                        "      host {:?} home {:?} target {:?} hold {} needs_release {} action {:?}",
+                        p.host, p.home, p.target, p.hold_ticks, p.needs_release, r.action
+                    );
+                }
                 eprintln!(
                     "tick {:>5}  {:<14} {:?}  at {:?}",
                     self.tick,
