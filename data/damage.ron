@@ -11,10 +11,17 @@
     // attached part within spread_m of the contact (vehicle space) takes
     // D · (1 − d / spread_m): a nose hit crushes what is at the nose.
     spread_m: 2.0,
-    // A contact lower than the wheel centres is the underbody bottoming out
-    // (a landing): every tyre and suspension part also takes
-    // D · underbody_share, because the whole running gear took the load.
+    // A contact lower than the wheel centres is the underbody, or a tyre's
+    // rim, bottoming out: a landing, when it comes after landing_gap_s with
+    // none. Every tyre and suspension part takes
+    // landing_per_kj · max(0, E − landing_threshold_kj) · underbody_share
+    // once per landing, because the whole running gear took the load
+    // (FATE-113). E = ½ m v², v the downward speed just before it: about
+    // 436 kJ for the pickup from 30 m, 146 kJ from 10 m and 29 kJ from 2 m.
     underbody_share: 1.0,
+    landing_gap_s: 0.1,
+    landing_threshold_kj: 50.0,
+    landing_per_kj: 2.5,
     // Kinds that fall off at 0 health, when their mount joint is breakable.
     // Every other kind stays on and stops working (spec 06b §10).
     detach_at_zero: [Panel, Utility, WeaponMount],

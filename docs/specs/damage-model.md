@@ -17,6 +17,10 @@ every number is in `data/damage.ron`.
       34,718 N·s contact at the nose, and the 30 m drop is 40,281 N·s in two
       contacts under the floor. These are within 16 % of each other, so the
       impulse alone could not wreck one and spare the other.
+    - **A landing's damage to the running gear comes from its energy**
+      (FATE-113), ½ m v² at the speed it lands, once per landing, not from
+      the contacts: with tyre springs their impulses split differently with
+      every centimetre of offset, and a 30 m drop could keep its tyres.
     - **There is no bumper part.** The art pickup's bumper is part of the
       frame mesh, so the crash test checks the hood and a front fender.
     - **Material bills are per kind, in grams per kilogram of part**, in
@@ -56,9 +60,20 @@ $$
 D_i = D \cdot \max\!\left(0,\ 1 - \frac{d_i}{r}\right), \qquad r = 2\ \text{m}
 $$
 
-When the contact is lower than the wheel centres, the underbody has bottomed
-out. That happens on a landing, and the whole running gear took the load, so
-every tyre and suspension part takes at least $s\,D$ with $s = 1$.
+When the contact is lower than the wheel centres, the underbody (or a
+tyre's rim, FATE-113) has bottomed out: a landing, when it comes at least
+`landing_gap_s` (0.1 s) after the last one. The whole running gear took the
+load, so once per landing every tyre and suspension part takes
+
+$$
+D_\text{land} = s\,k_E \max\!\left(0,\ \tfrac12 m v^2 - E_0\right), \qquad s = 1,\ k_E = 2.5\ \text{per kJ},\ E_0 = 50\ \text{kJ}
+$$
+
+with $m$ the vehicle's mass and $v$ its downward speed just before the
+landing's first underbody contact. The contacts of one landing split
+between colliders, substeps and the tyre springs differently with every
+centimetre of offset, and their sum moved by a factor of two between drops
+from the same height; the speed it lands at does not.
 
 **Worked example: the 80 km/h wall crash.** At tick 789 the frame meets the
 wall with $J = 34{,}718$ N·s at the front left, $(-0.50, 0.73, -2.26)$ m in
@@ -76,12 +91,38 @@ vehicle space. So $D = 0.02 \times 33{,}218 = 664$:
 
 One vital part is damaged and none is destroyed, so the pickup is not wrecked.
 
-**Worked example: the 30 m drop.** The pickup lands flat on rock at
-24.3 m/s. The floor takes two contacts, 27,742 and 12,539 N·s, at
-$y = 0.20$ m, below the wheel centres at 0.37 m, so both count as underbody
-hits. The damage is $D = 525 + 221 = 746$ in total. Every tyre takes all of
-it, more than its 600 health, so four vital parts are destroyed and the
-vehicle is wrecked.
+**Worked example: the 30 m drop.** The pickup (1,487 kg) lands on rock at
+about 24 m/s:
+
+- $E = \tfrac12 \cdot 1{,}487 \cdot 24.2^2 = 436$ kJ;
+- $D_\text{land} = 2.5 \times (436 - 50) = 965$, so the sweep below measures
+  931 at the speed it reads just before the contact;
+- every tyre takes it, 1.55 times its 600 health, so four vital parts are
+  destroyed and the vehicle is wrecked.
+
+From 10 m ($E = 146$ kJ) the landing does about 230 and the pickup drives
+on; from a 2 m jump ($E = 29$ kJ) it does nothing.
+
+`a_30_m_drop_wrecks_however_it_lands_and_10_m_does_not` (`tests/damage.rs`)
+sweeps the drop:
+
+| Drop | Disturbance | Wrecked at tick | Landing damage | Tyres left |
+| --- | --- | --- | --- | --- |
+| 30 m | none | 149 | 931 | 0, 0, 0, 0 |
+| 30 m | +2 cm sideways | 149 | 931 | 0, 0, 0, 0 |
+| 30 m | −2 cm sideways | 149 | 931 | 0, 0, 0, 0 |
+| 30 m | pitch +5° | 150 | 931 | 0, 0, 0, 0 |
+| 30 m | pitch −5° | 149 | 931 | 0, 0, 0, 0 |
+| 30 m | roll +5° | 149 | 931 | 0, 0, 0, 0 |
+| 30 m | roll −5° | 149 | 931 | 0, 0, 0, 0 |
+| 30 m | drag 1 cm off-centre | 149 | 931 | 0, 0, 0, 0 |
+| 30 m | 4 N sideways | 149 | 931 | 0, 0, 0, 0 |
+| 10 m | none | no | 232 | 484, 482, 518, 516 |
+| 10 m | roll +5° | no | 228 | 450, 458, 496, 504 |
+| 10 m | pitch +5° | no | 224 | 361, 363, 448, 446 |
+
+The test asserts a landing over 1.3 times a tyre's health at 30 m, and
+every tyre above half its health at 10 m.
 
 --8<-- "reference/generated/damage-chart.md"
 

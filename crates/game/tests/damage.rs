@@ -351,3 +351,135 @@ fn damage_costs_under_50_us_per_vehicle_per_tick() {
     );
     assert!(per <= 0.05, "{per} ms per vehicle per tick");
 }
+
+/// How a drop is disturbed in [`drop_sweep`].
+#[derive(Copy, Clone, Debug)]
+enum Nudge {
+    None,
+    /// Sideways offset of the whole pickup, m.
+    Offset(f32),
+    /// Pitch, degrees (nose down positive).
+    Pitch(f32),
+    /// Roll, degrees.
+    Roll(f32),
+    /// The aero drag applied 1 cm off the frame origin, sideways (the
+    /// FATE-104 drag-point move): a couple of 0.01 m × drag.
+    DragOffset,
+    /// A steady sideways force on the frame, N.
+    Side(f32),
+}
+
+/// Drops the pickup from `height` m onto rock with `nudge`; returns the wreck
+/// tick (if any), the tyres' health after the run, and the landing's damage
+/// to each tyre (from the fastest downward speed before it).
+fn drop_with(height: f32, nudge: Nudge) -> (Option<u32>, Vec<f32>, f32) {
+    use fate_core::{Quat, Vec3};
+    use fate_game::physics::Physics;
+    use fate_sim::PhysicsWorld;
+    let (mut app, mut s) = build(PickupTestKind::Drop30);
+    {
+        let bodies: Vec<_> = app.world.resource::<Vehicles>().0[0]
+            .assembly
+            .parts
+            .iter()
+            .map(|p| p.body)
+            .collect();
+        let root = app.world.resource::<Vehicles>().0[0].assembly.root;
+        let mut p = app.world.resource_mut::<Physics>();
+        let c = p.world.body_state(root).pos;
+        let (rot, shift) = match nudge {
+            Nudge::Offset(x) => (Quat::IDENTITY, Vec3::new(x, 0.0, 0.0)),
+            Nudge::Pitch(d) => (Quat::from_rotation_x(-d.to_radians()), Vec3::ZERO),
+            Nudge::Roll(d) => (Quat::from_rotation_z(d.to_radians()), Vec3::ZERO),
+            _ => (Quat::IDENTITY, Vec3::ZERO),
+        };
+        let down = Vec3::new(0.0, height - 30.0, 0.0);
+        for b in bodies {
+            let mut st = p.world.body_state(b);
+            st.pos = c + down + shift + rot * (st.pos - c);
+            st.rot = rot * st.rot;
+            p.world.set_body_state(b, &st);
+        }
+    }
+    let n = s.default_ticks();
+    let mut wrecked = None;
+    let mut fall = 0.0f32;
+    for t in 0..n {
+        {
+            let v = &app.world.resource::<Vehicles>().0[0];
+            let (root, aero, mass) = (v.assembly.root, v.aero.clone(), v.assembly.attached_mass());
+            let mut p = app.world.resource_mut::<Physics>();
+            let st = p.world.body_state(root);
+            fall = fall.max(-st.lin_vel.y);
+            match nudge {
+                Nudge::DragOffset => {
+                    let speed = st.lin_vel.length();
+                    if let Some(a) = aero
+                        && speed > 0.1
+                    {
+                        let drag = 0.5 * a.air_density * a.cd_a_m2 * speed * speed
+                            + a.rolling * mass * 9.81;
+                        let arm = st.rot * Vec3::new(0.01, 0.0, 0.0);
+                        p.world
+                            .apply_torque(root, arm.cross(-st.lin_vel / speed * drag));
+                    }
+                }
+                Nudge::Side(f) => p.world.apply_force_at(root, Vec3::new(f, 0.0, 0.0), st.pos),
+                _ => {}
+            }
+        }
+        app.world.insert_resource(CurrentInputs(s.inputs(Tick(t))));
+        app.step_ticks(1);
+        let e = app.world.resource::<Vehicles>().0[0].entity;
+        if wrecked.is_none() && app.world.get::<Wrecked>(e).is_some() {
+            wrecked = Some(t);
+        }
+    }
+    let tyres = health(&app, PartKind::Tire).iter().map(|t| t.1).collect();
+    let r = app.world.resource::<damage::DamageRules>();
+    let m = app.world.resource::<Vehicles>().0[0]
+        .assembly
+        .attached_mass();
+    let kj = 0.5 * m * fall * fall / 1000.0;
+    let landing = r.landing_per_kj * (kj - r.landing_threshold_kj).max(0.0) * r.underbody_share;
+    (wrecked, tyres, landing)
+}
+
+/// A 30 m drop wrecks the pickup however it lands: a couple of centimetres
+/// of offset, a few degrees of pitch or roll, or the drag point 1 cm off
+/// (FATE-113). A 10 m drop does not.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only")]
+fn a_30_m_drop_wrecks_however_it_lands_and_10_m_does_not() {
+    let cases = [
+        Nudge::None,
+        Nudge::Offset(0.02),
+        Nudge::Offset(-0.02),
+        Nudge::Pitch(5.0),
+        Nudge::Pitch(-5.0),
+        Nudge::Roll(5.0),
+        Nudge::Roll(-5.0),
+        Nudge::DragOffset,
+        Nudge::Side(4.0),
+    ];
+    for nudge in cases {
+        let (w, tyres, landing) = drop_with(30.0, nudge);
+        eprintln!(
+            "drop sweep: 30 m, {nudge:?}: wrecked at {w:?}, tyres {tyres:.0?}, landing damage {landing:.0}"
+        );
+        assert!(w.is_some(), "30 m, {nudge:?}: not wrecked, tyres {tyres:?}");
+        // A clear margin: the landing alone does 1.3 times a tyre's 600.
+        assert!(landing > 1.3 * 600.0, "30 m, {nudge:?}: landing {landing}");
+    }
+    for nudge in [Nudge::None, Nudge::Roll(5.0), Nudge::Pitch(5.0)] {
+        let (w, tyres, landing) = drop_with(10.0, nudge);
+        eprintln!(
+            "drop sweep: 10 m, {nudge:?}: wrecked at {w:?}, tyres {tyres:.0?}, landing damage {landing:.0}"
+        );
+        assert!(w.is_none(), "10 m, {nudge:?}: wrecked, tyres {tyres:?}");
+        assert!(
+            tyres.iter().all(|&h| h > 0.5 * 600.0),
+            "10 m, {nudge:?}: tyres {tyres:?}"
+        );
+    }
+}

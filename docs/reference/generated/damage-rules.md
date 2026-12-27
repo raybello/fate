@@ -7,6 +7,9 @@
 | Damage per N·s $k$ | 0.02 |
 | Spread radius $r$ | 2 m |
 | Underbody share | 1 |
+| Landing gap | 0.1 s |
+| Landing energy threshold | 50 kJ |
+| Landing damage per kJ | 2.5 |
 | Fall off at 0 health | Panel, Utility, WeaponMount |
 | Vital parts | Engine, Transmission, Tire |
 | Vital parts destroyed to wreck | 3 |

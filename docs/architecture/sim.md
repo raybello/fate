@@ -537,8 +537,10 @@ ground, with the sphere kept as the rim's backstop.
   tyre's did, so ride height and ground clearance do not change.
 - **The backstop** is the sphere collider, `travel_m` smaller than $r$. Past
   that the rim takes the load. Its hard contacts are reported, so a tyre
-  that bottoms in a landing takes damage like the underbody does (a 30 m
-  drop still destroys all four). A flat tyre has no spring: it rides on the
+  that bottoms counts as an underbody contact, and a landing's damage to the
+  running gear comes from its energy, ½ m v², once per landing
+  ([damage model](../specs/damage-model.md)): a 30 m drop destroys all four
+  tyres however it lands, and a 10 m drop does not. A flat tyre has no spring: it rides on the
   rim.
 - **The tyre load is the spring's force** (FATE-123 folded in): $F_z$ for
   the tyre model is $k\,c + d_t\,v$ from the last substep of the previous
