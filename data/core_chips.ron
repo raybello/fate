@@ -1,0 +1,47 @@
+// Core chips (FATE-51, Plane spec 07a §12): the alien's four chip slots
+// and the six stats chips roll. Chips belong to the account, so they follow
+// the player from vehicle to vehicle. Every number is tunable.
+(
+    version: 1,
+    // A chip archetype per slot. Chips drop; no recipe makes them. Each chip
+    // rolls a primary stat from its slot's `primaries` and a secondary from
+    // its `secondaries`; those two get most of its points (`weights`). Every
+    // stat is a primary option in two slots and a secondary option in the
+    // other two, so a matched set (two chips with it as primary, two as
+    // secondary) can reach the cap.
+    chips: [
+        (id: "chip.cortex", slot: Cortex, name: "Cortex chip",
+         primaries: [Resonance, Pulse, Integrity], secondaries: [Surge, Sync, Overclock]),
+        (id: "chip.sensor", slot: Sensor, name: "Sensor chip",
+         primaries: [Pulse, Surge, Sync], secondaries: [Resonance, Integrity, Overclock]),
+        (id: "chip.conduit", slot: Conduit, name: "Conduit chip",
+         primaries: [Resonance, Surge, Overclock], secondaries: [Pulse, Integrity, Sync]),
+        (id: "chip.heart", slot: Heart, name: "Heart chip",
+         primaries: [Integrity, Sync, Overclock], secondaries: [Resonance, Pulse, Surge]),
+    ],
+    // Each point goes to the primary with this chance, to the secondary with
+    // this one, and otherwise evenly to the other four stats.
+    weights: (primary: 0.5, secondary: 0.3),
+    // Points a chip rolls in total, by rarity: [min, max], spread over the
+    // six stats one point at a time. Exotic is Legendary's range plus a
+    // unique perk.
+    totals: [
+        (Common, (30, 36)), (Uncommon, (40, 46)), (Rare, (50, 56)),
+        (Legendary, (60, 68)), (Exotic, (60, 68)),
+    ],
+    // Points per stat add up across the four chips, capped here.
+    stat_cap: 100,
+    // Effects of the summed stats (07a §12):
+    // Super charge rate x (1 + Resonance / 100).
+    resonance_per_point: 0.01,
+    // Pulse and Surge cooldowns x (1 - 0.5 x stat / 100).
+    cooldown_cut_at_cap: 0.5,
+    // Damage resistance 0.25 % per Integrity point, at most 25 %.
+    integrity_per_point: 0.0025,
+    integrity_max: 0.25,
+    // Steering rate +0.15 % and aim-assist cone +0.02 degrees per Sync point.
+    sync_steer_per_point: 0.0015,
+    sync_aim_deg_per_point: 0.02,
+    // Weapon heat dissipation and reload +0.3 % per Overclock point.
+    overclock_per_point: 0.003,
+)

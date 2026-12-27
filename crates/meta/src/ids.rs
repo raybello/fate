@@ -82,6 +82,10 @@ content_id!(
     MountSlot(u32)
 );
 content_id!(
+    /// An alien lineage (`data/lineages`).
+    LineageId(u16)
+);
+content_id!(
     /// A settlement project (07a §13).
     ProjectId(u16)
 );

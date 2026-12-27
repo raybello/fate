@@ -392,6 +392,8 @@ pub enum ItemKind {
     Part,
     /// A weapon.
     Weapon,
+    /// A core chip (the alien's, not the vehicle's).
+    Chip,
 }
 
 /// What the store knows about an archetype. Built from `data/parts` and
@@ -417,6 +419,9 @@ pub struct ArchetypeDef {
     pub tier_material: BTreeMap<Rarity, MaterialId>,
     /// Stats that tuning can raise.
     pub tunable: Vec<StatId>,
+    /// The chip slot a core chip goes in.
+    #[serde(default)]
+    pub chip_slot: Option<ChipSlot>,
 }
 
 /// A material (`data/materials_items.ron`).
@@ -482,6 +487,9 @@ pub struct Catalog {
     /// Refining recipes (a material out), by recipe id.
     #[serde(default)]
     pub refining: BTreeMap<String, RefineDef>,
+    /// Lineages, and whether each can be chosen yet.
+    #[serde(default)]
+    pub lineages: BTreeMap<LineageId, bool>,
 }
 
 /// A refining recipe: materials in, a material out, at a station.
@@ -624,6 +632,8 @@ pub enum Drop {
         perks: Vec<PerkSlotRoll>,
         /// Origin trait.
         origin: Option<OriginId>,
+        /// A core chip's rolled points (empty for other items).
+        chip_stats: Vec<(ChipStat, u8)>,
     },
     /// Materials.
     Material {

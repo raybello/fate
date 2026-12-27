@@ -37,6 +37,7 @@ fn views_round_trip_through_bincode() {
         sandbox: false,
         equipped_on: Some((3, MountSlot::of("ANCHOR_wheel_fl"))),
         source: ItemSource::Drop,
+        chip_stats: vec![(ChipStat::Pulse, 12)],
     };
     let cfg = bincode::config::standard();
     let bytes = bincode::serde::encode_to_vec(&item, cfg).expect("encodes");
@@ -96,6 +97,7 @@ fn fate_meta_catalog() -> Catalog {
         tunable: vec![],
         craft_count: 1,
         common_needs_pattern: true,
+        chip_slot: None,
     })
     .expect("adds");
     c
@@ -207,4 +209,31 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
             std::fs::copy(&p, to.join(e.file_name())).expect("copy");
         }
     }
+}
+
+#[test]
+fn chips_cap_and_effects_follow_07a() {
+    let text =
+        std::fs::read_to_string(MetaRules::repo_data_dir().join("core_chips.ron")).expect("reads");
+    let c = fate_meta::chips::CoreChipFile::parse(&text).expect("parses");
+    let a = [(ChipStat::Pulse, 60u8), (ChipStat::Integrity, 70)];
+    let b = [
+        (ChipStat::Pulse, 50u8),
+        (ChipStat::Integrity, 40),
+        (ChipStat::Resonance, 20),
+    ];
+    let t = c.sum([&a[..], &b[..]]);
+    assert_eq!(t.get(ChipStat::Pulse), 100, "capped at 100");
+    assert_eq!(t.get(ChipStat::Integrity), 100);
+    assert_eq!(t.get(ChipStat::Resonance), 20);
+    assert!(
+        (c.cooldown_mult(100) - 0.5).abs() < 1e-6,
+        "cooldowns halve at the cap"
+    );
+    assert!((c.cooldown_mult(40) - 0.8).abs() < 1e-6);
+    assert!(
+        (c.resistance(&t) - 0.25).abs() < 1e-6,
+        "resistance capped at 25 %"
+    );
+    assert!((c.super_rate(&t) - 1.2).abs() < 1e-6);
 }

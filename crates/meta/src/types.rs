@@ -62,6 +62,59 @@ impl Utility {
     }
 }
 
+/// The alien's four core chip slots (07a §12). Chips belong to the account,
+/// so they follow the player from vehicle to vehicle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum ChipSlot {
+    /// Cortex.
+    Cortex,
+    /// Sensor.
+    Sensor,
+    /// Conduit.
+    Conduit,
+    /// Heart.
+    Heart,
+}
+
+impl ChipSlot {
+    /// Every slot, in order.
+    pub const ALL: [ChipSlot; 4] = [
+        ChipSlot::Cortex,
+        ChipSlot::Sensor,
+        ChipSlot::Conduit,
+        ChipSlot::Heart,
+    ];
+}
+
+/// The six core chip stats (07a §12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum ChipStat {
+    /// Super charge rate.
+    Resonance,
+    /// Pulse cooldown.
+    Pulse,
+    /// Surge cooldown.
+    Surge,
+    /// Damage resistance.
+    Integrity,
+    /// Steering rate and aim assist.
+    Sync,
+    /// Weapon heat dissipation and reload.
+    Overclock,
+}
+
+impl ChipStat {
+    /// Every stat, in order.
+    pub const ALL: [ChipStat; 6] = [
+        ChipStat::Resonance,
+        ChipStat::Pulse,
+        ChipStat::Surge,
+        ChipStat::Integrity,
+        ChipStat::Sync,
+        ChipStat::Overclock,
+    ];
+}
+
 /// One perk column of an item: one option, or two on a top-activity
 /// Legendary drop, of which `selected` is active.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +163,9 @@ pub struct ItemView {
     pub equipped_on: Option<(VehicleId, MountSlot)>,
     /// How it was made.
     pub source: ItemSource,
+    /// A core chip's rolled points, by stat (empty for other items).
+    #[serde(default)]
+    pub chip_stats: Vec<(ChipStat, u8)>,
 }
 
 /// A material stack.
@@ -200,6 +256,10 @@ pub struct AccountView {
     pub utilities: u32,
     /// The vehicle locked for a run (FATE-98 `Select`), if any.
     pub selected: Option<VehicleId>,
+    /// The alien lineage chosen at the end of Mission 1 (FATE-51).
+    pub lineage: Option<LineageId>,
+    /// Chips in the four slots, in slot order.
+    pub chips: Vec<(ChipSlot, ItemId)>,
 }
 
 /// A vehicle's state (07a `vehicle.state`).

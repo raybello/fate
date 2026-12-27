@@ -12,6 +12,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (18556528): (
                 key: "frame.box_truck",
@@ -22,6 +23,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (99665719): (
                 key: "semi_tractor.panel_door_r",
@@ -32,6 +34,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (149881652): (
                 key: "police_sedan.panel_fender_fl",
@@ -42,6 +45,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (177107065): (
                 key: "tire.solid_industrial",
@@ -52,6 +56,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (200403471): (
                 key: "box_truck.panel_door_r",
@@ -62,6 +67,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (213276016): (
                 key: "panel_van.panel_fender_fr",
@@ -72,6 +78,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (235759661): (
                 key: "semi_tractor.fifth_wheel",
@@ -82,6 +89,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (251136488): (
                 key: "tire.mud",
@@ -92,6 +100,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (261969100): (
                 key: "hub.police_sedan",
@@ -102,6 +111,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (266649227): (
                 key: "panel.pickup_roof",
@@ -112,6 +122,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (315244875): (
                 key: "arm.semi_tractor_m",
@@ -122,6 +133,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (368693730): (
                 key: "sedan.panel_hood",
@@ -132,6 +144,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (423713697): (
                 key: "ambulance.panel_door_side",
@@ -142,6 +155,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (425637760): (
                 key: "frame.box_body",
@@ -152,6 +166,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (435737466): (
                 key: "armoured_car.armour_side_l",
@@ -162,6 +177,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (507147078): (
                 key: "battery.armoured_van",
@@ -172,6 +188,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (538880291): (
                 key: "bed.pickup_utility",
@@ -182,6 +199,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (559501489): (
                 key: "tire.sedan_f",
@@ -192,6 +210,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (568510803): (
                 key: "chip.core",
@@ -202,6 +221,18 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
+            ),
+            (571776249): (
+                key: "chip.heart",
+                kind: Chip,
+                slot: None,
+                base_cost: [],
+                craft_count: 1,
+                common_needs_pattern: true,
+                tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
+                tunable: [],
+                chip_slot: Some(Heart),
             ),
             (601868921): (
                 key: "hub.trailer",
@@ -212,6 +243,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (622272943): (
                 key: "armoured_van.panel_hood",
@@ -222,6 +254,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (629639406): (
                 key: "armoured_car.turret",
@@ -232,6 +265,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (684704071): (
                 key: "arm.ambulance_r",
@@ -242,6 +276,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (711526012): (
                 key: "semi_tractor.panel_door_l",
@@ -252,6 +287,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (737599806): (
                 key: "tire.ambulance_r",
@@ -262,6 +298,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (748478310): (
                 key: "diff.lsd",
@@ -272,6 +309,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (783281587): (
                 key: "panel_van.panel_door_r",
@@ -282,6 +320,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (797884857): (
                 key: "engine.cab_truck",
@@ -292,6 +331,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (857096724): (
                 key: "tire.crane_k51_r",
@@ -302,6 +342,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (918473348): (
                 key: "ambulance.panel_door_l",
@@ -312,6 +353,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (936166439): (
                 key: "sedan.panel_trunk",
@@ -322,6 +364,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (965159638): (
                 key: "hub.knuckle",
@@ -332,6 +375,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (977803636): (
                 key: "armoured_van.panel_door_r",
@@ -342,6 +386,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1040909787): (
                 key: "tire.ambulance_f",
@@ -352,6 +397,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1051333192): (
                 key: "armoured_van.armour_front",
@@ -362,6 +408,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1089635494): (
                 key: "arm.semi_tractor_f",
@@ -372,6 +419,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1099935042): (
                 key: "hub.box_truck",
@@ -382,6 +430,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1139066941): (
                 key: "trailer.panel_door_rear",
@@ -392,6 +441,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1166727176): (
                 key: "police_sedan.panel_hood",
@@ -402,6 +452,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1236920443): (
                 key: "panel.fender",
@@ -412,6 +463,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1259988853): (
                 key: "tire.city_bus_f",
@@ -422,6 +474,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1326340716): (
                 key: "frame.cab_truck",
@@ -432,6 +485,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1363388193): (
                 key: "police_sedan.panel_door_rr",
@@ -442,6 +496,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1366483236): (
                 key: "engine.ambulance",
@@ -452,6 +507,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1400902093): (
                 key: "locomotive.bogie_r",
@@ -462,6 +518,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1439589059): (
                 key: "battery.lead_acid",
@@ -472,6 +529,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1451659792): (
                 key: "police_sedan.panel_fender_fr",
@@ -482,6 +540,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1459603982): (
                 key: "police_sedan.panel_door_fl",
@@ -492,6 +551,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1466775125): (
                 key: "tire.semi_tractor_m",
@@ -502,6 +562,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1470442472): (
                 key: "tire.city_bus_r",
@@ -512,6 +573,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1514448369): (
                 key: "trans.armoured_car",
@@ -522,6 +584,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1533162879): (
                 key: "arm.sedan_f",
@@ -532,6 +595,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1556763819): (
                 key: "panel_van.panel_fender_fl",
@@ -542,6 +606,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1589307158): (
                 key: "tire.sedan_r",
@@ -552,6 +617,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1594641115): (
                 key: "tire.semi_tractor_f",
@@ -562,6 +628,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1651724908): (
                 key: "arm.box_truck_f",
@@ -572,6 +639,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1652506153): (
                 key: "arm.city_bus_r",
@@ -582,6 +650,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1669812296): (
                 key: "cab_truck.panel_hood",
@@ -592,6 +661,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1698425535): (
                 key: "tire.police_sedan_r",
@@ -602,6 +672,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1709638473): (
                 key: "trans.police_sedan",
@@ -612,6 +683,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1711678320): (
                 key: "trans.manual5",
@@ -622,6 +694,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1718171631): (
                 key: "box_truck.panel_door_l",
@@ -632,6 +705,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1722402763): (
                 key: "battery.city_bus",
@@ -642,6 +716,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1807692543): (
                 key: "arm.cab_truck_f",
@@ -652,6 +727,18 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
+            ),
+            (1839130597): (
+                key: "chip.sensor",
+                kind: Chip,
+                slot: None,
+                base_cost: [],
+                craft_count: 1,
+                common_needs_pattern: true,
+                tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
+                tunable: [],
+                chip_slot: Some(Sensor),
             ),
             (1851975376): (
                 key: "panel.door",
@@ -662,6 +749,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1856648364): (
                 key: "frame.city_bus",
@@ -672,6 +760,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1882945929): (
                 key: "arm.armoured_van_f",
@@ -682,6 +771,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (1967105448): (
                 key: "arm.trailer_f",
@@ -692,6 +782,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2003030134): (
                 key: "armoured_car.armour_skirt_r",
@@ -702,6 +793,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2016934650): (
                 key: "semi_tractor.body_sleeper",
@@ -712,6 +804,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2022886299): (
                 key: "arm.semi_tractor_r",
@@ -722,6 +815,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2034146297): (
                 key: "tire.all_terrain",
@@ -732,6 +826,7 @@
                 common_needs_pattern: false,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2047860179): (
                 key: "panel.hood",
@@ -742,6 +837,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2070552110): (
                 key: "frame.crane_k51",
@@ -752,6 +848,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2086700536): (
                 key: "trans.sedan",
@@ -762,6 +859,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2092551861): (
                 key: "battery.police_sedan",
@@ -772,6 +870,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2127256525): (
                 key: "trans.panel_van",
@@ -782,6 +881,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2139744557): (
                 key: "armoured_car.armour_skirt_l",
@@ -792,6 +892,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2141070824): (
                 key: "engine.semi_tractor",
@@ -802,6 +903,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2148425465): (
                 key: "hub.armoured_car",
@@ -812,6 +914,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2151920681): (
                 key: "crane_k51.boom",
@@ -822,6 +925,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2161138462): (
                 key: "diff.open",
@@ -832,6 +936,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2218959810): (
                 key: "frame.pickup_art",
@@ -842,6 +947,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2248781918): (
                 key: "box_truck.panel_roof",
@@ -852,6 +958,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2265426592): (
                 key: "ambulance.panel_hood",
@@ -862,6 +969,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2297491445): (
                 key: "engine.city_bus",
@@ -872,6 +980,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2306487591): (
                 key: "arm.trailing_rear",
@@ -882,6 +991,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2315176647): (
                 key: "arm.police_sedan_f",
@@ -892,6 +1002,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2438481157): (
                 key: "trans.box_truck",
@@ -902,6 +1013,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2449535553): (
                 key: "battery.cab_truck",
@@ -912,6 +1024,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2488419739): (
                 key: "tire.cab_truck_r",
@@ -922,6 +1035,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2494630701): (
                 key: "arm.city_bus_f",
@@ -932,6 +1046,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2511251362): (
                 key: "arm.armoured_car_r",
@@ -942,6 +1057,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2527915159): (
                 key: "trans.armoured_van",
@@ -952,6 +1068,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2556275511): (
                 key: "mount.heavy_bed",
@@ -962,6 +1079,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2603519361): (
                 key: "crane_k51.turntable",
@@ -972,6 +1090,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2629830240): (
                 key: "battery.semi_tractor",
@@ -982,6 +1101,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2662039269): (
                 key: "tire.box_truck_f",
@@ -992,6 +1112,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2672952163): (
                 key: "tire.cab_truck_f",
@@ -1002,6 +1123,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2746990088): (
                 key: "panel_van.panel_roof",
@@ -1012,6 +1134,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2763160214): (
                 key: "armoured_car.armour_glacis",
@@ -1022,6 +1145,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2772757538): (
                 key: "hub.armoured_van",
@@ -1032,6 +1156,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2774590219): (
                 key: "diff.locking",
@@ -1042,6 +1167,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2824568531): (
                 key: "sedan.panel_roof",
@@ -1052,6 +1178,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2840723296): (
                 key: "tire.trailer_r",
@@ -1062,6 +1189,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2883525181): (
                 key: "box_truck.body",
@@ -1072,6 +1200,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2904235939): (
                 key: "frame.locomotive",
@@ -1082,6 +1211,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2909905843): (
                 key: "sedan.panel_door_fl",
@@ -1092,6 +1222,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2955425999): (
                 key: "tire.street",
@@ -1102,6 +1233,7 @@
                 common_needs_pattern: false,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2959121866): (
                 key: "police_sedan.panel_roof",
@@ -1112,6 +1244,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (2974200451): (
                 key: "armoured_van.body",
@@ -1122,6 +1255,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3001755123): (
                 key: "arm.panel_van_f",
@@ -1132,6 +1266,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3019073997): (
                 key: "ambulance.panel_door_r",
@@ -1142,6 +1277,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3029440680): (
                 key: "tire.armoured_car_f",
@@ -1152,6 +1288,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3043542955): (
                 key: "sedan.panel_fender_fr",
@@ -1162,6 +1299,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3047432930): (
                 key: "arm.trailing_front",
@@ -1172,6 +1310,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3057721606): (
                 key: "trans.city_bus",
@@ -1182,6 +1321,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3074598913): (
                 key: "frame.police_sedan",
@@ -1192,6 +1332,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3128818920): (
                 key: "frame.panel_van",
@@ -1202,6 +1343,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3161736414): (
                 key: "cab_truck.panel_door_l",
@@ -1212,6 +1354,18 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
+            ),
+            (3172053395): (
+                key: "chip.cortex",
+                kind: Chip,
+                slot: None,
+                base_cost: [],
+                craft_count: 1,
+                common_needs_pattern: true,
+                tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
+                tunable: [],
+                chip_slot: Some(Cortex),
             ),
             (3177698167): (
                 key: "battery.armoured_car",
@@ -1222,6 +1376,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3190178661): (
                 key: "panel_van.panel_door_rear",
@@ -1232,6 +1387,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3198707370): (
                 key: "tire.armoured_van_r",
@@ -1242,6 +1398,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3200124152): (
                 key: "ambulance.panel_door_back",
@@ -1252,6 +1409,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3208217643): (
                 key: "trans.semi_tractor",
@@ -1262,6 +1420,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3231104005): (
                 key: "engine.armoured_car",
@@ -1272,6 +1431,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3245528835): (
                 key: "crane_k51.hook",
@@ -1282,6 +1442,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3249732145): (
                 key: "engine.box_truck",
@@ -1292,6 +1453,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3252732866): (
                 key: "semi_tractor.panel_hood",
@@ -1302,6 +1464,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3268849795): (
                 key: "frame.armoured_car",
@@ -1312,6 +1475,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3277707119): (
                 key: "hub.semi_tractor",
@@ -1322,6 +1486,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3287295634): (
                 key: "cab_truck.panel_door_r",
@@ -1332,6 +1497,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3319936866): (
                 key: "hub.sedan",
@@ -1342,6 +1508,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3331863769): (
                 key: "armoured_car.panel_hatch",
@@ -1352,6 +1519,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3343458090): (
                 key: "panel.pickup_fender",
@@ -1362,6 +1530,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3362365060): (
                 key: "arm.box_truck_r",
@@ -1372,6 +1541,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3378500176): (
                 key: "engine.inline4_rusted",
@@ -1382,6 +1552,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3381887173): (
                 key: "bed.pickup_std",
@@ -1392,6 +1563,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3382957770): (
                 key: "tire.panel_van_f",
@@ -1402,6 +1574,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3423874603): (
                 key: "frame.trailer",
@@ -1412,6 +1585,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3437341436): (
                 key: "engine.sedan",
@@ -1422,6 +1596,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3453466013): (
                 key: "arm.cab_truck_r",
@@ -1432,6 +1607,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3454704751): (
                 key: "battery.ambulance",
@@ -1442,6 +1618,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3458969573): (
                 key: "tire.semi_tractor_r",
@@ -1452,6 +1629,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3461992211): (
                 key: "frame.semi_tractor",
@@ -1462,6 +1640,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3468279728): (
                 key: "tire.armoured_van_f",
@@ -1472,6 +1651,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3469297178): (
                 key: "engine.armoured_van",
@@ -1482,6 +1662,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3472139498): (
                 key: "tire.sand_paddle",
@@ -1492,6 +1673,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3488469881): (
                 key: "arm.armoured_van_r",
@@ -1502,6 +1684,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3503505543): (
                 key: "sedan.panel_fender_fl",
@@ -1512,6 +1695,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3560092543): (
                 key: "police_sedan.panel_door_rl",
@@ -1522,6 +1706,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3578897109): (
                 key: "battery.panel_van",
@@ -1532,6 +1717,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3583362628): (
                 key: "engine.police_sedan",
@@ -1542,6 +1728,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3593458349): (
                 key: "trans.cab_truck",
@@ -1552,6 +1739,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3594516279): (
                 key: "armoured_car.armour_side_r",
@@ -1562,6 +1750,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3616206272): (
                 key: "tire.trailer_f",
@@ -1572,6 +1761,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3636716642): (
                 key: "armoured_van.panel_door_l",
@@ -1582,6 +1772,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3644154132): (
                 key: "frame.ladder_pickup",
@@ -1592,6 +1783,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3654580862): (
                 key: "arm.sedan_r",
@@ -1602,6 +1794,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3658966583): (
                 key: "sedan.panel_door_rl",
@@ -1612,6 +1805,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3660605818): (
                 key: "police_sedan.panel_trunk",
@@ -1622,6 +1816,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3669985648): (
                 key: "engine.panel_van",
@@ -1632,6 +1827,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3676241478): (
                 key: "hub.ambulance",
@@ -1642,6 +1838,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3682410227): (
                 key: "arm.ambulance_f",
@@ -1652,6 +1849,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3756627253): (
                 key: "trans.ambulance",
@@ -1662,6 +1860,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3768593590): (
                 key: "arm.armoured_car_f",
@@ -1672,6 +1871,18 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
+            ),
+            (3771597398): (
+                key: "chip.conduit",
+                kind: Chip,
+                slot: None,
+                base_cost: [],
+                craft_count: 1,
+                common_needs_pattern: true,
+                tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
+                tunable: [],
+                chip_slot: Some(Conduit),
             ),
             (3778983314): (
                 key: "police_sedan.panel_door_fr",
@@ -1682,6 +1893,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3785659205): (
                 key: "panel_van.panel_hood",
@@ -1692,6 +1904,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3790813824): (
                 key: "tire.crane_k51_f",
@@ -1702,6 +1915,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3817635888): (
                 key: "tire.police_sedan_f",
@@ -1712,6 +1926,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3860922789): (
                 key: "frame.armoured_van",
@@ -1722,6 +1937,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3904141792): (
                 key: "tire.panel_van_r",
@@ -1732,6 +1948,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3906112763): (
                 key: "sedan.panel_door_rr",
@@ -1742,6 +1959,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3926548231): (
                 key: "panel.roof",
@@ -1752,6 +1970,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3942115410): (
                 key: "hub.panel_van",
@@ -1762,6 +1981,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3950845488): (
                 key: "panel.armour_sheet",
@@ -1772,6 +1992,7 @@
                 common_needs_pattern: false,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (3973636951): (
                 key: "tire.armoured_car_r",
@@ -1782,6 +2003,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4008132177): (
                 key: "frame.bus_chassis",
@@ -1792,6 +2014,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4012439694): (
                 key: "frame.sedan",
@@ -1802,6 +2025,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4033283535): (
                 key: "tire.box_truck_r",
@@ -1812,6 +2036,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4035290340): (
                 key: "battery.sedan",
@@ -1822,6 +2047,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4104503819): (
                 key: "arm.trailer_r",
@@ -1832,6 +2058,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4109529657): (
                 key: "panel_van.panel_door_l",
@@ -1842,6 +2069,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4121891510): (
                 key: "locomotive.bogie_f",
@@ -1852,6 +2080,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4124767699): (
                 key: "sedan.panel_door_fr",
@@ -1862,6 +2091,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4140820143): (
                 key: "battery.box_truck",
@@ -1872,6 +2102,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4153884475): (
                 key: "arm.police_sedan_r",
@@ -1882,6 +2113,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4167493089): (
                 key: "hub.cab_truck",
@@ -1892,6 +2124,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4195963446): (
                 key: "ambulance.body",
@@ -1902,6 +2135,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4202519995): (
                 key: "panel.pickup_door",
@@ -1912,6 +2146,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4260952477): (
                 key: "armoured_van.panel_hatch",
@@ -1922,6 +2157,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4268776481): (
                 key: "arm.panel_van_r",
@@ -1932,6 +2168,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4279496786): (
                 key: "frame.ambulance",
@@ -1942,6 +2179,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
             (4282151318): (
                 key: "panel.pickup_hood",
@@ -1952,6 +2190,7 @@
                 common_needs_pattern: true,
                 tier_material: {Uncommon: (39763), Rare: (16909), Legendary: (43354), Exotic: (25777)},
                 tunable: [(0), (1), (2), (3), (4), (5)],
+                chip_slot: None,
             ),
         },
         vehicles: {
@@ -2249,12 +2488,21 @@
                 count: 2,
             ),
         },
+        lineages: {
+            (15380): false,
+            (39557): true,
+            (53733): false,
+        },
     ),
     loot: (
         tables: {
             (1255751060): (
                 file: (version: 1, source: "generic.parts", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 1, pool: ["tire.all_terrain", "tire.mud", "tire.street", "tire.sand_paddle", "tire.solid_industrial", "panel.armour_*"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false),
                 entries: [(weight: 1, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((251136488), 1), ((3472139498), 1), ((177107065), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
+            ),
+            (3177449342): (
+                file: (version: 1, source: "generic.chips", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 1, pool: ["chip.cortex", "chip.sensor", "chip.conduit", "chip.heart"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false),
+                entries: [(weight: 1, pool: Items(archetypes: [((3771597398), 4294967295), ((3172053395), 4294967295), ((571776249), 4294967295), ((1839130597), 4294967295)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
             ),
             (3569355399): (
                 file: (version: 1, source: "enemy.hollow_drone", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 70, pool: ["mat.scrap_steel", "mat.copper_wire"], rarity: None, amount: Some((1, 3)), exotic_perk: None), (weight: 20, pool: ["mat.polymer", "mat.glass"], rarity: None, amount: Some((1, 2)), exotic_perk: None), (weight: 10, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false),
@@ -2332,6 +2580,7 @@
             (538880291): "bed.pickup_utility",
             (559501489): "tire.sedan_f",
             (568510803): "chip.core",
+            (571776249): "chip.heart",
             (601868921): "hub.trailer",
             (622272943): "armoured_van.panel_hood",
             (629639406): "armoured_car.turret",
@@ -2377,6 +2626,7 @@
             (1718171631): "box_truck.panel_door_l",
             (1722402763): "battery.city_bus",
             (1807692543): "arm.cab_truck_f",
+            (1839130597): "chip.sensor",
             (1851975376): "panel.door",
             (1856648364): "frame.city_bus",
             (1882945929): "arm.armoured_van_f",
@@ -2433,6 +2683,7 @@
             (3074598913): "frame.police_sedan",
             (3128818920): "frame.panel_van",
             (3161736414): "cab_truck.panel_door_l",
+            (3172053395): "chip.cortex",
             (3177698167): "battery.armoured_car",
             (3190178661): "panel_van.panel_door_rear",
             (3198707370): "tire.armoured_van_r",
@@ -2479,6 +2730,7 @@
             (3682410227): "arm.ambulance_f",
             (3756627253): "trans.ambulance",
             (3768593590): "arm.armoured_car_f",
+            (3771597398): "chip.conduit",
             (3778983314): "police_sedan.panel_door_fr",
             (3785659205): "panel_van.panel_hood",
             (3790813824): "tire.crane_k51_f",
@@ -2677,6 +2929,20 @@
             },
             pity_runs: 8,
             pity_multiplier: 4,
+            chip_totals: {
+                Common: (30, 36),
+                Uncommon: (40, 46),
+                Rare: (50, 56),
+                Legendary: (60, 68),
+                Exotic: (60, 68),
+            },
+            chip_options: {
+                (571776249): ([Integrity, Sync, Overclock], [Resonance, Pulse, Surge]),
+                (1839130597): ([Pulse, Surge, Sync], [Resonance, Integrity, Overclock]),
+                (3172053395): ([Resonance, Pulse, Integrity], [Surge, Sync, Overclock]),
+                (3771597398): ([Resonance, Surge, Overclock], [Pulse, Integrity, Sync]),
+            },
+            chip_weights: (500000, 300000),
         ),
     ),
     recipes: {

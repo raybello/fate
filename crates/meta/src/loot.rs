@@ -166,7 +166,7 @@ pub struct MaterialRef {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 enum Pool {
     Items {
-        archetypes: Vec<(ArchetypeId, usize)>,
+        archetypes: Vec<(ArchetypeId, u32)>,
         rarity: BTreeMap<Rarity, u32>,
         exotic_perk: Option<PerkId>,
     },
@@ -214,7 +214,20 @@ pub struct TierRules {
     pub pity_runs: u16,
     /// The Legendary weight multiplier under pity.
     pub pity_multiplier: u32,
+    /// Core chip point totals, by rarity (`data/core_chips.ron`).
+    #[serde(default)]
+    pub chip_totals: BTreeMap<Rarity, (u8, u8)>,
+    /// Each chip archetype's primary and secondary options.
+    #[serde(default)]
+    pub chip_options: BTreeMap<ArchetypeId, (Vec<ChipStat>, Vec<ChipStat>)>,
+    /// The primary and secondary shares, in millionths.
+    #[serde(default)]
+    pub chip_weights: (u32, u32),
 }
+
+/// The pool index of a core chip: chips roll stat points, not perks.
+/// A u32, not a usize: the bundle must read the same on wasm32.
+const CHIP: u32 = u32::MAX;
 
 /// Every loot table and perk pool, resolved. Serialisable, so the
 /// SpacetimeDB module and the web client embed it as a bundle.
@@ -257,7 +270,9 @@ impl LootLibrary {
         materials: Vec<MaterialRef>,
         rules: &MetaRules,
         generic: BTreeMap<Rarity, u32>,
+        chips: Option<&crate::chips::CoreChipFile>,
     ) -> Result<Self, RulesError> {
+        let is_chip = |k: &str| chips.is_some_and(|c| c.chips.iter().any(|d| d.id == k));
         let mut perk_names = BTreeMap::new();
         let mut pools = vec![];
         let max_cols = rules.perk_columns.values().copied().max().unwrap_or(0) as usize;
@@ -354,9 +369,13 @@ impl LootLibrary {
                             .iter()
                             .filter(|k| e.pool.iter().any(|g| glob(g, k)))
                         {
-                            let p = pool_of(k).ok_or_else(|| {
-                                invalid(format!("{}: {k} has no perk file", t.source))
-                            })?;
+                            let p = if is_chip(k) {
+                                CHIP
+                            } else {
+                                pool_of(k).ok_or_else(|| {
+                                    invalid(format!("{}: {k} has no perk file", t.source))
+                                })? as u32
+                            };
                             archetypes.push((ArchetypeId::of(k), p));
                         }
                         if archetypes.is_empty() {
@@ -424,6 +443,24 @@ impl LootLibrary {
                 generic,
                 pity_runs: rules.file.pity_runs,
                 pity_multiplier: rules.file.pity_legendary_multiplier,
+                chip_totals: chips.map_or(BTreeMap::new(), |c| c.totals.iter().copied().collect()),
+                chip_options: chips.map_or(BTreeMap::new(), |c| {
+                    c.chips
+                        .iter()
+                        .map(|d| {
+                            (
+                                ArchetypeId::of(&d.id),
+                                (d.primaries.clone(), d.secondaries.clone()),
+                            )
+                        })
+                        .collect()
+                }),
+                chip_weights: chips.map_or((0, 0), |c| {
+                    (
+                        (c.weights.primary as f64 * 1e6).round() as u32,
+                        (c.weights.secondary as f64 * 1e6).round() as u32,
+                    )
+                }),
             },
         })
     }
@@ -480,6 +517,11 @@ impl LootLibrary {
                 ron::from_str(&text).map_err(|e| invalid(format!("parts/{name}: {e}")))?;
             keys.push(p.id);
         }
+        let chips = crate::chips::CoreChipFile::parse(&std::fs::read_to_string(
+            data.join("core_chips.ron"),
+        )?)
+        .map_err(invalid)?;
+        keys.extend(chips.chips.iter().map(|c| c.id.clone()));
         keys.sort();
         let mats: MatFile =
             ron::from_str(&std::fs::read_to_string(data.join("materials_items.ron"))?)
@@ -501,7 +543,7 @@ impl LootLibrary {
             .iter()
             .map(|t| (t.tier, t.generic_drop_weight))
             .collect();
-        Self::build(tables, perks, keys, materials, rules, generic)
+        Self::build(tables, perks, keys, materials, rules, generic, Some(&chips))
     }
 
     /// The table for a source.
@@ -555,15 +597,66 @@ impl LootLibrary {
             .map_or(vec![], |c| c.perks.iter().map(|x| x.0).collect())
     }
 
+    /// A chip's stat points: a total uniform in the tier's range, spread one
+    /// point at a time over the six stats.
+    /// A chip's stat points: a total uniform in the tier's range; a
+    /// primary and a secondary picked from the slot's options; then each
+    /// point goes to the primary, the secondary or one of the other four by
+    /// the weights.
+    fn roll_chip(
+        &self,
+        rng: &mut Pcg64Mcg,
+        r: Rarity,
+        archetype: ArchetypeId,
+    ) -> Vec<(ChipStat, u8)> {
+        let (lo, hi) = self.tiers.chip_totals.get(&r).copied().unwrap_or((0, 0));
+        let total = uniform(rng, lo as u32, hi as u32);
+        let (prims, secs) = self
+            .tiers
+            .chip_options
+            .get(&archetype)
+            .cloned()
+            .unwrap_or_default();
+        let primary = prims
+            .get(uniform(rng, 0, prims.len().max(1) as u32 - 1) as usize)
+            .copied();
+        let secondary = secs
+            .get(uniform(rng, 0, secs.len().max(1) as u32 - 1) as usize)
+            .copied();
+        let (wp, ws) = self.tiers.chip_weights;
+        let rest: Vec<ChipStat> = ChipStat::ALL
+            .iter()
+            .copied()
+            .filter(|s| Some(*s) != primary && Some(*s) != secondary)
+            .collect();
+        let mut pts = [0u8; 6];
+        let idx = |s: ChipStat| ChipStat::ALL.iter().position(|x| *x == s).unwrap_or(0);
+        for _ in 0..total {
+            let x = uniform(rng, 0, 999_999);
+            let s = match (primary, secondary) {
+                (Some(p), _) if x < wp => p,
+                (_, Some(q)) if x < wp + ws => q,
+                _ => rest[uniform(rng, 0, rest.len().max(1) as u32 - 1) as usize],
+            };
+            pts[idx(s)] += 1;
+        }
+        ChipStat::ALL
+            .iter()
+            .zip(pts)
+            .filter(|(_, p)| *p > 0)
+            .map(|(s, p)| (*s, p))
+            .collect()
+    }
+
     fn roll_perks(
         &self,
         rng: &mut Pcg64Mcg,
-        pool: usize,
+        pool: u32,
         rarity: Rarity,
         double: bool,
         exotic: Option<PerkId>,
     ) -> Vec<PerkSlotRoll> {
-        let pools = &self.pools[pool];
+        let pools = &self.pools[pool as usize];
         if rarity == Rarity::Common {
             return vec![PerkSlotRoll {
                 column: 0,
@@ -682,18 +775,34 @@ impl LootRoller for LootLibrary {
                     };
                     let (archetype, pool) =
                         archetypes[uniform(&mut rng, 0, archetypes.len() as u32 - 1) as usize];
-                    let perks = self.roll_perks(
-                        &mut rng,
-                        pool,
-                        r,
-                        table.file.legendary_double_options,
-                        *exotic_perk,
-                    );
+                    let (perks, chip_stats) = if pool == CHIP {
+                        let perks = match (r, exotic_perk) {
+                            (Rarity::Exotic, Some(e)) => vec![PerkSlotRoll {
+                                column: 0,
+                                options: SmallVec::from_slice(&[*e]),
+                                selected: 0,
+                            }],
+                            _ => vec![],
+                        };
+                        (perks, self.roll_chip(&mut rng, r, archetype))
+                    } else {
+                        (
+                            self.roll_perks(
+                                &mut rng,
+                                pool,
+                                r,
+                                table.file.legendary_double_options,
+                                *exotic_perk,
+                            ),
+                            vec![],
+                        )
+                    };
                     out.push(Drop::Item {
                         archetype,
                         rarity: r,
                         perks,
                         origin,
+                        chip_stats,
                     });
                 }
             }

@@ -17,6 +17,7 @@ pub struct ItemInstance {
     pub equipped_vehicle: u64,
     pub equipped_slot: u32,
     pub source: u8,
+    pub chip_stats: Vec<u8>,
 }
 
 impl __sdk::InModule for ItemInstance {
@@ -37,6 +38,7 @@ pub struct ItemInstanceCols {
     pub equipped_vehicle: __sdk::__query_builder::Col<ItemInstance, u64>,
     pub equipped_slot: __sdk::__query_builder::Col<ItemInstance, u32>,
     pub source: __sdk::__query_builder::Col<ItemInstance, u8>,
+    pub chip_stats: __sdk::__query_builder::Col<ItemInstance, Vec<u8>>,
 }
 
 impl __sdk::__query_builder::HasCols for ItemInstance {
@@ -53,6 +55,7 @@ impl __sdk::__query_builder::HasCols for ItemInstance {
             equipped_vehicle: __sdk::__query_builder::Col::new(table_name, "equipped_vehicle"),
             equipped_slot: __sdk::__query_builder::Col::new(table_name, "equipped_slot"),
             source: __sdk::__query_builder::Col::new(table_name, "source"),
+            chip_stats: __sdk::__query_builder::Col::new(table_name, "chip_stats"),
         }
     }
 }

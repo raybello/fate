@@ -36,6 +36,12 @@ pub struct AccountRow {
     /// last filled (FATE-48).
     #[serde(default)]
     pub bucket: (u32, u64),
+    /// The chosen lineage (FATE-51).
+    #[serde(default)]
+    pub lineage: Option<LineageId>,
+    /// Chips in the account's four slots.
+    #[serde(default)]
+    pub chips: Vec<(ChipSlot, ItemId)>,
 }
 
 /// An item row (07a `item_instance`, `perk_roll` and `item_tuning`).
@@ -61,6 +67,9 @@ pub struct ItemRow {
     pub equipped: Option<(VehicleId, MountSlot)>,
     /// How it was made.
     pub source: ItemSource,
+    /// A core chip's points, by stat.
+    #[serde(default)]
+    pub chip_stats: Vec<(ChipStat, u8)>,
 }
 
 /// A vehicle row (07a `vehicle`).
@@ -344,6 +353,7 @@ fn view(id: ItemId, r: &ItemRow) -> ItemView {
         sandbox: r.sandbox,
         equipped_on: r.equipped,
         source: r.source,
+        chip_stats: r.chip_stats.clone(),
     }
 }
 
@@ -548,6 +558,7 @@ impl Engine {
             sandbox,
             equipped: None,
             source,
+            chip_stats: vec![],
         };
         let v = view(id, &row);
         db.put_item(id, row);
@@ -586,6 +597,8 @@ impl Engine {
                 last_claim: None,
                 selected: None,
                 bucket: (self.rules().economy.rate_limit_burst * 1000, now),
+                lineage: None,
+                chips: vec![],
             },
         );
         let mut tx = Self::tx(db, internal_req(1, acc), acc, None, "sign_in");
@@ -692,6 +705,8 @@ impl Engine {
             sandbox: a.sandbox,
             utilities: a.utilities,
             selected: a.selected,
+            lineage: a.lineage,
+            chips: a.chips,
         })
     }
 
@@ -928,6 +943,7 @@ impl Engine {
                     rarity,
                     mut perks,
                     origin,
+                    chip_stats,
                 } => {
                     let rarity = solo_cap.map_or(rarity, |cap| rarity.min(cap));
                     if solo_cap.is_some() {
@@ -943,6 +959,12 @@ impl Engine {
                         origin,
                         ItemSource::Drop,
                     );
+                    if !chip_stats.is_empty() {
+                        let mut row = db.item(id).expect("just made");
+                        row.chip_stats = chip_stats;
+                        db.delta(acc, InventoryDelta::Item(view(id, &row)));
+                        db.put_item(id, row);
+                    }
                     receipt
                         .items
                         .push(view(id, &db.item(id).expect("just made")));
@@ -1248,7 +1270,10 @@ impl Engine {
             .vehicles_of(acc)
             .iter()
             .any(|(_, v)| v.frame_item == item && v.state != VehicleState::BrokenDown);
-        if it.equipped.is_some() || in_use {
+        let slotted = db
+            .account(acc)
+            .is_some_and(|a| a.chips.iter().any(|c| c.1 == item));
+        if it.equipped.is_some() || in_use || slotted {
             return Err(MetaError::Locked);
         }
         let rules = self.rules();
@@ -2102,6 +2127,100 @@ impl Engine {
             },
         );
         Ok(written)
+    }
+
+    /// `MetaStore::equip_chip`: puts a core chip in one of the account's
+    /// four slots, returning the chip it replaced.
+    pub fn equip_chip(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        slot: ChipSlot,
+        item: ItemId,
+    ) -> R<Option<ItemId>> {
+        let h = args_hash("equip_chip", &(slot, item));
+        replay!(db, req, acc, h, "equip_chip", Unequipped);
+        self.throttle(db, acc)?;
+        let it = owned_item(db, acc, item)?;
+        let def = self
+            .catalog
+            .archetypes
+            .get(&it.archetype)
+            .ok_or(MetaError::NotFound)?;
+        if def.kind != ItemKind::Chip || def.chip_slot != Some(slot) || it.equipped.is_some() {
+            return Err(MetaError::Conflict);
+        }
+        let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+        if a.chips.iter().any(|c| c.1 == item && c.0 != slot) {
+            return Err(MetaError::Conflict);
+        }
+        let old = a
+            .chips
+            .iter()
+            .find(|c| c.0 == slot)
+            .map(|c| c.1)
+            .filter(|o| *o != item);
+        a.chips.retain(|c| c.0 != slot);
+        a.chips.push((slot, item));
+        a.chips.sort();
+        db.put_account(acc, a);
+        let mut tx = Self::tx(db, req, acc, None, "equip_chip");
+        tx.log(db, acc, AuditKind::ItemChanged, Some(item), None, None, 0);
+        store(db, req, acc, h, "equip_chip", Outcome::Unequipped(old));
+        Ok(old)
+    }
+
+    /// `MetaStore::unequip_chip`.
+    pub fn unequip_chip(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        slot: ChipSlot,
+    ) -> R<Option<ItemId>> {
+        let h = args_hash("unequip_chip", &slot);
+        replay!(db, req, acc, h, "unequip_chip", Unequipped);
+        self.throttle(db, acc)?;
+        let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+        let old = a.chips.iter().find(|c| c.0 == slot).map(|c| c.1);
+        a.chips.retain(|c| c.0 != slot);
+        db.put_account(acc, a);
+        if let Some(o) = old {
+            let mut tx = Self::tx(db, req, acc, None, "unequip_chip");
+            tx.log(db, acc, AuditKind::ItemChanged, Some(o), None, None, 0);
+        }
+        store(db, req, acc, h, "unequip_chip", Outcome::Unequipped(old));
+        Ok(old)
+    }
+
+    /// `MetaStore::select_lineage`: chosen once, at the end of Mission 1.
+    pub fn select_lineage(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        lineage: LineageId,
+    ) -> R<()> {
+        let h = args_hash("select_lineage", &lineage);
+        replay!(db, req, acc, h, "select_lineage");
+        self.throttle(db, acc)?;
+        let selectable = *self
+            .catalog
+            .lineages
+            .get(&lineage)
+            .ok_or(MetaError::NotFound)?;
+        if !selectable {
+            return Err(MetaError::Locked);
+        }
+        let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+        if a.lineage.is_some_and(|l| l != lineage) {
+            return Err(MetaError::Conflict);
+        }
+        a.lineage = Some(lineage);
+        db.put_account(acc, a);
+        store(db, req, acc, h, "select_lineage", Outcome::Unit);
+        Ok(())
     }
 }
 

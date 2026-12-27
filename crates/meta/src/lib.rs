@@ -10,6 +10,7 @@
 //! See `docs/architecture/meta.md`.
 
 pub mod audit;
+pub mod chips;
 pub mod content;
 pub mod craft;
 pub mod engine;

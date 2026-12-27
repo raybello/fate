@@ -246,9 +246,95 @@ fn the_module_bundle_matches_the_data() {
     let content = fate_meta::content::Content::load(&data, &rules).expect("content");
     let path = data.join("../backend/spacetime/content/content.ron");
     let text = std::fs::read_to_string(&path).expect("bundle (run fate-tools docs-gen)");
+    // The module is wasm32: no number in the bundle may need more than 32
+    // bits where a usize is read (FATE-51: a usize::MAX broke production).
+    assert!(
+        !text.contains("18446744073709551615"),
+        "a 64-bit value in the bundle"
+    );
     let bundle: fate_meta::content::Content = ron::from_str(&text).expect("bundle parses");
     assert!(
         bundle == content,
         "backend/spacetime/content/content.ron is stale: run fate-tools docs-gen"
     );
+}
+
+/// FATE-51: a chip's points total lands in its tier's range and is spread
+/// over the six stats; chips roll no perks (Exotics only their fixed one).
+#[test]
+fn chips_roll_points_in_the_tier_range() {
+    let (lib, _) = lib();
+    let data = MetaRules::repo_data_dir();
+    let chips = fate_meta::chips::CoreChipFile::parse(
+        &std::fs::read_to_string(data.join("core_chips.ron")).expect("reads"),
+    )
+    .expect("parses");
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..5000u64 {
+        for d in lib.roll(&RollRequest {
+            pity_runs: 8,
+            ..req("generic.chips", seed)
+        }) {
+            let Drop::Item {
+                rarity,
+                perks,
+                chip_stats,
+                ..
+            } = d
+            else {
+                panic!("a chip table dropped a material")
+            };
+            let (lo, hi) = chips.total(rarity);
+            let total: u32 = chip_stats.iter().map(|x| x.1 as u32).sum();
+            assert!(
+                (lo as u32..=hi as u32).contains(&total),
+                "{rarity:?} chip with {total} points"
+            );
+            assert!(perks.is_empty(), "a chip rolled perks");
+            seen.insert(rarity);
+        }
+    }
+    assert!(seen.len() >= 4, "{seen:?}");
+}
+
+/// FATE-51 review: with the slot weights, a chip's primary gets about half
+/// its points, and a matched Legendary set can reach the stat cap.
+#[test]
+fn a_matched_chip_set_can_reach_the_cap() {
+    let (lib, _) = lib();
+    let mut best: std::collections::BTreeMap<ArchetypeId, u32> = std::collections::BTreeMap::new();
+    let mut tops = vec![];
+    for seed in 0..20_000u64 {
+        for d in lib.roll(&RollRequest {
+            pity_runs: 8,
+            ..req("generic.chips", seed)
+        }) {
+            let Drop::Item {
+                archetype,
+                rarity: Rarity::Legendary,
+                chip_stats,
+                ..
+            } = d
+            else {
+                continue;
+            };
+            let total: u32 = chip_stats.iter().map(|x| x.1 as u32).sum();
+            let top = chip_stats.iter().map(|x| x.1 as u32).max().unwrap_or(0);
+            tops.push(top as f64 / total as f64);
+            let res = chip_stats
+                .iter()
+                .find(|x| x.0 == ChipStat::Resonance)
+                .map_or(0, |x| x.1 as u32);
+            let e = best.entry(archetype).or_default();
+            *e = (*e).max(res);
+        }
+    }
+    let share = tops.iter().sum::<f64>() / tops.len() as f64;
+    assert!(
+        share > 0.45,
+        "the top stat gets {share:.2} of a chip's points"
+    );
+    let set: u32 = best.values().sum();
+    assert_eq!(best.len(), 4, "a Legendary chip of every slot");
+    assert!(set >= 100, "the best Resonance set sums to {set}");
 }

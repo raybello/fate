@@ -154,6 +154,29 @@ pub trait MetaStore: Send + Sync {
     ) -> Result<(), MetaError>;
     /// Drops the run lock (FATE-98 `Release`).
     async fn release_vehicle(&self, req: RequestId, s: &Session) -> Result<(), MetaError>;
+    /// Puts a core chip in one of the account's four slots, returning the
+    /// chip it replaced (FATE-51). Chips follow the player between vehicles.
+    async fn equip_chip(
+        &self,
+        req: RequestId,
+        s: &Session,
+        slot: ChipSlot,
+        item: ItemId,
+    ) -> Result<Option<ItemId>, MetaError>;
+    /// Empties a chip slot, returning the chip.
+    async fn unequip_chip(
+        &self,
+        req: RequestId,
+        s: &Session,
+        slot: ChipSlot,
+    ) -> Result<Option<ItemId>, MetaError>;
+    /// Chooses the account's alien lineage, once (only Conduit in Phase 2).
+    async fn select_lineage(
+        &self,
+        req: RequestId,
+        s: &Session,
+        lineage: LineageId,
+    ) -> Result<(), MetaError>;
     /// Marks a vehicle wrecked for good, with damage per fitted part.
     async fn record_wreck(
         &self,

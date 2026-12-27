@@ -82,6 +82,16 @@ pub mod keys {
     /// A refining recipe: 10 scrap steel to 3 uncommon-tier units, at the
     /// smelter.
     pub const REFINE: &str = "refine.test_ingot";
+    /// Source: two Cortex chips and a Heart chip with fixed points.
+    pub const SRC_CHIPS: &str = "test.source.chips";
+    /// The Cortex chip archetype.
+    pub const CHIP_CORTEX: &str = "chip.cortex";
+    /// The Heart chip archetype.
+    pub const CHIP_HEART: &str = "chip.heart";
+    /// The selectable lineage.
+    pub const CONDUIT: &str = "lineage.conduit";
+    /// A lineage that cannot be chosen yet.
+    pub const FORGE: &str = "lineage.forge";
     /// Source: a loose pickup frame.
     pub const SRC_FRAME: &str = "test.source.frame";
     /// Source: a solo enemy that (wrongly) rolls Rare; the store caps it.
@@ -156,6 +166,7 @@ pub fn catalog() -> Catalog {
         tunable: vec![StatId(0), StatId(1)],
         craft_count: 1,
         common_needs_pattern: true,
+        chip_slot: None,
     };
     for a in [
         part(keys::PICKUP_FRAME, ItemKind::Frame, None),
@@ -194,6 +205,27 @@ pub fn catalog() -> Catalog {
             count: 3,
         },
     );
+    for (k, s) in [
+        (keys::CHIP_CORTEX, ChipSlot::Cortex),
+        ("chip.sensor", ChipSlot::Sensor),
+        ("chip.conduit", ChipSlot::Conduit),
+        (keys::CHIP_HEART, ChipSlot::Heart),
+    ] {
+        c.add_archetype(ArchetypeDef {
+            key: k.into(),
+            kind: ItemKind::Chip,
+            slot: None,
+            base_cost: vec![],
+            craft_count: 1,
+            common_needs_pattern: true,
+            tier_material: BTreeMap::new(),
+            tunable: vec![],
+            chip_slot: Some(s),
+        })
+        .expect("distinct");
+    }
+    c.lineages.insert(LineageId::of(keys::CONDUIT), true);
+    c.lineages.insert(LineageId::of(keys::FORGE), false);
     c.add_project(ProjectDef {
         key: keys::SMELTER_PROJECT.into(),
         settlement: "camp".into(),
@@ -214,6 +246,7 @@ impl LootRoller for FixtureRoller {
             rarity,
             perks,
             origin: req.origin,
+            chip_stats: vec![],
         };
         let col = |c: u8, p: usize| PerkSlotRoll {
             column: c,
@@ -284,6 +317,25 @@ impl LootRoller for FixtureRoller {
                 Rarity::Common
             };
             vec![item(keys::TIRE, r, vec![])]
+        } else if src == LootSourceId::of(keys::SRC_CHIPS) {
+            let chip = |key: &str, stats: Vec<(ChipStat, u8)>| Drop::Item {
+                archetype: ArchetypeId::of(key),
+                rarity: Rarity::Rare,
+                perks: vec![],
+                origin: None,
+                chip_stats: stats,
+            };
+            vec![
+                chip(
+                    keys::CHIP_CORTEX,
+                    vec![(ChipStat::Pulse, 30), (ChipStat::Integrity, 22)],
+                ),
+                chip(keys::CHIP_CORTEX, vec![(ChipStat::Resonance, 50)]),
+                chip(
+                    keys::CHIP_HEART,
+                    vec![(ChipStat::Pulse, 40), (ChipStat::Sync, 12)],
+                ),
+            ]
         } else if src == LootSourceId::of(keys::SRC_FRAME) {
             vec![item(keys::PICKUP_FRAME, Rarity::Common, vec![])]
         } else if src == LootSourceId::of(keys::SRC_SOLO_DRONE) {
@@ -426,6 +478,7 @@ const CASES: &[(&str, Case)] = cases![
     replays_do_nothing_new,
     pity_counts_dry_runs_per_activity,
     refine_needs_the_station,
+    chips_and_lineage_follow_the_account,
     rate_limited_per_account,
     revert_restores_balances,
     dupe_double_spends_refused,
@@ -2357,6 +2410,107 @@ async fn dupe_scan_is_clean(c: &Ctx<'_>) -> Result<(), String> {
         "dupe scan after the suite: {} violations, first {:?}",
         v.len(),
         v.first()
+    );
+    Ok(())
+}
+
+async fn chips_and_lineage_follow_the_account(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("alien").await?;
+    let r = c.grant(a.account, keys::SRC_CHIPS).await?;
+    ensure!(
+        r.items.iter().all(|i| !i.chip_stats.is_empty()),
+        "chip points not kept: {:?}",
+        r.items
+    );
+    let cortex: Vec<_> = r
+        .items
+        .iter()
+        .filter(|i| i.archetype == ArchetypeId::of(keys::CHIP_CORTEX))
+        .map(|i| i.id)
+        .collect();
+    let heart = r
+        .items
+        .iter()
+        .find(|i| i.archetype == ArchetypeId::of(keys::CHIP_HEART))
+        .ok_or("no heart")?
+        .id;
+    expect_err(
+        c.s.equip_chip(c.req(), &a, ChipSlot::Heart, cortex[0])
+            .await,
+        &[MetaError::Conflict],
+        "a Cortex chip in the Heart slot",
+    )?;
+    let car = c.pickup(&a).await?;
+    expect_err(
+        c.s.equip(c.req(), &a, car.id, slot(4), cortex[0]).await,
+        &[MetaError::Conflict, MetaError::NotFound],
+        "a chip on a vehicle mount",
+    )?;
+    ensure!(
+        c.s.equip_chip(c.req(), &a, ChipSlot::Cortex, cortex[0])
+            .await
+            .map_err(|e| e.to_string())?
+            .is_none(),
+        "an empty slot returned a chip"
+    );
+    c.s.equip_chip(c.req(), &a, ChipSlot::Heart, heart)
+        .await
+        .map_err(|e| e.to_string())?;
+    let swapped =
+        c.s.equip_chip(c.req(), &a, ChipSlot::Cortex, cortex[1])
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(swapped == Some(cortex[0]), "swap returned {swapped:?}");
+    let acc = c.s.account(&a).await.map_err(|e| e.to_string())?;
+    ensure!(
+        acc.chips == vec![(ChipSlot::Cortex, cortex[1]), (ChipSlot::Heart, heart)],
+        "chips {:?}",
+        acc.chips
+    );
+    expect_err(
+        c.s.dismantle(c.req(), &a, heart).await,
+        &[MetaError::Locked],
+        "dismantle a slotted chip",
+    )?;
+    ensure!(
+        c.s.unequip_chip(c.req(), &a, ChipSlot::Heart)
+            .await
+            .map_err(|e| e.to_string())?
+            == Some(heart),
+        "unequip_chip"
+    );
+    // The lineage: chosen once, from the selectable ones.
+    expect_err(
+        c.s.select_lineage(c.req(), &a, LineageId::of("lineage.none"))
+            .await,
+        &[MetaError::NotFound],
+        "an unknown lineage",
+    )?;
+    expect_err(
+        c.s.select_lineage(c.req(), &a, LineageId::of(keys::FORGE))
+            .await,
+        &[MetaError::Locked],
+        "a Phase 5 lineage",
+    )?;
+    let r = c.req();
+    c.s.select_lineage(r, &a, LineageId::of(keys::CONDUIT))
+        .await
+        .map_err(|e| e.to_string())?;
+    c.s.select_lineage(r, &a, LineageId::of(keys::CONDUIT))
+        .await
+        .map_err(|e| format!("repeat: {e}"))?;
+    ensure!(
+        c.s.account(&a).await.map_err(|e| e.to_string())?.lineage
+            == Some(LineageId::of(keys::CONDUIT)),
+        "lineage not stored"
+    );
+    // Chips and lineage stay with the account when it changes vehicle.
+    c.grant(a.account, keys::SRC_FRAME).await?;
+    let acc2 = c.s.account(&a).await.map_err(|e| e.to_string())?;
+    ensure!(
+        acc2.chips == vec![(ChipSlot::Cortex, cortex[1])],
+        "chips moved: {:?}",
+        acc2.chips
     );
     Ok(())
 }
