@@ -122,6 +122,13 @@ the checks. The code is `fate_sim::vehicle` (see
         hulls, mass, break impulse and salvage kind).
 
       See [The fleet](../architecture/sim.md#the-fleet-fate-109).
+    - **FATE-113:** `TireStats` gains `vertical` (`TireVertical`:
+      `stiffness_n_m`, `damping_ns_m`, `travel_m`; default none, a rigid
+      tyre). A tyre with it gets a vertical spring and a sphere collider
+      `travel_m` smaller than `radius_m`, the rim's backstop, which reports
+      hard contacts. `PhysicsWorld` gains `set_ray_springs` and
+      `ray_spring_out`. See
+      [Tyre springs](../architecture/sim.md#tyre-springs-fate-113).
     - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup
       200 m. It uses a temporary wheel-motor drive with no tyre model, so the
       launch yaws the truck about 6° (18 m sideways over 224 m). FATE-23's
@@ -308,6 +315,17 @@ loads every file.
 ### Tyres
 
 --8<-- "reference/generated/parts-tires.md"
+
+#### Tyre springs
+
+`vertical: Some((stiffness_n_m, damping_ns_m, travel_m))` in a tyre's stats
+(FATE-113). The preload is `nominal_load_n / stiffness_n_m`: under its nominal
+load the wheel centre sits at `radius_m`, as a rigid tyre's would. The
+fleet's tyres (from the FATE-109 generator) are set for an 18 mm sag at their
+nominal load and 0.3 of critical damping on the corner's unsprung mass. The
+semi tractor's drive tyres are rated for the trailer's kingpin load as well.
+
+--8<-- "reference/generated/parts-tire-springs.md"
 
 ## `VehicleDef`: `data/vehicles/*.ron`
 

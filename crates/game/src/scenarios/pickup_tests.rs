@@ -558,6 +558,17 @@ impl PickupTest {
             PickupTestKind::Bumps30 | PickupTestKind::Bumps60 | PickupTestKind::Bumps90 => {
                 bump_course(app);
             }
+            PickupTestKind::Skidpad => {
+                // A 400 m square pad: at the limit the circle widens, and it
+                // must not run off the edge (FATE-113).
+                let _ = fixed_box(
+                    app,
+                    Vec3::new(200.0, 0.5, 200.0),
+                    Vec3::new(0.0, -0.5, 0.0),
+                    Quat::IDENTITY,
+                    Surface::Asphalt,
+                );
+            }
             PickupTestKind::Drop30 => {
                 let _ = fixed_box(
                     app,

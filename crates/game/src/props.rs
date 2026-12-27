@@ -231,6 +231,16 @@ fn break_chunks(
     }
 }
 
+/// Moves each chunk's salvage node with its body: a chunk pushed by a vehicle
+/// is scavenged where it lies, not where it spawned.
+fn follow_chunks(p: Res<Physics>, mut q: Query<(&PropChunk, &mut SalvageNode)>) {
+    for (c, mut n) in &mut q {
+        if p.world.body_exists(c.body) {
+            n.pos = p.world.body_state(c.body).pos;
+        }
+    }
+}
+
 /// Keeps the message buffer bounded when nothing reads it (as damage does).
 fn bound_messages(mut m: ResMut<bevy_ecs::message::Messages<ChunkBroken>>) {
     if m.len() > 4096 {
@@ -244,9 +254,10 @@ pub fn install(app: &mut App) {
     app.world
         .init_resource::<bevy_ecs::message::Messages<ChunkBroken>>();
     app.fixed.add_systems(
-        (break_chunks, bound_messages)
+        (break_chunks, follow_chunks, bound_messages)
             .chain()
             .after(PhysicsStep)
+            .before(crate::scavenge::ScavengePost)
             .in_set(FixedUpdate),
     );
 }

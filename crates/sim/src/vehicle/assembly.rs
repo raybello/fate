@@ -265,7 +265,10 @@ fn part_shapes(
             let t = part
                 .tire()
                 .ok_or_else(|| err(format!("{} has no tyre stats", part.id)))?;
-            vec![(Shape::Ball(t.radius_m), Isometry::IDENTITY)]
+            // With vertical compliance (FATE-113) the sphere is the rim's
+            // backstop; the tyre spring carries the load above it.
+            let r = t.radius_m - t.vertical.map_or(0.0, |v| v.travel_m);
+            vec![(Shape::Ball(r), Isometry::IDENTITY)]
         }
         MeshRef::Node { path, node } => {
             let model = lib
@@ -487,12 +490,15 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
         });
         let mut colliders = Vec::new();
         if let Some(g) = attached_groups {
-            // Frame and bed report hard contacts for impact breakage.
+            // Frame and bed report hard contacts for impact breakage. So
+            // does a compliant tyre's backstop (FATE-113): a tyre that
+            // bottoms on its rim in a landing has taken the hit.
             let thresholds = [
                 self.def.impact_break.as_ref().map(|i| i.min_impulse_ns),
                 self.def.impact_boost.as_ref().map(|b| b.contact_impulse_ns),
             ];
-            let report = matches!(def.kind, PartKind::Frame | PartKind::Bed)
+            let rim = def.kind.is_wheel() && def.tire().is_some_and(|t| t.vertical.is_some());
+            let report = (matches!(def.kind, PartKind::Frame | PartKind::Bed) || rim)
                 .then(|| thresholds.into_iter().flatten().reduce(f32::min))
                 .flatten();
             for (shape, iso) in &shapes {

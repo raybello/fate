@@ -55,6 +55,15 @@ fn render_rules(r: &DamageRules) -> GeneratedFile {
         ("Damage per N·s $k$", format!("{}", r.per_ns)),
         ("Spread radius $r$", format!("{} m", r.spread_m)),
         ("Underbody share", format!("{}", r.underbody_share)),
+        ("Landing gap", format!("{} s", r.landing_gap_s)),
+        (
+            "Landing: no damage below",
+            format!("{} m drop", r.landing_safe_m),
+        ),
+        (
+            "Landing: whole health at",
+            format!("{} m drop", r.landing_destroy_m),
+        ),
         ("Fall off at 0 health", kinds(&r.detach_at_zero)),
         ("Vital parts", kinds(&r.vital)),
         (

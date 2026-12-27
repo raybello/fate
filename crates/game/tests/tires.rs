@@ -45,6 +45,10 @@ fn skidpad() {
         p.vel[at].length() * 3.6
     );
     assert!((0.8..=0.95).contains(&g), "lateral {g} g");
+    // No breakaway: it stays on the pad, under the governor's 30 m/s.
+    let top = p.vel.iter().map(|v| v.length()).fold(0.0, f32::max);
+    assert!(top < 31.0, "broke away: {top} m/s");
+    assert!(p.pos.iter().all(|q| q.y > -0.5), "left the pad");
 }
 
 /// Braking from 100 km/h to rest takes 38–45 m on asphalt.

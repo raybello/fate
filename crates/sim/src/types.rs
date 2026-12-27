@@ -437,6 +437,39 @@ pub struct BodyState {
     pub sleeping: bool,
 }
 
+/// A spring along a ray from a body (FATE-113: a tyre's vertical
+/// compliance). Each substep the physics casts the ray and pushes the body
+/// back along the hit normal by `k c + d v`, with `c` how far the hit is
+/// inside `length` (at most `max_compression`) and `v` the closing speed. A
+/// ray that starts inside a collider pushes nothing.
+#[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct RaySpring {
+    /// The body pushed (the wheel), and where the ray starts (its origin).
+    pub body: BodyHandle,
+    /// World direction of the ray, unit length (down).
+    pub dir: Vec3,
+    /// Free length, m (the tyre's radius plus its preload).
+    pub length: f32,
+    /// Compression past which the spring stops stiffening, m: a tyre
+    /// squashed onto its rim, which then takes the load.
+    pub max_compression: f32,
+    /// Stiffness, N/m.
+    pub stiffness: f32,
+    /// Damping, N·s/m.
+    pub damping: f32,
+    /// What the ray hits.
+    pub filter: QueryFilter,
+}
+
+/// What a [`RaySpring`] did in the last substep of a step.
+#[derive(Copy, Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+pub struct RaySpringOut {
+    /// Compression, m (0 off the ground).
+    pub compression: f32,
+    /// Force, N.
+    pub force: f32,
+}
+
 /// Filter for ray and shape casts.
 #[derive(Copy, Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub struct QueryFilter {

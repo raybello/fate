@@ -568,6 +568,63 @@ fn drivetrain_docs(lib: &PartLibrary) -> Vec<GeneratedFile> {
     out
 }
 
+/// The tyres' vertical springs (FATE-113): a table and a stiffness chart.
+fn tire_springs(root: &Path, lib: &PartLibrary) -> Result<Vec<GeneratedFile>, DocsGenError> {
+    use fate_sim::tire::TireModelDef;
+    let rel = root.join("data/tire_model.ron");
+    let text = std::fs::read_to_string(&rel).map_err(|e| err(&rel, e))?;
+    let model = TireModelDef::parse(&text, "data/tire_model.ron").map_err(|e| err(&rel, e))?;
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/parts/*.ron (tyre stats), data/tire_model.ron -->\n\n");
+    t.push_str("| Tyre | Nominal load (N) | Stiffness (N/m) | Damping (N·s/m) | Preload (mm) | Travel to the rim (mm) | Backstop radius (m) |\n");
+    t.push_str("| --- | --- | --- | --- | --- | --- | --- |\n");
+    let mut points = Vec::new();
+    for p in lib.parts.values() {
+        let Some(s) = p.tire() else { continue };
+        let Some(v) = s.vertical else { continue };
+        let load = s.nominal_load_n.unwrap_or(model.nominal_load_n);
+        let _ = writeln!(
+            t,
+            "| `{}` | {:.0} | {:.0} | {:.0} | {:.1} | {:.0} | {:.3} |",
+            p.id,
+            load,
+            v.stiffness_n_m,
+            v.damping_ns_m,
+            load / v.stiffness_n_m * 1e3,
+            v.travel_m * 1e3,
+            s.radius_m - v.travel_m
+        );
+        points.push(format!(
+            "{{\"tyre\": \"{}\", \"load_kn\": {:.2}, \"k_kn_m\": {:.1}}}",
+            p.id.trim_start_matches("tire."),
+            load / 1e3,
+            v.stiffness_n_m / 1e3
+        ));
+    }
+    let mut c = String::from(BANNER);
+    c.push_str("<!-- Source: data/parts/*.ron (tyre stats), data/tire_model.ron -->\n\n");
+    c.push_str(
+        "```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
+    );
+    c.push_str("  \"description\": \"Tyre spring stiffness against nominal load: the fleet's tyres sit on the 18 mm sag line; the art pickup's tyres are stiffer (tunable)\",\n");
+    c.push_str("  \"width\": \"container\",\n  \"height\": 280,\n");
+    let _ = writeln!(c, "  \"data\": {{\"values\": [{}]}},", points.join(", "));
+    c.push_str("  \"mark\": {\"type\": \"point\", \"filled\": true, \"tooltip\": true},\n");
+    c.push_str("  \"encoding\": {\"x\": {\"field\": \"load_kn\", \"type\": \"quantitative\", \"title\": \"Nominal load (kN)\"},\n");
+    c.push_str("               \"y\": {\"field\": \"k_kn_m\", \"type\": \"quantitative\", \"title\": \"Stiffness (kN/m)\"},\n");
+    c.push_str("               \"tooltip\": [{\"field\": \"tyre\"}, {\"field\": \"load_kn\"}, {\"field\": \"k_kn_m\"}]}\n}\n```\n");
+    Ok(vec![
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/parts-tire-springs.md"),
+            contents: t,
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/parts-tire-springs-chart.md"),
+            contents: c,
+        },
+    ])
+}
+
 /// Renders the part, tyre and vehicle tables.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let lib = PartLibrary::load_dir(root).map_err(|e| err(&root.join("data/parts"), e))?;
@@ -640,6 +697,7 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         path: format!("{GENERATED_DIR}/parts-tires.md"),
         contents: t,
     });
+    files.extend(tire_springs(root, &lib)?);
 
     let vdir = root.join("data/vehicles");
     let mut names: Vec<_> = std::fs::read_dir(&vdir)

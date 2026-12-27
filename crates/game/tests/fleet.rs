@@ -15,11 +15,16 @@ use fate_game::vehicle::Vehicles;
 use fate_sim::PhysicsWorld;
 
 fn run(id: &str, kind: PickupTestKind) -> (App, PickupProbe) {
+    run_for(id, kind, None)
+}
+
+/// [`run`] for `ticks` instead of the scene's default.
+fn run_for(id: &str, kind: PickupTestKind, ticks: Option<u32>) -> (App, PickupProbe) {
     let def = content::vehicle(id).expect("vehicle");
     let mut s = PickupTest(kind);
     let mut app = App::new();
     s.build_with(&mut app, 1, None, Some(def));
-    for t in 0..s.default_ticks() {
+    for t in 0..ticks.unwrap_or(s.default_ticks()) {
         app.world.insert_resource(CurrentInputs(s.inputs(Tick(t))));
         app.step_ticks(1);
     }
@@ -119,8 +124,12 @@ fn dist(p: &PickupProbe, t: usize) -> f32 {
 }
 
 fn bumps(id: &str, kind: PickupTestKind, kmh: u32) {
-    let (app, p) = run(id, kind);
-    let wheels = &app.world.resource::<Vehicles>().0[0].assembly.wheels;
+    bumps_for(id, kind, kmh, None);
+}
+
+/// [`bumps`] for `ticks` instead of the scene's default.
+fn bumps_for(id: &str, kind: PickupTestKind, kmh: u32, ticks: Option<u32>) {
+    let (app, p) = run_for(id, kind, ticks);
     let wheelbase = app.world.resource::<Vehicles>().0[0].steer_geometry.0;
     let on: Vec<usize> = (0..p.pos.len())
         .filter(|&t| (HUMP_AT - 10.0..COURSE_END + 10.0).contains(&dist(&p, t)))
@@ -168,16 +177,12 @@ fn bumps(id: &str, kind: PickupTestKind, kmh: u32) {
             .join("/"),
         err * 1e3
     );
+    // 95% on every wheel, the kerb-side ones on the 90 km/h kerb strike
+    // too, now the tyres have their own spring (FATE-113; 93% before).
     for (k, c) in contact.iter().enumerate() {
-        // The FATE-107 rule: 95%, or 93% for kerb-side wheels on the 90 km/h kerb strike.
-        let bar = if kmh == 90 && !wheels[k].left {
-            0.93
-        } else {
-            0.95
-        };
         assert!(
-            *c >= bar,
-            "{id} {kmh}: wheel {k} in contact {c}, below {bar}"
+            *c >= 0.95,
+            "{id} {kmh}: wheel {k} in contact {c}, below 0.95"
         );
     }
     assert!(err <= 0.02, "{id} {kmh}: joint error {err}");
@@ -226,4 +231,27 @@ fleet! {
     box_truck => "vehicle.box_truck",
     city_bus => "vehicle.city_bus",
     semi_tractor => "vehicle.semi_tractor",
+}
+
+/// The K-51 crane (FATE-125) on its tyre springs: the 95% bump-course
+/// contact bar, flat out. Its top speed is about 112 km/h, but from the
+/// course's standing start it reaches only about 69 km/h at the hump and
+/// 85 km/h at the potholes, so it gets 1,000 more ticks to finish.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only")]
+fn crane_bumps_flat_out() {
+    let (_, p) = run_for("vehicle.crane_k51", PickupTestKind::Bumps90, Some(3600));
+    let at = |d: f32| {
+        let t = (0..p.pos.len())
+            .find(|&t| p.pos[0].z - p.pos[t].z >= d)
+            .expect("reached");
+        p.vel[t].length() * 3.6
+    };
+    eprintln!(
+        "vehicle.crane_k51 flat out: {:.0} km/h at the hump, {:.0} at the kerb, {:.0} at the last pothole",
+        at(HUMP_AT),
+        at(KERB.0),
+        at(COURSE_END - 80.0)
+    );
+    bumps_for("vehicle.crane_k51", PickupTestKind::Bumps90, 90, Some(3600));
 }

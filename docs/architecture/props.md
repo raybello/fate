@@ -29,7 +29,8 @@ The wreck shell and the derailed bogies are loose chunks: a prop file
 hulls, mass, break impulse and the part kind its salvage follows.
 `props::spawn_prop` makes each chunk its own dynamic body. Every chunk is a
 salvage node on the prop's loot table (`loot.wreck`), so the player can
-scavenge it. A contact harder than its break impulse in one substep breaks
+scavenge it; the node follows its body each tick, so a chunk a vehicle
+pushes away is scavenged where it lies. A contact harder than its break impulse in one substep breaks
 it: the body goes and salvage pickups drop where it was, worth the damage
 rules' salvage share of its material bill (FATE-31):
 
@@ -61,7 +62,8 @@ truck's weapon mount moved from `ANCHOR_mount_body` to its roof
 ## Tests
 
 `crates/game/tests/props.rs` (release-only): every prop settles with joint
-error under 2 cm; the bus chassis, pushed at about 0.15 g for 2 s, turns its
+error under 2 cm; a chunk pushed 11 m is scavenged where it lies; the bus
+chassis, pushed at about 0.15 g for 2 s, turns its
 wheels at 5 rad/s and keeps most of its speed coasting; a 1.5 t block at
 50 km/h breaks the heaviest wreck chunk into salvage; every chunk can be
 scavenged. `box_rig.rs` runs the box body's stop and crash.

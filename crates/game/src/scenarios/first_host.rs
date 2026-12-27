@@ -155,6 +155,10 @@ pub struct Autopilot {
     stuck: u32,
     /// Ticks left backing out after getting stuck.
     backing: u32,
+    /// The point the road leg is skirting an obstacle by, kept until passed.
+    skirt: Option<Vec3>,
+    /// Going round to come into the loading bay facing it.
+    round_bay: bool,
 }
 
 /// The shared slot between the scenario (which hands out inputs) and the
@@ -173,7 +177,11 @@ fn drive(pos: Vec3, fwd: Vec3, vel: Vec3, target: Vec3, cruise: f32, stop: bool)
     let to = Vec3::new(target.x - pos.x, 0.0, target.z - pos.z);
     let d = to.length();
     let ang = yaw_err(Vec3::new(fwd.x, 0.0, fwd.z).normalize_or(Vec3::NEG_Z), to);
-    let speed = vel.dot(fwd);
+    // Ground speed, signed by the direction of travel: in a slide the
+    // forward component alone reads low, and full throttle spins the truck.
+    let along = vel.dot(fwd);
+    let ground = Vec3::new(vel.x, 0.0, vel.z).length();
+    let speed = if along >= 0.0 { ground } else { along };
     // Too close and too far round to make the turn: back up turning the
     // other way (a three-point turn).
     if ang.abs() > 1.2 && d < 9.0 {
@@ -419,9 +427,24 @@ fn park_in_bay(
         return hold(0);
     }
     if ap.leg < 4 {
+        // Reaching the pre-point facing away from the bay (after backing off
+        // something, say) would park with the bay behind: go round through a
+        // point further back first, then come in again.
+        let round = c - bay.frame.fwd * 26.0;
+        if ap.round_bay {
+            if Vec3::new(round.x - pos.x, 0.0, round.z - pos.z).length() > 4.0 {
+                let wp = around(pos, round, obs);
+                return drive(pos, fwd, vel, wp, 5.0, false);
+            }
+            ap.round_bay = false;
+        }
         if Vec3::new(pre.x - pos.x, 0.0, pre.z - pos.z).length() > 2.5 {
             let wp = around(pos, pre, obs);
             return drive(pos, fwd, vel, wp, 5.0, false);
+        }
+        if flat_fwd.dot(bay.frame.fwd) < 0.5 {
+            ap.round_bay = true;
+            return drive(pos, fwd, vel, round, 5.0, false);
         }
         ap.leg = 4;
     }
@@ -463,7 +486,19 @@ fn road(
         }
     }
     let t = legs[(ap.leg as usize).min(legs.len() - 1)];
-    let wp = around(pos, t, obs);
+    // Keep a skirting point until it is reached or passed: re-picking it
+    // each tick flips between it and the target as the obstacle comes in
+    // and out of the look-ahead, and the truck circles.
+    let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
+    if let Some(sp) = ap.skirt
+        && (flat(sp - pos).length() < 6.0 || flat(sp - pos).dot(flat(t - sp)) < 0.0)
+    {
+        ap.skirt = None;
+    }
+    let wp = ap.skirt.unwrap_or_else(|| around(pos, t, obs));
+    if wp != t {
+        ap.skirt = Some(wp);
+    }
     let near_ford = Vec3::new(ford.x - pos.x, 0.0, ford.z - pos.z).length() < 40.0;
     let cruise = if near_ford { 7.0 } else { 14.0 };
     drive(pos, fwd, vel, wp, cruise, ap.leg >= 2 && wp == t)

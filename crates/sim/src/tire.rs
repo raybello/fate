@@ -148,6 +148,10 @@ pub struct TireTelemetry {
     /// Wheel lean against the ground normal, rad (positive: top toward the
     /// wheel's right). Static camber plus body roll and steering.
     pub lean: f32,
+    /// Vertical deflection of a compliant tyre, m (FATE-113).
+    pub deflection_m: f32,
+    /// Its spring's force on the wheel, N.
+    pub spring_n: f32,
 }
 
 /// One wheel's inputs.

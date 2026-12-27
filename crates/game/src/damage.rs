@@ -57,6 +57,16 @@ pub struct DamageRules {
     pub spread_m: f32,
     /// Share of an underbody hit that every tyre and suspension part takes.
     pub underbody_share: f32,
+    /// A landing starts at an underbody contact after this long without one,
+    /// s (FATE-113).
+    pub landing_gap_s: f32,
+    /// Drop height a landing does no damage from, m: h = v² / 2g, with v
+    /// the vehicle's downward speed just before the landing's first
+    /// underbody contact. The same for every class, whatever its mass.
+    pub landing_safe_m: f32,
+    /// Drop height whose landing takes every tyre and suspension part's
+    /// whole health (times `underbody_share`), m; linear in h in between.
+    pub landing_destroy_m: f32,
     /// Kinds that fall off at 0 health when their mount joint is breakable.
     pub detach_at_zero: Vec<PartKind>,
     /// Kinds that count towards a wreck when destroyed.
@@ -349,6 +359,11 @@ struct VehicleInfo {
 #[derive(Resource, Default)]
 struct DamageCache(BTreeMap<Entity, VehicleInfo>);
 
+/// Per vehicle: the ticks since its last underbody contact, and the frame's
+/// vertical speed on the last tick, m/s.
+#[derive(Resource, Default)]
+struct Landings(BTreeMap<Entity, (u32, f32)>);
+
 fn info(rules: &DamageRules, lib: &PartLibrary, entry: &vehicle::VehicleEntry) -> VehicleInfo {
     let a = &entry.assembly;
     let breakable = |i: usize| {
@@ -394,6 +409,7 @@ pub fn install(app: &mut App) {
     }
     app.world.insert_resource(DamageRules::builtin().clone());
     app.world.init_resource::<DamageCache>();
+    app.world.init_resource::<Landings>();
     app.world.init_resource::<Messages<PartDamaged>>();
     app.world.init_resource::<Messages<PartBroken>>();
     app.world.init_resource::<Messages<VehicleWrecked>>();
@@ -453,6 +469,7 @@ fn apply_damage(
     mut p: ResMut<Physics>,
     vehicles: Option<ResMut<Vehicles>>,
     mut cache: ResMut<DamageCache>,
+    mut landings: ResMut<Landings>,
     mut health: Query<(&mut PartHealth, Option<&mut DentMap>)>,
     mut bodies: Query<(&mut SimBody, &mut BodyShapes)>,
     mut damaged: MessageWriter<PartDamaged>,
@@ -494,6 +511,7 @@ fn apply_damage(
                 continue;
             }
             let fs = p.world.body_state(frame.body);
+            let mut underbody_j = 0.0;
             for &(ca, cb, j, point) in &hits {
                 let Some(struck) = a.parts.iter().position(|pt| {
                     pt.attached && (pt.colliders.contains(&ca) || pt.colliders.contains(&cb))
@@ -504,19 +522,24 @@ fn apply_damage(
                 // The contact in the frame's rest (vehicle) space.
                 let local = fs.rot.inverse() * (point - fs.pos);
                 let pvs = frame.pose_vs.pos + frame.pose_vs.rot * local;
-                let underbody = pvs.y < info.wheel_y;
+                if pvs.y < info.wheel_y {
+                    underbody_j += j;
+                }
+                // A tyre's rim backstop reports its contacts (FATE-113) only
+                // to mark a landing: a tyre striking a kerb takes no direct
+                // damage, and spreads none.
+                if a.parts[struck].kind == PartKind::Tire {
+                    continue;
+                }
                 for (i, pt) in a.parts.iter().enumerate() {
                     if !pt.attached {
                         continue;
                     }
-                    let mut take = if i == struck {
+                    let take = if i == struck {
                         d
                     } else {
                         d * rules.spread(pt.pose_vs.pos.distance(pvs))
                     };
-                    if underbody && matches!(pt.kind, PartKind::Tire | PartKind::Suspension) {
-                        take = take.max(d * rules.underbody_share);
-                    }
                     if take > 0.0 {
                         dmg[i] += take;
                         if pt.kind == PartKind::Panel {
@@ -537,6 +560,33 @@ fn apply_damage(
                     tick,
                 });
             }
+            // A landing (the underbody or a tyre's rim bottoming out): every
+            // tyre and suspension part takes a share of its health set by the
+            // height the vehicle fell from, v² / 2g at the downward speed just
+            // before it (FATE-113).
+            // The contacts of one landing split between colliders, substeps
+            // and the tyre springs differently with every centimetre of
+            // offset; the speed it lands at does not.
+            let gap = (rules.landing_gap_s / p.cfg.dt).ceil() as u32;
+            let land = landings.0.entry(entry.entity).or_insert((u32::MAX, 0.0));
+            if underbody_j > 0.0 {
+                if land.0 > gap {
+                    let v = (-land.1).max(0.0);
+                    let h = v * v / (2.0 * 9.81);
+                    let share = (h - rules.landing_safe_m).max(0.0)
+                        / (rules.landing_destroy_m - rules.landing_safe_m).max(0.01)
+                        * rules.underbody_share;
+                    for (i, pt) in a.parts.iter().enumerate() {
+                        if pt.attached && matches!(pt.kind, PartKind::Tire | PartKind::Suspension) {
+                            dmg[i] += share * pt.max_health;
+                        }
+                    }
+                }
+                land.0 = 0;
+            } else {
+                land.0 = land.0.saturating_add(1);
+            }
+            land.1 = fs.lin_vel.y;
         }
         let mut detach = Vec::new();
         for (i, &amount) in dmg.iter().enumerate() {

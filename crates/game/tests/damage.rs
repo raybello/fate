@@ -351,3 +351,223 @@ fn damage_costs_under_50_us_per_vehicle_per_tick() {
     );
     assert!(per <= 0.05, "{per} ms per vehicle per tick");
 }
+
+/// How a drop is disturbed in [`drop_sweep`].
+#[derive(Copy, Clone, Debug)]
+enum Nudge {
+    None,
+    /// Sideways offset of the whole pickup, m.
+    Offset(f32),
+    /// Pitch, degrees (nose down positive).
+    Pitch(f32),
+    /// Roll, degrees.
+    Roll(f32),
+    /// The aero drag applied 1 cm off the frame origin, sideways (the
+    /// FATE-104 drag-point move): a couple of 0.01 m × drag.
+    DragOffset,
+    /// A steady sideways force on the frame, N.
+    Side(f32),
+}
+
+/// Drops `vehicle` (the art pickup when `None`) from `height` m onto rock
+/// with `nudge`; returns the wreck tick (if any), the tyres' health after the
+/// run as a share of their full health, and the landing's share of the
+/// running gear's health (from the fastest downward speed before it).
+fn drop_with(vehicle: Option<&str>, height: f32, nudge: Nudge) -> (Option<u32>, Vec<f32>, f32) {
+    use fate_core::{Quat, Vec3};
+    use fate_game::physics::Physics;
+    use fate_sim::PhysicsWorld;
+    let mut s = PickupTest(PickupTestKind::Drop30);
+    let mut app = App::new();
+    let def = vehicle.map(|id| fate_game::content::vehicle(id).expect("vehicle"));
+    s.build_with(&mut app, 1, None, def);
+    {
+        let bodies: Vec<_> = app.world.resource::<Vehicles>().0[0]
+            .assembly
+            .parts
+            .iter()
+            .map(|p| p.body)
+            .collect();
+        let root = app.world.resource::<Vehicles>().0[0].assembly.root;
+        let mut p = app.world.resource_mut::<Physics>();
+        let c = p.world.body_state(root).pos;
+        let (rot, shift) = match nudge {
+            Nudge::Offset(x) => (Quat::IDENTITY, Vec3::new(x, 0.0, 0.0)),
+            Nudge::Pitch(d) => (Quat::from_rotation_x(-d.to_radians()), Vec3::ZERO),
+            Nudge::Roll(d) => (Quat::from_rotation_z(d.to_radians()), Vec3::ZERO),
+            _ => (Quat::IDENTITY, Vec3::ZERO),
+        };
+        let down = Vec3::new(0.0, height - 30.0, 0.0);
+        for b in bodies {
+            let mut st = p.world.body_state(b);
+            st.pos = c + down + shift + rot * (st.pos - c);
+            st.rot = rot * st.rot;
+            p.world.set_body_state(b, &st);
+        }
+    }
+    let n = s.default_ticks();
+    let mut wrecked = None;
+    let mut fall = 0.0f32;
+    for t in 0..n {
+        {
+            let v = &app.world.resource::<Vehicles>().0[0];
+            let (root, aero, mass) = (v.assembly.root, v.aero.clone(), v.assembly.attached_mass());
+            let mut p = app.world.resource_mut::<Physics>();
+            let st = p.world.body_state(root);
+            fall = fall.max(-st.lin_vel.y);
+            match nudge {
+                Nudge::DragOffset => {
+                    let speed = st.lin_vel.length();
+                    if let Some(a) = aero
+                        && speed > 0.1
+                    {
+                        let drag = 0.5 * a.air_density * a.cd_a_m2 * speed * speed
+                            + a.rolling * mass * 9.81;
+                        let arm = st.rot * Vec3::new(0.01, 0.0, 0.0);
+                        p.world
+                            .apply_torque(root, arm.cross(-st.lin_vel / speed * drag));
+                    }
+                }
+                Nudge::Side(f) => p.world.apply_force_at(root, Vec3::new(f, 0.0, 0.0), st.pos),
+                _ => {}
+            }
+        }
+        app.world.insert_resource(CurrentInputs(s.inputs(Tick(t))));
+        app.step_ticks(1);
+        let e = app.world.resource::<Vehicles>().0[0].entity;
+        if wrecked.is_none() && app.world.get::<Wrecked>(e).is_some() {
+            wrecked = Some(t);
+        }
+    }
+    let v = &app.world.resource::<Vehicles>().0[0];
+    let tyres = v
+        .assembly
+        .parts
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.kind == PartKind::Tire)
+        .map(|(i, p)| {
+            app.world
+                .get::<PartHealth>(v.parts[i])
+                .map_or(0.0, |h| h.current)
+                / p.max_health
+        })
+        .collect();
+    let r = app.world.resource::<damage::DamageRules>();
+    let h = fall * fall / (2.0 * 9.81);
+    let landing = (h - r.landing_safe_m).max(0.0) / (r.landing_destroy_m - r.landing_safe_m)
+        * r.underbody_share;
+    (wrecked, tyres, landing)
+}
+
+/// A 30 m drop wrecks the pickup however it lands: a couple of centimetres
+/// of offset, a few degrees of pitch or roll, or the drag point 1 cm off
+/// (FATE-113). A 10 m drop does not, and a 0.5 m drop does nothing. The semi
+/// tractor and the city bus, ten times as heavy, the same (the landing
+/// counts the height fallen, not the energy).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only")]
+fn a_30_m_drop_wrecks_however_it_lands_and_10_m_does_not() {
+    let pickup = [
+        Nudge::None,
+        Nudge::Offset(0.02),
+        Nudge::Offset(-0.02),
+        Nudge::Pitch(5.0),
+        Nudge::Pitch(-5.0),
+        Nudge::Roll(5.0),
+        Nudge::Roll(-5.0),
+        Nudge::DragOffset,
+        Nudge::Side(4.0),
+    ];
+    let mut cases: Vec<(Option<&str>, Nudge)> = pickup.iter().map(|&n| (None, n)).collect();
+    for id in ["vehicle.semi_tractor", "vehicle.city_bus"] {
+        cases.push((Some(id), Nudge::None));
+        cases.push((Some(id), Nudge::Roll(5.0)));
+    }
+    for &(id, nudge) in &cases {
+        let name = id.unwrap_or("pickup");
+        let (w, tyres, landing) = drop_with(id, 30.0, nudge);
+        eprintln!(
+            "drop sweep: {name} 30 m, {nudge:?}: wrecked at {w:?}, tyres {tyres:.2?}, landing {landing:.2} of health"
+        );
+        assert!(
+            w.is_some(),
+            "{name} 30 m, {nudge:?}: not wrecked, tyres {tyres:?}"
+        );
+        // A clear margin: the landing alone takes 1.3 times the health.
+        assert!(landing > 1.3, "{name} 30 m, {nudge:?}: landing {landing}");
+    }
+    for &(id, nudge) in &cases {
+        if !matches!(nudge, Nudge::None | Nudge::Roll(_) | Nudge::Pitch(_)) {
+            continue;
+        }
+        let name = id.unwrap_or("pickup");
+        for (height, keep) in [(10.0, 0.5), (0.5, 0.999)] {
+            let (w, tyres, landing) = drop_with(id, height, nudge);
+            eprintln!(
+                "drop sweep: {name} {height} m, {nudge:?}: wrecked at {w:?}, tyres {tyres:.2?}, landing {landing:.2} of health"
+            );
+            assert!(
+                w.is_none(),
+                "{name} {height} m, {nudge:?}: wrecked, tyres {tyres:?}"
+            );
+            assert!(
+                tyres.iter().all(|&t| t > keep),
+                "{name} {height} m, {nudge:?}: tyres {tyres:?}"
+            );
+        }
+    }
+}
+
+/// The bump course at 90 km/h (the hump, the 10 cm kerb, the washboard and
+/// the potholes) with the damage model on: no vehicle loses any health,
+/// heavy or light (FATE-113: the landing rule counts the height fallen).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only")]
+fn the_bump_course_at_90_km_h_does_no_damage() {
+    let ids = [
+        None,
+        Some("vehicle.sedan"),
+        Some("vehicle.police_sedan"),
+        Some("vehicle.panel_van"),
+        Some("vehicle.ambulance"),
+        Some("vehicle.armoured_van"),
+        Some("vehicle.armoured_car"),
+        Some("vehicle.cab_truck"),
+        Some("vehicle.box_truck"),
+        Some("vehicle.city_bus"),
+        Some("vehicle.semi_tractor"),
+        Some("vehicle.crane_k51"),
+    ];
+    for id in ids {
+        let mut s = PickupTest(PickupTestKind::Bumps90);
+        let mut app = App::new();
+        let def = id.map(|i| fate_game::content::vehicle(i).expect("vehicle"));
+        s.build_with(&mut app, 1, None, def);
+        damage::install(&mut app);
+        // The crane is slow off the line: give it time to finish the course.
+        let ticks = if id == Some("vehicle.crane_k51") {
+            3600
+        } else {
+            s.default_ticks()
+        };
+        step(&mut app, &mut s, 0, ticks);
+        let v = &app.world.resource::<Vehicles>().0[0];
+        let hurt: Vec<(String, f32)> = v
+            .assembly
+            .parts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| {
+                let h = app.world.get::<PartHealth>(v.parts[i])?.current;
+                (h < p.max_health).then(|| (format!("{}{}", p.part_id, p.suffix), h / p.max_health))
+            })
+            .collect();
+        let name = id.unwrap_or("pickup");
+        eprintln!(
+            "bump course with damage: {name}: {} parts hurt {hurt:.2?}",
+            hurt.len()
+        );
+        assert!(hurt.is_empty(), "{name}: {hurt:?}");
+    }
+}

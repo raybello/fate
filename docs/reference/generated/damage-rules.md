@@ -7,6 +7,9 @@
 | Damage per N·s $k$ | 0.02 |
 | Spread radius $r$ | 2 m |
 | Underbody share | 1 |
+| Landing gap | 0.1 s |
+| Landing: no damage below | 2.5 m drop |
+| Landing: whole health at | 20 m drop |
 | Fall off at 0 health | Panel, Utility, WeaponMount |
 | Vital parts | Engine, Transmission, Tire |
 | Vital parts destroyed to wreck | 3 |

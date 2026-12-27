@@ -10,6 +10,7 @@
     health: 600.0,
     anchors: [],
     stats: Tire((asphalt_grip: 30, offroad_traction: 70, durability: 45, radius_m: 0.375, width_m: 0.28,
-        surfaces: { Asphalt: (mu_peak: 0.6, mu_slide: 0.51, cs: 90000.0, ca: 80000.0), Dirt: (mu_peak: 0.65, mu_slide: 0.552, cs: 60000.0, ca: 55000.0), Sand: (mu_peak: 0.95, mu_slide: 0.807, cs: 35000.0, ca: 30000.0), Mud: (mu_peak: 0.55, mu_slide: 0.468, cs: 30000.0, ca: 28000.0), Rock: (mu_peak: 0.6, mu_slide: 0.51, cs: 80000.0, ca: 70000.0) })),
+        surfaces: { Asphalt: (mu_peak: 0.6, mu_slide: 0.51, cs: 90000.0, ca: 80000.0), Dirt: (mu_peak: 0.65, mu_slide: 0.552, cs: 60000.0, ca: 55000.0), Sand: (mu_peak: 0.95, mu_slide: 0.807, cs: 35000.0, ca: 30000.0), Mud: (mu_peak: 0.55, mu_slide: 0.468, cs: 30000.0, ca: 28000.0), Rock: (mu_peak: 0.6, mu_slide: 0.51, cs: 80000.0, ca: 70000.0) },
+        vertical: Some((stiffness_n_m: 250000.0, damping_ns_m: 2300.0, travel_m: 0.035)))),
     perk_slots: 0,
 )
