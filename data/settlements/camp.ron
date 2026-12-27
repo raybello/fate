@@ -1,0 +1,30 @@
+// The settlement camp (FATE-52, spec 07a §13): the player's home at the
+// world generator's settlement site, about 1.2 km from the spawn town.
+// Source of truth for docs/design/settlements.md: run
+// `cargo run -p fate-tools -- docs-gen` after editing.
+//
+// Slots are places on the camp, offsets in metres from the settlement
+// anchor (x east, then z along the road), as Mission 1's areas are. Mission
+// 1's camp areas use the same offsets.
+(
+    version: 1,
+    id: "camp",
+    name: "The camp",
+    slots: [
+        // Common crafting (FATE-35), unlocked by Mission 1.
+        (id: "workbench", kind: Workbench, offset: (4.0, 22.0), needs: []),
+        // Where vehicles are fitted and chosen (FATE-98).
+        (id: "garage_pad", kind: GaragePad, offset: (-4.0, 18.0), needs: []),
+        // A grid point (FATE-97 binds its charging logic here).
+        (id: "grid_point", kind: GridPoint, offset: (12.0, 14.0), needs: []),
+        // The resonance crystal the camp grew around.
+        (id: "seed", kind: CrystalSeed, offset: (-10.0, 6.0), needs: []),
+        // Smelts ore and makes Uncommon parts, once the camp has water.
+        (id: "smelter", kind: Smelter, offset: (10.0, 24.0), needs: [Water]),
+    ],
+    // What each utility unlocks once the camp has it.
+    utilities: [
+        (utility: Water, unlocks: [Station(Smelter), Rarity(Uncommon)]),
+        (utility: Power, unlocks: []),
+    ],
+)

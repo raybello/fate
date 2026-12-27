@@ -334,6 +334,11 @@ pub struct Demo {
     pub show_overlay: bool,
     /// Where the inventory is saved, in scenes that have one (FATE-34).
     save: Option<SaveLink>,
+    /// The player's world store, on the solo map (FATE-47, FATE-52): the
+    /// terrain's edits persist.
+    world_store: Option<Box<dyn fate_world::persist::WorldStore>>,
+    /// The world id the loaded save named.
+    save_world_id: Option<fate_world::persist::WorldId>,
     /// The garage screen's camera, while it is open.
     pub turntable: Option<Turntable>,
     /// Draw panel dents (FATE-31); off only for before/after captures.
@@ -509,6 +514,8 @@ impl Demo {
                 vfx: Default::default(),
                 show_overlay: true,
                 save: None,
+                world_store: None,
+                save_world_id: None,
                 turntable: None,
                 dents: true,
                 model_waiting: Default::default(),
@@ -558,6 +565,8 @@ impl Demo {
                 vfx: Default::default(),
                 show_overlay: true,
                 save: None,
+                world_store: None,
+                save_world_id: None,
                 turntable: None,
                 dents: true,
                 model_waiting: Default::default(),
@@ -785,6 +794,8 @@ impl Demo {
             vfx: Default::default(),
             show_overlay: true,
             save: None,
+            world_store: None,
+            save_world_id: None,
             turntable: None,
             dents: true,
             model_waiting: Default::default(),
@@ -873,6 +884,8 @@ impl Demo {
             vfx: Default::default(),
             show_overlay: true,
             save: None,
+            world_store: None,
+            save_world_id: None,
             turntable: None,
             dents: true,
             model_waiting: Default::default(),
@@ -1717,6 +1730,9 @@ impl Demo {
         }
         let loaded = store.load(&self.save_slot()).map_err(|e| e.to_string())?;
         let found = loaded.is_some();
+        if let Some(s) = &loaded {
+            self.save_world_id = s.world.clone();
+        }
         if let Some(s) = loaded {
             if self.app.world.contains_resource::<mission::MissionRun>() {
                 // Mission scenes resume at the saved checkpoint (FATE-37).
@@ -1743,8 +1759,44 @@ impl Demo {
         Ok(found)
     }
 
+    /// Attaches the player's world store on the solo map (mission scenes
+    /// with terrain): the terrain persists its edits from now on, in the
+    /// world the save names or a new one (FATE-47, FATE-52). Attach after
+    /// [`Demo::attach_save`] and before play. Returns the world id, or
+    /// `None` in scenes that keep no world.
+    pub fn attach_world_store(
+        &mut self,
+        mut store: Box<dyn fate_world::persist::WorldStore>,
+    ) -> Result<Option<fate_world::persist::WorldId>, String> {
+        if !self.app.world.contains_resource::<mission::MissionRun>()
+            || !self
+                .app
+                .world
+                .contains_resource::<fate_game::terrain::Terrain>()
+        {
+            return Ok(None);
+        }
+        let id = fate_game::terrain::attach_world_store(
+            &mut self.app,
+            &mut *store,
+            self.save_world_id.as_ref(),
+        )
+        .map_err(|e| e.to_string())?;
+        self.world_store = Some(store);
+        // The save names the world from now on.
+        if self.save_world_id.as_ref() != Some(&id) {
+            self.save_world_id = Some(id.clone());
+            self.save_now()?;
+        }
+        Ok(Some(id))
+    }
+
     /// Writes the inventory to the attached store now (on exit).
     pub fn save_now(&mut self) -> Result<(), String> {
+        if let Some(store) = self.world_store.as_mut() {
+            fate_game::terrain::save_world_now(&mut self.app, &mut **store)
+                .map_err(|e| e.to_string())?;
+        }
         let gen_now = self.inventory_generation();
         let Some(inv) = self.app.world.get_resource::<Inventory>().cloned() else {
             return Ok(());
@@ -1803,6 +1855,12 @@ impl Demo {
     }
 
     fn autosave(&mut self, dt: f64) {
+        if let Some(store) = self.world_store.as_mut()
+            && let Err(e) = fate_game::terrain::save_world(&mut self.app, dt as f32, &mut **store)
+            && !matches!(e, fate_world::persist::StoreError::Unavailable(_))
+        {
+            tracing::warn!("saving the world failed: {e}");
+        }
         let gen_now = self.inventory_generation();
         let checkpoint = self.checkpoint();
         let due = match self.save.as_mut() {
