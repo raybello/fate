@@ -34,7 +34,7 @@ impl VfxView {
         } else {
             id
         };
-        let handle = manager.spawn(shown, Mat4::IDENTITY, 1.0)?;
+        let handle = Self::spawn_shown(&mut manager, shown)?;
         let ground = (
             r.upload_mesh(&MeshData::cuboid(Vec3::new(40.0, 0.05, 40.0))),
             r.upload_material(&MaterialDesc {
@@ -74,6 +74,20 @@ impl VfxView {
         ))
     }
 
+    /// Spawns `id` for a cycle: a projectile starts at the left and flies
+    /// across the view (FATE-49); everything else stands at the origin.
+    fn spawn_shown(manager: &mut VfxManager, id: &str) -> Option<fate_render::vfx::VfxHandle> {
+        let p = preset(id)?;
+        if p.source.kind != 0 {
+            return manager.spawn(id, Mat4::IDENTITY, 1.0);
+        }
+        let h = manager.spawn(id, Mat4::from_translation(Vec3::new(-2.6, 1.2, 0.0)), 1.0)?;
+        if let Some(e) = manager.get_mut(h) {
+            e.set_travel(Vec3::X, 2.0);
+        }
+        Some(h)
+    }
+
     /// Seconds one full cycle lasts: a burst's duration, or loop then fade.
     pub fn cycle_len(&self) -> f32 {
         let p = preset(&self.shown).expect("view has a preset");
@@ -102,10 +116,17 @@ impl VfxView {
                 .get_mut(h)
                 .is_none_or(|e| e.phase() == Phase::Finished);
             if !done && self.cycle_t >= self.loop_for {
-                self.manager.stop(h);
+                match self.manager.get_mut(h) {
+                    // A projectile ends its flight on a hit: the impact shows.
+                    Some(e) if preset(&self.shown).is_some_and(|p| p.source.kind == 0) => {
+                        let at = e.transform.w_axis.truncate();
+                        fate_render::vfx::Vfx::hit(e, at, Vec3::NEG_X);
+                    }
+                    _ => self.manager.stop(h),
+                }
             }
             if done {
-                self.handle = self.manager.spawn(&self.shown, Mat4::IDENTITY, 1.0);
+                self.handle = Self::spawn_shown(&mut self.manager, &self.shown);
                 self.cycle_t = 0.0;
             }
         }

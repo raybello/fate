@@ -252,6 +252,41 @@ pub const PORTED: &[PortedSource] = &[
         ],
     },
     PortedSource {
+        id: "plasma-bolt",
+        draws: include_str!("plasma-bolt/draws.json"),
+        geometry: include_bytes!("../../../../../assets/vfx/plasma-bolt.vfxgeo"),
+        shaders: &[
+            (
+                include_str!("plasma-bolt/0.vert.wgsl"),
+                include_str!("plasma-bolt/0.frag.wgsl"),
+            ),
+            (
+                include_str!("plasma-bolt/1.vert.wgsl"),
+                include_str!("plasma-bolt/1.frag.wgsl"),
+            ),
+            (
+                include_str!("plasma-bolt/2.vert.wgsl"),
+                include_str!("plasma-bolt/2.frag.wgsl"),
+            ),
+            (
+                include_str!("plasma-bolt/3.vert.wgsl"),
+                include_str!("plasma-bolt/3.frag.wgsl"),
+            ),
+            (
+                include_str!("plasma-bolt/4.vert.wgsl"),
+                include_str!("plasma-bolt/4.frag.wgsl"),
+            ),
+            (
+                include_str!("plasma-bolt/5.vert.wgsl"),
+                include_str!("plasma-bolt/5.frag.wgsl"),
+            ),
+            (
+                include_str!("plasma-bolt/6.vert.wgsl"),
+                include_str!("plasma-bolt/6.frag.wgsl"),
+            ),
+        ],
+    },
+    PortedSource {
         id: "shockwave",
         draws: include_str!("shockwave/draws.json"),
         geometry: include_bytes!("../../../../../assets/vfx/shockwave.vfxgeo"),

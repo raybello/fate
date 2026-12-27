@@ -372,6 +372,10 @@ pub struct VfxPreset {
     pub features: Vec<String>,
     /// GPU budget per instance at 1080p, ms.
     pub gpu_budget_ms: f32,
+    /// Library draws left out, by name (FATE-49: the plasma dart's lightning
+    /// envelope, which reads as a spell rather than a round).
+    #[serde(default)]
+    pub hide_draws: Vec<String>,
 }
 
 impl VfxPreset {
@@ -492,7 +496,7 @@ mod vfx_data_tests {
             );
             n += 1;
         }
-        assert_eq!(n, 14);
+        assert_eq!(n, 15);
         let t = VfxEventTable::parse(VFX_EVENTS_RON).unwrap();
         assert!(t.events.iter().any(|e| e.kind == "Sparks"));
         let c = hex_to_linear("#ffffff");

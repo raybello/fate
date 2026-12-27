@@ -33,7 +33,8 @@ fn strip_precision(s: &str) -> String {
     let s = Regex::new(r"//[^\n]*").unwrap().replace_all(&s, "").to_string();
     let re = Regex::new(r"\b(highp|mediump|lowp)\s+").unwrap();
     let s = re.replace_all(&s, "").to_string();
-    let re = Regex::new(r"(?m)^\s*precision\s+\w+\s+\w+\s*;").unwrap();
+    // `precision highp float;` lost its qualifier above: match either form.
+    let re = Regex::new(r"(?m)^\s*precision\s+(\w+\s+)?\w+\s*;").unwrap();
     re.replace_all(&s, "").to_string()
 }
 

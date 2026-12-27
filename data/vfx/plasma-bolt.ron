@@ -1,0 +1,38 @@
+// Plasma Dart from the 00GameDevs VFX Library (MIT), recoloured for Fate
+// (FATE-49): the machine gun tracer, one round in three. Hot orange for
+// heat. A library projectile (kind 0): it flies along its direction until it
+// stops or hits; the game places it on each tracer round every frame.
+// Regenerate the catalogue entry after editing:
+//   cargo run -p fate-tools -- vfx-capture plasma-bolt
+//   cargo run -p fate-tools -- docs-gen
+(
+    version: 1,
+    id: "plasma-bolt",
+    source: (
+        id: "plasma-bolt",
+        name: "Plasma Dart",
+        preview: "https://00gamedevs.com/en/effects/plasma-bolt/",
+        color: "#73e3ff",
+        kind: 0,
+        variant: 1,
+        max_particles: 512,
+    ),
+    color: "#ff9a3c",
+    size: 0.6,
+    speed: 1.0,
+    // Fewer lightning arcs than the library's dart: a bullet, not a spell.
+    detail: 0.35,
+    density: 0.5,
+    quantity: None,
+    start: 0.35,
+    end: 0.8,
+    duration: None,
+    scale: 0.5,
+    anchor: (0.0, 0.0, 0.0),
+    features: [
+        "FATE-49 machine gun tracers (one round in three)",
+    ],
+    gpu_budget_ms: 0.5,
+    // The lightning envelope and electric trails read as a spell, not a round.
+    hide_draws: ["projectile-envelope", "projectile-trails"],
+)
