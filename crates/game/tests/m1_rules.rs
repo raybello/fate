@@ -46,7 +46,10 @@ fn the_intro_skips_holds_the_truck_and_a_flip_respawns() {
         );
     }
     assert!(app.world.resource::<MissionRun>().cutscene.is_some());
-    let moved = (frame_pos(&app).0 - start).length();
+    // Along the ground: the truck settles onto its tyre springs as it lands
+    // (FATE-113), but must not drive off.
+    let d = frame_pos(&app).0 - start;
+    let moved = Vec3::new(d.x, 0.0, d.z).length();
     assert!(moved < 0.3, "the truck moved {moved} m during the cutscene");
     // Hold Interact for the skip (0.6 s).
     for _ in 0..40 {

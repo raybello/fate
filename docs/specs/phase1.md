@@ -57,8 +57,8 @@
       kingpin inclination), bump steer, a steering damper, progressive springs
       with a ride preload, two-rate bump and rebound damping, and bump and
       droop stops. The bump-course contact bar is 95%, except the kerb-side
-      wheels on the 90 km/h kerb strike, which need 93% (rigid sphere tyres;
-      tyre compliance is a FATE-109 follow-up). See
+      wheels on the 90 km/h kerb strike, which needed 93% with rigid sphere
+      tyres; FATE-113's tyre springs raise that to 95% too. See
       [the sim architecture](../architecture/sim.md#steering-geometry-fate-107).
       - See [Tuning vehicles](../guides/tuning-vehicles.md).
     - **FATE-109 (first PR):** the ten drivable pack vehicles get the
@@ -70,9 +70,16 @@
       adds the trailer and its fifth-wheel coupling (breakable, 80° limit,
       air-brake lag), walking beams on the semi's tandem and per-class tyre
       grip; the jackknife test waits on FATE-121. The bus is
-      timed 0-80 km/h. FATE-113 (tyre compliance) is evaluated in the third
-      FATE-109 PR. See [The fleet](../architecture/sim.md#the-fleet-fate-109)
+      timed 0-80 km/h. The third PR adds the props and FATE-113's tyre
+      springs. See [The fleet](../architecture/sim.md#the-fleet-fate-109)
       and the [fleet reference](../reference/fleet.md).
+    - **FATE-113:** each tyre is a ray spring of about 150 kN/m to 2 MN/m (the
+      pickup's 250 kN/m) cast at each of the two outer substeps, not a force
+      held for the tick, with the sphere collider kept as the rim's
+      backstop. The spring is preloaded so ride height does not change.
+      Every wheel keeps 95% contact on the bump course at 90 km/h, the
+      kerb side included. See
+      [Tyre springs](../architecture/sim.md#tyre-springs-fate-113).
     - **§4 (FATE-25):** the tyre model runs once per tick with dead-beat
       limits, because forces last a whole tick in `PhysicsWorld`. Load comes
       from the corner spring. Self-aligning torque and a caster trail are

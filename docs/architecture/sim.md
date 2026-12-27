@@ -518,6 +518,129 @@ still locks the rear wheels**, for slides.
       0.95), and its tests are calibrated without it, so it is left for a
       follow-up item.
 
+### Tyre springs (FATE-113)
+
+A rigid sphere tyre striking the 10 cm kerb at 90 km/h left the ground, so
+the kerb-side wheels kept only about 94% contact on the bump course. A tyre
+with `vertical` in its stats is now a spring between the wheel and the
+ground, with the sphere kept as the rim's backstop.
+
+- **The spring.** A ray from the wheel centre along the frame's −up, of
+  length $L = r + F_{z0}/k$, finds the ground. With the compression
+  $c = L - d$ (where $d$ is the hit distance) and the closing speed $v$ along
+  the ground normal, the wheel is pushed up the normal by
+  $F = \max(0,\ k\,c + d_t\,v)$ through its centre of mass.
+- **The preload** $F_{z0}/k$ uses the tyre's `nominal_load_n` (or the tyre
+  model's): under its nominal load the wheel centre sits at $r$, as a rigid
+  tyre's did, so ride height and ground clearance do not change.
+- **The backstop** is the sphere collider, `travel_m` smaller than $r$. Past
+  that the rim takes the load. Its hard contacts are reported, so a tyre
+  that bottoms in a landing takes damage like the underbody does (a 30 m
+  drop still destroys all four). A flat tyre has no spring: it rides on the
+  rim.
+- **The tyre model is unchanged.** Its $F_z$ still comes from the corner
+  spring, and its contact ray still reaches $r + 0.05$ m.
+
+**Why each substep.** `RapierWorld::step` runs two outer substeps per tick,
+and casts every spring again before each one, adding the force and taking
+it off after it (`set_ray_springs`). A force held for the whole tick is an
+explicit (symplectic Euler) step of the unsprung mass $m_u$ on the tyre,
+which is stable only while
+
+$$
+\omega h < 2\left(\sqrt{1+\zeta^2} - \zeta\right), \qquad \omega = \sqrt{k/m_u}, \quad \zeta = \frac{d_t}{2\sqrt{k\,m_u}}
+$$
+
+*Worked example:* the pickup's tyres, $k = 250{,}000$ N/m and
+$d_t = 2{,}300$ N·s/m, on $m_u = 22 + 14 + 10 = 46$ kg (tyre, hub and half
+the arm):
+
+- $\omega = \sqrt{250{,}000/46} = 73.7$ rad/s (11.7 Hz), and
+  $\zeta = 2{,}300 / (2\sqrt{250{,}000 \times 46}) = 0.34$;
+- the limit is $2(\sqrt{1.116} - 0.34) = 1.43$;
+- once per tick, $h = 1/60$ s gives $\omega h = 1.23$: inside the limit, but
+  with little margin, and the jointed hub and arm make the effective mass
+  smaller. Held for a tick, the semi and trailer's coupling broke with the
+  springs ringing;
+- at each outer substep, $h = 1/120$ s gives $\omega h = 0.61$.
+
+The fleet's tyres all sit near the same $\omega$, because the generator sets
+$k$ from an 18 mm sag at the nominal load ($k = F_{z0}/0.018$) and $d_t$ at
+0.3 of critical on the corner's unsprung mass:
+
+--8<-- "reference/generated/parts-tire-springs-chart.md"
+
+**The semi tractor's drive axles** are rated for the trailer's kingpin load
+(35% of 7 t, over four drive tyres): their tyres and springs are stiffer
+($k$ 824 kN/m and 137 kN/m), so the coupled rig sits at design height.
+Before, the rear squatted about 7 cm under the trailer, and the frame's
+mud flaps, 9 cm off the road, struck it in the full-lock turn (now 7 cm
+clear at the worst point of that turn).
+
+**Contact on the bump course at 90 km/h**, the worst kerb-side wheel
+(`fleet.rs` and `steering_suspension.rs`, measured):
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Worst kerb-side wheel contact on the 90 km/h bump course, rigid sphere tyres against tyre springs; the bar is 95%",
+  "width": "container",
+  "height": 300,
+  "data": {"values": [
+    {"vehicle": "pickup", "tyres": "rigid", "contact": 94.0}, {"vehicle": "pickup", "tyres": "spring", "contact": 96.7},
+    {"vehicle": "sedan", "tyres": "rigid", "contact": 93.6}, {"vehicle": "sedan", "tyres": "spring", "contact": 97.1},
+    {"vehicle": "police sedan", "tyres": "rigid", "contact": 95.8}, {"vehicle": "police sedan", "tyres": "spring", "contact": 97.8},
+    {"vehicle": "panel van", "tyres": "rigid", "contact": 94.3}, {"vehicle": "panel van", "tyres": "spring", "contact": 97.5},
+    {"vehicle": "ambulance", "tyres": "rigid", "contact": 93.9}, {"vehicle": "ambulance", "tyres": "spring", "contact": 99.3},
+    {"vehicle": "armoured van", "tyres": "rigid", "contact": 94.4}, {"vehicle": "armoured van", "tyres": "spring", "contact": 99.1},
+    {"vehicle": "armoured car", "tyres": "rigid", "contact": 96.3}, {"vehicle": "armoured car", "tyres": "spring", "contact": 99.3},
+    {"vehicle": "cab truck", "tyres": "rigid", "contact": 96.8}, {"vehicle": "cab truck", "tyres": "spring", "contact": 97.8},
+    {"vehicle": "box truck", "tyres": "rigid", "contact": 96.8}, {"vehicle": "box truck", "tyres": "spring", "contact": 97.4},
+    {"vehicle": "city bus", "tyres": "rigid", "contact": 98.5}, {"vehicle": "city bus", "tyres": "spring", "contact": 99.0},
+    {"vehicle": "semi tractor", "tyres": "rigid", "contact": 94.8}, {"vehicle": "semi tractor", "tyres": "spring", "contact": 97.3}
+  ]},
+  "layer": [
+    {"mark": {"type": "bar"},
+     "encoding": {"x": {"field": "vehicle", "type": "nominal", "sort": null, "title": null},
+                  "xOffset": {"field": "tyres"},
+                  "y": {"field": "contact", "type": "quantitative", "title": "Contact (%)", "scale": {"domain": [90, 100]}},
+                  "color": {"field": "tyres", "type": "nominal", "title": "Tyres"}}},
+    {"data": {"values": [{"bar": 95}]}, "mark": {"type": "rule", "strokeDash": [4, 3]},
+     "encoding": {"y": {"field": "bar", "type": "quantitative"}}}
+  ]
+}
+```
+
+The semi's tandem holds 98.7% and 97.3% (mid axle, left and right) and
+99.3% and 97.8% (rear), against 95.0% and 95.3%, 95.6% and 94.8% on rigid
+tyres. The contact bar is now 95% on every wheel.
+
+**Two smaller changes came with it.** Rolling resistance now fades in below
+0.1 m/s instead of switching off there, because a free-rolling prop (the bus
+chassis) on springs no longer has a sphere sunk into the ground to stop its
+last creep. And the mission autoplay's driver judges speed by ground speed
+and keeps a skirting waypoint until it passes it, since in a slide the
+forward component read low and full throttle spun the truck.
+
+--8<-- "reference/generated/parts-tire-springs.md"
+
+??? warning "Differences from Plane: tyre compliance (FATE-113)"
+    - **The springs are cast at each outer substep** (two per tick) inside
+      the physics step, not as a force held for the tick: held, the stiff
+      coupled rig broke its hitch. Backends without substep hooks (Jolt, the
+      f64 bench) apply them once per step.
+    - **The spring is preloaded** so a tyre at its nominal load sits at its
+      radius: ride height and clearance match the rigid tyres.
+    - **Stiffness per tyre:** the pickup's tyres are 250 kN/m (within Plane's
+      200 to 300 kN/m), the solid industrial tyre 600 kN/m, and the fleet's
+      from an 18 mm sag, about 150 kN/m (sedan rear) to 2 MN/m (bus rear).
+    - **The backstop reports contacts:** bottoming on the rim damages the
+      tyres, as the underbody rule did for rigid tyres.
+    - **The pickup's travel to the rim is 35 mm**, the fleet's 50 mm.
+    - **The tyre model's load still comes from the corner spring**, not the
+      tyre spring.
+    - **The semi's drive axles are rated for the kingpin load.**
+
 ## Drivetrain
 
 FATE-24 (spec 06b §3). `fate_sim::drivetrain` is a one-dimensional model of

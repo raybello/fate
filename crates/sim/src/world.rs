@@ -53,6 +53,26 @@ pub trait PhysicsWorld {
     fn joint_impulse(&self, _h: JointHandle) -> f32 {
         0.0
     }
+    /// Sets the ray springs for the next step, replacing the last set
+    /// (FATE-113). Backends that cannot apply them each substep apply them
+    /// once, now, for the whole step.
+    fn set_ray_springs(&mut self, springs: &[RaySpring]) {
+        for s in springs {
+            let b = self.body_state(s.body);
+            if let Some(hit) = self.raycast(b.pos, s.dir, s.length, s.filter) {
+                let c = s.length - hit.toi;
+                let n = hit.normal;
+                let v = -b.lin_vel.dot(n);
+                let f = (s.stiffness * c + s.damping * v).max(0.0);
+                self.apply_force_at(s.body, n * f, b.pos);
+            }
+        }
+    }
+    /// What each ray spring of the last [`Self::set_ray_springs`] did, in
+    /// order; empty where the backend does not report it.
+    fn ray_spring_out(&self) -> &[RaySpringOut] {
+        &[]
+    }
     /// Sets or replaces the velocity motor on a revolute or prismatic joint.
     fn set_motor(&mut self, j: JointHandle, target_vel: f32, max_torque: f32);
     /// Applies a world-space force at a world-space point for the next step.

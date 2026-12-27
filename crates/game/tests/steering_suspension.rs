@@ -239,17 +239,11 @@ fn bump_course(kind: PickupTestKind, label: &str) {
                 )
             }),
     );
-    // At least 95% contact, except the kerb-side (right) wheels at 90 km/h:
-    // a rigid tyre striking the sharp 10 cm kerb at 25 m/s is briefly
-    // airborne, as a real pickup is, so those need 93% (decided on FATE-107).
+    // At least 95% contact on every wheel, the kerb-side ones on the 90 km/h
+    // kerb strike too: the tyre's own spring (FATE-113) soaks up the sharp
+    // 10 cm edge that threw a rigid tyre off the ground (93% on FATE-107).
     for (k, c) in contact.iter().enumerate() {
-        let kerb_side = k == 1 || k == 3;
-        let bar = if kind == PickupTestKind::Bumps90 && kerb_side {
-            0.93
-        } else {
-            0.95
-        };
-        assert!(*c >= bar, "{label}: wheel {k} in contact {c}, below {bar}");
+        assert!(*c >= 0.95, "{label}: wheel {k} in contact {c}, below 0.95");
     }
     assert!(err <= 0.02, "{label}: joint error {err}");
     assert_eq!(hard, 0, "{label}: bottomed without an end stop");

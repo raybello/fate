@@ -19,7 +19,10 @@ use fate_sim::vehicle::{
     self, ControllerDef, PartLibrary, SteeringDef, VehicleAssembly, VehicleDef, VehicleError,
 };
 use fate_sim::vehicle::{JointKindDef, Surface, TireStats};
-use fate_sim::{BodyHandle, BodyKind, Isometry, JointHandle, PhysicsEvent, PhysicsWorld, RayHit};
+use fate_sim::{
+    BodyHandle, BodyKind, CollisionGroups, Isometry, JointHandle, PhysicsEvent, PhysicsWorld,
+    QueryFilter, RayHit, RaySpring, groups,
+};
 use std::collections::BTreeMap;
 
 use crate::physics::{self, BodyShapes, Physics, PhysicsStep, SimBody};
@@ -225,6 +228,8 @@ pub struct WheelTire {
     pub state: TireState,
     /// What the tyre did on the last tick.
     pub telemetry: TireTelemetry,
+    /// This tyre's slot in the world's ray springs this tick (FATE-113).
+    pub ray: Option<usize>,
 }
 
 /// What one corner's suspension did on the last tick (FATE-107).
@@ -889,10 +894,14 @@ fn step_drivetrain(
         let f = world.body_state(a.root);
         let v = f.lin_vel;
         let speed = v.length();
-        if speed > 0.1 {
+        if speed > 1e-4 {
             let mass = a.attached_mass();
-            let drag =
-                0.5 * aero.air_density * aero.cd_a_m2 * speed * speed + aero.rolling * mass * 9.81;
+            // Below 0.1 m/s rolling resistance fades with speed, so a free
+            // wheel's last creep dies away instead of rolling on (FATE-113:
+            // a tyre spring has no sphere sunk in the ground to stop it).
+            let creep = (speed / 0.1).min(1.0);
+            let drag = 0.5 * aero.air_density * aero.cd_a_m2 * speed * speed
+                + aero.rolling * mass * 9.81 * creep;
             world.apply_force_at(a.root, -v / speed * drag, f.pos);
         }
     }
@@ -932,6 +941,7 @@ fn wheel_tires(a: &VehicleAssembly, def: &VehicleDef, lib: &PartLibrary) -> Vec<
                 spin_inertia,
                 state: TireState::default(),
                 telemetry: TireTelemetry::default(),
+                ray: None,
             }
         })
         .collect()
@@ -1085,6 +1095,7 @@ fn apply_tires(
     entry: &mut VehicleEntry,
     controls: VehicleController,
     dt: f32,
+    springs: &mut Vec<RaySpring>,
 ) {
     let a = &entry.assembly;
     let frame = world.body_state(a.root);
@@ -1102,9 +1113,35 @@ fn apply_tires(
         let Some(hub) = part.parent.map(|h| &a.parts[h]) else {
             continue;
         };
+        // What the tyre's own spring did last tick (FATE-113).
+        let last = wt.ray.and_then(|k| world.ray_spring_out().get(k).copied());
+        wt.ray = None;
         if !part.attached || !hub.attached {
             wt.telemetry = TireTelemetry::default();
             continue;
+        }
+        // The tyre's vertical spring: a ray from the wheel centre down to
+        // the ground; the sphere collider, `travel_m` smaller, is the rim's
+        // backstop. A flat tyre rides on its rim. The spring is preloaded so
+        // that under its nominal load the wheel centre sits at the tyre's
+        // radius, as a rigid tyre's would: ride height does not change.
+        if let Some(v) = stats.vertical
+            && !wt.state.punctured
+        {
+            let nominal = stats.nominal_load_n.unwrap_or(model.nominal_load_n);
+            wt.ray = Some(springs.len());
+            springs.push(RaySpring {
+                body: part.body,
+                dir: -up,
+                length: w.radius + nominal / v.stiffness_n_m.max(1.0),
+                stiffness: v.stiffness_n_m,
+                damping: v.damping_ns_m,
+                filter: QueryFilter {
+                    groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
+                    exclude_body: Some(part.body),
+                    exclude_sensors: true,
+                },
+            });
         }
         let spring_n = wt.spring.map_or(corner_mass * 9.81, |(ji, _, _)| {
             if a.joints[ji].alive {
@@ -1130,6 +1167,11 @@ fn apply_tires(
             caster_trail_m: if w.axle == 'f' { caster } else { 0.0 },
         };
         wt.telemetry = tire::apply(world, model, &input, &mut wt.state, dt, surfaces);
+        if let Some(o) = last {
+            // From the unloaded tyre.
+            wt.telemetry.deflection_m = o.compression.max(0.0);
+            wt.telemetry.spring_n = o.force;
+        }
     }
 }
 
@@ -1274,6 +1316,7 @@ pub fn apply_vehicle_controls(
     if let Some(c) = couplings.as_mut() {
         c.step_brakes(&p.world, dt, |e| q.get(e).map_or(0.0, |(c, _)| c.brake));
     }
+    let mut springs = Vec::new();
     for entry in vehicles.0.iter_mut() {
         let tow_brake = couplings.as_ref().and_then(|c| c.brake_for(entry.entity));
         if p.world.body_exists(entry.assembly.root) {
@@ -1286,7 +1329,15 @@ pub fn apply_vehicle_controls(
             if let Some(b) = tow_brake {
                 controls.brake = b;
             }
-            apply_tires(&mut p.world, &model.0, &surface_of, entry, controls, dt);
+            apply_tires(
+                &mut p.world,
+                &model.0,
+                &surface_of,
+                entry,
+                controls,
+                dt,
+                &mut springs,
+            );
         }
         if p.world.body_exists(entry.assembly.root) {
             let controls = q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default();
@@ -1428,6 +1479,8 @@ pub fn apply_vehicle_controls(
             p.world.apply_torque(pr.body, axis * torque);
         }
     }
+    // Every vehicle's tyre springs, cast again each substep (FATE-113).
+    p.world.set_ray_springs(&springs);
 }
 
 /// Schedules input reading and controls before the physics step and

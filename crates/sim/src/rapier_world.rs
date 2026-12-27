@@ -134,6 +134,12 @@ struct Tables {
     contact_event_colliders: u32,
     /// Number of live bodies with CCD enabled.
     ccd_bodies: u32,
+    /// Ray springs for the next step (FATE-113).
+    #[serde(default)]
+    ray_springs: Vec<RaySpring>,
+    /// What each did in the last outer substep.
+    #[serde(default)]
+    ray_out: Vec<RaySpringOut>,
 }
 
 #[derive(Serialize)]
@@ -443,6 +449,49 @@ impl RapierWorld {
         }
     }
 
+    /// Casts each ray spring and adds its force to its body for one outer
+    /// substep (FATE-113); returns what to take back off after it.
+    ///
+    /// The force goes through the body's centre of mass (the wheel's centre),
+    /// so taking it back off later leaves no torque behind as the body moves.
+    fn push_ray_springs(&mut self) -> Vec<(BodyHandle, Vec3)> {
+        let springs = std::mem::take(&mut self.t.ray_springs);
+        let mut pushed = Vec::with_capacity(springs.len());
+        self.t.ray_out.clear();
+        for s in &springs {
+            let mut out = RaySpringOut::default();
+            if self.body_exists(s.body) {
+                let b = self.body_state(s.body);
+                if let Some(hit) = self.raycast(b.pos, s.dir, s.length, s.filter) {
+                    let c = s.length - hit.toi;
+                    let v = -b.lin_vel.dot(hit.normal);
+                    let f = (s.stiffness * c + s.damping * v).max(0.0);
+                    if f > 0.0 {
+                        let force = hit.normal * f;
+                        self.rb_mut(s.body).add_force(force, true);
+                        pushed.push((s.body, force));
+                    }
+                    out = RaySpringOut {
+                        compression: c,
+                        force: f,
+                    };
+                }
+            }
+            self.t.ray_out.push(out);
+        }
+        self.t.ray_springs = springs;
+        pushed
+    }
+
+    /// Takes the ray springs' forces back off after the substep.
+    fn pull_ray_springs(&mut self, pushed: &[(BodyHandle, Vec3)]) {
+        for &(b, f) in pushed {
+            if self.body_exists(b) {
+                self.rb_mut(b).add_force(-f, true);
+            }
+        }
+    }
+
     /// The linear solver impulse of a breakable joint (see `check_breaks`).
     fn joint_linear_impulse(&self, i: u32) -> f32 {
         let Some(slot) = self.t.joints.get(i as usize).and_then(|s| s.as_ref()) else {
@@ -682,6 +731,15 @@ impl PhysicsWorld for RapierWorld {
         self.joint_linear_impulse(h.0)
     }
 
+    fn set_ray_springs(&mut self, springs: &[RaySpring]) {
+        self.t.ray_springs.clear();
+        self.t.ray_springs.extend_from_slice(springs);
+    }
+
+    fn ray_spring_out(&self) -> &[RaySpringOut] {
+        &self.t.ray_out
+    }
+
     fn joint_exists(&self, h: JointHandle) -> bool {
         matches!(self.t.joints.get(h.0 as usize), Some(Some(_)))
     }
@@ -831,13 +889,17 @@ impl PhysicsWorld for RapierWorld {
         self.w.integration_parameters.max_ccd_substeps = usize::from(self.t.ccd_bodies > 0);
         if self.t.contact_event_colliders == 0 {
             for _ in 0..outer {
+                let pushed = self.push_ray_springs();
                 self.w.step_with_events(&(), &());
+                self.pull_ray_springs(&pushed);
                 self.check_breaks(events);
             }
         } else {
             let collector = ContactCollector::default();
             for _ in 0..outer {
+                let pushed = self.push_ray_springs();
                 self.w.step_with_events(&(), &collector);
+                self.pull_ray_springs(&pushed);
                 self.check_breaks(events);
                 let hits = std::mem::take(&mut *collector.hits.lock().expect("contact collector"));
                 for (u1, u2, impulse, point) in hits {

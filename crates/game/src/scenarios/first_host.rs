@@ -155,6 +155,8 @@ pub struct Autopilot {
     stuck: u32,
     /// Ticks left backing out after getting stuck.
     backing: u32,
+    /// The point the road leg is skirting an obstacle by, kept until passed.
+    skirt: Option<Vec3>,
 }
 
 /// The shared slot between the scenario (which hands out inputs) and the
@@ -173,7 +175,11 @@ fn drive(pos: Vec3, fwd: Vec3, vel: Vec3, target: Vec3, cruise: f32, stop: bool)
     let to = Vec3::new(target.x - pos.x, 0.0, target.z - pos.z);
     let d = to.length();
     let ang = yaw_err(Vec3::new(fwd.x, 0.0, fwd.z).normalize_or(Vec3::NEG_Z), to);
-    let speed = vel.dot(fwd);
+    // Ground speed, signed by the direction of travel: in a slide the
+    // forward component alone reads low, and full throttle spins the truck.
+    let along = vel.dot(fwd);
+    let ground = Vec3::new(vel.x, 0.0, vel.z).length();
+    let speed = if along >= 0.0 { ground } else { along };
     // Too close and too far round to make the turn: back up turning the
     // other way (a three-point turn).
     if ang.abs() > 1.2 && d < 9.0 {
@@ -463,7 +469,19 @@ fn road(
         }
     }
     let t = legs[(ap.leg as usize).min(legs.len() - 1)];
-    let wp = around(pos, t, obs);
+    // Keep a skirting point until it is reached or passed: re-picking it
+    // each tick flips between it and the target as the obstacle comes in
+    // and out of the look-ahead, and the truck circles.
+    let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
+    if let Some(sp) = ap.skirt
+        && (flat(sp - pos).length() < 6.0 || flat(sp - pos).dot(flat(t - sp)) < 0.0)
+    {
+        ap.skirt = None;
+    }
+    let wp = ap.skirt.unwrap_or_else(|| around(pos, t, obs));
+    if wp != t {
+        ap.skirt = Some(wp);
+    }
     let near_ford = Vec3::new(ford.x - pos.x, 0.0, ford.z - pos.z).length() < 40.0;
     let cruise = if near_ford { 7.0 } else { 14.0 };
     drive(pos, fwd, vel, wp, cruise, ap.leg >= 2 && wp == t)

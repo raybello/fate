@@ -120,7 +120,6 @@ fn dist(p: &PickupProbe, t: usize) -> f32 {
 
 fn bumps(id: &str, kind: PickupTestKind, kmh: u32) {
     let (app, p) = run(id, kind);
-    let wheels = &app.world.resource::<Vehicles>().0[0].assembly.wheels;
     let wheelbase = app.world.resource::<Vehicles>().0[0].steer_geometry.0;
     let on: Vec<usize> = (0..p.pos.len())
         .filter(|&t| (HUMP_AT - 10.0..COURSE_END + 10.0).contains(&dist(&p, t)))
@@ -168,16 +167,12 @@ fn bumps(id: &str, kind: PickupTestKind, kmh: u32) {
             .join("/"),
         err * 1e3
     );
+    // 95% on every wheel, the kerb-side ones on the 90 km/h kerb strike
+    // too, now the tyres have their own spring (FATE-113; 93% before).
     for (k, c) in contact.iter().enumerate() {
-        // The FATE-107 rule: 95%, or 93% for kerb-side wheels on the 90 km/h kerb strike.
-        let bar = if kmh == 90 && !wheels[k].left {
-            0.93
-        } else {
-            0.95
-        };
         assert!(
-            *c >= bar,
-            "{id} {kmh}: wheel {k} in contact {c}, below {bar}"
+            *c >= 0.95,
+            "{id} {kmh}: wheel {k} in contact {c}, below 0.95"
         );
     }
     assert!(err <= 0.02, "{id} {kmh}: joint error {err}");

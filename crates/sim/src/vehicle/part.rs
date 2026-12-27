@@ -257,6 +257,24 @@ pub struct TireStats {
     /// truck tyre is not judged against a car's load.
     #[serde(default)]
     pub nominal_load_n: Option<f32>,
+    /// Vertical compliance (FATE-113): a spring along the ground ray, with the
+    /// sphere collider shrunk by `travel_m` as a backstop. `None` keeps the
+    /// rigid sphere of the tyre's radius.
+    #[serde(default)]
+    pub vertical: Option<TireVertical>,
+}
+
+/// A tyre's vertical spring (FATE-113).
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TireVertical {
+    /// Stiffness, N/m.
+    pub stiffness_n_m: f32,
+    /// Damping, N·s/m.
+    pub damping_ns_m: f32,
+    /// How far the tyre deflects before the rim's sphere backstop meets the
+    /// ground, m.
+    pub travel_m: f32,
 }
 
 /// Kind-specific stats. Parts without stats omit the field.

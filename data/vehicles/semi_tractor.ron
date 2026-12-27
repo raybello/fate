@@ -39,10 +39,10 @@
     links: [
         (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.656, stiffness: 175900.0, damping: 13460.0))),
         (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.6559, stiffness: 175900.0, damping: 13460.0))),
-        (a: "ANCHOR_spring_ml", b: "ANCHOR_hub_ml", joint: (kind: Spring(rest: 0.6375, stiffness: 67300.0, damping: 4640.0))),
-        (a: "ANCHOR_spring_mr", b: "ANCHOR_hub_mr", joint: (kind: Spring(rest: 0.6374, stiffness: 67300.0, damping: 4640.0))),
-        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.6328, stiffness: 67300.0, damping: 4500.0))),
-        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.6326, stiffness: 67300.0, damping: 4500.0))),
+        (a: "ANCHOR_spring_ml", b: "ANCHOR_hub_ml", joint: (kind: Spring(rest: 0.6335, stiffness: 137200.0, damping: 9220.0))),
+        (a: "ANCHOR_spring_mr", b: "ANCHOR_hub_mr", joint: (kind: Spring(rest: 0.6334, stiffness: 137200.0, damping: 9220.0))),
+        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.6312, stiffness: 137200.0, damping: 9080.0))),
+        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.6311, stiffness: 137200.0, damping: 9080.0))),
     ],
     anti_roll: [
         (left: "ANCHOR_susp_fl", right: "ANCHOR_susp_fr", stiffness_nm_rad: 31360.0),
@@ -62,7 +62,7 @@
     alignment: Some((front: (toe_deg: 0.1, camber_deg: -0.5), rear: (toe_deg: 0.15, camber_deg: 0.0), caster_deg: 8.0, kpi_deg: 6.0)),
     suspension: Some((
         front: (progressive_per_m: 1.0, bump_low_ns_m: 14800.0, bump_high_ns_m: 7190.0, rebound_low_ns_m: 23260.0, rebound_high_ns_m: 12690.0, knee_mps: 0.15, bump_stop_at_m: 0.311, bump_stop_n_m2: 133333333.333333, droop_at_m: 0.109, droop_stop_n_m2: 133333333.333333),
-        rear: (progressive_per_m: 1.0, bump_low_ns_m: 5100.0, bump_high_ns_m: 2480.0, rebound_low_ns_m: 8020.0, rebound_high_ns_m: 4370.0, knee_mps: 0.15, bump_stop_at_m: 0.292, bump_stop_n_m2: 133333333.333333, droop_at_m: 0.128, droop_stop_n_m2: 133333333.333333),
+        rear: (progressive_per_m: 1.0, bump_low_ns_m: 10140.0, bump_high_ns_m: 4930.0, rebound_low_ns_m: 15940.0, rebound_high_ns_m: 8690.0, knee_mps: 0.15, bump_stop_at_m: 0.288, bump_stop_n_m2: 133333333.333333, droop_at_m: 0.131, droop_stop_n_m2: 133333333.333333),
     )),
     // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class
     // centre-of-mass height and front weight share (tunable).

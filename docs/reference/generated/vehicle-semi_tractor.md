@@ -34,10 +34,10 @@
 | 27 | `ANCHOR_wheel_rr` | `hub.semi_tractor` | `tire.semi_tractor_r` (node `wheel_rr`) | Revolute, free, motor | — |
 | L1 | `ANCHOR_spring_fl` ↔ `ANCHOR_hub_fl` | | link | Spring, rest 0.656 m, k 175900 N/m, c 13460 N·s/m | — |
 | L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.6559 m, k 175900 N/m, c 13460 N·s/m | — |
-| L3 | `ANCHOR_spring_ml` ↔ `ANCHOR_hub_ml` | | link | Spring, rest 0.6375 m, k 67300 N/m, c 4640 N·s/m | — |
-| L4 | `ANCHOR_spring_mr` ↔ `ANCHOR_hub_mr` | | link | Spring, rest 0.6374 m, k 67300 N/m, c 4640 N·s/m | — |
-| L5 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.6328 m, k 67300 N/m, c 4500 N·s/m | — |
-| L6 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.6326 m, k 67300 N/m, c 4500 N·s/m | — |
+| L3 | `ANCHOR_spring_ml` ↔ `ANCHOR_hub_ml` | | link | Spring, rest 0.6335 m, k 137200 N/m, c 9220 N·s/m | — |
+| L4 | `ANCHOR_spring_mr` ↔ `ANCHOR_hub_mr` | | link | Spring, rest 0.6334 m, k 137200 N/m, c 9220 N·s/m | — |
+| L5 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.6312 m, k 137200 N/m, c 9080 N·s/m | — |
+| L6 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.6311 m, k 137200 N/m, c 9080 N·s/m | — |
 
 | Tuning | Value |
 | --- | --- |
@@ -51,8 +51,8 @@
 | Caster, kingpin inclination | 8°, 6° |
 | Damper front: bump low / high, rebound low / high, knee | 14800 / 7190, 23260 / 12690 N·s/m, 0.15 m/s |
 | Spring and stops front: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.311 m / 133333336 N/m², 0.109 m / 133333336 N/m² |
-| Damper rear: bump low / high, rebound low / high, knee | 5100 / 2480, 8020 / 4370 N·s/m, 0.15 m/s |
-| Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.292 m / 133333336 N/m², 0.128 m / 133333336 N/m² |
+| Damper rear: bump low / high, rebound low / high, knee | 10140 / 4930, 15940 / 8690 N·s/m, 0.15 m/s |
+| Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.288 m / 133333336 N/m², 0.131 m / 133333336 N/m² |
 | Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 31360 N·m/rad |
 | Anti-roll bar `ANCHOR_susp_ml` ↔ `ANCHOR_susp_mr` | 31360 N·m/rad |
 | Anti-roll bar `ANCHOR_susp_rl` ↔ `ANCHOR_susp_rr` | 31360 N·m/rad |
