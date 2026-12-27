@@ -17,6 +17,7 @@ pub mod garage_gen;
 pub mod icons;
 pub mod items_gen;
 pub mod lod_gen;
+pub mod meta_gen;
 pub mod mission_gen;
 pub mod parts_gen;
 pub mod perf;
@@ -42,6 +43,7 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_world::CRATE_NAME,
     fate_game::CRATE_NAME,
     fate_net::CRATE_NAME,
+    fate_meta::CRATE_NAME,
 ];
 
 #[cfg(test)]

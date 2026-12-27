@@ -21,9 +21,11 @@ stable toolchain. Every package is named `fate-<crate>` and lives in
 | `fate-server-activity` | bin | Dedicated server for instanced activities |
 | `fate-server-world` | bin | Dedicated server for the shared open world |
 | `fate-tools` | lib + bin | `fate-sim-run` headless runner and dev tools |
+| `fate-meta` | lib | Persistence interface: domain types, the `MetaStore` trait, rules and the conformance suite ([meta](meta.md)) |
+| `fate-meta-memory` | lib | In-memory, deterministic `MetaStore` for tests, sandbox mode and the balance simulator |
 
-Phase 2 adds `fate-meta`, the persistence interface. The SpacetimeDB module
-lives at `backend/spacetime/`, outside the workspace.
+The SpacetimeDB module (FATE-43) lives at `backend/spacetime/`, outside the
+workspace.
 
 ## Dependency rules
 
@@ -33,6 +35,9 @@ crates to its left.
 - `net` depends on `core`, `sim` and `game`.
 - `render` depends on `core` and on mesh data from `world`.
 - `ui` and `audio` depend on `core`.
+- `meta` depends on nothing internal, and each `meta-*` adapter only on
+  `meta`. `game` and `net` may use `meta`; clients, servers and `tools` may
+  use `meta` and `meta-memory`.
 - Clients may depend on every client-side crate.
 - Servers and `tools` depend on `core`, `sim`, `world`, `game` and `net`, and
   never on `render`, `audio` or `ui`, not even transitively.
@@ -52,6 +57,8 @@ graph RL
   render --> core
   audio --> core
   ui --> core
+  meta-memory --> meta
+  game -.-> meta
   client-web --> render & audio & ui & net & game
   client-native --> render & audio & ui & net & game
   server-activity --> net & game

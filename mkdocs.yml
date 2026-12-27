@@ -132,6 +132,7 @@ nav:
       - Clients: architecture/clients.md
       - Servers: architecture/servers.md
       - Persistence: architecture/persistence.md
+      - meta (persistence interface): architecture/meta.md
       - tools: architecture/tools.md
   - Reference:
       - reference/README.md

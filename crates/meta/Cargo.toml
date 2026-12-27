@@ -1,0 +1,30 @@
+[package]
+name = "fate-meta"
+description = "Meta-game persistence interface: domain types, the MetaStore trait, rules and the conformance suite."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The backend conformance suite (`fate_meta::conformance`). Adapters enable it
+# in their dev-dependencies.
+conformance = []
+
+[dependencies]
+async-trait.workspace = true
+futures-core.workspace = true
+serde.workspace = true
+ron.workspace = true
+smallvec = { workspace = true, features = ["serde"] }
+thiserror.workspace = true
+xxhash-rust.workspace = true
+bincode.workspace = true
+
+[dev-dependencies]
+pollster.workspace = true

@@ -73,6 +73,8 @@ jobs:
           cache-key: wasm
       - name: Build client-web (wasm-release)
         run: cargo build -p fate-client-web --target wasm32-unknown-unknown --profile wasm-release
+      - name: fate-meta and the memory store build for wasm32 (FATE-42)
+        run: cargo clippy -p fate-meta -p fate-meta-memory --features fate-meta/conformance --target wasm32-unknown-unknown -- -D warnings
       - name: Read wasm-bindgen version from Cargo.lock
         id: wb
         run: |

@@ -1,0 +1,322 @@
+# meta: the persistence interface
+
+FATE-42, spec 07a §1. Everything persistent passes through one trait,
+`fate_meta::MetaStore`: accounts, inventory, items, perk rolls, crafting,
+garages and wrecks, settlements, world edit logs and matchmaking. Each backend
+is one adapter crate. Replacing SpacetimeDB with Postgres changes only that
+adapter. The hosting decision is
+[ADR 0010](../adr/0010-spacetimedb-hosting.md) (FATE-41); the SpacetimeDB
+schema is in [Persistence](persistence.md).
+
+```mermaid
+flowchart LR
+  subgraph callers
+    game[fate-game<br/>loot rolls FATE-44]
+    client[clients<br/>garage, workbench]
+    servers[activity and world servers]
+    tools[fate-tools<br/>balance sim, admin]
+  end
+  callers --> trait["fate-meta<br/>MetaStore (async, object safe)"]
+  trait --> mem["fate-meta-memory<br/>tests · sandbox · balance sim"]
+  trait --> stdb["fate-meta-spacetime<br/>FATE-43"]
+  trait -.-> pg["fate-meta-postgres<br/>exit path"]
+  suite[["fate_meta::conformance::run"]] -. every adapter passes .-> mem & stdb & pg
+```
+
+??? warning "Differences from Plane (spec 07a §1 and FATE-42)"
+    - **Every mutating method takes a `RequestId`** (`u128`), as FATE-42
+      asks. The 07a signatures only show it inside requests. `CraftRequest`
+      and `SoloRewardClaim` carry theirs, and `grant_loot` uses the match
+      id.
+    - **Added methods:** `unequip` and `rename_vehicle` (07a §2 lists them as
+      reducers). `inventory` also returns pattern progress (the `my_patterns`
+      view).
+    - **`edits_since` takes a `WorldAuth`.** The 07a signature has no caller,
+      but chunk logs are private to world members (07a §2).
+    - **`subscribe_inventory` returns a `Result`**, so a bad session fails
+      instead of giving an empty stream.
+    - **Audit rows are unique on `(request_id, seq)`.** 07a §2 makes
+      `request_id` unique, but §2 also asks for one row per inventory change,
+      and one request (a breakdown, say) changes many rows.
+    - **Content ids are hashes of the data keys.** `ArchetypeId(u32)`,
+      `MaterialId(u16)` and the rest are `xxh3("tire.all_terrain")`
+      truncated. Phase 1 data is keyed by string, and 07a's `MaterialId` enum
+      says "data-driven ids later". `Catalog::add_*` refuses a collision.
+    - **Loot claims name sources, never items.** `ItemClaim { source, count }`:
+      the store rolls each one, so clients never roll loot.
+    - **Rules live in `data/meta.ron`.** It also reads the tiers from
+      `data/rarity.ron` and the repair fraction from `data/crafting.ron`.
+      FATE-48 may move the §6 numbers to `data/economy.ron`.
+    - **The memory store checks signatures with a keyed hash.** The
+      SpacetimeDB module uses ed25519 (FATE-43).
+    - **Edits are opaque 16-byte `EditRecord`s.** The world crate (FATE-47)
+      owns the layout; 07a §7's typed `EditOp` lives there.
+    - **Added world reads:** `world` (seed and settings) and `chunks` (the
+      chunks with edits or a snapshot, so a save opens without a scan).
+      Worlds have a `WorldKind`, and activity maps refuse edits.
+    - **Mounts are anchors.** `MountSlot` is the hash of the anchor name
+      (`"ANCHOR_wheel_fl"`), matching FATE-98's loadouts; 07a's
+      `equipped_slot` column holds that `u32`.
+    - **The garage rules come from `data/garage.ron` (FATE-98):** the
+      capacity, the Exotic limits, the needed part kinds, the name length
+      and the loaner. `meta.ron` does not repeat them. A mount's slot kind is
+      its part kind's name (`"Tire"`), so `needs` applies directly: needed
+      parts can be swapped but not taken off.
+    - **A repeat must match.** The engine stores a hash of each call's
+      arguments with its result. Reusing a request id (or a match id) with
+      different contents is `Conflict`, even when a server signed it.
+    - **Rate limiting (20 calls a second) is not in the memory store.** It
+      belongs to the reducer layer (FATE-48).
+
+## The trait
+
+The trait is async (`async_trait`) and object safe, so callers hold
+`Arc<dyn MetaStore>`. Every method returns `MetaError`. The types derive serde
+and encode with bincode through `bincode::serde`. The crate builds for
+native and wasm32 and has no internal dependencies.
+
+| Group | Methods | Who calls it |
+| --- | --- | --- |
+| Identity | `sign_in`, `account` | client |
+| Inventory | `inventory`, `subscribe_inventory`, `equip`, `unequip`, `select_perk` | client |
+| Loot | `claim_solo_rewards` (claims only), `grant_loot` (signed) | client, activity server |
+| Crafting | `craft`, `dismantle`, `tune`, `repair` | client |
+| Garage | `garage`, `rename_vehicle`, `record_wreck` (solo or signed), `break_down` | client, servers |
+| Settlements | `contribute` | client |
+| Worlds | `create_world`, `world`, `chunks`, `append_edits`, `edits_since`, `put_snapshot` | client, world server |
+| Matchmaking | `enqueue`, `dequeue` (Phase 3) | client |
+
+The rules every backend keeps:
+
+- **Server-authoritative.** No method takes an item, a rarity or a perk roll
+  from a client. Rolls run inside the store through the injected
+  `LootRoller`, which FATE-44's `fate_game::loot` will implement.
+- **Idempotent.** Repeating a call that succeeded returns its first result
+  and applies nothing. Reusing a request id for a different call, or for
+  the same call with different arguments, is `Conflict`. A failed call changed nothing, so it can be retried.
+- **All or nothing**, with one audit row per inventory change.
+- **One account or one world per call.** There is no trading, so a backend
+  can shard by `AccountId` and `WorldId` (ADR 0010).
+
+```mermaid
+sequenceDiagram
+  participant C as client
+  participant S as MetaStore
+  participant R as LootRoller
+  C->>S: claim_solo_rewards(request_id, ticks, class, materials, [source × count])
+  S->>S: plausibility (yield × T × 1.25, ticks, wall clock)
+  loop each source × count
+    S->>R: roll(source, seed(request, account, i), max = Uncommon)
+    R-->>S: drops
+  end
+  S->>S: daily caps per tier (clamp, refuse the rest)
+  S->>S: write items, stacks, audit rows
+  S-->>C: GrantReceipt { items, materials, refused }
+  C->>S: the same request_id again
+  S-->>C: the same receipt, nothing applied
+```
+
+### Edit-log sequence numbers
+
+Sequence numbers are per chunk and 0-based, and `next_seq` is the number
+of edits:
+
+- `append_edits(from_seq)` must start at `next_seq`, or it returns
+  `Conflict`.
+- `edits_since(seq)` is inclusive and skips edits the newest snapshot
+  covers.
+- `put_snapshot(upto_seq)` is inclusive and must be below `next_seq`.
+
+The snapshot bytes are in object storage under `object_key`
+(`worlds/{world}/chunks/{cx}_{cy}_{cz}/{upto_seq}.zst`). The server prunes
+covered edits 24 h later.
+
+## The engine
+
+The rules are written once, in `fate_meta::engine::Engine`, over a small
+`Db` trait of row reads and writes. Reads return owned rows, and lists come
+back sorted by key. Every adapter runs the same engine:
+
+- the memory store, over ordered maps;
+- the SpacetimeDB module (FATE-43), over its tables inside a transaction;
+- a Postgres service, over SQL.
+
+An adapter maps its identity to an `AccountId` (an `Actor`), provides
+storage, and moves the calls. Each engine call validates everything before
+it writes, so a failed call leaves nothing behind, even on a backend with no
+transactions.
+
+```mermaid
+flowchart LR
+  store[adapter: MetaStore] -->|Actor + args| engine[fate_meta::engine::Engine]
+  engine -->|rows| db[(Db: maps · STDB tables · SQL)]
+  engine --> rules[MetaRules + Catalog]
+  engine --> roller[LootRoller]
+  engine --> verifier[ServerVerifier]
+```
+
+## What a store is built from
+
+| Input | Type | Source |
+| --- | --- | --- |
+| Rules | `MetaRules` | `data/meta.ron`, `data/rarity.ron`, `data/crafting.ron` (`MetaRules::load`, or `from_ron` on wasm) |
+| Content | `Catalog` | archetypes (kind, slot, base cost, tier materials, tunable stats), vehicle classes and slots, material tiers, projects. FATE-45 builds it from `data/parts` and `data/recipes`. |
+| Loot | `dyn LootRoller` | FATE-44, pure and deterministic in `RollRequest::seed` |
+| Servers | `dyn ServerVerifier` | `server_key` with ed25519 (FATE-43). The memory store uses `TestVerifier`. |
+| Time | `dyn Clock` | daily caps and the wall-clock check. Tests use `ManualClock`. |
+
+What each trusted call signs is defined once, in `fate_meta::signing`, so
+the servers and the stores cannot drift.
+
+## Rules
+
+The economy and crafting numbers are generated from the data files:
+
+--8<-- "reference/generated/meta-economy.md"
+
+### Solo claim plausibility
+
+A claim covering $T$ seconds is rejected if, for any material,
+
+$$
+\text{amount} > \frac{T}{60} \cdot y_{\text{class},\,\text{material}} \cdot 1.25
+$$
+
+where $y$ is the per-minute yield below. It is also rejected if its ticks
+overlap the previous claim, or if less than $0.9\,T$ of wall-clock time has
+passed since the previous claim (or since the account was made).
+
+**Worked example: 50 t of copper ore in 3 minutes** (the FATE-48 cheat
+test). An excavator mines 180 copper ore a minute, so a 180 s claim allows
+at most $\frac{180}{60} \cdot 180 \cdot 1.25 = 675$ units (675 kg). The
+claim of 50,000 units is about 74 times that, so it is `Implausible`. An
+honest 40-minute claim of 6,000 iron ore is plausible (the limit is 9,000),
+but the Common daily cap is 5,000, so 5,000 are granted and 1,000 refused.
+
+--8<-- "reference/generated/meta-yields.md"
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Most excavator ore a solo claim can carry against claim length, with the Common daily cap (tunable)",
+  "width": "container",
+  "height": 200,
+  "layer": [
+    {
+      "data": {"values": [
+        {"min": 0, "units": 0}, {"min": 5, "units": 1125}, {"min": 10, "units": 2250},
+        {"min": 15, "units": 3375}, {"min": 20, "units": 4500}, {"min": 30, "units": 6750},
+        {"min": 40, "units": 9000}, {"min": 60, "units": 13500}
+      ]},
+      "mark": {"type": "line", "point": true, "tooltip": true},
+      "encoding": {
+        "x": {"field": "min", "type": "quantitative", "title": "claim length (minutes)"},
+        "y": {"field": "units", "type": "quantitative", "title": "most ore units (180/min × 1.25)"}
+      }
+    },
+    {
+      "data": {"values": [{"units": 5000}]},
+      "mark": {"type": "rule", "strokeDash": [6, 4], "color": "#c62828"},
+      "encoding": {"y": {"field": "units", "type": "quantitative"}}
+    }
+  ]
+}
+```
+
+### Patterns, crafting and wrecks
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Ok: starter kit or craft
+  Ok --> Wrecked: record_wreck (solo, clamped, or signed)
+  Wrecked --> BrokenDown: break_down
+  BrokenDown --> [*]
+  note right of BrokenDown
+    parts come back with their perks and tuning,
+    condition − max(damage, 300);
+    the frame becomes 50 % of its cost in scrap steel
+  end note
+```
+
+- **Patterns** unlock after 3 dismantles of an archetype, or from the
+  starter kit. Each dismantle merges the copy's perks into
+  `unlocked_perks`.
+- **Crafting** needs the pattern, the utility for the rarity, one choice per
+  random column from the unlocked perks, and the materials. A crafted item
+  has one option per column. Exotics are never crafted.
+- **The Exotic limit** is one Exotic part and one Exotic weapon per vehicle,
+  checked at equip time.
+- **The loaner pickup** appears in the garage whenever nothing else is
+  drivable. It has no frame item and no parts, and it cannot be fitted, wrecked
+  or broken down.
+
+## The adapters
+
+| Adapter | Crate | Sandbox | Use |
+| --- | --- | --- | --- |
+| Memory | `fate-meta-memory` | yes | tests, sandbox mode, the balance simulator |
+| SpacetimeDB | `fate-meta-spacetime` (FATE-43) | refuses | production (Maincloud) and CI against a local `spacetime start` |
+| Postgres | not written | refuses | the exit path in ADR 0010 |
+
+The memory store keeps its `Db` tables behind one mutex. It is deterministic in
+its seed: rolls, ids and session tokens all come from
+`xxh3(seed, request, account, index)`, so two runs of the same calls produce
+identical audit logs (`runs_are_deterministic`). `check_invariants` runs
+07a §6's dupe-scan on its audit log:
+
+- every item has exactly one creating row;
+- every stack equals the sum of its deltas;
+- no `(request_id, seq)` repeats.
+
+| Budget (FATE-42) | Limit | Measured |
+| --- | --- | --- |
+| One memory-store call | 50 µs | about 3 µs (debug build, M-series Mac) |
+| The conformance suite on the memory store | 5 s | about 4 ms (20 cases) |
+
+## The conformance suite
+
+`fate_meta::conformance::run(&harness)` (feature `conformance`) signs in
+fresh accounts for every case, so it also runs against a persistent backend.
+It derives its expected numbers from the `MetaRules` it is given, and uses a
+fixture `catalog()` and `FixtureRoller`. The fixture roller deliberately
+ignores the rarity cap, so the suite checks that the store enforces it.
+
+| Case | Checks |
+| --- | --- |
+| `starter_kit_once` | the kit from `meta.ron` is granted once per account |
+| `sessions_are_private` | a forged session fails; another player's items and vehicles are refused |
+| `idempotent_repeats` | a repeated rename, dismantle or craft applies once; a reused id for another call is `Conflict` |
+| `craft_needs_materials_pattern_and_tier` | `InsufficientMaterials`, no pattern, no smelter, Exotic |
+| `craft_one_option_per_column` | perks must be unlocked; one choice per column; a crafted item has one option per column |
+| `third_dismantle_unlocks_pattern` | the pattern unlocks on the 3rd copy, with the perks merged |
+| `exotic_equip_limit` | one Exotic part and one Exotic weapon; slot kinds; an equipped item cannot be dismantled |
+| `select_perk_on_double_column` | choosing between two options |
+| `tuning_stops_at_cap` | the tier cap, Common untunable, cost k × tune cost |
+| `wreck_then_breakdown_keeps_perks` | perks kept, condition − max(damage, 300), frame scrap, the loaner, the repair cost |
+| `daily_caps_clamp` | 6,000 ore gives 5,000 and refuses 1,000; the cap is shared across the tier |
+| `implausible_claims_rejected` | 50 t in 3 minutes, a material the class cannot mine, overlapping ticks, faster than the wall clock, 1,000 kills |
+| `solo_drops_capped` | solo drops are at most Uncommon, with perks trimmed |
+| `trusted_calls_need_a_signature` | forged, wrong-role and tampered reports fail; a replayed match grants once |
+| `sandbox_refused` | a real backend refuses sandbox sign-in; the memory store flags its items, and servers cannot grant to them |
+| `world_edit_logs` | world reads, sequence conflicts, member-only access, server appends, snapshots, activity maps refuse edits |
+| `world_chunks_listed` | `chunks` lists each chunk with edits once, sorted, for members and world servers only |
+| `inventory_subscription` | deltas arrive; another account's changes do not |
+| `matchmaking_queue` | one ticket per account |
+| `replays_do_nothing_new` | a captured signed report, wreck or edit batch replayed later changes nothing; the same match or request id with different contents is `Conflict`, even when validly signed; so is a player id reused with other arguments |
+
+## Adding an adapter
+
+1. Make a crate `crates/meta-<backend>` that depends on `fate-meta` only,
+   and add it to `crates/tools/tests/dependency_rules.rs`.
+2. Implement `fate_meta::engine::Db` over your storage, and have
+   `MetaStore` resolve identity to an `Actor` and call the `Engine`. The
+   rules then stay in one place.
+3. Store the 07a §2 tables, keep `(request_id, seq)` unique in the audit
+   table, and keep the engine's `StoredRequest` rows: the engine stores
+   results there and replays them on a repeat.
+4. In its tests, implement `conformance::Harness`: build the store with
+   `conformance::catalog()` and `FixtureRoller`, sign with a registered test
+   server key, and move a dev-only clock offset in `advance_secs`. Then call
+   `conformance::run` and fail on any case.
+5. Add the job to CI, and add the adapter to the table above.

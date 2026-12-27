@@ -1,0 +1,122 @@
+//! Type-level checks: object safety, bincode round trips, the EditOp size
+//! and the data file.
+
+use std::sync::Arc;
+
+use fate_meta::*;
+
+#[test]
+fn trait_is_object_safe() {
+    fn _takes(_: Arc<dyn MetaStore>) {}
+}
+
+#[test]
+fn edit_record_is_16_opaque_bytes() {
+    let r = EditRecord(*b"0123456789abcdef");
+    let bytes = bincode::serde::encode_to_vec(r, bincode::config::standard()).expect("encodes");
+    assert_eq!(bytes.len(), 16, "no length prefix on a fixed array");
+    let (back, _): (EditRecord, usize) =
+        bincode::serde::decode_from_slice(&bytes, bincode::config::standard()).expect("decodes");
+    assert_eq!(back, r);
+}
+
+#[test]
+fn views_round_trip_through_bincode() {
+    let item = ItemView {
+        id: 7,
+        archetype: ArchetypeId::of("tire.all_terrain"),
+        rarity: Rarity::Legendary,
+        perks: vec![PerkSlotRoll {
+            column: 0,
+            options: [PerkId(1), PerkId(2)].into_iter().collect(),
+            selected: 1,
+        }],
+        tuning: vec![(StatId(0), 3)],
+        condition: 700,
+        origin: Some(OriginId::of("origin.scrap_born")),
+        sandbox: false,
+        equipped_on: Some((3, MountSlot::of("ANCHOR_wheel_fl"))),
+        source: ItemSource::Drop,
+    };
+    let cfg = bincode::config::standard();
+    let bytes = bincode::serde::encode_to_vec(&item, cfg).expect("encodes");
+    let (back, _): (ItemView, usize) =
+        bincode::serde::decode_from_slice(&bytes, cfg).expect("decodes");
+    assert_eq!(back, item);
+    let err = MetaError::Backend("x".into());
+    let bytes = bincode::serde::encode_to_vec(&err, cfg).expect("encodes");
+    let (back, _): (MetaError, usize) =
+        bincode::serde::decode_from_slice(&bytes, cfg).expect("decodes");
+    assert_eq!(back, err);
+}
+
+#[test]
+fn meta_ron_loads_and_matches_07a() {
+    let r = MetaRules::load(&MetaRules::repo_data_dir()).expect("loads");
+    assert_eq!(r.file.version, 1);
+    assert_eq!(r.daily_caps[&Rarity::Common], 5000);
+    assert_eq!(r.tuning_cap[&Rarity::Rare], 5);
+    assert_eq!(r.perk_columns[&Rarity::Legendary], 4);
+    assert!(
+        !r.craft_gate.contains_key(&Rarity::Exotic),
+        "Exotic is never craftable"
+    );
+}
+
+#[test]
+fn craft_cost_matches_the_07a_example() {
+    let r = MetaRules::load(&MetaRules::repo_data_dir()).expect("loads");
+    let cat = fate_meta_catalog();
+    let tire = &cat.archetypes[&ArchetypeId::of("tire.all_terrain")];
+    let rubber = MaterialId::of("mat.rubber");
+    let get = |rarity| {
+        r.craft_cost(tire, rarity)
+            .into_iter()
+            .find(|x| x.0 == rubber)
+            .map(|x| x.1)
+    };
+    assert_eq!(get(Rarity::Common), Some(12));
+    assert_eq!(get(Rarity::Uncommon), Some(18));
+    assert_eq!(get(Rarity::Rare), Some(30));
+    assert_eq!(get(Rarity::Legendary), Some(48));
+}
+
+fn fate_meta_catalog() -> Catalog {
+    let mut c = Catalog::default();
+    c.add_archetype(ArchetypeDef {
+        key: "tire.all_terrain".into(),
+        kind: ItemKind::Part,
+        slot: Some(SlotKind::of("slot.tire")),
+        base_cost: vec![
+            (MaterialId::of("mat.rubber"), 12),
+            (MaterialId::of("mat.scrap_steel"), 4),
+            (MaterialId::of("mat.polymer"), 2),
+        ],
+        tier_material: Default::default(),
+        tunable: vec![],
+    })
+    .expect("adds");
+    c
+}
+
+#[test]
+fn unknown_fields_are_rejected() {
+    let data = MetaRules::repo_data_dir();
+    let meta = std::fs::read_to_string(data.join("meta.ron")).expect("reads");
+    let bad = meta.replacen("version: 1,", "version: 1, surprise: 3,", 1);
+    let rarity = std::fs::read_to_string(data.join("rarity.ron")).expect("reads");
+    let crafting = std::fs::read_to_string(data.join("crafting.ron")).expect("reads");
+    let garage = std::fs::read_to_string(data.join("garage.ron")).expect("reads");
+    assert!(MetaRules::from_ron(&bad, &rarity, &crafting, &garage).is_err());
+    assert!(MetaRules::from_ron(&meta, &rarity, &crafting, &garage).is_ok());
+}
+
+#[test]
+fn content_ids_are_stable() {
+    // Persisted columns: these values must never change.
+    assert_eq!(
+        ArchetypeId::of("tire.all_terrain"),
+        ArchetypeId::of("tire.all_terrain")
+    );
+    assert_eq!(key_hash(""), 0x2d06800538d394c2);
+}

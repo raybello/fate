@@ -1,0 +1,688 @@
+//! `fate-meta-memory`: an in-memory, deterministic [`MetaStore`] (FATE-42).
+//!
+//! It backs the tests, sandbox mode and the balance simulator. The rules
+//! are `fate_meta::engine`, the same code the SpacetimeDB module runs; this
+//! crate only stores rows in ordered maps behind one mutex, issues sessions
+//! and pushes subscription deltas. Every roll is seeded from the store seed
+//! and the request, so a run replays exactly.
+//!
+//! It is the only backend that accepts [`Credential::Sandbox`].
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use async_trait::async_trait;
+use fate_meta::engine::{
+    AccountRow, Actor, Db, Engine, ItemRow, PatternRow, StoredRequest, VehicleRow, WorldRow,
+};
+use fate_meta::*;
+use futures_channel::mpsc::{UnboundedSender, unbounded};
+use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
+
+/// This crate's package name.
+pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
+
+/// Internal crates this one depends on (docs/architecture/overview.md).
+pub const INTERNAL_DEPS: &[&str] = &[fate_meta::CRATE_NAME];
+
+/// A clock that only moves when told to (tests, the balance simulator).
+#[derive(Debug, Default)]
+pub struct ManualClock(AtomicU64);
+
+impl ManualClock {
+    /// Starts at `ms` since the Unix epoch.
+    pub fn new(ms: u64) -> Self {
+        Self(AtomicU64::new(ms))
+    }
+    /// Moves forward.
+    pub fn advance_ms(&self, ms: u64) {
+        self.0.fetch_add(ms, Ordering::Relaxed);
+    }
+}
+
+impl Clock for ManualClock {
+    fn now_ms(&self) -> u64 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// The system clock. Not on wasm32, where the client passes its own.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+pub struct SystemClock;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Clock for SystemClock {
+    fn now_ms(&self) -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64)
+    }
+}
+
+/// A keyed-hash stand-in for the ed25519 check, for tests and sandbox
+/// mode. The SpacetimeDB module checks real signatures (FATE-43).
+#[derive(Debug, Default)]
+pub struct TestVerifier {
+    servers: BTreeMap<u32, (ServerRole, u64)>,
+}
+
+impl TestVerifier {
+    /// Registers a server with its role and key.
+    pub fn register(&mut self, server_id: u32, role: ServerRole, key: u64) {
+        self.servers.insert(server_id, (role, key));
+    }
+    /// The signature a registered server produces.
+    pub fn sign(&self, server_id: u32, msg: &[u8]) -> ServerAuth {
+        let key = self.servers.get(&server_id).map_or(0, |s| s.1);
+        ServerAuth {
+            server_id,
+            signature: Self::mac(key, msg).to_vec(),
+        }
+    }
+    fn mac(key: u64, msg: &[u8]) -> [u8; 16] {
+        let mut buf = key.to_le_bytes().to_vec();
+        buf.extend_from_slice(msg);
+        xxh3_128(&buf).to_le_bytes()
+    }
+}
+
+impl ServerVerifier for TestVerifier {
+    fn verify(&self, server_id: u32, role: ServerRole, msg: &[u8], sig: &[u8]) -> bool {
+        self.servers
+            .get(&server_id)
+            .is_some_and(|&(r, key)| r == role && sig == Self::mac(key, msg))
+    }
+}
+
+/// What a store is built from.
+pub struct MemoryConfig {
+    /// The rules (`MetaRules::load`).
+    pub rules: Arc<MetaRules>,
+    /// The content catalog.
+    pub catalog: Arc<Catalog>,
+    /// The loot roller (`fate_game::loot` from FATE-44).
+    pub roller: Arc<dyn LootRoller>,
+    /// Trusted server signatures.
+    pub verifier: Arc<dyn ServerVerifier>,
+    /// The clock.
+    pub clock: Arc<dyn Clock>,
+    /// Seeds every roll and session token.
+    pub seed: u64,
+    /// Accept [`Credential::Sandbox`].
+    pub allow_sandbox: bool,
+}
+
+/// The rows, in ordered maps so iteration is deterministic.
+struct Tables {
+    clock: Arc<dyn Clock>,
+    next_id: u64,
+    accounts: BTreeMap<AccountId, AccountRow>,
+    items: BTreeMap<ItemId, ItemRow>,
+    materials: BTreeMap<(AccountId, MaterialId), u64>,
+    daily: BTreeMap<(AccountId, u32, Rarity), u64>,
+    patterns: BTreeMap<(AccountId, ArchetypeId), PatternRow>,
+    vehicles: BTreeMap<VehicleId, VehicleRow>,
+    pity: BTreeMap<(AccountId, ActivityId), u16>,
+    projects: BTreeMap<(AccountId, ProjectId), Vec<(MaterialId, u64)>>,
+    worlds: BTreeMap<WorldId, WorldRow>,
+    edits: BTreeMap<(WorldId, ChunkCoord), Vec<EditRecord>>,
+    snapshots: BTreeMap<(WorldId, ChunkCoord), SnapshotRef>,
+    tickets: BTreeMap<AccountId, QueueTicket>,
+    requests: BTreeMap<RequestId, StoredRequest>,
+    audit: Vec<AuditRow>,
+    subscribers: BTreeMap<AccountId, Vec<UnboundedSender<InventoryDelta>>>,
+}
+
+struct State {
+    t: Tables,
+    subjects: BTreeMap<String, AccountId>,
+    sessions: BTreeMap<u128, AccountId>,
+}
+
+impl Db for Tables {
+    fn now_ms(&self) -> u64 {
+        self.clock.now_ms()
+    }
+    fn next_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+    fn account(&self, id: AccountId) -> Option<AccountRow> {
+        self.accounts.get(&id).cloned()
+    }
+    fn put_account(&mut self, id: AccountId, row: AccountRow) {
+        self.accounts.insert(id, row);
+    }
+    fn item(&self, id: ItemId) -> Option<ItemRow> {
+        self.items.get(&id).cloned()
+    }
+    fn put_item(&mut self, id: ItemId, row: ItemRow) {
+        self.items.insert(id, row);
+    }
+    fn delete_item(&mut self, id: ItemId) {
+        self.items.remove(&id);
+    }
+    fn items_of(&self, owner: AccountId) -> Vec<(ItemId, ItemRow)> {
+        self.items
+            .iter()
+            .filter(|(_, r)| r.owner == owner)
+            .map(|(k, v)| (*k, v.clone()))
+            .collect()
+    }
+    fn items_on(&self, vehicle: VehicleId) -> Vec<(ItemId, ItemRow)> {
+        self.items
+            .iter()
+            .filter(|(_, r)| r.equipped.is_some_and(|e| e.0 == vehicle))
+            .map(|(k, v)| (*k, v.clone()))
+            .collect()
+    }
+    fn material(&self, owner: AccountId, m: MaterialId) -> u64 {
+        self.materials.get(&(owner, m)).copied().unwrap_or(0)
+    }
+    fn set_material(&mut self, owner: AccountId, m: MaterialId, amount: u64) {
+        if amount == 0 {
+            self.materials.remove(&(owner, m));
+        } else {
+            self.materials.insert((owner, m), amount);
+        }
+    }
+    fn materials_of(&self, owner: AccountId) -> Vec<MaterialStack> {
+        self.materials
+            .range((owner, MaterialId(0))..=(owner, MaterialId(u16::MAX)))
+            .map(|(&(_, material), &amount)| MaterialStack { material, amount })
+            .collect()
+    }
+    fn daily(&self, owner: AccountId, day: u32, tier: Rarity) -> u64 {
+        self.daily.get(&(owner, day, tier)).copied().unwrap_or(0)
+    }
+    fn set_daily(&mut self, owner: AccountId, day: u32, tier: Rarity, amount: u64) {
+        self.daily.insert((owner, day, tier), amount);
+    }
+    fn pattern(&self, owner: AccountId, a: ArchetypeId) -> Option<PatternRow> {
+        self.patterns.get(&(owner, a)).cloned()
+    }
+    fn put_pattern(&mut self, owner: AccountId, a: ArchetypeId, row: PatternRow) {
+        self.patterns.insert((owner, a), row);
+    }
+    fn patterns_of(&self, owner: AccountId) -> Vec<(ArchetypeId, PatternRow)> {
+        self.patterns
+            .range((owner, ArchetypeId(0))..=(owner, ArchetypeId(u32::MAX)))
+            .map(|(&(_, a), p)| (a, p.clone()))
+            .collect()
+    }
+    fn vehicle(&self, id: VehicleId) -> Option<VehicleRow> {
+        self.vehicles.get(&id).cloned()
+    }
+    fn put_vehicle(&mut self, id: VehicleId, row: VehicleRow) {
+        self.vehicles.insert(id, row);
+    }
+    fn vehicles_of(&self, owner: AccountId) -> Vec<(VehicleId, VehicleRow)> {
+        self.vehicles
+            .iter()
+            .filter(|(_, v)| v.owner == owner)
+            .map(|(k, v)| (*k, v.clone()))
+            .collect()
+    }
+    fn pity(&self, owner: AccountId, activity: ActivityId) -> u16 {
+        self.pity.get(&(owner, activity)).copied().unwrap_or(0)
+    }
+    fn set_pity(&mut self, owner: AccountId, activity: ActivityId, runs: u16) {
+        self.pity.insert((owner, activity), runs);
+    }
+    fn project(&self, owner: AccountId, p: ProjectId) -> Vec<(MaterialId, u64)> {
+        self.projects.get(&(owner, p)).cloned().unwrap_or_default()
+    }
+    fn put_project(&mut self, owner: AccountId, p: ProjectId, mats: Vec<(MaterialId, u64)>) {
+        self.projects.insert((owner, p), mats);
+    }
+    fn world(&self, id: WorldId) -> Option<WorldRow> {
+        self.worlds.get(&id).cloned()
+    }
+    fn put_world(&mut self, id: WorldId, row: WorldRow) {
+        self.worlds.insert(id, row);
+    }
+    fn chunks(&self, w: WorldId) -> Vec<ChunkCoord> {
+        let lo = |m: i32| ChunkCoord { x: m, y: m, z: m };
+        let mut out: Vec<ChunkCoord> = self
+            .edits
+            .range((w, lo(i32::MIN))..=(w, lo(i32::MAX)))
+            .filter(|(_, e)| !e.is_empty())
+            .map(|(k, _)| k.1)
+            .chain(
+                self.snapshots
+                    .range((w, lo(i32::MIN))..=(w, lo(i32::MAX)))
+                    .map(|(k, _)| k.1),
+            )
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+    fn chunk_len(&self, w: WorldId, c: ChunkCoord) -> u32 {
+        self.edits.get(&(w, c)).map_or(0, |e| e.len() as u32)
+    }
+    fn append_edits(&mut self, w: WorldId, c: ChunkCoord, _from: u32, edits: &[EditRecord]) {
+        self.edits
+            .entry((w, c))
+            .or_default()
+            .extend_from_slice(edits);
+    }
+    fn edits_from(&self, w: WorldId, c: ChunkCoord, from: u32) -> Vec<(u32, EditRecord)> {
+        self.edits.get(&(w, c)).map_or(vec![], |e| {
+            e.iter()
+                .enumerate()
+                .skip(from as usize)
+                .map(|(i, op)| (i as u32, *op))
+                .collect()
+        })
+    }
+    fn snapshot(&self, w: WorldId, c: ChunkCoord) -> Option<SnapshotRef> {
+        self.snapshots.get(&(w, c)).cloned()
+    }
+    fn put_snapshot(&mut self, w: WorldId, c: ChunkCoord, s: SnapshotRef) {
+        self.snapshots.insert((w, c), s);
+    }
+    fn ticket(&self, owner: AccountId) -> Option<QueueTicket> {
+        self.tickets.get(&owner).copied()
+    }
+    fn set_ticket(&mut self, owner: AccountId, t: Option<QueueTicket>) {
+        match t {
+            Some(t) => self.tickets.insert(owner, t),
+            None => self.tickets.remove(&owner),
+        };
+    }
+    fn request(&self, req: RequestId) -> Option<StoredRequest> {
+        self.requests.get(&req).cloned()
+    }
+    fn put_request(&mut self, req: RequestId, r: StoredRequest) {
+        self.requests.insert(req, r);
+    }
+    fn audit(&mut self, mut row: AuditRow) {
+        row.id = self.audit.len() as u64 + 1;
+        self.audit.push(row);
+    }
+    fn delta(&mut self, owner: AccountId, d: InventoryDelta) {
+        if let Some(subs) = self.subscribers.get_mut(&owner) {
+            subs.retain(|s| s.unbounded_send(d.clone()).is_ok());
+        }
+    }
+}
+
+/// The in-memory store.
+pub struct MemoryStore {
+    engine: Engine,
+    seed: u64,
+    allow_sandbox: bool,
+    state: Mutex<State>,
+}
+
+type R<T> = Result<T, MetaError>;
+
+impl MemoryStore {
+    /// Builds a store.
+    pub fn new(cfg: MemoryConfig) -> Self {
+        let t = Tables {
+            clock: cfg.clock,
+            next_id: 1,
+            accounts: BTreeMap::new(),
+            items: BTreeMap::new(),
+            materials: BTreeMap::new(),
+            daily: BTreeMap::new(),
+            patterns: BTreeMap::new(),
+            vehicles: BTreeMap::new(),
+            pity: BTreeMap::new(),
+            projects: BTreeMap::new(),
+            worlds: BTreeMap::new(),
+            edits: BTreeMap::new(),
+            snapshots: BTreeMap::new(),
+            tickets: BTreeMap::new(),
+            requests: BTreeMap::new(),
+            audit: vec![],
+            subscribers: BTreeMap::new(),
+        };
+        Self {
+            engine: Engine {
+                rules: cfg.rules,
+                catalog: cfg.catalog,
+                roller: cfg.roller,
+                verifier: cfg.verifier,
+                seed: cfg.seed,
+            },
+            seed: cfg.seed,
+            allow_sandbox: cfg.allow_sandbox,
+            state: Mutex::new(State {
+                t,
+                subjects: BTreeMap::new(),
+                sessions: BTreeMap::new(),
+            }),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // Calls validate before they write, so a panic mid-call leaves no
+        // half-applied change behind.
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Every audit row, oldest first (FATE-48's admin tools read these).
+    pub fn audit_log(&self) -> Vec<AuditRow> {
+        self.lock().t.audit.clone()
+    }
+
+    /// Checks 07a §6's dupe-scan invariants: every item has exactly one
+    /// creating row and no destroying row, every material stack equals the
+    /// sum of its deltas, and no `(request_id, seq)` repeats.
+    pub fn check_invariants(&self) -> Result<(), String> {
+        let st = self.lock();
+        fate_meta::audit::check_invariants(
+            &st.t.audit,
+            st.t.items.keys().copied(),
+            st.t.materials.iter().map(|(k, v)| (*k, *v)),
+        )
+    }
+}
+
+impl State {
+    fn session(&self, s: &Session) -> R<AccountId> {
+        match self.sessions.get(&s.token) {
+            Some(&a) if a == s.account => Ok(a),
+            _ => Err(MetaError::Unauthorized),
+        }
+    }
+}
+
+fn actor<'a>(st: &State, w: &'a WorldAuth) -> R<Actor<'a>> {
+    Ok(match w {
+        WorldAuth::Member(s) => Actor::Player(st.session(s)?),
+        WorldAuth::Server(a) => Actor::Server(a),
+    })
+}
+
+#[async_trait]
+impl MetaStore for MemoryStore {
+    async fn sign_in(&self, cred: Credential) -> R<Session> {
+        let mut st = self.lock();
+        let st = &mut *st;
+        let e = &self.engine;
+        let acc = match cred {
+            Credential::Sandbox { display_name } => {
+                if !self.allow_sandbox {
+                    return Err(MetaError::Unauthorized);
+                }
+                e.create_account(&mut st.t, display_name, true)?
+            }
+            Credential::Dev {
+                subject,
+                display_name,
+            } => {
+                let key = format!("dev:{subject}");
+                match st.subjects.get(&key) {
+                    Some(&a) => a,
+                    None => {
+                        let a = e.create_account(&mut st.t, display_name, false)?;
+                        st.subjects.insert(key, a);
+                        a
+                    }
+                }
+            }
+            Credential::Token(tok) => {
+                let key = format!("token:{tok}");
+                match st.subjects.get(&key) {
+                    Some(&a) => a,
+                    None => {
+                        let a = e.create_account(&mut st.t, "Player".into(), false)?;
+                        st.subjects.insert(key, a);
+                        a
+                    }
+                }
+            }
+        };
+        let n = st.t.next_id();
+        let mut b = self.seed.to_le_bytes().to_vec();
+        b.extend_from_slice(&[2u64, acc, n].map(u64::to_le_bytes).concat());
+        let token = xxh3_128(&[xxh3_64(&b).to_le_bytes(), n.to_le_bytes()].concat());
+        st.sessions.insert(token, acc);
+        Ok(Session {
+            account: acc,
+            token,
+        })
+    }
+
+    async fn account(&self, s: &Session) -> R<AccountView> {
+        let st = self.lock();
+        self.engine.account(&st.t, st.session(s)?)
+    }
+
+    async fn inventory(&self, s: &Session) -> R<Inventory> {
+        let st = self.lock();
+        Ok(self.engine.inventory(&st.t, st.session(s)?))
+    }
+
+    fn subscribe_inventory(&self, s: &Session) -> R<BoxStream<'static, InventoryDelta>> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        let (tx, rx) = unbounded();
+        st.t.subscribers.entry(acc).or_default().push(tx);
+        Ok(Box::pin(rx))
+    }
+
+    async fn equip(
+        &self,
+        req: RequestId,
+        s: &Session,
+        vehicle: VehicleId,
+        slot: MountSlot,
+        item: ItemId,
+    ) -> R<()> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.equip(&mut st.t, req, acc, vehicle, slot, item)
+    }
+
+    async fn unequip(
+        &self,
+        req: RequestId,
+        s: &Session,
+        vehicle: VehicleId,
+        slot: MountSlot,
+    ) -> R<Option<ItemId>> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.unequip(&mut st.t, req, acc, vehicle, slot)
+    }
+
+    async fn select_perk(
+        &self,
+        req: RequestId,
+        s: &Session,
+        item: ItemId,
+        column: u8,
+        option: u8,
+    ) -> R<()> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine
+            .select_perk(&mut st.t, req, acc, item, column, option)
+    }
+
+    async fn claim_solo_rewards(&self, s: &Session, claim: SoloRewardClaim) -> R<GrantReceipt> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.claim_solo_rewards(&mut st.t, acc, claim)
+    }
+
+    async fn grant_loot(
+        &self,
+        auth: &ServerAuth,
+        report: MatchResultReport,
+    ) -> R<Vec<GrantReceipt>> {
+        self.engine.grant_loot(&mut self.lock().t, auth, report)
+    }
+
+    async fn craft(&self, s: &Session, req: CraftRequest) -> R<ItemId> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.craft(&mut st.t, acc, req)
+    }
+
+    async fn dismantle(&self, req: RequestId, s: &Session, item: ItemId) -> R<DismantleReceipt> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.dismantle(&mut st.t, req, acc, item)
+    }
+
+    async fn tune(&self, req: RequestId, s: &Session, item: ItemId, stat: StatId) -> R<u8> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.tune(&mut st.t, req, acc, item, stat)
+    }
+
+    async fn repair(&self, req: RequestId, s: &Session, item: ItemId) -> R<u16> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.repair(&mut st.t, req, acc, item)
+    }
+
+    async fn garage(&self, s: &Session) -> R<Vec<VehicleView>> {
+        let st = self.lock();
+        Ok(self.engine.garage(&st.t, st.session(s)?))
+    }
+
+    async fn rename_vehicle(
+        &self,
+        req: RequestId,
+        s: &Session,
+        vehicle: VehicleId,
+        name: String,
+    ) -> R<()> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine
+            .rename_vehicle(&mut st.t, req, acc, vehicle, name)
+    }
+
+    async fn record_wreck(
+        &self,
+        req: RequestId,
+        auth: &WreckAuthority,
+        vehicle: VehicleId,
+        damage: Vec<(ItemId, u16)>,
+    ) -> R<()> {
+        let mut st = self.lock();
+        let by = match auth {
+            WreckAuthority::Solo(s) => Actor::Player(st.session(s)?),
+            WreckAuthority::Server(a) => Actor::Server(a),
+        };
+        self.engine
+            .record_wreck(&mut st.t, req, by, vehicle, damage)
+    }
+
+    async fn break_down(
+        &self,
+        req: RequestId,
+        s: &Session,
+        vehicle: VehicleId,
+    ) -> R<BreakdownReceipt> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.break_down(&mut st.t, req, acc, vehicle)
+    }
+
+    async fn contribute(
+        &self,
+        req: RequestId,
+        s: &Session,
+        project: ProjectId,
+        mats: Vec<(MaterialId, u32)>,
+    ) -> R<ProjectProgress> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.contribute(&mut st.t, req, acc, project, mats)
+    }
+
+    async fn create_world(
+        &self,
+        req: RequestId,
+        s: &Session,
+        seed: u64,
+        settings: WorldSettings,
+    ) -> R<WorldId> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine
+            .create_world(&mut st.t, req, acc, seed, settings)
+    }
+
+    async fn world(&self, auth: &WorldAuth, world: WorldId) -> R<WorldView> {
+        let st = self.lock();
+        self.engine.world(&st.t, actor(&st, auth)?, world)
+    }
+
+    async fn chunks(&self, auth: &WorldAuth, world: WorldId) -> R<Vec<ChunkCoord>> {
+        let st = self.lock();
+        self.engine.chunks(&st.t, actor(&st, auth)?, world)
+    }
+
+    async fn append_edits(
+        &self,
+        req: RequestId,
+        auth: &WorldAuth,
+        world: WorldId,
+        chunk: ChunkCoord,
+        from_seq: u32,
+        edits: Vec<EditRecord>,
+    ) -> R<u32> {
+        let mut st = self.lock();
+        let by = actor(&st, auth)?;
+        self.engine
+            .append_edits(&mut st.t, req, by, world, chunk, from_seq, edits)
+    }
+
+    async fn edits_since(
+        &self,
+        auth: &WorldAuth,
+        world: WorldId,
+        chunk: ChunkCoord,
+        seq: u32,
+    ) -> R<ChunkEdits> {
+        let st = self.lock();
+        self.engine
+            .edits_since(&st.t, actor(&st, auth)?, world, chunk, seq)
+    }
+
+    async fn put_snapshot(
+        &self,
+        req: RequestId,
+        auth: &WorldAuth,
+        world: WorldId,
+        chunk: ChunkCoord,
+        upto_seq: u32,
+        object_key: String,
+    ) -> R<()> {
+        let mut st = self.lock();
+        let by = actor(&st, auth)?;
+        self.engine
+            .put_snapshot(&mut st.t, req, by, world, chunk, upto_seq, object_key)
+    }
+
+    async fn enqueue(
+        &self,
+        req: RequestId,
+        s: &Session,
+        activity: ActivityId,
+        vehicle: VehicleId,
+    ) -> R<QueueTicket> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.enqueue(&mut st.t, req, acc, activity, vehicle)
+    }
+
+    async fn dequeue(&self, req: RequestId, s: &Session) -> R<()> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.dequeue(&mut st.t, req, acc)
+    }
+}

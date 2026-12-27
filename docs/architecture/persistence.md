@@ -2,7 +2,7 @@
 
 Everything persistent in Fate (accounts, items, perk rolls, materials, world
 edit logs and, in Phase 3, matchmaking) goes through the `fate-meta` trait
-(FATE-42; spec 07a §1). The SpacetimeDB module and its adapter (FATE-43; 07a
+([meta](meta.md), FATE-42; spec 07a §1). The SpacetimeDB module and its adapter (FATE-43; 07a
 §2) implement that trait.
 
 **Hosting.** The data runs on SpacetimeDB Maincloud (Pro plan), as three

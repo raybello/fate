@@ -25,6 +25,7 @@ fate-core.workspace = true
 fate-world.workspace = true
 fate-game.workspace = true
 fate-net.workspace = true
+fate-meta.workspace = true
 serde.workspace = true
 ron.workspace = true
 thiserror.workspace = true

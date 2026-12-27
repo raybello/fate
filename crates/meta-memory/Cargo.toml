@@ -1,0 +1,22 @@
+[package]
+name = "fate-meta-memory"
+description = "In-memory, deterministic MetaStore for tests, sandbox mode and the balance simulator."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fate-meta.workspace = true
+async-trait.workspace = true
+futures-channel.workspace = true
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+fate-meta = { workspace = true, features = ["conformance"] }
+pollster.workspace = true
