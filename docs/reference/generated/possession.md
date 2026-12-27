@@ -12,6 +12,7 @@
 | Possessable | Kind | Verbs | Control | Cooldown | Effects |
 | --- | --- | --- | --- | --- | --- |
 | `possess.crane` | Vehicle | Drive | permanent | — | none (a tool) |
+| `possess.excavator` | Machine | Drive, Boom, Slew, Dig | permanent | — | yes |
 | `possess.forklift` | Machine | Drive, Lift, Lower | permanent | — | yes |
 | `possess.pump` | Machine | PumpOn, PumpOff | 20 s | 30 s | yes |
 | `possess.turret` | Machine | Rotate | 20 s | 30 s | yes |

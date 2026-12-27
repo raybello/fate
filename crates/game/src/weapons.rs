@@ -1183,6 +1183,7 @@ pub fn fly_projectiles(
         groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
         exclude_body: None,
         exclude_sensors: true,
+        exclude_fixed: false,
     };
     let mut keep = Vec::with_capacity(projectiles.0.len());
     let mut crossed: Vec<(f32, f32, usize)> = Vec::new();

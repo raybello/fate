@@ -228,6 +228,7 @@ fn ground_below(world: &RapierWorld, at: Vec3, probe: f32) -> bool {
                 groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
                 exclude_body: None,
                 exclude_sensors: true,
+                exclude_fixed: false,
             },
         )
         .is_some()
@@ -435,6 +436,7 @@ fn to_chassis(world: &mut World, i: usize, rules: &LodRules) {
                             groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
                             exclude_body: Some(a.root),
                             exclude_sensors: true,
+                            exclude_fixed: false,
                         },
                     )
                     .map_or(rules.ray_lift_m + wr.radius, |h| h.toi);
@@ -645,6 +647,7 @@ pub fn chassis_forces(
         groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
         exclude_body: None,
         exclude_sensors: true,
+        exclude_fixed: false,
     };
     for v in vehicles.0.iter_mut().filter(|v| v.lod_tier == 2) {
         let Some((_, _, rest)) = state.by_vehicle.get_mut(&v.entity) else {

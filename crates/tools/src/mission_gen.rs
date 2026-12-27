@@ -48,6 +48,7 @@ pub fn objective_kind(k: &ObjectiveKind) -> String {
         ObjectiveKind::Possess(p) => format!("Possess(`{p}`)"),
         ObjectiveKind::Load(t) => format!("Load(`{t}`)"),
         ObjectiveKind::Deliver(t, a) => format!("Deliver(`{t}`, `{a}`)"),
+        ObjectiveKind::DigChannel(c) => format!("DigChannel(`{c}`)"),
     }
 }
 

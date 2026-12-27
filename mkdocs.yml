@@ -120,6 +120,7 @@ nav:
       - Garage and vehicle selection: design/garage.md
       - Settlements: design/settlements.md
       - "Light weapons: machine guns": design/weapons.md
+      - The excavator and channels: design/excavator.md
       - Risks: design/risks.md
       - Decision log: design/decisions.md
   - Architecture:

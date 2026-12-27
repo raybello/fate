@@ -636,6 +636,9 @@ impl RapierWorld {
         if f.exclude_sensors {
             q = q.exclude_sensors();
         }
+        if f.exclude_fixed {
+            q.flags |= rapier3d::pipeline::QueryFilterFlags::EXCLUDE_FIXED;
+        }
         if let Some(b) = f.exclude_body {
             q = q.exclude_rigid_body(self.body(b).rb);
         }

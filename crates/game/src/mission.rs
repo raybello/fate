@@ -178,6 +178,8 @@ pub enum ObjectiveKind {
     Load(String),
     /// Bring a tagged item, in the bed, into an area.
     Deliver(String, String),
+    /// Dig a channel (`channels`) until `done_frac` of it is dug (FATE-52).
+    DigChannel(String),
 }
 
 /// One objective.
@@ -298,6 +300,9 @@ pub struct MissionDef {
     pub areas: Vec<AreaDef>,
     /// The beats, in order.
     pub beats: Vec<BeatDef>,
+    /// Channels to dig (FATE-52; `DigChannel`).
+    #[serde(default)]
+    pub channels: Vec<crate::channel::ChannelDef>,
 }
 
 impl MissionDef {
@@ -316,6 +321,9 @@ impl MissionDef {
             }
         };
         area(&m.start.area)?;
+        for c in &m.channels {
+            c.check().map_err(|e| format!("{}: {e}", m.id))?;
+        }
         crate::content::vehicle(&m.start.vehicle).map_err(|e| format!("{}: {e}", m.id))?;
         for a in &m.areas {
             if let Facing::Toward(t) = &a.facing {
@@ -366,6 +374,9 @@ impl MissionDef {
                     }
                     ObjectiveKind::Load(t) if !tags.contains(t) => {
                         return Err(format!("{}: tag {t:?} is not spawned before", m.id));
+                    }
+                    ObjectiveKind::DigChannel(c) if !m.channels.iter().any(|x| &x.id == c) => {
+                        return Err(format!("{}: unknown channel {c:?}", m.id));
                     }
                     ObjectiveKind::Deliver(t, a) => {
                         area(a)?;
@@ -423,6 +434,39 @@ pub struct Anchors {
 
 fn abs(p: WorldPos) -> Vec3 {
     p.chunk.as_vec3() * fate_core::CHUNK_SIZE + p.local
+}
+
+/// Places every channel of `def` off `anchors`, each sample on the
+/// untouched ground (FATE-52).
+pub fn resolve_channels(
+    def: &MissionDef,
+    anchors: &Anchors,
+) -> BTreeMap<String, crate::channel::Channel> {
+    let fwd = Vec3::new(anchors.road.x, 0.0, anchors.road.y);
+    let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+    def.channels
+        .iter()
+        .map(|c| {
+            let base = abs(match c.anchor {
+                Anchor::Spawn => anchors.spawn,
+                Anchor::GasStation => anchors.gas_station,
+                Anchor::Ford => anchors.ford,
+                Anchor::Settlement => anchors.settlement,
+            });
+            let points: Vec<(f32, f32)> = c
+                .points
+                .iter()
+                .map(|o| {
+                    let p = base + right * o.0 + fwd * o.1;
+                    (p.x, p.z)
+                })
+                .collect();
+            (
+                c.id.clone(),
+                crate::channel::Channel::along(&points, &*anchors.ground, c.depth_m, c.done_frac),
+            )
+        })
+        .collect()
 }
 
 /// Places every area of `def` off `anchors`.
@@ -613,6 +657,8 @@ pub struct MissionRun {
     pub def: &'static MissionDef,
     /// Its areas, placed.
     pub areas: BTreeMap<String, Area>,
+    /// Its channels, placed (FATE-52).
+    pub channels: BTreeMap<String, crate::channel::Channel>,
     /// The current beat.
     pub beat: usize,
     /// The beat's start events have fired.
@@ -699,6 +745,7 @@ pub fn install(app: &mut App, def: &'static MissionDef, anchors: &Anchors) {
     app.world.insert_resource(MissionRun {
         def,
         areas: resolve_areas(def, anchors),
+        channels: resolve_channels(def, anchors),
         beat: 0,
         beat_started: false,
         objective: 0,
@@ -1585,6 +1632,9 @@ fn objective_met(world: &mut World, run: &mut MissionRun, o: &ObjectiveDef) -> b
                 || run.tags.get(id).is_some_and(|t| t.entity == p.host)
         }),
         ObjectiveKind::Load(tag) => load_met(world, run, tag),
+        ObjectiveKind::DigChannel(id) => world
+            .get_resource::<crate::terrain::Terrain>()
+            .is_some_and(|t| run.channels[id].done(&t.world)),
         ObjectiveKind::Deliver(tag, area) => {
             let Some(item) = run.tags.get(tag).and_then(|t| t.item.clone()) else {
                 return true;
@@ -2087,6 +2137,16 @@ pub fn hud(world: &World, alpha: f32) -> Option<MissionHud> {
         }
         ObjectiveKind::ReachArea(a) => waypoint = Some(run.areas[a].local(&origin)),
         ObjectiveKind::Deliver(_, a) => waypoint = Some(run.areas[a].local(&origin)),
+        ObjectiveKind::DigChannel(id) => {
+            if let Some(t) = world.get_resource::<crate::terrain::Terrain>() {
+                let c = &run.channels[id];
+                let pct = 100.0 * c.progress(&t.world);
+                line = format!("{line} ({pct:.0} / {:.0} %)", 100.0 * c.done_frac);
+                if let Some(p) = c.next_undug(&t.world, &origin) {
+                    waypoint = Some(p);
+                }
+            }
+        }
         ObjectiveKind::Craft(r) => {
             if let (Some(r), Some(inv)) = (craft::recipe(r), world.get_resource::<Inventory>()) {
                 let queued = world.get_resource::<CraftQueue>().and_then(|q| {

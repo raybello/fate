@@ -632,6 +632,7 @@ pub fn ground_y<W: PhysicsWorld + ?Sized>(world: &W, p: Vec3) -> Option<f32> {
                 groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
                 exclude_body: None,
                 exclude_sensors: true,
+                exclude_fixed: false,
             },
         )
         .map(|h| h.point.y)
@@ -653,6 +654,7 @@ fn blocked<W: PhysicsWorld + ?Sized>(world: &W, a: Vec3, b: Vec3) -> bool {
                 groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
                 exclude_body: None,
                 exclude_sensors: true,
+                exclude_fixed: false,
             },
         )
         .is_some()
@@ -680,6 +682,7 @@ fn touching<W: PhysicsWorld + ?Sized>(
             groups: CollisionGroups::new(groups::ALL, groups::VEHICLE),
             exclude_body: None,
             exclude_sensors: true,
+            exclude_fixed: false,
         },
     )?;
     bodies.contains(&hit.body).then_some(hit.point)

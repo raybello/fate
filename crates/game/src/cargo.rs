@@ -522,6 +522,7 @@ fn free_spot(
         groups: CollisionGroups::new(groups::CARGO, groups::VEHICLE | groups::CARGO),
         exclude_body: None,
         exclude_sensors: true,
+        exclude_fixed: false,
     };
     let mut best: Option<(f32, Vec3)> = None;
     let nx = ((2.0 * (h.x - he.x)) / 0.2).floor().max(0.0) as i32;

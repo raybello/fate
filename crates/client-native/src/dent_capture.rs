@@ -333,6 +333,7 @@ pub fn camera(out: &Path) -> Result<()> {
         groups: fate_sim::CollisionGroups::new(fate_sim::groups::ALL, fate_sim::groups::TERRAIN),
         exclude_body: Some(root),
         exclude_sensors: true,
+        exclude_fixed: false,
     };
     // A spot and heading near the start where the chase camera's boom
     // (9 m back, 3 m right, 3.5 m up) runs into the town: the first of a

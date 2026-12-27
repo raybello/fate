@@ -50,6 +50,10 @@ pub const POSSESSABLE_FILES: &[(&str, &str)] = &[
         include_str!("../../../data/possessables/crane.ron"),
     ),
     (
+        "data/possessables/excavator.ron",
+        include_str!("../../../data/possessables/excavator.ron"),
+    ),
+    (
         "data/possessables/forklift.ron",
         include_str!("../../../data/possessables/forklift.ron"),
     ),
@@ -97,6 +101,12 @@ pub enum Verb {
     PumpOff,
     /// Turn the turret.
     Rotate,
+    /// Raise and lower the excavator's boom (verbs 1 and 2; FATE-52).
+    Boom,
+    /// Slew the excavator's house (verbs 3 and 4; FATE-52).
+    Slew,
+    /// Hold Interact for a dig stroke (FATE-52).
+    Dig,
 }
 
 /// One `data/possessables/*.ron` file.
@@ -535,6 +545,7 @@ pub fn best_target(
             groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
             exclude_body: None,
             exclude_sensors: true,
+            exclude_fixed: false,
         };
         if let Some(hit) = world.raycast(eye, aim / len, len, filter)
             && hit.body != body
