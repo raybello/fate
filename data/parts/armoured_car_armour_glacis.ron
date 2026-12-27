@@ -1,0 +1,14 @@
+// Armoured car armour glacis (FATE-109).
+(
+    version: 1,
+    id: "armoured_car.armour_glacis",
+    kind: Panel,
+    mesh: "assets/vehicles/armoured_car/armoured_car.glb#armour_glacis",
+    hulls: ["COL_armour_glacis"],
+    mass: 220.0,
+    inertia_scale: 1.0,
+    health: 3840.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

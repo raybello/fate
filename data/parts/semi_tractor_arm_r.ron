@@ -1,0 +1,15 @@
+// Semi tractor trailing arm, axle r: 0.70 m from pivot to hub (FATE-109).
+(
+    version: 1,
+    id: "arm.semi_tractor_r",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 108.0,
+    inertia_scale: 4.0,
+    health: 4266.666667,
+    anchors: [
+        (name: "ANCHOR_hub_{s}", joint: Some((kind: Fixed)), pos: (0.0, 0.0, 0.35)),
+    ],
+    attach: (0.0, 0.0, -0.35),
+    perk_slots: 0,
+)

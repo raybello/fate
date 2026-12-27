@@ -90,6 +90,11 @@ pub struct BodyDesc {
     pub extra_solver_iterations: u32,
     /// Opaque game data, for example an entity id.
     pub user: u64,
+    /// Centre of mass, body-local, m (FATE-109). `None` puts it at the
+    /// colliders' centroid. The inertia keeps its colliders' shape. Jolt
+    /// ignores it.
+    #[serde(default)]
+    pub com: Option<Vec3>,
 }
 
 impl Default for BodyDesc {
@@ -105,6 +110,7 @@ impl Default for BodyDesc {
             ccd: false,
             extra_solver_iterations: 0,
             user: 0,
+            com: None,
         }
     }
 }

@@ -1,0 +1,15 @@
+// Semi tractor tyre, axle m, dual (FATE-109).
+(
+    version: 1,
+    id: "tire.semi_tractor_m",
+    kind: Tire,
+    mesh: "prim:wheel",
+    mass: 180.0,
+    inertia_scale: 4.0,
+    health: 3200.0,
+    anchors: [
+    ],
+    stats: Tire((asphalt_grip: 70, offroad_traction: 40, durability: 60, radius_m: 0.4588, width_m: 0.593,
+        surfaces: { Asphalt: (mu_peak: 1.0, mu_slide: 0.85, cs: 211896.0, ca: 190706.0), Dirt: (mu_peak: 0.6, mu_slide: 0.51, cs: 148327.0, ca: 133494.0), Sand: (mu_peak: 0.42, mu_slide: 0.357, cs: 84758.0, ca: 76283.0), Mud: (mu_peak: 0.32, mu_slide: 0.272, cs: 74164.0, ca: 66747.0), Rock: (mu_peak: 0.85, mu_slide: 0.722, cs: 190706.0, ca: 171636.0) }, nominal_load_n: Some(8829.0))),
+    perk_slots: 0,
+)

@@ -1,0 +1,15 @@
+// Box truck trailing arm, axle r: 0.65 m from pivot to hub (FATE-109).
+(
+    version: 1,
+    id: "arm.box_truck_r",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 101.0,
+    inertia_scale: 4.0,
+    health: 4000.0,
+    anchors: [
+        (name: "ANCHOR_hub_{s}", joint: Some((kind: Fixed)), pos: (0.0, 0.0, 0.325)),
+    ],
+    attach: (0.0, 0.0, -0.325),
+    perk_slots: 0,
+)

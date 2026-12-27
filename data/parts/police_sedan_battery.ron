@@ -1,0 +1,14 @@
+// Power cell of the police sedan (FATE-109).
+(
+    version: 1,
+    id: "battery.police_sedan",
+    kind: Battery,
+    mesh: "prim:box(0.15,0.12,0.2)",
+    mass: 25.0,
+    inertia_scale: 1.0,
+    health: 453.333333,
+    anchors: [
+    ],
+    stats: Battery((capacity_kwh: 21.6, limp_power_frac: 0.35)),
+    perk_slots: 0,
+)

@@ -1,0 +1,66 @@
+// The police sedan (FATE-109, FATE-108 model): every number is a tunable class value
+// from tools' gen_fleet (mass 1700 kg, about 200 kW).
+(
+    version: 1,
+    id: "vehicle.police_sedan",
+    class: Car,
+    model: Some("assets/vehicles/police_sedan/police_sedan.glb"),
+    frame: "frame.police_sedan",
+    mounts: [
+        (anchor: "ANCHOR_hood", part: "police_sedan.panel_hood"),
+        (anchor: "ANCHOR_roof", part: "police_sedan.panel_roof"),
+        (anchor: "ANCHOR_trunk", part: "police_sedan.panel_trunk"),
+        (anchor: "ANCHOR_door_fl", part: "police_sedan.panel_door_fl"),
+        (anchor: "ANCHOR_door_fr", part: "police_sedan.panel_door_fr"),
+        (anchor: "ANCHOR_door_rl", part: "police_sedan.panel_door_rl"),
+        (anchor: "ANCHOR_door_rr", part: "police_sedan.panel_door_rr"),
+        (anchor: "ANCHOR_fender_fl", part: "police_sedan.panel_fender_fl"),
+        (anchor: "ANCHOR_fender_fr", part: "police_sedan.panel_fender_fr"),
+        (anchor: "ANCHOR_engine", part: "engine.police_sedan"),
+        (anchor: "ANCHOR_trans", part: "trans.police_sedan"),
+        (anchor: "ANCHOR_battery", part: "battery.police_sedan"),
+        (anchor: "ANCHOR_chip", part: "chip.core"),
+        (anchor: "ANCHOR_susp_fl", part: "arm.police_sedan_f", suffix: "fl", mirror: true),
+        (anchor: "ANCHOR_steer_fl", part: "hub.police_sedan", suffix: "fl", mirror: true, node: Some("hub_fl")),
+        (anchor: "ANCHOR_wheel_fl", part: "tire.police_sedan_f", suffix: "fl", node: Some("wheel_fl")),
+        (anchor: "ANCHOR_susp_fr", part: "arm.police_sedan_f", suffix: "fr"),
+        (anchor: "ANCHOR_steer_fr", part: "hub.police_sedan", suffix: "fr", node: Some("hub_fr")),
+        (anchor: "ANCHOR_wheel_fr", part: "tire.police_sedan_f", suffix: "fr", node: Some("wheel_fr")),
+        (anchor: "ANCHOR_susp_rl", part: "arm.police_sedan_r", suffix: "rl", mirror: true),
+        (anchor: "ANCHOR_hub_rl", part: "hub.police_sedan", suffix: "rl", mirror: true, node: Some("hub_rl")),
+        (anchor: "ANCHOR_wheel_rl", part: "tire.police_sedan_r", suffix: "rl", node: Some("wheel_rl")),
+        (anchor: "ANCHOR_susp_rr", part: "arm.police_sedan_r", suffix: "rr"),
+        (anchor: "ANCHOR_hub_rr", part: "hub.police_sedan", suffix: "rr", node: Some("hub_rr")),
+        (anchor: "ANCHOR_wheel_rr", part: "tire.police_sedan_r", suffix: "rr", node: Some("wheel_rr")),
+    ],
+    // Spring links; rest lengths include the ride preload (FATE-107).
+    links: [
+        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.5278, stiffness: 33800.0, damping: 2610.0))),
+        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.5276, stiffness: 33800.0, damping: 2610.0))),
+        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.5156, stiffness: 33800.0, damping: 2440.0))),
+        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.5155, stiffness: 33800.0, damping: 2440.0))),
+    ],
+    anti_roll: [
+        (left: "ANCHOR_susp_fl", right: "ANCHOR_susp_fr", stiffness_nm_rad: 3400.0),
+    ],
+    controller: Some((
+        steering: (max_rad: 0.6, rate_rad_s: 2.5, min_rad: 0.2, min_at_mps: 33.333, gain: 12.0, integral_gain: 40.0, max_torque_nm: 3400.0, caster_trail_m: 0.119, centred_torque_nm: 170.0,
+            ackermann_pct: 100.0, bump_steer_rad_per_m: 0.02, damper_nms_rad: 230.0, trim_rad: -2e-05),
+        brakes: (brake_torque_nm: 1880.0, handbrake_torque_nm: 3010.0),
+    )),
+    impact_break: Some((min_impulse_ns: 3400.0, radius_m: 1.6)),
+    drivetrain: Some((front_diff: "diff.open", rear_diff: "diff.open", centre_diff: "diff.open", driven: ["r"], reaction: Chassis)),
+    aero: Some((cd_a_m2: 0.72, rolling: 0.012, air_density: 1.2)),
+    impact_boost: Some((contact_impulse_ns: 1700.0, delta_v_mps: 3.0, iterations: 2, ticks: 30,
+        lookahead_s: 0.3, min_speed_mps: 8.0, probe_half_extents: (1.0, 0.6, 2.65))),
+    alignment: Some((front: (toe_deg: 0.1, camber_deg: -0.5), rear: (toe_deg: 0.15, camber_deg: 0.0), caster_deg: 8.0, kpi_deg: 6.0)),
+    suspension: Some((
+        front: (progressive_per_m: 1.0, bump_low_ns_m: 3910.0, bump_high_ns_m: 1900.0, rebound_low_ns_m: 6150.0, rebound_high_ns_m: 3360.0, knee_mps: 0.15, bump_stop_at_m: 0.243, bump_stop_n_m2: 28333333.333333, droop_at_m: 0.037, droop_stop_n_m2: 28333333.333333),
+        rear: (progressive_per_m: 1.0, bump_low_ns_m: 3670.0, bump_high_ns_m: 1780.0, rebound_low_ns_m: 5760.0, rebound_high_ns_m: 3140.0, knee_mps: 0.15, bump_stop_at_m: 0.231, bump_stop_n_m2: 28333333.333333, droop_at_m: 0.049, droop_stop_n_m2: 28333333.333333),
+    )),
+    // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class
+    // centre-of-mass height and front weight share (tunable).
+    frame_com: Some((0.0004, 0.5161, 0.3056)),
+    // Class band the tests check (tunable): 0-100 km/h time and top speed.
+    targets: Some((accel_to_kmh: 100.0, accel_s: (8.0, 11.5), top_kmh: (190.0, 235.0))),
+)

@@ -92,6 +92,25 @@ pub struct WheelRef {
     pub joint: JointHandle,
     /// Rolling radius, m.
     pub radius: f32,
+    /// Axle letter from the mount suffix: `f`, `m` or `r` (FATE-109).
+    pub axle: char,
+    /// On the left side.
+    pub left: bool,
+}
+
+/// Whether a mount suffix names a wheel corner: an axle letter (`f`, `m`,
+/// `r`) then a side (`l`, `r`), for example `fl` or `mr` (FATE-109).
+pub fn is_corner(suffix: &str) -> bool {
+    let b = suffix.as_bytes();
+    b.len() == 2 && matches!(b[0], b'f' | b'm' | b'r') && matches!(b[1], b'l' | b'r')
+}
+
+fn axle_rank(axle: char) -> u8 {
+    match axle {
+        'f' => 0,
+        'm' => 1,
+        _ => 2,
+    }
 }
 
 /// An assembled vehicle (spec 06b §1).
@@ -105,8 +124,9 @@ pub struct VehicleAssembly {
     pub parts: Vec<AssembledPart>,
     /// Mount joints and links, in creation order.
     pub joints: Vec<AssembledJoint>,
-    /// Wheels: front-left, front-right, rear-left, rear-right.
-    pub wheels: [WheelRef; 4],
+    /// Wheels by axle, front to back, then left before right: `fl, fr, rl,
+    /// rr` on a two-axle vehicle (FATE-109: any number of axles).
+    pub wheels: Vec<WheelRef>,
     /// Largest mass ratio across any joint.
     pub max_mass_ratio: f32,
     /// The part that carries cargo, when the vehicle has a cargo area (FATE-32).
@@ -391,6 +411,12 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
             Vec::new()
         };
         let world_pose = iso_mul(&self.at, &pose_vs);
+        // The frame's centre of mass, when the vehicle sets it (FATE-109).
+        let com = self
+            .def
+            .frame_com
+            .filter(|_| self.parts.is_empty())
+            .map(|(x, y, z)| pose_vs.rot.inverse() * (Vec3::new(x, y, z) - pose_vs.pos));
         let body = self.world.add_body(&BodyDesc {
             pos: world_pose.pos,
             rot: world_pose.rot,
@@ -398,6 +424,7 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
             inertia_scale: def.inertia_scale,
             ccd: def.ccd,
             user: self.parts.len() as u64,
+            com,
             ..Default::default()
         });
         let mut colliders = Vec::new();
@@ -540,7 +567,7 @@ fn alignment_rotation(
 ) -> Option<Quat> {
     let al = def.alignment.as_ref()?;
     let corner = m.suffix.as_str();
-    if !matches!(corner, "fl" | "fr" | "rl" | "rr") {
+    if !is_corner(corner) {
         return None;
     }
     // +1 on the right (+X), -1 on the left.
@@ -685,29 +712,38 @@ pub fn assemble<W: PhysicsWorld + ?Sized>(
         b.add_joint(ia, ib, fa, fb, &l.joint, None);
     }
 
-    // Wheels in fl, fr, rl, rr order, by mount suffix.
-    let mut wheels = Vec::with_capacity(4);
-    for corner in ["fl", "fr", "rl", "rr"] {
-        let Some(i) = b
-            .parts
-            .iter()
-            .position(|p| p.kind.is_wheel() && p.suffix == corner)
-        else {
-            return Err(b.err(format!("no wheel with suffix {corner}")));
-        };
+    // Wheels by axle (front to back), then left before right, by mount suffix.
+    let mut corners: Vec<usize> = (0..b.parts.len())
+        .filter(|&i| b.parts[i].kind.is_wheel() && is_corner(&b.parts[i].suffix))
+        .collect();
+    corners.sort_by_key(|&i| {
+        let s = b.parts[i].suffix.as_bytes();
+        (axle_rank(s[0] as char), s[1] != b'l')
+    });
+    if corners.len() < 4 {
+        return Err(b.err(format!(
+            "{} wheels; a vehicle needs at least 4",
+            corners.len()
+        )));
+    }
+    let mut wheels = Vec::with_capacity(corners.len());
+    for i in corners {
         let p = &b.parts[i];
         let radius = b
             .lib
             .part(&p.part_id)
             .and_then(|d| d.tire())
             .map_or(0.4, |t| t.radius_m);
+        let s = p.suffix.as_bytes();
         wheels.push(WheelRef {
             part: i,
             body: p.body,
             joint: p
                 .joint
-                .ok_or_else(|| b.err(format!("wheel {corner} has no joint")))?,
+                .ok_or_else(|| b.err(format!("wheel {} has no joint", p.suffix)))?,
             radius,
+            axle: s[0] as char,
+            left: s[1] == b'l',
         });
     }
     let max_mass_ratio = b.joints.iter().map(|j| j.mass_ratio).fold(1.0, f32::max);
@@ -740,7 +776,7 @@ pub fn assemble<W: PhysicsWorld + ?Sized>(
         root: b.parts[0].body,
         parts: b.parts,
         joints: b.joints,
-        wheels: [wheels[0], wheels[1], wheels[2], wheels[3]],
+        wheels,
         max_mass_ratio,
         cargo_part,
     })

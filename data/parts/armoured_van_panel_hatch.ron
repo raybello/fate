@@ -1,0 +1,14 @@
+// Armoured van panel hatch (FATE-109).
+(
+    version: 1,
+    id: "armoured_van.panel_hatch",
+    kind: Panel,
+    mesh: "assets/vehicles/armoured_van/armoured_van.glb#panel_hatch",
+    hulls: ["COL_panel_hatch"],
+    mass: 90.0,
+    inertia_scale: 1.0,
+    health: 1040.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

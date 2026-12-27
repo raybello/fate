@@ -19,7 +19,7 @@ use fate_sim::vehicle::{
     self, ControllerDef, PartLibrary, SteeringDef, VehicleAssembly, VehicleDef, VehicleError,
 };
 use fate_sim::vehicle::{JointKindDef, Surface, TireStats};
-use fate_sim::{BodyHandle, BodyKind, Isometry, PhysicsEvent, PhysicsWorld, RayHit};
+use fate_sim::{BodyHandle, BodyKind, Isometry, JointHandle, PhysicsEvent, PhysicsWorld, RayHit};
 use std::collections::BTreeMap;
 
 use crate::physics::{self, BodyShapes, Physics, PhysicsStep, SimBody};
@@ -264,7 +264,7 @@ pub struct VehicleEntry {
     /// Drag.
     pub aero: Option<fate_sim::vehicle::AeroDef>,
     /// Wheel torques from the drivetrain on the last tick, N·m (forward positive).
-    pub wheel_torque: [f32; 4],
+    pub wheel_torque: Vec<f32>,
     /// Impact solver boost (ADR 0005).
     pub impact_boost: Option<fate_sim::vehicle::ImpactBoostDef>,
     /// Ticks of boost left; 0 when not boosted.
@@ -274,15 +274,17 @@ pub struct VehicleEntry {
     /// Suspension feel (FATE-107); `None` keeps the spring links linear.
     pub suspension: Option<fate_sim::vehicle::SuspensionDef>,
     /// Each corner's suspension on the last tick (fl, fr, rl, rr).
-    pub susp: [SuspensionTelemetry; 4],
+    pub susp: Vec<SuspensionTelemetry>,
     /// Wheelbase and front kingpin track for Ackermann steering, m.
     pub steer_geometry: (f32, f32),
     /// Anti-roll bars as wheel rates (FATE-107): (left corner, right corner,
     /// `k / lever²` N/m), so the tyre load sees the bar's share of the
     /// load transfer.
     pub anti_roll_rate: Vec<(usize, usize, f32)>,
+    /// Where the drive torque reacts (FATE-109).
+    pub reaction: fate_sim::vehicle::DriveReaction,
     /// Each corner's spring compression at assembly (design ride height), m.
-    pub ride_compression: [f32; 4],
+    pub ride_compression: Vec<f32>,
     /// Cargo in the bed (FATE-32), when the vehicle has a cargo area.
     pub cargo: Option<crate::cargo::VehicleCargo>,
 }
@@ -321,9 +323,10 @@ pub fn spawn_vehicle_in(
         anti_roll.push((find(&bar.left)?, find(&bar.right)?, bar.stiffness_nm_rad));
     }
     let tires = wheel_tires(&assembly, def, lib);
+    let n_wheels = assembly.wheels.len();
     let steer_geometry = steer_geometry(&assembly);
     let cargo = crate::cargo::VehicleCargo::new(&assembly, def.cargo.as_ref(), lib);
-    let mut ride_compression = [0.0; 4];
+    let mut ride_compression = vec![0.0; assembly.wheels.len()];
     for (i, t) in tires.iter().enumerate() {
         if let Some((ji, rest, _)) = t.spring {
             let j = &assembly.joints[ji];
@@ -344,7 +347,7 @@ pub fn spawn_vehicle_in(
         .iter()
         .filter_map(|&(l, r, k)| {
             let corner = |arm: usize| {
-                (0..4).find(|&i| {
+                (0..assembly.wheels.len()).find(|&i| {
                     let w = &assembly.parts[assembly.wheels[i].part];
                     w.parent.and_then(|h| assembly.parts[h].parent) == Some(arm)
                 })
@@ -398,14 +401,18 @@ pub fn spawn_vehicle_in(
         drivetrain,
         drive_telemetry: DrivetrainTelemetry::default(),
         aero: def.aero.clone(),
-        wheel_torque: [0.0; 4],
+        wheel_torque: vec![0.0; n_wheels],
         impact_boost: def.impact_boost.clone(),
         boost_left: 0,
         prev_vel: Vec3::ZERO,
         suspension: def.suspension.clone(),
-        susp: [SuspensionTelemetry::default(); 4],
+        susp: vec![SuspensionTelemetry::default(); n_wheels],
         steer_geometry,
         anti_roll_rate,
+        reaction: def
+            .drivetrain
+            .as_ref()
+            .map_or(Default::default(), |d| d.reaction),
         ride_compression,
         cargo,
     });
@@ -499,7 +506,59 @@ pub fn impact_boost(mut p: ResMut<Physics>, vehicles: Option<ResMut<Vehicles>>) 
             _ => None,
         })
         .collect();
-    for entry in vehicles.0.iter_mut() {
+    // Vehicle-to-vehicle look-ahead (FATE-109): each vehicle's box as a
+    // world-space AABB, swept by the relative velocity over the look-ahead
+    // time; an overlap while closing boosts both vehicles.
+    let boxes: Vec<Option<(Vec3, Vec3, Vec3)>> = vehicles
+        .0
+        .iter()
+        .map(|e| {
+            let d = e.impact_boost.as_ref()?;
+            if !p.world.body_exists(e.assembly.root) {
+                return None;
+            }
+            let s = p.world.body_state(e.assembly.root);
+            let h = Vec3::new(
+                d.probe_half_extents.0,
+                d.probe_half_extents.1,
+                d.probe_half_extents.2,
+            );
+            let m = fate_core::Mat3::from_quat(s.rot);
+            let half = Vec3::new(
+                m.x_axis.x.abs() * h.x + m.y_axis.x.abs() * h.y + m.z_axis.x.abs() * h.z,
+                m.x_axis.y.abs() * h.x + m.y_axis.y.abs() * h.y + m.z_axis.y.abs() * h.z,
+                m.x_axis.z.abs() * h.x + m.y_axis.z.abs() * h.y + m.z_axis.z.abs() * h.z,
+            );
+            Some((s.pos, half, s.lin_vel))
+        })
+        .collect();
+    let mut closing = vec![false; boxes.len()];
+    for i in 0..boxes.len() {
+        let (Some((pi, hi, vi)), Some(def)) = (boxes[i], vehicles.0[i].impact_boost.as_ref())
+        else {
+            continue;
+        };
+        for j in i + 1..boxes.len() {
+            let Some((pj, hj, vj)) = boxes[j] else {
+                continue;
+            };
+            let rel = vi - vj;
+            let gap = pj - pi;
+            if rel.length() < def.min_speed_mps || rel.dot(gap) <= 0.0 {
+                continue;
+            }
+            // Swept box: i's AABB at t = 0 and at t = look-ahead, unioned.
+            let end = pi + rel * def.lookahead_s;
+            let lo = (pi - hi).min(end - hi);
+            let hi_ = (pi + hi).max(end + hi);
+            let (lo_j, hi_j) = (pj - hj, pj + hj);
+            if lo.cmple(hi_j).all() && lo_j.cmple(hi_).all() {
+                closing[i] = true;
+                closing[j] = true;
+            }
+        }
+    }
+    for (k, entry) in vehicles.0.iter_mut().enumerate() {
         let Some(def) = entry.impact_boost.clone() else {
             continue;
         };
@@ -544,7 +603,7 @@ pub fn impact_boost(mut p: ResMut<Physics>, vehicles: Option<ResMut<Vehicles>>) 
                 world.set_extra_solver_iterations(pt.body, n);
             }
         };
-        if hit || ahead || dv > def.delta_v_mps {
+        if hit || ahead || closing[k] || dv > def.delta_v_mps {
             if entry.boost_left == 0 {
                 set(&mut p.world, def.iterations);
             }
@@ -649,6 +708,7 @@ fn drivetrain_def(
         centre: diff(&spec.centre_diff)?,
         battery,
         wheel_inertia: tires.first().map_or(1.0, |t| t.spin_inertia),
+        axles: drive_axles(a, &spec.driven),
     })
 }
 
@@ -661,7 +721,7 @@ fn step_drivetrain(
     dt: f32,
 ) {
     let a = &entry.assembly;
-    let mut omegas = [0.0f32; 4];
+    let mut omegas = vec![0.0f32; a.wheels.len()];
     for (i, w) in a.wheels.iter().enumerate() {
         if a.parts[w.part].attached {
             let s = world.body_state(w.body);
@@ -677,7 +737,7 @@ fn step_drivetrain(
             shift_down: c.shift_down,
             low_range: c.low_range,
         };
-        entry.wheel_torque = dt_state.step(def, dt, omegas, &input);
+        entry.wheel_torque = dt_state.step(def, dt, &omegas, &input);
         entry.drive_telemetry = dt_state.telemetry(def);
     }
     if let Some(aero) = &entry.aero {
@@ -732,22 +792,31 @@ fn wheel_tires(a: &VehicleAssembly, def: &VehicleDef, lib: &PartLibrary) -> Vec<
         .collect()
 }
 
-/// Wheelbase (front steering axes to rear wheel centres) and front kingpin
-/// track (between the steering axes), m, in vehicle space at assembly.
+/// Wheelbase (front steering axes to the mean of the other axles' wheel
+/// centres) and front kingpin track (between the steering axes), m, in
+/// vehicle space at assembly.
 fn steer_geometry(a: &VehicleAssembly) -> (f32, f32) {
-    let steer_at = |corner: usize| -> Option<Vec3> {
-        let w = &a.parts[a.wheels[corner].part];
-        let hub = w.parent?;
+    let steer_at = |w: &vehicle::WheelRef| -> Option<Vec3> {
+        let hub = a.parts[w.part].parent?;
         let arm = a.parts[hub].parent?;
         let j = a.joints.iter().find(|j| j.child == Some(hub))?;
         let arm_pose = a.parts[arm].pose_vs;
         Some(arm_pose.pos + arm_pose.rot * j.anchor_a)
     };
-    let (Some(fl), Some(fr)) = (steer_at(0), steer_at(1)) else {
+    let front: Vec<&vehicle::WheelRef> = a.wheels.iter().filter(|w| w.axle == 'f').collect();
+    let (Some(fl), Some(fr)) = (
+        front.iter().find(|w| w.left).and_then(|w| steer_at(w)),
+        front.iter().find(|w| !w.left).and_then(|w| steer_at(w)),
+    ) else {
         return (0.0, 0.0);
     };
-    let rear =
-        0.5 * (a.parts[a.wheels[2].part].pose_vs.pos + a.parts[a.wheels[3].part].pose_vs.pos);
+    let others: Vec<Vec3> = a
+        .wheels
+        .iter()
+        .filter(|w| w.axle != 'f')
+        .map(|w| a.parts[w.part].pose_vs.pos)
+        .collect();
+    let rear = others.iter().copied().sum::<Vec3>() / others.len().max(1) as f32;
     let front = 0.5 * (fl + fr);
     ((front.z - rear.z).abs(), (fl.x - fr.x).abs())
 }
@@ -759,6 +828,27 @@ fn arm_lever(a: &VehicleAssembly, tire: &WheelTire) -> Option<f32> {
     let arm = a.parts.iter().position(|p| p.body == spring.b)?;
     let mount = a.joints.iter().find(|j| j.child == Some(arm))?;
     Some(spring.anchor_b.distance(mount.anchor_b).max(0.05))
+}
+
+/// The drivetrain's view of the axles: each axle's left and right wheel, in
+/// the front group if it is the `f` axle, driven if listed (all when the
+/// list is empty).
+fn drive_axles(a: &VehicleAssembly, driven: &[String]) -> Vec<fate_sim::drivetrain::DriveAxle> {
+    let mut out = Vec::new();
+    for (i, w) in a.wheels.iter().enumerate() {
+        if !w.left {
+            continue;
+        }
+        let Some(r) = a.wheels.iter().position(|x| x.axle == w.axle && !x.left) else {
+            continue;
+        };
+        out.push(fate_sim::drivetrain::DriveAxle {
+            wheels: (i, r),
+            front: w.axle == 'f',
+            driven: driven.is_empty() || driven.iter().any(|d| d.starts_with(w.axle)),
+        });
+    }
+    out
 }
 
 /// Velocity of a body's point `p` (world space).
@@ -773,7 +863,7 @@ fn point_vel(s: &fate_sim::BodyState, p: Vec3) -> Vec3 {
 fn apply_suspension(world: &mut fate_sim::RapierWorld, entry: &mut VehicleEntry) {
     let a = &entry.assembly;
     let frame = world.body_state(a.root);
-    for i in 0..4 {
+    for i in 0..a.wheels.len() {
         let mut t = SuspensionTelemetry::default();
         let arm = a.parts[a.wheels[i].part]
             .parent
@@ -803,7 +893,11 @@ fn apply_suspension(world: &mut fate_sim::RapierWorld, entry: &mut VehicleEntry)
         t.speed_mps = v;
         match &entry.suspension {
             Some(s) => {
-                let cd = if i < 2 { &s.front } else { &s.rear };
+                let cd = if a.wheels[i].axle == 'f' {
+                    &s.front
+                } else {
+                    &s.rear
+                };
                 let (f, rate) = cd.spring(k, c);
                 let fd = cd.damper(v);
                 let damping = if v.abs() > 1e-4 {
@@ -828,8 +922,8 @@ fn apply_suspension(world: &mut fate_sim::RapierWorld, entry: &mut VehicleEntry)
 
 /// Wheel load from the anti-roll bars, N per corner: the more compressed
 /// side of an axle carries `k_w (c_i − c_j)` more.
-fn anti_roll_load(entry: &VehicleEntry) -> [f32; 4] {
-    let mut out = [0.0; 4];
+fn anti_roll_load(entry: &VehicleEntry) -> Vec<f32> {
+    let mut out = vec![0.0; entry.susp.len()];
     for &(l, r, kw) in &entry.anti_roll_rate {
         let d = entry.susp[l].compression_m - entry.susp[r].compression_m;
         out[l] += kw * d;
@@ -883,8 +977,8 @@ fn apply_tires(
             load_n: spring_n + wt.unsprung_kg * 9.81,
             corner_mass,
             up,
-            brake_hold: controls.brake > 0.0 || (controls.handbrake && i >= 2),
-            caster_trail_m: if i < 2 { caster } else { 0.0 },
+            brake_hold: controls.brake > 0.0 || (controls.handbrake && w.axle != 'f'),
+            caster_trail_m: if w.axle == 'f' { caster } else { 0.0 },
         };
         wt.telemetry = tire::apply(world, model, &input, &mut wt.state, dt, surfaces);
     }
@@ -969,14 +1063,23 @@ pub fn apply_vehicle_controls(
             // Only at speed: parked or crawling, the hold stays firm.
             let at_speed = ((speed - 3.0) / 5.0).clamp(0.0, 1.0);
             let centring = (1.0 - c.steer.abs() / 0.1).clamp(0.0, 1.0) * at_speed;
-            let target = -c.steer * steer_limit(s, speed);
+            let mut target = -c.steer * steer_limit(s, speed);
+            // Added only when set, so a vehicle without trim keeps its exact
+            // arithmetic (adding 0.0 turns a -0.0 command into +0.0).
+            if s.trim_rad != 0.0 {
+                target += s.trim_rad;
+            }
             let hold_torque = s.max_torque_nm + (s.centred_torque_nm - s.max_torque_nm) * centring;
             let step = s.rate_rad_s * dt;
             st.steer_cmd += (target - st.steer_cmd).clamp(-step, step);
             let (wheelbase, track) = entry.steer_geometry;
             let angles = s.wheel_angles(st.steer_cmd, wheelbase, track);
-            for (k, suffix) in ["fl", "fr"].into_iter().enumerate() {
-                let Some(hub) = a.find("hub.knuckle", suffix) else {
+            // The front axle steers: left wheel k = 0, right k = 1. First each
+            // hub's angle error.
+            let mut hubs: Vec<(usize, usize, JointHandle, usize, f32)> = Vec::with_capacity(2);
+            for (wi, w) in a.wheels.iter().enumerate().filter(|(_, w)| w.axle == 'f') {
+                let k = if w.left { 0 } else { 1 };
+                let Some(hub) = a.parts[w.part].parent else {
                     continue;
                 };
                 let part = &a.parts[hub];
@@ -991,13 +1094,28 @@ pub fn apply_vehicle_controls(
                 // Bump steer: a compressed wheel steers outward (left wheel
                 // left, right wheel right) for a positive coefficient.
                 let outward = if k == 0 { 1.0 } else { -1.0 };
-                let bump = s.bump_steer_rad_per_m * entry.susp[k].travel_m * outward;
+                let bump = s.bump_steer_rad_per_m * entry.susp[wi].travel_m * outward;
                 let err = angles[k] + bump - twist_angle(ra, rh, part.joint_axis);
+                hubs.push((k, hub, joint, arm, err));
+            }
+            // Tie rods (FATE-109): the rack may go soft around centre (hands
+            // off), but toe may not. Split the errors into the common part
+            // (steering) and the differential part (toe): the hold torque
+            // rises from the soft hold to the full hold with the toe's share,
+            // so drive torque at the scrub radius cannot splay the wheels.
+            let (e_c, e_d) = match hubs.as_slice() {
+                [l, r] => (0.5 * (l.4 + r.4), 0.5 * (l.4 - r.4)),
+                _ => (0.0, 0.0),
+            };
+            let toe_share = e_d.abs() / (e_c.abs() + e_d.abs() + 1e-4);
+            let hold = hold_torque + (s.max_torque_nm - hold_torque) * toe_share;
+            for &(k, hub, joint, arm, err) in &hubs {
+                let part = &a.parts[hub];
                 // Anti-windup: the integral term may add at most 0.5 rad/s.
                 let cap = 0.5 / s.integral_gain.max(1e-6);
                 st.steer_integral[k] = (st.steer_integral[k] + err * dt).clamp(-cap, cap);
                 let rate = s.gain * err + s.integral_gain * st.steer_integral[k];
-                p.world.set_motor(joint, rate, hold_torque);
+                p.world.set_motor(joint, rate, hold);
                 if s.damper_nms_rad > 0.0 {
                     let arm_s = p.world.body_state(a.parts[arm].body);
                     let hub_s = p.world.body_state(part.body);
@@ -1013,7 +1131,7 @@ pub fn apply_vehicle_controls(
                 if !a.parts[w.part].attached || !p.world.joint_exists(w.joint) {
                     continue;
                 }
-                let rear = i >= 2;
+                let rear = w.axle != 'f';
                 if c.brake > 0.0 {
                     p.world.set_motor(w.joint, 0.0, b.brake_torque_nm * c.brake);
                 } else if c.handbrake && rear {
@@ -1026,6 +1144,18 @@ pub fn apply_vehicle_controls(
                     let t = entry.wheel_torque[i];
                     let target = if t >= 0.0 { -400.0 } else { 400.0 };
                     p.world.set_motor(w.joint, target, t.abs());
+                    // The motor reacts on the hub, as a live axle does. With
+                    // the diff on the chassis, move the reaction there, so the
+                    // arm carries only the tyre's force and the chassis pitches.
+                    if let Some(hub) = a.parts[w.part].parent
+                        && t != 0.0
+                        && entry.reaction == fate_sim::vehicle::DriveReaction::Chassis
+                    {
+                        let hub_rot = p.world.body_state(a.parts[hub].body).rot;
+                        let axis = hub_rot * a.parts[w.part].joint_axis.normalize_or_zero();
+                        p.world.apply_torque(a.parts[hub].body, axis * -t);
+                        p.world.apply_torque(a.root, axis * t);
+                    }
                 }
             }
         }

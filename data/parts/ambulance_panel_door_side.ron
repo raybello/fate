@@ -1,0 +1,14 @@
+// Ambulance panel door side (FATE-109).
+(
+    version: 1,
+    id: "ambulance.panel_door_side",
+    kind: Panel,
+    mesh: "assets/vehicles/ambulance/ambulance.glb#panel_door_side",
+    hulls: ["COL_panel_door_side"],
+    mass: 70.0,
+    inertia_scale: 1.0,
+    health: 840.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

@@ -1,0 +1,33 @@
+// Frame of the panel van (FATE-109, FATE-108 model): anchors come from the glb.
+// Mass is the class total less every mounted part (tunable).
+(
+    version: 1,
+    id: "frame.panel_van",
+    kind: Frame,
+    mesh: "assets/vehicles/panel_van/panel_van.glb#frame",
+    hulls: ["COL_frame_0", "COL_frame_1"],
+    mass: 1460.0,
+    inertia_scale: 1.0,
+    health: 6400.0,
+    anchors: [
+        (name: "ANCHOR_hood", joint: Some((kind: Fixed, break_impulse: Some(9600.0)))),
+        (name: "ANCHOR_roof", joint: Some((kind: Fixed, break_impulse: Some(9600.0)))),
+        (name: "ANCHOR_door_rear", joint: Some((kind: Fixed, break_impulse: Some(9600.0)))),
+        (name: "ANCHOR_door_l", joint: Some((kind: Fixed, break_impulse: Some(9600.0)))),
+        (name: "ANCHOR_door_r", joint: Some((kind: Fixed, break_impulse: Some(9600.0)))),
+        (name: "ANCHOR_fender_fl", joint: Some((kind: Fixed, break_impulse: Some(9600.0)))),
+        (name: "ANCHOR_fender_fr", joint: Some((kind: Fixed, break_impulse: Some(9600.0)))),
+        (name: "ANCHOR_engine", joint: Some((kind: Fixed, break_impulse: Some(24000.0)))),
+        (name: "ANCHOR_trans", joint: Some((kind: Fixed, break_impulse: Some(24000.0)))),
+        (name: "ANCHOR_battery", joint: Some((kind: Fixed, break_impulse: Some(24000.0)))),
+        (name: "ANCHOR_susp_fl", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),
+        (name: "ANCHOR_susp_fr", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),
+        (name: "ANCHOR_susp_rl", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),
+        (name: "ANCHOR_susp_rr", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),
+        (name: "ANCHOR_spring_fl"),
+        (name: "ANCHOR_spring_fr"),
+        (name: "ANCHOR_spring_rl"),
+        (name: "ANCHOR_spring_rr"),
+    ],
+    perk_slots: 0,
+)

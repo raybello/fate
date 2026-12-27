@@ -1,0 +1,16 @@
+// Engine of the box truck (FATE-109): about 210 kW and 1050 N·m, tunable.
+(
+    version: 1,
+    id: "engine.box_truck",
+    kind: Engine,
+    mesh: "prim:box(0.3,0.25,0.35)",
+    mass: 650.0,
+    inertia_scale: 1.0,
+    health: 7500.0,
+    anchors: [
+        (name: "ANCHOR_chip", joint: Some((kind: Fixed, break_impulse: Some(75000.0)))),
+    ],
+    stats: Engine((torque_curve: [(650.0, 735.0), (1260.0, 1050.0), (1960.0, 1029.0), (2464.0, 788.0), (2800.0, 716.0)],
+        idle_rpm: 650.0, redline_rpm: 2800.0, inertia: 0.798089, engine_brake: 210.0, heat_per_kw: 1.0)),
+    perk_slots: 0,
+)

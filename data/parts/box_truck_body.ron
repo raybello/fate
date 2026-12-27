@@ -1,0 +1,14 @@
+// Box truck body (FATE-109).
+(
+    version: 1,
+    id: "box_truck.body",
+    kind: Bed,
+    mesh: "assets/vehicles/box_truck/box_truck.glb#body",
+    hulls: ["COL_body"],
+    mass: 1500.0,
+    inertia_scale: 1.0,
+    health: 4500.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

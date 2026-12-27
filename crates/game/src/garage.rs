@@ -355,7 +355,7 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
                 rot: s.rot,
             },
             e.assembly.parts[0].pose_vs,
-            e.assembly.wheels.map(|w| w.body),
+            e.assembly.wheels.iter().map(|w| w.body).collect::<Vec<_>>(),
             e.assembly
                 .parts
                 .iter()
@@ -405,7 +405,7 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
         // spawn_vehicle appended the new vehicle; put it in the old one's place.
         vehicles.0.swap_remove(v);
         let a = &vehicles.0[v].assembly;
-        (a.root, a.wheels.map(|w| w.body))
+        (a.root, a.wheels.iter().map(|w| w.body).collect::<Vec<_>>())
     };
     let rebuild_ms = now_ms() - t0;
     world

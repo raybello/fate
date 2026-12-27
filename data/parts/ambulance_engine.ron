@@ -1,0 +1,16 @@
+// Engine of the ambulance (FATE-109): about 160 kW and 520 N·m, tunable.
+(
+    version: 1,
+    id: "engine.ambulance",
+    kind: Engine,
+    mesh: "prim:box(0.3,0.25,0.35)",
+    mass: 330.0,
+    inertia_scale: 1.0,
+    health: 4200.0,
+    anchors: [
+        (name: "ANCHOR_chip", joint: Some((kind: Fixed, break_impulse: Some(42000.0)))),
+    ],
+    stats: Engine((torque_curve: [(700.0, 364.0), (1800.0, 520.0), (2800.0, 510.0), (3520.0, 401.0), (4000.0, 382.0)],
+        idle_rpm: 700.0, redline_rpm: 4000.0, inertia: 0.488002, engine_brake: 104.0, heat_per_kw: 1.0)),
+    perk_slots: 0,
+)

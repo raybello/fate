@@ -1,0 +1,14 @@
+// Box truck panel door r (FATE-109).
+(
+    version: 1,
+    id: "box_truck.panel_door_r",
+    kind: Panel,
+    mesh: "assets/vehicles/box_truck/box_truck.glb#panel_door_r",
+    hulls: ["COL_panel_door_r"],
+    mass: 125.0,
+    inertia_scale: 1.0,
+    health: 1500.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

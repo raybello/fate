@@ -1,0 +1,15 @@
+// Police sedan tyre, axle r (FATE-109).
+(
+    version: 1,
+    id: "tire.police_sedan_r",
+    kind: Tire,
+    mesh: "prim:wheel",
+    mass: 16.0,
+    inertia_scale: 4.0,
+    health: 680.0,
+    anchors: [
+    ],
+    stats: Tire((asphalt_grip: 70, offroad_traction: 40, durability: 60, radius_m: 0.3407, width_m: 0.204,
+        surfaces: { Asphalt: (mu_peak: 1.0, mu_slide: 0.85, cs: 94058.0, ca: 84652.0), Dirt: (mu_peak: 0.6, mu_slide: 0.51, cs: 65841.0, ca: 59257.0), Sand: (mu_peak: 0.42, mu_slide: 0.357, cs: 37623.0, ca: 33861.0), Mud: (mu_peak: 0.32, mu_slide: 0.272, cs: 32920.0, ca: 29628.0), Rock: (mu_peak: 0.85, mu_slide: 0.722, cs: 84652.0, ca: 76187.0) }, nominal_load_n: Some(3919.0))),
+    perk_slots: 0,
+)

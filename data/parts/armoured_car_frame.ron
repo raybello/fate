@@ -1,0 +1,33 @@
+// Frame of the armoured car (FATE-109, FATE-108 model): anchors come from the glb.
+// Mass is the class total less every mounted part (tunable).
+(
+    version: 1,
+    id: "frame.armoured_car",
+    kind: Frame,
+    mesh: "assets/vehicles/armoured_car/armoured_car.glb#frame",
+    hulls: ["COL_frame_0", "COL_frame_1"],
+    mass: 2055.0,
+    inertia_scale: 1.0,
+    health: 12800.0,
+    anchors: [
+        (name: "ANCHOR_turret", joint: Some((kind: Fixed, break_impulse: Some(48000.0)))),
+        (name: "ANCHOR_hatch", joint: Some((kind: Fixed, break_impulse: Some(19200.0)))),
+        (name: "ANCHOR_armour_skirt_l", joint: Some((kind: Fixed, break_impulse: Some(57600.0)))),
+        (name: "ANCHOR_armour_skirt_r", joint: Some((kind: Fixed, break_impulse: Some(57600.0)))),
+        (name: "ANCHOR_armour_side_l", joint: Some((kind: Fixed, break_impulse: Some(57600.0)))),
+        (name: "ANCHOR_armour_side_r", joint: Some((kind: Fixed, break_impulse: Some(57600.0)))),
+        (name: "ANCHOR_armour_glacis", joint: Some((kind: Fixed, break_impulse: Some(57600.0)))),
+        (name: "ANCHOR_engine", joint: Some((kind: Fixed, break_impulse: Some(48000.0)))),
+        (name: "ANCHOR_trans", joint: Some((kind: Fixed, break_impulse: Some(48000.0)))),
+        (name: "ANCHOR_battery", joint: Some((kind: Fixed, break_impulse: Some(48000.0)))),
+        (name: "ANCHOR_susp_fl", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),
+        (name: "ANCHOR_susp_fr", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),
+        (name: "ANCHOR_susp_rl", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),
+        (name: "ANCHOR_susp_rr", joint: Some((kind: Revolute(Some((-0.35, 0.35)))))),
+        (name: "ANCHOR_spring_fl"),
+        (name: "ANCHOR_spring_fr"),
+        (name: "ANCHOR_spring_rl"),
+        (name: "ANCHOR_spring_rr"),
+    ],
+    perk_slots: 0,
+)

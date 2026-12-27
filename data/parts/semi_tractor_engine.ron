@@ -1,0 +1,16 @@
+// Engine of the semi tractor (FATE-109): about 380 kW and 2500 N·m, tunable.
+(
+    version: 1,
+    id: "engine.semi_tractor",
+    kind: Engine,
+    mesh: "prim:box(0.3,0.25,0.35)",
+    mass: 1100.0,
+    inertia_scale: 1.0,
+    health: 8000.0,
+    anchors: [
+        (name: "ANCHOR_chip", joint: Some((kind: Fixed, break_impulse: Some(80000.0)))),
+    ],
+    stats: Engine((torque_curve: [(600.0, 1750.0), (990.0, 2500.0), (1540.0, 2450.0), (1936.0, 1875.0), (2200.0, 1649.0)],
+        idle_rpm: 600.0, redline_rpm: 2200.0, inertia: 1.464796, engine_brake: 500.0, heat_per_kw: 1.0)),
+    perk_slots: 0,
+)

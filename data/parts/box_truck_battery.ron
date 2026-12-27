@@ -1,0 +1,14 @@
+// Power cell of the box truck (FATE-109).
+(
+    version: 1,
+    id: "battery.box_truck",
+    kind: Battery,
+    mesh: "prim:box(0.15,0.12,0.2)",
+    mass: 60.0,
+    inertia_scale: 1.0,
+    health: 2000.0,
+    anchors: [
+    ],
+    stats: Battery((capacity_kwh: 52.5, limp_power_frac: 0.35)),
+    perk_slots: 0,
+)

@@ -1,0 +1,14 @@
+// Hub of the sedan; the wheel spins on a motorised revolute (FATE-109).
+(
+    version: 1,
+    id: "hub.sedan",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 14.0,
+    inertia_scale: 4.0,
+    health: 746.666667,
+    anchors: [
+        (name: "ANCHOR_wheel_{s}", joint: Some((kind: Revolute(None), motor: true, multibody: true)), pos: (0.18, 0.0, 0.0)),
+    ],
+    perk_slots: 0,
+)

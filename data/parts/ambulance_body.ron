@@ -1,0 +1,14 @@
+// Ambulance body (FATE-109).
+(
+    version: 1,
+    id: "ambulance.body",
+    kind: Bed,
+    mesh: "assets/vehicles/ambulance/ambulance.glb#body",
+    hulls: ["COL_body"],
+    mass: 900.0,
+    inertia_scale: 1.0,
+    health: 2520.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

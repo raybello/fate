@@ -233,6 +233,18 @@ pub fn apply<W: PhysicsWorld + ?Sized>(
     dt: f32,
     surface_of: &dyn Fn(&RayHit) -> Surface,
 ) -> TireTelemetry {
+    // A tyre with its own nominal load judges load sensitivity from it.
+    let local;
+    let def = match w.tire.nominal_load_n {
+        Some(n) => {
+            local = TireModelDef {
+                nominal_load_n: n,
+                ..def.clone()
+            };
+            &local
+        }
+        None => def,
+    };
     let mut out = TireTelemetry::default();
     let ws = world.body_state(w.wheel);
     let radius = if state.punctured {

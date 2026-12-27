@@ -26,12 +26,13 @@ mod part;
 
 pub use assembly::{
     AssembledJoint, AssembledPart, Debris, VehicleAssembly, WheelRef, assemble, detach,
-    groups_attached, groups_debris, mount_joints,
+    groups_attached, groups_debris, is_corner, mount_joints,
 };
 pub use def::{
     AeroDef, AlignmentDef, AntiRollDef, AxleAlignmentDef, BrakeDef, CargoAreaDef, CargoWallDef,
-    ControllerDef, CornerSuspensionDef, DrivetrainSpec, ImpactBoostDef, ImpactBreakDef, LinkDef,
-    MountDef, SteeringDef, SuspensionDef, VehicleClass, VehicleDef,
+    ControllerDef, CornerSuspensionDef, DriveReaction, DrivetrainSpec, ImpactBoostDef,
+    ImpactBreakDef, LinkDef, MountDef, SteeringDef, SuspensionDef, TargetsDef, VehicleClass,
+    VehicleDef,
 };
 pub use model::{Model, ModelNode};
 pub use part::{

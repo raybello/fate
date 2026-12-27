@@ -136,6 +136,7 @@ nav:
       - VFX catalogue: reference/vfx.md
       - UI icons: reference/icons.md
       - Vehicles: reference/vehicles.md
+      - The fleet: reference/fleet.md
       - Formulas:
           - Vehicle stats: reference/formulas/stats.md
           - Damage and falloff: reference/formulas/damage.md

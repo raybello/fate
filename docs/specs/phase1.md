@@ -61,6 +61,15 @@
       tyre compliance is a FATE-109 follow-up). See
       [the sim architecture](../architecture/sim.md#steering-geometry-fate-107).
       - See [Tuning vehicles](../guides/tuning-vehicles.md).
+    - **FATE-109 (first PR):** the ten drivable pack vehicles get the
+      pickup's physics and tests: any number of axles with a driven-axle
+      list, drive reaction per vehicle (`Axle` for the pickup's live axles,
+      `Chassis` for the fleet), a tie-rod toe hold, a frame centre of mass
+      set from the class's centre-of-mass height, per-tyre nominal load,
+      per-corner preload and a steering trim capped at 0.5°. The bus is
+      timed 0-80 km/h. FATE-113 (tyre compliance) is evaluated in the third
+      FATE-109 PR. See [The fleet](../architecture/sim.md#the-fleet-fate-109)
+      and the [fleet reference](../reference/fleet.md).
     - **§4 (FATE-25):** the tyre model runs once per tick with dead-beat
       limits, because forces last a whole tick in `PhysicsWorld`. Load comes
       from the corner spring. Self-aligning torque and a caster trail are

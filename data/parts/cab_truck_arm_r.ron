@@ -1,0 +1,15 @@
+// Cab truck trailing arm, axle r: 0.70 m from pivot to hub (FATE-109).
+(
+    version: 1,
+    id: "arm.cab_truck_r",
+    kind: Suspension,
+    mesh: "prim:none",
+    mass: 88.0,
+    inertia_scale: 4.0,
+    health: 3466.666667,
+    anchors: [
+        (name: "ANCHOR_hub_{s}", joint: Some((kind: Fixed)), pos: (0.0, 0.0, 0.35)),
+    ],
+    attach: (0.0, 0.0, -0.35),
+    perk_slots: 0,
+)

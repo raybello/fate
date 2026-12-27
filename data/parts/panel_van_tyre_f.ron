@@ -1,0 +1,15 @@
+// Panel van tyre, axle f (FATE-109).
+(
+    version: 1,
+    id: "tire.panel_van_f",
+    kind: Tire,
+    mesh: "prim:wheel",
+    mass: 22.0,
+    inertia_scale: 4.0,
+    health: 960.0,
+    anchors: [
+    ],
+    stats: Tire((asphalt_grip: 70, offroad_traction: 40, durability: 60, radius_m: 0.3796, width_m: 0.294,
+        surfaces: { Asphalt: (mu_peak: 1.0, mu_slide: 0.85, cs: 155390.0, ca: 139851.0), Dirt: (mu_peak: 0.6, mu_slide: 0.51, cs: 108773.0, ca: 97896.0), Sand: (mu_peak: 0.42, mu_slide: 0.357, cs: 62156.0, ca: 55941.0), Mud: (mu_peak: 0.32, mu_slide: 0.272, cs: 54387.0, ca: 48948.0), Rock: (mu_peak: 0.85, mu_slide: 0.722, cs: 139851.0, ca: 125866.0) }, nominal_load_n: Some(6475.0))),
+    perk_slots: 0,
+)

@@ -406,6 +406,7 @@ impl Demo {
         let chase_scene = id.starts_with("smoke.pickup")
             || id.starts_with("test.pickup")
             || id.starts_with("test.cargo")
+            || id.starts_with("fleet.")
             || id == "test.dig.drive"
             || id == "test.scavenge"
             || id.starts_with("test.possess");
@@ -440,6 +441,14 @@ impl Demo {
                     c.distance = 4.5;
                     c.height = 4.0;
                     c.side = 3.5;
+                }
+                if let Some(v) = id.strip_prefix("fleet.") {
+                    // Behind, above and to the right; further back for the
+                    // long vehicles (FATE-109 gallery).
+                    let long = matches!(v, "city_bus" | "semi_tractor" | "box_truck" | "cab_truck");
+                    c.distance = if long { 12.5 } else { 7.0 };
+                    c.height = if long { 5.0 } else { 3.0 };
+                    c.side = if long { 6.5 } else { 4.0 };
                 }
                 if id == "test.pickup.turn_circle" {
                     // In front and above, to see both front wheels at full lock.

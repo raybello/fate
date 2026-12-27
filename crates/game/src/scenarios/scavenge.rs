@@ -160,7 +160,7 @@ impl Scenario for TestScavenge {
         let (frame, wheels) = {
             let v = app.world.resource::<Vehicles>();
             let a = &v.0.last().expect("spawned").assembly;
-            (a.root, a.wheels.map(|w| w.body))
+            (a.root, a.wheels.iter().map(|w| w.body).collect::<Vec<_>>())
         };
         {
             let mut t = app.world.resource_mut::<Terrain>();
