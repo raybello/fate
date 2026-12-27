@@ -94,16 +94,9 @@ pub(crate) fn blend(d: &DrawDesc) -> Option<wgpu::BlendState> {
     }
 }
 
-/// A library texture by uniform name (only meteor-strike has any).
-fn texture_for(name: &str) -> crate::TextureData {
-    match name {
-        "uMap" => crate::vfx::meteor::rune_texture(1024),
-        "uCraterMap" => crate::vfx::meteor::crater_texture(1024),
-        _ => crate::TextureData::solid([255; 4]),
-    }
-}
-
-fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuEffect {
+/// Draw `k` of `e`: its shader modules, pipeline and buffers. Its textures
+/// come from the renderer's cache (see [`Renderer::vfx_texture_view`]).
+fn build_draw(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource, k: usize) -> GpuDraw {
     let device = &r.device;
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("vfx"),
@@ -139,12 +132,9 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
         })
     };
     let samples = r.eff.samples;
-    let draws = e
-        .draws
-        .iter()
-        .zip(&e.geometry)
-        .zip(src.shaders)
-        .map(|((d, g), (vs, fs))| {
+    let (d, g, (vs, fs)) = (&e.draws[k], &e.geometry[k], src.shaders[k]);
+    {
+        {
             let module = |label: &str, s: &'static str| {
                 device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some(label),
@@ -275,7 +265,10 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
                     .textures
                     .iter()
                     .map(|n| {
-                        let td = texture_for(n);
+                        if let Some(v) = r.vfx_texture_view(n) {
+                            return v.clone();
+                        }
+                        let td = crate::TextureData::solid([255; 4]);
                         let mips = crate::textures::mip_chain(&td);
                         let tex = device.create_texture(&wgpu::TextureDescriptor {
                             label: Some(n),
@@ -353,35 +346,412 @@ fn build(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource) -> GpuE
                 index,
                 vertex_count: g.vertex_count,
             }
-        })
-        .collect();
-    GpuEffect {
-        id: e.id.clone(),
-        samples,
-        draws,
+        }
     }
 }
 
+/// Rows of a baked meteor texture decoded per prewarm slice, and of a mip
+/// level built per slice: under 1.5 ms each in the browser (an sRGB mip row
+/// of the 512² level costs about 0.34 ms in wasm).
+const DECODE_ROWS: u32 = 64;
+const MIP_ROWS: u32 = 4;
+
+use crate::vfx::meteor::MeteorTexture;
+
+/// A meteor texture on its way into the cache.
+enum TexStage {
+    /// Decoding the baked PNG a band of rows at a time.
+    Decode {
+        reader: Box<png::Reader<std::io::Cursor<Vec<u8>>>>,
+        out: Vec<u8>,
+        size: (u32, u32),
+        rows: u32,
+    },
+    /// Building the mip chain a band at a time; `levels` holds the done ones.
+    Mips {
+        levels: Vec<Vec<u8>>,
+        size: (u32, u32),
+        next: Vec<u8>,
+        row: u32,
+    },
+}
+
+/// What one texture slice did.
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Slice {
+    /// Some rows done.
+    Progress,
+    /// The texture is cached.
+    Done,
+    /// Its baked PNG has not been provided yet.
+    Waiting,
+}
+
+/// The VFX prewarm's progress (FATE-37 playtest: the first meteor-strike
+/// cost 1.08 s in one frame on the web, 1.33 s of it painting textures).
+#[derive(Default)]
+pub(super) struct VfxWarm {
+    /// The texture being made, if any.
+    tex: Option<(MeteorTexture, TexStage)>,
+    /// Baked PNGs the client has provided, not yet decoded.
+    sources: std::collections::HashMap<MeteorTexture, Vec<u8>>,
+    /// Effect index, id, sample count and the draws built so far.
+    partial: Option<(usize, String, u32, Vec<GpuDraw>)>,
+    /// How long the last slice took, ms (to stop before overrunning).
+    last_slice_ms: f64,
+}
+
 impl Renderer {
-    /// Queues `m`'s live effects into `f`, building GPU resources for
-    /// effects drawn for the first time.
-    pub fn queue_vfx(&mut self, f: &mut Frame, m: &VfxManager) {
-        for (i, e) in m.effects.iter().enumerate() {
-            let stale = self
-                .vfx
-                .get(i)
-                .is_none_or(|g| g.id != e.id || g.samples != self.eff.samples);
-            if stale && let Some(src) = crate::vfx::ported(&e.id) {
-                let g = build(self, e, src);
-                if i < self.vfx.len() {
-                    self.vfx[i] = g;
+    /// The cached texture behind a library uniform name.
+    fn vfx_texture_view(&self, name: &str) -> Option<&wgpu::TextureView> {
+        MeteorTexture::for_uniform(name).and_then(|k| self.vfx_textures.get(&k))
+    }
+
+    /// Hands the renderer a meteor texture's baked PNG
+    /// ([`MeteorTexture::asset_path`]); the prewarm decodes it a band at a
+    /// time. Without it, a meteor-strike paints its textures when first
+    /// drawn (over a second).
+    pub fn provide_vfx_texture(&mut self, kind: MeteorTexture, png: Vec<u8>) {
+        if !self.vfx_textures.contains_key(&kind) {
+            self.vfx_warm.sources.insert(kind, png);
+        }
+    }
+
+    /// Uploads a finished meteor texture and its mips into the cache.
+    fn cache_vfx_texture(
+        &mut self,
+        kind: MeteorTexture,
+        srgb: bool,
+        levels: &[Vec<u8>],
+        size: (u32, u32),
+    ) {
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("vfx meteor texture"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: levels.len() as u32,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: if srgb {
+                wgpu::TextureFormat::Rgba8UnormSrgb
+            } else {
+                wgpu::TextureFormat::Rgba8Unorm
+            },
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2),
+        });
+        let (mut w, mut h) = size;
+        for (level, data) in levels.iter().enumerate() {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * w),
+                    rows_per_image: Some(h),
+                },
+                wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+            );
+            (w, h) = ((w / 2).max(1), (h / 2).max(1));
+        }
+        self.vfx_textures
+            .insert(kind, tex.create_view(&Default::default()));
+    }
+
+    /// The meteor textures `e` samples that are not cached yet.
+    fn vfx_missing_textures(&self, e: &PortedEffect) -> Vec<MeteorTexture> {
+        let mut out = Vec::new();
+        for n in e.draws.iter().flat_map(|d| &d.textures) {
+            if let Some(k) = MeteorTexture::for_uniform(n)
+                && !self.vfx_textures.contains_key(&k)
+                && !out.contains(&k)
+            {
+                out.push(k);
+            }
+        }
+        out
+    }
+
+    /// Advances the texture `kind` by one slice.
+    fn vfx_texture_slice(&mut self, kind: MeteorTexture) -> Slice {
+        let stage = match self.vfx_warm.tex.take() {
+            Some((k, st)) if k == kind => st,
+            other => {
+                self.vfx_warm.tex = other;
+                let Some(png) = self.vfx_warm.sources.remove(&kind) else {
+                    return Slice::Waiting;
+                };
+                let reader = png::Decoder::new(std::io::Cursor::new(png)).read_info();
+                match reader {
+                    Ok(r) => {
+                        let size = (r.info().width, r.info().height);
+                        TexStage::Decode {
+                            reader: Box::new(r),
+                            out: Vec::with_capacity((size.0 * size.1 * 4) as usize),
+                            size,
+                            rows: 0,
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("{}: {e}; painting it", kind.asset_path());
+                        self.vfx_texture_paint(kind);
+                        return Slice::Done;
+                    }
+                }
+            }
+        };
+        let next = match stage {
+            TexStage::Decode {
+                mut reader,
+                mut out,
+                size,
+                mut rows,
+            } => {
+                let end = (rows + DECODE_ROWS).min(size.1);
+                while rows < end {
+                    let Ok(Some(row)) = reader.next_row() else {
+                        tracing::warn!("{}: short PNG; painting it", kind.asset_path());
+                        self.vfx_texture_paint(kind);
+                        return Slice::Done;
+                    };
+                    out.extend_from_slice(row.data());
+                    rows += 1;
+                }
+                if rows < size.1 {
+                    TexStage::Decode {
+                        reader,
+                        out,
+                        size,
+                        rows,
+                    }
                 } else {
-                    self.vfx.push(g);
+                    TexStage::Mips {
+                        levels: vec![out],
+                        size,
+                        next: Vec::new(),
+                        row: 0,
+                    }
+                }
+            }
+            TexStage::Mips {
+                mut levels,
+                size,
+                mut next,
+                row,
+            } => {
+                // The level being built is half the last one's size.
+                let lw = (size.0 >> (levels.len() - 1)).max(1);
+                let lh = (size.1 >> (levels.len() - 1)).max(1);
+                let nh = (lh / 2).max(1);
+                let end = (row + MIP_ROWS).min(nh);
+                let src = levels.last().expect("level 0 exists");
+                crate::textures::mip_rows(src, lw, lh, kind.srgb(), row..end, &mut next);
+                if end < nh {
+                    TexStage::Mips {
+                        levels,
+                        size,
+                        next,
+                        row: end,
+                    }
+                } else {
+                    levels.push(std::mem::take(&mut next));
+                    if lw <= 2 && lh <= 2 {
+                        self.cache_vfx_texture(kind, kind.srgb(), &levels, size);
+                        return Slice::Done;
+                    }
+                    TexStage::Mips {
+                        levels,
+                        size,
+                        next,
+                        row: 0,
+                    }
+                }
+            }
+        };
+        self.vfx_warm.tex = Some((kind, next));
+        Slice::Progress
+    }
+
+    /// Paints `kind` and caches it (no baked PNG: slow).
+    fn vfx_texture_paint(&mut self, kind: MeteorTexture) {
+        let t = kind.generate();
+        let levels = crate::textures::mip_chain(&t);
+        self.cache_vfx_texture(kind, t.srgb, &levels, (t.width, t.height));
+    }
+
+    /// Makes `kind` at once (asked for before the prewarm finished it):
+    /// from the baked PNG when provided, carrying on from any progress, else
+    /// painted.
+    fn vfx_texture_now(&mut self, kind: MeteorTexture) {
+        loop {
+            match self.vfx_texture_slice(kind) {
+                Slice::Done => return,
+                Slice::Progress => {}
+                Slice::Waiting => {
+                    self.vfx_texture_paint(kind);
+                    return;
                 }
             }
         }
+    }
+
+    /// Builds the GPU side of `m`'s loaded effects ahead of their first use,
+    /// in slices (a band of a baked texture's rows, a mip band, one draw's
+    /// shaders and pipeline) until `budget_ms` has passed by `clock` (ms;
+    /// the client's, so it works in the browser). Returns true once
+    /// everything is built. A slice is never cut short, so one may run a
+    /// little over. An effect whose baked textures have not been provided
+    /// yet waits while the others build. Effects asked for before the
+    /// prewarm reaches them are finished by [`Self::queue_vfx`], from where
+    /// the prewarm left off.
+    ///
+    /// With `draws_too` false only the textures are made: on native
+    /// backends a pipeline compiles synchronously (Metal: up to 150 ms for
+    /// some effects), so building every effect up front would add hitches
+    /// for effects the scene may never use; in the browser compiling is
+    /// asynchronous and a draw costs about 0.1 ms of the frame.
+    pub fn prewarm_vfx(
+        &mut self,
+        m: &VfxManager,
+        clock: impl Fn() -> f64,
+        budget_ms: f64,
+        draws_too: bool,
+    ) -> bool {
+        let t0 = clock();
+        let spent = || clock() - t0;
+        let mut blocked: Vec<usize> = Vec::new();
+        loop {
+            let Some(i) = (0..m.effects.len())
+                .find(|&i| !blocked.contains(&i) && self.vfx_stale(i, &m.effects[i]))
+            else {
+                // Done when nothing waits on a texture still to come.
+                return blocked
+                    .iter()
+                    .all(|&i| self.vfx_missing_textures(&m.effects[i]).is_empty());
+            };
+            // Stop before a slice that would overrun the budget, judging it
+            // by the last one (the first slice of a frame always runs).
+            let used = spent();
+            if used > 0.0 && used + self.vfx_warm.last_slice_ms > budget_ms {
+                return false;
+            }
+            let e = &m.effects[i];
+            let Some(src) = crate::vfx::ported(&e.id) else {
+                blocked.push(i);
+                continue;
+            };
+            if let Some(&k) = self.vfx_missing_textures(e).first() {
+                let ts = clock();
+                if self.vfx_texture_slice(k) == Slice::Waiting {
+                    blocked.push(i);
+                }
+                self.vfx_warm.last_slice_ms = clock() - ts;
+                continue;
+            }
+            if !draws_too {
+                blocked.push(i);
+                continue;
+            }
+            let samples = self.eff.samples;
+            let mut draws = match self.vfx_warm.partial.take() {
+                Some((pi, id, ps, d)) if pi == i && id == e.id && ps == samples => d,
+                _ => Vec::new(),
+            };
+            let ts = clock();
+            draws.push(build_draw(self, e, src, draws.len()));
+            self.vfx_warm.last_slice_ms = clock() - ts;
+            if draws.len() == e.draws.len() {
+                self.install_vfx(
+                    i,
+                    GpuEffect {
+                        id: e.id.clone(),
+                        samples,
+                        draws,
+                    },
+                );
+            } else {
+                self.vfx_warm.partial = Some((i, e.id.clone(), samples, draws));
+            }
+        }
+    }
+
+    fn vfx_stale(&self, i: usize, e: &PortedEffect) -> bool {
+        self.vfx
+            .get(i)
+            .is_none_or(|g| g.id != e.id || g.samples != self.eff.samples)
+            && crate::vfx::ported(&e.id).is_some()
+    }
+
+    fn install_vfx(&mut self, i: usize, g: GpuEffect) {
+        if i < self.vfx.len() {
+            self.vfx[i] = g;
+        } else {
+            // Effects are loaded in order, so the ones before `i` exist.
+            while self.vfx.len() < i {
+                self.vfx.push(GpuEffect {
+                    id: String::new(),
+                    samples: 0,
+                    draws: Vec::new(),
+                });
+            }
+            self.vfx.push(g);
+        }
+    }
+
+    /// Queues `m`'s live effects into `f`, building the GPU side of any
+    /// drawn for the first time (or finishing what the prewarm started).
+    /// Effects only loaded, not drawn, are left to [`Self::prewarm_vfx`].
+    pub fn queue_vfx(&mut self, f: &mut Frame, m: &VfxManager) {
         let (w, h) = self.size();
-        f.vfx = m.draws_scaled(&f.camera, w as f32 / h.max(1) as f32, self.eff.vfx_density);
+        let cmds = m.draws_scaled(&f.camera, w as f32 / h.max(1) as f32, self.eff.vfx_density);
+        let mut drawn: Vec<usize> = cmds.iter().map(|c| c.effect).collect();
+        drawn.sort_unstable();
+        drawn.dedup();
+        for i in drawn {
+            let Some(e) = m.effects.get(i) else { continue };
+            if !self.vfx_stale(i, e) {
+                continue;
+            }
+            let Some(src) = crate::vfx::ported(&e.id) else {
+                continue;
+            };
+            for k in self.vfx_missing_textures(e) {
+                self.vfx_texture_now(k);
+            }
+            let samples = self.eff.samples;
+            let mut draws = match self.vfx_warm.partial.take() {
+                Some((pi, id, ps, d)) if pi == i && id == e.id && ps == samples => d,
+                other => {
+                    self.vfx_warm.partial = other;
+                    Vec::new()
+                }
+            };
+            for k in draws.len()..e.draws.len() {
+                draws.push(build_draw(self, e, src, k));
+            }
+            self.install_vfx(
+                i,
+                GpuEffect {
+                    id: e.id.clone(),
+                    samples,
+                    draws,
+                },
+            );
+        }
+        f.vfx = cmds;
     }
 
     /// Writes the frame's VFX uniform blocks; returns the bind group.

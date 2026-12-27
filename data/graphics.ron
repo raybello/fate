@@ -48,4 +48,9 @@
     // `model_fade_s`.
     loading_primer: (0.42, 0.43, 0.45),
     model_fade_s: 0.5,
+    // After the first frame, every effect the scene's events can start is
+    // built ahead of its first use (textures, shaders, pipelines), a slice at
+    // a time, within this many ms of main-thread time per frame; the web
+    // budget leaves the rest of a 60 Hz frame to the game (FATE-37).
+    vfx_prewarm_ms: 4.0,
 )

@@ -439,3 +439,43 @@ pub fn camera(out: &Path) -> Result<()> {
     }
     Ok(())
 }
+
+/// `--frame-capture <dir>` (FATE-37 VFX prewarm): Mission 1 headless for
+/// 3,000 frames at a fixed 1/60 s, writing `<dir>/frames.json` with each
+/// frame's main-thread time in `Demo::frame` (the scene step and queueing
+/// the frame, where effects are built), so the first use of an effect shows
+/// as a spike or does not.
+pub fn frames(out: &Path) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(W, H);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::new(&mut r, "m1.first_host", 1).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    let mut ms = Vec::with_capacity(3000);
+    for _ in 0..3000 {
+        // Only the main-thread work is timed (the scene step and queueing
+        // the frame, where effects are built); the GPU then drains untimed,
+        // so a busy queue does not show up as a stall.
+        let t0 = std::time::Instant::now();
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        ms.push(t0.elapsed().as_secs_f64() * 1e3);
+        r.render_offscreen(f);
+        r.wait_idle();
+    }
+    let max = ms.iter().copied().fold(0.0, f64::max);
+    let at = ms.iter().position(|v| *v == max).unwrap_or(0);
+    let body: Vec<String> = ms.iter().map(|v| format!("{v:.3}")).collect();
+    std::fs::write(
+        out.join("frames.json"),
+        format!(
+            "{{\"scene\":\"m1.first_host\",\"frame_ms\":[{}]}}\n",
+            body.join(",")
+        ),
+    )?;
+    println!(
+        "max {max:.1} ms at frame {at}; wrote {}",
+        out.join("frames.json").display()
+    );
+    Ok(())
+}

@@ -979,6 +979,84 @@ Two more library effects are ported the same way for Mission 1 (FATE-37), throug
 
 The mission's `VfxKind` rows in `data/vfx_events.ron` switch to them when FATE-37 merges.
 
+## First-use prewarm
+
+The Phase 1 web playtest found that the first meteor-strike in Mission 1
+froze one frame for about 1.08 s of wasm (FATE-37). `queue_vfx` built an
+effect's GPU side the first time it was drawn, and for meteor-strike that
+meant painting its rune and crater textures (1024² each, 1.33 s of the
+1.36 s build natively; the rune was even painted twice, once per draw that
+samples it), then 21 shader pairs and pipelines.
+
+```mermaid
+flowchart LR
+    F1[first frame] --> P[preload_events:<br/>parse every effect<br/>the event table can start]
+    P --> W["prewarm_vfx each frame,<br/>≤ vfx_prewarm_ms"]
+    A["assets/vfx/meteor-*.png<br/>(streamed, FATE-119)"] -->|provide_vfx_texture| W
+    W --> D[decode 64 rows] --> M[mips, 4 rows] --> C[(texture cache)]
+    W --> B["one draw's shaders<br/>and pipeline (web)"]
+    C --> B
+    Q[queue_vfx: effects drawn<br/>this frame] -->|"finish what is left"| B
+```
+
+- **Baked textures.** The two textures are baked into
+  `assets/vfx/meteor-rune.png` and `meteor-crater.png` (1.17 MB together,
+  so they stream with the vehicle models rather than growing the wasm).
+  `rune_texture` and `crater_texture` stay the source; the test
+  `baked_textures_match_the_generator` checks the files against them, and
+  `FATE_BLESS=1` rewrites them. Each texture is made once and shared by every
+  draw that samples it.
+- **Slices.** After the first frame, `Demo::frame` loads every effect the
+  event table can start and calls `Renderer::prewarm_vfx` with the client's
+  clock and `vfx_prewarm_ms` (4 ms, `data/graphics.ron`). It works in slices:
+  64 rows of a PNG decode (about 0.8 ms in wasm), 4 rows of a mip level (an
+  sRGB row of the 512² level is about 0.34 ms in wasm), or one draw's shader
+  modules and pipeline (about 0.1 ms in the browser, which compiles them off
+  the main thread). It stops before a slice that would overrun the budget,
+  judging by the last one.
+- **Native.** A pipeline compiles synchronously on native backends (Metal:
+  up to 150 ms for some effects), so native prewarms only the textures and
+  builds pipelines on first use as before.
+- **First use before the prewarm finishes.** `queue_vfx` now builds only
+  effects drawn this frame, and finishes from where the prewarm left off.
+  With no baked PNG it falls back to painting.
+
+The frame budget per prewarm frame, with $s_k$ the slices run in a frame and
+$\hat s$ the last slice's time:
+
+$$
+\sum_k s_k \le B \quad\text{unless}\quad \sum_{k<n} s_k + \hat s > B \text{ stops it first},
+\qquad B = \texttt{vfx\_prewarm\_ms} = 4\ \text{ms}
+$$
+
+!!! example "Worked example: the meteor-strike's textures in the browser"
+    Rune: 1,024 rows decoded at 64 rows a slice is 16 slices of about
+    0.8 ms; its mip chain is 512 + 256 + … + 1 ≈ 1,023 rows at 4 rows a
+    slice, the first level's slices about 1.4 ms. Five slices fit a 4 ms
+    frame early on, so at 60 fps the textures and all 59 draws of the 13
+    effects are in within about 1.5 s; the meteor first fires 4.2 s into the scene (frame 252).
+
+![Main-thread time per frame around the first meteor-strike, before and after](../assets/img/fate-37-vfx/frames.svg)
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Worst frame, web (Mission 1, Orca's pane) | 1,033.7 ms (frame 53, the first meteor-strike; median 14.4 ms over 300 frames) | 61.4 ms (frame 4, start-up; median 15.6 ms over 420 frames); the prewarm's own longest frame 5.0 ms |
+| First meteor-strike's frame, native (fixed step, `--frame-capture`) | 662 ms | 134 ms (native pipeline compiles) |
+| Prewarm cost, native, frames 1–60 | — | about +8 ms a frame over the 57 ms scene start-up; identical after frame 60 |
+
+The web numbers come from the canvas's `data-frame-log` (the last 3,600
+frames' interval and main-thread time), `data-vfx-warm-ms` and
+`data-vfx-warm-max-ms`. Orca's pane throttles Mission 1 to a few frames a
+second, so its frame intervals say little; the main-thread times are what
+the budget bounds.
+
+??? warning "Differences from the task"
+    - **Native prewarms textures only**, for the reason above.
+    - **The prewarm's longest web frame is 5.0 ms**, not 4.0: a slice can run
+      longer than the last one predicted.
+    - **The textures became baked assets**, so a change to `meteor.rs`'s
+      painters needs `FATE_BLESS=1` (the test says so).
+
 ## Budgets
 
 | Budget (FATE-105 / FATE-115) | Target | Measured |

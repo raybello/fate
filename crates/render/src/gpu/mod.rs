@@ -280,6 +280,10 @@ pub struct Renderer {
     decal_set: DecalSet,
     timer: Option<GpuTimer>,
     vfx: Vec<vfx::GpuEffect>,
+    /// The meteor-strike's generated textures, made once (FATE-37).
+    vfx_textures: std::collections::HashMap<crate::vfx::meteor::MeteorTexture, wgpu::TextureView>,
+    /// The VFX prewarm's progress.
+    vfx_warm: vfx::VfxWarm,
     vfx_layout: wgpu::BindGroupLayout,
     vfx_uniforms: Stream,
     impact: Option<vfx::ImpactGpu>,
@@ -625,6 +629,8 @@ impl Renderer {
             post_effects: Vec::new(),
             timer,
             vfx: Vec::new(),
+            vfx_textures: Default::default(),
+            vfx_warm: Default::default(),
             vfx_layout,
             vfx_uniforms,
             impact: None,

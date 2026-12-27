@@ -40,6 +40,12 @@ struct Loop {
     locked: bool,
     /// Smoothed main-thread time of our frame callback, ms.
     cpu_ms: f64,
+    /// Per frame, newest last: the interval since the previous frame and
+    /// our callback's main-thread time, ms; at most `FRAME_LOG` frames
+    /// (FATE-37: the frame-interval chart of the VFX prewarm).
+    frame_log: std::collections::VecDeque<(f32, f32)>,
+    /// Frames drawn.
+    frames: u64,
     /// Sound (FATE-39).
     audio: crate::web_audio::WebAudio,
 }
@@ -151,6 +157,8 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         pad: [false; 16],
         locked: false,
         cpu_ms: 0.0,
+        frame_log: std::collections::VecDeque::new(),
+        frames: 0,
         audio,
     }));
     listen(&window, &document, &canvas, &state)?;
@@ -171,6 +179,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     }
     Ok(())
 }
+
+/// Frames kept in `data-frame-log`.
+const FRAME_LOG: usize = 3600;
 
 /// One frame: input, the demo, the UI, present.
 fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loop, now_ms: f64) {
@@ -234,6 +245,21 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         .renderer
         .pump_terrain_detail(crate::demo::clock_ms, crate::demo::WEB_TEXTURE_BUDGET_MS);
     let spent = win.performance().map_or(0.0, |p| p.now()) - t0;
+    // For load and hitch reports: `data-frame-log` lists the last frames as
+    // `interval/cpu` pairs in ms, refreshed every 60 frames.
+    if s.frame_log.len() == FRAME_LOG {
+        s.frame_log.pop_front();
+    }
+    s.frame_log.push_back(((dt * 1e3) as f32, spent as f32));
+    s.frames += 1;
+    if s.frames.is_multiple_of(60) {
+        let log: Vec<String> = s
+            .frame_log
+            .iter()
+            .map(|(i, c)| format!("{i:.1}/{c:.1}"))
+            .collect();
+        let _ = canvas.set_attribute("data-frame-log", &log.join(","));
+    }
     s.cpu_ms = if s.cpu_ms == 0.0 {
         spent
     } else {
@@ -246,6 +272,16 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     let since_nav = win.performance().map_or(0.0, |p| p.now());
     if !canvas.has_attribute("data-first-frame-ms") {
         let _ = canvas.set_attribute("data-first-frame-ms", &format!("{since_nav:.0}"));
+    }
+    // FATE-37: when the VFX prewarm finished, and its longest frame.
+    if let Some(t) = s.demo.vfx_warm_done_ms
+        && !canvas.has_attribute("data-vfx-warm-ms")
+    {
+        let _ = canvas.set_attribute("data-vfx-warm-ms", &format!("{t:.0}"));
+        let _ = canvas.set_attribute(
+            "data-vfx-warm-max-ms",
+            &format!("{:.2}", s.demo.vfx_warm_max_ms),
+        );
     }
     if detail_done && !canvas.has_attribute("data-terrain-detail-ms") {
         let _ = canvas.set_attribute("data-terrain-detail-ms", &format!("{since_nav:.0}"));

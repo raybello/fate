@@ -5,7 +5,9 @@
 # - every vehicle and prop glb that data/parts, data/vehicles and data/props
 #   reference;
 # - every UI image marked `stream: true` in data/icons.ron (the title
-#   backdrop).
+#   backdrop);
+# - the meteor-strike's baked textures, assets/vfx/meteor-*.png (FATE-37:
+#   painting them took over a second).
 #
 # The web client fetches them relative to the page; the native client reads
 # them from assets/ next to the executable (or Contents/Resources on macOS).
@@ -19,8 +21,9 @@ models=$(grep -oh '"assets/vehicles/[^"]*\.glb"' data/parts/*.ron data/vehicles/
   | tr -d '"' | sort -u)
 [ -n "$models" ] || { echo "no vehicle models referenced" >&2; exit 1; }
 ui=$(grep 'stream: true' data/icons.ron | sed -n 's/.*id: *"\([^"]*\)".*/assets\/ui\/\1.png/p')
+vfx=$(ls assets/vfx/meteor-*.png)
 n=0
-for p in $models $ui; do
+for p in $models $ui $vfx; do
   [ -f "$p" ] || { echo "missing $p" >&2; exit 1; }
   mkdir -p "$out/$(dirname "$p")"
   cp "$p" "$out/$p"
