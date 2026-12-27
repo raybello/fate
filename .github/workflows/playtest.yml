@@ -86,7 +86,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="playtest-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
-          cat > notes.md <<EOF
+          # What changed since the last playtest pre-release, from GitHub's
+          # release-notes generator (what --generate-notes uses), above the
+          # fixed text. The first pre-release has no previous tag.
+          prev=$(gh release list -R "$GITHUB_REPOSITORY" --limit 50 --json tagName \
+            -q '[.[] | select(.tagName | startswith("playtest-"))][0].tagName // empty')
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+            ${prev:+-f previous_tag_name="$prev"} -q .body > notes.md
+          printf '\n\n' >> notes.md
+          cat >> notes.md <<EOF
           Playtest build of ${GITHUB_SHA::7}. Unsigned for now.
 
           - **macOS** (Apple silicon and Intel): unzip, then right-click Fate.app and choose Open the first time.
