@@ -1174,6 +1174,29 @@ into the scene. No console errors appeared on either backend.
 
     `&backend=webgl2`. 58 to 61 fps (the pane caps at 60).
 
+### WebGPU shader validation (FATE-105)
+
+Two shaders failed WebGPU validation in Chrome after the first browser pass:
+dust-devil's `vortex-column` draw (`dust-devil/1.frag.wgsl`), seen during the
+`test.camp` capture, and impact-frame's `clean` pass. Both call `fwidth`
+inside an `if` on a varying. WGSL's derivative uniformity rule rejects that;
+naga, which validates the native build, does not check it. The library's GLSL
+does the same thing on WebGL, which allows it. Both shaders now open with:
+
+```wgsl
+diagnostic(off, derivative_uniformity);
+```
+
+`tools/vfx-port` adds the line to every fragment shader that uses a derivative
+from now on. `tools/vfx-port/webgpu-check.py` stages every ported shader for
+`webgpu-check.html`, which compiles each one with `createShaderModule` in a
+WebGPU browser and lists the errors.
+
+| Run (Orca's Chromium, WebGPU) | Shaders | Errors |
+| --- | --- | --- |
+| Before | 135 | 2: `dust-devil/1.frag`, `impact-frame/clean.frag` (`fwidth` must only be called from uniform control flow) |
+| After | 135 | 0 |
+
 ## Tests
 
 - `fate-render` `vfx`:

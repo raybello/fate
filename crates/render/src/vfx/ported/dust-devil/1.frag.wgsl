@@ -51,6 +51,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+diagnostic(off, derivative_uniformity);
+
 struct FxUniforms {
     modelMatrix: mat4x4<f32>,
     modelViewMatrix: mat4x4<f32>,

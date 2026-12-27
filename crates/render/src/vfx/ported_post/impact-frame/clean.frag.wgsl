@@ -51,6 +51,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
+diagnostic(off, derivative_uniformity);
+
 struct FxUniforms {
     attackDirection: vec2<f32>,
     backgroundSuppression: f32,

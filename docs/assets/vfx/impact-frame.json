@@ -3,8 +3,8 @@
   "gif_fps": 20,
   "gif_frames": 56,
   "gpu_method": "throughput",
-  "gpu_ms_median": 0.169,
-  "gpu_ms_p95": 0.326,
+  "gpu_ms_median": 0.0,
+  "gpu_ms_p95": 0.24,
   "id": "impact-frame",
-  "source_hash": "7c9e489b819991e9"
+  "source_hash": "2862542fcc3a83df"
 }

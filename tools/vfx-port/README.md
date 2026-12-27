@@ -44,3 +44,17 @@ save the canvas (`canvas.toDataURL()`).
 The meteor-strike scene graph and test fixture (`graph.json`,
 `crates/render/src/vfx/testdata/meteor-fixture.json`) are trimmed from
 `/tmp/fate-vfx-src/dump/meteor-graph.json`; see `docs/architecture/vfx.md`.
+
+## WebGPU validation
+
+naga accepts some WGSL that Chrome's compiler rejects: derivatives
+(`fwidth`, `dpdx`, `dpdy`) in control flow it cannot prove uniform. The tool
+adds `diagnostic(off, derivative_uniformity);` to every fragment shader that
+uses one (GLSL on WebGL, which the library targets, allows them). To check
+the committed shaders in a real WebGPU browser:
+
+```sh
+python3 tools/vfx-port/webgpu-check.py          # stages into /tmp/fate-wgsl
+cd /tmp/fate-wgsl && python3 -m http.server 8766 --bind 127.0.0.1
+# open http://127.0.0.1:8766/webgpu-check.html; window.RESULT has the errors
+```
