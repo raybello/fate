@@ -3,11 +3,11 @@
 Spec [Phase 1 §20](phase1.md#20-lod-tiers-in-single-player): the player's vehicle runs the full
 simulation; other vehicles drop to cheaper tiers with distance, and come back without losing their
 pose, their velocities or their part health. The code is `crates/game/src/lod.rs`, the numbers are in
-`data/lod.ron`, and a scene opts in with `fate_game::lod::install`. No scene has it on yet: Mission 1
-turns it on as a separate step.
+`data/lod.ron`, and a scene opts in with `fate_game::lod::install`. Mission 1 has it on.
 
 !!! info "Differences from Plane (spec Phase 1 §20)"
-    - **Opt-in per scene**, like the damage model. No existing scene or golden changes.
+    - **Opt-in per scene**, like the damage model. Mission 1 has it on; its only other vehicle, the
+      crane, spawns 32 m from the player and is pinned at tier 1, so its golden did not change.
     - **The reference point is the player's host body**: the vehicle it drives, or the machine it
       possesses (the crane, a pump). There is no on-foot body in the game yet. The player's own
       vehicle stays at tier 1 or better while the player is within 150 m of it.
@@ -111,8 +111,12 @@ scaled by $m / (m + \sum J_w / r^2)$, because the full vehicle also spins its wh
 
 Tier 1 is the full simulation: a scene with tiers on and every vehicle within 150 m has the same state
 hashes as with tiers off (`tier_1_is_the_full_simulation`). Once a vehicle crosses 150 m, bodies are
-disabled and joints removed and re-added, so the hashes change, but deterministically. No golden has
-tiers on. Turning them on for Mission 1 is a separate step with its own explained golden re-record.
+disabled and joints removed and re-added, so the hashes change, but deterministically.
+
+`test_m1_autoplay` runs with tiers on and its hashes did not change. In the whole run the player's
+pickup and the crane are the only vehicles. The crane spawns 32 m from the pickup when the road beat
+ends and is never farther. The only switches are tier 0 ↔ 1 as the player possesses the crane and
+comes back, which changes no physics.
 
 ## Cost
 
@@ -132,8 +136,10 @@ tiers on. Turning them on for Mission 1 is a separate step with its own explaine
 | The step after a 2 → 1 | 3.14 ms | 3.73 ms |
 | The step after that | 2.70 ms | 3.44 ms |
 
-One run of three had a single 19 ms step after a 1 → 2 switch, which did not repeat in the other
-two; the table is the second run.
+One early run had a single 19 ms step after a 1 → 2 switch, the first run after a fresh build. It
+did not come back in 180 more switches each way (three runs of 60). The worst step after a 1 → 2
+was 3.53 ms, after a 2 → 1 3.61 ms, and the worst plain step 3.22 ms. Switching already disables
+bodies rather than removing them, so there is no broadphase rebuild to spread over ticks.
 
 ## Multiplayer later
 

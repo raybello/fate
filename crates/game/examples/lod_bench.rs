@@ -125,7 +125,8 @@ fn switch_cost() -> (f64, f64, f64, f64) {
     let n = app.world.resource::<Vehicles>().0.len();
     let (mut down, mut up) = (Vec::new(), Vec::new());
     let (mut down_step, mut up_step, mut base_step) = (Vec::new(), Vec::new(), Vec::new());
-    for i in 1..n {
+    // Each fleet vehicle down and back, twice over: 58 switches each way.
+    for i in (1..n).chain(1..n) {
         // Down: only this vehicle is far enough, as the player moves away.
         let x = app
             .world
@@ -193,6 +194,21 @@ fn switch_cost() -> (f64, f64, f64, f64) {
     }
     let max = |v: &[f64]| v.iter().copied().fold(0.0, f64::max);
     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let p99 = |v: &[f64]| {
+        let mut w = v.to_vec();
+        w.sort_by(f64::total_cmp);
+        w[((w.len() - 1) as f64 * 0.99).round() as usize]
+    };
+    println!(
+        "  {} switches each way; the step after a 1 → 2: p99 {:.3} ms, worst {:.3} ms; after a 2 → 1: p99 {:.3} ms, worst {:.3} ms; plain steps: p99 {:.3} ms, worst {:.3} ms",
+        down_step.len(),
+        p99(&down_step),
+        max(&down_step),
+        p99(&up_step),
+        max(&up_step),
+        p99(&base_step),
+        max(&base_step)
+    );
     println!(
         "  the step after a switch: after 1 → 2 mean {:.3} ms, max {:.3} ms; after 2 → 1 mean {:.3} ms, max {:.3} ms; the step after that mean {:.3} ms, max {:.3} ms",
         mean(&down_step),
