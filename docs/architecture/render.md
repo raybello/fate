@@ -783,7 +783,7 @@ skipped. These figures are from an M1 Pro on Metal:
 | Draw calls | ≤ 1,500 | 828 at Medium, 1,082 at High, in the Dead Town showcase (terrain rings 128/256/512 m, the town's prefabs, 9 pickups) |
 | Triangles | ≤ 1.5 M | 465 k |
 | WebGL2 at Low | ≥ 45 fps | 60 fps (the pane's cap) at Medium and Low |
-| client-web wasm | ≤ 20 MB gzip (`perf-budgets.toml`) | 6.68 MB gzip, `wasm-release`, no wasm-opt; the vehicle glbs and the title backdrop stream in ([clients](clients.md#vehicle-models)) |
+| client-web wasm | ≤ 8 MB gzip in `perf-budgets.toml`, under the spec's 20 MB ceiling | 6.68 MB gzip, `wasm-release`, no wasm-opt; the vehicle glbs and the title backdrop stream in ([clients](clients.md#vehicle-models)) |
 
 Apple GPUs overlap passes, so per-pass timestamps can add up to more than
 the frame. The overlay and the capture report the span from the first pass's
