@@ -15,7 +15,7 @@ get an ADR here, linked from their Plane decision item.
 | [0003](0003-web-threads.md) | Web threads and SIMD (FATE-18) | Accepted |
 | [0004](0004-large-world-precision.md) | Large-world precision: f32 with a floating origin (FATE-19) | Accepted |
 | [0005](0005-impact-solver-boost.md) | Impact solver boost (FATE-106) | Accepted |
-| [0010](0010-spacetimedb-hosting.md) | SpacetimeDB licence and hosting (FATE-41) | Proposed |
+| [0010](0010-spacetimedb-hosting.md) | SpacetimeDB licence and hosting (FATE-41) | Accepted |
 
 To write one, copy [the template](0000-template.md) to `NNNN-short-title.md`
 and add it to the table and to `nav` in `mkdocs.yml`.

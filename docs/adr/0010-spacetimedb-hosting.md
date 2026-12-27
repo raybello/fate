@@ -1,8 +1,8 @@
 # 0010: SpacetimeDB licence and hosting
 
-- **Status:** Proposed (the lead confirms the choice; the vendor reply is pending)
+- **Status:** Accepted (2026-12-27)
 - **Date:** 2026-12-27
-- **Deciders:** Tiny (lead). The owner signs off if the cost passes $500 a month.
+- **Deciders:** Tiny (lead), 2026-12-27. The owner signs off if the cost passes $500 a month.
 - **Plane:** FATE-41. It blocks FATE-43 and sets FATE-42's adapter priority.
 
 ## Context
@@ -54,14 +54,15 @@ a linking exception.
 | Does the BSL apply to Maincloud? | No. Maincloud is Clockwork Labs' own service, under its terms of service. The licence question only arises for self-hosting. | High |
 
 The question to Clockwork Labs is drafted in
-[0010 vendor question](0010-vendor-question.md). The lead sends it; nobody
-else contacts the vendor.
+[0010 vendor question](0010-vendor-question.md).
 
-!!! warning "Vendor reply: pending"
-    No reply yet. If there is none 10 days after the lead sends the
-    question, we **assume** that one SpacetimeDB server process hosting
-    several databases is one production instance, and that a standby needs a
-    commercial licence. That assumption only matters for option B below.
+!!! note "Vendor question: not sent"
+    Not sent; we revisit it if we move to self-hosting. With Maincloud
+    chosen, what counts as one instance only matters for the self-host
+    fallback (option B). Until then we **assume** that one SpacetimeDB server
+    process hosting several databases is one production instance, and that
+    a standby needs a commercial licence. Development and CI run a local
+    standalone server, which is non-production use and allowed by the BSL.
 
 ## Options
 
@@ -232,8 +233,17 @@ way in.
   trait keeps every call scoped to one account or one world, so this stays
   possible.
 - **Self-hosting (B) stays the fallback for cost**, once the vendor confirms
-  what counts as one instance. **Postgres (C) is the fallback for the
+  what counts as one instance (the question is sent only then). **Postgres (C) is the fallback for the
   vendor**, if Maincloud's terms or pricing change badly.
+
+## Open items
+
+| Item | Owner | When | Notes |
+| --- | --- | --- | --- |
+| **Maincloud account and billing** | The owner | When we deploy for Phase 3 | No account exists, and nobody signs up or pays before then. Expected cost at launch: the Pro plan at **$25 a month** up to about 8k MAU, and about **$36 a month at 10k MAU**. |
+| **EU latency** | The lead | When Phase 3 measures real players | Maincloud is US East only, at about 71–94 ms from the EU. Revisit if the Phase 3 meta-call p95 for EU players goes over 250 ms, if EU players are a majority, or if Maincloud ships an EU region (#5204). |
+| **Data processing agreement** for EU player data | The lead, with the owner | Before a public launch | GDPR, since the data is held in the US. |
+| **Vendor question** | The lead | Only if we move to self-hosting | Draft in [0010 vendor question](0010-vendor-question.md). |
 
 ## Exit path to Postgres
 
@@ -259,8 +269,10 @@ way in.
 
 ## Consequences
 
-- FATE-43 targets Maincloud, and runs CI against a local `spacetime start`
-  service container.
+- FATE-43 targets Maincloud, but is developed and tested only against a
+  local SpacetimeDB standalone server (on dev machines, and in CI if it
+  fits); there is no cloud use until Phase 3. It passes the FATE-42
+  conformance suite.
 - FATE-42 keeps every method scoped to one account or one world, takes
   `request_id` on every mutation, and has no cross-account transactions.
 - FATE-47 needs an idle-world full compaction, so that world-log memory scales

@@ -2,10 +2,9 @@
 
 !!! warning "Draft, not sent"
     This is the draft of the question to Clockwork Labs for
-    [ADR 0010](0010-spacetimedb-hosting.md). Only the lead sends it, through
-    the owner's channel. **Status: not sent.** When the lead sends it, record
-    the date here. If there is no reply 10 days after that, ADR 0010's stated
-    assumption applies.
+    [ADR 0010](0010-spacetimedb-hosting.md). **Status: not sent; revisit if
+    we move to self-hosting.** With Maincloud chosen, it only matters for the
+    self-host fallback. Only the lead sends it, through the owner's channel.
 
 **To:** Clockwork Labs (licensing contact, from <https://spacetimedb.com>)
 
