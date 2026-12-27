@@ -101,6 +101,41 @@ pub fn fitted_parts(world: &World, v: usize) -> Vec<FittedPart> {
         .collect()
 }
 
+/// One weapon mount on a vehicle, for the garage and the HUD (FATE-109).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MountSlot {
+    /// Mount anchor (`ANCHOR_mount_hood`).
+    pub anchor: String,
+    /// Weapon size it takes.
+    pub size: fate_sim::vehicle::MountSize,
+    /// Short label (`HOOD L`).
+    pub label: String,
+    /// The weapon fitted there; `None` for an empty mount.
+    pub fitted: Option<FittedPart>,
+}
+
+/// The weapon mounts of vehicle `v`, in its file's order, each with what is
+/// fitted (FATE-109). Only the mounts the vehicle has: the HUD shows these.
+pub fn weapon_mounts(world: &World, v: usize) -> Vec<MountSlot> {
+    let Some(entry) = world.get_resource::<Vehicles>().and_then(|vs| vs.0.get(v)) else {
+        return Vec::new();
+    };
+    let parts = fitted_parts(world, v);
+    entry
+        .weapon_mounts
+        .iter()
+        .map(|m| MountSlot {
+            anchor: m.anchor.clone(),
+            size: m.size,
+            label: m.label.clone(),
+            fitted: parts
+                .iter()
+                .find(|p| p.anchor.as_deref() == Some(m.anchor.as_str()))
+                .cloned(),
+        })
+        .collect()
+}
+
 /// Checks the exotic limits (FATE-111): at most one exotic part and one
 /// exotic weapon on a vehicle, counting what is fitted after `swaps`.
 pub fn check_exotic_limits(
@@ -235,7 +270,9 @@ fn now_ms() -> f64 {
 }
 
 /// Fits inventory items onto vehicle `v`: each `(anchor, instance_id)` puts
-/// that item where the part mounted at `anchor` is. See the module docs.
+/// that item where the part mounted at `anchor` is, or on the empty weapon
+/// mount `anchor` (FATE-109; the weapon's size word must match the mount).
+/// See the module docs.
 pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapReport, CraftError> {
     if !can_work_on(world, v) {
         return Err(CraftError::NotAtWorkbench);
@@ -274,10 +311,24 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
             let new = lib.part(&item.archetype).ok_or_else(|| {
                 CraftError::Incompatible(format!("{} is not a part", item.archetype))
             })?;
-            let idx = entry
-                .assembly
-                .mounted_at(anchor)
-                .ok_or_else(|| CraftError::Unknown(format!("nothing at {anchor}")))?;
+            let Some(idx) = entry.assembly.mounted_at(anchor) else {
+                // An empty weapon mount takes a weapon of its size.
+                let mount = def
+                    .weapon_mounts
+                    .iter()
+                    .find(|m| m.anchor == *anchor)
+                    .ok_or_else(|| CraftError::Unknown(format!("nothing at {anchor}")))?;
+                if new.kind != fate_sim::vehicle::PartKind::WeaponMount
+                    || !mount.size.fits(&item.archetype)
+                {
+                    return Err(CraftError::Incompatible(format!(
+                        "{} ({}) takes a {:?} weapon, not {}",
+                        mount.label, anchor, mount.size, item.archetype
+                    )));
+                }
+                removed.push(None);
+                continue;
+            };
             let old = &entry.assembly.parts[idx];
             if !old.attached {
                 return Err(CraftError::Incompatible(format!(
@@ -313,7 +364,7 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
                     flags: 0,
                 },
             };
-            removed.push(back);
+            removed.push(Some(back));
         }
         let cargo_loaded = entry.cargo.as_ref().is_some_and(|c| !c.items.is_empty());
         (
@@ -338,8 +389,20 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
             .find(|i| i.instance_id == *id)
             .map(|i| i.archetype.clone())
             .expect("checked");
+        let mut found = false;
         for m in new_def.mounts.iter_mut().filter(|m| m.anchor == *anchor) {
             m.part = archetype.clone();
+            found = true;
+        }
+        if !found {
+            // A weapon on an empty mount.
+            new_def.mounts.push(fate_sim::vehicle::MountDef {
+                anchor: (*anchor).to_string(),
+                part: archetype,
+                suffix: String::new(),
+                mirror: false,
+                node: None,
+            });
         }
     }
 
@@ -434,7 +497,7 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
     let ids: Vec<u64> = swaps.iter().map(|(_, id)| *id).collect();
     inv.items.retain(|i| !ids.contains(&i.instance_id));
     let mut back = Vec::new();
-    for item in removed {
+    for item in removed.into_iter().flatten() {
         let id = inv.add_item(item);
         back.push(inv.items.last().cloned().expect("just added"));
         debug_assert_eq!(back.last().map(|i| i.instance_id), Some(id));

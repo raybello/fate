@@ -835,26 +835,8 @@ impl Demo {
                     charge: 1.0,
                 },
             ],
-            weapons: [
-                WeaponSlot {
-                    icon: "weapon.mg_light".into(),
-                    name: "Light mount".into(),
-                    rarity: "Common".into(),
-                    ..Default::default()
-                },
-                WeaponSlot {
-                    icon: "weapon.autocannon".into(),
-                    name: "Medium mount".into(),
-                    rarity: "Common".into(),
-                    ..Default::default()
-                },
-                WeaponSlot {
-                    icon: "weapon.rocket_pod".into(),
-                    name: "Heavy mount".into(),
-                    rarity: "Common".into(),
-                    ..Default::default()
-                },
-            ],
+            // The current vehicle's weapon mounts (FATE-109), filled in below.
+            weapons: Vec::new(),
             objective: Some(("First Host".into(), "Drive to the gas station".into())),
             ..Default::default()
         };
@@ -865,6 +847,22 @@ impl Demo {
             h.heading = f.x.atan2(-f.z);
         }
         h.speed_kmh = self.forward_speed() * 3.6;
+        // Only the mounts this vehicle has, labelled as in its file; no
+        // weapon models yet (Phase 2), so a fitted part shows by name.
+        h.weapons = fate_game::garage::weapon_mounts(&self.app.world, self.vehicle_index())
+            .into_iter()
+            .map(|m| WeaponSlot {
+                label: m.label,
+                icon: if m.fitted.is_some() {
+                    "part.weapon_mount".into()
+                } else {
+                    String::new()
+                },
+                name: m.fitted.map_or_else(|| "Empty".into(), |f| f.part_id),
+                rarity: "Common".into(),
+                ..Default::default()
+            })
+            .collect();
         if let Some(v) = self.vehicle() {
             let tel = &v.drive_telemetry;
             h.rpm = tel.rpm;

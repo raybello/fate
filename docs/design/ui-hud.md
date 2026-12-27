@@ -47,7 +47,7 @@ The representative values (`--hud demo`) at noon in the Dead Town, native at 160
 | Top-centre | Compass strip with waypoint and distance; boss or elite bar | Heading tape at the top edge; waypoint pin with metres; boss name above a wide bar with phase ticks |
 | Centre | Crosshair; hit numbers | Small neutral reticle; damage numbers rise and fade, crits larger |
 | Right edge | Pickup toasts | Short-lived "+ item" cards stacking on the right |
-| Bottom-left | Feed; super; three abilities; primary, special and heavy weapons | Kill feed and event log above the loadout; super as the largest charge ring; abilities as smaller hexes with cooldown fill; active weapon in the large card with magazine large and reserve small; switched with 1, 2 and 3, the wheel, or Y |
+| Bottom-left | Feed; super; three abilities; the vehicle's weapon mounts | Kill feed and event log above the loadout; super as the largest charge ring; abilities as smaller hexes with cooldown fill; one card per weapon mount the current vehicle has (FATE-109), labelled as in its file (`HOOD L`, `BED H`, `ROOF M`): the first large with magazine large and reserve small, the rest side by side below, an empty mount reading EMPTY; a vehicle with no mounts shows none; switched with 1, 2 and 3, the wheel, or Y |
 | Bottom-centre | Possession or scavenge prompt; vehicle integrity and shield | Context prompt with button glyph and a hold ring; health bar segmented per part, shield bar over it; damaged-part list while hit |
 | Bottom-right | Damage silhouette; speed, gear, rpm, charge, heat | Vehicle silhouette coloured by part health; big speed with unit; gear in a box; thin bars that turn red near their limits (redline, empty cell, overheating) |
 

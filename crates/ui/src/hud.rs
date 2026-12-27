@@ -68,10 +68,12 @@ pub struct AbilitySlot {
     pub charge: f32,
 }
 
-/// A weapon slot.
+/// A weapon slot: one of the current vehicle's weapon mounts (FATE-109).
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct WeaponSlot {
-    /// Icon id (`weapon.mg_light`, ...).
+    /// The mount's label (`HOOD L`, `BED H`, `ROOF M`).
+    pub label: String,
+    /// Icon id (`weapon.mg_light`, ...); empty for an empty mount.
     pub icon: String,
     /// Display name.
     pub name: String,
@@ -179,8 +181,9 @@ pub struct HudState {
     pub super_charge: f32,
     /// The three abilities: Pulse, Surge, Possession.
     pub abilities: [AbilitySlot; 3],
-    /// Primary, special and heavy weapons.
-    pub weapons: [WeaponSlot; 3],
+    /// The current vehicle's weapon mounts, in its file's order; only the
+    /// mounts it has (FATE-109). The first draws large.
+    pub weapons: Vec<WeaponSlot>,
     /// Selected weapon.
     pub active_weapon: usize,
     /// Boss or elite.
@@ -496,16 +499,33 @@ fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
     let m = t.px(t.file.margin);
     let left = screen.left() + m;
     let bottom = screen.bottom() - m;
-    // Weapons: primary large, special and heavy side by side below.
+    // Weapons: the vehicle's mounts. The first large, the rest side by side
+    // below it; a vehicle with no mounts shows none.
     let slot_w = t.px(300.0);
-    let primary = Rect::from_min_size(pos2(left, bottom - t.px(124.0)), vec2(slot_w, t.px(64.0)));
-    let small_w = (slot_w - t.px(8.0)) * 0.5;
-    let special = Rect::from_min_size(pos2(left, bottom - t.px(52.0)), vec2(small_w, t.px(52.0)));
-    let heavy = Rect::from_min_size(
-        pos2(left + small_w + t.px(8.0), bottom - t.px(52.0)),
-        vec2(small_w, t.px(52.0)),
-    );
-    for (i, r) in [primary, special, heavy].into_iter().enumerate() {
+    let n = s.weapons.len();
+    let gap = t.px(8.0);
+    let mut rects = Vec::with_capacity(n);
+    if n == 1 {
+        rects.push(Rect::from_min_size(
+            pos2(left, bottom - t.px(64.0)),
+            vec2(slot_w, t.px(64.0)),
+        ));
+    } else if n > 1 {
+        rects.push(Rect::from_min_size(
+            pos2(left, bottom - t.px(124.0)),
+            vec2(slot_w, t.px(64.0)),
+        ));
+        let k = (n - 1) as f32;
+        let small_w = (slot_w - gap * (k - 1.0)) / k;
+        for j in 0..n - 1 {
+            rects.push(Rect::from_min_size(
+                pos2(left + j as f32 * (small_w + gap), bottom - t.px(52.0)),
+                vec2(small_w, t.px(52.0)),
+            ));
+        }
+    }
+    let top = rects.first().map_or(bottom, |r| r.top());
+    for (i, r) in rects.into_iter().enumerate() {
         let wpn = &s.weapons[i];
         t.panel(p, r);
         let active = s.active_weapon == i;
@@ -525,15 +545,34 @@ fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
         );
         let ih = r.height() - t.px(12.0);
         let ir = Rect::from_min_size(r.min + vec2(t.px(10.0), t.px(6.0)), vec2(ih * 2.0, ih));
-        icon(
+        if !wpn.icon.is_empty() {
+            icon(
+                p,
+                t,
+                icons,
+                &wpn.icon,
+                ir,
+                if active { t.text } else { t.dim },
+            );
+        }
+        t.text(
             p,
-            t,
-            icons,
-            &wpn.icon,
-            ir,
-            if active { t.text } else { t.dim },
+            pos2(r.right() - t.px(8.0), r.top() + t.px(4.0)),
+            Align2::RIGHT_TOP,
+            wpn.label.to_uppercase(),
+            t.label_font(),
+            t.dim,
         );
-        if i == 0 {
+        if wpn.icon.is_empty() {
+            t.text(
+                p,
+                pos2(r.right() - t.px(10.0), r.center().y + t.px(6.0)),
+                Align2::RIGHT_CENTER,
+                "EMPTY",
+                t.body(),
+                t.dim,
+            );
+        } else if i == 0 {
             t.text(
                 p,
                 pos2(r.right() - t.px(84.0), r.center().y),
@@ -562,7 +601,7 @@ fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
         }
     }
     // Super and abilities above the weapons.
-    let row = primary.top() - t.px(16.0);
+    let row = top - t.px(16.0);
     let sr = t.px(34.0);
     let sc = pos2(left + sr, row - sr);
     let hex = Theme::hex_points(sc, sr * 0.82);
@@ -995,8 +1034,9 @@ pub fn demo_state(t: f32) -> HudState {
                 charge: 1.0,
             },
         ],
-        weapons: [
+        weapons: vec![
             WeaponSlot {
+                label: "HOOD L".into(),
                 icon: "weapon.mg_light".into(),
                 name: "Light MG".into(),
                 mag: 42,
@@ -1004,6 +1044,7 @@ pub fn demo_state(t: f32) -> HudState {
                 rarity: "Uncommon".into(),
             },
             WeaponSlot {
+                label: "ROOF M".into(),
                 icon: "weapon.autocannon".into(),
                 name: "Autocannon".into(),
                 mag: 6,
@@ -1011,6 +1052,7 @@ pub fn demo_state(t: f32) -> HudState {
                 rarity: "Rare".into(),
             },
             WeaponSlot {
+                label: "BED H".into(),
                 icon: "weapon.rocket_pod".into(),
                 name: "Rocket pod".into(),
                 mag: 4,

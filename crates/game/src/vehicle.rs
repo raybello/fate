@@ -283,6 +283,8 @@ pub struct VehicleEntry {
     pub anti_roll_rate: Vec<(usize, usize, f32)>,
     /// Where the drive torque reacts (FATE-109).
     pub reaction: fate_sim::vehicle::DriveReaction,
+    /// Weapon mounts from the vehicle file (FATE-109).
+    pub weapon_mounts: Vec<fate_sim::vehicle::WeaponMountDef>,
     /// Each corner's spring compression at assembly (design ride height), m.
     pub ride_compression: Vec<f32>,
     /// Cargo in the bed (FATE-32), when the vehicle has a cargo area.
@@ -413,6 +415,7 @@ pub fn spawn_vehicle_in(
             .drivetrain
             .as_ref()
             .map_or(Default::default(), |d| d.reaction),
+        weapon_mounts: def.weapon_mounts.clone(),
         ride_compression,
         cargo,
     });

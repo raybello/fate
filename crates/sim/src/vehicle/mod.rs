@@ -31,8 +31,8 @@ pub use assembly::{
 pub use def::{
     AeroDef, AlignmentDef, AntiRollDef, AxleAlignmentDef, BrakeDef, CargoAreaDef, CargoWallDef,
     ControllerDef, CornerSuspensionDef, DriveReaction, DrivetrainSpec, ImpactBoostDef,
-    ImpactBreakDef, LinkDef, MountDef, SteeringDef, SuspensionDef, TargetsDef, VehicleClass,
-    VehicleDef,
+    ImpactBreakDef, LinkDef, MountDef, MountSize, SteeringDef, SuspensionDef, TargetsDef,
+    VehicleClass, VehicleDef, WeaponMountDef,
 };
 pub use model::{Model, ModelNode};
 pub use part::{

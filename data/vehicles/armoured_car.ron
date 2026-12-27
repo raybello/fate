@@ -60,6 +60,10 @@
     // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class
     // centre-of-mass height and front weight share (tunable).
     frame_com: Some((-0.0017, 0.6536, 0.3882)),
+    // Weapon mounts: the class sets how many and what size (FATE-109).
+    weapon_mounts: [
+        (anchor: "ANCHOR_mount_turret", size: Heavy, label: "TURRET H"),
+    ],
     // Class band the tests check (tunable): 0-100 km/h time and top speed.
     targets: Some((accel_to_kmh: 100.0, accel_s: (12.0, 18.0), top_kmh: (120.0, 145.0))),
 )

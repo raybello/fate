@@ -53,6 +53,7 @@
 | Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 3400 N·m/rad |
 | Differentials: front, rear, centre | `diff.open`, `diff.open`, `diff.open` |
 | Driven axles, drive reaction (FATE-109) | r, Chassis |
+| Weapon mounts (FATE-109) | HOOD L (`ANCHOR_mount_hood`, Light) |
 | Frame centre of mass, vehicle space (FATE-109) | (0.0004, 0.5161, 0.3056) m |
 | Class targets: 0-100 km/h, top speed (FATE-109) | 8–11.5 s, 190–235 km/h |
 | Drag: C_d·A, rolling, air density | 0.72 m², 0.012, 1.2 kg/m³ |

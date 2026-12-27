@@ -103,7 +103,12 @@ the checks. The code is `fate_sim::vehicle` (see
         frame's centre of mass sits, vehicle space; default the hulls'
         centroid);
       - `BodyDesc` gains `com`, a body-local centre-of-mass override (Rapier;
-        Jolt ignores it).
+        Jolt ignores it);
+      - `VehicleDef` gains `weapon_mounts`: `(anchor, size, label, pos)`, the
+        class's weapon mounts. A part mounted at `anchor` in `mounts` is the
+        fitted weapon; with none there the mount is empty. An anchor no part
+        defines goes on the frame, at the model node of that name or at the
+        vehicle-space `pos`.
 
       See [The fleet](../architecture/sim.md#the-fleet-fate-109).
     - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup
@@ -308,6 +313,7 @@ loads every file.
 | `drivetrain` | `Some((front_diff, rear_diff, centre_diff, driven, reaction))`: diff part ids (FATE-24); driven axle letters and drive reaction (FATE-109) |
 | `targets` | `Some((accel_to_kmh, accel_s, top_kmh))`: class bands for the fleet tests (FATE-109) |
 | `frame_com` | `Some((x, y, z))`: the frame's centre of mass, vehicle space, m (FATE-109) |
+| `weapon_mounts` | `[(anchor, size: Light \| Medium \| Heavy, label, pos)]`: the weapon mounts, labelled for the HUD (FATE-109) |
 
 ### The primitive pickup (`test.assembly`)
 

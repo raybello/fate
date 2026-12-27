@@ -25,117 +25,95 @@ struct SlotDef {
     label: &'static str,
     column: Column,
     kind: PartKind,
-    /// For weapon mounts: the size word in the part id.
-    size: Option<&'static str>,
 }
 
-const SLOTS: [SlotDef; 14] = [
-    SlotDef {
-        key: "weapon.light",
-        label: "Light mount",
-        column: Column::Left,
-        kind: PartKind::WeaponMount,
-        size: Some("light"),
-    },
-    SlotDef {
-        key: "weapon.medium",
-        label: "Medium mount",
-        column: Column::Left,
-        kind: PartKind::WeaponMount,
-        size: Some("medium"),
-    },
-    SlotDef {
-        key: "weapon.heavy",
-        label: "Heavy mount",
-        column: Column::Left,
-        kind: PartKind::WeaponMount,
-        size: Some("heavy"),
-    },
+/// The part slots. Weapon mounts are not here: each vehicle lists its own
+/// (FATE-109), and the screen shows one slot per mount.
+const SLOTS: [SlotDef; 11] = [
     SlotDef {
         key: "chip",
         label: "Core chip",
         column: Column::Left,
         kind: PartKind::CoreChip,
-        size: None,
     },
     SlotDef {
         key: "engine",
         label: "Engine",
         column: Column::Right,
         kind: PartKind::Engine,
-        size: None,
     },
     SlotDef {
         key: "trans",
         label: "Transmission",
         column: Column::Right,
         kind: PartKind::Transmission,
-        size: None,
     },
     SlotDef {
         key: "diff",
         label: "Differential",
         column: Column::Right,
         kind: PartKind::Differential,
-        size: None,
     },
     SlotDef {
         key: "susp",
         label: "Suspension",
         column: Column::Right,
         kind: PartKind::Suspension,
-        size: None,
     },
     SlotDef {
         key: "tire",
         label: "Tyres",
         column: Column::Right,
         kind: PartKind::Tire,
-        size: None,
     },
     SlotDef {
         key: "brake",
         label: "Brakes",
         column: Column::Right,
         kind: PartKind::Brake,
-        size: None,
     },
     SlotDef {
         key: "armour",
         label: "Armour",
         column: Column::Right,
         kind: PartKind::Panel,
-        size: None,
     },
     SlotDef {
         key: "battery",
         label: "Power cell",
         column: Column::Right,
         kind: PartKind::Battery,
-        size: None,
     },
     SlotDef {
         key: "cooling",
         label: "Cooling",
         column: Column::Right,
         kind: PartKind::Cooling,
-        size: None,
     },
     SlotDef {
         key: "utility",
         label: "Utility",
         column: Column::Right,
         kind: PartKind::Utility,
-        size: None,
     },
 ];
+
+/// Slot keys of weapon mounts: this prefix and the mount's anchor.
+const MOUNT_KEY: &str = "mount:";
+
+/// A weapon part (any size).
+fn is_weapon(part_id: &str) -> bool {
+    garage::library()
+        .part(part_id)
+        .is_some_and(|p| p.kind == PartKind::WeaponMount)
+}
 
 impl SlotDef {
     fn fits(&self, part_id: &str) -> bool {
         let Some(p) = garage::library().part(part_id) else {
             return false;
         };
-        p.kind == self.kind && self.size.is_none_or(|w| part_id.contains(w))
+        p.kind == self.kind
     }
 }
 
@@ -458,6 +436,26 @@ pub fn build(
         }
     }
     let mut slots = Vec::new();
+    // Weapon mounts first: one slot each, labelled as on the HUD (FATE-109).
+    for m in garage::weapon_mounts(world, v) {
+        let fitted = m
+            .fitted
+            .as_ref()
+            .map(|p| card(&p.part_id, p.item.as_ref(), p.health, 1));
+        let options = groups
+            .iter()
+            .filter(|(it, _)| is_weapon(&it.archetype) && m.size.fits(&it.archetype))
+            .map(|(it, n)| card(&it.archetype, Some(it), it.health, *n))
+            .collect();
+        slots.push(SlotView {
+            key: format!("{MOUNT_KEY}{}", m.anchor),
+            label: m.label.clone(),
+            column: Column::Left,
+            fitted,
+            options,
+            mounts: 1,
+        });
+    }
     for sd in &SLOTS {
         let mounted = slot_parts(sd, &parts);
         let fitted = mounted
@@ -529,10 +527,14 @@ pub fn build(
     let mut cells: Vec<InventoryCell> = groups
         .iter()
         .map(|(it, n)| {
-            let group = SLOTS
-                .iter()
-                .find(|s| s.fits(&it.archetype))
-                .map_or("Other", |s| s.label);
+            let group = if is_weapon(&it.archetype) {
+                "Weapon"
+            } else {
+                SLOTS
+                    .iter()
+                    .find(|s| s.fits(&it.archetype))
+                    .map_or("Other", |s| s.label)
+            };
             let c = card(&it.archetype, Some(it), it.health, *n);
             InventoryCell {
                 name: c.name.clone(),
@@ -581,6 +583,20 @@ pub fn equip(
     slot_key: &str,
     card: &PartCard,
 ) -> Result<String, String> {
+    if let Some(anchor) = slot_key.strip_prefix(MOUNT_KEY) {
+        let id = card.instance.ok_or("that part is already fitted")?;
+        let name = world
+            .get_resource::<Inventory>()
+            .and_then(|inv| inv.items.iter().find(|i| i.instance_id == id))
+            .map(|i| part_name(&i.archetype))
+            .ok_or("the item is gone")?;
+        garage::fit(world, v, &[(anchor, id)]).map_err(|e| match e {
+            fate_game::craft::CraftError::Incompatible(s)
+            | fate_game::craft::CraftError::Unknown(s) => s,
+            other => other.to_string(),
+        })?;
+        return Ok(format!("Fitted {name}"));
+    }
     let sd = SLOTS
         .iter()
         .find(|s| s.key == slot_key)
