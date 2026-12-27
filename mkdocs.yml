@@ -176,6 +176,7 @@ nav:
       - Controls: guides/controls.md
       - Playtest: guides/playtest.md
       - "Playtest report: Phase 1": guides/playtest-report-phase1.md
+      - "Phase 1 gate evidence": guides/phase1-gate-evidence.md
       - Headless runner: guides/headless-runner.md
       - CI: guides/ci.md
       - Assets and Blender: guides/assets-and-blender.md
