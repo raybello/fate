@@ -184,8 +184,11 @@ pub fn install(app: &mut App, terrain: Terrain) {
     );
 }
 
-/// Loads residency around the first focus body and builds every collider
-/// it needs, with no budget. Scenarios call it once after placing bodies.
+/// Loads residency's synchronous ring around the first focus body (the
+/// chunks physics reads, `ResidencyConfig::sync_m`) and builds every
+/// collider it needs, with no budget. The rest of the residency set streams
+/// in over the next ticks (FATE-124). Scenarios call it once after placing
+/// bodies.
 pub fn prime(app: &mut App) {
     let origin = *app.world.resource::<WorldOrigin>();
     app.world.resource_scope(|world, mut t: Mut<Terrain>| {
@@ -198,10 +201,9 @@ pub fn prime(app: &mut App) {
                 world: w,
                 ..
             } = &mut *t;
-            let per = residency.config.loads_per_update;
-            residency.config.loads_per_update = usize::MAX;
-            residency.update(w, at);
-            residency.config.loads_per_update = per;
+            // Only the ring physics reads (FATE-124); the rest of the 1 km
+            // set loads over the next ticks, nearest first.
+            residency.update_sync(w, at);
         }
         let Terrain {
             colliders,

@@ -41,6 +41,7 @@ fn main() {
         rings: [256.0, 512.0, 512.0],
         cap: usize::MAX,
         loads_per_update: usize::MAX,
+        ..Default::default()
     });
     let wanted = r.wanted_set(&w, g.spawn());
     let pool = JobPool::global();

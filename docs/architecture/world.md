@@ -398,7 +398,9 @@ The `perf` CI job checks `[world] gen_chunk_ms` and `spawn_region_s`. The genera
 
 ![Residency wanted set around the origin: LOD 0 inside 256 m, LOD 1 to 512 m, LOD 2 beyond](../assets/img/world/fate-26-residency.svg)
 
-- Missing chunks load nearest first, at most `loads_per_update` (64) per call. FATE-27 and FATE-28 move generation onto the job pool through `WorldData::build` and `insert`.
+- **The synchronous ring** (FATE-124): every wanted chunk whose column is within `sync_m` (96 m) of the focus loads on every call, whatever the budget. That ring covers everything physics reads: the collider radius (48 m), its free margin (8 m), the neighbour chunks the collider meshes need (32 m) and the refresh distance (4 m), 92 m in all. So the simulation never depends on how fast the rest loads. `tests/terrain_stream.rs` drives flat out with every chunk loaded and with nothing beyond the ring, and gets the same hashes. A probe moving at 140 km/h always has a live collider under it.
+- **The rest** loads nearest first, at most `loads_per_update` (64) per call, and within `far_budget` ms when one is set (the web client uses 4 ms on its own clock). These chunks only feed rendering. `update_sync` loads the ring alone; scenes prime with it, so the first frame does not wait for the 1 km set. FATE-27 and FATE-28 move generation onto the job pool through `WorldData::build` and `insert`.
+- The wanted set is recomputed only when the focus has moved more than 4 m since the last time, or the cap is exceeded. While loads are pending, the same list is worked through. Re-scanning the 1 km set every update while a budgeted loader caught up had cost the web client most of each frame.
 - Chunks that leave the wanted set stay cached. When more than 3,000 are resident, the least recently wanted are evicted (LRU).
 - Every change goes to the world's event stream, drained with `WorldData::drain_events`: `Loaded`, `Dirty` and `Evicted`.
 

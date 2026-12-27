@@ -343,6 +343,38 @@ const SAVE_EVERY_S: f64 = 1.0;
 #[derive(Resource, Default)]
 pub struct LiveInput(pub InputFrame);
 
+/// Milliseconds on a monotonic clock, for the start-up timeline (FATE-124):
+/// `performance.now()` in a browser, time since first use natively.
+pub fn clock_ms() -> f64 {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web_sys::window()
+            .and_then(|w| w.performance())
+            .map_or(0.0, |p| p.now())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static T0: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        T0.get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_secs_f64()
+            * 1e3
+    }
+}
+
+/// Web per-frame budgets after the first frame, ms (FATE-124): terrain
+/// chunks loaded beyond the synchronous ring, chunks meshed, and terrain
+/// texture detail built. Slow devices then stream the world in over more
+/// frames instead of dropping them.
+#[cfg(target_arch = "wasm32")]
+pub const WEB_LOAD_BUDGET_MS: f32 = 4.0;
+/// See [`WEB_LOAD_BUDGET_MS`].
+#[cfg(target_arch = "wasm32")]
+pub const WEB_MESH_BUDGET_MS: f64 = 4.0;
+/// See [`WEB_LOAD_BUDGET_MS`].
+#[cfg(target_arch = "wasm32")]
+pub const WEB_TEXTURE_BUDGET_MS: f64 = 4.0;
+
 /// Play mode: every tick's input and the state hash every 60 ticks, for
 /// `fate-sim-run --inputs`.
 #[derive(Resource)]
@@ -482,6 +514,7 @@ impl Demo {
             format!("unknown scene {id:?}; known: {}", known.join(", "))
         })?;
         let mut app = App::new();
+        let t_build = clock_ms();
         if play {
             let mut scenario = scenario;
             scenario.build(&mut app, seed);
@@ -495,6 +528,15 @@ impl Demo {
             ));
         } else {
             scenarios::run_scripted(&mut app, scenario, seed);
+        }
+        let t_built = clock_ms();
+        // On the web the rest of the 1 km terrain set loads within a time
+        // budget per update; it only feeds rendering, so the simulation is
+        // the same as a headless run (FATE-124).
+        #[cfg(target_arch = "wasm32")]
+        if let Some(mut t) = app.world.get_resource_mut::<fate_game::terrain::Terrain>() {
+            t.residency.config.loads_per_update = usize::MAX;
+            t.residency.config.far_budget = Some((clock_ms, WEB_LOAD_BUDGET_MS));
         }
 
         let ground = r.upload_material(&MaterialDesc {
@@ -576,11 +618,23 @@ impl Demo {
             || id.starts_with("test.possess")
             || id.starts_with("m1.")
             || id == "test.m1.autoplay";
+        let t_mesh = clock_ms();
         let mut game_terrain = terrain_view::GameTerrainView::new(r, &mut app);
+        let t_meshed = clock_ms();
         // The collider tint is a debug view; the mission shows plain ground.
         if let Some(g) = game_terrain.as_mut() {
             g.tint_colliders = !id.starts_with("m1.") && id != "test.m1.autoplay";
         }
+        let chunks = app
+            .world
+            .get_resource::<fate_game::terrain::Terrain>()
+            .map_or(0, |t| t.world.loaded());
+        tracing::info!(
+            "scene {id} (ms): build {:.0}, vehicles and props {:.0}, terrain meshes {:.0} ({chunks} chunks loaded)",
+            t_built - t_build,
+            t_mesh - t_built,
+            t_meshed - t_mesh
+        );
         let late_material = Some(r.upload_material(&MaterialDesc {
             roughness: 0.95,
             ..MaterialDesc::solid([0.30, 0.21, 0.13])

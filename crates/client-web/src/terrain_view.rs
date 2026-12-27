@@ -110,13 +110,27 @@ impl ChunkMeshes {
                 r.remove_mesh(old.mesh);
             }
         }
-        self.queue.pump(world, focus);
         #[cfg(not(target_arch = "wasm32"))]
-        let results = self.queue.poll_dirty();
+        {
+            self.queue.pump(world, focus);
+            for res in self.queue.poll_dirty() {
+                self.upload(r, res.coord, res.version, &res.mesh);
+            }
+        }
+        // The single-threaded web build meshes inline, so it meshes for a
+        // time budget per frame rather than a fixed count (FATE-124).
         #[cfg(target_arch = "wasm32")]
-        let results = self.queue.poll();
-        for res in results {
-            self.upload(r, res.coord, res.version, &res.mesh);
+        {
+            let t0 = crate::demo::clock_ms();
+            loop {
+                let started = self.queue.pump(world, focus);
+                for res in self.queue.poll() {
+                    self.upload(r, res.coord, res.version, &res.mesh);
+                }
+                if started == 0 || crate::demo::clock_ms() - t0 >= crate::demo::WEB_MESH_BUDGET_MS {
+                    break;
+                }
+            }
         }
     }
 
@@ -364,6 +378,10 @@ impl TerrainView {
     }
 }
 
+/// Terrain within this distance of the view is meshed before the first
+/// frame, m (FATE-124); farther chunks are meshed over the next frames.
+pub const FIRST_FRAME_MESH_M: f32 = 48.0;
+
 /// The game's terrain in a scenario that runs it (`test.dig.drive`): meshes
 /// the [`fate_game::terrain::Terrain`] world as it changes, and tints chunks
 /// that have a live collider.
@@ -383,11 +401,28 @@ impl GameTerrainView {
         t.keep_events = true;
         let mut meshes = ChunkMeshes::new(false);
         let chunks: Vec<ChunkCoord> = t.world.chunks().map(|(c, _)| *c).collect();
-        for c in chunks {
+        // Only the chunks around the view are meshed before the first frame
+        // (FATE-124); the rest stay queued and arrive over the next frames,
+        // nearest first.
+        let focus = WorldPos::default();
+        let (near, far): (Vec<ChunkCoord>, Vec<ChunkCoord>) = chunks
+            .into_iter()
+            .partition(|c| fate_world::mesh_queue::distance(focus, *c) <= FIRST_FRAME_MESH_M);
+        let n_near = near.len();
+        for c in near {
             meshes.queue.request(c, false);
         }
         t.events.clear();
-        meshes.prime(r, &t.world, WorldPos::default());
+        let t0 = crate::demo::clock_ms();
+        meshes.prime(r, &t.world, focus);
+        tracing::info!(
+            "terrain: {n_near} chunks meshed before the first frame in {:.0} ms, {} queued",
+            crate::demo::clock_ms() - t0,
+            far.len()
+        );
+        for c in far {
+            meshes.queue.request(c, false);
+        }
         Some(Self {
             meshes,
             tint_colliders: true,

@@ -227,6 +227,11 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     }
     // For tests and budgets: what a frame costs, independent of how often the
     // browser schedules it (a background window runs at a few fps).
+    // FATE-124: the terrain textures' detail, built a band per frame after
+    // the first one; `data-terrain-detail-ms` says when it was all in.
+    let detail_done = s
+        .renderer
+        .pump_terrain_detail(crate::demo::clock_ms, crate::demo::WEB_TEXTURE_BUDGET_MS);
     let spent = win.performance().map_or(0.0, |p| p.now()) - t0;
     s.cpu_ms = if s.cpu_ms == 0.0 {
         spent
@@ -241,6 +246,12 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     if !canvas.has_attribute("data-first-frame-ms") {
         let _ = canvas.set_attribute("data-first-frame-ms", &format!("{since_nav:.0}"));
     }
+    if detail_done && !canvas.has_attribute("data-terrain-detail-ms") {
+        let _ = canvas.set_attribute("data-terrain-detail-ms", &format!("{since_nav:.0}"));
+    }
+    // When each frame ran and what it cost, the first 1,800 frames, for
+    // load-time reports.
+    log_frame_ms(win, since_nav, spent);
     if !canvas.has_attribute("data-models-ms") && crate::demo::assets::pending_models() == 0 {
         let _ = canvas.set_attribute("data-models-ms", &format!("{since_nav:.0}"));
     }
@@ -250,6 +261,24 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     // For tests and screenshots: grams held, when the scene has an inventory.
     if let Some(g) = s.demo.inventory_grams() {
         let _ = canvas.set_attribute("data-inventory-g", &g.to_string());
+    }
+}
+
+/// Appends `[ms since navigation, frame cost ms]` to `window.__fateFrameMs`,
+/// up to 1,800 frames.
+fn log_frame_ms(win: &web_sys::Window, at: f64, ms: f64) {
+    let key = JsValue::from_str("__fateFrameMs");
+    let arr = match js_sys::Reflect::get(win, &key) {
+        Ok(v) if v.is_object() => v.unchecked_into::<js_sys::Array>(),
+        _ => {
+            let a = js_sys::Array::new();
+            let _ = js_sys::Reflect::set(win, &key, &a);
+            a
+        }
+    };
+    if arr.length() < 1800 {
+        let pair = js_sys::Array::of2(&JsValue::from_f64(at), &JsValue::from_f64(ms));
+        arr.push(&pair);
     }
 }
 

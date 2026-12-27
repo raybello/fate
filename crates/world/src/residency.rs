@@ -26,8 +26,20 @@ pub struct ResidencyConfig {
     pub rings: [f32; 3],
     /// Most chunks kept loaded.
     pub cap: usize,
-    /// Most chunks generated per [`Residency::update`], nearest first.
+    /// Chunks whose column lies within this distance of the focus are always
+    /// loaded at once, m (FATE-124). It covers what physics reads (the
+    /// collider ring, its margin, the neighbour chunks collider meshes need,
+    /// and [`REFRESH_M`]), so the simulation never depends on how fast the
+    /// rest loads.
+    pub sync_m: f32,
+    /// Most chunks beyond [`sync_m`](Self::sync_m) generated per
+    /// [`Residency::update`], nearest first.
     pub loads_per_update: usize,
+    /// Optional time budget for the chunks beyond `sync_m`: a clock in ms and
+    /// the budget per update (the web client uses 4 ms so slow devices stay
+    /// smooth). Those chunks only feed rendering, so a clock here cannot
+    /// change the simulation.
+    pub far_budget: Option<(fn() -> f64, f32)>,
 }
 
 impl Default for ResidencyConfig {
@@ -35,7 +47,9 @@ impl Default for ResidencyConfig {
         Self {
             rings: [256.0, 512.0, 1024.0],
             cap: 3000,
+            sync_m: 96.0,
             loads_per_update: 64,
+            far_budget: None,
         }
     }
 }
@@ -156,36 +170,97 @@ impl Residency {
     /// [`REFRESH_M`] or loads were left over, so calling this every frame is
     /// cheap.
     pub fn update(&mut self, world: &mut WorldData, focus: WorldPos) -> ResidencyStats {
-        if let Some((at, false)) = self.last {
-            let d = (focus.chunk - at.chunk).as_vec3() * CHUNK_SIZE + focus.local - at.local;
-            if d.length() <= REFRESH_M && world.loaded() <= self.config.cap {
-                return ResidencyStats {
-                    wanted: self.wanted.len(),
-                    ..Default::default()
-                };
+        self.update_inner(world, focus, true)
+    }
+
+    /// Like [`update`](Self::update), but loads only the chunks within
+    /// [`ResidencyConfig::sync_m`] (FATE-124): scenes prime with it, so the
+    /// first frame does not wait for the whole 1 km set, which then streams
+    /// in through later updates. The wanted set, and so eviction order, is
+    /// the same as a full update's.
+    pub fn update_sync(&mut self, world: &mut WorldData, focus: WorldPos) -> ResidencyStats {
+        self.update_inner(world, focus, false)
+    }
+
+    fn update_inner(
+        &mut self,
+        world: &mut WorldData,
+        focus: WorldPos,
+        far: bool,
+    ) -> ResidencyStats {
+        // The wanted set is recomputed only when the focus has moved more
+        // than REFRESH_M since the last time, or the cap is exceeded. While
+        // loads are pending the same list is worked through: recomputing
+        // the 1 km set every update while a budgeted loader caught up cost
+        // the web client most of each frame (FATE-124).
+        let (refresh, pending) = match self.last {
+            None => (true, false),
+            Some((at, pending)) => {
+                let d = (focus.chunk - at.chunk).as_vec3() * CHUNK_SIZE + focus.local - at.local;
+                (
+                    d.length() > REFRESH_M || world.loaded() > self.config.cap,
+                    pending,
+                )
             }
+        };
+        if !refresh && !pending {
+            return ResidencyStats {
+                wanted: self.wanted.len(),
+                ..Default::default()
+            };
         }
-        self.generation += 1;
-        self.wanted = self.wanted_set(world, focus);
-        for c in &self.wanted {
-            self.last_wanted.insert(*c, self.generation);
-        }
+        let at = if refresh {
+            self.generation += 1;
+            self.wanted = self.wanted_set(world, focus);
+            for c in &self.wanted {
+                self.last_wanted.insert(*c, self.generation);
+            }
+            focus
+        } else {
+            self.last.map_or(focus, |(at, _)| at)
+        };
         let mut stats = ResidencyStats {
             wanted: self.wanted.len(),
             ..Default::default()
         };
+        let sync_m = self.config.sync_m;
+        let near = |c: &ChunkCoord| {
+            let m = c.min_lod0() - I64Vec3::new(focus.chunk.x, 0, focus.chunk.z);
+            column_distance(
+                focus.local.x,
+                focus.local.z,
+                m.x as f32 * CHUNK_SIZE,
+                m.z as f32 * CHUNK_SIZE,
+                c.size(),
+            ) <= sync_m
+        };
+        // The synchronous ring first, whatever the budget.
+        for c in &self.wanted {
+            if near(c) && !world.is_loaded(*c) {
+                world.load(*c);
+                stats.loaded += 1;
+            }
+        }
+        // Then the rest, nearest first, within the count and time budgets.
+        let t0 = self.config.far_budget.map(|(clock, _)| clock());
+        let mut far_loads = 0;
         for c in &self.wanted {
             if world.is_loaded(*c) {
                 continue;
             }
-            if stats.loaded >= self.config.loads_per_update {
+            let over_time = match (self.config.far_budget, t0) {
+                (Some((clock, ms)), Some(t0)) => clock() - t0 >= ms as f64,
+                _ => false,
+            };
+            if !far || far_loads >= self.config.loads_per_update || over_time {
                 stats.pending += 1;
                 continue;
             }
             world.load(*c);
             stats.loaded += 1;
+            far_loads += 1;
         }
-        self.last = Some((focus, stats.pending > 0));
+        self.last = Some((at, stats.pending > 0));
         if world.loaded() > self.config.cap {
             let wanted: BTreeSet<ChunkCoord> = self.wanted.iter().copied().collect();
             let mut old: Vec<(u64, ChunkCoord)> = world
@@ -266,6 +341,7 @@ mod tests {
             rings: [48.0, 96.0, 192.0],
             cap: 120,
             loads_per_update: 10_000,
+            ..Default::default()
         });
         let at = |x: i64| WorldPos::new(I64Vec3::new(x, 0, 0), Vec3::ZERO);
         let s = r.update(&mut w, at(0));
@@ -291,12 +367,82 @@ mod tests {
     fn loads_are_budgeted_nearest_first() {
         let mut w = flat();
         let mut r = Residency::new(ResidencyConfig {
+            sync_m: 0.0,
             loads_per_update: 5,
             ..Default::default()
         });
+        // The chunks touching the focus point are within 0 m; then 5 more.
+        let base = r
+            .clone()
+            .update_sync(&mut flat(), WorldPos::default())
+            .loaded;
         let s = r.update(&mut w, WorldPos::default());
-        assert_eq!(s.loaded, 5);
+        assert_eq!(s.loaded, base + 5);
         assert!(s.pending > 0);
         assert!(w.is_loaded(ChunkCoord::new(0, 0, 0)));
+    }
+
+    /// FATE-124: the synchronous ring loads whatever the far budget, so what
+    /// physics reads never waits on the loader; `update_sync` loads only it.
+    #[test]
+    fn the_sync_ring_loads_whatever_the_budget() {
+        let near = |r: &Residency, w: &WorldData, f: WorldPos| {
+            r.wanted()
+                .iter()
+                .filter(|c| {
+                    let m = c.min_lod0() - I64Vec3::new(f.chunk.x, 0, f.chunk.z);
+                    column_distance(
+                        f.local.x,
+                        f.local.z,
+                        m.x as f32 * CHUNK_SIZE,
+                        m.z as f32 * CHUNK_SIZE,
+                        c.size(),
+                    ) <= r.config.sync_m
+                })
+                .all(|c| w.is_loaded(*c))
+        };
+        let mut w = flat();
+        let mut r = Residency::new(ResidencyConfig {
+            loads_per_update: 0,
+            ..Default::default()
+        });
+        let f = WorldPos::new(I64Vec3::new(3, 0, -2), Vec3::new(5.0, 0.0, 9.0));
+        let s = r.update(&mut w, f);
+        assert!(near(&r, &w, f) && s.pending > 0, "{s:?}");
+        let full = r.wanted().len();
+        let mut w2 = flat();
+        let mut r2 = Residency::default();
+        let s2 = r2.update_sync(&mut w2, f);
+        assert!(near(&r2, &w2, f));
+        assert_eq!(s2.loaded, s.loaded);
+        assert_eq!(r2.wanted().len(), full);
+        // Later updates fill in the rest.
+        while r2.update(&mut w2, f).pending > 0 {}
+        assert!(r2.wanted().iter().all(|c| w2.is_loaded(*c)));
+    }
+
+    /// The far time budget stops loading once the clock passes it.
+    #[test]
+    fn the_far_time_budget_stops_loading() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static T: AtomicU64 = AtomicU64::new(0);
+        // A clock that advances 1 ms per reading.
+        fn clock() -> f64 {
+            T.fetch_add(1, Ordering::Relaxed) as f64
+        }
+        let mut w = flat();
+        let mut r = Residency::new(ResidencyConfig {
+            sync_m: 0.0,
+            loads_per_update: usize::MAX,
+            far_budget: Some((clock, 3.0)),
+            ..Default::default()
+        });
+        let base = r
+            .clone()
+            .update_sync(&mut flat(), WorldPos::default())
+            .loaded;
+        let s = r.update(&mut w, WorldPos::default());
+        assert!(s.loaded <= base + 4, "{s:?} (sync ring {base})");
+        assert!(s.pending > 0);
     }
 }
