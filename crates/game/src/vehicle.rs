@@ -932,7 +932,12 @@ fn step_drivetrain(
             let creep = (speed / 0.1).min(1.0);
             let drag = 0.5 * aero.air_density * aero.cd_a_m2 * speed * speed
                 + aero.rolling * mass * 9.81 * creep;
-            world.apply_force_at(a.root, -v / speed * drag, f.pos);
+            // On the vehicle's centreline (FATE-104): the frame's origin can
+            // sit off it (the art pickup's is 1 cm left), and drag pushed
+            // there turned the pickup at speed.
+            let off = a.parts.first().map_or(0.0, |p| p.pose_vs.pos.x);
+            let at = f.pos + f.rot * Vec3::new(-off, 0.0, 0.0);
+            world.apply_force_at(a.root, -v / speed * drag, at);
         }
     }
 }

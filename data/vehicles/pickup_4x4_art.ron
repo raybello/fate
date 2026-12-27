@@ -6,6 +6,12 @@
     class: Pickup4x4,
     model: Some("assets/vehicles/pickup/pickup.glb"),
     frame: "frame.pickup_art",
+    // Frame centre of mass (vehicle space, FATE-104): the frame hulls'
+    // centroid moved 12.8 mm right, onto the line that puts the whole
+    // pickup on the wheel centreline (x from examples/frame_com.rs; height
+    // and length unchanged). At the centroid the pickup sat 6.5 mm left,
+    // 98 N more on the left wheels, and pulled left.
+    frame_com: Some((0.0046, 0.9375, -0.7098)),
     mounts: [
         (anchor: "ANCHOR_hood", part: "panel.pickup_hood"),
         (anchor: "ANCHOR_roof", part: "panel.pickup_roof"),
@@ -49,7 +55,7 @@
     // Steering (06b §2) and the temporary wheel-motor drive until FATE-24/25.
     controller: Some((
         steering: (max_rad: 0.6, rate_rad_s: 2.5, min_rad: 0.25, min_at_mps: 33.333, gain: 12.0, integral_gain: 40.0, max_torque_nm: 3000.0, caster_trail_m: 0.13, centred_torque_nm: 150.0,
-            ackermann_pct: 100.0, bump_steer_rad_per_m: 0.02, damper_nms_rad: 200.0, trim_rad: -0.00015),
+            ackermann_pct: 100.0, bump_steer_rad_per_m: 0.02, damper_nms_rad: 200.0, trim_rad: 0.0),
         brakes: (brake_torque_nm: 3000.0, handbrake_torque_nm: 2500.0),
     )),
     // Until the damage model (FATE-31): a frame or bed contact above

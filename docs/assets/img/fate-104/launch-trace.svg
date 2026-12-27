@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 380" width="960" height="380" font-family="Inter, system-ui, sans-serif">
+<rect width="960" height="380" fill="#fcfcfb"/>
+<text x="40" y="32" font-size="17" font-weight="600" fill="#0b0b0b">Full-throttle launch, art pickup on the tyre springs (FATE-104)</text>
+<text x="40" y="54" font-size="13" fill="#52514e">Repro: no caster, firm steering hold, trim 0. 1 s means, 25 s.</text>
+<line x1="560" y1="49" x2="582" y2="49" stroke="#2a78d6" stroke-width="2"/><circle cx="571" cy="49" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/><text x="588" y="53" font-size="13" fill="#0b0b0b">PR 66 alone</text>
+<line x1="730" y1="49" x2="752" y2="49" stroke="#eb6834" stroke-width="2"/><circle cx="741" cy="49" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/><text x="758" y="53" font-size="13" fill="#0b0b0b">PR 66 with FATE-104</text>
+<text x="70" y="86" font-size="14" font-weight="600" fill="#0b0b0b">Net tyre side force (N)</text>
+<line x1="70" y1="340.0" x2="450" y2="340.0" stroke="#e6e5e1" stroke-width="1"/><text x="62" y="344.0" font-size="12" text-anchor="end" fill="#52514e">-28</text>
+<line x1="70" y1="310.0" x2="450" y2="310.0" stroke="#e6e5e1" stroke-width="1"/><text x="62" y="314.0" font-size="12" text-anchor="end" fill="#52514e">-24</text>
+<line x1="70" y1="280.0" x2="450" y2="280.0" stroke="#e6e5e1" stroke-width="1"/><text x="62" y="284.0" font-size="12" text-anchor="end" fill="#52514e">-20</text>
+<line x1="70" y1="250.0" x2="450" y2="250.0" stroke="#e6e5e1" stroke-width="1"/><text x="62" y="254.0" font-size="12" text-anchor="end" fill="#52514e">-16</text>
+<line x1="70" y1="220.0" x2="450" y2="220.0" stroke="#e6e5e1" stroke-width="1"/><text x="62" y="224.0" font-size="12" text-anchor="end" fill="#52514e">-12</text>
+<line x1="70" y1="190.0" x2="450" y2="190.0" stroke="#e6e5e1" stroke-width="1"/><text x="62" y="194.0" font-size="12" text-anchor="end" fill="#52514e">-8</text>
+<line x1="70" y1="160.0" x2="450" y2="160.0" stroke="#e6e5e1" stroke-width="1"/><text x="62" y="164.0" font-size="12" text-anchor="end" fill="#52514e">-4</text>
+<line x1="70" y1="130.0" x2="450" y2="130.0" stroke="#52514e" stroke-width="1"/><text x="62" y="134.0" font-size="12" text-anchor="end" fill="#52514e">0</text>
+<line x1="70" y1="100.0" x2="450" y2="100.0" stroke="#e6e5e1" stroke-width="1"/><text x="62" y="104.0" font-size="12" text-anchor="end" fill="#52514e">4</text>
+<text x="70.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">0 s</text>
+<text x="146.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">5 s</text>
+<text x="222.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">10 s</text>
+<text x="298.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">15 s</text>
+<text x="374.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">20 s</text>
+<text x="450.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">25 s</text>
+<polyline fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round" points="70.0,130.0 85.2,136.5 100.4,157.0 115.6,197.8 130.8,211.1 146.0,225.6 161.2,203.3 176.4,247.9 191.6,248.9 206.8,259.6 222.0,268.5 237.2,272.4 252.4,242.1 267.6,261.0 282.8,267.2 298.0,271.7 313.2,281.5 328.4,285.5 343.6,288.4 358.8,290.4 374.0,288.6 389.2,291.5 404.4,295.1 419.6,304.8 434.8,308.1 450.0,314.2"/>
+<circle cx="450.0" cy="314.2" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="442.0" y="332.2" font-size="12" text-anchor="end" fill="#0b0b0b">-24.6 N</text>
+<polyline fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round" points="70.0,130.0 85.2,131.1 100.4,132.9 115.6,138.4 130.8,139.7 146.0,141.5 161.2,136.9 176.4,143.1 191.6,142.8 206.8,141.8 222.0,142.4 237.2,142.8 252.4,139.4 267.6,138.4 282.8,134.1 298.0,136.3 313.2,136.5 328.4,139.1 343.6,133.5 358.8,134.3 374.0,139.4 389.2,141.8 404.4,132.3 419.6,127.7 434.8,134.9 450.0,142.4"/>
+<circle cx="450.0" cy="142.4" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<text x="442.0" y="160.4" font-size="12" text-anchor="end" fill="#0b0b0b">-1.7 N</text>
+<text x="540" y="86" font-size="14" font-weight="600" fill="#0b0b0b">Sideways drift (m)</text>
+<line x1="540" y1="320.0" x2="920" y2="320.0" stroke="#e6e5e1" stroke-width="1"/><text x="532" y="324.0" font-size="12" text-anchor="end" fill="#52514e">-5</text>
+<line x1="540" y1="280.0" x2="920" y2="280.0" stroke="#e6e5e1" stroke-width="1"/><text x="532" y="284.0" font-size="12" text-anchor="end" fill="#52514e">-4</text>
+<line x1="540" y1="240.0" x2="920" y2="240.0" stroke="#e6e5e1" stroke-width="1"/><text x="532" y="244.0" font-size="12" text-anchor="end" fill="#52514e">-3</text>
+<line x1="540" y1="200.0" x2="920" y2="200.0" stroke="#e6e5e1" stroke-width="1"/><text x="532" y="204.0" font-size="12" text-anchor="end" fill="#52514e">-2</text>
+<line x1="540" y1="160.0" x2="920" y2="160.0" stroke="#e6e5e1" stroke-width="1"/><text x="532" y="164.0" font-size="12" text-anchor="end" fill="#52514e">-1</text>
+<line x1="540" y1="120.0" x2="920" y2="120.0" stroke="#52514e" stroke-width="1"/><text x="532" y="124.0" font-size="12" text-anchor="end" fill="#52514e">0</text>
+<text x="540.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">0 s</text>
+<text x="616.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">5 s</text>
+<text x="692.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">10 s</text>
+<text x="768.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">15 s</text>
+<text x="844.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">20 s</text>
+<text x="920.0" y="358" font-size="12" text-anchor="middle" fill="#52514e">25 s</text>
+<polyline fill="none" stroke="#2a78d6" stroke-width="2" stroke-linejoin="round" points="540.0,120.0 555.2,120.0 570.4,120.1 585.6,120.5 600.8,121.4 616.0,123.0 631.2,125.1 646.4,127.9 661.6,131.5 676.8,136.0 692.0,141.3 707.2,147.5 722.4,154.4 737.6,162.0 752.8,170.5 768.0,179.7 783.2,189.8 798.4,200.7 813.6,212.6 828.8,225.2 844.0,238.8 859.2,253.2 874.4,268.4 889.6,284.6 904.8,301.6 920.0,319.6"/>
+<circle cx="920.0" cy="319.6" r="4" fill="#2a78d6" stroke="#fcfcfb" stroke-width="2"/>
+<text x="912.0" y="337.6" font-size="12" text-anchor="end" fill="#0b0b0b">-4.99 m</text>
+<polyline fill="none" stroke="#eb6834" stroke-width="2" stroke-linejoin="round" points="540.0,120.0 555.2,120.0 570.4,120.0 585.6,120.0 600.8,120.2 616.0,120.4 631.2,120.6 646.4,121.0 661.6,121.4 676.8,121.9 692.0,122.5 707.2,123.2 722.4,123.9 737.6,124.8 752.8,125.6 768.0,126.6 783.2,127.6 798.4,128.6 813.6,129.7 828.8,130.8 844.0,132.0 859.2,133.2 874.4,134.5 889.6,135.8 904.8,137.2 920.0,138.6"/>
+<circle cx="920.0" cy="138.6" r="4" fill="#eb6834" stroke="#fcfcfb" stroke-width="2"/>
+<text x="912.0" y="156.6" font-size="12" text-anchor="end" fill="#0b0b0b">-0.47 m</text>
+</svg>

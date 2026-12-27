@@ -42,7 +42,6 @@
 | Caster trail, centred hold torque | 0.13 m, 150 N·m |
 | Ackermann, bump steer, steering damper | 100%, 0.02 rad/m, 200 N·m·s/rad |
 | Brake / handbrake torque per wheel | 3000 / 2500 N·m |
-| Steering trim (FATE-109) | -0.00015 rad (-0.0086°) |
 | Toe-in, camber: front / rear | 0.1°, -0.5° / 0.15°, 0° |
 | Caster, kingpin inclination | 8°, 6° |
 | Damper front: bump low / high, rebound low / high, knee | 3000 / 1500, 4500 / 2500 N·s/m, 0.15 m/s |
@@ -54,6 +53,7 @@
 | Differentials: front, rear, centre | `diff.open`, `diff.lsd`, `diff.open` |
 | Driven axles, drive reaction (FATE-109) | all, Axle |
 | Weapon mounts (FATE-109) | BED H (`ANCHOR_mount_bed`, Heavy), HOOD L (`ANCHOR_mount_hood`, Light) |
+| Frame centre of mass, vehicle space (FATE-109) | (0.0046, 0.9375, -0.7098) m |
 | Drag: C_d·A, rolling, air density | 1.45 m², 0.015, 1.2 kg/m³ |
 | Impact solver boost: trigger impulse, Δv, look-ahead | 1500 N·s, 3 m/s, 0.3 s above 8 m/s |
 | Impact solver boost: extra iterations × ticks | 2 × 30 |
