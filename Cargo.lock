@@ -1236,6 +1236,7 @@ dependencies = [
  "libm",
  "ron",
  "serde",
+ "serde_json",
 ]
 
 [[package]]

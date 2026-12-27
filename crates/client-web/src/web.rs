@@ -52,6 +52,13 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
     let _ = tracing_wasm::try_set_as_global_default();
     let window = web_sys::window().ok_or("no window")?;
+    // Start-up phases, ms since navigation, for load-time reports (FATE-119).
+    let now = || {
+        web_sys::window()
+            .and_then(|w| w.performance())
+            .map_or(0.0, |p| p.now())
+    };
+    let t_start = now();
     let document = window.document().ok_or("no document")?;
     let canvas: web_sys::HtmlCanvasElement = document
         .get_element_by_id(&canvas_id)
@@ -77,8 +84,10 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(l) = Lighting::preset(&opts.time) {
         renderer.lighting = l;
     }
+    let t_renderer = now();
     let mut demo =
         Demo::with_mode(&mut renderer, &opts.scene, opts.seed, opts.play).map_err(err)?;
+    let t_scene = now();
     if let Some(s) = demo.showcase.as_mut() {
         s.flash_on = opts.flash;
     }
@@ -125,6 +134,12 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(m) = &opts.menu {
         ui.open_screen(m).map_err(err)?;
     }
+    tracing::info!(
+        "start-up (ms since navigation): wasm ready {t_start:.0}, renderer {t_renderer:.0}, \
+         scene {} {t_scene:.0}, ui {:.0}",
+        opts.scene,
+        now()
+    );
 
     let state = Rc::new(RefCell::new(Loop {
         renderer,
@@ -218,6 +233,16 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         s.cpu_ms * 0.95 + spent * 0.05
     };
     let _ = canvas.set_attribute("data-cpu-ms", &format!("{:.2}", s.cpu_ms));
+    // For load-time reports (FATE-119): milliseconds since navigation when
+    // the first frame was presented, and when the last vehicle model that a
+    // scene asked for arrived.
+    let since_nav = win.performance().map_or(0.0, |p| p.now());
+    if !canvas.has_attribute("data-first-frame-ms") {
+        let _ = canvas.set_attribute("data-first-frame-ms", &format!("{since_nav:.0}"));
+    }
+    if !canvas.has_attribute("data-models-ms") && crate::demo::assets::pending() == 0 {
+        let _ = canvas.set_attribute("data-models-ms", &format!("{since_nav:.0}"));
+    }
     if let Some(g) = s.renderer.stats().gpu_total_ms() {
         let _ = canvas.set_attribute("data-gpu-ms", &format!("{g:.2}"));
     }

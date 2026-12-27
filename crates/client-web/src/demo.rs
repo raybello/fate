@@ -24,6 +24,8 @@ use fate_render::{
 };
 use fate_sim::{BodyKind, Isometry, Shape};
 
+#[path = "assets.rs"]
+pub mod assets;
 #[path = "game_ui.rs"]
 pub mod game_ui;
 #[path = "garage_view.rs"]
@@ -369,6 +371,9 @@ fn record_hashes(world: &mut World) {
         .push((tick, hash));
 }
 
+/// The placeholder colour of a part whose glb has not arrived (FATE-119).
+const PRIMER: [f32; 3] = [0.42, 0.43, 0.45];
+
 const PAINT: [[f32; 3]; 6] = [
     [0.80, 0.30, 0.06],
     [0.10, 0.36, 0.70],
@@ -505,6 +510,28 @@ impl Demo {
             })
             .collect();
 
+        // Parts drawn from a glb wait for it in flat primer grey, as their
+        // render shapes (FATE-119: the glb streams in on the web).
+        let primer = r.upload_material(&MaterialDesc {
+            roughness: 0.8,
+            ..MaterialDesc::solid(PRIMER)
+        });
+        let art_parts: std::collections::BTreeSet<Entity> = app
+            .world
+            .get_resource::<fate_game::vehicle::Vehicles>()
+            .map(|vs| {
+                vs.0.iter()
+                    .flat_map(|v| {
+                        v.assembly
+                            .parts
+                            .iter()
+                            .zip(&v.parts)
+                            .filter(|(p, _)| p.visual.is_some())
+                            .map(|(_, e)| *e)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut q = app.world.query::<(Entity, &BodyShapes, Option<&Tint>)>();
         let bodies: Vec<(Entity, BodyShapes, Option<Tint>)> = q
             .iter(&app.world)
@@ -524,6 +551,7 @@ impl Demo {
                     .and_then(|t| t.0.get(k).or(t.0.last()).copied())
                     .map(|c| tint_material(r, &mut tints, c));
                 let mat = match (b.kind, shape) {
+                    _ if art_parts.contains(&e) => primer,
                     _ if tinted.is_some() => tinted.unwrap_or(ground),
                     (BodyKind::Fixed, _) => ground,
                     (_, Shape::Cylinder { .. }) => rubber,
@@ -1717,6 +1745,21 @@ impl Demo {
         };
         if self.show_overlay {
             f.text(12.0, 12.0, 2.0, &text);
+        }
+        // Vehicle models still streaming in (FATE-119): their parts draw in
+        // primer grey until then.
+        let waiting = assets::pending();
+        if waiting > 0 {
+            // Centred below the compass and the cutscene letterbox's top
+            // bar (the 5 × 7 font is 12 px a character at scale 2).
+            let (w, h) = r.size();
+            let line = format!("LOADING VEHICLE MODELS ({waiting})");
+            f.text(
+                (w as f32 - line.len() as f32 * 12.0) * 0.5,
+                h as f32 * 0.12 + 12.0,
+                2.0,
+                &line,
+            );
         }
         f
     }

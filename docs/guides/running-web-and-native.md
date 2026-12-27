@@ -24,7 +24,7 @@ checks it. wasm-opt is
 optional; the script uses it when it is on `PATH`.
 
 ```sh
-scripts/web-build.sh          # wasm-release build into dist/web (about 2 MB gzip)
+scripts/web-build.sh          # wasm-release build into dist/web (7.6 MB gzip) + assets/vehicles
 scripts/web-build.sh --dev    # faster `release` profile
 scripts/devserve.py           # http://127.0.0.1:8080/, cross-origin isolated
 ```

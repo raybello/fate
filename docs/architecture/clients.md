@@ -54,6 +54,93 @@ lives in `fate_sim::bench`, its terrain is a trimesh with no primitive mesh,
 and drawing it waits for terrain meshing. The clients show an empty view for
 it.
 
+## Vehicle models
+
+FATE-119: the clients no longer compile the vehicle glbs in. FATE-109's
+fleet had made the web build 15.8 MB gzip, three quarters of it textures.
+
+```mermaid
+flowchart LR
+    G["assets/vehicles/*/*.glb<br/>(full: meshes, textures)"] -->|build.rs strips| S["OUT_DIR/sim/*.glb<br/>nodes, positions, triangles"]
+    S -->|include_bytes| M["content::MODELS<br/>(sim, goldens)"]
+    G -->|copy-vehicle-assets.sh| W["dist/web, site/play,<br/>desktop packages: assets/…"]
+    W -->|"fetch (web) / read (native)"| A["demo::assets::glb"]
+    A -->|Ready| U["UploadedModel → part group"]
+    A -->|Pending| P["render shapes in primer grey<br/>+ LOADING VEHICLE MODELS (n)"]
+```
+
+- **The sim** reads `content::MODELS`: `crates/game/build.rs` writes a copy of
+  each glb with only its node tree, positions and indices. A test checks that
+  every copy loads the same `fate_sim::vehicle::Model` as its source, so hulls,
+  anchors, render shapes and the golden hashes do not change.
+- **Drawing** asks `demo::assets::glb(path)` for the full file on first use.
+  Native reads `assets/…` under `$FATE_ASSETS`, the executable's folder, the
+  macOS bundle's `Contents/Resources`, the current folder or the checkout.
+  The web client fetches it relative to the page and answers `Pending` until it
+  arrives; art vehicles and the showcase try again each frame.
+- **The placeholder.** Until its glb arrives, a part draws its render shapes
+  (the collision hulls) in flat primer grey, and the screen shows
+  `LOADING VEHICLE MODELS (n)` under the compass.
+
+    ![The playtest pickup waiting for its glb: primer-grey hulls and the loading line](../assets/img/fate-119/loading.jpg)
+
+    ![The same view once the glb has arrived](../assets/img/fate-119/loaded.jpg)
+
+    *The hosted playtest build served with a 22 s delay on `.glb` requests:
+    waiting, then loaded.*
+- **Packaging.** `scripts/copy-vehicle-assets.sh <dir>` copies the glbs that
+  `data/parts` and `data/vehicles` reference. `web-build.sh`,
+  `web-play-package.sh`, the CI `wasm` job and `package-desktop.sh` run it.
+- **Load-time marks.** The canvas gets `data-first-frame-ms` and
+  `data-models-ms` (ms since navigation), and the console logs the start-up
+  phases: wasm ready, renderer, scene, UI.
+
+The first download of a scene is the wasm and its JS plus the models the scene
+uses:
+
+$$
+D = W + J + \sum_{m \,\in\, \text{scene}} G_m
+$$
+
+!!! example "Worked example: the hosted playtest (Mission 1)"
+    Gzip sizes. $W$ = 7.60 MB (the wasm), $J$ = 0.02 MB (the JS), and the scene
+    has one model, the pickup, $G$ = 0.31 MB: $D$ = 7.60 + 0.02 + 0.31 =
+    **7.93 MB**, against 15.83 MB before. All 12 models together are 8.9 MB
+    gzip (11.0 MB raw), fetched only when a scene needs them.
+
+| Web build | Before (main, 9047731) | After |
+| --- | --- | --- |
+| wasm, raw | 32.66 MB | 23.28 MB |
+| wasm, gzip -9 | 15.81 MB | 7.60 MB |
+| embedded vehicle glbs, raw | 11.0 MB (12 full files) | 1.9 MB (geometry only, 0.80 MB gzip) |
+| playtest first download, gzip | 15.83 MB | 7.93 MB |
+
+| Time to first frame, `?playtest=1` | Before | After |
+| --- | --- | --- |
+| Hosted `/fate/play/`, first visit | 15.4 s (the wasm in by 5.6 s) | after the deploy |
+| Hosted, cached | 10.0–10.2 s | after the deploy |
+| Local `devserve.py`, cached, same machine | 9.4–9.8 s | 9.5–9.6 s |
+
+Sizes are MB = 2²⁰ bytes, measured with `gzip -9` on the wasm-bindgen output
+(no wasm-opt), as `scripts/ci/wasm-size.sh` does. Times are first contentful
+paint in Orca's Chromium pane (M1 Pro). The download is what streaming saves.
+Once the wasm is in, building the Mission 1 scene takes 9.1–9.2 s on the
+main thread (console: wasm ready 0.10 s, renderer 0.11 s, scene 9.16–9.25 s),
+and that sets the cached time.
+
+??? warning "Differences from Plane (FATE-119)"
+    - **The physics data stays in the glb format.** The embedded copy is the
+      same glb with its textures, normals and UVs removed, made at build time,
+      rather than separate hull and anchor files. The sim's loader is unchanged.
+    - **The placeholder is the part's collision shape** in primer grey, with a
+      loading line, rather than a generic box.
+    - **About 6 MB is not reached:** 7.60 MB. The rest is code (3.96 MB gzip),
+      the title backdrop (1.09 MB, an opaque PNG), the VFX geometry and fonts
+      (0.87 MB), and the wasm name section (0.38 MB, kept for readable panic
+      stacks in playtest reports).
+    - **Time to first frame barely moves when cached:** building the Mission 1
+      scene, not the download, takes most of it.
+
 ## client-native
 
 ```text

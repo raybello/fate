@@ -52,8 +52,9 @@ spawn_region_s = 3.0
 
 [web]
 # Browser client, gzip -9 of the wasm-bindgen output. scripts/ci/wasm-size.sh
-# enforces this one with no tolerance, because size is not noisy.
-wasm_gz_mb = 20
+# enforces this one with no tolerance, because size is not noisy. FATE-119
+# streams the vehicle glbs, so the wasm went from 15.8 to 7.6 MB.
+wasm_gz_mb = 9
 
 [mem]
 # Peak resident memory of fate-sim-run during the perf run.

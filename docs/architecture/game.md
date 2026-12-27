@@ -19,9 +19,13 @@ flowchart LR
 ## Vehicles from part data (FATE-22)
 
 `fate_game::content` compiles every `data/parts/*.ron`, every
-`data/vehicles/*.ron` and the pickup glb into the binary. The web client and
-the headless runner then load identical data without file access, and a test
-checks that the lists match the directories. `fate_game::vehicle::spawn_vehicle`
+`data/vehicles/*.ron` and a geometry-only copy of every vehicle glb into the
+binary. The web client and the headless runner then load identical data
+without file access, and a test checks that the lists match the directories.
+`build.rs` strips the glbs' textures, normals and UVs (FATE-119) and keeps the
+node tree, positions and triangles, so hulls, anchors and render shapes are
+the source's; a test checks that every stripped model loads the same `Model`.
+The clients load the full glb for drawing ([clients](clients.md#vehicle-models)). `fate_game::vehicle::spawn_vehicle`
 assembles a `VehicleDef` through `fate_sim::vehicle::assemble` and spawns:
 
 - a `Vehicle` entity;
