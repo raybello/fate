@@ -51,6 +51,8 @@ struct VehicleGroup {
     group: PartGroupId,
     /// Per primitive: the part entity, its body-local offset, mesh, material.
     members: Vec<(Entity, Mat4, MeshId, MaterialId)>,
+    /// Per member: the mesh to draw while its part is dented.
+    dense: Vec<MeshId>,
     /// The frame entity and the inverse of its rest pose in vehicle space.
     frame: Entity,
     frame_inv: Mat4,
@@ -118,6 +120,7 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
         let group = r.register_part_group(&refs);
         app.world.entity_mut(vehicle).insert(VehicleGroup {
             group,
+            dense: r.part_group_dent_meshes(group),
             members,
             frame,
             frame_inv: iso_mat(&frame_pose).inverse(),
@@ -163,6 +166,80 @@ impl Default for Turntable {
 const TURNTABLE_IDLE_S: f32 = 2.0;
 const TURNTABLE_RAD_S: f32 = 0.3;
 
+/// A vehicle part's body-local render shapes (the visual mesh as a
+/// triangle mesh, or its colliders).
+fn part_render_shapes(
+    world: &World,
+    e: Entity,
+) -> Option<&[(fate_sim::Shape, fate_sim::Isometry)]> {
+    let slot = world.get::<fate_game::vehicle::PartSlot>(e)?;
+    let owner = world.get::<fate_game::vehicle::PartOf>(e)?.0;
+    let vs = world.get_resource::<fate_game::vehicle::Vehicles>()?;
+    let entry = vs.0.iter().find(|v| v.entity == owner)?;
+    Some(&entry.assembly.parts.get(slot.index)?.render_shapes)
+}
+
+/// The point of triangle `abc` nearest `p` (Ericson, *Real-Time Collision
+/// Detection*, 5.1.5).
+fn closest_on_triangle(
+    p: fate_core::Vec3,
+    a: fate_core::Vec3,
+    b: fate_core::Vec3,
+    c: fate_core::Vec3,
+) -> fate_core::Vec3 {
+    let (ab, ac, ap) = (b - a, c - a, p - a);
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = p - b;
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return a + ab * (d1 / (d1 - d3));
+    }
+    let cp = p - c;
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return a + ac * (d2 / (d2 - d6));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+    let denom = 1.0 / (va + vb + vc);
+    a + ab * (vb * denom) + ac * (vc * denom)
+}
+
+/// The point on the surface of `shapes` (body-local) nearest `p`.
+fn snap_to_surface(
+    shapes: &[(fate_sim::Shape, fate_sim::Isometry)],
+    p: fate_core::Vec3,
+) -> fate_core::Vec3 {
+    let mut best: Option<(f32, fate_core::Vec3)> = None;
+    for (shape, iso) in shapes {
+        let Some(m) = MeshData::from_shape(shape) else {
+            continue;
+        };
+        let at = |i: u32| iso.rot * fate_core::Vec3::from(m.positions[i as usize]) + iso.pos;
+        for t in m.indices.as_chunks::<3>().0.iter() {
+            let q = closest_on_triangle(p, at(t[0]), at(t[1]), at(t[2]));
+            let d = q.distance_squared(p);
+            if best.is_none_or(|(bd, _)| d < bd) {
+                best = Some((d, q));
+            }
+        }
+    }
+    best.map_or(p, |(_, q)| q)
+}
+
 /// The model the HUD damage silhouette's regions mask is rendered from
 /// (`tools/blender/topdown_pickup.py`).
 const SILHOUETTE_GLB: &str = "assets/vehicles/pickup/pickup.glb";
@@ -197,6 +274,14 @@ pub struct Demo {
     save: Option<SaveLink>,
     /// The garage screen's camera, while it is open.
     pub turntable: Option<Turntable>,
+    /// Draw panel dents (FATE-31); off only for before/after captures.
+    pub dents: bool,
+    /// Per dented part: its dent map and the dents snapped to its surface
+    /// (part-local), redone only when the map changes.
+    dent_snaps: std::collections::HashMap<
+        Entity,
+        (fate_game::damage::DentMap, Vec<(fate_core::Vec3, f32)>),
+    >,
     /// The garage screen's stat deltas, kept between frames.
     garage_cache: garage_view::DeltaCache,
     /// Textured vehicle models by vehicle entity, to free them when a swap
@@ -324,6 +409,8 @@ impl Demo {
                 show_overlay: true,
                 save: None,
                 turntable: None,
+                dents: true,
+                dent_snaps: Default::default(),
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -363,6 +450,8 @@ impl Demo {
                 show_overlay: true,
                 save: None,
                 turntable: None,
+                dents: true,
+                dent_snaps: Default::default(),
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -528,6 +617,8 @@ impl Demo {
             show_overlay: true,
             save: None,
             turntable: None,
+            dents: true,
+            dent_snaps: Default::default(),
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -606,6 +697,8 @@ impl Demo {
             show_overlay: true,
             save: None,
             turntable: None,
+            dents: true,
+            dent_snaps: Default::default(),
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -1456,7 +1549,13 @@ impl Demo {
             }
         };
         // A cutscene owns the camera (FATE-37).
-        let origin = *self.app.world.resource::<fate_core::WorldOrigin>();
+        // Scenes without a floating origin (the test scenes) sit at zero.
+        let origin = self
+            .app
+            .world
+            .get_resource::<fate_core::WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
         let shot = match &self.preview {
             Some(p) => Some(p.frame.shot_local(&origin, p.timeline.camera_at(p.t))),
             None => mission::cutscene_shot(&self.app.world, alpha),
@@ -1498,11 +1597,65 @@ impl Demo {
                 .iter()
                 .map(|(e, rel, ..)| body(*e).unwrap_or(frame) * *rel)
                 .collect();
+            // Dents (FATE-31): each dented part's dents in world space, one
+            // slot per part, shared by its meshes.
+            let mut dent_tags: Vec<(Entity, f32)> = Vec::new();
+            let mut tags = Vec::with_capacity(g.members.len());
+            for (e, ..) in &g.members {
+                if let Some((_, t)) = dent_tags.iter().find(|(x, _)| x == e) {
+                    tags.push(*t);
+                    continue;
+                }
+                let tag = match (
+                    self.app.world.get::<fate_game::damage::DentMap>(*e),
+                    body(*e),
+                ) {
+                    (Some(m), Some(b)) if self.dents => {
+                        // A dent is recorded at the hit's contact point,
+                        // which can lie off the panel (a spread hit from the
+                        // underbody): centre it on the panel's own surface
+                        // so the shader's falloff reaches it.
+                        let snapped = match self.dent_snaps.get(e) {
+                            Some((was, ds)) if was == m => ds.clone(),
+                            _ => {
+                                let shapes = part_render_shapes(&self.app.world, *e);
+                                let ds: Vec<(fate_core::Vec3, f32)> = m
+                                    .dents
+                                    .iter()
+                                    .filter(|d| d.depth > 0.0)
+                                    .map(|d| {
+                                        (
+                                            shapes.map_or(d.pos, |s| snap_to_surface(s, d.pos)),
+                                            d.depth,
+                                        )
+                                    })
+                                    .collect();
+                                self.dent_snaps.insert(*e, (*m, ds.clone()));
+                                ds
+                            }
+                        };
+                        let world: Vec<_> = snapped
+                            .iter()
+                            .map(|(p, d)| (b.transform_point3(*p), *d))
+                            .collect();
+                        f.dents(&world)
+                    }
+                    _ => 0.0,
+                };
+                dent_tags.push((*e, tag));
+                tags.push(tag);
+            }
             if whole {
-                f.draw_parts(g.group, frame * g.frame_inv, &poses);
+                f.draw_parts_dented(g.group, frame * g.frame_inv, &poses, &tags);
             } else {
-                for ((_, _, mesh, mat), pose) in g.members.iter().zip(&poses) {
-                    f.draw(*mesh, *mat, *pose);
+                for (k, (((_, _, mesh, mat), pose), tag)) in
+                    g.members.iter().zip(&poses).zip(&tags).enumerate()
+                {
+                    let mesh = match g.dense.get(k) {
+                        Some(d) if *tag > 0.0 => *d,
+                        _ => *mesh,
+                    };
+                    f.draw_dented(mesh, *mat, *pose, *tag);
                 }
             }
         }

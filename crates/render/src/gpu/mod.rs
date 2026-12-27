@@ -8,6 +8,8 @@ mod timer;
 mod ui;
 mod vfx;
 
+/// The dent uniform: one header vec4, then every dent slot's vec4s.
+const DENT_BYTES: u64 = ((1 + crate::MAX_DENTED_PARTS * crate::DENT_SLOTS) * 16) as u64;
 use fate_core::visual::{GraphicsPreset, GraphicsTable, MAX_DECALS, PresetId};
 use fate_core::{Mat4, Vec3};
 use fate_world::Material;
@@ -191,6 +193,9 @@ struct ShadowMaps {
 
 struct PartGroup {
     parts: Vec<(MeshId, MaterialId)>,
+    /// Per part: its denser copy for dents ([`crate::dent`]), drawn while
+    /// the part is dented; the part's own mesh when it needed no splitting.
+    dense: Vec<MeshId>,
     /// Merged meshes and their texture slots.
     merged: Vec<(MeshId, u32)>,
     roughness: f32,
@@ -218,6 +223,10 @@ pub struct Renderer {
     globals: wgpu::Buffer,
     decals_buf: wgpu::Buffer,
     scene_bind: wgpu::BindGroup,
+    /// Panel dents (FATE-31): a header (radius, max push) and the frame's
+    /// dent slots, written each frame.
+    dent_buf: wgpu::Buffer,
+    dent_bind: wgpu::BindGroup,
     light_bufs: Vec<wgpu::Buffer>,
     light_binds: Vec<wgpu::BindGroup>,
     post_bufs: Vec<wgpu::Buffer>,
@@ -231,6 +240,9 @@ pub struct Renderer {
     meshes: Vec<Option<GpuMesh>>,
     materials: Vec<MaterialDesc>,
     groups: Vec<PartGroup>,
+    /// Dent meshes by the mesh they were split from, with how many part
+    /// groups use each: vehicles drawn from the same model share them.
+    dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
     post_effects: Vec<wgpu::RenderPipeline>,
     instances: Stream,
     terrain_instances: Stream,
@@ -508,6 +520,20 @@ impl Renderer {
             ..Default::default()
         });
         let shadow = shadow_maps(&device, eff.shadow_size, eff.cascades);
+        let dent_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dents"),
+            size: DENT_BYTES,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let dent_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dents"),
+            layout: &layouts.dents,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: dent_buf.as_entire_binding(),
+            }],
+        });
         let scene_bind = scene_bind(
             &device,
             &layouts,
@@ -553,6 +579,8 @@ impl Renderer {
             globals,
             decals_buf,
             scene_bind,
+            dent_buf,
+            dent_bind,
             light_bufs,
             light_binds,
             post_bufs,
@@ -565,6 +593,7 @@ impl Renderer {
             meshes: Vec::new(),
             materials: Vec::new(),
             groups: Vec::new(),
+            dense_of: Default::default(),
             post_effects: Vec::new(),
             timer,
             vfx: Vec::new(),
@@ -1008,6 +1037,13 @@ impl Renderer {
         if let Some(slot) = self.meshes.get_mut(id.0 as usize) {
             *slot = None;
         }
+        // Its dent mesh goes too, so a new mesh in the slot builds its own.
+        if let Some((d, _)) = self.dense_of.remove(&id)
+            && d != id
+            && let Some(slot) = self.meshes.get_mut(d.0 as usize)
+        {
+            *slot = None;
+        }
     }
 
     /// Registers a material.
@@ -1094,8 +1130,34 @@ impl Renderer {
             .iter()
             .map(|m| (self.upload_lit(&m.mesh, Some(&m.colors), true), m.texture))
             .collect();
+        let table = GraphicsTable::builtin();
+        let dense = parts
+            .iter()
+            .map(|(id, mesh, ..)| {
+                if let Some((d, users)) = self.dense_of.get_mut(id) {
+                    *users += 1;
+                    return *d;
+                }
+                let d = crate::dent::subdivide(mesh, table.dent_edge_m, table.dent_mesh_max_tris);
+                let d = if d.indices.len() == mesh.indices.len() {
+                    *id
+                } else {
+                    let double_sided = matches!(
+                        self.meshes.get(id.0 as usize),
+                        Some(Some(GpuMesh {
+                            kind: MeshKind::Lit { double_sided: true },
+                            ..
+                        }))
+                    );
+                    self.upload_lit(&d, None, double_sided)
+                };
+                self.dense_of.insert(*id, (d, 1));
+                d
+            })
+            .collect();
         self.groups.push(PartGroup {
             parts: parts.iter().map(|p| (p.0, p.2)).collect(),
+            dense,
             merged,
             roughness: rough / n,
             metallic: metal / n,
@@ -1110,10 +1172,33 @@ impl Renderer {
             return;
         };
         let merged = std::mem::take(&mut g.merged);
-        g.parts.clear();
+        let own: Vec<MeshId> = g.parts.drain(..).map(|p| p.0).collect();
+        g.dense.clear();
         for (mesh, _) in merged {
             self.remove_mesh(mesh);
         }
+        for id in own {
+            let Some((d, users)) = self.dense_of.get_mut(&id) else {
+                continue;
+            };
+            *users -= 1;
+            if *users == 0 {
+                let d = *d;
+                self.dense_of.remove(&id);
+                if d != id {
+                    self.remove_mesh(d);
+                }
+            }
+        }
+    }
+
+    /// Each part's mesh to draw while it is dented (see [`crate::dent`]),
+    /// in [`Renderer::register_part_group`] order.
+    pub fn part_group_dent_meshes(&self, id: PartGroupId) -> Vec<MeshId> {
+        self.groups
+            .get(id.0 as usize)
+            .map(|g| g.dense.clone())
+            .unwrap_or_default()
     }
 
     /// Registers a post-process effect from WGSL that defines
