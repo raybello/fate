@@ -1061,6 +1061,50 @@ mod tests {
         }
     }
 
+    /// Art batch 01 round 3 delivers white line art on transparency
+    /// (corner RGBA 255,255,255,0); rounds 1 and 2 are white on opaque
+    /// black. Coverage is luminance times alpha, so both import alike.
+    #[test]
+    fn true_alpha_and_black_backgrounds_import_alike() {
+        // An 8×8 ring with soft edges, in both delivery formats.
+        let level = |x: u32, y: u32| -> u8 {
+            let d = ((x as f32 - 3.5).powi(2) + (y as f32 - 3.5).powi(2)).sqrt();
+            ((1.0 - ((d - 2.5).abs() - 0.5).clamp(0.0, 1.0)) * 255.0).round() as u8
+        };
+        let (mut black, mut clear) = (Vec::new(), Vec::new());
+        for y in 0..8 {
+            for x in 0..8 {
+                let v = level(x, y);
+                black.extend_from_slice(&[v, v, v, 255]);
+                clear.extend_from_slice(&[255, 255, 255, v]);
+            }
+        }
+        let img = |rgba| Image {
+            width: 8,
+            height: 8,
+            rgba,
+        };
+        let (a, b) = (
+            import_icon(&img(black), (4, 4)),
+            import_icon(&img(clear), (4, 4)),
+        );
+        let alpha = |i: &Image| {
+            i.rgba
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .map(|v| i32::from(*v))
+                .collect::<Vec<_>>()
+        };
+        let (aa, ab) = (alpha(&a), alpha(&b));
+        assert!(aa.iter().any(|v| *v > 100), "the ring survives: {aa:?}");
+        // The black-background path clips the bottom and top 3 % of
+        // luminance; the alpha path does not. Within that, they match.
+        for (x, y) in aa.iter().zip(&ab) {
+            assert!((x - y).abs() <= 10, "{aa:?} vs {ab:?}");
+        }
+    }
+
     #[test]
     fn import_keys_black_and_keeps_the_aspect() {
         // 4×2 white-on-black: the left column white.

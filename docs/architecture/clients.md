@@ -141,8 +141,8 @@ $$
 | Local `devserve.py`, cached, same machine | 9.4–9.8 s | 9.4–9.5 s |
 
 Sizes are MB = 2²⁰ bytes, measured with `gzip -9` on the wasm-bindgen output
-(no wasm-opt), as `scripts/ci/wasm-size.sh` does; CI enforces the spec's
-20 MB (`perf-budgets.toml`). Times are first contentful paint in Orca's
+(no wasm-opt), as `scripts/ci/wasm-size.sh` does. CI enforces 8 MB (`perf-budgets.toml`),
+below the spec's 20 MB ceiling, so a regression like FATE-109's fails early. Times are first contentful paint in Orca's
 Chromium pane (M1 Pro). The download is what streaming saves. Once the wasm
 is in, building the Mission 1 scene takes about 9.1 s on the main thread
 (console: wasm ready 0.08 s, renderer 0.08 s, scene 9.15–9.16 s), and that
@@ -161,7 +161,7 @@ sets the cached time.
       (about 3.9 MB gzip), the VFX geometry and fonts (0.87 MB), the embedded
       geometry (0.80 MB) and the wasm name section (0.38 MB, kept for readable
       panic stacks in playtest reports).
-    - **The CI budget stays at the spec's 20 MB.**
+    - **The CI budget is 8 MB**, below the spec's 20 MB ceiling.
     - **Time to first frame barely moves when cached:** building the Mission 1
       scene, not the download, takes most of it.
 

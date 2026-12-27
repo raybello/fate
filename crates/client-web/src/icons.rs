@@ -37,8 +37,40 @@ pub const ALL: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/part/frame.png"),
     ),
     (
+        "part.engine",
+        include_bytes!("../../../assets/icons/part/engine.png"),
+    ),
+    (
+        "part.transmission",
+        include_bytes!("../../../assets/icons/part/transmission.png"),
+    ),
+    (
+        "part.differential",
+        include_bytes!("../../../assets/icons/part/differential.png"),
+    ),
+    (
+        "part.battery",
+        include_bytes!("../../../assets/icons/part/battery.png"),
+    ),
+    (
         "part.core_chip",
         include_bytes!("../../../assets/icons/part/core_chip.png"),
+    ),
+    (
+        "part.tire",
+        include_bytes!("../../../assets/icons/part/tire.png"),
+    ),
+    (
+        "part.suspension",
+        include_bytes!("../../../assets/icons/part/suspension.png"),
+    ),
+    (
+        "part.hub",
+        include_bytes!("../../../assets/icons/part/hub.png"),
+    ),
+    (
+        "part.panel_hood",
+        include_bytes!("../../../assets/icons/part/panel_hood.png"),
     ),
     (
         "part.panel_door",
@@ -47,6 +79,18 @@ pub const ALL: &[(&str, &[u8])] = &[
     (
         "part.panel_fender",
         include_bytes!("../../../assets/icons/part/panel_fender.png"),
+    ),
+    (
+        "part.panel_roof",
+        include_bytes!("../../../assets/icons/part/panel_roof.png"),
+    ),
+    (
+        "part.bed",
+        include_bytes!("../../../assets/icons/part/bed.png"),
+    ),
+    (
+        "part.weapon_mount",
+        include_bytes!("../../../assets/icons/part/weapon_mount.png"),
     ),
     (
         "material.scrap_steel",
