@@ -14,7 +14,7 @@ Median GPU time per instance at 1920 × 1080 on the capture machine, framed as i
   "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
   "width": "container",
   "height": 260,
-  "data": {"values": [{"effect":"astral-convergence","ms":0.000,"budget":0.5},{"effect":"astral-gate","ms":0.002,"budget":0.5},{"effect":"dust-devil","ms":0.387,"budget":0.5},{"effect":"energy-burst","ms":0.269,"budget":0.5},{"effect":"energy-vortex","ms":0.350,"budget":0.5},{"effect":"fire-explosion","ms":0.312,"budget":0.5},{"effect":"ground-fog","ms":0.192,"budget":0.5},{"effect":"impact-frame","ms":0.000,"budget":0.5},{"effect":"meteor-strike","ms":0.262,"budget":0.5},{"effect":"plasma-bolt","ms":0.000,"budget":0.5},{"effect":"shockwave","ms":0.194,"budget":0.5},{"effect":"smoke-column","ms":0.000,"budget":0.5},{"effect":"smoke-puff","ms":0.004,"budget":0.5},{"effect":"soul-siphon","ms":0.000,"budget":0.5},{"effect":"steam-jet","ms":0.000,"budget":0.5}]},
+  "data": {"values": [{"effect":"astral-convergence","ms":0.000,"budget":0.5},{"effect":"astral-gate","ms":0.002,"budget":0.5},{"effect":"dust-devil","ms":0.000,"budget":0.5},{"effect":"energy-burst","ms":0.269,"budget":0.5},{"effect":"energy-vortex","ms":0.350,"budget":0.5},{"effect":"fire-explosion","ms":0.312,"budget":0.5},{"effect":"ground-fog","ms":0.192,"budget":0.5},{"effect":"impact-frame","ms":0.187,"budget":0.5},{"effect":"meteor-strike","ms":0.262,"budget":0.5},{"effect":"plasma-bolt","ms":0.000,"budget":0.5},{"effect":"shockwave","ms":0.194,"budget":0.5},{"effect":"smoke-column","ms":0.000,"budget":0.5},{"effect":"smoke-puff","ms":0.004,"budget":0.5},{"effect":"soul-siphon","ms":0.000,"budget":0.5},{"effect":"steam-jet","ms":0.000,"budget":0.5}]},
   "layer": [
     {"mark": "bar", "encoding": {"y": {"field": "effect", "type": "nominal", "sort": "-x", "title": null}, "x": {"field": "ms", "type": "quantitative", "title": "GPU ms per instance"}, "color": {"condition": {"test": "datum.ms > datum.budget", "value": "#e8743b"}, "value": "#4c78a8"}}},
     {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"x": {"datum": 0.5}}}
@@ -26,12 +26,12 @@ Median GPU time per instance at 1920 × 1080 on the capture machine, framed as i
 | --- | --- | --- | --- |
 | [`astral-convergence`](#astral-convergence) | [Astral Ring Detonation](https://00gamedevs.com/en/effects/astral-convergence/) | FATE-37 Mission 1: the seed's impact (SparkImpact), in place of the astral-gate and energy-vortex stand-in | 0.00 (0.5) |
 | [`astral-gate`](#astral-gate) | [Gate of Astral Tracery](https://00gamedevs.com/en/effects/astral-gate/) | FATE-36 possession gate on the target machine | 0.00 (0.5) |
-| [`dust-devil`](#dust-devil) | [Sand-Swept Vortex](https://00gamedevs.com/en/effects/dust-devil/) | FATE-30 dust behind spinning wheels; Driving off-road | 0.39 (0.5) |
+| [`dust-devil`](#dust-devil) | [Sand-Swept Vortex](https://00gamedevs.com/en/effects/dust-devil/) | FATE-30 dust behind spinning wheels; Driving off-road | 0.00 (0.5) |
 | [`energy-burst`](#energy-burst) | [Lightning Arc Burst](https://00gamedevs.com/en/effects/energy-burst/) | FATE-31 sparks from metal-on-metal and rock impacts; FATE-49 bullet sparks | 0.27 (0.5) |
 | [`energy-vortex`](#energy-vortex) | [Runic Ring Vortex](https://00gamedevs.com/en/effects/energy-vortex/) | FATE-36 possession charge; FATE-77 Drift gravity well | 0.35 (0.5) |
 | [`fire-explosion`](#fire-explosion) | [White-Hot Fireburst](https://00gamedevs.com/en/effects/fire-explosion/) | FATE-31 vehicle explosion; FATE-46 wrecks; FATE-76 rocket and mortar blasts | 0.31 (0.5) |
 | [`ground-fog`](#ground-fog) | [Ground-Hugging Mist](https://00gamedevs.com/en/effects/ground-fog/) | FATE-37 Mission 1: low mist in the valley and at the crash site (GroundFog) | 0.19 (0.5) |
-| [`impact-frame`](#impact-frame) | [Impact Frame](https://00gamedevs.com/en/effects/impact-frame/) | FATE-31 heavy crash hit-stop; FATE-49 heavy weapon hits | 0.00 (0.5) |
+| [`impact-frame`](#impact-frame) | [Impact Frame](https://00gamedevs.com/en/effects/impact-frame/) | FATE-31 heavy crash hit-stop; FATE-49 heavy weapon hits | 0.19 (0.5) |
 | [`meteor-strike`](#meteor-strike) | [Meteor Strike](https://00gamedevs.com/en/effects/meteor-strike/) | FATE-37 Mission 1 spark fall (scaled down) | 0.26 (0.5) |
 | [`plasma-bolt`](#plasma-bolt) | [Plasma Dart](https://00gamedevs.com/en/effects/plasma-bolt/) | FATE-49 machine gun tracers (one round in three) | 0.00 (0.5) |
 | [`shockwave`](#shockwave) | [Dust-Raising Shockwave](https://00gamedevs.com/en/effects/shockwave/) | FATE-31 crash shockwave; FATE-46 explosions; FATE-77 Drift gravity slam | 0.19 (0.5) |
@@ -122,7 +122,7 @@ Library: [Sand-Swept Vortex](https://00gamedevs.com/en/effects/dust-devil/) (`du
 | Scale (m per library unit) | 1 |
 | Anchor (library units) | (0, -1.4, 0) |
 | Library runtime | `legacy.js` kind 4 variant 1, 1024 particles |
-| GPU per instance, 1080p | 0.39 ms median, 0.76 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.00 ms median, 1.47 ms p95 (budget 0.5 ms) |
 
 Used by:
 
@@ -272,7 +272,7 @@ Library: [Impact Frame](https://00gamedevs.com/en/effects/impact-frame/) (`impac
 | Duration (s) | 0.6 |
 | Scale (m per library unit) | 1 |
 | Anchor (library units) | (0, -1.4, 0) |
-| GPU per instance, 1080p | 0.00 ms median, 0.24 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.19 ms median, 0.72 ms p95 (budget 0.5 ms) |
 
 Used by:
 

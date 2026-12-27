@@ -51,8 +51,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 // THE SOFTWARE.
 
-diagnostic(off, derivative_uniformity);
-
 struct FxUniforms {
     modelMatrix: mat4x4<f32>,
     modelViewMatrix: mat4x4<f32>,
@@ -117,6 +115,19 @@ fn styleColor(tint: vec3<f32>, light: f32) -> vec3<f32> {
     let _e55 = light_1;
     let _e56 = styleStep(0.7f, _e55);
     return mix(_e45, (mix(_e46, vec3(1f), vec3(0.38f)) * 1.04f), vec3(_e56));
+}
+
+// FATE-105: styleStep and styleColor with the light's screen-space width
+// passed in (fwidth taken in uniform control flow at the top of main_1),
+// for calls from branches.
+fn styleStepAa(edge: f32, value: f32, fw: f32) -> f32 {
+    let aa = max(fw, 0.012f);
+    return smoothstep((edge - aa), (edge + aa), value);
+}
+
+fn styleColorAa(tint: vec3<f32>, light: f32, fw: f32) -> vec3<f32> {
+    let c = mix((tint * 0.22f), (tint * 0.72f), vec3(styleStepAa(0.38f, light, fw)));
+    return mix(c, (mix(tint, vec3(1f), vec3(0.38f)) * 1.04f), vec3(styleStepAa(0.7f, light, fw)));
 }
 
 fn styleHeat(tint_2: vec3<f32>, heat: f32) -> vec3<f32> {
@@ -420,6 +431,27 @@ fn main_1() {
     var local_1: f32;
     var local_2: f32;
 
+    // FATE-105: the ink contour's screen-space width, taken before any branch
+    // (WebGPU takes derivatives only in uniform control flow). The same
+    // expressions as the contour below.
+    let fate_s = vUv_1.x;
+    let fate_w = vUv_1.y;
+    let fate_warp = noise2_(((vec2<f32>((fate_s + (fate_w * 0.28f)), (fate_w + (fate_s * 0.16f))) * vec2<f32>(8f, 3f)) + vec2<f32>((-(global.uTime) * 0.55f), (vSeed_1 * 2.3f))));
+    let fate_n = noise2_(vec2<f32>(((fate_s * 7f) - (global.uTime * 0.95f)), (((fate_w * 2.1f) + (vSeed_1 * 3.7f)) + (fate_warp * 0.6f))));
+    let fate_contour = min(((0.65f + (fate_n * 0.28f)) - abs(((fate_w * 2f) - 1f))), min((fate_s * 5f), ((1f - fate_s) * 2f)));
+    let fate_pixel = max(fwidth(fate_contour), 0.002f);
+    // The lights styleColor shades by, in the volume and the column, and
+    // their widths (styleStep's anti-aliasing), by the expressions below.
+    let fate_orig = ((vUv_1 * 2f) - vec2(1f));
+    let fate_spin = ((-(global.uTime) * 0.8f) + (vSeed_1 * 0.7f));
+    let fate_q = (mat2x2<f32>(vec2<f32>(cos(fate_spin), -(sin(fate_spin))), vec2<f32>(sin(fate_spin), cos(fate_spin))) * fate_orig);
+    let fate_ng = noiseGradient(((fate_q * 2.4f) + vec2<f32>((vSeed_1 * 9f), (-(global.uTime) * 0.45f))));
+    let fate_optics = smokeOptics(fate_q, (fate_ng.yz * 2.4f), fate_ng.x, key);
+    let fate_fw_volume = fwidth(((0.2f + (fate_optics.x * 0.44f)) + (fate_ng.x * 0.1f)));
+    let fate_dc = (((fate_w - 0.68f) - ((fate_n - 0.5f) * 0.32f)) * 18f);
+    let fate_crest = exp((-(fate_dc) * fate_dc));
+    let fate_fw_column = fwidth((((0.2f + (vLight_1 * 0.37f)) + (fate_n * 0.12f)) + (fate_crest * 0.08f)));
+
     if (vVolume_1 > 0.5f) {
         if (vFade_1 < 0.004f) {
             discard;
@@ -443,7 +475,7 @@ fn main_1() {
             discard;
         }
         optics = smokeOptics(q_2, (n_1.yz * 2.4f), n_1.x, key);
-        c_4 = styleColor((global.uColor * 0.8f), ((0.2f + (optics.x * 0.44f)) + (n_1.x * 0.1f)));
+        c_4 = styleColorAa((global.uColor * 0.8f), ((0.2f + (optics.x * 0.44f)) + (n_1.x * 0.1f)), fate_fw_volume);
         fxFragColor = vec4<f32>(c_4.x, c_4.y, c_4.z, a_1);
         return;
     }
@@ -471,7 +503,7 @@ fn main_1() {
     alpha = (alpha * smoothstep(((global.uRetire * 0.55f) - 0.08f), ((global.uRetire * 0.55f) + 0.12f), n_2));
     let dc = (((w - 0.68f) - ((n_2 - 0.5f) * 0.32f)) * 18f);
     crest = exp((-(dc) * dc));
-    c_5 = styleColor((global.uColor * 0.82f), (((0.2f + (vLight_1 * 0.37f)) + (n_2 * 0.12f)) + (crest * 0.08f)));
+    c_5 = styleColorAa((global.uColor * 0.82f), (((0.2f + (vLight_1 * 0.37f)) + (n_2 * 0.12f)) + (crest * 0.08f)), fate_fw_column);
     if (global.uGlow > 0.5f) {
         lum = (0.25f + (vLight_1 * 0.75f));
         streak = pow(max(0f, sin((((w * 48f) + (n_2 * 6f)) + (s * 3f)))), 16f);
@@ -480,10 +512,11 @@ fn main_1() {
             alpha = (alpha * 0.3f);
         }
         alpha = (((alpha * 0.12f) * (global.uDetail * 0.8f)) * 0.28f);
-        c_5 = styleColor(global.uColor, 0.82f);
+        // A constant light: no width.
+        c_5 = styleColorAa(global.uColor, 0.82f, 0f);
     }
     contour = min(((0.65f + (n_2 * 0.28f)) - rim_1), min((s * 5f), ((1f - s) * 2f)));
-    pixel = max(fwidth(contour), 0.002f);
+    pixel = fate_pixel;
     ink = (1f - smoothstep((pixel * 0.5f), (pixel * 1.9f), contour));
     edgeCoverage = smoothstep(-(pixel), pixel, contour);
     alpha = ((alpha * edgeCoverage) * 0.62f);
