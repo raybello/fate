@@ -526,6 +526,17 @@ pub fn drop_pickup(app: &mut App, material: &str, grams: u32, pos: Vec3) -> Enti
 /// loot table gets a [`SalvageNode`] whose rolls use `seed`. Breaking pieces
 /// off comes with the damage work.
 pub fn spawn_prefab(app: &mut App, def: &PrefabDef, pos: Vec3, rot: Quat, seed: u64) -> Entity {
+    spawn_prefab_in(&mut app.world, def, pos, rot, seed)
+}
+
+/// [`spawn_prefab`] on a bare world (exclusive systems: mission spawns).
+pub fn spawn_prefab_in(
+    world: &mut World,
+    def: &PrefabDef,
+    pos: Vec3,
+    rot: Quat,
+    seed: u64,
+) -> Entity {
     let shapes: Vec<(Shape, Isometry)> = def
         .pieces
         .iter()
@@ -552,7 +563,7 @@ pub fn spawn_prefab(app: &mut App, def: &PrefabDef, pos: Vec3, rot: Quat, seed: 
         })
         .fold(0.0f32, f32::max);
     let body = {
-        let mut physics = app.world.resource_mut::<Physics>();
+        let mut physics = world.resource_mut::<Physics>();
         let body = physics.world.add_body(&BodyDesc {
             kind: BodyKind::Fixed,
             pos,
@@ -567,10 +578,16 @@ pub fn spawn_prefab(app: &mut App, def: &PrefabDef, pos: Vec3, rot: Quat, seed: 
         }
         body
     };
-    let e = crate::physics::track(app, body, BodyKind::Fixed, shapes);
+    let e = crate::physics::track_in(world, body, BodyKind::Fixed, shapes);
+    let tint = def
+        .pieces
+        .iter()
+        .map(|p| [p.colour.0, p.colour.1, p.colour.2])
+        .collect();
+    world.entity_mut(e).insert(crate::physics::Tint(tint));
     if let Some(id) = &def.salvage {
         let charges = loot::get(id).map_or(1, |t| t.charges);
-        app.world.entity_mut(e).insert(SalvageNode {
+        world.entity_mut(e).insert(SalvageNode {
             table: id.clone(),
             charges,
             used: 0,

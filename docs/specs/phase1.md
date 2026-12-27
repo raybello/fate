@@ -384,6 +384,8 @@ Data file `data/missions/m1_first_host.ron` holds a list of beats. Each beat has
 
 Fail and retry: if the vehicle is wrecked, respawn at the last beat checkpoint. Target completion time is 15 to 20 minutes.
 
+Implemented in FATE-37: see [Mission and cutscene format](mission-format.md) for the schemas and the differences from this section, and [Mission 1, "First Host"](../design/mission-1.md) for the beat sheet as built.
+
 ## §18 Input, HUD and menus (FATE-38)
 
 ??? warning "Differences from Plane: §18 input, HUD and menus (FATE-38)"

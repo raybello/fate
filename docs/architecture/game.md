@@ -195,3 +195,35 @@ formula, the state diagram and the differences from Plane are in
 contacts (by impulse), broken joints, scavenging, pickups and possession
 jumps into `fate_core::audio::AudioEvent`s. The clients install it when they
 attach audio; headless runs never do. See [audio](audio.md).
+
+## Missions and cutscenes (FATE-37)
+
+`fate_game::mission` runs the story missions from `data/missions/*.ron`;
+`fate_game::cutscene` holds the camera and timeline files
+(`data/cutscenes/*.ron`) and samples their spline. `mission::install(app,
+def, anchors)` starts a mission whose areas are placed off world-generation
+anchors. Two systems run in the fixed step:
+
+- `mission_input`, before possession and the driver input: it holds the
+  truck during a cutscene and reads the skip, gates Possession, and turns a
+  held Interact into a mission action (craft, fit);
+- `mission_post`, after scavenging and crafting: it fires the cutscene's
+  event keys (`VfxEvent`, `AudioCue`), runs actions, respawns a wreck at the
+  checkpoint, and advances objectives and beats, firing their events
+  (spawns, unlocks, checkpoints, the field toolkit).
+
+The client reads `mission::hud` and `mission::cutscene_shot`, and saves
+`mission::save_file` at each checkpoint. `mission::resume` restores a save
+at its checkpoint. `garage::rebuild` (a part swap, a respawn, a resume) now
+keeps possession, the floating-origin focus and the terrain focus on the new
+bodies. `physics::Tint` gives prefabs, the forklift and crates their debug
+colours in the clients.
+
+| Scenario | What it does |
+| --- | --- |
+| `m1.first_host` | Mission 1 in the generated Dead Town, to play with `--play` (the autopilot drives otherwise) |
+| `test.m1.autoplay` | The same, played start to finish by a closed-loop autopilot; a golden replay. `crates/game/tests/m1_autoplay.rs` checks every beat, the unlock flags and a checkpoint resume (release only); `m1_rules.rs` checks the skip, the Possession gate and the flip respawn |
+
+The formats, the runtime diagram and the differences from Plane are in
+[Mission and cutscene format](../specs/mission-format.md).
+

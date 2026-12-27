@@ -16,6 +16,7 @@ file with a release build of `fate-sim-run` and diffs the hashes.
 | `pickup_slalom` | `test.pickup.slalom` | 1 | 1800 (FATE-23: the art pickup through a slalom at about 50 km/h) |
 | `test_dig_drive` | `test.dig.drive` | 1 | 720 (format version 2: 70 terrain edits and every collider swap are recorded as events, FATE-29) |
 | `cargo_brake` | `test.cargo.brake` | 1 | 1200 (FATE-32: four loose crates in the art pickup's bed welding, then sliding into the headboard under full braking from 60 km/h) |
+| `test_m1_autoplay` | `test.m1.autoplay` | 1 | 12000 (FATE-37: Mission 1 "First Host" start to finish in the generated Dead Town: both cutscenes, scavenging, the field-toolkit craft and fit, 1.2 km through the ford with an origin shift, the forklift loading the crate, delivery and the unlocks; complete at tick 11,764) |
 
 `play_pickup_drive.fateinputs.ron` is a client play-mode input log (FATE-38):
 `fate-client-native --scene smoke.pickup_art --play --autodrive 20

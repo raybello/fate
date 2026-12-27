@@ -1,0 +1,1959 @@
+//! Missions (FATE-37, spec 06b §17): a data-driven runner for the story
+//! missions, starting with Mission 1, "First Host".
+//!
+//! A [`MissionDef`] (`data/missions/<id>.ron`) is a list of [`BeatDef`]s.
+//! Each beat has a trigger, events that fire when it starts, objectives the
+//! player completes in order, and events that fire when it ends. Positions
+//! are named [`AreaDef`]s placed off anchors that world generation provides
+//! (the spawn, the gas station, the ford, the settlement site).
+//!
+//! The runner lives entirely in the fixed step, so a mission replays
+//! exactly:
+//!
+//! - [`mission_input`], before possession and the driver input: while a
+//!   cutscene plays it holds the player's vehicle and watches for the skip;
+//!   it gates Possession until the mission teaches it; and it turns a held
+//!   Interact into a mission action (craft, fit) when one is offered.
+//! - [`mission_post`], after scavenging and crafting: cutscene event keys,
+//!   objective checks, beat changes, spawns, unlocks, checkpoints, and the
+//!   wreck respawn.
+//!
+//! The HUD reads [`hud`] and [`cutscene_shot`]; audio (FATE-39) reads the
+//! [`AudioCue`] messages; the client saves [`save_file`] when a
+//! [`MissionEvent::Checkpoint`] arrives and resumes with [`resume`]. The
+//! formats are in `docs/specs/mission-format.md`.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+use bevy_ecs::message::{Message, Messages};
+use bevy_ecs::prelude::*;
+use fate_core::vfx::{VfxEvent, VfxKind};
+use fate_core::{
+    App, CurrentInputs, FixedUpdate, InputFrame, Quat, Tick, TickStart, Vec2, Vec3, WorldOrigin,
+    WorldPos,
+};
+use fate_sim::vehicle::{VehicleDef, iso_inv, iso_mul};
+use fate_sim::{Isometry, PhysicsWorld};
+use serde::Deserialize;
+
+use crate::cargo::{CargoQueue, LoadCargo};
+use crate::craft::{self, CraftQueue, Station};
+use crate::cutscene::{self, AreaFrame, Attach, Cue, Playing, Shot};
+use crate::garage::{self, FieldToolkit, Workbench};
+use crate::items::{Inventory, item_flags};
+use crate::physics::{Physics, PhysicsStep};
+use crate::possess::{self, BUTTON_POSSESS, Possessable, Possession};
+use crate::save::{MissionSave, SaveFile};
+use crate::scavenge::{BUTTON_INTERACT, SalvageNode, ScavengePost, ScavengeStats};
+use crate::vehicle::{BUTTON_HANDBRAKE, PartHealth, Vehicles};
+
+/// Every mission file: (repo path, text). A test checks the list against the
+/// directory.
+pub const MISSION_FILES: &[(&str, &str)] = &[(
+    "data/missions/m1_first_host.ron",
+    include_str!("../../../data/missions/m1_first_host.ron"),
+)];
+
+/// The four wheel anchors of the pickup.
+pub const WHEELS: [&str; 4] = [
+    "ANCHOR_wheel_fl",
+    "ANCHOR_wheel_fr",
+    "ANCHOR_wheel_rl",
+    "ANCHOR_wheel_rr",
+];
+
+// ---------------------------------------------------------------- schema --
+
+/// Tuning shared by a mission's beats.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MissionRules {
+    /// Hold Interact this long for a mission action, s.
+    pub action_hold_s: f32,
+    /// Hold Interact this long to skip a cutscene, s.
+    pub skip_hold_s: f32,
+    /// Flipped this long is wrecked, s.
+    pub flip_respawn_s: f32,
+    /// The frame's up axis below this (world y) counts as flipped.
+    pub flip_up_y: f32,
+    /// A Load objective is met once the item rested in the bed this long, s.
+    pub load_settle_s: f32,
+    /// ...moving slower than this relative to the bed, m/s.
+    pub load_rest_mps: f32,
+    /// Deliver needs the vehicle at most this fast, m/s.
+    pub deliver_max_mps: f32,
+    /// Areas reach this far above and below their centre, m.
+    pub area_height_m: f32,
+}
+
+/// The vehicle the mission starts in.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartDef {
+    /// `data/vehicles` id.
+    pub vehicle: String,
+    /// Tyre part on all four wheels.
+    pub tires: String,
+    /// Their health, as a fraction.
+    pub tire_health: f32,
+    /// The area it starts in.
+    pub area: String,
+}
+
+/// What an area is placed off.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Deserialize)]
+pub enum Anchor {
+    /// The player's start in the Dead Town.
+    Spawn,
+    /// The gas station.
+    GasStation,
+    /// Where the settlement road fords the river.
+    Ford,
+    /// The settlement site's centre.
+    Settlement,
+}
+
+/// Which way an area faces.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub enum Facing {
+    /// A direction in the road frame (x right, z along the road).
+    Road((f32, f32)),
+    /// Towards another area.
+    Toward(String),
+}
+
+/// A named circle on the ground.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AreaDef {
+    /// Id.
+    pub id: String,
+    /// What it is placed off.
+    pub anchor: Anchor,
+    /// Offset in the road frame (x right, z along the road), m.
+    pub offset: (f32, f32),
+    /// Radius, m.
+    pub radius_m: f32,
+    /// Which way it faces (spawns and respawns face this way).
+    pub facing: Facing,
+}
+
+/// When a beat starts.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub enum Trigger {
+    /// The mission's start (the first beat).
+    Start,
+    /// As soon as the previous beat ends.
+    Previous,
+    /// Once the previous beat ended and the player is in an area.
+    EnterArea(String),
+}
+
+/// What a beat asks for.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub enum ObjectiveKind {
+    /// Be in an area.
+    ReachArea(String),
+    /// Drive this far, m.
+    DriveDistance(f32),
+    /// Finish this many scavenges.
+    Scavenge(u32),
+    /// Craft a recipe with the field toolkit (an extension to Plane's list).
+    Craft(String),
+    /// Have this many of a part (archetype id) fitted.
+    EquipPart(String, u32),
+    /// Possess a machine (`data/possessables` id).
+    Possess(String),
+    /// Get a tagged item into the player's bed (an extension).
+    Load(String),
+    /// Bring a tagged item, in the bed, into an area.
+    Deliver(String, String),
+}
+
+/// One objective.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ObjectiveDef {
+    /// What it asks for.
+    pub kind: ObjectiveKind,
+    /// The HUD's objective line.
+    pub text: String,
+    /// A contextual prompt while it is active.
+    pub hint: Option<String>,
+}
+
+/// A subtitle line.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubtitleDef {
+    /// The line.
+    pub text: String,
+    /// How long it shows, s.
+    pub secs: f32,
+}
+
+/// What a mission spawns.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub enum SpawnKind {
+    /// A `data/prefabs` structure.
+    Prefab(String),
+    /// The forklift.
+    Forklift,
+    /// A loose cargo crate (a `data/cargo` prefab), optionally on a tagged
+    /// forklift's forks.
+    Crate(CrateSpawn),
+    /// The camp workbench (the `workbench` prefab and a [`Workbench`]).
+    Workbench,
+}
+
+/// A crate to spawn.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrateSpawn {
+    /// Cargo prefab id: its size and mass, and what it becomes in the bed.
+    pub item: String,
+    /// The tag of a forklift to put it on.
+    pub on_forks: Option<String>,
+}
+
+/// A spawn event.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnDef {
+    /// What.
+    pub what: SpawnKind,
+    /// Where (the area's centre, facing its way).
+    pub at: String,
+    /// A name objectives and cutscenes can refer to.
+    pub tag: Option<String>,
+}
+
+/// What happens when a beat starts or ends.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub enum EventDef {
+    /// Play a cutscene; the beat waits for it.
+    Cutscene(String),
+    /// Spawn something.
+    Spawn(SpawnDef),
+    /// Show a subtitle.
+    Subtitle(SubtitleDef),
+    /// Point the HUD waypoint at an area, or clear it.
+    Waypoint(Option<String>),
+    /// Set a profile unlock flag.
+    Unlock(String),
+    /// Save here; a wreck respawns the player in this area.
+    Checkpoint(String),
+    /// Allow part swaps away from a workbench (an extension).
+    FieldToolkit(bool),
+    /// An audio cue hook (an extension; FATE-39 plays it).
+    Audio(String),
+}
+
+/// One beat.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BeatDef {
+    /// Id.
+    pub id: String,
+    /// Title for the HUD and docs.
+    pub title: String,
+    /// When it starts.
+    pub trigger: Trigger,
+    /// Fired when it starts.
+    pub events: Vec<EventDef>,
+    /// Done in order.
+    pub objectives: Vec<ObjectiveDef>,
+    /// Fired when it ends.
+    pub done: Vec<EventDef>,
+}
+
+/// One `data/missions/*.ron` file.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MissionDef {
+    /// Format version (1).
+    pub version: u32,
+    /// Id, the file stem.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Tuning.
+    pub rules: MissionRules,
+    /// The starting vehicle.
+    pub start: StartDef,
+    /// Named places.
+    pub areas: Vec<AreaDef>,
+    /// The beats, in order.
+    pub beats: Vec<BeatDef>,
+}
+
+impl MissionDef {
+    /// Parses and checks a mission: every area, tag, recipe, cutscene and
+    /// prefab it names exists.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let m: Self = ron::from_str(text).map_err(|e| e.to_string())?;
+        if m.version != 1 {
+            return Err(format!("unsupported mission version {}", m.version));
+        }
+        let area = |a: &str| -> Result<(), String> {
+            if m.areas.iter().any(|x| x.id == a) {
+                Ok(())
+            } else {
+                Err(format!("{}: unknown area {a:?}", m.id))
+            }
+        };
+        area(&m.start.area)?;
+        crate::content::vehicle(&m.start.vehicle).map_err(|e| format!("{}: {e}", m.id))?;
+        for a in &m.areas {
+            if let Facing::Toward(t) = &a.facing {
+                area(t)?;
+            }
+        }
+        if m.beats.first().map(|b| &b.trigger) != Some(&Trigger::Start) {
+            return Err(format!("{}: the first beat must have trigger Start", m.id));
+        }
+        let mut tags = BTreeSet::new();
+        for b in &m.beats {
+            for e in b.events.iter().chain(&b.done) {
+                match e {
+                    EventDef::Cutscene(id) => {
+                        let t = cutscene::get(id)
+                            .ok_or_else(|| format!("{}: unknown cutscene {id:?}", m.id))?;
+                        area(&t.anchor)?;
+                    }
+                    EventDef::Spawn(s) => {
+                        area(&s.at)?;
+                        if let SpawnKind::Prefab(p) = &s.what
+                            && fate_world::prefab::get(p).is_none()
+                        {
+                            return Err(format!("{}: unknown prefab {p:?}", m.id));
+                        }
+                        if let Some(t) = &s.tag {
+                            tags.insert(t.clone());
+                        }
+                    }
+                    EventDef::Waypoint(Some(a)) | EventDef::Checkpoint(a) => area(a)?,
+                    _ => {}
+                }
+            }
+            if let Trigger::EnterArea(a) = &b.trigger {
+                area(a)?;
+            }
+            for o in &b.objectives {
+                match &o.kind {
+                    ObjectiveKind::ReachArea(a) => area(a)?,
+                    ObjectiveKind::Craft(r) if craft::recipe(r).is_none() => {
+                        return Err(format!("{}: unknown recipe {r:?}", m.id));
+                    }
+                    ObjectiveKind::Possess(p) if possess::def(p).is_none() => {
+                        return Err(format!("{}: unknown possessable {p:?}", m.id));
+                    }
+                    ObjectiveKind::Load(t) if !tags.contains(t) => {
+                        return Err(format!("{}: tag {t:?} is not spawned before", m.id));
+                    }
+                    ObjectiveKind::Deliver(t, a) => {
+                        area(a)?;
+                        if !tags.contains(t) {
+                            return Err(format!("{}: tag {t:?} is not spawned before", m.id));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(m)
+    }
+
+    /// The area with `id`.
+    pub fn area(&self, id: &str) -> Option<&AreaDef> {
+        self.areas.iter().find(|a| a.id == id)
+    }
+}
+
+/// Every mission, parsed once.
+pub fn library() -> &'static [MissionDef] {
+    static LIB: OnceLock<Vec<MissionDef>> = OnceLock::new();
+    LIB.get_or_init(|| {
+        MISSION_FILES
+            .iter()
+            .map(|(path, text)| MissionDef::parse(text).unwrap_or_else(|e| panic!("{path}: {e}")))
+            .collect()
+    })
+}
+
+/// The mission with `id`.
+pub fn get(id: &str) -> Option<&'static MissionDef> {
+    library().iter().find(|m| m.id == id)
+}
+
+// --------------------------------------------------------------- runtime --
+
+/// Where world generation put the anchors, and the ground height, to place
+/// a mission's areas.
+pub struct Anchors {
+    /// The spawn.
+    pub spawn: WorldPos,
+    /// The gas station.
+    pub gas_station: WorldPos,
+    /// The ford.
+    pub ford: WorldPos,
+    /// The settlement site.
+    pub settlement: WorldPos,
+    /// Unit direction of the settlement road (x, z), town to site.
+    pub road: Vec2,
+    /// Ground height at an absolute (x, z), m.
+    pub ground: Box<dyn Fn(f32, f32) -> f32>,
+}
+
+fn abs(p: WorldPos) -> Vec3 {
+    p.chunk.as_vec3() * fate_core::CHUNK_SIZE + p.local
+}
+
+/// Places every area of `def` off `anchors`.
+pub fn resolve_areas(def: &MissionDef, anchors: &Anchors) -> BTreeMap<String, Area> {
+    let fwd = Vec3::new(anchors.road.x, 0.0, anchors.road.y);
+    let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+    let centre = |a: &AreaDef| {
+        let base = abs(match a.anchor {
+            Anchor::Spawn => anchors.spawn,
+            Anchor::GasStation => anchors.gas_station,
+            Anchor::Ford => anchors.ford,
+            Anchor::Settlement => anchors.settlement,
+        });
+        let p = base + right * a.offset.0 + fwd * a.offset.1;
+        Vec3::new(p.x, (anchors.ground)(p.x, p.z), p.z)
+    };
+    let centres: BTreeMap<&str, Vec3> = def
+        .areas
+        .iter()
+        .map(|a| (a.id.as_str(), centre(a)))
+        .collect();
+    def.areas
+        .iter()
+        .map(|a| {
+            let c = centres[a.id.as_str()];
+            let dir = match &a.facing {
+                Facing::Road((x, z)) => right * *x + fwd * *z,
+                Facing::Toward(t) => {
+                    let d = centres[t.as_str()] - c;
+                    Vec3::new(d.x, 0.0, d.z)
+                }
+            }
+            .normalize_or(fwd);
+            (
+                a.id.clone(),
+                Area {
+                    frame: AreaFrame {
+                        pos: WorldPos::new(glam::I64Vec3::ZERO, c),
+                        right: Vec3::new(-dir.z, 0.0, dir.x),
+                        fwd: dir,
+                    },
+                    radius: a.radius_m,
+                },
+            )
+        })
+        .collect()
+}
+
+/// A placed area.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Area {
+    /// Its centre and facing.
+    pub frame: AreaFrame,
+    /// Radius, m.
+    pub radius: f32,
+}
+
+impl Area {
+    /// Its centre in local coordinates.
+    pub fn local(&self, origin: &WorldOrigin) -> Vec3 {
+        origin.to_local(self.frame.pos)
+    }
+
+    /// Yaw about +Y that faces its way (0 faces −Z).
+    pub fn yaw(&self) -> f32 {
+        libm::atan2f(-self.frame.fwd.x, -self.frame.fwd.z)
+    }
+
+    /// Whether a local point is inside it.
+    pub fn contains(&self, origin: &WorldOrigin, p: Vec3, height: f32) -> bool {
+        let c = self.local(origin);
+        Vec3::new(p.x - c.x, 0.0, p.z - c.z).length() <= self.radius && (p.y - c.y).abs() <= height
+    }
+}
+
+/// Something a mission spawned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tagged {
+    /// Its entity (despawned once a crate is loaded as cargo).
+    pub entity: Entity,
+    /// Its body, for loose crates.
+    pub body: Option<fate_sim::BodyHandle>,
+    /// The cargo prefab it becomes in a bed, for crates.
+    pub item: Option<String>,
+    /// Loaded into the player's bed.
+    pub loaded: bool,
+}
+
+/// What the HUD, audio and saves hear.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MissionEvent {
+    /// A beat started.
+    BeatStarted {
+        /// Its index.
+        beat: usize,
+        /// Its title.
+        title: String,
+    },
+    /// An objective became current.
+    ObjectiveStarted {
+        /// Its HUD line.
+        text: String,
+    },
+    /// An objective was met.
+    ObjectiveDone {
+        /// Its HUD line.
+        text: String,
+    },
+    /// A subtitle.
+    Subtitle {
+        /// The line.
+        text: String,
+    },
+    /// A cutscene started.
+    CutsceneStarted {
+        /// Its id.
+        id: String,
+    },
+    /// A cutscene ended.
+    CutsceneEnded {
+        /// Its id.
+        id: String,
+        /// Skipped by the player.
+        skipped: bool,
+    },
+    /// A profile flag was set.
+    Unlocked {
+        /// The flag.
+        flag: String,
+    },
+    /// A checkpoint: the client saves now.
+    Checkpoint {
+        /// The beat.
+        beat: usize,
+    },
+    /// A mission action ran.
+    Action {
+        /// What (`craft`, `fit`).
+        verb: String,
+        /// Its error, if it failed.
+        error: Option<String>,
+    },
+    /// The player was respawned at the checkpoint.
+    Respawned,
+    /// The mission is complete.
+    Completed,
+}
+
+/// Mission events. Cleared every tick unless `keep` is set.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct MissionEvents {
+    /// Events, oldest first.
+    pub events: Vec<MissionEvent>,
+    /// Keep them across ticks (a client drains them).
+    pub keep: bool,
+}
+
+/// An audio cue hook for FATE-39: the audio worker maps `cue` to a sound.
+/// Written in the fixed step, never read there, so it stays out of the state
+/// hash.
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct AudioCue {
+    /// Cue id, for example `m1.spark.impact`.
+    pub cue: String,
+    /// Where, in local coordinates; `None` is not positional (music).
+    pub pos: Option<Vec3>,
+    /// The tick.
+    pub tick: u32,
+}
+
+/// The action a held Interact is doing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ActionHold {
+    /// The offered action's verb, if any.
+    pub verb: Option<String>,
+    /// Ticks held.
+    pub ticks: u32,
+    /// Interact must be released before the next action.
+    pub needs_release: bool,
+    /// Run it in [`mission_post`] this tick.
+    pub fire: bool,
+}
+
+/// A running mission.
+#[derive(Resource, Clone, Debug)]
+pub struct MissionRun {
+    /// Its definition.
+    pub def: &'static MissionDef,
+    /// Its areas, placed.
+    pub areas: BTreeMap<String, Area>,
+    /// The current beat.
+    pub beat: usize,
+    /// The beat's start events have fired.
+    pub beat_started: bool,
+    /// The current objective in the beat.
+    pub objective: usize,
+    /// The objective's start has been handled.
+    pub objective_started: bool,
+    /// Scavenges finished when the objective started.
+    pub scavenged_base: u32,
+    /// Distance driven for a DriveDistance objective, m.
+    pub driven_m: f32,
+    /// The player's frame position last tick, for the distance.
+    pub last_pos: Option<Vec3>,
+    /// Ticks a Load item has rested in the bed.
+    pub rest_ticks: u32,
+    /// Profile flags set.
+    pub unlocks: BTreeSet<String>,
+    /// The last checkpoint: beat and area.
+    pub checkpoint: Option<(usize, String)>,
+    /// The HUD waypoint set by events.
+    pub waypoint: Option<String>,
+    /// The subtitle showing and the tick it goes.
+    pub subtitle: Option<(String, u32)>,
+    /// What the mission spawned, by tag.
+    pub tags: BTreeMap<String, Tagged>,
+    /// The cutscene playing.
+    pub cutscene: Option<Playing>,
+    /// The held action.
+    pub action: ActionHold,
+    /// Ticks the player's vehicle has been flipped.
+    pub flipped_ticks: u32,
+    /// Respawns so far.
+    pub respawns: u32,
+    /// Done.
+    pub complete: bool,
+    /// (tick, beat id) as each beat ended, for tests and the docs.
+    pub log: Vec<(u32, String)>,
+}
+
+impl MissionRun {
+    /// The current beat, if any.
+    pub fn beat_def(&self) -> Option<&'static BeatDef> {
+        self.def.beats.get(self.beat)
+    }
+
+    /// The current objective, if any.
+    pub fn objective_def(&self) -> Option<&'static ObjectiveDef> {
+        self.beat_def()?.objectives.get(self.objective)
+    }
+
+    /// Whether Possession works yet: from the first beat that asks for it.
+    pub fn possession_allowed(&self) -> bool {
+        self.unlocks.contains("possession")
+            || self.def.beats[..=self.beat.min(self.def.beats.len() - 1)]
+                .iter()
+                .any(|b| {
+                    b.objectives
+                        .iter()
+                        .any(|o| matches!(o.kind, ObjectiveKind::Possess(_)))
+                })
+    }
+}
+
+/// The runner's systems.
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct MissionSet;
+
+const MAX_UNREAD: usize = 1024;
+
+fn bound_audio(mut m: ResMut<Messages<AudioCue>>) {
+    if m.len() > MAX_UNREAD {
+        m.update();
+    }
+}
+
+/// Starts `def` with its areas placed off `anchors`. Call after the vehicle,
+/// scavenging, crafting and possession are installed and the player's
+/// vehicle is spawned.
+pub fn install(app: &mut App, def: &'static MissionDef, anchors: &Anchors) {
+    fate_core::vfx::install(app);
+    app.world.insert_resource(MissionRun {
+        def,
+        areas: resolve_areas(def, anchors),
+        beat: 0,
+        beat_started: false,
+        objective: 0,
+        objective_started: false,
+        scavenged_base: 0,
+        driven_m: 0.0,
+        last_pos: None,
+        rest_ticks: 0,
+        unlocks: BTreeSet::new(),
+        checkpoint: None,
+        waypoint: None,
+        subtitle: None,
+        tags: BTreeMap::new(),
+        cutscene: None,
+        action: ActionHold::default(),
+        flipped_ticks: 0,
+        respawns: 0,
+        complete: false,
+        log: Vec::new(),
+    });
+    app.world.init_resource::<MissionEvents>();
+    app.world.init_resource::<FieldToolkit>();
+    if !app.world.contains_resource::<Messages<AudioCue>>() {
+        app.world.init_resource::<Messages<AudioCue>>();
+        app.fixed.add_systems(bound_audio.in_set(TickStart));
+    }
+    app.fixed.add_systems(
+        (
+            mission_input
+                .in_set(MissionSet)
+                .before(possess::PossessSet)
+                .before(crate::vehicle::read_driver_input),
+            hold_in_cutscene
+                .after(crate::vehicle::read_driver_input)
+                .before(crate::vehicle::apply_vehicle_controls),
+            mission_post
+                .in_set(MissionSet)
+                .after(ScavengePost)
+                .after(craft::deliver)
+                .after(PhysicsStep),
+        )
+            .in_set(FixedUpdate),
+    );
+}
+
+/// Index in [`Vehicles`] of the player's vehicle: the possession home, else
+/// the first vehicle.
+pub fn player_vehicle(world: &World) -> Option<usize> {
+    let vs = world.get_resource::<Vehicles>()?;
+    let home = world.get_resource::<Possession>().map(|p| p.home);
+    home.and_then(|h| vs.0.iter().position(|v| v.entity == h))
+        .or(if vs.0.is_empty() { None } else { Some(0) })
+}
+
+fn player_frame(world: &World) -> Option<fate_sim::BodyState> {
+    let v = player_vehicle(world)?;
+    let root = world.resource::<Vehicles>().0[v].assembly.root;
+    Some(world.resource::<Physics>().world.body_state(root))
+}
+
+/// Whether the player is driving their own vehicle (not in a machine).
+fn in_home(world: &World) -> bool {
+    world
+        .get_resource::<Possession>()
+        .is_none_or(|p| p.host == p.home)
+}
+
+/// The action the current objective offers now, if any.
+fn offered_action(world: &World, run: &MissionRun) -> Option<&'static str> {
+    if run.cutscene.is_some() || !in_home(world) {
+        return None;
+    }
+    let speed = player_frame(world).map_or(0.0, |s| s.lin_vel.length());
+    if speed > 1.0 {
+        return None;
+    }
+    match &run.objective_def()?.kind {
+        ObjectiveKind::Craft(r) => {
+            let r = craft::recipe(r)?;
+            let queued = world
+                .get_resource::<CraftQueue>()
+                .is_some_and(|q| q.jobs.iter().any(|j| j.recipe == r.id));
+            let inv = world.get_resource::<Inventory>()?;
+            (!queued && craft::can_craft(inv, r, Station::Workbench).is_ok()).then_some("craft")
+        }
+        ObjectiveKind::EquipPart(arch, n) => {
+            let inv = world.get_resource::<Inventory>()?;
+            let have = inv.items.iter().filter(|i| &i.archetype == arch).count() as u32;
+            (have >= (*n).min(4) && mounted(world, arch) < *n).then_some("fit")
+        }
+        _ => None,
+    }
+}
+
+/// Before possession and the driver input: cutscene hold and skip, the
+/// Possession gate, and mission actions on Interact.
+pub fn mission_input(world: &mut World) {
+    let Some(mut frame) = world
+        .get_resource::<CurrentInputs>()
+        .and_then(|i| i.0.first().copied())
+    else {
+        return;
+    };
+    let mut run = world.resource::<MissionRun>().clone();
+    let rules = &run.def.rules;
+    let interact = frame.buttons & BUTTON_INTERACT != 0;
+    if let Some(c) = run.cutscene.as_mut() {
+        if !interact {
+            c.skip_armed = true;
+            c.skip_ticks = 0;
+        } else if c.skip_armed {
+            c.skip_ticks += 1;
+        }
+        // The player's vehicle waits, brakes on, while the scene plays.
+        frame = InputFrame {
+            brake: 255,
+            buttons: BUTTON_HANDBRAKE,
+            ..Default::default()
+        };
+    } else {
+        if !run.possession_allowed() {
+            frame.buttons &= !BUTTON_POSSESS;
+        }
+        let offered = offered_action(world, &run);
+        let a = &mut run.action;
+        if !interact {
+            a.needs_release = false;
+        }
+        if offered.is_some() && offered.map(String::from) == a.verb && interact && !a.needs_release
+        {
+            a.ticks += 1;
+        } else {
+            a.ticks = 0;
+        }
+        a.verb = offered.map(String::from);
+        if a.verb.is_some() {
+            // The mission owns Interact while it offers an action.
+            frame.buttons &= !BUTTON_INTERACT;
+            let need = (rules.action_hold_s * fate_core::TICK_HZ as f32).round() as u32;
+            if a.ticks >= need.max(1) {
+                a.fire = true;
+                a.ticks = 0;
+                a.needs_release = true;
+            }
+        }
+    }
+    *world.resource_mut::<MissionRun>() = run;
+    if let Some(mut i) = world.get_resource_mut::<CurrentInputs>()
+        && let Some(f) = i.0.first_mut()
+    {
+        *f = frame;
+    }
+}
+
+/// While a cutscene plays the player's vehicle is held like a parked one.
+fn hold_in_cutscene(
+    run: Res<MissionRun>,
+    mut q: Query<&mut crate::vehicle::VehicleController, With<crate::vehicle::DriverInput>>,
+) {
+    if run.cutscene.is_none() {
+        return;
+    }
+    for mut c in &mut q {
+        *c = crate::vehicle::VehicleController {
+            brake: 1.0,
+            handbrake: true,
+            ..Default::default()
+        };
+    }
+}
+
+fn emit(world: &mut World, e: MissionEvent) {
+    let mut ev = world.resource_mut::<MissionEvents>();
+    ev.events.push(e);
+}
+
+fn audio(world: &mut World, cue: &str, pos: Option<Vec3>) {
+    let tick = world.resource::<Tick>().0;
+    if let Some(mut m) = world.get_resource_mut::<Messages<AudioCue>>() {
+        m.write(AudioCue {
+            cue: cue.to_string(),
+            pos,
+            tick,
+        });
+    }
+    // FATE-39's mixer has a generic stinger on the music bus: the music cues
+    // (`<mission>.music.*`) play it until audio maps the named cues.
+    if cue.contains(".music.") {
+        fate_core::audio::send(
+            world,
+            fate_core::audio::AudioEvent {
+                kind: fate_core::audio::AudioEventKind::Stinger,
+                pos: pos.unwrap_or(Vec3::ZERO),
+                intensity: 1.0,
+                tick,
+            },
+        );
+    }
+}
+
+fn vfx(world: &mut World, kind: VfxKind, pos: Vec3, intensity: f32, attach: Option<Entity>) {
+    let tick = world.resource::<Tick>().0;
+    if let Some(mut m) = world.get_resource_mut::<Messages<VfxEvent>>() {
+        m.write(VfxEvent {
+            kind,
+            pos,
+            normal: Vec3::Y,
+            intensity,
+            attach,
+            tick,
+        });
+    }
+}
+
+/// How many of `arch` are mounted on the player's vehicle.
+fn mounted(world: &World, arch: &str) -> u32 {
+    let Some(v) = player_vehicle(world) else {
+        return 0;
+    };
+    let e = &world.resource::<Vehicles>().0[v];
+    e.assembly
+        .parts
+        .iter()
+        .filter(|p| p.attached && p.part_id == arch)
+        .count() as u32
+}
+
+/// The player's frame part entity (what effects on the host follow).
+fn host_part(world: &World) -> Option<Entity> {
+    let v = player_vehicle(world)?;
+    world.resource::<Vehicles>().0[v].parts.first().copied()
+}
+
+/// The world pose of a vehicle's cargo part, and the cargo volume in that
+/// part's frame (centre, half-extents).
+fn bed(world: &World, v: usize) -> Option<(Isometry, Vec3, Vec3)> {
+    let e = world.resource::<Vehicles>().0.get(v)?;
+    let cargo = e.cargo.as_ref()?;
+    let part = &e.assembly.parts[cargo.part];
+    if !part.attached {
+        return None;
+    }
+    let s = world.resource::<Physics>().world.body_state(part.body);
+    let (c, h) = cargo.area.volume;
+    let inv = iso_inv(&part.pose_vs);
+    let centre = inv.pos + inv.rot * Vec3::from(c);
+    Some((
+        Isometry {
+            pos: s.pos,
+            rot: s.rot,
+        },
+        centre,
+        Vec3::from(h),
+    ))
+}
+
+/// The cargo bed's centre in local coordinates (for scripts and the HUD).
+pub fn bed_centre(world: &World) -> Option<Vec3> {
+    let v = player_vehicle(world)?;
+    let (pose, c, _) = bed(world, v)?;
+    Some(pose.pos + pose.rot * c)
+}
+
+fn cargo_carried(world: &World, v: usize, item: &str) -> bool {
+    world.resource::<Vehicles>().0.get(v).is_some_and(|e| {
+        e.cargo
+            .as_ref()
+            .is_some_and(|c| c.manifest.entries.iter().any(|x| x.item_id == item))
+    })
+}
+
+/// After scavenging and crafting: cutscene keys, objectives, beats.
+pub fn mission_post(world: &mut World) {
+    {
+        let mut ev = world.resource_mut::<MissionEvents>();
+        if !ev.keep {
+            ev.events.clear();
+        }
+    }
+    let tick = world.resource::<Tick>().0;
+    let mut run = world.resource::<MissionRun>().clone();
+    if let Some((_, until)) = &run.subtitle
+        && tick >= *until
+    {
+        run.subtitle = None;
+    }
+    step_cutscene(world, &mut run, tick);
+    if run.action.fire {
+        run.action.fire = false;
+        run_action(world, &mut run);
+    }
+    check_wreck(world, &mut run);
+    // Beats and objectives; several may complete on one tick.
+    for _ in 0..8 {
+        if run.complete || run.cutscene.is_some() {
+            break;
+        }
+        if !run.beat_started {
+            let Some(beat) = run.beat_def() else {
+                run.complete = true;
+                emit(world, MissionEvent::Completed);
+                break;
+            };
+            if let Trigger::EnterArea(a) = &beat.trigger {
+                let origin = *world.resource::<WorldOrigin>();
+                let inside = player_frame(world).is_some_and(|s| {
+                    run.areas[a].contains(&origin, s.pos, run.def.rules.area_height_m)
+                });
+                if !inside {
+                    break;
+                }
+            }
+            run.beat_started = true;
+            run.objective = 0;
+            run.objective_started = false;
+            emit(
+                world,
+                MissionEvent::BeatStarted {
+                    beat: run.beat,
+                    title: beat.title.clone(),
+                },
+            );
+            for e in &beat.events {
+                fire(world, &mut run, e, false);
+            }
+            continue;
+        }
+        let beat = run.beat_def().expect("started beat");
+        if let Some(o) = beat.objectives.get(run.objective) {
+            if !run.objective_started {
+                run.objective_started = true;
+                run.scavenged_base = world
+                    .get_resource::<ScavengeStats>()
+                    .map_or(0, |s| s.scavenged);
+                run.driven_m = 0.0;
+                run.last_pos = player_frame(world).map(|s| s.pos);
+                run.rest_ticks = 0;
+                emit(
+                    world,
+                    MissionEvent::ObjectiveStarted {
+                        text: o.text.clone(),
+                    },
+                );
+            }
+            if !objective_met(world, &mut run, o) {
+                break;
+            }
+            emit(
+                world,
+                MissionEvent::ObjectiveDone {
+                    text: o.text.clone(),
+                },
+            );
+            run.objective += 1;
+            run.objective_started = false;
+            continue;
+        }
+        for e in &beat.done {
+            fire(world, &mut run, e, false);
+        }
+        run.log.push((tick, beat.id.clone()));
+        run.beat += 1;
+        run.beat_started = false;
+    }
+    *world.resource_mut::<MissionRun>() = run;
+}
+
+fn step_cutscene(world: &mut World, run: &mut MissionRun, tick: u32) {
+    let Some(mut c) = run.cutscene.take() else {
+        return;
+    };
+    let t = c.time(tick + 1, 0.0);
+    let origin = *world.resource::<WorldOrigin>();
+    while let Some(k) = c.timeline.events.get(c.next_event) {
+        if k.t > t {
+            break;
+        }
+        c.next_event += 1;
+        cue(world, run, &c, &k.cue, &origin);
+    }
+    let need = (run.def.rules.skip_hold_s * fate_core::TICK_HZ as f32).round() as u32;
+    let skipped = c.skip_ticks >= need.max(1);
+    if skipped || c.finished(t) {
+        // Looping effects on the host end with the scene.
+        if let Some(h) = host_part(world) {
+            vfx(world, VfxKind::Stop, Vec3::ZERO, 0.0, Some(h));
+        }
+        emit(
+            world,
+            MissionEvent::CutsceneEnded {
+                id: c.timeline.id.clone(),
+                skipped,
+            },
+        );
+        // Interact held to skip must not start a scavenge or an action.
+        run.action.needs_release = true;
+        return;
+    }
+    run.cutscene = Some(c);
+}
+
+fn attach_entity(world: &World, run: &MissionRun, a: &Attach) -> Option<Entity> {
+    match a {
+        Attach::World => None,
+        Attach::Host => host_part(world),
+        Attach::Tag(t) => run.tags.get(t).map(|x| x.entity),
+    }
+}
+
+fn cue(world: &mut World, run: &MissionRun, c: &Playing, cue: &Cue, origin: &WorldOrigin) {
+    match cue {
+        Cue::Vfx(v) => {
+            let Some(kind) = cutscene::vfx_kind(&v.kind) else {
+                return;
+            };
+            let attach = attach_entity(world, run, &v.attach);
+            let pos = match (&v.attach, attach) {
+                (Attach::World, _) | (_, None) => c.frame.to_local(origin, v.at),
+                (_, Some(e)) => world
+                    .get::<fate_core::Transform>(e)
+                    .map_or(c.frame.to_local(origin, v.at), |t| t.pos + v.at),
+            };
+            vfx(world, kind, pos, v.intensity, attach);
+        }
+        Cue::StopVfx(a) => {
+            if let Some(e) = attach_entity(world, run, a) {
+                vfx(world, VfxKind::Stop, Vec3::ZERO, 0.0, Some(e));
+            }
+        }
+        Cue::Audio(id) => {
+            let at = c.frame.to_local(origin, Vec3::ZERO);
+            audio(world, id, Some(at));
+        }
+        Cue::Headlights(_) => {}
+    }
+}
+
+/// Fires one event. `resuming` replays only the state an event leaves
+/// (spawns, unlocks, the toolkit), not its presentation.
+fn fire(world: &mut World, run: &mut MissionRun, e: &EventDef, resuming: bool) {
+    let tick = world.resource::<Tick>().0;
+    match e {
+        EventDef::Cutscene(id) if !resuming => {
+            let Some(t) = cutscene::get(id) else { return };
+            let frame = run.areas[&t.anchor].frame;
+            run.cutscene = Some(Playing {
+                timeline: t,
+                start_tick: tick + 1,
+                frame,
+                next_event: 0,
+                skip_ticks: 0,
+                skip_armed: false,
+                headlights: false,
+            });
+            emit(world, MissionEvent::CutsceneStarted { id: id.clone() });
+        }
+        EventDef::Spawn(s) => spawn(world, run, s),
+        EventDef::Subtitle(s) if !resuming => {
+            let until = tick + (s.secs * fate_core::TICK_HZ as f32).round() as u32;
+            run.subtitle = Some((s.text.clone(), until));
+            emit(
+                world,
+                MissionEvent::Subtitle {
+                    text: s.text.clone(),
+                },
+            );
+        }
+        EventDef::Waypoint(w) => run.waypoint = w.clone(),
+        EventDef::Unlock(flag) => {
+            if run.unlocks.insert(flag.clone()) && !resuming {
+                emit(world, MissionEvent::Unlocked { flag: flag.clone() });
+            }
+        }
+        EventDef::Checkpoint(area) => {
+            run.checkpoint = Some((run.beat, area.clone()));
+            if !resuming {
+                emit(world, MissionEvent::Checkpoint { beat: run.beat });
+            }
+        }
+        EventDef::FieldToolkit(on) => {
+            world.insert_resource(FieldToolkit(*on));
+        }
+        EventDef::Audio(id) if !resuming => audio(world, id, None),
+        _ => {}
+    }
+}
+
+/// The voxel surface's height under a local point, from the terrain's
+/// signed distance (the generator's column height can sit a few centimetres
+/// off the meshed ground); `at.y` without terrain.
+pub fn ground_y(world: &World, at: Vec3) -> f32 {
+    let (Some(t), Some(origin)) = (
+        world.get_resource::<crate::terrain::Terrain>(),
+        world.get_resource::<WorldOrigin>(),
+    ) else {
+        return at.y;
+    };
+    let mut y = at.y + 1.0;
+    for _ in 0..6 {
+        let (d, _) = t.world.sample(origin.to_world(Vec3::new(at.x, y, at.z)));
+        if d.abs() < 0.005 {
+            break;
+        }
+        y -= d;
+    }
+    if (y - at.y).abs() > 3.0 { at.y } else { y }
+}
+
+fn spawn(world: &mut World, run: &mut MissionRun, s: &SpawnDef) {
+    let origin = *world.resource::<WorldOrigin>();
+    let area = run.areas[&s.at];
+    let mut at = area.local(&origin);
+    at.y = ground_y(world, at);
+    let yaw = area.yaw();
+    let rot = Quat::from_rotation_y(yaw);
+    let seed = s.at.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let tagged = match &s.what {
+        SpawnKind::Prefab(id) => {
+            let Some(def) = fate_world::prefab::get(id) else {
+                return;
+            };
+            let e = crate::scavenge::spawn_prefab_in(world, def, at, rot, seed);
+            Tagged {
+                entity: e,
+                body: None,
+                item: None,
+                loaded: false,
+            }
+        }
+        SpawnKind::Workbench => {
+            let Some(def) = fate_world::prefab::get("workbench") else {
+                return;
+            };
+            let e = crate::scavenge::spawn_prefab_in(world, def, at, rot, seed);
+            world.entity_mut(e).insert(Workbench { pos: at });
+            Tagged {
+                entity: e,
+                body: None,
+                item: None,
+                loaded: false,
+            }
+        }
+        SpawnKind::Forklift => {
+            let e = possess::spawn_forklift_in(world, at, yaw);
+            Tagged {
+                entity: e,
+                body: None,
+                item: None,
+                loaded: false,
+            }
+        }
+        SpawnKind::Crate(c) => {
+            let half = world
+                .get_resource::<crate::cargo::CargoContent>()
+                .and_then(|cc| cc.lib.get(&c.item))
+                .and_then(|d| match d.shape {
+                    fate_sim::cargo::CargoShape::Box((x, y, z)) => {
+                        Some((Vec3::new(x, y, z), d.mass_kg))
+                    }
+                    _ => None,
+                });
+            let Some((half, mass)) = half else { return };
+            let pos = match c.on_forks.as_ref().and_then(|t| run.tags.get(t)) {
+                Some(f) => {
+                    let fork_top =
+                        possess::forklift::FORK_RANGE.0 + possess::forklift::FORK_HALF[1];
+                    let e = f.entity;
+                    let base = world
+                        .get::<possess::Machine>(e)
+                        .and_then(|m| match m {
+                            possess::Machine::Forklift { base, .. } => Some(*base),
+                            _ => None,
+                        })
+                        .map(|b| world.resource::<Physics>().world.body_state(b));
+                    match base {
+                        Some(b) => {
+                            let ground =
+                                b.pos - Vec3::new(0.0, possess::forklift::BASE_HALF[1], 0.0);
+                            ground
+                                + b.rot
+                                    * Vec3::new(
+                                        0.0,
+                                        fork_top + half.y + 0.005,
+                                        -possess::forklift::FORK_AHEAD,
+                                    )
+                        }
+                        None => at + Vec3::new(0.0, half.y, 0.0),
+                    }
+                }
+                None => at + Vec3::new(0.0, half.y, 0.0),
+            };
+            let (body, e) = possess::spawn_crate_in(world, pos, half, mass);
+            // Terrain colliders follow it (it may be far from the player).
+            if let Some(mut t) = world.get_resource_mut::<crate::terrain::Terrain>() {
+                t.focus.push((body, false));
+            }
+            {
+                let mut p = world.resource_mut::<Physics>();
+                let mut st = p.world.body_state(body);
+                st.rot = rot;
+                p.world.set_body_state(body, &st);
+            }
+            Tagged {
+                entity: e,
+                body: Some(body),
+                item: Some(c.item.clone()),
+                loaded: false,
+            }
+        }
+    };
+    if let Some(t) = &s.tag {
+        run.tags.insert(t.clone(), tagged);
+    }
+}
+
+/// Whether an objective is met this tick (and its running counters).
+fn objective_met(world: &mut World, run: &mut MissionRun, o: &ObjectiveDef) -> bool {
+    let origin = *world.resource::<WorldOrigin>();
+    let h = run.def.rules.area_height_m;
+    let frame = player_frame(world);
+    match &o.kind {
+        ObjectiveKind::ReachArea(a) => {
+            in_home(world) && frame.is_some_and(|s| run.areas[a].contains(&origin, s.pos, h))
+        }
+        ObjectiveKind::DriveDistance(m) => {
+            if let (Some(s), Some(last)) = (frame, run.last_pos) {
+                let d = Vec3::new(s.pos.x - last.x, 0.0, s.pos.z - last.z).length();
+                // An origin shift or a respawn jumps; real driving does not.
+                if d < 2.0 {
+                    run.driven_m += d;
+                }
+            }
+            run.last_pos = frame.map(|s| s.pos);
+            run.driven_m >= *m
+        }
+        ObjectiveKind::Scavenge(n) => {
+            let done = world
+                .get_resource::<ScavengeStats>()
+                .map_or(0, |s| s.scavenged)
+                .saturating_sub(run.scavenged_base);
+            done >= *n
+        }
+        ObjectiveKind::Craft(r) => {
+            let Some(r) = craft::recipe(r) else {
+                return true;
+            };
+            let have = world.get_resource::<Inventory>().map_or(0, |i| {
+                i.items.iter().filter(|x| x.archetype == r.output).count()
+            }) as u32;
+            have >= r.count || mounted(world, &r.output) >= 4
+        }
+        ObjectiveKind::EquipPart(arch, n) => mounted(world, arch) >= *n,
+        ObjectiveKind::Possess(id) => world.get_resource::<Possession>().is_some_and(|p| {
+            p.host != p.home
+                && world
+                    .get::<Possessable>(p.host)
+                    .is_some_and(|x| &x.def == id)
+        }),
+        ObjectiveKind::Load(tag) => load_met(world, run, tag),
+        ObjectiveKind::Deliver(tag, area) => {
+            let Some(item) = run.tags.get(tag).and_then(|t| t.item.clone()) else {
+                return true;
+            };
+            let Some(v) = player_vehicle(world) else {
+                return false;
+            };
+            // Cargo that fell out and was picked up goes back in the bed.
+            reload_collected(world, v, &item);
+            let carried = cargo_carried(world, v, &item);
+            carried
+                && in_home(world)
+                && frame.is_some_and(|s| {
+                    run.areas[area].contains(&origin, s.pos, h)
+                        && s.lin_vel.length() <= run.def.rules.deliver_max_mps
+                })
+        }
+    }
+}
+
+/// A Load objective: the loose crate rests inside the bed volume, then
+/// becomes cargo in the bed (FATE-32 welds and carries it from there).
+fn load_met(world: &mut World, run: &mut MissionRun, tag: &str) -> bool {
+    let Some(t) = run.tags.get(tag).cloned() else {
+        return true;
+    };
+    let Some(v) = player_vehicle(world) else {
+        return false;
+    };
+    if t.loaded || t.item.as_ref().is_some_and(|i| cargo_carried(world, v, i)) {
+        return true;
+    }
+    let (Some(body), Some(item)) = (t.body, t.item.clone()) else {
+        return false;
+    };
+    let Some((pose, c, half)) = bed(world, v) else {
+        return false;
+    };
+    let p = world.resource::<Physics>();
+    if !p.world.body_exists(body) {
+        return false;
+    }
+    let s = p.world.body_state(body);
+    let local = iso_mul(
+        &iso_inv(&pose),
+        &Isometry {
+            pos: s.pos,
+            rot: s.rot,
+        },
+    );
+    let d = local.pos - c;
+    let inside = d.x.abs() <= half.x && d.z.abs() <= half.z && d.y.abs() <= half.y + 0.3;
+    let bed_vel = {
+        let e = &world.resource::<Vehicles>().0[v];
+        let part = e.cargo.as_ref().map(|c| e.assembly.parts[c.part].body);
+        part.map_or(Vec3::ZERO, |b| p.world.body_state(b).lin_vel)
+    };
+    let resting = (s.lin_vel - bed_vel).length() <= run.def.rules.load_rest_mps;
+    if inside && resting {
+        run.rest_ticks += 1;
+    } else {
+        run.rest_ticks = 0;
+    }
+    let need = (run.def.rules.load_settle_s * fate_core::TICK_HZ as f32).round() as u32;
+    if run.rest_ticks < need.max(1) {
+        return false;
+    }
+    // Swap the loose body for a cargo item at the same pose in the bed.
+    {
+        let mut p = world.resource_mut::<Physics>();
+        p.world.remove_body(body);
+    }
+    if let Some(mut t) = world.get_resource_mut::<crate::terrain::Terrain>() {
+        t.focus.retain(|(b, _)| *b != body);
+    }
+    if world.get_entity(t.entity).is_ok() {
+        world.despawn(t.entity);
+    }
+    world.resource_mut::<CargoQueue>().0.push(LoadCargo {
+        vehicle: v,
+        item_id: item,
+        at: Some(local),
+        strapped: false,
+    });
+    if let Some(x) = run.tags.get_mut(tag) {
+        x.loaded = true;
+        x.body = None;
+    }
+    true
+}
+
+/// Puts a picked-up cargo item of `item` back into vehicle `v`'s bed.
+fn reload_collected(world: &mut World, v: usize, item: &str) {
+    let taken = {
+        let mut inv = world.resource_mut::<Inventory>();
+        let i = inv
+            .items
+            .iter()
+            .position(|x| x.archetype == item && x.flags & item_flags::CARGO != 0);
+        i.map(|i| inv.items.remove(i))
+    };
+    if taken.is_some() {
+        world.resource_mut::<CargoQueue>().0.push(LoadCargo {
+            vehicle: v,
+            item_id: item.to_string(),
+            at: None,
+            strapped: false,
+        });
+    }
+}
+
+fn run_action(world: &mut World, run: &mut MissionRun) {
+    let tick = world.resource::<Tick>().0;
+    let Some(verb) = run.action.verb.clone() else {
+        return;
+    };
+    let Some(o) = run.objective_def() else { return };
+    let error = match (&o.kind, verb.as_str()) {
+        (ObjectiveKind::Craft(r), "craft") => {
+            let Some(r) = craft::recipe(r) else { return };
+            world.resource_scope(|world, mut inv: Mut<Inventory>| {
+                let mut q = world.resource_mut::<CraftQueue>();
+                craft::start_craft(&mut inv, &mut q, r, Station::Workbench, tick)
+                    .err()
+                    .map(|e| e.to_string())
+            })
+        }
+        (ObjectiveKind::EquipPart(arch, _), "fit") => {
+            let Some(v) = player_vehicle(world) else {
+                return;
+            };
+            let ids: Vec<u64> = world
+                .resource::<Inventory>()
+                .items
+                .iter()
+                .filter(|i| &i.archetype == arch)
+                .map(|i| i.instance_id)
+                .take(4)
+                .collect();
+            let swaps: Vec<(&str, u64)> = WHEELS.iter().copied().zip(ids).collect();
+            garage::fit(world, v, &swaps).err().map(|e| e.to_string())
+        }
+        _ => return,
+    };
+    emit(world, MissionEvent::Action { verb, error });
+}
+
+/// A flipped or broken vehicle respawns at the last checkpoint.
+fn check_wreck(world: &mut World, run: &mut MissionRun) {
+    if run.cutscene.is_some() || !in_home(world) {
+        run.flipped_ticks = 0;
+        return;
+    }
+    let Some(v) = player_vehicle(world) else {
+        return;
+    };
+    let Some(s) = player_frame(world) else { return };
+    let rules = &run.def.rules;
+    if (s.rot * Vec3::Y).y < rules.flip_up_y {
+        run.flipped_ticks += 1;
+    } else {
+        run.flipped_ticks = 0;
+    }
+    let wheel_off = {
+        let e = &world.resource::<Vehicles>().0[v];
+        e.assembly
+            .wheels
+            .iter()
+            .any(|w| !e.assembly.parts[w.part].attached)
+    };
+    let flip = (rules.flip_respawn_s * fate_core::TICK_HZ as f32).round() as u32;
+    if run.flipped_ticks < flip && !wheel_off {
+        return;
+    }
+    run.flipped_ticks = 0;
+    let area = run
+        .checkpoint
+        .as_ref()
+        .map_or(run.def.start.area.clone(), |(_, a)| a.clone());
+    respawn_at(world, run, v, &area);
+    run.respawns += 1;
+    emit(world, MissionEvent::Respawned);
+}
+
+/// Rebuilds vehicle `v` from its loadout at `area`, facing its way, at full
+/// health.
+fn respawn_at(world: &mut World, run: &MissionRun, v: usize, area: &str) {
+    let origin = *world.resource::<WorldOrigin>();
+    let a = run.areas[area];
+    let Some(def) = world
+        .resource::<Vehicles>()
+        .0
+        .get(v)
+        .and_then(|e| garage::loadout_of(world, e.entity))
+    else {
+        return;
+    };
+    let at = start_pose(&a, &origin);
+    let _ = garage::rebuild(world, v, &def, Some(at));
+}
+
+/// Where a vehicle goes in an area: its centre, a little above the ground,
+/// facing its way.
+pub fn start_pose(a: &Area, origin: &WorldOrigin) -> Isometry {
+    Isometry {
+        pos: a.local(origin) + Vec3::new(0.0, 0.3, 0.0),
+        rot: Quat::from_rotation_y(a.yaw()),
+    }
+}
+
+/// The starting vehicle of `def`: its tyres swapped and worn.
+pub fn start_vehicle(def: &MissionDef) -> Result<VehicleDef, String> {
+    let mut v = crate::content::vehicle(&def.start.vehicle).map_err(|e| e.to_string())?;
+    for m in v
+        .mounts
+        .iter_mut()
+        .filter(|m| WHEELS.contains(&m.anchor.as_str()))
+    {
+        m.part = def.start.tires.clone();
+    }
+    Ok(v)
+}
+
+/// Wears the starting tyres of vehicle `v` to the mission's tyre health.
+pub fn wear_start_tires(world: &mut World, def: &MissionDef, v: usize) {
+    let parts: Vec<Entity> = {
+        let e = &world.resource::<Vehicles>().0[v];
+        e.assembly
+            .parts
+            .iter()
+            .zip(&e.parts)
+            .filter(|(p, _)| p.part_id == def.start.tires)
+            .map(|(_, e)| *e)
+            .collect()
+    };
+    for p in parts {
+        if let Some(mut h) = world.get_mut::<PartHealth>(p) {
+            h.current = h.max * def.start.tire_health;
+        }
+    }
+}
+
+/// Materials the current objective still needs: what a Craft objective's
+/// recipe lacks, or (for a Scavenge objective) what the next Craft in the
+/// beat list needs. Empty when nothing is needed.
+pub fn wanted_materials(world: &World, run: &MissionRun) -> Vec<String> {
+    let recipe = run.def.beats[run.beat.min(run.def.beats.len() - 1)..]
+        .iter()
+        .flat_map(|b| &b.objectives)
+        .find_map(|o| match &o.kind {
+            ObjectiveKind::Craft(r) => craft::recipe(r),
+            _ => None,
+        });
+    let (Some(r), Some(inv)) = (recipe, world.get_resource::<Inventory>()) else {
+        return Vec::new();
+    };
+    craft::missing(inv, &r.inputs)
+        .into_iter()
+        .map(|(id, _, _)| id)
+        .collect()
+}
+
+/// The salvage node with charges left nearest to `at` whose loot table can
+/// drop one of `wanted` (any node when `wanted` is empty).
+pub fn useful_node(world: &World, at: Vec3, wanted: &[String]) -> Option<SalvageNode> {
+    // Most wanted materials first, then nearest.
+    let mut best: Option<(usize, f32, &SalvageNode)> = None;
+    for n in world.iter_entities().filter_map(|e| e.get::<SalvageNode>()) {
+        if n.left() == 0 {
+            continue;
+        }
+        let drops = crate::loot::get(&n.table).map_or(0, |t| {
+            if wanted.is_empty() {
+                1
+            } else {
+                t.entries
+                    .iter()
+                    .filter(|e| wanted.contains(&e.material))
+                    .count()
+            }
+        });
+        if drops == 0 {
+            continue;
+        }
+        let d = Vec3::new(n.pos.x - at.x, 0.0, n.pos.z - at.z).length() - n.reach;
+        if best.is_none_or(|(c, b, _)| drops > c || (drops == c && d < b)) {
+            best = Some((drops, d, n));
+        }
+    }
+    best.map(|(_, _, n)| n.clone())
+}
+
+// ------------------------------------------------------------------- HUD --
+
+/// What the HUD shows for the mission this frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MissionHud {
+    /// Mission name.
+    pub name: String,
+    /// The objective line (with progress), if any.
+    pub objective: Option<String>,
+    /// The contextual prompt.
+    pub hint: Option<String>,
+    /// Where the waypoint points, local coordinates.
+    pub waypoint: Option<Vec3>,
+    /// The offered action and its hold progress, 0 to 1.
+    pub action: Option<(String, f32)>,
+    /// The subtitle showing.
+    pub subtitle: Option<String>,
+    /// A cutscene is playing: letterbox the frame.
+    pub letterbox: bool,
+    /// Skip hold progress, 0 to 1, while a cutscene plays.
+    pub skip: f32,
+    /// The mission is complete.
+    pub complete: bool,
+}
+
+/// The mission HUD at `alpha` of the way through the current tick, or
+/// `None` without a mission.
+pub fn hud(world: &World, alpha: f32) -> Option<MissionHud> {
+    let run = world.get_resource::<MissionRun>()?;
+    let tick = world.resource::<Tick>().0;
+    let origin = *world.resource::<WorldOrigin>();
+    let mut h = MissionHud {
+        name: run.def.name.clone(),
+        complete: run.complete,
+        ..Default::default()
+    };
+    if let Some(c) = &run.cutscene {
+        let t = c.time(tick, alpha);
+        h.letterbox = true;
+        h.subtitle = c.timeline.subtitle_at(t).map(String::from);
+        let need = (run.def.rules.skip_hold_s * fate_core::TICK_HZ as f32).max(1.0);
+        h.skip = (c.skip_ticks as f32 / need).clamp(0.0, 1.0);
+        return Some(h);
+    }
+    h.subtitle = run.subtitle.as_ref().map(|(s, _)| s.clone());
+    if run.complete {
+        h.objective = Some("Mission complete".into());
+        return Some(h);
+    }
+    let Some(o) = run.objective_def().filter(|_| run.beat_started) else {
+        return Some(h);
+    };
+    let mut line = o.text.clone();
+    let mut hint = o.hint.clone();
+    let mut waypoint = run.waypoint.as_ref().map(|a| run.areas[a].local(&origin));
+    let player = player_frame(world).map(|s| s.pos);
+    let wanted = wanted_materials(world, run);
+    let nearest_node = |world: &World| {
+        player
+            .and_then(|p| useful_node(world, p, &wanted))
+            .map(|n| n.pos)
+    };
+    match &o.kind {
+        ObjectiveKind::DriveDistance(m) => {
+            line = format!("{line} ({:.0} / {m:.0} m)", run.driven_m.min(*m));
+        }
+        ObjectiveKind::Scavenge(n) => {
+            let done = world
+                .get_resource::<ScavengeStats>()
+                .map_or(0, |s| s.scavenged)
+                .saturating_sub(run.scavenged_base);
+            line = format!("{line} ({} / {n})", done.min(*n));
+            if waypoint.is_none() {
+                waypoint = nearest_node(world);
+            }
+        }
+        ObjectiveKind::ReachArea(a) => waypoint = Some(run.areas[a].local(&origin)),
+        ObjectiveKind::Deliver(_, a) => waypoint = Some(run.areas[a].local(&origin)),
+        ObjectiveKind::Craft(r) => {
+            if let (Some(r), Some(inv)) = (craft::recipe(r), world.get_resource::<Inventory>()) {
+                let queued = world.get_resource::<CraftQueue>().and_then(|q| {
+                    q.jobs
+                        .iter()
+                        .find(|j| j.recipe == r.id)
+                        .map(|j| j.done_tick)
+                });
+                if let Some(done) = queued {
+                    let left = done.saturating_sub(tick) as f32 / fate_core::TICK_HZ as f32;
+                    hint = Some(format!("Crafting... {left:.0} s"));
+                } else if let Err(craft::CraftError::Missing(m)) =
+                    craft::can_craft(inv, r, Station::Workbench)
+                {
+                    let need: Vec<String> = m
+                        .iter()
+                        .map(|(id, need, have)| {
+                            format!(
+                                "{:.1} kg {}",
+                                (need - have) as f32 / 1000.0,
+                                id.trim_start_matches("mat.").replace('_', " ")
+                            )
+                        })
+                        .collect();
+                    hint = Some(format!(
+                        "Need {} more: scavenge another wreck",
+                        need.join(", ")
+                    ));
+                    waypoint = nearest_node(world);
+                }
+            }
+        }
+        ObjectiveKind::Possess(_) | ObjectiveKind::Load(_) => {
+            if let Some(f) = run.tags.get("forklift")
+                && let Some(t) = world.get::<fate_core::Transform>(f.entity)
+            {
+                waypoint = Some(t.pos);
+            }
+        }
+        ObjectiveKind::EquipPart(..) => {}
+    }
+    if let Some(verb) = &run.action.verb {
+        let need = (run.def.rules.action_hold_s * fate_core::TICK_HZ as f32).max(1.0);
+        h.action = Some((
+            verb.clone(),
+            (run.action.ticks as f32 / need).clamp(0.0, 1.0),
+        ));
+    }
+    h.objective = Some(line);
+    h.hint = hint;
+    h.waypoint = waypoint;
+    Some(h)
+}
+
+/// The cutscene camera at `alpha` of the way through the tick, in local
+/// coordinates, while one plays.
+pub fn cutscene_shot(world: &World, alpha: f32) -> Option<Shot> {
+    let run = world.get_resource::<MissionRun>()?;
+    let c = run.cutscene.as_ref()?;
+    let tick = world.resource::<Tick>().0;
+    let origin = *world.resource::<WorldOrigin>();
+    let t = c.time(tick, alpha);
+    Some(c.frame.shot_local(&origin, c.timeline.camera_at(t)))
+}
+
+// ------------------------------------------------------------ save/resume --
+
+/// The save for the current state: the inventory, the profile flags, and
+/// the mission at its last checkpoint.
+pub fn save_file(world: &World) -> SaveFile {
+    let inv = world
+        .get_resource::<Inventory>()
+        .cloned()
+        .unwrap_or_default();
+    let mut s = SaveFile::new(inv);
+    let Some(run) = world.get_resource::<MissionRun>() else {
+        return s;
+    };
+    s.unlocks = run.unlocks.clone();
+    let loadout = player_vehicle(world)
+        .and_then(|v| garage::loadout_of(world, world.resource::<Vehicles>().0[v].entity))
+        .map(|d| {
+            d.mounts
+                .iter()
+                .map(|m| (m.anchor.clone(), m.part.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let (beat, area) = run
+        .checkpoint
+        .clone()
+        .unwrap_or((0, run.def.start.area.clone()));
+    s.missions.insert(
+        run.def.id.clone(),
+        MissionSave {
+            checkpoint_beat: beat as u32,
+            checkpoint_area: area,
+            loadout,
+            complete: run.complete,
+        },
+    );
+    s
+}
+
+/// Resumes from `save`: the inventory and flags, then the mission at its
+/// checkpoint beat with the state earlier beats left (spawns, the toolkit),
+/// and the player's vehicle rebuilt in the checkpoint area with its saved
+/// parts. Returns whether the save had this mission.
+pub fn resume(app: &mut App, save: &SaveFile) -> bool {
+    let found = resume_in(&mut app.world, save);
+    // The checkpoint may be far from where the scene was primed.
+    if found && app.world.contains_resource::<crate::terrain::Terrain>() {
+        crate::terrain::prime(app);
+    }
+    found
+}
+
+/// [`resume`] on a bare world, without priming the terrain.
+pub fn resume_in(world: &mut World, save: &SaveFile) -> bool {
+    *world.resource_mut::<Inventory>() = save.inventory.clone();
+    let mut run = world.resource::<MissionRun>().clone();
+    run.unlocks = save.unlocks.clone();
+    let Some(m) = save.missions.get(&run.def.id).cloned() else {
+        *world.resource_mut::<MissionRun>() = run;
+        return false;
+    };
+    let beat = (m.checkpoint_beat as usize).min(run.def.beats.len());
+    let upto = if m.complete {
+        run.def.beats.len()
+    } else {
+        beat
+    };
+    for b in &run.def.beats[..upto] {
+        for e in b.events.iter().chain(&b.done) {
+            fire(world, &mut run, e, true);
+        }
+    }
+    run.beat = upto;
+    run.beat_started = false;
+    run.complete = m.complete;
+    run.checkpoint = Some((beat, m.checkpoint_area.clone()));
+    for t in run.tags.values_mut() {
+        t.loaded = false;
+    }
+    if let Some(v) = player_vehicle(world) {
+        let mut def = world
+            .resource::<Vehicles>()
+            .0
+            .get(v)
+            .and_then(|e| garage::loadout_of(world, e.entity));
+        if let Some(d) = def.as_mut() {
+            for mnt in d.mounts.iter_mut() {
+                if let Some((_, p)) = m.loadout.iter().find(|(a, _)| *a == mnt.anchor) {
+                    mnt.part = p.clone();
+                }
+            }
+        }
+        if let Some(d) = def {
+            let origin = *world.resource::<WorldOrigin>();
+            let at = start_pose(&run.areas[&m.checkpoint_area], &origin);
+            let _ = garage::rebuild(world, v, &d, Some(at));
+        }
+    }
+    // A save at a beat with a cutscene replays it; it can be skipped.
+    *world.resource_mut::<MissionRun>() = run;
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_file_parses_and_is_listed() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/missions");
+        let mut on_disk: Vec<String> = std::fs::read_dir(dir)
+            .expect("data/missions")
+            .flatten()
+            .map(|e| format!("data/missions/{}", e.file_name().to_string_lossy()))
+            .collect();
+        on_disk.sort();
+        let listed: Vec<String> = MISSION_FILES.iter().map(|(p, _)| p.to_string()).collect();
+        assert_eq!(on_disk, listed);
+        assert_eq!(library().len(), MISSION_FILES.len());
+    }
+
+    #[test]
+    fn mission_1_follows_the_spec_beats() {
+        let m = get("m1_first_host").expect("mission 1");
+        let ids: Vec<&str> = m.beats.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "spark_fall",
+                "wake",
+                "find_tires",
+                "craft_tires",
+                "fit_tires",
+                "the_road",
+                "crystal_seed",
+                "possess",
+                "deliver",
+                "camp"
+            ]
+        );
+        let unlocks: BTreeSet<&str> = m
+            .beats
+            .iter()
+            .flat_map(|b| b.events.iter().chain(&b.done))
+            .filter_map(|e| match e {
+                EventDef::Unlock(f) => Some(f.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            unlocks,
+            ["camp", "m1_complete", "possession", "workbench"]
+                .into_iter()
+                .collect()
+        );
+    }
+
+    #[test]
+    fn bad_missions_are_rejected() {
+        let good = MISSION_FILES[0].1;
+        assert!(MissionDef::parse(good).is_ok());
+        for (from, to) in [
+            (
+                "Waypoint(Some(\"gas_station\"))",
+                "Waypoint(Some(\"nowhere\"))",
+            ),
+            ("Cutscene(\"m1_seed\")", "Cutscene(\"m9\")"),
+            ("Load(\"crate\")", "Load(\"box\")"),
+            ("version: 1,\n    id: \"m1", "version: 3,\n    id: \"m1"),
+        ] {
+            let bad = good.replacen(from, to, 1);
+            assert_ne!(bad, good, "{from}");
+            assert!(
+                MissionDef::parse(&bad).is_err(),
+                "{from} → {to} was accepted"
+            );
+        }
+    }
+}

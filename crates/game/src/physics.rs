@@ -52,9 +52,20 @@ pub struct BodyShapes {
     pub kind: BodyKind,
 }
 
+/// Debug colours (linear RGB) for a tracked body's render shapes, same order
+/// as [`BodyShapes::shapes`], until art arrives: prefab pieces, the
+/// forklift, mission crates. Clients without it use their default colours.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct Tint(pub Vec<[f32; 3]>);
+
 /// Copies each tracked body's pose into its [`Transform`], after the step.
+/// A body removed this tick whose entity change is still a deferred command
+/// (a cargo weld, FATE-32) is skipped.
 fn sync_transforms(p: Res<Physics>, mut q: Query<(&SimBody, &mut Transform)>) {
     for (b, mut t) in &mut q {
+        if !p.world.body_exists(b.0) {
+            continue;
+        }
         let s = p.world.body_state(b.0);
         t.pos = s.pos;
         t.rot = s.rot;

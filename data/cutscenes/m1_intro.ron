@@ -1,0 +1,48 @@
+// Mission 1 opening cutscene, "Spark fall" (FATE-37, spec 06b §17): the
+// spark falls into the Dead Town and wakes inside the rusted pickup. 25 s.
+// The schema is in docs/specs/mission-format.md; scrub it with
+// `fate-tools cutscene-preview m1_intro`.
+//
+// Positions are metres in the frame of the `anchor` area: +z is the way it
+// faces, +x is to its right, +y is up from the ground there. Camera keys are
+// a Catmull-Rom spline through `pos` and `look_at`; fov (degrees) is linear.
+(
+    version: 1,
+    id: "m1_intro",
+    duration_s: 25.0,
+    anchor: "spawn",
+    cameras: [
+        (t: 0.0,  pos: (-38.0, 26.0, -30.0), look_at: (0.0, 34.0, 40.0),  fov_deg: 62.0),
+        (t: 3.0,  pos: (-34.0, 22.0, -26.0), look_at: (2.0, 30.0, 26.0),  fov_deg: 60.0),
+        (t: 6.5,  pos: (-26.0, 13.0, -18.0), look_at: (0.0, 10.0, 4.0),   fov_deg: 56.0),
+        (t: 9.0,  pos: (-16.0, 6.0, -12.0),  look_at: (0.0, 1.0, 0.0),    fov_deg: 52.0),
+        (t: 12.0, pos: (-7.5, 2.6, -6.0),    look_at: (0.0, 1.1, 0.0),    fov_deg: 46.0),
+        (t: 15.0, pos: (-4.0, 1.6, 5.5),     look_at: (0.0, 1.0, 0.5),    fov_deg: 42.0),
+        (t: 18.5, pos: (3.5, 1.8, 7.0),      look_at: (0.0, 1.1, 0.0),    fov_deg: 44.0),
+        (t: 22.0, pos: (5.0, 2.6, -4.5),     look_at: (0.0, 1.2, 0.0),    fov_deg: 52.0),
+        (t: 25.0, pos: (0.0, 3.2, -8.5),     look_at: (0.0, 1.2, 4.0),    fov_deg: 60.0),
+    ],
+    events: [
+        (t: 0.0,  cue: Audio("m1.intro.wind")),
+        (t: 0.0,  cue: Vfx((kind: "GroundFog", at: (0.0, 0.0, 0.0), intensity: 0.6, attach: Host))),
+        (t: 3.0,  cue: Audio("m1.spark.whistle")),
+        // meteor-strike takes about 4.8 s from the sky to the ground, so the
+        // fall starts at 4.2 s to land on the impact flash at 9 s.
+        (t: 4.2,  cue: Vfx((kind: "SparkFall", at: (0.0, 0.0, 0.0), intensity: 0.0, attach: World))),
+        (t: 9.0,  cue: Vfx((kind: "SparkImpact", at: (0.0, 0.4, 0.0), intensity: 0.5, attach: World))),
+        (t: 9.0,  cue: Audio("m1.spark.impact")),
+        (t: 14.0, cue: Vfx((kind: "SparkWake", at: (0.0, 1.0, 0.0), intensity: 0.4, attach: Host))),
+        (t: 14.0, cue: Headlights(true)),
+        (t: 14.0, cue: Audio("m1.pickup.headlights")),
+        (t: 14.4, cue: Headlights(false)),
+        (t: 14.8, cue: Headlights(true)),
+        (t: 15.5, cue: Audio("m1.pickup.engine_start")),
+        (t: 24.5, cue: StopVfx(Host)),
+    ],
+    subtitles: [
+        (t: 1.5,  until: 5.5,  text: "A spark falls on a dead world."),
+        (t: 10.0, until: 13.5, text: "It needs a body."),
+        (t: 15.5, until: 19.5, text: "Rusted steel. A cold engine. A host."),
+        (t: 21.0, until: 24.5, text: "Wake up."),
+    ],
+)

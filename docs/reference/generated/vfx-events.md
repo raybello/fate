@@ -15,3 +15,7 @@
 | `PossessSiphon` | [`soul-siphon`](../reference/vfx.md#soul-siphon) | 0.5 → 1 | until `Stop` or the entity despawns |
 | `PossessSpark` | [`energy-vortex`](../reference/vfx.md#energy-vortex) | 0.35 → 0.7 | once |
 | `PossessGate` | [`astral-gate`](../reference/vfx.md#astral-gate) | 0.6 → 1.1 | once |
+| `SparkFall` | [`meteor-strike`](../reference/vfx.md#meteor-strike) | 0.35 → 0.6 | once |
+| `SparkImpact` | [`impact-frame`](../reference/vfx.md#impact-frame), [`shockwave`](../reference/vfx.md#shockwave), [`energy-burst`](../reference/vfx.md#energy-burst) | 0.3 → 0.6 | once |
+| `SparkWake` | [`astral-gate`](../reference/vfx.md#astral-gate), [`energy-vortex`](../reference/vfx.md#energy-vortex) | 0.25 → 0.4 | once |
+| `CrystalSeed` | [`energy-vortex`](../reference/vfx.md#energy-vortex) | 0.4 → 0.7 | once |

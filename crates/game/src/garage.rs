@@ -280,7 +280,7 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
     check_exotic_limits(world, v, swaps)?;
     let lib = library();
     // Check everything before touching anything.
-    let (old_entity, root, def, removed, cargo_loaded) = {
+    let (old_entity, def, removed, cargo_loaded) = {
         let vehicles = world.resource::<Vehicles>();
         let entry = vehicles
             .0
@@ -367,13 +367,7 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
             removed.push(Some(back));
         }
         let cargo_loaded = entry.cargo.as_ref().is_some_and(|c| !c.items.is_empty());
-        (
-            entry.entity,
-            entry.assembly.root,
-            def,
-            removed,
-            cargo_loaded,
-        )
+        (entry.entity, def, removed, cargo_loaded)
     };
     if cargo_loaded {
         return Err(CraftError::Incompatible(
@@ -406,13 +400,67 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
         }
     }
 
+    // The fitted items, with the swapped ones in place.
+    let mut fitted = world.get::<Fitted>(old_entity).cloned().unwrap_or_default();
+    for (anchor, id) in swaps {
+        if let Some(item) = world
+            .resource::<Inventory>()
+            .items
+            .iter()
+            .find(|i| i.instance_id == *id)
+        {
+            let mut item = item.clone();
+            item.flags |= crate::items::item_flags::EQUIPPED;
+            fitted.0.insert((*anchor).to_string(), item);
+        }
+    }
+
     // Tear down and reassemble at the same pose.
+    let (new_entity, rebuild_ms) = rebuild(world, v, &new_def, None)?;
+    world.entity_mut(new_entity).insert(fitted);
+
+    // Inventory: the new parts leave it, the old ones come back.
+    let mut inv = world.resource_mut::<Inventory>();
+    let ids: Vec<u64> = swaps.iter().map(|(_, id)| *id).collect();
+    inv.items.retain(|i| !ids.contains(&i.instance_id));
+    let mut back = Vec::new();
+    for item in removed.into_iter().flatten() {
+        let id = inv.add_item(item);
+        back.push(inv.items.last().cloned().expect("just added"));
+        debug_assert_eq!(back.last().map(|i| i.instance_id), Some(id));
+    }
+    Ok(SwapReport {
+        vehicle: new_entity,
+        removed: back,
+        fitted: swaps.iter().map(|(a, _)| a.to_string()).collect(),
+        rebuild_ms,
+    })
+}
+
+/// Tears vehicle `v` down and assembles `def` in its place, at `at` or (with
+/// `None`) where it stands, keeping its index in [`Vehicles`], its driver and
+/// its [`Fitted`] items. The player, the terrain focus, the floating-origin
+/// focus and possession follow the new bodies. Returns the new entity and
+/// the rebuild time, ms.
+pub fn rebuild(
+    world: &mut World,
+    v: usize,
+    def: &VehicleDef,
+    at: Option<Isometry>,
+) -> Result<(Entity, f64), CraftError> {
+    let lib = library();
     let t0 = now_ms();
-    let (frame_world, frame_vs, old_wheels, bodies, part_entities) = {
+    let (old_entity, root, frame_world, frame_vs, old_wheels, bodies, part_entities) = {
         let vehicles = world.resource::<Vehicles>();
-        let e = &vehicles.0[v];
+        let e = vehicles
+            .0
+            .get(v)
+            .ok_or_else(|| CraftError::Unknown(format!("vehicle {v}")))?;
+        let root = e.assembly.root;
         let s = world.resource::<Physics>().world.body_state(root);
         (
+            e.entity,
+            root,
             Isometry {
                 pos: s.pos,
                 rot: s.rot,
@@ -435,19 +483,7 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
         )
     };
     let driver = world.get::<DriverInput>(old_entity).copied();
-    let mut fitted = world.get::<Fitted>(old_entity).cloned().unwrap_or_default();
-    for (anchor, id) in swaps {
-        if let Some(item) = world
-            .resource::<Inventory>()
-            .items
-            .iter()
-            .find(|i| i.instance_id == *id)
-        {
-            let mut item = item.clone();
-            item.flags |= crate::items::item_flags::EQUIPPED;
-            fitted.0.insert((*anchor).to_string(), item);
-        }
-    }
+    let fitted = world.get::<Fitted>(old_entity).cloned();
     {
         let mut p = world.resource_mut::<Physics>();
         for b in bodies {
@@ -457,11 +493,17 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
         }
     }
     for e in part_entities {
-        world.despawn(e);
+        if world.get_entity(e).is_ok() {
+            world.despawn(e);
+        }
     }
+    let parked = world.get::<crate::possess::Parked>(old_entity).is_some();
+    let possessable = world
+        .get::<crate::possess::Possessable>(old_entity)
+        .is_some();
     world.despawn(old_entity);
-    let at = iso_mul(&frame_world, &iso_inv(&frame_vs));
-    let new_entity = crate::vehicle::spawn_vehicle_in(world, &new_def, lib, at)
+    let at = at.unwrap_or_else(|| iso_mul(&frame_world, &iso_inv(&frame_vs)));
+    let new_entity = crate::vehicle::spawn_vehicle_in(world, def, lib, at)
         .map_err(|e| CraftError::Incompatible(e.to_string()))?;
     let (new_root, new_wheels) = {
         let mut vehicles = world.resource_mut::<Vehicles>();
@@ -471,16 +513,29 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
         (a.root, a.wheels.iter().map(|w| w.body).collect::<Vec<_>>())
     };
     let rebuild_ms = now_ms() - t0;
-    world
-        .entity_mut(new_entity)
-        .insert((Loadout(new_def), fitted));
+    world.entity_mut(new_entity).insert(Loadout(def.clone()));
+    if let Some(f) = fitted {
+        world.entity_mut(new_entity).insert(f);
+    }
     if let Some(d) = driver {
         world.entity_mut(new_entity).insert(d);
     }
+    if parked {
+        world.entity_mut(new_entity).insert(crate::possess::Parked);
+    }
+    if possessable {
+        crate::possess::make_possessable_vehicle_in(world, new_entity);
+    }
+    crate::possess::rehome(world, old_entity, new_entity);
     if let Some(mut p) = world.get_resource_mut::<Player>()
         && p.body == root
     {
         p.body = new_root;
+    }
+    if let Some(mut f) = world.get_resource_mut::<crate::origin::Focus>()
+        && f.0 == root
+    {
+        f.0 = new_root;
     }
     if let Some(mut t) = world.get_resource_mut::<Terrain>() {
         for (b, _) in t.focus.iter_mut() {
@@ -491,23 +546,7 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
             }
         }
     }
-
-    // Inventory: the new parts leave it, the old ones come back.
-    let mut inv = world.resource_mut::<Inventory>();
-    let ids: Vec<u64> = swaps.iter().map(|(_, id)| *id).collect();
-    inv.items.retain(|i| !ids.contains(&i.instance_id));
-    let mut back = Vec::new();
-    for item in removed.into_iter().flatten() {
-        let id = inv.add_item(item);
-        back.push(inv.items.last().cloned().expect("just added"));
-        debug_assert_eq!(back.last().map(|i| i.instance_id), Some(id));
-    }
-    Ok(SwapReport {
-        vehicle: new_entity,
-        removed: back,
-        fitted: swaps.iter().map(|(a, _)| a.to_string()).collect(),
-        rebuild_ms,
-    })
+    Ok((new_entity, rebuild_ms))
 }
 
 /// Repairs the part mounted at `anchor` on vehicle `v` to full health,

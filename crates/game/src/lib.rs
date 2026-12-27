@@ -8,9 +8,11 @@
 pub mod cargo;
 pub mod content;
 pub mod craft;
+pub mod cutscene;
 pub mod garage;
 pub mod items;
 pub mod loot;
+pub mod mission;
 pub mod origin;
 pub mod physics;
 pub mod possess;

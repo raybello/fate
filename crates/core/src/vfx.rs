@@ -45,6 +45,19 @@ pub enum VfxKind {
     PossessSpark,
     /// Possession arrival: a gate opens at the new host.
     PossessGate,
+    /// Mission 1 (FATE-37): the alien spark falling out of the sky towards
+    /// `pos` (meteor-strike, scaled down).
+    SparkFall,
+    /// Mission 1: the spark hits the ground at `pos` (the impact flash).
+    SparkImpact,
+    /// Mission 1: the spark wakes inside the pickup it hit (looping on
+    /// `attach` until a `Stop`; astral-convergence).
+    SparkWake,
+    /// Low ground fog around `pos` (looping on `attach`).
+    GroundFog,
+    /// Mission 1: the crystal seed at the settlement site glowing (looping
+    /// on `attach`).
+    CrystalSeed,
 }
 
 impl VfxKind {
@@ -58,6 +71,9 @@ impl VfxKind {
                 | Self::Wreck
                 | Self::TyreDust
                 | Self::PossessSiphon
+                | Self::SparkWake
+                | Self::GroundFog
+                | Self::CrystalSeed
         )
     }
 }
@@ -133,5 +149,6 @@ mod tests {
         }
         assert!(app.world.resource::<Messages<VfxEvent>>().len() <= 3 * MAX_UNREAD);
         assert!(VfxKind::Fire.looping() && !VfxKind::Sparks.looping());
+        assert!(VfxKind::SparkWake.looping() && !VfxKind::SparkFall.looping());
     }
 }

@@ -357,12 +357,17 @@ pub fn install(app: &mut App, home: Entity) {
 
 /// Makes vehicle entity `e` possessable (the `possess.vehicle` data).
 pub fn make_possessable_vehicle(app: &mut App, e: Entity) {
+    make_possessable_vehicle_in(&mut app.world, e);
+}
+
+/// [`make_possessable_vehicle`] on a bare world.
+pub fn make_possessable_vehicle_in(world: &mut World, e: Entity) {
     let root = {
-        let v = app.world.resource::<Vehicles>();
+        let v = world.resource::<Vehicles>();
         v.0.iter().find(|x| x.entity == e).map(|x| x.assembly.root)
     };
     if let Some(body) = root {
-        app.world.entity_mut(e).insert(Possessable {
+        world.entity_mut(e).insert(Possessable {
             def: "possess.vehicle".into(),
             body,
             radius: 2.8,
@@ -371,14 +376,14 @@ pub fn make_possessable_vehicle(app: &mut App, e: Entity) {
 }
 
 fn track_kinematic(
-    app: &mut App,
+    world: &mut World,
     pos: Vec3,
     rot: Quat,
     half: Vec3,
     filter: u32,
 ) -> (BodyHandle, Entity) {
     let body = {
-        let mut p = app.world.resource_mut::<Physics>();
+        let mut p = world.resource_mut::<Physics>();
         let b = p.world.add_body(&BodyDesc {
             kind: BodyKind::Kinematic,
             pos,
@@ -393,8 +398,8 @@ fn track_kinematic(
         p.world.add_collider(b, &c);
         b
     };
-    let e = crate::physics::track(
-        app,
+    let e = crate::physics::track_in(
+        world,
         body,
         BodyKind::Kinematic,
         vec![(Shape::Cuboid(half), Isometry::IDENTITY)],
@@ -405,12 +410,17 @@ fn track_kinematic(
 /// Spawns the forklift at `pos` (on the ground) facing `yaw` (0 faces −Z),
 /// forks down. Returns the possessable entity (the base).
 pub fn spawn_forklift(app: &mut App, pos: Vec3, yaw: f32) -> Entity {
+    spawn_forklift_in(&mut app.world, pos, yaw)
+}
+
+/// [`spawn_forklift`] on a bare world (exclusive systems: mission spawns).
+pub fn spawn_forklift_in(world: &mut World, pos: Vec3, yaw: f32) -> Entity {
     use forklift::*;
     let rot = Quat::from_rotation_y(yaw);
     let not_vehicles = groups::ALL & !groups::VEHICLE;
     let base_half = Vec3::from(BASE_HALF);
     let (base, e) = track_kinematic(
-        app,
+        world,
         pos + Vec3::new(0.0, base_half.y, 0.0),
         rot,
         base_half,
@@ -418,8 +428,14 @@ pub fn spawn_forklift(app: &mut App, pos: Vec3, yaw: f32) -> Entity {
     );
     let fork_h = FORK_RANGE.0;
     let fork_pos = pos + rot * Vec3::new(0.0, fork_h, -FORK_AHEAD);
-    let (fork, _) = track_kinematic(app, fork_pos, rot, Vec3::from(FORK_HALF), not_vehicles);
-    app.world.entity_mut(e).insert((
+    let (fork, fe) = track_kinematic(world, fork_pos, rot, Vec3::from(FORK_HALF), not_vehicles);
+    world
+        .entity_mut(fe)
+        .insert(crate::physics::Tint(vec![[0.30, 0.30, 0.32]]));
+    world
+        .entity_mut(e)
+        .insert(crate::physics::Tint(vec![[0.85, 0.62, 0.08]]));
+    world.entity_mut(e).insert((
         Possessable {
             def: "possess.forklift".into(),
             body: base,
@@ -727,6 +743,22 @@ fn possess(world: &mut World) {
     ev.events.extend(events);
 }
 
+/// A vehicle was rebuilt as a new entity (a garage swap or a mission
+/// respawn): possession follows it, and it stays possessable.
+pub fn rehome(world: &mut World, old: Entity, new: Entity) {
+    if world.get::<Possessable>(old).is_some() || world.get_entity(old).is_err() {
+        make_possessable_vehicle_in(world, new);
+    }
+    if let Some(mut p) = world.get_resource_mut::<Possession>() {
+        if p.home == old {
+            p.home = new;
+        }
+        if p.host == old {
+            p.host = new;
+        }
+    }
+}
+
 /// After a vehicle transfer: scavenging follows the new frame, and the
 /// terrain colliders follow the new vehicle as well as the old one.
 fn retarget_player(world: &mut World, vehicle: Entity) {
@@ -837,8 +869,13 @@ fn drive_machines(
 
 /// A dynamic crate (cargo group) for scenes and tests: `half` extents, at `pos`.
 pub fn spawn_crate(app: &mut App, pos: Vec3, half: Vec3, mass: f32) -> (BodyHandle, Entity) {
+    spawn_crate_in(&mut app.world, pos, half, mass)
+}
+
+/// [`spawn_crate`] on a bare world.
+pub fn spawn_crate_in(world: &mut World, pos: Vec3, half: Vec3, mass: f32) -> (BodyHandle, Entity) {
     let body = {
-        let mut p = app.world.resource_mut::<Physics>();
+        let mut p = world.resource_mut::<Physics>();
         let b = p.world.add_body(&BodyDesc {
             pos,
             mass: Some(mass),
@@ -854,8 +891,7 @@ pub fn spawn_crate(app: &mut App, pos: Vec3, half: Vec3, mass: f32) -> (BodyHand
         pos,
         rot: Quat::IDENTITY,
     };
-    let e = app
-        .world
+    let e = world
         .spawn((
             SimBody(body),
             BodyShapes {
@@ -864,6 +900,7 @@ pub fn spawn_crate(app: &mut App, pos: Vec3, half: Vec3, mass: f32) -> (BodyHand
             },
             tr,
             PrevTransform(tr),
+            crate::physics::Tint(vec![[0.55, 0.38, 0.20]]),
         ))
         .id();
     (body, e)

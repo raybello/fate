@@ -1,0 +1,186 @@
+// Mission 1, "First Host" (FATE-37, spec 06b §17). The schema is in
+// docs/specs/mission-format.md; the beat sheet as built is in
+// docs/design/mission-1.md. Run `cargo run -p fate-tools -- docs-gen` after
+// editing: the beat and objective tables there are generated from this file.
+//
+// Positions are areas: an anchor the world generator places (the spawn, the
+// gas station, the ford, the settlement site) plus an offset in metres in
+// the road frame, where +z runs along the settlement road away from town
+// and +x is to its right.
+(
+    version: 1,
+    id: "m1_first_host",
+    name: "First Host",
+    rules: (
+        // Hold Interact this long for a mission action (craft, fit).
+        action_hold_s: 0.8,
+        // Hold Interact this long to skip a cutscene.
+        skip_hold_s: 0.6,
+        // A vehicle upside down (or on its side) this long is wrecked, and
+        // the player respawns at the last checkpoint.
+        flip_respawn_s: 4.0,
+        // Its up axis below this counts as flipped.
+        flip_up_y: 0.3,
+        // A Load objective is met once the item has rested in the bed this long.
+        load_settle_s: 0.75,
+        // ...moving slower than this relative to the bed, m/s.
+        load_rest_mps: 0.25,
+        // Deliver needs the vehicle at most this fast, m/s.
+        deliver_max_mps: 1.5,
+        // Areas are circles; they reach this far above and below their centre, m.
+        area_height_m: 12.0,
+    ),
+    // The rusted pickup the spark wakes in: Common street tyres, worn.
+    start: (
+        vehicle: "vehicle.pickup_4x4_art",
+        tires: "tire.street",
+        tire_health: 0.45,
+        area: "spawn",
+    ),
+    areas: [
+        (id: "spawn",        anchor: Spawn,      offset: (0.0, 0.0),   radius_m: 6.0,  facing: Toward("gas_station")),
+        (id: "gas_station",  anchor: GasStation, offset: (0.0, 0.0),   radius_m: 16.0, facing: Toward("ford")),
+        (id: "ford",         anchor: Ford,       offset: (0.0, 0.0),   radius_m: 14.0, facing: Road((0.0, 1.0))),
+        (id: "site",         anchor: Settlement, offset: (0.0, -14.0), radius_m: 26.0, facing: Road((0.0, 1.0))),
+        (id: "loading_bay",  anchor: Settlement, offset: (6.0, -4.0),  radius_m: 3.0,  facing: Road((0.0, 1.0))),
+        (id: "forklift_bay", anchor: Settlement, offset: (11.5, -5.3), radius_m: 2.0,  facing: Road((-1.0, 0.0))),
+        (id: "seed",         anchor: Settlement, offset: (-10.0, 6.0), radius_m: 4.0,  facing: Toward("site")),
+        (id: "camp_pad",     anchor: Settlement, offset: (-4.0, 18.0), radius_m: 6.0,  facing: Road((0.0, 1.0))),
+        (id: "tent",         anchor: Settlement, offset: (-12.0, 20.0), radius_m: 3.0, facing: Toward("camp_pad")),
+        (id: "workbench",    anchor: Settlement, offset: (4.0, 22.0),  radius_m: 3.0,  facing: Toward("camp_pad")),
+    ],
+    beats: [
+        (
+            id: "spark_fall",
+            title: "Spark fall",
+            trigger: Start,
+            events: [Audio("m1.music.intro"), Cutscene("m1_intro")],
+            objectives: [],
+            done: [],
+        ),
+        (
+            id: "wake",
+            title: "Wake up",
+            trigger: Previous,
+            events: [
+                Checkpoint("spawn"),
+                Audio("m1.music.explore"),
+                Subtitle((text: "This body still moves. Learn it.", secs: 4.0)),
+                Waypoint(Some("gas_station")),
+            ],
+            objectives: [
+                (kind: DriveDistance(50.0), text: "Drive 50 m", hint: Some("W / S: throttle and brake   A / D: steer   Space: handbrake")),
+            ],
+            done: [Audio("m1.objective.done")],
+        ),
+        (
+            id: "find_tires",
+            title: "Find tyres",
+            trigger: Previous,
+            events: [
+                Subtitle((text: "These tyres are rotten. The gas station may have rubber.", secs: 4.5)),
+                Waypoint(Some("gas_station")),
+            ],
+            objectives: [
+                (kind: Scavenge(2), text: "Scavenge 2 wrecks for rubber", hint: Some("Stop beside a wreck and hold E to scavenge")),
+            ],
+            done: [Audio("m1.objective.done")],
+        ),
+        (
+            id: "craft_tires",
+            title: "Craft tyres",
+            trigger: Previous,
+            events: [FieldToolkit(true), Waypoint(None), Checkpoint("gas_station")],
+            objectives: [
+                (kind: Craft("recipe.tire.all_terrain.common"), text: "Craft all-terrain tyres", hint: Some("Hold E: craft with the field toolkit")),
+            ],
+            done: [],
+        ),
+        (
+            id: "fit_tires",
+            title: "Fit tyres",
+            trigger: Previous,
+            events: [],
+            objectives: [
+                (kind: EquipPart("tire.all_terrain", 4), text: "Fit the all-terrain tyres", hint: Some("Hold E: fit the tyres (field toolkit)")),
+            ],
+            done: [FieldToolkit(false), Audio("m1.objective.done")],
+        ),
+        (
+            id: "the_road",
+            title: "The road out",
+            trigger: Previous,
+            events: [
+                Checkpoint("gas_station"),
+                Subtitle((text: "Something calls from beyond the river. Follow the dirt road.", secs: 5.0)),
+                Audio("m1.music.drive"),
+            ],
+            objectives: [
+                (kind: ReachArea("ford"), text: "Cross the river at the ford", hint: None),
+                (kind: ReachArea("site"), text: "Reach the settlement site", hint: None),
+            ],
+            done: [],
+        ),
+        (
+            id: "crystal_seed",
+            title: "The seed",
+            trigger: Previous,
+            events: [
+                Spawn((what: Prefab("crystal_seed"), at: "seed", tag: Some("seed"))),
+                Spawn((what: Forklift, at: "forklift_bay", tag: Some("forklift"))),
+                Spawn((what: Crate((item: "cargo.crate_small", on_forks: Some("forklift"))), at: "forklift_bay", tag: Some("crate"))),
+                Cutscene("m1_seed"),
+            ],
+            objectives: [],
+            done: [],
+        ),
+        (
+            id: "possess",
+            title: "Possession",
+            trigger: Previous,
+            events: [
+                Checkpoint("site"),
+                Subtitle((text: "That machine is empty. Step into it.", secs: 4.0)),
+                Waypoint(Some("loading_bay")),
+            ],
+            objectives: [
+                (kind: ReachArea("loading_bay"), text: "Park in the loading bay", hint: Some("Stop between the markers, beside the forklift")),
+                (kind: Possess("possess.forklift"), text: "Possess the forklift", hint: Some("Look at the forklift and hold F")),
+                (kind: Load("crate"), text: "Lift the crate onto your bed", hint: Some("1: forks up   2: forks down   W / S, A / D: drive")),
+            ],
+            done: [Audio("m1.objective.done")],
+        ),
+        (
+            id: "deliver",
+            title: "Deliver",
+            trigger: Previous,
+            events: [
+                Subtitle((text: "Back to the truck. Bring the crate to the camp.", secs: 4.0)),
+                Waypoint(Some("camp_pad")),
+            ],
+            objectives: [
+                (kind: Deliver("crate", "camp_pad"), text: "Deliver the crate to the camp pad", hint: Some("Hold F to return to the truck; drive gently")),
+            ],
+            done: [],
+        ),
+        (
+            id: "camp",
+            title: "First Host",
+            trigger: Previous,
+            events: [
+                Spawn((what: Prefab("camp_tent"), at: "tent", tag: Some("tent"))),
+                Spawn((what: Workbench, at: "workbench", tag: Some("workbench"))),
+                Unlock("camp"),
+                Unlock("workbench"),
+                Unlock("possession"),
+                Unlock("m1_complete"),
+                Waypoint(None),
+                Subtitle((text: "A camp. A bench. A way to move between machines. It is a start.", secs: 6.0)),
+                Audio("m1.music.complete"),
+                Checkpoint("camp_pad"),
+            ],
+            objectives: [],
+            done: [],
+        ),
+    ],
+)

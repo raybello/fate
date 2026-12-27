@@ -23,6 +23,8 @@ Files:
 - `loot/salvage_*.ron`: salvage loot tables for wrecks, ruins and the gas station (FATE-34).
 - `audio.ron`: the mixer (voices, distance roll-off) and the synthesis parameters of every sound (FATE-39).
 - `possession.ron` and `possessables/`: possession range, hold time and targeting, and each possessable's kind, verbs, control time and cooldown (FATE-36).
+- `missions/`: story missions as beats with triggers, objectives and events, placed by named areas (FATE-37, Mission 1 `m1_first_host.ron`).
+- `cutscenes/`: in-engine cutscene timelines: camera spline keys, event keys and subtitles (FATE-37).
 - `stats.ron`: the 0–100 stat ranges and estimator constants (FATE-33). See `docs/specs/vehicle-stats.md`.
 - `recipes/`: one crafting recipe per file (FATE-35). See `docs/specs/recipes.md`.
 - `crafting.ron`: the workbench radius and the repair fraction (FATE-35).

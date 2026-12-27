@@ -211,6 +211,11 @@ jobs:
         run: cargo build --release -p fate-tools --bin fate-sim-run
       - name: Replay tests/golden and compare hashes
         run: scripts/ci/golden.sh target/release/fate-sim-run
+      # FATE-37: Mission 1 played start to finish, and a checkpoint resume.
+      # About 24,000 ticks of play, so these run in release here (debug
+      # `cargo test` skips them).
+      - name: Mission 1 autoplay (release)
+        run: cargo test --release -p fate-game --test m1_autoplay
 
   perf:
     name: perf

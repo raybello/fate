@@ -209,7 +209,12 @@ pub fn prime(app: &mut App) {
             ..
         } = &mut *t;
         colliders.prime(w, origin.0, &focus, &mut p.world);
-        let _ = w.drain_events();
+        let events = w.drain_events();
+        // A renderer watching (a mission resumed far away, FATE-37) meshes
+        // what priming loaded.
+        if t.keep_events {
+            t.events.extend(events);
+        }
     });
 }
 
