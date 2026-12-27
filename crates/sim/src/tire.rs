@@ -72,6 +72,15 @@ pub struct TireModelDef {
     pub puncture_grip: f32,
     /// Rolling radius multiplier for a punctured tyre.
     pub puncture_radius: f32,
+    /// The foot brake's slip-ratio floor (FATE-121): below it the brake backs
+    /// off, as ABS does, so the wheel stays near peak grip and keeps
+    /// steering. The handbrake ignores it and locks.
+    #[serde(default = "default_abs_slip")]
+    pub abs_slip: f32,
+}
+
+fn default_abs_slip() -> f32 {
+    -0.12
 }
 
 impl TireModelDef {
@@ -95,6 +104,9 @@ impl TireModelDef {
         }
         if !(d.slip_min_speed_mps > 0.0 && d.slide_ref_mps > 0.0 && d.nominal_load_n > 0.0) {
             return bad("speeds and nominal load must be positive");
+        }
+        if !(d.abs_slip > -0.5 && d.abs_slip < 0.0) {
+            return bad("abs_slip must be in (-0.5, 0)");
         }
         Ok(d)
     }
@@ -160,9 +172,11 @@ pub struct WheelInput<'a> {
     /// Mechanical (caster) trail of the steering axis ahead of the contact
     /// patch, m; added to the pneumatic trail for the aligning torque.
     pub caster_trail_m: f32,
-    /// The brake holds this wheel: below the static speed the bristle then
+    /// The brake holds this wheel. Below the static speed the bristle then
     /// anchors the contact patch to the ground, not to the tread, so a
-    /// parked vehicle holds even though the brake motor lets the wheel creep.
+    /// parked vehicle holds even though the brake motor lets the wheel creep;
+    /// above it, the longitudinal dead-beat limit uses the corner's mass, not
+    /// the spin inertia, because the brake holds the spin (FATE-121).
     pub brake_hold: bool,
 }
 
@@ -320,7 +334,15 @@ pub fn apply<W: PhysicsWorld + ?Sized>(
     // Dead-beat limits: never more than stops the slip within the tick.
     let m_lat = w.corner_mass.max(1.0);
     let m_spin = w.spin_inertia.max(1.0e-3) / (radius * radius);
-    let m_long = 1.0 / (1.0 / m_lat + 1.0 / m_spin);
+    // A braked wheel's spin is held by its brake in the solver, so the tyre
+    // force cannot reverse the slip within the tick through the light spin
+    // inertia; only the corner moves (FATE-121). Otherwise a braked wheel
+    // near peak slip had its force capped in proportion to its speed.
+    let m_long = if w.brake_hold {
+        m_lat
+    } else {
+        1.0 / (1.0 / m_lat + 1.0 / m_spin)
+    };
     let lim_x = def.deadbeat * m_long * slip_x.abs() / dt;
     let lim_y = def.deadbeat * m_lat * vy.abs() / dt;
     fx = fx.clamp(-lim_x, lim_x);
@@ -392,6 +414,7 @@ mod tests {
             camber_slip_per_rad: 0.0,
             puncture_grip: 0.4,
             puncture_radius: 0.85,
+            abs_slip: -0.12,
         }
     }
 
@@ -428,5 +451,33 @@ mod tests {
         let f = (fx * fx + fy * fy).sqrt();
         assert!((f - m * 4000.0).abs() < 1.0);
         assert!(m < 0.9 && m > 0.85, "sliding μ {m}");
+    }
+
+    /// FATE-121: a locked tyre slides, so the friction circle points along
+    /// the slide and leaves only μ Fz sin α to the side: almost no cornering
+    /// grip at small slip angles, whatever the cornering stiffness.
+    #[test]
+    fn a_locked_tyre_keeps_only_the_sliding_side_force() {
+        let d = def();
+        for a_deg in [2.0f32, 5.0, 10.0, 20.0] {
+            let ta = a_deg.to_radians().tan();
+            let v = 14.0;
+            let slide = v * (1.0 + ta * ta).sqrt();
+            let (fx, fy, m) = brush_force(&d, &ASPHALT, -1.0, ta, 4000.0, slide);
+            let f = (fx * fx + fy * fy).sqrt();
+            assert!((f - m * 4000.0).abs() < 1.0, "α {a_deg}: |F| {f}");
+            let side = fy.abs() / f;
+            let want = a_deg.to_radians().sin();
+            assert!(
+                (side - want).abs() < 0.01,
+                "α {a_deg}: side share {side}, want {want}"
+            );
+            // Rolling at the same slip angle grips far more to the side.
+            let (_, fy_roll, _) = brush_force(&d, &ASPHALT, 0.0, ta, 4000.0, ta * v);
+            assert!(
+                fy_roll.abs() > 2.5 * fy.abs(),
+                "α {a_deg}: rolling {fy_roll}, locked {fy}"
+            );
+        }
     }
 }

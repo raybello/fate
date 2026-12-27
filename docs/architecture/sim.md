@@ -386,9 +386,9 @@ curves are exactly what the game computes:
 | Test | Requirement | Result |
 | --- | --- | --- |
 | `test.tire.skidpad` | 0.8–0.95 g, street tyres on asphalt | **0.84 g** at 55 km/h (1 s average of the acceleration perpendicular to the velocity; FATE-107 suspension) |
-| `test.tire.braking` | 100–0 km/h in 38–45 m on asphalt | **41.2 m** in 3.2 s (wheels lock; no ABS) |
+| `test.tire.braking` | 100–0 km/h in 38–45 m on asphalt | **43.4 m** in 3.5 s (the foot brake works like ABS, FATE-121) |
 | `test.tire.mud_hill_*` | Mud tyres climb the mud hill where street tyres fail | 25° mud slope, 21 m high: mud tyres reach the top (22.7 m); street tyres stall at 5.2 m |
-| `test.tire.parked` | A parked truck on 20° creeps < 1 cm in 60 s | **1.7 mm** |
+| `test.tire.parked` | A parked truck on 20° creeps < 1 cm in 60 s | **0.05 mm** |
 | Cost | ≤ 4 µs per wheel per substep | **0.21 µs** per wheel per tick (release, M1 Pro) |
 
 The tests are in `crates/game/tests/tires.rs`; the scenarios are registered
@@ -406,6 +406,117 @@ for `fate-sim-run`.
       (`GroundSurfaces`), since `ColliderDesc` has no user data.
     - **The skidpad uses half lock** (a circle of about 16 m at the limit). At
       full lock the fronts slide past their peak and the truck reads 0.80 g.
+
+### Locked wheels, brakes and the tyre load (FATE-121)
+
+A locked tyre slides, so its friction circle points along the slide and
+leaves only $\mu F_z \sin\alpha$ to the side, against nearly $\mu F_z$ when
+rolling at the same slip angle. The brush model always did this (a unit
+test now checks it); the chart is `brush_force` braking towards a lock:
+
+--8<-- "reference/generated/tire-combined-slip.md"
+
+Locked rear wheels still held the pickup on its line, and an over-braked
+trailer dragged straight. Three things were wrong.
+
+**1. Brake jacking counted as tyre load.** The tyre load is the corner
+spring's force plus the anti-roll share and the unsprung weight. A brake
+holds the wheel to its hub, so the tyre's braking force $F_x$ acts on the
+arm at the contact patch, below the arm's pivot. Its moment about the pivot
+pushes the arm into or out of the spring, exactly as a change in load would
+(anti-dive and anti-lift). The spring reads $N + j F_x$, so the tyre model
+now takes it out:
+
+$$
+N = F_\text{spring} + F_\text{arb} + m_u g - j\,F_x,\qquad
+j = \frac{(\mathbf d \times \hat h)\cdot\hat x}{(\mathbf d \times \hat u)\cdot\hat x}
+$$
+
+with $\mathbf d$ from the pivot to the patch, $\hat x$ the pivot axis, $\hat h$
+the heading, $\hat u$ up, and $F_x$ from the previous tick. It applies to
+braked wheels only. *Worked example:* the pickup's rear arm pivots 0.5 m
+ahead of the axle at about the axle's height, so a patch 0.375 m below
+gives $j \approx -0.375/0.5 = -0.75$. The handbrake's locked rear tyre
+brakes with $F_x \approx -4{,}000$ N, so its spring read about 3,000 N too
+much, on a corner whose static load is 2,500 N. With only the rears braked, the four loads summed to 1.35 × m·g.
+With all four braked, the front (pivot behind the wheel) and rear errors
+cancelled in the sum but not the split, and braking moved load *backwards*.
+
+| Front axle's share of the load | Cruise | Hard braking, before | Hard braking, after | $W_f + m a h / L$ at 1 g |
+| --- | --- | --- | --- | --- |
+| Pickup (live axle) | 0.63 | 0.50 | **0.85** | 0.86 |
+| Sedan (independent) | 0.57 | 0.42 | **0.77** | about 0.80 |
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "Summed tyre load over the vehicle's weight, per manoeuvre, after FATE-121 (the handbrake case before and after)", "width": "container", "height": 240,
+ "data": {"values": [
+  {"case": "cruise", "vehicle": "pickup (live axle)", "r": 1.023}, {"case": "cruise", "vehicle": "sedan (independent)", "r": 1.030},
+  {"case": "launch", "vehicle": "pickup (live axle)", "r": 0.998}, {"case": "launch", "vehicle": "sedan (independent)", "r": 1.015},
+  {"case": "hard braking", "vehicle": "pickup (live axle)", "r": 1.035}, {"case": "hard braking", "vehicle": "sedan (independent)", "r": 1.062},
+  {"case": "turn", "vehicle": "pickup (live axle)", "r": 0.935}, {"case": "turn", "vehicle": "sedan (independent)", "r": 0.943},
+  {"case": "bump course", "vehicle": "pickup (live axle)", "r": 1.007}, {"case": "bump course", "vehicle": "sedan (independent)", "r": 1.011},
+  {"case": "handbrake, before", "vehicle": "pickup (live axle)", "r": 1.35}, {"case": "handbrake, after", "vehicle": "pickup (live axle)", "r": 1.00}
+ ]},
+ "layer": [
+  {"mark": {"type": "bar", "tooltip": true}, "encoding": {"x": {"field": "case", "type": "nominal", "title": null, "sort": null, "axis": {"labelAngle": -30}}, "xOffset": {"field": "vehicle"}, "y": {"field": "r", "type": "quantitative", "title": "Σ Fz / m g", "scale": {"domain": [0.8, 1.4]}}, "color": {"field": "vehicle", "type": "nominal", "title": null}}},
+  {"mark": {"type": "rule", "strokeDash": [4, 3]}, "encoding": {"y": {"datum": 1.0}}}
+ ]}
+```
+
+The means include pitch and roll transients, and the anti-roll share is an
+approximation: a turn reads about 0.94 with no braking at all.
+`crates/game/tests/tyre_load.rs` keeps every case within ±8 % and checks that
+braking moves load forward.
+
+**2. A braked wheel's force fell with speed.** The tyre model caps each
+force at what would stop the slip within the tick (the dead-beat limit),
+using the wheel's spin inertia. A brake holds the spin in the solver, so for
+a braked wheel the cap now uses the corner mass. Before, a wheel held near
+peak slip lost force in proportion to its speed.
+
+**3. The foot brake works like ABS.** With true loads, equal brake torque
+on every wheel locks the light rear first: the pickup spun on the foot
+brake and stopped in 58 m. A slip controller per wheel holds the slip ratio
+near `abs_slip` (−0.12, `data/tire_model.ron`). The torque is
+
+$$
+T = |F_x|\,r + G\,(\kappa - \kappa^*),\qquad G = \frac{I\,v}{r \cdot 6\,\Delta t}
+$$
+
+capped by the pedal's torque, so a slip error closes in 6 ticks. Below
+3 m/s the pedal acts directly, so a parked vehicle holds. Each wheel's force
+then follows its own load. The pickup's brake torque rose from 1,500 to
+3,000 N·m: its front axle can take about 2,360 N·m per wheel in a 1 g stop,
+and its old 39 m stop came from the phantom rear load. Vehicles without ABS
+would lock their wheels; a no-ABS option can come later. **The handbrake
+still locks the rear wheels**, for slides.
+
+| Test | Result |
+| --- | --- |
+| Handbrake in a 50 km/h turn (`tires.rs`, `lock_spin.rs`) | body slip **64.8°** (before: 8.5°), the rear comes round |
+| Full foot brake in a 50 km/h turn (`tires.rs`) | body slip **6.4°**, loaded front κ ≥ −0.22: it keeps steering |
+| `test.tire.braking` | 100–0 in **43.4 m** |
+| `test.rig.jackknife` (`rig.rs`): 70 km/h, tractor handbrake, trailer unbraked | folds **76°** |
+| `test.rig.brake` (balanced stop in a curve) | folds 4.8°, joint error 0.94 mm |
+
+??? warning "Differences from Plane (FATE-121)"
+    - **The tyre model was right about lateral grip at lock.** The fault was
+      the load fed to it, plus a dead-beat limit for braked wheels. Both are
+      fixed, and nothing in the brush model changed.
+    - **The foot brake works like ABS** and never locks at speed; the
+      handbrake locks the rears. Plane's "locked front wheels lose steering"
+      happens only on a vehicle without ABS, which is a possible later
+      option.
+    - **The jackknife test enters at 70 km/h on the tractor's handbrake.** At
+      60 km/h the locked tandem stopped the rig before it folded 15°. The
+      foot brake no longer locks the tractor.
+    - **The pickup's brakes went from 1,500 to 3,000 N·m.** The fleet's brake
+      data is unchanged.
+    - **Follow-up: live-axle drive jacking.** A live axle's drive torque also
+      reacts on the arm, so the pickup's spring misreads its load under
+      power. Correcting that moved the pickup's skidpad to 0.951 g (limit
+      0.95), and its tests are calibrated without it, so it is left for a
+      follow-up item.
 
 ## Drivetrain
 

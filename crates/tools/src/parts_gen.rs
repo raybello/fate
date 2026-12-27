@@ -136,6 +136,42 @@ fn tire_charts(root: &Path, lib: &PartLibrary) -> Result<Vec<GeneratedFile>, Doc
         });
     }
 
+    // Combined slip (FATE-121): the lateral force left as the wheel brakes
+    // towards a lock, at several slip angles. At κ = −1 the patch slides,
+    // and the friction circle leaves only μ Fz sin α to the side.
+    if let Some(g) = lib
+        .part("tire.all_terrain")
+        .and_then(|p| p.tire())
+        .and_then(|s| {
+            s.surfaces
+                .get(&fate_sim::vehicle::Surface::Asphalt)
+                .copied()
+        })
+    {
+        let mut rows = Vec::new();
+        for a_deg in [2.0f32, 5.0, 10.0, 20.0] {
+            let ta = a_deg.to_radians().tan();
+            for i in 0..=40 {
+                let k = -(i as f32) * 0.025;
+                let slide = ((k * v).powi(2) + (ta * v).powi(2)).sqrt();
+                let fy = -brush_force(&d, &g, k, ta, fz, slide).1 / fz;
+                rows.push((format!("α = {a_deg}°"), k, fy));
+            }
+        }
+        let mut t = String::from(BANNER);
+        t.push_str(src);
+        t.push_str("Lateral force while braking, `tire.all_terrain` on asphalt, Fz = nominal load, 20 m/s:\n\n");
+        t.push_str(&grip_chart(
+            "All-terrain tyre on asphalt: lateral force against slip ratio while braking, per slip angle",
+            "Slip ratio κ (−1 is locked)",
+            &rows,
+        ));
+        out.push(GeneratedFile {
+            path: format!("{GENERATED_DIR}/tire-combined-slip.md"),
+            contents: t,
+        });
+    }
+
     // Per archetype, on asphalt and on mud.
     let mut t = String::from(BANNER);
     t.push_str(src);
@@ -168,7 +204,7 @@ fn tire_charts(root: &Path, lib: &PartLibrary) -> Result<Vec<GeneratedFile>, Doc
 
     let mut t = String::from(BANNER);
     t.push_str("<!-- Source: data/tire_model.ron -->\n\n| Constant | Value |\n| --- | --- |\n");
-    let rows: [(&str, String); 12] = [
+    let rows: [(&str, String); 13] = [
         (
             "Contact ray margin below the radius",
             format!("{} m", d.contact_margin_m),
@@ -207,6 +243,10 @@ fn tire_charts(root: &Path, lib: &PartLibrary) -> Result<Vec<GeneratedFile>, Doc
         (
             "Puncture rolling radius",
             format!("× {}", d.puncture_radius),
+        ),
+        (
+            "Foot-brake ABS slip target (FATE-121)",
+            format!("κ = {}", d.abs_slip),
         ),
     ];
     for (k, v) in rows {

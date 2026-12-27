@@ -27,4 +27,8 @@
     // Punctured tyre (spec 06b §10): grip x0.4, rolling radius x0.85.
     puncture_grip: 0.4,
     puncture_radius: 0.85,
+    // Foot brake (FATE-121): below this slip ratio the brake backs off to
+    // just under the tyre's own torque, as ABS does, so every wheel brakes
+    // near its peak grip and the front keeps steering. The handbrake locks.
+    abs_slip: -0.12,
 )

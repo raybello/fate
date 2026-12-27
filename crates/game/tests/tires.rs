@@ -98,3 +98,95 @@ fn parked_on_a_slope() {
     eprintln!("parked: creep {:.2} mm in 60 s", creep * 1e3);
     assert!(creep < 0.01, "crept {creep} m");
 }
+
+/// Drives the art pickup to 50 km/h on flat asphalt, then holds steer 0.25
+/// with the handbrake or the full foot brake for 3 s. Returns the yaw change
+/// and the largest body slip (the angle between heading and velocity) while
+/// faster than 3 m/s, in degrees, and the loaded front-left tyre's lowest
+/// slip ratio above 5 m/s.
+fn lock_in_a_turn(handbrake: bool) -> (f32, f32, f32) {
+    use fate_core::{InputFrame, Quat, Vec3};
+    use fate_game::physics::Physics;
+    use fate_game::vehicle::{BUTTON_HANDBRAKE, Vehicles};
+    use fate_sim::PhysicsWorld;
+    let yaw = |q: Quat| {
+        let f = q * Vec3::NEG_Z;
+        f.x.atan2(-f.z).to_degrees()
+    };
+    let wrap = |mut d: f32| {
+        while d > 180.0 {
+            d -= 360.0;
+        }
+        while d < -180.0 {
+            d += 360.0;
+        }
+        d
+    };
+    let mut s = PickupTest(PickupTestKind::Straight);
+    let mut app = App::new();
+    s.build(&mut app, 1);
+    let state = |app: &App| {
+        let v = &app.world.resource::<Vehicles>().0[0];
+        app.world
+            .resource::<Physics>()
+            .world
+            .body_state(v.assembly.root)
+    };
+    let mut t = 0;
+    while state(&app).lin_vel.length() < 50.0 / 3.6 {
+        app.world.insert_resource(CurrentInputs(vec![InputFrame {
+            throttle: InputFrame::axis(1.0),
+            ..Default::default()
+        }]));
+        app.step_ticks(1);
+        t += 1;
+        assert!(t < 1200, "never reached 50 km/h");
+    }
+    let yaw0 = yaw(state(&app).rot);
+    let (mut min_kappa, mut slip) = (0.0f32, 0.0f32);
+    for _ in 0..180 {
+        app.world.insert_resource(CurrentInputs(vec![InputFrame {
+            steer: InputFrame::axis(0.25),
+            brake: if handbrake { 0 } else { 255 },
+            buttons: if handbrake { BUTTON_HANDBRAKE } else { 0 },
+            ..Default::default()
+        }]));
+        app.step_ticks(1);
+        let st = state(&app);
+        let v = st.lin_vel;
+        if v.length() > 3.0 {
+            let travel = v.x.atan2(-v.z).to_degrees();
+            slip = slip.max(wrap(yaw(st.rot) - travel).abs());
+        }
+        if v.length() > 5.0 {
+            let k = app.world.resource::<Vehicles>().0[0].tires[0]
+                .telemetry
+                .kappa;
+            min_kappa = min_kappa.min(k);
+        }
+    }
+    (wrap(yaw(state(&app).rot) - yaw0).abs(), slip, min_kappa)
+}
+
+/// FATE-121: the handbrake locks the rear wheels in a 50 km/h turn; the
+/// locked tyres slide (almost no side force), so the back swings out: the
+/// body slips more than 30° from its path (a handbrake turn).
+#[test]
+fn locked_rears_spin_the_pickup_in_a_turn() {
+    let (turned, slip, _) = lock_in_a_turn(true);
+    eprintln!("handbrake in a 50 km/h turn: turned {turned:.1}°, body slip up to {slip:.1}°");
+    assert!(slip > 30.0, "body slip only {slip}°");
+}
+
+/// FATE-121: the foot brake works like ABS, so a full pedal in a 50 km/h
+/// turn keeps the loaded front wheel rolling above 5 m/s and the pickup on
+/// its path (body slip under 10°) while it follows the steering.
+#[test]
+fn full_foot_brake_in_a_turn_keeps_steering() {
+    let (turned, slip, kappa) = lock_in_a_turn(false);
+    eprintln!(
+        "foot brake in a 50 km/h turn: turned {turned:.1}°, body slip up to {slip:.1}°, loaded front κ ≥ {kappa:.2}"
+    );
+    assert!(kappa > -0.9, "the loaded front locked (κ {kappa})");
+    assert!(slip < 10.0, "body slip {slip}° on the foot brake");
+}
