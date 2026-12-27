@@ -155,6 +155,11 @@ struct Args {
     /// broken front into this folder, then exit (FATE-122).
     #[arg(long, value_name = "DIR")]
     crash_capture: Option<PathBuf>,
+    /// Park Mission 1's pickup with its back to the nearest wall and write
+    /// chase-camera stills with and without collision into this folder,
+    /// then exit (playtest finding 12).
+    #[arg(long, value_name = "DIR")]
+    camera_capture: Option<PathBuf>,
     /// Output folder for `--vfx-capture`.
     #[arg(long, default_value = "docs/assets/vfx")]
     out: PathBuf,
@@ -969,6 +974,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.garage_capture {
         return garage_capture::run(dir);
+    }
+    if let Some(dir) = &args.camera_capture {
+        return dent_capture::camera(dir);
     }
     if let Some(dir) = &args.crash_capture {
         return dent_capture::crash(dir);

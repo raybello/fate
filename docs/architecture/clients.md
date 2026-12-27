@@ -54,6 +54,55 @@ lives in `fate_sim::bench`, its terrain is a trimesh with no primitive mesh,
 and drawing it waits for terrain meshing. The clients show an empty view for
 it.
 
+### Chase camera, weapon mounts and hidden parts
+
+Fixes for playtest findings 12 and 13
+([report](../guides/playtest-report-phase1.md)).
+
+**Camera collision (12).** The chase camera keeps its smoothed eye, then
+sweeps a sphere of radius $r$ = 0.3 m from the target to the eye against
+world geometry only (the `TERRAIN` group, so the vehicle, cargo and debris
+do not count). With the sweep's hit at $t$ along a boom of length $L$, the
+boom shown is
+
+$$
+b_{n} =
+\begin{cases}
+a & a \le b_{n-1} \\
+b_{n-1} + (a - b_{n-1})\,(1 - e^{-k\,\Delta t}) & a > b_{n-1}
+\end{cases}
+\qquad a = \min(L, \max(t, b_{\min}))
+$$
+
+with $b_{\min}$ = 1.2 m and $k$ = 2.5 s⁻¹: it is cut short at once, so the
+view never shows a wall's inside, and lets back out smoothly.
+
+!!! example "Worked example: under the gas station's canopy"
+    `--camera-capture` finds a spot where the boom ($L$ = 9.9 m) meets the
+    canopy at $t$ = 5.2 m, so $a$ = 5.2 m and the camera sits there that
+    frame. Once clear, one 60 Hz frame later the boom is
+    $5.2 + 4.66 \times (1 - e^{-2.5/60}) = 5.39$ m, and 2 s later $9.86 - 4.66\,e^{-5} = 9.83$ m.
+
+![Collision off (inside the canopy, a pillar across the view) and on](../assets/img/fate-37-playtest/camera.jpg)
+
+**Weapon mounts and hidden parts (13).** The cube in the pickup's bed was
+the empty heavy weapon mount's placeholder box (not the core chip), painted
+from the demo palette and, after a garage swap respawned the vehicle, in
+the late-spawn brown. An art vehicle's weapon mount with no glb node now
+draws a modelled base (a bolted plate, a pedestal and a turntable plate,
+procedural, in gunmetal) in the space of its box, on every spawn path. Its
+collider is unchanged. Parts hidden inside the body by design (no colliders
+while attached) and with no glb node, such as the core chip, the engine and
+the suspension arms, are not drawn until they break off.
+
+![The bed before (the placeholder box) and after (the mount base)](../assets/img/fate-37-playtest/bed.jpg)
+
+??? warning "Differences from the playtest report"
+    - **The cube was the weapon mount, not the core chip.** The chip sits
+      inside the body; hiding it alone left the box in the bed.
+    - **A modelled base, not an icon on a mesh:** the mount is a physical
+      part, so it gets a shape that reads as one.
+
 ## Vehicle models
 
 FATE-119: the clients no longer compile the vehicle and prop glbs or the

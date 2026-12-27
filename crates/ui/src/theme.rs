@@ -33,6 +33,8 @@ pub struct ThemeFile {
     pub text_label: f32,
     /// Titles.
     pub text_title: f32,
+    /// The objective line under the radar (playtest finding 14).
+    pub text_objective: f32,
     /// Big numbers (speed, ammo).
     pub text_display: f32,
     /// Letter spacing of labels, points.
@@ -162,6 +164,14 @@ impl Theme {
     /// Body font.
     pub fn body(&self) -> FontId {
         FontId::new(self.px(self.file.text_body), FontFamily::Proportional)
+    }
+
+    /// The objective line's font (semibold, `text_objective`).
+    pub fn objective(&self) -> FontId {
+        FontId::new(
+            self.px(self.file.text_objective),
+            FontFamily::Name("semibold".into()),
+        )
     }
 
     /// Small font.

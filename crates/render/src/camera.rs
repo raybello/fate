@@ -110,7 +110,16 @@ pub struct ChaseCamera {
     pub stiffness: f32,
     eye: Option<Vec3>,
     target: Vec3,
+    /// The boom's length after collision (FATE-37 playtest finding 12):
+    /// cut short at once when something comes between the camera and the
+    /// target, let back out smoothly.
+    boom: Option<f32>,
 }
+
+/// The shortest the chase camera's boom gets when pulled in, m.
+pub const CHASE_MIN_BOOM_M: f32 = 1.2;
+/// How fast a pulled-in boom lets back out, per second (exponential).
+pub const CHASE_RELEASE_PER_S: f32 = 2.5;
 
 impl Default for ChaseCamera {
     fn default() -> Self {
@@ -121,6 +130,7 @@ impl Default for ChaseCamera {
             stiffness: 4.0,
             eye: None,
             target: Vec3::ZERO,
+            boom: None,
         }
     }
 }
@@ -129,6 +139,23 @@ impl ChaseCamera {
     /// Follows a body at `pos` with orientation `rot` (forward −Z) over `dt`
     /// seconds, and returns the camera for this frame.
     pub fn update(&mut self, pos: Vec3, rot: Quat, dt: f32) -> Camera {
+        self.update_occluded(pos, rot, dt, |_, _, _| None)
+    }
+
+    /// [`Self::update`] that keeps the camera out of walls. `sweep(from,
+    /// dir, len)` sweeps the camera's clearance sphere from the target along
+    /// the unit `dir` and returns how far it gets before touching something,
+    /// if it does within `len`. The boom is cut to that at once, never
+    /// shorter than [`CHASE_MIN_BOOM_M`], and lets back out at
+    /// [`CHASE_RELEASE_PER_S`], so the view never shows a wall's inside and
+    /// does not pop back when the wall is passed.
+    pub fn update_occluded(
+        &mut self,
+        pos: Vec3,
+        rot: Quat,
+        dt: f32,
+        sweep: impl Fn(Vec3, Vec3, f32) -> Option<f32>,
+    ) -> Camera {
         let mut fwd = rot * Vec3::NEG_Z;
         fwd.y = 0.0;
         let fwd = fwd.try_normalize().unwrap_or(Vec3::NEG_Z);
@@ -141,7 +168,21 @@ impl ChaseCamera {
         };
         self.eye = Some(eye);
         self.target = pos + Vec3::Y * 0.8;
-        Camera::look_at(eye, self.target)
+        let boom = eye - self.target;
+        let len = boom.length();
+        let Some(dir) = boom.try_normalize() else {
+            return Camera::look_at(eye, self.target);
+        };
+        let allowed = sweep(self.target, dir, len)
+            .map_or(len, |hit| hit.max(CHASE_MIN_BOOM_M))
+            .min(len);
+        let k = 1.0 - (-CHASE_RELEASE_PER_S * dt.max(0.0)).exp();
+        let shown = match self.boom {
+            Some(b) if b < allowed => b + (allowed - b) * k,
+            _ => allowed,
+        };
+        self.boom = Some(shown);
+        Camera::look_at(self.target + dir * shown, self.target)
     }
 }
 
@@ -164,6 +205,31 @@ mod tests {
         assert!(o.pitch < 1.49);
         let c = o.camera();
         assert!(((c.eye - c.target).length() - o.distance).abs() < 1e-4);
+    }
+
+    #[test]
+    fn chase_pulls_in_at_once_and_lets_out_smoothly() {
+        let mut ch = ChaseCamera::default();
+        let free = ch.update(Vec3::ZERO, Quat::IDENTITY, 0.0);
+        let full = (free.eye - free.target).length();
+        // A wall 3 m behind the target.
+        let c = ch.update_occluded(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0, |_, _, l| {
+            (l > 3.0).then_some(3.0)
+        });
+        assert!(((c.eye - c.target).length() - 3.0).abs() < 1e-4);
+        // Clear again: one frame later it is only a little way out.
+        let c = ch.update(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0);
+        let out = (c.eye - c.target).length();
+        assert!(out > 3.0 && out < 3.3, "{out}");
+        // And all the way out after a few seconds.
+        for _ in 0..600 {
+            ch.update(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0);
+        }
+        let c = ch.update(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0);
+        assert!(((c.eye - c.target).length() - full).abs() < 1e-2);
+        // Never shorter than the minimum, even against a wall at the target.
+        let c = ch.update_occluded(Vec3::ZERO, Quat::IDENTITY, 0.0, |_, _, _| Some(0.0));
+        assert!(((c.eye - c.target).length() - CHASE_MIN_BOOM_M).abs() < 1e-4);
     }
 
     #[test]

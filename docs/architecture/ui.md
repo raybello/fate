@@ -93,7 +93,7 @@ $$
 
 | Element | Data |
 | --- | --- |
-| Radar and objective | Blips relative to the vehicle's heading; objective title and step |
+| Radar and objective | Blips relative to the vehicle's heading; objective title (cyan) and step (`text_objective`, semibold) on their own panel |
 | Compass and waypoint | Heading; waypoint bearing and distance |
 | Boss or elite bar | Name, health, phase ticks |
 | Crosshair and hit numbers | Floating damage values that rise and fade |
@@ -130,6 +130,15 @@ The client fills `CinemaState` from `mission::hud`; see
 The HUD's objective line, waypoint, radar blip and prompt come from the
 mission too: **Craft** and **Fit** prompts while the mission offers them,
 the scavenge progress bar, and the Possession slot, lit once it is learned.
+
+The objective sits on its own panel under the radar (playtest finding 14):
+the theme's panel colour at 78 %, a cyan rule on its left, the mission name
+in cyan and the step in `text_objective` (18 pt at 1080p, semibold, from
+`data/ui_theme.ron`). Over Mission 1's sky the step's contrast went from
+1.24:1 (pale text on pale sky) to 4.69:1, above WCAG AA's 4.5:1 for body
+text.
+
+![The objective line before and after, at 2×](../assets/img/fate-37-playtest/objective.jpg)
 
 ## Menus
 
