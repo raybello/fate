@@ -1,0 +1,178 @@
+//! FATE-119: the sim needs only each vehicle glb's node tree, vertex
+//! positions and triangles, not its textures, normals or UVs (about 75 % of
+//! the bytes). This writes a geometry-only copy of every
+//! `assets/vehicles/*/*.glb` into `OUT_DIR/sim/`, which `content::MODELS`
+//! embeds; clients stream the full glb for drawing. Node order, names,
+//! transforms, positions and indices are copied unchanged, so the sim's
+//! `Model` is identical (a test in `content.rs` checks it).
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+
+fn chunks(bytes: &[u8], path: &Path) -> (Value, Vec<u8>) {
+    let u32_at = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as usize;
+    assert!(
+        bytes.len() >= 20 && &bytes[0..4] == b"glTF",
+        "{}: not a glb",
+        path.display()
+    );
+    let json_len = u32_at(12);
+    let json: Value = serde_json::from_slice(&bytes[20..20 + json_len])
+        .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    let at = 20 + json_len;
+    let bin = if at + 8 <= bytes.len() {
+        let n = u32_at(at);
+        bytes[at + 8..at + 8 + n].to_vec()
+    } else {
+        Vec::new()
+    };
+    (json, bin)
+}
+
+/// The geometry-only glb of `bytes`.
+fn strip(bytes: &[u8], path: &Path) -> Vec<u8> {
+    let (mut doc, bin) = chunks(bytes, path);
+    let accessors = doc["accessors"].as_array().cloned().unwrap_or_default();
+    let views = doc["bufferViews"].as_array().cloned().unwrap_or_default();
+    let mut new_acc: Vec<Value> = Vec::new();
+    let mut acc_map: Vec<Option<usize>> = vec![None; accessors.len()];
+    let mut view_map: Vec<Option<usize>> = vec![None; views.len()];
+    let mut new_views: Vec<Value> = Vec::new();
+    let mut new_bin: Vec<u8> = Vec::new();
+    let mut keep = |a: usize,
+                    new_acc: &mut Vec<Value>,
+                    new_views: &mut Vec<Value>,
+                    new_bin: &mut Vec<u8>|
+     -> usize {
+        if let Some(n) = acc_map[a] {
+            return n;
+        }
+        let mut acc = accessors[a].clone();
+        assert!(
+            acc.get("sparse").is_none(),
+            "{}: sparse accessors are not supported",
+            path.display()
+        );
+        if let Some(v) = acc["bufferView"].as_u64().map(|v| v as usize) {
+            let nv = *view_map[v].get_or_insert_with(|| {
+                let view = &views[v];
+                let off = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+                let len = view["byteLength"].as_u64().unwrap() as usize;
+                while !new_bin.len().is_multiple_of(4) {
+                    new_bin.push(0);
+                }
+                let mut nvw = Map::new();
+                nvw.insert("buffer".into(), json!(0));
+                nvw.insert("byteOffset".into(), json!(new_bin.len()));
+                nvw.insert("byteLength".into(), json!(len));
+                if let Some(s) = view.get("byteStride") {
+                    nvw.insert("byteStride".into(), s.clone());
+                }
+                if let Some(t) = view.get("target") {
+                    nvw.insert("target".into(), t.clone());
+                }
+                new_bin.extend_from_slice(&bin[off..off + len]);
+                new_views.push(Value::Object(nvw));
+                new_views.len() - 1
+            });
+            acc["bufferView"] = json!(nv);
+        }
+        new_acc.push(acc);
+        acc_map[a] = Some(new_acc.len() - 1);
+        new_acc.len() - 1
+    };
+    if let Some(meshes) = doc["meshes"].as_array_mut() {
+        for mesh in meshes {
+            for prim in mesh["primitives"].as_array_mut().into_iter().flatten() {
+                let pos = prim["attributes"]["POSITION"].as_u64().map(|a| a as usize);
+                let idx = prim["indices"].as_u64().map(|a| a as usize);
+                let mut out = Map::new();
+                let mut attrs = Map::new();
+                if let Some(p) = pos {
+                    attrs.insert(
+                        "POSITION".into(),
+                        json!(keep(p, &mut new_acc, &mut new_views, &mut new_bin)),
+                    );
+                }
+                out.insert("attributes".into(), Value::Object(attrs));
+                if let Some(i) = idx {
+                    out.insert(
+                        "indices".into(),
+                        json!(keep(i, &mut new_acc, &mut new_views, &mut new_bin)),
+                    );
+                }
+                if let Some(m) = prim.get("mode") {
+                    out.insert("mode".into(), m.clone());
+                }
+                *prim = Value::Object(out);
+            }
+        }
+    }
+    while !new_bin.len().is_multiple_of(4) {
+        new_bin.push(0);
+    }
+    let obj = doc.as_object_mut().expect("glTF root is an object");
+    for k in [
+        "images",
+        "textures",
+        "samplers",
+        "materials",
+        "extensionsUsed",
+        "extensionsRequired",
+    ] {
+        obj.remove(k);
+    }
+    obj.insert("accessors".into(), Value::Array(new_acc));
+    obj.insert("bufferViews".into(), Value::Array(new_views));
+    obj.insert("buffers".into(), json!([{ "byteLength": new_bin.len() }]));
+
+    let mut text = serde_json::to_vec(&doc).expect("json");
+    while !text.len().is_multiple_of(4) {
+        text.push(b' ');
+    }
+    let total = 12 + 8 + text.len() + 8 + new_bin.len();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&(text.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(&text);
+    out.extend_from_slice(&(new_bin.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"BIN\0");
+    out.extend_from_slice(&new_bin);
+    out
+}
+
+fn main() {
+    let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("sim");
+    let vehicles = root.join("assets/vehicles");
+    println!("cargo:rerun-if-changed={}", vehicles.display());
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&vehicles)
+        .expect("assets/vehicles")
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.is_dir())
+        .collect();
+    dirs.sort();
+    for dir in dirs {
+        println!("cargo:rerun-if-changed={}", dir.display());
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .expect("vehicle dir")
+            .filter_map(Result::ok)
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "glb"))
+            .collect();
+        files.sort();
+        for f in files {
+            println!("cargo:rerun-if-changed={}", f.display());
+            let rel = f.strip_prefix(&root).expect("under the repo");
+            let dst = out.join(rel);
+            std::fs::create_dir_all(dst.parent().unwrap()).expect("mkdir");
+            let bytes = std::fs::read(&f).expect("read glb");
+            std::fs::write(&dst, strip(&bytes, &f)).expect("write glb");
+        }
+    }
+}

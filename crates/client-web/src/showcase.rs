@@ -37,6 +37,9 @@ fn post_effect(uv: vec2<f32>) -> vec4<f32> {
 }
 "#;
 
+/// The showcase's parked pickup.
+const PICKUP_GLB: &str = "assets/vehicles/pickup/pickup.glb";
+
 /// One glb, uploaded, as the draws of each primitive.
 pub struct UploadedModel {
     /// Parsed model (CPU meshes, for part groups).
@@ -46,14 +49,14 @@ pub struct UploadedModel {
 }
 
 impl UploadedModel {
-    /// Parses and uploads the glb at repo path `path` from the game's
-    /// embedded models.
+    /// Parses and uploads the glb at repo path `path` (FATE-119: loaded
+    /// by [`super::assets`]). `None` while it is still on its way (web) or
+    /// when it failed; callers try again on a later frame.
     pub fn load(r: &mut Renderer, path: &str) -> Option<Self> {
-        let bytes = fate_game::content::MODELS
-            .iter()
-            .find(|(p, _)| *p == path)?
-            .1;
-        let model = GlbModel::parse(bytes)
+        let super::assets::Fetch::Ready(bytes) = super::assets::file(path) else {
+            return None;
+        };
+        let model = GlbModel::parse(&bytes)
             .map_err(|e| eprintln!("{path}: {e}"))
             .ok()?;
         let draws = r.upload_glb(&model);
@@ -164,8 +167,7 @@ impl Showcase {
         let mut terrain = TerrainView::new(seed, (0.0, 0.0), [128.0, 256.0, 512.0], false, None);
         terrain.prime(r);
         let layout = Layout::new(&terrain);
-        let pickup =
-            UploadedModel::load(r, "assets/vehicles/pickup/pickup.glb").map(|m| m.whole_group(r));
+        let pickup = UploadedModel::load(r, PICKUP_GLB).map(|m| m.whole_group(r));
         let crystal = r.upload_mesh(&crystal_mesh());
         let crystal_mat = r.upload_material(&MaterialDesc {
             base_color: [0.05, 0.25, 0.35, 1.0],
@@ -245,6 +247,10 @@ impl Showcase {
 
     /// One frame of effects: dust behind the pickup, spark bursts.
     pub fn update(&mut self, r: &mut Renderer) {
+        // The pickup's glb streams in on the web (FATE-119).
+        if self.pickup.is_none() {
+            self.pickup = UploadedModel::load(r, PICKUP_GLB).map(|m| m.whole_group(r));
+        }
         self.frame += 1;
         let root = self.layout.near;
         if self.frame.is_multiple_of(3) {

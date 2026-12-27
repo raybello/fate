@@ -42,6 +42,7 @@ else
   echo "note: wasm-opt not found; skipping (optional)"
 fi
 cp crates/client-web/web/index.html crates/client-web/web/coi-sw.js "$out/"
+scripts/copy-streamed-assets.sh "$out"
 
 raw=$(wc -c <"$wasm" | tr -d ' ')
 gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')

@@ -54,6 +54,117 @@ lives in `fate_sim::bench`, its terrain is a trimesh with no primitive mesh,
 and drawing it waits for terrain meshing. The clients show an empty view for
 it.
 
+## Vehicle models
+
+FATE-119: the clients no longer compile the vehicle and prop glbs or the
+title backdrop in. FATE-109's fleet had made the web build 15.8 MB gzip, most
+of it textures, and kept the props out of the web build altogether.
+
+```mermaid
+flowchart LR
+    G["assets/vehicles/*/*.glb<br/>(full: meshes, textures)"] -->|build.rs strips| S["OUT_DIR/sim/*.glb<br/>nodes, positions, triangles"]
+    S -->|include_bytes| M["content::MODELS, PROP_MODELS<br/>(sim, goldens)"]
+    G -->|copy-streamed-assets.sh| W["dist/web, site/play,<br/>desktop packages: assets/…"]
+    B["assets/ui/title_bg.png<br/>(stream: true)"] -->|copy-streamed-assets.sh| W
+    W -->|"fetch (web) / read (native)"| A["demo::assets::file"]
+    A -->|Ready| U["part group, fading in from primer"]
+    A -->|Pending| P["render shapes in primer grey<br/>+ LOADING VEHICLE MODELS (n)"]
+```
+
+- **The sim** reads `content::MODELS` and `content::PROP_MODELS`:
+  `crates/game/build.rs` writes a copy of each glb with only its node tree,
+  positions and indices. A test checks that every copy loads the same
+  `fate_sim::vehicle::Model` as its source, so hulls, anchors, render shapes
+  and the golden hashes do not change. The props are in every build again,
+  the web included.
+- **Drawing** asks `demo::assets::file(path)` for the full file on first use.
+  Native reads `assets/…` under `$FATE_ASSETS`, the executable's folder, the
+  macOS bundle's `Contents/Resources`, the current folder or the checkout.
+  The web client fetches it relative to the page and answers `Pending` until it
+  arrives; art vehicles and the showcase try again each frame.
+- **The placeholder and the fade.** Until its glb arrives, a part draws its
+  render shapes (the collision hulls) in flat primer grey
+  (`graphics.ron` `loading_primer`), and the screen shows
+  `LOADING VEHICLE MODELS (n)` under the compass. When the glb arrives, the
+  textured parts start in that grey and ease to their own colours over
+  `model_fade_s` (0.5 s): the lit shader mixes the albedo towards the primer by
+  the instance's `emissive.w`. A vehicle whose glb is already loaded (native,
+  or a second pickup) appears textured at once.
+
+    ![The playtest pickup waiting for its glb: primer-grey hulls and the loading line](../assets/img/fate-119/loading.jpg)
+
+    ![The fade from primer to textured, slowed to 3 s for the picture](../assets/img/fate-119/fade.jpg)
+
+    *The playtest build served with a delay on `.glb` requests: waiting, then
+    the fade (here with `model_fade_s` at 3 s so the screenshots catch it).*
+
+- **The title backdrop** is marked `stream: true` in `data/icons.ron`.
+  `fate-tools docs-gen` lists it in the client table's `STREAMED`, not `ALL`,
+  and the title screen uses its plain background until the image arrives.
+
+    ![The title screen with the streamed backdrop](../assets/img/fate-119/title.jpg)
+
+- **Packaging.** `scripts/copy-streamed-assets.sh <dir>` copies the glbs that
+  `data/parts`, `data/vehicles` and `data/props` reference, and the streamed
+  UI images. `web-build.sh`, `web-play-package.sh`, the CI `wasm` job and
+  `package-desktop.sh` run it.
+- **Load-time marks.** The canvas gets `data-first-frame-ms` and
+  `data-models-ms` (ms since navigation), and the console logs the start-up
+  phases: wasm ready, renderer, scene, UI.
+
+The first download of a scene is the wasm and its JS plus the streamed files
+the scene shows:
+
+$$
+D = W + J + \sum_{f \,\in\, \text{shown}} G_f
+$$
+
+!!! example "Worked example: the hosted playtest (title, then Mission 1)"
+    Gzip sizes. $W$ = 6.68 MB (the wasm), $J$ = 0.02 MB (the JS); the scene
+    shows the title backdrop, 1.09 MB, and one model, the pickup, 0.31 MB:
+    $D$ = 6.68 + 0.02 + 1.09 + 0.31 = **8.10 MB**, against 15.86 MB before.
+    Only the wasm gates the start; the other files arrive while it runs. All
+    18 streamed files together are 14.1 MB gzip, fetched only when shown.
+
+| Web build | Before (main, 1df8ee4) | After |
+| --- | --- | --- |
+| wasm, raw | 32.77 MB | 22.59 MB |
+| wasm, gzip -9 | 15.84 MB | **6.68 MB** |
+| embedded glbs | 12 full vehicle glbs, no props | 17 geometry-only (vehicles and props), 0.80 MB gzip |
+| title backdrop | embedded, 1.09 MB gzip | streamed |
+| playtest first download, gzip | 15.86 MB | 8.10 MB (6.70 before the start) |
+
+| Time to first frame, `?playtest=1` | Before | After |
+| --- | --- | --- |
+| Hosted `/fate/play/`, first visit | 15.4 s (the wasm in by 5.6 s) | after the deploy |
+| Hosted, cached | 10.0–10.2 s | after the deploy |
+| Local `devserve.py`, cached, same machine | 9.4–9.8 s | 9.4–9.5 s |
+
+Sizes are MB = 2²⁰ bytes, measured with `gzip -9` on the wasm-bindgen output
+(no wasm-opt), as `scripts/ci/wasm-size.sh` does; CI enforces the spec's
+20 MB (`perf-budgets.toml`). Times are first contentful paint in Orca's
+Chromium pane (M1 Pro). The download is what streaming saves. Once the wasm
+is in, building the Mission 1 scene takes about 9.1 s on the main thread
+(console: wasm ready 0.08 s, renderer 0.08 s, scene 9.15–9.16 s), and that
+sets the cached time.
+
+??? warning "Differences from Plane (FATE-119)"
+    - **The geometry file is a stripped glb** made at build time (nodes, hulls,
+      anchors, part transforms, positions and triangles), not a new format, so
+      the sim's loader is unchanged.
+    - **The placeholder is the part's collision shape** in primer grey, with a
+      loading line, and the fade is a colour fade from that grey; the
+      geometry switches from hull to mesh at once.
+    - **The title backdrop streams too**, which Plane did not list: it was the
+      largest embedded file left (1.09 MB gzip, an opaque PNG).
+    - **6.68 MB, not "about 6 MB plus a few hundred KB":** the rest is code
+      (about 3.9 MB gzip), the VFX geometry and fonts (0.87 MB), the embedded
+      geometry (0.80 MB) and the wasm name section (0.38 MB, kept for readable
+      panic stacks in playtest reports).
+    - **The CI budget stays at the spec's 20 MB.**
+    - **Time to first frame barely moves when cached:** building the Mission 1
+      scene, not the download, takes most of it.
+
 ## client-native
 
 ```text

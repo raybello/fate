@@ -10,7 +10,8 @@
 # the others target/release/fate-client-native[.exe]. Every package starts
 # the client with --playtest (scene, play mode and title menu from
 # data/playtest.ron; saves in the per-user data folder). The client embeds
-# its data and assets, so the binary is all a package needs.
+# its data; the vehicle models ship beside it in assets/ (FATE-119), in
+# Contents/Resources on macOS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -50,6 +51,7 @@ macos)
 exec "$(dirname "$0")/fate-client-native" --playtest "$@"
 EOF
   chmod +x "$app/Contents/MacOS/Fate" "$app/Contents/MacOS/fate-client-native"
+  scripts/copy-streamed-assets.sh "$app/Contents/Resources"
   cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -77,6 +79,7 @@ windows)
   d="$stage/$name-windows"
   mkdir -p "$d"
   cp target/release/fate-client-native.exe "$d/"
+  scripts/copy-streamed-assets.sh "$d"
   printf '@echo off\r\nstart "" "%%~dp0fate-client-native.exe" --playtest %%*\r\n' > "$d/Play Fate.bat"
   readme | sed 's/$/\r/' > "$d/README.txt"
   printf 'Double-click "Play Fate.bat". If SmartScreen warns, choose More info, then Run anyway.\r\n' >> "$d/README.txt"
@@ -87,6 +90,7 @@ linux)
   d="$stage/$name-linux"
   mkdir -p "$d"
   cp target/release/fate-client-native "$d/"
+  scripts/copy-streamed-assets.sh "$d"
   cat > "$d/play.sh" <<'EOF'
 #!/bin/sh
 exec "$(dirname "$0")/fate-client-native" --playtest "$@"

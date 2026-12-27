@@ -9,7 +9,9 @@ mod ui;
 mod vfx;
 
 /// The dent uniform: one header vec4, then every dent slot's vec4s.
-const DENT_BYTES: u64 = ((1 + crate::MAX_DENTED_PARTS * crate::DENT_SLOTS) * 16) as u64;
+/// The frame uniform at group 2: two header rows (dent settings, the
+/// loading primer), then the dent slots.
+const DENT_BYTES: u64 = ((2 + crate::MAX_DENTED_PARTS * crate::DENT_SLOTS) * 16) as u64;
 use fate_core::visual::{GraphicsPreset, GraphicsTable, MAX_DECALS, PresetId};
 use fate_core::{Mat4, Vec3};
 use fate_world::Material;

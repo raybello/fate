@@ -52,7 +52,9 @@ spawn_region_s = 3.0
 
 [web]
 # Browser client, gzip -9 of the wasm-bindgen output. scripts/ci/wasm-size.sh
-# enforces this one with no tolerance, because size is not noisy.
+# enforces this one with no tolerance, because size is not noisy. The spec's
+# hard budget; FATE-119 (streamed vehicle glbs and the title backdrop) took
+# the wasm from 15.9 to about 6.5 MB.
 wasm_gz_mb = 20
 
 [mem]

@@ -9,8 +9,11 @@
 // a surface is pushed in and the occlusion at that depth
 // (data/graphics.ron); each dented part has 8
 // dents of world-space centre (xyz) and depth (w), from `Frame::dents`.
+// `primer.rgb` is the loading colour streamed-in models fade from
+// (FATE-119, data/graphics.ron `loading_primer`).
 struct Dents {
     info: vec4<f32>,
+    primer: vec4<f32>,
     d: array<vec4<f32>, 512>,
 };
 @group(2) @binding(0) var<uniform> dents: Dents;
@@ -32,7 +35,8 @@ struct Instance {
     // x: roughness, y: metallic, z: checker cell size in metres (0 = off),
     // w: dent tag (dent slot + 1; 0 = no dents).
     @location(9) params: vec4<f32>,
-    // rgb: emitted radiance.
+    // rgb: emitted radiance; w: how far the colour is still the loading
+    // primer (FATE-119; 0 = the part's own).
     @location(10) emissive: vec4<f32>,
 };
 
@@ -44,6 +48,7 @@ struct VsOut {
     @location(3) params: vec4<f32>,
     @location(4) uv: vec2<f32>,
     @location(5) emissive: vec3<f32>,
+    @location(6) fade: f32,
 };
 
 @vertex
@@ -96,6 +101,7 @@ fn vs_main(v: Vertex, i: Instance) -> VsOut {
     out.params = vec4<f32>(i.params.xyz, occl);
     out.uv = v.uv;
     out.emissive = i.emissive.rgb;
+    out.fade = i.emissive.w;
     return out;
 }
 
@@ -115,6 +121,7 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
         n = -n;
     }
     albedo = albedo * (1.0 - in.params.w);
+    albedo = mix(albedo, dents.primer.rgb, in.fade);
     var s = Surface(albedo, in.params.x, in.params.y);
     s = apply_decals(in.world, n, s);
     let color = shade(s, n, in.world, in.emissive);

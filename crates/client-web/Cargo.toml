@@ -86,6 +86,7 @@ web-sys = { workspace = true, optional = true, features = [
     "MouseEvent",
     "Navigator",
     "Performance",
+    "Response",
     "Storage",
     "Url",
     "UrlSearchParams",

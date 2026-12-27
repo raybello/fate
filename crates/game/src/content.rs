@@ -269,86 +269,41 @@ pub fn cargo_rules() -> Result<fate_sim::cargo::CargoRules, VehicleError> {
     fate_sim::cargo::CargoRules::parse(text, path)
 }
 
-/// The props' models (FATE-109): class `Prop` vehicles and `data/props`. Not
-/// in the web build until FATE-119 streams vehicle art (the wasm budget is
-/// 20 MB gzip), so props cannot spawn on the web yet.
-#[cfg(not(target_arch = "wasm32"))]
-pub static PROP_MODELS: &[(&str, &[u8])] = &[
-    (
-        "assets/vehicles/box_body/box_body.glb",
-        include_bytes!("../../../assets/vehicles/box_body/box_body.glb"),
-    ),
-    (
-        "assets/vehicles/bus_chassis/bus_chassis.glb",
-        include_bytes!("../../../assets/vehicles/bus_chassis/bus_chassis.glb"),
-    ),
-    (
-        "assets/vehicles/loco_bogies/loco_bogies.glb",
-        include_bytes!("../../../assets/vehicles/loco_bogies/loco_bogies.glb"),
-    ),
-    (
-        "assets/vehicles/locomotive/locomotive.glb",
-        include_bytes!("../../../assets/vehicles/locomotive/locomotive.glb"),
-    ),
-    (
-        "assets/vehicles/wreck_shell/wreck_shell.glb",
-        include_bytes!("../../../assets/vehicles/wreck_shell/wreck_shell.glb"),
-    ),
-];
-/// No prop models in the web build (see the native list).
-#[cfg(target_arch = "wasm32")]
-pub static PROP_MODELS: &[(&str, &[u8])] = &[];
+macro_rules! sim_models {
+    ($($path:literal),* $(,)?) => {
+        &[$(($path, include_bytes!(concat!(env!("OUT_DIR"), "/sim/", $path)))),*]
+    };
+}
 
-/// Every glb a drivable vehicle or part references: (repo path, bytes).
-pub static MODELS: &[(&str, &[u8])] = &[
-    (
-        "assets/vehicles/ambulance/ambulance.glb",
-        include_bytes!("../../../assets/vehicles/ambulance/ambulance.glb"),
-    ),
-    (
-        "assets/vehicles/armoured_car/armoured_car.glb",
-        include_bytes!("../../../assets/vehicles/armoured_car/armoured_car.glb"),
-    ),
-    (
-        "assets/vehicles/armoured_van/armoured_van.glb",
-        include_bytes!("../../../assets/vehicles/armoured_van/armoured_van.glb"),
-    ),
-    (
-        "assets/vehicles/box_truck/box_truck.glb",
-        include_bytes!("../../../assets/vehicles/box_truck/box_truck.glb"),
-    ),
-    (
-        "assets/vehicles/cab_truck/cab_truck.glb",
-        include_bytes!("../../../assets/vehicles/cab_truck/cab_truck.glb"),
-    ),
-    (
-        "assets/vehicles/city_bus/city_bus.glb",
-        include_bytes!("../../../assets/vehicles/city_bus/city_bus.glb"),
-    ),
-    (
-        "assets/vehicles/panel_van/panel_van.glb",
-        include_bytes!("../../../assets/vehicles/panel_van/panel_van.glb"),
-    ),
-    (
-        "assets/vehicles/pickup/pickup.glb",
-        include_bytes!("../../../assets/vehicles/pickup/pickup.glb"),
-    ),
-    (
-        "assets/vehicles/police_sedan/police_sedan.glb",
-        include_bytes!("../../../assets/vehicles/police_sedan/police_sedan.glb"),
-    ),
-    (
-        "assets/vehicles/sedan/sedan.glb",
-        include_bytes!("../../../assets/vehicles/sedan/sedan.glb"),
-    ),
-    (
-        "assets/vehicles/semi_tractor/semi_tractor.glb",
-        include_bytes!("../../../assets/vehicles/semi_tractor/semi_tractor.glb"),
-    ),
-    (
-        "assets/vehicles/trailer/trailer.glb",
-        include_bytes!("../../../assets/vehicles/trailer/trailer.glb"),
-    ),
+/// The props' models (FATE-109): class `Prop` vehicles and `data/props`,
+/// geometry only like [`MODELS`] (FATE-119), in every build including the
+/// web, where the full glbs stream in for drawing.
+pub static PROP_MODELS: &[(&str, &[u8])] = sim_models![
+    "assets/vehicles/box_body/box_body.glb",
+    "assets/vehicles/bus_chassis/bus_chassis.glb",
+    "assets/vehicles/loco_bogies/loco_bogies.glb",
+    "assets/vehicles/locomotive/locomotive.glb",
+    "assets/vehicles/wreck_shell/wreck_shell.glb",
+];
+
+/// Every glb a part or vehicle references, as the sim reads it: (repo
+/// path, geometry-only glb bytes). `build.rs` strips the textures, normals
+/// and UVs (FATE-119); the node tree, positions and triangles are the
+/// source's, so the sim loads the same `Model`. Clients load the full glb
+/// for drawing from `assets/` (native) or over fetch (web).
+pub static MODELS: &[(&str, &[u8])] = sim_models![
+    "assets/vehicles/ambulance/ambulance.glb",
+    "assets/vehicles/armoured_car/armoured_car.glb",
+    "assets/vehicles/armoured_van/armoured_van.glb",
+    "assets/vehicles/box_truck/box_truck.glb",
+    "assets/vehicles/cab_truck/cab_truck.glb",
+    "assets/vehicles/city_bus/city_bus.glb",
+    "assets/vehicles/panel_van/panel_van.glb",
+    "assets/vehicles/pickup/pickup.glb",
+    "assets/vehicles/police_sedan/police_sedan.glb",
+    "assets/vehicles/sedan/sedan.glb",
+    "assets/vehicles/semi_tractor/semi_tractor.glb",
+    "assets/vehicles/trailer/trailer.glb",
 ];
 
 /// `data/tire_model.ron`: the tyre-model constants (FATE-25).
@@ -440,5 +395,22 @@ mod tests {
         );
         assert!(vehicle("vehicle.pickup_4x4").is_ok());
         assert!(vehicle("vehicle.nope").is_err());
+    }
+
+    /// The embedded geometry-only glbs load the same sim `Model` as the
+    /// full files in `assets/`, so hulls, anchors and goldens are unchanged.
+    #[test]
+    fn stripped_models_match_the_sources() {
+        use fate_sim::vehicle::Model;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (path, stripped) in MODELS.iter().chain(PROP_MODELS) {
+            let full = std::fs::read(root.join(path)).expect("source glb");
+            assert!(stripped.len() * 2 < full.len(), "{path}: not stripped");
+            assert_eq!(
+                Model::from_glb(stripped, path).expect("stripped"),
+                Model::from_glb(&full, path).expect("full"),
+                "{path}"
+            );
+        }
     }
 }

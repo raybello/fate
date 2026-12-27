@@ -114,6 +114,12 @@ pub struct GraphicsTable {
     pub dent_edge_m: f32,
     /// Most triangles a part's dent mesh may grow to.
     pub dent_mesh_max_tris: usize,
+    /// Linear RGB of a vehicle part whose glb is still streaming in
+    /// (FATE-119): its render shapes draw in it, and the textured parts
+    /// fade from it once the glb arrives.
+    pub loading_primer: [f32; 3],
+    /// How long that fade takes, s.
+    pub model_fade_s: f32,
 }
 
 /// `data/graphics.ron`, compiled in.

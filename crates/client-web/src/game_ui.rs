@@ -55,6 +55,8 @@ pub struct GameUi {
     /// Use the representative HUD values (screenshots, `?hud=demo`).
     pub demo_hud: bool,
     icons: BTreeMap<String, egui::TextureId>,
+    /// UI images still on their way (FATE-119, `icons::STREAMED`).
+    streamed: Vec<(&'static str, &'static str)>,
     events: Vec<egui::Event>,
     pointer: Option<egui::Pos2>,
     /// Physical pixels per egui point.
@@ -156,6 +158,7 @@ impl GameUi {
             show_hud: true,
             demo_hud: false,
             icons,
+            streamed: icons::STREAMED.to_vec(),
             events: Vec::new(),
             pointer: None,
             pixels_per_point: 1.0,
@@ -368,6 +371,7 @@ impl GameUi {
     /// Ends the frame: builds the HUD from `demo`, draws HUD and menus into
     /// `f`, and applies menu events.
     pub fn end(&mut self, r: &mut Renderer, f: &mut Frame, demo: &mut Demo) -> Requests {
+        self.load_streamed(r);
         let (w, h) = r.size();
         let ppp = self.pixels_per_point.max(0.5);
         self.theme.scale = (h as f32 / ppp) / 1080.0;
@@ -578,6 +582,31 @@ pub fn drive_frame(d: &DriveIntent) -> InputFrame {
         steer: InputFrame::axis(d.steer),
         buttons,
         ..Default::default()
+    }
+}
+
+impl GameUi {
+    /// Registers the streamed UI images that have arrived (FATE-119). The
+    /// title shows its plain background until the backdrop is in.
+    fn load_streamed(&mut self, r: &mut Renderer) {
+        self.streamed
+            .retain(|(id, path)| match super::assets::file(path) {
+                super::assets::Fetch::Pending => true,
+                super::assets::Fetch::Failed => false,
+                super::assets::Fetch::Ready(bytes) => {
+                    match TextureData::from_png(&bytes) {
+                        Ok(t) => {
+                            let tex = r.register_ui_image(&t);
+                            self.icons.insert((*id).to_string(), tex);
+                            if *id == "ui.title_bg" {
+                                self.data.backdrop = Some(tex);
+                            }
+                        }
+                        Err(e) => eprintln!("{path}: {e}"),
+                    }
+                    false
+                }
+            });
     }
 }
 
