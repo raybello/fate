@@ -187,6 +187,7 @@ nav:
       - "Phase 1 gate evidence": guides/phase1-gate-evidence.md
       - Headless runner: guides/headless-runner.md
       - CI: guides/ci.md
+      - Dev backend (SpacetimeDB): guides/dev-backend.md
       - Assets and Blender: guides/assets-and-blender.md
       - Tuning vehicles: guides/tuning-vehicles.md
       - Contributing: guides/contributing.md

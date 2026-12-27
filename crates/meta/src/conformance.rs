@@ -30,6 +30,9 @@ pub trait Harness: Send + Sync {
     fn sign(&self, role: ServerRole, msg: &[u8]) -> ServerAuth;
     /// Moves the store's clock forward (a test clock, or a dev-only offset).
     async fn advance_secs(&self, secs: u64);
+    /// Waits until subscription deltas from calls already made have
+    /// arrived (a no-op for a store that pushes them during the call).
+    async fn settle(&self) {}
     /// Whether the backend accepts [`Credential::Sandbox`] (only the memory
     /// store does).
     fn supports_sandbox(&self) -> bool;
@@ -72,6 +75,8 @@ pub mod keys {
     pub const SRC_EXOTICS: &str = "test.source.exotics";
     /// Source: a Legendary with two options in column 0.
     pub const SRC_DOUBLE: &str = "test.source.double";
+    /// Source: a loose pickup frame.
+    pub const SRC_FRAME: &str = "test.source.frame";
     /// Source: a solo enemy that (wrongly) rolls Rare; the store caps it.
     pub const SRC_SOLO_DRONE: &str = "test.source.solo_drone";
     /// The fixture pickup's mounts: four wheels (the starter tyres from
@@ -251,6 +256,8 @@ impl LootRoller for FixtureRoller {
                 Rarity::Legendary,
                 vec![double, col(1, 2), col(2, 3), col(3, 0)],
             )]
+        } else if src == LootSourceId::of(keys::SRC_FRAME) {
+            vec![item(keys::PICKUP_FRAME, Rarity::Common, vec![])]
         } else if src == LootSourceId::of(keys::SRC_SOLO_DRONE) {
             vec![
                 item(keys::TIRE, Rarity::Rare, vec![col(0, 0), col(1, 1)]),
@@ -389,6 +396,7 @@ const CASES: &[(&str, Case)] = cases![
     inventory_subscription,
     matchmaking_queue,
     replays_do_nothing_new,
+    assemble_select_release,
 ];
 
 /// The case names, in order.
@@ -1543,11 +1551,15 @@ async fn inventory_subscription(c: &Ctx<'_>) -> Result<(), String> {
         c.s.subscribe_inventory(&forged).is_err(),
         "forged subscription accepted"
     );
+    c.h.settle().await;
+    ready(&mut sub); // the initial rows, on a store that sends them
     c.grant(a.account, keys::SRC_MATERIALS).await?;
+    c.h.settle().await;
     let deltas = ready(&mut sub);
     ensure!(deltas.iter().any(|d| matches!(d, InventoryDelta::Material(m) if m.material == mat("mat.rubber") && m.amount == 200)), "no rubber delta in {deltas:?}");
     let b = c.player("other").await?;
     c.grant(b.account, keys::SRC_MATERIALS).await?;
+    c.h.settle().await;
     ensure!(ready(&mut sub).is_empty(), "saw another account's change");
     Ok(())
 }
@@ -1724,5 +1736,164 @@ async fn replays_do_nothing_new(c: &Ctx<'_>) -> Result<(), String> {
         &[MetaError::Conflict],
         "a request id reused with another name",
     )?;
+    Ok(())
+}
+
+async fn assemble_select_release(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("assembler").await?;
+    c.grant(a.account, keys::SRC_FRAME).await?;
+    let inv = c.inv(&a).await?;
+    let first = c.pickup(&a).await?;
+    let frame = inv
+        .items
+        .iter()
+        .find(|i| i.archetype == ArchetypeId::of(keys::PICKUP_FRAME) && i.id != first.frame_item)
+        .ok_or("no loose frame")?
+        .id;
+    let t: Vec<_> = inv
+        .items
+        .iter()
+        .filter(|i| i.archetype == ArchetypeId::of(keys::TIRE) && i.equipped_on.is_none())
+        .map(|i| i.id)
+        .collect();
+    ensure!(t.len() >= 4, "{} loose tyres", t.len());
+    let wheels = |ids: &[ItemId]| -> Vec<(MountSlot, ItemId)> {
+        ids.iter()
+            .enumerate()
+            .map(|(k, id)| (slot(k), *id))
+            .collect()
+    };
+    let deny = [MetaError::Conflict];
+    expect_err(
+        c.s.assemble(c.req(), &a, frame, vec![(slot(4), t[0])], "X".into())
+            .await,
+        &deny,
+        "a tyre on an armour mount",
+    )?;
+    expect_err(
+        c.s.assemble(
+            c.req(),
+            &a,
+            frame,
+            vec![(slot(0), t[0]), (slot(0), t[1])],
+            "X".into(),
+        )
+        .await,
+        &deny,
+        "two parts on one mount",
+    )?;
+    expect_err(
+        c.s.assemble(
+            c.req(),
+            &a,
+            frame,
+            vec![(slot(0), first.fitted[0].1)],
+            "X".into(),
+        )
+        .await,
+        &deny,
+        "a part fitted elsewhere",
+    )?;
+    expect_err(
+        c.s.assemble(c.req(), &a, first.frame_item, wheels(&t[..4]), "X".into())
+            .await,
+        &deny,
+        "a frame already in use",
+    )?;
+    expect_err(
+        c.s.assemble(c.req(), &a, frame, wheels(&t[..2]), "X".into())
+            .await,
+        &deny,
+        "two needed tyre mounts left empty",
+    )?;
+    let r = c.req();
+    let v =
+        c.s.assemble(r, &a, frame, wheels(&t[..4]), "Second".into())
+            .await
+            .map_err(|e| e.to_string())?;
+    let again =
+        c.s.assemble(r, &a, frame, wheels(&t[..4]), "Second".into())
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(again == v, "repeat assemble made another vehicle");
+    expect_err(
+        c.s.assemble(r, &a, frame, wheels(&t[..4]), "Other".into())
+            .await,
+        &deny,
+        "assemble reusing its id with another name",
+    )?;
+    let garage = c.s.garage(&a).await.map_err(|e| e.to_string())?;
+    let built = garage
+        .iter()
+        .find(|g| g.id == v)
+        .ok_or("new vehicle missing")?;
+    ensure!(
+        built.frame_item == frame && built.fitted.len() == 4,
+        "built {built:?}"
+    );
+    ensure!(
+        garage.iter().filter(|g| !g.loaner).count() == 2,
+        "garage {garage:?}"
+    );
+    c.grant(a.account, keys::SRC_RARE_TIRES).await?;
+    let spare = c
+        .inv(&a)
+        .await?
+        .items
+        .into_iter()
+        .find(|i| i.rarity == Rarity::Rare)
+        .ok_or("no spare")?
+        .id;
+    c.s.select_vehicle(c.req(), &a, v)
+        .await
+        .map_err(|e| e.to_string())?;
+    ensure!(
+        c.s.account(&a).await.map_err(|e| e.to_string())?.selected == Some(v),
+        "selection not stored"
+    );
+    expect_err(
+        c.s.equip(c.req(), &a, v, slot(0), spare).await,
+        &[MetaError::Locked],
+        "refit a vehicle locked for a run",
+    )?;
+    expect_err(
+        c.s.select_vehicle(c.req(), &a, first.id).await,
+        &deny,
+        "a second run lock",
+    )?;
+    expect_err(
+        c.s.enqueue(c.req(), &a, ActivityId::of("activity.test"), first.id)
+            .await,
+        &deny,
+        "queue with another vehicle while locked",
+    )?;
+    c.s.release_vehicle(c.req(), &a)
+        .await
+        .map_err(|e| e.to_string())?;
+    expect_err(
+        c.s.release_vehicle(c.req(), &a).await,
+        &[MetaError::NotFound],
+        "release twice",
+    )?;
+    c.s.equip(c.req(), &a, v, slot(0), spare)
+        .await
+        .map_err(|e| format!("refit after release: {e}"))?;
+    let tk =
+        c.s.enqueue(c.req(), &a, ActivityId::of("activity.test"), first.id)
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(
+        c.s.account(&a).await.map_err(|e| e.to_string())?.selected == Some(tk.vehicle),
+        "queueing did not take the run lock"
+    );
+    c.s.dequeue(c.req(), &a).await.map_err(|e| e.to_string())?;
+    ensure!(
+        c.s.account(&a)
+            .await
+            .map_err(|e| e.to_string())?
+            .selected
+            .is_none(),
+        "dequeue kept the run lock"
+    );
     Ok(())
 }

@@ -1,0 +1,1323 @@
+//! The SpacetimeDB module behind `fate-meta` (FATE-43, spec 07a §2).
+//!
+//! The 07a tables are private. Players see their own rows through the
+//! `my_*` views, filtered by `ctx.sender()`. Every call goes through one
+//! procedure, `meta_call`, which decodes a `fate_meta::wire::Call`, runs
+//! `fate_meta::engine` over these tables inside one transaction, and returns
+//! the encoded `Result<Reply, MetaError>`. An error rolls the transaction
+//! back, so a call is all or nothing. The rules live in the engine, not
+//! here: this file is storage and identity only.
+
+use std::sync::{Arc, OnceLock};
+
+use fate_meta::engine::{
+    AccountRow, Db, Engine, ItemRow, Outcome, PatternRow, StoredRequest, VehicleRow, WorldRow,
+};
+use fate_meta::rules::{LootRoller, MetaRules, ServerVerifier};
+use fate_meta::wire::{self, Call, Reply};
+use fate_meta::*;
+use spacetimedb::{
+    Identity, ProcedureContext, ReducerContext, SpacetimeType, Table, TxContext, ViewContext,
+    procedure, reducer, table, view,
+};
+
+// ---------------------------------------------------------------- tables
+
+/// One row: the database seed, the publisher, the id counter and the dev
+/// clock offset.
+#[table(accessor = config)]
+pub struct Config {
+    #[primary_key]
+    pub id: u8,
+    pub owner: Identity,
+    pub seed: u64,
+    pub next_id: u64,
+    pub clock_offset_ms: u64,
+}
+
+#[table(accessor = account)]
+pub struct Account {
+    #[primary_key]
+    pub id: u64,
+    #[unique]
+    pub identity: Identity,
+    pub display_name: String,
+    pub created_ms: u64,
+    pub lineage: u8,
+    /// Bit 0 banned, bit 1 tester.
+    pub flags: u32,
+    pub utilities: u32,
+    pub last_claim_end: Option<u64>,
+    pub last_claim_at: Option<u64>,
+    /// The vehicle locked for a run.
+    pub selected_vehicle: Option<u64>,
+}
+
+#[table(accessor = item_instance)]
+pub struct ItemInstance {
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub archetype: u32,
+    pub rarity: u8,
+    pub condition: u16,
+    pub origin: Option<u32>,
+    pub sandbox: bool,
+    /// 0 when not fitted.
+    #[index(btree)]
+    pub equipped_vehicle: u64,
+    pub equipped_slot: u32,
+    pub source: u8,
+}
+
+#[table(accessor = perk_roll)]
+pub struct PerkRoll {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub item: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub column: u8,
+    pub option_a: u32,
+    pub option_b: Option<u32>,
+    pub selected: u8,
+}
+
+#[table(accessor = item_tuning)]
+pub struct ItemTuning {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub item: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub stat: u8,
+    pub level: u8,
+}
+
+#[table(accessor = material_stack)]
+pub struct MaterialStackRow {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub material: u16,
+    pub amount: u64,
+}
+
+#[table(accessor = daily_yield)]
+pub struct DailyYield {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub day: u32,
+    pub material_tier: u8,
+    pub amount: u64,
+}
+
+#[table(accessor = pattern_unlock)]
+pub struct PatternUnlock {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub archetype: u32,
+    pub unlocked: bool,
+    pub unlocked_perks: Vec<u32>,
+    pub dismantle_count: u16,
+}
+
+#[derive(SpacetimeType, Clone, Copy)]
+pub struct PartDamage {
+    pub item: u64,
+    pub damage: u16,
+}
+
+#[table(accessor = vehicle)]
+pub struct Vehicle {
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub class: u32,
+    pub name: String,
+    pub frame_item: u64,
+    /// 0 ok, 1 wrecked, 2 broken down.
+    pub state: u8,
+    pub loaner: bool,
+    pub wreck_damage: Vec<PartDamage>,
+}
+
+#[table(accessor = activity_pity)]
+pub struct ActivityPity {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub activity: u16,
+    pub runs: u16,
+}
+
+#[derive(SpacetimeType, Clone, Copy)]
+pub struct MaterialAmount {
+    pub material: u16,
+    pub amount: u64,
+}
+
+#[table(accessor = project_progress)]
+pub struct ProjectProgressRow {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub project: u16,
+    pub materials_in: Vec<MaterialAmount>,
+}
+
+#[table(accessor = world)]
+pub struct World {
+    #[primary_key]
+    pub id: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub seed: u64,
+    /// 0 player world, 1 settlement, 2 activity.
+    pub kind: u8,
+    pub settings_ron: String,
+    pub gen_version: u16,
+    pub members: Vec<u64>,
+}
+
+#[table(accessor = chunk_edit_log, index(accessor = by_chunk, btree(columns = [world, cx, cy, cz])))]
+pub struct ChunkEditLog {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub world: u64,
+    pub cx: i32,
+    pub cy: i32,
+    pub cz: i32,
+    pub seq: u32,
+    pub op_bytes: Vec<u8>,
+}
+
+#[table(accessor = chunk_snapshot, index(accessor = snap_by_chunk, btree(columns = [world, cx, cy, cz])))]
+pub struct ChunkSnapshot {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub world: u64,
+    pub cx: i32,
+    pub cy: i32,
+    pub cz: i32,
+    pub upto_seq: u32,
+    pub object_key: String,
+}
+
+#[table(accessor = match_queue)]
+pub struct MatchQueue {
+    #[primary_key]
+    pub account: u64,
+    pub ticket: u64,
+    pub activity: u16,
+    pub vehicle: u64,
+}
+
+#[table(accessor = server_key)]
+pub struct ServerKey {
+    #[primary_key]
+    pub server_id: u32,
+    pub pubkey: Vec<u8>,
+    /// 0 activity, 1 world, 2 orchestrator.
+    pub role: u8,
+    pub revoked: bool,
+}
+
+/// Each successful request's result, for idempotent repeats.
+#[table(accessor = request_result)]
+pub struct RequestResult {
+    #[primary_key]
+    pub request_id: u128,
+    pub owner: u64,
+    pub method: String,
+    /// Hash of the call's arguments: a repeat must match.
+    pub args_hash: u64,
+    /// bincode of `fate_meta::engine::Outcome`.
+    pub outcome: Vec<u8>,
+}
+
+#[table(accessor = audit_log)]
+pub struct AuditLog {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    pub at_ms: u64,
+    #[index(btree)]
+    pub actor: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub server: Option<u32>,
+    pub request_id: u128,
+    pub seq: u16,
+    pub kind: u8,
+    pub item: Option<u64>,
+    pub vehicle: Option<u64>,
+    pub material: Option<u16>,
+    pub delta: i64,
+    pub note: String,
+}
+
+// ---------------------------------------------------------------- views
+
+fn me(ctx: &ViewContext) -> Option<u64> {
+    ctx.db.account().identity().find(ctx.sender()).map(|a| a.id)
+}
+
+#[view(accessor = my_account, public)]
+fn my_account(ctx: &ViewContext) -> Option<Account> {
+    ctx.db.account().identity().find(ctx.sender())
+}
+
+#[view(accessor = my_items, public)]
+fn my_items(ctx: &ViewContext) -> Vec<ItemInstance> {
+    me(ctx).map_or(vec![], |a| {
+        ctx.db.item_instance().owner().filter(a).collect()
+    })
+}
+
+#[view(accessor = my_perks, public)]
+fn my_perks(ctx: &ViewContext) -> Vec<PerkRoll> {
+    me(ctx).map_or(vec![], |a| ctx.db.perk_roll().owner().filter(a).collect())
+}
+
+#[view(accessor = my_tuning, public)]
+fn my_tuning(ctx: &ViewContext) -> Vec<ItemTuning> {
+    me(ctx).map_or(vec![], |a| ctx.db.item_tuning().owner().filter(a).collect())
+}
+
+#[view(accessor = my_materials, public)]
+fn my_materials(ctx: &ViewContext) -> Vec<MaterialStackRow> {
+    me(ctx).map_or(vec![], |a| {
+        ctx.db.material_stack().owner().filter(a).collect()
+    })
+}
+
+#[view(accessor = my_patterns, public)]
+fn my_patterns(ctx: &ViewContext) -> Vec<PatternUnlock> {
+    me(ctx).map_or(vec![], |a| {
+        ctx.db.pattern_unlock().owner().filter(a).collect()
+    })
+}
+
+#[view(accessor = my_garage, public)]
+fn my_garage(ctx: &ViewContext) -> Vec<Vehicle> {
+    me(ctx).map_or(vec![], |a| ctx.db.vehicle().owner().filter(a).collect())
+}
+
+// ---------------------------------------------------------------- content
+
+fn rules() -> Arc<MetaRules> {
+    static R: OnceLock<Arc<MetaRules>> = OnceLock::new();
+    R.get_or_init(|| {
+        Arc::new(
+            MetaRules::from_ron(
+                include_str!("../../../data/meta.ron"),
+                include_str!("../../../data/rarity.ron"),
+                include_str!("../../../data/crafting.ron"),
+                include_str!("../../../data/garage.ron"),
+            )
+            .expect("data/meta.ron, rarity.ron and crafting.ron parse"),
+        )
+    })
+    .clone()
+}
+
+/// The content catalog and loot roller. The conformance build uses the
+/// suite's fixtures; the real ones come from FATE-45 (catalog from
+/// `data/parts`) and FATE-44 (`fate_game::loot`).
+fn content() -> (Arc<Catalog>, Arc<dyn LootRoller>) {
+    #[cfg(feature = "conformance")]
+    {
+        (
+            Arc::new(fate_meta::conformance::catalog()),
+            Arc::new(fate_meta::conformance::FixtureRoller),
+        )
+    }
+    #[cfg(not(feature = "conformance"))]
+    {
+        struct NoLoot;
+        impl LootRoller for NoLoot {
+            fn roll(&self, _: &fate_meta::RollRequest) -> Vec<fate_meta::Drop> {
+                vec![]
+            }
+        }
+        (Arc::new(Catalog::default()), Arc::new(NoLoot))
+    }
+}
+
+/// ed25519 against `server_key`, loaded at the start of a call.
+struct Keys(Vec<(u32, u8, [u8; 32])>);
+
+fn role_code(r: ServerRole) -> u8 {
+    match r {
+        ServerRole::Activity => 0,
+        ServerRole::World => 1,
+        ServerRole::Orchestrator => 2,
+    }
+}
+
+impl ServerVerifier for Keys {
+    fn verify(&self, server_id: u32, role: ServerRole, msg: &[u8], sig: &[u8]) -> bool {
+        let Some(&(_, _, pk)) = self
+            .0
+            .iter()
+            .find(|k| k.0 == server_id && k.1 == role_code(role))
+        else {
+            return false;
+        };
+        let (Ok(key), Ok(sig)) = (
+            ed25519_dalek::VerifyingKey::from_bytes(&pk),
+            ed25519_dalek::Signature::from_slice(sig),
+        ) else {
+            return false;
+        };
+        key.verify_strict(msg, &sig).is_ok()
+    }
+}
+
+// ---------------------------------------------------------------- codes
+
+fn rarity_code(r: Rarity) -> u8 {
+    r as u8
+}
+fn rarity_of(c: u8) -> Rarity {
+    Rarity::ALL[(c as usize).min(4)]
+}
+fn source_code(s: ItemSource) -> u8 {
+    match s {
+        ItemSource::Drop => 0,
+        ItemSource::Craft => 1,
+        ItemSource::Breakdown => 2,
+        ItemSource::Starter => 3,
+    }
+}
+fn source_of(c: u8) -> ItemSource {
+    [
+        ItemSource::Drop,
+        ItemSource::Craft,
+        ItemSource::Breakdown,
+        ItemSource::Starter,
+    ][(c as usize).min(3)]
+}
+fn state_code(s: VehicleState) -> u8 {
+    match s {
+        VehicleState::Ok => 0,
+        VehicleState::Wrecked => 1,
+        VehicleState::BrokenDown => 2,
+    }
+}
+fn state_of(c: u8) -> VehicleState {
+    [
+        VehicleState::Ok,
+        VehicleState::Wrecked,
+        VehicleState::BrokenDown,
+    ][(c as usize).min(2)]
+}
+fn kind_code(k: WorldKind) -> u8 {
+    match k {
+        WorldKind::PlayerWorld => 0,
+        WorldKind::Settlement => 1,
+        WorldKind::Activity => 2,
+    }
+}
+fn kind_of(c: u8) -> WorldKind {
+    [
+        WorldKind::PlayerWorld,
+        WorldKind::Settlement,
+        WorldKind::Activity,
+    ][(c as usize).min(2)]
+}
+fn audit_code(k: AuditKind) -> u8 {
+    match k {
+        AuditKind::ItemCreated => 0,
+        AuditKind::ItemDestroyed => 1,
+        AuditKind::ItemChanged => 2,
+        AuditKind::Material => 3,
+        AuditKind::Vehicle => 4,
+    }
+}
+
+// ---------------------------------------------------------------- Db
+
+/// The engine's storage over this module's tables, inside one transaction.
+struct TxDb<'a> {
+    tx: &'a TxContext,
+    now_ms: u64,
+}
+
+impl TxDb<'_> {
+    fn config(&self) -> Config {
+        self.tx.db.config().id().find(0).expect("init ran")
+    }
+}
+
+impl Db for TxDb<'_> {
+    fn now_ms(&self) -> u64 {
+        self.now_ms
+    }
+
+    fn next_id(&mut self) -> u64 {
+        let mut c = self.config();
+        let id = c.next_id;
+        c.next_id += 1;
+        self.tx.db.config().id().update(c);
+        id
+    }
+
+    fn account(&self, id: AccountId) -> Option<AccountRow> {
+        self.tx.db.account().id().find(id).map(|a| AccountRow {
+            display_name: a.display_name,
+            sandbox: false,
+            utilities: a.utilities,
+            created_ms: a.created_ms,
+            last_claim: a.last_claim_end.zip(a.last_claim_at),
+            selected: a.selected_vehicle,
+        })
+    }
+
+    fn put_account(&mut self, id: AccountId, row: AccountRow) {
+        // The identity is set by `SignIn` before the engine sees the row.
+        let mut a = self.tx.db.account().id().find(id).expect("signed in");
+        a.display_name = row.display_name;
+        a.utilities = row.utilities;
+        a.created_ms = row.created_ms;
+        a.last_claim_end = row.last_claim.map(|x| x.0);
+        a.last_claim_at = row.last_claim.map(|x| x.1);
+        a.selected_vehicle = row.selected;
+        self.tx.db.account().id().update(a);
+    }
+
+    fn item(&self, id: ItemId) -> Option<ItemRow> {
+        let i = self.tx.db.item_instance().id().find(id)?;
+        Some(self.assemble(i))
+    }
+
+    fn put_item(&mut self, id: ItemId, row: ItemRow) {
+        let db = &self.tx.db;
+        let inst = ItemInstance {
+            id,
+            owner: row.owner,
+            archetype: row.archetype.0,
+            rarity: rarity_code(row.rarity),
+            condition: row.condition,
+            origin: row.origin.map(|o| o.0),
+            sandbox: row.sandbox,
+            equipped_vehicle: row.equipped.map_or(0, |e| e.0),
+            equipped_slot: row.equipped.map_or(0, |e| e.1.0),
+            source: source_code(row.source),
+        };
+        if db.item_instance().id().find(id).is_some() {
+            db.item_instance().id().update(inst);
+        } else {
+            db.item_instance().insert(inst);
+        }
+        // Perks and tuning: rewrite only what changed, so views see
+        // updates rather than churn.
+        let old: Vec<PerkRoll> = db.perk_roll().item().filter(id).collect();
+        for p in &row.perks {
+            let new = PerkRoll {
+                id: 0,
+                item: id,
+                owner: row.owner,
+                column: p.column,
+                option_a: p.options.first().map_or(0, |x| x.0),
+                option_b: p.options.get(1).map(|x| x.0),
+                selected: p.selected,
+            };
+            match old.iter().find(|o| o.column == p.column) {
+                Some(o)
+                    if o.option_a == new.option_a
+                        && o.option_b == new.option_b
+                        && o.selected == new.selected
+                        && o.owner == new.owner => {}
+                Some(o) => {
+                    db.perk_roll().id().update(PerkRoll { id: o.id, ..new });
+                }
+                None => {
+                    db.perk_roll().insert(new);
+                }
+            }
+        }
+        for o in old
+            .iter()
+            .filter(|o| !row.perks.iter().any(|p| p.column == o.column))
+        {
+            db.perk_roll().id().delete(o.id);
+        }
+        let old: Vec<ItemTuning> = db.item_tuning().item().filter(id).collect();
+        for &(stat, level) in &row.tuning {
+            match old.iter().find(|o| o.stat == stat.0) {
+                Some(o) if o.level == level && o.owner == row.owner => {}
+                Some(o) => {
+                    db.item_tuning().id().update(ItemTuning {
+                        id: o.id,
+                        item: id,
+                        owner: row.owner,
+                        stat: stat.0,
+                        level,
+                    });
+                }
+                None => {
+                    db.item_tuning().insert(ItemTuning {
+                        id: 0,
+                        item: id,
+                        owner: row.owner,
+                        stat: stat.0,
+                        level,
+                    });
+                }
+            }
+        }
+    }
+
+    fn delete_item(&mut self, id: ItemId) {
+        let db = &self.tx.db;
+        db.item_instance().id().delete(id);
+        for p in db.perk_roll().item().filter(id).collect::<Vec<_>>() {
+            db.perk_roll().id().delete(p.id);
+        }
+        for t in db.item_tuning().item().filter(id).collect::<Vec<_>>() {
+            db.item_tuning().id().delete(t.id);
+        }
+    }
+
+    fn items_of(&self, owner: AccountId) -> Vec<(ItemId, ItemRow)> {
+        let mut v: Vec<_> = self
+            .tx
+            .db
+            .item_instance()
+            .owner()
+            .filter(owner)
+            .map(|i| (i.id, self.assemble(i)))
+            .collect();
+        v.sort_by_key(|x| x.0);
+        v
+    }
+
+    fn items_on(&self, vehicle: VehicleId) -> Vec<(ItemId, ItemRow)> {
+        if vehicle == 0 {
+            return vec![];
+        }
+        let mut v: Vec<_> = self
+            .tx
+            .db
+            .item_instance()
+            .equipped_vehicle()
+            .filter(vehicle)
+            .map(|i| (i.id, self.assemble(i)))
+            .collect();
+        v.sort_by_key(|x| x.0);
+        v
+    }
+
+    fn material(&self, owner: AccountId, m: MaterialId) -> u64 {
+        self.tx
+            .db
+            .material_stack()
+            .owner()
+            .filter(owner)
+            .find(|s| s.material == m.0)
+            .map_or(0, |s| s.amount)
+    }
+
+    fn set_material(&mut self, owner: AccountId, m: MaterialId, amount: u64) {
+        let db = &self.tx.db;
+        let row = db
+            .material_stack()
+            .owner()
+            .filter(owner)
+            .find(|s| s.material == m.0);
+        match (row, amount) {
+            (Some(r), 0) => {
+                db.material_stack().id().delete(r.id);
+            }
+            (Some(r), n) => {
+                db.material_stack()
+                    .id()
+                    .update(MaterialStackRow { amount: n, ..r });
+            }
+            (None, 0) => {}
+            (None, n) => {
+                db.material_stack().insert(MaterialStackRow {
+                    id: 0,
+                    owner,
+                    material: m.0,
+                    amount: n,
+                });
+            }
+        }
+    }
+
+    fn materials_of(&self, owner: AccountId) -> Vec<MaterialStack> {
+        let mut v: Vec<_> = self
+            .tx
+            .db
+            .material_stack()
+            .owner()
+            .filter(owner)
+            .map(|s| MaterialStack {
+                material: MaterialId(s.material),
+                amount: s.amount,
+            })
+            .collect();
+        v.sort_by_key(|s| s.material);
+        v
+    }
+
+    fn daily(&self, owner: AccountId, day: u32, tier: Rarity) -> u64 {
+        self.tx
+            .db
+            .daily_yield()
+            .owner()
+            .filter(owner)
+            .find(|d| d.day == day && d.material_tier == rarity_code(tier))
+            .map_or(0, |d| d.amount)
+    }
+
+    fn set_daily(&mut self, owner: AccountId, day: u32, tier: Rarity, amount: u64) {
+        let db = &self.tx.db;
+        match db
+            .daily_yield()
+            .owner()
+            .filter(owner)
+            .find(|d| d.day == day && d.material_tier == rarity_code(tier))
+        {
+            Some(r) => {
+                db.daily_yield().id().update(DailyYield { amount, ..r });
+            }
+            None => {
+                db.daily_yield().insert(DailyYield {
+                    id: 0,
+                    owner,
+                    day,
+                    material_tier: rarity_code(tier),
+                    amount,
+                });
+            }
+        }
+    }
+
+    fn pattern(&self, owner: AccountId, a: ArchetypeId) -> Option<PatternRow> {
+        self.tx
+            .db
+            .pattern_unlock()
+            .owner()
+            .filter(owner)
+            .find(|p| p.archetype == a.0)
+            .map(|p| PatternRow {
+                unlocked: p.unlocked,
+                dismantle_count: p.dismantle_count,
+                perks: p.unlocked_perks.into_iter().map(PerkId).collect(),
+            })
+    }
+
+    fn put_pattern(&mut self, owner: AccountId, a: ArchetypeId, row: PatternRow) {
+        let db = &self.tx.db;
+        let new = PatternUnlock {
+            id: 0,
+            owner,
+            archetype: a.0,
+            unlocked: row.unlocked,
+            unlocked_perks: row.perks.iter().map(|p| p.0).collect(),
+            dismantle_count: row.dismantle_count,
+        };
+        match db
+            .pattern_unlock()
+            .owner()
+            .filter(owner)
+            .find(|p| p.archetype == a.0)
+        {
+            Some(r) => {
+                db.pattern_unlock()
+                    .id()
+                    .update(PatternUnlock { id: r.id, ..new });
+            }
+            None => {
+                db.pattern_unlock().insert(new);
+            }
+        }
+    }
+
+    fn patterns_of(&self, owner: AccountId) -> Vec<(ArchetypeId, PatternRow)> {
+        let mut v: Vec<_> = self
+            .tx
+            .db
+            .pattern_unlock()
+            .owner()
+            .filter(owner)
+            .map(|p| {
+                (
+                    ArchetypeId(p.archetype),
+                    PatternRow {
+                        unlocked: p.unlocked,
+                        dismantle_count: p.dismantle_count,
+                        perks: p.unlocked_perks.into_iter().map(PerkId).collect(),
+                    },
+                )
+            })
+            .collect();
+        v.sort_by_key(|x| x.0);
+        v
+    }
+
+    fn vehicle(&self, id: VehicleId) -> Option<VehicleRow> {
+        self.tx.db.vehicle().id().find(id).map(vehicle_row)
+    }
+
+    fn put_vehicle(&mut self, id: VehicleId, row: VehicleRow) {
+        let db = &self.tx.db;
+        let v = Vehicle {
+            id,
+            owner: row.owner,
+            class: row.class.0,
+            name: row.name,
+            frame_item: row.frame_item,
+            state: state_code(row.state),
+            loaner: row.loaner,
+            wreck_damage: row
+                .wreck_damage
+                .iter()
+                .map(|&(item, damage)| PartDamage { item, damage })
+                .collect(),
+        };
+        if db.vehicle().id().find(id).is_some() {
+            db.vehicle().id().update(v);
+        } else {
+            db.vehicle().insert(v);
+        }
+    }
+
+    fn vehicles_of(&self, owner: AccountId) -> Vec<(VehicleId, VehicleRow)> {
+        let mut v: Vec<_> = self
+            .tx
+            .db
+            .vehicle()
+            .owner()
+            .filter(owner)
+            .map(|v| (v.id, vehicle_row(v)))
+            .collect();
+        v.sort_by_key(|x| x.0);
+        v
+    }
+
+    fn pity(&self, owner: AccountId, activity: ActivityId) -> u16 {
+        self.tx
+            .db
+            .activity_pity()
+            .owner()
+            .filter(owner)
+            .find(|p| p.activity == activity.0)
+            .map_or(0, |p| p.runs)
+    }
+
+    fn set_pity(&mut self, owner: AccountId, activity: ActivityId, runs: u16) {
+        let db = &self.tx.db;
+        match db
+            .activity_pity()
+            .owner()
+            .filter(owner)
+            .find(|p| p.activity == activity.0)
+        {
+            Some(r) => {
+                db.activity_pity().id().update(ActivityPity { runs, ..r });
+            }
+            None => {
+                db.activity_pity().insert(ActivityPity {
+                    id: 0,
+                    owner,
+                    activity: activity.0,
+                    runs,
+                });
+            }
+        }
+    }
+
+    fn project(&self, owner: AccountId, p: ProjectId) -> Vec<(MaterialId, u64)> {
+        self.tx
+            .db
+            .project_progress()
+            .owner()
+            .filter(owner)
+            .find(|r| r.project == p.0)
+            .map_or(vec![], |r| {
+                r.materials_in
+                    .iter()
+                    .map(|m| (MaterialId(m.material), m.amount))
+                    .collect()
+            })
+    }
+
+    fn put_project(&mut self, owner: AccountId, p: ProjectId, mats: Vec<(MaterialId, u64)>) {
+        let db = &self.tx.db;
+        let materials_in = mats
+            .iter()
+            .map(|&(m, amount)| MaterialAmount {
+                material: m.0,
+                amount,
+            })
+            .collect();
+        match db
+            .project_progress()
+            .owner()
+            .filter(owner)
+            .find(|r| r.project == p.0)
+        {
+            Some(r) => {
+                db.project_progress()
+                    .id()
+                    .update(ProjectProgressRow { materials_in, ..r });
+            }
+            None => {
+                db.project_progress().insert(ProjectProgressRow {
+                    id: 0,
+                    owner,
+                    project: p.0,
+                    materials_in,
+                });
+            }
+        }
+    }
+
+    fn world(&self, id: WorldId) -> Option<WorldRow> {
+        self.tx.db.world().id().find(id).map(|w| WorldRow {
+            owner: w.owner,
+            members: w.members,
+            seed: w.seed,
+            settings: WorldSettings {
+                kind: kind_of(w.kind),
+                settings_ron: w.settings_ron,
+                gen_version: w.gen_version,
+            },
+        })
+    }
+
+    fn put_world(&mut self, id: WorldId, row: WorldRow) {
+        let db = &self.tx.db;
+        let w = World {
+            id,
+            owner: row.owner,
+            seed: row.seed,
+            kind: kind_code(row.settings.kind),
+            settings_ron: row.settings.settings_ron,
+            gen_version: row.settings.gen_version,
+            members: row.members,
+        };
+        if db.world().id().find(id).is_some() {
+            db.world().id().update(w);
+        } else {
+            db.world().insert(w);
+        }
+    }
+
+    fn chunks(&self, w: WorldId) -> Vec<ChunkCoord> {
+        let mut v: Vec<ChunkCoord> = self
+            .tx
+            .db
+            .chunk_edit_log()
+            .world()
+            .filter(w)
+            .map(|e| ChunkCoord {
+                x: e.cx,
+                y: e.cy,
+                z: e.cz,
+            })
+            .chain(
+                self.tx
+                    .db
+                    .chunk_snapshot()
+                    .world()
+                    .filter(w)
+                    .map(|s| ChunkCoord {
+                        x: s.cx,
+                        y: s.cy,
+                        z: s.cz,
+                    }),
+            )
+            .collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    fn chunk_len(&self, w: WorldId, c: ChunkCoord) -> u32 {
+        self.tx
+            .db
+            .chunk_edit_log()
+            .by_chunk()
+            .filter((w, c.x, c.y, c.z))
+            .count() as u32
+    }
+
+    fn append_edits(&mut self, w: WorldId, c: ChunkCoord, from: u32, edits: &[EditRecord]) {
+        for (i, e) in edits.iter().enumerate() {
+            self.tx.db.chunk_edit_log().insert(ChunkEditLog {
+                id: 0,
+                world: w,
+                cx: c.x,
+                cy: c.y,
+                cz: c.z,
+                seq: from + i as u32,
+                op_bytes: e.0.to_vec(),
+            });
+        }
+    }
+
+    fn edits_from(&self, w: WorldId, c: ChunkCoord, from: u32) -> Vec<(u32, EditRecord)> {
+        let mut v: Vec<_> = self
+            .tx
+            .db
+            .chunk_edit_log()
+            .by_chunk()
+            .filter((w, c.x, c.y, c.z))
+            .filter(|e| e.seq >= from)
+            .map(|e| {
+                let mut b = [0u8; 16];
+                b.copy_from_slice(&e.op_bytes[..16]);
+                (e.seq, EditRecord(b))
+            })
+            .collect();
+        v.sort_by_key(|x| x.0);
+        v
+    }
+
+    fn snapshot(&self, w: WorldId, c: ChunkCoord) -> Option<SnapshotRef> {
+        self.tx
+            .db
+            .chunk_snapshot()
+            .snap_by_chunk()
+            .filter((w, c.x, c.y, c.z))
+            .next()
+            .map(|s| SnapshotRef {
+                upto_seq: s.upto_seq,
+                object_key: s.object_key,
+            })
+    }
+
+    fn put_snapshot(&mut self, w: WorldId, c: ChunkCoord, s: SnapshotRef) {
+        let db = &self.tx.db;
+        for old in db
+            .chunk_snapshot()
+            .snap_by_chunk()
+            .filter((w, c.x, c.y, c.z))
+            .collect::<Vec<_>>()
+        {
+            db.chunk_snapshot().id().delete(old.id);
+        }
+        db.chunk_snapshot().insert(ChunkSnapshot {
+            id: 0,
+            world: w,
+            cx: c.x,
+            cy: c.y,
+            cz: c.z,
+            upto_seq: s.upto_seq,
+            object_key: s.object_key,
+        });
+    }
+
+    fn ticket(&self, owner: AccountId) -> Option<QueueTicket> {
+        self.tx
+            .db
+            .match_queue()
+            .account()
+            .find(owner)
+            .map(|q| QueueTicket {
+                ticket: q.ticket,
+                activity: ActivityId(q.activity),
+                vehicle: q.vehicle,
+            })
+    }
+
+    fn set_ticket(&mut self, owner: AccountId, t: Option<QueueTicket>) {
+        let db = &self.tx.db;
+        db.match_queue().account().delete(owner);
+        if let Some(t) = t {
+            db.match_queue().insert(MatchQueue {
+                account: owner,
+                ticket: t.ticket,
+                activity: t.activity.0,
+                vehicle: t.vehicle,
+            });
+        }
+    }
+
+    fn request(&self, req: RequestId) -> Option<StoredRequest> {
+        let r = self.tx.db.request_result().request_id().find(req)?;
+        Some(StoredRequest { owner: r.owner, method: r.method, args: r.args_hash,
+            outcome: wire::decode::<Outcome>(&r.outcome).ok()?,
+        })
+    }
+
+    fn put_request(&mut self, req: RequestId, r: StoredRequest) {
+        self.tx.db.request_result().request_id().delete(req);
+        self.tx.db.request_result().insert(RequestResult {
+            request_id: req,
+            owner: r.owner,
+            method: r.method,
+            args_hash: r.args,
+            outcome: wire::encode(&r.outcome),
+        });
+    }
+
+    fn audit(&mut self, row: AuditRow) {
+        self.tx.db.audit_log().insert(AuditLog {
+            id: 0,
+            at_ms: row.at_ms,
+            actor: row.actor,
+            owner: row.owner,
+            server: row.server,
+            request_id: row.request_id,
+            seq: row.seq,
+            kind: audit_code(row.kind),
+            item: row.item,
+            vehicle: row.vehicle,
+            material: row.material.map(|m| m.0),
+            delta: row.delta,
+            note: row.note,
+        });
+    }
+}
+
+impl TxDb<'_> {
+    fn assemble(&self, i: ItemInstance) -> ItemRow {
+        let mut perks: Vec<PerkSlotRoll> = self
+            .tx
+            .db
+            .perk_roll()
+            .item()
+            .filter(i.id)
+            .map(|p| PerkSlotRoll {
+                column: p.column,
+                options: std::iter::once(PerkId(p.option_a))
+                    .chain(p.option_b.map(PerkId))
+                    .collect(),
+                selected: p.selected,
+            })
+            .collect();
+        perks.sort_by_key(|p| p.column);
+        let mut tuning: Vec<(StatId, u8)> = self
+            .tx
+            .db
+            .item_tuning()
+            .item()
+            .filter(i.id)
+            .map(|t| (StatId(t.stat), t.level))
+            .collect();
+        tuning.sort();
+        ItemRow {
+            owner: i.owner,
+            archetype: ArchetypeId(i.archetype),
+            rarity: rarity_of(i.rarity),
+            perks,
+            tuning,
+            condition: i.condition,
+            origin: i.origin.map(OriginId),
+            sandbox: i.sandbox,
+            equipped: (i.equipped_vehicle != 0)
+                .then_some((i.equipped_vehicle, MountSlot(i.equipped_slot))),
+            source: source_of(i.source),
+        }
+    }
+}
+
+fn vehicle_row(v: Vehicle) -> VehicleRow {
+    VehicleRow {
+        owner: v.owner,
+        class: VehicleClass(v.class),
+        name: v.name,
+        frame_item: v.frame_item,
+        state: state_of(v.state),
+        loaner: v.loaner,
+        wreck_damage: v.wreck_damage.iter().map(|d| (d.item, d.damage)).collect(),
+    }
+}
+
+// ---------------------------------------------------------------- entry points
+
+#[reducer(init)]
+pub fn init(ctx: &ReducerContext) {
+    ctx.db.config().insert(Config {
+        id: 0,
+        owner: ctx.sender(),
+        seed: ctx.random(),
+        next_id: 1,
+        clock_offset_ms: 0,
+    });
+}
+
+/// Registers or revokes a trusted server's ed25519 key (`fate-tools admin
+/// register-server`). Only the publisher may call it, except in dev builds.
+#[reducer]
+pub fn register_server(
+    ctx: &ReducerContext,
+    server_id: u32,
+    pubkey: Vec<u8>,
+    role: u8,
+    revoked: bool,
+) -> Result<(), String> {
+    let owner = ctx.db.config().id().find(0).ok_or("not initialised")?.owner;
+    if ctx.sender() != owner && !cfg!(feature = "dev") {
+        return Err("Unauthorized".into());
+    }
+    if pubkey.len() != 32 || role > 2 {
+        return Err("bad key or role".into());
+    }
+    ctx.db.server_key().server_id().delete(server_id);
+    ctx.db.server_key().insert(ServerKey {
+        server_id,
+        pubkey,
+        role,
+        revoked,
+    });
+    Ok(())
+}
+
+fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Reply, MetaError> {
+    let cfg = tx
+        .db
+        .config()
+        .id()
+        .find(0)
+        .ok_or_else(|| MetaError::Backend("not initialised".into()))?;
+    let now_ms = (now_us.max(0) as u64) / 1000 + cfg.clock_offset_ms;
+    let mut db = TxDb { tx, now_ms };
+    let (catalog, roller) = content();
+    let keys = Keys(
+        tx.db
+            .server_key()
+            .iter()
+            .filter(|k| !k.revoked && k.pubkey.len() == 32)
+            .map(|k| {
+                let mut pk = [0u8; 32];
+                pk.copy_from_slice(&k.pubkey);
+                (k.server_id, k.role, pk)
+            })
+            .collect(),
+    );
+    let engine = Engine {
+        rules: rules(),
+        catalog,
+        roller,
+        verifier: Arc::new(keys),
+        seed: cfg.seed,
+    };
+    let me = tx.db.account().identity().find(sender).map(|a| a.id);
+    match call {
+        Call::SignIn { display_name } => {
+            if let Some(id) = me {
+                return Ok(Reply::Account(engine.account(&db, id)?));
+            }
+            // Reserve the id and the identity, then let the engine fill in
+            // the row and the starter kit.
+            let peek = db.config().next_id;
+            tx.db.account().insert(Account {
+                id: peek,
+                identity: sender,
+                display_name: display_name.clone(),
+                created_ms: now_ms,
+                lineage: 0,
+                flags: 0,
+                utilities: 0,
+                last_claim_end: None,
+                last_claim_at: None,
+                selected_vehicle: None,
+            });
+            let id = engine.create_account(&mut db, display_name, false)?;
+            if id != peek {
+                return Err(MetaError::Backend("account id race".into()));
+            }
+            Ok(Reply::Account(engine.account(&db, id)?))
+        }
+        Call::DevAdvanceClock { secs } => {
+            if !cfg!(feature = "dev") {
+                return Err(MetaError::Unauthorized);
+            }
+            let mut c = db.config();
+            c.clock_offset_ms += secs * 1000;
+            tx.db.config().id().update(c);
+            Ok(Reply::Unit)
+        }
+        Call::DevCheckInvariants => {
+            if !cfg!(feature = "dev") {
+                return Err(MetaError::Unauthorized);
+            }
+            let audit: Vec<AuditRow> = tx
+                .db
+                .audit_log()
+                .iter()
+                .map(|r| AuditRow {
+                    id: r.id,
+                    at_ms: r.at_ms,
+                    actor: r.actor,
+                    owner: r.owner,
+                    server: r.server,
+                    request_id: r.request_id,
+                    seq: r.seq,
+                    kind: [
+                        AuditKind::ItemCreated,
+                        AuditKind::ItemDestroyed,
+                        AuditKind::ItemChanged,
+                        AuditKind::Material,
+                        AuditKind::Vehicle,
+                    ][(r.kind as usize).min(4)],
+                    item: r.item,
+                    vehicle: r.vehicle,
+                    material: r.material.map(MaterialId),
+                    delta: r.delta,
+                    note: r.note,
+                })
+                .collect();
+            fate_meta::audit::check_invariants(
+                &audit,
+                tx.db.item_instance().iter().map(|i| i.id),
+                tx.db
+                    .material_stack()
+                    .iter()
+                    .map(|s| ((s.owner, MaterialId(s.material)), s.amount)),
+            )
+            .map_err(MetaError::Backend)?;
+            Ok(Reply::Unit)
+        }
+        call => wire::dispatch(&engine, &mut db, me, call),
+    }
+}
+
+/// Every `MetaStore` call: bincode `Call` in, bincode
+/// `Result<Reply, MetaError>` out, in one transaction.
+#[procedure]
+pub fn meta_call(ctx: &mut ProcedureContext, call: Vec<u8>) -> Vec<u8> {
+    let sender = ctx.sender();
+    let out: Result<Reply, MetaError> = match wire::decode::<Call>(&call) {
+        Err(e) => Err(e),
+        Ok(call) => ctx.try_with_tx(|tx| {
+            run(
+                tx,
+                sender,
+                tx.timestamp.to_micros_since_unix_epoch(),
+                call.clone(),
+            )
+        }),
+    };
+    wire::encode(&out)
+}

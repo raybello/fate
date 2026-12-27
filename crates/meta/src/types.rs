@@ -195,6 +195,8 @@ pub struct AccountView {
     pub sandbox: bool,
     /// [`Utility`] bitflags.
     pub utilities: u32,
+    /// The vehicle locked for a run (FATE-98 `Select`), if any.
+    pub selected: Option<VehicleId>,
 }
 
 /// A vehicle's state (07a `vehicle.state`).

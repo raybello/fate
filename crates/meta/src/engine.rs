@@ -30,6 +30,8 @@ pub struct AccountRow {
     pub created_ms: u64,
     /// The previous solo claim: (end tick, store time in ms).
     pub last_claim: Option<(u64, u64)>,
+    /// The vehicle locked for a run (FATE-98 `Select`), if any.
+    pub selected: Option<VehicleId>,
 }
 
 /// An item row (07a `item_instance`, `perk_roll` and `item_tuning`).
@@ -129,6 +131,8 @@ pub enum Outcome {
     Seq(u32),
     /// A queue ticket.
     Ticket(QueueTicket),
+    /// A new vehicle.
+    Vehicle(VehicleId),
 }
 
 /// A stored request.
@@ -562,6 +566,7 @@ impl Engine {
                 utilities: kit.utilities.iter().fold(0, |b, u| b | u.bit()),
                 created_ms: now,
                 last_claim: None,
+                selected: None,
             },
         );
         let mut tx = Self::tx(db, internal_req(1, acc), acc, None, "sign_in");
@@ -650,6 +655,7 @@ impl Engine {
             display_name: a.display_name,
             sandbox: a.sandbox,
             utilities: a.utilities,
+            selected: a.selected,
         })
     }
 
@@ -703,6 +709,9 @@ impl Engine {
         let h = args_hash("equip", &(vehicle, slot, item));
         replay!(db, req, acc, h, "equip");
         let v = owned_vehicle(db, acc, vehicle)?;
+        if run_locked(db, acc, vehicle) {
+            return Err(MetaError::Locked);
+        }
         if v.loaner {
             return Err(MetaError::Locked);
         }
@@ -789,6 +798,9 @@ impl Engine {
     ) -> R<Option<ItemId>> {
         let h = args_hash("unequip", &(vehicle, slot));
         replay!(db, req, acc, h, "unequip", Unequipped);
+        if run_locked(db, acc, vehicle) {
+            return Err(MetaError::Locked);
+        }
         let v = owned_vehicle(db, acc, vehicle)?;
         if v.state != VehicleState::Ok {
             return Err(MetaError::Conflict);
@@ -1652,9 +1664,16 @@ impl Engine {
     ) -> R<QueueTicket> {
         let h = args_hash("enqueue", &(activity, vehicle));
         replay!(db, req, acc, h, "enqueue", Ticket);
-        if owned_vehicle(db, acc, vehicle)?.state != VehicleState::Ok || db.ticket(acc).is_some() {
+        let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+        if owned_vehicle(db, acc, vehicle)?.state != VehicleState::Ok
+            || db.ticket(acc).is_some()
+            || a.selected.is_some_and(|v| v != vehicle)
+        {
             return Err(MetaError::Conflict);
         }
+        // Queueing takes the run lock on the vehicle.
+        a.selected = Some(vehicle);
+        db.put_account(acc, a);
         let t = QueueTicket {
             ticket: db.next_id(),
             activity,
@@ -1669,9 +1688,187 @@ impl Engine {
     pub fn dequeue(&self, db: &mut dyn Db, req: RequestId, acc: AccountId) -> R<()> {
         let h = args_hash("dequeue", &());
         replay!(db, req, acc, h, "dequeue");
-        db.ticket(acc).ok_or(MetaError::NotFound)?;
+        let t = db.ticket(acc).ok_or(MetaError::NotFound)?;
         db.set_ticket(acc, None);
+        let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+        if a.selected == Some(t.vehicle) {
+            a.selected = None;
+            db.put_account(acc, a);
+        }
         store(db, req, acc, h, "dequeue", Outcome::Unit);
         Ok(())
     }
+
+    /// `MetaStore::assemble`: a new vehicle from a loose frame and loose
+    /// parts (FATE-98 `Assemble`).
+    pub fn assemble(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        frame: ItemId,
+        parts: Vec<(MountSlot, ItemId)>,
+        name: String,
+    ) -> R<VehicleId> {
+        let h = args_hash("assemble", &(frame, &parts, &name));
+        replay!(db, req, acc, h, "assemble", Vehicle);
+        let f = owned_item(db, acc, frame)?;
+        let fdef = self
+            .catalog
+            .archetypes
+            .get(&f.archetype)
+            .ok_or(MetaError::NotFound)?;
+        if fdef.kind != ItemKind::Frame {
+            return Err(MetaError::Conflict);
+        }
+        let mine = db.vehicles_of(acc);
+        if mine
+            .iter()
+            .any(|(_, v)| v.frame_item == frame && v.state != VehicleState::BrokenDown)
+        {
+            return Err(MetaError::Conflict);
+        }
+        let in_garage = mine
+            .iter()
+            .filter(|(_, v)| !v.loaner && v.state != VehicleState::BrokenDown)
+            .count();
+        if in_garage >= self.rules().garage.capacity_base as usize {
+            return Err(MetaError::CapExceeded);
+        }
+        if name.trim().is_empty()
+            || name.chars().count() > self.rules().garage.name_max_chars as usize
+        {
+            return Err(MetaError::Conflict);
+        }
+        let (class, cdef) = self
+            .catalog
+            .vehicles
+            .iter()
+            .find(|(_, v)| v.frame == f.archetype)
+            .ok_or(MetaError::NotFound)?;
+        let sandbox = db.account(acc).is_some_and(|a| a.sandbox);
+        let mut seen_slots = BTreeSet::new();
+        let mut seen_items = BTreeSet::new();
+        let mut exotics: BTreeMap<u8, usize> = BTreeMap::new();
+        let mut rows = vec![];
+        for &(slot, item) in &parts {
+            let it = owned_item(db, acc, item)?;
+            let kind = cdef
+                .slots
+                .iter()
+                .find(|s| s.0 == slot)
+                .ok_or(MetaError::NotFound)?
+                .1;
+            let def = self
+                .catalog
+                .archetypes
+                .get(&it.archetype)
+                .ok_or(MetaError::NotFound)?;
+            if def.slot != Some(kind)
+                || it.equipped.is_some()
+                || it.sandbox != sandbox
+                || item == frame
+            {
+                return Err(MetaError::Conflict);
+            }
+            if !seen_slots.insert(slot) || !seen_items.insert(item) {
+                return Err(MetaError::Conflict);
+            }
+            if it.rarity == Rarity::Exotic {
+                let (key, limit) = match def.kind {
+                    ItemKind::Weapon => (1, self.rules().garage.max_exotic_weapons),
+                    _ => (0, self.rules().garage.max_exotic_parts),
+                };
+                let n = exotics.entry(key).or_default();
+                *n += 1;
+                if *n > limit as usize {
+                    return Err(MetaError::CapExceeded);
+                }
+            }
+            rows.push((item, slot, it));
+        }
+        // Every mount of a needed part kind (data/garage.ron) is filled.
+        let needed_empty = cdef
+            .slots
+            .iter()
+            .any(|(m, k)| self.rules().garage.needed(*k) && !seen_slots.contains(m));
+        if needed_empty {
+            return Err(MetaError::Conflict);
+        }
+        let mut tx = Self::tx(db, req, acc, None, "assemble");
+        let vid = db.next_id();
+        db.put_vehicle(
+            vid,
+            VehicleRow {
+                owner: acc,
+                class: *class,
+                name,
+                frame_item: frame,
+                state: VehicleState::Ok,
+                loaner: false,
+                wreck_damage: vec![],
+            },
+        );
+        tx.log(db, acc, AuditKind::Vehicle, None, Some(vid), None, 0);
+        for (item, slot, mut it) in rows {
+            it.equipped = Some((vid, slot));
+            put_item_logged(db, &mut tx, item, it);
+        }
+        store(db, req, acc, h, "assemble", Outcome::Vehicle(vid));
+        Ok(vid)
+    }
+
+    /// `MetaStore::select_vehicle`: takes the run lock on one drivable
+    /// vehicle, or the loaner (FATE-98 `Select`).
+    pub fn select_vehicle(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        vehicle: VehicleId,
+    ) -> R<()> {
+        let h = args_hash("select_vehicle", &vehicle);
+        replay!(db, req, acc, h, "select_vehicle");
+        let v = owned_vehicle(db, acc, vehicle)?;
+        let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+        // The loaner is only offered when nothing else can go (FATE-98).
+        let drivable = db
+            .vehicles_of(acc)
+            .iter()
+            .any(|(_, o)| !o.loaner && o.state == VehicleState::Ok);
+        if v.loaner && drivable {
+            return Err(MetaError::Locked);
+        }
+        if v.state != VehicleState::Ok
+            || a.selected.is_some_and(|s| s != vehicle)
+            || db.ticket(acc).is_some()
+        {
+            return Err(MetaError::Conflict);
+        }
+        a.selected = Some(vehicle);
+        db.put_account(acc, a);
+        store(db, req, acc, h, "select_vehicle", Outcome::Unit);
+        Ok(())
+    }
+
+    /// `MetaStore::release_vehicle`: drops the run lock (FATE-98 `Release`).
+    pub fn release_vehicle(&self, db: &mut dyn Db, req: RequestId, acc: AccountId) -> R<()> {
+        let h = args_hash("release_vehicle", &());
+        replay!(db, req, acc, h, "release_vehicle");
+        let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+        if a.selected.is_none() {
+            return Err(MetaError::NotFound);
+        }
+        if db.ticket(acc).is_some() {
+            return Err(MetaError::Conflict);
+        }
+        a.selected = None;
+        db.put_account(acc, a);
+        store(db, req, acc, h, "release_vehicle", Outcome::Unit);
+        Ok(())
+    }
+}
+
+fn run_locked(db: &dyn Db, acc: AccountId, vehicle: VehicleId) -> bool {
+    db.account(acc).is_some_and(|a| a.selected == Some(vehicle))
 }

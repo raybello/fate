@@ -27,6 +27,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-net",
         "fate-meta",
         "fate-meta-memory",
+        "fate-meta-spacetime",
     ];
     BTreeMap::from([
         ("fate-core", &[][..]),
@@ -53,6 +54,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         // each adapter depends only on it.
         ("fate-meta", &[][..]),
         ("fate-meta-memory", &["fate-meta"][..]),
+        ("fate-meta-spacetime", &["fate-meta"][..]),
         ("fate-client-web", CLIENT),
         ("fate-client-native", CLIENT),
         ("fate-server-activity", SERVER),

@@ -36,6 +36,7 @@ fate-audio = { path = "crates/audio" }
 fate-ui = { path = "crates/ui" }
 fate-meta = { path = "crates/meta" }
 fate-meta-memory = { path = "crates/meta-memory" }
+fate-meta-spacetime = { path = "crates/meta-spacetime" }
 
 # Engine
 # `libm`: transcendental maths (sin, cos, atan2) from the libm crate on every
@@ -87,6 +88,10 @@ wasm-bindgen-rayon = { version = "1.3", features = ["no-bundler"] }
 async-trait = "0.1"
 futures-core = "0.3"
 futures-channel = "0.3"
+# SpacetimeDB client SDK, pinned with the module and CLI (ADR 0010, FATE-43).
+spacetimedb-sdk = "=2.19.0"
+# Trusted-server signatures (07a §2 server_key).
+ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 # Randomness and errors
 rand_pcg = "0.10"

@@ -17,6 +17,7 @@ pub mod rules;
 pub mod signing;
 pub mod store;
 pub mod types;
+pub mod wire;
 
 #[cfg(feature = "conformance")]
 pub mod conformance;
