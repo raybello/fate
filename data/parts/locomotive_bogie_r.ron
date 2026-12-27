@@ -1,0 +1,14 @@
+// Locomotive bogie, rear (FATE-109 prop): 12 t.
+(
+    version: 1,
+    id: "locomotive.bogie_r",
+    kind: Utility,
+    mesh: "assets/vehicles/locomotive/locomotive.glb#bogie_r",
+    hulls: ["COL_bogie_r"],
+    mass: 12000.0,
+    inertia_scale: 1.0,
+    health: 50000.0,
+    anchors: [
+    ],
+    perk_slots: 0,
+)

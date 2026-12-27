@@ -64,6 +64,7 @@ pub static PARTS: &[(&str, &str)] = files![
     "data/parts/battery_lead_acid.ron",
     "data/parts/bed_pickup_std.ron",
     "data/parts/bed_pickup_utility.ron",
+    "data/parts/box_body_frame.ron",
     "data/parts/box_truck_arm_f.ron",
     "data/parts/box_truck_arm_r.ron",
     "data/parts/box_truck_battery.ron",
@@ -77,6 +78,7 @@ pub static PARTS: &[(&str, &str)] = files![
     "data/parts/box_truck_panel_roof.ron",
     "data/parts/box_truck_tyre_f.ron",
     "data/parts/box_truck_tyre_r.ron",
+    "data/parts/bus_chassis_frame.ron",
     "data/parts/cab_truck_arm_f.ron",
     "data/parts/cab_truck_arm_r.ron",
     "data/parts/cab_truck_battery.ron",
@@ -106,6 +108,9 @@ pub static PARTS: &[(&str, &str)] = files![
     "data/parts/frame_ladder_pickup.ron",
     "data/parts/frame_pickup_art.ron",
     "data/parts/hub_knuckle.ron",
+    "data/parts/locomotive_bogie_f.ron",
+    "data/parts/locomotive_bogie_r.ron",
+    "data/parts/locomotive_frame.ron",
     "data/parts/mount_heavy_bed.ron",
     "data/parts/panel_armour_sheet.ron",
     "data/parts/panel_door.ron",
@@ -204,9 +209,12 @@ pub static VEHICLES: &[(&str, &str)] = files![
     "data/vehicles/ambulance.ron",
     "data/vehicles/armoured_car.ron",
     "data/vehicles/armoured_van.ron",
+    "data/vehicles/box_body.ron",
     "data/vehicles/box_truck.ron",
+    "data/vehicles/bus_chassis.ron",
     "data/vehicles/cab_truck.ron",
     "data/vehicles/city_bus.ron",
+    "data/vehicles/locomotive.ron",
     "data/vehicles/panel_van.ron",
     "data/vehicles/pickup_4x4.ron",
     "data/vehicles/pickup_4x4_art.ron",
@@ -215,6 +223,10 @@ pub static VEHICLES: &[(&str, &str)] = files![
     "data/vehicles/semi_tractor.ron",
     "data/vehicles/trailer.ron",
 ];
+
+/// Every loose prop file (FATE-109): `data/props/*.ron`.
+pub static PROPS: &[(&str, &str)] =
+    files!["data/props/loco_bogies.ron", "data/props/wreck_shell.ron",];
 
 /// Every cargo file (FATE-32): the prefabs and `rules.ron`.
 pub static CARGO: &[(&str, &str)] = files![
@@ -235,6 +247,17 @@ pub fn cargo_library() -> Result<fate_sim::cargo::CargoLibrary, VehicleError> {
             .filter(|(p, _)| !p.ends_with("rules.ron")),
     )?;
     Ok(lib)
+}
+
+/// A loose prop by id, for example `prop.wreck_shell` (FATE-109).
+pub fn prop(id: &str) -> Result<crate::props::PropDef, String> {
+    for (path, text) in PROPS {
+        let p = crate::props::PropDef::parse(text, path)?;
+        if p.id == id {
+            return Ok(p);
+        }
+    }
+    Err(format!("no prop {id}"))
 }
 
 /// The cargo tuning.
@@ -261,8 +284,16 @@ pub static MODELS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/vehicles/armoured_van/armoured_van.glb"),
     ),
     (
+        "assets/vehicles/box_body/box_body.glb",
+        include_bytes!("../../../assets/vehicles/box_body/box_body.glb"),
+    ),
+    (
         "assets/vehicles/box_truck/box_truck.glb",
         include_bytes!("../../../assets/vehicles/box_truck/box_truck.glb"),
+    ),
+    (
+        "assets/vehicles/bus_chassis/bus_chassis.glb",
+        include_bytes!("../../../assets/vehicles/bus_chassis/bus_chassis.glb"),
     ),
     (
         "assets/vehicles/cab_truck/cab_truck.glb",
@@ -271,6 +302,14 @@ pub static MODELS: &[(&str, &[u8])] = &[
     (
         "assets/vehicles/city_bus/city_bus.glb",
         include_bytes!("../../../assets/vehicles/city_bus/city_bus.glb"),
+    ),
+    (
+        "assets/vehicles/loco_bogies/loco_bogies.glb",
+        include_bytes!("../../../assets/vehicles/loco_bogies/loco_bogies.glb"),
+    ),
+    (
+        "assets/vehicles/locomotive/locomotive.glb",
+        include_bytes!("../../../assets/vehicles/locomotive/locomotive.glb"),
     ),
     (
         "assets/vehicles/panel_van/panel_van.glb",
@@ -295,6 +334,10 @@ pub static MODELS: &[(&str, &[u8])] = &[
     (
         "assets/vehicles/trailer/trailer.glb",
         include_bytes!("../../../assets/vehicles/trailer/trailer.glb"),
+    ),
+    (
+        "assets/vehicles/wreck_shell/wreck_shell.glb",
+        include_bytes!("../../../assets/vehicles/wreck_shell/wreck_shell.glb"),
     ),
 ];
 

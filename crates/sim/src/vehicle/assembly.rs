@@ -784,7 +784,9 @@ pub fn assemble<W: PhysicsWorld + ?Sized>(
         let s = b.parts[i].suffix.as_bytes();
         (axle_rank(s[0] as char), s[1] != b'l')
     });
-    if corners.len() < 4 {
+    // A prop may have no wheels at all (FATE-109: a locomotive, a box body).
+    let wheelless_prop = b.def.class == super::def::VehicleClass::Prop && corners.is_empty();
+    if corners.len() < 4 && !wheelless_prop {
         return Err(b.err(format!(
             "{} wheels; a vehicle needs at least 4",
             corners.len()

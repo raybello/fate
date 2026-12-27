@@ -10,6 +10,7 @@ use bevy_ecs::prelude::*;
 use fate_core::{App, CurrentInputs, FixedPreUpdate, InputFrame, Tick};
 
 mod assembly;
+mod box_rig;
 mod cargo_tests;
 mod craft_fit;
 mod dig_drive;
@@ -21,11 +22,13 @@ mod longdrive;
 mod pickup;
 mod pickup_tests;
 mod possess;
+mod props_show;
 mod rig_tests;
 mod scavenge;
 mod vehicles30;
 
 pub use assembly::{AssemblyProbe, SETTLE_TICK, SmokePickupArt, TestAssembly};
+pub use box_rig::BoxRigTest;
 pub use cargo_tests::{CargoProbe, CargoTest, CargoTestKind, load_plan, offroad_height};
 pub use craft_fit::{CraftFit, CraftProbe, WHEELS, starting_inventory, street_pickup};
 pub use dig_drive::{DigDrive, DigProbe};
@@ -41,6 +44,7 @@ pub use pickup_tests::{
     WASHBOARD, WheelSample, course_height,
 };
 pub use possess::{FORKLIFT_AT, PossessProbe, TestPossess, TestPossessForklift};
+pub use props_show::{PROP_AT, PropsShow};
 pub use rig_tests::{
     RIG_BRAKE, RIG_BRAKE_AT, RIG_CURVE_STEER, RIG_SPEED, RIG_STOP_SPEED, RIG_WALL_AT, RigProbe,
     RigTest, RigTestKind,
@@ -71,7 +75,7 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 49] = [
+    let all: [Factory; 52] = [
         || Box::new(SmokeDrop),
         || Box::new(SmokePickup1::default()),
         || Box::new(BenchVehicles30::default()),
@@ -87,6 +91,9 @@ pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
         || Box::new(FleetShow(8)),
         || Box::new(FleetShow(9)),
         || Box::new(RigShow),
+        || Box::new(PropsShow),
+        || Box::new(BoxRigTest(RigTestKind::Crash)),
+        || Box::new(BoxRigTest(RigTestKind::Brake)),
         || Box::new(RigTest(RigTestKind::Crash)),
         || Box::new(RigTest(RigTestKind::Brake)),
         || Box::new(RigTest(RigTestKind::Jackknife)),

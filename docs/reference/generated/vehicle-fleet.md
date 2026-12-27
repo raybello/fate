@@ -6,9 +6,12 @@
 | [`ambulance`](#ambulance) | Van | 4290 | 160 | 37 | 2 (4) | r | Chassis | 0-100 km/h in 16–27 s | 120–150 km/h | 0.0309 | ROOF M |
 | [`armoured_car`](#armoured_car) | Armoured | 4800 | 250 | 52 | 2 (4) | f, r | Chassis | 0-100 km/h in 12–18 s | 120–145 km/h | 0.0023 | TURRET H |
 | [`armoured_van`](#armoured_van) | Armoured | 5300 | 205 | 39 | 2 (4) | r | Chassis | 0-100 km/h in 16–25 s | 120–145 km/h | -0.0023 | ROOF M |
+| `box_body` | Prop | 1500 | 0 | 0 | 0 (0) | — | — | — | — | 0.0000 | — |
 | [`box_truck`](#box_truck) | Truck | 7650 | 211 | 28 | 2 (4) | r | Chassis | 0-100 km/h in 26–42 s | 100–115 km/h | 0.0006 | ROOF H |
-| [`cab_truck`](#cab_truck) | Truck | 6640 | 201 | 30 | 2 (4) | r | Chassis | 0-100 km/h in 24–40 s | 100–115 km/h | 0.0006 | FRAME H |
+| `bus_chassis` | Prop | 5660 | 0 | 0 | 2 (4) | — | — | — | — | 0.0000 | — |
+| [`cab_truck`](#cab_truck) | Truck | 6640 | 201 | 30 | 2 (4) | r | Chassis | 0-100 km/h in 24–40 s | 100–115 km/h | 0.0006 | ROOF H |
 | [`city_bus`](#city_bus) | Bus | 12220 | 251 | 21 | 2 (4) | r | Chassis | 0-80 km/h in 20–45 s | 93–105 km/h | 0.0052 | ROOF F M, ROOF R M |
+| `locomotive` | Prop | 94000 | 0 | 0 | 0 (0) | — | — | — | — | 0.0000 | — |
 | [`panel_van`](#panel_van) | Van | 2400 | 130 | 54 | 2 (4) | r | Chassis | 0-100 km/h in 12–19 s | 140–165 km/h | 0.0000 | ROOF M |
 | `pickup_4x4` | Pickup4x4 | 1503 | 107 | 71 | 2 (4) | all | Axle | — | — | 0.0000 | BED H, HOOD L |
 | `pickup_4x4_art` | Pickup4x4 | 1503 | 107 | 71 | 2 (4) | all | Axle | — | — | -0.0086 | BED H, HOOD L |
@@ -27,9 +30,12 @@
     {"vehicle": "ambulance", "class": "Van", "kw_per_t": 37.3, "tonnes": 4.29},
     {"vehicle": "armoured_car", "class": "Armoured", "kw_per_t": 52.1, "tonnes": 4.80},
     {"vehicle": "armoured_van", "class": "Armoured", "kw_per_t": 38.6, "tonnes": 5.30},
+    {"vehicle": "box_body", "class": "Prop", "kw_per_t": 0.0, "tonnes": 1.50},
     {"vehicle": "box_truck", "class": "Truck", "kw_per_t": 27.6, "tonnes": 7.65},
+    {"vehicle": "bus_chassis", "class": "Prop", "kw_per_t": 0.0, "tonnes": 5.66},
     {"vehicle": "cab_truck", "class": "Truck", "kw_per_t": 30.3, "tonnes": 6.64},
     {"vehicle": "city_bus", "class": "Bus", "kw_per_t": 20.6, "tonnes": 12.22},
+    {"vehicle": "locomotive", "class": "Prop", "kw_per_t": 0.0, "tonnes": 94.00},
     {"vehicle": "panel_van", "class": "Van", "kw_per_t": 54.2, "tonnes": 2.40},
     {"vehicle": "pickup_4x4", "class": "Pickup4x4", "kw_per_t": 70.9, "tonnes": 1.50},
     {"vehicle": "pickup_4x4_art", "class": "Pickup4x4", "kw_per_t": 70.9, "tonnes": 1.50},

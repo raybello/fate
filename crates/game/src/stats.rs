@@ -510,9 +510,13 @@ pub fn compute(def: &VehicleDef, a: &VehicleAssembly, lib: &PartLibrary) -> Vehi
     } else {
         0.0
     };
+    // A wheelless prop (FATE-109) has no track.
     let track = |corner_l: usize, corner_r: usize| {
-        let x = |i: usize| a.parts[a.wheels[i].part].pose_vs.pos.x;
-        (x(corner_r) - x(corner_l)).abs()
+        let x = |i: usize| a.wheels.get(i).map(|w| a.parts[w.part].pose_vs.pos.x);
+        match (x(corner_l), x(corner_r)) {
+            (Some(l), Some(r)) => (r - l).abs(),
+            _ => 0.0,
+        }
     };
     let spring_k = |name: &str| {
         def.links.iter().find_map(|l| match l.joint.kind {

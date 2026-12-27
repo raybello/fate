@@ -1,0 +1,14 @@
+// Derailed locomotive bogies and couplers (FATE-109 prop): loose, heavy. A very hard
+// hit breaks one into salvage; the player can scavenge each (tunable).
+(
+    version: 1,
+    id: "prop.loco_bogies",
+    model: "assets/vehicles/loco_bogies/loco_bogies.glb",
+    salvage: Some("loot.wreck"),
+    chunks: [
+        (node: "chunk_0", hulls: ["COL_chunk_0"], mass: 400.0, break_impulse_ns: 4000.0, kind: Utility),
+        (node: "chunk_1", hulls: ["COL_chunk_1"], mass: 8000.0, break_impulse_ns: 30000.0, kind: Utility),
+        (node: "chunk_2", hulls: ["COL_chunk_2"], mass: 8000.0, break_impulse_ns: 30000.0, kind: Utility),
+        (node: "chunk_3", hulls: ["COL_chunk_3"], mass: 400.0, break_impulse_ns: 4000.0, kind: Utility),
+    ],
+)

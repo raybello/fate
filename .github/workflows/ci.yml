@@ -61,7 +61,7 @@ jobs:
       - name: cargo test
         run: cargo test --workspace
       - name: Fleet and semi-trailer acceptance (release; FATE-109)
-        run: cargo test --release -p fate-game --test fleet --test rig
+        run: cargo test --release -p fate-game --test fleet --test rig --test props --test box_rig
 
   wasm:
     name: wasm

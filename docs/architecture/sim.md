@@ -1428,7 +1428,7 @@ come in Phase 2 (FATE-49).
 | Sedan, police car | `HOOD L` |
 | Panel van, ambulance, armoured van | `ROOF M` |
 | Armoured car | `TURRET H` (the asset's turret anchor) |
-| Cab truck | `FRAME H` (the asset's body anchor behind the cab) |
+| Cab truck | `ROOF H` (its body mount carries the box body) |
 | Box truck | `ROOF H` |
 | City bus | `ROOF F M`, `ROOF R M` |
 | Semi tractor | `CAB H` |

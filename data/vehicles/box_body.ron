@@ -1,0 +1,12 @@
+// The box body (FATE-109, FATE-108 model): it rides on the cab truck's frame on a
+// breakable coupling (`tow::spawn_rig`), or lies loose as a prop.
+(
+    version: 1,
+    id: "vehicle.box_body",
+    class: Prop,
+    model: Some("assets/vehicles/box_body/box_body.glb"),
+    frame: "frame.box_body",
+    mounts: [
+    ],
+    towed: Some((kingpin: "ANCHOR_mount")),
+)

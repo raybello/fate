@@ -85,10 +85,13 @@
 | `frame.ambulance` | Frame | 1,890 | 11,200 | 561,500 | scrap_steel 567.0 kg |
 | `frame.armoured_car` | Frame | 2,055 | 12,800 | 641,500 | scrap_steel 616.5 kg |
 | `frame.armoured_van` | Frame | 2,207 | 13,867 | 694,833 | scrap_steel 662.1 kg |
+| `frame.box_body` | Frame | 1,500 | 6,000 | 301,500 | scrap_steel 450.0 kg |
 | `frame.box_truck` | Frame | 3,715 | 20,000 | 1,001,500 | scrap_steel 1114.5 kg |
+| `frame.bus_chassis` | Frame | 5,000 | 20,000 | 1,001,500 | scrap_steel 1500.0 kg |
 | `frame.cab_truck` | Frame | 4,368 | 17,333 | 868,167 | scrap_steel 1310.4 kg |
 | `frame.city_bus` | Frame | 9,164 | 32,000 | 1,601,500 | scrap_steel 2749.2 kg |
 | `frame.ladder_pickup` | Frame | 672 | 4,000 | 201,500 | scrap_steel 201.6 kg |
+| `frame.locomotive` | Frame | 70,000 | 200,000 | 10,001,500 | scrap_steel 21000.0 kg |
 | `frame.panel_van` | Frame | 1,460 | 6,400 | 321,500 | scrap_steel 438.0 kg |
 | `frame.pickup_art` | Frame | 547 | 4,000 | 201,500 | scrap_steel 164.1 kg |
 | `frame.police_sedan` | Frame | 965 | 4,533 | 228,167 | scrap_steel 289.5 kg |
@@ -107,6 +110,8 @@
 | `hub.sedan` | Suspension | 14 | 747 | 38,833 | scrap_steel 3.8 kg, rubber 0.4 kg |
 | `hub.semi_tractor` | Suspension | 76 | 4,267 | 214,833 | scrap_steel 20.5 kg, rubber 2.3 kg |
 | `hub.trailer` | Suspension | 66 | 3,733 | 188,167 | scrap_steel 17.8 kg, rubber 2.0 kg |
+| `locomotive.bogie_f` | Utility | 12,000 | 50,000 | 2,501,500 | scrap_steel 3240.0 kg, polymer 360.0 kg |
+| `locomotive.bogie_r` | Utility | 12,000 | 50,000 | 2,501,500 | scrap_steel 3240.0 kg, polymer 360.0 kg |
 | `mount.heavy_bed` | WeaponMount | 30 | 800 | 41,500 | scrap_steel 9.0 kg |
 | `panel.armour_sheet` | Panel | 45 | 700 | 36,500 | scrap_steel 11.5 kg, glass 1.4 kg, polymer 0.7 kg |
 | `panel.door` | Panel | 25 | 300 | 16,500 | scrap_steel 6.4 kg, glass 0.8 kg, polymer 0.4 kg |

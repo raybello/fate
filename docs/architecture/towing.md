@@ -125,7 +125,5 @@ rear never slides out.
     - **The jackknife test is ignored** until FATE-121: a locked tyre keeps
       its lateral grip, so neither a too-hard trailer nor an under-braked
       one folds the rig. The balanced stop and the crash break are tested.
-    - **The box body is not towed yet.** It has no wheels; it mounts on the
-      cab truck's `ANCHOR_mount_body` with the same breakable coupling in
-      the third PR, with the props (which need vehicles without wheels), and
-      the cab truck's weapon mount moves to its roof then.
+    - **The box body** rides on the cab truck with a fixed, breakable
+      coupling (third PR; see [Physics props](props.md#the-box-body-on-the-cab-truck)).

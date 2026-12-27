@@ -1,0 +1,12 @@
+// The locomotive (FATE-109, FATE-108 model): a physics prop, a 94 t body on two bogies.
+(
+    version: 1,
+    id: "vehicle.locomotive",
+    class: Prop,
+    model: Some("assets/vehicles/locomotive/locomotive.glb"),
+    frame: "frame.locomotive",
+    mounts: [
+        (anchor: "ANCHOR_bogie_f", part: "locomotive.bogie_f"),
+        (anchor: "ANCHOR_bogie_r", part: "locomotive.bogie_r"),
+    ],
+)

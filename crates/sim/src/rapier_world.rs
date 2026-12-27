@@ -443,8 +443,6 @@ impl RapierWorld {
         }
     }
 
-    /// Removes every breakable impulse joint whose linear impulse this substep
-    /// exceeded its threshold, in handle order.
     /// The linear solver impulse of a breakable joint (see `check_breaks`).
     fn joint_linear_impulse(&self, i: u32) -> f32 {
         let Some(slot) = self.t.joints.get(i as usize).and_then(|s| s.as_ref()) else {
@@ -459,6 +457,8 @@ impl RapierWorld {
         })
     }
 
+    /// Removes every breakable impulse joint whose linear impulse this substep
+    /// exceeded its threshold, in handle order.
     fn check_breaks(&mut self, events: &mut Vec<PhysicsEvent>) {
         if self.t.breakable.is_empty() {
             return;

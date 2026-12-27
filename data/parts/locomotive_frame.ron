@@ -1,0 +1,16 @@
+// Locomotive body (FATE-109 prop): about 70 t; the bogies pitch on its pivots.
+(
+    version: 1,
+    id: "frame.locomotive",
+    kind: Frame,
+    mesh: "assets/vehicles/locomotive/locomotive.glb#frame",
+    hulls: ["COL_frame_0", "COL_frame_1", "COL_frame_2"],
+    mass: 70000.0,
+    inertia_scale: 1.0,
+    health: 200000.0,
+    anchors: [
+        (name: "ANCHOR_bogie_f", joint: Some((kind: Revolute(Some((-0.1, 0.1)))))),
+        (name: "ANCHOR_bogie_r", joint: Some((kind: Revolute(Some((-0.1, 0.1)))))),
+    ],
+    perk_slots: 0,
+)

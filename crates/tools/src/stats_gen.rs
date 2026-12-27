@@ -248,6 +248,10 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         .map_err(|e| err(&dir, e))?;
     let mut stats = Vec::new();
     for (d, f) in defs.iter().zip(&files) {
+        // Props do not drive: no stats (FATE-109).
+        if d.class == fate_sim::vehicle::VehicleClass::Prop {
+            continue;
+        }
         stats.push((d.id.clone(), preview(d, &lib).map_err(|e| err(f, e))?));
     }
     let mut out = vec![render_constants(&config)];

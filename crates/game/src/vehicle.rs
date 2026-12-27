@@ -410,7 +410,9 @@ pub fn spawn_vehicle_in(
     // The swivel axis is up: a revolute about the anchor's X, so X goes up.
     let up = Quat::from_rotation_arc(Vec3::X, Vec3::Y);
     let hitch = def.hitch.as_ref().and_then(|h| {
-        assembly.parts.iter().enumerate().find_map(|(i, p)| {
+        // A part's anchor (the fifth-wheel plate), else a model node on the
+        // frame (the cab truck's body mount).
+        let on_part = assembly.parts.iter().enumerate().find_map(|(i, p)| {
             let a = lib
                 .part(&p.part_id)?
                 .anchors
@@ -422,9 +424,22 @@ pub fn spawn_vehicle_in(
                     pos: Vec3::from(a.pos),
                     rot: up,
                 },
-                h.clone(),
             ))
-        })
+        });
+        let on_frame = || {
+            let model = lib.models.get(def.model.as_ref()?)?;
+            let n = model.node(&h.anchor)?.world;
+            let frame = assembly.parts[0].pose_vs;
+            Some((
+                0,
+                Isometry {
+                    pos: frame.rot.inverse() * (n.pos - frame.pos),
+                    rot: frame.rot.inverse() * up,
+                },
+            ))
+        };
+        let (i, local) = on_part.or_else(on_frame)?;
+        Some((i, local, h.clone()))
     });
     let kingpin = def.towed.as_ref().and_then(|t| {
         let model = lib.models.get(def.model.as_ref()?)?;

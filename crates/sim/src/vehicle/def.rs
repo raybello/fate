@@ -494,18 +494,34 @@ pub struct WalkingBeamDef {
     pub share: f32,
 }
 
-/// A tractor's coupling (FATE-109): a part anchor the towed vehicle's
-/// kingpin locks onto, swivelling about the anchor's up axis.
+/// A tractor's coupling (FATE-109): an anchor the towed vehicle's kingpin
+/// locks onto.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HitchDef {
-    /// The anchor on a mounted part (the fifth-wheel plate), `ANCHOR_fifth_wheel`.
+    /// The anchor on a mounted part (the fifth-wheel plate,
+    /// `ANCHOR_fifth_wheel`), or a model node on the frame
+    /// (`ANCHOR_mount_body`).
     pub anchor: String,
+    /// How the coupling moves.
+    #[serde(default)]
+    pub kind: HitchKind,
     /// Articulation limit either way about the vertical, rad.
     pub yaw_limit_rad: f32,
     /// The coupling breaks when its solver impulse in one substep exceeds
     /// this, N·s.
     pub break_impulse_ns: f32,
+}
+
+/// How a coupling moves (FATE-109).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub enum HitchKind {
+    /// Swivels about the anchor's up axis within `yaw_limit_rad` (a fifth
+    /// wheel).
+    #[default]
+    Swivel,
+    /// Rigid until it breaks (a body carried on a truck's frame).
+    Fixed,
 }
 
 /// How a vehicle is towed (FATE-109).
