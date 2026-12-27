@@ -61,7 +61,10 @@ fn render_rules(r: &GarageRules) -> GeneratedFile {
             ),
         ),
         ("Exotic parts per vehicle", r.max_exotic_parts.to_string()),
-        ("Exotic weapons per vehicle", r.max_exotic_weapons.to_string()),
+        (
+            "Exotic weapons per vehicle",
+            r.max_exotic_weapons.to_string(),
+        ),
         (
             "Frame rating $f$",
             format!("{} × the stock parts' mass", r.frame_rating),
