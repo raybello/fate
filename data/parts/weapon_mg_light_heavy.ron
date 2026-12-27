@@ -1,0 +1,24 @@
+// Light machine gun, Heavy archetype (FATE-49, spec 07a §10): 360 rpm at
+// 30 damage before perks (data/weapons/mg.ron). Fits a light weapon mount.
+// Model: the `base`, `yoke` (yaws about the mount's up axis) and `gun`
+// (pitches about pitch_pivot_m) nodes of its glb; rounds leave at muzzle_m
+// (gun-local from the pivot).
+(
+    version: 1,
+    id: "weapon.mg_light_heavy",
+    kind: WeaponMount,
+    mesh: "assets/weapons/mg_heavy/mg_heavy.glb#base",
+    hulls: ["COL_base", "COL_yoke", "COL_gun"],
+    mass: 58.0,
+    inertia_scale: 1.0,
+    health: 400.0,
+    anchors: [],
+    stats: Weapon((
+        archetype: "mg.heavy",
+        // From assets/weapons/mg_heavy/mg_heavy.ron: the gun's hinge, and the
+        // muzzle from it.
+        pitch_pivot_m: (0.0123, 0.253, -0.0096),
+        muzzle_m: (0.031, 0.2427, -0.7489),
+    )),
+    perk_slots: 0,
+)

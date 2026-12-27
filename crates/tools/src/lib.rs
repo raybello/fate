@@ -33,6 +33,7 @@ pub mod settlement_gen;
 pub mod stats_gen;
 pub mod ui_gen;
 pub mod vfx_gen;
+pub mod weapons_gen;
 pub mod world_saves_gen;
 
 /// The physics glue and scenarios live in `fate-game` so the clients can

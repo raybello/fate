@@ -1,0 +1,105 @@
+# Combat
+
+How weapons fire, how rounds fly and what they hit (FATE-49). The design and
+the numbers are in [Light weapons](../design/weapons.md); this page is the
+code.
+
+## Where it lives
+
+| Piece | Where |
+| --- | --- |
+| Data types, `resolve`, `Mount::step`, the systems | `fate_game::weapons` |
+| Weapon part stats, `ArmourKind`, `Obb` | `fate_sim::vehicle::part` (`PartStats::Weapon`) |
+| Damage from hits | `fate_game::damage::apply_damage` (reads `HitEvent`) |
+| Scenario | `fate_game::scenarios::TestWeaponsMg` (`test.weapons.mg`) |
+| Bench | `crates/game/examples/projectile_bench.rs` |
+| Models | `assets/weapons/<id>/`, made by `tools/blender/split_weapon.py` |
+
+## The fixed step
+
+`weapons::install` adds one chain in `FixedUpdate`, in the `WeaponsStep` set
+after `PhysicsStep`. Damage runs later, in `FixedPostUpdate`, so a hit
+lands in the tick it is made.
+
+```mermaid
+flowchart LR
+    In[InputFrame: BUTTON_FIRE, aim_yaw, aim_pitch] --> R[read_weapon_input]
+    R --> WC[WeaponControl]
+    A[arm_vehicles] --> Arm[Armaments, Hitboxes]
+    WC --> F[fire_weapons]
+    Arm --> F
+    F --> P[Projectiles]
+    F --> V1[VfxEvent MuzzleFlash, AudioEvent Gunshot]
+    P --> Fly[fly_projectiles]
+    Fly --> H[HitEvent]
+    Fly --> V2[VfxEvent Sparks / ImpactDust]
+    H --> D[damage::apply_damage]
+    D --> W[VehicleWrecked]
+    W --> K[kill_credit: Scrap Feeder]
+```
+
+1. **`read_weapon_input`** turns the driver's frame into a `WeaponControl`:
+   fire held, next weapon (an edge), and the world aim direction from
+   `aim_yaw` and `aim_pitch` (i16, a full turn per 65,536). The clients aim
+   where the camera looks.
+2. **`arm_vehicles`** finds, for each vehicle, the part at each weapon mount
+   whose data has weapon stats, resolves its profile once
+   (`resolve(archetype, perks)`), and caches each part's hit box and hit
+   class (`VehicleBoxes`) with a bounding radius.
+3. **`fire_weapons`** turns each turret towards the aim within the mount's
+   limits, steps the active mount (`Mount::step`: heat, lock, reload,
+   cooldown) and spawns its rounds at the muzzle. The spread cone's draw
+   is a hash of the tick and the round count: no shared random stream, so
+   the order of vehicles cannot change it.
+4. **`fly_projectiles`** moves each round one segment, $v\,\Delta t$ with
+   gravity, and tests it:
+    - once a tick, each vehicle's live, intact parts with their world boxes;
+    - per round, a segment against each vehicle's bounding sphere, then
+      against the boxes of the vehicles it passes (`segment_obb_span`);
+    - `pick_hit` chooses the part by class (armour, shielded, other, frame;
+      see the design page);
+    - one ray against the terrain, up to the part, so a round cannot hit
+      through a hill.
+5. **`kill_credit`** gives Scrap Feeder's refill when a vehicle its owner
+   hit in the last 300 ticks is wrecked.
+
+`HitEvent { shooter, target_vehicle, part, damage, pos, tick }` is the
+interface FATE-59 will send over the net. Damage reads it beside the impact
+damage, so health, part loss and wrecks work as for crashes.
+
+## Determinism
+
+The step uses only `libm` (`atan2f`, `sinf`, `cosf`, `tanf`) and exact float
+operations, and iterates `BTreeMap`s and the `Vehicles` list in order. The
+golden replay `test_weapons_mg` covers it on both CI platforms. Its hash is
+the physics state, so it moves when a door comes off at a different tick.
+
+## Cost
+
+Spec 07a §10: 500 rounds in flight within 0.3 ms a tick. The bench keeps 500
+rounds in flight over 20 parked pickups and times `fly_projectiles` alone:
+about 0.12 ms on an M-series Mac. CI runs it in the `perf` job and checks the
+median p99 of five runs, scaled to the reference runner, against
+`[sim] projectiles500_p99_ms` in `perf-budgets.toml`. The per-tick part
+cache and the bounding spheres keep the per-round work to a few box tests.
+
+## Models and drawing
+
+A weapon part's mesh is a node of its own glb
+(`assets/weapons/mg_heavy/mg_heavy.glb#base`), not of the vehicle's model.
+The assembly places it with its attach point on the mount's anchor and reads
+its hulls and mesh in the node's frame of that glb
+(`AssembledPart::visual_frame`). The web client draws every mesh node of
+that glb at the part. `content::WEAPON_MODELS` embeds the geometry-only copy
+for the sim (`build.rs` strips it like the vehicles'), and
+`scripts/copy-streamed-assets.sh` ships the full glb for the clients to
+stream.
+
+## Hand-offs
+
+- **Render (FATE-49 render worker):** turn the `yoke` and `gun` nodes from
+  `Armaments` (`Mount::yaw`, `Mount::pitch`); draw tracers for
+  `Projectile::tracer`; the weapon HUD (active mount label, rounds, heat,
+  reload, lock); the `MuzzleFlash` and `Tracer` VFX kinds.
+- **Audio:** `AudioEventKind::Gunshot` plays the light impact one-shot as a
+  placeholder until a gun sample lands.

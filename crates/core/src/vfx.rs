@@ -58,6 +58,11 @@ pub enum VfxKind {
     /// Mission 1: the crystal seed at the settlement site glowing (looping
     /// on `attach`).
     CrystalSeed,
+    /// A gun fired (FATE-49): the flash at the muzzle; `normal` is the
+    /// barrel's direction and `intensity` the round's weight, 0 to 1.
+    MuzzleFlash,
+    /// A tracer round (FATE-49) leaving the muzzle along `normal`.
+    Tracer,
 }
 
 impl VfxKind {

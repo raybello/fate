@@ -32,6 +32,7 @@ pub mod structure;
 pub mod terrain;
 pub mod tow;
 pub mod vehicle;
+pub mod weapons;
 
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");

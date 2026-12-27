@@ -264,6 +264,10 @@ pub struct Extra {
     pub fleet30_p99_ms: Option<f64>,
     /// How many `bench.fleet30` runs `fleet30_p99_ms` is the median of.
     pub fleet30_runs: usize,
+    /// p99 time of the projectile step with 500 rounds in flight, ms
+    /// (FATE-49; `cargo run --release -p fate-game --example
+    /// projectile_bench`, the median of five runs).
+    pub projectiles500_p99_ms: Option<f64>,
     /// The runner-speed kernel's time on this runner, ms (`fate-tools
     /// calibrate`).
     pub calib_ms: Option<f64>,
@@ -410,6 +414,14 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.fleet30_p99_ms,
         "sim",
         "bench_fleet30_p99_ms",
+    );
+    push(
+        "sim.projectiles500_p99_ms",
+        "projectile step, 500 rounds in flight, p99 (median of 5 runs)",
+        "ms",
+        extra.projectiles500_p99_ms,
+        "sim",
+        "projectiles500_p99_ms",
     );
     push(
         "world.spawn_region_s",
@@ -624,6 +636,7 @@ mod tests {
         assert_eq!(b.get("sim", "bench_vehicles30_p99_ms"), Some(8.0));
         // Below the spec's 20 MB ceiling, to catch regressions early (9 since FATE-50).
         assert_eq!(b.get("web", "wasm_gz_mb"), Some(9.0));
+        assert_eq!(b.get("sim", "projectiles500_p99_ms"), Some(0.3));
         assert_eq!(b.get("mem", "runner_rss_mb"), Some(1024.0));
         assert_eq!(b.get("docs", "build_s"), Some(60.0));
         assert_eq!(b.get("world", "mesh_lod0_ms"), Some(1.0));

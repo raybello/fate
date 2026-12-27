@@ -127,14 +127,18 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
             if app.world.get::<VehicleGroup>(v.entity).is_some() {
                 continue;
             }
-            let parts: Vec<(Entity, Isometry, String, String)> = v
+            // (entity, the frame its node is drawn against, glb, node, whole
+            // glb): a part from its own glb (a weapon, FATE-49) draws every
+            // mesh node of that glb, its moving parts included.
+            let parts: Vec<(Entity, Isometry, Isometry, String, String, bool)> = v
                 .assembly
                 .parts
                 .iter()
                 .zip(&v.parts)
                 .filter_map(|(p, e)| {
                     let (path, node) = p.visual.clone()?;
-                    Some((*e, p.pose_vs, path, node))
+                    let own_glb = p.visual_frame != p.pose_vs;
+                    Some((*e, p.pose_vs, p.visual_frame, path, node, own_glb))
                 })
                 .collect();
             if parts.is_empty() {
@@ -206,19 +210,36 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
             })
         };
         let mut group_parts: Vec<(MeshId, MeshData, MaterialId, Mat4)> = Vec::new();
-        for (e, pose, path, node) in &parts {
+        for (e, pose, frame, path, node, own_glb) in &parts {
             let m = models
                 .entry(path.clone())
                 .or_insert_with(|| showcase::UploadedModel::load(r, path));
             let Some(m) = m.as_ref() else { continue };
-            let (Some(draws), Some(gn)) = (m.draws.get(node), m.model.nodes.get(node)) else {
-                continue;
+            let names: Vec<&String> = if *own_glb {
+                m.model
+                    .nodes
+                    .keys()
+                    .filter(|n| !n.starts_with("COL_") && !n.starts_with("ANCHOR_"))
+                    .collect()
+            } else {
+                vec![node]
             };
-            let rel = iso_mat(pose).inverse() * gn.world;
-            for ((mesh, mat), (data, _)) in draws.iter().zip(&gn.primitives) {
-                let mat = finish_mat(r, *mat);
-                members.push((*e, rel, *mesh, mat));
-                group_parts.push((*mesh, data.clone(), mat, gn.world));
+            for name in names {
+                let (Some(draws), Some(gn)) = (m.draws.get(name), m.model.nodes.get(name)) else {
+                    continue;
+                };
+                let rel = iso_mat(frame).inverse() * gn.world;
+                // Vehicle space (the node's own pose for the vehicle's model).
+                let vs = if *own_glb {
+                    iso_mat(pose) * rel
+                } else {
+                    gn.world
+                };
+                for ((mesh, mat), (data, _)) in draws.iter().zip(&gn.primitives) {
+                    let mat = finish_mat(r, *mat);
+                    members.push((*e, rel, *mesh, mat));
+                    group_parts.push((*mesh, data.clone(), mat, vs));
+                }
             }
             app.world.entity_mut(*e).insert(GroupMember);
         }
@@ -310,6 +331,9 @@ pub struct Demo {
     focus: Option<Entity>,
     scenario: String,
     frame_ms: f64,
+    /// The camera's forward on the last drawn frame: where the player aims
+    /// the weapons (FATE-49).
+    aim: fate_core::Vec3,
     /// The terrain of `terrain.*` scenes.
     pub terrain: Option<terrain_view::TerrainView>,
     /// The game's terrain, in scenarios that run it (`test.dig.drive`).
@@ -506,6 +530,7 @@ impl Demo {
                 focus: None,
                 scenario: id.to_string(),
                 frame_ms: 16.7,
+                aim: fate_core::Vec3::NEG_Z,
                 terrain: None,
                 game_terrain: None,
                 late_material: None,
@@ -557,6 +582,7 @@ impl Demo {
                 focus: None,
                 scenario: id.to_string(),
                 frame_ms: 16.7,
+                aim: fate_core::Vec3::NEG_Z,
                 terrain: None,
                 game_terrain: None,
                 late_material: None,
@@ -786,6 +812,7 @@ impl Demo {
             focus: chase_scene.then_some(focus).flatten(),
             scenario: id.to_string(),
             frame_ms: 16.7,
+            aim: fate_core::Vec3::NEG_Z,
             terrain: None,
             game_terrain,
             late_material,
@@ -876,6 +903,7 @@ impl Demo {
             focus: None,
             scenario: id.to_string(),
             frame_ms: 16.7,
+            aim: fate_core::Vec3::NEG_Z,
             terrain: Some(view),
             game_terrain: None,
             late_material: None,
@@ -943,7 +971,9 @@ impl Demo {
     }
 
     /// Play mode: the input for the next ticks.
-    pub fn set_live_input(&mut self, f: InputFrame) {
+    pub fn set_live_input(&mut self, mut f: InputFrame) {
+        // The weapons aim where the camera looks (FATE-49).
+        (f.aim_yaw, f.aim_pitch) = fate_game::weapons::aim_angles(self.aim);
         if let Some(mut l) = self.app.world.get_resource_mut::<LiveInput>() {
             l.0 = f;
         }
@@ -2056,6 +2086,7 @@ impl Demo {
             cam.fov_y = s.fov_deg.to_radians();
         }
         self.feed_audio(&cam);
+        self.aim = (cam.target - cam.eye).normalize_or_zero();
 
         let mut f = r.begin_frame(&cam);
         let mut q = self.app.world.query_filtered::<(

@@ -36,8 +36,8 @@ pub use def::{
 };
 pub use model::{Model, ModelNode};
 pub use part::{
-    AnchorDef, JointKindDef, JointTemplate, MeshRef, PartDef, PartKind, PartStats, Prim, PrimShape,
-    Surface, SurfaceGrip, TireStats, TireVertical,
+    AnchorDef, ArmourKind, JointKindDef, JointTemplate, MeshRef, Obb, PartDef, PartKind, PartStats,
+    Prim, PrimShape, Surface, SurfaceGrip, TireStats, TireVertical, WeaponStats,
 };
 
 /// Errors from loading part data or assembling a vehicle.

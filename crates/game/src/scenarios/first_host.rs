@@ -139,6 +139,9 @@ pub fn build(app: &mut App, seed: u64) {
         camp: at,
         vehicle: def.start.vehicle.clone(),
     });
+    // Weapons (FATE-49): any weapon fitted at a weapon mount fires on the
+    // driver's Fire button and aims with the camera.
+    crate::weapons::install(app);
     mission::install(app, def, &anchors);
     crate::settlement::spawn_structures(&mut app.world);
     // LOD tiers (§20): vehicles far from the player drop to cheaper tiers.

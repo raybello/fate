@@ -49,6 +49,11 @@ bench_fleet30_p99_ms = 8.0
 # (one terrain chunk). Not scaled by the calibration.
 hollow24_tick_ms = 0.5
 nav_tile_ms = 2.0
+# Projectiles (spec 07a §10, FATE-49): the projectile step alone with 500
+# rounds in flight over 20 parked pickups, p99 over 600 ticks, the median of
+# five runs of `cargo run --release -p fate-game --example projectile_bench`,
+# on the reference runner.
+projectiles500_p99_ms = 0.3
 
 [world]
 # Median time to mesh one LOD 0 terrain chunk on one core (06b §6, FATE-27):

@@ -198,3 +198,6 @@
 | `trans.police_sedan` | Transmission | 70 | 1,360 | 69,500 | scrap_steel 20.0 kg, rubber 1.0 kg |
 | `trans.sedan` | Transmission | 50 | 1,120 | 57,500 | scrap_steel 14.2 kg, rubber 0.8 kg |
 | `trans.semi_tractor` | Transmission | 350 | 6,400 | 321,500 | scrap_steel 99.8 kg, rubber 5.2 kg |
+| `weapon.mg_light_balanced` | WeaponMount | 45 | 400 | 21,500 | scrap_steel 13.5 kg |
+| `weapon.mg_light_heavy` | WeaponMount | 58 | 400 | 21,500 | scrap_steel 17.4 kg |
+| `weapon.mg_light_rapid` | WeaponMount | 38 | 400 | 21,500 | scrap_steel 11.4 kg |

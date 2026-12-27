@@ -39,3 +39,17 @@ Common items carry **Stock tread** (`perk.tire.stock`).
 | 4 `trait_2` | Scrapper's tread | 40 | 40.0 % | traction +3 | salvage |
 | 4 `trait_2` | Cold weld | 20 | 20.0 % | durability ×1.1 | repair |
 
+### `weapon.mg_*`
+
+Common items carry **Stock receiver** (`perk.weapon.stock`).
+
+| Column | Perk | Weight | Chance in column | Modifiers | Tags |
+| --- | --- | --- | --- | --- | --- |
+| 1 `barrel` | Fluted Bore | 1 | 100.0 % | stability +10, range -5 | – |
+| 2 `feed` | Overpressure Rounds | 1 | 100.0 % | fire_rate ×0.8, damage ×1.3 | – |
+| 3 `trait_1` | Momentum Gunner | 50 | 50.0 % | – | hook |
+| 3 `trait_1` | Scrap Feeder | 50 | 50.0 % | – | hook |
+| 4 `trait_2` | Momentum Gunner | 50 | 50.0 % | – | hook |
+| 4 `trait_2` | Scrap Feeder | 50 | 50.0 % | – | hook |
+| 5 `origin` | Convoy-Born | 1 | 100.0 % | – | hook, origin |
+

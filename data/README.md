@@ -38,6 +38,8 @@ Files:
 - `lineages/`: one alien lineage per file, with its abilities' numbers; only Conduit is selectable in Phase 2 (FATE-51). See `docs/design/lineages.md`.
 - `economy.ron`: economy safety (FATE-48): the daily caps, the plausibility margin and yield table, the claim rate and the rate limit. See `docs/design/economy-safety.md`.
 - `meta.ron`: the meta-game store rules (FATE-42): the starter kit, the daily caps and solo yield table, crafting costs by rarity, tuning, dismantling, wrecks and the Exotic limits. See `docs/architecture/meta.md`.
+- `weapons/mg.ron`: weapon mount turn rates and pitch limits, the machine gun archetypes, the stats every machine gun shares (muzzle speed, magazine, heat, falloff, spread) and armour mitigation (FATE-49). See `docs/design/weapons.md`.
+- `perks/weapons.ron`: weapon perks by column, with their stat mods and conditional hooks (FATE-49).
 - `scavenging.ron`: scavenge hold time and range, pickup radius, the 5 t cap and the 600 kg/min yield guard (FATE-34).
 - Engine, gearbox, differential and power-cell stats live in their part files (FATE-24): `parts/engine_*.ron`, `trans_*.ron`, `diff_*.ron`, `battery_*.ron`. Per-surface grip lives in `parts/tire_*.ron`.
 
