@@ -1,0 +1,90 @@
+// The Hollow: corrupted drones, the first enemy (FATE-50, Plane spec 07a
+// section 11). Every number is tunable. Drones are kinematic bodies with a
+// simple collider; they never get full physics.
+(
+    version: 1,
+    kinds: [
+        (
+            id: "hollow.skitter",
+            name: "Skitter",
+            motion: Ground,
+            hp: 60.0,
+            speed_mps: 14.0,
+            accel_mps2: 20.0,
+            radius_m: 0.6,
+            mass_kg: 40.0,
+            // Melee: a hit every 1.5 s against a vehicle within reach.
+            attack: Melee(damage: 15.0, interval_s: 1.5, reach_m: 3.2),
+            flee_below_hp_frac: None,
+            loot: "enemy.hollow_drone",
+        ),
+        (
+            id: "hollow.wasp",
+            name: "Wasp",
+            motion: Air(hover_m: 6.0),
+            hp: 40.0,
+            speed_mps: 22.0,
+            accel_mps2: 30.0,
+            radius_m: 0.5,
+            mass_kg: 15.0,
+            // Beam: 6 damage per shot, 5 shots a second, out to 40 m.
+            attack: Beam(damage: 6.0, rate_hz: 5.0, range_m: 40.0),
+            flee_below_hp_frac: Some(0.2),
+            loot: "enemy.hollow_drone",
+        ),
+    ],
+    senses: (
+        // Alert: the player within this range with line of sight, or noise.
+        sight_m: 80.0,
+        // Gunfire within this range alerts a drone.
+        gunfire_m: 150.0,
+        // Back to the nest after losing the target for this long.
+        lose_target_s: 8.0,
+        // A chase gives up beyond this range from the target.
+        give_up_m: 120.0,
+        // From first sight to the chase: the drone's wind-up.
+        alert_s: 0.5,
+        // Each drone casts one line-of-sight ray this often; they take turns.
+        look_s: 0.1,
+        // Within this range a Skitter matches its target's velocity and
+        // closes at most this fast (14 km/h, under the ram threshold).
+        close_in_m: 12.0,
+        close_in_mps: 4.0,
+    ),
+    // A vehicle faster than this hitting a drone deals mass x delta-v / divisor.
+    // The ram counts once per contact: not again for `rearm_s`.
+    ram: (min_kmh: 30.0, divisor: 400.0, rearm_s: 0.5),
+    spawn: (
+        // At most this many active drones within `active_within_m` of a player.
+        max_active: 24,
+        active_within_m: 300.0,
+        // Never spawn closer than this to a player, or inside a camera frustum.
+        min_player_m: 60.0,
+        // A nest holds this many drones, and refills this long after it is cleared.
+        nest_min: 4,
+        nest_max: 10,
+        nest_respawn_s: 1200.0,
+        // Spawn points scatter within this radius of a nest or wave centre.
+        scatter_m: 12.0,
+        // A nest with no player within this range and no drone awake goes
+        // back to sleep: its drones despawn and it spawns whole next time.
+        sleep_beyond_m: 360.0,
+    ),
+    nav: (
+        // Skitters follow a flow field over a nav grid of these cells, one
+        // tile per terrain chunk.
+        cell_m: 2.0,
+        tile_cells: 16,
+        // A cell is walkable when its ground normal's up component is at
+        // least this (cos 40 degrees) and it steps at most `max_step_m` to
+        // a neighbour.
+        min_normal_y: 0.766,
+        max_step_m: 0.9,
+        // How far from its target a flow field is built, and how often it
+        // is rebuilt while the target moves.
+        reach_m: 96.0,
+        rebuild_s: 0.25,
+    ),
+    // Wasps steer by velocity obstacles: this many headings, this horizon.
+    avoid: (samples: 16, horizon_s: 1.5, separation_m: 2.0),
+)

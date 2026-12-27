@@ -18,6 +18,7 @@ file with a release build of `fate-sim-run` and diffs the hashes.
 | `cargo_brake` | `test.cargo.brake` | 1 | 1200 (FATE-32: four loose crates in the art pickup's bed welding, then sliding into the headboard under full braking from 60 km/h) |
 | `test_m1_autoplay` | `test.m1.autoplay` | 1 | 13200 (FATE-37, crane since FATE-125: Mission 1 "First Host" start to finish in the generated Dead Town: both cutscenes, scavenging, the field-toolkit craft and fit, 1.2 km through the ford with an origin shift, the mobile crane swinging the crate into the bed, delivery and the unlocks; complete at tick 11,784; LOD tiers on since §20, with no hash change: its only other vehicle, the crane, stays within 40 m) |
 | `pickup_crash` | `test.pickup.crash` | 1 | 1200 (FATE-31: the art pickup into a wall at 80 km/h with the damage model on; the hood and the left fender come off) |
+| `test_hollow_nest` | `test.hollow.nest` | 1 | 1500 (FATE-50: the art pickup drives through a Hollow nest at 60 km/h; it wakes, Skitters charge and are rammed, a Wasp holds off and fires its beam) |
 
 `play_pickup_drive.fateinputs.ron` is a client play-mode input log (FATE-38):
 `fate-client-native --scene smoke.pickup_art --play --autodrive 20

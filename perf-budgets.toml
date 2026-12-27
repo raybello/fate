@@ -42,6 +42,13 @@ cargo_overhead_pct = 10.0
 # step time, ms, from `fate-sim-run --scenario bench.fleet30 --ticks 600`,
 # the median of five runs, on the reference runner.
 bench_fleet30_p99_ms = 8.0
+# Hollow drones (07a §11, FATE-50), from
+# `cargo run --release -p fate-game --example hollow_bench`: the mean
+# step-time cost of 24 drones chasing a pickup (bench.hollow24 against the
+# same drive without them), and the median time to build one nav-grid tile
+# (one terrain chunk). Not scaled by the calibration.
+hollow24_tick_ms = 0.5
+nav_tile_ms = 2.0
 
 [world]
 # Median time to mesh one LOD 0 terrain chunk on one core (06b §6, FATE-27):

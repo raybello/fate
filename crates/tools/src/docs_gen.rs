@@ -947,6 +947,7 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     files.extend(crate::craft_gen::generate(root)?);
     files.extend(crate::abilities_gen::generate(root)?);
     files.extend(crate::settlement_gen::generate(root)?);
+    files.extend(crate::hollow_gen::generate(root)?);
     files.extend(crate::render_gen::generate(root)?);
     files.extend(crate::vfx_gen::generate(root)?);
     files.extend(crate::icons::generate(root)?);

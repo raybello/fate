@@ -160,6 +160,14 @@ fn forward_speed(world: &fate_sim::RapierWorld, entry: &VehicleEntry) -> f32 {
 #[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct DriverInput(pub usize);
 
+/// The engine is stalled (an EMP, FATE-51) until this tick: the throttle
+/// reads 0. Steering and brakes still work.
+#[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
+pub struct EngineStall {
+    /// First tick the engine runs again.
+    pub until_tick: u32,
+}
+
 /// Controller state carried between ticks.
 #[derive(Component, Copy, Clone, Debug, Default, PartialEq)]
 pub struct ControlState {
@@ -1326,17 +1334,23 @@ fn arm_jacking(
 }
 
 /// Copies each driven vehicle's player input into its [`VehicleController`].
+/// A vehicle with an [`EngineStall`] still running gets no throttle.
 pub fn read_driver_input(
     inputs: Option<Res<CurrentInputs>>,
-    mut q: Query<(&DriverInput, &mut VehicleController)>,
+    tick: Option<Res<fate_core::Tick>>,
+    mut q: Query<(&DriverInput, &mut VehicleController, Option<&EngineStall>)>,
 ) {
     let Some(inputs) = inputs else { return };
-    for (d, mut c) in &mut q {
+    let now = tick.map_or(0, |t| t.0);
+    for (d, mut c, stall) in &mut q {
         *c = inputs
             .0
             .get(d.0)
             .map(VehicleController::from_input)
             .unwrap_or_default();
+        if stall.is_some_and(|s| now < s.until_tick) {
+            c.throttle = 0.0;
+        }
     }
 }
 
