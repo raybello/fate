@@ -172,6 +172,10 @@ pub struct Metric {
     /// Whether a breach fails the job. A non-enforced breach only warns.
     #[serde(default = "enforced")]
     pub enforce: bool,
+    /// The value as measured, when `value` is normalised to the reference
+    /// runner (the sim step times).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw: Option<f64>,
 }
 
 fn enforced() -> bool {
@@ -218,6 +222,10 @@ pub struct PerfResult {
     pub scenario: String,
     /// Every metric checked.
     pub metrics: Vec<Metric>,
+    /// The runner-speed kernel on this runner and on the reference one, ms,
+    /// when calibrated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub calibration: Option<(f64, f64)>,
 }
 
 /// Extra measurements from outside the run report.
@@ -251,6 +259,9 @@ pub struct Extra {
     pub fleet30_p99_ms: Option<f64>,
     /// How many `bench.fleet30` runs `fleet30_p99_ms` is the median of.
     pub fleet30_runs: usize,
+    /// The runner-speed kernel's time on this runner, ms (`fate-tools
+    /// calibrate`).
+    pub calib_ms: Option<f64>,
 }
 
 /// Collects every metric that has both a measurement and a budget.
@@ -271,6 +282,7 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         value: report.p99_ms,
         budget: sim_budget,
         enforce: sim_enforce,
+        raw: None,
     }];
     let mut push =
         |id: &str, label: &str, unit: &str, value: Option<f64>, section: &str, k: &str| {
@@ -282,6 +294,7 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
                     value,
                     budget,
                     enforce,
+                    raw: None,
                 });
             }
         };
@@ -385,11 +398,28 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         "world",
         "spawn_region_s",
     );
+    // Runner speed (FATE-37): the step times scale by the reference
+    // runner's kernel time over this one's, so the budgets are checked as if
+    // on the reference runner. Ratios (the cargo overhead) need no scaling.
+    let calibration = match (extra.calib_ms, b.get("calibration", "reference_ms")) {
+        (Some(here), Some(reference)) if here > 0.0 => {
+            let k = reference / here;
+            for m in &mut metrics {
+                if m.id.starts_with("sim.") && m.id.ends_with("_p99_ms") {
+                    m.raw = Some(m.value);
+                    m.value *= k;
+                }
+            }
+            Some((here, reference))
+        }
+        _ => None,
+    };
     Ok(PerfResult {
         git_sha: report.git_sha.clone(),
         platform: report.platform.clone(),
         scenario: report.scenario.clone(),
         metrics,
+        calibration,
     })
 }
 
@@ -416,6 +446,13 @@ pub fn check(result: &PerfResult, b: &Budgets, baseline: Option<&PerfResult>) ->
             .take(12)
             .collect()),
     );
+    if let Some((here, reference)) = result.calibration {
+        let _ = writeln!(
+            table,
+            "\nRunner speed: the calibration kernel took {here:.1} ms against {reference:.1} ms on the reference runner, so the step times are scaled by {:.3} (raw values in brackets).\n",
+            reference / here
+        );
+    }
     let mut annotations = Vec::new();
     let mut failed = false;
     for m in &result.metrics {
@@ -456,12 +493,15 @@ pub fn check(result: &PerfResult, b: &Budgets, baseline: Option<&PerfResult>) ->
                 m.unit
             ));
         }
+        let value = match m.raw {
+            Some(raw) => format!("{:.3} {} (raw {:.3})", m.value, m.unit, raw),
+            None => format!("{:.3} {}", m.value, m.unit),
+        };
         let _ = writeln!(
             table,
-            "| {} | {:.3} {} | {} {} | {:.1}% | {} | {} |",
+            "| {} | {} | {} {} | {:.1}% | {} | {} |",
             m.label,
-            m.value,
-            m.unit,
+            value,
             m.budget,
             m.unit,
             m.pct_of_budget(),
@@ -492,6 +532,32 @@ mod tests {
             platform: "linux-x86_64".into(),
             runs: 1,
         }
+    }
+
+    #[test]
+    fn calibration_scales_the_step_times_and_keeps_the_raw_values() {
+        let b = Budgets::parse(
+            "[sim]\nbench_vehicles30_p99_ms = 8.0\nbench_fleet30_p99_ms = 8.0\ncargo_overhead_pct = 10.0\n[calibration]\nreference_ms = 100.0\n",
+        )
+        .unwrap();
+        // A runner 1.5 times slower than the reference.
+        let extra = Extra {
+            fleet30_p99_ms: Some(9.0),
+            fleet30_runs: 3,
+            cargo_overhead_pct: Some(5.0),
+            calib_ms: Some(150.0),
+            ..Default::default()
+        };
+        let r = collect(&report("bench.vehicles30", 6.0, 20.0), extra, &b).unwrap();
+        let get = |id: &str| r.metrics.iter().find(|m| m.id == id).unwrap();
+        let v = get("sim.bench_vehicles30_p99_ms");
+        assert!((v.value - 4.0).abs() < 1e-9 && v.raw == Some(6.0));
+        let f = get("sim.bench_fleet30_p99_ms");
+        assert!((f.value - 6.0).abs() < 1e-9 && f.raw == Some(9.0));
+        // A ratio is not scaled.
+        assert_eq!(get("sim.cargo_overhead_pct").raw, None);
+        assert_eq!(r.calibration, Some((150.0, 100.0)));
+        assert!(check(&r, &b, None).table.contains("scaled by 0.667"));
     }
 
     #[test]

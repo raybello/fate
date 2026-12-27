@@ -158,12 +158,29 @@ flowchart LR
     unenforced until FATE-101 (the Rapier optimisation) meets 8 ms. Turning
     enforcement off counts as raising a budget, so it needs Tiny's approval in
     the PR.
-- **Three runs, the median p99:** the perf job runs `bench.vehicles30` and
-  `bench.fleet30` three times each and checks the median p99 (`perf-check`
+- **Five runs, the median p99:** the perf job runs `bench.vehicles30` and
+  `bench.fleet30` five times each and checks the median p99 (`perf-check`
   takes several run reports, and `--fleet30-json` more than once). A shared
-  runner puts a tail spike in one run in a few, up to 38% over that run's
-  p50; the median drops it. The p99 still measures the hitches the budget is
-  for, which a p50 would not. The other runs cost about 15 s.
+  runner puts a tail spike in about one run in ten, up to 55% over that run's
+  p50; the median drops one or two. The p99 still measures the hitches the
+  budget is for, which a p50 would not. The extra runs cost about 20 s.
+- **Runner speed:** GitHub's ubuntu runners come in at least four CPU models,
+  and one commit's step time differs by 1.8 times between them. The perf job
+  times a fixed calibration (`fate-tools calibrate`: two kernels, a physics-like
+  spring system and a broadphase-like hash grid, their geometric mean, under
+  2 s) and scales the sim step times to the reference runner of
+  `[calibration] reference_ms`, where the budgets are defined:
+
+    $$
+    t_\text{normalised} = t_\text{measured}\,\frac{\texttt{reference\_ms}}{\texttt{calib\_ms}}
+    $$
+
+    *Worked example:* an AMD EPYC 9V45 runner reads the calibration at
+    38.6 ms against the reference 56.8 ms, so its fleet30 p99 of 4.13 ms counts
+    as $4.13 \times 56.8 / 38.6 = 6.08$ ms. The table shows the raw value
+    beside each normalised one. One commit on 10 runners: the median p99
+    spread fell from 20% to 5% (vehicles30) and from 18% to 10% (fleet30).
+    Ratios, such as the cargo overhead, are not scaled.
 - **Tolerance:** shared runners are noisy, so a metric fails only when it is
   more than 15% over budget (`[tolerance] fail_over_pct`). The wasm job's
   `wasm-size.sh` also enforces `wasm_gz_mb`, but with no tolerance, because
