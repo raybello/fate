@@ -454,7 +454,10 @@ impl RapierWorld {
     ///
     /// The force goes through the body's centre of mass (the wheel's centre),
     /// so taking it back off later leaves no torque behind as the body moves.
-    fn push_ray_springs(&mut self) -> Vec<(BodyHandle, Vec3)> {
+    ///
+    /// A spring with an `origin` off the body's (a chassis corner, §20) acts
+    /// there: the torque it adds is kept and taken back off exactly.
+    fn push_ray_springs(&mut self) -> Vec<(BodyHandle, Vec3, Vec3)> {
         let springs = std::mem::take(&mut self.t.ray_springs);
         let mut pushed = Vec::with_capacity(springs.len());
         self.t.ray_out.clear();
@@ -462,17 +465,32 @@ impl RapierWorld {
             let mut out = RaySpringOut::default();
             if self.body_exists(s.body) {
                 let b = self.body_state(s.body);
+                let at = b.pos + b.rot * s.origin;
                 if let Some(hit) = self
-                    .raycast(b.pos, s.dir, s.length, s.filter)
+                    .raycast(at, s.dir, s.length, s.filter)
                     .filter(|h| h.toi > 0.0)
                 {
                     let c = (s.length - hit.toi).min(s.max_compression);
-                    let v = -b.lin_vel.dot(hit.normal);
+                    let point_vel = if s.origin == Vec3::ZERO {
+                        b.lin_vel
+                    } else {
+                        b.lin_vel + b.ang_vel.cross(at - self.rb(s.body).center_of_mass())
+                    };
+                    let v = -point_vel.dot(hit.normal);
                     let f = (s.stiffness * c + s.damping * v).max(0.0);
                     if f > 0.0 {
                         let force = hit.normal * f;
-                        self.rb_mut(s.body).add_force(force, true);
-                        pushed.push((s.body, force));
+                        let torque = if s.origin == Vec3::ZERO {
+                            Vec3::ZERO
+                        } else {
+                            (at - self.rb(s.body).center_of_mass()).cross(force)
+                        };
+                        let rb = self.rb_mut(s.body);
+                        rb.add_force(force, true);
+                        if torque != Vec3::ZERO {
+                            rb.add_torque(torque, true);
+                        }
+                        pushed.push((s.body, force, torque));
                     }
                     out = RaySpringOut {
                         compression: c,
@@ -487,12 +505,66 @@ impl RapierWorld {
     }
 
     /// Takes the ray springs' forces back off after the substep.
-    fn pull_ray_springs(&mut self, pushed: &[(BodyHandle, Vec3)]) {
-        for &(b, f) in pushed {
+    fn pull_ray_springs(&mut self, pushed: &[(BodyHandle, Vec3, Vec3)]) {
+        for &(b, f, t) in pushed {
             if self.body_exists(b) {
-                self.rb_mut(b).add_force(-f, true);
+                let rb = self.rb_mut(b);
+                rb.add_force(-f, true);
+                if t != Vec3::ZERO {
+                    rb.add_torque(-t, true);
+                }
             }
         }
+    }
+
+    /// Adds ray springs after those [`PhysicsWorld::set_ray_springs`] set
+    /// this tick (§20: a low-tier chassis's corners); returns the index of
+    /// the first in [`PhysicsWorld::ray_spring_out`].
+    pub fn add_ray_springs(&mut self, springs: &[RaySpring]) -> usize {
+        let at = self.t.ray_springs.len();
+        self.t.ray_springs.extend_from_slice(springs);
+        at
+    }
+
+    /// A body's centre of mass, world space: where `BodyState::lin_vel` is
+    /// measured, so a point's velocity is `lin_vel + ang_vel × (p − com)`.
+    pub fn body_com(&self, b: BodyHandle) -> Vec3 {
+        self.rb(b).center_of_mass()
+    }
+
+    /// A dynamic body's mass and centre-of-mass overrides (body-local), as
+    /// [`Self::set_body_mass_com`] takes them back.
+    pub fn body_mass_com(&self, b: BodyHandle) -> (Option<f32>, Option<Vec3>) {
+        let s = self.body(b);
+        (s.mass, s.com)
+    }
+
+    /// Overrides a dynamic body's mass and its centre of mass (body-local;
+    /// `None` takes the colliders' own), keeping the shape of its inertia
+    /// (§20: a low-tier chassis carries the whole vehicle).
+    pub fn set_body_mass_com(&mut self, b: BodyHandle, mass: Option<f32>, com: Option<Vec3>) {
+        let slot = self.t.bodies[b.0 as usize]
+            .as_mut()
+            .unwrap_or_else(|| panic!("dead or unknown body {b:?}"));
+        slot.mass = mass;
+        slot.com = com;
+        if self.rb(b).is_dynamic() {
+            self.apply_mass(b);
+        }
+    }
+
+    /// Whether a body takes part in the simulation (§20 LOD tiers).
+    pub fn body_enabled(&self, b: BodyHandle) -> bool {
+        self.rb(b).is_enabled()
+    }
+
+    /// Takes a body out of the simulation, or puts it back (§20 LOD tiers).
+    /// A disabled body keeps its handle, its colliders and its state, but is
+    /// not integrated and touches nothing; [`PhysicsWorld::body_state`] and
+    /// [`PhysicsWorld::set_body_state`] still work, so readers of a vehicle's
+    /// part bodies need no special case.
+    pub fn set_body_enabled(&mut self, b: BodyHandle, enabled: bool) {
+        self.rb_mut(b).set_enabled(enabled);
     }
 
     /// The linear solver impulse of a breakable joint (see `check_breaks`).

@@ -1,0 +1,29 @@
+// LOD tiers in single player (spec Phase 1 §20). Source of truth for
+// docs/specs/lod-tiers.md: run `cargo run -p fate-tools -- docs-gen` after
+// editing.
+(
+    version: 1,
+    // Tier 0 is the vehicle the player is in. Every other vehicle is tier 1
+    // (the full simulation) within near_m of the player, tier 2 (one
+    // chassis body on ray wheels) out to chassis_m, and tier 3 (its pose
+    // only) beyond. Metres from the player's host body: the vehicle it
+    // drives, or the machine it possesses.
+    near_m: 150.0,
+    chassis_m: 600.0,
+    // A vehicle moves up a tier hysteresis_m inside a boundary and down a
+    // tier hysteresis_m outside it, so one parked on a boundary does not
+    // switch back and forth.
+    hysteresis_m: 10.0,
+    // Ticks a vehicle stays at a tier before it may move down again (1 s).
+    // Moving up is never delayed.
+    dwell_ticks: 60,
+    // The player's own vehicle stays at tier 1 or better while the player
+    // is within this of it (possessing the crane or a pump nearby).
+    home_keep_m: 150.0,
+    // A tier 3 vehicle moves up only once ground is found within this
+    // below its frame: far terrain colliders may not be built yet.
+    ground_probe_m: 6.0,
+    // Tier 2 wheels: each corner's ray starts this far above the wheel
+    // centre, m.
+    ray_lift_m: 0.3,
+)
