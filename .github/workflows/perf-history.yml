@@ -1,0 +1,44 @@
+# Temporary (FATE-37 perf noise): the last 10 main commits' bench.vehicles30
+# and bench.fleet30, three runs each, to compare the median-of-3 rule with
+# the single run. Removed before review.
+name: perf-history
+on:
+  push:
+    branches: [fate-37-perf-median]
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        sha:
+          - be74142e7292c599734a6d6b9556ab30951e8229
+          - 5d1f8719b0ca3c5b4188588431b4cc0039327b1e
+          - 034f9916d65f643d02cac81ba7aeebaa6c268646
+          - 33b20bf69e832f009208fb1982c90aa8200a4188
+          - e5e2635e549a5cc74e013044551c8bea2f002471
+          - de9c94a99b0e336c36f53f783110762d5858ae8c
+          - bb8f880298f03e3912092f0cf67bafb1de12cecd
+          - 902c14212852c4f2edd788e0e3f8490eb6ccf83c
+          - 14225f0db4b72219c07c5fa77e8ecf31e540ab11
+          - 24f3e926f08580af4b45f7a830f87a8f113cdd65
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: perf
+      - run: cargo build --release -p fate-tools --bin fate-sim-run
+      - run: |
+          mkdir out
+          for i in 1 2 3; do
+            target/release/fate-sim-run --scenario bench.vehicles30 --ticks 600 --report json > out/v30-$i.json
+            target/release/fate-sim-run --scenario bench.fleet30 --ticks 600 --report json > out/f30-$i.json
+          done
+          cat out/*.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perf-history-${{ matrix.sha }}
+          path: out/
+          retention-days: 7

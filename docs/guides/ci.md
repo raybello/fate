@@ -158,6 +158,12 @@ flowchart LR
     unenforced until FATE-101 (the Rapier optimisation) meets 8 ms. Turning
     enforcement off counts as raising a budget, so it needs Tiny's approval in
     the PR.
+- **Three runs, the median p99:** the perf job runs `bench.vehicles30` and
+  `bench.fleet30` three times each and checks the median p99 (`perf-check`
+  takes several run reports, and `--fleet30-json` more than once). A shared
+  runner puts a tail spike in one run in a few, up to 38% over that run's
+  p50; the median drops it. The p99 still measures the hitches the budget is
+  for, which a p50 would not. The other runs cost about 15 s.
 - **Tolerance:** shared runners are noisy, so a metric fails only when it is
   more than 15% over budget (`[tolerance] fail_over_pct`). The wasm job's
   `wasm-size.sh` also enforces `wasm_gz_mb`, but with no tolerance, because

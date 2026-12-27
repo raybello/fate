@@ -8,7 +8,7 @@
 //! fate-tools vfx-capture <id>... | --all   (needs a GPU; runs fate-client-native)
 //! fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]   (FATE-37)
 //! fate-tools mission-capture [--out <dir>]   (FATE-37; Mission 1 GIFs and stills)
-//! fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file.wasm>]
+//! fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file.wasm>]
 //!            [--docs-build-s <s>] [--baseline <perf-result.json>] [--out <perf-result.json>]
 //! ```
 
@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--fleet30-json <json>] [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--fleet30-json <json>]... [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -232,6 +232,7 @@ fn print_report(glb: &str, report: &asset_check::Report) -> bool {
 fn perf_check(args: Vec<String>) -> Result<ExitCode> {
     let mut pos = Vec::new();
     let mut extra = perf::Extra::default();
+    let mut fleet30 = Vec::new();
     let (mut baseline, mut out) = (None, None);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -260,8 +261,9 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
                 extra.cargo_overhead_pct = Some(json_f64(&path, "cargo_overhead_pct")?);
             }
             "--fleet30-json" => {
+                // Repeatable: the budget is checked on the median p99.
                 let path = val("--fleet30-json")?;
-                extra.fleet30_p99_ms = Some(json_f64(&path, "p99_ms")?);
+                fleet30.push(json_f64(&path, "p99_ms")?);
             }
             "--gen-json" => {
                 let path = val("--gen-json")?;
@@ -274,13 +276,26 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
             _ => pos.push(a),
         }
     }
-    let [report_path, budgets_path] = pos.as_slice() else {
+    // One or more run reports of the same scenario, then the budgets: the
+    // budget is checked on the median p99 of the runs.
+    let Some((budgets_path, report_paths)) = pos.split_last() else {
         bail!("{USAGE}");
     };
-    let report: perf::RunReport = serde_json::from_str(
-        &std::fs::read_to_string(report_path).with_context(|| format!("reading {report_path}"))?,
-    )
-    .with_context(|| format!("parsing {report_path}"))?;
+    if report_paths.is_empty() {
+        bail!("{USAGE}");
+    }
+    let mut runs = Vec::new();
+    for p in report_paths {
+        runs.push(
+            serde_json::from_str::<perf::RunReport>(
+                &std::fs::read_to_string(p).with_context(|| format!("reading {p}"))?,
+            )
+            .with_context(|| format!("parsing {p}"))?,
+        );
+    }
+    let report = perf::merge_runs(&runs)?;
+    extra.fleet30_p99_ms = perf::median(&fleet30);
+    extra.fleet30_runs = fleet30.len();
     let budgets = perf::Budgets::parse(
         &std::fs::read_to_string(budgets_path)
             .with_context(|| format!("reading {budgets_path}"))?,

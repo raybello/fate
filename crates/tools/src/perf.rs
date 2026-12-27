@@ -34,6 +34,62 @@ pub struct RunReport {
     /// `os-arch`.
     #[serde(default)]
     pub platform: String,
+    /// How many runs `p99_ms` is the median of (1 for one report).
+    #[serde(skip, default = "one")]
+    pub runs: usize,
+}
+
+fn one() -> usize {
+    1
+}
+
+/// The median of `xs` (the mean of the middle two for an even count).
+pub fn median(xs: &[f64]) -> Option<f64> {
+    if xs.is_empty() {
+        return None;
+    }
+    let mut v = xs.to_vec();
+    v.sort_by(f64::total_cmp);
+    let n = v.len();
+    Some(if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        0.5 * (v[n / 2 - 1] + v[n / 2])
+    })
+}
+
+/// Several runs of one scenario as one report: the median p99 and the
+/// largest RSS. Shared CI runners put a tail spike in one run in a few; the
+/// median of three drops it (FATE-37 perf noise).
+pub fn merge_runs(reports: &[RunReport]) -> Result<RunReport, PerfError> {
+    let first = reports
+        .first()
+        .ok_or_else(|| PerfError::Report("no run report".into()))?;
+    if let Some(r) = reports.iter().find(|r| r.scenario != first.scenario) {
+        return Err(PerfError::Report(format!(
+            "runs of different scenarios: {} and {}",
+            first.scenario, r.scenario
+        )));
+    }
+    let p99: Vec<f64> = reports.iter().map(|r| r.p99_ms).collect();
+    Ok(RunReport {
+        p99_ms: median(&p99).unwrap_or(first.p99_ms),
+        rss_mb: reports
+            .iter()
+            .filter_map(|r| r.rss_mb)
+            .fold(None, |m: Option<f64>, x| Some(m.map_or(x, |m| m.max(x)))),
+        runs: reports.len(),
+        ..first.clone()
+    })
+}
+
+/// " (median of N runs)" for more than one run.
+fn runs_note(n: usize) -> String {
+    if n > 1 {
+        format!(", median of {n} runs")
+    } else {
+        String::new()
+    }
 }
 
 /// Parsed budgets.
@@ -190,8 +246,11 @@ pub struct Extra {
     /// (`cargo run -p fate-game --example cargo_bench`).
     pub cargo_overhead_pct: Option<f64>,
     /// p99 step time of `bench.fleet30`, 30 mixed part-level vehicles, ms
-    /// (FATE-109; a second `fate-sim-run` report).
+    /// (FATE-109; a second `fate-sim-run` report): the median over
+    /// `fleet30_runs` runs.
     pub fleet30_p99_ms: Option<f64>,
+    /// How many `bench.fleet30` runs `fleet30_p99_ms` is the median of.
+    pub fleet30_runs: usize,
 }
 
 /// Collects every metric that has both a measurement and a budget.
@@ -202,7 +261,12 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
     })?;
     let mut metrics = vec![Metric {
         id: format!("sim.{key}"),
-        label: format!("{} p99 step ({} ticks)", report.scenario, report.ticks),
+        label: format!(
+            "{} p99 step ({} ticks{})",
+            report.scenario,
+            report.ticks,
+            runs_note(report.runs)
+        ),
         unit: "ms".into(),
         value: report.p99_ms,
         budget: sim_budget,
@@ -301,9 +365,13 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         "sim",
         "cargo_overhead_pct",
     );
+    let fleet30_label = format!(
+        "bench.fleet30 p99 step (30 mixed part-level vehicles, 600 ticks{})",
+        runs_note(extra.fleet30_runs)
+    );
     push(
         "sim.bench_fleet30_p99_ms",
-        "bench.fleet30 p99 step (30 mixed part-level vehicles, 600 ticks)",
+        &fleet30_label,
         "ms",
         extra.fleet30_p99_ms,
         "sim",
@@ -422,7 +490,27 @@ mod tests {
             rss_mb: Some(rss),
             git_sha: "abc".into(),
             platform: "linux-x86_64".into(),
+            runs: 1,
         }
+    }
+
+    #[test]
+    fn the_median_of_runs_drops_one_spike() {
+        assert_eq!(median(&[4.1, 6.9, 4.3]), Some(4.3));
+        assert_eq!(median(&[4.0, 5.0]), Some(4.5));
+        assert_eq!(median(&[]), None);
+        let runs = [
+            report("bench.fleet30", 4.9, 30.0),
+            report("bench.fleet30", 7.4, 31.0),
+            report("bench.fleet30", 5.1, 29.0),
+        ];
+        let m = merge_runs(&runs).unwrap();
+        assert_eq!((m.p99_ms, m.rss_mb, m.runs), (5.1, Some(31.0), 3));
+        let mixed = [
+            report("bench.fleet30", 4.9, 30.0),
+            report("smoke.drop", 1.0, 1.0),
+        ];
+        assert!(merge_runs(&mixed).is_err());
     }
 
     #[test]
