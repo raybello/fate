@@ -40,8 +40,8 @@ mod demo;
 use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo};
 
-mod garage_capture;
 mod audio_out;
+mod garage_capture;
 mod vfx_capture;
 
 // Package names of the internal crates this crate depends on, in
