@@ -536,6 +536,122 @@ fade at the box edges and draw the kind's procedural pattern, which changes
 the albedo, roughness and metallic. Dirt is a noisy splatter, scorch a ragged
 radial burn, and scratch thin streaks of bare metal.
 
+## Dents
+
+FATE-31 gives every damaged part a `DentMap`: 8 slots of a part-local
+centre and a depth, up to 0.08 m. The lit vertex shader pushes the panel in
+around each one, so a crash leaves visible dents with no mesh rebuild on the
+CPU.
+
+![The art pickup with dents set on the hood and the right fender, the camera circling](../assets/img/render/dents.gif)
+
+*`fate-client-native --dent-capture <dir>`: the parked art pickup; at 2 s,
+dents at FATE-31's deepest are set on the hood, the passenger door and the
+right fender.*
+
+![Without and with the dent pass, the same frame](../assets/img/render/dents-crop.jpg)
+
+*Left: `Demo::dents` off. Right: on. Full frames:
+[without](../assets/img/render/dents-off.jpg),
+[with](../assets/img/render/dents-on.jpg).*
+
+```mermaid
+flowchart LR
+    D[DentMap on a part<br/>8 × part-local centre, depth] --> S[snap each centre<br/>onto the part's surface]
+    S --> W[to world space<br/>with the part's pose]
+    W --> F["Frame::dents → tag<br/>(slot + 1)"]
+    F --> U[dent uniform<br/>group 2: header + 64 × 8]
+    T[tag in instance params.w] --> V
+    U --> V[lit vs_main:<br/>push, tilt, occlusion]
+    F --> T
+    M[part's dent mesh<br/>edges ≤ dent_edge_m] --> V
+```
+
+**Push.** A vertex at world position $\mathbf p$ with unit normal
+$\mathbf n$, near dents $i$ with centre $\mathbf c_i$ and depth $h_i$, moves
+to
+
+$$
+\mathbf p' = \mathbf p - \mathbf n\, s \sum_i h_i \bigl(1 - \operatorname{smoothstep}(0, R, \lVert \mathbf p - \mathbf c_i \rVert)\bigr),
+\qquad
+\operatorname{smoothstep}(0, R, d) = t^2 (3 - 2t),\ t = \operatorname{clamp}(d / R, 0, 1)
+$$
+
+where $R$ is `dent_radius_m` and $s$ scales the summed push down to at most
+`dent_max_m` where dents overlap.
+
+**Normal.** The push $P(\mathbf p)$ has the gradient
+$\nabla P = -\sum_i h_i \frac{6 t_i (1 - t_i)}{R} \frac{\mathbf p - \mathbf c_i}{\lVert \mathbf p - \mathbf c_i \rVert}$.
+The shaded normal leans along its part tangent to the surface, so a dent's
+walls face its centre and catch the light:
+
+$$
+\mathbf n' = \operatorname{normalize}\bigl(\mathbf n + s\,(\nabla P - \mathbf n (\nabla P \cdot \mathbf n))\bigr)
+$$
+
+**Occlusion.** A dent's floor sees less sky. The albedo is multiplied by
+$1 - k \min(sP / P_{\max}, 1)$, with $k$ = `dent_occlusion` and
+$P_{\max}$ = `dent_max_m`. On white paint under a high sun, the tilt alone
+changed the shading by at most 4 of 255 levels; the occlusion is what makes
+a dent read.
+
+!!! example "Worked example: one full-depth dent"
+    $h = 0.08$ m, $R = 0.25$ m, a vertex $d = 0.10$ m from the centre:
+
+    - $t = 0.10 / 0.25 = 0.4$, and $\operatorname{smoothstep} = 0.16 \times (3 - 0.8) = 0.352$;
+    - push $= 0.08 \times (1 - 0.352) = 0.0518$ m, so the vertex sinks 5.2 cm;
+    - slope $= 0.08 \times 6 \times 0.4 \times 0.6 / 0.25 = 0.461$, a normal tilted $\arctan 0.461 = 24.7°$ towards the centre;
+    - occlusion $= 0.5 \times 0.0518 / 0.12 = 0.216$, so the albedo is 21.6 % darker.
+
+    Two full-depth dents at the same point sum to 0.16 m; $s = 0.12 / 0.16 = 0.75$
+    brings the push back to `dent_max_m`.
+
+The profile and the settings, from `data/graphics.ron`:
+
+--8<-- "reference/generated/render-dents.md"
+
+**Dent meshes.** The shader can only move vertices, and a glb panel has few:
+the art pickup's hood has 36 vertices, so a dent half a metre across falls
+between them. `register_part_group` also builds each part a copy with no
+edge longer than `dent_edge_m` (`fate_render::dent::subdivide`). Whether an
+edge splits depends only on its two end positions, so the triangles on
+either side agree and the dented surface has no cracks; UV-seam duplicates
+sit at the same positions and move together. The copy draws only while its
+part is dented. Undented parts and the merged far mesh draw exactly as
+before, so no golden image or hash changes. Vehicles drawn from the same
+model share the copies (counted per source mesh, freed with the last group).
+For the art pickup, the hood goes from 42 to 2,820 triangles, and all 16
+parts from 3,219 to 56,813, uploaded once per model.
+
+**Contact points.** FATE-31 records a dent at the hit's contact point, which
+can lie off the panel (a hit spread from the underbody lands up to about a
+metre away). The demo moves each centre to the nearest point on the part's
+render-shape surface, recomputed only when the `DentMap` changes.
+
+**Cost.** In the capture, 3 dented parts draw 4,416 triangles instead of
+193, and every vertex of a dented part loops over its 8 slots. The frame
+took 1.3 to 3.2 ms at 1280 × 720 with and without dents, and the difference
+over five runs (−0.6 to +0.06 ms) is within run-to-run noise. The uniform is
+8.2 KB, written once per frame. Parts beyond the first 64 dented in a frame
+draw undented.
+
+??? warning "Differences from Plane (FATE-31 dent pass)"
+    - **Dent meshes:** the vertex shader needs vertices to push, so each part
+      also gets a subdivided copy (above). The task only asked for a vertex
+      pass.
+    - **Occlusion:** dents also darken the albedo (`dent_occlusion`). The
+      push and tilt alone were nearly invisible on light paint.
+    - **Contact points are snapped** onto the part's render-shape surface in
+      the client. A part whose hull wraps more than the panel (the doors,
+      which include the mirror) gets its dent on the hull, a few centimetres
+      off the skin, so the dent is shallower there. Projecting contacts onto
+      the panel belongs in FATE-31's damage code.
+    - **Only glb part groups dent.** Vehicles drawn from render shapes (boxes
+      and hulls with a handful of vertices) and the merged far mesh draw
+      without dents.
+    - **The docs media use hand-set dents** on a parked pickup. In the
+      80 km/h crash scenes the struck panels break off and fly out of frame.
+
 ## Particles
 
 `emit_particles` writes a burst into a ring pool, one pool per blend mode
@@ -683,9 +799,10 @@ start to the last pass's end.
     - decal sets replace the oldest, stale ids do nothing, the inverse maps the box to the unit cube, and shrinking keeps the newest;
     - merged LOD meshes group by texture, and the merged mesh is used only far away and when the vehicle is whole;
     - terrain layers tile seamlessly and average to the material colour, mip chains end at 1 texel, and sRGB round-trips;
-    - the pickup glb loads with its textures and without its hulls.
+    - the pickup glb loads with its textures and without its hulls;
+    - dent meshes keep every edge under the limit, keep the surface's area and facing, split shared edges the same way (no cracks) and respect the triangle cap.
 - `fate-core`: `data/graphics.ron` and `data/lighting.ron` parse, presets get more expensive from Low to High, unknown fields are rejected, and the sun direction follows azimuth and elevation.
-- `fate-tools`: docs-gen renders a column per preset and the lighting table.
+- `fate-tools`: docs-gen renders a column per preset, the lighting table and the dent profile.
 - The GPU path is checked by the screenshots and the capture above.
 
 ## Debug overlay

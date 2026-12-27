@@ -110,7 +110,64 @@ pub fn render_graphics(t: &GraphicsTable) -> Vec<GeneratedFile> {
             path: format!("{GENERATED_DIR}/render-cascades-chart.md"),
             contents: chart,
         },
+        render_dents(t),
     ]
+}
+
+/// The panel dent settings (FATE-31) and the profile of one dent at
+/// FATE-31's deepest (0.08 m) and at half that.
+fn render_dents(t: &GraphicsTable) -> GeneratedFile {
+    let mut s = String::from(BANNER);
+    s.push_str(
+        "<!-- Source: data/graphics.ron -->\n\n| Setting | Value | Meaning |\n|---|---|---|\n",
+    );
+    let _ = writeln!(
+        s,
+        "| `dent_radius_m` | {} m | distance from a dent's centre at which the push reaches 0 |",
+        t.dent_radius_m
+    );
+    let _ = writeln!(
+        s,
+        "| `dent_max_m` | {} m | the deepest push where dents overlap |",
+        t.dent_max_m
+    );
+    let _ = writeln!(
+        s,
+        "| `dent_occlusion` | {} | how much a push of `dent_max_m` darkens the surface |",
+        t.dent_occlusion
+    );
+    let _ = writeln!(
+        s,
+        "| `dent_edge_m` | {} m | the longest edge in a part's dent mesh |",
+        t.dent_edge_m
+    );
+    let _ = writeln!(
+        s,
+        "| `dent_mesh_max_tris` | {} | the most triangles in one part's dent mesh |",
+        t.dent_mesh_max_tris
+    );
+    let mut values = Vec::new();
+    for depth in [0.08_f32, 0.04] {
+        for k in 0..=24 {
+            let d = t.dent_radius_m * 1.2 * k as f32 / 24.0;
+            let x = (d / t.dent_radius_m).clamp(0.0, 1.0);
+            let push = depth * (1.0 - x * x * (3.0 - 2.0 * x));
+            values.push(format!(
+                r#"{{"d":{d:.3},"push_cm":{:.2},"dent":"depth {} cm"}}"#,
+                -push * 100.0,
+                depth * 100.0
+            ));
+        }
+    }
+    let _ = write!(
+        s,
+        "\n```vegalite\n{{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n  \"description\": \"Panel surface across one dent\",\n  \"width\": \"container\",\n  \"height\": 160,\n  \"data\": {{\"values\": [{}]}},\n  \"mark\": {{\"type\": \"line\", \"strokeWidth\": 2}},\n  \"encoding\": {{\n    \"x\": {{\"field\": \"d\", \"type\": \"quantitative\", \"title\": \"distance from the dent's centre (m)\"}},\n    \"y\": {{\"field\": \"push_cm\", \"type\": \"quantitative\", \"title\": \"surface offset (cm)\"}},\n    \"color\": {{\"field\": \"dent\", \"type\": \"nominal\", \"title\": null}}\n  }}\n}}\n```\n",
+        values.join(",")
+    );
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/render-dents.md"),
+        contents: s,
+    }
 }
 
 /// Renders the lighting preset table.
@@ -171,5 +228,8 @@ mod tests {
         );
         let l = render_lighting(LightingTable::builtin());
         assert!(l.contents.contains("`dusk`"));
+        // The dent profile starts at the full depth and reaches 0 by the radius.
+        assert!(files[2].contents.contains(r#"{"d":0.000,"push_cm":-8.00"#));
+        assert!(files[2].contents.contains("| `dent_radius_m` |"));
     }
 }

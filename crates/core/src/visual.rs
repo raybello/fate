@@ -101,6 +101,19 @@ pub struct GraphicsTable {
     pub bloom_knee: f32,
     /// Strength of the glow added back.
     pub bloom_intensity: f32,
+    /// Panel dents (FATE-31 DentMap): how far from a dent's centre the
+    /// vertex shader still pushes the surface in, m.
+    pub dent_radius_m: f32,
+    /// Most a surface is pushed in where dents overlap, m.
+    pub dent_max_m: f32,
+    /// How much a dent at `dent_max_m` darkens the surface (0..1): the floor
+    /// of a dent sees less sky.
+    pub dent_occlusion: f32,
+    /// Longest triangle edge in a part's dent mesh, m: vehicle panels are
+    /// split down to this so the shader has vertices to push.
+    pub dent_edge_m: f32,
+    /// Most triangles a part's dent mesh may grow to.
+    pub dent_mesh_max_tris: usize,
 }
 
 /// `data/graphics.ron`, compiled in.

@@ -169,10 +169,23 @@ impl Renderer {
             t.begin_frame();
         }
 
+        // Panel dents (FATE-31): the header, then this frame's slots.
+        {
+            let mut d: Vec<[f32; 4]> = Vec::with_capacity(1 + f.dents.len() * crate::DENT_SLOTS);
+            d.push([
+                table.dent_radius_m,
+                table.dent_max_m,
+                table.dent_occlusion,
+                0.0,
+            ]);
+            d.extend(f.dents.iter().flatten().copied());
+            self.queue
+                .write_buffer(&self.dent_buf, 0, bytemuck::cast_slice(&d));
+        }
         // Expand part groups into draws (per part when near, merged when far).
         let mut draws: Vec<(MeshId, u32, bool, InstanceRaw)> = Vec::with_capacity(f.draws.len());
         let mut merged_groups = 0;
-        for (gid, root, parts) in &f.groups {
+        for (gid, root, parts, tags) in &f.groups {
             let Some(g) = self.groups.get(gid.0 as usize) else {
                 continue;
             };
@@ -198,9 +211,16 @@ impl Renderer {
                     ));
                 }
             } else {
-                for ((mesh, mat), t) in g.parts.iter().zip(parts) {
-                    let (tex, raw) = f.instance(*mat, *t);
-                    draws.push((*mesh, tex, false, raw));
+                for (k, ((mesh, mat), t)) in g.parts.iter().zip(parts).enumerate() {
+                    let (tex, mut raw) = f.instance(*mat, *t);
+                    let tag = tags.get(k).copied().unwrap_or(0.0);
+                    raw.params[3] = tag;
+                    // A dented part draws its denser copy.
+                    let mesh = match g.dense.get(k) {
+                        Some(d) if tag > 0.0 => *d,
+                        _ => *mesh,
+                    };
+                    draws.push((mesh, tex, false, raw));
                 }
             }
         }
@@ -447,6 +467,7 @@ impl Renderer {
                     } else {
                         &self.pipes.lit
                     });
+                    pass.set_bind_group(2, &self.dent_bind, &[]);
                     current = None;
                 }
                 if current.map(|c| c.1) != Some(bt.tex) {

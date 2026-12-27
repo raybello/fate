@@ -25,6 +25,7 @@ pub mod camera;
 pub mod cascades;
 pub mod culling;
 pub mod decals;
+pub mod dent;
 pub mod glb;
 mod gpu;
 pub mod lod;
@@ -301,6 +302,11 @@ impl RenderStats {
     }
 }
 
+/// Dents per part, as in FATE-31's `DentMap`.
+pub const DENT_SLOTS: usize = 8;
+/// Most dented parts drawn per frame (the dent uniform holds this many).
+pub const MAX_DENTED_PARTS: usize = 64;
+
 /// Per-instance data for lit meshes: model matrix columns, albedo, material
 /// parameters and emission (7 × vec4).
 #[repr(C)]
@@ -308,7 +314,7 @@ impl RenderStats {
 struct InstanceRaw {
     model: [[f32; 4]; 4],
     albedo: [f32; 4],
-    /// roughness, metallic, checker, unused.
+    /// roughness, metallic, checker, dent tag (slot + 1; 0 = none).
     params: [f32; 4],
     emissive: [f32; 4],
 }
@@ -337,7 +343,11 @@ pub struct Frame {
     /// (mesh, texture slot, instance).
     draws: Vec<(MeshId, u32, InstanceRaw)>,
     terrain: Vec<(MeshId, TerrainInstanceRaw)>,
-    groups: Vec<(PartGroupId, Mat4, Vec<Mat4>)>,
+    /// Per part group: root, part transforms, and each part's dent slot + 1
+    /// (0 = none; may be shorter than the parts).
+    groups: Vec<(PartGroupId, Mat4, Vec<Mat4>, Vec<f32>)>,
+    /// Dent slots for this frame: each 8 dents of world position and depth.
+    dents: Vec<[[f32; 4]; DENT_SLOTS]>,
     rects: Vec<RectRaw>,
     materials: Vec<MaterialDesc>,
     post: Vec<(PostEffectId, [f32; 8])>,
@@ -353,6 +363,7 @@ impl Frame {
             draws: Vec::new(),
             terrain: Vec::new(),
             groups: Vec::new(),
+            dents: Vec::new(),
             rects: Vec::new(),
             materials,
             post: Vec::new(),
@@ -418,7 +429,43 @@ impl Frame {
     /// [`Renderer::register_part_group`]; missing parts (broken off) may be
     /// left out by passing fewer, which disables the merged mesh.
     pub fn draw_parts(&mut self, group: PartGroupId, root: Mat4, parts: &[Mat4]) {
-        self.groups.push((group, root, parts.to_vec()));
+        self.groups.push((group, root, parts.to_vec(), Vec::new()));
+    }
+
+    /// Registers a part's dents for this frame (FATE-31): world-space centres
+    /// and depths, at most [`DENT_SLOTS`]. Returns the dent tag to pass to
+    /// [`Self::draw_parts_dented`] or [`Self::draw_dented`], or 0 (none) when
+    /// the frame already holds [`MAX_DENTED_PARTS`] dented parts.
+    pub fn dents(&mut self, dents: &[(Vec3, f32)]) -> f32 {
+        if self.dents.len() >= MAX_DENTED_PARTS || dents.is_empty() {
+            return 0.0;
+        }
+        let mut slot = [[0.0; 4]; DENT_SLOTS];
+        for (s, (p, d)) in slot.iter_mut().zip(dents) {
+            *s = [p.x, p.y, p.z, *d];
+        }
+        self.dents.push(slot);
+        self.dents.len() as f32
+    }
+
+    /// [`Self::draw_parts`] with each part's dent tag from [`Self::dents`]
+    /// (0 = undented). The merged far mesh draws without dents.
+    pub fn draw_parts_dented(
+        &mut self,
+        group: PartGroupId,
+        root: Mat4,
+        parts: &[Mat4],
+        tags: &[f32],
+    ) {
+        self.groups
+            .push((group, root, parts.to_vec(), tags.to_vec()));
+    }
+
+    /// [`Self::draw`] with a dent tag from [`Self::dents`].
+    pub fn draw_dented(&mut self, mesh: MeshId, material: MaterialId, transform: Mat4, tag: f32) {
+        let (tex, mut i) = self.instance(material, transform);
+        i.params[3] = tag;
+        self.draws.push((mesh, tex, i));
     }
 
     /// Runs a registered post-process effect this frame with 8 parameters.

@@ -1,0 +1,228 @@
+//! `--dent-capture <dir>` (FATE-31 follow-up): renders the panel dents
+//! headless and writes the docs media:
+//!
+//! - `<dir>/dents.gif`: the parked art pickup (`smoke.pickup_art`) with the
+//!   camera circling it; at 2 s, dents are set by hand on the hood, the
+//!   driver's door and the left fender (FATE-31's `DentMap`, at its deepest
+//!   0.08 m, on the panels' own surface points), and the panels sink in;
+//!   640 × 360 at 12 fps, rendered at 1280 × 720 and halved;
+//! - `<dir>/dents-off.png` and `<dir>/dents-on.png`: the same moment and
+//!   angle, without and with the dent pass;
+//! - `<dir>/dents.json`: the GPU cost of the dented frame against the same
+//!   frame without dents.
+//!
+//! Every frame advances a fixed step, so captures repeat.
+
+use std::path::Path;
+
+use anyhow::{Context, Result};
+use fate_render::{Image, RenderConfig, Renderer};
+
+use crate::demo::Demo;
+
+const W: u32 = 1280;
+const H: u32 = 720;
+const FPS: u32 = 12;
+const SCENE: &str = "smoke.pickup_art";
+
+/// Halves an RGBA image with a 2 × 2 box filter.
+fn halve(img: &Image) -> Vec<u8> {
+    let (w, h) = (img.width / 2, img.height / 2);
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            for c in 0..4 {
+                let at = |dx: u32, dy: u32| {
+                    u32::from(img.rgba[(((y * 2 + dy) * img.width + x * 2 + dx) * 4 + c) as usize])
+                };
+                out[((y * w + x) * 4 + c) as usize] =
+                    ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8;
+            }
+        }
+    }
+    out
+}
+
+/// Median GPU-drained time of `reps` renders of the current frame, ms.
+fn frame_ms(r: &mut Renderer, d: &mut Demo, reps: u32) -> f64 {
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        r.wait_idle();
+        let t0 = std::time::Instant::now();
+        for _ in 0..reps {
+            let f = d.frame(r, 0.0, "");
+            r.render_offscreen(f);
+        }
+        r.wait_idle();
+        runs.push(t0.elapsed().as_secs_f64() * 1e3 / f64::from(reps));
+    }
+    runs.sort_by(f64::total_cmp);
+    runs[0]
+}
+
+/// The part entity drawn by glb node `node` on the first vehicle, and its
+/// body-local render-shape vertices.
+fn panel(d: &Demo, node: &str) -> Option<(bevy_ecs::entity::Entity, Vec<fate_core::Vec3>)> {
+    let vs = d.app.world.get_resource::<fate_game::vehicle::Vehicles>()?;
+    let v = vs.0.first()?;
+    let i = v
+        .assembly
+        .parts
+        .iter()
+        .position(|p| p.visual.as_ref().is_some_and(|(_, n)| n == node))?;
+    let mut verts = Vec::new();
+    for (shape, iso) in &v.assembly.parts[i].render_shapes {
+        if let fate_sim::Shape::TriMesh { verts: vs, .. } | fate_sim::Shape::ConvexHull(vs) = shape
+        {
+            verts.extend(vs.iter().map(|p| iso.rot * *p + iso.pos));
+        }
+    }
+    Some((v.parts[i], verts))
+}
+
+/// Dents on `node`: each at the panel's centre shifted by its offset,
+/// moved out along the axis `out` to the face of the panel's bounds (the
+/// demo then snaps it onto the panel's surface).
+fn dent_panel(d: &mut Demo, node: &str, out: fate_core::Vec3, at: &[(fate_core::Vec3, f32)]) {
+    let Some((e, verts)) = panel(d, node) else {
+        return;
+    };
+    if verts.is_empty() {
+        return;
+    }
+    let (lo, hi) = verts.iter().fold(
+        (
+            fate_core::Vec3::splat(f32::MAX),
+            fate_core::Vec3::splat(f32::MIN),
+        ),
+        |(lo, hi), v| (lo.min(*v), hi.max(*v)),
+    );
+    let centre = (lo + hi) * 0.5;
+    let mut map = fate_game::damage::DentMap::default();
+    for (offset, depth) in at {
+        let face = if out.max_element() > 0.0 { hi } else { lo };
+        let along = out.abs();
+        let p = (centre + *offset) * (fate_core::Vec3::ONE - along) + face * along;
+        map.push(fate_game::damage::Dent {
+            pos: p,
+            depth: *depth,
+        });
+    }
+    d.app.world.entity_mut(e).insert(map);
+}
+
+/// The turntable yaw that looks at the vehicle's front.
+fn front_yaw(d: &mut Demo) -> f32 {
+    let root = d
+        .app
+        .world
+        .get_resource::<fate_game::vehicle::Vehicles>()
+        .and_then(|v| v.0.first().map(|e| e.parts[0]));
+    root.and_then(|e| d.app.world.get::<fate_core::Transform>(e))
+        .map_or(0.0, |t| {
+            let fwd = t.rot * fate_core::Vec3::NEG_Z;
+            fwd.x.atan2(fwd.z)
+        })
+}
+
+/// Captures the dents into `out`.
+pub fn run(out: &Path) -> Result<()> {
+    use fate_core::Vec3;
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(W, H);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::new(&mut r, SCENE, 1).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    // Let the pickup settle on its springs.
+    for _ in 0..90 {
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        r.render_offscreen(f);
+    }
+    d.set_turntable(true);
+    let front = front_yaw(&mut d);
+    if let Some(t) = d.turntable.as_mut() {
+        t.yaw = front - 0.9;
+        t.pitch = 0.4;
+        t.distance = 4.8;
+        t.idle_s = 0.0;
+    }
+    let dent = |d: &mut Demo| {
+        // Vehicle space: +Y up, −Z forward, −X left. Full-depth dents
+        // (FATE-31's deepest, 0.08 m) on the hood, the passenger door and
+        // the right fender, the side the camera sees.
+        let m = 0.08;
+        dent_panel(
+            d,
+            "panel_hood",
+            Vec3::Y,
+            &[
+                (Vec3::new(0.25, 0.0, 0.1), m),
+                (Vec3::new(-0.35, 0.0, -0.25), m * 0.7),
+            ],
+        );
+        dent_panel(
+            d,
+            "panel_door_r",
+            Vec3::X,
+            &[
+                (Vec3::new(0.0, 0.05, 0.15), m),
+                (Vec3::new(0.0, -0.2, -0.3), m * 0.6),
+            ],
+        );
+        dent_panel(
+            d,
+            "panel_fender_fr",
+            Vec3::X,
+            &[(Vec3::new(0.0, 0.0, 0.0), m * 0.8)],
+        );
+    };
+
+    let file = std::fs::File::create(out.join("dents.gif"))?;
+    let mut enc = gif::Encoder::new(
+        std::io::BufWriter::new(file),
+        (W / 2) as u16,
+        (H / 2) as u16,
+        &[],
+    )?;
+    enc.set_repeat(gif::Repeat::Infinite)?;
+    // 6 s at 12 fps, the camera circling; the dents arrive at 2 s.
+    let dt = 1.0 / f64::from(FPS);
+    for k in 0..FPS * 6 {
+        if k == FPS * 2 {
+            dent(&mut d);
+        }
+        d.turn(0.3 * dt as f32, 0.0);
+        let f = d.frame(&mut r, dt, "");
+        let img = r.capture(f);
+        let mut px = halve(&img);
+        let mut frame = gif::Frame::from_rgba_speed((W / 2) as u16, (H / 2) as u16, &mut px, 10);
+        frame.delay = (100 / FPS) as u16;
+        enc.write_frame(&frame)?;
+    }
+    drop(enc);
+
+    // Three-quarter front left, without and with the dent pass.
+    if let Some(t) = d.turntable.as_mut() {
+        t.yaw = front - 0.75;
+        t.pitch = 0.4;
+        t.distance = 4.6;
+        t.idle_s = 0.0;
+    }
+    d.dents = false;
+    let f = d.frame(&mut r, 0.0, "");
+    crate::save_png(&out.join("dents-off.png"), &r.capture(f))?;
+    let off_ms = frame_ms(&mut r, &mut d, 40);
+    d.dents = true;
+    let f = d.frame(&mut r, 0.0, "");
+    crate::save_png(&out.join("dents-on.png"), &r.capture(f))?;
+    let on_ms = frame_ms(&mut r, &mut d, 40);
+    let json = format!(
+        "{{\n  \"scene\": \"{SCENE}\",\n  \"size\": [{W}, {H}],\n  \"dented_parts\": 3,\n  \"frame_ms_without\": {off_ms:.3},\n  \"frame_ms_with\": {on_ms:.3},\n  \"cost_ms\": {:.3}\n}}\n",
+        on_ms - off_ms
+    );
+    std::fs::write(out.join("dents.json"), &json)?;
+    print!("{json}");
+    println!("wrote {}", out.join("dents.gif").display());
+    Ok(())
+}

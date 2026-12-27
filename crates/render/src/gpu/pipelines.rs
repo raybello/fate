@@ -49,6 +49,8 @@ pub(super) struct Layouts {
     pub terrain: wgpu::BindGroupLayout,
     pub light: wgpu::BindGroupLayout,
     pub fullscreen: wgpu::BindGroupLayout,
+    /// Panel dents for the lit vertex shader (FATE-31).
+    pub dents: wgpu::BindGroupLayout,
 }
 
 fn uniform(binding: u32, vis: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -131,6 +133,7 @@ impl Layouts {
                 ],
             ),
             light: make("light", &[uniform(0, wgpu::ShaderStages::VERTEX)]),
+            dents: make("dents", &[uniform(0, wgpu::ShaderStages::VERTEX)]),
             fullscreen: make(
                 "fullscreen",
                 &[
@@ -283,7 +286,7 @@ impl Pipelines {
             })
         };
         let scene_l = pl("scene", &[&l.scene]);
-        let lit_l = pl("lit", &[&l.scene, &l.material]);
+        let lit_l = pl("lit", &[&l.scene, &l.material, &l.dents]);
         let terrain_l = pl("terrain", &[&l.scene, &l.terrain]);
         let light_l = pl("shadow", &[&l.light]);
         let full_l = pl("fullscreen", &[&l.fullscreen]);

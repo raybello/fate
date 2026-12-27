@@ -46,6 +46,7 @@ use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo};
 
 mod audio_out;
+mod dent_capture;
 mod garage_capture;
 mod mission_capture;
 mod vfx_capture;
@@ -146,6 +147,10 @@ struct Args {
     /// then exit (FATE-111).
     #[arg(long, value_name = "DIR")]
     garage_capture: Option<PathBuf>,
+    /// Capture the panel-dent GIF, stills and cost headless into this
+    /// folder, then exit (FATE-31 follow-up).
+    #[arg(long, value_name = "DIR")]
+    dent_capture: Option<PathBuf>,
     /// Output folder for `--vfx-capture`.
     #[arg(long, default_value = "docs/assets/vfx")]
     out: PathBuf,
@@ -959,6 +964,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.garage_capture {
         return garage_capture::run(dir);
+    }
+    if let Some(dir) = &args.dent_capture {
+        return dent_capture::run(dir);
     }
     if let Some(id) = &args.vfx_capture {
         return vfx_capture::run(id, &args.out);

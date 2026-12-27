@@ -29,4 +29,17 @@
     bloom_threshold: 1.0,
     bloom_knee: 0.5,
     bloom_intensity: 0.35,
+    // Panel dents (FATE-31): each dent pushes the panel in along its normal by
+    // the dent's depth at the centre, easing to nothing at `dent_radius_m`
+    // (smoothstep); overlapping dents add up to at most `dent_max_m`.
+    dent_radius_m: 0.25,
+    dent_max_m: 0.12,
+    // The floor of a dent sees less sky: a dent `dent_max_m` deep darkens
+    // the surface by this fraction, a shallower one in proportion.
+    dent_occlusion: 0.5,
+    // The shader can only move vertices, so each vehicle part also gets a
+    // copy with no edge longer than `dent_edge_m` (at most
+    // `dent_mesh_max_tris` triangles), drawn only while the part is dented.
+    dent_edge_m: 0.08,
+    dent_mesh_max_tris: 24000,
 )
