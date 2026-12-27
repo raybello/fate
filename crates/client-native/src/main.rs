@@ -185,7 +185,8 @@ struct Args {
     #[arg(long, value_name = "FILE")]
     record_inputs: Option<PathBuf>,
     /// Put items in the inventory: `<part>:<rarity>:<count>`, repeatable
-    /// (`--give tire.mud:Rare:4`); for the garage screen's captures.
+    /// (`--give tire.mud:Rare:4`), or a material in grams
+    /// (`--give mat.glass::3000`); for the garage screen's captures.
     #[arg(long, value_name = "ITEM")]
     give: Vec<String>,
     /// Allow part swaps away from a workbench (the field toolkit).

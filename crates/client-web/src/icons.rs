@@ -101,8 +101,52 @@ pub const ALL: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/material/rubber.png"),
     ),
     (
+        "material.copper_wire",
+        include_bytes!("../../../assets/icons/material/copper_wire.png"),
+    ),
+    (
+        "material.glass",
+        include_bytes!("../../../assets/icons/material/glass.png"),
+    ),
+    (
+        "material.dirt",
+        include_bytes!("../../../assets/icons/material/dirt.png"),
+    ),
+    (
+        "material.rock",
+        include_bytes!("../../../assets/icons/material/rock.png"),
+    ),
+    (
+        "material.sand",
+        include_bytes!("../../../assets/icons/material/sand.png"),
+    ),
+    (
         "material.ore_iron",
         include_bytes!("../../../assets/icons/material/ore_iron.png"),
+    ),
+    (
+        "material.ore_copper",
+        include_bytes!("../../../assets/icons/material/ore_copper.png"),
+    ),
+    (
+        "material.ore_bauxite",
+        include_bytes!("../../../assets/icons/material/ore_bauxite.png"),
+    ),
+    (
+        "material.silica_sand",
+        include_bytes!("../../../assets/icons/material/silica_sand.png"),
+    ),
+    (
+        "material.lithium_brine",
+        include_bytes!("../../../assets/icons/material/lithium_brine.png"),
+    ),
+    (
+        "material.rare_earth",
+        include_bytes!("../../../assets/icons/material/rare_earth.png"),
+    ),
+    (
+        "hud.objective",
+        include_bytes!("../../../assets/icons/hud/objective.png"),
     ),
     (
         "hud.waypoint",
@@ -111,6 +155,14 @@ pub const ALL: &[(&str, &[u8])] = &[
     (
         "hud.possess_target",
         include_bytes!("../../../assets/icons/hud/possess_target.png"),
+    ),
+    (
+        "hud.scavenge",
+        include_bytes!("../../../assets/icons/hud/scavenge.png"),
+    ),
+    (
+        "hud.charge",
+        include_bytes!("../../../assets/icons/hud/charge.png"),
     ),
     (
         "hud.warning",

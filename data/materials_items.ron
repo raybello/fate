@@ -5,27 +5,28 @@
 //
 // - unit_g: grams in one unit. Loot tables count units; the inventory stores grams.
 // - from_voxel: the voxel material (data/materials.ron yields) mining turns into this item.
-// - icon: the HUD icon (art arrives with the UI work).
+// - icon: the icon id in data/icons.ron (`material.<name>`); a material without
+//   art shows the placeholder glyph.
 (
     version: 1,
     materials: [
-        (id: "mat.scrap_steel",   name: "Scrap steel",   tier: Common, unit_g: 1000, from_voxel: None,               icon: "ui/icons/mat_scrap_steel.png"),
-        (id: "mat.rubber",        name: "Rubber",        tier: Common, unit_g: 1000, from_voxel: None,               icon: "ui/icons/mat_rubber.png"),
-        (id: "mat.copper_wire",   name: "Copper wire",   tier: Common, unit_g: 500,  from_voxel: None,               icon: "ui/icons/mat_copper_wire.png"),
-        (id: "mat.glass",         name: "Glass",         tier: Common, unit_g: 1000, from_voxel: None,               icon: "ui/icons/mat_glass.png"),
-        (id: "mat.polymer",       name: "Polymer",       tier: Common, unit_g: 500,  from_voxel: None,               icon: "ui/icons/mat_polymer.png"),
-        (id: "mat.cloth",         name: "Cloth",         tier: Common, unit_g: 500,  from_voxel: None,               icon: "ui/icons/mat_cloth.png"),
-        (id: "mat.dirt",          name: "Dirt",          tier: Common, unit_g: 1000, from_voxel: Some(Dirt),         icon: "ui/icons/mat_dirt.png"),
-        (id: "mat.stone",         name: "Stone",         tier: Common, unit_g: 1000, from_voxel: Some(Rock),         icon: "ui/icons/mat_stone.png"),
-        (id: "mat.sand",          name: "Sand",          tier: Common, unit_g: 1000, from_voxel: Some(Sand),         icon: "ui/icons/mat_sand.png"),
-        (id: "mat.asphalt",       name: "Asphalt rubble", tier: Common, unit_g: 1000, from_voxel: Some(Asphalt),     icon: "ui/icons/mat_asphalt.png"),
-        (id: "mat.concrete",      name: "Concrete rubble", tier: Common, unit_g: 1000, from_voxel: Some(Concrete),   icon: "ui/icons/mat_concrete.png"),
-        (id: "mat.mud",           name: "Mud",           tier: Common, unit_g: 1000, from_voxel: Some(Mud),          icon: "ui/icons/mat_mud.png"),
-        (id: "mat.iron_ore",      name: "Iron ore",      tier: Common, unit_g: 1000, from_voxel: Some(OreIron),      icon: "ui/icons/mat_iron_ore.png"),
-        (id: "mat.copper_ore",    name: "Copper ore",    tier: Common, unit_g: 1000, from_voxel: Some(OreCopper),    icon: "ui/icons/mat_copper_ore.png"),
-        (id: "mat.bauxite",       name: "Bauxite",       tier: Common, unit_g: 1000, from_voxel: Some(OreBauxite),   icon: "ui/icons/mat_bauxite.png"),
-        (id: "mat.silica_sand",   name: "Silica sand",   tier: Common, unit_g: 1000, from_voxel: Some(SilicaSand),   icon: "ui/icons/mat_silica_sand.png"),
-        (id: "mat.lithium_brine", name: "Lithium brine", tier: Common, unit_g: 1000, from_voxel: Some(LithiumBrine), icon: "ui/icons/mat_lithium_brine.png"),
-        (id: "mat.rare_earth",    name: "Rare earth",    tier: Common, unit_g: 1000, from_voxel: Some(RareEarth),    icon: "ui/icons/mat_rare_earth.png"),
+        (id: "mat.scrap_steel",   name: "Scrap steel",   tier: Common, unit_g: 1000, from_voxel: None,               icon: "material.scrap_steel"),
+        (id: "mat.rubber",        name: "Rubber",        tier: Common, unit_g: 1000, from_voxel: None,               icon: "material.rubber"),
+        (id: "mat.copper_wire",   name: "Copper wire",   tier: Common, unit_g: 500,  from_voxel: None,               icon: "material.copper_wire"),
+        (id: "mat.glass",         name: "Glass",         tier: Common, unit_g: 1000, from_voxel: None,               icon: "material.glass"),
+        (id: "mat.polymer",       name: "Polymer",       tier: Common, unit_g: 500,  from_voxel: None,               icon: "material.polymer"),
+        (id: "mat.cloth",         name: "Cloth",         tier: Common, unit_g: 500,  from_voxel: None,               icon: "material.cloth"),
+        (id: "mat.dirt",          name: "Dirt",          tier: Common, unit_g: 1000, from_voxel: Some(Dirt),         icon: "material.dirt"),
+        (id: "mat.stone",         name: "Stone",         tier: Common, unit_g: 1000, from_voxel: Some(Rock),         icon: "material.rock"),
+        (id: "mat.sand",          name: "Sand",          tier: Common, unit_g: 1000, from_voxel: Some(Sand),         icon: "material.sand"),
+        (id: "mat.asphalt",       name: "Asphalt rubble", tier: Common, unit_g: 1000, from_voxel: Some(Asphalt),     icon: "material.asphalt"),
+        (id: "mat.concrete",      name: "Concrete rubble", tier: Common, unit_g: 1000, from_voxel: Some(Concrete),   icon: "material.concrete"),
+        (id: "mat.mud",           name: "Mud",           tier: Common, unit_g: 1000, from_voxel: Some(Mud),          icon: "material.mud"),
+        (id: "mat.iron_ore",      name: "Iron ore",      tier: Common, unit_g: 1000, from_voxel: Some(OreIron),      icon: "material.ore_iron"),
+        (id: "mat.copper_ore",    name: "Copper ore",    tier: Common, unit_g: 1000, from_voxel: Some(OreCopper),    icon: "material.ore_copper"),
+        (id: "mat.bauxite",       name: "Bauxite",       tier: Common, unit_g: 1000, from_voxel: Some(OreBauxite),   icon: "material.ore_bauxite"),
+        (id: "mat.silica_sand",   name: "Silica sand",   tier: Common, unit_g: 1000, from_voxel: Some(SilicaSand),   icon: "material.silica_sand"),
+        (id: "mat.lithium_brine", name: "Lithium brine", tier: Common, unit_g: 1000, from_voxel: Some(LithiumBrine), icon: "material.lithium_brine"),
+        (id: "mat.rare_earth",    name: "Rare earth",    tier: Common, unit_g: 1000, from_voxel: Some(RareEarth),    icon: "material.rare_earth"),
     ],
 )

@@ -268,8 +268,8 @@ Colours, type sizes, margins and the grain come from `data/ui_theme.ron`; see th
 - **Text.** Free-floating text has a soft drop shadow, so it reads over bright sky.
 
 Icons come from the image worker as white glyphs, on opaque black (art
-batch 01 rounds 1 and 2) or on transparency (round 3: white line art, corner
-RGBA 255,255,255,0). The pipeline from art to the clients:
+batch 01 rounds 1 and 2) or on transparency (rounds 3 to 5: white line art,
+corner RGBA 255,255,255,0). The pipeline from art to the clients:
 
 ```mermaid
 flowchart LR
@@ -299,5 +299,14 @@ flowchart LR
     *The 11 round-3 part icons (true alpha) after import: white on the HUD's panel colour, and tinted dark on a light panel. In the garage (below), engine, transmission, suspension, tyres, armour and power cell now show their icons.*
 
     ![The garage's drivetrain column with the new icons](../assets/img/fate-112/round3-garage.jpg)
+
+    ![Rounds 4 and 5: ten material icons and three HUD glyphs, white on a dark panel and dark on a light one](../assets/img/fate-112/round4-5-panels.png)
+
+    *Rounds 4 and 5 (13 icons, true alpha): copper wire, glass, dirt, rock, sand, copper ore, bauxite, lithium brine, silica sand and rare earth, then `hud.objective`, `hud.scavenge` and `hud.charge`. The HUD does not draw those three yet: the objective marker uses `hud.waypoint`, and scavenging and charge have no glyph slot.*
+
+    ![The inventory tab with every material icon](../assets/img/fate-112/round4-5-inventory.jpg)
+
+    *The inventory after the import: every material shows its icon. Polymer has no art and shows the placeholder.*
+- **Material icons come from the material data.** Each material in `data/materials_items.ron` names its icon id (`icon: "material.rock"` for `mat.stone`), and the inventory draws that. A test checks that every material icon in `data/icons.ron` is the icon of some material: building the id from the material's name had left `mat.stone`, `mat.iron_ore`, `mat.copper_ore` and `mat.bauxite` on the placeholder.
 - **Missing icons.** An icon that hasn't arrived shows a placeholder glyph in the HUD and a dashed tile on its [contact sheet](../reference/icons.md).
 - **Checks.** docs-gen `--check` fails when the sheets, the grain or the client table are stale.

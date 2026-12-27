@@ -1278,13 +1278,19 @@ impl Demo {
     }
 
     /// Debug and captures: puts `count` × `archetype` of `rarity` in the
-    /// inventory (creating it in scenes without one).
+    /// inventory (creating it in scenes without one), or `count` grams of a
+    /// `mat.` material.
     pub fn give(&mut self, archetype: &str, rarity: fate_game::items::Rarity, count: u32) {
         let w = &mut self.app.world;
         if w.get_resource::<fate_game::items::Inventory>().is_none() {
             w.init_resource::<fate_game::items::Inventory>();
         }
         let mut inv = w.resource_mut::<fate_game::items::Inventory>();
+        // A material (`mat.<name>`): `count` is grams.
+        if archetype.starts_with("mat.") {
+            *inv.materials.entry(archetype.to_string()).or_default() += count;
+            return;
+        }
         for _ in 0..count {
             inv.add_item(fate_game::items::ItemInstance {
                 instance_id: 0,
