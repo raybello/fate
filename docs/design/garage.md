@@ -1,0 +1,184 @@
+# Garage and vehicle selection
+
+FATE-98, Plane spec 07a §9 (owner-approved, FATE-89). The player keeps their
+vehicles in a garage at the settlement. Before an activity they pick exactly
+one vehicle that can drive, and it is locked for the run. Mount contents,
+weapons included, are swapped only at a garage. Possession is temporary and
+never changes a garage vehicle.
+
+The code is `fate_game::garage` and every number is in `data/garage.ron`:
+
+- `fitting` holds the rules and [`validate_fit`](#fitting-rules).
+- `roster` holds the garage itself and its ops.
+
+!!! info "This page grows with FATE-98"
+    The first PR is the model: the garage, the fitting rules, the ops, the
+    loaner, the solo save and the tests. The garage screen at the camp's
+    garage pad, the pick before a mission and the capture GIF come in the
+    second PR.
+
+??? warning "Differences from Plane (spec 07a §9 and FATE-98)"
+    - **The garage lives in the solo save until FATE-43.** Plane puts it in
+      the SpacetimeDB `vehicle` table and the `my_garage` view, and FATE-43
+      is not on main yet. `Garage` is plain serialisable data in
+      `SaveFile::garage`. Every change goes through one `GarageOp` (`equip`,
+      `unequip`, `rename_vehicle`, plus `assemble`, `select` and `release`),
+      and the `GarageStore` trait is the seam. `SoloGarage` implements it
+      today, and a fate-meta adapter replaces it without the callers
+      changing. "Enforced by the reducer" is tested on `roster::apply`, which
+      the reducer will call, with no UI in the way.
+    - **"Frame rating" is defined here.** Plane says total mass stays within
+      the frame rating but gives no number. The rating is
+      `frame_rating` (1.25) times the mass of the vehicle file's stock
+      parts, so each class gets 25 % headroom without a per-frame table. See
+      [the formula](#frame-rating).
+    - **The loaner is the art pickup with stock parts** (`vehicle.pickup_4x4_art`,
+      named "Scrap loaner"), from `garage.ron`'s `loaner`. Plane calls it a
+      "Common pickup" in §5 and a "loaner scrap vehicle" in the FATE-100
+      decision. FATE-46 uses the same definition after a wreck in an
+      activity, so there is one loaner. It is never a garage row, so it
+      cannot be broken down.
+    - **Construction machines are listed by id** (`construction`, today the
+      K-51 crane). A vehicle class has no "construction" flag: the crane is a
+      `Truck` with no weapon mounts. A listed machine takes no weapon even if
+      its file gained a mount, and it never enters a garage.
+    - **Needed parts.** Plane says Assemble "checks that the vital parts are
+      present". Here every mount of a `needs` kind must be filled: engine,
+      gearbox, power cell, core chip, suspension, tyres and the bed. The
+      list is longer than the damage model's three vital kinds because a
+      vehicle without arms or hubs cannot hold its wheels. Panels and
+      weapons can start empty. The same parts can be swapped but never
+      taken off.
+    - **Break down and repair wait for FATE-46 and FATE-45.** The model has
+      the `Wrecked` and `BrokenDown` states, and the sim marks a garage
+      vehicle wrecked (`roster::note_wrecks`, on the existing
+      `damage::Wrecked`). The garage screen shows the two buttons
+      disabled until those items land.
+
+## The model
+
+```mermaid
+flowchart LR
+    UI[Garage screen<br/>and mission pick] -->|GarageOp| Store{{GarageStore}}
+    Store -->|today| Solo[SoloGarage<br/>SaveFile.garage + inventory]
+    Store -.->|FATE-43| Meta[fate-meta adapter<br/>SpacetimeDB reducers]
+    Solo --> Apply[roster::apply]
+    Meta -.-> Apply
+    Apply --> Fit[validate_fit]
+    World[garage::fit<br/>workbench swaps in the world] --> Fit
+```
+
+- **`Garage`**: the vehicles, the next id, and the run lock.
+- **`GarageVehicle`**: an id, a name, a state (`Ok`, `Wrecked` or
+  `BrokenDown`) and a `Loadout`.
+- **`Loadout`**: the vehicle file it is built on and the item at each mount
+  anchor. Every fitted part is an item, stock parts too: a granted or loaner
+  vehicle gets a Common item of the file's part at every mount
+  (`Loadout::stock`), so a breakdown (FATE-46) can return every part with its
+  perks. A mount with no item is empty. `Loadout::def` gives the definition
+  to assemble. This matches fate-meta (FATE-42 and FATE-43), where each fitted
+  part is an `item_instance` row with `equipped_vehicle` and `equipped_slot`.
+  The slot is `MountSlot::of(anchor)`, a hash of the anchor string, so the
+  conversion at the seam is one hash per row. Condition converts as
+  round(health × 1000) per mille.
+
+A broken-down row stays for the record and takes no place.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Ok: assemble or grant
+    Ok --> Ok: equip, unequip, rename
+    Ok --> Locked: select
+    Locked --> Ok: release
+    Ok --> Wrecked: frame or vitals at 0
+    Locked --> Wrecked: wrecked on the run
+    Wrecked --> BrokenDown: break down (FATE-46)
+```
+
+## The ops
+
+Each op checks everything first and changes nothing on an error.
+
+| Op | What it does | Refused when |
+| --- | --- | --- |
+| `Equip { vehicle, anchor, item }` | Fits an inventory item. The item that was there goes back to the inventory. | The vehicle is not `Ok` or is locked; any [fitting rule](#fitting-rules) fails |
+| `Unequip { vehicle, anchor }` | Takes a part or weapon off into the inventory | A `needs` kind (swap it instead); nothing there; locked |
+| `Rename { vehicle, name }` | Trims and sets the name | Empty, over 24 characters, or control characters |
+| `Assemble { frame, parts, name }` | Builds a new vehicle from a frame item and parts. Each part is checked in turn; the mounts not given start empty. | The garage is full; the frame is not a garageable vehicle's; a needed mount is missing |
+| `Select(Vehicle(id))` | Locks one `Ok` vehicle for the run | It is wrecked or broken down; a run is already selected |
+| `Select(Loaner)` | Locks the loaner | Some vehicle can go |
+| `Release` | Ends the run's lock | — |
+
+## Fitting rules
+
+`validate_fit(rules, lib, base, loadout, anchor, item)` is pure. The garage
+screen, the garage ops and `garage::fit` (the workbench swap in the world,
+FATE-35) all call it, so a client that skips the screen gets the same answer.
+In order:
+
+1. The item is a part, and the anchor is a mount or a weapon mount of the
+   vehicle.
+2. On a weapon mount, the weapon is of the mount's size (the size word in its
+   id; the vehicle file sets the mounts by class, FATE-109), and the vehicle
+   is not a construction machine. Anywhere else, the part is the same kind
+   as the stock part there.
+3. After the fit there are at most `max_exotic_parts` exotic parts and
+   `max_exotic_weapons` exotic weapons.
+4. After the fit the carried mass is within the frame rating.
+
+### Frame rating
+
+The frame carries every part except itself. With $m_i$ the mass of the part
+at mount $i$ after the fit, $m^{\text{stock}}_i$ that of the vehicle file's
+stock part, and $f$ = `frame_rating`:
+
+$$
+M = \sum_i m_i \;\le\; R = f \sum_i m^{\text{stock}}_i
+$$
+
+**Worked example: the sedan.** Its stock parts weigh 604 kg (1,400 kg less
+the 796 kg frame), so $R = 1.25 \times 604 = 755$ kg.
+
+- Swapping the 150 kg sedan engine for the semi tractor's 1,100 kg engine
+  gives $M = 604 - 150 + 1100 = 1554$ kg. That is over 755 kg, so it is
+  refused: "too heavy for the frame: 1554 kg of a 755 kg rating".
+- A 30 kg heavy mount weapon would add 30 kg ($M = 634$ kg) and fit, but
+  the sedan's only mount is light (`HOOD L`), so rule 2 refuses it first.
+
+--8<-- "reference/generated/garage-rating-chart.md"
+
+--8<-- "reference/generated/garage-ratings.md"
+
+## Capacity and the loaner
+
+A garage holds $6 + 2t$ vehicles at settlement tier $t$. The loaner is
+offered only when no garage vehicle can go: none, or all wrecked or broken
+down. It is the stock art pickup with no perks.
+
+--8<-- "reference/generated/garage-rules.md"
+
+## Tests
+
+`cargo test -p fate-game --test garage_roster` drives every rule through
+`roster::apply`, the call the reducer makes:
+
+- Each fitting rule is refused, and nothing changes: kind, size, a part on a
+  weapon mount, no mount, the exotic part and weapon limits, and the frame
+  rating.
+- A construction machine takes no weapon even with a mount in its file.
+- Equip and unequip move items and keep their rarity. A granted vehicle's
+  stock parts are numbered Common items.
+- Needed parts can be swapped but not taken off.
+- Assemble refuses a missing tyre and builds from a frame and its needed
+  parts.
+- Capacity is 6, then 8 at tier 1, and a broken-down row frees a place.
+- Selection: a wreck can't go, there is no loaner while a vehicle can go,
+  the lock refuses a second pick and swaps, and the loaner is offered when
+  the last vehicle is wrecked.
+- A sim wreck marks the garage vehicle `Wrecked`.
+- The garage rides in the save, and old saves load with an empty garage.
+- Every garageable vehicle assembles bare (needed parts only) and armed (a
+  weapon on every mount), and every stock vehicle is within its rating.
+
+The existing `garage_swap` and `weapon_mounts` tests run through
+`validate_fit` now, unchanged.

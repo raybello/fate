@@ -165,14 +165,30 @@ past two wrecks, scavenges both and digs once.
   vehicle current. See [Vehicle stats](../specs/vehicle-stats.md).
 
 `fit` checks everything first: that the vehicle is at a workbench, that each
-item exists and is a part of the same kind as the one at its anchor, and
-that the bed is empty. Then it tears the vehicle down and reassembles the
+item exists and passes `garage::validate_fit` (FATE-98: the same kind as the
+part at its anchor, a weapon of the mount's size, the exotic limits and the
+frame rating), and that the bed is empty. Then it tears the vehicle down and reassembles the
 edited definition at the same pose with `vehicle::spawn_vehicle_in`, keeping
 its index in `Vehicles`. The old parts go back to the inventory as items with
 their health. The garage functions take `&mut World`, so a scenario's
 exclusive system or the UI can call them. `test.craft.fit` runs the whole
 loop. Formats, the repair formula and the differences from Plane are in
 [Recipes](../specs/recipes.md).
+
+## Garage and vehicle selection (FATE-98)
+
+- `fate_game::garage::fitting`: `GarageRules` (`data/garage.ron`), the plain
+  `Loadout` (vehicle file, fitted items by anchor, empty anchors) and the pure
+  `validate_fit`.
+- `fate_game::garage::roster`: the serialisable `Garage` of owned vehicles
+  with their state, the `GarageOp`s and `apply` (shaped like the FATE-43
+  reducers), the `GarageStore` seam with `SoloGarage` over the solo save,
+  the run lock and the loaner, and `note_wrecks`, which marks a garage
+  vehicle wrecked from `damage::Wrecked`.
+
+The component that keeps a live vehicle's last definition is
+`garage::Assembled` (it was `Loadout` before FATE-98). See
+[Garage and vehicle selection](../design/garage.md).
 
 ## Possession (FATE-36)
 

@@ -191,7 +191,7 @@ Each frame while the screen is open:
 | --- | --- |
 | `Fitted` | Component: anchor → the `ItemInstance` fitted there, so a part keeps its rarity and perks when it comes off |
 | `fitted_parts(world, v)` | Every part with its anchor, kind, health and fitted item |
-| `check_exotic_limits` | One exotic part and one exotic weapon per vehicle; called first in `fit` |
+| `validate_fit` | The fitting rules (FATE-98): kind, weapon size, construction machines, the exotic limits and the frame rating; called for every swap in `fit` |
 | `loadout_of` | Falls back to the vehicle file with the mounted parts when a scene spawned a modified vehicle without a `Loadout` |
 
 **Captures.** For docs and debugging, the native client takes:

@@ -12,6 +12,7 @@ pub mod asset_check;
 pub mod credits_check;
 pub mod damage_gen;
 pub mod docs_gen;
+pub mod garage_gen;
 pub mod icons;
 pub mod items_gen;
 pub mod lod_gen;

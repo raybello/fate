@@ -27,6 +27,10 @@ pub struct SaveFile {
     /// Story mission progress by mission id (FATE-37).
     #[serde(default)]
     pub missions: BTreeMap<String, MissionSave>,
+    /// The garage (FATE-98): owned vehicles and the run lock. Files without
+    /// it load with an empty garage.
+    #[serde(default)]
+    pub garage: crate::garage::Garage,
 }
 
 /// One mission's progress: where it resumes.
@@ -50,6 +54,7 @@ impl SaveFile {
             inventory,
             unlocks: BTreeSet::new(),
             missions: BTreeMap::new(),
+            garage: crate::garage::Garage::default(),
         }
     }
 

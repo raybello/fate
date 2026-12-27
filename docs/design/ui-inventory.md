@@ -11,7 +11,7 @@ The layout is our own and follows the conventions of loadout screens in looter g
     - **Weapon mounts come from the vehicle** (FATE-109): one slot per mount in its file, labelled as on the HUD (`HOOD L`, `ROOF M`), not a fixed light, medium and heavy trio. A weapon fits an empty mount of its size (the size word in its id); `garage::fit` refuses another size.
     - **Perks, tuning and mods** are Phase 2 (FATE-44). The detail view draws the perk grid from the part's perk columns and the item's rolls, and leaves out tuning and mods until parts have them. Today's parts have no perk columns, so the grid appears with representative data only (`--garage-demo`).
     - **Lineage icon.** It shows the super icon until lineages exist.
-    - **The exotic limit** is enforced in `garage::fit` (one exotic part and one exotic weapon), not only in the UI.
+    - **The exotic limit** is enforced in `garage::fit` (one exotic part and one exotic weapon), not only in the UI. Since FATE-98 it is one of the rules of `garage::validate_fit`, which the garage ops share ([Garage and vehicle selection](garage.md)).
 
 ## Rotating and swapping
 
@@ -99,7 +99,7 @@ The inventory tab is a grid of everything held. Parts are grouped by part, rarit
 | Rule | Where | Message |
 | --- | --- | --- |
 | Equip only at a garage or workbench (or with the mission's field toolkit) | `garage::can_work_on`, checked by `garage::fit` | Tooltip footer: "Equip at a garage or workbench"; Ⓐ does nothing |
-| One exotic part and one exotic weapon per vehicle | `garage::check_exotic_limits`, at the top of `garage::fit` | "Can't fit: one exotic part per vehicle" |
+| One exotic part and one exotic weapon per vehicle | `garage::validate_fit` (FATE-98), for every swap in `garage::fit` | "Can't fit: one exotic part per vehicle" |
 | A part keeps its rarity and perks through swaps | `garage::Fitted` on the vehicle | — |
 | A part must match the mount's kind; the bed must be empty | `garage::fit` (FATE-35) | "Can't fit: …" |
 
