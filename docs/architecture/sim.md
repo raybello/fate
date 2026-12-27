@@ -538,7 +538,7 @@ ground, with the sphere kept as the rim's backstop.
 - **The backstop** is the sphere collider, `travel_m` smaller than $r$. Past
   that the rim takes the load. Its hard contacts are reported, so a tyre
   that bottoms counts as an underbody contact, and a landing's damage to the
-  running gear comes from its energy, ½ m v², once per landing
+  running gear comes from the height fallen, v² / 2g, once per landing
   ([damage model](../specs/damage-model.md)): a 30 m drop destroys all four
   tyres however it lands, and a 10 m drop does not. A flat tyre has no spring: it rides on the
   rim.

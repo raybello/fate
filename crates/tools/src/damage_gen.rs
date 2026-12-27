@@ -57,10 +57,13 @@ fn render_rules(r: &DamageRules) -> GeneratedFile {
         ("Underbody share", format!("{}", r.underbody_share)),
         ("Landing gap", format!("{} s", r.landing_gap_s)),
         (
-            "Landing energy threshold",
-            format!("{} kJ", r.landing_threshold_kj),
+            "Landing: no damage below",
+            format!("{} m drop", r.landing_safe_m),
         ),
-        ("Landing damage per kJ", format!("{}", r.landing_per_kj)),
+        (
+            "Landing: whole health at",
+            format!("{} m drop", r.landing_destroy_m),
+        ),
         ("Fall off at 0 health", kinds(&r.detach_at_zero)),
         ("Vital parts", kinds(&r.vital)),
         (

@@ -60,12 +60,13 @@ pub struct DamageRules {
     /// A landing starts at an underbody contact after this long without one,
     /// s (FATE-113).
     pub landing_gap_s: f32,
-    /// Landing energy that does no damage, kJ: ½ m v² with v the vehicle's
-    /// downward speed just before the landing's first underbody contact.
-    pub landing_threshold_kj: f32,
-    /// Damage to every tyre and suspension part per kJ of landing energy
-    /// above the threshold (times `underbody_share`).
-    pub landing_per_kj: f32,
+    /// Drop height a landing does no damage from, m: h = v² / 2g, with v
+    /// the vehicle's downward speed just before the landing's first
+    /// underbody contact. The same for every class, whatever its mass.
+    pub landing_safe_m: f32,
+    /// Drop height whose landing takes every tyre and suspension part's
+    /// whole health (times `underbody_share`), m; linear in h in between.
+    pub landing_destroy_m: f32,
     /// Kinds that fall off at 0 health when their mount joint is breakable.
     pub detach_at_zero: Vec<PartKind>,
     /// Kinds that count towards a wreck when destroyed.
@@ -524,6 +525,12 @@ fn apply_damage(
                 if pvs.y < info.wheel_y {
                     underbody_j += j;
                 }
+                // A tyre's rim backstop reports its contacts (FATE-113) only
+                // to mark a landing: a tyre striking a kerb takes no direct
+                // damage, and spreads none.
+                if a.parts[struck].kind == PartKind::Tire {
+                    continue;
+                }
                 for (i, pt) in a.parts.iter().enumerate() {
                     if !pt.attached {
                         continue;
@@ -554,8 +561,9 @@ fn apply_damage(
                 });
             }
             // A landing (the underbody or a tyre's rim bottoming out): every
-            // tyre and suspension part takes damage from the landing's
-            // energy, ½ m v² at the downward speed just before it (FATE-113).
+            // tyre and suspension part takes a share of its health set by the
+            // height the vehicle fell from, v² / 2g at the downward speed just
+            // before it (FATE-113).
             // The contacts of one landing split between colliders, substeps
             // and the tyre springs differently with every centimetre of
             // offset; the speed it lands at does not.
@@ -564,13 +572,13 @@ fn apply_damage(
             if underbody_j > 0.0 {
                 if land.0 > gap {
                     let v = (-land.1).max(0.0);
-                    let kj = 0.5 * a.attached_mass() * v * v / 1000.0;
-                    let take = rules.landing_per_kj
-                        * (kj - rules.landing_threshold_kj).max(0.0)
+                    let h = v * v / (2.0 * 9.81);
+                    let share = (h - rules.landing_safe_m).max(0.0)
+                        / (rules.landing_destroy_m - rules.landing_safe_m).max(0.01)
                         * rules.underbody_share;
                     for (i, pt) in a.parts.iter().enumerate() {
                         if pt.attached && matches!(pt.kind, PartKind::Tire | PartKind::Suspension) {
-                            dmg[i] += take;
+                            dmg[i] += share * pt.max_health;
                         }
                     }
                 }

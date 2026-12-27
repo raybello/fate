@@ -13,15 +13,16 @@
     spread_m: 2.0,
     // A contact lower than the wheel centres is the underbody, or a tyre's
     // rim, bottoming out: a landing, when it comes after landing_gap_s with
-    // none. Every tyre and suspension part takes
-    // landing_per_kj · max(0, E − landing_threshold_kj) · underbody_share
-    // once per landing, because the whole running gear took the load
-    // (FATE-113). E = ½ m v², v the downward speed just before it: about
-    // 436 kJ for the pickup from 30 m, 146 kJ from 10 m and 29 kJ from 2 m.
+    // none. Once per landing every tyre and suspension part loses
+    // max(0, h − landing_safe_m) / (landing_destroy_m − landing_safe_m)
+    // · underbody_share of its health, because the whole running gear took
+    // the load (FATE-113). h = v² / 2g is the height the vehicle fell from,
+    // v its downward speed just before: the same for every class, whatever
+    // its mass. From 30 m that is 1.57 of the health, from 10 m 0.43.
     underbody_share: 1.0,
     landing_gap_s: 0.1,
-    landing_threshold_kj: 50.0,
-    landing_per_kj: 2.5,
+    landing_safe_m: 2.5,
+    landing_destroy_m: 20.0,
     // Kinds that fall off at 0 health, when their mount joint is breakable.
     // Every other kind stays on and stops working (spec 06b §10).
     detach_at_zero: [Panel, Utility, WeaponMount],

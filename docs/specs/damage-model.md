@@ -17,10 +17,12 @@ every number is in `data/damage.ron`.
       34,718 N·s contact at the nose, and the 30 m drop is 40,281 N·s in two
       contacts under the floor. These are within 16 % of each other, so the
       impulse alone could not wreck one and spare the other.
-    - **A landing's damage to the running gear comes from its energy**
-      (FATE-113), ½ m v² at the speed it lands, once per landing, not from
-      the contacts: with tyre springs their impulses split differently with
-      every centimetre of offset, and a 30 m drop could keep its tyres.
+    - **A landing's damage to the running gear comes from the height the
+      vehicle fell from** (FATE-113), once per landing, not from the
+      contacts: with tyre springs their impulses split differently with
+      every centimetre of offset, and a 30 m drop could keep its tyres. The
+      height, not the energy, so every class gets the same 2.5 m before
+      damage.
     - **There is no bumper part.** The art pickup's bumper is part of the
       frame mesh, so the crash test checks the hood and a front fender.
     - **Material bills are per kind, in grams per kilogram of part**, in
@@ -63,17 +65,23 @@ $$
 When the contact is lower than the wheel centres, the underbody (or a
 tyre's rim, FATE-113) has bottomed out: a landing, when it comes at least
 `landing_gap_s` (0.1 s) after the last one. The whole running gear took the
-load, so once per landing every tyre and suspension part takes
+load, so once per landing every tyre and suspension part loses a share of
+its health set by the height the vehicle fell from:
 
 $$
-D_\text{land} = s\,k_E \max\!\left(0,\ \tfrac12 m v^2 - E_0\right), \qquad s = 1,\ k_E = 2.5\ \text{per kJ},\ E_0 = 50\ \text{kJ}
+h = \frac{v^2}{2g}, \qquad
+D_\text{land} = s\,H \max\!\left(0,\ \frac{h - h_0}{h_1 - h_0}\right), \qquad s = 1,\ h_0 = 2.5\ \text{m},\ h_1 = 20\ \text{m}
 $$
 
-with $m$ the vehicle's mass and $v$ its downward speed just before the
-landing's first underbody contact. The contacts of one landing split
-between colliders, substeps and the tyre springs differently with every
-centimetre of offset, and their sum moved by a factor of two between drops
-from the same height; the speed it lands at does not.
+with $v$ the vehicle's downward speed just before the landing's first
+underbody contact and $H$ the part's full health. Counting the height, not
+the energy, gives every class the same drop before damage: 2.5 m is
+7.0 m/s, for a 1.5 t pickup or a 20 t semi. The contacts of one landing
+split between colliders, substeps and the tyre springs differently with
+every centimetre of offset, and their sum moved by a factor of two between
+drops from the same height; the speed it lands at does not. A tyre's rim
+contacts only mark the landing: a tyre striking a kerb takes no direct
+damage and spreads none.
 
 **Worked example: the 80 km/h wall crash.** At tick 789 the frame meets the
 wall with $J = 34{,}718$ N·s at the front left, $(-0.50, 0.73, -2.26)$ m in
@@ -91,38 +99,35 @@ vehicle space. So $D = 0.02 \times 33{,}218 = 664$:
 
 One vital part is damaged and none is destroyed, so the pickup is not wrecked.
 
-**Worked example: the 30 m drop.** The pickup (1,487 kg) lands on rock at
-about 24 m/s:
+**Worked example: the 30 m drop.** The pickup lands on rock at 23.8 m/s
+just before the first contact:
 
-- $E = \tfrac12 \cdot 1{,}487 \cdot 24.2^2 = 436$ kJ;
-- $D_\text{land} = 2.5 \times (436 - 50) = 965$, so the sweep below measures
-  931 at the speed it reads just before the contact;
-- every tyre takes it, 1.55 times its 600 health, so four vital parts are
-  destroyed and the vehicle is wrecked.
+- $h = 23.8^2 / 19.62 = 28.6$ m;
+- $D_\text{land} = 600 \times (28.6 - 2.5) / 17.5 = 1.49 \times 600$ for each
+  tyre, so four vital parts are destroyed and the vehicle is wrecked.
 
-From 10 m ($E = 146$ kJ) the landing does about 230 and the pickup drives
-on; from a 2 m jump ($E = 29$ kJ) it does nothing.
+From 10 m the landing takes 0.40 of the health and the vehicle drives on;
+from 0.5 m, nothing.
 
 `a_30_m_drop_wrecks_however_it_lands_and_10_m_does_not` (`tests/damage.rs`)
-sweeps the drop:
+sweeps the drop for the pickup and two vehicles ten times its mass (tyre
+health left as a share of full health):
 
-| Drop | Disturbance | Wrecked at tick | Landing damage | Tyres left |
-| --- | --- | --- | --- | --- |
-| 30 m | none | 149 | 931 | 0, 0, 0, 0 |
-| 30 m | +2 cm sideways | 149 | 931 | 0, 0, 0, 0 |
-| 30 m | −2 cm sideways | 149 | 931 | 0, 0, 0, 0 |
-| 30 m | pitch +5° | 150 | 931 | 0, 0, 0, 0 |
-| 30 m | pitch −5° | 149 | 931 | 0, 0, 0, 0 |
-| 30 m | roll +5° | 149 | 931 | 0, 0, 0, 0 |
-| 30 m | roll −5° | 149 | 931 | 0, 0, 0, 0 |
-| 30 m | drag 1 cm off-centre | 149 | 931 | 0, 0, 0, 0 |
-| 30 m | 4 N sideways | 149 | 931 | 0, 0, 0, 0 |
-| 10 m | none | no | 232 | 484, 482, 518, 516 |
-| 10 m | roll +5° | no | 228 | 450, 458, 496, 504 |
-| 10 m | pitch +5° | no | 224 | 361, 363, 448, 446 |
+| Vehicle | Drop | Disturbance | Wrecked at tick | Landing (of health) | Tyres left |
+| --- | --- | --- | --- | --- | --- |
+| pickup | 30 m | none, ±2 cm sideways, pitch ±5°, roll ±5°, drag 1 cm off-centre, 4 N sideways | 149 (150 at pitch +5°) | 1.49 | all 0 |
+| semi tractor | 30 m | none, roll +5° | 148 | 1.50 | all 0 |
+| city bus | 30 m | none, roll +5° | 149 | 1.52 | all 0 |
+| pickup | 10 m | none, pitch ±5°, roll ±5° | no | 0.40 to 0.41 | 0.57 to 0.82 |
+| semi tractor | 10 m | none, roll +5° | no | 0.41 | 0.69 to 0.76 |
+| city bus | 10 m | none, roll +5° | no | 0.40 to 0.41 | 0.73 to 0.74 |
+| all three | 0.5 m | as at 10 m | no | 0 | all 1.00 |
 
-The test asserts a landing over 1.3 times a tyre's health at 30 m, and
-every tyre above half its health at 10 m.
+It asserts a landing over 1.3 times the health at 30 m, and every tyre above
+half its health at 10 m. `the_bump_course_at_90_km_h_does_no_damage` runs
+the pickup, the ten fleet vehicles and the crane over the bump course (the
+hump, the 10 cm kerb, the washboard and the potholes) at 90 km/h with the
+damage model on: no part of any of them loses health.
 
 --8<-- "reference/generated/damage-chart.md"
 
