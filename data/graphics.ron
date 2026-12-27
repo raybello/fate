@@ -42,4 +42,10 @@
     // `dent_mesh_max_tris` triangles), drawn only while the part is dented.
     dent_edge_m: 0.08,
     dent_mesh_max_tris: 24000,
+    // Vehicle models stream in (FATE-119): until a vehicle's glb arrives its
+    // parts draw as their render shapes in `loading_primer` (linear RGB), and
+    // then its textured parts ease from that colour to their own over
+    // `model_fade_s`.
+    loading_primer: (0.42, 0.43, 0.45),
+    model_fade_s: 0.5,
 )

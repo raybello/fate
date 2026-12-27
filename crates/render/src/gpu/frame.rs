@@ -178,6 +178,9 @@ impl Renderer {
                 table.dent_occlusion,
                 0.0,
             ]);
+            // The loading primer that streamed-in models fade from (FATE-119).
+            let [pr, pg, pb] = table.loading_primer;
+            d.push([pr, pg, pb, 0.0]);
             d.extend(f.dents.iter().flatten().copied());
             self.queue
                 .write_buffer(&self.dent_buf, 0, bytemuck::cast_slice(&d));
@@ -185,7 +188,7 @@ impl Renderer {
         // Expand part groups into draws (per part when near, merged when far).
         let mut draws: Vec<(MeshId, u32, bool, InstanceRaw)> = Vec::with_capacity(f.draws.len());
         let mut merged_groups = 0;
-        for (gid, root, parts, tags) in &f.groups {
+        for (gid, root, parts, tags, fade) in &f.groups {
             let Some(g) = self.groups.get(gid.0 as usize) else {
                 continue;
             };
@@ -206,7 +209,7 @@ impl Renderer {
                             model: root.to_cols_array_2d(),
                             albedo: [1.0; 4],
                             params: [g.roughness, g.metallic, 0.0, 0.0],
-                            emissive: [0.0; 4],
+                            emissive: [0.0, 0.0, 0.0, *fade],
                         },
                     ));
                 }
@@ -215,6 +218,7 @@ impl Renderer {
                     let (tex, mut raw) = f.instance(*mat, *t);
                     let tag = tags.get(k).copied().unwrap_or(0.0);
                     raw.params[3] = tag;
+                    raw.emissive[3] = *fade;
                     // A dented part draws its denser copy.
                     let mesh = match g.dense.get(k) {
                         Some(d) if tag > 0.0 => *d,

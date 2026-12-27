@@ -49,7 +49,8 @@ pub(super) struct Layouts {
     pub terrain: wgpu::BindGroupLayout,
     pub light: wgpu::BindGroupLayout,
     pub fullscreen: wgpu::BindGroupLayout,
-    /// Panel dents for the lit vertex shader (FATE-31).
+    /// Panel dents for the lit vertex shader (FATE-31) and the loading
+    /// primer for its fragment shader (FATE-119).
     pub dents: wgpu::BindGroupLayout,
 }
 
@@ -133,7 +134,13 @@ impl Layouts {
                 ],
             ),
             light: make("light", &[uniform(0, wgpu::ShaderStages::VERTEX)]),
-            dents: make("dents", &[uniform(0, wgpu::ShaderStages::VERTEX)]),
+            dents: make(
+                "dents",
+                &[uniform(
+                    0,
+                    wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                )],
+            ),
             fullscreen: make(
                 "fullscreen",
                 &[

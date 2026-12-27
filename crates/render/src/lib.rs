@@ -336,6 +336,10 @@ struct RectRaw {
     color: [f32; 4],
 }
 
+/// One part-group draw: id, root, part poses, dent tags, and how far its
+/// colour is still the loading primer (FATE-119).
+type GroupDraw = (PartGroupId, Mat4, Vec<Mat4>, Vec<f32>, f32);
+
 /// The draws for one frame, from [`Renderer::begin_frame`] to
 /// [`Renderer::end_frame`].
 pub struct Frame {
@@ -345,7 +349,7 @@ pub struct Frame {
     terrain: Vec<(MeshId, TerrainInstanceRaw)>,
     /// Per part group: root, part transforms, and each part's dent slot + 1
     /// (0 = none; may be shorter than the parts).
-    groups: Vec<(PartGroupId, Mat4, Vec<Mat4>, Vec<f32>)>,
+    groups: Vec<GroupDraw>,
     /// Dent slots for this frame: each 8 dents of world position and depth.
     dents: Vec<[[f32; 4]; DENT_SLOTS]>,
     rects: Vec<RectRaw>,
@@ -429,7 +433,8 @@ impl Frame {
     /// [`Renderer::register_part_group`]; missing parts (broken off) may be
     /// left out by passing fewer, which disables the merged mesh.
     pub fn draw_parts(&mut self, group: PartGroupId, root: Mat4, parts: &[Mat4]) {
-        self.groups.push((group, root, parts.to_vec(), Vec::new()));
+        self.groups
+            .push((group, root, parts.to_vec(), Vec::new(), 0.0));
     }
 
     /// Registers a part's dents for this frame (FATE-31): world-space centres
@@ -449,16 +454,25 @@ impl Frame {
     }
 
     /// [`Self::draw_parts`] with each part's dent tag from [`Self::dents`]
-    /// (0 = undented). The merged far mesh draws without dents.
+    /// (0 = undented; the merged far mesh draws without dents), and `fade`,
+    /// how far the parts' colour is still the loading primer
+    /// (`GraphicsTable::loading_primer`; 1 = all primer, 0 = their own), so
+    /// a model that streamed in eases in instead of popping (FATE-119).
     pub fn draw_parts_dented(
         &mut self,
         group: PartGroupId,
         root: Mat4,
         parts: &[Mat4],
         tags: &[f32],
+        fade: f32,
     ) {
-        self.groups
-            .push((group, root, parts.to_vec(), tags.to_vec()));
+        self.groups.push((
+            group,
+            root,
+            parts.to_vec(),
+            tags.to_vec(),
+            fade.clamp(0.0, 1.0),
+        ));
     }
 
     /// [`Self::draw`] with a dent tag from [`Self::dents`].

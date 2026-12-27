@@ -55,6 +55,9 @@ struct VehicleGroup {
     members: Vec<(Entity, Mat4, MeshId, MaterialId)>,
     /// Per member: the mesh to draw while its part is dented.
     dense: Vec<MeshId>,
+    /// How far its colour is still the loading primer (FATE-119): 1 when
+    /// its glb arrives after the vehicle was shown, easing to 0.
+    fade: f32,
     /// The frame entity and the inverse of its rest pose in vehicle space.
     frame: Entity,
     frame_inv: Mat4,
@@ -123,6 +126,7 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
         app.world.entity_mut(vehicle).insert(VehicleGroup {
             group,
             dense: r.part_group_dent_meshes(group),
+            fade: 0.0,
             members,
             frame,
             frame_inv: iso_mat(&frame_pose).inverse(),
@@ -280,6 +284,9 @@ pub struct Demo {
     pub dents: bool,
     /// Per dented part: its dent map and the dents snapped to its surface
     /// (part-local), redone only when the map changes.
+    /// Vehicles shown last frame without their glb yet (FATE-119): their
+    /// part group fades in from primer when it arrives.
+    model_waiting: std::collections::BTreeSet<Entity>,
     dent_snaps: std::collections::HashMap<
         Entity,
         (fate_game::damage::DentMap, Vec<(fate_core::Vec3, f32)>),
@@ -371,9 +378,6 @@ fn record_hashes(world: &mut World) {
         .push((tick, hash));
 }
 
-/// The placeholder colour of a part whose glb has not arrived (FATE-119).
-const PRIMER: [f32; 3] = [0.42, 0.43, 0.45];
-
 const PAINT: [[f32; 3]; 6] = [
     [0.80, 0.30, 0.06],
     [0.10, 0.36, 0.70],
@@ -416,6 +420,7 @@ impl Demo {
                 turntable: None,
                 dents: true,
                 dent_snaps: Default::default(),
+                model_waiting: Default::default(),
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -457,6 +462,7 @@ impl Demo {
                 turntable: None,
                 dents: true,
                 dent_snaps: Default::default(),
+                model_waiting: Default::default(),
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -514,7 +520,7 @@ impl Demo {
         // render shapes (FATE-119: the glb streams in on the web).
         let primer = r.upload_material(&MaterialDesc {
             roughness: 0.8,
-            ..MaterialDesc::solid(PRIMER)
+            ..MaterialDesc::solid(fate_render::GraphicsTable::builtin().loading_primer)
         });
         let art_parts: std::collections::BTreeSet<Entity> = app
             .world
@@ -657,6 +663,7 @@ impl Demo {
             turntable: None,
             dents: true,
             dent_snaps: Default::default(),
+            model_waiting: Default::default(),
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -737,6 +744,7 @@ impl Demo {
             turntable: None,
             dents: true,
             dent_snaps: Default::default(),
+            model_waiting: Default::default(),
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -1219,6 +1227,27 @@ impl Demo {
         if missing {
             art_vehicles(r, &mut self.app);
         }
+        // A vehicle that waited for its glb fades in from primer (FATE-119);
+        // one whose glb was already here appears with it, so nothing pops.
+        for e in std::mem::take(&mut self.model_waiting) {
+            if let Some(mut g) = self.app.world.get_mut::<VehicleGroup>(e) {
+                g.fade = 1.0;
+            }
+        }
+        if let Some(vs) = self
+            .app
+            .world
+            .get_resource::<fate_game::vehicle::Vehicles>()
+        {
+            self.model_waiting =
+                vs.0.iter()
+                    .filter(|v| {
+                        self.app.world.get::<VehicleGroup>(v.entity).is_none()
+                            && v.assembly.parts.iter().any(|p| p.visual.is_some())
+                    })
+                    .map(|v| v.entity)
+                    .collect();
+        }
         let mut q = self.app.world.query::<(Entity, &VehicleGroup)>();
         self.art_groups = q.iter(&self.app.world).map(|(e, g)| (e, g.group)).collect();
         if let Some(f) = self.focus
@@ -1544,6 +1573,13 @@ impl Demo {
             }
         }
         self.refresh_vehicles(r);
+        let fade_s = fate_render::GraphicsTable::builtin().model_fade_s.max(1e-3);
+        let mut fading = self.app.world.query::<&mut VehicleGroup>();
+        for mut g in fading.iter_mut(&mut self.app.world) {
+            if g.fade > 0.0 {
+                g.fade = (g.fade - dt as f32 / fade_s).max(0.0);
+            }
+        }
         let alpha = self.app.world.resource::<FrameTime>().alpha;
         let tick = *self.app.world.resource::<Tick>();
 
@@ -1684,7 +1720,7 @@ impl Demo {
                 tags.push(tag);
             }
             if whole {
-                f.draw_parts_dented(g.group, frame * g.frame_inv, &poses, &tags);
+                f.draw_parts_dented(g.group, frame * g.frame_inv, &poses, &tags, g.fade);
             } else {
                 for (k, (((_, _, mesh, mat), pose), tag)) in
                     g.members.iter().zip(&poses).zip(&tags).enumerate()
