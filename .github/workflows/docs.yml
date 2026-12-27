@@ -29,6 +29,32 @@ jobs:
       - run: pip install -r docs/requirements.txt
       - name: mkdocs build --strict
         run: mkdocs build --strict
+      # The hosted playtest build (FATE-116): the web client under /play/,
+      # with a service worker for cross-origin isolation (Pages can't send
+      # COOP/COEP headers). Only on main, where the site deploys.
+      - uses: ./.github/actions/setup-rust
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          cache-key: wasm-play
+      - name: Read wasm-bindgen version from Cargo.lock
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        id: wb
+        run: |
+          v=$(cargo metadata --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version' | head -1)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Install wasm-bindgen CLI
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+      - name: Build the playtest web client into site/play
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          cargo build -p fate-client-web --target wasm32-unknown-unknown --profile wasm-release
+          wasm-bindgen --target web --no-typescript --out-dir dist/web \
+            target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm
+          scripts/web-play-package.sh dist/web site/play
       # GitHub Pages is set to deploy from Actions ("build_type: workflow"), so the
       # site goes out as a Pages artefact, not through a gh-pages branch.
       - name: Upload the site as a Pages artefact

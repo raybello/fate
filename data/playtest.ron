@@ -1,0 +1,14 @@
+// Playtest builds (FATE-116): what `fate-client-native --playtest`, the
+// desktop downloads and the hosted web build (/play/, `?playtest=1`) start.
+// docs/guides/playtest.md describes them.
+(
+    version: 1,
+    // The first scene id that exists in this build is played: Mission 1 once
+    // FATE-37 registers it, the possession test scene until then.
+    scenes: ["m1.first_host", "test.possess"],
+    // Drive the scene's vehicle (play mode); its inputs are recorded, so a
+    // feedback note carries a replay of the session.
+    play: true,
+    // Start at the title menu.
+    title_menu: true,
+)

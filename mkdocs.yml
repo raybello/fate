@@ -169,6 +169,7 @@ nav:
       - Running: guides/running.md
       - Running web and native: guides/running-web-and-native.md
       - Controls: guides/controls.md
+      - Playtest: guides/playtest.md
       - Headless runner: guides/headless-runner.md
       - CI: guides/ci.md
       - Assets and Blender: guides/assets-and-blender.md

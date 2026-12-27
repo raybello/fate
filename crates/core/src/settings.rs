@@ -60,6 +60,8 @@ pub enum Action {
     Pause,
     /// Switch camera mode.
     Camera,
+    /// Write a playtest feedback note (FATE-116).
+    Feedback,
     /// Menu focus up.
     MenuUp,
     /// Menu focus down.
@@ -76,7 +78,7 @@ pub enum Action {
 
 impl Action {
     /// Actions shown on the controls screen and rebinding page, in order.
-    pub const PLAYER: [Action; 26] = [
+    pub const PLAYER: [Action; 27] = [
         Action::Throttle,
         Action::Brake,
         Action::SteerLeft,
@@ -103,6 +105,7 @@ impl Action {
         Action::Inventory,
         Action::Pause,
         Action::Camera,
+        Action::Feedback,
     ];
 
     /// Display name.
@@ -134,6 +137,7 @@ impl Action {
             Action::Inventory => "Inventory",
             Action::Pause => "Pause",
             Action::Camera => "Camera mode",
+            Action::Feedback => "Feedback note",
             Action::MenuUp => "Menu up",
             Action::MenuDown => "Menu down",
             Action::MenuLeft => "Menu left",

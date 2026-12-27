@@ -180,6 +180,25 @@ Each frame while the screen is open:
 
 On the web, the canvas carries `data-cpu-ms` and `data-gpu-ms`: the smoothed cost of a frame, which can be read even when the browser throttles a background window.
 
+## Feedback note
+
+F8 (`Action::Feedback`) opens the playtest feedback note (FATE-116, `fate_ui::feedback`). While it is open:
+
+- `GameUi::key` routes keys to it instead of the game: Enter saves, Esc cancels, Backspace deletes.
+- The clients pass typed characters to `GameUi::text`.
+- The game gets neutral input.
+
+On Enter, the note is handed to the client in `Requests::feedback` at the end of a frame with no note box on it, so that frame is the screenshot.
+
+- **Native** writes `<save dir>/feedback/<UTC date-time>/` with:
+    - `note.txt`;
+    - `screenshot.png`, from `Renderer::capture`;
+    - `session.fateinputs.ron`, the play-mode `InputLog`, which `fate-sim-run --inputs` replays;
+    - `info.txt`: build, scene, tick, renderer, system.
+- **The web** downloads the same as three files. The screenshot is a canvas data URL, taken in the same task as the frame.
+
+How players use it: [Playtest](../guides/playtest.md#send-feedback).
+
 ## Drawing
 
 `fate-render` draws egui's primitives in the present pass, after the overlay. Its `UiPainter`:

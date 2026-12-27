@@ -201,6 +201,14 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         d.exit_pointer_lock();
     }
     s.renderer.end_frame(f);
+    if let Some(note) = &req.feedback {
+        // F8 (FATE-116): the page can't write a folder, so the note, the
+        // screenshot and the session's inputs download as three files.
+        // The canvas still holds this frame within the same task.
+        let place =
+            save_feedback(win, canvas, s, note).unwrap_or_else(|e| format!("not saved ({e:?})"));
+        s.ui.feedback_saved(&place);
+    }
     // For tests and budgets: what a frame costs, independent of how often the
     // browser schedules it (a background window runs at a few fps).
     let spent = win.performance().map_or(0.0, |p| p.now()) - t0;
@@ -217,6 +225,71 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     if let Some(g) = s.demo.inventory_grams() {
         let _ = canvas.set_attribute("data-inventory-g", &g.to_string());
     }
+}
+
+/// Downloads `bytes` as `name` through a temporary link.
+fn download(doc: &web_sys::Document, name: &str, blob: &web_sys::Blob) -> Result<(), JsValue> {
+    let url = web_sys::Url::create_object_url_with_blob(blob)?;
+    let a: web_sys::HtmlAnchorElement = doc.create_element("a")?.dyn_into()?;
+    a.set_href(&url);
+    a.set_download(name);
+    a.click();
+    web_sys::Url::revoke_object_url(&url)?;
+    Ok(())
+}
+
+fn text_blob(text: &str) -> Result<web_sys::Blob, JsValue> {
+    let parts = js_sys::Array::of1(&JsValue::from_str(text));
+    let opts = web_sys::BlobPropertyBag::new();
+    opts.set_type("text/plain");
+    web_sys::Blob::new_with_str_sequence_and_options(&parts, &opts)
+}
+
+/// Saves a feedback note as downloads: `fate-feedback-<stamp>.txt` (the note
+/// and the build), `.png` (this frame) and `.fateinputs.ron` (play mode).
+/// Returns where they went.
+fn save_feedback(
+    win: &web_sys::Window,
+    canvas: &web_sys::HtmlCanvasElement,
+    s: &Loop,
+    note: &str,
+) -> Result<String, JsValue> {
+    let doc = win.document().ok_or("no document")?;
+    let stamp: String = js_sys::Date::new_0()
+        .to_iso_string()
+        .as_string()
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == 'T')
+        .take(15)
+        .collect::<String>()
+        .replace('T', "-");
+    let base = format!("fate-feedback-{stamp}");
+    let tick = s.demo.tick();
+    let info = format!(
+        "{note}\n\n---\n{}\nscene: {}\ntick: {tick} ({:.1} s)\nrenderer: {}, {} preset\nbrowser: {}\n",
+        crate::version(),
+        s.demo.scenario(),
+        f64::from(tick) / f64::from(fate_core::TICK_HZ),
+        s.renderer.backend(),
+        s.renderer.preset().name(),
+        win.navigator().user_agent().unwrap_or_default(),
+    );
+    download(&doc, &format!("{base}.txt"), &text_blob(&info)?)?;
+    if let Some(log) = s.demo.input_log() {
+        download(
+            &doc,
+            &format!("{base}.fateinputs.ron"),
+            &text_blob(&log.to_ron())?,
+        )?;
+    }
+    // The frame as a PNG (a data URL, so no async readback).
+    let png = canvas.to_data_url_with_type("image/png")?;
+    let a: web_sys::HtmlAnchorElement = doc.create_element("a")?.dyn_into()?;
+    a.set_href(&png);
+    a.set_download(&format!("{base}.png"));
+    a.click();
+    Ok(format!("{base}.* in your downloads"))
 }
 
 /// The Standard Gamepad layout's buttons by index
@@ -313,7 +386,12 @@ fn listen(
                 e.prevent_default();
             }
             if !(down && e.repeat()) {
-                st.borrow_mut().ui.input.key(&key, down);
+                let mut s = st.borrow_mut();
+                s.ui.key(&key, down);
+                // Printable keys also type into the feedback note.
+                if down && key.chars().count() == 1 {
+                    s.ui.text(&key);
+                }
             }
         })?;
     }

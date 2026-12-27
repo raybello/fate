@@ -38,6 +38,10 @@ pub fn version() -> String {
     format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
 }
 
+#[path = "playtest.rs"]
+mod playtest;
+pub use playtest::Playtest;
+
 /// Options read from the page URL's query string.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UrlOptions {
@@ -59,6 +63,9 @@ pub struct UrlOptions {
     pub hud: String,
     /// Menu screen to open (`menu=`).
     pub menu: Option<String>,
+    /// Playtest build (`playtest=1`): scene, play mode and menu from
+    /// `data/playtest.ron` unless given in the URL.
+    pub playtest: bool,
 }
 
 impl UrlOptions {
@@ -74,6 +81,7 @@ impl UrlOptions {
             play: false,
             hud: "game".into(),
             menu: None,
+            playtest: false,
         };
         for pair in query.trim_start_matches('?').split('&') {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
@@ -87,7 +95,22 @@ impl UrlOptions {
                 "play" => o.play = v != "0",
                 "hud" if !v.is_empty() => o.hud = v.to_ascii_lowercase(),
                 "menu" if !v.is_empty() => o.menu = Some(v.to_ascii_lowercase()),
+                "playtest" => o.playtest = v != "0",
                 _ => {}
+            }
+        }
+        if o.playtest {
+            let p = Playtest::builtin();
+            let q = query.trim_start_matches('?');
+            let has = |k: &str| q.split('&').any(|kv| kv.split('=').next() == Some(k));
+            if !has("scene") {
+                o.scene = p.scene();
+            }
+            if !has("play") {
+                o.play = p.play;
+            }
+            if !has("menu") && p.title_menu {
+                o.menu = Some("title".into());
             }
         }
         o
@@ -151,5 +174,17 @@ mod tests {
             ("demo", Some("controls"))
         );
         assert_eq!((d.play, d.hud.as_str(), d.menu), (false, "game", None));
+        // Playtest: the first scene this build has, playing, from the title.
+        let t = UrlOptions::parse("?playtest=1");
+        assert!(t.playtest && t.play);
+        assert_eq!(t.menu.as_deref(), Some("title"));
+        assert_eq!(t.scene, Playtest::builtin().scene());
+        assert!(
+            fate_game::scenarios::registry()
+                .iter()
+                .any(|(id, _, _)| *id == t.scene)
+        );
+        let s = UrlOptions::parse("?playtest=1&scene=smoke.drop");
+        assert_eq!(s.scene, "smoke.drop");
     }
 }

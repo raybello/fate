@@ -11,6 +11,7 @@
 //! The crate depends only on `fate-core`: the client fills the HUD state from
 //! the game and turns action states into the replayable `InputFrame`.
 
+pub mod feedback;
 pub mod garage;
 pub mod hud;
 pub mod input;

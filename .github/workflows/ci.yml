@@ -95,7 +95,9 @@ jobs:
         run: |
           wasm-bindgen --target web --no-typescript --out-dir dist/web \
             target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm
-          cp crates/client-web/web/index.html dist/web/
+          cp crates/client-web/web/index.html crates/client-web/web/coi-sw.js dist/web/
+      - name: Package the hosted playtest build (as the docs deploy does)
+        run: scripts/web-play-package.sh dist/web "$RUNNER_TEMP/play"
       - name: Size report
         run: scripts/ci/wasm-size.sh dist/web/fate_client_web_bg.wasm
       - uses: actions/upload-artifact@v4

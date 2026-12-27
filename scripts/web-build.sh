@@ -41,7 +41,7 @@ if command -v wasm-opt >/dev/null 2>&1; then
 else
   echo "note: wasm-opt not found; skipping (optional)"
 fi
-cp crates/client-web/web/index.html "$out/"
+cp crates/client-web/web/index.html crates/client-web/web/coi-sw.js "$out/"
 
 raw=$(wc -c <"$wasm" | tr -d ' ')
 gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')

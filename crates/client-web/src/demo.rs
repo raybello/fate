@@ -1031,6 +1031,16 @@ impl Demo {
         };
     }
 
+    /// The scene's id.
+    pub fn scenario(&self) -> &str {
+        &self.scenario
+    }
+
+    /// Fixed ticks run so far.
+    pub fn tick(&self) -> u32 {
+        self.app.world.resource::<Tick>().0
+    }
+
     /// Smoothed frame time in milliseconds.
     pub fn frame_ms(&self) -> f64 {
         self.frame_ms

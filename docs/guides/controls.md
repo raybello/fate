@@ -87,6 +87,10 @@ Parts can be equipped at a garage or workbench only; elsewhere the screen shows 
 
 Losing window focus while driving pauses the game and releases every held input. On the web, so does Esc releasing the pointer lock.
 
+## Feedback note
+
+F8 opens a playtest feedback note: type, then Enter saves it with a screenshot and the replay of the session (Esc cancels). See [Playtest](playtest.md#send-feedback).
+
 ## Recording what you play
 
 With `--record-inputs <file>`, the native client saves your play-mode inputs and a state hash every 60 ticks. The headless runner replays them and checks every hash:
