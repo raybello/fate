@@ -23,8 +23,8 @@ pub struct StarterKit {
     pub vehicle_class: String,
     /// Its name in the garage.
     pub vehicle_name: String,
-    /// Parts fitted to it, by slot index.
-    pub fitted: Vec<(u8, String)>,
+    /// Parts fitted to it: (anchor, archetype).
+    pub fitted: Vec<(String, String)>,
     /// Loose items.
     pub items: Vec<String>,
     /// Materials.
@@ -298,8 +298,8 @@ pub struct VehicleClassDef {
     pub key: String,
     /// The frame archetype.
     pub frame: ArchetypeId,
-    /// Slot kinds, by [`MountSlot`] index.
-    pub slots: Vec<SlotKind>,
+    /// Mounts and the slot kind each takes.
+    pub slots: Vec<(MountSlot, SlotKind)>,
 }
 
 /// A settlement project.

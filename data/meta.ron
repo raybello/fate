@@ -9,10 +9,10 @@
     starter: (
         vehicle_class: "vehicle.pickup_4x4_art",
         vehicle_name: "Pickup",
-        // Slots by index into the class's slot list.
+        // (anchor, archetype), with the anchors from data/vehicles.
         fitted: [
-            (0, "tire.all_terrain"), (1, "tire.all_terrain"),
-            (2, "tire.all_terrain"), (3, "tire.all_terrain"),
+            ("ANCHOR_wheel_fl", "tire.all_terrain"), ("ANCHOR_wheel_fr", "tire.all_terrain"),
+            ("ANCHOR_wheel_rl", "tire.all_terrain"), ("ANCHOR_wheel_rr", "tire.all_terrain"),
         ],
         items: [
             "tire.all_terrain", "tire.all_terrain",

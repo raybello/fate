@@ -11,20 +11,13 @@ fn trait_is_object_safe() {
 }
 
 #[test]
-fn edit_op_encodes_to_16_bytes_or_less() {
-    let worst = EditOp {
-        brush: Brush::Capsule,
-        size_mm: u16::MAX,
-        pos: [i16::MIN, i16::MAX, i16::MIN],
-        material: u8::MAX,
-        mode: EditMode::Paint,
-        strength: u8::MAX,
-    };
-    let bytes = bincode::serde::encode_to_vec(worst, bincode::config::standard()).expect("encodes");
-    assert!(bytes.len() <= 16, "{} bytes", bytes.len());
-    let (back, _): (EditOp, usize) =
+fn edit_record_is_16_opaque_bytes() {
+    let r = EditRecord(*b"0123456789abcdef");
+    let bytes = bincode::serde::encode_to_vec(r, bincode::config::standard()).expect("encodes");
+    assert_eq!(bytes.len(), 16, "no length prefix on a fixed array");
+    let (back, _): (EditRecord, usize) =
         bincode::serde::decode_from_slice(&bytes, bincode::config::standard()).expect("decodes");
-    assert_eq!(back, worst);
+    assert_eq!(back, r);
 }
 
 #[test]
@@ -42,7 +35,7 @@ fn views_round_trip_through_bincode() {
         condition: 700,
         origin: Some(OriginId::of("origin.scrap_born")),
         sandbox: false,
-        equipped_on: Some((3, MountSlot(1))),
+        equipped_on: Some((3, MountSlot::of("ANCHOR_wheel_fl"))),
         source: ItemSource::Drop,
     };
     let cfg = bincode::config::standard();

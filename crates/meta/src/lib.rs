@@ -9,6 +9,8 @@
 //!
 //! See `docs/architecture/meta.md`.
 
+pub mod audit;
+pub mod engine;
 pub mod error;
 pub mod ids;
 pub mod rules;

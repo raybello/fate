@@ -161,8 +161,16 @@ pub trait MetaStore: Send + Sync {
         seed: u64,
         settings: WorldSettings,
     ) -> Result<WorldId, MetaError>;
-    /// Appends edits at `from_seq`, returning the next sequence number. A
-    /// stale `from_seq` is [`MetaError::Conflict`]: refetch and retry.
+    /// A world's seed and settings, for its members and world servers.
+    async fn world(&self, auth: &WorldAuth, world: WorldId) -> Result<WorldView, MetaError>;
+    /// The chunks of a world that have edits or a snapshot, sorted, so a
+    /// save opens without scanning the whole world.
+    async fn chunks(&self, auth: &WorldAuth, world: WorldId) -> Result<Vec<ChunkCoord>, MetaError>;
+    /// Appends edits at `from_seq`, returning the next sequence number.
+    /// Sequence numbers are per chunk and 0-based; `from_seq` must equal the
+    /// chunk's next sequence number or the call is [`MetaError::Conflict`]
+    /// (refetch `next_seq` with `edits_since`). Activity worlds are
+    /// [`MetaError::Locked`].
     async fn append_edits(
         &self,
         req: RequestId,
@@ -170,9 +178,10 @@ pub trait MetaStore: Send + Sync {
         world: WorldId,
         chunk: ChunkCoord,
         from_seq: u32,
-        edits: Vec<EditOp>,
+        edits: Vec<EditRecord>,
     ) -> Result<u32, MetaError>;
-    /// The newest snapshot and the edits from `seq` on.
+    /// The newest snapshot and the edits from `seq` on (inclusive), skipping
+    /// any the snapshot covers.
     async fn edits_since(
         &self,
         auth: &WorldAuth,
@@ -180,7 +189,10 @@ pub trait MetaStore: Send + Sync {
         chunk: ChunkCoord,
         seq: u32,
     ) -> Result<ChunkEdits, MetaError>;
-    /// Records a chunk snapshot covering edits up to `upto_seq`.
+    /// Records a chunk snapshot covering edits up to `upto_seq` (inclusive,
+    /// below the next sequence number). The bytes are already in object
+    /// storage under `object_key`; the server prunes covered edits 24 h
+    /// later.
     async fn put_snapshot(
         &self,
         req: RequestId,

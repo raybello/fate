@@ -145,7 +145,7 @@ fn calls_fit_the_50us_budget() {
             k as u128 + 1,
             &session,
             car.id,
-            MountSlot((k % 4) as u8),
+            MountSlot::of(conformance::keys::SLOTS[(k % 4) as usize]),
             item,
         ))
         .ok();

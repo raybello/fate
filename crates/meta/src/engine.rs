@@ -1,0 +1,1615 @@
+//! The store's rules, written once over a small [`Db`] trait (FATE-43).
+//!
+//! Every backend runs this engine: the memory store over its maps, the
+//! SpacetimeDB module over its tables inside a transaction, and a Postgres
+//! service if we ever move (ADR 0010). An adapter's job shrinks to identity
+//! (session or `ctx.sender` to an [`AccountId`]), storage and transport.
+//!
+//! Each call validates everything before it writes, so a failed call leaves
+//! nothing behind even on a backend without transactions.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use xxhash_rust::xxh3::xxh3_64;
+
+use crate::rules::{TICK_HZ, utc_day};
+use crate::*;
+
+/// An account row (07a `account`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountRow {
+    /// Shown to others.
+    pub display_name: String,
+    /// A sandbox account (memory store only).
+    pub sandbox: bool,
+    /// [`Utility`] bitflags.
+    pub utilities: u32,
+    /// Creation time, ms since the epoch.
+    pub created_ms: u64,
+    /// The previous solo claim: (end tick, store time in ms).
+    pub last_claim: Option<(u64, u64)>,
+}
+
+/// An item row (07a `item_instance`, `perk_roll` and `item_tuning`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ItemRow {
+    /// The owner.
+    pub owner: AccountId,
+    /// What it is.
+    pub archetype: ArchetypeId,
+    /// Its tier.
+    pub rarity: Rarity,
+    /// Perk columns.
+    pub perks: Vec<PerkSlotRoll>,
+    /// Tuning levels, by stat.
+    pub tuning: Vec<(StatId, u8)>,
+    /// Per-mille condition.
+    pub condition: u16,
+    /// Origin trait.
+    pub origin: Option<OriginId>,
+    /// Sandbox item.
+    pub sandbox: bool,
+    /// Where it is fitted.
+    pub equipped: Option<(VehicleId, MountSlot)>,
+    /// How it was made.
+    pub source: ItemSource,
+}
+
+/// A vehicle row (07a `vehicle`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VehicleRow {
+    /// The owner.
+    pub owner: AccountId,
+    /// The class.
+    pub class: VehicleClass,
+    /// The name.
+    pub name: String,
+    /// The frame item (0 for the loaner).
+    pub frame_item: ItemId,
+    /// The state.
+    pub state: VehicleState,
+    /// The loaner pickup.
+    pub loaner: bool,
+    /// Damage per fitted part, recorded at the wreck.
+    pub wreck_damage: Vec<(ItemId, u16)>,
+}
+
+/// A pattern row (07a `pattern_unlock`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PatternRow {
+    /// Craftable.
+    pub unlocked: bool,
+    /// Dismantles so far.
+    pub dismantle_count: u16,
+    /// Unlocked perks, sorted.
+    pub perks: Vec<PerkId>,
+}
+
+/// A world row (07a `world`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldRow {
+    /// The owner.
+    pub owner: AccountId,
+    /// Members, owner first (8 or fewer).
+    pub members: Vec<AccountId>,
+    /// The seed.
+    pub seed: u64,
+    /// The settings.
+    pub settings: WorldSettings,
+}
+
+/// What a successful call returned, kept for idempotent repeats.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Outcome {
+    /// No value.
+    Unit,
+    /// A new item.
+    Item(ItemId),
+    /// What an unequip removed.
+    Unequipped(Option<ItemId>),
+    /// A tuning level.
+    Level(u8),
+    /// A condition.
+    Condition(u16),
+    /// A solo grant.
+    Grant(GrantReceipt),
+    /// A match's grants.
+    Grants(Vec<GrantReceipt>),
+    /// A dismantle.
+    Dismantle(DismantleReceipt),
+    /// A breakdown.
+    Breakdown(BreakdownReceipt),
+    /// Project progress.
+    Progress(ProjectProgress),
+    /// A new world.
+    World(WorldId),
+    /// The next edit sequence number.
+    Seq(u32),
+    /// A queue ticket.
+    Ticket(QueueTicket),
+}
+
+/// A stored request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StoredRequest {
+    /// Whose request it was (0 for a server call with no single owner).
+    pub owner: AccountId,
+    /// The method.
+    pub method: String,
+    /// Its result.
+    pub outcome: Outcome,
+}
+
+/// The storage an engine runs over. Reads return owned rows; list methods
+/// return rows sorted by key, so every backend iterates in the same order.
+pub trait Db {
+    /// Store time, ms since the epoch.
+    fn now_ms(&self) -> u64;
+    /// A fresh row id, never reused.
+    fn next_id(&mut self) -> u64;
+
+    /// An account.
+    fn account(&self, id: AccountId) -> Option<AccountRow>;
+    /// Writes an account.
+    fn put_account(&mut self, id: AccountId, row: AccountRow);
+
+    /// An item.
+    fn item(&self, id: ItemId) -> Option<ItemRow>;
+    /// Writes an item.
+    fn put_item(&mut self, id: ItemId, row: ItemRow);
+    /// Deletes an item.
+    fn delete_item(&mut self, id: ItemId);
+    /// An account's items, by id.
+    fn items_of(&self, owner: AccountId) -> Vec<(ItemId, ItemRow)>;
+    /// Items fitted to a vehicle, by id.
+    fn items_on(&self, vehicle: VehicleId) -> Vec<(ItemId, ItemRow)>;
+
+    /// A material stack's amount (0 if none).
+    fn material(&self, owner: AccountId, m: MaterialId) -> u64;
+    /// Sets a stack; 0 removes it.
+    fn set_material(&mut self, owner: AccountId, m: MaterialId, amount: u64);
+    /// An account's non-empty stacks, by material.
+    fn materials_of(&self, owner: AccountId) -> Vec<MaterialStack>;
+
+    /// Units claimed from solo sources on a UTC day, by tier.
+    fn daily(&self, owner: AccountId, day: u32, tier: Rarity) -> u64;
+    /// Sets the day's total.
+    fn set_daily(&mut self, owner: AccountId, day: u32, tier: Rarity, amount: u64);
+
+    /// A pattern.
+    fn pattern(&self, owner: AccountId, a: ArchetypeId) -> Option<PatternRow>;
+    /// Writes a pattern.
+    fn put_pattern(&mut self, owner: AccountId, a: ArchetypeId, row: PatternRow);
+    /// An account's patterns, by archetype.
+    fn patterns_of(&self, owner: AccountId) -> Vec<(ArchetypeId, PatternRow)>;
+
+    /// A vehicle.
+    fn vehicle(&self, id: VehicleId) -> Option<VehicleRow>;
+    /// Writes a vehicle.
+    fn put_vehicle(&mut self, id: VehicleId, row: VehicleRow);
+    /// An account's vehicles, by id.
+    fn vehicles_of(&self, owner: AccountId) -> Vec<(VehicleId, VehicleRow)>;
+
+    /// Runs of an activity since the last Legendary.
+    fn pity(&self, owner: AccountId, activity: ActivityId) -> u16;
+    /// Sets the pity counter.
+    fn set_pity(&mut self, owner: AccountId, activity: ActivityId, runs: u16);
+
+    /// Materials contributed to a project.
+    fn project(&self, owner: AccountId, p: ProjectId) -> Vec<(MaterialId, u64)>;
+    /// Writes a project's materials.
+    fn put_project(&mut self, owner: AccountId, p: ProjectId, mats: Vec<(MaterialId, u64)>);
+
+    /// A world.
+    fn world(&self, id: WorldId) -> Option<WorldRow>;
+    /// Writes a world.
+    fn put_world(&mut self, id: WorldId, row: WorldRow);
+    /// Chunks of a world with edits or a snapshot, sorted.
+    fn chunks(&self, w: WorldId) -> Vec<ChunkCoord>;
+    /// Edits in a chunk's log.
+    fn chunk_len(&self, w: WorldId, c: ChunkCoord) -> u32;
+    /// Appends edits at sequence numbers `from..`.
+    fn append_edits(&mut self, w: WorldId, c: ChunkCoord, from: u32, edits: &[EditRecord]);
+    /// Edits from a sequence number on.
+    fn edits_from(&self, w: WorldId, c: ChunkCoord, from: u32) -> Vec<(u32, EditRecord)>;
+    /// The newest snapshot.
+    fn snapshot(&self, w: WorldId, c: ChunkCoord) -> Option<SnapshotRef>;
+    /// Writes the snapshot.
+    fn put_snapshot(&mut self, w: WorldId, c: ChunkCoord, s: SnapshotRef);
+
+    /// An account's queue ticket.
+    fn ticket(&self, owner: AccountId) -> Option<QueueTicket>;
+    /// Sets or clears it.
+    fn set_ticket(&mut self, owner: AccountId, t: Option<QueueTicket>);
+
+    /// A stored request.
+    fn request(&self, req: RequestId) -> Option<StoredRequest>;
+    /// Stores a request.
+    fn put_request(&mut self, req: RequestId, r: StoredRequest);
+
+    /// Appends an audit row (the backend assigns `id`).
+    fn audit(&mut self, row: AuditRow);
+    /// A change for the owner's subscription. Backends whose reads are
+    /// already subscriptions (SpacetimeDB views) ignore it.
+    fn delta(&mut self, _owner: AccountId, _d: InventoryDelta) {}
+}
+
+/// Who is making a call, once the adapter has checked identity.
+#[derive(Clone, Copy, Debug)]
+pub enum Actor<'a> {
+    /// A signed-in player.
+    Player(AccountId),
+    /// A trusted server, to be verified against the call's signing bytes.
+    Server(&'a ServerAuth),
+}
+
+/// The rules, content, roller and verifier a store runs with.
+#[derive(Clone)]
+pub struct Engine {
+    /// The rules.
+    pub rules: Arc<MetaRules>,
+    /// The content catalog.
+    pub catalog: Arc<Catalog>,
+    /// The loot roller.
+    pub roller: Arc<dyn LootRoller>,
+    /// Trusted server signatures.
+    pub verifier: Arc<dyn ServerVerifier>,
+    /// Seeds every roll.
+    pub seed: u64,
+}
+
+type R<T> = Result<T, MetaError>;
+
+/// A request id that cannot collide with a client's: the top bit is set.
+pub fn internal_req(tag: u64, id: u64) -> RequestId {
+    (1u128 << 127) | ((tag as u128) << 64) | id as u128
+}
+
+/// One call's audit rows, written as the call goes.
+struct Tx {
+    req: RequestId,
+    actor: AccountId,
+    server: Option<u32>,
+    note: &'static str,
+    at_ms: u64,
+    seq: u16,
+}
+
+impl Tx {
+    #[allow(clippy::too_many_arguments)]
+    fn log(
+        &mut self,
+        db: &mut dyn Db,
+        owner: AccountId,
+        kind: AuditKind,
+        item: Option<ItemId>,
+        vehicle: Option<VehicleId>,
+        material: Option<MaterialId>,
+        delta: i64,
+    ) {
+        db.audit(AuditRow {
+            id: 0,
+            at_ms: self.at_ms,
+            actor: self.actor,
+            owner,
+            server: self.server,
+            request_id: self.req,
+            seq: self.seq,
+            kind,
+            item,
+            vehicle,
+            material,
+            delta,
+            note: self.note.into(),
+        });
+        self.seq += 1;
+    }
+}
+
+fn view(id: ItemId, r: &ItemRow) -> ItemView {
+    ItemView {
+        id,
+        archetype: r.archetype,
+        rarity: r.rarity,
+        perks: r.perks.clone(),
+        tuning: r.tuning.clone(),
+        condition: r.condition,
+        origin: r.origin,
+        sandbox: r.sandbox,
+        equipped_on: r.equipped,
+        source: r.source,
+    }
+}
+
+fn pattern_view(a: ArchetypeId, p: Option<&PatternRow>) -> PatternView {
+    PatternView {
+        archetype: a,
+        unlocked: p.is_some_and(|p| p.unlocked),
+        dismantle_count: p.map_or(0, |p| p.dismantle_count),
+        unlocked_perks: p.map_or(vec![], |p| p.perks.clone()),
+    }
+}
+
+fn owned_item(db: &dyn Db, acc: AccountId, id: ItemId) -> R<ItemRow> {
+    match db.item(id) {
+        None => Err(MetaError::NotFound),
+        Some(i) if i.owner != acc => Err(MetaError::Unauthorized),
+        Some(i) => Ok(i),
+    }
+}
+
+fn owned_vehicle(db: &dyn Db, acc: AccountId, id: VehicleId) -> R<VehicleRow> {
+    match db.vehicle(id) {
+        None => Err(MetaError::NotFound),
+        Some(v) if v.owner != acc => Err(MetaError::Unauthorized),
+        Some(v) => Ok(v),
+    }
+}
+
+fn has(db: &dyn Db, acc: AccountId, cost: &[(MaterialId, u32)]) -> bool {
+    cost.iter().all(|&(m, n)| db.material(acc, m) >= n as u64)
+}
+
+fn fitted(db: &dyn Db, v: VehicleId) -> Vec<(MountSlot, ItemId)> {
+    let mut f: Vec<_> = db
+        .items_on(v)
+        .into_iter()
+        .filter_map(|(id, i)| i.equipped.map(|(_, slot)| (slot, id)))
+        .collect();
+    f.sort();
+    f
+}
+
+fn add_mat(db: &mut dyn Db, tx: &mut Tx, acc: AccountId, m: MaterialId, delta: i64) {
+    if delta == 0 {
+        return;
+    }
+    let amount = (db.material(acc, m) as i64 + delta) as u64;
+    db.set_material(acc, m, amount);
+    tx.log(db, acc, AuditKind::Material, None, None, Some(m), delta);
+    db.delta(
+        acc,
+        InventoryDelta::Material(MaterialStack {
+            material: m,
+            amount,
+        }),
+    );
+}
+
+fn put_item_logged(db: &mut dyn Db, tx: &mut Tx, id: ItemId, row: ItemRow) {
+    let owner = row.owner;
+    let v = view(id, &row);
+    db.put_item(id, row);
+    tx.log(db, owner, AuditKind::ItemChanged, Some(id), None, None, 0);
+    db.delta(owner, InventoryDelta::Item(v));
+}
+
+fn destroy_item(db: &mut dyn Db, tx: &mut Tx, id: ItemId) {
+    if let Some(r) = db.item(id) {
+        db.delete_item(id);
+        tx.log(
+            db,
+            r.owner,
+            AuditKind::ItemDestroyed,
+            Some(id),
+            None,
+            None,
+            -1,
+        );
+        db.delta(r.owner, InventoryDelta::ItemRemoved(id));
+    }
+}
+
+fn replay(db: &dyn Db, req: RequestId, owner: AccountId, method: &str) -> R<Option<Outcome>> {
+    match db.request(req) {
+        None => Ok(None),
+        Some(r) if r.owner == owner && r.method == method => Ok(Some(r.outcome)),
+        Some(_) => Err(MetaError::Conflict),
+    }
+}
+
+fn store(db: &mut dyn Db, req: RequestId, owner: AccountId, method: &str, outcome: Outcome) {
+    db.put_request(
+        req,
+        StoredRequest {
+            owner,
+            method: method.into(),
+            outcome,
+        },
+    );
+}
+
+macro_rules! replay {
+    ($db:expr, $req:expr, $owner:expr, $method:literal, $variant:ident) => {
+        if let Some(out) = replay($db, $req, $owner, $method)? {
+            return match out {
+                Outcome::$variant(x) => Ok(x),
+                _ => Err(MetaError::Conflict),
+            };
+        }
+    };
+    ($db:expr, $req:expr, $owner:expr, $method:literal) => {
+        if replay($db, $req, $owner, $method)?.is_some() {
+            return Ok(());
+        }
+    };
+}
+
+impl Engine {
+    fn rules(&self) -> &MetaRules {
+        &self.rules
+    }
+
+    fn mix(&self, parts: &[u64]) -> u64 {
+        let mut b = self.seed.to_le_bytes().to_vec();
+        for p in parts {
+            b.extend_from_slice(&p.to_le_bytes());
+        }
+        xxh3_64(&b)
+    }
+
+    fn tx(
+        db: &dyn Db,
+        req: RequestId,
+        actor: AccountId,
+        server: Option<u32>,
+        note: &'static str,
+    ) -> Tx {
+        Tx {
+            req,
+            actor,
+            server,
+            note,
+            at_ms: db.now_ms(),
+            seq: 0,
+        }
+    }
+
+    fn verify(&self, auth: &ServerAuth, roles: &[ServerRole], msg: &[u8]) -> R<()> {
+        if roles.iter().any(|&r| {
+            self.verifier
+                .verify(auth.server_id, r, msg, &auth.signature)
+        }) {
+            Ok(())
+        } else {
+            Err(MetaError::Unauthorized)
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn create_item(
+        &self,
+        db: &mut dyn Db,
+        tx: &mut Tx,
+        owner: AccountId,
+        archetype: ArchetypeId,
+        rarity: Rarity,
+        perks: Vec<PerkSlotRoll>,
+        origin: Option<OriginId>,
+        source: ItemSource,
+    ) -> ItemId {
+        let id = db.next_id();
+        let sandbox = db.account(owner).is_some_and(|a| a.sandbox);
+        let row = ItemRow {
+            owner,
+            archetype,
+            rarity,
+            perks,
+            tuning: vec![],
+            condition: 1000,
+            origin,
+            sandbox,
+            equipped: None,
+            source,
+        };
+        let v = view(id, &row);
+        db.put_item(id, row);
+        tx.log(db, owner, AuditKind::ItemCreated, Some(id), None, None, 1);
+        db.delta(owner, InventoryDelta::Item(v));
+        id
+    }
+
+    /// Creates an account with the starter kit and the loaner.
+    pub fn create_account(
+        &self,
+        db: &mut dyn Db,
+        display_name: String,
+        sandbox: bool,
+    ) -> R<AccountId> {
+        let rules = self.rules();
+        let kit = &rules.file.starter;
+        let class = VehicleClass::of(&kit.vehicle_class);
+        let frame_arch = self
+            .catalog
+            .vehicles
+            .get(&class)
+            .ok_or_else(|| {
+                MetaError::Backend(format!("starter class {} missing", kit.vehicle_class))
+            })?
+            .frame;
+        let acc = db.next_id();
+        let now = db.now_ms();
+        db.put_account(
+            acc,
+            AccountRow {
+                display_name,
+                sandbox,
+                utilities: kit.utilities.iter().fold(0, |b, u| b | u.bit()),
+                created_ms: now,
+                last_claim: None,
+            },
+        );
+        let mut tx = Self::tx(db, internal_req(1, acc), acc, None, "sign_in");
+        let frame = self.create_item(
+            db,
+            &mut tx,
+            acc,
+            frame_arch,
+            Rarity::Common,
+            vec![],
+            None,
+            ItemSource::Starter,
+        );
+        let vid = db.next_id();
+        db.put_vehicle(
+            vid,
+            VehicleRow {
+                owner: acc,
+                class,
+                name: kit.vehicle_name.clone(),
+                frame_item: frame,
+                state: VehicleState::Ok,
+                loaner: false,
+                wreck_damage: vec![],
+            },
+        );
+        tx.log(db, acc, AuditKind::Vehicle, None, Some(vid), None, 0);
+        for (slot, key) in &kit.fitted {
+            let id = self.create_item(
+                db,
+                &mut tx,
+                acc,
+                ArchetypeId::of(key),
+                Rarity::Common,
+                vec![],
+                None,
+                ItemSource::Starter,
+            );
+            let mut row = db.item(id).expect("just made");
+            row.equipped = Some((vid, MountSlot::of(slot)));
+            db.put_item(id, row);
+        }
+        for key in &kit.items {
+            self.create_item(
+                db,
+                &mut tx,
+                acc,
+                ArchetypeId::of(key),
+                Rarity::Common,
+                vec![],
+                None,
+                ItemSource::Starter,
+            );
+        }
+        for (key, n) in &kit.materials {
+            add_mat(db, &mut tx, acc, MaterialId::of(key), *n as i64);
+        }
+        for key in &kit.patterns {
+            let a = ArchetypeId::of(key);
+            let mut p = db.pattern(acc, a).unwrap_or_default();
+            p.unlocked = true;
+            db.put_pattern(acc, a, p);
+        }
+        let loaner = db.next_id();
+        db.put_vehicle(
+            loaner,
+            VehicleRow {
+                owner: acc,
+                class: VehicleClass::of(&rules.file.loaner_class),
+                name: "Loaner".into(),
+                frame_item: 0,
+                state: VehicleState::Ok,
+                loaner: true,
+                wreck_damage: vec![],
+            },
+        );
+        store(db, tx.req, acc, "sign_in", Outcome::Unit);
+        Ok(acc)
+    }
+
+    /// The account view.
+    pub fn account(&self, db: &dyn Db, acc: AccountId) -> R<AccountView> {
+        let a = db.account(acc).ok_or(MetaError::NotFound)?;
+        Ok(AccountView {
+            id: acc,
+            display_name: a.display_name,
+            sandbox: a.sandbox,
+            utilities: a.utilities,
+        })
+    }
+
+    /// Items, stacks and patterns.
+    pub fn inventory(&self, db: &dyn Db, acc: AccountId) -> Inventory {
+        Inventory {
+            items: db
+                .items_of(acc)
+                .iter()
+                .map(|(id, r)| view(*id, r))
+                .collect(),
+            materials: db.materials_of(acc),
+            patterns: db
+                .patterns_of(acc)
+                .iter()
+                .map(|(a, p)| pattern_view(*a, Some(p)))
+                .collect(),
+        }
+    }
+
+    /// The garage, with the loaner when nothing else is drivable.
+    pub fn garage(&self, db: &dyn Db, acc: AccountId) -> Vec<VehicleView> {
+        let mine = db.vehicles_of(acc);
+        let drivable = mine
+            .iter()
+            .any(|(_, v)| !v.loaner && v.state == VehicleState::Ok);
+        mine.into_iter()
+            .filter(|(_, v)| !v.loaner || !drivable)
+            .map(|(id, v)| VehicleView {
+                id,
+                class: v.class,
+                name: v.name,
+                frame_item: v.frame_item,
+                state: v.state,
+                loaner: v.loaner,
+                fitted: fitted(db, id),
+            })
+            .collect()
+    }
+
+    /// `MetaStore::equip`.
+    pub fn equip(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        vehicle: VehicleId,
+        slot: MountSlot,
+        item: ItemId,
+    ) -> R<()> {
+        replay!(db, req, acc, "equip");
+        let v = owned_vehicle(db, acc, vehicle)?;
+        if v.loaner {
+            return Err(MetaError::Locked);
+        }
+        if v.state != VehicleState::Ok {
+            return Err(MetaError::Conflict);
+        }
+        let class = self
+            .catalog
+            .vehicles
+            .get(&v.class)
+            .ok_or(MetaError::NotFound)?;
+        let kind = class
+            .slots
+            .iter()
+            .find(|s| s.0 == slot)
+            .ok_or(MetaError::NotFound)?
+            .1;
+        let sandbox = db.account(acc).is_some_and(|a| a.sandbox);
+        let it = owned_item(db, acc, item)?;
+        let def = self
+            .catalog
+            .archetypes
+            .get(&it.archetype)
+            .ok_or(MetaError::NotFound)?;
+        if def.slot != Some(kind) {
+            return Err(MetaError::Conflict);
+        }
+        if it.sandbox != sandbox {
+            return Err(MetaError::Unauthorized);
+        }
+        if it.equipped == Some((vehicle, slot)) {
+            store(db, req, acc, "equip", Outcome::Unit);
+            return Ok(());
+        }
+        if it.equipped.is_some() {
+            return Err(MetaError::Conflict);
+        }
+        let on = db.items_on(vehicle);
+        if it.rarity == Rarity::Exotic {
+            let limit = match def.kind {
+                ItemKind::Weapon => self.rules().file.exotic_weapons_per_vehicle,
+                _ => self.rules().file.exotic_parts_per_vehicle,
+            } as usize;
+            let n = on
+                .iter()
+                .filter(|(_, other)| {
+                    other.equipped.map(|e| e.1) != Some(slot)
+                        && other.rarity == Rarity::Exotic
+                        && self
+                            .catalog
+                            .archetypes
+                            .get(&other.archetype)
+                            .map(|d| d.kind)
+                            == Some(def.kind)
+                })
+                .count();
+            if n >= limit {
+                return Err(MetaError::CapExceeded);
+            }
+        }
+        let mut tx = Self::tx(db, req, acc, None, "equip");
+        if let Some((old, mut row)) = on
+            .into_iter()
+            .find(|(_, r)| r.equipped.map(|e| e.1) == Some(slot))
+        {
+            row.equipped = None;
+            put_item_logged(db, &mut tx, old, row);
+        }
+        let mut it = it;
+        it.equipped = Some((vehicle, slot));
+        put_item_logged(db, &mut tx, item, it);
+        store(db, req, acc, "equip", Outcome::Unit);
+        Ok(())
+    }
+
+    /// `MetaStore::unequip`.
+    pub fn unequip(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        vehicle: VehicleId,
+        slot: MountSlot,
+    ) -> R<Option<ItemId>> {
+        replay!(db, req, acc, "unequip", Unequipped);
+        if owned_vehicle(db, acc, vehicle)?.state != VehicleState::Ok {
+            return Err(MetaError::Conflict);
+        }
+        let mut tx = Self::tx(db, req, acc, None, "unequip");
+        let old = db
+            .items_on(vehicle)
+            .into_iter()
+            .find(|(_, r)| r.equipped.map(|e| e.1) == Some(slot));
+        let id = old.as_ref().map(|x| x.0);
+        if let Some((old, mut row)) = old {
+            row.equipped = None;
+            put_item_logged(db, &mut tx, old, row);
+        }
+        store(db, req, acc, "unequip", Outcome::Unequipped(id));
+        Ok(id)
+    }
+
+    /// `MetaStore::select_perk`.
+    pub fn select_perk(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        item: ItemId,
+        column: u8,
+        option: u8,
+    ) -> R<()> {
+        replay!(db, req, acc, "select_perk");
+        let mut it = owned_item(db, acc, item)?;
+        let col = it
+            .perks
+            .iter()
+            .position(|p| p.column == column)
+            .ok_or(MetaError::NotFound)?;
+        if option as usize >= it.perks[col].options.len() {
+            return Err(MetaError::NotFound);
+        }
+        let mut tx = Self::tx(db, req, acc, None, "select_perk");
+        it.perks[col].selected = option;
+        put_item_logged(db, &mut tx, item, it);
+        store(db, req, acc, "select_perk", Outcome::Unit);
+        Ok(())
+    }
+
+    fn check_drops(&self, drops: &[Drop]) -> R<()> {
+        for d in drops {
+            let known = match d {
+                Drop::Material { id, .. } => self.catalog.materials.contains_key(id),
+                Drop::Item { archetype, .. } => self.catalog.archetypes.contains_key(archetype),
+            };
+            if !known {
+                return Err(MetaError::NotFound);
+            }
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn apply_drops(
+        &self,
+        db: &mut dyn Db,
+        tx: &mut Tx,
+        acc: AccountId,
+        drops: Vec<Drop>,
+        solo_cap: Option<Rarity>,
+        receipt: &mut GrantReceipt,
+    ) {
+        let mut mats: BTreeMap<MaterialId, u64> = BTreeMap::new();
+        for d in drops {
+            match d {
+                Drop::Item {
+                    archetype,
+                    rarity,
+                    mut perks,
+                    origin,
+                } => {
+                    let rarity = solo_cap.map_or(rarity, |cap| rarity.min(cap));
+                    if solo_cap.is_some() {
+                        perks.truncate(self.rules().perk_columns[&rarity] as usize);
+                    }
+                    let id = self.create_item(
+                        db,
+                        tx,
+                        acc,
+                        archetype,
+                        rarity,
+                        perks,
+                        origin,
+                        ItemSource::Drop,
+                    );
+                    receipt
+                        .items
+                        .push(view(id, &db.item(id).expect("just made")));
+                }
+                Drop::Material { id, amount } => *mats.entry(id).or_default() += amount as u64,
+            }
+        }
+        for (m, amount) in mats {
+            let mut grant = amount;
+            if solo_cap.is_some() {
+                let tier = self.catalog.materials[&m];
+                let cap = self.rules().daily_caps.get(&tier).copied().unwrap_or(0);
+                let day = utc_day(tx.at_ms);
+                let used = db.daily(acc, day, tier);
+                grant = amount.min(cap.saturating_sub(used));
+                db.set_daily(acc, day, tier, used + grant);
+                if grant < amount {
+                    receipt.refused.push((m, (amount - grant) as u32));
+                }
+            }
+            if grant > 0 {
+                add_mat(db, tx, acc, m, grant as i64);
+                receipt.materials.push((m, grant as u32));
+            }
+        }
+    }
+
+    fn check_claim(&self, db: &dyn Db, acc: AccountId, c: &SoloRewardClaim, now: u64) -> R<()> {
+        let rules = self.rules();
+        if c.end_tick <= c.start_tick {
+            return Err(MetaError::Implausible);
+        }
+        let row = db.account(acc).ok_or(MetaError::NotFound)?;
+        let since = match row.last_claim {
+            Some((end, at)) => {
+                if c.start_tick < end {
+                    return Err(MetaError::Implausible);
+                }
+                at
+            }
+            None => row.created_ms,
+        };
+        let t = (c.end_tick - c.start_tick) as f64 / TICK_HZ as f64;
+        let wall = now.saturating_sub(since) as f64 / 1000.0;
+        if wall < rules.file.min_wall_clock_ratio as f64 * t {
+            return Err(MetaError::Implausible);
+        }
+        let margin = rules.file.plausibility_margin as f64;
+        let mut per: BTreeMap<MaterialId, u64> = BTreeMap::new();
+        for &(m, n) in &c.materials {
+            if !self.catalog.materials.contains_key(&m) {
+                return Err(MetaError::NotFound);
+            }
+            *per.entry(m).or_default() += n as u64;
+        }
+        for (m, n) in per {
+            let y = rules
+                .yields
+                .get(&(c.vehicle_class, m))
+                .copied()
+                .unwrap_or(0.0) as f64;
+            if n as f64 > t / 60.0 * y * margin {
+                return Err(MetaError::Implausible);
+            }
+        }
+        let kills: u64 = c.items.iter().map(|i| i.count as u64).sum();
+        if kills as f64 > t / 60.0 * rules.file.solo_item_claims_per_min as f64 * margin {
+            return Err(MetaError::Implausible);
+        }
+        Ok(())
+    }
+
+    /// `MetaStore::claim_solo_rewards`.
+    pub fn claim_solo_rewards(
+        &self,
+        db: &mut dyn Db,
+        acc: AccountId,
+        claim: SoloRewardClaim,
+    ) -> R<GrantReceipt> {
+        replay!(db, claim.request_id, acc, "claim_solo_rewards", Grant);
+        let now = db.now_ms();
+        self.check_claim(db, acc, &claim, now)?;
+        let cap = self.rules().file.solo_max_rarity;
+        let mut drops = vec![];
+        let mut k = 0u64;
+        for c in &claim.items {
+            for _ in 0..c.count {
+                let seed = self.mix(&[
+                    3,
+                    claim.request_id as u64,
+                    (claim.request_id >> 64) as u64,
+                    acc,
+                    k,
+                ]);
+                k += 1;
+                drops.extend(self.roller.roll(&RollRequest {
+                    source: c.source,
+                    account: acc,
+                    seed,
+                    contribution: 0,
+                    max_rarity: cap,
+                    pity_runs: 0,
+                    origin: None,
+                }));
+            }
+        }
+        drops.extend(
+            claim
+                .materials
+                .iter()
+                .map(|&(id, amount)| Drop::Material { id, amount }),
+        );
+        self.check_drops(&drops)?;
+        let mut tx = Self::tx(db, claim.request_id, acc, None, "claim_solo_rewards");
+        let mut receipt = GrantReceipt {
+            account: acc,
+            ..GrantReceipt::default()
+        };
+        self.apply_drops(db, &mut tx, acc, drops, Some(cap), &mut receipt);
+        let mut row = db.account(acc).expect("checked");
+        row.last_claim = Some((claim.end_tick, now));
+        db.put_account(acc, row);
+        store(
+            db,
+            claim.request_id,
+            acc,
+            "claim_solo_rewards",
+            Outcome::Grant(receipt.clone()),
+        );
+        Ok(receipt)
+    }
+
+    /// `MetaStore::grant_loot` (trusted).
+    pub fn grant_loot(
+        &self,
+        db: &mut dyn Db,
+        auth: &ServerAuth,
+        report: MatchResultReport,
+    ) -> R<Vec<GrantReceipt>> {
+        self.verify(auth, &[ServerRole::Activity], &signing::grant_loot(&report))?;
+        let req = internal_req(4, report.match_id);
+        replay!(db, req, 0, "grant_loot", Grants);
+        for p in &report.players {
+            if db.account(p.account).ok_or(MetaError::NotFound)?.sandbox {
+                return Err(MetaError::Unauthorized);
+            }
+        }
+        let mut rolls = vec![];
+        for p in &report.players {
+            let drops = self.roller.roll(&RollRequest {
+                source: report.source,
+                account: p.account,
+                seed: self.mix(&[4, report.match_id, p.account]),
+                contribution: p.contribution,
+                max_rarity: Rarity::Exotic,
+                pity_runs: db.pity(p.account, report.activity),
+                origin: report.origin,
+            });
+            self.check_drops(&drops)
+                .map_err(|_| MetaError::Backend("roller produced unknown content".into()))?;
+            rolls.push((p.account, drops));
+        }
+        let mut tx = Self::tx(db, req, 0, Some(auth.server_id), "grant_loot");
+        let mut receipts = vec![];
+        for (acc, drops) in rolls {
+            let legendary = drops
+                .iter()
+                .any(|d| matches!(d, Drop::Item { rarity, .. } if *rarity >= Rarity::Legendary));
+            let mut r = GrantReceipt {
+                account: acc,
+                ..GrantReceipt::default()
+            };
+            self.apply_drops(db, &mut tx, acc, drops, None, &mut r);
+            let pity = db.pity(acc, report.activity);
+            db.set_pity(
+                acc,
+                report.activity,
+                if legendary { 0 } else { pity.saturating_add(1) },
+            );
+            receipts.push(r);
+        }
+        store(db, req, 0, "grant_loot", Outcome::Grants(receipts.clone()));
+        Ok(receipts)
+    }
+
+    /// `MetaStore::craft`.
+    pub fn craft(&self, db: &mut dyn Db, acc: AccountId, req: CraftRequest) -> R<ItemId> {
+        replay!(db, req.request_id, acc, "craft", Item);
+        let rules = self.rules();
+        let def = self
+            .catalog
+            .archetypes
+            .get(&req.archetype)
+            .ok_or(MetaError::NotFound)?;
+        let gate = rules.craft_gate.get(&req.rarity).ok_or(MetaError::Locked)?;
+        let account = db.account(acc).ok_or(MetaError::NotFound)?;
+        if account.utilities & gate.bit() == 0 {
+            return Err(MetaError::Locked);
+        }
+        let pattern = db
+            .pattern(acc, req.archetype)
+            .filter(|p| p.unlocked)
+            .ok_or(MetaError::Locked)?;
+        let cols = rules.perk_columns[&req.rarity];
+        let mut chosen: BTreeMap<u8, PerkId> = BTreeMap::new();
+        for &(col, p) in &req.perk_choices {
+            if col >= cols || chosen.insert(col, p).is_some() {
+                return Err(MetaError::NotFound);
+            }
+        }
+        if chosen.len() != cols as usize {
+            return Err(MetaError::NotFound);
+        }
+        if chosen.values().any(|p| !pattern.perks.contains(p)) {
+            return Err(MetaError::Locked);
+        }
+        let cost = rules.craft_cost(def, req.rarity);
+        if !has(db, acc, &cost) {
+            return Err(MetaError::InsufficientMaterials);
+        }
+        let mut tx = Self::tx(db, req.request_id, acc, None, "craft");
+        for &(m, n) in &cost {
+            add_mat(db, &mut tx, acc, m, -(n as i64));
+        }
+        let perks = chosen
+            .into_iter()
+            .map(|(column, p)| PerkSlotRoll {
+                column,
+                options: [p].into_iter().collect(),
+                selected: 0,
+            })
+            .collect();
+        let id = self.create_item(
+            db,
+            &mut tx,
+            acc,
+            req.archetype,
+            req.rarity,
+            perks,
+            None,
+            ItemSource::Craft,
+        );
+        store(db, req.request_id, acc, "craft", Outcome::Item(id));
+        Ok(id)
+    }
+
+    /// `MetaStore::dismantle`.
+    pub fn dismantle(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        item: ItemId,
+    ) -> R<DismantleReceipt> {
+        replay!(db, req, acc, "dismantle", Dismantle);
+        let it = owned_item(db, acc, item)?;
+        let in_use = db
+            .vehicles_of(acc)
+            .iter()
+            .any(|(_, v)| v.frame_item == item && v.state != VehicleState::BrokenDown);
+        if it.equipped.is_some() || in_use {
+            return Err(MetaError::Locked);
+        }
+        let rules = self.rules();
+        let def = self
+            .catalog
+            .archetypes
+            .get(&it.archetype)
+            .ok_or(MetaError::NotFound)?;
+        let scale = rules.file.dismantle_return as f64 * it.condition as f64 / 1000.0;
+        let back: Vec<_> = rules
+            .craft_cost(def, it.rarity)
+            .into_iter()
+            .map(|(m, n)| (m, (n as f64 * scale).floor() as u32))
+            .filter(|&(_, n)| n > 0)
+            .collect();
+        let mut tx = Self::tx(db, req, acc, None, "dismantle");
+        for &(m, n) in &back {
+            add_mat(db, &mut tx, acc, m, n as i64);
+        }
+        destroy_item(db, &mut tx, item);
+        let mut p = db.pattern(acc, it.archetype).unwrap_or_default();
+        p.dismantle_count += 1;
+        let perks: BTreeSet<PerkId> = p
+            .perks
+            .iter()
+            .copied()
+            .chain(it.perks.iter().flat_map(|c| c.options.iter().copied()))
+            .collect();
+        p.perks = perks.into_iter().collect();
+        p.unlocked |= p.dismantle_count >= rules.file.pattern_dismantles;
+        let pattern = pattern_view(it.archetype, Some(&p));
+        db.put_pattern(acc, it.archetype, p);
+        db.delta(acc, InventoryDelta::Pattern(pattern.clone()));
+        let r = DismantleReceipt {
+            materials: back,
+            pattern,
+        };
+        store(db, req, acc, "dismantle", Outcome::Dismantle(r.clone()));
+        Ok(r)
+    }
+
+    /// `MetaStore::tune`.
+    pub fn tune(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        item: ItemId,
+        stat: StatId,
+    ) -> R<u8> {
+        replay!(db, req, acc, "tune", Level);
+        let rules = self.rules();
+        let mut it = owned_item(db, acc, item)?;
+        let cap = rules.tuning_cap[&it.rarity];
+        if cap == 0 {
+            return Err(MetaError::CapExceeded);
+        }
+        let def = self
+            .catalog
+            .archetypes
+            .get(&it.archetype)
+            .ok_or(MetaError::NotFound)?;
+        if !def.tunable.contains(&stat) {
+            return Err(MetaError::NotFound);
+        }
+        let level = it.tuning.iter().find(|t| t.0 == stat).map_or(0, |t| t.1) + 1;
+        if level > cap {
+            return Err(MetaError::CapExceeded);
+        }
+        let per = rules.tune_cost.get(&it.rarity).copied().unwrap_or(0);
+        let m = *def
+            .tier_material
+            .get(&it.rarity)
+            .ok_or(MetaError::NotFound)?;
+        let cost = level as u32 * per;
+        if !has(db, acc, &[(m, cost)]) {
+            return Err(MetaError::InsufficientMaterials);
+        }
+        let mut tx = Self::tx(db, req, acc, None, "tune");
+        add_mat(db, &mut tx, acc, m, -(cost as i64));
+        it.tuning.retain(|t| t.0 != stat);
+        it.tuning.push((stat, level));
+        it.tuning.sort();
+        put_item_logged(db, &mut tx, item, it);
+        store(db, req, acc, "tune", Outcome::Level(level));
+        Ok(level)
+    }
+
+    /// `MetaStore::repair`.
+    pub fn repair(&self, db: &mut dyn Db, req: RequestId, acc: AccountId, item: ItemId) -> R<u16> {
+        replay!(db, req, acc, "repair", Condition);
+        let rules = self.rules();
+        let mut it = owned_item(db, acc, item)?;
+        let def = self
+            .catalog
+            .archetypes
+            .get(&it.archetype)
+            .ok_or(MetaError::NotFound)?;
+        let missing = (1000 - it.condition.min(1000)) as f64 / 1000.0;
+        let cost: Vec<_> = rules
+            .craft_cost(def, it.rarity)
+            .into_iter()
+            .map(|(m, n)| {
+                (
+                    m,
+                    (missing * rules.repair_fraction as f64 * n as f64).ceil() as u32,
+                )
+            })
+            .filter(|&(_, n)| n > 0)
+            .collect();
+        if !has(db, acc, &cost) {
+            return Err(MetaError::InsufficientMaterials);
+        }
+        let mut tx = Self::tx(db, req, acc, None, "repair");
+        for &(m, n) in &cost {
+            add_mat(db, &mut tx, acc, m, -(n as i64));
+        }
+        it.condition = 1000;
+        put_item_logged(db, &mut tx, item, it);
+        store(db, req, acc, "repair", Outcome::Condition(1000));
+        Ok(1000)
+    }
+
+    /// `MetaStore::rename_vehicle`.
+    pub fn rename_vehicle(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        vehicle: VehicleId,
+        name: String,
+    ) -> R<()> {
+        replay!(db, req, acc, "rename_vehicle");
+        let mut v = owned_vehicle(db, acc, vehicle)?;
+        if v.loaner {
+            return Err(MetaError::Locked);
+        }
+        if name.trim().is_empty() || name.chars().count() > 32 {
+            return Err(MetaError::Conflict);
+        }
+        let mut tx = Self::tx(db, req, acc, None, "rename_vehicle");
+        v.name = name;
+        db.put_vehicle(vehicle, v);
+        tx.log(db, acc, AuditKind::Vehicle, None, Some(vehicle), None, 0);
+        store(db, req, acc, "rename_vehicle", Outcome::Unit);
+        Ok(())
+    }
+
+    /// `MetaStore::record_wreck`.
+    pub fn record_wreck(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        by: Actor<'_>,
+        vehicle: VehicleId,
+        damage: Vec<(ItemId, u16)>,
+    ) -> R<()> {
+        let (actor, server) = match by {
+            Actor::Player(a) => (a, None),
+            Actor::Server(auth) => {
+                self.verify(
+                    auth,
+                    &[ServerRole::Activity, ServerRole::World],
+                    &signing::record_wreck(req, vehicle, &damage),
+                )?;
+                (0, Some(auth.server_id))
+            }
+        };
+        let mut v = db.vehicle(vehicle).ok_or(MetaError::NotFound)?;
+        if server.is_none() && v.owner != actor {
+            return Err(MetaError::Unauthorized);
+        }
+        let owner = v.owner;
+        replay!(db, req, owner, "record_wreck");
+        if v.loaner {
+            return Err(MetaError::Locked);
+        }
+        if v.state != VehicleState::Ok {
+            return Err(MetaError::Conflict);
+        }
+        let on: BTreeSet<ItemId> = fitted(db, vehicle).into_iter().map(|x| x.1).collect();
+        let mut dmg: BTreeMap<ItemId, u16> = BTreeMap::new();
+        // Damage only ever lowers condition, and only on fitted parts.
+        for (item, d) in damage {
+            if on.contains(&item) {
+                let e = dmg.entry(item).or_default();
+                *e = (*e).max(d.min(1000));
+            }
+        }
+        let mut tx = Self::tx(db, req, actor, server, "record_wreck");
+        v.wreck_damage = dmg.into_iter().collect();
+        v.state = VehicleState::Wrecked;
+        db.put_vehicle(vehicle, v);
+        tx.log(db, owner, AuditKind::Vehicle, None, Some(vehicle), None, 0);
+        store(db, req, owner, "record_wreck", Outcome::Unit);
+        Ok(())
+    }
+
+    /// `MetaStore::break_down`.
+    pub fn break_down(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        vehicle: VehicleId,
+    ) -> R<BreakdownReceipt> {
+        replay!(db, req, acc, "break_down", Breakdown);
+        let mut v = owned_vehicle(db, acc, vehicle)?;
+        if v.loaner {
+            return Err(MetaError::Locked);
+        }
+        if v.state != VehicleState::Wrecked {
+            return Err(MetaError::Conflict);
+        }
+        let rules = self.rules();
+        let scrap: u32 = match db.item(v.frame_item) {
+            Some(f) => {
+                let def = self
+                    .catalog
+                    .archetypes
+                    .get(&f.archetype)
+                    .ok_or(MetaError::NotFound)?;
+                let total: u32 = rules.craft_cost(def, f.rarity).iter().map(|x| x.1).sum();
+                (total as f64 * rules.file.frame_scrap_fraction as f64).floor() as u32
+            }
+            None => 0,
+        };
+        let mut tx = Self::tx(db, req, acc, None, "break_down");
+        let mut items = vec![];
+        for (id, mut it) in db.items_on(vehicle) {
+            let d = v
+                .wreck_damage
+                .iter()
+                .find(|x| x.0 == id)
+                .map_or(0, |x| x.1)
+                .max(rules.file.min_wreck_damage);
+            it.condition = it.condition.saturating_sub(d);
+            it.equipped = None;
+            items.push(view(id, &it));
+            put_item_logged(db, &mut tx, id, it);
+        }
+        destroy_item(db, &mut tx, v.frame_item);
+        let mut materials = vec![];
+        if scrap > 0 {
+            add_mat(db, &mut tx, acc, rules.scrap, scrap as i64);
+            materials.push((rules.scrap, scrap));
+        }
+        v.state = VehicleState::BrokenDown;
+        db.put_vehicle(vehicle, v);
+        tx.log(db, acc, AuditKind::Vehicle, None, Some(vehicle), None, 0);
+        let r = BreakdownReceipt { items, materials };
+        store(db, req, acc, "break_down", Outcome::Breakdown(r.clone()));
+        Ok(r)
+    }
+
+    /// `MetaStore::contribute`.
+    pub fn contribute(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        project: ProjectId,
+        mats: Vec<(MaterialId, u32)>,
+    ) -> R<ProjectProgress> {
+        replay!(db, req, acc, "contribute", Progress);
+        let def = self
+            .catalog
+            .projects
+            .get(&project)
+            .ok_or(MetaError::NotFound)?;
+        let mut have: BTreeMap<MaterialId, u64> = db.project(acc, project).into_iter().collect();
+        let done = |have: &BTreeMap<MaterialId, u64>| {
+            def.needs
+                .iter()
+                .all(|(m, n)| have.get(m).copied().unwrap_or(0) >= *n)
+        };
+        if done(&have) {
+            return Err(MetaError::Conflict);
+        }
+        let mut take: Vec<(MaterialId, u32)> = vec![];
+        for (m, n) in mats {
+            let need = def
+                .needs
+                .iter()
+                .find(|x| x.0 == m)
+                .ok_or(MetaError::NotFound)?
+                .1;
+            let left = need.saturating_sub(have.get(&m).copied().unwrap_or(0));
+            let n = (n as u64).min(left) as u32;
+            if n > 0 {
+                take.push((m, n));
+            }
+        }
+        if !has(db, acc, &take) {
+            return Err(MetaError::InsufficientMaterials);
+        }
+        let mut tx = Self::tx(db, req, acc, None, "contribute");
+        for &(m, n) in &take {
+            add_mat(db, &mut tx, acc, m, -(n as i64));
+            *have.entry(m).or_default() += n as u64;
+        }
+        let finished = done(&have);
+        if finished {
+            let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+            a.utilities |= def.unlocks.iter().fold(0, |b, u| b | u.bit());
+            db.put_account(acc, a);
+        }
+        let materials_in: Vec<_> = have.into_iter().collect();
+        db.put_project(acc, project, materials_in.clone());
+        let p = ProjectProgress {
+            project,
+            materials_in,
+            done: finished,
+        };
+        store(db, req, acc, "contribute", Outcome::Progress(p.clone()));
+        Ok(p)
+    }
+
+    /// `MetaStore::create_world`.
+    pub fn create_world(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        seed: u64,
+        settings: WorldSettings,
+    ) -> R<WorldId> {
+        replay!(db, req, acc, "create_world", World);
+        let id = db.next_id();
+        db.put_world(
+            id,
+            WorldRow {
+                owner: acc,
+                members: vec![acc],
+                seed,
+                settings,
+            },
+        );
+        store(db, req, acc, "create_world", Outcome::World(id));
+        Ok(id)
+    }
+
+    fn world_actor(
+        &self,
+        db: &dyn Db,
+        by: Actor<'_>,
+        world: WorldId,
+        msg: impl FnOnce() -> Vec<u8>,
+    ) -> R<(WorldRow, AccountId, Option<u32>)> {
+        let w = db.world(world);
+        match by {
+            Actor::Player(acc) => {
+                let w = w.ok_or(MetaError::NotFound)?;
+                if w.members.contains(&acc) {
+                    Ok((w, acc, None))
+                } else {
+                    Err(MetaError::Unauthorized)
+                }
+            }
+            Actor::Server(auth) => {
+                self.verify(auth, &[ServerRole::World], &msg())?;
+                Ok((w.ok_or(MetaError::NotFound)?, 0, Some(auth.server_id)))
+            }
+        }
+    }
+
+    /// `MetaStore::world`.
+    pub fn world(&self, db: &dyn Db, by: Actor<'_>, world: WorldId) -> R<WorldView> {
+        let (w, _, _) = self.world_actor(db, by, world, || signing::world(world))?;
+        Ok(WorldView {
+            id: world,
+            owner: w.owner,
+            members: w.members,
+            seed: w.seed,
+            settings: w.settings,
+        })
+    }
+
+    /// `MetaStore::chunks`.
+    pub fn chunks(&self, db: &dyn Db, by: Actor<'_>, world: WorldId) -> R<Vec<ChunkCoord>> {
+        self.world_actor(db, by, world, || signing::chunks(world))?;
+        Ok(db.chunks(world))
+    }
+
+    /// `MetaStore::append_edits`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn append_edits(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        by: Actor<'_>,
+        world: WorldId,
+        chunk: ChunkCoord,
+        from_seq: u32,
+        edits: Vec<EditRecord>,
+    ) -> R<u32> {
+        let (w, _, _) = self.world_actor(db, by, world, || {
+            signing::append_edits(req, world, chunk, from_seq, &edits)
+        })?;
+        replay!(db, req, w.owner, "append_edits", Seq);
+        if w.settings.kind == WorldKind::Activity {
+            return Err(MetaError::Locked);
+        }
+        if from_seq != db.chunk_len(world, chunk) {
+            return Err(MetaError::Conflict);
+        }
+        db.append_edits(world, chunk, from_seq, &edits);
+        let next = from_seq + edits.len() as u32;
+        store(db, req, w.owner, "append_edits", Outcome::Seq(next));
+        Ok(next)
+    }
+
+    /// `MetaStore::edits_since`.
+    pub fn edits_since(
+        &self,
+        db: &dyn Db,
+        by: Actor<'_>,
+        world: WorldId,
+        chunk: ChunkCoord,
+        seq: u32,
+    ) -> R<ChunkEdits> {
+        self.world_actor(db, by, world, || signing::edits_since(world, chunk, seq))?;
+        let snapshot = db.snapshot(world, chunk);
+        let from = snapshot.as_ref().map_or(seq, |s| seq.max(s.upto_seq + 1));
+        Ok(ChunkEdits {
+            edits: db.edits_from(world, chunk, from),
+            next_seq: db.chunk_len(world, chunk),
+            snapshot,
+        })
+    }
+
+    /// `MetaStore::put_snapshot`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_snapshot(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        by: Actor<'_>,
+        world: WorldId,
+        chunk: ChunkCoord,
+        upto_seq: u32,
+        object_key: String,
+    ) -> R<()> {
+        let (w, _, _) = self.world_actor(db, by, world, || {
+            signing::put_snapshot(req, world, chunk, upto_seq, &object_key)
+        })?;
+        replay!(db, req, w.owner, "put_snapshot");
+        if upto_seq >= db.chunk_len(world, chunk)
+            || db
+                .snapshot(world, chunk)
+                .is_some_and(|s| s.upto_seq >= upto_seq)
+        {
+            return Err(MetaError::Conflict);
+        }
+        db.put_snapshot(
+            world,
+            chunk,
+            SnapshotRef {
+                upto_seq,
+                object_key,
+            },
+        );
+        store(db, req, w.owner, "put_snapshot", Outcome::Unit);
+        Ok(())
+    }
+
+    /// `MetaStore::enqueue`.
+    pub fn enqueue(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        activity: ActivityId,
+        vehicle: VehicleId,
+    ) -> R<QueueTicket> {
+        replay!(db, req, acc, "enqueue", Ticket);
+        if owned_vehicle(db, acc, vehicle)?.state != VehicleState::Ok || db.ticket(acc).is_some() {
+            return Err(MetaError::Conflict);
+        }
+        let t = QueueTicket {
+            ticket: db.next_id(),
+            activity,
+            vehicle,
+        };
+        db.set_ticket(acc, Some(t));
+        store(db, req, acc, "enqueue", Outcome::Ticket(t));
+        Ok(t)
+    }
+
+    /// `MetaStore::dequeue`.
+    pub fn dequeue(&self, db: &mut dyn Db, req: RequestId, acc: AccountId) -> R<()> {
+        replay!(db, req, acc, "dequeue");
+        db.ticket(acc).ok_or(MetaError::NotFound)?;
+        db.set_ticket(acc, None);
+        store(db, req, acc, "dequeue", Outcome::Unit);
+        Ok(())
+    }
+}

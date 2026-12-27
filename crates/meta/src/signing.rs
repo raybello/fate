@@ -21,9 +21,19 @@ pub fn append_edits(
     world: WorldId,
     chunk: ChunkCoord,
     from_seq: u32,
-    edits: &[EditOp],
+    edits: &[EditRecord],
 ) -> Vec<u8> {
     signing_bytes("fate.append_edits", &(req, world, chunk, from_seq, edits))
+}
+
+/// `world`.
+pub fn world(world: WorldId) -> Vec<u8> {
+    signing_bytes("fate.world", &world)
+}
+
+/// `chunks`.
+pub fn chunks(world: WorldId) -> Vec<u8> {
+    signing_bytes("fate.chunks", &world)
 }
 
 /// `edits_since`.

@@ -74,8 +74,24 @@ pub mod keys {
     pub const SRC_DOUBLE: &str = "test.source.double";
     /// Source: a solo enemy that (wrongly) rolls Rare; the store caps it.
     pub const SRC_SOLO_DRONE: &str = "test.source.solo_drone";
+    /// The fixture pickup's mounts: four wheels (the starter tyres from
+    /// `data/meta.ron`), two armour mounts and two light weapon mounts.
+    pub const SLOTS: [&str; 8] = [
+        "ANCHOR_wheel_fl",
+        "ANCHOR_wheel_fr",
+        "ANCHOR_wheel_rl",
+        "ANCHOR_wheel_rr",
+        "ANCHOR_armour_l",
+        "ANCHOR_armour_r",
+        "ANCHOR_mount_bed",
+        "ANCHOR_mount_roof",
+    ];
     /// Perks.
     pub const PERKS: [&str; 4] = ["perk.test.a", "perk.test.b", "perk.test.c", "perk.test.d"];
+}
+
+fn slot(i: usize) -> MountSlot {
+    MountSlot::of(keys::SLOTS[i])
 }
 
 fn perk(i: usize) -> PerkId {
@@ -139,7 +155,11 @@ pub fn catalog() -> Catalog {
     c.add_vehicle(VehicleClassDef {
         key: keys::PICKUP.into(),
         frame: ArchetypeId::of(keys::PICKUP_FRAME),
-        slots: vec![tire, tire, tire, tire, armour, armour, weapon, weapon],
+        slots: keys::SLOTS
+            .iter()
+            .zip([tire, tire, tire, tire, armour, armour, weapon, weapon])
+            .map(|(a, k)| (MountSlot::of(a), k))
+            .collect(),
     })
     .expect("distinct");
     c.add_vehicle(VehicleClassDef {
@@ -364,6 +384,7 @@ const CASES: &[(&str, Case)] = cases![
     trusted_calls_need_a_signature,
     sandbox_refused,
     world_edit_logs,
+    world_chunks_listed,
     inventory_subscription,
     matchmaking_queue,
 ];
@@ -464,7 +485,7 @@ async fn sessions_are_private(c: &Ctx<'_>) -> Result<(), String> {
         "dismantle another's item",
     )?;
     expect_err(
-        c.s.equip(c.req(), &b, b_car.id, MountSlot(0), a_item).await,
+        c.s.equip(c.req(), &b, b_car.id, slot(0), a_item).await,
         &deny,
         "equip another's item",
     )?;
@@ -758,23 +779,23 @@ async fn exotic_equip_limit(c: &Ctx<'_>) -> Result<(), String> {
         .find(|i| i.archetype == ArchetypeId::of(keys::EXOTIC_MG))
         .ok_or("no mg")?
         .id;
-    c.s.equip(c.req(), &a, car.id, MountSlot(4), ex[0])
+    c.s.equip(c.req(), &a, car.id, slot(4), ex[0])
         .await
         .map_err(|e| e.to_string())?;
     expect_err(
-        c.s.equip(c.req(), &a, car.id, MountSlot(5), ex[1]).await,
+        c.s.equip(c.req(), &a, car.id, slot(5), ex[1]).await,
         &[MetaError::CapExceeded],
         "second Exotic part",
     )?;
-    c.s.equip(c.req(), &a, car.id, MountSlot(6), mg)
+    c.s.equip(c.req(), &a, car.id, slot(6), mg)
         .await
         .map_err(|e| format!("Exotic weapon beside an Exotic part: {e}"))?;
     // Swapping the Exotic in its own slot is fine.
-    c.s.equip(c.req(), &a, car.id, MountSlot(4), ex[1])
+    c.s.equip(c.req(), &a, car.id, slot(4), ex[1])
         .await
         .map_err(|e| format!("swap Exotic in place: {e}"))?;
     expect_err(
-        c.s.equip(c.req(), &a, car.id, MountSlot(0), mg).await,
+        c.s.equip(c.req(), &a, car.id, slot(0), mg).await,
         &[MetaError::Conflict, MetaError::NotFound],
         "weapon in a tyre slot",
     )?;
@@ -784,7 +805,7 @@ async fn exotic_equip_limit(c: &Ctx<'_>) -> Result<(), String> {
         "dismantle an equipped item",
     )?;
     let off =
-        c.s.unequip(c.req(), &a, car.id, MountSlot(4))
+        c.s.unequip(c.req(), &a, car.id, slot(4))
             .await
             .map_err(|e| e.to_string())?;
     ensure!(off == Some(ex[1]), "unequip returned {off:?}");
@@ -885,7 +906,7 @@ async fn wreck_then_breakdown_keeps_perks(c: &Ctx<'_>) -> Result<(), String> {
         .into_iter()
         .find(|i| i.rarity == Rarity::Rare)
         .ok_or("no rare")?;
-    c.s.equip(c.req(), &a, car.id, MountSlot(0), rare.id)
+    c.s.equip(c.req(), &a, car.id, slot(0), rare.id)
         .await
         .map_err(|e| e.to_string())?;
     expect_err(
@@ -927,7 +948,7 @@ async fn wreck_then_breakdown_keeps_perks(c: &Ctx<'_>) -> Result<(), String> {
         "wreck twice",
     )?;
     expect_err(
-        c.s.equip(c.req(), &a, car.id, MountSlot(1), loose.id).await,
+        c.s.equip(c.req(), &a, car.id, slot(1), loose.id).await,
         &[MetaError::Conflict],
         "equip onto a wreck",
     )?;
@@ -1313,28 +1334,31 @@ async fn sandbox_refused(c: &Ctx<'_>) -> Result<(), String> {
 async fn world_edit_logs(c: &Ctx<'_>) -> Result<(), String> {
     let a = c.player("builder").await?;
     let b = c.player("stranger").await?;
-    let w =
-        c.s.create_world(
-            c.req(),
-            &a,
-            42,
-            WorldSettings {
-                settings_ron: "()".into(),
-                gen_version: 1,
-            },
-        )
-        .await
-        .map_err(|e| e.to_string())?;
-    let chunk = ChunkCoord { x: 1, y: 0, z: -2 };
-    let op = |i: i16| EditOp {
-        brush: Brush::Sphere,
-        size_mm: 1500,
-        pos: [i, 0, -i],
-        material: 2,
-        mode: EditMode::Remove,
-        strength: 200,
+    let settings = |kind| WorldSettings {
+        kind,
+        settings_ron: "()".into(),
+        gen_version: 1,
     };
+    let w =
+        c.s.create_world(c.req(), &a, 42, settings(WorldKind::PlayerWorld))
+            .await
+            .map_err(|e| e.to_string())?;
     let me = WorldAuth::Member(a);
+    let view = c.s.world(&me, w).await.map_err(|e| e.to_string())?;
+    ensure!(
+        view.seed == 42 && view.owner == a.account && view.members == vec![a.account],
+        "world {view:?}"
+    );
+    ensure!(
+        c.s.chunks(&me, w)
+            .await
+            .map_err(|e| e.to_string())?
+            .is_empty(),
+        "a new world has chunks"
+    );
+    let chunk = ChunkCoord { x: 1, y: 0, z: -2 };
+    let other = ChunkCoord { x: -3, y: 1, z: 0 };
+    let op = |i: u8| EditRecord([i; 16]);
     let r = c.req();
     let next =
         c.s.append_edits(r, &me, w, chunk, 0, vec![op(1), op(2), op(3)])
@@ -1376,6 +1400,12 @@ async fn world_edit_logs(c: &Ctx<'_>) -> Result<(), String> {
     ensure!(got.edits[0].1 == op(2), "edit order");
     let deny = [MetaError::Unauthorized, MetaError::NotFound];
     let them = WorldAuth::Member(b);
+    expect_err(c.s.world(&them, w).await, &deny, "stranger reads the world")?;
+    expect_err(
+        c.s.chunks(&them, w).await,
+        &deny,
+        "stranger lists the chunks",
+    )?;
     expect_err(
         c.s.edits_since(&them, w, chunk, 0).await,
         &deny,
@@ -1417,6 +1447,70 @@ async fn world_edit_logs(c: &Ctx<'_>) -> Result<(), String> {
         "edits after the snapshot {:?}",
         got.edits
     );
+    c.s.append_edits(c.req(), &me, w, other, 0, vec![op(9)])
+        .await
+        .map_err(|e| e.to_string())?;
+    let chunks = c.s.chunks(&me, w).await.map_err(|e| e.to_string())?;
+    ensure!(chunks == vec![other, chunk], "chunks {chunks:?}");
+    let act =
+        c.s.create_world(c.req(), &a, 7, settings(WorldKind::Activity))
+            .await
+            .map_err(|e| e.to_string())?;
+    expect_err(
+        c.s.append_edits(c.req(), &me, act, chunk, 0, vec![op(1)])
+            .await,
+        &[MetaError::Locked],
+        "edit an activity map",
+    )?;
+    Ok(())
+}
+
+async fn world_chunks_listed(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("loader").await?;
+    let b = c.player("outsider").await?;
+    let settings = WorldSettings {
+        kind: WorldKind::Settlement,
+        settings_ron: "()".into(),
+        gen_version: 1,
+    };
+    let w =
+        c.s.create_world(c.req(), &a, 9, settings)
+            .await
+            .map_err(|e| e.to_string())?;
+    let me = WorldAuth::Member(a);
+    ensure!(
+        c.s.chunks(&me, w)
+            .await
+            .map_err(|e| e.to_string())?
+            .is_empty(),
+        "a new world has chunks"
+    );
+    let at = |x, y, z| ChunkCoord { x, y, z };
+    for ch in [at(2, 0, 0), at(-1, 5, 3), at(2, 0, 0)] {
+        let next =
+            c.s.edits_since(&me, w, ch, 0)
+                .await
+                .map_err(|e| e.to_string())?
+                .next_seq;
+        c.s.append_edits(c.req(), &me, w, ch, next, vec![EditRecord([7; 16])])
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    c.s.put_snapshot(c.req(), &me, w, at(2, 0, 0), 1, "k".into())
+        .await
+        .map_err(|e| e.to_string())?;
+    let got = c.s.chunks(&me, w).await.map_err(|e| e.to_string())?;
+    ensure!(got == vec![at(-1, 5, 3), at(2, 0, 0)], "chunks {got:?}");
+    let srv = WorldAuth::Server(c.h.sign(ServerRole::World, &signing::chunks(w)));
+    ensure!(
+        c.s.chunks(&srv, w).await.map_err(|e| e.to_string())? == got,
+        "world server sees other chunks"
+    );
+    expect_err(
+        c.s.chunks(&WorldAuth::Member(b), w).await,
+        &[MetaError::Unauthorized, MetaError::NotFound],
+        "a non-member lists chunks",
+    )?;
     Ok(())
 }
 

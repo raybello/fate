@@ -47,6 +47,14 @@ flowchart LR
       FATE-48 may move the §6 numbers to `data/economy.ron`.
     - **The memory store checks signatures with a keyed hash.** The
       SpacetimeDB module uses ed25519 (FATE-43).
+    - **Edits are opaque 16-byte `EditRecord`s.** The world crate (FATE-47)
+      owns the layout; 07a §7's typed `EditOp` lives there.
+    - **Added world reads:** `world` (seed and settings) and `chunks` (the
+      chunks with edits or a snapshot, so a save opens without a scan).
+      Worlds have a `WorldKind`, and activity maps refuse edits.
+    - **Mounts are anchors.** `MountSlot` is the hash of the anchor name
+      (`"ANCHOR_wheel_fl"`), matching FATE-98's loadouts; 07a's
+      `equipped_slot` column holds that `u32`.
     - **Rate limiting (20 calls a second) is not in the memory store.** It
       belongs to the reducer layer (FATE-48).
 
@@ -65,7 +73,7 @@ native and wasm32 and has no internal dependencies.
 | Crafting | `craft`, `dismantle`, `tune`, `repair` | client |
 | Garage | `garage`, `rename_vehicle`, `record_wreck` (solo or signed), `break_down` | client, servers |
 | Settlements | `contribute` | client |
-| Worlds | `create_world`, `append_edits`, `edits_since`, `put_snapshot` | client, world server |
+| Worlds | `create_world`, `world`, `chunks`, `append_edits`, `edits_since`, `put_snapshot` | client, world server |
 | Matchmaking | `enqueue`, `dequeue` (Phase 3) | client |
 
 The rules every backend keeps:
@@ -96,6 +104,45 @@ sequenceDiagram
   S-->>C: GrantReceipt { items, materials, refused }
   C->>S: the same request_id again
   S-->>C: the same receipt, nothing applied
+```
+
+### Edit-log sequence numbers
+
+Sequence numbers are per chunk and 0-based, and `next_seq` is the number
+of edits:
+
+- `append_edits(from_seq)` must start at `next_seq`, or it returns
+  `Conflict`.
+- `edits_since(seq)` is inclusive and skips edits the newest snapshot
+  covers.
+- `put_snapshot(upto_seq)` is inclusive and must be below `next_seq`.
+
+The snapshot bytes are in object storage under `object_key`
+(`worlds/{world}/chunks/{cx}_{cy}_{cz}/{upto_seq}.zst`). The server prunes
+covered edits 24 h later.
+
+## The engine
+
+The rules are written once, in `fate_meta::engine::Engine`, over a small
+`Db` trait of row reads and writes. Reads return owned rows, and lists come
+back sorted by key. Every adapter runs the same engine:
+
+- the memory store, over ordered maps;
+- the SpacetimeDB module (FATE-43), over its tables inside a transaction;
+- a Postgres service, over SQL.
+
+An adapter maps its identity to an `AccountId` (an `Actor`), provides
+storage, and moves the calls. Each engine call validates everything before
+it writes, so a failed call leaves nothing behind, even on a backend with no
+transactions.
+
+```mermaid
+flowchart LR
+  store[adapter: MetaStore] -->|Actor + args| engine[fate_meta::engine::Engine]
+  engine -->|rows| db[(Db: maps · STDB tables · SQL)]
+  engine --> rules[MetaRules + Catalog]
+  engine --> roller[LootRoller]
+  engine --> verifier[ServerVerifier]
 ```
 
 ## What a store is built from
@@ -202,7 +249,7 @@ stateDiagram-v2
 | SpacetimeDB | `fate-meta-spacetime` (FATE-43) | refuses | production (Maincloud) and CI against a local `spacetime start` |
 | Postgres | not written | refuses | the exit path in ADR 0010 |
 
-The memory store keeps everything behind one mutex. It is deterministic in
+The memory store keeps its `Db` tables behind one mutex. It is deterministic in
 its seed: rolls, ids and session tokens all come from
 `xxh3(seed, request, account, index)`, so two runs of the same calls produce
 identical audit logs (`runs_are_deterministic`). `check_invariants` runs
@@ -214,8 +261,8 @@ identical audit logs (`runs_are_deterministic`). `check_invariants` runs
 
 | Budget (FATE-42) | Limit | Measured |
 | --- | --- | --- |
-| One memory-store call | 50 µs | about 4 µs (debug build, M-series Mac) |
-| The conformance suite on the memory store | 5 s | about 2 ms (18 cases) |
+| One memory-store call | 50 µs | about 3 µs (debug build, M-series Mac) |
+| The conformance suite on the memory store | 5 s | about 3 ms (19 cases) |
 
 ## The conformance suite
 
@@ -242,7 +289,8 @@ ignores the rarity cap, so the suite checks that the store enforces it.
 | `solo_drops_capped` | solo drops are at most Uncommon, with perks trimmed |
 | `trusted_calls_need_a_signature` | forged, wrong-role and tampered reports fail; a replayed match grants once |
 | `sandbox_refused` | a real backend refuses sandbox sign-in; the memory store flags its items, and servers cannot grant to them |
-| `world_edit_logs` | sequence conflicts, member-only access, server appends, snapshots |
+| `world_edit_logs` | world reads, sequence conflicts, member-only access, server appends, snapshots, activity maps refuse edits |
+| `world_chunks_listed` | `chunks` lists each chunk with edits once, sorted, for members and world servers only |
 | `inventory_subscription` | deltas arrive; another account's changes do not |
 | `matchmaking_queue` | one ticket per account |
 
@@ -250,12 +298,12 @@ ignores the rarity cap, so the suite checks that the store enforces it.
 
 1. Make a crate `crates/meta-<backend>` that depends on `fate-meta` only,
    and add it to `crates/tools/tests/dependency_rules.rs`.
-2. Implement `MetaStore`. Take `MetaRules`, `Catalog`, a `LootRoller`, a
-   `ServerVerifier` and a `Clock` the way `MemoryConfig` does, so the rules
-   are not duplicated.
-3. Store the 07a §2 tables. Enforce `request_id` with a unique key on
-   `(request_id, seq)` in the audit table, and return the stored result on a
-   repeat.
+2. Implement `fate_meta::engine::Db` over your storage, and have
+   `MetaStore` resolve identity to an `Actor` and call the `Engine`. The
+   rules then stay in one place.
+3. Store the 07a §2 tables, keep `(request_id, seq)` unique in the audit
+   table, and keep the engine's `StoredRequest` rows: the engine stores
+   results there and replays them on a repeat.
 4. In its tests, implement `conformance::Harness`: build the store with
    `conformance::catalog()` and `FixtureRoller`, sign with a registered test
    server key, and move a dev-only clock offset in `advance_secs`. Then call

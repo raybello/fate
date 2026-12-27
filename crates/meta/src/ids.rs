@@ -77,6 +77,11 @@ content_id!(
     ActivityId(u16)
 );
 content_id!(
+    /// A mount on a vehicle: the hash of its anchor name in
+    /// `data/vehicles` (`"ANCHOR_wheel_fl"`), as FATE-98's loadouts key it.
+    MountSlot(u32)
+);
+content_id!(
     /// A settlement project (07a §13).
     ProjectId(u16)
 );
@@ -84,10 +89,6 @@ content_id!(
 /// A tunable stat (07a `item_tuning.stat`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct StatId(pub u8);
-
-/// A slot index into the vehicle class's slot list.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct MountSlot(pub u8);
 
 /// A chunk of a world, in chunk coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

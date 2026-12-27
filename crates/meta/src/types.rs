@@ -335,53 +335,46 @@ pub struct ProjectProgress {
     pub done: bool,
 }
 
+/// What a world is for (FATE-47).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorldKind {
+    /// A player's world (up to 8 members).
+    PlayerWorld,
+    /// A settlement.
+    Settlement,
+    /// An activity map: generated from the seed each run, never edited.
+    Activity,
+}
+
 /// World settings (07a `world`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorldSettings {
+    /// What the world is for.
+    pub kind: WorldKind,
     /// The settings, as RON.
     pub settings_ron: String,
     /// The world-gen version the seed is read with.
     pub gen_version: u16,
 }
 
-/// An edit brush (07a §7).
+/// One persisted terrain edit: 16 opaque bytes in the world crate's fixed
+/// little-endian layout (FATE-47, 07a §7). The store never decodes it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Brush {
-    /// Sphere.
-    Sphere,
-    /// Box.
-    Box,
-    /// Capsule.
-    Capsule,
-}
+pub struct EditRecord(pub [u8; 16]);
 
-/// What an edit does (07a §7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum EditMode {
-    /// Add material.
-    Add,
-    /// Remove material.
-    Remove,
-    /// Repaint material.
-    Paint,
-}
-
-/// One persisted terrain edit. Encodes to 16 bytes or less with bincode's
-/// standard config (07a §7).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct EditOp {
-    /// The brush.
-    pub brush: Brush,
-    /// Brush size in millimetres.
-    pub size_mm: u16,
-    /// Position in the chunk, in 1/64 m.
-    pub pos: [i16; 3],
-    /// Voxel material.
-    pub material: u8,
-    /// The mode.
-    pub mode: EditMode,
-    /// Strength.
-    pub strength: u8,
+/// A world as its members see it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorldView {
+    /// The id.
+    pub id: WorldId,
+    /// The owner.
+    pub owner: AccountId,
+    /// Members, owner first.
+    pub members: Vec<AccountId>,
+    /// The seed.
+    pub seed: u64,
+    /// The settings.
+    pub settings: WorldSettings,
 }
 
 /// A chunk snapshot in object storage.
@@ -399,7 +392,7 @@ pub struct ChunkEdits {
     /// The newest snapshot, if there is one.
     pub snapshot: Option<SnapshotRef>,
     /// `(seq, op)` in order, from the requested sequence number.
-    pub edits: Vec<(u32, EditOp)>,
+    pub edits: Vec<(u32, EditRecord)>,
     /// The sequence number the next append must start at.
     pub next_seq: u32,
 }
