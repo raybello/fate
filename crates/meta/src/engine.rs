@@ -32,6 +32,10 @@ pub struct AccountRow {
     pub last_claim: Option<(u64, u64)>,
     /// The vehicle locked for a run (FATE-98 `Select`), if any.
     pub selected: Option<VehicleId>,
+    /// The rate limiter's bucket: thousandths of a call, and when it was
+    /// last filled (FATE-48).
+    #[serde(default)]
+    pub bucket: (u32, u64),
 }
 
 /// An item row (07a `item_instance`, `perk_roll` and `item_tuning`).
@@ -113,6 +117,8 @@ pub enum Outcome {
     Items(Vec<ItemId>),
     /// Materials made, in grams.
     Materials(Vec<(MaterialId, u32)>),
+    /// The compensating rows of a revert.
+    Reverted(Vec<AuditRow>),
     /// What an unequip removed.
     Unequipped(Option<ItemId>),
     /// A tuning level.
@@ -241,6 +247,14 @@ pub trait Db {
 
     /// Appends an audit row (the backend assigns `id`).
     fn audit(&mut self, row: AuditRow);
+    /// Audit rows for an owner (or all), at or after a time, oldest first.
+    fn audit_rows(&self, owner: Option<AccountId>, since_ms: u64) -> Vec<AuditRow>;
+    /// The audit rows a request wrote.
+    fn audit_of(&self, req: RequestId) -> Vec<AuditRow>;
+    /// Every item id (the dupe scan).
+    fn all_items(&self) -> Vec<ItemId>;
+    /// Every material stack (the dupe scan).
+    fn all_stacks(&self) -> Vec<((AccountId, MaterialId), u64)>;
     /// A change for the owner's subscription. Backends whose reads are
     /// already subscriptions (SpacetimeDB views) ignore it.
     fn delta(&mut self, _owner: AccountId, _d: InventoryDelta) {}
@@ -571,6 +585,7 @@ impl Engine {
                 created_ms: now,
                 last_claim: None,
                 selected: None,
+                bucket: (self.rules().economy.rate_limit_burst * 1000, now),
             },
         );
         let mut tx = Self::tx(db, internal_req(1, acc), acc, None, "sign_in");
@@ -729,6 +744,7 @@ impl Engine {
     ) -> R<()> {
         let h = args_hash("equip", &(vehicle, slot, item));
         replay!(db, req, acc, h, "equip");
+        self.throttle(db, acc)?;
         let v = owned_vehicle(db, acc, vehicle)?;
         if run_locked(db, acc, vehicle) {
             return Err(MetaError::Locked);
@@ -819,6 +835,7 @@ impl Engine {
     ) -> R<Option<ItemId>> {
         let h = args_hash("unequip", &(vehicle, slot));
         replay!(db, req, acc, h, "unequip", Unequipped);
+        self.throttle(db, acc)?;
         if run_locked(db, acc, vehicle) {
             return Err(MetaError::Locked);
         }
@@ -862,6 +879,7 @@ impl Engine {
     ) -> R<()> {
         let h = args_hash("select_perk", &(item, column, option));
         replay!(db, req, acc, h, "select_perk");
+        self.throttle(db, acc)?;
         let mut it = owned_item(db, acc, item)?;
         let col = it
             .perks
@@ -979,10 +997,10 @@ impl Engine {
         };
         let t = (c.end_tick - c.start_tick) as f64 / TICK_HZ as f64;
         let wall = now.saturating_sub(since) as f64 / 1000.0;
-        if wall < rules.file.min_wall_clock_ratio as f64 * t {
+        if wall < rules.economy.min_wall_clock_ratio as f64 * t {
             return Err(MetaError::Implausible);
         }
-        let margin = rules.file.plausibility_margin as f64;
+        let margin = rules.economy.plausibility_margin as f64;
         let mut per: BTreeMap<MaterialId, u64> = BTreeMap::new();
         for &(m, n) in &c.materials {
             if !self.catalog.materials.contains_key(&m) {
@@ -1003,7 +1021,7 @@ impl Engine {
             }
         }
         let kills: u64 = c.items.iter().map(|i| i.count as u64).sum();
-        if kills as f64 > t / 60.0 * rules.file.solo_item_claims_per_min as f64 * margin {
+        if kills as f64 > t / 60.0 * rules.economy.solo_item_claims_per_min as f64 * margin {
             return Err(MetaError::Implausible);
         }
         Ok(())
@@ -1018,9 +1036,10 @@ impl Engine {
     ) -> R<GrantReceipt> {
         let h = args_hash("claim_solo_rewards", &&claim);
         replay!(db, claim.request_id, acc, h, "claim_solo_rewards", Grant);
+        self.throttle(db, acc)?;
         let now = db.now_ms();
         self.check_claim(db, acc, &claim, now)?;
-        let cap = self.rules().file.solo_max_rarity;
+        let cap = self.rules().economy.solo_max_rarity;
         let mut drops = vec![];
         let mut k = 0u64;
         for c in &claim.items {
@@ -1136,6 +1155,7 @@ impl Engine {
     pub fn craft(&self, db: &mut dyn Db, acc: AccountId, req: CraftRequest) -> R<Vec<ItemId>> {
         let h = args_hash("craft", &&req);
         replay!(db, req.request_id, acc, h, "craft", Items);
+        self.throttle(db, acc)?;
         let rules = self.rules();
         let def = self
             .catalog
@@ -1222,6 +1242,7 @@ impl Engine {
     ) -> R<DismantleReceipt> {
         let h = args_hash("dismantle", &item);
         replay!(db, req, acc, h, "dismantle", Dismantle);
+        self.throttle(db, acc)?;
         let it = owned_item(db, acc, item)?;
         let in_use = db
             .vehicles_of(acc)
@@ -1283,6 +1304,7 @@ impl Engine {
     ) -> R<u8> {
         let h = args_hash("tune", &(item, stat));
         replay!(db, req, acc, h, "tune", Level);
+        self.throttle(db, acc)?;
         let rules = self.rules();
         let mut it = owned_item(db, acc, item)?;
         let cap = rules.tuning_cap[&it.rarity];
@@ -1325,6 +1347,7 @@ impl Engine {
     pub fn repair(&self, db: &mut dyn Db, req: RequestId, acc: AccountId, item: ItemId) -> R<u16> {
         let h = args_hash("repair", &item);
         replay!(db, req, acc, h, "repair", Condition);
+        self.throttle(db, acc)?;
         let rules = self.rules();
         let mut it = owned_item(db, acc, item)?;
         let def = self
@@ -1367,6 +1390,7 @@ impl Engine {
     ) -> R<()> {
         let h = args_hash("rename_vehicle", &(vehicle, &name));
         replay!(db, req, acc, h, "rename_vehicle");
+        self.throttle(db, acc)?;
         let mut v = owned_vehicle(db, acc, vehicle)?;
         if v.loaner {
             return Err(MetaError::Locked);
@@ -1445,6 +1469,7 @@ impl Engine {
     ) -> R<BreakdownReceipt> {
         let h = args_hash("break_down", &vehicle);
         replay!(db, req, acc, h, "break_down", Breakdown);
+        self.throttle(db, acc)?;
         let mut v = owned_vehicle(db, acc, vehicle)?;
         if v.loaner {
             return Err(MetaError::Locked);
@@ -1508,6 +1533,7 @@ impl Engine {
     ) -> R<ProjectProgress> {
         let h = args_hash("contribute", &(project, &mats));
         replay!(db, req, acc, h, "contribute", Progress);
+        self.throttle(db, acc)?;
         let def = self
             .catalog
             .projects
@@ -1561,6 +1587,30 @@ impl Engine {
         Ok(p)
     }
 
+    /// `MetaStore::project_progress`.
+    pub fn project_progress(
+        &self,
+        db: &dyn Db,
+        acc: AccountId,
+        project: ProjectId,
+    ) -> R<ProjectProgress> {
+        let def = self
+            .catalog
+            .projects
+            .get(&project)
+            .ok_or(MetaError::NotFound)?;
+        let materials_in = db.project(acc, project);
+        let done = def
+            .needs
+            .iter()
+            .all(|(m, n)| materials_in.iter().find(|x| x.0 == *m).map_or(0, |x| x.1) >= *n);
+        Ok(ProjectProgress {
+            project,
+            materials_in,
+            done,
+        })
+    }
+
     /// `MetaStore::create_world`.
     pub fn create_world(
         &self,
@@ -1572,6 +1622,7 @@ impl Engine {
     ) -> R<WorldId> {
         let h = args_hash("create_world", &(seed, &settings));
         replay!(db, req, acc, h, "create_world", World);
+        self.throttle(db, acc)?;
         let id = db.next_id();
         db.put_world(
             id,
@@ -1723,6 +1774,7 @@ impl Engine {
     ) -> R<QueueTicket> {
         let h = args_hash("enqueue", &(activity, vehicle));
         replay!(db, req, acc, h, "enqueue", Ticket);
+        self.throttle(db, acc)?;
         let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
         if owned_vehicle(db, acc, vehicle)?.state != VehicleState::Ok
             || db.ticket(acc).is_some()
@@ -1747,6 +1799,7 @@ impl Engine {
     pub fn dequeue(&self, db: &mut dyn Db, req: RequestId, acc: AccountId) -> R<()> {
         let h = args_hash("dequeue", &());
         replay!(db, req, acc, h, "dequeue");
+        self.throttle(db, acc)?;
         let t = db.ticket(acc).ok_or(MetaError::NotFound)?;
         db.set_ticket(acc, None);
         let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
@@ -1771,6 +1824,7 @@ impl Engine {
     ) -> R<VehicleId> {
         let h = args_hash("assemble", &(frame, &parts, &name));
         replay!(db, req, acc, h, "assemble", Vehicle);
+        self.throttle(db, acc)?;
         let f = owned_item(db, acc, frame)?;
         let fdef = self
             .catalog
@@ -1888,6 +1942,7 @@ impl Engine {
     ) -> R<()> {
         let h = args_hash("select_vehicle", &vehicle);
         replay!(db, req, acc, h, "select_vehicle");
+        self.throttle(db, acc)?;
         let v = owned_vehicle(db, acc, vehicle)?;
         let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
         // The loaner is only offered when nothing else can go (FATE-98).
@@ -1914,6 +1969,7 @@ impl Engine {
     pub fn release_vehicle(&self, db: &mut dyn Db, req: RequestId, acc: AccountId) -> R<()> {
         let h = args_hash("release_vehicle", &());
         replay!(db, req, acc, h, "release_vehicle");
+        self.throttle(db, acc)?;
         let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
         if a.selected.is_none() {
             return Err(MetaError::NotFound);
@@ -1937,6 +1993,7 @@ impl Engine {
     ) -> R<Vec<(MaterialId, u32)>> {
         let h = args_hash("refine", &&recipe);
         replay!(db, req, acc, h, "refine", Materials);
+        self.throttle(db, acc)?;
         let r = self
             .catalog
             .refining
@@ -1958,6 +2015,93 @@ impl Engine {
         let out = vec![(r.output, g)];
         store(db, req, acc, h, "refine", Outcome::Materials(out.clone()));
         Ok(out)
+    }
+
+    /// The rate limit (07a §6): a token bucket of `rate_limit_burst` calls,
+    /// refilled at `rate_limit_per_s`. A mutating player call spends one, or
+    /// is `CapExceeded`.
+    fn throttle(&self, db: &mut dyn Db, acc: AccountId) -> R<()> {
+        let e = &self.rules().economy;
+        let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+        let now = db.now_ms();
+        let (milli, at) = a.bucket;
+        let cap = e.rate_limit_burst as u64 * 1000;
+        let filled = (milli as u64 + now.saturating_sub(at) * e.rate_limit_per_s as u64).min(cap);
+        if filled < 1000 {
+            return Err(MetaError::CapExceeded);
+        }
+        a.bucket = ((filled - 1000) as u32, now);
+        db.put_account(acc, a);
+        Ok(())
+    }
+
+    /// `MetaAdmin::audit`.
+    pub fn admin_audit(
+        &self,
+        db: &dyn Db,
+        account: Option<AccountId>,
+        since_ms: u64,
+    ) -> Vec<AuditRow> {
+        db.audit_rows(account, since_ms)
+    }
+
+    /// `MetaAdmin::dupe_scan`.
+    pub fn admin_dupe_scan(&self, db: &dyn Db) -> Vec<String> {
+        crate::audit::scan(&db.audit_rows(None, 0), db.all_items(), db.all_stacks())
+    }
+
+    /// `MetaAdmin::revert`.
+    pub fn admin_revert(&self, db: &mut dyn Db, target: RequestId) -> R<Vec<AuditRow>> {
+        let key = internal_req(6, xxh3_64(&target.to_le_bytes()));
+        let h = args_hash("revert", &target);
+        if let Some(r) = db.request(key) {
+            return match (r.args == h, r.outcome) {
+                (true, Outcome::Reverted(rows)) => Ok(rows),
+                _ => Err(MetaError::Conflict),
+            };
+        }
+        let rows = db.audit_of(target);
+        if rows.is_empty() {
+            return Err(MetaError::NotFound);
+        }
+        // Validate the whole revert before writing any of it.
+        let mut mats: BTreeMap<(AccountId, MaterialId), i64> = BTreeMap::new();
+        let mut items = vec![];
+        for r in &rows {
+            match r.kind {
+                AuditKind::Material => {
+                    *mats
+                        .entry((r.owner, r.material.unwrap_or(MaterialId(0))))
+                        .or_default() += r.delta
+                }
+                AuditKind::ItemCreated => items.extend(r.item),
+                AuditKind::ItemDestroyed => return Err(MetaError::Conflict),
+                AuditKind::ItemChanged | AuditKind::Vehicle => {}
+            }
+        }
+        for (&(owner, m), d) in &mats {
+            if *d > 0 && (db.material(owner, m) as i64) < *d {
+                return Err(MetaError::Conflict);
+            }
+        }
+        let mut tx = Self::tx(db, key, 0, None, "revert");
+        for ((owner, m), d) in mats {
+            add_mat(db, &mut tx, owner, m, -d);
+        }
+        for id in items {
+            destroy_item(db, &mut tx, id);
+        }
+        let written = db.audit_of(key);
+        db.put_request(
+            key,
+            StoredRequest {
+                owner: 0,
+                method: "revert".into(),
+                args: h,
+                outcome: Outcome::Reverted(written.clone()),
+            },
+        );
+        Ok(written)
     }
 }
 

@@ -304,6 +304,26 @@ impl Db for Tables {
         row.id = self.audit.len() as u64 + 1;
         self.audit.push(row);
     }
+    fn audit_rows(&self, owner: Option<AccountId>, since_ms: u64) -> Vec<AuditRow> {
+        self.audit
+            .iter()
+            .filter(|r| r.at_ms >= since_ms && owner.is_none_or(|o| r.owner == o))
+            .cloned()
+            .collect()
+    }
+    fn audit_of(&self, req: RequestId) -> Vec<AuditRow> {
+        self.audit
+            .iter()
+            .filter(|r| r.request_id == req)
+            .cloned()
+            .collect()
+    }
+    fn all_items(&self) -> Vec<ItemId> {
+        self.items.keys().copied().collect()
+    }
+    fn all_stacks(&self) -> Vec<((AccountId, MaterialId), u64)> {
+        self.materials.iter().map(|(k, v)| (*k, *v)).collect()
+    }
     fn delta(&mut self, owner: AccountId, d: InventoryDelta) {
         if let Some(subs) = self.subscribers.get_mut(&owner) {
             subs.retain(|s| s.unbounded_send(d.clone()).is_ok());
@@ -376,12 +396,15 @@ impl MemoryStore {
     /// creating row and no destroying row, every material stack equals the
     /// sum of its deltas, and no `(request_id, seq)` repeats.
     pub fn check_invariants(&self) -> Result<(), String> {
-        let st = self.lock();
-        fate_meta::audit::check_invariants(
-            &st.t.audit,
-            st.t.items.keys().copied(),
-            st.t.materials.iter().map(|(k, v)| (*k, *v)),
-        )
+        match self
+            .engine
+            .admin_dupe_scan(&self.lock().t)
+            .into_iter()
+            .next()
+        {
+            Some(v) => Err(v),
+            None => Ok(()),
+        }
     }
 }
 
@@ -399,6 +422,46 @@ fn actor<'a>(st: &State, w: &'a WorldAuth) -> R<Actor<'a>> {
         WorldAuth::Member(s) => Actor::Player(st.session(s)?),
         WorldAuth::Server(a) => Actor::Server(a),
     })
+}
+
+#[async_trait]
+impl MetaAdmin for MemoryStore {
+    async fn audit(&self, account: Option<AccountId>, since_ms: u64) -> R<Vec<AuditRow>> {
+        Ok(self.engine.admin_audit(&self.lock().t, account, since_ms))
+    }
+    async fn revert(&self, request_id: RequestId) -> R<Vec<AuditRow>> {
+        self.engine.admin_revert(&mut self.lock().t, request_id)
+    }
+    async fn dupe_scan(&self) -> R<Vec<String>> {
+        Ok(self.engine.admin_dupe_scan(&self.lock().t))
+    }
+}
+
+impl MemoryStore {
+    /// Test hook: corrupts the store the way a duplication bug would, so
+    /// the dupe scan has something to find (FATE-48). It adds an item with
+    /// no creating audit row and grows a material stack with no audit row.
+    pub fn seed_duplicate(&self, account: AccountId, archetype: ArchetypeId, material: MaterialId) {
+        let mut st = self.lock();
+        let t = &mut st.t;
+        let id = t.next_id();
+        t.items.insert(
+            id,
+            ItemRow {
+                owner: account,
+                archetype,
+                rarity: Rarity::Rare,
+                perks: vec![],
+                tuning: vec![],
+                condition: 1000,
+                origin: None,
+                sandbox: false,
+                equipped: None,
+                source: ItemSource::Drop,
+            },
+        );
+        *t.materials.entry((account, material)).or_default() += 1;
+    }
 }
 
 #[async_trait]
@@ -638,6 +701,11 @@ impl MetaStore for MemoryStore {
         let mut st = self.lock();
         let acc = st.session(s)?;
         self.engine.contribute(&mut st.t, req, acc, project, mats)
+    }
+
+    async fn project_progress(&self, s: &Session, project: ProjectId) -> R<ProjectProgress> {
+        let st = self.lock();
+        self.engine.project_progress(&st.t, st.session(s)?, project)
     }
 
     async fn create_world(

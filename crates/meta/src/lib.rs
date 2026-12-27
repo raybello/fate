@@ -31,7 +31,7 @@ pub use rules::{
     ArchetypeDef, Catalog, Clock, Drop, ItemKind, LootRoller, MetaRules, ProjectDef, RollRequest,
     ServerVerifier, VehicleClassDef,
 };
-pub use store::{BoxStream, MetaStore};
+pub use store::{BoxStream, MetaAdmin, MetaStore};
 pub use types::*;
 
 /// This crate's package name.

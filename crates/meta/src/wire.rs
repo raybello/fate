@@ -96,6 +96,9 @@ pub enum Call {
         project: ProjectId,
         mats: Vec<(MaterialId, u32)>,
     },
+    ProjectProgress {
+        project: ProjectId,
+    },
     CreateWorld {
         req: RequestId,
         seed: u64,
@@ -147,6 +150,25 @@ pub enum Call {
     /// Dev builds only: runs `fate_meta::audit::check_invariants` over the
     /// whole database (`Backend(reason)` on a mismatch).
     DevCheckInvariants,
+    /// Publisher only: `MetaAdmin::audit`.
+    AdminAudit {
+        account: Option<AccountId>,
+        since_ms: u64,
+    },
+    /// Publisher only: `MetaAdmin::revert`.
+    AdminRevert {
+        request_id: RequestId,
+    },
+    /// Publisher only: `MetaAdmin::dupe_scan`.
+    AdminDupeScan,
+    /// Dev builds only, publisher only: corrupts an account the way a
+    /// duplication bug would (an item with no creating row, a stack grown
+    /// with no audit row), for the dupe-scan test.
+    DevSeedDuplicate {
+        account: AccountId,
+        archetype: ArchetypeId,
+        material: MaterialId,
+    },
 }
 
 /// One reply.
@@ -159,6 +181,8 @@ pub enum Reply {
     Item(ItemId),
     Items(Vec<ItemId>),
     Materials(Vec<(MaterialId, u32)>),
+    Audit(Vec<AuditRow>),
+    Violations(Vec<String>),
     Unequipped(Option<ItemId>),
     Level(u8),
     Condition(u16),
@@ -212,7 +236,13 @@ pub fn dispatch(
         }
     }
     Ok(match call {
-        Call::SignIn { .. } | Call::DevAdvanceClock { .. } | Call::DevCheckInvariants => {
+        Call::SignIn { .. }
+        | Call::DevAdvanceClock { .. }
+        | Call::DevCheckInvariants
+        | Call::AdminAudit { .. }
+        | Call::AdminRevert { .. }
+        | Call::AdminDupeScan
+        | Call::DevSeedDuplicate { .. } => {
             return Err(MetaError::Backend("handled by the backend".into()));
         }
         Call::Account => Reply::Account(e.account(db, player()?)?),
@@ -266,6 +296,9 @@ pub fn dispatch(
         }
         Call::Contribute { req, project, mats } => {
             Reply::Progress(e.contribute(db, req, player()?, project, mats)?)
+        }
+        Call::ProjectProgress { project } => {
+            Reply::Progress(e.project_progress(db, player()?, project)?)
         }
         Call::CreateWorld {
             req,

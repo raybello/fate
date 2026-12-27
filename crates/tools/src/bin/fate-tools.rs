@@ -10,6 +10,8 @@
 //! fate-tools mission-capture [--out <dir>]   (FATE-37; Mission 1 GIFs and stills)
 //! fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]   (FATE-44)
 //! fate-tools balance craft --archetype <id> [--rarity <tier>]   (FATE-45)
+//! fate-tools admin audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan
+//!            --url <server> --db <database> --token <publisher token>   (FATE-48)
 //! fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file.wasm>]
 //!            [--docs-build-s <s>] [--baseline <perf-result.json>] [--out <perf-result.json>]
 //! ```
@@ -20,7 +22,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--fleet30-json <json>]... [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--fleet30-json <json>]... [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan) --url <server> --db <database> --token <token>";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -45,6 +47,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("mission-capture") => return mission_capture(it.collect()),
         Some("icon-import") => return icon_import(it.collect()),
         Some("balance") => return balance(it.collect()),
+        Some("admin") => return admin(it.collect()),
         Some("--version") => {
             println!("{}", fate_tools::version());
             return Ok(ExitCode::SUCCESS);
@@ -621,5 +624,87 @@ fn balance(args: Vec<String>) -> Result<ExitCode> {
     }
     let report = fate_tools::balance::loot_cmd(&root, &run).map_err(anyhow::Error::msg)?;
     print!("{report}");
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `fate-tools admin ...` (FATE-48): the audit log, reverts and the dupe
+/// scan, run as the database's publisher. `dupe-scan` exits 1 with a report
+/// when an invariant fails, for the nightly job.
+fn admin(args: Vec<String>) -> Result<ExitCode> {
+    use fate_meta::MetaAdmin;
+    let mut it = args.into_iter();
+    let cmd = it.next().context(USAGE)?;
+    let (mut url, mut db, mut token) =
+        (None, None, std::env::var("FATE_SPACETIME_OWNER_TOKEN").ok());
+    let (mut account, mut since, mut request) = (None, 0u64, None);
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--url" => url = it.next(),
+            "--db" => db = it.next(),
+            "--token" => token = it.next(),
+            "--account" => {
+                account = Some(it.next().context("--account needs an id")?.parse::<u64>()?)
+            }
+            "--since" => since = it.next().context("--since needs ms")?.parse()?,
+            "--request-id" => {
+                request = Some(
+                    it.next()
+                        .context("--request-id needs an id")?
+                        .parse::<u128>()?,
+                )
+            }
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    let store = fate_meta_spacetime::SpacetimeStore::new(
+        url.context("--url is required")?,
+        db.context("--db is required")?,
+    )
+    .with_service_token(token.context("--token (or FATE_SPACETIME_OWNER_TOKEN) is required")?);
+    let show = |rows: &[fate_meta::AuditRow]| {
+        for r in rows {
+            println!(
+                "{:>8} {:>13} actor {:>6} owner {:>6} req {:#034x}/{:<3} {:?} item {:?} material {:?} {:+} {}",
+                r.id,
+                r.at_ms,
+                r.actor,
+                r.owner,
+                r.request_id,
+                r.seq,
+                r.kind,
+                r.item,
+                r.material,
+                r.delta,
+                r.note
+            );
+        }
+    };
+    match cmd.as_str() {
+        "audit" => {
+            let rows =
+                pollster::block_on(store.audit(account, since)).map_err(anyhow::Error::msg)?;
+            show(&rows);
+            println!("{} rows", rows.len());
+        }
+        "revert" => {
+            let r = request.context("--request-id is required")?;
+            let rows = pollster::block_on(store.revert(r)).map_err(anyhow::Error::msg)?;
+            show(&rows);
+            println!("reverted {r:#x}: {} compensating rows", rows.len());
+        }
+        "dupe-scan" => {
+            let v = pollster::block_on(store.dupe_scan()).map_err(anyhow::Error::msg)?;
+            if v.is_empty() {
+                println!("dupe-scan: clean");
+            } else {
+                for x in &v {
+                    eprintln!("violation: {x}");
+                }
+                eprintln!("dupe-scan: {} violations", v.len());
+                return Ok(ExitCode::from(1));
+            }
+        }
+        other => bail!("unknown admin command {other}\n{USAGE}"),
+    }
     Ok(ExitCode::SUCCESS)
 }

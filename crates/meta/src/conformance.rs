@@ -24,6 +24,8 @@ use crate::*;
 pub trait Harness: Send + Sync {
     /// The store, built with [`catalog`], [`FixtureRoller`] and `rules()`.
     fn store(&self) -> Arc<dyn MetaStore>;
+    /// The same store's admin tools (as the publisher on SpacetimeDB).
+    fn admin(&self) -> Arc<dyn MetaAdmin>;
     /// The rules the store runs.
     fn rules(&self) -> &MetaRules;
     /// A registered server's signature over `msg`.
@@ -194,6 +196,7 @@ pub fn catalog() -> Catalog {
     );
     c.add_project(ProjectDef {
         key: keys::SMELTER_PROJECT.into(),
+        settlement: "camp".into(),
         needs: vec![(mat("mat.scrap_steel"), 40)],
         unlocks: vec![Utility::Smelter],
     });
@@ -423,6 +426,12 @@ const CASES: &[(&str, Case)] = cases![
     replays_do_nothing_new,
     pity_counts_dry_runs_per_activity,
     refine_needs_the_station,
+    rate_limited_per_account,
+    revert_restores_balances,
+    dupe_double_spends_refused,
+    dupe_concurrent_repeats_apply_once,
+    // Last: the whole store passes the dupe scan after everything above.
+    dupe_scan_is_clean,
     assemble_select_release,
 ];
 
@@ -1261,7 +1270,7 @@ async fn solo_drops_capped(c: &Ctx<'_>) -> Result<(), String> {
     let r = claim(c, &a, (0, 60 * TICK_HZ), keys::PICKUP, vec![], vec![drone])
         .await
         .map_err(|e| e.to_string())?;
-    let max = c.h.rules().file.solo_max_rarity;
+    let max = c.h.rules().economy.solo_max_rarity;
     ensure!(r.items.len() == 2, "{} items", r.items.len());
     ensure!(
         r.items
@@ -1993,6 +2002,20 @@ async fn refine_needs_the_station(c: &Ctx<'_>) -> Result<(), String> {
     )
     .await
     .map_err(|e| e.to_string())?;
+    let p =
+        c.s.project_progress(&a, ProjectId::of(keys::SMELTER_PROJECT))
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(
+        p.done && p.materials_in == vec![(mat("mat.scrap_steel"), 40)],
+        "project_progress {p:?}"
+    );
+    expect_err(
+        c.s.project_progress(&a, ProjectId::of("project.none"))
+            .await,
+        &[MetaError::NotFound],
+        "an unknown project",
+    )?;
     let scrap = c.amount(&a, "mat.scrap_steel").await?;
     ensure!(scrap == 10, "scrap after the project: {scrap}");
     let r = c.req();
@@ -2017,6 +2040,323 @@ async fn refine_needs_the_station(c: &Ctx<'_>) -> Result<(), String> {
     ensure!(
         c.amount(&a, "mat.scrap_steel").await? == 0,
         "scrap not spent"
+    );
+    Ok(())
+}
+
+async fn rate_limited_per_account(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("spammer").await?;
+    let car = c.pickup(&a).await?;
+    let burst = c.h.rules().economy.rate_limit_burst;
+    let mut ok = 0u32;
+    let mut limited = false;
+    for k in 0..burst + 10 {
+        match c
+            .s
+            .rename_vehicle(c.req(), &a, car.id, format!("Spam {k}"))
+            .await
+        {
+            Ok(()) => ok += 1,
+            Err(MetaError::CapExceeded) => {
+                limited = true;
+                break;
+            }
+            Err(e) => return Err(format!("rename {k}: {e}")),
+        }
+    }
+    ensure!(limited, "{ok} calls in a burst and no rate limit");
+    ensure!(
+        ok >= burst && ok <= burst + 5,
+        "{ok} calls before the limit (burst {burst})"
+    );
+    let other = c.player("bystander").await?;
+    let car2 = c.pickup(&other).await?;
+    c.s.rename_vehicle(c.req(), &other, car2.id, "Fine".into())
+        .await
+        .map_err(|e| format!("the limit leaked to another account: {e}"))?;
+    c.h.advance_secs(3).await;
+    c.s.rename_vehicle(c.req(), &a, car.id, "Later".into())
+        .await
+        .map_err(|e| format!("after the bucket refilled: {e}"))?;
+    Ok(())
+}
+
+async fn revert_restores_balances(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("reverted").await?;
+    let admin = c.h.admin();
+    let before = c.inv(&a).await?;
+    let report = MatchResultReport {
+        match_id: c.req() as u64 ^ (c.h.run_nonce() << 32),
+        activity: ActivityId::of("activity.test"),
+        source: LootSourceId::of(keys::SRC_MATERIALS),
+        origin: None,
+        players: vec![PlayerResult {
+            account: a.account,
+            contribution: 1,
+            completed: true,
+        }],
+    };
+    let auth =
+        c.h.sign(ServerRole::Activity, &signing::grant_loot(&report));
+    c.s.grant_loot(&auth, report.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    let report2 = MatchResultReport {
+        match_id: report.match_id ^ 1,
+        source: LootSourceId::of(keys::SRC_RARE_TIRES),
+        ..report.clone()
+    };
+    let auth2 =
+        c.h.sign(ServerRole::Activity, &signing::grant_loot(&report2));
+    c.s.grant_loot(&auth2, report2.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    let rows = admin
+        .revert(engine::internal_req(4, report.match_id))
+        .await
+        .map_err(|e| format!("revert materials: {e}"))?;
+    ensure!(!rows.is_empty(), "revert wrote no rows");
+    admin
+        .revert(engine::internal_req(4, report2.match_id))
+        .await
+        .map_err(|e| format!("revert items: {e}"))?;
+    let after = c.inv(&a).await?;
+    ensure!(
+        after.materials == before.materials,
+        "materials after revert {:?} != {:?}",
+        after.materials,
+        before.materials
+    );
+    ensure!(
+        after.items.len() == before.items.len(),
+        "items after revert: {} != {}",
+        after.items.len(),
+        before.items.len()
+    );
+    let again = admin
+        .revert(engine::internal_req(4, report.match_id))
+        .await
+        .map_err(|e| e.to_string())?;
+    ensure!(again == rows, "a repeated revert wrote again");
+    ensure!(
+        c.inv(&a).await?.materials == before.materials,
+        "a repeated revert changed balances"
+    );
+    expect_err(
+        admin.revert(engine::internal_req(4, 0xdead_beef)).await,
+        &[MetaError::NotFound],
+        "revert of an unknown request",
+    )?;
+    // A dismantle destroyed an item, which a revert cannot bring back.
+    let car = c.pickup(&a).await?;
+    let loose = c
+        .inv(&a)
+        .await?
+        .items
+        .into_iter()
+        .find(|i| i.equipped_on.is_none() && i.id != car.frame_item)
+        .ok_or("no loose")?;
+    let r = c.req();
+    c.s.dismantle(r, &a, loose.id)
+        .await
+        .map_err(|e| e.to_string())?;
+    expect_err(
+        admin.revert(r).await,
+        &[MetaError::Conflict],
+        "revert of a dismantle",
+    )?;
+    let audit = admin
+        .audit(Some(a.account), 0)
+        .await
+        .map_err(|e| e.to_string())?;
+    ensure!(
+        audit.iter().any(|r| r.note == "revert"),
+        "the audit has no revert rows"
+    );
+    ensure!(
+        audit.iter().all(|r| r.owner == a.account),
+        "audit for one account returned another's rows"
+    );
+    Ok(())
+}
+
+async fn dupe_double_spends_refused(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("doubler").await?;
+    c.grant(a.account, keys::SRC_RARE_TIRES).await?;
+    c.grant(a.account, keys::SRC_FRAME).await?;
+    let car = c.pickup(&a).await?;
+    let inv = c.inv(&a).await?;
+    let rare: Vec<_> = inv
+        .items
+        .iter()
+        .filter(|i| i.rarity == Rarity::Rare)
+        .map(|i| i.id)
+        .collect();
+    // The same item dismantled twice under two request ids.
+    let first =
+        c.s.dismantle(c.req(), &a, rare[0])
+            .await
+            .map_err(|e| e.to_string())?;
+    expect_err(
+        c.s.dismantle(c.req(), &a, rare[0]).await,
+        &[MetaError::NotFound],
+        "dismantle an item twice",
+    )?;
+    ensure!(
+        first.pattern.dismantle_count == 1,
+        "count {}",
+        first.pattern.dismantle_count
+    );
+    // The same item fitted to two vehicles.
+    let frame = inv
+        .items
+        .iter()
+        .find(|i| i.archetype == ArchetypeId::of(keys::PICKUP_FRAME) && i.id != car.frame_item)
+        .ok_or("no frame")?
+        .id;
+    let loose: Vec<_> = inv
+        .items
+        .iter()
+        .filter(|i| {
+            i.archetype == ArchetypeId::of(keys::TIRE)
+                && i.equipped_on.is_none()
+                && i.rarity == Rarity::Common
+        })
+        .map(|i| i.id)
+        .collect();
+    let wheels: Vec<_> = loose
+        .iter()
+        .take(4)
+        .enumerate()
+        .map(|(k, id)| (slot(k), *id))
+        .collect();
+    let second =
+        c.s.assemble(c.req(), &a, frame, wheels, "Two".into())
+            .await
+            .map_err(|e| e.to_string())?;
+    let fitted_on_first = car.fitted[0].1;
+    expect_err(
+        c.s.equip(c.req(), &a, second, slot(0), fitted_on_first)
+            .await,
+        &[MetaError::Conflict],
+        "fit one tyre to two vehicles",
+    )?;
+    expect_err(
+        c.s.equip(c.req(), &a, second, slot(1), rare[1])
+            .await
+            .and(c.s.equip(c.req(), &a, car.id, slot(1), rare[1]).await),
+        &[MetaError::Conflict],
+        "fit a rare tyre to both vehicles",
+    )?;
+    // A wreck broken down twice.
+    c.s.record_wreck(c.req(), &WreckAuthority::Solo(a), second, vec![])
+        .await
+        .map_err(|e| e.to_string())?;
+    c.s.break_down(c.req(), &a, second)
+        .await
+        .map_err(|e| e.to_string())?;
+    expect_err(
+        c.s.break_down(c.req(), &a, second).await,
+        &[MetaError::Conflict],
+        "break a wreck down twice",
+    )?;
+    // A solo claim resent under a new id with the same ticks.
+    c.h.advance_secs(120).await;
+    let claim = |req| SoloRewardClaim {
+        request_id: req,
+        start_tick: 0,
+        end_tick: 60 * TICK_HZ,
+        vehicle_class: VehicleClass::of(keys::EXCAVATOR),
+        materials: vec![(mat("mat.iron_ore"), 100)],
+        items: vec![],
+    };
+    c.s.claim_solo_rewards(&a, claim(c.req()))
+        .await
+        .map_err(|e| e.to_string())?;
+    expect_err(
+        c.s.claim_solo_rewards(&a, claim(c.req())).await,
+        &[MetaError::Implausible],
+        "the same ticks claimed twice",
+    )?;
+    ensure!(
+        c.amount(&a, "mat.iron_ore").await? == 100,
+        "ore claimed twice"
+    );
+    Ok(())
+}
+
+/// Polls two futures to completion together, on any executor.
+async fn join2<A: Future, B: Future>(a: A, b: B) -> (A::Output, B::Output) {
+    let mut a = Box::pin(a);
+    let mut b = Box::pin(b);
+    let (mut ra, mut rb) = (None, None);
+    std::future::poll_fn(|cx| {
+        if ra.is_none()
+            && let Poll::Ready(x) = a.as_mut().poll(cx)
+        {
+            ra = Some(x);
+        }
+        if rb.is_none()
+            && let Poll::Ready(x) = b.as_mut().poll(cx)
+        {
+            rb = Some(x);
+        }
+        if ra.is_some() && rb.is_some() {
+            Poll::Ready(())
+        } else {
+            Poll::Pending
+        }
+    })
+    .await;
+    (ra.expect("ready"), rb.expect("ready"))
+}
+
+async fn dupe_concurrent_repeats_apply_once(c: &Ctx<'_>) -> Result<(), String> {
+    // Two sessions of one account (two connections on SpacetimeDB) send the
+    // same request at once.
+    let subject = format!("conformance-{}-{}-twin", c.h.run_nonce(), c.next());
+    let cred = Credential::Dev {
+        subject,
+        display_name: "Twin".into(),
+    };
+    let s1 = c.s.sign_in(cred.clone()).await.map_err(|e| e.to_string())?;
+    let s2 = c.s.sign_in(cred).await.map_err(|e| e.to_string())?;
+    ensure!(s1.account == s2.account, "two sessions, two accounts");
+    c.grant(s1.account, keys::SRC_MATERIALS).await?;
+    let before = c.amount(&s1, "mat.rubber").await?;
+    let req = CraftRequest {
+        request_id: c.req(),
+        archetype: ArchetypeId::of(keys::TIRE),
+        rarity: Rarity::Common,
+        perk_choices: vec![],
+    };
+    let (x, y) = join2(c.s.craft(&s1, req.clone()), c.s.craft(&s2, req)).await;
+    let (x, y) = (x.map_err(|e| e.to_string())?, y.map_err(|e| e.to_string())?);
+    ensure!(x == y, "the two sessions got different items: {x:?} {y:?}");
+    let spent = before - c.amount(&s1, "mat.rubber").await?;
+    ensure!(
+        spent == 12,
+        "the craft was paid {} times",
+        spent as f64 / 12.0
+    );
+    let r = c.req();
+    let car = c.pickup(&s1).await?;
+    let (p, q) = join2(
+        c.s.rename_vehicle(r, &s1, car.id, "Same".into()),
+        c.s.rename_vehicle(r, &s2, car.id, "Same".into()),
+    )
+    .await;
+    ensure!(p.is_ok() && q.is_ok(), "concurrent repeats: {p:?} {q:?}");
+    Ok(())
+}
+
+async fn dupe_scan_is_clean(c: &Ctx<'_>) -> Result<(), String> {
+    let v = c.h.admin().dupe_scan().await.map_err(|e| e.to_string())?;
+    ensure!(
+        v.is_empty(),
+        "dupe scan after the suite: {} violations, first {:?}",
+        v.len(),
+        v.first()
     );
     Ok(())
 }

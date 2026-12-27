@@ -1,0 +1,34 @@
+// Economy safety (FATE-48, Plane spec 07a §6): the limits on sources that
+// are not server-authoritative, and the rate limit. Every number is tunable.
+// Units are the units of data/materials_items.ron (stores hold grams).
+(
+    version: 1,
+    // 07a §6: units per account per UTC day from solo sources, by the
+    // material's tier. Rare and above come only from servers.
+    daily_caps: [
+        (Common, 5000), (Uncommon, 1200), (Rare, 0), (Legendary, 0), (Exotic, 0),
+    ],
+    solo_max_rarity: Uncommon,
+    // Reject a claim if amount > T/60 x max_yield_per_min x 1.25.
+    plausibility_margin: 1.25,
+    // Wall-clock time since the previous claim must be at least 90 % of
+    // the ticks claimed.
+    min_wall_clock_ratio: 0.9,
+    max_yield_per_min: [
+        ("vehicle.excavator", [
+            ("mat.dirt", 600.0), ("mat.mud", 600.0), ("mat.sand", 600.0),
+            ("mat.iron_ore", 180.0), ("mat.copper_ore", 180.0), ("mat.bauxite", 180.0),
+            ("mat.silica_sand", 180.0), ("mat.rare_earth", 180.0),
+        ]),
+        ("vehicle.pickup_4x4", [("mat.scrap_steel", 120.0)]),
+        ("vehicle.pickup_4x4_art", [("mat.scrap_steel", 120.0)]),
+        // The dump truck mines nothing; it carries other vehicles' haul.
+        ("vehicle.dump_truck", []),
+    ],
+    // Loot-source claims (enemy kills, solo jobs) per minute of play.
+    solo_item_claims_per_min: 6.0,
+    // At most this many mutating calls per second per account, with bursts
+    // of up to `rate_limit_burst` (a token bucket).
+    rate_limit_per_s: 20,
+    rate_limit_burst: 40,
+)

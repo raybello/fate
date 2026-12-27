@@ -25,6 +25,7 @@ STATE=${SPACETIME_STATE:-${TMPDIR:-/tmp}/fate-spacetime}
 PORT=${SPACETIME_PORT:-3010}
 DB=${FATE_SPACETIME_DB:-fate-meta-test}
 PROD_DB=${FATE_SPACETIME_PROD_DB:-fate-meta-prod}
+DUPE_DB=${FATE_SPACETIME_DUPE_DB:-fate-meta-dupe}
 URL="http://127.0.0.1:$PORT"
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WASM="$ROOT/backend/spacetime/target/wasm32-unknown-unknown/release/fate_spacetime_module.wasm"
@@ -85,16 +86,17 @@ up() {
   cli server set-default fatelocal >/dev/null
   build dev
   cli publish -s fatelocal -b "$DEV_WASM" "$DB" -y --delete-data=always
+  cli publish -s fatelocal -b "$DEV_WASM" "$DUPE_DB" -y --delete-data=always
   build prod
   cli publish -s fatelocal -b "$PROD_WASM" "$PROD_DB" -y --delete-data=always
   [ "$(dev_build_of fatelocal "$PROD_DB")" = false ] || { echo "$PROD_DB is not a production build" >&2; exit 1; }
-  echo "SpacetimeDB $VERSION at $URL: $DB (dev build), $PROD_DB (production build)"
+  echo "SpacetimeDB $VERSION at $URL: $DB and $DUPE_DB (dev build), $PROD_DB (production build)"
 }
 
 case "${1:-}" in
   up) up ;;
   test)
-    FATE_SPACETIME_URL=$URL FATE_SPACETIME_DB=$DB FATE_SPACETIME_PROD_DB=$PROD_DB \
+    FATE_SPACETIME_URL=$URL FATE_SPACETIME_DB=$DB FATE_SPACETIME_PROD_DB=$PROD_DB FATE_SPACETIME_DUPE_DB=$DUPE_DB \
       FATE_SPACETIME_OWNER_TOKEN=$(owner_token) \
       cargo test -p fate-meta-spacetime -- --nocapture --test-threads 1 ;;
   publish)

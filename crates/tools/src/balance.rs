@@ -189,7 +189,7 @@ pub fn income(
             }
         }
     }
-    for (class, mats) in &rules.file.max_yield_per_min {
+    for (class, mats) in &rules.economy.max_yield_per_min {
         if class != &p.mining_class {
             continue;
         }
