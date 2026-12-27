@@ -984,6 +984,9 @@ differ from Rapier are:
   the sensor flag are per body in Jolt, taken from the first collider. Collider
   `density` is ignored: Jolt uses its shape default (1,000 kg/m³) unless the body
   sets `mass`. `inertia_scale` applies to single-primitive bodies only.
+- **Bodies with no collider** (the vehicle arms and hubs since FATE-101) take
+  the shared `fate_sim::colliderless_inertia`, the same value Rapier uses (see
+  [below](#collider-less-bodies-fate-114)), times `inertia_scale`.
 - **Collision groups:** each distinct `CollisionGroups` value is one Jolt object layer
   (at most 64). The layer pair table allows exactly the interacting pairs. If a group
   first appears after the world exists, the world rebuilds itself through
@@ -1000,6 +1003,44 @@ differ from Rapier are:
   collision step, against Rapier's 1 iteration per substep here. `JoltOptions` changes
   them. See [the benchmark](../specs/physics-benchmark.md#jolt-comparison-fate-14).
 - **No wasm32-unknown-unknown build.** See the benchmark page.
+
+### Collider-less bodies (FATE-114)
+
+A dynamic body with a `mass` and no collider has no volume to spread its mass
+over. Both backends then give it the inertia of a solid sphere 1 m across,
+from `fate_sim::colliderless_inertia`, times `inertia_scale`:
+
+$$
+I = s \cdot \tfrac{2}{5}\, m\, r^2, \qquad r = 0.5\ \text{m}
+$$
+
+**Worked example.** A front trailing arm is 40 kg with $s = 4$, so
+$I = 4 \times 0.4 \times 40 \times 0.25 = 16$ kg·m². Before FATE-114, Jolt
+gave the same body the 1 cm placeholder sphere it uses as a shape, and ignored
+the scale: $0.4 \times 40 \times 0.01^2 = 0.0016$ kg·m², 10,000 times less.
+The arm, hub and wheel chain then diverged within about a second of driving,
+and every body in the pickup went NaN. A conformance test
+(`colliderless_inertia`) now checks the value on every backend.
+
+| `bench.vehicles30` on Jolt (macOS arm64) | Before | After |
+| --- | --- | --- |
+| NaN body-ticks | 1,695,491 | 0 |
+| Fastest body | 10,000 m/s (the clamp) | 16.5 m/s |
+| Largest joint drift | 346 m | 5.6 cm |
+| 160 km/h impact | fails (NaN) | passes |
+| Step p99 | 359 ms | 6.0 ms (unloaded machine) |
+
+??? warning "Differences from Plane (FATE-114)"
+    - **The tests are fixed, not skipped.** Plane allowed skipping each failing
+      Jolt test with a reason. The cause was a backend bug, so both bench
+      scene tests now pass on Jolt.
+    - **The bug dates from FATE-101, not FATE-107.** FATE-107 found it, but the
+      collider-less arms and hubs arrived in FATE-101. Nothing caught it
+      because the Jolt workflow had never run.
+    - **`vehicles30-jolt.hashes` was re-recorded.** The FATE-14 file predates
+      FATE-101, 19, 107 and 32, which all changed the scene, so main could not
+      match it. Rapier's `vehicles30.hashes` and the game golden replays are
+      unchanged.
 
 ### Adding an engine
 

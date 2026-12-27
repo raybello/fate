@@ -77,7 +77,8 @@ pub struct BodyDesc {
     /// Initial angular velocity, rad/s.
     pub ang_vel: Vec3,
     /// Total mass in kg. `None` derives the mass from collider densities.
-    /// When set, the inertia from the colliders is rescaled to match.
+    /// When set, the inertia from the colliders is rescaled to match; with no
+    /// collider it is [`colliderless_inertia`].
     pub mass: Option<f32>,
     /// Multiplier on the angular inertia. Raise it on light parts (hubs) to keep
     /// mass ratios in jointed chains modest. Default 1.
@@ -113,6 +114,14 @@ impl Default for BodyDesc {
             com: None,
         }
     }
+}
+
+/// Principal inertia (the same about every axis) of a dynamic body with a
+/// mass but no collider, before [`BodyDesc::inertia_scale`]: a solid sphere
+/// 1 m across, 0.4·m·0.5². The vehicle arms and hubs have no colliders
+/// (FATE-101), so every backend must use this value (FATE-114).
+pub fn colliderless_inertia(mass: f32) -> f32 {
+    0.4 * mass * 0.25
 }
 
 /// Collision geometry. Cylinders and capsules are aligned with the local Y axis.

@@ -446,8 +446,8 @@ Routes, and their cost:
 
 ### Determinism
 
-- **macOS:** two runs on macOS arm64 give identical hashes at all 60 checkpoints. `vehicles30-jolt.hashes` holds them.
-- **Linux:** the optional `physics-bench-jolt` CI job checks Linux x86_64 against that file on every PR. Its first run matched all 60 checkpoints, so Jolt's cross-platform-deterministic mode holds between arm64 and x86_64 for this scene.
+- **macOS:** two runs on macOS arm64 give identical hashes at all 60 checkpoints. `vehicles30-jolt.hashes` holds them. FATE-114 re-recorded the file for the current scene, after fixing the collider-less inertia ([sim](../architecture/sim.md#collider-less-bodies-fate-114)).
+- **Linux:** the `physics-bench-jolt` job in `jolt.yml` (weekly and on demand since FATE-15; on every PR before that) checks Linux x86_64 against that file. Its first run matched all 60 checkpoints, so Jolt's cross-platform-deterministic mode holds between arm64 and x86_64 for this scene.
 - **Hash values:** Jolt's hashes differ from Rapier's, as expected for a different engine. Each engine is checked only against its own golden file.
 
 ## Optimisation (FATE-101)

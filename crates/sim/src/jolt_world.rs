@@ -350,7 +350,18 @@ impl JoltWorld {
         s.max_angular_velocity = 1.0e4;
         if d.kind == BodyKind::Dynamic {
             s.mass = d.mass;
-            if d.inertia_scale != 1.0
+            if let (Some(m), []) = (d.mass, slot.colliders.as_slice()) {
+                // No collider to spread the mass over: the shared value, not
+                // the placeholder sphere's, which is 2,500 times smaller and
+                // made the suspension chain diverge (FATE-114).
+                let scale = if d.inertia_scale > 0.0 {
+                    d.inertia_scale
+                } else {
+                    1.0
+                };
+                let i = colliderless_inertia(m) * scale;
+                s.inertia = Some(Inertia::new(a3(Vec3::splat(i)), a4(Quat::IDENTITY)));
+            } else if d.inertia_scale != 1.0
                 && let (Some(m), [c]) = (d.mass, slot.colliders.as_slice())
             {
                 let cd = &self.colliders[*c as usize].as_ref().expect("collider").1;
