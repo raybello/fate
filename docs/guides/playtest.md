@@ -115,7 +115,7 @@ Each note saves:
 | What | How |
 | --- | --- |
 | Hosted web build | `.github/workflows/docs.yml` builds the web client on every push to `main`, packs it into `site/play/` with `scripts/web-play-package.sh` and deploys it with the docs. The CI `wasm` job runs the same packing on every PR. |
-| Desktop pre-release | Run **Playtest builds** (`.github/workflows/playtest.yml`) from the Actions tab. It builds a universal macOS app (arm64 and x86_64, `lipo`), Windows and Linux, packages them with `scripts/package-desktop.sh` and publishes `playtest-YYYYMMDD-<sha>`. Every package has `README.txt` and `CREDITS.md` (a copy of `assets/CREDITS.md`, for the CC-BY attribution) at its top level, beside the app or the executable. |
+| Desktop pre-release | Run **Playtest builds** (`.github/workflows/playtest.yml`) from the Actions tab. It builds a universal macOS app (arm64 and x86_64, `lipo`), Windows and Linux, packages them with `scripts/package-desktop.sh` and publishes `playtest-YYYYMMDD-<sha>`, its notes opening with the pull requests merged since the last playtest pre-release (GitHub's release-notes generator). Every package has `README.txt` and `CREDITS.md` (a copy of `assets/CREDITS.md`, for the CC-BY attribution) at its top level, beside the app or the executable. |
 | Run it locally | `cargo run --release -p fate-client-native -- --playtest`, or `scripts/web-build.sh`, then `scripts/devserve.py` and `?playtest=1`. |
 | Change the scene | Edit `data/playtest.ron`: the first scene id that exists is played. |
 | Test the feedback path | `fate-client-native --playtest --save-dir /tmp/fb --feedback-test 60 --frames 120` presses F8, types a note and saves it. |
