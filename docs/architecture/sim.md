@@ -623,7 +623,11 @@ clear at the worst point of that turn).
 
 The semi's tandem holds 98.4% and 97.1% (mid axle, left and right) and
 99.2% and 97.7% (rear), against 95.0% and 95.3%, 95.6% and 94.8% on rigid
-tyres. The contact bar is now 95% on every wheel.
+tyres. The contact bar is now 95% on every wheel. The K-51 crane (FATE-125) runs on
+the cab truck's tyre springs (885.6 kN/m) and keeps 99.4% or more on every
+wheel, flat out through the course: from its standing start it reaches
+69 km/h at the hump, 76 at the kerb and 85 at the last pothole (its top
+speed is about 112 km/h, `fleet.rs` `crane_bumps_flat_out`).
 
 **The load the tyre model sees** (`tests/tyre_load.rs`, means over each
 manoeuvre) sums to the vehicle's weight within 1.1% everywhere, and moves
@@ -685,7 +689,9 @@ out:
   at 9.75 s. The mission autoplay's three-point turns hit exactly this.
 - The mission autoplay's driver judges speed by ground speed, and keeps a
   skirting waypoint until it passes it: in a slide the forward component
-  read low and full throttle spun the truck.
+  read low and full throttle spun the truck. Reaching the loading bay's
+  approach point facing away (after backing off an obstacle) it goes round
+  to come in again, where it used to stop there for good.
 - The skidpad has a 400 m pad: at the limit the circle widens, and on the
   old road it ran off the edge and fell, which read as a breakaway.
 - The flip-respawn test turns the truck end over end, since rolled about its

@@ -157,6 +157,8 @@ pub struct Autopilot {
     backing: u32,
     /// The point the road leg is skirting an obstacle by, kept until passed.
     skirt: Option<Vec3>,
+    /// Going round to come into the loading bay facing it.
+    round_bay: bool,
 }
 
 /// The shared slot between the scenario (which hands out inputs) and the
@@ -425,9 +427,24 @@ fn park_in_bay(
         return hold(0);
     }
     if ap.leg < 4 {
+        // Reaching the pre-point facing away from the bay (after backing off
+        // something, say) would park with the bay behind: go round through a
+        // point further back first, then come in again.
+        let round = c - bay.frame.fwd * 26.0;
+        if ap.round_bay {
+            if Vec3::new(round.x - pos.x, 0.0, round.z - pos.z).length() > 4.0 {
+                let wp = around(pos, round, obs);
+                return drive(pos, fwd, vel, wp, 5.0, false);
+            }
+            ap.round_bay = false;
+        }
         if Vec3::new(pre.x - pos.x, 0.0, pre.z - pos.z).length() > 2.5 {
             let wp = around(pos, pre, obs);
             return drive(pos, fwd, vel, wp, 5.0, false);
+        }
+        if flat_fwd.dot(bay.frame.fwd) < 0.5 {
+            ap.round_bay = true;
+            return drive(pos, fwd, vel, round, 5.0, false);
         }
         ap.leg = 4;
     }
