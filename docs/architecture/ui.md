@@ -204,6 +204,23 @@ Each frame while the screen is open:
 
 On the web, the canvas carries `data-cpu-ms` and `data-gpu-ms`: the smoothed cost of a frame, which can be read even when the browser throttles a background window.
 
+## Garage roster (FATE-98)
+
+`fate_ui::roster` draws the vehicle list and the pick before a run, from a
+`RosterView` that `garage_roster::build` (client-web) makes from the
+`Garage`. It returns `RosterEvent`s:
+
+- `Focus`: the client swaps that vehicle onto the pad (`garage::swap_in`).
+- `Parts`: opens the parts screen on it.
+- `Rename` and `Assemble`: garage ops through `SoloGarage`.
+- `Pick`: `Select`, then `swap_in`.
+- `Turn`, `Zoom` and `Close`.
+
+`GameUi::open_roster` opens it, and so do `--menu-screen roster` and
+`--menu-screen pick`. While the rename box is open, keys type into it and
+only Enter and Esc reach the actions. See
+[Garage and vehicle selection](../design/garage.md#the-garage-screen).
+
 ## Feedback note
 
 F8 (`Action::Feedback`) opens the playtest feedback note (FATE-116, `fate_ui::feedback`). While it is open:

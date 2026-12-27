@@ -28,6 +28,8 @@ use fate_sim::{BodyKind, Isometry, Shape};
 pub mod assets;
 #[path = "game_ui.rs"]
 pub mod game_ui;
+#[path = "garage_roster.rs"]
+pub mod garage_roster;
 #[path = "garage_view.rs"]
 pub mod garage_view;
 #[path = "showcase.rs"]
@@ -1382,6 +1384,30 @@ impl Demo {
     ) -> Result<String, String> {
         let v = self.vehicle_index();
         let msg = garage_view::equip(&mut self.app.world, v, slot, card)?;
+        // A garage vehicle keeps the swap in its record (FATE-98).
+        fate_game::garage::sync_to_garage(&mut self.app.world, v);
+        self.refresh_vehicles(r);
+        Ok(msg)
+    }
+
+    /// The garage roster for `mode` (FATE-98).
+    pub fn roster_view(
+        &self,
+        mode: fate_ui::roster::RosterMode,
+        message: Option<String>,
+    ) -> fate_ui::roster::RosterView {
+        garage_roster::build(&self.app.world, mode, message)
+    }
+
+    /// Carries out a roster event (the pad's vehicle swaps for a focus or a
+    /// pick), then rebuilds the textured models.
+    pub fn roster_event(
+        &mut self,
+        r: &mut Renderer,
+        event: &fate_ui::roster::RosterEvent,
+    ) -> Result<String, String> {
+        let v = self.vehicle_index();
+        let msg = garage_roster::apply(&mut self.app.world, v, event)?;
         self.refresh_vehicles(r);
         Ok(msg)
     }
@@ -1582,6 +1608,13 @@ impl Demo {
         };
     }
 
+    /// The mission's name when it starts with the pick of one vehicle
+    /// (FATE-98, `start.choose_vehicle`): the client opens the roster's pick.
+    pub fn pick_at_start(&self) -> Option<String> {
+        let run = self.app.world.get_resource::<mission::MissionRun>()?;
+        run.def.start.choose_vehicle.then(|| run.def.name.clone())
+    }
+
     /// The scene's id.
     pub fn scenario(&self) -> &str {
         &self.scenario
@@ -1625,6 +1658,15 @@ impl Demo {
                 mission::resume(&mut self.app, &s);
             } else {
                 *self.app.world.resource_mut::<Inventory>() = s.inventory;
+                // A scene with a garage loads its saved one (FATE-98).
+                if self
+                    .app
+                    .world
+                    .contains_resource::<fate_game::garage::Garage>()
+                    && s.garage != fate_game::garage::Garage::default()
+                {
+                    self.app.world.insert_resource(s.garage);
+                }
             }
         }
         self.save = Some(SaveLink {
@@ -1645,7 +1687,11 @@ impl Demo {
         let file = if self.app.world.contains_resource::<mission::MissionRun>() {
             mission::save_file(&self.app.world)
         } else {
-            SaveFile::new(inv)
+            let mut f = SaveFile::new(inv);
+            if let Some(g) = self.app.world.get_resource::<fate_game::garage::Garage>() {
+                f.garage = g.clone();
+            }
+            f
         };
         let checkpoint = self.checkpoint();
         let slot = self.save_slot();
@@ -1668,10 +1714,19 @@ impl Demo {
     }
 
     fn inventory_generation(&self) -> u64 {
-        self.app
+        use std::hash::{Hash, Hasher};
+        let scavenged = self
+            .app
             .world
             .get_resource::<ScavengeStats>()
-            .map_or(0, |s| s.generation)
+            .map_or(0, |s| s.generation);
+        // A garage change (a rename, a swap, a pick) saves too (FATE-98).
+        let Some(g) = self.app.world.get_resource::<fate_game::garage::Garage>() else {
+            return scavenged;
+        };
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        format!("{g:?}").hash(&mut h);
+        scavenged ^ h.finish()
     }
 
     /// The mission's last checkpoint, in mission scenes.

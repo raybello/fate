@@ -701,3 +701,17 @@ fn a_spawned_loaner_carries_its_wear_and_finish() {
     assert_eq!(app.world.get::<GarageId>(e), Some(&GarageId(v)));
     assert!(app.world.get::<Finish>(e).is_none());
 }
+
+#[test]
+fn mission_1_starts_in_its_story_pickup_not_a_pick() {
+    let m1 = fate_game::mission::get("m1_first_host").expect("mission 1");
+    assert!(!m1.start.choose_vehicle);
+    // A mission file that asks for the pick parses with the flag on.
+    let text = include_str!("../../../data/missions/m1_first_host.ron").replacen(
+        "tires: \"tire.street\",",
+        "tires: \"tire.street\", choose_vehicle: true,",
+        1,
+    );
+    let m = fate_game::mission::MissionDef::parse(&text).expect("parses");
+    assert!(m.start.choose_vehicle);
+}

@@ -1,0 +1,772 @@
+//! The garage roster (FATE-98, spec 07a §9): every vehicle the player owns,
+//! at the settlement's garage pad, and the pick of exactly one vehicle
+//! before an activity.
+//!
+//! The list sits on the left, the focused vehicle's numbers and actions on
+//! the right, and the vehicle itself turns in the middle: the client puts
+//! the focused garage vehicle on the pad ([`RosterEvent::Focus`]) and moves
+//! the camera onto a turntable, as the parts screen does ([`crate::garage`]).
+//!
+//! Input: Up and Down (or the D-pad) move the focus. In the garage, Enter or
+//! Ⓐ opens the vehicle's parts, E or Ⓧ renames it, and F or Ⓨ assembles a
+//! new one. When picking, Enter or Ⓐ takes the vehicle for the run. Esc or
+//! Ⓑ closes. Break down and repair are shown but wait for FATE-46 and
+//! FATE-45.
+
+use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, pos2, vec2};
+
+use crate::input::ActionState;
+use crate::settings::Action;
+use crate::theme::Theme;
+
+/// Longest name typed into the rename box, characters. The game checks its
+/// own limit (`data/garage.ron`); this only stops runaway typing.
+const NAME_TYPING_MAX: usize = 40;
+
+/// Which vehicle a card is.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CardId {
+    /// A garage vehicle, by id.
+    Owned(u64),
+    /// The loaner.
+    Loaner,
+}
+
+/// A vehicle's state, as the card shows it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum CardState {
+    /// Drivable.
+    Ready,
+    /// Out on a run (locked).
+    Locked,
+    /// Wrecked: it can only be broken down.
+    Wrecked,
+    /// Broken down into parts.
+    BrokenDown,
+    /// The scrap loaner.
+    Loaner,
+}
+
+impl CardState {
+    /// Short label.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ready => "READY",
+            Self::Locked => "ON A RUN",
+            Self::Wrecked => "WRECKED",
+            Self::BrokenDown => "BROKEN DOWN",
+            Self::Loaner => "LOANER",
+        }
+    }
+}
+
+/// One vehicle in the list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VehicleCard {
+    /// Which vehicle.
+    pub id: CardId,
+    /// Its name.
+    pub name: String,
+    /// Its class, for example `4×4 pickup`.
+    pub class: String,
+    /// Its state.
+    pub state: CardState,
+    /// Mean part condition, 0 to 1.
+    pub condition: f32,
+    /// Its 0–100 stats, (label, value).
+    pub stats: Vec<(String, f32)>,
+    /// Weapon mounts, by label (`HOOD L`), with what is on each.
+    pub mounts: Vec<(String, Option<String>)>,
+}
+
+impl VehicleCard {
+    /// Whether it can go on a run.
+    pub fn can_go(&self) -> bool {
+        matches!(self.state, CardState::Ready | CardState::Loaner)
+    }
+}
+
+/// What the roster is for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum RosterMode {
+    /// The garage at the settlement: look after the vehicles.
+    #[default]
+    Manage,
+    /// Before an activity: pick exactly one vehicle.
+    Pick {
+        /// The activity's name, for the title.
+        activity: String,
+    },
+}
+
+/// What the screen draws, built by the client from the game.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RosterView {
+    /// What it is for.
+    pub mode: RosterMode,
+    /// The vehicles, then the loaner when it is offered.
+    pub cards: Vec<VehicleCard>,
+    /// Vehicles held, and how many the garage holds.
+    pub held: (usize, u32),
+    /// Whether the inventory holds a frame to assemble from.
+    pub can_assemble: bool,
+    /// A one-line message (the last action's result).
+    pub message: Option<String>,
+}
+
+/// What the screen asks the client to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RosterEvent {
+    /// The focus moved to this vehicle: put it on the pad.
+    Focus(CardId),
+    /// Open this vehicle's parts (the parts screen).
+    Parts(u64),
+    /// Rename this vehicle.
+    Rename(u64, String),
+    /// Assemble a new vehicle from a frame in the inventory.
+    Assemble,
+    /// Take this vehicle on the run.
+    Pick(CardId),
+    /// Turn the turntable by `(yaw, pitch)` radians.
+    Turn(f32, f32),
+    /// Zoom: positive is closer.
+    Zoom(f32),
+    /// Leave the screen.
+    Close,
+}
+
+/// The screen's focus and editing state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RosterScreen {
+    /// Focused card.
+    pub focus: usize,
+    /// The rename box, with what is typed so far.
+    pub renaming: Option<String>,
+    /// The card last reported with [`RosterEvent::Focus`].
+    pub shown: Option<CardId>,
+}
+
+impl RosterScreen {
+    /// Text typed into the rename box (printable characters only).
+    pub fn type_text(&mut self, s: &str) {
+        if let Some(name) = self.renaming.as_mut() {
+            for c in s.chars().filter(|c| !c.is_control()) {
+                if name.chars().count() >= NAME_TYPING_MAX {
+                    break;
+                }
+                name.push(c);
+            }
+        }
+    }
+
+    /// Backspace in the rename box.
+    pub fn backspace(&mut self) {
+        if let Some(name) = self.renaming.as_mut() {
+            name.pop();
+        }
+    }
+
+    /// The focused card.
+    pub fn focused<'a>(&self, view: &'a RosterView) -> Option<&'a VehicleCard> {
+        view.cards
+            .get(self.focus.min(view.cards.len().saturating_sub(1)))
+    }
+
+    /// Applies this frame's actions; returns what the client should do.
+    pub fn handle(&mut self, a: &ActionState, view: &RosterView) -> Vec<RosterEvent> {
+        let mut out = Vec::new();
+        let p = |x: Action| a.pressed.contains(&x);
+        if view.cards.is_empty() {
+            if p(Action::MenuBack) {
+                out.push(RosterEvent::Close);
+            } else if p(Action::Possess) && view.mode == RosterMode::Manage && view.can_assemble {
+                out.push(RosterEvent::Assemble);
+            }
+            return out;
+        }
+        self.focus = self.focus.min(view.cards.len() - 1);
+        if let Some(name) = self.renaming.clone() {
+            if p(Action::MenuAccept) {
+                self.renaming = None;
+                if let CardId::Owned(id) = view.cards[self.focus].id {
+                    out.push(RosterEvent::Rename(id, name));
+                }
+            } else if p(Action::MenuBack) {
+                self.renaming = None;
+            }
+            return out;
+        }
+        if p(Action::MenuUp) {
+            self.focus = (self.focus + view.cards.len() - 1) % view.cards.len();
+        }
+        if p(Action::MenuDown) {
+            self.focus = (self.focus + 1) % view.cards.len();
+        }
+        let card = &view.cards[self.focus];
+        if self.shown != Some(card.id) {
+            self.shown = Some(card.id);
+            out.push(RosterEvent::Focus(card.id));
+        }
+        if p(Action::MenuBack) {
+            out.push(RosterEvent::Close);
+            return out;
+        }
+        match &view.mode {
+            RosterMode::Manage => {
+                if let CardId::Owned(id) = card.id {
+                    if p(Action::MenuAccept) && card.state == CardState::Ready {
+                        out.push(RosterEvent::Parts(id));
+                    } else if p(Action::Interact) {
+                        self.renaming = Some(card.name.clone());
+                    }
+                }
+                if p(Action::Possess) && view.can_assemble {
+                    out.push(RosterEvent::Assemble);
+                }
+            }
+            RosterMode::Pick { .. } => {
+                if p(Action::MenuAccept) && card.can_go() {
+                    out.push(RosterEvent::Pick(card.id));
+                }
+            }
+        }
+        out
+    }
+
+    /// Draws the roster and applies input; returns what the client should
+    /// do.
+    pub fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        actions: &ActionState,
+        view: &RosterView,
+        t: &Theme,
+    ) -> Vec<RosterEvent> {
+        let mut out = self.handle(actions, view);
+        // The turntable: right stick turns; drag the middle, wheel zooms.
+        let (yaw, pitch) = actions.look;
+        if yaw != 0.0 || pitch != 0.0 {
+            out.push(RosterEvent::Turn(yaw, pitch));
+        }
+        let screen = ctx.content_rect();
+        let mid = centre(screen, t);
+        let resp = egui::Area::new(egui::Id::unique("fate-roster-turntable"))
+            .order(egui::Order::Background)
+            .fixed_pos(mid.min)
+            .show(ctx, |ui| ui.allocate_rect(mid, egui::Sense::drag()))
+            .inner;
+        if resp.dragged() {
+            let d = resp.drag_delta();
+            out.push(RosterEvent::Turn(-d.x * 0.01, d.y * 0.006));
+        }
+        if resp.hovered() {
+            let s = ctx.input(|i| i.smooth_scroll_delta.y);
+            if s != 0.0 {
+                out.push(RosterEvent::Zoom(s * 0.002));
+            }
+        }
+        let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("fate-roster"));
+        let p = ctx.layer_painter(layer);
+        // Darken the sides, keep the vehicle in the middle clear.
+        let edge = Theme::fade(crate::theme::hex(&t.file.panel), 0.72);
+        let side = screen.width() * 0.30;
+        p.rect_filled(
+            Rect::from_min_max(screen.min, pos2(screen.left() + side, screen.bottom())),
+            0.0,
+            edge,
+        );
+        p.rect_filled(
+            Rect::from_min_max(pos2(screen.right() - side, screen.top()), screen.max),
+            0.0,
+            edge,
+        );
+        let m = t.px(t.file.margin * 1.5);
+        let (title, sub) = match &view.mode {
+            RosterMode::Manage => (
+                "Garage".to_string(),
+                format!("{} / {} VEHICLES", view.held.0, view.held.1),
+            ),
+            RosterMode::Pick { activity } => (
+                "Choose a vehicle".to_string(),
+                format!("ONE VEHICLE FOR {}", activity.to_uppercase()),
+            ),
+        };
+        t.text(
+            &p,
+            pos2(screen.left() + m, screen.top() + m),
+            Align2::LEFT_TOP,
+            &title,
+            t.title(),
+            t.text,
+        );
+        t.label(
+            &p,
+            pos2(screen.left() + m, screen.top() + m + t.px(34.0)),
+            &sub,
+            t.cyan,
+        );
+        self.draw_list(&p, t, view, screen, side, m);
+        if let Some(card) = self.focused(view) {
+            self.draw_detail(&p, t, view, card, screen, side, m);
+        } else {
+            t.text(
+                &p,
+                pos2(screen.left() + m, screen.top() + m + t.px(80.0)),
+                Align2::LEFT_TOP,
+                "No vehicles yet. Assemble one from a frame and its parts.",
+                t.body(),
+                t.dim,
+            );
+        }
+        let hint = self.hint(view);
+        t.text(
+            &p,
+            pos2(screen.left() + m, screen.bottom() - t.px(t.file.margin)),
+            Align2::LEFT_BOTTOM,
+            hint,
+            t.small(),
+            t.dim,
+        );
+        if let Some(msg) = &view.message {
+            t.text(
+                &p,
+                pos2(
+                    screen.center().x,
+                    screen.bottom() - t.px(t.file.margin + 22.0),
+                ),
+                Align2::CENTER_BOTTOM,
+                msg,
+                t.body(),
+                t.text,
+            );
+        }
+        out
+    }
+
+    fn hint(&self, view: &RosterView) -> String {
+        if self.renaming.is_some() {
+            return "Type a name   Enter / Ⓐ save   Esc / Ⓑ cancel".into();
+        }
+        match view.mode {
+            RosterMode::Manage => {
+                let assemble = if view.can_assemble {
+                    "   F / Ⓨ assemble"
+                } else {
+                    ""
+                };
+                format!(
+                    "↑↓ / D-pad choose   Enter / Ⓐ parts   E / Ⓧ rename{assemble}   drag turn   Esc / Ⓑ close"
+                )
+            }
+            RosterMode::Pick { .. } => {
+                "↑↓ / D-pad choose   Enter / Ⓐ take it   drag turn   Esc / Ⓑ back".into()
+            }
+        }
+    }
+
+    fn state_colour(t: &Theme, s: CardState) -> Color32 {
+        match s {
+            CardState::Ready => t.good,
+            CardState::Locked => t.cyan,
+            CardState::Wrecked => t.danger,
+            CardState::BrokenDown => t.dim,
+            CardState::Loaner => t.heat,
+        }
+    }
+
+    fn draw_list(
+        &self,
+        p: &Painter,
+        t: &Theme,
+        view: &RosterView,
+        screen: Rect,
+        side: f32,
+        m: f32,
+    ) {
+        let w = side - m * 2.0;
+        let h = t.px(74.0);
+        let gap = t.px(8.0);
+        let top = screen.top() + m + t.px(70.0);
+        for (i, c) in view.cards.iter().enumerate() {
+            let r = Rect::from_min_size(
+                pos2(screen.left() + m, top + i as f32 * (h + gap)),
+                vec2(w, h),
+            );
+            let focused = i == self.focus;
+            p.rect_filled(
+                r,
+                0.0,
+                Theme::fade(
+                    crate::theme::hex(&t.file.panel),
+                    if focused { 0.95 } else { 0.7 },
+                ),
+            );
+            if focused {
+                t.panel(p, r);
+                p.rect_stroke(
+                    r,
+                    0.0,
+                    Stroke::new(t.px(2.0), t.cyan),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let col = Self::state_colour(t, c.state);
+            // State stripe.
+            p.rect_filled(
+                Rect::from_min_size(r.min, vec2(t.px(4.0), r.height())),
+                0.0,
+                col,
+            );
+            let name = if focused && let Some(n) = &self.renaming {
+                format!("{n}▏")
+            } else {
+                c.name.clone()
+            };
+            let pad = t.px(14.0);
+            t.text(
+                p,
+                r.min + vec2(pad, t.px(8.0)),
+                Align2::LEFT_TOP,
+                name,
+                t.body(),
+                if c.can_go() { t.text } else { t.dim },
+            );
+            t.text(
+                p,
+                r.min + vec2(pad, t.px(30.0)),
+                Align2::LEFT_TOP,
+                &c.class,
+                t.small(),
+                t.dim,
+            );
+            t.text(
+                p,
+                pos2(r.right() - pad, r.top() + t.px(10.0)),
+                Align2::RIGHT_TOP,
+                c.state.label(),
+                t.small(),
+                col,
+            );
+            // Condition bar.
+            let bar = Rect::from_min_size(
+                pos2(r.left() + pad, r.bottom() - t.px(14.0)),
+                vec2(r.width() - pad * 2.0, t.px(4.0)),
+            );
+            t.bar(p, bar, c.condition, condition_colour(t, c.condition));
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_detail(
+        &self,
+        p: &Painter,
+        t: &Theme,
+        view: &RosterView,
+        c: &VehicleCard,
+        screen: Rect,
+        side: f32,
+        m: f32,
+    ) {
+        let left = screen.right() - side + m;
+        let w = side - m * 2.0;
+        let mut y = screen.top() + m;
+        t.text(
+            p,
+            pos2(left, y),
+            Align2::LEFT_TOP,
+            &c.name,
+            t.title(),
+            t.text,
+        );
+        y += t.px(36.0);
+        t.label(
+            p,
+            pos2(left, y),
+            &format!("{} · {}", c.class.to_uppercase(), c.state.label()),
+            Self::state_colour(t, c.state),
+        );
+        y += t.px(30.0);
+        // Condition, then the stats.
+        let row = |p: &Painter, y: f32, label: &str, frac: f32, value: String, col: Color32| {
+            t.text(p, pos2(left, y), Align2::LEFT_TOP, label, t.small(), t.dim);
+            t.text(
+                p,
+                pos2(left + w, y),
+                Align2::RIGHT_TOP,
+                value,
+                t.small(),
+                t.text,
+            );
+            let bar = Rect::from_min_size(pos2(left, y + t.px(18.0)), vec2(w, t.px(5.0)));
+            t.bar(p, bar, frac, col);
+        };
+        row(
+            p,
+            y,
+            "Condition",
+            c.condition,
+            format!("{:.0} %", c.condition * 100.0),
+            condition_colour(t, c.condition),
+        );
+        y += t.px(34.0);
+        for (label, v) in &c.stats {
+            row(p, y, label, v / 100.0, format!("{v:.0}"), t.cyan);
+            y += t.px(34.0);
+        }
+        if !c.mounts.is_empty() {
+            y += t.px(6.0);
+            t.label(p, pos2(left, y), "WEAPON MOUNTS", t.dim);
+            y += t.px(22.0);
+            for (label, weapon) in &c.mounts {
+                t.text(p, pos2(left, y), Align2::LEFT_TOP, label, t.small(), t.text);
+                t.text(
+                    p,
+                    pos2(left + w, y),
+                    Align2::RIGHT_TOP,
+                    weapon.as_deref().unwrap_or("empty"),
+                    t.small(),
+                    if weapon.is_some() { t.text } else { t.dim },
+                );
+                y += t.px(20.0);
+            }
+        }
+        // Actions.
+        y += t.px(14.0);
+        t.label(p, pos2(left, y), "ACTIONS", t.dim);
+        y += t.px(24.0);
+        let mut action = |label: &str, key: &str, on: bool, note: Option<&str>| {
+            let col = if on { t.text } else { Theme::fade(t.dim, 0.7) };
+            t.text(p, pos2(left, y), Align2::LEFT_TOP, label, t.body(), col);
+            t.text(
+                p,
+                pos2(left + w, y + t.px(2.0)),
+                Align2::RIGHT_TOP,
+                note.unwrap_or(key),
+                t.small(),
+                if on { t.cyan } else { t.dim },
+            );
+            y += t.px(28.0);
+        };
+        match view.mode {
+            RosterMode::Manage => {
+                let owned = matches!(c.id, CardId::Owned(_));
+                action("Parts", "Enter / Ⓐ", c.state == CardState::Ready, None);
+                action("Rename", "E / Ⓧ", owned, None);
+                action(
+                    "Assemble new",
+                    "F / Ⓨ",
+                    view.can_assemble,
+                    (!view.can_assemble).then_some("needs a frame"),
+                );
+                action(
+                    "Break down",
+                    "",
+                    false,
+                    Some(if c.state == CardState::Wrecked {
+                        "coming with FATE-46"
+                    } else {
+                        "wrecks only"
+                    }),
+                );
+                action("Repair", "", false, Some("coming with FATE-45"));
+            }
+            RosterMode::Pick { .. } => {
+                let note = match c.state {
+                    CardState::Wrecked => Some("wrecked: can't go"),
+                    CardState::BrokenDown => Some("broken down"),
+                    CardState::Locked => Some("already out"),
+                    _ => None,
+                };
+                action("Take it", "Enter / Ⓐ", c.can_go(), note);
+            }
+        }
+    }
+}
+
+fn condition_colour(t: &Theme, c: f32) -> Color32 {
+    if c >= 0.66 {
+        t.good
+    } else if c >= 0.33 {
+        t.heat
+    } else {
+        t.danger
+    }
+}
+
+/// A representative roster for previews and tests: three garage vehicles
+/// (one wrecked) and no loaner.
+pub fn demo_view() -> RosterView {
+    let stats = |a: f32, b: f32, c: f32, d: f32| {
+        vec![
+            ("Power".to_string(), a),
+            ("Handling".to_string(), b),
+            ("Armour".to_string(), c),
+            ("Off-road".to_string(), d),
+        ]
+    };
+    RosterView {
+        mode: RosterMode::Manage,
+        cards: vec![
+            VehicleCard {
+                id: CardId::Owned(1),
+                name: "Old Faithful".into(),
+                class: "4×4 pickup".into(),
+                state: CardState::Ready,
+                condition: 0.82,
+                stats: stats(48.0, 55.0, 30.0, 72.0),
+                mounts: vec![("BED H".into(), None), ("HOOD L".into(), None)],
+            },
+            VehicleCard {
+                id: CardId::Owned(2),
+                name: "Saloon".into(),
+                class: "Car".into(),
+                state: CardState::Ready,
+                condition: 0.95,
+                stats: stats(52.0, 70.0, 18.0, 25.0),
+                mounts: vec![("HOOD L".into(), None)],
+            },
+            VehicleCard {
+                id: CardId::Owned(3),
+                name: "Panel van".into(),
+                class: "Van".into(),
+                state: CardState::Wrecked,
+                condition: 0.12,
+                stats: stats(40.0, 35.0, 42.0, 20.0),
+                mounts: vec![("ROOF M".into(), None)],
+            },
+        ],
+        held: (3, 6),
+        can_assemble: false,
+        message: None,
+    }
+}
+
+/// Where the roster leaves the screen clear for the vehicle, for the
+/// client's turntable drag area: between the side panels.
+pub fn centre(screen: Rect, t: &Theme) -> Rect {
+    let side = screen.width() * 0.30;
+    Rect::from_min_max(
+        Pos2::new(screen.left() + side, screen.top() + t.px(80.0)),
+        Pos2::new(screen.right() - side, screen.bottom() - t.px(60.0)),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn press(a: Action) -> ActionState {
+        let mut s = ActionState::default();
+        s.pressed.insert(a);
+        s
+    }
+
+    #[test]
+    fn focus_moves_and_reports_each_new_vehicle_once() {
+        let v = demo_view();
+        let mut r = RosterScreen::default();
+        assert_eq!(
+            r.handle(&ActionState::default(), &v),
+            vec![RosterEvent::Focus(CardId::Owned(1))]
+        );
+        assert!(r.handle(&ActionState::default(), &v).is_empty());
+        assert_eq!(
+            r.handle(&press(Action::MenuDown), &v),
+            vec![RosterEvent::Focus(CardId::Owned(2))]
+        );
+        // Wraps from the top to the bottom.
+        r.handle(&press(Action::MenuUp), &v);
+        assert_eq!(
+            r.handle(&press(Action::MenuUp), &v),
+            vec![RosterEvent::Focus(CardId::Owned(3))]
+        );
+    }
+
+    #[test]
+    fn manage_opens_parts_renames_and_skips_a_wreck() {
+        let v = demo_view();
+        let mut r = RosterScreen::default();
+        r.handle(&ActionState::default(), &v);
+        assert_eq!(
+            r.handle(&press(Action::MenuAccept), &v),
+            vec![RosterEvent::Parts(1)]
+        );
+        // Rename: E opens the box, typing edits, Enter saves.
+        r.handle(&press(Action::Interact), &v);
+        r.backspace();
+        r.type_text("ful II");
+        assert_eq!(
+            r.handle(&press(Action::MenuAccept), &v),
+            vec![RosterEvent::Rename(1, "Old Faithfuful II".into())]
+        );
+        // The wreck has no parts screen.
+        r.focus = 2;
+        let out = r.handle(&press(Action::MenuAccept), &v);
+        assert!(
+            !out.iter().any(|e| matches!(e, RosterEvent::Parts(_))),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn picking_takes_only_a_vehicle_that_can_go() {
+        let mut v = demo_view();
+        v.mode = RosterMode::Pick {
+            activity: "Running Water".into(),
+        };
+        let mut r = RosterScreen {
+            focus: 2,
+            ..Default::default()
+        };
+        let out = r.handle(&press(Action::MenuAccept), &v);
+        assert!(
+            !out.iter().any(|e| matches!(e, RosterEvent::Pick(_))),
+            "{out:?}"
+        );
+        r.focus = 0;
+        let out = r.handle(&press(Action::MenuAccept), &v);
+        assert!(out.contains(&RosterEvent::Pick(CardId::Owned(1))));
+        // The loaner card can go.
+        v.cards.push(VehicleCard {
+            id: CardId::Loaner,
+            name: "Scrap loaner".into(),
+            class: "4×4 pickup".into(),
+            state: CardState::Loaner,
+            condition: 0.42,
+            stats: Vec::new(),
+            mounts: Vec::new(),
+        });
+        r.focus = 3;
+        let out = r.handle(&press(Action::MenuAccept), &v);
+        assert!(out.contains(&RosterEvent::Pick(CardId::Loaner)));
+    }
+
+    #[test]
+    fn the_roster_draws_headless_in_both_modes() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx, &Theme::default());
+        let mut v = demo_view();
+        for mode in [
+            RosterMode::Manage,
+            RosterMode::Pick {
+                activity: "Running Water".into(),
+            },
+        ] {
+            v.mode = mode;
+            let mut r = RosterScreen::default();
+            let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+                r.draw(ctx, &ActionState::default(), &v, &Theme::default());
+            });
+            out.textures_delta.clear();
+            assert!(!out.shapes.is_empty());
+        }
+        // An empty garage too.
+        let empty = RosterView::default();
+        let mut r = RosterScreen::default();
+        let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+            r.draw(ctx, &ActionState::default(), &empty, &Theme::default());
+        });
+        out.textures_delta.clear();
+        assert!(!out.shapes.is_empty());
+    }
+}

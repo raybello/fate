@@ -15,6 +15,7 @@ use fate_ui::garage::{GarageEvent, GarageScreen, Tab as GarageTab};
 use fate_ui::hud;
 use fate_ui::input::{DriveIntent, InputState};
 use fate_ui::menu::{MenuData, MenuState, Screen, UiEvent};
+use fate_ui::roster::{RosterEvent, RosterMode, RosterScreen};
 use fate_ui::settings::{Action, Settings};
 use fate_ui::silhouette::Silhouette;
 use fate_ui::theme::Theme;
@@ -68,6 +69,10 @@ pub struct GameUi {
     damage: Option<Damage>,
     /// The inventory and garage screen, while open (FATE-111).
     pub garage: Option<GarageScreen>,
+    /// The garage roster, while open, and what it is for (FATE-98).
+    pub roster: Option<(RosterScreen, RosterMode)>,
+    /// The last roster action's result.
+    roster_message: Option<String>,
     /// The last equip's result, shown on the garage screen.
     garage_message: Option<String>,
     /// Show the representative garage view instead of the game's (docs).
@@ -168,6 +173,8 @@ impl GameUi {
             requests: Requests::default(),
             damage,
             garage: None,
+            roster: None,
+            roster_message: None,
             garage_message: None,
             garage_focus: None,
             garage_demo: false,
@@ -185,6 +192,14 @@ impl GameUi {
             ..Default::default()
         });
         self.garage_message = None;
+    }
+
+    /// Opens the garage roster (FATE-98) for `mode`.
+    pub fn open_roster(&mut self, mode: RosterMode) {
+        self.menu = MenuState::closed();
+        self.garage = None;
+        self.roster = Some((RosterScreen::default(), mode));
+        self.roster_message = None;
     }
 
     /// The pointer moved to `(x, y)` physical pixels.
@@ -236,6 +251,18 @@ impl GameUi {
                 self.open_garage(GarageTab::Vehicle);
                 return Ok(());
             }
+            // FATE-98: the vehicle roster at the garage pad, and the pick
+            // before a run.
+            "roster" => {
+                self.open_roster(RosterMode::Manage);
+                return Ok(());
+            }
+            "pick" => {
+                self.open_roster(RosterMode::Pick {
+                    activity: "this run".into(),
+                });
+                return Ok(());
+            }
             "workbench" => Screen::Workbench,
             "credits" => Screen::Credits,
             other => return Err(format!("unknown menu screen {other:?}")),
@@ -250,7 +277,7 @@ impl GameUi {
 
     /// Opens the pause menu if playing (the web loses pointer lock on Esc).
     pub fn pause(&mut self) {
-        if !self.menu.is_open() && self.garage.is_none() {
+        if !self.menu.is_open() && self.garage.is_none() && self.roster.is_none() {
             self.menu.open(Screen::Pause);
         }
     }
@@ -258,13 +285,29 @@ impl GameUi {
     /// Whether gameplay owns the mouse (no menu, garage screen or feedback
     /// note open).
     pub fn playing(&self) -> bool {
-        !self.menu.is_open() && self.garage.is_none() && self.feedback.is_none()
+        !self.menu.is_open()
+            && self.garage.is_none()
+            && self.roster.is_none()
+            && self.feedback.is_none()
     }
 
     /// A key changed (`name` as for [`InputState::key`]). While the feedback
     /// note is open, keys edit it instead of playing: Enter saves, Esc
     /// cancels, Backspace deletes.
     pub fn key(&mut self, name: &str, down: bool) {
+        // Renaming a garage vehicle: keys type the name; Enter and Esc still
+        // reach the roster as Accept and Back.
+        if let Some((r, _)) = self.roster.as_mut()
+            && r.renaming.is_some()
+            && self.feedback.is_none()
+        {
+            match name {
+                "Backspace" if down => r.backspace(),
+                "Enter" | "Return" | "Escape" | "Esc" => self.input.key(name, down),
+                _ => {}
+            }
+            return;
+        }
         let Some(note) = self.feedback.as_mut() else {
             self.input.key(name, down);
             return;
@@ -288,15 +331,22 @@ impl GameUi {
         }
     }
 
-    /// Whether the feedback note is open (keys type into it).
+    /// Whether the feedback note or the roster's rename box is open (keys
+    /// type into it).
     pub fn typing(&self) -> bool {
         self.feedback.is_some()
+            || self
+                .roster
+                .as_ref()
+                .is_some_and(|(r, _)| r.renaming.is_some())
     }
 
     /// Text typed (one or more characters), for the feedback note.
     pub fn text(&mut self, s: &str) {
         if let Some(note) = self.feedback.as_mut() {
             fate_ui::feedback::type_into(note, s);
+        } else if let Some((r, _)) = self.roster.as_mut() {
+            r.type_text(s);
         }
     }
 
@@ -454,7 +504,12 @@ impl GameUi {
         };
         let mut menu_events = Vec::new();
         let mut garage_events = Vec::new();
-        demo.set_turntable(self.garage.is_some());
+        demo.set_turntable(self.garage.is_some() || self.roster.is_some());
+        let roster_view = self
+            .roster
+            .as_ref()
+            .map(|(_, mode)| demo.roster_view(mode.clone(), self.roster_message.clone()));
+        let mut roster_events = Vec::new();
         let garage_demo = self.garage_demo;
         let garage_view = self.garage.is_some().then(|| {
             garage_demo
@@ -515,7 +570,43 @@ impl GameUi {
                     icons.get(id).copied()
                 });
             }
+            if let (Some((r, _)), Some(view)) = (self.roster.as_mut(), roster_view.as_ref()) {
+                roster_events = r.draw(ctx, &actions, view, &self.theme);
+            }
         });
+        let roster_click = roster_events.iter().any(|e| {
+            !matches!(
+                e,
+                RosterEvent::Turn(..) | RosterEvent::Zoom(_) | RosterEvent::Focus(_)
+            )
+        });
+        for e in roster_events {
+            match e {
+                RosterEvent::Turn(y, p) => demo.turn(y, p),
+                RosterEvent::Zoom(z) => demo.zoom(z),
+                RosterEvent::Close => self.roster = None,
+                RosterEvent::Parts(_) => {
+                    // The vehicle is already on the pad (focused).
+                    self.open_garage(GarageTab::Vehicle);
+                }
+                other => {
+                    let picked = matches!(other, RosterEvent::Pick(_));
+                    match demo.roster_event(r, &other) {
+                        Ok(m) if picked => {
+                            // The run starts in the picked vehicle.
+                            self.roster = None;
+                            self.feedback_toast = Some((m, self.time));
+                        }
+                        Ok(m) => {
+                            if !m.is_empty() {
+                                self.roster_message = Some(m);
+                            }
+                        }
+                        Err(e) => self.roster_message = Some(e),
+                    }
+                }
+            }
+        }
         // Turning and zooming the turntable are drags, not clicks.
         let garage_click = garage_events
             .iter()
@@ -539,7 +630,7 @@ impl GameUi {
             Some(Screen::Garage) => self.open_garage(GarageTab::Vehicle),
             _ => {}
         }
-        if !menu_events.is_empty() || garage_click {
+        if !menu_events.is_empty() || garage_click || roster_click {
             // A click for every menu or garage action (FATE-39).
             demo.ui_click();
         }

@@ -190,6 +190,19 @@ fn mission_1_plays_start_to_finish() {
         assert!(back.unlocks.contains(f), "{f} not saved");
     }
     assert!(back.missions["m1_first_host"].complete);
+    // The pickup became the first garage vehicle, with its fitted tyres,
+    // and the garage rides in the save (FATE-98).
+    assert_eq!(back.garage.vehicles.len(), 1, "story pickup granted");
+    let v = &back.garage.vehicles[0];
+    assert_eq!(v.loadout.vehicle, "vehicle.pickup_4x4_art");
+    assert!(
+        v.loadout
+            .fitted
+            .iter()
+            .any(|(a, i)| a.starts_with("ANCHOR_wheel") && i.archetype == "tire.all_terrain"),
+        "{:?}",
+        v.loadout.fitted.keys().collect::<Vec<_>>()
+    );
 }
 
 #[test]
