@@ -318,6 +318,8 @@ jobs:
         run: cargo run --release -p fate-game --example dig_bench -- --out "$GITHUB_WORKSPACE/dig.json" --realtime
       - name: Cargo overhead benchmark (10 crates against an empty bed)
         run: cargo run --release -p fate-game --example cargo_bench -- --out "$GITHUB_WORKSPACE/cargo.json"
+      - name: Hollow drone budgets (24 drones, nav tile; FATE-50)
+        run: cargo run --release -p fate-game --example hollow_bench -- --out "$GITHUB_WORKSPACE/hollow.json"
       - name: Fleet step cost and bench.fleet30 (FATE-109)
         run: |
           cargo run --release -p fate-game --example fleet_cost -- --out "$GITHUB_WORKSPACE/fleet.json"
@@ -345,6 +347,7 @@ jobs:
             --dig-json dig.json \
             --gen-json gen.json \
             --cargo-json cargo.json \
+            --hollow-json hollow.json \
             --fleet30-json fleet30.json --fleet30-json fleet30-2.json --fleet30-json fleet30-3.json \
             --fleet30-json fleet30-4.json --fleet30-json fleet30-5.json \
             --calib-json calib.json \
@@ -363,6 +366,7 @@ jobs:
             report-4.json
             report-5.json
             fleet.json
+            hollow.json
             fleet30.json
             fleet30-2.json
             fleet30-3.json

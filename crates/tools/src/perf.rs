@@ -253,6 +253,11 @@ pub struct Extra {
     /// Step-time increase of 10 crates in the bed over an empty bed, %
     /// (`cargo run -p fate-game --example cargo_bench`).
     pub cargo_overhead_pct: Option<f64>,
+    /// Step-time cost of 24 Hollow drones chasing a pickup, mean, ms
+    /// (FATE-50; `cargo run -p fate-game --example hollow_bench`).
+    pub hollow24_tick_ms: Option<f64>,
+    /// Median time to build one nav-grid tile (a terrain chunk), ms.
+    pub nav_tile_ms: Option<f64>,
     /// p99 step time of `bench.fleet30`, 30 mixed part-level vehicles, ms
     /// (FATE-109; a second `fate-sim-run` report): the median over
     /// `fleet30_runs` runs.
@@ -377,6 +382,22 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.cargo_overhead_pct,
         "sim",
         "cargo_overhead_pct",
+    );
+    push(
+        "sim.hollow24_tick_ms",
+        "24 Hollow drones chasing a pickup, step-time cost (bench.hollow24)",
+        "ms",
+        extra.hollow24_tick_ms,
+        "sim",
+        "hollow24_tick_ms",
+    );
+    push(
+        "sim.nav_tile_ms",
+        "nav grid: one tile (terrain chunk) built, median",
+        "ms",
+        extra.nav_tile_ms,
+        "sim",
+        "nav_tile_ms",
     );
     let fleet30_label = format!(
         "bench.fleet30 p99 step (30 mixed part-level vehicles, 600 ticks{})",
@@ -561,6 +582,24 @@ mod tests {
     }
 
     #[test]
+    fn the_hollow_budgets_are_checked_unscaled() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        let extra = Extra {
+            hollow24_tick_ms: Some(0.7),
+            nav_tile_ms: Some(0.1),
+            calib_ms: Some(113.6),
+            ..Default::default()
+        };
+        let r = collect(&report("bench.vehicles30", 6.0, 20.0), extra, &b).unwrap();
+        let get = |id: &str| r.metrics.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(get("sim.hollow24_tick_ms").raw, None);
+        assert_eq!(get("sim.hollow24_tick_ms").value, 0.7);
+        assert_eq!(get("sim.nav_tile_ms").value, 0.1);
+        // 0.7 ms is more than 15 % over the 0.5 ms budget.
+        assert!(check(&r, &b, None).failed);
+    }
+
+    #[test]
     fn the_median_of_runs_drops_one_spike() {
         assert_eq!(median(&[4.1, 6.9, 4.3]), Some(4.3));
         assert_eq!(median(&[4.0, 5.0]), Some(4.5));
@@ -583,8 +622,8 @@ mod tests {
     fn repo_budgets_parse_with_the_spec_values() {
         let b = Budgets::parse(BUDGETS).unwrap();
         assert_eq!(b.get("sim", "bench_vehicles30_p99_ms"), Some(8.0));
-        // Below the spec's 20 MB ceiling, to catch regressions early.
-        assert_eq!(b.get("web", "wasm_gz_mb"), Some(8.0));
+        // Below the spec's 20 MB ceiling, to catch regressions early (9 since FATE-50).
+        assert_eq!(b.get("web", "wasm_gz_mb"), Some(9.0));
         assert_eq!(b.get("mem", "runner_rss_mb"), Some(1024.0));
         assert_eq!(b.get("docs", "build_s"), Some(60.0));
         assert_eq!(b.get("world", "mesh_lod0_ms"), Some(1.0));
