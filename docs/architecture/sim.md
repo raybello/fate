@@ -545,8 +545,11 @@ ground, with the sphere kept as the rim's backstop.
   step, half a tick old, with no estimate and so no feedback from the
   tyre's own $F_x$. Squashed onto its rim the backstop carries the rest, so
   there $F_z$ is the larger of the spring force and the corner-spring
-  estimate (main's, with no drive jacking). Rigid tyres, Jolt and the first
-  tick keep the estimate. The contact ray still reaches $r + 0.05$ m.
+  estimate (main's, with no drive jacking), and the estimate may add at most
+  the spring's own force at the rim, $k\,(F_{z0}/k + \text{travel})$: it holds
+  the suspension's end-stop force, which on a 2 m drop read 60 kN against
+  12.7 kN from the spring. Rigid tyres, Jolt and the first tick keep the
+  estimate. The contact ray still reaches $r + 0.05$ m.
 
 **Why each substep.** `RapierWorld::step` runs two outer substeps per tick,
 and casts every spring again before each one, adding the force and taking
@@ -594,17 +597,17 @@ clear at the worst point of that turn).
   "width": "container",
   "height": 300,
   "data": {"values": [
-    {"vehicle": "pickup", "tyres": "rigid", "contact": 94.0}, {"vehicle": "pickup", "tyres": "spring", "contact": 96.7},
-    {"vehicle": "sedan", "tyres": "rigid", "contact": 93.6}, {"vehicle": "sedan", "tyres": "spring", "contact": 97.1},
-    {"vehicle": "police sedan", "tyres": "rigid", "contact": 95.8}, {"vehicle": "police sedan", "tyres": "spring", "contact": 97.8},
-    {"vehicle": "panel van", "tyres": "rigid", "contact": 94.3}, {"vehicle": "panel van", "tyres": "spring", "contact": 97.5},
-    {"vehicle": "ambulance", "tyres": "rigid", "contact": 93.9}, {"vehicle": "ambulance", "tyres": "spring", "contact": 99.3},
-    {"vehicle": "armoured van", "tyres": "rigid", "contact": 94.4}, {"vehicle": "armoured van", "tyres": "spring", "contact": 99.1},
-    {"vehicle": "armoured car", "tyres": "rigid", "contact": 96.3}, {"vehicle": "armoured car", "tyres": "spring", "contact": 99.3},
+    {"vehicle": "pickup", "tyres": "rigid", "contact": 94.0}, {"vehicle": "pickup", "tyres": "spring", "contact": 96.9},
+    {"vehicle": "sedan", "tyres": "rigid", "contact": 93.6}, {"vehicle": "sedan", "tyres": "spring", "contact": 95.9},
+    {"vehicle": "police sedan", "tyres": "rigid", "contact": 95.8}, {"vehicle": "police sedan", "tyres": "spring", "contact": 98.3},
+    {"vehicle": "panel van", "tyres": "rigid", "contact": 94.3}, {"vehicle": "panel van", "tyres": "spring", "contact": 98.5},
+    {"vehicle": "ambulance", "tyres": "rigid", "contact": 93.9}, {"vehicle": "ambulance", "tyres": "spring", "contact": 98.6},
+    {"vehicle": "armoured van", "tyres": "rigid", "contact": 94.4}, {"vehicle": "armoured van", "tyres": "spring", "contact": 97.0},
+    {"vehicle": "armoured car", "tyres": "rigid", "contact": 96.3}, {"vehicle": "armoured car", "tyres": "spring", "contact": 98.9},
     {"vehicle": "cab truck", "tyres": "rigid", "contact": 96.8}, {"vehicle": "cab truck", "tyres": "spring", "contact": 97.8},
-    {"vehicle": "box truck", "tyres": "rigid", "contact": 96.8}, {"vehicle": "box truck", "tyres": "spring", "contact": 97.4},
+    {"vehicle": "box truck", "tyres": "rigid", "contact": 96.8}, {"vehicle": "box truck", "tyres": "spring", "contact": 97.5},
     {"vehicle": "city bus", "tyres": "rigid", "contact": 98.5}, {"vehicle": "city bus", "tyres": "spring", "contact": 99.0},
-    {"vehicle": "semi tractor", "tyres": "rigid", "contact": 94.8}, {"vehicle": "semi tractor", "tyres": "spring", "contact": 97.3}
+    {"vehicle": "semi tractor", "tyres": "rigid", "contact": 94.8}, {"vehicle": "semi tractor", "tyres": "spring", "contact": 97.1}
   ]},
   "layer": [
     {"mark": {"type": "bar"},
@@ -618,16 +621,75 @@ clear at the worst point of that turn).
 }
 ```
 
-The semi's tandem holds 98.7% and 97.3% (mid axle, left and right) and
-99.3% and 97.8% (rear), against 95.0% and 95.3%, 95.6% and 94.8% on rigid
+The semi's tandem holds 98.4% and 97.1% (mid axle, left and right) and
+99.2% and 97.7% (rear), against 95.0% and 95.3%, 95.6% and 94.8% on rigid
 tyres. The contact bar is now 95% on every wheel.
 
-**Two smaller changes came with it.** Rolling resistance now fades in below
-0.1 m/s instead of switching off there, because a free-rolling prop (the bus
-chassis) on springs no longer has a sphere sunk into the ground to stop its
-last creep. And the mission autoplay's driver judges speed by ground speed
-and keeps a skirting waypoint until it passes it, since in a slide the
-forward component read low and full throttle spun the truck.
+**The load the tyre model sees** (`tests/tyre_load.rs`, means over each
+manoeuvre) sums to the vehicle's weight within 1.1% everywhere, and moves
+the right way: rearward at launch (the pickup's front share falls from 0.581
+cruising to 0.525; the spring estimate with FATE-123's drive jacking read
+0.537, and main's without it 0.666), forward under braking.
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Summed tyre load over m g and the front axle's share, pickup and sedan, from the tyre springs",
+  "data": {"values": [{"vehicle": "pickup", "case": "cruise", "ratio": 1.0, "front": 0.581}, {"vehicle": "pickup", "case": "launch", "ratio": 0.999, "front": 0.525}, {"vehicle": "pickup", "case": "hard braking", "ratio": 0.989, "front": 0.886}, {"vehicle": "pickup", "case": "turn", "ratio": 1.0, "front": 0.607}, {"vehicle": "pickup", "case": "bump course", "ratio": 0.999, "front": 0.598}, {"vehicle": "sedan", "case": "cruise", "ratio": 1.0, "front": 0.566}, {"vehicle": "sedan", "case": "launch", "ratio": 0.999, "front": 0.523}, {"vehicle": "sedan", "case": "hard braking", "ratio": 0.996, "front": 0.782}, {"vehicle": "sedan", "case": "turn", "ratio": 1.0, "front": 0.585}, {"vehicle": "sedan", "case": "bump course", "ratio": 0.996, "front": 0.583}]},
+  "hconcat": [
+    {"width": 300, "height": 220, "mark": "bar",
+     "encoding": {"x": {"field": "case", "type": "nominal", "sort": null, "title": null},
+                  "xOffset": {"field": "vehicle"},
+                  "y": {"field": "ratio", "type": "quantitative", "title": "Σ Fz / m g", "scale": {"domain": [0.9, 1.05]}},
+                  "color": {"field": "vehicle", "type": "nominal"}}},
+    {"width": 300, "height": 220, "mark": "bar",
+     "encoding": {"x": {"field": "case", "type": "nominal", "sort": null, "title": null},
+                  "xOffset": {"field": "vehicle"},
+                  "y": {"field": "front", "type": "quantitative", "title": "Front axle share", "scale": {"domain": [0.4, 0.95]}},
+                  "color": {"field": "vehicle", "type": "nominal"}}}
+  ]
+}
+```
+
+**At the rim** the switch is smooth. On `test.pickup.jump` (2 m) all four
+tyres bottom; the fronts reach the rim twice. On the second (0.70 s) the
+suspension hits its bump stop too, and $F_z$ steps up by 12.45 kN, the cap,
+for two ticks, then follows the spring off the rim; it never flips in and
+out:
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "test.pickup.jump landing: front-left and rear-left Fz to the tyre model against the tyre spring force",
+  "width": "container",
+  "height": 260,
+  "data": {"values": [{"t": 0.583, "wheel": "fl", "what": "Fz to the tyre model", "kN": 0.0}, {"t": 0.583, "wheel": "fl", "what": "spring force", "kN": 0.0}, {"t": 0.583, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.0}, {"t": 0.583, "wheel": "rl", "what": "spring force", "kN": 0.0}, {"t": 0.6, "wheel": "fl", "what": "Fz to the tyre model", "kN": 0.0}, {"t": 0.6, "wheel": "fl", "what": "spring force", "kN": 0.0}, {"t": 0.6, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.0}, {"t": 0.6, "wheel": "rl", "what": "spring force", "kN": 0.0}, {"t": 0.617, "wheel": "fl", "what": "Fz to the tyre model", "kN": 0.0}, {"t": 0.617, "wheel": "fl", "what": "spring force", "kN": 0.0}, {"t": 0.617, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.0}, {"t": 0.617, "wheel": "rl", "what": "spring force", "kN": 0.0}, {"t": 0.633, "wheel": "fl", "what": "Fz to the tyre model", "kN": 18.76}, {"t": 0.633, "wheel": "fl", "what": "spring force", "kN": 18.76}, {"t": 0.633, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.0}, {"t": 0.633, "wheel": "rl", "what": "spring force", "kN": 0.0}, {"t": 0.65, "wheel": "fl", "what": "Fz to the tyre model", "kN": 12.48}, {"t": 0.65, "wheel": "fl", "what": "spring force", "kN": 12.48}, {"t": 0.65, "wheel": "rl", "what": "Fz to the tyre model", "kN": 13.89}, {"t": 0.65, "wheel": "rl", "what": "spring force", "kN": 13.89}, {"t": 0.667, "wheel": "fl", "what": "Fz to the tyre model", "kN": 10.93}, {"t": 0.667, "wheel": "fl", "what": "spring force", "kN": 10.93}, {"t": 0.667, "wheel": "rl", "what": "Fz to the tyre model", "kN": 8.61}, {"t": 0.667, "wheel": "rl", "what": "spring force", "kN": 8.61}, {"t": 0.683, "wheel": "fl", "what": "Fz to the tyre model", "kN": 11.41}, {"t": 0.683, "wheel": "fl", "what": "spring force", "kN": 11.41}, {"t": 0.683, "wheel": "rl", "what": "Fz to the tyre model", "kN": 4.54}, {"t": 0.683, "wheel": "rl", "what": "spring force", "kN": 4.54}, {"t": 0.7, "wheel": "fl", "what": "Fz to the tyre model", "kN": 25.11}, {"t": 0.7, "wheel": "fl", "what": "spring force", "kN": 12.66}, {"t": 0.7, "wheel": "rl", "what": "Fz to the tyre model", "kN": 5.85}, {"t": 0.7, "wheel": "rl", "what": "spring force", "kN": 5.85}, {"t": 0.717, "wheel": "fl", "what": "Fz to the tyre model", "kN": 17.97}, {"t": 0.717, "wheel": "fl", "what": "spring force", "kN": 12.26}, {"t": 0.717, "wheel": "rl", "what": "Fz to the tyre model", "kN": 14.09}, {"t": 0.717, "wheel": "rl", "what": "spring force", "kN": 14.09}, {"t": 0.733, "wheel": "fl", "what": "Fz to the tyre model", "kN": 6.07}, {"t": 0.733, "wheel": "fl", "what": "spring force", "kN": 6.07}, {"t": 0.733, "wheel": "rl", "what": "Fz to the tyre model", "kN": 11.67}, {"t": 0.733, "wheel": "rl", "what": "spring force", "kN": 11.67}, {"t": 0.75, "wheel": "fl", "what": "Fz to the tyre model", "kN": 2.54}, {"t": 0.75, "wheel": "fl", "what": "spring force", "kN": 2.54}, {"t": 0.75, "wheel": "rl", "what": "Fz to the tyre model", "kN": 8.58}, {"t": 0.75, "wheel": "rl", "what": "spring force", "kN": 8.58}, {"t": 0.767, "wheel": "fl", "what": "Fz to the tyre model", "kN": 2.13}, {"t": 0.767, "wheel": "fl", "what": "spring force", "kN": 2.13}, {"t": 0.767, "wheel": "rl", "what": "Fz to the tyre model", "kN": 4.05}, {"t": 0.767, "wheel": "rl", "what": "spring force", "kN": 4.05}, {"t": 0.783, "wheel": "fl", "what": "Fz to the tyre model", "kN": 2.84}, {"t": 0.783, "wheel": "fl", "what": "spring force", "kN": 2.84}, {"t": 0.783, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.79}, {"t": 0.783, "wheel": "rl", "what": "spring force", "kN": 0.79}, {"t": 0.8, "wheel": "fl", "what": "Fz to the tyre model", "kN": 3.1}, {"t": 0.8, "wheel": "fl", "what": "spring force", "kN": 3.1}, {"t": 0.8, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.48}, {"t": 0.8, "wheel": "rl", "what": "spring force", "kN": 0.48}, {"t": 0.817, "wheel": "fl", "what": "Fz to the tyre model", "kN": 2.55}, {"t": 0.817, "wheel": "fl", "what": "spring force", "kN": 2.55}, {"t": 0.817, "wheel": "rl", "what": "Fz to the tyre model", "kN": 1.77}, {"t": 0.817, "wheel": "rl", "what": "spring force", "kN": 1.77}, {"t": 0.833, "wheel": "fl", "what": "Fz to the tyre model", "kN": 1.61}, {"t": 0.833, "wheel": "fl", "what": "spring force", "kN": 1.61}, {"t": 0.833, "wheel": "rl", "what": "Fz to the tyre model", "kN": 2.76}, {"t": 0.833, "wheel": "rl", "what": "spring force", "kN": 2.76}, {"t": 0.85, "wheel": "fl", "what": "Fz to the tyre model", "kN": 0.82}, {"t": 0.85, "wheel": "fl", "what": "spring force", "kN": 0.82}, {"t": 0.85, "wheel": "rl", "what": "Fz to the tyre model", "kN": 2.57}, {"t": 0.85, "wheel": "rl", "what": "spring force", "kN": 2.57}, {"t": 0.867, "wheel": "fl", "what": "Fz to the tyre model", "kN": 0.42}, {"t": 0.867, "wheel": "fl", "what": "spring force", "kN": 0.42}, {"t": 0.867, "wheel": "rl", "what": "Fz to the tyre model", "kN": 1.58}, {"t": 0.867, "wheel": "rl", "what": "spring force", "kN": 1.58}, {"t": 0.883, "wheel": "fl", "what": "Fz to the tyre model", "kN": 0.34}, {"t": 0.883, "wheel": "fl", "what": "spring force", "kN": 0.34}, {"t": 0.883, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.6}, {"t": 0.883, "wheel": "rl", "what": "spring force", "kN": 0.6}, {"t": 0.9, "wheel": "fl", "what": "Fz to the tyre model", "kN": 0.42}, {"t": 0.9, "wheel": "fl", "what": "spring force", "kN": 0.42}, {"t": 0.9, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.13}, {"t": 0.9, "wheel": "rl", "what": "spring force", "kN": 0.13}, {"t": 0.917, "wheel": "fl", "what": "Fz to the tyre model", "kN": 0.55}, {"t": 0.917, "wheel": "fl", "what": "spring force", "kN": 0.55}, {"t": 0.917, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.17}, {"t": 0.917, "wheel": "rl", "what": "spring force", "kN": 0.17}, {"t": 0.933, "wheel": "fl", "what": "Fz to the tyre model", "kN": 0.67}, {"t": 0.933, "wheel": "fl", "what": "spring force", "kN": 0.67}, {"t": 0.933, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.44}, {"t": 0.933, "wheel": "rl", "what": "spring force", "kN": 0.44}, {"t": 0.95, "wheel": "fl", "what": "Fz to the tyre model", "kN": 0.8}, {"t": 0.95, "wheel": "fl", "what": "spring force", "kN": 0.8}, {"t": 0.95, "wheel": "rl", "what": "Fz to the tyre model", "kN": 0.65}, {"t": 0.95, "wheel": "rl", "what": "spring force", "kN": 0.65}]},
+  "mark": {"type": "line", "point": true},
+  "encoding": {"x": {"field": "t", "type": "quantitative", "title": "Time (s)"},
+               "y": {"field": "kN", "type": "quantitative", "title": "Force (kN)"},
+               "color": {"field": "what", "type": "nominal", "title": null},
+               "strokeDash": {"field": "wheel", "type": "nominal", "title": "Wheel"}}
+}
+```
+
+**Other changes that came with it.**
+
+- Rolling resistance fades in below 0.1 m/s instead of switching off
+  there: a free-rolling prop (the bus chassis) on springs no longer has a
+  sphere sunk into the ground to stop its last creep.
+- **Throttle against the travel brakes** (playtest finding 11): above 1 m/s
+  backwards, W brakes to a stop and then the gearbox engages first (and S
+  likewise going forward). Before, W kept reverse and sped the truck up
+  backwards. `tests/direction_change.rs` reverses for 3 s, then holds W:
+  from −10.1 m/s it stops in 1 s, is in first at 4.5 s and does 16.5 m/s
+  at 9.75 s. The mission autoplay's three-point turns hit exactly this.
+- The mission autoplay's driver judges speed by ground speed, and keeps a
+  skirting waypoint until it passes it: in a slide the forward component
+  read low and full throttle spun the truck.
+- The skidpad has a 400 m pad: at the limit the circle widens, and on the
+  old road it ran off the edge and fell, which read as a breakaway.
+- The flip-respawn test turns the truck end over end, since rolled about its
+  long axis it could land on a slope of the voxel ground and roll back.
 
 --8<-- "reference/generated/parts-tire-springs.md"
 
@@ -647,9 +709,12 @@ forward component read low and full throttle spun the truck.
     - **The tyre model's load is the tyre spring's force**, which replaces
       the corner-spring estimate (and FATE-123's drive jacking, which made it
       run away) wherever a tyre has a spring.
-    - **The pickup's anti-roll stiffness is split evenly** (1,500 N·m/rad
-      front and rear, from 3,000 at the front only), so the skidpad holds
-      0.85 g on the physical load.
+    - **The pickup gets a rear anti-roll bar** (2,000 N·m/rad front and 1,000
+      rear, from 3,000 at the front only), so the skidpad holds 0.83 g on the
+      physical load.
+    - **Throttle against the travel brakes** (playtest finding 11, in the
+      same code): W while rolling backwards stops the truck, then engages
+      first.
     - **The semi's drive axles are rated for the kingpin load.**
 
 ## Drivetrain
@@ -1140,15 +1205,18 @@ makes the pickup understeer: the front slips 1.0° more than the rear at
     load transfer, including the part that goes through the arms. With the
     whole bar at the front, the outer front tyre carried 7.8 of the axle's
     8.7 kN and the front saturated at 0.73 g on the skidpad. The pickup now
-    has a 1,500 N·m/rad bar on each axle ($k_w = 6$ kN/m):
+    has a 2,000 N·m/rad bar at the front and 1,000 at the rear ($k_w$ 8 and
+    4 kN/m):
 
-    - front: $\tfrac12 \cdot 28{,}000 \cdot 1.757^2 + 6{,}000 \cdot 1.757^2 = 61.7$ kN·m/rad (52%);
-    - rear: $\tfrac12 \cdot 22{,}000 \cdot 1.849^2 + 6{,}000 \cdot 1.849^2 = 58.1$ kN·m/rad;
-    - roll per g: $1{,}487 \cdot 9.81 \cdot 0.79 / 119{,}800 = 0.096$ rad, or 5.5°/g
-      (`steady_cornering` measures 5.3°/g).
+    - front: $\tfrac12 \cdot 28{,}000 \cdot 1.757^2 + 8{,}000 \cdot 1.757^2 = 67.9$ kN·m/rad (57%);
+    - rear: $\tfrac12 \cdot 22{,}000 \cdot 1.849^2 + 4{,}000 \cdot 1.849^2 = 51.3$ kN·m/rad;
+    - roll per g: $1{,}487 \cdot 9.81 \cdot 0.79 / 119{,}200 = 0.097$ rad, or 5.5°/g
+      (`steady_cornering` measures 5.5°/g).
 
-    The skidpad holds 0.85 g, and the understeer gradient falls from 8.3°/g
-    to 0.9°/g. The chart below is from before the change.
+    The skidpad holds 0.83 g, and the understeer gradient is 4.5°/g (8.3°/g
+    before). An even split (1,500 each) held 0.85 g but turned the 80 km/h
+    wall crash into a wedge against the wall that destroyed the frame. The
+    chart below is from before the change.
 
 ```vegalite
 {"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "test.tire.skidpad up to the limit: body roll and understeer angle against lateral acceleration", "width": "container", "height": 240, "data": {"values": [{"ay": 0.193, "what": "body roll (°)", "deg": 1.86}, {"ay": 0.193, "what": "understeer: front − rear slip (°)", "deg": 0.285}, {"ay": 0.25, "what": "body roll (°)", "deg": 2.244}, {"ay": 0.25, "what": "understeer: front − rear slip (°)", "deg": 0.293}, {"ay": 0.271, "what": "body roll (°)", "deg": 2.824}, {"ay": 0.271, "what": "understeer: front − rear slip (°)", "deg": 1.304}, {"ay": 0.299, "what": "body roll (°)", "deg": 2.792}, {"ay": 0.299, "what": "understeer: front − rear slip (°)", "deg": 1.278}, {"ay": 0.322, "what": "body roll (°)", "deg": 2.779}, {"ay": 0.322, "what": "understeer: front − rear slip (°)", "deg": 1.122}, {"ay": 0.339, "what": "body roll (°)", "deg": 2.856}, {"ay": 0.339, "what": "understeer: front − rear slip (°)", "deg": 1.031}, {"ay": 0.351, "what": "body roll (°)", "deg": 2.927}, {"ay": 0.351, "what": "understeer: front − rear slip (°)", "deg": 1.001}, {"ay": 0.362, "what": "body roll (°)", "deg": 2.979}, {"ay": 0.362, "what": "understeer: front − rear slip (°)", "deg": 1.003}, {"ay": 0.371, "what": "body roll (°)", "deg": 3.022}, {"ay": 0.371, "what": "understeer: front − rear slip (°)", "deg": 1.022}, {"ay": 0.379, "what": "body roll (°)", "deg": 3.063}, {"ay": 0.379, "what": "understeer: front − rear slip (°)", "deg": 1.043}, {"ay": 0.386, "what": "body roll (°)", "deg": 3.101}, {"ay": 0.386, "what": "understeer: front − rear slip (°)", "deg": 1.073}, {"ay": 0.394, "what": "body roll (°)", "deg": 3.136}, {"ay": 0.394, "what": "understeer: front − rear slip (°)", "deg": 1.105}, {"ay": 0.401, "what": "body roll (°)", "deg": 3.169}, {"ay": 0.401, "what": "understeer: front − rear slip (°)", "deg": 1.137}, {"ay": 0.408, "what": "body roll (°)", "deg": 3.202}, {"ay": 0.408, "what": "understeer: front − rear slip (°)", "deg": 1.174}, {"ay": 0.415, "what": "body roll (°)", "deg": 3.234}, {"ay": 0.415, "what": "understeer: front − rear slip (°)", "deg": 1.213}, {"ay": 0.422, "what": "body roll (°)", "deg": 3.265}, {"ay": 0.422, "what": "understeer: front − rear slip (°)", "deg": 1.257}, {"ay": 0.429, "what": "body roll (°)", "deg": 3.296}, {"ay": 0.429, "what": "understeer: front − rear slip (°)", "deg": 1.298}, {"ay": 0.436, "what": "body roll (°)", "deg": 3.325}, {"ay": 0.436, "what": "understeer: front − rear slip (°)", "deg": 1.346}, {"ay": 0.442, "what": "body roll (°)", "deg": 3.354}, {"ay": 0.442, "what": "understeer: front − rear slip (°)", "deg": 1.397}, {"ay": 0.449, "what": "body roll (°)", "deg": 3.383}, {"ay": 0.449, "what": "understeer: front − rear slip (°)", "deg": 1.451}, {"ay": 0.455, "what": "body roll (°)", "deg": 3.41}, {"ay": 0.455, "what": "understeer: front − rear slip (°)", "deg": 1.506}, {"ay": 0.461, "what": "body roll (°)", "deg": 3.437}, {"ay": 0.461, "what": "understeer: front − rear slip (°)", "deg": 1.559}, {"ay": 0.467, "what": "body roll (°)", "deg": 3.463}, {"ay": 0.467, "what": "understeer: front − rear slip (°)", "deg": 1.616}, {"ay": 0.473, "what": "body roll (°)", "deg": 3.489}, {"ay": 0.473, "what": "understeer: front − rear slip (°)", "deg": 1.684}, {"ay": 0.479, "what": "body roll (°)", "deg": 3.513}, {"ay": 0.479, "what": "understeer: front − rear slip (°)", "deg": 1.742}, {"ay": 0.485, "what": "body roll (°)", "deg": 3.537}, {"ay": 0.485, "what": "understeer: front − rear slip (°)", "deg": 1.806}, {"ay": 0.491, "what": "body roll (°)", "deg": 3.561}, {"ay": 0.491, "what": "understeer: front − rear slip (°)", "deg": 1.874}, {"ay": 0.496, "what": "body roll (°)", "deg": 3.583}, {"ay": 0.496, "what": "understeer: front − rear slip (°)", "deg": 1.941}, {"ay": 0.502, "what": "body roll (°)", "deg": 3.605}, {"ay": 0.502, "what": "understeer: front − rear slip (°)", "deg": 2.009}, {"ay": 0.508, "what": "body roll (°)", "deg": 3.627}, {"ay": 0.508, "what": "understeer: front − rear slip (°)", "deg": 2.078}, {"ay": 0.513, "what": "body roll (°)", "deg": 3.648}, {"ay": 0.513, "what": "understeer: front − rear slip (°)", "deg": 2.144}, {"ay": 0.518, "what": "body roll (°)", "deg": 3.669}, {"ay": 0.518, "what": "understeer: front − rear slip (°)", "deg": 2.217}, {"ay": 0.524, "what": "body roll (°)", "deg": 3.689}, {"ay": 0.524, "what": "understeer: front − rear slip (°)", "deg": 2.279}, {"ay": 0.529, "what": "body roll (°)", "deg": 3.709}, {"ay": 0.529, "what": "understeer: front − rear slip (°)", "deg": 2.352}, {"ay": 0.534, "what": "body roll (°)", "deg": 3.728}, {"ay": 0.534, "what": "understeer: front − rear slip (°)", "deg": 2.419}, {"ay": 0.539, "what": "body roll (°)", "deg": 3.747}, {"ay": 0.539, "what": "understeer: front − rear slip (°)", "deg": 2.489}, {"ay": 0.544, "what": "body roll (°)", "deg": 3.766}, {"ay": 0.544, "what": "understeer: front − rear slip (°)", "deg": 2.558}, {"ay": 0.549, "what": "body roll (°)", "deg": 3.784}, {"ay": 0.549, "what": "understeer: front − rear slip (°)", "deg": 2.627}, {"ay": 0.553, "what": "body roll (°)", "deg": 3.802}, {"ay": 0.553, "what": "understeer: front − rear slip (°)", "deg": 2.694}, {"ay": 0.558, "what": "body roll (°)", "deg": 3.819}, {"ay": 0.558, "what": "understeer: front − rear slip (°)", "deg": 2.761}, {"ay": 0.563, "what": "body roll (°)", "deg": 3.836}, {"ay": 0.563, "what": "understeer: front − rear slip (°)", "deg": 2.835}, {"ay": 0.567, "what": "body roll (°)", "deg": 3.853}, {"ay": 0.567, "what": "understeer: front − rear slip (°)", "deg": 2.904}, {"ay": 0.572, "what": "body roll (°)", "deg": 3.87}, {"ay": 0.572, "what": "understeer: front − rear slip (°)", "deg": 2.978}, {"ay": 0.576, "what": "body roll (°)", "deg": 3.887}, {"ay": 0.576, "what": "understeer: front − rear slip (°)", "deg": 3.042}, {"ay": 0.581, "what": "body roll (°)", "deg": 3.903}, {"ay": 0.581, "what": "understeer: front − rear slip (°)", "deg": 3.114}, {"ay": 0.585, "what": "body roll (°)", "deg": 3.918}, {"ay": 0.585, "what": "understeer: front − rear slip (°)", "deg": 3.18}, {"ay": 0.589, "what": "body roll (°)", "deg": 3.933}, {"ay": 0.589, "what": "understeer: front − rear slip (°)", "deg": 3.248}, {"ay": 0.594, "what": "body roll (°)", "deg": 3.944}, {"ay": 0.594, "what": "understeer: front − rear slip (°)", "deg": 3.304}, {"ay": 0.599, "what": "body roll (°)", "deg": 3.956}, {"ay": 0.599, "what": "understeer: front − rear slip (°)", "deg": 3.353}, {"ay": 0.605, "what": "body roll (°)", "deg": 3.969}, {"ay": 0.605, "what": "understeer: front − rear slip (°)", "deg": 3.4}, {"ay": 0.61, "what": "body roll (°)", "deg": 3.981}, {"ay": 0.61, "what": "understeer: front − rear slip (°)", "deg": 3.45}, {"ay": 0.615, "what": "body roll (°)", "deg": 3.993}, {"ay": 0.615, "what": "understeer: front − rear slip (°)", "deg": 3.5}, {"ay": 0.62, "what": "body roll (°)", "deg": 4.005}, {"ay": 0.62, "what": "understeer: front − rear slip (°)", "deg": 3.549}, {"ay": 0.624, "what": "body roll (°)", "deg": 4.017}, {"ay": 0.624, "what": "understeer: front − rear slip (°)", "deg": 3.599}, {"ay": 0.629, "what": "body roll (°)", "deg": 4.028}, {"ay": 0.629, "what": "understeer: front − rear slip (°)", "deg": 3.648}, {"ay": 0.634, "what": "body roll (°)", "deg": 4.038}, {"ay": 0.634, "what": "understeer: front − rear slip (°)", "deg": 3.702}, {"ay": 0.638, "what": "body roll (°)", "deg": 4.049}, {"ay": 0.638, "what": "understeer: front − rear slip (°)", "deg": 3.757}, {"ay": 0.642, "what": "body roll (°)", "deg": 4.058}, {"ay": 0.642, "what": "understeer: front − rear slip (°)", "deg": 3.814}, {"ay": 0.646, "what": "body roll (°)", "deg": 4.066}, {"ay": 0.646, "what": "understeer: front − rear slip (°)", "deg": 3.866}, {"ay": 0.65, "what": "body roll (°)", "deg": 4.075}, {"ay": 0.65, "what": "understeer: front − rear slip (°)", "deg": 3.919}, {"ay": 0.584, "what": "body roll (°)", "deg": 4.501}, {"ay": 0.584, "what": "understeer: front − rear slip (°)", "deg": 7.811}]}, "mark": {"type": "point", "filled": true, "size": 18, "tooltip": true}, "encoding": {"x": {"field": "ay", "type": "quantitative", "title": "Lateral acceleration (g)"}, "y": {"field": "deg", "type": "quantitative", "title": "Angle (°)"}, "color": {"field": "what", "type": "nominal", "title": null}}}

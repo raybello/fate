@@ -49,7 +49,8 @@
 | Spring and stops front: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.254 m / 25000000 N/m², 0.026 m / 25000000 N/m² |
 | Damper rear: bump low / high, rebound low / high, knee | 2000 / 1000, 3000 / 1700 N·s/m, 0.15 m/s |
 | Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.229 m / 25000000 N/m², 0.051 m / 25000000 N/m² |
-| Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 3000 N·m/rad |
+| Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 2000 N·m/rad |
+| Anti-roll bar `ANCHOR_susp_rl` ↔ `ANCHOR_susp_rr` | 1000 N·m/rad |
 | Differentials: front, rear, centre | `diff.open`, `diff.lsd`, `diff.open` |
 | Driven axles, drive reaction (FATE-109) | all, Axle |
 | Weapon mounts (FATE-109) | BED H (`ANCHOR_mount_bed`, Heavy), HOOD L (`ANCHOR_mount_hood`, Light) |

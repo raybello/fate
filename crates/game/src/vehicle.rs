@@ -126,6 +126,36 @@ impl VehicleController {
     }
 }
 
+/// Speed along the frame's forward axis above which the throttle asked for
+/// the other way brakes instead of driving, m/s: the drivetrain changes
+/// between reverse and first only below it (playtest finding 11).
+const AGAINST_TRAVEL_MPS: f32 = 1.0;
+
+/// The controls for a vehicle moving at `forward_mps` along its nose: a
+/// throttle for the other direction brakes to a stop first, then the
+/// gearbox changes direction (forward throttle while rolling backwards used
+/// to keep reverse and speed the truck up backwards).
+fn against_travel(mut c: VehicleController, forward_mps: f32) -> VehicleController {
+    let opposed = if c.reverse {
+        forward_mps > AGAINST_TRAVEL_MPS
+    } else {
+        forward_mps < -AGAINST_TRAVEL_MPS
+    };
+    if opposed && c.throttle > 0.0 {
+        c.brake = c.brake.max(c.throttle);
+        c.throttle = 0.0;
+        // Keep the gear the vehicle is rolling in until it is slow.
+        c.reverse = forward_mps < 0.0;
+    }
+    c
+}
+
+/// The frame's velocity along its nose (−Z), m/s.
+fn forward_speed(world: &fate_sim::RapierWorld, entry: &VehicleEntry) -> f32 {
+    let f = world.body_state(entry.assembly.root);
+    f.lin_vel.dot(f.rot * Vec3::NEG_Z)
+}
+
 /// Which player's input drives this vehicle.
 #[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct DriverInput(pub usize);
@@ -1159,14 +1189,16 @@ fn apply_tires(
         let estimate = (spring_n + wt.unsprung_kg * 9.81 - jack * wt.telemetry.fx).max(0.0);
         // A compliant tyre's load is its own spring's force (FATE-113): no
         // estimate and no feedback. Squashed onto the rim, the backstop
-        // carries the rest, so the larger of the two counts there.
+        // carries the rest, so the estimate counts there too, but it may add
+        // at most the spring's own force at the rim: the estimate holds the
+        // suspension's end-stop force, a spike of several times the load.
         let load_n = match (last, stats.vertical) {
             (Some(o), Some(v)) => {
                 let rim = stats.nominal_load_n.unwrap_or(model.nominal_load_n)
                     / v.stiffness_n_m.max(1.0)
                     + v.travel_m;
                 if o.compression >= rim - 1e-4 {
-                    o.force.max(estimate)
+                    o.force.max(estimate.min(o.force + v.stiffness_n_m * rim))
                 } else {
                     o.force
                 }
@@ -1344,7 +1376,10 @@ pub fn apply_vehicle_controls(
         if let (Some(model), Some(_)) = (&model, &surfaces)
             && p.world.body_exists(entry.assembly.root)
         {
-            let mut controls = q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default();
+            let mut controls = against_travel(
+                q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default(),
+                forward_speed(&p.world, entry),
+            );
             if let Some(b) = tow_brake {
                 controls.brake = b;
             }
@@ -1359,7 +1394,10 @@ pub fn apply_vehicle_controls(
             );
         }
         if p.world.body_exists(entry.assembly.root) {
-            let controls = q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default();
+            let controls = against_travel(
+                q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default(),
+                forward_speed(&p.world, entry),
+            );
             step_drivetrain(&mut p.world, entry, controls, dt);
         }
         let entry = &*entry;
@@ -1368,6 +1406,7 @@ pub fn apply_vehicle_controls(
             continue;
         }
         let frame = p.world.body_state(a.root);
+        let forward = frame.lin_vel.dot(frame.rot * Vec3::NEG_Z);
         if let (Some(def), Ok((c, mut st))) = (&entry.controller, q.get_mut(entry.entity)) {
             let speed = frame.lin_vel.length();
             let s = &def.steering;
@@ -1454,7 +1493,7 @@ pub fn apply_vehicle_controls(
                     continue;
                 }
                 let rear = w.axle != 'f';
-                let brake = tow_brake.unwrap_or(c.brake);
+                let brake = tow_brake.unwrap_or(against_travel(*c, forward).brake);
                 if brake > 0.0 {
                     let full = b.brake_torque_nm * brake;
                     let speed = p.world.body_state(w.body).lin_vel.length();
