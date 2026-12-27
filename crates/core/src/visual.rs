@@ -469,7 +469,7 @@ mod vfx_data_tests {
             );
             n += 1;
         }
-        assert_eq!(n, 12);
+        assert_eq!(n, 14);
         let t = VfxEventTable::parse(VFX_EVENTS_RON).unwrap();
         assert!(t.events.iter().any(|e| e.kind == "Sparks"));
         let c = hex_to_linear("#ffffff");

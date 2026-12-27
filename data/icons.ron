@@ -66,4 +66,11 @@
         (id: "hud.enemy",                usage: "Radar enemy blip"),
         (id: "perk.generic",             usage: "Part detail perk columns (FATE-111)"),
     ],
+    // Full images (assets/ui/<id>.png). The logo has colour, so its alpha is
+    // the brightest channel (a luminance alpha would wash out the cyan); the
+    // backdrop is a picture and stays opaque.
+    ui: [
+        (id: "logo_fate", size: (1024, 256), key: MaxChannel, usage: "Title screen wordmark"),
+        (id: "title_bg",  size: (1280, 720), key: Opaque,     usage: "Title screen backdrop"),
+    ],
 )

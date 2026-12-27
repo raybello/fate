@@ -255,14 +255,14 @@ pub fn draw(ctx: &egui::Context, s: &HudState, t: &Theme, icons: Icons<'_>) {
             screen.top() + m + t.px(92.0),
         ),
     );
-    compass(&p, t, s, screen);
+    compass(&p, t, s, icons, screen);
     if let Some(b) = &s.boss {
-        boss(&p, t, b, screen);
+        boss(&p, t, b, icons, screen);
     }
     crosshair(&p, t, s, screen);
     let cluster_top = cluster(&p, t, s, icons, screen);
     feed(&p, t, s, pos2(screen.left() + m, cluster_top - t.px(12.0)));
-    health(&p, t, s, screen);
+    health(&p, t, s, icons, screen);
     readouts(&p, t, s, screen);
     if let Some(tex) = icons("vehicle.damage") {
         silhouette(&p, t, screen, tex);
@@ -375,7 +375,7 @@ fn radar(p: &Painter, t: &Theme, s: &HudState, c: Pos2) {
     }
 }
 
-fn compass(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
+fn compass(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect) {
     let w = t.px(420.0);
     let top = screen.top() + t.px(t.file.margin);
     let cx = screen.center().x;
@@ -423,15 +423,29 @@ fn compass(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
             cx - w * 0.5
         });
         let y = top + t.px(30.0);
-        p.add(egui::Shape::convex_polygon(
-            vec![
-                pos2(x, y + t.px(8.0)),
-                pos2(x - t.px(6.0), y),
-                pos2(x + t.px(6.0), y),
-            ],
-            t.cyan,
-            Stroke::NONE,
-        ));
+        match icons("hud.waypoint") {
+            Some(tex) => {
+                let r =
+                    Rect::from_center_size(pos2(x, y + t.px(3.0)), vec2(t.px(16.0), t.px(16.0)));
+                p.image(
+                    tex,
+                    r,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    t.cyan,
+                );
+            }
+            None => {
+                p.add(egui::Shape::convex_polygon(
+                    vec![
+                        pos2(x, y + t.px(8.0)),
+                        pos2(x - t.px(6.0), y),
+                        pos2(x + t.px(6.0), y),
+                    ],
+                    t.cyan,
+                    Stroke::NONE,
+                ));
+            }
+        }
         t.text(
             p,
             pos2(x, y + t.px(18.0)),
@@ -443,7 +457,7 @@ fn compass(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
     }
 }
 
-fn boss(p: &Painter, t: &Theme, b: &BossBar, screen: Rect) {
+fn boss(p: &Painter, t: &Theme, b: &BossBar, icons: Icons<'_>, screen: Rect) {
     let w = t.px(if b.elite { 360.0 } else { 640.0 });
     let top = screen.top() + t.px(t.file.margin + 64.0);
     let r = Rect::from_min_size(
@@ -451,7 +465,20 @@ fn boss(p: &Painter, t: &Theme, b: &BossBar, screen: Rect) {
         vec2(w, t.px(if b.elite { 6.0 } else { 9.0 })),
     );
     let colour = if b.elite { t.heat } else { t.danger };
-    t.label(p, pos2(r.left(), top), &b.name, t.text);
+    // The elite or boss sigil before the name, when it has arrived.
+    let sigil = if b.elite { "hud.elite" } else { "hud.boss" };
+    let mut name_x = r.left();
+    if let Some(tex) = icons(sigil).or_else(|| icons("hud.elite")) {
+        let s = t.px(18.0);
+        p.image(
+            tex,
+            Rect::from_min_size(pos2(r.left(), top - t.px(3.0)), vec2(s, s)),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            colour,
+        );
+        name_x += s + t.px(6.0);
+    }
+    t.label(p, pos2(name_x, top), &b.name, t.text);
     t.bar(p, r, b.frac, colour);
     for k in 1..b.segments.max(1) {
         let x = r.left() + r.width() * k as f32 / b.segments as f32;
@@ -682,7 +709,7 @@ fn feed(p: &Painter, t: &Theme, s: &HudState, bottom_left: Pos2) {
     }
 }
 
-fn health(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
+fn health(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect) {
     let w = t.px(460.0);
     let m = t.px(t.file.margin);
     let x = screen.center().x - w * 0.5;
@@ -740,9 +767,20 @@ fn health(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
             ),
         );
         t.panel(p, r);
+        let mut lx = r.left() + t.px(8.0);
+        if let Some(tex) = icons("hud.warning") {
+            let s = t.px(14.0);
+            p.image(
+                tex,
+                Rect::from_min_size(pos2(lx, r.top() + t.px(4.0)), vec2(s, s)),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Theme::fade(t.heat, k),
+            );
+            lx += s + t.px(5.0);
+        }
         t.label(
             p,
-            r.min + vec2(t.px(8.0), t.px(4.0)),
+            pos2(lx, r.top() + t.px(4.0)),
             "Damage",
             Theme::fade(t.heat, k),
         );

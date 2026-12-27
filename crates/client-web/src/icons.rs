@@ -32,4 +32,56 @@ pub const ALL: &[(&str, &[u8])] = &[
         "weapon.rocket_pod",
         include_bytes!("../../../assets/icons/weapon/rocket_pod.png"),
     ),
+    (
+        "part.frame",
+        include_bytes!("../../../assets/icons/part/frame.png"),
+    ),
+    (
+        "part.core_chip",
+        include_bytes!("../../../assets/icons/part/core_chip.png"),
+    ),
+    (
+        "part.panel_door",
+        include_bytes!("../../../assets/icons/part/panel_door.png"),
+    ),
+    (
+        "part.panel_fender",
+        include_bytes!("../../../assets/icons/part/panel_fender.png"),
+    ),
+    (
+        "material.scrap_steel",
+        include_bytes!("../../../assets/icons/material/scrap_steel.png"),
+    ),
+    (
+        "material.rubber",
+        include_bytes!("../../../assets/icons/material/rubber.png"),
+    ),
+    (
+        "material.ore_iron",
+        include_bytes!("../../../assets/icons/material/ore_iron.png"),
+    ),
+    (
+        "hud.waypoint",
+        include_bytes!("../../../assets/icons/hud/waypoint.png"),
+    ),
+    (
+        "hud.possess_target",
+        include_bytes!("../../../assets/icons/hud/possess_target.png"),
+    ),
+    (
+        "hud.warning",
+        include_bytes!("../../../assets/icons/hud/warning.png"),
+    ),
+    (
+        "hud.elite",
+        include_bytes!("../../../assets/icons/hud/elite.png"),
+    ),
+    (
+        "ui.logo_fate",
+        include_bytes!("../../../assets/ui/logo_fate.png"),
+    ),
+    (
+        "ui.title_bg",
+        include_bytes!("../../../assets/ui/title_bg.png"),
+    ),
 ];

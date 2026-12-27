@@ -20,6 +20,6 @@ The sheets show white on the panel colour, as the HUD draws them. Until the HUD 
 | `assets/ui/vehicle_topdown_pickup.png` | `tools/blender/topdown_pickup.py` (headless Blender, from `pickup.glb`) | Garage (FATE-111) |
 | `assets/ui/vehicle_topdown_pickup_regions.png` and `.ron` | The same script: one flat colour per part node, and the colour table | HUD damage silhouette |
 | `assets/ui/panel_grain.png` | `fate-tools docs-gen` (procedural, deterministic) | Grain over every panel |
-| `assets/ui/logo_fate.png`, `assets/ui/title_bg.png` | The image worker (batch-01) | Title screen; a text wordmark stands in until they arrive |
+| `assets/ui/logo_fate.png`, `assets/ui/title_bg.png` | The image worker (batch-01), imported by `fate-tools icon-import`: the logo keyed with alpha from its brightest channel (keeps the cyan), the backdrop not keyed | Title screen |
 
 ![Top-down silhouette and regions mask](../assets/img/ui/topdown-pickup.png)

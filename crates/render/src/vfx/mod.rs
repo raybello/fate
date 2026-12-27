@@ -651,11 +651,13 @@ macro_rules! presets {
 
 /// The preset files, compiled in. A test checks this list against the folder.
 pub const PRESET_FILES: &[(&str, &str)] = presets![
+    "astral-convergence",
     "astral-gate",
     "dust-devil",
     "energy-burst",
     "energy-vortex",
     "fire-explosion",
+    "ground-fog",
     "impact-frame",
     "meteor-strike",
     "shockwave",
@@ -1106,7 +1108,7 @@ mod tests {
 
     #[test]
     fn every_ported_effect_loads_and_matches_its_shaders() {
-        assert_eq!(ported::PORTED.len(), 11);
+        assert_eq!(ported::PORTED.len(), 13);
         for src in ported::PORTED {
             let e = PortedEffect::load(src).unwrap();
             for (d, g) in e.draws.iter().zip(&e.geometry) {
@@ -1136,7 +1138,7 @@ mod tests {
         on_disk.sort();
         let listed: Vec<String> = PRESET_FILES.iter().map(|p| p.0.to_string()).collect();
         assert_eq!(on_disk, listed);
-        assert_eq!(presets().len(), 12);
+        assert_eq!(presets().len(), 14);
     }
 
     #[test]

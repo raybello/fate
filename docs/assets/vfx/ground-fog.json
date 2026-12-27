@@ -1,0 +1,10 @@
+{
+  "cycle_s": 3.75,
+  "gif_fps": 20,
+  "gif_frames": 75,
+  "gpu_method": "throughput",
+  "gpu_ms_median": 0.192,
+  "gpu_ms_p95": 0.21,
+  "id": "ground-fog",
+  "source_hash": "d71d9dd3cdbdc5da"
+}

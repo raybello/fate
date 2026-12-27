@@ -265,6 +265,11 @@ fn write_registry(root: &Path) {
     }
     out.push_str("];\n");
     std::fs::write(dir.join("mod.rs"), out).unwrap();
+    // The workspace's `cargo fmt --check` covers this file: format it here.
+    let _ = std::process::Command::new("rustfmt")
+        .args(["--edition", "2024"])
+        .arg(dir.join("mod.rs"))
+        .status();
 }
 
 /// Ports a GLSL3 post-process fragment shader (impact-frame): samplers become

@@ -9,7 +9,9 @@ const files = {
   'smoke-puff':'smoke/smoke-puff','smoke-column':'smoke/smoke-column','steam-jet':'smoke/steam-jet',
   'energy-burst':'explosions/energy-burst','fire-explosion':'explosions/fire-explosion','shockwave':'explosions/shockwave',
   'dust-devil':'vortices/dust-devil','astral-gate':'portals/astral-gate','energy-vortex':'vortices/energy-vortex',
-  'soul-siphon':'beams/soul-siphon','meteor-strike':'area/meteor-strike','impact-frame':'screen/impact-frame'};
+  'soul-siphon':'beams/soul-siphon','meteor-strike':'area/meteor-strike','impact-frame':'screen/impact-frame',
+  // Mission 1 (FATE-37): the seed's arrival and the valley fog.
+  'astral-convergence':'explosions/astral-convergence','ground-fog':'smoke/ground-fog'};
 function val(v){
   if (v===null||v===undefined) return null;
   if (typeof v==='number'||typeof v==='boolean') return v;
