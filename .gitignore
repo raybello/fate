@@ -12,3 +12,4 @@ __pycache__/
 
 # Local saves written by the native client (FATE-34)
 /save/
+/backend/spacetime/target/

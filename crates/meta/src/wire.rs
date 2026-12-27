@@ -1,0 +1,329 @@
+//! The wire form of a `MetaStore` call, for backends that run the engine
+//! behind a network hop (the SpacetimeDB module's `meta_call` procedure,
+//! FATE-43). The caller's identity is not in the call: the backend takes it
+//! from the connection (`ctx.sender`). Encoded with bincode's standard
+//! config through `bincode::serde`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::*;
+
+/// One call. Player calls act for the connection's account; `Server*`
+/// variants carry a signature and act for nobody in particular.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(missing_docs)]
+pub enum Call {
+    SignIn {
+        display_name: String,
+    },
+    Account,
+    Inventory,
+    Equip {
+        req: RequestId,
+        vehicle: VehicleId,
+        slot: MountSlot,
+        item: ItemId,
+    },
+    Unequip {
+        req: RequestId,
+        vehicle: VehicleId,
+        slot: MountSlot,
+    },
+    SelectPerk {
+        req: RequestId,
+        item: ItemId,
+        column: u8,
+        option: u8,
+    },
+    ClaimSoloRewards {
+        claim: SoloRewardClaim,
+    },
+    GrantLoot {
+        auth: ServerAuth,
+        report: MatchResultReport,
+    },
+    Craft {
+        req: CraftRequest,
+    },
+    Dismantle {
+        req: RequestId,
+        item: ItemId,
+    },
+    Tune {
+        req: RequestId,
+        item: ItemId,
+        stat: StatId,
+    },
+    Repair {
+        req: RequestId,
+        item: ItemId,
+    },
+    Garage,
+    RenameVehicle {
+        req: RequestId,
+        vehicle: VehicleId,
+        name: String,
+    },
+    RecordWreck {
+        req: RequestId,
+        server: Option<ServerAuth>,
+        vehicle: VehicleId,
+        damage: Vec<(ItemId, u16)>,
+    },
+    Assemble {
+        req: RequestId,
+        frame: ItemId,
+        parts: Vec<(MountSlot, ItemId)>,
+        name: String,
+    },
+    SelectVehicle {
+        req: RequestId,
+        vehicle: VehicleId,
+    },
+    ReleaseVehicle {
+        req: RequestId,
+    },
+    BreakDown {
+        req: RequestId,
+        vehicle: VehicleId,
+    },
+    Contribute {
+        req: RequestId,
+        project: ProjectId,
+        mats: Vec<(MaterialId, u32)>,
+    },
+    CreateWorld {
+        req: RequestId,
+        seed: u64,
+        settings: WorldSettings,
+    },
+    World {
+        server: Option<ServerAuth>,
+        world: WorldId,
+    },
+    Chunks {
+        server: Option<ServerAuth>,
+        world: WorldId,
+    },
+    AppendEdits {
+        req: RequestId,
+        server: Option<ServerAuth>,
+        world: WorldId,
+        chunk: ChunkCoord,
+        from_seq: u32,
+        edits: Vec<EditRecord>,
+    },
+    EditsSince {
+        server: Option<ServerAuth>,
+        world: WorldId,
+        chunk: ChunkCoord,
+        seq: u32,
+    },
+    PutSnapshot {
+        req: RequestId,
+        server: Option<ServerAuth>,
+        world: WorldId,
+        chunk: ChunkCoord,
+        upto_seq: u32,
+        object_key: String,
+    },
+    Enqueue {
+        req: RequestId,
+        activity: ActivityId,
+        vehicle: VehicleId,
+    },
+    Dequeue {
+        req: RequestId,
+    },
+    /// Dev builds only: moves the store clock forward (the conformance
+    /// harness's `advance_secs`).
+    DevAdvanceClock {
+        secs: u64,
+    },
+    /// Dev builds only: runs `fate_meta::audit::check_invariants` over the
+    /// whole database (`Backend(reason)` on a mismatch).
+    DevCheckInvariants,
+}
+
+/// One reply.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[allow(missing_docs)]
+pub enum Reply {
+    Unit,
+    Account(AccountView),
+    Inventory(Inventory),
+    Item(ItemId),
+    Unequipped(Option<ItemId>),
+    Level(u8),
+    Condition(u16),
+    Grant(GrantReceipt),
+    Grants(Vec<GrantReceipt>),
+    Dismantle(DismantleReceipt),
+    Breakdown(BreakdownReceipt),
+    Garage(Vec<VehicleView>),
+    Progress(ProjectProgress),
+    WorldId(WorldId),
+    World(WorldView),
+    Chunks(Vec<ChunkCoord>),
+    Seq(u32),
+    Edits(ChunkEdits),
+    Ticket(QueueTicket),
+    Vehicle(VehicleId),
+}
+
+fn cfg() -> bincode::config::Configuration {
+    bincode::config::standard()
+}
+
+/// Encodes a value.
+pub fn encode<T: Serialize>(v: &T) -> Vec<u8> {
+    bincode::serde::encode_to_vec(v, cfg()).expect("plain data encodes")
+}
+
+/// Decodes a value.
+pub fn decode<T: serde::de::DeserializeOwned>(b: &[u8]) -> Result<T, MetaError> {
+    bincode::serde::decode_from_slice(b, cfg())
+        .map(|(v, _)| v)
+        .map_err(|e| MetaError::Backend(format!("decode: {e}")))
+}
+
+/// Runs a call on an engine for the connection's account (`None` before
+/// sign-in). `SignIn` and `DevAdvanceClock` touch identity and the clock,
+/// which only the backend owns, so it handles them itself and this returns
+/// `Backend` for them.
+pub fn dispatch(
+    e: &engine::Engine,
+    db: &mut dyn engine::Db,
+    me: Option<AccountId>,
+    call: Call,
+) -> Result<Reply, MetaError> {
+    use engine::Actor;
+    let player = || me.ok_or(MetaError::Unauthorized);
+    fn by(server: &Option<ServerAuth>, me: Option<AccountId>) -> Result<Actor<'_>, MetaError> {
+        match server {
+            Some(a) => Ok(Actor::Server(a)),
+            None => Ok(Actor::Player(me.ok_or(MetaError::Unauthorized)?)),
+        }
+    }
+    Ok(match call {
+        Call::SignIn { .. } | Call::DevAdvanceClock { .. } | Call::DevCheckInvariants => {
+            return Err(MetaError::Backend("handled by the backend".into()));
+        }
+        Call::Account => Reply::Account(e.account(db, player()?)?),
+        Call::Inventory => Reply::Inventory(e.inventory(db, player()?)),
+        Call::Equip {
+            req,
+            vehicle,
+            slot,
+            item,
+        } => {
+            e.equip(db, req, player()?, vehicle, slot, item)?;
+            Reply::Unit
+        }
+        Call::Unequip { req, vehicle, slot } => {
+            Reply::Unequipped(e.unequip(db, req, player()?, vehicle, slot)?)
+        }
+        Call::SelectPerk {
+            req,
+            item,
+            column,
+            option,
+        } => {
+            e.select_perk(db, req, player()?, item, column, option)?;
+            Reply::Unit
+        }
+        Call::ClaimSoloRewards { claim } => {
+            Reply::Grant(e.claim_solo_rewards(db, player()?, claim)?)
+        }
+        Call::GrantLoot { auth, report } => Reply::Grants(e.grant_loot(db, &auth, report)?),
+        Call::Craft { req } => Reply::Item(e.craft(db, player()?, req)?),
+        Call::Dismantle { req, item } => Reply::Dismantle(e.dismantle(db, req, player()?, item)?),
+        Call::Tune { req, item, stat } => Reply::Level(e.tune(db, req, player()?, item, stat)?),
+        Call::Repair { req, item } => Reply::Condition(e.repair(db, req, player()?, item)?),
+        Call::Garage => Reply::Garage(e.garage(db, player()?)),
+        Call::RenameVehicle { req, vehicle, name } => {
+            e.rename_vehicle(db, req, player()?, vehicle, name)?;
+            Reply::Unit
+        }
+        Call::RecordWreck {
+            req,
+            server,
+            vehicle,
+            damage,
+        } => {
+            e.record_wreck(db, req, by(&server, me)?, vehicle, damage)?;
+            Reply::Unit
+        }
+        Call::BreakDown { req, vehicle } => {
+            Reply::Breakdown(e.break_down(db, req, player()?, vehicle)?)
+        }
+        Call::Contribute { req, project, mats } => {
+            Reply::Progress(e.contribute(db, req, player()?, project, mats)?)
+        }
+        Call::CreateWorld {
+            req,
+            seed,
+            settings,
+        } => Reply::WorldId(e.create_world(db, req, player()?, seed, settings)?),
+        Call::World { server, world } => Reply::World(e.world(db, by(&server, me)?, world)?),
+        Call::Chunks { server, world } => Reply::Chunks(e.chunks(db, by(&server, me)?, world)?),
+        Call::AppendEdits {
+            req,
+            server,
+            world,
+            chunk,
+            from_seq,
+            edits,
+        } => {
+            Reply::Seq(e.append_edits(db, req, by(&server, me)?, world, chunk, from_seq, edits)?)
+        }
+        Call::EditsSince {
+            server,
+            world,
+            chunk,
+            seq,
+        } => Reply::Edits(e.edits_since(db, by(&server, me)?, world, chunk, seq)?),
+        Call::PutSnapshot {
+            req,
+            server,
+            world,
+            chunk,
+            upto_seq,
+            object_key,
+        } => {
+            e.put_snapshot(
+                db,
+                req,
+                by(&server, me)?,
+                world,
+                chunk,
+                upto_seq,
+                object_key,
+            )?;
+            Reply::Unit
+        }
+        Call::Assemble {
+            req,
+            frame,
+            parts,
+            name,
+        } => Reply::Vehicle(e.assemble(db, req, player()?, frame, parts, name)?),
+        Call::SelectVehicle { req, vehicle } => {
+            e.select_vehicle(db, req, player()?, vehicle)?;
+            Reply::Unit
+        }
+        Call::ReleaseVehicle { req } => {
+            e.release_vehicle(db, req, player()?)?;
+            Reply::Unit
+        }
+        Call::Enqueue {
+            req,
+            activity,
+            vehicle,
+        } => Reply::Ticket(e.enqueue(db, req, player()?, activity, vehicle)?),
+        Call::Dequeue { req } => {
+            e.dequeue(db, req, player()?)?;
+            Reply::Unit
+        }
+    })
+}

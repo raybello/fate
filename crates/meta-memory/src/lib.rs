@@ -580,6 +580,32 @@ impl MetaStore for MemoryStore {
             .record_wreck(&mut st.t, req, by, vehicle, damage)
     }
 
+    async fn assemble(
+        &self,
+        req: RequestId,
+        s: &Session,
+        frame: ItemId,
+        parts: Vec<(MountSlot, ItemId)>,
+        name: String,
+    ) -> R<VehicleId> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine
+            .assemble(&mut st.t, req, acc, frame, parts, name)
+    }
+
+    async fn select_vehicle(&self, req: RequestId, s: &Session, vehicle: VehicleId) -> R<()> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.select_vehicle(&mut st.t, req, acc, vehicle)
+    }
+
+    async fn release_vehicle(&self, req: RequestId, s: &Session) -> R<()> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.release_vehicle(&mut st.t, req, acc)
+    }
+
     async fn break_down(
         &self,
         req: RequestId,

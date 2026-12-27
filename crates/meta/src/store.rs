@@ -124,6 +124,27 @@ pub trait MetaStore: Send + Sync {
         vehicle: VehicleId,
         name: String,
     ) -> Result<(), MetaError>;
+    /// Builds a vehicle from a loose frame and loose parts (FATE-98
+    /// `Assemble`). The garage holds `garage_slots` vehicles.
+    async fn assemble(
+        &self,
+        req: RequestId,
+        s: &Session,
+        frame: ItemId,
+        parts: Vec<(MountSlot, ItemId)>,
+        name: String,
+    ) -> Result<VehicleId, MetaError>;
+    /// Locks one drivable vehicle (or the loaner) for a run: it cannot be
+    /// refitted until released (FATE-98 `Select`). `enqueue` takes the same
+    /// lock.
+    async fn select_vehicle(
+        &self,
+        req: RequestId,
+        s: &Session,
+        vehicle: VehicleId,
+    ) -> Result<(), MetaError>;
+    /// Drops the run lock (FATE-98 `Release`).
+    async fn release_vehicle(&self, req: RequestId, s: &Session) -> Result<(), MetaError>;
     /// Marks a vehicle wrecked for good, with damage per fitted part.
     async fn record_wreck(
         &self,

@@ -166,6 +166,43 @@ jobs:
       - name: Build client and servers
         run: cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world
 
+  spacetime:
+    # FATE-43: the SpacetimeDB module (backend/spacetime) and the
+    # fate-meta-spacetime adapter against a local standalone server, pinned
+    # to v2.19.0 (non-production use, which the BSL allows; ADR 0010). The
+    # release is cached at the same shared path tools/dev/spacetime.sh uses.
+    name: spacetime
+    runs-on: ubuntu-latest
+    steps:
+      - name: Server state under the runner's temp dir
+        run: echo "SPACETIME_STATE=$RUNNER_TEMP/spacetime" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: spacetime
+      - name: Cache the pinned SpacetimeDB release
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/spacetime-2.19.0
+          key: spacetimedb-2.19.0-${{ runner.os }}-${{ runner.arch }}
+      - name: Start SpacetimeDB and publish the conformance build
+        run: tools/dev/spacetime.sh up
+      - name: Conformance suite, privacy and budgets against SpacetimeDB
+        run: tools/dev/spacetime.sh test
+      - name: Client bindings match the module
+        run: |
+          tools/dev/spacetime.sh bindings
+          git diff --exit-code -- crates/meta-spacetime/src/module_bindings
+      - name: Module lint, and the production build (no dev calls, no fixtures)
+        run: |
+          cd backend/spacetime
+          cargo fmt --check
+          cargo clippy --release --target wasm32-unknown-unknown --features conformance -- -D warnings
+          cargo build --release --target wasm32-unknown-unknown
+      - name: Server log
+        if: always()
+        run: tail -n 200 "$SPACETIME_STATE/server.log" || true
+
   physics-bench:
     name: physics-bench
     # FATE-13: run bench.vehicles30 (3,600 ticks) natively and on wasm32, and check

@@ -54,6 +54,9 @@ flowchart LR
     - **Added world reads:** `world` (seed and settings) and `chunks` (the
       chunks with edits or a snapshot, so a save opens without a scan).
       Worlds have a `WorldKind`, and activity maps refuse edits.
+    - **Garage calls for FATE-98:** `assemble` (frame plus parts makes a
+      vehicle), and `select_vehicle` and `release_vehicle` (the run lock,
+      which `enqueue` also takes). A locked vehicle cannot be refitted.
     - **Mounts are anchors.** `MountSlot` is the hash of the anchor name
       (`"ANCHOR_wheel_fl"`), matching FATE-98's loadouts; 07a's
       `equipped_slot` column holds that `u32`.
@@ -81,7 +84,7 @@ native and wasm32 and has no internal dependencies.
 | Inventory | `inventory`, `subscribe_inventory`, `equip`, `unequip`, `select_perk` | client |
 | Loot | `claim_solo_rewards` (claims only), `grant_loot` (signed) | client, activity server |
 | Crafting | `craft`, `dismantle`, `tune`, `repair` | client |
-| Garage | `garage`, `rename_vehicle`, `record_wreck` (solo or signed), `break_down` | client, servers |
+| Garage | `garage`, `rename_vehicle`, `assemble`, `select_vehicle`, `release_vehicle`, `record_wreck` (solo or signed), `break_down` | client, servers |
 | Settlements | `contribute` | client |
 | Worlds | `create_world`, `world`, `chunks`, `append_edits`, `edits_since`, `put_snapshot` | client, world server |
 | Matchmaking | `enqueue`, `dequeue` (Phase 3) | client |
@@ -256,7 +259,7 @@ stateDiagram-v2
 | Adapter | Crate | Sandbox | Use |
 | --- | --- | --- | --- |
 | Memory | `fate-meta-memory` | yes | tests, sandbox mode, the balance simulator |
-| SpacetimeDB | `fate-meta-spacetime` (FATE-43) | refuses | production (Maincloud) and CI against a local `spacetime start` |
+| SpacetimeDB | `fate-meta-spacetime` (FATE-43) | refuses | production (Maincloud), and CI against a local standalone v2.19.0 ([persistence](persistence.md)) |
 | Postgres | not written | refuses | the exit path in ADR 0010 |
 
 The memory store keeps its `Db` tables behind one mutex. It is deterministic in
@@ -272,7 +275,7 @@ identical audit logs (`runs_are_deterministic`). `check_invariants` runs
 | Budget (FATE-42) | Limit | Measured |
 | --- | --- | --- |
 | One memory-store call | 50 µs | about 3 µs (debug build, M-series Mac) |
-| The conformance suite on the memory store | 5 s | about 4 ms (20 cases) |
+| The conformance suite on the memory store | 5 s | about 3 ms (21 cases) |
 
 ## The conformance suite
 
@@ -304,6 +307,7 @@ ignores the rarity cap, so the suite checks that the store enforces it.
 | `inventory_subscription` | deltas arrive; another account's changes do not |
 | `matchmaking_queue` | one ticket per account |
 | `replays_do_nothing_new` | a captured signed report, wreck or edit batch replayed later changes nothing; the same match or request id with different contents is `Conflict`, even when validly signed; so is a player id reused with other arguments |
+| `assemble_select_release` | `assemble` from a loose frame and parts (mount kinds, one part per mount, parts already fitted, frames in use); the run lock from `select_vehicle` and `enqueue` blocks refits until `release_vehicle` or `dequeue` |
 
 ## Adding an adapter
 

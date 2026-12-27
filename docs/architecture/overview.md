@@ -23,9 +23,10 @@ stable toolchain. Every package is named `fate-<crate>` and lives in
 | `fate-tools` | lib + bin | `fate-sim-run` headless runner and dev tools |
 | `fate-meta` | lib | Persistence interface: domain types, the `MetaStore` trait, rules and the conformance suite ([meta](meta.md)) |
 | `fate-meta-memory` | lib | In-memory, deterministic `MetaStore` for tests, sandbox mode and the balance simulator |
+| `fate-meta-spacetime` | lib | `MetaStore` over the SpacetimeDB module in `backend/spacetime/` ([persistence](persistence.md)) |
 
 The SpacetimeDB module (FATE-43) lives at `backend/spacetime/`, outside the
-workspace.
+workspace, and runs the same `fate_meta::engine` as the memory store.
 
 ## Dependency rules
 
@@ -58,6 +59,7 @@ graph RL
   audio --> core
   ui --> core
   meta-memory --> meta
+  meta-spacetime --> meta
   game -.-> meta
   client-web --> render & audio & ui & net & game
   client-native --> render & audio & ui & net & game
