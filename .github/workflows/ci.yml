@@ -257,14 +257,15 @@ jobs:
           fi
       - name: Runner speed (calibration kernel; the sim budgets are scaled to the reference runner)
         run: target/release/fate-tools calibrate --out calib.json
-      - name: Run the benchmark scenario (three runs; the budget is on the median p99)
+      - name: Run the benchmark scenario (five runs; the budget is on the median p99)
         run: |
           s=bench.vehicles30
           echo "scenario: $s"
           target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report.json
-          target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report-2.json
-          target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report-3.json
-          cat report.json report-2.json report-3.json
+          for i in 2 3 4 5; do
+            target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report-$i.json
+          done
+          cat report.json report-*.json
       - name: Mesh benchmark (native and wasm32 under Node WASI)
         run: |
           # cargo bench runs in the package directory, so give an absolute path.
@@ -281,11 +282,12 @@ jobs:
       - name: Fleet step cost and bench.fleet30 (FATE-109)
         run: |
           cargo run --release -p fate-game --example fleet_cost -- --out "$GITHUB_WORKSPACE/fleet.json"
-          # Three runs; the budget is on the median p99.
+          # Five runs; the budget is on the median p99.
           target/release/fate-sim-run --scenario bench.fleet30 --ticks 600 --report json > fleet30.json
-          target/release/fate-sim-run --scenario bench.fleet30 --ticks 600 --report json > fleet30-2.json
-          target/release/fate-sim-run --scenario bench.fleet30 --ticks 600 --report json > fleet30-3.json
-          cat fleet30.json fleet30-2.json fleet30-3.json
+          for i in 2 3 4 5; do
+            target/release/fate-sim-run --scenario bench.fleet30 --ticks 600 --report json > fleet30-$i.json
+          done
+          cat fleet30.json fleet30-*.json
       - name: World generation benchmark
         run: cargo run --release -p fate-world --example worldgen_bench -- --out "$GITHUB_WORKSPACE/gen.json"
       - name: Time the docs build
@@ -296,7 +298,7 @@ jobs:
           echo "seconds=$(echo "$(date +%s.%N) - $start" | bc)" >> "$GITHUB_OUTPUT"
       - name: Check budgets
         run: |
-          target/release/fate-tools perf-check report.json report-2.json report-3.json perf-budgets.toml \
+          target/release/fate-tools perf-check report.json report-2.json report-3.json report-4.json report-5.json perf-budgets.toml \
             --wasm dist/web/fate_client_web_bg.wasm \
             --docs-build-s "${{ steps.docs.outputs.seconds }}" \
             --mesh-json mesh-native.json \
@@ -305,6 +307,7 @@ jobs:
             --gen-json gen.json \
             --cargo-json cargo.json \
             --fleet30-json fleet30.json --fleet30-json fleet30-2.json --fleet30-json fleet30-3.json \
+            --fleet30-json fleet30-4.json --fleet30-json fleet30-5.json \
             --calib-json calib.json \
             --baseline baseline/perf-result.json \
             --out perf-result.json
@@ -318,9 +321,13 @@ jobs:
             report.json
             report-2.json
             report-3.json
+            report-4.json
+            report-5.json
             fleet.json
             fleet30.json
             fleet30-2.json
             fleet30-3.json
+            fleet30-4.json
+            fleet30-5.json
             calib.json
           retention-days: 90
