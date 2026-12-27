@@ -243,6 +243,73 @@ impl DentMap {
 /// Deepest dent, m, reached when a hit takes a panel's whole health.
 pub const MAX_DENT_M: f32 = 0.08;
 
+/// The point of triangle `abc` nearest `p` (Ericson, *Real-Time Collision
+/// Detection*, 5.1.5).
+fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
+    let (ab, ac, ap) = (b - a, c - a, p - a);
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap));
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = p - b;
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp));
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        return a + ab * (d1 / (d1 - d3));
+    }
+    let cp = p - c;
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp));
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        return a + ac * (d2 / (d2 - d6));
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        return b + (c - b) * ((d4 - d3) / ((d4 - d3) + (d5 - d6)));
+    }
+    let denom = 1.0 / (va + vb + vc);
+    a + ab * (vb * denom) + ac * (vc * denom)
+}
+
+/// The point on the surface of `shapes` nearest `p`, in the shapes' frame
+/// (a part's [`render_shapes`](fate_sim::vehicle::AssembledPart) are
+/// part-local). FATE-122: dents are recorded here, on the panel's skin, not
+/// at the contact point, which a hit spread from elsewhere puts up to about
+/// a metre away. `p` itself when there is no surface.
+pub fn project_to_surface(shapes: &[(fate_sim::Shape, Isometry)], p: Vec3) -> Vec3 {
+    let mut best: Option<(f32, Vec3)> = None;
+    let mut offer = |q: Vec3| {
+        let d = q.distance_squared(p);
+        if best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, q));
+        }
+    };
+    for (shape, iso) in shapes {
+        // Into the shape's frame and back, so a mesh's vertices are not
+        // all moved.
+        let local = iso.rot.inverse() * (p - iso.pos);
+        let to = |q: Vec3| iso.rot * q + iso.pos;
+        if let fate_sim::Shape::TriMesh { verts, idx } = shape {
+            for t in idx {
+                let v = |i: u32| verts[i as usize];
+                offer(to(closest_on_triangle(local, v(t[0]), v(t[1]), v(t[2]))));
+            }
+        } else if let Some(m) = fate_world::MeshData::from_shape(shape) {
+            let v = |i: u32| Vec3::from(m.positions[i as usize]);
+            for t in m.indices.as_chunks::<3>().0 {
+                offer(to(closest_on_triangle(local, v(t[0]), v(t[1]), v(t[2]))));
+            }
+        }
+    }
+    best.map_or(p, |(_, q)| q)
+}
+
 /// Looping effects running on a part entity (bits of [`LoopFx`]).
 #[derive(Component, Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct LoopFx(pub u8);
@@ -453,8 +520,11 @@ fn apply_damage(
                     if take > 0.0 {
                         dmg[i] += take;
                         if pt.kind == PartKind::Panel {
+                            // On the panel's skin, not at the contact
+                            // (FATE-122): a spread hit lands up to about a
+                            // metre away.
                             let at = pt.pose_vs.rot.inverse() * (pvs - pt.pose_vs.pos);
-                            dents.push((i, at, take));
+                            dents.push((i, project_to_surface(&pt.render_shapes, at), take));
                         }
                     }
                 }

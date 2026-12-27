@@ -121,6 +121,51 @@ fn crash_breaks_the_hood_and_a_fender_and_the_frame_survives() {
     assert!(vfx.iter().all(|e| (0.0..=1.0).contains(&e.intensity)));
 }
 
+/// FATE-122: the 80 km/h crash leaves its dents on the panels' skin, within
+/// 2 cm of the render surface (they were recorded at the contact point, up
+/// to about a metre off), and a panel that breaks off keeps its dents.
+#[test]
+fn crash_dents_sit_on_the_panel_skin_and_ride_on_debris() {
+    use fate_game::damage::{DentMap, project_to_surface};
+    use fate_game::vehicle::PartSlot;
+    let (mut app, mut s) = build(PickupTestKind::Crash);
+    let n = s.default_ticks();
+    step(&mut app, &mut s, 0, n);
+    let mut q = app
+        .world
+        .query::<(bevy_ecs::entity::Entity, &DentMap, &PartSlot)>();
+    let v = &app.world.resource::<Vehicles>().0[0];
+    let mut gaps = Vec::new();
+    let mut on_debris = 0;
+    for (e, map, slot) in q.iter(&app.world) {
+        let part = &v.assembly.parts[slot.index];
+        assert_eq!(part.kind, PartKind::Panel, "{}", part.part_id);
+        for d in map.dents.iter().filter(|d| d.depth > 0.0) {
+            let gap = d
+                .pos
+                .distance(project_to_surface(&part.render_shapes, d.pos));
+            gaps.push((gap, part.part_id.clone()));
+            if app.world.get::<DebrisOf>(e).is_some() {
+                on_debris += 1;
+            }
+        }
+    }
+    gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let at = |f: f32| gaps[((gaps.len() - 1) as f32 * f) as usize].0;
+    eprintln!(
+        "crash dents: {} ({} on debris), gap to the skin median {:.3} m, p90 {:.3} m, max {:.3} m ({})",
+        gaps.len(),
+        on_debris,
+        at(0.5),
+        at(0.9),
+        at(1.0),
+        gaps.last().map_or("", |g| g.1.as_str())
+    );
+    assert!(gaps.len() >= 3, "only {} dents", gaps.len());
+    assert!(on_debris >= 1, "no dents on the panels that broke off");
+    assert!(at(1.0) <= 0.02, "a dent sits {:.3} m off the skin", at(1.0));
+}
+
 /// A 30 m drop onto rock wrecks the vehicle: the landing destroys the tyres.
 #[test]
 fn a_30_m_drop_onto_rock_wrecks_the_vehicle() {

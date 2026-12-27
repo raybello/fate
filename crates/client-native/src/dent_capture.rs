@@ -60,9 +60,17 @@ fn frame_ms(r: &mut Renderer, d: &mut Demo, reps: u32) -> f64 {
     runs[0]
 }
 
-/// The part entity drawn by glb node `node` on the first vehicle, and its
-/// body-local render-shape vertices.
-fn panel(d: &Demo, node: &str) -> Option<(bevy_ecs::entity::Entity, Vec<fate_core::Vec3>)> {
+/// The part entity drawn by glb node `node` on the first vehicle, its
+/// part-local render-shape vertices, and the render shapes.
+#[allow(clippy::type_complexity)]
+fn panel(
+    d: &Demo,
+    node: &str,
+) -> Option<(
+    bevy_ecs::entity::Entity,
+    Vec<fate_core::Vec3>,
+    Vec<(fate_sim::Shape, fate_sim::Isometry)>,
+)> {
     let vs = d.app.world.get_resource::<fate_game::vehicle::Vehicles>()?;
     let v = vs.0.first()?;
     let i = v
@@ -77,14 +85,14 @@ fn panel(d: &Demo, node: &str) -> Option<(bevy_ecs::entity::Entity, Vec<fate_cor
             verts.extend(vs.iter().map(|p| iso.rot * *p + iso.pos));
         }
     }
-    Some((v.parts[i], verts))
+    Some((v.parts[i], verts, v.assembly.parts[i].render_shapes.clone()))
 }
 
 /// Dents on `node`: each at the panel's centre shifted by its offset,
-/// moved out along the axis `out` to the face of the panel's bounds (the
-/// demo then snaps it onto the panel's surface).
+/// moved out along the axis `out` to the face of the panel's bounds, then
+/// onto the panel's skin as the damage code records them (FATE-122).
 fn dent_panel(d: &mut Demo, node: &str, out: fate_core::Vec3, at: &[(fate_core::Vec3, f32)]) {
-    let Some((e, verts)) = panel(d, node) else {
+    let Some((e, verts, shapes)) = panel(d, node) else {
         return;
     };
     if verts.is_empty() {
@@ -104,7 +112,7 @@ fn dent_panel(d: &mut Demo, node: &str, out: fate_core::Vec3, at: &[(fate_core::
         let along = out.abs();
         let p = (centre + *offset) * (fate_core::Vec3::ONE - along) + face * along;
         map.push(fate_game::damage::Dent {
-            pos: p,
+            pos: fate_game::damage::project_to_surface(&shapes, p),
             depth: *depth,
         });
     }
@@ -123,6 +131,63 @@ fn front_yaw(d: &mut Demo) -> f32 {
             let fwd = t.rot * fate_core::Vec3::NEG_Z;
             fwd.x.atan2(fwd.z)
         })
+}
+
+/// `--crash-capture <dir>` (FATE-122): runs `test.pickup.crash` to its end
+/// at a fixed step, then writes `<dir>/crash-front.png` (the dented front
+/// from the front left) and `<dir>/crash-debris.png` (wider, with the panels
+/// that broke off), and prints each dent's distance from its panel's skin.
+pub fn crash(out: &Path) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(W, H);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::new(&mut r, "test.pickup.crash", 1).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    for _ in 0..1200 {
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        r.render_offscreen(f);
+    }
+    // Where the dents are, against the panels' skin.
+    {
+        let mut q = d
+            .app
+            .world
+            .query::<(&fate_game::damage::DentMap, &fate_game::vehicle::PartSlot)>();
+        let vs = d.app.world.resource::<fate_game::vehicle::Vehicles>();
+        let v = &vs.0[0];
+        for (m, slot) in q.iter(&d.app.world) {
+            let part = &v.assembly.parts[slot.index];
+            for dent in m.dents.iter().filter(|x| x.depth > 0.0) {
+                let on = fate_game::damage::project_to_surface(&part.render_shapes, dent.pos);
+                println!(
+                    "{} dent {:.3} m deep, {:.3} m off the skin{}",
+                    part.part_id,
+                    dent.depth,
+                    dent.pos.distance(on),
+                    if part.attached { "" } else { " (debris)" }
+                );
+            }
+        }
+    }
+    d.set_turntable(true);
+    let front = front_yaw(&mut d);
+    for (name, yaw, pitch, distance) in [
+        // The front is against the wall: look at it from the sides, above.
+        ("crash-front.png", front - 1.9, 0.55, 5.0),
+        ("crash-debris.png", front + 1.9, 0.75, 8.0),
+    ] {
+        if let Some(t) = d.turntable.as_mut() {
+            t.yaw = yaw;
+            t.pitch = pitch;
+            t.distance = distance;
+            t.idle_s = 0.0;
+        }
+        let f = d.frame(&mut r, 0.0, "");
+        crate::save_png(&out.join(name), &r.capture(f))?;
+        println!("wrote {}", out.join(name).display());
+    }
+    Ok(())
 }
 
 /// Captures the dents into `out`.

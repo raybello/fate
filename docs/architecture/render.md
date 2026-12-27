@@ -557,8 +557,9 @@ right fender.*
 
 ```mermaid
 flowchart LR
-    D[DentMap on a part<br/>8 × part-local centre, depth] --> S[snap each centre<br/>onto the part's surface]
-    S --> W[to world space<br/>with the part's pose]
+    C[contact point] --> S["damage: project onto the<br/>part's skin (FATE-122)"]
+    S --> D[DentMap on a part<br/>8 × part-local centre, depth]
+    D --> W[to world space<br/>with the part's pose]
     W --> F["Frame::dents → tag<br/>(slot + 1)"]
     F --> U[dent uniform<br/>group 2: header + 64 × 8]
     T[tag in instance params.w] --> V
@@ -623,10 +624,14 @@ model share the copies (counted per source mesh, freed with the last group).
 For the art pickup, the hood goes from 42 to 2,820 triangles, and all 16
 parts from 3,219 to 56,813, uploaded once per model.
 
-**Contact points.** FATE-31 records a dent at the hit's contact point, which
-can lie off the panel (a hit spread from the underbody lands up to about a
-metre away). The demo moves each centre to the nearest point on the part's
-render-shape surface, recomputed only when the `DentMap` changes.
+**Contact points.** A contact can lie off the panel: a hit spread from
+elsewhere lands up to about a metre away. Since FATE-122 the damage code
+records each dent at the nearest point of the struck part's render surface
+(`fate_game::damage::project_to_surface`, part-local; for art parts the
+glb's own triangle mesh), so the client draws the `DentMap` as it is. A
+panel that breaks off keeps its part entity and its `DentMap` on the debris,
+and the debris draws its dents too. See
+[game: dents on the skin](game.md#dents-on-the-skin).
 
 **Cost.** In the capture, 3 dented parts draw 4,416 triangles instead of
 193, and every vertex of a dented part loops over its 8 slots. The frame
@@ -641,11 +646,8 @@ draw undented.
       pass.
     - **Occlusion:** dents also darken the albedo (`dent_occlusion`). The
       push and tilt alone were nearly invisible on light paint.
-    - **Contact points are snapped** onto the part's render-shape surface in
-      the client. A part whose hull wraps more than the panel (the doors,
-      which include the mirror) gets its dent on the hull, a few centimetres
-      off the skin, so the dent is shallower there. Projecting contacts onto
-      the panel belongs in FATE-31's damage code.
+    - **Contact points were snapped in the client** at first; FATE-122 moved
+      the projection into the damage code (above).
     - **Only glb part groups dent.** Vehicles drawn from render shapes (boxes
       and hulls with a handful of vertices) and the merged far mesh draw
       without dents.
