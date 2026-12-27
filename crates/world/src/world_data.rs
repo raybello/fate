@@ -52,6 +52,10 @@ pub struct WorldData {
     pub edits: Vec<Edit>,
     source: Box<dyn ChunkSource>,
     events: Vec<ChunkEvent>,
+    /// A world that persists (FATE-47): its saved chunks and pending
+    /// records. `None` for activity maps and test scenes, which keep exact
+    /// edits and save nothing.
+    pub saved: Option<crate::persist::SavedWorld>,
 }
 
 impl std::fmt::Debug for WorldData {
@@ -115,6 +119,27 @@ fn touched_range(c: ChunkCoord, e: &Edit, pad: f32, max: i64) -> Option<([usize;
         b[k] = u as usize;
     }
     Some((a, b))
+}
+
+/// The LOD 0 chunks whose samples `e` can change, in coordinate order: the
+/// logs a persistent world writes it to (FATE-47).
+pub fn lod0_chunks(e: &Edit) -> Vec<ChunkCoord> {
+    let reach = e.half_extent().max_element() + 2.0 * crate::voxel::VOXEL;
+    let n = (reach / (CHUNK as f32 * crate::voxel::VOXEL)).ceil() as i64 + 1;
+    let home = e.pos.chunk;
+    let mut out = Vec::new();
+    for z in -n..=n {
+        for y in -n..=n {
+            for x in -n..=n {
+                let c = ChunkCoord::new(home.x + x, home.y + y, home.z + z);
+                if touched_range(c, e, 0.0, CHUNK as i64).is_some() {
+                    out.push(c);
+                }
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 /// Applies `e` to one chunk at `c`. Returns true if any sample changed.
@@ -242,7 +267,20 @@ impl WorldData {
             edits: Vec::new(),
             source,
             events: Vec::new(),
+            saved: None,
         }
+    }
+
+    /// A world that persists (FATE-47), opened from its save state: its
+    /// saved chunks build from their snapshots and edits, and every edit
+    /// from now on is quantised and journaled. An activity world's save
+    /// state is ignored.
+    pub fn persistent(source: Box<dyn ChunkSource>, saved: crate::persist::SavedWorld) -> Self {
+        let mut w = Self::new(saved.meta.seed, source);
+        if saved.meta.kind.persists() {
+            w.saved = Some(saved);
+        }
+        w
     }
 
     /// The terrain source.
@@ -283,7 +321,51 @@ impl WorldData {
     /// The chunk `c` would have if loaded now: generated, then edited. Pure,
     /// so it can run on a worker; pass the result to [`WorldData::insert`].
     pub fn build(&self, c: ChunkCoord) -> Chunk {
-        build_chunk(&*self.source, &self.edits, c)
+        let Some(saved) = &self.saved else {
+            return build_chunk(&*self.source, &self.edits, c);
+        };
+        if c.lod == 0 {
+            // Its snapshot (or the generator), its saved edits, then the
+            // session's not yet folded into the snapshot. Every saved edit
+            // that touches a chunk is in that chunk's own log.
+            let Some(sc) = saved.chunks.get(&(c.x, c.y, c.z)) else {
+                return build_chunk(&*self.source, &self.edits, c);
+            };
+            let mut chunk = sc.base.clone().unwrap_or_else(|| self.source.chunk(c));
+            for e in &sc.edits {
+                apply_to_chunk(&mut chunk, c, e);
+            }
+            for e in &self.edits[sc.folded_session.min(self.edits.len())..] {
+                apply_to_chunk(&mut chunk, c, e);
+            }
+            return chunk;
+        }
+        // Coarser LODs: the generator plus every saved edit still in a log
+        // (each once, though several chunks log it), then the session's.
+        // Edits already compacted into a snapshot show at LOD 0 only.
+        let mut seen = std::collections::BTreeSet::new();
+        let mut chunk = self.source.chunk(c);
+        for (&(x, y, z), sc) in &saved.chunks {
+            let _ = (x, y, z);
+            for e in &sc.edits {
+                let k = (
+                    e.pos.chunk.x,
+                    e.pos.chunk.y,
+                    e.pos.chunk.z,
+                    e.pos.local.to_array().map(f32::to_bits),
+                    e.size.to_array().map(f32::to_bits),
+                    e.op as u8,
+                    e.material as u8,
+                );
+                if seen.insert(k) {
+                    apply_to_chunk(&mut chunk, c, e);
+                }
+            }
+        }
+        for e in &self.edits {
+            apply_to_chunk(&mut chunk, c, e);
+        }
+        chunk
     }
 
     /// Inserts a chunk built by [`WorldData::build`] (or [`build_chunk`]) and
@@ -313,6 +395,23 @@ impl WorldData {
     pub fn apply(&mut self, e: &Edit) -> DirtySet {
         let mut e = *e;
         e.seq = self.edits.len() as u64;
+        // A world that persists applies the edit as its record reads back,
+        // and journals it in every LOD 0 chunk it touches (FATE-47).
+        if let Some(saved) = &mut self.saved {
+            if let Ok(q) = crate::persist::quantize(&e) {
+                e = q;
+            }
+            for c in lod0_chunks(&e) {
+                if let Ok(r) = crate::persist::EditRecord::from_edit(&e, c.xyz()) {
+                    saved
+                        .chunks
+                        .entry((c.x, c.y, c.z))
+                        .or_default()
+                        .pending
+                        .push(r);
+                }
+            }
+        }
         self.edits.push(e);
 
         let mut dirty = DirtySet::new();
@@ -328,6 +427,93 @@ impl WorldData {
             self.events.push(ChunkEvent::Dirty(*c));
         }
         dirty
+    }
+
+    /// Advances a persistent world's save by `dt` seconds: flushes the
+    /// journal when it is due and compacts chunks with many edits
+    /// (`data/world_saves.ron`). Does nothing for a world that does not
+    /// persist. A failed flush keeps the records for the next try.
+    pub fn tick_save(
+        &mut self,
+        dt: f32,
+        store: &mut dyn crate::persist::WorldStore,
+        rules: &crate::persist::SaveRules,
+    ) -> Result<(), crate::persist::StoreError> {
+        let Some(saved) = &mut self.saved else {
+            return Ok(());
+        };
+        saved.since_flush_s += dt;
+        if !saved.due(rules) {
+            return Ok(());
+        }
+        self.save_now(store, rules)
+    }
+
+    /// Flushes every pending record now and compacts (shutdown, autosave).
+    pub fn save_now(
+        &mut self,
+        store: &mut dyn crate::persist::WorldStore,
+        rules: &crate::persist::SaveRules,
+    ) -> Result<(), crate::persist::StoreError> {
+        let Some(saved) = &mut self.saved else {
+            return Ok(());
+        };
+        let refetched = saved.flush(store)?;
+        for k in refetched {
+            let c = ChunkCoord::new(k.x, k.y, k.z);
+            if self.chunks.contains_key(&c) {
+                let chunk = self.build(c);
+                self.chunks.insert(c, chunk);
+                self.events.push(ChunkEvent::Dirty(c));
+            }
+        }
+        self.compact(store, rules)
+    }
+
+    /// Compacts every saved chunk with more than `compact_after_edits`
+    /// edits since its snapshot: stores a snapshot covering them and prunes
+    /// them. Only chunks with nothing pending.
+    pub fn compact(
+        &mut self,
+        store: &mut dyn crate::persist::WorldStore,
+        rules: &crate::persist::SaveRules,
+    ) -> Result<(), crate::persist::StoreError> {
+        let Some(saved) = &self.saved else {
+            return Ok(());
+        };
+        let id = saved.meta.id.clone();
+        let due: Vec<(i64, i64, i64)> = saved
+            .chunks
+            .iter()
+            .filter(|((x, y, z), sc)| {
+                let (x, y, z) = (*x, *y, *z);
+                let c = ChunkCoord::new(x, y, z);
+                let session = self.edits[sc.folded_session.min(self.edits.len())..]
+                    .iter()
+                    .filter(|e| touched_range(c, e, 0.0, CHUNK as i64).is_some())
+                    .count();
+                sc.pending.is_empty()
+                    && sc.next_seq > 0
+                    && sc.edits.len() + session > rules.compact_after_edits
+            })
+            .map(|(k, _)| *k)
+            .collect();
+        for (x, y, z) in due {
+            let c = ChunkCoord::new(x, y, z);
+            let chunk = self.build(c);
+            let bytes = crate::serial::encode(c, &chunk);
+            let k = I64Vec3::new(x, y, z);
+            let n = self.edits.len();
+            let saved = self.saved.as_mut().expect("persistent");
+            let sc = saved.chunks.get_mut(&(x, y, z)).expect("due chunk");
+            let upto = sc.next_seq - 1;
+            store.put_snapshot(&id, k, upto, &bytes)?;
+            store.prune(&id, k, upto)?;
+            sc.base = Some(chunk);
+            sc.edits.clear();
+            sc.folded_session = n;
+        }
+        Ok(())
     }
 
     /// The signed distance (metres) and material at `p`, interpolated

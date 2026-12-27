@@ -28,6 +28,7 @@ pub mod mesh;
 pub mod mesh_queue;
 pub mod mesher;
 pub mod noise;
+pub mod persist;
 pub mod prefab;
 pub mod residency;
 pub mod sdf;

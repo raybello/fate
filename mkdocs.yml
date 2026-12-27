@@ -121,6 +121,7 @@ nav:
       - Towing and class tyres: architecture/towing.md
       - Physics props: architecture/props.md
       - world: architecture/world.md
+      - World persistence: architecture/world-persistence.md
       - game: architecture/game.md
       - net: architecture/net.md
       - render: architecture/render.md

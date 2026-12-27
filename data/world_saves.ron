@@ -1,0 +1,16 @@
+// Solo world saves (FATE-47, spec 07a §7). Source of truth for
+// docs/architecture/world-persistence.md: run
+// `cargo run -p fate-tools -- docs-gen` after editing.
+(
+    version: 1,
+    // The client journal flushes its edits to the store every flush_every_s
+    // seconds, or sooner once flush_every_edits are waiting.
+    flush_every_s: 10.0,
+    flush_every_edits: 64,
+    // A chunk with more than this many edits since its last snapshot is
+    // compacted: an SDF snapshot is written and the edits before it pruned.
+    compact_after_edits: 256,
+    // How long a server keeps pruned edits after a snapshot, hours. A local
+    // store prunes at once.
+    server_prune_after_h: 24.0,
+)
