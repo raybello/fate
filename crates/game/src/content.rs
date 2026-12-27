@@ -269,7 +269,37 @@ pub fn cargo_rules() -> Result<fate_sim::cargo::CargoRules, VehicleError> {
     fate_sim::cargo::CargoRules::parse(text, path)
 }
 
-/// Every glb a part or vehicle references: (repo path, bytes).
+/// The props' models (FATE-109): class `Prop` vehicles and `data/props`. Not
+/// in the web build until FATE-119 streams vehicle art (the wasm budget is
+/// 20 MB gzip), so props cannot spawn on the web yet.
+#[cfg(not(target_arch = "wasm32"))]
+pub static PROP_MODELS: &[(&str, &[u8])] = &[
+    (
+        "assets/vehicles/box_body/box_body.glb",
+        include_bytes!("../../../assets/vehicles/box_body/box_body.glb"),
+    ),
+    (
+        "assets/vehicles/bus_chassis/bus_chassis.glb",
+        include_bytes!("../../../assets/vehicles/bus_chassis/bus_chassis.glb"),
+    ),
+    (
+        "assets/vehicles/loco_bogies/loco_bogies.glb",
+        include_bytes!("../../../assets/vehicles/loco_bogies/loco_bogies.glb"),
+    ),
+    (
+        "assets/vehicles/locomotive/locomotive.glb",
+        include_bytes!("../../../assets/vehicles/locomotive/locomotive.glb"),
+    ),
+    (
+        "assets/vehicles/wreck_shell/wreck_shell.glb",
+        include_bytes!("../../../assets/vehicles/wreck_shell/wreck_shell.glb"),
+    ),
+];
+/// No prop models in the web build (see the native list).
+#[cfg(target_arch = "wasm32")]
+pub static PROP_MODELS: &[(&str, &[u8])] = &[];
+
+/// Every glb a drivable vehicle or part references: (repo path, bytes).
 pub static MODELS: &[(&str, &[u8])] = &[
     (
         "assets/vehicles/ambulance/ambulance.glb",
@@ -284,16 +314,8 @@ pub static MODELS: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/vehicles/armoured_van/armoured_van.glb"),
     ),
     (
-        "assets/vehicles/box_body/box_body.glb",
-        include_bytes!("../../../assets/vehicles/box_body/box_body.glb"),
-    ),
-    (
         "assets/vehicles/box_truck/box_truck.glb",
         include_bytes!("../../../assets/vehicles/box_truck/box_truck.glb"),
-    ),
-    (
-        "assets/vehicles/bus_chassis/bus_chassis.glb",
-        include_bytes!("../../../assets/vehicles/bus_chassis/bus_chassis.glb"),
     ),
     (
         "assets/vehicles/cab_truck/cab_truck.glb",
@@ -302,14 +324,6 @@ pub static MODELS: &[(&str, &[u8])] = &[
     (
         "assets/vehicles/city_bus/city_bus.glb",
         include_bytes!("../../../assets/vehicles/city_bus/city_bus.glb"),
-    ),
-    (
-        "assets/vehicles/loco_bogies/loco_bogies.glb",
-        include_bytes!("../../../assets/vehicles/loco_bogies/loco_bogies.glb"),
-    ),
-    (
-        "assets/vehicles/locomotive/locomotive.glb",
-        include_bytes!("../../../assets/vehicles/locomotive/locomotive.glb"),
     ),
     (
         "assets/vehicles/panel_van/panel_van.glb",
@@ -335,10 +349,6 @@ pub static MODELS: &[(&str, &[u8])] = &[
         "assets/vehicles/trailer/trailer.glb",
         include_bytes!("../../../assets/vehicles/trailer/trailer.glb"),
     ),
-    (
-        "assets/vehicles/wreck_shell/wreck_shell.glb",
-        include_bytes!("../../../assets/vehicles/wreck_shell/wreck_shell.glb"),
-    ),
 ];
 
 /// `data/tire_model.ron`: the tyre-model constants (FATE-25).
@@ -356,7 +366,7 @@ pub fn tire_model() -> Result<fate_sim::tire::TireModelDef, VehicleError> {
 pub fn library() -> Result<PartLibrary, VehicleError> {
     let mut lib = PartLibrary::new();
     lib.add_parts(PARTS.iter().copied())?;
-    for (path, bytes) in MODELS {
+    for (path, bytes) in MODELS.iter().chain(PROP_MODELS) {
         lib.add_model(path, bytes)?;
     }
     Ok(lib)
