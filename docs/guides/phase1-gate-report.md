@@ -42,11 +42,11 @@ The design plan requires owner approval for golden hash changes. The owner appro
 | 15 | 70 (finding 10) | Auto-shift follows throttle, launch clutch, trims | nine goldens, including test_m1_autoplay | Tiny (delegated) |
 | 16 | 72 | Windowed hitch break, semi mud flaps out of the hull, semi shift points | fleet_semi_trailer | Tiny (delegated) |
 
-No golden changed in PRs 54, 55, 57, 58, 60, 61, 62, 65, 67, 68, 71, 73 or 74.
+No golden changed in PRs 54, 55, 57, 58, 60, 61, 62, 65, 67, 68, 71, 73, 74 or 75.
 
 ## Known issues carried into Phase 2
 
-- Mission 1 does not use LOD tiers yet. The turn-on is in progress (PR 75), with its own golden re-record.
+- Mission 1 runs with LOD tiers on (PR 75). Its two vehicles stay at tier 1, so no golden changed.
 - 10 icons are still waiting on the image quota: 2 materials, 7 HUD glyphs and perk.generic.
 - The desktop builds are unsigned; on macOS, right-click and choose Open.
 - Plane updates are paused (expired token). The queued changes are kept on the Phase 1 item.
