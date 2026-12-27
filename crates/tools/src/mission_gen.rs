@@ -59,6 +59,7 @@ pub fn event(e: &EventDef) -> String {
             let what = match &s.what {
                 SpawnKind::Prefab(p) => format!("`{p}`"),
                 SpawnKind::Forklift => "forklift".into(),
+                SpawnKind::Vehicle(v) => format!("`{v}`"),
                 SpawnKind::Crate(c) => format!("`{}`", c.item),
                 SpawnKind::Workbench => "workbench".into(),
             };

@@ -9,9 +9,10 @@
 | Target score | distance / range + 1 × angle / π |
 | Line-of-sight ray height | 1.2 m |
 
-| Possessable | Kind | Verbs | Control | Cooldown |
-| --- | --- | --- | --- | --- |
-| `possess.forklift` | Machine | Drive, Lift, Lower | permanent | — |
-| `possess.pump` | Machine | PumpOn, PumpOff | 20 s | 30 s |
-| `possess.turret` | Machine | Rotate | 20 s | 30 s |
-| `possess.vehicle` | Vehicle | Drive | permanent | — |
+| Possessable | Kind | Verbs | Control | Cooldown | Effects |
+| --- | --- | --- | --- | --- | --- |
+| `possess.crane` | Vehicle | Drive | permanent | — | none (a tool) |
+| `possess.forklift` | Machine | Drive, Lift, Lower | permanent | — | yes |
+| `possess.pump` | Machine | PumpOn, PumpOff | 20 s | 30 s | yes |
+| `possess.turret` | Machine | Rotate | 20 s | 30 s | yes |
+| `possess.vehicle` | Vehicle | Drive | permanent | — | yes |

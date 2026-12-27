@@ -46,6 +46,10 @@ pub const BUTTON_VERB_B: u32 = 1 << 8;
 /// Every possessable file, compiled in: (repo path, text).
 pub const POSSESSABLE_FILES: &[(&str, &str)] = &[
     (
+        "data/possessables/crane.ron",
+        include_str!("../../../data/possessables/crane.ron"),
+    ),
+    (
         "data/possessables/forklift.ron",
         include_str!("../../../data/possessables/forklift.ron"),
     ),
@@ -111,6 +115,14 @@ pub struct PossessableDef {
     pub duration_s: f32,
     /// Lock-out after a machine possession, s.
     pub cooldown_s: f32,
+    /// Jumping in or out plays the possession effects (siphon, spark,
+    /// gate). Off for a tool the alien just climbs into (the crane).
+    #[serde(default = "effects_on")]
+    pub effects: bool,
+}
+
+fn effects_on() -> bool {
+    true
 }
 
 /// `data/possession.ron`.
@@ -652,6 +664,18 @@ fn possess(world: &mut World) {
         &candidates,
     );
     let anchor = fx_anchor(world, st.host);
+    // A tool (the crane) is climbed into and out of quietly.
+    let loud = |e: Option<Entity>| {
+        e.and_then(|e| world.get::<Possessable>(e))
+            .and_then(|p| def(&p.def))
+            .is_none_or(|d| d.effects)
+    };
+    let quiet = !loud(target) || !loud(Some(st.host));
+    let vfx = |world: &mut World, kind, at, dir, v, a| {
+        if !quiet {
+            vfx(world, kind, at, dir, v, a);
+        }
+    };
 
     if !held {
         st.needs_release = false;
@@ -697,7 +721,9 @@ fn possess(world: &mut World) {
                 let dist = (to_pos - at).length() / rules.range_m;
                 vfx(world, VfxKind::PossessSpark, at, dir, dist.min(1.0), None);
                 vfx(world, VfxKind::PossessGate, to_pos, Vec3::Y, 1.0, None);
-                st.transition = Some((at, tick));
+                if !quiet {
+                    st.transition = Some((at, tick));
+                }
                 match kind {
                     PossessKind::Vehicle => {
                         // From a machine, control goes straight to the new

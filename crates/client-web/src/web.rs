@@ -96,9 +96,10 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     let audio = crate::web_audio::WebAudio::new(&window)?;
     demo.attach_audio(audio.mixer.clone());
     // Scenes with an inventory (test.scavenge) load and save it in
-    // IndexedDB (FATE-34); `data-save` says whether a save was found.
+    // IndexedDB (FATE-34), each in its own slot; `data-save` says whether a
+    // save was found.
     if demo.inventory_grams().is_some() {
-        let found = match crate::idb::IdbStore::open().await {
+        let found = match crate::idb::IdbStore::open(&demo.save_slot()).await {
             Ok(store) => demo.attach_save(Box::new(store)).map_err(err)?,
             Err(e) => {
                 web_sys::console::warn_1(&e);

@@ -302,7 +302,7 @@ pub fn render_possession(
     );
     let _ = writeln!(t, "| Line-of-sight ray height | {} m |", rules.eye_height_m);
     t.push_str(
-        "\n| Possessable | Kind | Verbs | Control | Cooldown |\n| --- | --- | --- | --- | --- |\n",
+        "\n| Possessable | Kind | Verbs | Control | Cooldown | Effects |\n| --- | --- | --- | --- | --- | --- |\n",
     );
     for d in defs {
         let verbs: Vec<String> = d.verbs.iter().map(|v| format!("{v:?}")).collect();
@@ -318,14 +318,89 @@ pub fn render_possession(
         };
         let _ = writeln!(
             t,
-            "| `{}` | {:?} | {} | {control} | {cooldown} |",
+            "| `{}` | {:?} | {} | {control} | {cooldown} | {} |",
             d.id,
             d.kind,
-            verbs.join(", ")
+            verbs.join(", "),
+            if d.effects { "yes" } else { "none (a tool)" }
         );
     }
     GeneratedFile {
         path: format!("{GENERATED_DIR}/possession.md"),
+        contents: t,
+    }
+}
+
+/// Renders `data/crane.ron` (FATE-125): the crane's controls and magnet.
+pub fn render_crane(r: &fate_game::crane::CraneRules) -> GeneratedFile {
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/crane.ron -->\n\n| Rule | Value |\n| --- | --- |\n");
+    let deg = |rad: f32| rad.to_degrees();
+    let rows = [
+        (
+            "Slew speed (3 / 4)".to_string(),
+            format!("{} rad/s ({:.0}°/s)", r.slew_rad_s, deg(r.slew_rad_s)),
+        ),
+        (
+            "Slew acceleration".into(),
+            format!("{} rad/s²", r.slew_accel_rad_s2),
+        ),
+        (
+            "Slew PD gains".into(),
+            format!(
+                "$k_p$ {} N·m/rad, $k_d$ {} N·m·s/rad, at most {} N·m",
+                r.slew_kp, r.slew_kd, r.slew_max_torque_nm
+            ),
+        ),
+        (
+            "Luff speed (1 / 2)".into(),
+            format!("{} rad/s ({:.0}°/s)", r.luff_rad_s, deg(r.luff_rad_s)),
+        ),
+        (
+            "Luff acceleration".into(),
+            format!("{} rad/s²", r.luff_accel_rad_s2),
+        ),
+        (
+            "Luff range from stowed".into(),
+            format!(
+                "{} to {} rad ({:.0}° to {:.0}°)",
+                r.luff_limits.0,
+                r.luff_limits.1,
+                deg(r.luff_limits.0),
+                deg(r.luff_limits.1)
+            ),
+        ),
+        (
+            "Luff PD gains".into(),
+            format!(
+                "$k_p$ {} N·m/rad, $k_d$ {} N·m·s/rad, at most {} N·m",
+                r.luff_kp, r.luff_kd, r.luff_max_torque_nm
+            ),
+        ),
+        (
+            "Sway damping".into(),
+            format!("{} N·s/m", r.sway_damping_n_s_m),
+        ),
+        (
+            "Magnet face below the hook origin".into(),
+            format!("{} m", r.magnet_face_m),
+        ),
+        (
+            "Magnet reach: sideways".into(),
+            format!("{} m", r.magnet_radius_m),
+        ),
+        (
+            "Magnet reach: below the face".into(),
+            format!("{} m", r.magnet_reach_m),
+        ),
+        ("Heaviest item".into(), format!("{} kg", r.magnet_max_kg)),
+        ("Hold E to drop".into(), format!("{} s", r.drop_hold_s)),
+    ];
+    for (k, v) in rows {
+        let _ = writeln!(t, "| {k} | {v} |");
+    }
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/crane.md"),
         contents: t,
     }
 }
@@ -514,6 +589,10 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let prules =
         fate_game::possess::parse_rules(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?;
     out.push(render_possession(&prules, &pdefs));
+    let rel = "data/crane.ron";
+    let crules = fate_game::crane::CraneRules::parse(&read(root, rel)?)
+        .map_err(|e| err(&root.join(rel), e))?;
+    out.push(render_crane(&crules));
     let rel = "data/audio.ron";
     out.extend(render_audio(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?);
     Ok(out)

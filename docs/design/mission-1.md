@@ -5,8 +5,8 @@ and the Phase 1 playtest. A spark falls into the Dead Town and wakes inside
 a rusted pickup. The player learns to drive, scavenges rubber, crafts and
 fits a set of all-terrain tyres with the field toolkit, and drives 1.2 km
 through the river ford to the settlement site. There a crystal seed waits.
-The player possesses a forklift to load the camp's first crate and delivers
-it. The mission unlocks the camp, the workbench and Possession.
+The player climbs into a mobile crane, swings the camp's first crate into
+the truck's bed with its magnet, and delivers it. The mission unlocks the camp, the workbench and Possession.
 
 The formats are in [Mission and cutscene format](../specs/mission-format.md).
 Everything below is generated from `data/missions/m1_first_host.ron` and
@@ -23,7 +23,14 @@ down and recoloured), the impact flash lands at 9 s, and the pickup wakes at
 
 *The rest of the mission at 7.5× speed, played by the autopilot of
 `test.m1.autoplay`: scavenging at the gas station, the field-toolkit craft
-and fit, the dirt road and the ford, the seed, the forklift and the delivery.*
+and fit, the dirt road and the ford, the seed, the crane and the delivery.*
+
+![The crane](../assets/missions/first-host-crane.gif){ width="640" }
+
+*The crane loading the crate (FATE-125), one frame every 0.2 s of play:
+possess it, magnet the crate, raise and slew, let the swing settle, swing it
+out over the bed and drop it, then raise the boom clear. See
+[Mobile crane](../specs/crane.md).*
 
 ## Play it
 
@@ -36,7 +43,8 @@ The mission saves at
 every checkpoint to `save/slot0.ron` (IndexedDB on the web), and starting
 again resumes at the last one. Delete the file to start over. W / S drives,
 A / D steers and Space is the handbrake. Hold E to scavenge, craft, fit or
-skip a cutscene. Hold F to possess; 1 and 2 raise and lower the forks.
+skip a cutscene. Hold F to possess. In the crane, 1 and 2 raise and lower the boom, 3 and
+4 slew it, E picks up the item under the magnet and holding E drops it.
 
 ## Beats
 
@@ -59,14 +67,14 @@ replay (`tests/golden/test_m1_autoplay`). Seed 1, beat end times:
 | --- | --- | --- |
 | Spark fall | 25.0 s | 25.0 s (the whole cutscene) |
 | Wake up | 34.0 s | 9.0 s |
-| Find tyres | 50.2 s | 16.2 s (two gas-station scavenges) |
-| Craft tyres | 59.0 s | 8.8 s (0.8 s hold, 8 s craft) |
-| Fit tyres | 59.8 s | 0.8 s |
-| The road out | 156.6 s | 96.8 s (1.2 km, the ford at 55 %) |
-| The seed | 164.6 s | 8.0 s |
-| Possession | 186.4 s | 21.8 s (park, possess, lift, drive, lower) |
-| Deliver | 196.1 s | 9.7 s |
-| First Host | 196.1 s | complete |
+| Find tyres | 49.6 s | 15.6 s (two gas-station scavenges) |
+| Craft tyres | 58.4 s | 8.8 s (0.8 s hold, 8 s craft) |
+| Fit tyres | 59.2 s | 0.8 s |
+| The road out | 155.9 s | 96.7 s (1.2 km, the ford at 55 %) |
+| The seed | 163.9 s | 8.0 s |
+| Possession | 190.3 s | 26.4 s (park, possess the crane, magnet, slew, let the swing settle, swing out, drop) |
+| Deliver | 205.5 s | 15.2 s (boom up, back to the truck, drive) |
+| First Host | 205.5 s | complete |
 
 ```vegalite
 {
@@ -76,10 +84,10 @@ replay (`tests/golden/test_m1_autoplay`). Seed 1, beat end times:
   "height": 60,
   "data": {"values": [
     {"beat": "1 Spark fall", "s": 25.0}, {"beat": "2 Wake up", "s": 9.0},
-    {"beat": "3 Find tyres", "s": 16.2}, {"beat": "4 Craft", "s": 8.8},
-    {"beat": "5 Fit", "s": 0.8}, {"beat": "6 The road out", "s": 96.8},
-    {"beat": "7 The seed", "s": 8.0}, {"beat": "8 Possession", "s": 21.8},
-    {"beat": "9 Deliver", "s": 9.7}
+    {"beat": "3 Find tyres", "s": 15.6}, {"beat": "4 Craft", "s": 8.8},
+    {"beat": "5 Fit", "s": 0.8}, {"beat": "6 The road out", "s": 96.7},
+    {"beat": "7 The seed", "s": 8.0}, {"beat": "8 Possession", "s": 26.4},
+    {"beat": "9 Deliver", "s": 15.2}
   ]},
   "mark": {"type": "bar", "tooltip": true},
   "encoding": {
@@ -91,7 +99,7 @@ replay (`tests/golden/test_m1_autoplay`). Seed 1, beat end times:
 ```
 
 A person takes longer: they explore, read the prompts, scavenge more than
-twice and line up the forklift by eye. The owner's playtest judges the
+twice and line the crane's hook up over the bed by eye. The owner's playtest judges the
 15–20 minute target in Plane.
 
 | | |
@@ -103,7 +111,7 @@ twice and line up the forklift by eye. The owner's playtest judges the
 | ![The road out](../assets/missions/first-host-the_road.png) | ![The seed](../assets/missions/first-host-crystal_seed.png) |
 | *The road out on all-terrain tyres* | *The seed cutscene* |
 | ![Possession](../assets/missions/first-host-possess.png) | ![Deliver](../assets/missions/first-host-deliver.png) |
-| *Possession: park in the loading bay beside the forklift* | *Back in the truck with the crate in the bed* |
+| *Possession: park in the loading bay beside the crane* | *Back in the truck with the crate in the bed* |
 
 ## Cutscenes
 

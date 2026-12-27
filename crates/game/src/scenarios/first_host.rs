@@ -19,8 +19,8 @@
 //! | Craft, fit | holds Interact for the field toolkit's craft, waits 8 s, holds it again to fit |
 //! | The road out | follows the dirt road through the ford to the site, around prefabs |
 //! | The seed | waits out the 8 s cutscene |
-//! | Possession | parks in the loading bay, holds Possess, lifts the crate over the bed with the forklift and lowers it |
-//! | Deliver | holds Possess to return, drives gently to the camp pad |
+//! | Possession | parks in the loading bay, holds Possess on the crane, magnets the crate, lifts it, slews and swings it out over the bed, drops it when the hook is still and raises the boom |
+//! | Deliver | raises the boom, holds Possess to return to the truck, drives gently to the camp pad |
 
 use std::sync::{Arc, Mutex};
 
@@ -32,13 +32,13 @@ use fate_world::worldgen::Generator;
 
 use super::Scenario;
 use crate::items::Inventory;
-use crate::mission::{self, Anchors, MissionRun, ObjectiveKind};
+use crate::mission::{self, Anchors, MissionRun, ObjectiveKind, Obstacle, around, obstacles};
 use crate::physics::{self, Physics};
-use crate::possess::{self, BUTTON_POSSESS, BUTTON_VERB_A, BUTTON_VERB_B, Machine, Possession};
+use crate::possess::{self, BUTTON_POSSESS, BUTTON_VERB_A, BUTTON_VERB_B, Possession};
 use crate::scavenge::{self, BUTTON_INTERACT, Player, ScavengeState, ScavengeStats};
 use crate::terrain::{self, Terrain};
 use crate::vehicle::{self, BUTTON_HANDBRAKE, DriverInput, Vehicles};
-use crate::{craft, garage, origin};
+use crate::{craft, crane, garage, origin};
 
 /// The mission both scenes run.
 pub const MISSION: &str = "m1_first_host";
@@ -46,13 +46,6 @@ pub const MISSION: &str = "m1_first_host";
 /// Wrecks closer than this to the spawn are left out, so the pickup never
 /// starts inside one, m.
 const SPAWN_CLEAR_M: f32 = 8.0;
-
-/// An obstacle the autopilot steers around: centre (local) and radius.
-#[derive(Clone, Copy, Debug)]
-struct Obstacle {
-    at: Vec3,
-    r: f32,
-}
 
 /// Builds Mission 1 into `app` for world `seed`: the generated terrain, the
 /// Dead Town's prefabs, the starting pickup, possession and the mission.
@@ -63,6 +56,7 @@ pub fn build(app: &mut App, seed: u64) {
     origin::install(app);
     terrain::install(app, Terrain::new(WorldData::new(seed, Box::new(g.clone()))));
     vehicle::install(app);
+    crate::crane::install(app);
     scavenge::install(app, Inventory::default());
     craft::install(app);
     crate::stats::install(app);
@@ -150,10 +144,11 @@ pub struct Autopilot {
     seen_scavenges: u32,
     /// Ticks Interact has been released for.
     released: u32,
-    /// Forklift stage: 0 lift, 1 drive, 2 lower, 3 back off.
-    fork_stage: u8,
-    /// Ticks in the current forklift stage.
-    fork_ticks: u32,
+    /// Crane stage: 0 pick, 1 lift, 2 slew, 3 out over the bed, 4 drop,
+    /// 5 boom up.
+    crane_stage: u8,
+    /// Ticks in the current crane stage.
+    crane_ticks: u32,
     /// Route progress on the road: 0 town exit, 1 ford, 2 site, 3 arrived.
     leg: u8,
     /// Ticks pushing on throttle without moving.
@@ -211,65 +206,6 @@ fn hold(buttons: u32) -> InputFrame {
         buttons: buttons | BUTTON_HANDBRAKE,
         ..Default::default()
     }
-}
-
-/// Picks a point that skirts the first obstacle between `pos` and `target`.
-fn around(pos: Vec3, target: Vec3, obstacles: &[Obstacle]) -> Vec3 {
-    let to = Vec3::new(target.x - pos.x, 0.0, target.z - pos.z);
-    let len = to.length();
-    if len < 1e-3 {
-        return target;
-    }
-    let dir = to / len;
-    let side = Vec3::new(-dir.z, 0.0, dir.x);
-    let mut best: Option<(f32, Vec3)> = None;
-    for o in obstacles {
-        let rel = Vec3::new(o.at.x - pos.x, 0.0, o.at.z - pos.z);
-        let along = rel.dot(dir);
-        let r = o.r + 3.0;
-        if along < -1.0 || along > len.min(45.0) || rel.length() < 1e-3 {
-            continue;
-        }
-        let off = rel.dot(side);
-        if off.abs() >= r {
-            continue;
-        }
-        // Inside the target's own circle: it is where we are going.
-        if (Vec3::new(target.x - o.at.x, 0.0, target.z - o.at.z)).length() < o.r + 1.0 {
-            continue;
-        }
-        if best.is_none_or(|(a, _)| along < a) {
-            let s = if off > 0.0 { -1.0 } else { 1.0 };
-            best = Some((along, o.at + side * s * (r + 1.5)));
-        }
-    }
-    best.map_or(target, |(_, p)| Vec3::new(p.x, pos.y, p.z))
-}
-
-fn obstacles(world: &mut World) -> Vec<Obstacle> {
-    let mut q = world.query::<(&crate::physics::BodyShapes, &fate_core::Transform)>();
-    q.iter(world)
-        .filter(|(b, _)| b.kind == fate_sim::BodyKind::Fixed && b.shapes.len() > 1)
-        .map(|(b, t)| {
-            let r = b
-                .shapes
-                .iter()
-                .map(|(s, iso)| match s {
-                    fate_sim::Shape::Cuboid(h) => {
-                        // Thin slabs (the forecourt) are driven over.
-                        if h.y < 0.2 {
-                            0.0
-                        } else {
-                            Vec3::new(iso.pos.x.abs() + h.x, 0.0, iso.pos.z.abs() + h.z).length()
-                        }
-                    }
-                    _ => 1.0,
-                })
-                .fold(0.0f32, f32::max);
-            Obstacle { at: t.pos, r }
-        })
-        .filter(|o| o.r > 0.0)
-        .collect()
 }
 
 /// Decides the next tick's input from the world (see the module docs).
@@ -331,7 +267,9 @@ fn decide(world: &mut World, ap: &mut Autopilot) -> InputFrame {
     let (pos, fwd, vel) = (s.pos, s.rot * Vec3::NEG_Z, s.lin_vel);
     let area = |id: &str| run.areas[id].local(&origin);
     let poss = world.resource::<Possession>().clone();
-    let in_machine = poss.host != poss.home;
+    // In a machine or in the crane (a vehicle, so it becomes the home).
+    let in_crane = crane::is_crane(world, poss.host);
+    let in_machine = poss.host != poss.home || in_crane;
     let obs = obstacles(world);
     let go = |target: Vec3, cruise: f32, stop: bool| {
         let wp = around(pos, target, &obs);
@@ -364,46 +302,47 @@ fn decide(world: &mut World, ap: &mut Autopilot) -> InputFrame {
             }
         }
         ObjectiveKind::ReachArea(a) if a == "loading_bay" => {
-            let bay = run.areas[a.as_str()];
-            let pre = bay.local(&origin) - bay.frame.fwd * 12.0;
-            let to_pre = Vec3::new(pre.x - pos.x, 0.0, pre.z - pos.z).length();
-            if ap.leg < 4 && to_pre > 2.5 {
-                go(pre, 5.0, false)
-            } else {
-                ap.leg = 4;
-                drive(pos, fwd, vel, bay.local(&origin), 3.0, true)
-            }
+            park_in_bay(ap, &run, &origin, pos, fwd, vel, &obs)
         }
         ObjectiveKind::ReachArea(_) => road(ap, &run, &origin, pos, fwd, vel, &obs),
-        ObjectiveKind::Possess(_) => {
-            // Stop on the bay's centre first: the forklift's lane is lined
-            // up with it.
-            let bay = area("loading_bay");
-            let off = Vec3::new(bay.x - pos.x, 0.0, bay.z - pos.z);
-            if ap.leg < 5 && off.length() > 0.6 && off.dot(fwd) > 0.0 {
-                drive(pos, fwd, vel, bay, 1.5, true)
-            } else if vel.length() > 0.2 {
-                ap.leg = 5;
+        ObjectiveKind::Possess(_) if !in_machine => {
+            // Lined up on the bay's centre first: the crane's reach is
+            // measured from it. Turning round on the way in can cross the
+            // bay sideways, which already meets ReachArea.
+            if ap.leg < 5 {
+                return park_in_bay(ap, &run, &origin, pos, fwd, vel, &obs);
+            }
+            if vel.length() > 0.2 {
                 hold(0)
             } else {
-                ap.leg = 5;
                 hold(BUTTON_POSSESS)
             }
         }
+        ObjectiveKind::Possess(_) => hold(0),
         ObjectiveKind::Load(tag) => {
-            if !in_machine {
-                // Timed out of the forklift: get back in once it cools down.
-                ap.fork_stage = 0;
-                ap.fork_ticks = 0;
+            if !in_crane {
+                // Back in the truck: get into the crane again.
+                ap.crane_stage = 0;
+                ap.crane_ticks = 0;
                 return if poss.needs_release {
                     hold(0)
                 } else {
                     hold(BUTTON_POSSESS)
                 };
             }
-            forklift(world, ap, &run, tag)
+            crane_load(world, ap, &run, tag, poss.host)
         }
         ObjectiveKind::Deliver(_, a) => {
+            if in_crane {
+                // The boom up first, so the hook clears the truck's cab.
+                if let Some(rig) = crane::rigs(world)
+                    .into_iter()
+                    .find(|r| r.entity == poss.host)
+                    && crane::angles(world, &rig).1 < BOOM_PARKED
+                {
+                    return hold(BUTTON_VERB_A);
+                }
+            }
             if in_machine {
                 return if poss.needs_release {
                     hold(0)
@@ -457,6 +396,46 @@ fn scavenge_nearest(
     drive(pos, fwd, vel, wp, 5.0, wp == target)
 }
 
+/// Parks in the loading bay facing its way: out to a point 12 m short of
+/// it, then straight in, stopping on its centre (`leg` 4, then 5 when
+/// parked). Parked off the mark (more than 1 m out, or turned more than
+/// 15° from the bay's way), it goes round again.
+#[allow(clippy::too_many_arguments)]
+fn park_in_bay(
+    ap: &mut Autopilot,
+    run: &MissionRun,
+    origin: &WorldOrigin,
+    pos: Vec3,
+    fwd: Vec3,
+    vel: Vec3,
+    obs: &[Obstacle],
+) -> InputFrame {
+    let bay = run.areas["loading_bay"];
+    let c = bay.local(origin);
+    let pre = c - bay.frame.fwd * 12.0;
+    let flat_fwd = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or(Vec3::NEG_Z);
+    let off = Vec3::new(c.x - pos.x, 0.0, c.z - pos.z);
+    if ap.leg >= 5 {
+        return hold(0);
+    }
+    if ap.leg < 4 {
+        if Vec3::new(pre.x - pos.x, 0.0, pre.z - pos.z).length() > 2.5 {
+            let wp = around(pos, pre, obs);
+            return drive(pos, fwd, vel, wp, 5.0, false);
+        }
+        ap.leg = 4;
+    }
+    if off.length() > 0.6 && off.dot(flat_fwd) > 0.0 {
+        return drive(pos, fwd, vel, c, 3.0, true);
+    }
+    if vel.length() > 0.2 {
+        return hold(0);
+    }
+    let lined_up = flat_fwd.dot(bay.frame.fwd) > 0.966 && off.length() < 1.0;
+    ap.leg = if lined_up { 5 } else { 0 };
+    hold(0)
+}
+
 /// The road to the site: the dirt road's start beyond town, the ford, then
 /// the site, around any prefab in the way.
 #[allow(clippy::too_many_arguments)]
@@ -490,92 +469,174 @@ fn road(
     drive(pos, fwd, vel, wp, cruise, ap.leg >= 2 && wp == t)
 }
 
-/// Lifts the crate, drives it over the bed, lowers it and backs off.
-fn forklift(world: &mut World, ap: &mut Autopilot, run: &MissionRun, _tag: &str) -> InputFrame {
-    let host = world.resource::<Possession>().host;
-    let Some(Machine::Forklift { base, fork_h, .. }) = world.get::<Machine>(host).cloned() else {
+/// The boom angle the autopilot leaves the crane at, rad: the hook well
+/// clear of the truck.
+const BOOM_PARKED: f32 = 0.85;
+
+/// Slew and luff buttons that bring the crane's magnet over `target`: slew
+/// to its bearing from the slew axis, luff to its radius (or to `luff` if
+/// given). The errors are taken against the crane's smooth target angles,
+/// not the boom's actual ones (which a swinging load shakes), and a button
+/// is let go early enough for the ramp to stop the target on the mark.
+/// Returns the buttons, the slew error and the magnet face's horizontal miss.
+fn aim(world: &World, rig: &crane::Rig, target: Vec3, luff: Option<f32>) -> (u32, f32, f32) {
+    let rules = crane::CraneRules::builtin();
+    let (slew_now, luff_now) = crane::angles(world, rig);
+    let m = world.resource::<crane::Magnets>();
+    let (slew_t, luff_t) = m
+        .targets
+        .get(&rig.entity)
+        .copied()
+        .unwrap_or((slew_now, luff_now));
+    let (slew_w, luff_w) = m.rates.get(&rig.entity).copied().unwrap_or_default();
+    let (tip, _) = crane::rope_ends(world, rig);
+    let (face, _) = crane::magnet_face(world, rig);
+    let p = &world.resource::<Physics>().world;
+    let f = p.body_state(rig.frame).rot;
+    let axis = p.body_state(rig.turntable).pos;
+    let pivot = p.body_state(rig.boom).pos;
+    let local = |v: Vec3| f.inverse() * v;
+    let flat = |v: Vec3| {
+        let l = local(v);
+        Vec3::new(l.x, 0.0, l.z)
+    };
+    // +1 or −1 to move towards an error `e`, 0 when on the mark or when the
+    // rate `w` already carries it there.
+    let toward = |e: f32, w: f32, accel: f32, dead: f32| -> i8 {
+        let stop = w * w / (2.0 * accel.max(1e-3));
+        if e > dead && !(w > 0.0 && e <= stop) {
+            1
+        } else if e < -dead && !(w < 0.0 && -e <= stop) {
+            -1
+        } else {
+            0
+        }
+    };
+    let d = flat(target - axis);
+    let wrap = |e: f32| e - core::f32::consts::TAU * libm::roundf(e / core::f32::consts::TAU);
+    let e = wrap(libm::atan2f(-d.x, -d.z) - slew_now);
+    let et = wrap(libm::atan2f(-d.x, -d.z) - slew_t);
+    let mut b = match toward(et, slew_w, rules.slew_accel_rad_s2, 0.005) {
+        1 => crane::BUTTON_VERB_C,
+        -1 => crane::BUTTON_VERB_D,
+        _ => 0,
+    };
+    // The luff for a reach: the tip is `len` from the pivot, which sits
+    // `a` out from the slew axis; the boom's pitch is `luff` plus a fixed
+    // offset.
+    let want = luff.unwrap_or_else(|| {
+        let a = flat(pivot - axis).length();
+        let arm = local(tip - pivot);
+        let len = arm.length().max(1.0);
+        let pitch = libm::atan2f(arm.y, Vec3::new(arm.x, 0.0, arm.z).length());
+        let c = ((d.length() - a) / len).clamp(-1.0, 1.0);
+        libm::acosf(c) - (pitch - luff_now)
+    });
+    let want = want.clamp(rules.luff_limits.0, rules.luff_limits.1);
+    b |= match toward(want - luff_t, luff_w, rules.luff_accel_rad_s2, 0.004) {
+        1 => BUTTON_VERB_A,
+        -1 => BUTTON_VERB_B,
+        _ => 0,
+    };
+    (b, e, flat(face - target).length())
+}
+
+/// The hook's swing: its horizontal speed relative to the crane's frame.
+fn swing(world: &World, rig: &crane::Rig) -> f32 {
+    let p = &world.resource::<Physics>().world;
+    let v = p.body_state(rig.hook).lin_vel - p.body_state(rig.frame).lin_vel;
+    Vec3::new(v.x, 0.0, v.z).length()
+}
+
+/// In the crane: magnets the crate, lifts it, slews over the bed, swings it
+/// out over the bed, drops it when the hook is still, and raises the boom.
+fn crane_load(
+    world: &mut World,
+    ap: &mut Autopilot,
+    run: &MissionRun,
+    tag: &str,
+    host: Entity,
+) -> InputFrame {
+    let Some(rig) = crane::rigs(world).into_iter().find(|r| r.entity == host) else {
         return hold(0);
     };
     let Some(bed) = mission::bed_centre(world) else {
         return hold(0);
     };
-    let crate_pos = run
+    let Some(item) = run
         .tags
-        .get("crate")
+        .get(tag)
         .and_then(|t| t.body)
-        .map(|b| world.resource::<Physics>().world.body_state(b).pos);
-    // The crate fell off: put it back on the forks (hold Interact) and
-    // start the lift again.
-    if run.action.verb.as_deref() == Some("reload") {
-        ap.fork_stage = 0;
-        ap.fork_ticks = 0;
-        return if run.action.needs_release {
-            InputFrame::default()
-        } else {
-            InputFrame {
-                buttons: BUTTON_INTERACT,
-                ..Default::default()
-            }
-        };
-    }
-    let b = world.resource::<Physics>().world.body_state(base);
-    let fwd = b.rot * Vec3::NEG_Z;
-    ap.fork_ticks += 1;
-    let idle = InputFrame::default();
-    match ap.fork_stage {
+        .filter(|b| world.resource::<Physics>().world.body_exists(*b))
+        .map(|b| world.resource::<Physics>().world.body_state(b).pos)
+    else {
+        return hold(0);
+    };
+    let magnets = world.resource::<crane::Magnets>().clone();
+    let held = magnets.held.contains_key(&host);
+    let released = !magnets.needs_release.get(&host).copied().unwrap_or(false);
+    let luff_now = crane::angles(world, &rig).1;
+    let calm = swing(world, &rig) < 0.2;
+    ap.crane_ticks += 1;
+    let next = |ap: &mut Autopilot, stage: u8| {
+        ap.crane_stage = stage;
+        ap.crane_ticks = 0;
+    };
+    match ap.crane_stage {
         0 => {
-            if fork_h >= 1.65 {
-                ap.fork_stage = 1;
-                ap.fork_ticks = 0;
+            if held {
+                next(ap, 1);
+                return hold(0);
             }
-            InputFrame {
-                buttons: BUTTON_VERB_A,
-                ..idle
+            let (b, e, miss) = aim(world, &rig, item, None);
+            let over = e.abs() < 0.03 && miss < 0.5 && calm;
+            if over && released && crane::magnet_target(world, &rig).is_some() {
+                hold(BUTTON_INTERACT)
+            } else {
+                hold(b)
             }
         }
         1 => {
-            let c = crate_pos.unwrap_or(b.pos);
-            let to = Vec3::new(bed.x - c.x, 0.0, bed.z - c.z);
-            let along = to.dot(fwd);
-            if along < 0.05 || to.length() < 0.12 {
-                ap.fork_stage = 2;
-                ap.fork_ticks = 0;
-                return idle;
+            if luff_now > 0.5 {
+                next(ap, 2);
             }
-            // Nearly straight: turning under load slides the crate off the
-            // forks, and the bed is long enough to take some offset. Only a
-            // lateral miss of more than half a metre is corrected, gently.
-            let right = Vec3::new(-fwd.z, 0.0, fwd.x);
-            let lateral = to.dot(right);
-            let steer = if lateral.abs() > 0.5 {
-                (lateral * 0.08).clamp(-0.1, 0.1)
-            } else {
-                0.0
-            };
-            InputFrame {
-                throttle: InputFrame::axis((along * 0.5).clamp(0.12, 0.3)),
-                steer: InputFrame::axis(steer),
-                ..idle
-            }
+            hold(BUTTON_VERB_A)
         }
         2 => {
-            if fork_h <= possess::forklift::FORK_RANGE.0 + 0.3 {
-                ap.fork_stage = 3;
-                ap.fork_ticks = 0;
+            let (b, e, _) = aim(world, &rig, bed, Some(0.55));
+            if e.abs() < 0.03 && calm {
+                next(ap, 3);
             }
-            InputFrame {
-                buttons: BUTTON_VERB_B,
-                ..idle
-            }
+            hold(b)
         }
-        _ => {
-            if ap.fork_ticks < 120 {
-                InputFrame {
-                    throttle: InputFrame::axis(-0.4),
-                    ..idle
+        3 => {
+            let (b, e, miss) = aim(world, &rig, bed, None);
+            if e.abs() < 0.03 && miss < 0.3 && calm {
+                if ap.crane_ticks > 30 {
+                    next(ap, 4);
                 }
             } else {
-                idle
+                ap.crane_ticks = 0;
+            }
+            hold(b)
+        }
+        4 => {
+            if !held {
+                next(ap, 5);
+                return hold(0);
+            }
+            hold(BUTTON_INTERACT)
+        }
+        _ => {
+            // Missed the bed: the crate is still loose after 8 s, so pick
+            // it up again.
+            if ap.crane_ticks > 480 {
+                next(ap, 0);
+            }
+            if luff_now < BOOM_PARKED {
+                hold(BUTTON_VERB_A)
+            } else {
+                hold(0)
             }
         }
     }
@@ -595,7 +656,7 @@ pub struct M1Autoplay {
 
 /// Ticks `test.m1.autoplay` runs: the mission completes before this (the
 /// acceptance test checks it).
-pub const AUTOPLAY_TICKS: u32 = 12_600;
+pub const AUTOPLAY_TICKS: u32 = 13_200;
 
 fn build_with_autopilot(app: &mut App, seed: u64, slot: &AutopilotSlot) {
     build(app, seed);

@@ -19,8 +19,9 @@
 | `gas_station_road` | GasStation | (0, -21) m | 6 m |
 | `ford` | Ford | (0, 0) m | 14 m |
 | `site` | Settlement | (0, -14) m | 26 m |
-| `loading_bay` | Settlement | (6, -4) m | 3 m |
-| `forklift_bay` | Settlement | (11.5, -5.3) m | 2 m |
+| `crane_bay` | Settlement | (12, -10) m | 3 m |
+| `crate_spot` | Settlement | (12, -3.25) m | 1.5 m |
+| `loading_bay` | Settlement | (3.5, -10.7) m | 2 m |
 | `seed` | Settlement | (-10, 6) m | 4 m |
 | `camp_pad` | Settlement | (-4, 18) m | 6 m |
 | `tent` | Settlement | (-12, 20) m | 3 m |

@@ -1,0 +1,60 @@
+// The K-51 mobile crane (FATE-125): a utility vehicle the alien possesses.
+// No weapon mounts and no garage. The crane rig is three parts on the frame:
+// the turntable slews (motor), the boom luffs (motor, limited) and the hook
+// with its magnet hangs from the boom tip on a ball joint (a pendulum).
+// Chassis values follow the cab truck's class (tunable); springs are stiffer
+// for about 10.5 t.
+(
+    version: 1,
+    id: "vehicle.crane_k51",
+    class: Truck,
+    model: Some("assets/vehicles/crane_k51/crane_k51.glb"),
+    frame: "frame.crane_k51",
+    mounts: [
+        (anchor: "ANCHOR_engine", part: "engine.cab_truck"),
+        (anchor: "ANCHOR_trans", part: "trans.cab_truck"),
+        (anchor: "ANCHOR_battery", part: "battery.cab_truck"),
+        (anchor: "ANCHOR_chip", part: "chip.core"),
+        (anchor: "ANCHOR_susp_fl", part: "arm.cab_truck_f", suffix: "fl", mirror: true),
+        (anchor: "ANCHOR_steer_fl", part: "hub.cab_truck", suffix: "fl", mirror: true),
+        (anchor: "ANCHOR_wheel_fl", part: "tire.crane_k51_f", suffix: "fl", node: Some("wheel_fl")),
+        (anchor: "ANCHOR_susp_fr", part: "arm.cab_truck_f", suffix: "fr"),
+        (anchor: "ANCHOR_steer_fr", part: "hub.cab_truck", suffix: "fr"),
+        (anchor: "ANCHOR_wheel_fr", part: "tire.crane_k51_f", suffix: "fr", node: Some("wheel_fr")),
+        (anchor: "ANCHOR_susp_rl", part: "arm.cab_truck_r", suffix: "rl", mirror: true),
+        (anchor: "ANCHOR_hub_rl", part: "hub.cab_truck", suffix: "rl", mirror: true),
+        (anchor: "ANCHOR_wheel_rl", part: "tire.crane_k51_r", suffix: "rl", node: Some("wheel_rl")),
+        (anchor: "ANCHOR_susp_rr", part: "arm.cab_truck_r", suffix: "rr"),
+        (anchor: "ANCHOR_hub_rr", part: "hub.cab_truck", suffix: "rr"),
+        (anchor: "ANCHOR_wheel_rr", part: "tire.crane_k51_r", suffix: "rr", node: Some("wheel_rr")),
+        // The crane rig.
+        (anchor: "ANCHOR_crane_turntable", part: "crane_k51.turntable", node: Some("crane_turntable")),
+        (anchor: "ANCHOR_crane_boom", part: "crane_k51.boom", node: Some("crane_boom")),
+        (anchor: "ANCHOR_crane_hook", part: "crane_k51.hook", node: Some("crane_hook")),
+    ],
+    // Spring links; rest lengths include the ride preload (FATE-107).
+    links: [
+        (a: "ANCHOR_spring_fl", b: "ANCHOR_hub_fl", joint: (kind: Spring(rest: 0.664, stiffness: 180000.0, damping: 11800.0))),
+        (a: "ANCHOR_spring_fr", b: "ANCHOR_hub_fr", joint: (kind: Spring(rest: 0.664, stiffness: 180000.0, damping: 11800.0))),
+        (a: "ANCHOR_spring_rl", b: "ANCHOR_hub_rl", joint: (kind: Spring(rest: 0.687, stiffness: 225000.0, damping: 12800.0))),
+        (a: "ANCHOR_spring_rr", b: "ANCHOR_hub_rr", joint: (kind: Spring(rest: 0.687, stiffness: 225000.0, damping: 12800.0))),
+    ],
+    anti_roll: [
+        (left: "ANCHOR_susp_fl", right: "ANCHOR_susp_fr", stiffness_nm_rad: 40000.0),
+        (left: "ANCHOR_susp_rl", right: "ANCHOR_susp_rr", stiffness_nm_rad: 20000.0),
+    ],
+    controller: Some((
+        steering: (max_rad: 0.6, rate_rad_s: 1.6, min_rad: 0.2, min_at_mps: 25.0, gain: 12.0, integral_gain: 40.0, max_torque_nm: 16000.0, caster_trail_m: 0.161, centred_torque_nm: 800.0,
+            ackermann_pct: 100.0, bump_steer_rad_per_m: 0.02, damper_nms_rad: 1100.0, trim_rad: 1e-05),
+        brakes: (brake_torque_nm: 14000.0, handbrake_torque_nm: 22000.0),
+    )),
+    impact_break: Some((min_impulse_ns: 16000.0, radius_m: 1.9)),
+    drivetrain: Some((front_diff: "diff.open", rear_diff: "diff.open", centre_diff: "diff.open", driven: ["r"], reaction: Chassis)),
+    aero: Some((cd_a_m2: 6.0, rolling: 0.012, air_density: 1.2)),
+    suspension: Some((
+        front: (progressive_per_m: 1.0, bump_low_ns_m: 11800.0, bump_high_ns_m: 5700.0, rebound_low_ns_m: 18500.0, rebound_high_ns_m: 10100.0, knee_mps: 0.15, bump_stop_at_m: 0.322, bump_stop_n_m2: 108333333.333333, droop_at_m: 0.098, droop_stop_n_m2: 108333333.333333),
+        rear: (progressive_per_m: 1.0, bump_low_ns_m: 12800.0, bump_high_ns_m: 6200.0, rebound_low_ns_m: 20100.0, rebound_high_ns_m: 11000.0, knee_mps: 0.15, bump_stop_at_m: 0.297, bump_stop_n_m2: 108333333.333333, droop_at_m: 0.123, droop_stop_n_m2: 108333333.333333),
+    )),
+    // A utility vehicle: no weapon mounts.
+    weapon_mounts: [],
+)

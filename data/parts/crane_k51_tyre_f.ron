@@ -1,0 +1,15 @@
+// The K-51 crane's tyres (FATE-125): the cab truck's compound on 1.27 m tyres; the rear is a dual pair.
+(
+    version: 1,
+    id: "tire.crane_k51_f",
+    kind: Tire,
+    mesh: "prim:wheel",
+    mass: 70.0,
+    inertia_scale: 4.0,
+    health: 2600.0,
+    anchors: [
+    ],
+    stats: Tire((asphalt_grip: 70, offroad_traction: 40, durability: 60, radius_m: 0.6364, width_m: 0.43,
+        surfaces: { Asphalt: (mu_peak: 0.84, mu_slide: 0.714, cs: 325202.0, ca: 292681.0), Dirt: (mu_peak: 0.6, mu_slide: 0.51, cs: 267813.0, ca: 241032.0), Sand: (mu_peak: 0.42, mu_slide: 0.357, cs: 153036.0, ca: 137732.0), Mud: (mu_peak: 0.32, mu_slide: 0.272, cs: 133906.0, ca: 120516.0), Rock: (mu_peak: 0.85, mu_slide: 0.722, cs: 344331.0, ca: 309898.0) }, nominal_load_n: Some(15941.0))),
+    perk_slots: 0,
+)

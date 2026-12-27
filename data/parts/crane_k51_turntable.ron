@@ -1,0 +1,17 @@
+// The crane's slewing platform and operator cab (FATE-125).
+(
+    version: 1,
+    id: "crane_k51.turntable",
+    kind: Utility,
+    mesh: "assets/vehicles/crane_k51/crane_k51.glb#crane_turntable",
+    hulls: ["COL_crane_turntable"],
+    mass: 1800.0,
+    inertia_scale: 1.0,
+    health: 12000.0,
+    anchors: [
+        // Boom pivot: luffs about the boom's cross axis, motor driven, limited
+        // (radians from the stowed angle).
+        (name: "ANCHOR_crane_boom", joint: Some((kind: Revolute(Some((-0.05, 0.95))), motor: true))),
+    ],
+    perk_slots: 0,
+)

@@ -1,0 +1,17 @@
+// The crane's lattice boom (FATE-125).
+(
+    version: 1,
+    id: "crane_k51.boom",
+    kind: Utility,
+    mesh: "assets/vehicles/crane_k51/crane_k51.glb#crane_boom",
+    hulls: ["COL_crane_boom"],
+    mass: 450.0,
+    inertia_scale: 1.0,
+    health: 8000.0,
+    anchors: [
+        // The rope at the boom tip: a ball joint, so the hook and its magnet
+        // swing freely under gravity (a pendulum on a taut rope).
+        (name: "ANCHOR_crane_hook", joint: Some((kind: Spherical))),
+    ],
+    perk_slots: 0,
+)

@@ -15,6 +15,7 @@
     {"vehicle": "bus_chassis", "kind": "Prop", "length_m": 11.14, "wheel_radius_m": 0.522, "scale": 1.9549},
     {"vehicle": "cab_truck", "kind": "Drivable", "length_m": 6.17, "wheel_radius_m": 0.463, "scale": 1.8300},
     {"vehicle": "city_bus", "kind": "Drivable", "length_m": 11.00, "wheel_radius_m": 0.522, "scale": 1.9549},
+    {"vehicle": "crane_k51", "kind": "Drivable", "length_m": 8.00, "wheel_radius_m": 0.636, "scale": 1.0000},
     {"vehicle": "panel_van", "kind": "Drivable", "length_m": 5.40, "wheel_radius_m": 0.380, "scale": 1.9200},
     {"vehicle": "pickup", "kind": "Drivable", "length_m": 5.30, "wheel_radius_m": 0.374, "scale": 2.1200},
     {"vehicle": "police_sedan", "kind": "Drivable", "length_m": 5.30, "wheel_radius_m": 0.341, "scale": 1.7427},

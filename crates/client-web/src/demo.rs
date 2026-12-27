@@ -304,6 +304,8 @@ pub struct Demo {
     audio: Option<std::sync::Arc<std::sync::Mutex<fate_audio::Mixer>>>,
     /// Materials for [`Tint`] colours, by colour.
     tints: std::collections::BTreeMap<[u8; 3], MaterialId>,
+    /// A unit cube with the rope and target-marker materials (FATE-125).
+    crane_art: Option<(MeshId, MaterialId, MaterialId)>,
     /// `fate-tools cutscene-preview`: a timeline scrubbed over the frozen
     /// scene (FATE-37).
     pub preview: Option<CutscenePreview>,
@@ -464,6 +466,7 @@ impl Demo {
                 art_groups: Vec::new(),
                 audio: None,
                 tints: Default::default(),
+                crane_art: None,
                 preview: None,
                 letterbox: 0.0,
                 cinema: Default::default(),
@@ -507,6 +510,7 @@ impl Demo {
                 art_groups: Vec::new(),
                 audio: None,
                 tints: Default::default(),
+                crane_art: None,
                 preview: None,
                 letterbox: 0.0,
                 cinema: Default::default(),
@@ -720,6 +724,7 @@ impl Demo {
             art_groups: Vec::new(),
             audio: None,
             tints,
+            crane_art: None,
             preview: None,
             letterbox: 0.0,
             cinema: Default::default(),
@@ -802,6 +807,7 @@ impl Demo {
             art_groups: Vec::new(),
             audio: None,
             tints: Default::default(),
+            crane_art: None,
             preview: None,
             letterbox: 0.0,
             cinema: Default::default(),
@@ -1185,7 +1191,54 @@ impl Demo {
             h.integrity = if max > 0.0 { sum / max } else { 1.0 };
         }
         self.mission_hud(&mut h);
+        self.crane_hud(&mut h);
         h
+    }
+
+    /// The crane's magnet prompt (FATE-125) while the player drives one:
+    /// press E over a target to pick it up, hold E to drop what it holds.
+    fn crane_hud(&self, h: &mut fate_ui::hud::HudState) {
+        let w = &self.app.world;
+        let vi = self.vehicle_index();
+        let Some(rig) = fate_game::crane::rigs(w)
+            .into_iter()
+            .find(|r| r.vehicle == vi)
+        else {
+            return;
+        };
+        let Some(o) = fate_game::crane::overlays(w)
+            .into_iter()
+            .find(|o| o.crane == rig.entity)
+        else {
+            return;
+        };
+        let rules = fate_game::crane::CraneRules::builtin();
+        let (verb, target, progress, press) = if o.holding {
+            let ticks = w
+                .get_resource::<fate_game::crane::Magnets>()
+                .and_then(|m| m.interact_ticks.get(&rig.entity).copied())
+                .unwrap_or(0);
+            let need = (rules.drop_hold_s * fate_core::TICK_HZ as f32).max(1.0);
+            (
+                "Drop",
+                "The load on the magnet",
+                (ticks as f32 / need).min(1.0),
+                false,
+            )
+        } else if o.target.is_some() {
+            ("Magnet", "The item under the magnet", 0.0, true)
+        } else {
+            return;
+        };
+        h.prompt = Some(fate_ui::hud::Prompt {
+            verb: verb.into(),
+            target: target.into(),
+            button: "E".into(),
+            progress,
+            cooldown: 0.0,
+            cooldown_frac: 0.0,
+            press,
+        });
     }
 
     /// Debug and captures: puts `count` × `archetype` of `rarity` in the
@@ -1361,6 +1414,7 @@ impl Demo {
                 progress: *progress,
                 cooldown: 0.0,
                 cooldown_frac: 0.0,
+                press: false,
             });
         }
         let learned = w
@@ -1469,14 +1523,27 @@ impl Demo {
         self.frame_ms
     }
 
+    /// The save slot this scene uses. Missions keep slot 0 (the player's
+    /// game); every other scene with an inventory has its own, so a test
+    /// scene never overwrites the mission or loads its save (playtest
+    /// finding 16).
+    pub fn save_slot(&self) -> String {
+        if self.app.world.contains_resource::<mission::MissionRun>() {
+            SLOT0.to_string()
+        } else {
+            format!("scene.{}", self.scenario)
+        }
+    }
+
     /// Attaches a save store to the scene's inventory, if it has one
-    /// (`test.scavenge`): loads slot 0 into it now, then saves whenever it
-    /// changes, at most once a second. Returns whether a save was loaded.
+    /// (`test.scavenge`): loads the scene's slot ([`Self::save_slot`]) into
+    /// it now, then saves whenever it changes, at most once a second.
+    /// Returns whether a save was loaded.
     pub fn attach_save(&mut self, mut store: Box<dyn SaveStore>) -> Result<bool, String> {
         if self.app.world.get_resource::<Inventory>().is_none() {
             return Ok(false);
         }
-        let loaded = store.load(SLOT0).map_err(|e| e.to_string())?;
+        let loaded = store.load(&self.save_slot()).map_err(|e| e.to_string())?;
         let found = loaded.is_some();
         if let Some(s) = loaded {
             if self.app.world.contains_resource::<mission::MissionRun>() {
@@ -1507,10 +1574,11 @@ impl Demo {
             SaveFile::new(inv)
         };
         let checkpoint = self.checkpoint();
+        let slot = self.save_slot();
         let Some(link) = self.save.as_mut() else {
             return Ok(());
         };
-        link.store.store(SLOT0, &file).map_err(|e| e.to_string())?;
+        link.store.store(&slot, &file).map_err(|e| e.to_string())?;
         link.saved_gen = gen_now;
         link.saved_checkpoint = checkpoint;
         link.since_s = 0.0;
@@ -1814,6 +1882,7 @@ impl Demo {
                 }
             }
         }
+        self.draw_cranes(r, &mut f);
         if let Some(t) = &self.terrain {
             t.draw(&mut f);
         }
@@ -1879,6 +1948,62 @@ impl Demo {
             );
         }
         f
+    }
+}
+
+impl Demo {
+    /// Crane ropes and magnet targets (FATE-125): the rope is a thin box from
+    /// the boom tip to the hook, and the item E would pick up gets a flat
+    /// marker on its top.
+    fn draw_cranes(&mut self, r: &mut Renderer, f: &mut Frame) {
+        let overlays = fate_game::crane::overlays(&self.app.world);
+        if overlays.is_empty() {
+            return;
+        }
+        let (cube, rope, mark) = *self.crane_art.get_or_insert_with(|| {
+            let cube = MeshData::from_shape(&Shape::Cuboid(fate_core::Vec3::splat(0.5)))
+                .expect("a box mesh");
+            (
+                r.upload_mesh(&cube),
+                r.upload_material(&MaterialDesc {
+                    roughness: 0.6,
+                    ..MaterialDesc::solid([0.08, 0.08, 0.08])
+                }),
+                r.upload_material(&MaterialDesc {
+                    emissive: [1.6, 1.1, 0.1],
+                    ..MaterialDesc::solid([1.0, 0.75, 0.1])
+                }),
+            )
+        });
+        for o in overlays {
+            let (a, b) = o.rope;
+            let d = b - a;
+            let len = d.length();
+            if len > 1e-3 {
+                let rot = fate_core::Quat::from_rotation_arc(fate_core::Vec3::Y, d / len);
+                f.draw(
+                    cube,
+                    rope,
+                    Mat4::from_scale_rotation_translation(
+                        fate_core::Vec3::new(0.04, len, 0.04),
+                        rot,
+                        (a + b) * 0.5,
+                    ),
+                );
+            }
+            if let Some((c, h)) = o.target {
+                let top = c + fate_core::Vec3::Y * (h.y + 0.02);
+                f.draw(
+                    cube,
+                    mark,
+                    Mat4::from_scale_rotation_translation(
+                        fate_core::Vec3::new(h.x * 2.0 + 0.2, 0.03, h.z * 2.0 + 0.2),
+                        fate_core::Quat::IDENTITY,
+                        top,
+                    ),
+                );
+            }
+        }
     }
 }
 

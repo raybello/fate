@@ -7,7 +7,7 @@
 4. **Fit the all-terrain tyres** — EquipPart(`tire.all_terrain` × 4) (Fit tyres). *Prompt: Hold E: fit the tyres (field toolkit)*
 5. **Cross the river at the ford** — ReachArea(`ford`) (The road out).
 6. **Reach the settlement site** — ReachArea(`site`) (The road out).
-7. **Park in the loading bay** — ReachArea(`loading_bay`) (Possession). *Prompt: Stop between the markers, beside the forklift*
-8. **Possess the forklift** — Possess(`possess.forklift`) (Possession). *Prompt: Look at the forklift and hold F*
-9. **Lift the crate onto your bed** — Load(`crate`) (Possession). *Prompt: 1: forks up   2: forks down   W / S, A / D: drive*
-10. **Deliver the crate to the camp pad** — Deliver(`crate`, `camp_pad`) (Deliver). *Prompt: Hold F to return to the truck; drive gently*
+7. **Park in the loading bay** — ReachArea(`loading_bay`) (Possession). *Prompt: Stop beside the crane*
+8. **Possess the crane** — Possess(`crane`) (Possession). *Prompt: Look at the crane and hold F*
+9. **Swing the crate into your bed** — Load(`crate`) (Possession). *Prompt: 1 / 2: boom up / down   3 / 4: slew   E: magnet   hold E: drop*
+10. **Deliver the crate to the camp pad** — Deliver(`crate`, `camp_pad`) (Deliver). *Prompt: Raise the boom, hold F to return to the truck; drive gently*

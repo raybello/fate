@@ -2,11 +2,11 @@
 //! object store `saves`, one record per slot holding the save's RON text.
 //!
 //! IndexedDB is asynchronous and [`SaveStore`] is not, so the store keeps a
-//! [`MemoryStore`] cache: [`IdbStore::open`] reads slot 0 into it before the
-//! scene starts, loads come from the cache, and every store updates the
+//! [`MemoryStore`] cache: [`IdbStore::open`] reads the scene's slot into it
+//! before the scene starts, loads come from the cache, and every store updates the
 //! cache and queues an IndexedDB `put` that completes in the background.
 
-use fate_game::save::{MemoryStore, SLOT0, SaveError, SaveStore};
+use fate_game::save::{MemoryStore, SaveError, SaveStore};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
@@ -45,8 +45,8 @@ pub struct IdbStore {
 }
 
 impl IdbStore {
-    /// Opens (creating on first use) the database and reads slot 0.
-    pub async fn open() -> Result<Self, JsValue> {
+    /// Opens (creating on first use) the database and reads `slot`.
+    pub async fn open(slot: &str) -> Result<Self, JsValue> {
         let window = web_sys::window().ok_or("no window")?;
         let factory = window.indexed_db()?.ok_or("IndexedDB is not available")?;
         let open = factory.open_with_u32(DB, 1)?;
@@ -69,9 +69,9 @@ impl IdbStore {
         drop(upgrade);
         let mut cache = MemoryStore::default();
         let tx = db.transaction_with_str(STORE)?;
-        let req = tx.object_store(STORE)?.get(&JsValue::from_str(SLOT0))?;
+        let req = tx.object_store(STORE)?.get(&JsValue::from_str(slot))?;
         if let Some(text) = wait(&req).await?.as_string() {
-            cache.slots.insert(SLOT0.to_string(), text);
+            cache.slots.insert(slot.to_string(), text);
         }
         Ok(Self { db, cache })
     }

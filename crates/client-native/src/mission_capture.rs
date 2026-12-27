@@ -4,6 +4,9 @@
 //! - `first-host-intro.gif`: the 25 s opening cutscene, 6 fps, 320 × 180;
 //! - `first-host-playthrough.gif`: the whole mission after the intro, one
 //!   frame every 1.2 s of play (7.5× speed);
+//! - `first-host-crane.gif`: the crane loading the crate (FATE-125), from
+//!   possessing it to jumping back to the truck, a frame every 0.2 s of
+//!   play (1.25× speed);
 //! - `first-host-<beat>.png`: a 960 × 540 still two seconds into most
 //!   beats, and `first-host-spark-impact.png` at the impact flash.
 //!
@@ -16,8 +19,8 @@ use anyhow::{Context, Result};
 use fate_game::mission::MissionRun;
 use fate_render::{RenderConfig, Renderer};
 
-use crate::demo::Demo;
 use crate::demo::game_ui::GameUi;
+use crate::demo::{CameraMode, Demo};
 
 const GIF_W: u32 = 320;
 const GIF_H: u32 = 180;
@@ -26,9 +29,15 @@ const GIF_H: u32 = 180;
 const STILL_W: u32 = 960;
 const STILL_H: u32 = 540;
 
-/// Ticks to the last capture: the mission completes at 11,764, and the
+/// Ticks to the last capture: the mission completes at 12,180, and the
 /// camp shows for a few seconds after.
-const END_TICK: u32 = 12_600;
+const END_TICK: u32 = 13_200;
+
+/// The crane GIF's camera: turned off the crane's tail (towards its right),
+/// rad, pitched down, rad, and this far back, m.
+const CRANE_CAM_YAW: f32 = 0.25;
+const CRANE_CAM_PITCH: f32 = 0.32;
+const CRANE_CAM_DISTANCE: f32 = 17.0;
 
 fn renderer(w: u32, h: u32) -> Result<Renderer> {
     let mut cfg = RenderConfig::new(w, h);
@@ -78,11 +87,39 @@ pub fn run(out: &Path, seed: u64) -> Result<()> {
     // halved.
     let mut intro = Gif::new(&out.join("first-host-intro.gif"))?;
     let mut play = Gif::new(&out.join("first-host-playthrough.gif"))?;
+    let mut crane = Gif::new(&out.join("first-host-crane.gif"))?;
     let mut stills: Vec<(u32, String)> = vec![(9 * 60 + 12, "spark-impact".into())];
     let mut last_beat = String::new();
     let mut beat_still_at: Option<(u32, String)> = None;
     let dt = fate_core::DT_F64;
     for tick in 0..END_TICK {
+        // In the crane, a wider camera from behind shows the boom, the
+        // swinging load and the truck's bed on its left together.
+        let crane_yaw = {
+            let w = &d.app.world;
+            w.get_resource::<fate_game::possess::Possession>()
+                .filter(|p| fate_game::crane::is_crane(w, p.host))
+                .and_then(|_| fate_game::crane::rigs(w).first().copied())
+                .map(|rig| {
+                    use fate_sim::PhysicsWorld as _;
+                    let rot = w
+                        .resource::<fate_game::physics::Physics>()
+                        .world
+                        .body_state(rig.frame)
+                        .rot;
+                    let fwd = rot * fate_core::Vec3::NEG_Z;
+                    fwd.x.atan2(fwd.z) + std::f32::consts::PI + CRANE_CAM_YAW
+                })
+        };
+        match crane_yaw {
+            Some(yaw) => {
+                d.mode = CameraMode::Orbit;
+                d.orbit.yaw = yaw;
+                d.orbit.pitch = CRANE_CAM_PITCH;
+                d.orbit.distance = CRANE_CAM_DISTANCE;
+            }
+            None => d.mode = CameraMode::Chase,
+        }
         let _ = ui.begin(dt as f32, d.forward_speed());
         let mut f = d.frame(&mut r, dt, "");
         let _ = ui.end(&mut r, &mut f, &mut d);
@@ -108,8 +145,18 @@ pub fn run(out: &Path, seed: u64) -> Result<()> {
             || beat_still_at.as_ref().is_some_and(|(t, _)| *t == tick);
         let in_intro = tick < 25 * 60 + 30;
         let gif_frame = (in_intro && tick % 10 == 0) || (!in_intro && tick % 72 == 0);
-        if gif_frame || want_still {
+        let in_crane = d
+            .app
+            .world
+            .get_resource::<fate_game::possess::Possession>()
+            .is_some_and(|p| fate_game::crane::is_crane(&d.app.world, p.host));
+        let crane_frame = in_crane && tick % 12 == 0;
+        if gif_frame || want_still || crane_frame {
             let img = r.capture(f);
+            if crane_frame {
+                let mut half = shrink(&img.rgba, img.width, img.height, GIF_W, GIF_H);
+                crane.push(&mut half)?;
+            }
             if gif_frame {
                 let mut half = shrink(&img.rgba, img.width, img.height, GIF_W, GIF_H);
                 if in_intro {
@@ -138,10 +185,12 @@ pub fn run(out: &Path, seed: u64) -> Result<()> {
     }
     drop(intro.enc);
     drop(play.enc);
+    drop(crane.enc);
     println!(
-        "mission-capture: {} intro frames, {} playthrough frames into {}",
+        "mission-capture: {} intro frames, {} playthrough frames, {} crane frames into {}",
         intro.frames,
         play.frames,
+        crane.frames,
         out.display()
     );
     Ok(())

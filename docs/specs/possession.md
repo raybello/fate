@@ -7,6 +7,10 @@ cool down. The systems are described in
 [game, Possession](../architecture/game.md#possession-fate-36).
 
 ??? warning "Differences from Plane (spec 06b §16 and FATE-36)"
+    - **A tool can be climbed into quietly** (owner, FATE-125 playtest). A
+      possessable with `effects: false` plays no siphon, spark or gate effects
+      and no camera transition, into it or out of it. The mobile crane
+      (`possess.crane`, a vehicle) is one: see [Mobile crane](crane.md).
     - **The forklift is a tool** (owner, FATE-37 playtest). A machine with
       `duration_s: 0` is controlled until the alien jumps back, and the
       forklift also has no cooldown, so it can be swapped into and out of
@@ -25,7 +29,8 @@ cool down. The systems are described in
       reach into a bed without shoving the truck.
     - **Machine verbs use two new buttons.** `BUTTON_VERB_A` and
       `BUTTON_VERB_B` (Weapon 1 and Weapon 2 in the client) mean lift / lower,
-      pump on / off or turn left / right. Drive uses throttle and steer.
+      pump on / off or turn left / right. Drive uses throttle and steer. The
+      crane adds `BUTTON_VERB_C` and `BUTTON_VERB_D` (keys 3 and 4) to slew.
     - **The highlight outline is left to the renderer.** The game publishes
       the target in `Possession::target`. The HUD's Possess prompt names it
       and shows the cooldown.

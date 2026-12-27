@@ -204,6 +204,9 @@ pub enum SpawnKind {
     Prefab(String),
     /// The forklift.
     Forklift,
+    /// A parked, possessable vehicle (`data/vehicles` id): the crane
+    /// (FATE-125).
+    Vehicle(String),
     /// A loose cargo crate (a `data/cargo` prefab), optionally on a tagged
     /// forklift's forks.
     Crate(CrateSpawn),
@@ -333,6 +336,9 @@ impl MissionDef {
                         {
                             return Err(format!("{}: unknown prefab {p:?}", m.id));
                         }
+                        if let SpawnKind::Vehicle(v) = &s.what {
+                            crate::content::vehicle(v).map_err(|e| format!("{}: {e}", m.id))?;
+                        }
                         if let Some(t) = &s.tag {
                             tags.insert(t.clone());
                         }
@@ -350,8 +356,8 @@ impl MissionDef {
                     ObjectiveKind::Craft(r) if craft::recipe(r).is_none() => {
                         return Err(format!("{}: unknown recipe {r:?}", m.id));
                     }
-                    ObjectiveKind::Possess(p) if possess::def(p).is_none() => {
-                        return Err(format!("{}: unknown possessable {p:?}", m.id));
+                    ObjectiveKind::Possess(p) if possess::def(p).is_none() && !tags.contains(p) => {
+                        return Err(format!("{}: unknown possessable or tag {p:?}", m.id));
                     }
                     ObjectiveKind::Load(t) if !tags.contains(t) => {
                         return Err(format!("{}: tag {t:?} is not spawned before", m.id));
@@ -734,13 +740,19 @@ pub fn install(app: &mut App, def: &'static MissionDef, anchors: &Anchors) {
     );
 }
 
-/// Index in [`Vehicles`] of the player's vehicle: the possession home, else
-/// the first vehicle.
+/// Index in [`Vehicles`] of the player's truck: the possession home, else
+/// the first vehicle. A crane (FATE-125) is a tool, not the truck: while the
+/// alien drives one, this is the first vehicle that is not a crane (the
+/// truck it parked).
 pub fn player_vehicle(world: &World) -> Option<usize> {
     let vs = world.get_resource::<Vehicles>()?;
     let home = world.get_resource::<Possession>().map(|p| p.home);
-    home.and_then(|h| vs.0.iter().position(|v| v.entity == h))
-        .or(if vs.0.is_empty() { None } else { Some(0) })
+    home.filter(|h| !crate::crane::is_crane(world, *h))
+        .and_then(|h| vs.0.iter().position(|v| v.entity == h))
+        .or_else(|| {
+            vs.0.iter()
+                .position(|v| !crate::crane::is_crane(world, v.entity))
+        })
 }
 
 fn player_frame(world: &World) -> Option<fate_sim::BodyState> {
@@ -749,11 +761,12 @@ fn player_frame(world: &World) -> Option<fate_sim::BodyState> {
     Some(world.resource::<Physics>().world.body_state(root))
 }
 
-/// Whether the player is driving their own vehicle (not in a machine).
+/// Whether the player is driving their own truck (not in a machine or a
+/// crane).
 fn in_home(world: &World) -> bool {
     world
         .get_resource::<Possession>()
-        .is_none_or(|p| p.host == p.home)
+        .is_none_or(|p| p.host == p.home && !crate::crane::is_crane(world, p.home))
 }
 
 /// The possessed forklift: its entity and fork body, while the alien is in
@@ -1084,6 +1097,35 @@ fn cargo_carried(world: &World, v: usize, item: &str) -> bool {
     })
 }
 
+/// A crane lifted a mission item back out of the bed (FATE-125): the tag
+/// follows the loose body again, so a Load or Deliver loads it once it rests
+/// in the bed.
+fn retag_lifted_cargo(world: &World, run: &mut MissionRun) {
+    let Some(ev) = world.get_resource::<crate::crane::MagnetEvents>() else {
+        return;
+    };
+    for e in &ev.events {
+        let crate::crane::MagnetEvent::Attached {
+            item,
+            body,
+            from_cargo: Some(id),
+            ..
+        } = e
+        else {
+            continue;
+        };
+        if let Some(t) = run
+            .tags
+            .values_mut()
+            .find(|t| t.loaded && t.item.as_deref() == Some(id.as_str()))
+        {
+            t.entity = *item;
+            t.body = Some(*body);
+            t.loaded = false;
+        }
+    }
+}
+
 /// After scavenging and crafting: cutscene keys, objectives, beats.
 pub fn mission_post(world: &mut World) {
     {
@@ -1099,6 +1141,7 @@ pub fn mission_post(world: &mut World) {
     {
         run.subtitle = None;
     }
+    retag_lifted_cargo(world, &mut run);
     step_cutscene(world, &mut run, tick);
     if run.action.fire {
         run.action.fire = false;
@@ -1373,6 +1416,56 @@ fn spawn(world: &mut World, run: &mut MissionRun, s: &SpawnDef) {
                 loaded: false,
             }
         }
+        SpawnKind::Vehicle(id) => {
+            let Ok(def) = crate::content::vehicle(id) else {
+                return;
+            };
+            let pose = Isometry {
+                pos: at + Vec3::new(0.0, 0.3, 0.0),
+                rot,
+            };
+            let Ok(e) =
+                crate::vehicle::spawn_vehicle_in(world, &def, crate::garage::library(), pose)
+            else {
+                return;
+            };
+            world.entity_mut(e).insert(possess::Parked);
+            possess::make_possessable_vehicle_in(world, e);
+            // A crane is a tool: climbed into without the ability's effects.
+            if crate::crane::is_crane(world, e)
+                && let Some(mut p) = world.get_mut::<possess::Possessable>(e)
+            {
+                p.def = "possess.crane".into();
+            }
+            // Terrain colliders follow its frame, wheels and hook.
+            let bodies: Vec<(fate_sim::BodyHandle, bool)> = world
+                .resource::<Vehicles>()
+                .0
+                .iter()
+                .find(|v| v.entity == e)
+                .map(|v| {
+                    let a = &v.assembly;
+                    let mut b = vec![(a.root, false)];
+                    b.extend(a.wheels.iter().map(|w| (w.body, true)));
+                    b.extend(
+                        a.parts
+                            .iter()
+                            .filter(|p| p.part_id == crate::crane::HOOK)
+                            .map(|p| (p.body, false)),
+                    );
+                    b
+                })
+                .unwrap_or_default();
+            if let Some(mut t) = world.get_resource_mut::<crate::terrain::Terrain>() {
+                t.focus.extend(bodies);
+            }
+            Tagged {
+                entity: e,
+                body: None,
+                item: None,
+                loaded: false,
+            }
+        }
         SpawnKind::Crate(c) => {
             let half = world
                 .get_resource::<crate::cargo::CargoContent>()
@@ -1474,11 +1567,14 @@ fn objective_met(world: &mut World, run: &mut MissionRun, o: &ObjectiveDef) -> b
             have >= r.count || mounted(world, &r.output) >= 4
         }
         ObjectiveKind::EquipPart(arch, n) => mounted(world, arch) >= *n,
+        // A machine by its possessable id, or a spawned vehicle by its tag
+        // (the crane, which becomes the home while driven).
         ObjectiveKind::Possess(id) => world.get_resource::<Possession>().is_some_and(|p| {
-            p.host != p.home
+            (p.host != p.home
                 && world
                     .get::<Possessable>(p.host)
-                    .is_some_and(|x| &x.def == id)
+                    .is_some_and(|x| &x.def == id))
+                || run.tags.get(id).is_some_and(|t| t.entity == p.host)
         }),
         ObjectiveKind::Load(tag) => load_met(world, run, tag),
         ObjectiveKind::Deliver(tag, area) => {
@@ -1488,8 +1584,13 @@ fn objective_met(world: &mut World, run: &mut MissionRun, o: &ObjectiveDef) -> b
             let Some(v) = player_vehicle(world) else {
                 return false;
             };
-            // Cargo that fell out and was picked up goes back in the bed.
+            // Cargo that fell out and was picked up goes back in the bed,
+            // and a crate the crane lifted out loads again once it rests
+            // there.
             reload_collected(world, v, &item);
+            if !cargo_carried(world, v, &item) {
+                load_met(world, run, tag);
+            }
             let carried = cargo_carried(world, v, &item);
             carried
                 && in_home(world)
@@ -1817,6 +1918,78 @@ pub fn useful_node(world: &World, at: Vec3, wanted: &[String]) -> Option<Salvage
 }
 
 // ------------------------------------------------------------------- HUD --
+/// An obstacle to drive round: centre (local) and radius.
+#[derive(Clone, Copy, Debug)]
+pub struct Obstacle {
+    /// Centre, local coordinates.
+    pub at: Vec3,
+    /// Radius, m.
+    pub r: f32,
+}
+
+/// Picks a point that skirts the first obstacle between `pos` and `target`.
+pub fn around(pos: Vec3, target: Vec3, obstacles: &[Obstacle]) -> Vec3 {
+    let to = Vec3::new(target.x - pos.x, 0.0, target.z - pos.z);
+    let len = to.length();
+    if len < 1e-3 {
+        return target;
+    }
+    let dir = to / len;
+    let side = Vec3::new(-dir.z, 0.0, dir.x);
+    let mut best: Option<(f32, Vec3)> = None;
+    for o in obstacles {
+        let rel = Vec3::new(o.at.x - pos.x, 0.0, o.at.z - pos.z);
+        let along = rel.dot(dir);
+        let r = o.r + 3.0;
+        if along < -1.0 || along > len.min(45.0) || rel.length() < 1e-3 {
+            continue;
+        }
+        let off = rel.dot(side);
+        if off.abs() >= r {
+            continue;
+        }
+        // Inside the target's own circle: it is where we are going.
+        if (Vec3::new(target.x - o.at.x, 0.0, target.z - o.at.z)).length() < o.r + 1.0 {
+            continue;
+        }
+        if best.is_none_or(|(a, _)| along < a) {
+            let s = if off > 0.0 { -1.0 } else { 1.0 };
+            best = Some((along, o.at + side * s * (r + 1.5)));
+        }
+    }
+    best.map_or(target, |(_, p)| Vec3::new(p.x, pos.y, p.z))
+}
+
+/// The prefabs to drive round: every fixed body of more than one shape
+/// (a building, a wreck), as a circle.
+pub fn obstacles(world: &World) -> Vec<Obstacle> {
+    let Some(mut q) = world.try_query::<(&crate::physics::BodyShapes, &fate_core::Transform)>()
+    else {
+        return Vec::new();
+    };
+    q.iter(world)
+        .filter(|(b, _)| b.kind == fate_sim::BodyKind::Fixed && b.shapes.len() > 1)
+        .map(|(b, t)| {
+            let r = b
+                .shapes
+                .iter()
+                .map(|(s, iso)| match s {
+                    fate_sim::Shape::Cuboid(h) => {
+                        // Thin slabs (the forecourt) are driven over.
+                        if h.y < 0.2 {
+                            0.0
+                        } else {
+                            Vec3::new(iso.pos.x.abs() + h.x, 0.0, iso.pos.z.abs() + h.z).length()
+                        }
+                    }
+                    _ => 1.0,
+                })
+                .fold(0.0f32, f32::max);
+            Obstacle { at: t.pos, r }
+        })
+        .filter(|o| o.r > 0.0)
+        .collect()
+}
 
 /// What the HUD shows for the mission this frame.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -1965,7 +2138,12 @@ pub fn hud(world: &World, alpha: f32) -> Option<MissionHud> {
     }
     h.objective = Some(line);
     h.hint = hint;
-    h.waypoint = waypoint;
+    // Round the first building in the way (playtest finding 15: from the
+    // road checkpoint the ford is straight through the gas station).
+    h.waypoint = match (waypoint, player) {
+        (Some(w), Some(p)) => Some(around(p, w, &obstacles(world))),
+        (w, _) => w,
+    };
     Some(h)
 }
 

@@ -28,6 +28,7 @@ Some rows work differently from a plain press:
 
 - **Hold actions.** Possess and Interact/scavenge must be held for `hold_time`. The prompt's ring fills while you hold.
 - **Tap or hold.** `North` (Y) does two jobs: a tap shorter than `hold_time` cycles the weapon, and a hold possesses.
+- **Machine verbs.** In a possessed machine or the mobile crane, the weapon keys work its verbs. Primary and Special weapon (1 and 2) lift and lower the forks or raise and lower the crane's boom. Heavy weapon (3) and Machine verb 4 (4) slew the crane left and right. In the crane, a press of Interact (E) picks up the item under the magnet and a hold drops it (see [Mobile crane](../specs/crane.md)).
 - **Brake and reverse.** Brake becomes reverse below 0.8 m/s forward. S or LT both slow you down and back you up.
 - **Look.** The mouse turns the camera only while the cursor is captured (in play, with no menu open). On the web, click the canvas once to capture it.
 

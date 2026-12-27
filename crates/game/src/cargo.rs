@@ -457,6 +457,53 @@ fn release_item(
         .insert(SimBody(body));
 }
 
+/// Takes a live item out of whatever vehicle carries it (FATE-125: the
+/// crane's magnet lifts cargo back out of a bed): it leaves the manifest
+/// and is a plain loose body again, where it was, with no straps. Returns
+/// its body and prefab id, or `None` if `entity` is not live cargo.
+pub fn take_item(world: &mut World, entity: Entity) -> Option<(BodyHandle, String)> {
+    let content = world.get_resource::<CargoContent>()?.clone();
+    let taken = world.resource_scope(|world, mut vs: Mut<Vehicles>| {
+        let mut p = world.resource_mut::<Physics>();
+        for v in vs.0.iter_mut() {
+            let bed = v.cargo.as_ref().map(|c| v.assembly.parts[c.part].body);
+            let (Some(cargo), Some(bed)) = (v.cargo.as_mut(), bed) else {
+                continue;
+            };
+            let Some(k) = cargo.items.iter().position(|i| i.entity == entity) else {
+                continue;
+            };
+            let item = cargo.items.remove(k);
+            let id = cargo.manifest.entries.remove(k).item_id;
+            let def = content.lib.get(&id)?;
+            let body = match item.body {
+                Some(b) => {
+                    for j in item.straps {
+                        if p.world.joint_exists(j) {
+                            p.world.remove_joint(j);
+                        }
+                    }
+                    b
+                }
+                None => {
+                    p.world.remove_collider(item.collider);
+                    cargo.welded_mass = (cargo.welded_mass - item.mass).max(0.0);
+                    p.world
+                        .set_body_mass(bed, cargo.part_mass + cargo.welded_mass);
+                    add_item_body(&mut p.world, &content.rules, def, bed, item.local).0
+                }
+            };
+            return Some((body, id));
+        }
+        None
+    })?;
+    world
+        .entity_mut(entity)
+        .remove::<(CargoFollow, CargoItem)>()
+        .insert(SimBody(taken.0));
+    Some(taken)
+}
+
 /// The lowest free spot for `def` in the load volume, in the cargo part's
 /// frame: the item is swept down from above at points on a grid, and the
 /// one that comes to rest lowest wins (so items fill the floor, then stack).

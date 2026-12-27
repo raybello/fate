@@ -360,6 +360,14 @@ impl GameUi {
         if held(Action::Weapon2) {
             f.buttons |= fate_game::possess::BUTTON_VERB_B;
         }
+        // The crane (FATE-125): 1 and 2 raise and lower the boom (verbs A and
+        // B), 3 and 4 slew it left and right.
+        if held(Action::Weapon3) {
+            f.buttons |= fate_game::crane::BUTTON_VERB_C;
+        }
+        if held(Action::Verb4) {
+            f.buttons |= fate_game::crane::BUTTON_VERB_D;
+        }
         Some(f)
     }
 
@@ -399,6 +407,7 @@ impl GameUi {
                     progress: held,
                     cooldown,
                     cooldown_frac,
+                    press: false,
                 });
             }
         }

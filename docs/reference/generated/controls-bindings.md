@@ -14,6 +14,7 @@
 | Primary weapon | `1` | – |
 | Special weapon | `2` | – |
 | Heavy weapon | `3` | – |
+| Machine verb 4 | `4` | – |
 | Next weapon | `Wheel Down` | `North` |
 | Previous weapon | `Wheel Up` | – |
 | Fire | `Mouse Left` | `DPadUp` |

@@ -136,6 +136,9 @@ pub struct Prompt {
     /// Cooldown left as a fraction of the whole (1 just used, 0 ready): the
     /// key ring drains with it.
     pub cooldown_frac: f32,
+    /// A press, not a hold: the verb shows without "Hold" (the crane's
+    /// magnet, FATE-125).
+    pub press: bool,
 }
 
 /// Everything the HUD shows this frame.
@@ -953,6 +956,8 @@ fn prompt(p: &Painter, t: &Theme, pr: &Prompt, screen: Rect) {
     );
     let verb = if pr.cooldown > 0.0 {
         format!("{} in {:.0} s", pr.verb, pr.cooldown)
+    } else if pr.press {
+        format!("Press  {}", pr.verb)
     } else {
         format!("Hold  {}", pr.verb)
     };
@@ -1162,6 +1167,7 @@ pub fn demo_state(t: f32) -> HudState {
             progress: 0.6,
             cooldown: 0.0,
             cooldown_frac: 0.0,
+            press: false,
         }),
         scavenge: None,
     }

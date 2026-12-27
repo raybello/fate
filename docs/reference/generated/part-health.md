@@ -68,6 +68,9 @@
 | `cab_truck.panel_door_r` | Panel | 110 | 1,300 | 66,500 | scrap_steel 28.0 kg, glass 3.3 kg, polymer 1.6 kg |
 | `cab_truck.panel_hood` | Panel | 110 | 1,300 | 66,500 | scrap_steel 28.0 kg, glass 3.3 kg, polymer 1.6 kg |
 | `chip.core` | CoreChip | 12 | 500 | 26,500 | copper_wire 1.8 kg, polymer 1.8 kg |
+| `crane_k51.boom` | Utility | 450 | 8,000 | 401,500 | scrap_steel 121.5 kg, polymer 13.5 kg |
+| `crane_k51.hook` | Utility | 250 | 6,000 | 301,500 | scrap_steel 67.5 kg, polymer 7.5 kg |
+| `crane_k51.turntable` | Utility | 1,800 | 12,000 | 601,500 | scrap_steel 486.0 kg, polymer 54.0 kg |
 | `diff.locking` | Differential | 40 | 900 | 46,500 | scrap_steel 12.0 kg |
 | `diff.lsd` | Differential | 38 | 900 | 46,500 | scrap_steel 11.4 kg |
 | `diff.open` | Differential | 35 | 900 | 46,500 | scrap_steel 10.5 kg |
@@ -90,6 +93,7 @@
 | `frame.bus_chassis` | Frame | 5,000 | 20,000 | 1,001,500 | scrap_steel 1500.0 kg |
 | `frame.cab_truck` | Frame | 4,368 | 17,333 | 868,167 | scrap_steel 1310.4 kg |
 | `frame.city_bus` | Frame | 9,164 | 32,000 | 1,601,500 | scrap_steel 2749.2 kg |
+| `frame.crane_k51` | Frame | 6,200 | 20,000 | 1,001,500 | scrap_steel 1860.0 kg |
 | `frame.ladder_pickup` | Frame | 672 | 4,000 | 201,500 | scrap_steel 201.6 kg |
 | `frame.locomotive` | Frame | 70,000 | 200,000 | 10,001,500 | scrap_steel 21000.0 kg |
 | `frame.panel_van` | Frame | 1,460 | 6,400 | 321,500 | scrap_steel 438.0 kg |
@@ -165,6 +169,8 @@
 | `tire.cab_truck_r` | Tire | 140 | 2,600 | 131,500 | rubber 29.4 kg, scrap_steel 12.6 kg |
 | `tire.city_bus_f` | Tire | 110 | 4,800 | 241,500 | rubber 23.1 kg, scrap_steel 9.9 kg |
 | `tire.city_bus_r` | Tire | 220 | 4,800 | 241,500 | rubber 46.2 kg, scrap_steel 19.8 kg |
+| `tire.crane_k51_f` | Tire | 70 | 2,600 | 131,500 | rubber 14.7 kg, scrap_steel 6.3 kg |
+| `tire.crane_k51_r` | Tire | 140 | 2,600 | 131,500 | rubber 29.4 kg, scrap_steel 12.6 kg |
 | `tire.mud` | Tire | 26 | 600 | 31,500 | rubber 5.5 kg, scrap_steel 2.3 kg |
 | `tire.panel_van_f` | Tire | 22 | 960 | 49,500 | rubber 4.6 kg, scrap_steel 2.0 kg |
 | `tire.panel_van_r` | Tire | 22 | 960 | 49,500 | rubber 4.6 kg, scrap_steel 2.0 kg |

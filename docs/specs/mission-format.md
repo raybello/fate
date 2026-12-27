@@ -10,7 +10,7 @@ the fixed step, so a mission replays exactly and its golden replay
 ??? warning "Differences from Plane (FATE-37 and spec 06b §17)"
     - **Beat order.** It follows 06b §17: drive, scavenge, fit tyres, reach the
       site, the seed cutscene, then the Possession tutorial. A short
-      **Deliver** leg at the site (crate to the camp pad) follows the forklift,
+      **Deliver** leg at the site (crate to the camp pad) follows the crane,
       so the cargo physics (FATE-32) still matters (agreed with Tiny).
     - **Two extra objective types.** `Craft(recipe)` crafts with the field
       toolkit, and `Load(tag)` gets a tagged crate into the bed. The tyres come
@@ -19,7 +19,8 @@ the fixed step, so a mission replays exactly and its golden replay
       worn Common street tyres (45 % health).
     - **Three extra event types.** `FieldToolkit(on)` allows part swaps away
       from a workbench. `Audio(cue)` is a hook for FATE-39 (audio). `Spawn` also
-      places the forklift, a crate on its forks and the camp workbench.
+      places a parked vehicle (the crane), the forklift, a crate (optionally on
+      the forklift's forks) and the camp workbench.
     - **Positions are areas,** named circles placed off anchors from world
       generation (spawn, gas station, ford, settlement) in the road frame. The
       layout then follows the road for any seed.
@@ -43,15 +44,29 @@ the fixed step, so a mission replays exactly and its golden replay
       flash, `SparkWake` is astral-convergence, and `GroundFog` is ground-fog.
       The fog is placed in the world at the spawn, not attached, so it stays
       in the town after the intro.
+    - **The crane replaces the forklift in Mission 1** (owner, FATE-125). The
+      crane is a vehicle the alien climbs into, so `Possess` also takes a spawn
+      tag, and while the alien drives the crane the mission's truck is still
+      the player's vehicle: `ReachArea`, `Load` and `Deliver` check the truck,
+      and the wreck and stuck rules skip the crane. See
+      [Mobile crane](crane.md).
     - **The forklift is a tool** (owner, playtest QA). It has no control
       limit and no cooldown, unlike FATE-36's 20 s and 30 s. A crate resting
       on its forks moves with them, and holding E in the forklift puts a
-      fallen crate back on the forks (a mission action, `reload`).
+      fallen crate back on the forks (a mission action, `reload`). Mission 1
+      no longer uses it.
+    - **The HUD waypoint goes round buildings** (playtest finding 15). It
+      points at a spot beside the first prefab between the truck and the
+      target, like the autopilot does, so the road checkpoint no longer points
+      through the gas station.
+    - **Each scene saves to its own slot** (playtest finding 16). Missions keep
+      `slot0`; other scenes with an inventory use `scene.<id>`, so a test scene
+      no longer overwrites or loads the mission's save.
     - **Menus pause the scene in play mode**, so the intro waits behind the
       title menu.
     - **`cutscene-preview` scrubs the camera and subtitles over a frozen
       scene.** Effects fire only when the scene plays, in the mission itself.
-    - **Completion time.** The autopilot finishes in 3 min 16 s. A person
+    - **Completion time.** The autopilot finishes in 3 min 26 s. A person
       exploring, scavenging more and driving at their own pace takes longer;
       the 15–20 minute target is for the owner's playtest to judge.
 
@@ -107,14 +122,14 @@ Several beats may pass on one tick.
 
 | Kind | Met when |
 | --- | --- |
-| `ReachArea(area)` | the player's vehicle (not a machine) is inside the area |
+| `ReachArea(area)` | the player's truck (not a machine or the crane) is inside the area |
 | `DriveDistance(m)` | the vehicle has moved `m` metres horizontally since the objective started (jumps over 2 m in a tick, from an origin shift or a respawn, do not count) |
 | `Scavenge(n)` | `n` scavenges have finished since the objective started |
 | `Craft(recipe)` | the recipe's output is in the inventory (or already fitted on all four wheels); while materials are short the HUD says what is missing and points at the nearest node that drops it |
 | `EquipPart(part, n)` | `n` of the part are mounted on the player's vehicle |
-| `Possess(possessable)` | the alien inhabits a machine of that kind |
+| `Possess(id)` | the alien inhabits a machine of that possessable kind, or the vehicle spawned with that tag (the crane) |
 | `Load(tag)` | the tagged loose crate has rested inside the bed's cargo volume for `load_settle_s`, moving slower than `load_rest_mps` relative to the bed; it then becomes a cargo item at the same pose (FATE-32) |
-| `Deliver(tag, area)` | the tagged item is in the bed's manifest, the player drives their own vehicle, and it is in the area at most `deliver_max_mps` |
+| `Deliver(tag, area)` | the tagged item is in the bed's manifest, the player drives their own truck, and it is in the area at most `deliver_max_mps`; an item lifted back out of the bed by the crane loads again once it rests in the bed (the `Load` rule) |
 
 Each objective has the HUD's `text` and an optional contextual `hint`.
 
@@ -123,7 +138,7 @@ Each objective has the HUD's `text` and an optional contextual `hint`.
 | Event | Does |
 | --- | --- |
 | `Cutscene(id)` | plays `data/cutscenes/<id>.ron`; the beat waits |
-| `Spawn((what, at, tag))` | spawns a `Prefab(id)`, the `Forklift`, a `Crate((item, on_forks))` or the `Workbench` at an area's centre, on the voxel surface, facing its way |
+| `Spawn((what, at, tag))` | spawns a `Prefab(id)`, a parked, possessable `Vehicle(id)`, the `Forklift`, a `Crate((item, on_forks))` or the `Workbench` at an area's centre, on the voxel surface, facing its way |
 | `Subtitle((text, secs))` | shows a line |
 | `Waypoint(Some(area))` / `Waypoint(None)` | points the HUD waypoint, or clears it (objectives that name an area point at it themselves) |
 | `Unlock(flag)` | sets a profile flag (`camp`, `workbench`, `possession`, `m1_complete`) |
