@@ -90,11 +90,9 @@ them before the playtest.
   - 11 (W while rolling backwards speeds the truck up in reverse);
   - 15 (the waypoint from the road checkpoint points through the gas station);
   - 16 (scenes share IndexedDB slot 0).
-- **Launch pull (FATE-104):** the cause is found (an off-centre mass on the
-  art pickup and drag applied off the centreline). The fix waits on FATE-113's
-  tyre springs; see the
-  [physics benchmark known issue](../specs/physics-benchmark.md#known-issue-launch-yaw-asymmetry-fate-25).
-  The shipping pickup drives straight within the limit thanks to its trim.
+- **Launch pull (FATE-104):** fixed. An off-centre mass on the art pickup
+  and drag applied off the centreline made it pull left; see the
+  [physics benchmark](../specs/physics-benchmark.md#launch-yaw-asymmetry-fate-25-fixed-in-fate-104).
 - **A one-off frame of about 1 s** a few seconds into Mission 1 on the web:
   the first use of its scene effects builds their GPU resources. It is with
   the render worker; see

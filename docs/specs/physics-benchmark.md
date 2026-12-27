@@ -538,13 +538,60 @@ cargo bench -p fate-sim --features jolt --bench vehicles30
 `bench-results/` is gitignored. The JSON reports belong to CI artefacts once the
 bench job exists (FATE-9 and FATE-20).
 
-## Known issue: launch yaw asymmetry (FATE-25)
+## Launch yaw asymmetry (FATE-25, fixed in FATE-104)
 
-Under full-throttle launch, the art pickup carries about 12 N more lateral
-tyre force on one side, with zero steering. This yaws it about 0.3° and
-drifts it 2.7 m over 500 m. The cause is not the tyre model or the vehicle
-geometry: it is very likely the order in which the solver processes the
-left and right joint chains.
+!!! success "Fixed in FATE-104"
+    **It was not the solver's ordering:** swapping the left and right corner
+    blocks in the vehicle file flips the order in which bodies and joints are
+    created and solved, but the drift keeps its sign. There were two physical
+    causes, both ours.
+
+    1. **Mass.** The art pickup had no `frame_com`, so its frame's mass sat
+       at the frame hulls' centroid, and the whole pickup sat 6.5 mm left of
+       the wheel centreline. On the tyre springs (FATE-113) the left wheels
+       carried 52 N more at the front and 38 N more at the rear. The
+       load-sensitive tyres turn that, with the toe-in, into a net side
+       force. `frame_com` now moves the frame's centre of mass 12.8 mm right,
+       in x only (height and length unchanged): the imbalance drops to 6.5 N
+       and 5.2 N.
+    2. **Drag point.** `step_drivetrain` applied drag at the frame body's
+       origin, which on the art pickup sits 8.1 mm left of the centreline.
+       That makes a yaw moment proportional to drag, which is why the drift
+       "scaled with drive force". Drag now acts on the centreline: at the
+       frame origin, minus its offset `pose_vs.x` across the vehicle.
+
+    The yaw moment from the old drag point, with drag $D$ at speed $v$,
+    lateral offset $e$, frontal area $C_dA$ and rolling coefficient $C_{rr}$:
+
+    $$
+    M = e\,D = e\left(\tfrac12 \rho\, C_dA\, v^2 + C_{rr}\, m g\right)
+    $$
+
+    Worked example, the art pickup at 90 km/h ($v = 25$ m/s, $\rho = 1.2$,
+    $C_dA = 1.45$ m², $C_{rr} = 0.015$, $m = 1{,}503$ kg, $e = 8.1$ mm):
+    $D = 543.8 + 221.2 = 765$ N, so $M = 0.0081 \times 765 \approx 6.2$ N·m,
+    the same yaw moment as a 4 N side force on a tyre 1.5 m from the centre
+    of mass, held for the whole drive.
+
+    On the repro below (no caster, firm steering hold, trim 0), on the
+    FATE-113 tyre springs:
+
+    | | Net side force (25 s) | Drift over 500 m | Rest load, left minus right (front / rear) |
+    | --- | --- | --- | --- |
+    | Before | −24.6 N | −3.57 m | +51.6 N / +38.4 N |
+    | **FATE-104** | **−1.7 N** | **−0.35 m** | **+6.5 N / +5.2 N** |
+
+    ![Net tyre side force and sideways drift over a 25 s full-throttle launch, before and after FATE-104](../assets/img/fate-104/launch-trace.svg)
+
+    The fleet trims were re-solved with `examples/vehicle_trim.rs`: the
+    ambulance (was 0.00054 rad, over-correcting once drag acts on the
+    centreline) and the city bus (was 0.00009) now drive straight with trim
+    0; the police sedan's trim is −0.00002 rad (was −0.00003). The art
+    pickup's trim is 0 (was −0.00015).
+
+The original finding: under full-throttle launch, the art pickup carries
+about 12 N more lateral tyre force on one side, with zero steering. This
+yaws it about 0.3° and drifts it 2.7 m over 500 m.
 
 Evidence (`test.pickup.straight`, M1 Pro, deterministic):
 

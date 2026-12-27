@@ -43,7 +43,7 @@
 | Caster trail, centred hold torque | 0.119 m, 170 N·m |
 | Ackermann, bump steer, steering damper | 100%, 0.02 rad/m, 230 N·m·s/rad |
 | Brake / handbrake torque per wheel | 1880 / 3010 N·m |
-| Steering trim (FATE-109) | -0.00003 rad (-0.0017°) |
+| Steering trim (FATE-109) | -0.00002 rad (-0.0011°) |
 | Toe-in, camber: front / rear | 0.1°, -0.5° / 0.15°, 0° |
 | Caster, kingpin inclination | 8°, 6° |
 | Damper front: bump low / high, rebound low / high, knee | 3910 / 1900, 6150 / 3360 N·s/m, 0.15 m/s |
