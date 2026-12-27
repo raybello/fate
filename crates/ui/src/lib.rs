@@ -5,12 +5,14 @@
 //! - [`input`]: keyboard, mouse and gamepad events in, action states out.
 //! - [`theme`]: palette, type and panel helpers from `data/ui_theme.ron`.
 //! - [`hud`]: the driving and combat HUD, from a plain [`hud::HudState`].
+//! - [`cinema`]: cutscene letterbox, subtitles and the skip hint (FATE-37).
 //! - [`menu`]: title, pause, settings, inventory, workbench, garage and
 //!   credits, navigable by mouse, keyboard or gamepad; emits [`menu::UiEvent`]s.
 //!
 //! The crate depends only on `fate-core`: the client fills the HUD state from
 //! the game and turns action states into the replayable `InputFrame`.
 
+pub mod cinema;
 pub mod feedback;
 pub mod garage;
 pub mod hud;

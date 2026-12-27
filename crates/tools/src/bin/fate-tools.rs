@@ -6,6 +6,8 @@
 //! fate-tools credits-check [--root <repo>]
 //! fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]
 //! fate-tools vfx-capture <id>... | --all   (needs a GPU; runs fate-client-native)
+//! fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]   (FATE-37)
+//! fate-tools mission-capture [--out <dir>]   (FATE-37; Mission 1 GIFs and stills)
 //! fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file.wasm>]
 //!            [--docs-build-s <s>] [--baseline <perf-result.json>] [--out <perf-result.json>]
 //! ```
@@ -16,7 +18,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -36,6 +38,8 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("asset-check") => return asset_check_cmd(it.collect()),
         Some("credits-check") => return credits_check_cmd(it.collect()),
         Some("vfx-capture") => return vfx_capture(it.collect()),
+        Some("cutscene-preview") => return cutscene_preview(it.collect()),
+        Some("mission-capture") => return mission_capture(it.collect()),
         Some("icon-import") => return icon_import(it.collect()),
         Some("--version") => {
             println!("{}", fate_tools::version());
@@ -382,23 +386,7 @@ fn vfx_capture(args: Vec<String>) -> Result<ExitCode> {
     } else {
         args
     };
-    let exe = std::env::current_exe()?;
-    let dir = exe.parent().context("no binary dir")?;
-    let client = dir.join(format!(
-        "fate-client-native{}",
-        std::env::consts::EXE_SUFFIX
-    ));
-    let release = dir.ends_with("release");
-    let mut build = std::process::Command::new(env!("CARGO"));
-    build
-        .current_dir(&root)
-        .args(["build", "-p", "fate-client-native"]);
-    if release {
-        build.arg("--release");
-    }
-    if !build.status()?.success() {
-        bail!("building fate-client-native failed");
-    }
+    let client = native_client(&root)?;
     let out = root.join(vfx_gen::ASSETS);
     for id in &ids {
         let p = presets
@@ -424,4 +412,106 @@ fn vfx_capture(args: Vec<String>) -> Result<ExitCode> {
         ids.len()
     );
     Ok(ExitCode::SUCCESS)
+}
+
+/// Builds `fate-client-native` in this binary's profile and returns its path.
+fn native_client(root: &std::path::Path) -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let dir = exe.parent().context("no binary dir")?;
+    let client = dir.join(format!(
+        "fate-client-native{}",
+        std::env::consts::EXE_SUFFIX
+    ));
+    let release = dir.ends_with("release");
+    let mut build = std::process::Command::new(env!("CARGO"));
+    build
+        .current_dir(root)
+        .args(["build", "-p", "fate-client-native"]);
+    if release {
+        build.arg("--release");
+    }
+    if !build.status()?.success() {
+        bail!("building fate-client-native failed");
+    }
+    Ok(client)
+}
+
+/// `cutscene-preview <id> [--at <s>] [--screenshot <png>]` (FATE-37): opens
+/// Mission 1 in the native client at the beat that plays timeline `id`,
+/// frozen, with the timeline scrubbed: Left / Right step half a second,
+/// Space plays and pauses, Home restarts. With `--screenshot`, renders the
+/// moment `--at` and exits.
+fn cutscene_preview(args: Vec<String>) -> Result<ExitCode> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut it = args.into_iter();
+    let id = it.next().context(USAGE)?;
+    let t = fate_game::cutscene::get(&id).with_context(|| {
+        let known: Vec<&str> = fate_game::cutscene::library()
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect();
+        format!("no data/cutscenes/{id}.ron; known: {}", known.join(", "))
+    })?;
+    let mut at = 0.0f32;
+    let mut shot: Option<PathBuf> = None;
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--at" => at = it.next().context("--at needs seconds")?.parse()?,
+            "--screenshot" => shot = Some(it.next().context("--screenshot needs a file")?.into()),
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    println!(
+        "cutscene-preview {id}: {:.1} s, {} camera keys, {} events, {} subtitles",
+        t.duration_s,
+        t.cameras.len(),
+        t.events.len(),
+        t.subtitles.len()
+    );
+    let client = native_client(&root)?;
+    let mut cmd = std::process::Command::new(&client);
+    cmd.current_dir(&root).args([
+        "--scene",
+        "m1.first_host",
+        "--cutscene",
+        &id,
+        "--cutscene-at",
+        &at.to_string(),
+    ]);
+    if let Some(p) = &shot {
+        // Time for the terrain around the anchor to mesh.
+        cmd.arg("--screenshot").arg(p).args(["--frames", "120"]);
+    }
+    Ok(if cmd.status()?.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// `mission-capture [--out <dir>]` (FATE-37): the Mission 1 cutscene and
+/// playthrough GIFs and the beat stills, headless (default
+/// `docs/assets/missions`).
+fn mission_capture(args: Vec<String>) -> Result<ExitCode> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut out = root.join("docs/assets/missions");
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => out = it.next().context("--out needs a folder")?.into(),
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    let client = native_client(&root)?;
+    let ok = std::process::Command::new(&client)
+        .current_dir(&root)
+        .arg("--mission-capture")
+        .arg(&out)
+        .status()?
+        .success();
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }

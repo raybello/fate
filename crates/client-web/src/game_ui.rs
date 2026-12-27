@@ -345,6 +345,10 @@ impl GameUi {
         if held(Action::Possess) {
             f.buttons |= fate_game::possess::BUTTON_POSSESS;
         }
+        // Interact (hold): scavenge, mission actions, skip a cutscene.
+        if held(Action::Interact) {
+            f.buttons |= fate_game::scavenge::BUTTON_INTERACT;
+        }
         if held(Action::Weapon1) {
             f.buttons |= fate_game::possess::BUTTON_VERB_A;
         }
@@ -452,8 +456,15 @@ impl GameUi {
         }
         let actions = self.input.actions().clone();
         let ctx = self.ctx.clone();
-        let show_hud = self.show_hud && self.playing();
+        // A cutscene hides the HUD behind its letterbox (FATE-37).
+        let mut cinema = demo.cinema.clone();
+        cinema.skip_button = if self.input.using_pad { "X" } else { "E" }.into();
+        let show_hud = self.show_hud && self.playing() && cinema.letterbox < 0.05;
+        let show_cinema = self.show_hud && self.playing();
         let mut out = ctx.run_pass(raw, |ctx| {
+            if show_cinema {
+                fate_ui::cinema::draw(ctx, &cinema, &self.theme);
+            }
             if let Some(note) = &self.feedback {
                 fate_ui::feedback::draw_note(ctx, &self.theme, note, self.time);
             }

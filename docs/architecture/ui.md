@@ -116,6 +116,21 @@ The live values come from `Demo::hud`:
 
 **Cost.** Measured natively with `--stats` (1600 × 900, the full demo HUD), `begin` plus `end` take **0.17 ms median and 0.47 ms p95** of CPU per frame. The full controls menu takes 0.18 and 0.58 ms. The budget is 1 ms.
 
+## Cutscene layer (FATE-37)
+
+`cinema::draw(ctx, &CinemaState, &Theme)` paints over the scene on a
+foreground layer: letterbox bars (11 % of the height each, eased in and out
+by `cinema::ease_bars`), the subtitle line above the bottom bar, and a
+**HOLD E SKIP** ring that fills while Interact is held. Outside cutscenes it
+shows mission subtitles on the lower third and the contextual tutorial hint
+above the interaction prompt. `GameUi` hides the HUD while the bars are in.
+The client fills `CinemaState` from `mission::hud`; see
+[Mission and cutscene format](../specs/mission-format.md).
+
+The HUD's objective line, waypoint, radar blip and prompt come from the
+mission too: **Craft** and **Fit** prompts while the mission offers them,
+the scavenge progress bar, and the Possession slot, lit once it is learned.
+
 ## Menus
 
 `MenuState` is a stack of screens: title, pause, settings (graphics, audio, controls), workbench and credits. The pause menu's Inventory and Garage rows open the [inventory and garage screen](#inventory-and-garage-screen).

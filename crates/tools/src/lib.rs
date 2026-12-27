@@ -13,6 +13,7 @@ pub mod credits_check;
 pub mod docs_gen;
 pub mod icons;
 pub mod items_gen;
+pub mod mission_gen;
 pub mod parts_gen;
 pub mod perf;
 pub mod render_gen;

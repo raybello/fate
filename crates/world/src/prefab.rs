@@ -60,6 +60,18 @@ pub const PREFAB_FILES: &[(&str, &str)] = &[
         "wreck_car.ron",
         include_str!("../../../data/prefabs/wreck_car.ron"),
     ),
+    (
+        "crystal_seed.ron",
+        include_str!("../../../data/prefabs/crystal_seed.ron"),
+    ),
+    (
+        "camp_tent.ron",
+        include_str!("../../../data/prefabs/camp_tent.ron"),
+    ),
+    (
+        "workbench.ron",
+        include_str!("../../../data/prefabs/workbench.ron"),
+    ),
 ];
 
 /// Parses and validates one prefab file.

@@ -13,7 +13,8 @@ use fate_core::{
     interp,
 };
 use fate_game::items::Inventory;
-use fate_game::physics::BodyShapes;
+use fate_game::mission;
+use fate_game::physics::{BodyShapes, Tint};
 use fate_game::save::{SLOT0, SaveFile, SaveStore};
 use fate_game::scavenge::ScavengeStats;
 use fate_game::scenarios;
@@ -68,6 +69,8 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
     let mut plans = Vec::new();
     if let Some(vs) = app.world.get_resource::<Vehicles>() {
         for v in &vs.0 {
+            // Already drawn as a group (a garage swap or respawn makes a new
+            // vehicle entity, which needs its own).
             if app.world.get::<VehicleGroup>(v.entity).is_some() {
                 continue;
             }
@@ -197,6 +200,28 @@ pub struct Demo {
     art_groups: Vec<(Entity, PartGroupId)>,
     /// The audio mixer the platform's output pulls from (FATE-39).
     audio: Option<std::sync::Arc<std::sync::Mutex<fate_audio::Mixer>>>,
+    /// Materials for [`Tint`] colours, by colour.
+    tints: std::collections::BTreeMap<[u8; 3], MaterialId>,
+    /// `fate-tools cutscene-preview`: a timeline scrubbed over the frozen
+    /// scene (FATE-37).
+    pub preview: Option<CutscenePreview>,
+    /// Letterbox bars, 0..1, eased in and out around cutscenes.
+    letterbox: f32,
+    /// The cutscene layer for the UI, updated every frame (FATE-37).
+    pub cinema: fate_ui::cinema::CinemaState,
+}
+
+/// A cutscene scrubbed by hand: the scene does not step, the camera and
+/// subtitles follow the scrub time.
+pub struct CutscenePreview {
+    /// The timeline.
+    pub timeline: &'static fate_game::cutscene::Timeline,
+    /// Its anchor area.
+    pub frame: fate_game::cutscene::AreaFrame,
+    /// Scrub time, s.
+    pub t: f32,
+    /// Advancing in real time.
+    pub playing: bool,
 }
 
 /// A save store attached to a scene's inventory.
@@ -204,6 +229,8 @@ struct SaveLink {
     store: Box<dyn SaveStore>,
     /// `ScavengeStats::generation` at the last save.
     saved_gen: u64,
+    /// The mission checkpoint at the last save (FATE-37).
+    saved_checkpoint: Option<(usize, String)>,
     /// Seconds since the last save.
     since_s: f64,
 }
@@ -296,6 +323,10 @@ impl Demo {
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
+                tints: Default::default(),
+                preview: None,
+                letterbox: 0.0,
+                cinema: Default::default(),
             });
         }
         if let Some(fx) = id.strip_prefix("vfx.") {
@@ -331,6 +362,10 @@ impl Demo {
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
+                tints: Default::default(),
+                preview: None,
+                letterbox: 0.0,
+                cinema: Default::default(),
             });
         }
         let scenario = scenarios::make(id).ok_or_else(|| {
@@ -377,18 +412,26 @@ impl Demo {
             })
             .collect();
 
-        let mut q = app.world.query::<(Entity, &BodyShapes)>();
-        let bodies: Vec<(Entity, BodyShapes)> =
-            q.iter(&app.world).map(|(e, b)| (e, b.clone())).collect();
+        let mut q = app.world.query::<(Entity, &BodyShapes, Option<&Tint>)>();
+        let bodies: Vec<(Entity, BodyShapes, Option<Tint>)> = q
+            .iter(&app.world)
+            .map(|(e, b, t)| (e, b.clone(), t.cloned()))
+            .collect();
         let mut focus = None;
         let mut painted = 0usize;
-        for (e, b) in bodies {
+        let mut tints = std::collections::BTreeMap::new();
+        for (e, b, tint) in bodies {
             let mut parts = Vec::new();
-            for (shape, iso) in &b.shapes {
+            for (k, (shape, iso)) in b.shapes.iter().enumerate() {
                 let Some(mesh) = MeshData::from_shape(shape) else {
                     continue;
                 };
+                let tinted = tint
+                    .as_ref()
+                    .and_then(|t| t.0.get(k).or(t.0.last()).copied())
+                    .map(|c| tint_material(r, &mut tints, c));
                 let mat = match (b.kind, shape) {
+                    _ if tinted.is_some() => tinted.unwrap_or(ground),
                     (BodyKind::Fixed, _) => ground,
                     (_, Shape::Cylinder { .. }) => rubber,
                     _ => {
@@ -413,7 +456,9 @@ impl Demo {
             || id.starts_with("fleet.")
             || id == "test.dig.drive"
             || id == "test.scavenge"
-            || id.starts_with("test.possess");
+            || id.starts_with("test.possess")
+            || id.starts_with("m1.")
+            || id == "test.m1.autoplay";
         let game_terrain = terrain_view::GameTerrainView::new(r, &mut app);
         let late_material = Some(r.upload_material(&MaterialDesc {
             roughness: 0.95,
@@ -477,6 +522,10 @@ impl Demo {
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
+            tints,
+            preview: None,
+            letterbox: 0.0,
+            cinema: Default::default(),
         })
     }
 
@@ -551,6 +600,10 @@ impl Demo {
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
+            tints: Default::default(),
+            preview: None,
+            letterbox: 0.0,
+            cinema: Default::default(),
         })
     }
 
@@ -912,6 +965,7 @@ impl Demo {
             h.parts = parts;
             h.integrity = if max > 0.0 { sum / max } else { 1.0 };
         }
+        self.mission_hud(&mut h);
         h
     }
 
@@ -1021,6 +1075,137 @@ impl Demo {
         }
     }
 
+    /// Mission 1 on the HUD (FATE-37): the objective line, the waypoint,
+    /// the craft and fit prompts, scavenge progress and the Possession
+    /// slot until it is learned. Scenes without a mission keep the demo
+    /// line.
+    fn mission_hud(&self, h: &mut fate_ui::hud::HudState) {
+        let w = &self.app.world;
+        if let Some(st) = w.get_resource::<fate_game::scavenge::ScavengeState>()
+            && st.target.is_some()
+            && st.held_ticks > 0
+        {
+            let need = fate_game::items::ScavengeRules::builtin()
+                .hold_ticks()
+                .max(1);
+            h.scavenge = Some((st.held_ticks as f32 / need as f32).min(1.0));
+        }
+        let alpha = w.resource::<FrameTime>().alpha;
+        let Some(m) = mission::hud(w, alpha) else {
+            return;
+        };
+        h.objective = m.objective.clone().map(|o| (m.name.clone(), o));
+        if let (Some(at), Some(e)) = (m.waypoint, self.focus)
+            && let Some(t) = w.get::<Transform>(e)
+        {
+            let d = at - t.pos;
+            h.waypoint = Some((d.x.atan2(-d.z), (d.x * d.x + d.z * d.z).sqrt()));
+            h.blips.push(fate_ui::hud::Blip {
+                dx: d.x,
+                dz: d.z,
+                kind: fate_ui::hud::BlipKind::Objective,
+            });
+        }
+        if let Some((verb, progress)) = &m.action {
+            h.prompt = Some(fate_ui::hud::Prompt {
+                verb: match verb.as_str() {
+                    "craft" => "Craft".into(),
+                    "fit" => "Fit".into(),
+                    v => v.to_string(),
+                },
+                target: match verb.as_str() {
+                    "craft" => "All-terrain tyres (field toolkit)".into(),
+                    _ => "All-terrain tyres".into(),
+                },
+                button: "E".into(),
+                progress: *progress,
+                cooldown: 0.0,
+                cooldown_frac: 0.0,
+            });
+        }
+        let learned = w
+            .get_resource::<mission::MissionRun>()
+            .is_some_and(|r| r.possession_allowed());
+        h.abilities[2].charge = if learned { 1.0 } else { 0.0 };
+    }
+
+    /// The cutscene layer for this frame (FATE-37): letterbox, subtitle,
+    /// skip progress and the contextual hint.
+    fn update_cinema(&mut self, dt: f32) -> fate_ui::cinema::CinemaState {
+        use fate_ui::cinema::{CinemaState, ease_bars};
+        if let Some(p) = &self.preview {
+            self.letterbox = 1.0;
+            return CinemaState {
+                letterbox: 1.0,
+                subtitle: p.timeline.subtitle_at(p.t).map(String::from),
+                skip: None,
+                skip_button: "E".into(),
+                hint: None,
+            };
+        }
+        let alpha = self.app.world.resource::<FrameTime>().alpha;
+        let m = mission::hud(&self.app.world, alpha).unwrap_or_default();
+        self.letterbox = ease_bars(self.letterbox, m.letterbox, dt);
+        CinemaState {
+            letterbox: self.letterbox,
+            subtitle: m.subtitle,
+            skip: m.letterbox.then_some(m.skip),
+            skip_button: "E".into(),
+            hint: if m.letterbox { None } else { m.hint },
+        }
+    }
+
+    /// Starts a cutscene preview of timeline `id` (FATE-37): the mission
+    /// jumps to the beat that plays it, and the scene freezes there while
+    /// the timeline is scrubbed from `at` seconds.
+    pub fn preview_cutscene(&mut self, id: &str, at: f32) -> Result<(), String> {
+        let t = fate_game::cutscene::get(id).ok_or_else(|| format!("no cutscene {id:?}"))?;
+        let run = self
+            .app
+            .world
+            .get_resource::<mission::MissionRun>()
+            .ok_or("this scene has no mission")?
+            .clone();
+        let beat = run
+            .def
+            .beats
+            .iter()
+            .position(|b| {
+                b.events
+                    .iter()
+                    .any(|e| matches!(e, mission::EventDef::Cutscene(c) if c == id))
+            })
+            .ok_or_else(|| format!("{id} is not in {}", run.def.id))?;
+        if beat > 0 {
+            // Resume at that beat, standing in its cutscene's anchor area.
+            let mut save = mission::save_file(&self.app.world);
+            save.missions.insert(
+                run.def.id.clone(),
+                fate_game::save::MissionSave {
+                    checkpoint_beat: beat as u32,
+                    checkpoint_area: if t.anchor == "seed" {
+                        "site".into()
+                    } else {
+                        t.anchor.clone()
+                    },
+                    loadout: Vec::new(),
+                    complete: false,
+                },
+            );
+            mission::resume(&mut self.app, &save);
+            // One tick fires the beat's spawns and starts the scene.
+            self.app.step_ticks(1);
+        }
+        let frame = run.areas[&t.anchor].frame;
+        self.preview = Some(CutscenePreview {
+            timeline: t,
+            frame,
+            t: at,
+            playing: true,
+        });
+        Ok(())
+    }
+
     /// Switches between chase and orbit.
     pub fn toggle_camera(&mut self) {
         self.mode = match self.mode {
@@ -1054,11 +1239,17 @@ impl Demo {
         let loaded = store.load(SLOT0).map_err(|e| e.to_string())?;
         let found = loaded.is_some();
         if let Some(s) = loaded {
-            *self.app.world.resource_mut::<Inventory>() = s.inventory;
+            if self.app.world.contains_resource::<mission::MissionRun>() {
+                // Mission scenes resume at the saved checkpoint (FATE-37).
+                mission::resume(&mut self.app, &s);
+            } else {
+                *self.app.world.resource_mut::<Inventory>() = s.inventory;
+            }
         }
         self.save = Some(SaveLink {
             store,
             saved_gen: self.inventory_generation(),
+            saved_checkpoint: self.checkpoint(),
             since_s: 0.0,
         });
         Ok(found)
@@ -1070,13 +1261,18 @@ impl Demo {
         let Some(inv) = self.app.world.get_resource::<Inventory>().cloned() else {
             return Ok(());
         };
+        let file = if self.app.world.contains_resource::<mission::MissionRun>() {
+            mission::save_file(&self.app.world)
+        } else {
+            SaveFile::new(inv)
+        };
+        let checkpoint = self.checkpoint();
         let Some(link) = self.save.as_mut() else {
             return Ok(());
         };
-        link.store
-            .store(SLOT0, &SaveFile::new(inv))
-            .map_err(|e| e.to_string())?;
+        link.store.store(SLOT0, &file).map_err(|e| e.to_string())?;
         link.saved_gen = gen_now;
+        link.saved_checkpoint = checkpoint;
         link.since_s = 0.0;
         Ok(())
     }
@@ -1096,12 +1292,23 @@ impl Demo {
             .map_or(0, |s| s.generation)
     }
 
+    /// The mission's last checkpoint, in mission scenes.
+    fn checkpoint(&self) -> Option<(usize, String)> {
+        self.app
+            .world
+            .get_resource::<mission::MissionRun>()
+            .and_then(|r| r.checkpoint.clone())
+    }
+
     fn autosave(&mut self, dt: f64) {
         let gen_now = self.inventory_generation();
+        let checkpoint = self.checkpoint();
         let due = match self.save.as_mut() {
             Some(link) => {
                 link.since_s += dt;
-                gen_now != link.saved_gen && link.since_s >= SAVE_EVERY_S
+                // A new mission checkpoint saves at once.
+                (gen_now != link.saved_gen && link.since_s >= SAVE_EVERY_S)
+                    || checkpoint != link.saved_checkpoint
             }
             None => false,
         };
@@ -1117,9 +1324,17 @@ impl Demo {
     pub fn frame(&mut self, r: &mut Renderer, dt: f64, status: &str) -> Frame {
         self.frame_ms += (dt * 1e3 - self.frame_ms) * 0.1;
         r.update(dt as f32);
-        self.app.run_frame(dt);
+        match self.preview.as_mut() {
+            Some(p) => {
+                if p.playing {
+                    p.t = (p.t + dt as f32).min(p.timeline.duration_s);
+                }
+            }
+            None => self.app.run_frame(dt),
+        }
         self.autosave(dt);
         self.follow_host();
+        self.cinema = self.update_cinema(dt as f32);
         if let Some(s) = self.showcase.as_mut() {
             s.update(r);
         }
@@ -1149,20 +1364,25 @@ impl Demo {
             let mut q = self
                 .app
                 .world
-                .query_filtered::<(Entity, &BodyShapes), Without<Visual>>();
-            let new: Vec<(Entity, BodyShapes)> = q
+                .query_filtered::<(Entity, &BodyShapes, Option<&Tint>), Without<Visual>>();
+            let new: Vec<(Entity, BodyShapes, Option<Tint>)> = q
                 .iter(&self.app.world)
-                .map(|(e, b)| (e, b.clone()))
+                .map(|(e, b, t)| (e, b.clone(), t.cloned()))
                 .collect();
-            for (e, b) in new {
+            for (e, b, tint) in new {
                 let parts = b
                     .shapes
                     .iter()
-                    .filter_map(|(shape, iso)| {
+                    .enumerate()
+                    .filter_map(|(k, (shape, iso))| {
                         let mesh = MeshData::from_shape(shape)?;
+                        let m = tint
+                            .as_ref()
+                            .and_then(|t| t.0.get(k).or(t.0.last()).copied())
+                            .map_or(mat, |c| tint_material(r, &mut self.tints, c));
                         Some((
                             r.upload_mesh(&mesh),
-                            mat,
+                            m,
                             Mat4::from_rotation_translation(iso.rot, iso.pos),
                         ))
                     })
@@ -1203,7 +1423,7 @@ impl Demo {
             }
             _ => None,
         };
-        let cam: Camera = match (self.mode, focus) {
+        let mut cam: Camera = match (self.mode, focus) {
             _ if turntable.is_some() => turntable.expect("checked"),
             (CameraMode::Chase, Some(t)) => self.chase.update(t.pos, t.rot, dt as f32),
             (_, f) => {
@@ -1213,6 +1433,18 @@ impl Demo {
                 self.orbit.camera()
             }
         };
+        // A cutscene owns the camera (FATE-37).
+        let origin = *self.app.world.resource::<fate_core::WorldOrigin>();
+        let shot = match &self.preview {
+            Some(p) => Some(p.frame.shot_local(&origin, p.timeline.camera_at(p.t))),
+            None => mission::cutscene_shot(&self.app.world, alpha),
+        };
+        if let Some(s) = shot {
+            cam.eye = s.pos;
+            cam.target = s.look_at;
+            cam.up = fate_core::Vec3::Y;
+            cam.fov_y = s.fov_deg.to_radians();
+        }
         self.feed_audio(&cam);
 
         let mut f = r.begin_frame(&cam);
@@ -1303,4 +1535,19 @@ impl Demo {
         }
         f
     }
+}
+
+/// The material for a [`Tint`] colour, made once per colour.
+fn tint_material(
+    r: &mut Renderer,
+    cache: &mut std::collections::BTreeMap<[u8; 3], MaterialId>,
+    c: [f32; 3],
+) -> MaterialId {
+    let key = c.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    *cache.entry(key).or_insert_with(|| {
+        r.upload_material(&MaterialDesc {
+            roughness: 0.85,
+            ..MaterialDesc::solid(c)
+        })
+    })
 }

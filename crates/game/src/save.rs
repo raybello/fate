@@ -3,6 +3,8 @@
 //! web client stores the same text in IndexedDB. Phase 2 replaces this with
 //! fate-meta (FATE-43).
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 
 use crate::items::Inventory;
@@ -10,13 +12,34 @@ use crate::items::Inventory;
 /// The slot Phase 1 uses.
 pub const SLOT0: &str = "slot0";
 
-/// What a save holds.
+/// What a save holds. Version 1 files without the FATE-37 fields
+/// (`unlocks`, `missions`) still load: they default to empty.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SaveFile {
     /// Format version (1).
     pub version: u32,
     /// The inventory.
     pub inventory: Inventory,
+    /// Profile unlock flags (FATE-37): `camp`, `workbench`, `possession`,
+    /// `m1_complete`.
+    #[serde(default)]
+    pub unlocks: BTreeSet<String>,
+    /// Story mission progress by mission id (FATE-37).
+    #[serde(default)]
+    pub missions: BTreeMap<String, MissionSave>,
+}
+
+/// One mission's progress: where it resumes.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MissionSave {
+    /// The beat of the last checkpoint.
+    pub checkpoint_beat: u32,
+    /// The area the player resumes in.
+    pub checkpoint_area: String,
+    /// The player's vehicle: the part at each anchor.
+    pub loadout: Vec<(String, String)>,
+    /// Finished.
+    pub complete: bool,
 }
 
 impl SaveFile {
@@ -25,6 +48,8 @@ impl SaveFile {
         Self {
             version: 1,
             inventory,
+            unlocks: BTreeSet::new(),
+            missions: BTreeMap::new(),
         }
     }
 

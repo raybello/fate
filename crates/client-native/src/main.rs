@@ -12,6 +12,9 @@
 //! ```
 //!
 //! fate-client-native --scene smoke.pickup_art --play --menu   # drive it, from the title screen
+//! fate-client-native --scene m1.first_host --play            # Mission 1 (FATE-37)
+//! fate-client-native --scene m1.first_host --cutscene m1_seed --cutscene-at 2  # scrub a cutscene
+//! fate-client-native --mission-capture docs/assets/missions  # Mission 1 GIFs, headless
 //! fate-client-native --play --record-inputs drive.fateinputs.ron  # then: fate-sim-run --inputs drive.fateinputs.ron
 //!
 //! Input (FATE-38) goes through `fate-ui`: keyboard, mouse and gamepad
@@ -44,6 +47,7 @@ use demo::{CameraMode, Demo};
 
 mod audio_out;
 mod garage_capture;
+mod mission_capture;
 mod vfx_capture;
 
 // Package names of the internal crates this crate depends on, in
@@ -197,6 +201,18 @@ struct Args {
     /// feedback path without a person).
     #[arg(long, value_name = "FRAME", hide = true)]
     feedback_test: Option<u32>,
+    /// Scrub this cutscene timeline (`data/cutscenes/<id>.ron`) over the
+    /// frozen scene: Left / Right step half a second, Space plays and
+    /// pauses, Home restarts (FATE-37; `fate-tools cutscene-preview`).
+    #[arg(long, value_name = "ID")]
+    cutscene: Option<String>,
+    /// With `--cutscene`: start at this time, s.
+    #[arg(long, default_value_t = 0.0)]
+    cutscene_at: f32,
+    /// Capture the Mission 1 cutscene and playthrough GIFs into this folder
+    /// headless, then exit (FATE-37).
+    #[arg(long, value_name = "DIR")]
+    mission_capture: Option<PathBuf>,
     /// Print the version line and exit.
     #[arg(long)]
     print_version: bool,
@@ -322,9 +338,23 @@ impl Client {
         if let Some(s) = demo.showcase.as_mut() {
             s.flash_on = self.args.flash;
         }
+        if let Some(id) = &self.args.cutscene {
+            demo.preview_cutscene(id, self.args.cutscene_at)
+                .map_err(anyhow::Error::msg)?;
+            if self.args.screenshot.is_some() {
+                // A still of one moment.
+                if let Some(p) = demo.preview.as_mut() {
+                    p.playing = false;
+                }
+            }
+        }
         // Scenes with an inventory (test.scavenge) load and save save/slot0.ron;
         // captures never touch it.
-        if self.args.screenshot.is_none() && !self.args.stats && self.args.record.is_none() {
+        if self.args.screenshot.is_none()
+            && !self.args.stats
+            && self.args.record.is_none()
+            && self.args.cutscene.is_none()
+        {
             let dir = self.save_dir();
             match demo.attach_save(Box::new(fate_game::save::FileStore::new(dir.clone()))) {
                 Ok(true) => println!(
@@ -718,6 +748,16 @@ impl ApplicationHandler for Client {
                 {
                     s.flash_on = !s.flash_on;
                 }
+                // Cutscene preview (FATE-37): scrub the timeline.
+                if down && let Some(p) = r.demo.preview.as_mut() {
+                    match name.as_str() {
+                        "ArrowLeft" => p.t = (p.t - 0.5).max(0.0),
+                        "ArrowRight" => p.t = (p.t + 0.5).min(p.timeline.duration_s),
+                        "Space" => p.playing = !p.playing,
+                        "Home" => p.t = 0.0,
+                        _ => {}
+                    }
+                }
             }
             WindowEvent::Focused(false) => {
                 if let Some(r) = self.run.as_mut() {
@@ -922,6 +962,9 @@ fn main() -> Result<()> {
     }
     if let Some(id) = &args.vfx_capture {
         return vfx_capture::run(id, &args.out);
+    }
+    if let Some(dir) = &args.mission_capture {
+        return mission_capture::run(dir, args.seed);
     }
     tracing_subscriber::fmt()
         .with_env_filter(

@@ -365,7 +365,8 @@ pub fn start_craft(
     Ok(done)
 }
 
-fn deliver(tick: Res<Tick>, mut queue: ResMut<CraftQueue>, mut inv: ResMut<Inventory>) {
+/// Delivers finished jobs into the inventory (after the physics step).
+pub fn deliver(tick: Res<Tick>, mut queue: ResMut<CraftQueue>, mut inv: ResMut<Inventory>) {
     let t = tick.0;
     let (done, wait): (Vec<CraftJob>, Vec<CraftJob>) = std::mem::take(&mut queue.jobs)
         .into_iter()
