@@ -3,6 +3,7 @@
 //! ```text
 //! fate-tools docs-gen [--check] [--root <repo>]
 //! fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]
+//! fate-tools credits-check [--root <repo>]
 //! fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]
 //! fate-tools vfx-capture <id>... | --all   (needs a GPU; runs fate-client-native)
 //! fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file.wasm>]
@@ -15,7 +16,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json> <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--baseline <json>] [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -33,6 +34,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("docs-gen") => {}
         Some("perf-check") => return perf_check(it.collect()),
         Some("asset-check") => return asset_check_cmd(it.collect()),
+        Some("credits-check") => return credits_check_cmd(it.collect()),
         Some("vfx-capture") => return vfx_capture(it.collect()),
         Some("icon-import") => return icon_import(it.collect()),
         Some("--version") => {
@@ -111,6 +113,46 @@ fn json_f64(path: &str, key: &str) -> Result<f64> {
 /// `mesh_lod0_ms` from a `fate-world` mesh benchmark JSON file.
 fn mesh_ms(path: &str) -> Result<f64> {
     json_f64(path, "mesh_lod0_ms")
+}
+
+/// `credits-check`: every asset is credited or in-house (FATE-96).
+fn credits_check_cmd(args: Vec<String>) -> Result<ExitCode> {
+    let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--root" => root = it.next().context("--root needs a path")?.into(),
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    let r = fate_tools::credits_check::check(&root).map_err(anyhow::Error::msg)?;
+    for f in &r.uncovered {
+        eprintln!(
+            "  UNCREDITED {f}: add a row to assets/CREDITS.md, or a glob to assets/ORIGINAL.md if it is in-house"
+        );
+    }
+    for g in &r.stale {
+        eprintln!("  STALE {g}: matches no file; fix or remove it");
+    }
+    for p in &r.policy {
+        eprintln!("  POLICY {p}");
+    }
+    println!(
+        "credits-check: {} files; rows cleared {}, prototype-only {}, replace-before-release {}",
+        r.files, r.statuses.0, r.statuses.1, r.statuses.2
+    );
+    if r.passed() {
+        println!("credits-check: pass");
+        Ok(ExitCode::SUCCESS)
+    } else {
+        eprintln!(
+            "credits-check: {} uncredited, {} stale, {} policy problems",
+            r.uncovered.len(),
+            r.stale.len(),
+            r.policy.len()
+        );
+        Ok(ExitCode::FAILURE)
+    }
 }
 
 fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {

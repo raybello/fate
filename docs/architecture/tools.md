@@ -30,7 +30,12 @@ validates a game-ready vehicle against the manifest that
 checks node references and origins, hub-centred wheels, hull parents and
 vertex limits, anchor orthonormality and hinge axes, the anchors the
 vehicle's kind requires (FATE-108), and the triangle, texture and file-size
-budgets. `asset-check --all [--root <repo>]` checks every manifest under
+budgets. `fate-tools credits-check [--root <repo>]` (FATE-96) checks that every
+file under `assets/` is covered by an `assets/CREDITS.md` row or an
+`assets/ORIGINAL.md` glob, that no entry is stale, and that no restricted
+licence is cleared (see the
+[Assets and Blender guide](../guides/assets-and-blender.md#adding-an-asset)).
+`asset-check --all [--root <repo>]` checks every manifest under
 `assets/vehicles/`; that is what CI runs.
 The module is `asset_check`, and it reads the glb with the `gltf` crate (no
 image decoding). It runs in the CI lint job and as unit tests that also feed it
