@@ -101,7 +101,7 @@ $$
 | Feed and toasts | Event lines that fade; pickup toasts |
 | Integrity | Total health, shield, one segment per visible part, damaged-part list |
 | Damage silhouette | The vehicle from above, each part tinted by health |
-| Readouts | Speed, gear, rpm, charge and heat bars (heat scaled by `heat_full`) |
+| Readouts | Speed, gear, rpm, charge and heat bars (heat as a share of where sustained rated power settles, so normal driving stays out of the red) |
 | Prompt | Possess or scavenge: verb, target, button, hold ring, cooldown |
 
 The live values come from `Demo::hud`:

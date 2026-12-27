@@ -432,13 +432,14 @@ fn drivetrain_docs(lib: &PartLibrary) -> Vec<GeneratedFile> {
         };
         let _ = writeln!(
             t,
-            "`{}`: idle {} rpm, redline {} rpm, inertia {} kg·m², engine brake {} N·m, rated {:.0} kW.\n",
+            "`{}`: idle {} rpm, redline {} rpm, inertia {} kg·m², engine brake {} N·m, rated {:.0} kW, cooling {} s.\n",
             p.id,
             e.idle_rpm,
             e.redline_rpm,
             e.inertia,
             e.engine_brake,
-            e.rated_kw()
+            e.rated_kw(),
+            e.cool_s
         );
         t.push_str(
             "```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n",
@@ -493,7 +494,7 @@ fn drivetrain_docs(lib: &PartLibrary) -> Vec<GeneratedFile> {
         };
         let _ = writeln!(
             t,
-            "`{}`: final drive {}, efficiency {}, shift {} s, clutch {} N·m (engages in {} s, launch {} rpm), low range ×{}.\n",
+            "`{}`: final drive {}, efficiency {}, shift {} s, clutch {} N·m (engages in {} s, launch {} rpm), low range ×{}, auto upshift at {} to {} of the redline.\n",
             p.id,
             g.final_drive,
             g.efficiency,
@@ -501,7 +502,9 @@ fn drivetrain_docs(lib: &PartLibrary) -> Vec<GeneratedFile> {
             g.clutch_max_nm,
             g.clutch_engage_s,
             g.launch_rpm,
-            g.low_range
+            g.low_range,
+            g.upshift_light,
+            g.upshift_full
         );
         t.push_str("| Gear | Ratio | Overall | Road speed at redline (km/h) | Wheel torque at peak (N·m, all four) |\n| --- | --- | --- | --- | --- |\n");
         let peak = engine.as_ref().map_or(0.0, |e| {

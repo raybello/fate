@@ -196,9 +196,11 @@ impl Scenario for TestScavenge {
             buttons: BUTTON_HANDBRAKE | if interact { BUTTON_INTERACT } else { 0 },
             ..Default::default()
         };
+        // The legs are 270 and 170 ticks: with the auto-shift from playtest
+        // finding 10 the truck gets there sooner.
         vec![match t {
-            0..300 | 580..780 => drive,
-            300..390 | 780..870 => brake(false),
+            0..270 | 580..750 => drive,
+            270..390 | 750..870 => brake(false),
             390..570 | 870..1050 => brake(true),
             _ => brake(false),
         }]

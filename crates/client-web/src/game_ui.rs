@@ -393,7 +393,7 @@ impl GameUi {
         self.hud = if self.demo_hud {
             hud::demo_state(self.time)
         } else {
-            demo.hud(self.theme.file.heat_full)
+            demo.hud()
         };
         if !self.demo_hud {
             // The possession prompt while the Possess action is held.

@@ -744,7 +744,7 @@ flowchart LR
   centre --> fd["front diff"] --> fw["fl, fr"]
   centre --> rd["rear diff (LSD)"] --> rw["rl, rr"]
   w["wheel ω from physics"] --> clutch
-  w --> shift["auto shift<br/>up 0.92 / down 0.45 redline"] --> box
+  w --> shift["auto shift<br/>up at 0.30 to 0.92 redline, by throttle"] --> box
 ```
 
 **Engine.** At throttle $u$:
@@ -769,17 +769,63 @@ $$
 
 The engine then spins on its own inertia. $T_\text{sync}$ is a dead-beat
 limit: the slip cannot reverse within a tick, which keeps the 60 Hz step
-stable. Below `launch_rpm` the auto-clutch carries only what holds the
-engine at launch speed. It is open below $1.2\times$ idle with no throttle,
+stable. Below the launch speed the auto-clutch carries only what holds the
+engine there. With the throttle shut that is `launch_rpm` in any gear, so
+the clutch lets go when the wheels lock. Under throttle it applies only when
+pulling away (first or reverse), at $1.2\,\text{idle} + (\texttt{launch\_rpm} - 1.2\,\text{idle})\,u$,
+as a torque converter's stall speed follows the throttle; in the higher
+gears the clutch closes. It is open below $1.2\times$ idle with no throttle,
 open during a shift, and closes over `clutch_engage_s`.
 
 **Gearbox.** $T_\text{out} = T_c \cdot \text{ratio} \cdot \text{final} \cdot \eta$,
-times `low_range` in low range. The auto box shifts up at 0.92 × redline
-and down at 0.45 × redline, but only if the lower gear stays under
-0.85 × redline. It reads the slowest wheel, so a spinning wheel does not
-shift it, and it holds a gear for at least 1 s. In manual mode the shift
-buttons move one gear per press. Asking for reverse below a walking pace
-selects reverse.
+times `low_range` in low range. The auto box shifts up when the engine
+speed in the current gear passes a point that follows the throttle $u$, as
+an automatic's does (playtest finding 10):
+
+$$
+\mathrm{rpm}_\text{up} = \mathrm{rpm}_\text{red}\,\big(s_\text{light} + (s_\text{full} - s_\text{light})\,u\big)
+$$
+
+with `upshift_light` $s_\text{light} = 0.30$ and `upshift_full`
+$s_\text{full} = 0.92$ on the gearbox. It shifts down when the lower gear
+would run below $0.75\,\mathrm{rpm}_\text{up}$, so the gear it lands in is
+not one it would leave again at once, or when the engine would lug below
+$1.1\times$ idle; never into a gear above $0.92\times$ redline. It reads the
+slowest wheel, so a spinning wheel does not shift it, and it holds a gear
+for at least 1 s. In manual mode the shift buttons move one gear per press.
+Asking for reverse below a walking pace selects reverse.
+
+*Worked example:* the pickup (redline 6,500 rpm) at 20% throttle shifts up
+at $6{,}500\,(0.30 + 0.62 \times 0.2) = 2{,}756$ rpm. First gear reaches that
+at about 25 km/h; it used to need 5,980 rpm at any throttle, which a light
+throttle never reached, so the truck held first to 50 km/h at 5,200 rpm.
+After the shift into second ($\times 2.1/3.6$) the engine turns 1,610 rpm,
+and it would go back down only below $0.75 \times 2{,}756 = 2{,}067$ rpm in
+first, 1,206 rpm in second.
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "The art pickup on a flat road at 20% throttle (tests/auto_shift.rs), before and after playtest finding 10: engine speed and gear",
+  "data": {"values": [{"t": 1, "kmh": 0.0, "gear": 1, "rpm": 1238, "run": "before"}, {"t": 6, "kmh": 3.3, "gear": 1, "rpm": 3500, "run": "before"}, {"t": 11, "kmh": 9.7, "gear": 1, "rpm": 3500, "run": "before"}, {"t": 16, "kmh": 15.9, "gear": 1, "rpm": 3500, "run": "before"}, {"t": 21, "kmh": 22.0, "gear": 1, "rpm": 3500, "run": "before"}, {"t": 26, "kmh": 27.8, "gear": 1, "rpm": 3500, "run": "before"}, {"t": 31, "kmh": 33.3, "gear": 1, "rpm": 3524, "run": "before"}, {"t": 36, "kmh": 38.3, "gear": 1, "rpm": 4036, "run": "before"}, {"t": 41, "kmh": 42.0, "gear": 1, "rpm": 4415, "run": "before"}, {"t": 46, "kmh": 44.4, "gear": 1, "rpm": 4669, "run": "before"}, {"t": 51, "kmh": 46.1, "gear": 1, "rpm": 4837, "run": "before"}, {"t": 56, "kmh": 47.1, "gear": 1, "rpm": 4948, "run": "before"}, {"t": 61, "kmh": 47.9, "gear": 1, "rpm": 5021, "run": "before"}, {"t": 66, "kmh": 48.3, "gear": 1, "rpm": 5070, "run": "before"}, {"t": 71, "kmh": 48.6, "gear": 1, "rpm": 5101, "run": "before"}, {"t": 76, "kmh": 48.8, "gear": 1, "rpm": 5123, "run": "before"}, {"t": 81, "kmh": 49.0, "gear": 1, "rpm": 5137, "run": "before"}, {"t": 86, "kmh": 49.1, "gear": 1, "rpm": 5145, "run": "before"}, {"t": 91, "kmh": 49.1, "gear": 1, "rpm": 5151, "run": "before"}, {"t": 96, "kmh": 49.2, "gear": 1, "rpm": 5156, "run": "before"}, {"t": 101, "kmh": 49.2, "gear": 1, "rpm": 5159, "run": "before"}, {"t": 106, "kmh": 49.2, "gear": 1, "rpm": 5161, "run": "before"}, {"t": 111, "kmh": 49.2, "gear": 1, "rpm": 5167, "run": "before"}, {"t": 116, "kmh": 49.2, "gear": 1, "rpm": 5162, "run": "before"}, {"t": 1, "kmh": 0.0, "gear": 1, "rpm": 1238, "run": "after"}, {"t": 6, "kmh": 6.4, "gear": 1, "rpm": 1460, "run": "after"}, {"t": 11, "kmh": 12.9, "gear": 1, "rpm": 1393, "run": "after"}, {"t": 16, "kmh": 19.5, "gear": 1, "rpm": 2080, "run": "after"}, {"t": 21, "kmh": 25.7, "gear": 2, "rpm": 2973, "run": "after"}, {"t": 26, "kmh": 29.0, "gear": 2, "rpm": 1782, "run": "after"}, {"t": 31, "kmh": 31.1, "gear": 2, "rpm": 1909, "run": "after"}, {"t": 36, "kmh": 33.1, "gear": 2, "rpm": 2032, "run": "after"}, {"t": 41, "kmh": 35.1, "gear": 2, "rpm": 2152, "run": "after"}, {"t": 46, "kmh": 36.9, "gear": 2, "rpm": 2266, "run": "after"}, {"t": 51, "kmh": 38.7, "gear": 2, "rpm": 2377, "run": "after"}, {"t": 56, "kmh": 40.5, "gear": 2, "rpm": 2482, "run": "after"}, {"t": 61, "kmh": 42.1, "gear": 2, "rpm": 2581, "run": "after"}, {"t": 66, "kmh": 43.6, "gear": 2, "rpm": 2669, "run": "after"}, {"t": 71, "kmh": 44.7, "gear": 3, "rpm": 2678, "run": "after"}, {"t": 76, "kmh": 44.5, "gear": 3, "rpm": 1812, "run": "after"}, {"t": 81, "kmh": 43.8, "gear": 3, "rpm": 1786, "run": "after"}, {"t": 86, "kmh": 43.2, "gear": 3, "rpm": 1761, "run": "after"}, {"t": 91, "kmh": 42.6, "gear": 3, "rpm": 1737, "run": "after"}, {"t": 96, "kmh": 42.1, "gear": 3, "rpm": 1715, "run": "after"}, {"t": 101, "kmh": 41.6, "gear": 3, "rpm": 1695, "run": "after"}, {"t": 106, "kmh": 41.1, "gear": 3, "rpm": 1676, "run": "after"}, {"t": 111, "kmh": 40.6, "gear": 3, "rpm": 1656, "run": "after"}, {"t": 116, "kmh": 40.2, "gear": 3, "rpm": 1638, "run": "after"}]},
+  "vconcat": [
+    {"width": "container", "height": 180, "mark": {"type": "line", "point": true},
+     "encoding": {"x": {"field": "t", "type": "quantitative", "title": "Time (s)"},
+                  "y": {"field": "rpm", "type": "quantitative", "title": "Engine (rpm)"},
+                  "color": {"field": "run", "type": "nominal", "title": null}}},
+    {"width": "container", "height": 120, "mark": {"type": "line", "interpolate": "step-after"},
+     "encoding": {"x": {"field": "t", "type": "quantitative", "title": "Time (s)"},
+                  "y": {"field": "gear", "type": "quantitative", "title": "Gear", "scale": {"domain": [0, 4]}},
+                  "color": {"field": "run", "type": "nominal", "title": null}}}
+  ]
+}
+```
+
+The semi tractor keeps a fixed shift point (both 0.92): with the
+throttle-following point it reached the jackknife's handbrake and the wall
+in tenth gear rather than ninth, and its coupling then broke on the
+handbrake and held at the wall. The hitch's break test is a single substep's
+impulse, which a gear changes; that is a follow-up.
 
 **Differentials.** Each splits its input $T$ between sides $a$ and $b$:
 
@@ -794,10 +840,24 @@ $k|T|$. The locking diff cancels the speed difference each tick. The 4x4's
 centre diff is open, and locking in low range.
 
 **Power cell and heat.** Engine power $P = T_e\,\omega_e$ drains the cell,
-$E \leftarrow E - P\,\Delta t$, and adds heat,
-$H \leftarrow H + P\,h\,\Delta t$, for Cooling later. An empty cell caps power
-at `limp_power_frac` (35%) of rated, so the vehicle limps on and is never
-stranded. See [Power cell](../specs/power-cell.md).
+$E \leftarrow E - P\,\Delta t$. Heat comes from the output and goes to the
+cooling (playtest finding 10; it used to only add up, so the HUD bar went red
+after a few minutes of any driving):
+
+$$
+H \leftarrow H + \Big(P\,h - \frac{H}{\tau}\Big)\Delta t, \qquad
+H_\text{share} = \frac{H}{P_\text{rated}\,h\,\tau}
+$$
+
+with $h$ = `heat_per_kw` and $\tau$ = `cool_s` (60 s). $H$ settles at
+$P\,h\,\tau$, so the share is 1 at sustained rated power, for any engine.
+The HUD shows the share and turns red above 0.8. *Worked example:* the pickup
+cruising at 20 kW settles at $20/106 = 0.19$; flat out at 106 kW it passes
+0.8 after $-60\,\ln(1 - 0.8) = 97$ s. `tests/auto_shift.rs` reads at most
+0.22 in two minutes at 40% throttle, and 0.6 after 70 s flat out.
+
+An empty cell caps power at `limp_power_frac` (35%) of rated, so the vehicle
+limps on and is never stranded. See [Power cell](../specs/power-cell.md).
 
 *Worked example:* first gear at peak torque gives a wheel torque of
 $210 \times 3.6 \times 4.1 \times 0.9 = 2{,}790$ N·m over four wheels. On
@@ -989,10 +1049,16 @@ at the wheels.
     - **Once per tick, not per substep.** The clutch is locked or slipping
       with a dead-beat limit (06b's clamp with an infinitely stiff $k_c$),
       which keeps a 60 Hz step stable.
-    - **The auto-clutch holds `launch_rpm`** (3,500) while it slips, so the
-      truck pulls away instead of bogging down.
+    - **The auto-clutch holds a launch speed** while it slips, so the truck
+      pulls away instead of bogging down: `launch_rpm` (3,500) with the
+      throttle shut, and from just over idle to `launch_rpm` with the
+      throttle under power, when pulling away only.
     - **Auto shifting** reads the slowest wheel, holds a gear for 1 s, and
-      only downshifts if the lower gear stays under 0.85 × redline.
+      shifts up at a point that follows the throttle (`upshift_light` 0.30
+      to `upshift_full` 0.92 of the redline); down only into a gear it would
+      not leave again at once. The semi keeps a fixed point.
+    - **The engine cools** (`cool_s`, 60 s), and the HUD shows heat as a
+      share of where sustained rated power settles.
     - **Gearbox fields** `clutch_max_nm`, `clutch_engage_s`, `low_range` and
       `launch_rpm` are added.
     - **Drag** (`aero`) is added: without it, top speed would be the

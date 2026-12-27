@@ -10,6 +10,6 @@
     health: 1500.0,
     anchors: [],
     stats: Engine((torque_curve: [(1000.0, 140.0), (2500.0, 190.0), (4000.0, 210.0), (5500.0, 185.0), (6500.0, 150.0)],
-        idle_rpm: 800.0, redline_rpm: 6500.0, inertia: 0.25, engine_brake: 40.0, heat_per_kw: 1.0)),
+        idle_rpm: 800.0, redline_rpm: 6500.0, inertia: 0.25, engine_brake: 40.0, heat_per_kw: 1.0, cool_s: 60.0)),
     perk_slots: 0,
 )

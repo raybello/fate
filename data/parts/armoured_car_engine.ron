@@ -11,6 +11,6 @@
         (name: "ANCHOR_chip", joint: Some((kind: Fixed, break_impulse: Some(48000.0)))),
     ],
     stats: Engine((torque_curve: [(700.0, 630.0), (1710.0, 900.0), (2660.0, 882.0), (3344.0, 675.0), (3800.0, 628.0)],
-        idle_rpm: 700.0, redline_rpm: 3800.0, inertia: 0.716455, engine_brake: 180.0, heat_per_kw: 1.0)),
+        idle_rpm: 700.0, redline_rpm: 3800.0, inertia: 0.716455, engine_brake: 180.0, heat_per_kw: 1.0, cool_s: 60.0)),
     perk_slots: 0,
 )

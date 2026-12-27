@@ -24,7 +24,10 @@
 //! - **Power cell:** engine power drains it (`ΔE = P Δt`); when it is empty,
 //!   power is capped at `limp_power_frac` (35%) of rated. It never strands
 //!   the vehicle.
-//! - **Heat:** `heat += P · heat_per_kw · Δt`, for Cooling later.
+//! - **Heat:** `heat += (P · heat_per_kw − heat / cool_s) · Δt`: the engine
+//!   warms with its output and sheds heat to its cooling (playtest finding
+//!   10). Telemetry gives it as a share of what sustained rated power would
+//!   settle at, `P_rated · heat_per_kw · cool_s`.
 
 use serde::Deserialize;
 
@@ -44,6 +47,9 @@ pub struct EngineDef {
     pub engine_brake: f32,
     /// Heat per kilowatt-second of output, in heat units.
     pub heat_per_kw: f32,
+    /// Cooling time constant, s: the heat falls by 1/e in this long with the
+    /// engine off, and settles at `P · heat_per_kw · cool_s` at power `P`.
+    pub cool_s: f32,
 }
 
 /// Gearbox stats (`data/parts/trans_*.ron`).
@@ -68,6 +74,11 @@ pub struct GearboxDef {
     pub low_range: f32,
     /// Engine speed the auto-clutch holds while it slips (launch), rpm.
     pub launch_rpm: f32,
+    /// Auto upshift point at a light throttle, as a share of the redline.
+    pub upshift_light: f32,
+    /// Auto upshift point at full throttle, as a share of the redline; in
+    /// between it follows the throttle.
+    pub upshift_full: f32,
 }
 
 /// Differential types (spec 06b §3).
@@ -180,8 +191,10 @@ pub struct DrivetrainTelemetry {
     pub gear: i8,
     /// Engine output power, kW.
     pub kw: f32,
-    /// Accumulated heat.
+    /// Engine heat, heat units.
     pub heat: f32,
+    /// Engine heat as a share of where sustained rated power settles (1.0).
+    pub heat_frac: f32,
     /// Power-cell charge, kWh.
     pub charge_kwh: f32,
     /// The cell is empty and power is capped.
@@ -312,6 +325,11 @@ impl Drivetrain {
             gear: self.gear,
             kw: self.kw,
             heat: self.heat,
+            heat_frac: {
+                let e = &def.engine;
+                let full = e.rated_kw() * e.heat_per_kw * e.cool_s;
+                if full > 0.0 { self.heat / full } else { 0.0 }
+            },
             charge_kwh: self.charge_kwh,
             limp: self.charge_kwh <= 0.0 && def.battery.capacity_kwh > 0.0,
             clutch: self.clutch,
@@ -390,13 +408,22 @@ impl Drivetrain {
                     let r = g.ratios[gear as usize - 1] * g.final_drive;
                     wheel_rpm * r * if input.low_range { g.low_range } else { 1.0 }
                 };
-                if self.gear < top && at(self.gear) > 0.92 * e.redline_rpm {
+                // The upshift point follows the throttle, as an automatic's
+                // does: early at a light throttle, near the redline flat out
+                // (playtest finding 10: at a light throttle the pickup held
+                // first to 50 km/h). Down only when the lower gear would sit
+                // well under its own upshift point, so the box does not
+                // hunt, or when the engine would lug below idle.
+                let up = e.redline_rpm
+                    * (g.upshift_light
+                        + (g.upshift_full - g.upshift_light) * input.throttle.clamp(0.0, 1.0));
+                if self.gear < top && at(self.gear) > up {
                     self.gear += 1;
                     self.shift_timer = g.shift_time_s;
                     self.since_shift = 0.0;
                 } else if self.gear > 1
-                    && at(self.gear) < 0.45 * e.redline_rpm
-                    && at(self.gear - 1) < 0.85 * e.redline_rpm
+                    && (at(self.gear - 1) < 0.75 * up || at(self.gear) < 1.1 * e.idle_rpm)
+                    && at(self.gear - 1) < 0.92 * e.redline_rpm
                 {
                     self.gear -= 1;
                     self.shift_timer = g.shift_time_s;
@@ -442,10 +469,25 @@ impl Drivetrain {
             let slip = omega_e - shaft_w * ratio;
             // Auto-clutch modulation: while slipping below the launch speed,
             // pass only what holds the engine there, so it pulls away
-            // instead of bogging down.
-            let launch = g.launch_rpm / RPM_PER_RAD_S;
+            // instead of bogging down. With the throttle shut (coasting,
+            // braking, the wheels locking) it holds `launch_rpm` in any gear,
+            // so the clutch lets go rather than jerk the driveline. Under
+            // throttle it is for pulling away only (first or reverse), at a
+            // speed that follows the throttle from just over idle to
+            // `launch_rpm`, as a torque converter's stall speed does; in the
+            // higher gears the clutch closes. Held at `launch_rpm` after a
+            // light-throttle upshift, the engine stayed above the driveshaft
+            // and the clutch slipped for good (playtest finding 10).
+            let pulling = self.throttle > 0.0;
+            let launch_rpm = if pulling {
+                1.2 * e.idle_rpm + (g.launch_rpm - 1.2 * e.idle_rpm).max(0.0) * self.throttle
+            } else {
+                g.launch_rpm
+            };
+            let launch = launch_rpm / RPM_PER_RAD_S;
             let hold = (t_e + e.inertia * (omega_e - launch) / dt).max(0.0);
-            let carry = if slip > 0.0 && omega_e < launch * 1.5 {
+            let modulate = !pulling || self.gear.abs() == 1;
+            let carry = if modulate && slip > 0.0 && omega_e < launch * 1.5 {
                 cap.min(hold)
             } else {
                 cap
@@ -475,7 +517,7 @@ impl Drivetrain {
         // Power and heat from the engine's output.
         let p_kw = (t_e.max(0.0) * self.rpm / RPM_PER_RAD_S) / 1000.0;
         self.kw = p_kw;
-        self.heat += p_kw * e.heat_per_kw * dt;
+        self.heat += (p_kw * e.heat_per_kw - self.heat / e.cool_s.max(1e-3)) * dt;
         if def.battery.capacity_kwh > 0.0 {
             self.charge_kwh = (self.charge_kwh - p_kw * dt / 3600.0).max(0.0);
         }
@@ -534,6 +576,7 @@ mod tests {
                 inertia: 0.25,
                 engine_brake: 40.0,
                 heat_per_kw: 1.0,
+                cool_s: 60.0,
             },
             gearbox: GearboxDef {
                 ratios: vec![3.6, 2.1, 1.4, 1.0, 0.8],
@@ -545,6 +588,8 @@ mod tests {
                 clutch_engage_s: 0.3,
                 low_range: 2.6,
                 launch_rpm: 2800.0,
+                upshift_light: 0.3,
+                upshift_full: 0.92,
             },
             front: DiffKind::Open,
             rear: DiffKind::LimitedSlip {

@@ -1122,7 +1122,7 @@ impl Demo {
     /// The HUD for this frame (FATE-38): vehicle readouts and part health
     /// from the game; Phase 2 systems (weapons, abilities, enemies) show
     /// empty slots until they exist.
-    pub fn hud(&self, heat_full: f32) -> fate_ui::hud::HudState {
+    pub fn hud(&self) -> fate_ui::hud::HudState {
         use fate_ui::hud::{AbilitySlot, HudState, PartBar, WeaponSlot};
         let mut h = HudState {
             radar_range: 120.0,
@@ -1178,7 +1178,8 @@ impl Demo {
             h.rpm = tel.rpm;
             h.gear = tel.gear;
             h.limp = tel.limp;
-            h.heat = tel.heat / heat_full.max(1.0);
+            // Full at the heat sustained rated power settles at (finding 10).
+            h.heat = tel.heat_frac;
             if let Some((def, _)) = &v.drivetrain {
                 h.rpm_max = def.engine.redline_rpm;
                 h.charge = tel.charge_kwh / def.battery.capacity_kwh.max(1e-3);
