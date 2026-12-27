@@ -51,6 +51,7 @@ jobs:
       - run: |
           chmod +x kernel/fate-tools
           mkdir out
+          grep -m1 "model name" /proc/cpuinfo > out/cpu.txt; nproc >> out/cpu.txt
           kernel/fate-tools calibrate --out out/calib-1.json
           for i in 1 2 3; do
             target/release/fate-sim-run --scenario bench.vehicles30 --ticks 600 --report json > out/v30-$i.json

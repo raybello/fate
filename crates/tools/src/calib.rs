@@ -14,6 +14,8 @@ use std::time::Instant;
 
 /// Particles in the kernel.
 const N: usize = 4096;
+/// Particles in the large-memory variant (spills out of the caches).
+const N_BIG: usize = 65_536;
 /// Integration steps per block; the system restarts each block, so it stays
 /// finite (a long run of it diverges, and NaN arithmetic is slow on some CPUs).
 const STEPS: usize = 160;
@@ -24,25 +26,59 @@ pub const REPEATS: usize = 5;
 
 /// One run of the kernel; returns a checksum so the work cannot be dropped.
 pub fn kernel() -> f32 {
-    (0..BLOCKS).map(|_| block()).sum()
+    (0..BLOCKS).map(|_| block(N, STEPS)).sum()
 }
 
-/// One block: a fresh system integrated for [`STEPS`] steps.
-fn block() -> f32 {
-    let mut pos = vec![[0.0f32; 3]; N];
-    let mut vel = vec![[0.0f32; 3]; N];
+/// The large-memory variant: the same springs over 16 times the particles,
+/// for a sixteenth of the steps.
+pub fn kernel_big() -> f32 {
+    block(N_BIG, STEPS)
+}
+
+/// A broadphase-like variant: integer hashing into a grid, scattered
+/// lookups and branches.
+pub fn kernel_grid() -> f32 {
+    let cells = 1usize << 16;
+    let mut grid = vec![0u32; cells];
+    let mut x = 0x9E37_79B9u32;
+    let mut hits = 0u64;
+    for round in 0..48u32 {
+        grid.iter_mut().for_each(|g| *g = 0);
+        for i in 0..40_000u32 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            let c = (x as usize ^ (i as usize).wrapping_mul(2_654_435_761)) & (cells - 1);
+            grid[c] = grid[c].wrapping_add(1);
+            for d in [1usize, 255, 256, 257] {
+                let n = (c + d) & (cells - 1);
+                if grid[n] > round & 3 {
+                    hits += u64::from(grid[n]);
+                } else {
+                    grid[n] ^= i & 7;
+                }
+            }
+        }
+    }
+    hits as f32
+}
+
+/// One block: a fresh system of `n` particles integrated for `steps` steps.
+fn block(n: usize, steps: usize) -> f32 {
+    let mut pos = vec![[0.0f32; 3]; n];
+    let mut vel = vec![[0.0f32; 3]; n];
     // A fixed scatter of neighbours: four springs a particle.
-    let mut nb = vec![[0usize; 4]; N];
-    for i in 0..N {
+    let mut nb = vec![[0usize; 4]; n];
+    for i in 0..n {
         let f = i as f32;
         pos[i] = [f * 0.37 % 13.0, f * 0.61 % 7.0, f * 0.13 % 11.0];
         for (k, n) in nb[i].iter_mut().enumerate() {
-            *n = (i * 7919 + k * 104_729 + 1) % N;
+            *n = (i * 7919 + k * 104_729 + 1) % pos.len();
         }
     }
     let (k_spring, damping, rest, dt) = (40.0f32, 0.6f32, 1.5f32, 1.0 / 120.0f32);
-    for _ in 0..STEPS {
-        for i in 0..N {
+    for _ in 0..steps {
+        for i in 0..n {
             let p = pos[i];
             let mut f = [0.0f32, -9.81, 0.0];
             for &j in &nb[i] {
@@ -59,7 +95,7 @@ fn block() -> f32 {
                 v[a] = (v[a] + f[a] * dt) * (1.0 - damping * dt);
             }
         }
-        for i in 0..N {
+        for i in 0..n {
             for a in 0..3 {
                 pos[i][a] += vel[i][a] * dt;
             }
@@ -75,11 +111,30 @@ fn block() -> f32 {
 
 /// The kernel's time on this machine, ms: the fastest of [`REPEATS`] runs.
 pub fn measure_ms() -> (f64, f32) {
+    time(kernel)
+}
+
+/// Every variant's time, ms: (name, fastest of [`REPEATS`], checksum).
+pub fn measure_variants() -> Vec<(&'static str, f64, f32)> {
+    [
+        ("springs", kernel as fn() -> f32),
+        ("springs_big", kernel_big),
+        ("grid", kernel_grid),
+    ]
+    .into_iter()
+    .map(|(name, f)| {
+        let (ms, sum) = time(f);
+        (name, ms, sum)
+    })
+    .collect()
+}
+
+fn time(f: fn() -> f32) -> (f64, f32) {
     let mut best = f64::MAX;
     let mut sum = 0.0;
     for _ in 0..REPEATS {
         let t0 = Instant::now();
-        sum = black_box(kernel());
+        sum = black_box(f());
         best = best.min(t0.elapsed().as_secs_f64() * 1e3);
     }
     (best, sum)
