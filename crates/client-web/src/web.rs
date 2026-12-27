@@ -48,6 +48,8 @@ struct Loop {
     frames: u64,
     /// Sound (FATE-39).
     audio: crate::web_audio::WebAudio,
+    /// The save store is still opening: the scene does not step yet.
+    save_pending: bool,
 }
 
 /// Starts the client on the canvas with id `canvas_id`. Resolves once the
@@ -101,19 +103,15 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     // Sound (FATE-39): the mixer runs now; Web Audio starts on the first gesture.
     let audio = crate::web_audio::WebAudio::new(&window)?;
     demo.attach_audio(audio.mixer.clone());
-    // Scenes with an inventory (test.scavenge) load and save it in
-    // IndexedDB (FATE-34), each in its own slot; `data-save` says whether a
-    // save was found.
-    if demo.inventory_grams().is_some() {
-        let found = match crate::idb::IdbStore::open(&demo.save_slot()).await {
-            Ok(store) => demo.attach_save(Box::new(store)).map_err(err)?,
-            Err(e) => {
-                web_sys::console::warn_1(&e);
-                false
-            }
-        };
-        canvas.set_attribute("data-save", if found { "loaded" } else { "new" })?;
-    }
+    let t_audio = now();
+    // Scenes with an inventory (test.scavenge, Mission 1) load and save it
+    // in IndexedDB (FATE-34), each in its own slot. Opening the database can
+    // take seconds on a first visit (the browser sets up the origin's
+    // storage), so the UI and the frame loop do not wait for it: the store
+    // is attached when it opens, and the scene does not step until then, so
+    // a saved checkpoint resumes before play (FATE-37). `data-save` says
+    // whether a save was found.
+    let save_slot = demo.inventory_grams().is_some().then(|| demo.save_slot());
 
     let storage = window.local_storage().ok().flatten();
     let saved = storage
@@ -141,11 +139,18 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(m) = &opts.menu {
         ui.open_screen(m).map_err(err)?;
     }
+    let t_ui = now();
     tracing::info!(
         "start-up (ms since navigation): wasm ready {t_start:.0}, renderer {t_renderer:.0}, \
-         scene {} {t_scene:.0}, ui {:.0}",
+         scene {} {t_scene:.0}, audio {t_audio:.0}, ui {t_ui:.0}",
         opts.scene,
-        now()
+    );
+    // For load-time reports: the same phases on the canvas.
+    let _ = canvas.set_attribute(
+        "data-startup-ms",
+        &format!(
+            "wasm={t_start:.0},renderer={t_renderer:.0},scene={t_scene:.0},audio={t_audio:.0},ui={t_ui:.0}"
+        ),
     );
 
     let state = Rc::new(RefCell::new(Loop {
@@ -160,8 +165,32 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         frame_log: std::collections::VecDeque::new(),
         frames: 0,
         audio,
+        save_pending: save_slot.is_some(),
     }));
     listen(&window, &document, &canvas, &state)?;
+    if let Some(slot) = save_slot {
+        let (state, canvas) = (state.clone(), canvas.clone());
+        wasm_bindgen_futures::spawn_local(async move {
+            let opened = crate::idb::IdbStore::open(&slot).await;
+            let mut s = state.borrow_mut();
+            let found = match opened {
+                Ok(store) => s.demo.attach_save(Box::new(store)).unwrap_or_else(|e| {
+                    web_sys::console::warn_1(&e.into());
+                    false
+                }),
+                Err(e) => {
+                    web_sys::console::warn_1(&e);
+                    false
+                }
+            };
+            s.save_pending = false;
+            let _ = canvas.set_attribute("data-save", if found { "loaded" } else { "new" });
+            let t = web_sys::window()
+                .and_then(|w| w.performance())
+                .map_or(0.0, |p| p.now());
+            let _ = canvas.set_attribute("data-save-ms", &format!("{t:.0}"));
+        });
+    }
 
     /// The rAF callback, shared so it can schedule itself again.
     type FrameCallback = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
@@ -218,7 +247,7 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     {
         let _ = canvas.set_attribute("data-audio", if running { "running" } else { "waiting" });
     }
-    s.demo.paused = s.demo.playing() && s.ui.menu.is_open();
+    s.demo.paused = (s.demo.playing() && s.ui.menu.is_open()) || s.save_pending;
     let mut f = s.demo.frame(&mut s.renderer, dt, &s.status);
     let req = s.ui.end(&mut s.renderer, &mut f, &mut s.demo);
     // The lock needs a click to take (see `mousedown`); a menu gives it back.
