@@ -30,6 +30,8 @@
 | `arm.semi_tractor_f` | Suspension | none (mass only) | 108 | 4 | 4266.6665 | 2 | 0 |
 | `arm.semi_tractor_m` | Suspension | none (mass only) | 108 | 4 | 4266.6665 | 1 | 0 |
 | `arm.semi_tractor_r` | Suspension | none (mass only) | 108 | 4 | 4266.6665 | 1 | 0 |
+| `arm.trailer_f` | Suspension | none (mass only) | 94 | 4 | 3733.3333 | 1 | 0 |
+| `arm.trailer_r` | Suspension | none (mass only) | 94 | 4 | 3733.3333 | 1 | 0 |
 | `arm.trailing_front` | Suspension | none (mass only) | 20 | 4 | 800 | 2 | 0 |
 | `arm.trailing_rear` | Suspension | none (mass only) | 20 | 4 | 800 | 1 | 0 |
 | `armoured_car.armour_glacis` | Panel | glb `armour_glacis`, 1 hulls | 220 | 1 | 3840 | 0 | 0 |
@@ -91,7 +93,8 @@
 | `frame.pickup_art` | Frame | glb `frame`, 2 hulls | 547 | 1 | 4000 | 19 | 0 |
 | `frame.police_sedan` | Frame | glb `frame`, 2 hulls | 965 | 1 | 4533.3335 | 20 | 0 |
 | `frame.sedan` | Frame | glb `frame`, 2 hulls | 796 | 1 | 3733.3333 | 20 | 0 |
-| `frame.semi_tractor` | Frame | glb `frame`, 3 hulls | 3794 | 1 | 21333.334 | 19 | 0 |
+| `frame.semi_tractor` | Frame | glb `frame`, 3 hulls | 3394 | 1 | 21333.334 | 20 | 0 |
+| `frame.trailer` | Frame | glb `frame`, 3 hulls | 5850 | 1 | 18666.666 | 9 | 0 |
 | `hub.ambulance` | Suspension | none (mass only) | 40 | 4 | 2240 | 1 | 0 |
 | `hub.armoured_car` | Suspension | none (mass only) | 29 | 4 | 2560 | 1 | 0 |
 | `hub.armoured_van` | Suspension | none (mass only) | 49 | 4 | 2773.3333 | 1 | 0 |
@@ -103,6 +106,7 @@
 | `hub.police_sedan` | Suspension | none (mass only) | 16 | 4 | 906.6667 | 1 | 0 |
 | `hub.sedan` | Suspension | none (mass only) | 14 | 4 | 746.6667 | 1 | 0 |
 | `hub.semi_tractor` | Suspension | none (mass only) | 76 | 4 | 4266.6665 | 1 | 0 |
+| `hub.trailer` | Suspension | none (mass only) | 66 | 4 | 3733.3333 | 1 | 0 |
 | `mount.heavy_bed` | WeaponMount | box 0.15×0.15×0.15 | 30 | 1 | 800 | 0 | 1 |
 | `panel.armour_sheet` | Panel | box 0.04×0.4×0.45 | 45 | 1 | 700 | 0 | 0 |
 | `panel.door` | Panel | box 0.03×0.4×0.45 | 25 | 1 | 300 | 0 | 0 |
@@ -139,6 +143,7 @@
 | `sedan.panel_roof` | Panel | glb `panel_roof`, 1 hulls | 20 | 1 | 280 | 0 | 0 |
 | `sedan.panel_trunk` | Panel | glb `panel_trunk`, 1 hulls | 20 | 1 | 280 | 0 | 0 |
 | `semi_tractor.body_sleeper` | Bed | glb `body_sleeper`, 1 hulls | 600 | 1 | 4800 | 0 | 0 |
+| `semi_tractor.fifth_wheel` | Utility | box 0.45×0.04×0.45 | 400 | 8 | 16000 | 1 | 0 |
 | `semi_tractor.panel_door_l` | Panel | glb `panel_door_l`, 1 hulls | 140 | 1 | 1600 | 0 | 0 |
 | `semi_tractor.panel_door_r` | Panel | glb `panel_door_r`, 1 hulls | 140 | 1 | 1600 | 0 | 0 |
 | `semi_tractor.panel_hood` | Panel | glb `panel_hood`, 1 hulls | 140 | 1 | 1600 | 0 | 0 |
@@ -168,6 +173,9 @@
 | `tire.semi_tractor_r` | Tire | wheel (from tyre size) | 180 | 4 | 3200 | 0 | 0 |
 | `tire.solid_industrial` | Tire | wheel (from tyre size) | 40 | 4 | 600 | 0 | 0 |
 | `tire.street` | Tire | wheel (from tyre size) | 18 | 4 | 600 | 0 | 0 |
+| `tire.trailer_f` | Tire | wheel (from tyre size) | 180 | 4 | 2800 | 0 | 0 |
+| `tire.trailer_r` | Tire | wheel (from tyre size) | 180 | 4 | 2800 | 0 | 0 |
+| `trailer.panel_door_rear` | Panel | glb `panel_door_rear`, 1 hulls | 150 | 1 | 1400 | 0 | 0 |
 | `trans.ambulance` | Transmission | box 0.2×0.2×0.4 | 110 | 1 | 3360 | 0 | 0 |
 | `trans.armoured_car` | Transmission | box 0.2×0.2×0.4 | 140 | 1 | 3840 | 0 | 0 |
 | `trans.armoured_van` | Transmission | box 0.2×0.2×0.4 | 130 | 1 | 4160 | 0 | 0 |

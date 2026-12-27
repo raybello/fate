@@ -6,7 +6,7 @@
     kind: Frame,
     mesh: "assets/vehicles/semi_tractor/semi_tractor.glb#frame",
     hulls: ["COL_frame_0", "COL_frame_1", "COL_frame_2"],
-    mass: 3794.0,
+    mass: 3394.0,
     inertia_scale: 1.0,
     health: 21333.333333,
     anchors: [
@@ -29,6 +29,7 @@
         (name: "ANCHOR_spring_mr"),
         (name: "ANCHOR_spring_rl"),
         (name: "ANCHOR_spring_rr"),
+        (name: "ANCHOR_hitch", joint: Some((kind: Revolute(Some((-0.3, 0.3)))))),
     ],
     perk_slots: 0,
 )

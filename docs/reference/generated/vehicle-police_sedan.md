@@ -31,8 +31,8 @@
 | 24 | `ANCHOR_hub_rr` | `arm.police_sedan_r` | `hub.police_sedan` (node `hub_rr`) | Fixed | — |
 | 25 | `ANCHOR_wheel_rr` | `hub.police_sedan` | `tire.police_sedan_r` (node `wheel_rr`) | Revolute, free, motor | — |
 | L1 | `ANCHOR_spring_fl` ↔ `ANCHOR_hub_fl` | | link | Spring, rest 0.5278 m, k 33800 N/m, c 2610 N·s/m | — |
-| L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.5276 m, k 33800 N/m, c 2610 N·s/m | — |
-| L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.5156 m, k 33800 N/m, c 2440 N·s/m | — |
+| L2 | `ANCHOR_spring_fr` ↔ `ANCHOR_hub_fr` | | link | Spring, rest 0.5277 m, k 33800 N/m, c 2610 N·s/m | — |
+| L3 | `ANCHOR_spring_rl` ↔ `ANCHOR_hub_rl` | | link | Spring, rest 0.5155 m, k 33800 N/m, c 2440 N·s/m | — |
 | L4 | `ANCHOR_spring_rr` ↔ `ANCHOR_hub_rr` | | link | Spring, rest 0.5155 m, k 33800 N/m, c 2440 N·s/m | — |
 
 | Tuning | Value |
@@ -43,13 +43,13 @@
 | Caster trail, centred hold torque | 0.119 m, 170 N·m |
 | Ackermann, bump steer, steering damper | 100%, 0.02 rad/m, 230 N·m·s/rad |
 | Brake / handbrake torque per wheel | 1880 / 3010 N·m |
-| Steering trim (FATE-109) | -0.00002 rad (-0.0011°) |
+| Steering trim (FATE-109) | -0.00003 rad (-0.0017°) |
 | Toe-in, camber: front / rear | 0.1°, -0.5° / 0.15°, 0° |
 | Caster, kingpin inclination | 8°, 6° |
 | Damper front: bump low / high, rebound low / high, knee | 3910 / 1900, 6150 / 3360 N·s/m, 0.15 m/s |
 | Spring and stops front: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.243 m / 28333334 N/m², 0.037 m / 28333334 N/m² |
 | Damper rear: bump low / high, rebound low / high, knee | 3670 / 1780, 5760 / 3140 N·s/m, 0.15 m/s |
-| Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.231 m / 28333334 N/m², 0.049 m / 28333334 N/m² |
+| Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.23 m / 28333334 N/m², 0.049 m / 28333334 N/m² |
 | Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 3400 N·m/rad |
 | Differentials: front, rear, centre | `diff.open`, `diff.open`, `diff.open` |
 | Driven axles, drive reaction (FATE-109) | r, Chassis |

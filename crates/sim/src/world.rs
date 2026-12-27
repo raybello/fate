@@ -47,6 +47,12 @@ pub trait PhysicsWorld {
     fn body_exists(&self, h: BodyHandle) -> bool;
     /// Whether a joint handle is live (it was not removed or broken).
     fn joint_exists(&self, h: JointHandle) -> bool;
+    /// The linear impulse a breakable joint's solver applied in the last
+    /// substep, N·s: what its break limit is compared against (FATE-109).
+    /// Backends without it report 0.
+    fn joint_impulse(&self, _h: JointHandle) -> f32 {
+        0.0
+    }
     /// Sets or replaces the velocity motor on a revolute or prismatic joint.
     fn set_motor(&mut self, j: JointHandle, target_vel: f32, max_torque: f32);
     /// Applies a world-space force at a world-space point for the next step.

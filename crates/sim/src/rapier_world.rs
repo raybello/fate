@@ -445,6 +445,20 @@ impl RapierWorld {
 
     /// Removes every breakable impulse joint whose linear impulse this substep
     /// exceeded its threshold, in handle order.
+    /// The linear solver impulse of a breakable joint (see `check_breaks`).
+    fn joint_linear_impulse(&self, i: u32) -> f32 {
+        let Some(slot) = self.t.joints.get(i as usize).and_then(|s| s.as_ref()) else {
+            return 0.0;
+        };
+        let JointRef::Impulse(h) = slot.j else {
+            return 0.0;
+        };
+        self.w.impulse_joints.get(h).map_or(0.0, |j| {
+            let imp = j.impulses;
+            (imp[0] * imp[0] + imp[1] * imp[1] + imp[2] * imp[2]).sqrt()
+        })
+    }
+
     fn check_breaks(&mut self, events: &mut Vec<PhysicsEvent>) {
         if self.t.breakable.is_empty() {
             return;
@@ -662,6 +676,10 @@ impl PhysicsWorld for RapierWorld {
 
     fn body_exists(&self, h: BodyHandle) -> bool {
         matches!(self.t.bodies.get(h.0 as usize), Some(Some(_)))
+    }
+
+    fn joint_impulse(&self, h: JointHandle) -> f32 {
+        self.joint_linear_impulse(h.0)
     }
 
     fn joint_exists(&self, h: JointHandle) -> bool {

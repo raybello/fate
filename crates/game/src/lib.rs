@@ -23,6 +23,7 @@ pub mod scenarios;
 pub mod sound;
 pub mod stats;
 pub mod terrain;
+pub mod tow;
 pub mod vehicle;
 
 /// The crate's package name, used by tools and logs.

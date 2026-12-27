@@ -95,3 +95,13 @@ axle looks detached. The frame's collision hull includes them (see the
 ??? note "`semi_tractor` parts and tuning"
     --8<-- "reference/generated/vehicle-semi_tractor.md"
 
+## Semi tractor and trailer {#semi_trailer}
+
+![The semi towing its trailer, fleet.semi_trailer, native client](../assets/img/fate-109/semi_trailer.gif)
+
+The trailer couples to the semi's fifth wheel (see
+[Towing](../architecture/towing.md#towing)).
+
+??? note "`trailer` parts and tuning"
+    --8<-- "reference/generated/vehicle-trailer.md"
+

@@ -174,6 +174,7 @@ pub static PARTS: &[(&str, &str)] = files![
     "data/parts/semi_tractor_battery.ron",
     "data/parts/semi_tractor_body_sleeper.ron",
     "data/parts/semi_tractor_engine.ron",
+    "data/parts/semi_tractor_fifth_wheel.ron",
     "data/parts/semi_tractor_frame.ron",
     "data/parts/semi_tractor_gearbox.ron",
     "data/parts/semi_tractor_hub.ron",
@@ -188,6 +189,13 @@ pub static PARTS: &[(&str, &str)] = files![
     "data/parts/tire_sand_paddle.ron",
     "data/parts/tire_solid_industrial.ron",
     "data/parts/tire_street.ron",
+    "data/parts/trailer_arm_f.ron",
+    "data/parts/trailer_arm_r.ron",
+    "data/parts/trailer_frame.ron",
+    "data/parts/trailer_hub.ron",
+    "data/parts/trailer_panel_door_rear.ron",
+    "data/parts/trailer_tyre_f.ron",
+    "data/parts/trailer_tyre_r.ron",
     "data/parts/trans_manual5.ron",
 ];
 
@@ -205,6 +213,7 @@ pub static VEHICLES: &[(&str, &str)] = files![
     "data/vehicles/police_sedan.ron",
     "data/vehicles/sedan.ron",
     "data/vehicles/semi_tractor.ron",
+    "data/vehicles/trailer.ron",
 ];
 
 /// Every cargo file (FATE-32): the prefabs and `rules.ron`.
@@ -282,6 +291,10 @@ pub static MODELS: &[(&str, &[u8])] = &[
     (
         "assets/vehicles/semi_tractor/semi_tractor.glb",
         include_bytes!("../../../assets/vehicles/semi_tractor/semi_tractor.glb"),
+    ),
+    (
+        "assets/vehicles/trailer/trailer.glb",
+        include_bytes!("../../../assets/vehicles/trailer/trailer.glb"),
     ),
 ];
 

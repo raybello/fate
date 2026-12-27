@@ -12,7 +12,7 @@
 //! debris (spec 06b §10) and repoints its entity at the debris body.
 
 use bevy_ecs::prelude::*;
-use fate_core::{App, CurrentInputs, InputFrame, Vec3};
+use fate_core::{App, CurrentInputs, InputFrame, Quat, Vec3};
 use fate_sim::drivetrain::{DriveInput, Drivetrain, DrivetrainDef, DrivetrainTelemetry};
 use fate_sim::tire::{self, TireModelDef, TireState, TireTelemetry};
 use fate_sim::vehicle::{
@@ -297,6 +297,11 @@ pub struct VehicleEntry {
     pub reaction: fate_sim::vehicle::DriveReaction,
     /// Weapon mounts from the vehicle file (FATE-109).
     pub weapon_mounts: Vec<fate_sim::vehicle::WeaponMountDef>,
+    /// The hitch (FATE-109): the part carrying it, the coupling's pose on
+    /// that part (X up, the swivel axis), and its definition.
+    pub hitch: Option<(usize, Isometry, fate_sim::vehicle::HitchDef)>,
+    /// The kingpin's pose on the frame (FATE-109), X up, for a towed vehicle.
+    pub kingpin: Option<Isometry>,
     /// Each corner's spring compression at assembly (design ride height), m.
     pub ride_compression: Vec<f32>,
     /// Cargo in the bed (FATE-32), when the vehicle has a cargo area.
@@ -359,6 +364,35 @@ pub fn spawn_vehicle_in(
             ride_compression[i] = rest - len;
         }
     }
+    // Walking-beam tandems (FATE-109): a torsion bar of negative stiffness
+    // between the two arms on one beam takes `share` of the stiffness out of
+    // the mode where the axles move opposite ways, so the pair shares its
+    // load; the anti-roll machinery applies it.
+    for beam in &def.walking_beams {
+        let arm = |corner: &str| -> Option<(usize, usize)> {
+            let i = assembly.wheels.iter().position(|w| {
+                let mut ch = corner.chars();
+                Some(w.axle) == ch.next() && Some(w.left) == ch.next().map(|c| c == 'l')
+            })?;
+            let part = assembly.parts[assembly.wheels[i].part].parent?;
+            Some((i, assembly.parts[part].parent?))
+        };
+        let (Some((wf, af)), Some((wr, ar))) = (arm(&beam.front), arm(&beam.rear)) else {
+            return Err(VehicleError::Assembly {
+                vehicle: def.id.clone(),
+                message: format!(
+                    "walking beam {} / {}: no such corners",
+                    beam.front, beam.rear
+                ),
+            });
+        };
+        let k_eq = |i: usize| -> f32 {
+            let k = tires[i].spring.map_or(0.0, |s| s.2);
+            arm_lever(&assembly, &tires[i]).map_or(0.0, |l| k * l * l)
+        };
+        let kb = -0.5 * beam.share * 0.5 * (k_eq(wf) + k_eq(wr));
+        anti_roll.push((af, ar, kb));
+    }
     let anti_roll_rate = anti_roll
         .iter()
         .filter_map(|&(l, r, k)| {
@@ -373,6 +407,34 @@ pub fn spawn_vehicle_in(
             Some((cl, cr, k / (lever * lever)))
         })
         .collect();
+    // The swivel axis is up: a revolute about the anchor's X, so X goes up.
+    let up = Quat::from_rotation_arc(Vec3::X, Vec3::Y);
+    let hitch = def.hitch.as_ref().and_then(|h| {
+        assembly.parts.iter().enumerate().find_map(|(i, p)| {
+            let a = lib
+                .part(&p.part_id)?
+                .anchors
+                .iter()
+                .find(|a| a.name == h.anchor)?;
+            Some((
+                i,
+                Isometry {
+                    pos: Vec3::from(a.pos),
+                    rot: up,
+                },
+                h.clone(),
+            ))
+        })
+    });
+    let kingpin = def.towed.as_ref().and_then(|t| {
+        let model = lib.models.get(def.model.as_ref()?)?;
+        let k = model.node(&t.kingpin)?.world;
+        let frame = assembly.parts[0].pose_vs;
+        Some(Isometry {
+            pos: frame.rot.inverse() * (k.pos - frame.pos),
+            rot: frame.rot.inverse() * up,
+        })
+    });
     let drivetrain = drivetrain_def(&assembly, def, lib, &tires).map(|d| {
         let s = Drivetrain::new(&d);
         (d, s)
@@ -430,6 +492,8 @@ pub fn spawn_vehicle_in(
             .as_ref()
             .map_or(Default::default(), |d| d.reaction),
         weapon_mounts: def.weapon_mounts.clone(),
+        hitch,
+        kingpin,
         ride_compression,
         cargo,
         effects: PartEffects::default(),
@@ -524,7 +588,11 @@ pub fn impact_breakage(
 /// change above `delta_v_mps` in one tick, gives every attached part body
 /// `iterations` extra solver iterations for `ticks` ticks. The trigger is
 /// sim state, so it is deterministic.
-pub fn impact_boost(mut p: ResMut<Physics>, vehicles: Option<ResMut<Vehicles>>) {
+pub fn impact_boost(
+    mut p: ResMut<Physics>,
+    vehicles: Option<ResMut<Vehicles>>,
+    couplings: Option<Res<crate::tow::Couplings>>,
+) {
     let Some(mut vehicles) = vehicles else { return };
     let hits: Vec<(fate_sim::ColliderHandle, fate_sim::ColliderHandle, f32)> = p
         .events
@@ -570,6 +638,16 @@ pub fn impact_boost(mut p: ResMut<Physics>, vehicles: Option<ResMut<Vehicles>>) 
             let Some((pj, hj, vj)) = boxes[j] else {
                 continue;
             };
+            // A tractor and its trailer always overlap; they are not about
+            // to collide (FATE-109).
+            let (ei, ej) = (vehicles.0[i].entity, vehicles.0[j].entity);
+            if couplings.as_ref().is_some_and(|c| {
+                c.0.iter().any(|k| {
+                    (k.tractor == ei && k.trailer == ej) || (k.tractor == ej && k.trailer == ei)
+                })
+            }) {
+                continue;
+            }
             let rel = vi - vj;
             let gap = pj - pi;
             if rel.length() < def.min_speed_mps || rel.dot(gap) <= 0.0 {
@@ -1062,6 +1140,7 @@ pub fn read_driver_input(
 ///   holds all four wheels and the handbrake the rear two. Drag acts on the frame.
 /// - **Anti-roll bars:** a torque `k (θ_left − θ_right)` twists the two arms
 ///   of an axle toward each other about the frame's X axis.
+#[allow(clippy::too_many_arguments)] // Bevy system: one parameter per resource.
 pub fn apply_vehicle_controls(
     mut p: ResMut<Physics>,
     vehicles: Option<ResMut<Vehicles>>,
@@ -1069,6 +1148,7 @@ pub fn apply_vehicle_controls(
     surfaces: Option<Res<GroundSurfaces>>,
     terrain: Option<Res<crate::terrain::Terrain>>,
     origin: Option<Res<fate_core::WorldOrigin>>,
+    couplings: Option<ResMut<crate::tow::Couplings>>,
     mut q: Query<(&VehicleController, &mut ControlState)>,
 ) {
     let Some(mut vehicles) = vehicles else { return };
@@ -1087,14 +1167,24 @@ pub fn apply_vehicle_controls(
         }
         surfaces.as_ref().map_or(Surface::Asphalt, |s| s.at(h))
     };
+    // A towed vehicle brakes with its tractor, after the air brakes' lag
+    // (FATE-109).
+    let mut couplings = couplings;
+    if let Some(c) = couplings.as_mut() {
+        c.step_brakes(&p.world, dt, |e| q.get(e).map_or(0.0, |(c, _)| c.brake));
+    }
     for entry in vehicles.0.iter_mut() {
+        let tow_brake = couplings.as_ref().and_then(|c| c.brake_for(entry.entity));
         if p.world.body_exists(entry.assembly.root) {
             apply_suspension(&mut p.world, entry);
         }
         if let (Some(model), Some(_)) = (&model, &surfaces)
             && p.world.body_exists(entry.assembly.root)
         {
-            let controls = q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default();
+            let mut controls = q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default();
+            if let Some(b) = tow_brake {
+                controls.brake = b;
+            }
             apply_tires(&mut p.world, &model.0, &surface_of, entry, controls, dt);
         }
         if p.world.body_exists(entry.assembly.root) {
@@ -1135,6 +1225,14 @@ pub fn apply_vehicle_controls(
                     continue;
                 };
                 let part = &a.parts[hub];
+                // Only hubs on a steering joint (a trailer's front axle is fixed).
+                if !part
+                    .anchor
+                    .as_deref()
+                    .is_some_and(|n| n.starts_with("ANCHOR_steer"))
+                {
+                    continue;
+                }
                 let (Some(joint), Some(arm)) = (part.joint, part.parent) else {
                     continue;
                 };
@@ -1184,8 +1282,9 @@ pub fn apply_vehicle_controls(
                     continue;
                 }
                 let rear = w.axle != 'f';
-                if c.brake > 0.0 {
-                    p.world.set_motor(w.joint, 0.0, b.brake_torque_nm * c.brake);
+                let brake = tow_brake.unwrap_or(c.brake);
+                if brake > 0.0 {
+                    p.world.set_motor(w.joint, 0.0, b.brake_torque_nm * brake);
                 } else if c.handbrake && rear {
                     p.world.set_motor(w.joint, 0.0, b.handbrake_torque_nm);
                 } else {

@@ -499,9 +499,14 @@ impl Demo {
                     // Behind, above and to the right; further back for the
                     // long vehicles (FATE-109 gallery).
                     let long = matches!(v, "city_bus" | "semi_tractor" | "box_truck" | "cab_truck");
-                    c.distance = if long { 12.5 } else { 7.0 };
-                    c.height = if long { 5.0 } else { 3.0 };
-                    c.side = if long { 6.5 } else { 4.0 };
+                    let (distance, height, side) = match v {
+                        "semi_trailer" => (22.0, 9.0, 10.0),
+                        _ if long => (12.5, 5.0, 6.5),
+                        _ => (7.0, 3.0, 4.0),
+                    };
+                    c.distance = distance;
+                    c.height = height;
+                    c.side = side;
                 }
                 if id == "test.pickup.turn_circle" {
                     // In front and above, to see both front wheels at full lock.

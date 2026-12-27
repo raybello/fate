@@ -25,6 +25,9 @@ smoke_pickup1_p99_ms = 2.0
 # time over an empty bed on the same off-road drive, %, from
 # `cargo run --release -p fate-game --example cargo_bench`.
 cargo_overhead_pct = 10.0
+# 30 mixed part-level vehicles, three of each pack vehicle (FATE-109): p99
+# step time, ms, from `fate-sim-run --scenario bench.fleet30 --ticks 600`.
+bench_fleet30_p99_ms = 8.0
 
 [world]
 # Median time to mesh one LOD 0 terrain chunk on one core (06b §6, FATE-27):

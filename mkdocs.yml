@@ -117,6 +117,7 @@ nav:
       - Client and server split: architecture/client-server.md
       - core: architecture/core.md
       - sim: architecture/sim.md
+      - Towing and class tyres: architecture/towing.md
       - world: architecture/world.md
       - game: architecture/game.md
       - net: architecture/net.md

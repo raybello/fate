@@ -60,8 +60,8 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
       - name: cargo test
         run: cargo test --workspace
-      - name: Fleet acceptance (release; FATE-109)
-        run: cargo test --release -p fate-game --test fleet
+      - name: Fleet and semi-trailer acceptance (release; FATE-109)
+        run: cargo test --release -p fate-game --test fleet --test rig
 
   wasm:
     name: wasm
@@ -273,7 +273,7 @@ jobs:
         run: cargo run --release -p fate-game --example dig_bench -- --out "$GITHUB_WORKSPACE/dig.json" --realtime
       - name: Cargo overhead benchmark (10 crates against an empty bed)
         run: cargo run --release -p fate-game --example cargo_bench -- --out "$GITHUB_WORKSPACE/cargo.json"
-      - name: Fleet step cost (report only; FATE-109)
+      - name: Fleet step cost and bench.fleet30 (FATE-109)
         run: |
           cargo run --release -p fate-game --example fleet_cost -- --out "$GITHUB_WORKSPACE/fleet.json"
           target/release/fate-sim-run --scenario bench.fleet30 --ticks 600 --report json > fleet30.json
@@ -296,6 +296,7 @@ jobs:
             --dig-json dig.json \
             --gen-json gen.json \
             --cargo-json cargo.json \
+            --fleet30-json fleet30.json \
             --baseline baseline/perf-result.json \
             --out perf-result.json
       - name: Store result (history on main, 90 days)

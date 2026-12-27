@@ -189,6 +189,9 @@ pub struct Extra {
     /// Step-time increase of 10 crates in the bed over an empty bed, %
     /// (`cargo run -p fate-game --example cargo_bench`).
     pub cargo_overhead_pct: Option<f64>,
+    /// p99 step time of `bench.fleet30`, 30 mixed part-level vehicles, ms
+    /// (FATE-109; a second `fate-sim-run` report).
+    pub fleet30_p99_ms: Option<f64>,
 }
 
 /// Collects every metric that has both a measurement and a budget.
@@ -297,6 +300,14 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.cargo_overhead_pct,
         "sim",
         "cargo_overhead_pct",
+    );
+    push(
+        "sim.bench_fleet30_p99_ms",
+        "bench.fleet30 p99 step (30 mixed part-level vehicles, 600 ticks)",
+        "ms",
+        extra.fleet30_p99_ms,
+        "sim",
+        "bench_fleet30_p99_ms",
     );
     push(
         "world.spawn_region_s",

@@ -48,7 +48,7 @@
 | Caster, kingpin inclination | 8°, 6° |
 | Damper front: bump low / high, rebound low / high, knee | 3420 / 1660, 5370 / 2930 N·s/m, 0.15 m/s |
 | Spring and stops front: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.24 m / 23333334 N/m², 0.02 m / 23333334 N/m² |
-| Damper rear: bump low / high, rebound low / high, knee | 2320 / 1130, 3650 / 1990 N·s/m, 0.15 m/s |
+| Damper rear: bump low / high, rebound low / high, knee | 2330 / 1130, 3650 / 1990 N·s/m, 0.15 m/s |
 | Spring and stops rear: progressive, bump stop at / rate, droop stop at / rate | 1 1/m, 0.225 m / 23333334 N/m², 0.02 m / 23333334 N/m² |
 | Anti-roll bar `ANCHOR_susp_fl` ↔ `ANCHOR_susp_fr` | 2270 N·m/rad |
 | Differentials: front, rear, centre | `diff.open`, `diff.open`, `diff.open` |
