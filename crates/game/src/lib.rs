@@ -8,6 +8,7 @@
 pub mod cargo;
 pub mod content;
 pub mod craft;
+pub mod crane;
 pub mod cutscene;
 pub mod damage;
 pub mod garage;

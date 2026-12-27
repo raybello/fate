@@ -68,6 +68,9 @@
 | `cab_truck.panel_door_r` | Panel | glb `panel_door_r`, 1 hulls | 110 | 1 | 1300 | 0 | 0 |
 | `cab_truck.panel_hood` | Panel | glb `panel_hood`, 1 hulls | 110 | 1 | 1300 | 0 | 0 |
 | `chip.core` | CoreChip | box 0.08×0.03×0.08 | 12 | 1 | 500 | 0 | 0 |
+| `crane_k51.boom` | Utility | glb `crane_boom`, 1 hulls | 450 | 1 | 8000 | 1 | 0 |
+| `crane_k51.hook` | Utility | glb `crane_hook`, 1 hulls | 250 | 1 | 6000 | 0 | 0 |
+| `crane_k51.turntable` | Utility | glb `crane_turntable`, 1 hulls | 1800 | 1 | 12000 | 1 | 0 |
 | `diff.locking` | Differential | box 0.2×0.15×0.15 | 40 | 1 | 900 | 0 | 0 |
 | `diff.lsd` | Differential | box 0.2×0.15×0.15 | 38 | 1 | 900 | 0 | 0 |
 | `diff.open` | Differential | box 0.2×0.15×0.15 | 35 | 1 | 900 | 0 | 0 |
@@ -90,6 +93,7 @@
 | `frame.bus_chassis` | Frame | glb `frame`, 3 hulls | 5000 | 1 | 20000 | 4 | 0 |
 | `frame.cab_truck` | Frame | glb `frame`, 3 hulls | 4368 | 1 | 17333.334 | 14 | 0 |
 | `frame.city_bus` | Frame | glb `frame`, 3 hulls | 9164 | 1 | 32000 | 11 | 0 |
+| `frame.crane_k51` | Frame | glb `frame`, 3 hulls | 6200 | 1 | 20000 | 12 | 0 |
 | `frame.ladder_pickup` | Frame | box 0.9×0.25×2.6 | 672 | 1 | 4000 | 19 | 0 |
 | `frame.locomotive` | Frame | glb `frame`, 3 hulls | 70000 | 1 | 200000 | 2 | 0 |
 | `frame.panel_van` | Frame | glb `frame`, 2 hulls | 1460 | 1 | 6400 | 18 | 0 |
@@ -165,6 +169,8 @@
 | `tire.cab_truck_r` | Tire | wheel (from tyre size) | 140 | 4 | 2600 | 0 | 0 |
 | `tire.city_bus_f` | Tire | wheel (from tyre size) | 110 | 4 | 4800 | 0 | 0 |
 | `tire.city_bus_r` | Tire | wheel (from tyre size) | 220 | 4 | 4800 | 0 | 0 |
+| `tire.crane_k51_f` | Tire | wheel (from tyre size) | 70 | 4 | 2600 | 0 | 0 |
+| `tire.crane_k51_r` | Tire | wheel (from tyre size) | 140 | 4 | 2600 | 0 | 0 |
 | `tire.mud` | Tire | wheel (from tyre size) | 26 | 4 | 600 | 0 | 0 |
 | `tire.panel_van_f` | Tire | wheel (from tyre size) | 22 | 4 | 960 | 0 | 0 |
 | `tire.panel_van_r` | Tire | wheel (from tyre size) | 22 | 4 | 960 | 0 | 0 |

@@ -1,0 +1,37 @@
+// The mobile crane's controls and magnet (FATE-125). Every number is tunable.
+(
+    version: 1,
+    // Slew (3 left / 4 right): the target turns at this speed, and a PD torque
+    // on the turntable follows it (gains in N·m per rad and per rad/s).
+    slew_rad_s: 0.45,
+    // ...reaching it, and stopping, at this rate, rad/s² (hydraulics: a dead
+    // stop at full speed would fling the hook).
+    slew_accel_rad_s2: 0.3,
+    slew_kp: 250000.0,
+    slew_kd: 90000.0,
+    slew_max_torque_nm: 120000.0,
+    // Luff (1 raises, 2 lowers): the boom's target angle moves at this speed
+    // between the limits (radians from the stowed angle; the lowest keeps the
+    // magnet clear of a crate on the ground), and a PD torque on the boom
+    // follows it.
+    luff_rad_s: 0.25,
+    luff_accel_rad_s2: 0.4,
+    luff_limits: (0.08, 0.9),
+    luff_kp: 600000.0,
+    luff_kd: 120000.0,
+    luff_max_torque_nm: 260000.0,
+    // Rope and air drag on the hook's swing: a force against its horizontal
+    // speed relative to the boom tip, N per m/s. The swing dies down over
+    // several periods.
+    sway_damping_n_s_m: 150.0,
+    // The magnet face, this far below the hook body's origin (the rope point), m.
+    magnet_face_m: 2.34,
+    // An item attracts when its top is within this of the face, horizontally...
+    magnet_radius_m: 1.3,
+    // ...and this far below the face.
+    magnet_reach_m: 1.6,
+    // The heaviest item the magnet lifts, kg.
+    magnet_max_kg: 900.0,
+    // Hold Interact this long with an item on the magnet to drop it, s.
+    drop_hold_s: 0.5,
+)

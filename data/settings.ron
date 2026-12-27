@@ -23,6 +23,7 @@
         (action: Weapon1,     inputs: [Key("1")]),
         (action: Weapon2,     inputs: [Key("2")]),
         (action: Weapon3,     inputs: [Key("3")]),
+        (action: Verb4,       inputs: [Key("4")]),
         (action: WeaponNext,  inputs: [Wheel(Down), Pad(North)]),
         (action: WeaponPrev,  inputs: [Wheel(Up)]),
         (action: Fire,        inputs: [Mouse(Left), Pad(DPadUp)]),

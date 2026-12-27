@@ -179,7 +179,8 @@ loop. Formats, the repair formula and the differences from Plane are in
 `fate_game::possess` gives the alien its core ability. `possess::install(app,
 home)` starts it with the player in vehicle `home`. `make_possessable_vehicle`,
 `spawn_forklift` and `spawn_machine_stub` (the pump and the turret) add
-targets. Three systems run in the fixed step:
+targets. A possessable with `effects: false` (the crane) is entered without
+the possession effects. Three systems run in the fixed step:
 
 - `possess`, before the driver input is read: targeting, hold-to-jump, the
   machine timer and the hand-over of `DriverInput`;
@@ -193,6 +194,22 @@ The buttons are `BUTTON_POSSESS` (bit 6), `BUTTON_VERB_A` (7) and
 Weapon 2 actions. Missions read `PossessionEvents`. The rules, the targeting
 formula, the state diagram and the differences from Plane are in
 [Possession](../specs/possession.md).
+
+## Mobile crane (FATE-125)
+
+`fate_game::crane` drives the K-51 crane's rig: three parts of its vehicle
+data (turntable, boom, hook with the magnet) on a slew hinge, a luff hinge and
+a ball joint. `crane::install(app)` adds `crane_control`, which runs after the
+driver input is read and before the physics step. For the crane holding the
+`DriverInput`, verbs A and B (1 / 2) luff the boom and verbs C and D
+(`BUTTON_VERB_C`, bit 9, and `BUTTON_VERB_D`, bit 10; keys 3 / 4) slew it.
+Each moves a ramped target angle that a PD torque follows, and a drag force
+damps the hook's swing. Interact works the magnet: a press fixes the item
+from `magnet_target` to the magnet face, and a hold drops it. Cargo comes out
+of a bed with `cargo::take_item`. `MagnetEvents` reports what the magnet did,
+and `crane::overlays` gives the client the rope and the target marker. The
+formulas, tuning and differences from Plane are in
+[Mobile crane](../specs/crane.md).
 
 ## Damage and part loss (FATE-31)
 

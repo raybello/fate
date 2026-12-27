@@ -50,8 +50,14 @@
         (id: "gas_station_road", anchor: GasStation, offset: (0.0, -21.0), radius_m: 6.0, facing: Toward("ford")),
         (id: "ford",         anchor: Ford,       offset: (0.0, 0.0),   radius_m: 14.0, facing: Road((0.0, 1.0))),
         (id: "site",         anchor: Settlement, offset: (0.0, -14.0), radius_m: 26.0, facing: Road((0.0, 1.0))),
-        (id: "loading_bay",  anchor: Settlement, offset: (6.0, -4.0),  radius_m: 3.0,  facing: Road((0.0, 1.0))),
-        (id: "forklift_bay", anchor: Settlement, offset: (11.5, -5.3), radius_m: 2.0,  facing: Road((-1.0, 0.0))),
+        // The crane (FATE-125) parks facing up the road with the crate under
+        // its hook, 6.8 m ahead. The loading bay puts the truck's bed 8.5 m
+        // to the left of the crane's slew axis (2.4 m behind its centre),
+        // inside the boom's reach (4.9 to 9.2 m) with room for parking off
+        // the mark.
+        (id: "crane_bay",    anchor: Settlement, offset: (12.0, -10.0), radius_m: 3.0, facing: Road((0.0, 1.0))),
+        (id: "crate_spot",   anchor: Settlement, offset: (12.0, -3.25), radius_m: 1.5, facing: Road((0.0, 1.0))),
+        (id: "loading_bay",  anchor: Settlement, offset: (3.5, -10.7),  radius_m: 2.0, facing: Road((0.0, 1.0))),
         (id: "seed",         anchor: Settlement, offset: (-10.0, 6.0), radius_m: 4.0,  facing: Toward("site")),
         (id: "camp_pad",     anchor: Settlement, offset: (-4.0, 18.0), radius_m: 6.0,  facing: Road((0.0, 1.0))),
         (id: "tent",         anchor: Settlement, offset: (-12.0, 20.0), radius_m: 3.0, facing: Toward("camp_pad")),
@@ -135,8 +141,8 @@
             trigger: Previous,
             events: [
                 Spawn((what: Prefab("crystal_seed"), at: "seed", tag: Some("seed"))),
-                Spawn((what: Forklift, at: "forklift_bay", tag: Some("forklift"))),
-                Spawn((what: Crate((item: "cargo.crate_small", on_forks: Some("forklift"))), at: "forklift_bay", tag: Some("crate"))),
+                Spawn((what: Vehicle("vehicle.crane_k51"), at: "crane_bay", tag: Some("crane"))),
+                Spawn((what: Crate((item: "cargo.crate_large", on_forks: None)), at: "crate_spot", tag: Some("crate"))),
                 Cutscene("m1_seed"),
             ],
             objectives: [],
@@ -152,9 +158,9 @@
                 Waypoint(Some("loading_bay")),
             ],
             objectives: [
-                (kind: ReachArea("loading_bay"), text: "Park in the loading bay", hint: Some("Stop between the markers, beside the forklift")),
-                (kind: Possess("possess.forklift"), text: "Possess the forklift", hint: Some("Look at the forklift and hold F")),
-                (kind: Load("crate"), text: "Lift the crate onto your bed", hint: Some("1: forks up   2: forks down   W / S, A / D: drive")),
+                (kind: ReachArea("loading_bay"), text: "Park in the loading bay", hint: Some("Stop beside the crane")),
+                (kind: Possess("crane"), text: "Possess the crane", hint: Some("Look at the crane and hold F")),
+                (kind: Load("crate"), text: "Swing the crate into your bed", hint: Some("1 / 2: boom up / down   3 / 4: slew   E: magnet   hold E: drop")),
             ],
             done: [Audio("m1.objective.done")],
         ),
@@ -167,7 +173,7 @@
                 Waypoint(Some("camp_pad")),
             ],
             objectives: [
-                (kind: Deliver("crate", "camp_pad"), text: "Deliver the crate to the camp pad", hint: Some("Hold F to return to the truck; drive gently")),
+                (kind: Deliver("crate", "camp_pad"), text: "Deliver the crate to the camp pad", hint: Some("Raise the boom, hold F to return to the truck; drive gently")),
             ],
             done: [],
         ),

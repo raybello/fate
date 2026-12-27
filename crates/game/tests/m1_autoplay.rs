@@ -63,6 +63,32 @@ impl Run {
         self.tick += 1;
     }
 
+    /// With `M1_TRACE`: the crane's angles, its magnet face, the crate and
+    /// the bed (FATE-125).
+    fn trace_crane(&self) {
+        let w = &self.app.world;
+        let Some(rig) = fate_game::crane::rigs(w).first().copied() else {
+            return;
+        };
+        let r = w.resource::<MissionRun>();
+        let crate_pos = r.tags.get("crate").and_then(|t| t.body).and_then(|b| {
+            let p = &w.resource::<fate_game::physics::Physics>().world;
+            p.body_exists(b).then(|| p.body_state(b).pos)
+        });
+        let held = w
+            .get_resource::<fate_game::crane::Magnets>()
+            .is_some_and(|m| m.held.contains_key(&rig.entity));
+        eprintln!(
+            "crane {:>5} angles {:?} face {:?} crate {:?} bed {:?} held {held} obj {:?}",
+            self.tick,
+            fate_game::crane::angles(w, &rig),
+            fate_game::crane::magnet_face(w, &rig).0,
+            crate_pos,
+            mission::bed_centre(w),
+            r.objective_def().map(|o| o.text.as_str()),
+        );
+    }
+
     /// Steps until `done` or `limit` ticks. With `M1_TRACE` set, prints
     /// where the player is every 10 s.
     fn run_until(&mut self, limit: u32, done: impl Fn(&MissionRun) -> bool) -> bool {
@@ -101,6 +127,9 @@ impl Run {
                     r.objective_def().map(|o| o.text.as_str()),
                     pos.unwrap_or(Vec3::ZERO)
                 );
+            }
+            if self.tick.is_multiple_of(60) && std::env::var("M1_TRACE").is_ok() {
+                self.trace_crane();
             }
             if done(self.app.world.resource::<MissionRun>()) {
                 return true;

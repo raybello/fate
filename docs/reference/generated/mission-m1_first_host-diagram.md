@@ -19,7 +19,7 @@ flowchart TD
   class b5 checkpoint
   b6(["🎬 The seed<br/><i>m1_seed</i>"])
   b5 --> b6
-  b7["Possession<br/><small>Park in the loading bay<br/>Possess the forklift<br/>Lift the crate onto your bed</small>"]
+  b7["Possession<br/><small>Park in the loading bay<br/>Possess the crane<br/>Swing the crate into your bed</small>"]
   b6 --> b7
   class b7 checkpoint
   b8["Deliver<br/><small>Deliver the crate to the camp pad</small>"]

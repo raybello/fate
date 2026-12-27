@@ -362,24 +362,19 @@ impl Client {
                 }
             }
         }
-        // Scenes with an inventory (test.scavenge) load and save save/slot0.ron;
-        // captures never touch it.
+        // Scenes with an inventory load and save their slot (missions
+        // save/slot0.ron, others save/scene.<id>.ron); captures never touch it.
         if self.args.screenshot.is_none()
             && !self.args.stats
             && self.args.record.is_none()
             && self.args.cutscene.is_none()
         {
             let dir = self.save_dir();
+            let file = dir.join(format!("{}.ron", demo.save_slot()));
             match demo.attach_save(Box::new(fate_game::save::FileStore::new(dir.clone()))) {
-                Ok(true) => println!(
-                    "fate-client-native: loaded {}",
-                    dir.join("slot0.ron").display()
-                ),
+                Ok(true) => println!("fate-client-native: loaded {}", file.display()),
                 Ok(false) => {}
-                Err(e) => eprintln!(
-                    "fate-client-native: {} not loaded: {e}",
-                    dir.join("slot0.ron").display()
-                ),
+                Err(e) => eprintln!("fate-client-native: {} not loaded: {e}", file.display()),
             }
         }
         // Sound (FATE-39): recorded offline with --record, live otherwise

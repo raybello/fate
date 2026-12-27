@@ -32,6 +32,8 @@ pub enum Action {
     Weapon2,
     /// Select the heavy weapon.
     Weapon3,
+    /// A possessed machine's fourth verb (the crane slews right, FATE-125).
+    Verb4,
     /// Next weapon (wheel, or a tap of gamepad Y).
     WeaponNext,
     /// Previous weapon.
@@ -78,7 +80,7 @@ pub enum Action {
 
 impl Action {
     /// Actions shown on the controls screen and rebinding page, in order.
-    pub const PLAYER: [Action; 27] = [
+    pub const PLAYER: [Action; 28] = [
         Action::Throttle,
         Action::Brake,
         Action::SteerLeft,
@@ -91,6 +93,7 @@ impl Action {
         Action::Weapon1,
         Action::Weapon2,
         Action::Weapon3,
+        Action::Verb4,
         Action::WeaponNext,
         Action::WeaponPrev,
         Action::Fire,
@@ -123,6 +126,7 @@ impl Action {
             Action::Weapon1 => "Primary weapon",
             Action::Weapon2 => "Special weapon",
             Action::Weapon3 => "Heavy weapon",
+            Action::Verb4 => "Machine verb 4",
             Action::WeaponNext => "Next weapon",
             Action::WeaponPrev => "Previous weapon",
             Action::Fire => "Fire",

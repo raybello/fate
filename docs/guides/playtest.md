@@ -64,7 +64,7 @@ The essentials. Every binding is in [Controls](controls.md) and can be changed i
 2. Drive 50 m, then scavenge the gas station twice (stop in reach and hold E; the hint says how close).
 3. Craft and fit all-terrain tyres with the field toolkit (hold E for each).
 4. Follow the dirt road through the ford to the settlement site; the seed cutscene plays.
-5. Park in the loading bay, possess the forklift (hold F), lift the crate onto your bed (1 up, 2 down; hold E puts a fallen crate back), then jump back and deliver it to the camp pad.
+5. Park in the loading bay beside the crane and possess it (hold F). Swing the crate into your bed: 1 and 2 raise and lower the boom, 3 and 4 slew it, E picks up the item under the yellow marker, and holding E drops it. Raise the boom, jump back to the truck (hold F) and deliver the crate to the camp pad.
 6. The camp, the workbench and Possession unlock. A stuck or wrecked truck respawns at the last checkpoint.
 
 Completion takes 15 to 20 minutes.

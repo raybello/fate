@@ -11,6 +11,7 @@
 | [`bus_chassis`](#bus_chassis) | 11 | Prop | 11.14 | 2 (1 dual) | 6525 | 5 | 3 | 4 | 0.73 |
 | [`cab_truck`](#cab_truck) | 7 | Drivable | 6.17 | 2 (1 dual) | 5395 | 12 | 6 | 28 | 1.00 |
 | [`city_bus`](#city_bus) | 14 | Drivable | 11.00 | 2 (1 dual) | 2411 | 9 | 3 | 24 | 1.22 |
+| [`crane_k51`](#crane_k51) | — | Drivable | 8.00 | 2 (1 dual) | 21000 | 8 | 6 | 27 | 5.55 |
 | [`loco_bogies`](#loco_bogies) | 16 | Prop | 18.70 | 0 | 1240 | 4 | 4 | 0 | 0.67 |
 | [`locomotive`](#locomotive) | 15 | Prop | 18.70 | 0 | 4310 | 3 | 5 | 2 | 2.26 |
 | [`panel_van`](#panel_van) | 2 | Drivable | 5.40 | 2 | 4987 | 16 | 9 | 31 | 0.40 |
@@ -36,6 +37,7 @@
     {"vehicle": "bus_chassis", "kind": "Prop", "triangles": 6525},
     {"vehicle": "cab_truck", "kind": "Drivable", "triangles": 5395},
     {"vehicle": "city_bus", "kind": "Drivable", "triangles": 2411},
+    {"vehicle": "crane_k51", "kind": "Drivable", "triangles": 21000},
     {"vehicle": "loco_bogies", "kind": "Prop", "triangles": 1240},
     {"vehicle": "locomotive", "kind": "Prop", "triangles": 4310},
     {"vehicle": "panel_van", "kind": "Drivable", "triangles": 4987},
@@ -150,6 +152,18 @@ Drivable, 11.00 m, 2411 triangles, `assets/vehicles/city_bus/city_bus.glb`.
 - **Wheels:** `wheel_fl` (r 0.52 m), `wheel_fr` (r 0.52 m), `wheel_rl` (r 0.52 m), `wheel_rr` (r 0.52 m)
 - **Hulls:** 3
 - **Anchors (24):** `ANCHOR_wheel_fl`, `ANCHOR_susp_fl`, `ANCHOR_spring_fl`, `ANCHOR_hub_fl`, `ANCHOR_steer_fl`, `ANCHOR_wheel_fr`, `ANCHOR_susp_fr`, `ANCHOR_spring_fr`, `ANCHOR_hub_fr`, `ANCHOR_steer_fr`, `ANCHOR_wheel_rl`, `ANCHOR_susp_rl`, `ANCHOR_spring_rl`, `ANCHOR_hub_rl`, `ANCHOR_wheel_rr`, `ANCHOR_susp_rr`, `ANCHOR_spring_rr`, `ANCHOR_hub_rr`, `ANCHOR_engine`, `ANCHOR_trans`, `ANCHOR_battery`, `ANCHOR_chip`, `ANCHOR_diff_r`, `ANCHOR_seat`
+
+### `crane_k51`
+
+![crane_k51: parts pushed apart](../assets/img/vehicles/crane_k51/exploded.jpg){ width="49%" }
+![crane_k51: hulls and anchors](../assets/img/vehicles/crane_k51/hulls.jpg){ width="49%" }
+
+Drivable, 8.00 m, 21000 triangles, `assets/vehicles/crane_k51/crane_k51.glb`.
+
+- **Parts:** `frame`, `crane_turntable`, `crane_boom`, `crane_hook`
+- **Wheels:** `wheel_fl` (r 0.64 m), `wheel_fr` (r 0.64 m), `wheel_rl` (r 0.64 m), `wheel_rr` (r 0.64 m)
+- **Hulls:** 6
+- **Anchors (27):** `ANCHOR_wheel_fl`, `ANCHOR_susp_fl`, `ANCHOR_spring_fl`, `ANCHOR_hub_fl`, `ANCHOR_steer_fl`, `ANCHOR_wheel_fr`, `ANCHOR_susp_fr`, `ANCHOR_spring_fr`, `ANCHOR_hub_fr`, `ANCHOR_steer_fr`, `ANCHOR_wheel_rl`, `ANCHOR_susp_rl`, `ANCHOR_spring_rl`, `ANCHOR_hub_rl`, `ANCHOR_wheel_rr`, `ANCHOR_susp_rr`, `ANCHOR_spring_rr`, `ANCHOR_hub_rr`, `ANCHOR_diff_r`, `ANCHOR_engine`, `ANCHOR_trans`, `ANCHOR_battery`, `ANCHOR_chip`, `ANCHOR_seat`, `ANCHOR_crane_turntable`, `ANCHOR_crane_boom`, `ANCHOR_crane_hook`
 
 ### `loco_bogies`
 

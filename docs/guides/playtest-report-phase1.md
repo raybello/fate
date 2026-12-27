@@ -30,8 +30,8 @@ road. One frame about every 0.7 s.*
 | 12 | Low | The chase camera clips into buildings and shows a grey screen | Drive against the gas station's shop | Fixed: the chase camera sweeps a sphere and pulls in ([clients](../architecture/clients.md#chase-camera-weapon-mounts-and-hidden-parts)) |
 | 13 | Low | A magenta cube (the core chip's placeholder box) sits in the pickup's bed; it turns brown after the tyre fit | Look in the bed | Fixed: it was the empty weapon mount's box; it now draws a modelled base, and hidden parts stay hidden |
 | 14 | Low | The objective line under the radar is small and low in contrast | Any beat | Fixed: its own panel, cyan title, 18 pt step; contrast 1.24:1 → 4.69:1 ([UI](../architecture/ui.md)) |
-| 15 | Low | From the road checkpoint, the waypoint to the ford points straight through the gas station | Respawn at the road checkpoint, drive at the waypoint | Open: mission layout (drive round it) |
-| 16 | Low | Every scene with an inventory shares IndexedDB slot 0, so another scene's save replaces the mission's inventory; `test.craft.fit` panics when a mission save loads | Play Mission 1, then open `?scene=test.craft.fit` | Open: client |
+| 15 | Low | From the road checkpoint, the waypoint to the ford points straight through the gas station | Respawn at the road checkpoint, drive at the waypoint | **Fixed in FATE-125**: the HUD waypoint points beside the first building in the way |
+| 16 | Low | Every scene with an inventory shares IndexedDB slot 0, so another scene's save replaces the mission's inventory; `test.craft.fit` panics when a mission save loads | Play Mission 1, then open `?scene=test.craft.fit` | **Fixed in FATE-125**: missions keep slot 0, and every other scene saves to its own slot (`scene.<id>`) |
 | 17 | Info | Orca's built-in browser caps any canvas at about 14 fps: a plain 2D canvas does too. Viz throttles frames from the embedded view. Mission 1 costs 3–8 ms of CPU and 3–7 ms of GPU per frame | Any scene in Orca's browser | Not a game bug; Safari runs `test.scavenge` at 30 fps. Measure in Chrome |
 | 18 | Info | Orca's browser tab disappeared twice, once on a reload and once on a navigation. The IndexedDB save survived both | — | Orca, not the game |
 
@@ -66,10 +66,10 @@ Also checked and working:
 2. Drive the town, then stop at the gas station; check the scavenge hint changes as you get into reach.
 3. Craft and fit the tyres, and feel the all-terrain tyres on the dirt road.
 4. Cross the ford, and on purpose drive off it into the river: wait for the stuck countdown.
-5. At the site, possess the forklift, knock the crate off, and put it back with E. Jump in and out of the forklift.
+5. At the site, possess the crane and swing the crate into the bed (FATE-125 replaced the forklift). Lift it back out and drop it in again.
 6. Quit at the possession beat and reload: you should resume at the site.
 7. Crash into something hard (the station's shop) and watch the damage; wreck the truck if you can.
 8. Try a gamepad on its own.
 9. Play once in Chrome or Safari for a real frame rate (Orca's built-in browser caps at about 14 fps).
 
-The crane that replaces the forklift (owner request) is the next item.
+The crane that replaces the forklift (owner request) is FATE-125: see [Mobile crane](../specs/crane.md).

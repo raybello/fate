@@ -1,0 +1,13 @@
+// The mobile crane (FATE-125): a vehicle the alien climbs into to work the
+// boom and magnet, so it becomes the home while driven. It is a tool, not a
+// use of the Possession ability: jumping into or out of it plays none of
+// the possession effects (siphon, spark, gate).
+(
+    version: 1,
+    id: "possess.crane",
+    kind: Vehicle,
+    verbs: [Drive],
+    duration_s: 0.0,
+    cooldown_s: 0.0,
+    effects: false,
+)
