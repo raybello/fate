@@ -1,9 +1,12 @@
 // The settlement camp's first tent (FATE-37): appears when Mission 1
-// unlocks the camp. Primitive boxes until the art arrives.
+// unlocks the camp.
 (
     version: 1,
     id: "camp_tent",
     mesh: "assets/prefabs/camp_tent.glb#Tent",
+    // Made through GenCraft and TRELLIS.2 (FATE-52); the pieces below are its
+    // collision.
+    model: Some(("assets/props/camp_tent/camp_tent.glb", "camp_tent")),
     salvage: None,
     pieces: [
         (name: "floor", half: (2.0, 0.05, 1.6), offset: (0.0, 0.05, 0.0), mass: 200.0, break_impulse: None, colour: (0.36, 0.30, 0.22)),

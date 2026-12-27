@@ -5,6 +5,9 @@
     version: 1,
     id: "crystal_seed",
     mesh: "assets/prefabs/crystal_seed.glb#Seed",
+    // Made through GenCraft and TRELLIS.2 (FATE-52); the pieces below are its
+    // collision.
+    model: Some(("assets/props/crystal_seed/crystal_seed.glb", "crystal_seed")),
     salvage: None,
     pieces: [
         (name: "plinth", half: (1.2, 0.25, 1.2), offset: (0.0, 0.25, 0.0), mass: 4000.0, break_impulse: None, colour: (0.30, 0.30, 0.33)),

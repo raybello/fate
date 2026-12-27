@@ -36,6 +36,12 @@ pub struct PrefabDef {
     pub id: String,
     /// glTF node for the art, when it exists.
     pub mesh: String,
+    /// The streamed model drawn in place of the pieces once it loads, and
+    /// the glb node to draw (FATE-52: `("assets/props/<id>/<id>.glb",
+    /// "<id>")`, made through GenCraft and TRELLIS.2). Without one, the
+    /// pieces are drawn. The pieces stay the collision either way.
+    #[serde(default)]
+    pub model: Option<(String, String)>,
     /// Loot table if this is a salvage node.
     pub salvage: Option<String>,
     /// The pieces.
@@ -59,6 +65,14 @@ pub const PREFAB_FILES: &[(&str, &str)] = &[
     (
         "wreck_car.ron",
         include_str!("../../../data/prefabs/wreck_car.ron"),
+    ),
+    (
+        "grid_pylon.ron",
+        include_str!("../../../data/prefabs/grid_pylon.ron"),
+    ),
+    (
+        "smelter.ron",
+        include_str!("../../../data/prefabs/smelter.ron"),
     ),
     (
         "crystal_seed.ron",
@@ -118,7 +132,7 @@ mod tests {
         let mut built: Vec<String> = PREFAB_FILES.iter().map(|(n, _)| n.to_string()).collect();
         built.sort();
         assert_eq!(on_disk, built, "add new prefab files to PREFAB_FILES");
-        assert_eq!(library().len(), 7);
+        assert_eq!(library().len(), 9);
         for id in [
             "house.small",
             "house.large",
@@ -127,6 +141,8 @@ mod tests {
             "crystal_seed",
             "camp_tent",
             "workbench",
+            "grid_pylon",
+            "smelter",
         ] {
             assert!(get(id).is_some(), "{id}");
         }

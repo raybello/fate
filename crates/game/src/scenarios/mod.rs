@@ -11,6 +11,7 @@ use fate_core::{App, CurrentInputs, FixedPreUpdate, InputFrame, Tick};
 
 mod assembly;
 mod box_rig;
+mod camp;
 mod cargo_tests;
 mod craft_fit;
 mod crane;
@@ -32,6 +33,7 @@ mod vehicles30;
 
 pub use assembly::{AssemblyProbe, SETTLE_TICK, SmokePickupArt, TestAssembly};
 pub use box_rig::BoxRigTest;
+pub use camp::Camp;
 pub use cargo_tests::{CargoProbe, CargoTest, CargoTestKind, load_plan, offroad_height};
 pub use craft_fit::{CraftFit, CraftProbe, WHEELS, starting_inventory, street_pickup};
 pub use crane::{CRANE, CraneProbe, TestCrane, build_crane};
@@ -81,7 +83,7 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 56] = [
+    let all: [Factory; 57] = [
         || Box::new(SmokeDrop),
         || Box::new(SmokePickup1::default()),
         || Box::new(BenchVehicles30::default()),
@@ -138,6 +140,7 @@ pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
         || Box::new(LoanerShow),
         || Box::new(GaragePad(false)),
         || Box::new(GaragePad(true)),
+        || Box::new(Camp::default()),
     ];
     all.iter()
         .map(|f| {

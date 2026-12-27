@@ -46,6 +46,7 @@ use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo};
 
 mod audio_out;
+mod camp_capture;
 mod dent_capture;
 mod garage_capture;
 mod mission_capture;
@@ -155,6 +156,10 @@ struct Args {
     /// drives up) and stills headless into this folder, then exit (FATE-98).
     #[arg(long, value_name = "DIR")]
     pad_capture: Option<PathBuf>,
+    /// Capture the settlement camp's GIF and stills headless into this
+    /// folder, then exit (FATE-52).
+    #[arg(long, value_name = "DIR")]
+    camp_capture: Option<PathBuf>,
     /// Capture the panel-dent GIF, stills and cost headless into this
     /// folder, then exit (FATE-31 follow-up).
     #[arg(long, value_name = "DIR")]
@@ -999,6 +1004,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.roster_capture {
         return garage_capture::run_roster(dir);
+    }
+    if let Some(dir) = &args.camp_capture {
+        return camp_capture::run(dir);
     }
     if let Some(dir) = &args.garage_capture {
         return garage_capture::run(dir);

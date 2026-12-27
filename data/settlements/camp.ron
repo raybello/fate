@@ -4,8 +4,14 @@
 // `cargo run -p fate-tools -- docs-gen` after editing.
 //
 // Slots are places on the camp, offsets in metres from the settlement
-// anchor (x east, then z along the road), as Mission 1's areas are. Mission
-// 1's camp areas use the same offsets.
+// anchor (right of the road, then along the road), as Mission 1's areas
+// are. Mission 1's camp areas use the same offsets.
+//
+// A slot's builds are what it puts in the world once the camp is unlocked
+// (and the slot's needs are met): prefabs (data/prefabs) or structures
+// (data/structures), each at an offset from the slot (right, along) and a
+// turn about +Y from facing along the road, degrees (180 faces the town).
+// The workbench and the seed have none: Mission 1's beats place them.
 (
     version: 1,
     id: "camp",
@@ -13,14 +19,28 @@
     slots: [
         // Common crafting (FATE-35), unlocked by Mission 1.
         (id: "workbench", kind: Workbench, offset: (4.0, 22.0), needs: []),
-        // Where vehicles are fitted and chosen (FATE-98).
-        (id: "garage_pad", kind: GaragePad, offset: (-4.0, 18.0), needs: []),
+        // Where vehicles are fitted and chosen (FATE-98). The slot is the pad
+        // itself, Mission 1's camp_pad, where the player arrives and
+        // resumes. The garage bay stands 6 m further along the road with its
+        // opening facing the town, so the pad (4 m out from the opening,
+        // 7 m reach) is centred 2 m ahead of a vehicle parked on the slot,
+        // and its nose is about 1.9 m short of the bay. The parts shelf
+        // stands beside the bay, turned side-on, as in FATE-98's garage_pad
+        // scene.
+        (id: "garage_pad", kind: GaragePad, offset: (-4.0, 18.0), needs: [], builds: [
+            (build: Structure("structure.garage_bay"), offset: (0.0, 6.0), yaw_deg: 180.0),
+            (build: Structure("structure.parts_shelf"), offset: (-4.2, 4.5), yaw_deg: 90.0),
+        ]),
         // A grid point (FATE-97 binds its charging logic here).
-        (id: "grid_point", kind: GridPoint, offset: (12.0, 14.0), needs: []),
+        (id: "grid_point", kind: GridPoint, offset: (12.0, 14.0), needs: [], builds: [
+            (build: Prefab("grid_pylon")),
+        ]),
         // The resonance crystal the camp grew around.
         (id: "seed", kind: CrystalSeed, offset: (-10.0, 6.0), needs: []),
         // Smelts ore and makes Uncommon parts, once the camp has water.
-        (id: "smelter", kind: Smelter, offset: (10.0, 24.0), needs: [Water]),
+        (id: "smelter", kind: Smelter, offset: (10.0, 24.0), needs: [Water], builds: [
+            (build: Prefab("smelter")),
+        ]),
     ],
     // What each utility unlocks once the camp has it.
     utilities: [

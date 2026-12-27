@@ -1,0 +1,14 @@
+// The camp's grid point (FATE-52): a pylon at the camp's grid-point slot.
+// FATE-97 adds charging; this is the structure. Its model is 1.15 × 1.05 m
+// and 3.2 m tall.
+(
+    version: 1,
+    id: "grid_pylon",
+    mesh: "assets/props/grid_pylon/grid_pylon.glb",
+    model: Some(("assets/props/grid_pylon/grid_pylon.glb", "grid_pylon")),
+    salvage: None,
+    pieces: [
+        (name: "terminal", half: (0.45, 0.5, 0.4), offset: (0.15, 0.5, 0.15), mass: 300.0, break_impulse: None, colour: (0.40, 0.32, 0.26)),
+        (name: "mast", half: (0.25, 1.6, 0.25), offset: (0.0, 1.6, 0.0), mass: 400.0, break_impulse: None, colour: (0.45, 0.30, 0.22)),
+    ],
+)

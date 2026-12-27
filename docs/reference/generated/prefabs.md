@@ -7,6 +7,8 @@
 | `house.large` | 8 | 7 | 26.1 | `loot.ruin` | `assets/prefabs/house_large.glb#House` |
 | `gas_station` | 7 | 6 | 32.6 | `loot.gas_station` | `assets/prefabs/gas_station.glb#Station` |
 | `wreck.car` | 3 | 2 | 1.1 | `loot.wreck` | `assets/prefabs/wreck_car.glb#Wreck` |
+| `grid_pylon` | 2 | 0 | 0.7 | no | `assets/props/grid_pylon/grid_pylon.glb` |
+| `smelter` | 3 | 0 | 1.0 | no | `assets/props/smelter/smelter.glb` |
 | `crystal_seed` | 4 | 0 | 4.7 | no | `assets/prefabs/crystal_seed.glb#Seed` |
 | `camp_tent` | 2 | 0 | 0.3 | no | `assets/prefabs/camp_tent.glb#Tent` |
 | `workbench` | 3 | 0 | 0.1 | no | `assets/prefabs/workbench.glb#Workbench` |
