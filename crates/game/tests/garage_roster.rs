@@ -63,18 +63,24 @@ fn base(id: &str) -> VehicleDef {
 fn one(id: &str) -> (Garage, Inventory, u64) {
     let lib = lib();
     let mut g = Garage::default();
-    let v = roster::grant(
+    let mut inv = Inventory::default();
+    let v = roster::grant_stock(
         &mut g,
+        &mut inv,
         Context {
             rules: rules(),
             lib: &lib,
             tier: 0,
         },
         "Old Faithful",
-        Loadout::stock(id),
+        id,
     )
     .expect("grant");
-    (g, Inventory::default(), v)
+    (g, inv, v)
+}
+
+fn stock(id: &str) -> Loadout {
+    Loadout::stock(&base(id), None)
 }
 
 fn op(
@@ -126,7 +132,7 @@ fn every_stock_vehicle_is_within_its_frame_rating() {
     let lib = lib();
     for (p, t) in content::VEHICLES {
         let d = VehicleDef::parse(t, p).expect("vehicle");
-        let kg = Loadout::stock(&d.id).carried_kg(&d, &lib);
+        let kg = Loadout::stock(&d, None).carried_kg(&lib);
         let rating = fitting::rating_kg(rules(), &lib, &d);
         assert!(kg <= rating, "{}: {kg} kg over {rating} kg", d.id);
     }
@@ -242,7 +248,7 @@ fn construction_machines_take_no_weapons_even_with_a_mount_in_their_file() {
         rules(),
         &lib,
         &crane,
-        &Loadout::stock(&crane.id),
+        &Loadout::stock(&crane, None),
         "ANCHOR_mount_roof",
         &item("weapon.test_mg_light", Rarity::Common),
     )
@@ -371,7 +377,10 @@ fn assemble_builds_a_vehicle_from_a_frame_and_its_needed_parts() {
     let v = g.get(id).unwrap();
     assert_eq!(v.loadout.vehicle, "vehicle.sedan");
     assert_eq!(v.state, VehicleState::Ok);
-    assert!(v.loadout.empty.contains("ANCHOR_hood"), "panels start off");
+    assert!(
+        !v.loadout.fitted.contains_key("ANCHOR_hood"),
+        "panels start off"
+    );
     // Not a frame.
     let t = inv.add_item(item("tire.mud", Rarity::Common));
     let e = op(
@@ -398,21 +407,15 @@ fn a_full_garage_refuses_another_vehicle() {
     };
     let mut g = Garage::default();
     for i in 0..6 {
-        roster::grant(
-            &mut g,
-            cx,
-            &format!("Truck {i}"),
-            Loadout::stock("vehicle.sedan"),
-        )
-        .expect("room");
+        roster::grant(&mut g, cx, &format!("Truck {i}"), stock("vehicle.sedan")).expect("room");
     }
-    let e = roster::grant(&mut g, cx, "Seventh", Loadout::stock("vehicle.sedan")).unwrap_err();
+    let e = roster::grant(&mut g, cx, "Seventh", stock("vehicle.sedan")).unwrap_err();
     assert_eq!(e, GarageError::Full(6));
     // Tier 1 has room for two more; a broken-down row takes no place.
     let cx1 = Context { tier: 1, ..cx };
-    roster::grant(&mut g, cx1, "Seventh", Loadout::stock("vehicle.sedan")).expect("tier 1");
+    roster::grant(&mut g, cx1, "Seventh", stock("vehicle.sedan")).expect("tier 1");
     g.vehicles[0].state = VehicleState::BrokenDown;
-    roster::grant(&mut g, cx1, "Eighth", Loadout::stock("vehicle.sedan")).expect("freed");
+    roster::grant(&mut g, cx1, "Eighth", stock("vehicle.sedan")).expect("freed");
 }
 
 #[test]
@@ -443,7 +446,7 @@ fn selection_takes_exactly_one_ready_vehicle_and_locks_it() {
             tier: 0,
         },
         "Wreck",
-        Loadout::stock("vehicle.panel_van"),
+        stock("vehicle.panel_van"),
     )
     .unwrap();
     g.record_wreck(w);
@@ -469,7 +472,12 @@ fn selection_takes_exactly_one_ready_vehicle_and_locks_it() {
     let r = op(&mut g, &mut inv, &lib, GarageOp::Select(Choice::Loaner)).expect("loaner");
     assert_eq!(r, Receipt::Selected(Selected::Loaner));
     let l = roster::run_loadout(&g, rules(), Selected::Loaner).unwrap();
-    assert_eq!(l, Loadout::stock(&rules().loaner.vehicle));
+    assert_eq!(l, stock(&rules().loaner.vehicle));
+    assert!(
+        l.fitted
+            .values()
+            .all(|i| i.rarity == Rarity::Common && i.perks.is_empty())
+    );
 }
 
 #[test]
@@ -541,19 +549,11 @@ fn every_garageable_vehicle_assembles_bare_and_armed() {
             continue;
         }
         // Bare: only the needed parts (what Assemble gives).
-        let bare = Loadout {
-            vehicle: d.id.clone(),
-            fitted: Default::default(),
-            empty: d
-                .mounts
-                .iter()
-                .filter(|m| {
-                    lib.part(&m.part)
-                        .is_some_and(|p| !rules().needs.contains(&p.kind))
-                })
-                .map(|m| m.anchor.clone())
-                .collect(),
-        };
+        let mut bare = Loadout::stock(&d, None);
+        bare.fitted.retain(|_, i| {
+            lib.part(&i.archetype)
+                .is_some_and(|p| rules().needs.contains(&p.kind))
+        });
         let mut app = world();
         vehicle::spawn_vehicle(
             &mut app,
@@ -563,9 +563,9 @@ fn every_garageable_vehicle_assembles_bare_and_armed() {
         )
         .unwrap_or_else(|e| panic!("{} bare: {e}", d.id));
         // Armed: a weapon of its size on every empty weapon mount.
-        let mut armed = Loadout::stock(&d.id);
+        let mut armed = Loadout::stock(&d, None);
         for m in &d.weapon_mounts {
-            if armed.part_at(&d, &m.anchor).is_some() {
+            if armed.part_at(&m.anchor).is_some() {
                 continue;
             }
             let w = if m.size == fate_sim::vehicle::MountSize::Light {
@@ -590,5 +590,28 @@ fn every_garageable_vehicle_assembles_bare_and_armed() {
         )
         .unwrap_or_else(|e| panic!("{} armed: {e}", d.id));
         assert_eq!(app.world.resource::<Vehicles>().0.len(), 1);
+    }
+}
+
+#[test]
+fn a_granted_vehicle_has_every_stock_part_as_a_numbered_item() {
+    let (g, inv, v) = one("vehicle.sedan");
+    let l = &g.get(v).unwrap().loadout;
+    let file = base("vehicle.sedan");
+    assert_eq!(l.fitted.len(), file.mounts.len());
+    let mut ids: Vec<u64> = l.fitted.values().map(|i| i.instance_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), file.mounts.len(), "unique ids");
+    assert!(ids.iter().all(|&i| i > 0 && i <= inv.next_instance));
+    assert!(
+        inv.items.is_empty(),
+        "fitted parts are not in the inventory"
+    );
+    for m in &file.mounts {
+        let i = &l.fitted[&m.anchor];
+        assert_eq!(i.archetype, m.part);
+        assert_eq!(i.rarity, Rarity::Common);
+        assert_ne!(i.flags & item_flags::EQUIPPED, 0);
     }
 }

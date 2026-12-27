@@ -8,13 +8,13 @@
 //! that skips the screen gets the same answer. The FATE-43 `equip` reducer
 //! calls the same function.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use fate_sim::vehicle::{MountDef, MountSize, PartKind, PartLibrary, VehicleClass, VehicleDef};
 use serde::{Deserialize, Serialize};
 
-use crate::items::{ItemInstance, Rarity};
+use crate::items::{Inventory, ItemInstance, Rarity};
 
 /// `data/garage.ron`, compiled in.
 pub const GARAGE: (&str, &str) = (
@@ -109,54 +109,68 @@ impl GarageRules {
 }
 
 /// What is on a vehicle, as plain data (FATE-98): the vehicle file it is
-/// built on and what sits at each mount. Serialisable, so the solo save and
+/// built on and the item at each mount. Serialisable, so the solo save and
 /// the FATE-43 `vehicle` and `item_instance.equipped_vehicle/slot` rows can
 /// both hold it.
 ///
-/// A mount of the file with no entry in `fitted` holds the file's stock
-/// part (a Common item), unless its anchor is in `empty`. A weapon mount
-/// holds what `fitted` has there, or nothing.
+/// Every fitted part is an item, stock parts too (Common, from
+/// [`Loadout::stock`]), so a breakdown returns every part with its perks. A
+/// mount with no entry is empty.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Loadout {
     /// `data/vehicles` id, for example `vehicle.sedan`.
     pub vehicle: String,
-    /// Items fitted from the inventory, by mount anchor.
+    /// The item at each mount anchor.
     #[serde(default)]
     pub fitted: BTreeMap<String, ItemInstance>,
-    /// Anchors of the file's mounts left with nothing on.
-    #[serde(default)]
-    pub empty: BTreeSet<String>,
+}
+
+/// A Common, undamaged item of part `archetype`, fitted.
+pub fn stock_item(archetype: &str) -> ItemInstance {
+    ItemInstance {
+        instance_id: 0,
+        archetype: archetype.to_string(),
+        rarity: Rarity::Common,
+        perks: Vec::new(),
+        health: 1.0,
+        flags: crate::items::item_flags::EQUIPPED,
+    }
 }
 
 impl Loadout {
-    /// The stock vehicle: every mount holds the file's part.
-    pub fn stock(vehicle: &str) -> Self {
+    /// The stock vehicle of `base`: a Common item of the file's part at
+    /// every mount. With `ids`, each item takes the next instance id from
+    /// that inventory (it is not added to its items); without, ids are 0
+    /// (the loaner, which is never stored).
+    pub fn stock(base: &VehicleDef, mut ids: Option<&mut Inventory>) -> Self {
+        let fitted = base
+            .mounts
+            .iter()
+            .map(|m| {
+                let mut item = stock_item(&m.part);
+                if let Some(inv) = ids.as_deref_mut() {
+                    inv.next_instance += 1;
+                    item.instance_id = inv.next_instance;
+                }
+                (m.anchor.clone(), item)
+            })
+            .collect();
         Self {
-            vehicle: vehicle.to_string(),
-            ..Self::default()
+            vehicle: base.id.clone(),
+            fitted,
         }
     }
 
-    /// The part id at `anchor`: the fitted item's, else the base's stock
-    /// part, else `None` (empty, or a weapon mount with nothing on).
-    pub fn part_at<'a>(&'a self, base: &'a VehicleDef, anchor: &str) -> Option<&'a str> {
-        if let Some(i) = self.fitted.get(anchor) {
-            return Some(&i.archetype);
-        }
-        if self.empty.contains(anchor) {
-            return None;
-        }
-        base.mounts
-            .iter()
-            .find(|m| m.anchor == anchor)
-            .map(|m| m.part.as_str())
+    /// The part id at `anchor`, or `None` when the mount is empty.
+    pub fn part_at(&self, anchor: &str) -> Option<&str> {
+        self.fitted.get(anchor).map(|i| i.archetype.as_str())
     }
 
     /// The definition to assemble: `base` with the fitted parts in place,
-    /// the empty mounts left out and the fitted weapons on their mounts.
+    /// empty mounts left out and the fitted weapons on their mounts.
     pub fn def(&self, base: &VehicleDef) -> VehicleDef {
         let mut def = base.clone();
-        def.mounts.retain(|m| !self.empty.contains(&m.anchor));
+        def.mounts.retain(|m| self.fitted.contains_key(&m.anchor));
         for m in &mut def.mounts {
             if let Some(i) = self.fitted.get(&m.anchor) {
                 m.part.clone_from(&i.archetype);
@@ -176,33 +190,30 @@ impl Loadout {
         def
     }
 
-    /// Mass the frame carries, kg: every part on the vehicle but the frame.
-    pub fn carried_kg(&self, base: &VehicleDef, lib: &PartLibrary) -> f32 {
-        anchors(base)
-            .iter()
-            .filter_map(|a| self.part_at(base, a))
-            .filter_map(|p| lib.part(p))
+    /// Mass the frame carries, kg: every fitted part (the frame is not one).
+    pub fn carried_kg(&self, lib: &PartLibrary) -> f32 {
+        self.fitted
+            .values()
+            .filter_map(|i| lib.part(&i.archetype))
             .map(|p| p.mass)
             .sum()
     }
 }
 
-/// Every anchor of `def`: its mounts, then its weapon mounts not among them.
-fn anchors(def: &VehicleDef) -> Vec<String> {
-    let mut v: Vec<String> = def.mounts.iter().map(|m| m.anchor.clone()).collect();
-    for w in &def.weapon_mounts {
-        if !v.contains(&w.anchor) {
-            v.push(w.anchor.clone());
-        }
-    }
-    v
+/// Mass of the stock parts of `def`'s mounts, kg.
+pub fn stock_kg(def: &VehicleDef, lib: &PartLibrary) -> f32 {
+    def.mounts
+        .iter()
+        .filter_map(|m| lib.part(&m.part))
+        .map(|p| p.mass)
+        .sum()
 }
 
 /// The most the frame of `base` carries, kg: [`GarageRules::frame_rating`]
 /// times the mass of the stock parts of its vehicle file.
 pub fn rating_kg(rules: &GarageRules, lib: &PartLibrary, base: &VehicleDef) -> f32 {
     let file = crate::content::vehicle(&base.id).unwrap_or_else(|_| base.clone());
-    rules.frame_rating * Loadout::stock(&file.id).carried_kg(&file, lib)
+    rules.frame_rating * stock_kg(&file, lib)
 }
 
 /// Why a part cannot go where it was asked to.
@@ -281,8 +292,8 @@ impl std::fmt::Display for FitError {
 
 impl std::error::Error for FitError {}
 
-/// Checks putting `item` at `anchor` on a vehicle with `loadout` built on
-/// `base` (FATE-98). In order:
+/// Checks putting `item` at `anchor` on a vehicle with `loadout`, whose
+/// vehicle file (or current definition) is `base` (FATE-98). In order:
 ///
 /// 1. the item is a part, and `anchor` is a mount or weapon mount of `base`;
 /// 2. on a weapon mount: a weapon of the mount's size, and the vehicle not a
@@ -346,7 +357,6 @@ pub fn validate_fit(
 
     let mut after = loadout.clone();
     after.fitted.insert(anchor.to_string(), item.clone());
-    after.empty.remove(anchor);
     let is_weapon = |i: &ItemInstance| {
         lib.part(&i.archetype)
             .is_some_and(|p| p.kind == PartKind::WeaponMount)
@@ -364,7 +374,7 @@ pub fn validate_fit(
     }
 
     let rating = rating_kg(rules, lib, base);
-    let kg = after.carried_kg(base, lib);
+    let kg = after.carried_kg(lib);
     // A little slack for float sums: the stock vehicle always fits.
     if kg > rating + 1e-3 {
         return Err(FitError::OverRating {

@@ -5,7 +5,8 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use fate_game::garage::{GarageRules, Loadout};
+use fate_game::garage::GarageRules;
+use fate_game::garage::fitting::stock_kg;
 use fate_sim::vehicle::{PartLibrary, VehicleDef};
 
 use crate::docs_gen::{BANNER, DocsGenError, GENERATED_DIR, GeneratedFile};
@@ -31,7 +32,7 @@ fn rows(rules: &GarageRules, lib: &PartLibrary, vehicles: &[VehicleDef]) -> Vec<
         .iter()
         .filter(|d| rules.garageable(d))
         .map(|d| {
-            let stock_kg = Loadout::stock(&d.id).carried_kg(d, lib);
+            let stock_kg = stock_kg(d, lib);
             let mounts: Vec<String> = d.weapon_mounts.iter().map(|m| m.label.clone()).collect();
             Row {
                 id: d.id.clone(),

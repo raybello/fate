@@ -15,7 +15,7 @@ use fate_sim::vehicle::{PartLibrary, VehicleDef};
 use serde::{Deserialize, Serialize};
 
 use super::fitting::{FitError, GarageRules, Loadout, validate_fit};
-use crate::items::{Inventory, ItemInstance, Rarity, item_flags};
+use crate::items::{Inventory, ItemInstance, item_flags};
 
 /// A garage vehicle's state.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,7 +176,8 @@ pub enum GarageOp {
         /// The frame's inventory item id.
         frame: u64,
         /// `(anchor, item)` for each part to fit. Every mount of a
-        /// [`GarageRules::needs`] kind must be here; the rest start empty.
+        /// [`GarageRules::needs`] kind must be here; the other mounts start
+        /// empty.
         parts: Vec<(String, u64)>,
         /// Its name.
         name: String,
@@ -298,22 +299,11 @@ fn take_item(inv: &Inventory, id: u64) -> Result<ItemInstance, GarageError> {
         .ok_or(GarageError::NoItem(id))
 }
 
-/// What comes off `anchor`: the fitted item, or the stock part as a Common
-/// item.
-fn coming_off(loadout: &Loadout, base: &VehicleDef, anchor: &str) -> Option<ItemInstance> {
-    if let Some(i) = loadout.fitted.get(anchor) {
-        return Some(ItemInstance {
-            flags: i.flags & !item_flags::EQUIPPED,
-            ..i.clone()
-        });
-    }
-    loadout.part_at(base, anchor).map(|p| ItemInstance {
-        instance_id: 0,
-        archetype: p.to_string(),
-        rarity: Rarity::Common,
-        perks: Vec::new(),
-        health: 1.0,
-        flags: 0,
+/// What comes off `anchor`: the item there, no longer fitted.
+fn coming_off(loadout: &Loadout, anchor: &str) -> Option<ItemInstance> {
+    loadout.fitted.get(anchor).map(|i| ItemInstance {
+        flags: i.flags & !item_flags::EQUIPPED,
+        ..i.clone()
     })
 }
 
@@ -354,14 +344,13 @@ pub fn apply(
             let base = v.base()?;
             let new = take_item(inv, *item)?;
             validate_fit(cx.rules, cx.lib, &base, &v.loadout, anchor, &new)?;
-            let back = coming_off(&v.loadout, &base, anchor);
+            let back = coming_off(&v.loadout, anchor);
             // Apply.
             inv.items.retain(|i| i.instance_id != *item);
             let v = g.get_mut(*vehicle)?;
             let mut fitted = new;
             fitted.flags |= item_flags::EQUIPPED;
             v.loadout.fitted.insert(anchor.clone(), fitted);
-            v.loadout.empty.remove(anchor);
             let mut returned = Vec::new();
             if let Some(b) = back {
                 let id = inv.add_item(b);
@@ -375,8 +364,7 @@ pub fn apply(
             if v.state != VehicleState::Ok {
                 return Err(GarageError::NotOk(v.id, v.state));
             }
-            let base = v.base()?;
-            let back = coming_off(&v.loadout, &base, anchor)
+            let back = coming_off(&v.loadout, anchor)
                 .ok_or_else(|| GarageError::NothingThere(anchor.clone()))?;
             let kind = cx
                 .lib
@@ -388,9 +376,6 @@ pub fn apply(
             }
             let v = g.get_mut(*vehicle)?;
             v.loadout.fitted.remove(anchor);
-            if base.mounts.iter().any(|m| &m.anchor == anchor) {
-                v.loadout.empty.insert(anchor.clone());
-            }
             let id = inv.add_item(back);
             let returned = inv.items.iter().find(|i| i.instance_id == id).cloned();
             Ok(Receipt::Returned(returned.into_iter().collect()))
@@ -428,7 +413,6 @@ pub fn apply(
             let mut loadout = Loadout {
                 vehicle: base.id.clone(),
                 fitted: Default::default(),
-                empty: base.mounts.iter().map(|m| m.anchor.clone()).collect(),
             };
             let mut used = vec![*frame];
             for (anchor, id) in parts {
@@ -439,7 +423,6 @@ pub fn apply(
                 let mut item = take_item(inv, *id)?;
                 validate_fit(cx.rules, cx.lib, &base, &loadout, anchor, &item)?;
                 item.flags |= item_flags::EQUIPPED;
-                loadout.empty.remove(anchor);
                 loadout.fitted.insert(anchor.clone(), item);
             }
             inv.items.retain(|i| !used.contains(&i.instance_id));
@@ -475,7 +458,8 @@ pub fn apply(
 }
 
 /// Adds a vehicle as it stands (the story pickup after Mission 1, a starter
-/// kit): not an op the player can call.
+/// kit): not an op the player can call. Its items should have instance ids
+/// from `inv` ([`Loadout::stock`] with `Some(inv)`).
 pub fn grant(
     g: &mut Garage,
     cx: Context<'_>,
@@ -490,11 +474,30 @@ pub fn grant(
     Ok(g.push(name, loadout))
 }
 
+/// Grants the stock vehicle `vehicle`, numbering its parts from `inv`.
+pub fn grant_stock(
+    g: &mut Garage,
+    inv: &mut Inventory,
+    cx: Context<'_>,
+    name: &str,
+    vehicle: &str,
+) -> Result<u64, GarageError> {
+    let base = crate::content::vehicle(vehicle).map_err(|e| GarageError::Unknown(e.to_string()))?;
+    check_name(cx.rules, name)?;
+    let cap = cx.rules.capacity(cx.tier);
+    if g.held() as u32 >= cap {
+        return Err(GarageError::Full(cap));
+    }
+    grant(g, cx, name, Loadout::stock(&base, Some(inv)))
+}
+
 /// The loadout a run goes out in.
 pub fn run_loadout(g: &Garage, rules: &GarageRules, s: Selected) -> Option<Loadout> {
     match s {
         Selected::Owned(id) => g.get(id).map(|v| v.loadout.clone()),
-        Selected::Loaner => Some(Loadout::stock(&rules.loaner.vehicle)),
+        Selected::Loaner => crate::content::vehicle(&rules.loaner.vehicle)
+            .ok()
+            .map(|b| Loadout::stock(&b, None)),
     }
 }
 

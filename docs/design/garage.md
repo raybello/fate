@@ -71,10 +71,16 @@ flowchart LR
 - **`Garage`**: the vehicles, the next id, and the run lock.
 - **`GarageVehicle`**: an id, a name, a state (`Ok`, `Wrecked` or
   `BrokenDown`) and a `Loadout`.
-- **`Loadout`**: the vehicle file it is built on, the items fitted by mount
-  anchor, and the anchors left empty. A mount with no entry holds the file's
-  stock part as a Common item. `Loadout::def` gives the definition to
-  assemble.
+- **`Loadout`**: the vehicle file it is built on and the item at each mount
+  anchor. Every fitted part is an item, stock parts too: a granted or loaner
+  vehicle gets a Common item of the file's part at every mount
+  (`Loadout::stock`), so a breakdown (FATE-46) can return every part with its
+  perks. A mount with no item is empty. `Loadout::def` gives the definition
+  to assemble. This matches fate-meta (FATE-42 and FATE-43), where each fitted
+  part is an `item_instance` row with `equipped_vehicle` and `equipped_slot`.
+  The slot is `MountSlot::of(anchor)`, a hash of the anchor string, so the
+  conversion at the seam is one hash per row. Condition converts as
+  round(health × 1000) per mille.
 
 A broken-down row stays for the record and takes no place.
 
@@ -95,7 +101,7 @@ Each op checks everything first and changes nothing on an error.
 
 | Op | What it does | Refused when |
 | --- | --- | --- |
-| `Equip { vehicle, anchor, item }` | Fits an inventory item. What was there goes back to the inventory (a stock part as a Common item). | The vehicle is not `Ok` or is locked; any [fitting rule](#fitting-rules) fails |
+| `Equip { vehicle, anchor, item }` | Fits an inventory item. The item that was there goes back to the inventory. | The vehicle is not `Ok` or is locked; any [fitting rule](#fitting-rules) fails |
 | `Unequip { vehicle, anchor }` | Takes a part or weapon off into the inventory | A `needs` kind (swap it instead); nothing there; locked |
 | `Rename { vehicle, name }` | Trims and sets the name | Empty, over 24 characters, or control characters |
 | `Assemble { frame, parts, name }` | Builds a new vehicle from a frame item and parts. Each part is checked in turn; the mounts not given start empty. | The garage is full; the frame is not a garageable vehicle's; a needed mount is missing |
@@ -160,8 +166,8 @@ down. It is the stock art pickup with no perks.
   weapon mount, no mount, the exotic part and weapon limits, and the frame
   rating.
 - A construction machine takes no weapon even with a mount in its file.
-- Equip and unequip move items, keep their rarity, and give stock parts
-  back as Common items.
+- Equip and unequip move items and keep their rarity. A granted vehicle's
+  stock parts are numbered Common items.
 - Needed parts can be swapped but not taken off.
 - Assemble refuses a missing tyre and builds from a frame and its needed
   parts.

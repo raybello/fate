@@ -271,15 +271,13 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
         let inv = world.resource::<Inventory>();
         let mut removed = Vec::new();
         let mut used = std::collections::BTreeSet::new();
-        // What is fitted as each swap is checked, so the limits count them all.
-        let mut scratch = Loadout {
-            vehicle: def.id.clone(),
-            fitted: world
-                .get::<Fitted>(entry.entity)
-                .map(|f| f.0.clone())
-                .unwrap_or_default(),
-            empty: Default::default(),
-        };
+        // What is on the vehicle as each swap is checked, so the limits
+        // count them all: its fitted items, and its other parts as Common
+        // items.
+        let mut scratch = Loadout::stock(&def, None);
+        if let Some(f) = world.get::<Fitted>(entry.entity) {
+            scratch.fitted.extend(f.0.clone());
+        }
         for (anchor, id) in swaps {
             let item = inv
                 .items
