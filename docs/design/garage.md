@@ -32,12 +32,14 @@ The code is `fate_game::garage` and every number is in `data/garage.ron`:
       `frame_rating` (1.25) times the mass of the vehicle file's stock
       parts, so each class gets 25 % headroom without a per-frame table. See
       [the formula](#frame-rating).
-    - **The loaner is the art pickup with stock parts** (`vehicle.pickup_4x4_art`,
-      named "Scrap loaner"), from `garage.ron`'s `loaner`. Plane calls it a
-      "Common pickup" in §5 and a "loaner scrap vehicle" in the FATE-100
-      decision. FATE-46 uses the same definition after a wreck in an
-      activity, so there is one loaner. It is never a garage row, so it
-      cannot be broken down.
+    - **The loaner is a scrap art pickup** (owner decision, FATE-100):
+      `vehicle.pickup_4x4_art` named "Scrap loaner", from `garage.ron`'s
+      `loaner`. It has street tyres in place of all-terrain ones, every part
+      at 35–50 % condition (each part its own, fixed by its anchor), no
+      weapons, and a rust finish. Plane calls it a "Common pickup" in §5.
+      FATE-46 uses the same definition after a wreck in an activity, so
+      there is one loaner. It is never a garage row, so it cannot be broken
+      down.
     - **Construction machines are listed by id** (`construction`, today the
       K-51 crane). A vehicle class has no "construction" flag: the crane is a
       `Truck` with no weapon mounts. A listed machine takes no weapon even if
@@ -153,7 +155,33 @@ the 796 kg frame), so $R = 1.25 \times 604 = 755$ kg.
 
 A garage holds $6 + 2t$ vehicles at settlement tier $t$. The loaner is
 offered only when no garage vehicle can go: none, or all wrecked or broken
-down. It is the stock art pickup with no perks.
+down.
+
+The loaner is scrap. `LoanerDef::loadout` builds it from the art pickup's
+file:
+
+- lower-tier parts swapped in (street tyres);
+- every part at a condition in `condition` (35–50 %): a hash of the
+  part's anchor picks the point, so every loaner is worn the same way;
+- the weapon mounts left empty;
+- Common items with no perks.
+
+`garage::spawn_loadout` puts it in the world with each part's health from its
+item and the loaner's `Finish`. The client then draws the art with each
+material's albedo mixed toward the rust tint, and its roughness raised:
+
+$$
+c' = c + a\,(t - c), \qquad r' = \max(r, r_{\min})
+$$
+
+With the loaner's $t = (0.55, 0.25, 0.10)$ and $a = 0.7$, the art pickup's
+white paint ($c = 1$) becomes $(0.69, 0.48, 0.37)$, a rust tan, and the
+texture's detail still multiplies through.
+
+![The scrap loaner (left) beside the stock art pickup (right), test.garage.loaner](../assets/img/fate-98/loaner.jpg)
+
+*`fate-client-native --scene test.garage.loaner --hud off`: the scrap loaner
+on the left, the stock art pickup on the right.*
 
 --8<-- "reference/generated/garage-rules.md"
 
@@ -175,6 +203,9 @@ down. It is the stock art pickup with no perks.
 - Selection: a wreck can't go, there is no loaner while a vehicle can go,
   the lock refuses a second pick and swaps, and the loaner is offered when
   the last vehicle is wrecked.
+- The loaner is worn (every part in range, varied, the same every time),
+  has its street tyres, carries no weapon, and spawns with its wear and
+  finish. A garage vehicle spawns with its `GarageId`.
 - A sim wreck marks the garage vehicle `Wrecked`.
 - The garage rides in the save, and old saves load with an empty garage.
 - Every garageable vehicle assembles bare (needed parts only) and armed (a

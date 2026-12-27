@@ -10,4 +10,4 @@
 | Needed part kinds | Engine, Transmission, Battery, CoreChip, Suspension, Tire, Bed |
 | Construction machines (no weapons, no garage) | `vehicle.crane_k51` |
 | Longest name | 24 characters |
-| Loaner | Scrap loaner (`vehicle.pickup_4x4_art`) |
+| Loaner | Scrap loaner (`vehicle.pickup_4x4_art`): `tire.street` in place of the file's; every part at 35–50 % condition; no weapons; scrap finish (tint (0.55, 0.25, 0.1), 70 % mix, roughness ≥ 0.9) |

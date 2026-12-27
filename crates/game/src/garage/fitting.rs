@@ -22,9 +22,39 @@ pub const GARAGE: (&str, &str) = (
     include_str!("../../../../data/garage.ron"),
 );
 
-/// The loaner: the vehicle a player gets when no garage vehicle can go
-/// (FATE-98), and after a wreck in an activity (FATE-46, FATE-100). One
-/// definition for both.
+/// A vehicle's paint finish (FATE-98): the client mixes each material's
+/// albedo `amount` of the way to `tint` and raises its roughness to at
+/// least `roughness`. The loaner's scrap look.
+#[derive(bevy_ecs::component::Component, Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Finish {
+    /// Linear RGB.
+    pub tint: (f32, f32, f32),
+    /// 0 keeps the material, 1 is all tint.
+    pub amount: f32,
+    /// Lowest roughness.
+    pub roughness: f32,
+}
+
+impl Finish {
+    /// `desc` with the finish applied: (rgb, roughness).
+    pub fn apply(&self, rgb: [f32; 3], roughness: f32) -> ([f32; 3], f32) {
+        let t = [self.tint.0, self.tint.1, self.tint.2];
+        let k = self.amount;
+        (
+            [
+                rgb[0] + (t[0] - rgb[0]) * k,
+                rgb[1] + (t[1] - rgb[1]) * k,
+                rgb[2] + (t[2] - rgb[2]) * k,
+            ],
+            roughness.max(self.roughness),
+        )
+    }
+}
+
+/// The loaner (owner decision, FATE-100): a scrap vehicle the player gets
+/// when no garage vehicle can go (FATE-98), and after a wreck in an
+/// activity (FATE-46). One definition for both.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoanerDef {
@@ -32,6 +62,52 @@ pub struct LoanerDef {
     pub vehicle: String,
     /// Shown name.
     pub name: String,
+    /// Lower-tier parts in place of the file's: (anchor, part id).
+    pub parts: Vec<(String, String)>,
+    /// Every part's condition, (lowest, highest), 0 to 1.
+    pub condition: (f32, f32),
+    /// The scrap look.
+    pub look: Finish,
+}
+
+impl LoanerDef {
+    /// Part condition at `anchor`: a fixed point in [`Self::condition`]
+    /// from a hash of the anchor, so every loaner is worn the same way.
+    pub fn condition_at(&self, anchor: &str) -> f32 {
+        // FNV-1a: stable across platforms and builds.
+        let mut h: u32 = 0x811c_9dc5;
+        for b in anchor.bytes() {
+            h = (h ^ u32::from(b)).wrapping_mul(0x0100_0193);
+        }
+        let u = (h >> 8) as f32 / (1u32 << 24) as f32;
+        let (lo, hi) = self.condition;
+        lo + (hi - lo) * u
+    }
+
+    /// The loaner's loadout: the file's parts as Common items with the
+    /// lower-tier swaps, every part at its [`Self::condition_at`], and no
+    /// weapons. Item ids are 0: the loaner is never stored.
+    pub fn loadout(&self, lib: &PartLibrary) -> Result<Loadout, String> {
+        let base = crate::content::vehicle(&self.vehicle).map_err(|e| e.to_string())?;
+        let mut l = Loadout::stock(&base, None);
+        l.fitted.retain(|a, i| {
+            !base.weapon_mounts.iter().any(|m| &m.anchor == a)
+                && lib
+                    .part(&i.archetype)
+                    .is_none_or(|p| p.kind != PartKind::WeaponMount)
+        });
+        for (anchor, part) in &self.parts {
+            let item = l
+                .fitted
+                .get_mut(anchor)
+                .ok_or_else(|| format!("loaner: no part at {anchor}"))?;
+            item.archetype.clone_from(part);
+        }
+        for (anchor, item) in &mut l.fitted {
+            item.health = self.condition_at(anchor);
+        }
+        Ok(l)
+    }
 }
 
 /// `data/garage.ron`.
@@ -80,6 +156,14 @@ impl GarageRules {
         }
         if r.needs.contains(&PartKind::WeaponMount) || r.needs.contains(&PartKind::Frame) {
             return Err("needs cannot list WeaponMount or Frame".into());
+        }
+        let (lo, hi) = r.loaner.condition;
+        if !(0.0..=1.0).contains(&lo) || !(lo..=1.0).contains(&hi) {
+            return Err("loaner condition must be 0 <= lowest <= highest <= 1".into());
+        }
+        let look = r.loaner.look;
+        if !(0.0..=1.0).contains(&look.amount) || !(0.0..=1.0).contains(&look.roughness) {
+            return Err("loaner look amount and roughness must be in 0..=1".into());
         }
         Ok(r)
     }

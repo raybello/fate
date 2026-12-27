@@ -157,6 +157,10 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
                     _ => None,
                 })
                 .collect();
+            let finish = app
+                .world
+                .get::<fate_game::garage::Finish>(v.entity)
+                .copied();
             plans.push((
                 v.entity,
                 v.parts[0],
@@ -164,6 +168,7 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
                 parts,
                 hidden,
                 mounts,
+                finish,
             ));
         }
     }
@@ -174,8 +179,26 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
             ..MaterialDesc::solid(MOUNT_RGB)
         })
     });
-    for (vehicle, frame, frame_pose, parts, hidden, mounts) in plans {
+    for (vehicle, frame, frame_pose, parts, hidden, mounts, finish) in plans {
         let mut members = Vec::new();
+        // A finish (the scrap loaner, FATE-98) draws tinted copies of the
+        // glb's materials; the textures stay, so the detail shows through.
+        let mut finished: std::collections::BTreeMap<u32, MaterialId> = Default::default();
+        let mut finish_mat = |r: &mut Renderer, mat: MaterialId| -> MaterialId {
+            let Some(f) = finish else { return mat };
+            *finished.entry(mat.0).or_insert_with(|| {
+                let Some(mut d) = r.material(mat) else {
+                    return mat;
+                };
+                let (rgb, rough) = f.apply(
+                    [d.base_color[0], d.base_color[1], d.base_color[2]],
+                    d.roughness,
+                );
+                d.base_color = [rgb[0], rgb[1], rgb[2], d.base_color[3]];
+                d.roughness = rough;
+                r.upload_material(&d)
+            })
+        };
         let mut group_parts: Vec<(MeshId, MeshData, MaterialId, Mat4)> = Vec::new();
         for (e, pose, path, node) in &parts {
             let m = models
@@ -187,8 +210,9 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
             };
             let rel = iso_mat(pose).inverse() * gn.world;
             for ((mesh, mat), (data, _)) in draws.iter().zip(&gn.primitives) {
-                members.push((*e, rel, *mesh, *mat));
-                group_parts.push((*mesh, data.clone(), *mat, gn.world));
+                let mat = finish_mat(r, *mat);
+                members.push((*e, rel, *mesh, mat));
+                group_parts.push((*mesh, data.clone(), mat, gn.world));
             }
             app.world.entity_mut(*e).insert(GroupMember);
         }
@@ -683,6 +707,14 @@ impl Demo {
                     yaw: 0.5,
                     pitch: 0.45,
                     distance: 56.0,
+                }
+            } else if id == "test.garage.loaner" {
+                // Both pickups from the front three-quarter (FATE-98).
+                OrbitCamera {
+                    target: fate_core::Vec3::new(0.0, 0.8, 0.0),
+                    yaw: 3.75,
+                    pitch: 0.22,
+                    distance: 11.0,
                 }
             } else {
                 OrbitCamera::default()

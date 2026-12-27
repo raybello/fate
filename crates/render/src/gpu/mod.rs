@@ -1210,6 +1210,12 @@ impl Renderer {
         MaterialId(self.materials.len() as u32 - 1)
     }
 
+    /// The description material `id` was registered with, to make a
+    /// variant of it (a vehicle's finish, FATE-98).
+    pub fn material(&self, id: MaterialId) -> Option<MaterialDesc> {
+        self.materials.get(id.0 as usize).copied()
+    }
+
     /// Loads a glb's drawable nodes: uploads its textures, materials and
     /// meshes, and returns each node's `(mesh, material)` draws by name, in
     /// node space.

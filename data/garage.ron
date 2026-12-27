@@ -18,8 +18,24 @@
     // these kinds, and they can be swapped but not taken off.
     needs: [Engine, Transmission, Battery, CoreChip, Suspension, Tire, Bed],
     name_max_chars: 24,
-    // The loaner: offered when no garage vehicle can go, and after a wreck
-    // in an activity (FATE-46). A Common pickup with stock parts, no perks;
-    // it is never in the garage, so it cannot be broken down.
-    loaner: (vehicle: "vehicle.pickup_4x4_art", name: "Scrap loaner"),
+    // The loaner (owner decision, FATE-100): a scrap vehicle, offered when no
+    // garage vehicle can go and after a wreck in an activity (FATE-46). It is
+    // never in the garage, so it cannot be broken down.
+    loaner: (
+        vehicle: "vehicle.pickup_4x4_art",
+        name: "Scrap loaner",
+        // Lower-tier parts in place of the file's, by anchor.
+        parts: [
+            ("ANCHOR_wheel_fl", "tire.street"),
+            ("ANCHOR_wheel_fr", "tire.street"),
+            ("ANCHOR_wheel_rl", "tire.street"),
+            ("ANCHOR_wheel_rr", "tire.street"),
+        ],
+        // Every part's condition is in this range (each part its own,
+        // fixed by its anchor). Weapon mounts are left empty.
+        condition: (0.35, 0.5),
+        // The scrap look: the albedo is mixed amount of the way to tint
+        // (linear RGB, a rust brown), and roughness is at least roughness.
+        look: (tint: (0.55, 0.25, 0.10), amount: 0.7, roughness: 0.9),
+    ),
 )
