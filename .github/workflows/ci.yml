@@ -173,9 +173,9 @@ jobs:
     # release is cached at the same shared path tools/dev/spacetime.sh uses.
     name: spacetime
     runs-on: ubuntu-latest
-    env:
-      SPACETIME_STATE: ${{ runner.temp }}/spacetime
     steps:
+      - name: Server state under the runner's temp dir
+        run: echo "SPACETIME_STATE=$RUNNER_TEMP/spacetime" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
