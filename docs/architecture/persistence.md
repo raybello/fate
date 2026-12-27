@@ -143,6 +143,14 @@ An update arrives as a delete and then an insert.
   module cannot see which host it runs on, so it cannot refuse a dev build
   away from localhost itself. Its dev calls answer the publisher alone, so a
   dev build published by mistake still gives nobody else any power.
+- **The admin calls** (`AdminAudit`, `AdminRevert`, `AdminDupeScan`)
+  answer only the publisher, in every build. They back `fate-tools admin`
+  ([guide](../guides/admin-tools.md)). `DevSeedDuplicate` (dev build,
+  publisher only) corrupts a separate test database (`fate-meta-dupe`) so
+  the dupe scan has something to find.
+- **The rate limit** is the engine's token bucket, kept on the `account`
+  row (`bucket_milli`, `bucket_at_ms`). A refused call rolls back with its
+  transaction.
 - **Sandbox sign-in** is refused by the adapter, and the module never writes
   a sandbox row.
 
@@ -155,6 +163,6 @@ v2.19.0 on an M-series Mac:
 | --- | --- | --- |
 | A call with 200 items (client round trip, so the reducer time is less) | 1 ms in the module | 1.5–1.9 ms round trip p50 |
 | The initial `my_items` subscription, 500 items, localhost | 300 ms | 4–7 ms |
-| The conformance suite, 21 cases | 5 s | 1.3 s |
+| The conformance suite, 28 cases | 5 s | 1.4 s |
 
 Running it locally is covered in [the dev backend guide](../guides/dev-backend.md).

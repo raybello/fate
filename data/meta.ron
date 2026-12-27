@@ -25,30 +25,8 @@
     ),
     // The garage size, the Exotic limits, the needed part kinds and the
     // loaner are in garage.ron (FATE-98), which the store also reads.
-    // 07a §6: units per account per UTC day from solo sources, by the
-    // material's tier. Rare and above come only from servers.
-    daily_caps: [
-        (Common, 5000), (Uncommon, 1200), (Rare, 0), (Legendary, 0), (Exotic, 0),
-    ],
-    solo_max_rarity: Uncommon,
-    // Reject a claim if amount > T/60 x max_yield_per_min x 1.25.
-    plausibility_margin: 1.25,
-    // Wall-clock time since the previous claim must be at least 90 % of
-    // the ticks claimed.
-    min_wall_clock_ratio: 0.9,
-    max_yield_per_min: [
-        ("vehicle.excavator", [
-            ("mat.dirt", 600.0), ("mat.mud", 600.0), ("mat.sand", 600.0),
-            ("mat.iron_ore", 180.0), ("mat.copper_ore", 180.0), ("mat.bauxite", 180.0),
-            ("mat.silica_sand", 180.0), ("mat.rare_earth", 180.0),
-        ]),
-        ("vehicle.pickup_4x4", [("mat.scrap_steel", 120.0)]),
-        ("vehicle.pickup_4x4_art", [("mat.scrap_steel", 120.0)]),
-        // The dump truck mines nothing; it carries other vehicles' haul.
-        ("vehicle.dump_truck", []),
-    ],
-    // Loot-source claims (enemy kills, solo jobs) per minute of play.
-    solo_item_claims_per_min: 6.0,
+    // The economy-safety numbers (daily caps, plausibility, the yield
+    // table and the rate limit) are in economy.ron (FATE-48).
     // 07a §4: Uncommon 1.5x plus 4 uncommon-tier material, Rare 2.5x plus
     // 6 rare-tier, Legendary 4x plus 4 legendary-tier and 8 rare-tier.
     rarity_cost: [

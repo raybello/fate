@@ -54,6 +54,10 @@ pub struct Account {
     pub last_claim_at: Option<u64>,
     /// The vehicle locked for a run.
     pub selected_vehicle: Option<u64>,
+    /// The rate limiter: thousandths of a call left, and when it was last
+    /// filled.
+    pub bucket_milli: u32,
+    pub bucket_at_ms: u64,
 }
 
 #[table(accessor = item_instance)]
@@ -355,6 +359,7 @@ fn rules() -> Arc<MetaRules> {
                 include_str!("../../../data/rarity.ron"),
                 include_str!("../../../data/crafting.ron"),
                 include_str!("../../../data/garage.ron"),
+                include_str!("../../../data/economy.ron"),
             )
             .expect("data/meta.ron, rarity.ron and crafting.ron parse"),
         )
@@ -516,6 +521,7 @@ impl Db for TxDb<'_> {
             created_ms: a.created_ms,
             last_claim: a.last_claim_end.zip(a.last_claim_at),
             selected: a.selected_vehicle,
+            bucket: (a.bucket_milli, a.bucket_at_ms),
         })
     }
 
@@ -528,6 +534,8 @@ impl Db for TxDb<'_> {
         a.last_claim_end = row.last_claim.map(|x| x.0);
         a.last_claim_at = row.last_claim.map(|x| x.1);
         a.selected_vehicle = row.selected;
+        a.bucket_milli = row.bucket.0;
+        a.bucket_at_ms = row.bucket.1;
         self.tx.db.account().id().update(a);
     }
 
@@ -1105,6 +1113,46 @@ impl Db for TxDb<'_> {
         });
     }
 
+    fn audit_rows(&self, owner: Option<AccountId>, since_ms: u64) -> Vec<AuditRow> {
+        let rows: Vec<AuditLog> = match owner {
+            Some(o) => self.tx.db.audit_log().owner().filter(o).collect(),
+            None => self.tx.db.audit_log().iter().collect(),
+        };
+        let mut v: Vec<AuditRow> = rows
+            .into_iter()
+            .filter(|r| r.at_ms >= since_ms)
+            .map(audit_row)
+            .collect();
+        v.sort_by_key(|r| r.id);
+        v
+    }
+
+    fn audit_of(&self, req: RequestId) -> Vec<AuditRow> {
+        let mut v: Vec<AuditRow> = self
+            .tx
+            .db
+            .audit_log()
+            .iter()
+            .filter(|r| r.request_id == req)
+            .map(audit_row)
+            .collect();
+        v.sort_by_key(|r| r.id);
+        v
+    }
+
+    fn all_items(&self) -> Vec<ItemId> {
+        self.tx.db.item_instance().iter().map(|i| i.id).collect()
+    }
+
+    fn all_stacks(&self) -> Vec<((AccountId, MaterialId), u64)> {
+        self.tx
+            .db
+            .material_stack()
+            .iter()
+            .map(|s| ((s.owner, MaterialId(s.material)), s.amount))
+            .collect()
+    }
+
     fn audit(&mut self, row: AuditRow) {
         self.tx.db.audit_log().insert(AuditLog {
             id: 0,
@@ -1163,6 +1211,30 @@ impl TxDb<'_> {
                 .then_some((i.equipped_vehicle, MountSlot(i.equipped_slot))),
             source: source_of(i.source),
         }
+    }
+}
+
+fn audit_row(r: AuditLog) -> AuditRow {
+    AuditRow {
+        id: r.id,
+        at_ms: r.at_ms,
+        actor: r.actor,
+        owner: r.owner,
+        server: r.server,
+        request_id: r.request_id,
+        seq: r.seq,
+        kind: [
+            AuditKind::ItemCreated,
+            AuditKind::ItemDestroyed,
+            AuditKind::ItemChanged,
+            AuditKind::Material,
+            AuditKind::Vehicle,
+        ][(r.kind as usize).min(4)],
+        item: r.item,
+        vehicle: r.vehicle,
+        material: r.material.map(MaterialId),
+        delta: r.delta,
+        note: r.note,
     }
 }
 
@@ -1269,6 +1341,8 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
                 last_claim_end: None,
                 last_claim_at: None,
                 selected_vehicle: None,
+                bucket_milli: 0,
+                bucket_at_ms: now_ms,
             });
             let id = engine.create_account(&mut db, display_name, false)?;
             if id != peek {
@@ -1289,32 +1363,7 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
             if !cfg!(feature = "dev") || sender != cfg.owner {
                 return Err(MetaError::Unauthorized);
             }
-            let audit: Vec<AuditRow> = tx
-                .db
-                .audit_log()
-                .iter()
-                .map(|r| AuditRow {
-                    id: r.id,
-                    at_ms: r.at_ms,
-                    actor: r.actor,
-                    owner: r.owner,
-                    server: r.server,
-                    request_id: r.request_id,
-                    seq: r.seq,
-                    kind: [
-                        AuditKind::ItemCreated,
-                        AuditKind::ItemDestroyed,
-                        AuditKind::ItemChanged,
-                        AuditKind::Material,
-                        AuditKind::Vehicle,
-                    ][(r.kind as usize).min(4)],
-                    item: r.item,
-                    vehicle: r.vehicle,
-                    material: r.material.map(MaterialId),
-                    delta: r.delta,
-                    note: r.note,
-                })
-                .collect();
+            let audit: Vec<AuditRow> = tx.db.audit_log().iter().map(audit_row).collect();
             fate_meta::audit::check_invariants(
                 &audit,
                 tx.db.item_instance().iter().map(|i| i.id),
@@ -1324,6 +1373,52 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
                     .map(|s| ((s.owner, MaterialId(s.material)), s.amount)),
             )
             .map_err(MetaError::Backend)?;
+            Ok(Reply::Unit)
+        }
+        Call::AdminAudit { account, since_ms } => {
+            if sender != cfg.owner {
+                return Err(MetaError::Unauthorized);
+            }
+            Ok(Reply::Audit(engine.admin_audit(&db, account, since_ms)))
+        }
+        Call::AdminRevert { request_id } => {
+            if sender != cfg.owner {
+                return Err(MetaError::Unauthorized);
+            }
+            Ok(Reply::Audit(engine.admin_revert(&mut db, request_id)?))
+        }
+        Call::AdminDupeScan => {
+            if sender != cfg.owner {
+                return Err(MetaError::Unauthorized);
+            }
+            Ok(Reply::Violations(engine.admin_dupe_scan(&db)))
+        }
+        Call::DevSeedDuplicate {
+            account,
+            archetype,
+            material,
+        } => {
+            if !cfg!(feature = "dev") || sender != cfg.owner {
+                return Err(MetaError::Unauthorized);
+            }
+            let id = db.next_id();
+            db.put_item(
+                id,
+                ItemRow {
+                    owner: account,
+                    archetype,
+                    rarity: Rarity::Rare,
+                    perks: vec![],
+                    tuning: vec![],
+                    condition: 1000,
+                    origin: None,
+                    sandbox: false,
+                    equipped: None,
+                    source: ItemSource::Drop,
+                },
+            );
+            let n = db.material(account, material);
+            db.set_material(account, material, n + 1);
             Ok(Reply::Unit)
         }
         call => wire::dispatch(&engine, &mut db, me, call),

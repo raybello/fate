@@ -181,6 +181,13 @@ pub trait MetaStore: Send + Sync {
         mats: Vec<(MaterialId, u32)>,
     ) -> Result<ProjectProgress, MetaError>;
 
+    /// A settlement project's progress (grams in, and whether it is done).
+    async fn project_progress(
+        &self,
+        s: &Session,
+        project: ProjectId,
+    ) -> Result<ProjectProgress, MetaError>;
+
     // worlds and edit logs
 
     /// Creates a world owned by the caller.
@@ -245,4 +252,24 @@ pub trait MetaStore: Send + Sync {
     ) -> Result<QueueTicket, MetaError>;
     /// Leaves the queue.
     async fn dequeue(&self, req: RequestId, s: &Session) -> Result<(), MetaError>;
+}
+
+/// The admin tools (07a §6, FATE-48): `fate-tools admin audit`, `revert`
+/// and `dupe-scan`. On SpacetimeDB only the publisher may call them.
+#[async_trait]
+pub trait MetaAdmin: Send + Sync {
+    /// Audit rows for one account (or every account), at or after a time.
+    async fn audit(
+        &self,
+        account: Option<AccountId>,
+        since_ms: u64,
+    ) -> Result<Vec<AuditRow>, MetaError>;
+    /// Undoes a request by writing compensating rows: materials it added are
+    /// taken back and materials it spent returned, items it created are
+    /// destroyed. Returns the compensating rows. A request that destroyed an
+    /// item, or whose materials are already spent, is `Conflict`. Repeating
+    /// a revert changes nothing.
+    async fn revert(&self, request_id: RequestId) -> Result<Vec<AuditRow>, MetaError>;
+    /// The dupe scan: every invariant violation, sorted (empty when clean).
+    async fn dupe_scan(&self) -> Result<Vec<String>, MetaError>;
 }

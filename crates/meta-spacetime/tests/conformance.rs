@@ -72,6 +72,9 @@ impl Harness for Stdb {
     fn store(&self) -> Arc<dyn MetaStore> {
         self.store.clone()
     }
+    fn admin(&self) -> Arc<dyn MetaAdmin> {
+        self.store.clone()
+    }
     fn rules(&self) -> &MetaRules {
         &self.rules
     }
@@ -234,6 +237,8 @@ fn budgets_with_200_and_500_items() {
             (auth, report)
         };
         for (target, label) in [(200usize, "200 items"), (500, "500 items")] {
+            // Refill the rate limiter between the two phases of 40 calls.
+            s.dev_advance_clock(5).await.expect("dev clock");
             while n < target {
                 match_id += 1;
                 let (auth, report) = grant(match_id);
@@ -364,6 +369,50 @@ fn production_build_refuses_non_owners() {
             dev_stranger.dev_advance_clock(60).await,
             Err(MetaError::Unauthorized),
             "a stranger moved the dev clock"
+        );
+    });
+}
+
+/// FATE-48: a seeded duplicate in the module is found by the dupe scan. It
+/// runs against its own database (`fate-meta-dupe`), since the corruption
+/// stays.
+#[test]
+fn dupe_scan_finds_a_seeded_duplicate() {
+    let (Some((url, _)), Ok(db)) = (server(), std::env::var("FATE_SPACETIME_DUPE_DB")) else {
+        eprintln!("skipped: set FATE_SPACETIME_URL and FATE_SPACETIME_DUPE_DB");
+        return;
+    };
+    let s = SpacetimeStore::new(&url, &db).with_service_token(owner_token());
+    pollster::block_on(async {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("clock")
+            .as_millis();
+        let me = s
+            .sign_in(Credential::Dev {
+                subject: format!("dupe-{nonce}"),
+                display_name: "Dupe".into(),
+            })
+            .await
+            .expect("sign in");
+        let before = s.dupe_scan().await.expect("scan").len();
+        s.dev_seed_duplicate(
+            me.account,
+            ArchetypeId::of(conformance::keys::TIRE),
+            MaterialId::of("mat.scrap_steel"),
+        )
+        .await
+        .expect("seed");
+        let v = s.dupe_scan().await.expect("scan");
+        assert_eq!(v.len(), before + 2, "{v:?}");
+        let stranger = SpacetimeStore::new(&url, &db);
+        assert!(
+            stranger.dupe_scan().await.is_err(),
+            "a stranger ran the dupe scan"
+        );
+        assert!(
+            stranger.audit(None, 0).await.is_err(),
+            "a stranger read the audit log"
         );
     });
 }

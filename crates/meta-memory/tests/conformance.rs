@@ -53,6 +53,9 @@ impl Harness for Mem {
     fn store(&self) -> Arc<dyn MetaStore> {
         self.store.clone()
     }
+    fn admin(&self) -> Arc<dyn MetaAdmin> {
+        self.store.clone()
+    }
     fn rules(&self) -> &MetaRules {
         &self.rules
     }
@@ -141,6 +144,8 @@ fn calls_fit_the_50us_budget() {
     let t = Instant::now();
     for k in 0..n {
         let item = loose[k as usize % loose.len()];
+        // Stay under the rate limit (20 calls a second).
+        h.clock.advance_ms(100);
         pollster::block_on(s.equip(
             k as u128 + 1,
             &session,
@@ -156,4 +161,72 @@ fn calls_fit_the_50us_budget() {
     // Debug builds are slower; the budget is for release.
     let budget = if cfg!(debug_assertions) { 500.0 } else { 50.0 };
     assert!(per <= budget, "{per:.1} us per call (budget {budget} us)");
+}
+
+/// FATE-48: a seeded duplicate (an item with no creating row, a stack grown
+/// with no audit row) is found by the dupe scan.
+#[test]
+fn dupe_scan_finds_a_seeded_duplicate() {
+    let h = mem(5);
+    let s = h.store.clone();
+    let me = pollster::block_on(s.sign_in(Credential::Dev {
+        subject: "dupe".into(),
+        display_name: "Dupe".into(),
+    }))
+    .expect("sign in");
+    assert!(
+        pollster::block_on(h.store.dupe_scan())
+            .expect("scan")
+            .is_empty(),
+        "clean store reports violations"
+    );
+    h.store.seed_duplicate(
+        me.account,
+        ArchetypeId::of(conformance::keys::TIRE),
+        MaterialId::of("mat.scrap_steel"),
+    );
+    let v = pollster::block_on(h.store.dupe_scan()).expect("scan");
+    assert_eq!(v.len(), 2, "{v:?}");
+    assert!(v.iter().any(|x| x.contains("net creating rows")), "{v:?}");
+    assert!(v.iter().any(|x| x.contains("stack")), "{v:?}");
+}
+
+/// FATE-48 budget: the dupe scan takes 60 s or less on 1M audit rows.
+#[test]
+fn dupe_scan_of_a_million_rows_fits_60s() {
+    let n = 1_000_000u64;
+    let rows: Vec<AuditRow> = (0..n)
+        .map(|i| AuditRow {
+            id: i + 1,
+            at_ms: i,
+            actor: i % 1000,
+            owner: i % 1000,
+            server: None,
+            request_id: i as u128,
+            seq: 0,
+            kind: if i % 2 == 0 {
+                AuditKind::Material
+            } else {
+                AuditKind::ItemCreated
+            },
+            item: (i % 2 == 1).then_some(i),
+            vehicle: None,
+            material: (i % 2 == 0).then_some(MaterialId((i % 7) as u16)),
+            delta: if i % 2 == 0 { 3 } else { 1 },
+            note: "grant_loot".into(),
+        })
+        .collect();
+    let items: Vec<ItemId> = (0..n).filter(|i| i % 2 == 1).collect();
+    let mut stacks = std::collections::BTreeMap::new();
+    for r in rows.iter().filter(|r| r.kind == AuditKind::Material) {
+        *stacks
+            .entry((r.owner, r.material.expect("material")))
+            .or_insert(0u64) += 3;
+    }
+    let t = Instant::now();
+    let v = fate_meta::audit::scan(&rows, items, stacks);
+    let took = t.elapsed();
+    println!("dupe scan: 1M rows in {took:?}");
+    assert!(v.is_empty(), "{:?}", v.first());
+    assert!(took.as_secs_f64() <= 60.0, "{took:?}");
 }

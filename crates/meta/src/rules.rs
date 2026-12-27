@@ -53,19 +53,6 @@ pub struct MetaFile {
     pub version: u32,
     /// The starter kit.
     pub starter: StarterKit,
-    /// Units per account per UTC day from solo sources, by material tier.
-    pub daily_caps: Vec<(Rarity, u64)>,
-    /// The highest rarity a solo claim can roll.
-    pub solo_max_rarity: Rarity,
-    /// Slack on the per-minute yield table.
-    pub plausibility_margin: f32,
-    /// Wall-clock time since the previous claim, as a fraction of the tick
-    /// time claimed, below which a claim is implausible.
-    pub min_wall_clock_ratio: f32,
-    /// Units per minute, by vehicle class, then material.
-    pub max_yield_per_min: Vec<(String, Vec<(String, f32)>)>,
-    /// Loot-source claims per minute of play.
-    pub solo_item_claims_per_min: f32,
     /// The cost of each rarity above Common.
     pub rarity_cost: Vec<(Rarity, RarityCost)>,
     /// The utility each rarity's crafting needs; Exotic is never craftable.
@@ -90,6 +77,32 @@ pub struct MetaFile {
     pub frame_scrap_fraction: f32,
     /// The material frames scrap into.
     pub scrap_material: String,
+}
+
+/// `data/economy.ron` (FATE-48): the limits on solo sources and the rate
+/// limit. Every number is tunable.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EconomyFile {
+    /// File version.
+    pub version: u32,
+    /// Units per account per UTC day from solo sources, by material tier.
+    pub daily_caps: Vec<(Rarity, u64)>,
+    /// The highest rarity a solo claim can roll.
+    pub solo_max_rarity: Rarity,
+    /// Slack on the per-minute yield table.
+    pub plausibility_margin: f32,
+    /// Wall-clock time since the previous claim, as a fraction of the tick
+    /// time claimed, below which a claim is implausible.
+    pub min_wall_clock_ratio: f32,
+    /// Units per minute, by vehicle class, then material.
+    pub max_yield_per_min: Vec<(String, Vec<(String, f32)>)>,
+    /// Loot-source claims per minute of play.
+    pub solo_item_claims_per_min: f32,
+    /// Mutating calls per second per account (token refill rate).
+    pub rate_limit_per_s: u32,
+    /// The token bucket's size: the longest burst.
+    pub rate_limit_burst: u32,
 }
 
 /// One tier in `data/rarity.ron` (shared with fate-game).
@@ -236,6 +249,8 @@ pub struct MetaRules {
     pub scrap: MaterialId,
     /// `data/garage.ron`.
     pub garage: GarageFile,
+    /// `data/economy.ron`.
+    pub economy: EconomyFile,
 }
 
 /// A rules file failed to parse or is inconsistent.
@@ -258,13 +273,18 @@ pub enum RulesError {
 }
 
 impl MetaRules {
-    /// Parses the three files' text (for wasm, which has no file system).
+    /// Parses the files' text (for wasm, which has no file system).
     pub fn from_ron(
         meta: &str,
         rarity: &str,
         crafting: &str,
         garage: &str,
+        economy: &str,
     ) -> Result<Self, RulesError> {
+        let economy: EconomyFile = ron::from_str(economy).map_err(|err| RulesError::Parse {
+            file: "economy.ron",
+            err,
+        })?;
         let garage: GarageFile = ron::from_str(garage).map_err(|err| RulesError::Parse {
             file: "garage.ron",
             err,
@@ -292,7 +312,7 @@ impl MetaRules {
                 return Err(RulesError::Invalid(format!("rarity.ron has no {r:?} tier")));
             }
         }
-        let yields = file
+        let yields = economy
             .max_yield_per_min
             .iter()
             .flat_map(|(class, mats)| {
@@ -305,7 +325,8 @@ impl MetaRules {
             tuning_cap,
             repair_fraction: crafting.repair_fraction,
             garage,
-            daily_caps: file.daily_caps.iter().copied().collect(),
+            daily_caps: economy.daily_caps.iter().copied().collect(),
+            economy,
             yields,
             rarity_cost: file.rarity_cost.iter().cloned().collect(),
             craft_gate: file.craft_gate.iter().copied().collect(),
@@ -324,6 +345,7 @@ impl MetaRules {
             &read("rarity.ron")?,
             &read("crafting.ron")?,
             &read("garage.ron")?,
+            &read("economy.ron")?,
         )
     }
 
@@ -437,7 +459,10 @@ pub struct VehicleClassDef {
 pub struct ProjectDef {
     /// The data key.
     pub key: String,
-    /// Materials needed in total.
+    /// The settlement it belongs to (`"camp"`).
+    #[serde(default)]
+    pub settlement: String,
+    /// Materials needed in total, in grams.
     pub needs: Vec<(MaterialId, u64)>,
     /// Utilities granted when it completes.
     pub unlocks: Vec<Utility>,

@@ -109,8 +109,9 @@ fn unknown_fields_are_rejected() {
     let rarity = std::fs::read_to_string(data.join("rarity.ron")).expect("reads");
     let crafting = std::fs::read_to_string(data.join("crafting.ron")).expect("reads");
     let garage = std::fs::read_to_string(data.join("garage.ron")).expect("reads");
-    assert!(MetaRules::from_ron(&bad, &rarity, &crafting, &garage).is_err());
-    assert!(MetaRules::from_ron(&meta, &rarity, &crafting, &garage).is_ok());
+    let economy = std::fs::read_to_string(data.join("economy.ron")).expect("reads");
+    assert!(MetaRules::from_ron(&bad, &rarity, &crafting, &garage, &economy).is_err());
+    assert!(MetaRules::from_ron(&meta, &rarity, &crafting, &garage, &economy).is_ok());
 }
 
 #[test]
@@ -136,6 +137,7 @@ fn garage_ron_extra_fields_do_not_break_the_store() {
         &read("rarity.ron"),
         &read("crafting.ron"),
         &garage,
+        &read("economy.ron"),
     )
     .expect("extra fields are ignored");
 }
@@ -165,4 +167,44 @@ fn content_builds_from_the_repository_data() {
     let get = |k: &str| cost.iter().find(|x| x.0 == MaterialId::of(k)).map(|x| x.1);
     assert_eq!(get("mat.rubber"), Some(15_000));
     assert_eq!(get("mat.salvaged_microchip"), Some(6 * 50));
+}
+
+#[test]
+fn settlement_projects_load_in_units() {
+    // FATE-52 adds data/settlements/projects.ron; check the loader on a copy.
+    let src = MetaRules::repo_data_dir();
+    let dir = std::env::temp_dir().join(format!("fate-meta-projects-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    copy_dir(&src, &dir);
+    std::fs::create_dir_all(dir.join("settlements")).expect("dir");
+    std::fs::write(
+        dir.join("settlements/projects.ron"),
+        r#"(version: 1, projects: [(key: "water_works", settlement: "camp", needs_units: [("mat.scrap_steel", 200), ("mat.copper_wire", 80)], unlocks: [Water, Smelter])])"#,
+    )
+    .expect("write");
+    let rules = MetaRules::load(&dir).expect("rules");
+    let c = fate_meta::content::Content::load(&dir, &rules).expect("content");
+    let p = &c.catalog.projects[&ProjectId::of("water_works")];
+    assert_eq!(
+        p.needs,
+        vec![
+            (MaterialId::of("mat.scrap_steel"), 200_000),
+            (MaterialId::of("mat.copper_wire"), 40_000)
+        ]
+    );
+    assert_eq!(p.unlocks, vec![Utility::Water, Utility::Smelter]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).expect("dir");
+    for e in std::fs::read_dir(from).expect("read") {
+        let e = e.expect("entry");
+        let p = e.path();
+        if p.is_dir() {
+            copy_dir(&p, &to.join(e.file_name()));
+        } else {
+            std::fs::copy(&p, to.join(e.file_name())).expect("copy");
+        }
+    }
 }

@@ -17,6 +17,8 @@ pub struct Account {
     pub last_claim_end: Option<u64>,
     pub last_claim_at: Option<u64>,
     pub selected_vehicle: Option<u64>,
+    pub bucket_milli: u32,
+    pub bucket_at_ms: u64,
 }
 
 impl __sdk::InModule for Account {
@@ -37,6 +39,8 @@ pub struct AccountCols {
     pub last_claim_end: __sdk::__query_builder::Col<Account, Option<u64>>,
     pub last_claim_at: __sdk::__query_builder::Col<Account, Option<u64>>,
     pub selected_vehicle: __sdk::__query_builder::Col<Account, Option<u64>>,
+    pub bucket_milli: __sdk::__query_builder::Col<Account, u32>,
+    pub bucket_at_ms: __sdk::__query_builder::Col<Account, u64>,
 }
 
 impl __sdk::__query_builder::HasCols for Account {
@@ -53,6 +57,8 @@ impl __sdk::__query_builder::HasCols for Account {
             last_claim_end: __sdk::__query_builder::Col::new(table_name, "last_claim_end"),
             last_claim_at: __sdk::__query_builder::Col::new(table_name, "last_claim_at"),
             selected_vehicle: __sdk::__query_builder::Col::new(table_name, "selected_vehicle"),
+            bucket_milli: __sdk::__query_builder::Col::new(table_name, "bucket_milli"),
+            bucket_at_ms: __sdk::__query_builder::Col::new(table_name, "bucket_at_ms"),
         }
     }
 }

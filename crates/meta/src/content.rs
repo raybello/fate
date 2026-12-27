@@ -63,6 +63,24 @@ struct VehicleFile {
     weapon_mounts: Vec<WeaponMount>,
 }
 
+/// One project in `data/settlements/projects.ron` (FATE-52's file).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectEntry {
+    key: String,
+    settlement: String,
+    /// Units of each material; the loader converts with `unit_g`.
+    needs_units: Vec<(String, u64)>,
+    unlocks: Vec<Utility>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectsFile {
+    version: u32,
+    projects: Vec<ProjectEntry>,
+}
+
 #[derive(Deserialize)]
 struct MatEntry {
     id: String,
@@ -220,6 +238,33 @@ impl Content {
                     "{}: output {} is neither a part nor a material",
                     r.id, r.output
                 )));
+            }
+        }
+        let projects = data.join("settlements/projects.ron");
+        if projects.exists() {
+            let f: ProjectsFile = ron::from_str(&std::fs::read_to_string(&projects)?)
+                .map_err(|e| invalid(format!("settlements/projects.ron: {e}")))?;
+            if f.version != 1 {
+                return Err(invalid(format!(
+                    "settlements/projects.ron: version {}",
+                    f.version
+                )));
+            }
+            for p in f.projects {
+                let mut needs = vec![];
+                for (m, n) in &p.needs_units {
+                    let id = MaterialId::of(m);
+                    if !catalog.materials.contains_key(&id) || *n == 0 {
+                        return Err(invalid(format!("project {}: bad need {m} {n}", p.key)));
+                    }
+                    needs.push((id, n * catalog.unit_g(id) as u64));
+                }
+                catalog.add_project(crate::rules::ProjectDef {
+                    key: p.key,
+                    settlement: p.settlement,
+                    needs,
+                    unlocks: p.unlocks,
+                });
             }
         }
         catalog.check(rules)?;

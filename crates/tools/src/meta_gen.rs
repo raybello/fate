@@ -12,7 +12,9 @@ use crate::docs_gen::{BANNER, DocsGenError, GENERATED_DIR, GeneratedFile};
 fn economy(r: &MetaRules) -> GeneratedFile {
     let f = &r.file;
     let mut t = String::from(BANNER);
-    t.push_str("<!-- Source: data/meta.ron, data/rarity.ron, data/crafting.ron -->\n\n");
+    t.push_str(
+        "<!-- Source: data/meta.ron, data/economy.ron, data/rarity.ron, data/crafting.ron -->\n\n",
+    );
     t.push_str("| Rarity | Daily solo cap (units) | Craft cost factor | Extra tier materials | Crafted at | Tuning cap | Units per tuning level |\n| --- | --- | --- | --- | --- | --- | --- |\n");
     for rarity in Rarity::ALL {
         let cap = r.daily_caps.get(&rarity).copied().unwrap_or(0);
@@ -43,19 +45,26 @@ fn economy(r: &MetaRules) -> GeneratedFile {
     let rows = [
         (
             "Highest rarity from a solo claim",
-            format!("{:?}", f.solo_max_rarity),
+            format!("{:?}", r.economy.solo_max_rarity),
         ),
         (
             "Plausibility margin on the yield table",
-            format!("{}×", f.plausibility_margin),
+            format!("{}×", r.economy.plausibility_margin),
         ),
         (
             "Wall clock since the last claim, at least",
-            format!("{} × the ticks claimed", f.min_wall_clock_ratio),
+            format!("{} × the ticks claimed", r.economy.min_wall_clock_ratio),
         ),
         (
             "Loot-source claims per minute",
-            format!("{}", f.solo_item_claims_per_min),
+            format!("{}", r.economy.solo_item_claims_per_min),
+        ),
+        (
+            "Rate limit",
+            format!(
+                "{} mutating calls a second per account, bursts of {}",
+                r.economy.rate_limit_per_s, r.economy.rate_limit_burst
+            ),
         ),
         (
             "Dismantle returns",
@@ -106,16 +115,15 @@ fn economy(r: &MetaRules) -> GeneratedFile {
 }
 
 fn yields(r: &MetaRules) -> GeneratedFile {
-    let f = &r.file;
     let mut t = String::from(BANNER);
-    t.push_str("<!-- Source: data/meta.ron -->\n\n");
+    t.push_str("<!-- Source: data/economy.ron -->\n\n");
     t.push_str("| Vehicle class | Material | Units per minute | Most in a 10-minute claim |\n| --- | --- | --- | --- |\n");
-    for (class, mats) in &f.max_yield_per_min {
+    for (class, mats) in &r.economy.max_yield_per_min {
         if mats.is_empty() {
             let _ = writeln!(t, "| `{class}` | (mines nothing) | 0 | 0 |");
         }
         for (m, y) in mats {
-            let most = (10.0 * y * f.plausibility_margin).floor();
+            let most = (10.0 * y * r.economy.plausibility_margin).floor();
             let _ = writeln!(t, "| `{class}` | `{m}` | {y} | {most} |");
         }
     }

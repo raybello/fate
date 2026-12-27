@@ -350,6 +350,46 @@ fn item_view(db: &module_bindings::RemoteTables, row: &module_bindings::ItemInst
 }
 
 #[async_trait]
+impl MetaAdmin for SpacetimeStore {
+    async fn audit(&self, account: Option<AccountId>, since_ms: u64) -> R<Vec<AuditRow>> {
+        expect!(
+            self.service_call(Call::AdminAudit { account, since_ms })
+                .await,
+            Audit
+        )
+    }
+    async fn revert(&self, request_id: RequestId) -> R<Vec<AuditRow>> {
+        expect!(
+            self.service_call(Call::AdminRevert { request_id }).await,
+            Audit
+        )
+    }
+    async fn dupe_scan(&self) -> R<Vec<String>> {
+        expect!(self.service_call(Call::AdminDupeScan).await, Violations)
+    }
+}
+
+impl SpacetimeStore {
+    /// Dev builds only, publisher only: corrupts an account the way a
+    /// duplication bug would, for the dupe-scan test.
+    pub async fn dev_seed_duplicate(
+        &self,
+        account: AccountId,
+        archetype: ArchetypeId,
+        material: MaterialId,
+    ) -> R<()> {
+        expect!(
+            self.service_call(Call::DevSeedDuplicate {
+                account,
+                archetype,
+                material
+            })
+            .await
+        )
+    }
+}
+
+#[async_trait]
 impl MetaStore for SpacetimeStore {
     async fn sign_in(&self, cred: Credential) -> R<Session> {
         let (token, display_name, subject) = match cred {
@@ -638,6 +678,13 @@ impl MetaStore for SpacetimeStore {
     ) -> R<ProjectProgress> {
         expect!(
             self.call(s, Call::Contribute { req, project, mats }).await,
+            Progress
+        )
+    }
+
+    async fn project_progress(&self, s: &Session, project: ProjectId) -> R<ProjectProgress> {
+        expect!(
+            self.call(s, Call::ProjectProgress { project }).await,
             Progress
         )
     }

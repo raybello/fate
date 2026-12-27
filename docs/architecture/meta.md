@@ -72,8 +72,10 @@ flowchart LR
       inventory. Caps, yields, loot amounts and the starter kit are in units,
       converted with each material's `unit_g`.
     - **`refine`** runs a refining recipe (FATE-45).
-    - **Rate limiting (20 calls a second) is not in the memory store.** It
-      belongs to the reducer layer (FATE-48).
+    - **The rate limit** (FATE-48) is a token bucket in the engine, from
+      `data/economy.ron`. The admin tools are `MetaAdmin` (`audit`,
+      `revert`, `dupe_scan`), separate from `MetaStore`. `project_progress` reads a settlement project, loaded from
+      `data/settlements/projects.ron` (FATE-52's file, in units).
 
 ## The trait
 
@@ -279,7 +281,7 @@ identical audit logs (`runs_are_deterministic`). `check_invariants` runs
 | Budget (FATE-42) | Limit | Measured |
 | --- | --- | --- |
 | One memory-store call | 50 µs | about 3 µs (debug build, M-series Mac) |
-| The conformance suite on the memory store | 5 s | about 3 ms (23 cases) |
+| The conformance suite on the memory store | 5 s | about 5 ms (28 cases) |
 
 ## The conformance suite
 
@@ -313,6 +315,11 @@ ignores the rarity cap, so the suite checks that the store enforces it.
 | `replays_do_nothing_new` | a captured signed report, wreck or edit batch replayed later changes nothing; the same match or request id with different contents is `Conflict`, even when validly signed; so is a player id reused with other arguments |
 | `pity_counts_dry_runs_per_activity` | the pity counter counts dry runs per account and activity and resets on a Legendary (FATE-44) |
 | `refine_needs_the_station` | refining needs its station, spends its inputs once, and refuses unknown recipes and short materials (FATE-45) |
+| `rate_limited_per_account` | a burst past `rate_limit_burst` is `CapExceeded`; another account is unaffected; the bucket refills (FATE-48) |
+| `revert_restores_balances` | an admin revert of grants restores materials and items, repeats do nothing, a dismantle cannot be reverted, and the audit is per account |
+| `dupe_double_spends_refused` | one item dismantled twice or fitted to two vehicles, a wreck broken down twice, and the same ticks claimed twice are all refused |
+| `dupe_concurrent_repeats_apply_once` | two sessions of one account sending the same craft and rename at once apply them once |
+| `dupe_scan_is_clean` | the admin dupe scan over the whole store after every other case |
 | `assemble_select_release` | `assemble` from a loose frame and parts (mount kinds, one part per mount, parts already fitted, frames in use); the run lock from `select_vehicle` and `enqueue` blocks refits until `release_vehicle` or `dequeue` |
 
 ## Adding an adapter
