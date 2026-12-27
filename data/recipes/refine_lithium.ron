@@ -1,0 +1,13 @@
+// Refining (FATE-45): lithium brine evaporated and smelted into lithium at
+// the smelter. Every number is tunable. One unit is 500 g.
+(
+    version: 1,
+    id: "refine.lithium",
+    output: "mat.lithium",
+    count: 1,
+    rarity: Uncommon,
+    station: Smelter,
+    inputs: [("mat.lithium_brine", 5000)],
+    time_s: 10.0,
+    requires_pattern: false,
+)

@@ -38,6 +38,7 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_core::CRATE_NAME,
     fate_sim::CRATE_NAME,
     fate_world::CRATE_NAME,
+    fate_meta::CRATE_NAME,
 ];
 
 #[cfg(test)]

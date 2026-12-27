@@ -1,5 +1,5 @@
 // Crafting materials held in the inventory (FATE-34, spec 06b §14; design
-// plan 01b "Crafting materials", Common tier). Every number is tunable.
+// plan 01b "Crafting materials"; higher tiers FATE-45). Every number is tunable.
 // Source of truth for docs/reference/materials.md: run
 // `cargo run -p fate-tools -- docs-gen` after editing.
 //
@@ -28,5 +28,20 @@
         (id: "mat.silica_sand",   name: "Silica sand",   tier: Common, unit_g: 1000, from_voxel: Some(SilicaSand),   icon: "material.silica_sand"),
         (id: "mat.lithium_brine", name: "Lithium brine", tier: Common, unit_g: 1000, from_voxel: Some(LithiumBrine), icon: "material.lithium_brine"),
         (id: "mat.rare_earth",    name: "Rare earth",    tier: Common, unit_g: 1000, from_voxel: Some(RareEarth),    icon: "material.rare_earth"),
+        // Higher tiers (FATE-45, design plan 01b "Crafting materials"): refined
+        // at the settlement, dropped by activities, or paid as the extra cost
+        // of Uncommon and better crafts. Icons pending (placeholder glyph).
+        (id: "mat.aluminium", name: "Aluminium", tier: Uncommon, unit_g: 1000, from_voxel: None, icon: "material.aluminium"),
+        (id: "mat.copper_ingot", name: "Copper ingot", tier: Uncommon, unit_g: 1000, from_voxel: None, icon: "material.copper_ingot"),
+        (id: "mat.lithium", name: "Lithium", tier: Uncommon, unit_g: 500, from_voxel: None, icon: "material.lithium"),
+        (id: "mat.silicon_wafer", name: "Silicon wafer", tier: Rare, unit_g: 100, from_voxel: None, icon: "material.silicon_wafer"),
+        (id: "mat.rare_earth_magnet", name: "Rare-earth magnet", tier: Rare, unit_g: 100, from_voxel: None, icon: "material.rare_earth_magnet"),
+        (id: "mat.carbon_fibre", name: "Carbon fibre", tier: Rare, unit_g: 500, from_voxel: None, icon: "material.carbon_fibre"),
+        (id: "mat.salvaged_microchip", name: "Salvaged microchip", tier: Rare, unit_g: 50, from_voxel: None, icon: "material.salvaged_microchip"),
+        (id: "mat.fabricated_processor", name: "Fabricated processor", tier: Legendary, unit_g: 50, from_voxel: None, icon: "material.fabricated_processor"),
+        (id: "mat.superalloy", name: "Superalloy", tier: Legendary, unit_g: 500, from_voxel: None, icon: "material.superalloy"),
+        (id: "mat.graphene", name: "Graphene", tier: Legendary, unit_g: 100, from_voxel: None, icon: "material.graphene"),
+        (id: "mat.resonant_crystal", name: "Resonant crystal", tier: Exotic, unit_g: 100, from_voxel: None, icon: "material.resonant_crystal"),
+        (id: "mat.corrupted_core", name: "Corrupted core", tier: Exotic, unit_g: 100, from_voxel: None, icon: "material.corrupted_core"),
     ],
 )

@@ -69,8 +69,8 @@ fn craft_cost_matches_the_07a_example() {
     let cat = fate_meta_catalog();
     let tire = &cat.archetypes[&ArchetypeId::of("tire.all_terrain")];
     let rubber = MaterialId::of("mat.rubber");
-    let get = |rarity| {
-        r.craft_cost(tire, rarity)
+    let get = |rarity: Rarity| {
+        r.craft_cost(&cat, tire, rarity)
             .into_iter()
             .find(|x| x.0 == rubber)
             .map(|x| x.1)
@@ -94,6 +94,8 @@ fn fate_meta_catalog() -> Catalog {
         ],
         tier_material: Default::default(),
         tunable: vec![],
+        craft_count: 1,
+        common_needs_pattern: true,
     })
     .expect("adds");
     c
@@ -136,4 +138,31 @@ fn garage_ron_extra_fields_do_not_break_the_store() {
         &garage,
     )
     .expect("extra fields are ignored");
+}
+
+#[test]
+fn content_builds_from_the_repository_data() {
+    let data = MetaRules::repo_data_dir();
+    let rules = MetaRules::load(&data).expect("rules");
+    let c = fate_meta::content::Content::load(&data, &rules).expect("content");
+    let tire = &c.catalog.archetypes[&ArchetypeId::of("tire.all_terrain")];
+    assert_eq!(tire.craft_count, 4, "one craft makes a set of four tyres");
+    assert!(
+        !tire.common_needs_pattern,
+        "Mission 1's tyres need no pattern"
+    );
+    assert_eq!(tire.slot, Some(fate_meta::rules::PartKindName::Tire.slot()));
+    let pickup = &c.catalog.vehicles[&VehicleClass::of("vehicle.pickup_4x4_art")];
+    assert!(
+        pickup.stock.len() >= 20,
+        "{} stock parts",
+        pickup.stock.len()
+    );
+    assert_eq!(c.catalog.unit_g(MaterialId::of("mat.copper_wire")), 500);
+    // The Rare craft cost: the recipe (grams) x 2.5, plus 6 units of the
+    // rare-tier material.
+    let cost = rules.craft_cost(&c.catalog, tire, Rarity::Rare);
+    let get = |k: &str| cost.iter().find(|x| x.0 == MaterialId::of(k)).map(|x| x.1);
+    assert_eq!(get("mat.rubber"), Some(15_000));
+    assert_eq!(get("mat.salvaged_microchip"), Some(6 * 50));
 }

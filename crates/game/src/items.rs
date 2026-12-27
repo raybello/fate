@@ -24,23 +24,9 @@ pub const SCAVENGING: (&str, &str) = (
     include_str!("../../../data/scavenging.ron"),
 );
 
-/// Item rarity tiers (the tiers of `data/rarity.ron`).
-#[derive(
-    Copy, Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-pub enum Rarity {
-    /// Scavenged and crafted basics.
-    #[default]
-    Common,
-    /// One random perk column.
-    Uncommon,
-    /// Two random perk columns.
-    Rare,
-    /// Legendary.
-    Legendary,
-    /// Exotic.
-    Exotic,
-}
+/// Item rarity tiers (the tiers of `data/rarity.ron`): the store's tiers,
+/// so items move between the solo inventory and `fate-meta` unchanged.
+pub use fate_meta::Rarity;
 
 /// One crafting material.
 #[derive(Clone, Debug, PartialEq, Deserialize)]

@@ -1,0 +1,13 @@
+// Refining (FATE-45): rare earth and aluminium pressed into magnets at the
+// fabricator. Every number is tunable. One magnet unit is 100 g.
+(
+    version: 1,
+    id: "refine.rare_earth_magnet",
+    output: "mat.rare_earth_magnet",
+    count: 1,
+    rarity: Rare,
+    station: Fabricator,
+    inputs: [("mat.rare_earth", 3000), ("mat.aluminium", 500)],
+    time_s: 12.0,
+    requires_pattern: false,
+)

@@ -18,6 +18,7 @@ serde_json.workspace = true
 fate-core.workspace = true
 fate-sim.workspace = true
 fate-world.workspace = true
+fate-meta.workspace = true
 bevy_ecs.workspace = true
 glam.workspace = true
 libm.workspace = true

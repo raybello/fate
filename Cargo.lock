@@ -1716,6 +1716,7 @@ version = "0.1.0"
 dependencies = [
  "bevy_ecs",
  "fate-core",
+ "fate-meta",
  "fate-sim",
  "fate-world",
  "glam 0.33.12",

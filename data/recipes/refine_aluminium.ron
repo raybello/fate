@@ -1,0 +1,13 @@
+// Refining (FATE-45): bauxite smelted into aluminium ingots at the smelter.
+// Every number is tunable.
+(
+    version: 1,
+    id: "refine.aluminium",
+    output: "mat.aluminium",
+    count: 1,
+    rarity: Uncommon,
+    station: Smelter,
+    inputs: [("mat.bauxite", 4000)],
+    time_s: 8.0,
+    requires_pattern: false,
+)

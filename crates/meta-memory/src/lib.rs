@@ -522,10 +522,21 @@ impl MetaStore for MemoryStore {
         self.engine.grant_loot(&mut self.lock().t, auth, report)
     }
 
-    async fn craft(&self, s: &Session, req: CraftRequest) -> R<ItemId> {
+    async fn craft(&self, s: &Session, req: CraftRequest) -> R<Vec<ItemId>> {
         let mut st = self.lock();
         let acc = st.session(s)?;
         self.engine.craft(&mut st.t, acc, req)
+    }
+
+    async fn refine(
+        &self,
+        req: RequestId,
+        s: &Session,
+        recipe: String,
+    ) -> R<Vec<(MaterialId, u32)>> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.refine(&mut st.t, req, acc, recipe)
     }
 
     async fn dismantle(&self, req: RequestId, s: &Session, item: ItemId) -> R<DismantleReceipt> {

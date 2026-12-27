@@ -45,6 +45,10 @@ pub enum Call {
     Craft {
         req: CraftRequest,
     },
+    Refine {
+        req: RequestId,
+        recipe: String,
+    },
     Dismantle {
         req: RequestId,
         item: ItemId,
@@ -153,6 +157,8 @@ pub enum Reply {
     Account(AccountView),
     Inventory(Inventory),
     Item(ItemId),
+    Items(Vec<ItemId>),
+    Materials(Vec<(MaterialId, u32)>),
     Unequipped(Option<ItemId>),
     Level(u8),
     Condition(u16),
@@ -236,7 +242,8 @@ pub fn dispatch(
             Reply::Grant(e.claim_solo_rewards(db, player()?, claim)?)
         }
         Call::GrantLoot { auth, report } => Reply::Grants(e.grant_loot(db, &auth, report)?),
-        Call::Craft { req } => Reply::Item(e.craft(db, player()?, req)?),
+        Call::Craft { req } => Reply::Items(e.craft(db, player()?, req)?),
+        Call::Refine { req, recipe } => Reply::Materials(e.refine(db, req, player()?, recipe)?),
         Call::Dismantle { req, item } => Reply::Dismantle(e.dismantle(db, req, player()?, item)?),
         Call::Tune { req, item, stat } => Reply::Level(e.tune(db, req, player()?, item, stat)?),
         Call::Repair { req, item } => Reply::Condition(e.repair(db, req, player()?, item)?),

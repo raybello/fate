@@ -559,7 +559,8 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let mut recipes = Vec::new();
     for n in names {
         let rel = format!("data/recipes/{n}");
-        let r = Recipe::parse(&read(root, &rel)?, &defs).map_err(|e| err(&root.join(&rel), e))?;
+        let r = Recipe::parse(&read(root, &rel)?, |m| defs.get(m).is_some())
+            .map_err(|e| err(&root.join(&rel), e))?;
         recipes.push((rel, r));
     }
     let rel = "data/crafting.ron";

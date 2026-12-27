@@ -7,9 +7,12 @@ use smallvec::SmallVec;
 use crate::ids::*;
 
 /// The five rarity tiers, in order (07a §3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub enum Rarity {
     /// Scavenging and the starter kit.
+    #[default]
     Common,
     /// Solo PVE and delivery jobs.
     Uncommon,

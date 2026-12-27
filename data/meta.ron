@@ -67,6 +67,14 @@
     pattern_dismantles: 3,
     // Level k costs k x this many units of the item's tier material.
     tune_cost: [(Uncommon, 2), (Rare, 3), (Legendary, 4), (Exotic, 4)],
+    // The material each tier's extra craft cost and tuning cost are paid in
+    // (07a §4: "4-unit uncommon-tier material" and so on).
+    tier_materials: [
+        (Uncommon, "mat.aluminium"), (Rare, "mat.salvaged_microchip"),
+        (Legendary, "mat.superalloy"), (Exotic, "mat.resonant_crystal"),
+    ],
+    // Stats tuning raises by +1 per level, in StatId order.
+    tunable_stats: ["grip", "traction", "durability", "handling", "speed", "efficiency"],
     // 07a §3 pity: after 8 runs of one activity without a Legendary, the
     // Legendary weight is multiplied by 4 until one drops.
     pity_runs: 8,

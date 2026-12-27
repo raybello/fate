@@ -519,8 +519,17 @@ impl MetaStore for SpacetimeStore {
         )
     }
 
-    async fn craft(&self, s: &Session, req: CraftRequest) -> R<ItemId> {
-        expect!(self.call(s, Call::Craft { req }).await, Item)
+    async fn craft(&self, s: &Session, req: CraftRequest) -> R<Vec<ItemId>> {
+        expect!(self.call(s, Call::Craft { req }).await, Items)
+    }
+
+    async fn refine(
+        &self,
+        req: RequestId,
+        s: &Session,
+        recipe: String,
+    ) -> R<Vec<(MaterialId, u32)>> {
+        expect!(self.call(s, Call::Refine { req, recipe }).await, Materials)
     }
 
     async fn dismantle(&self, req: RequestId, s: &Session, item: ItemId) -> R<DismantleReceipt> {

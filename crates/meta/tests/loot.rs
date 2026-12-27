@@ -237,16 +237,18 @@ fn a_roll_fits_20us() {
     assert!(per <= budget, "{per:.2} us per roll");
 }
 
-/// The SpacetimeDB module embeds `backend/spacetime/content/loot.ron`;
+/// The SpacetimeDB module embeds `backend/spacetime/content/content.ron`;
 /// it must decode to exactly what the data builds.
 #[test]
 fn the_module_bundle_matches_the_data() {
-    let (lib, _) = lib();
-    let path = MetaRules::repo_data_dir().join("../backend/spacetime/content/loot.ron");
+    let data = MetaRules::repo_data_dir();
+    let rules = MetaRules::load(&data).expect("rules");
+    let content = fate_meta::content::Content::load(&data, &rules).expect("content");
+    let path = data.join("../backend/spacetime/content/content.ron");
     let text = std::fs::read_to_string(&path).expect("bundle (run fate-tools docs-gen)");
-    let bundle: LootLibrary = ron::from_str(&text).expect("bundle parses");
+    let bundle: fate_meta::content::Content = ron::from_str(&text).expect("bundle parses");
     assert!(
-        bundle == lib,
-        "backend/spacetime/content/loot.ron is stale: run fate-tools docs-gen"
+        bundle == content,
+        "backend/spacetime/content/content.ron is stale: run fate-tools docs-gen"
     );
 }

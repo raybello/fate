@@ -12,7 +12,7 @@ use bevy_ecs::prelude::*;
 use fate_core::{App, FixedUpdate, Tick};
 use serde::Deserialize;
 
-use crate::items::{Inventory, ItemInstance, MaterialDefs, Rarity, item_flags};
+use crate::items::{Inventory, ItemInstance, MaterialDefs, item_flags};
 use crate::physics::PhysicsStep;
 
 /// Every recipe file, compiled in: (repo path, text).
@@ -20,6 +20,30 @@ pub const RECIPE_FILES: &[(&str, &str)] = &[
     (
         "data/recipes/panel_armour_sheet.ron",
         include_str!("../../../data/recipes/panel_armour_sheet.ron"),
+    ),
+    (
+        "data/recipes/refine_aluminium.ron",
+        include_str!("../../../data/recipes/refine_aluminium.ron"),
+    ),
+    (
+        "data/recipes/refine_copper_ingot.ron",
+        include_str!("../../../data/recipes/refine_copper_ingot.ron"),
+    ),
+    (
+        "data/recipes/refine_lithium.ron",
+        include_str!("../../../data/recipes/refine_lithium.ron"),
+    ),
+    (
+        "data/recipes/refine_microchip.ron",
+        include_str!("../../../data/recipes/refine_microchip.ron"),
+    ),
+    (
+        "data/recipes/refine_rare_earth_magnet.ron",
+        include_str!("../../../data/recipes/refine_rare_earth_magnet.ron"),
+    ),
+    (
+        "data/recipes/refine_silicon_wafer.ron",
+        include_str!("../../../data/recipes/refine_silicon_wafer.ron"),
     ),
     (
         "data/recipes/tire_all_terrain.ron",
@@ -41,71 +65,18 @@ pub const CRAFTING: (&str, &str) = (
     include_str!("../../../data/crafting.ron"),
 );
 
-/// Where a recipe is made. Phase 1 uses only the workbench.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
-pub enum Station {
-    /// The camp workbench: Common parts.
-    Workbench,
-    /// Smelts ore (Phase 2).
-    Smelter,
-    /// Electronics and chips (Phase 2).
-    Fabricator,
-    /// Heavy castings (Phase 3).
-    Foundry,
-}
+/// Where a recipe is made, and the recipe format: shared with the store
+/// (`fate_meta::craft`, FATE-45), so both read `data/recipes` the same way.
+pub use fate_meta::craft::{Recipe, Station};
 
-/// One `data/recipes/*.ron` file (format in 06b §15, plus `count`).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Recipe {
-    /// Format version (1).
-    pub version: u32,
-    /// Id, `recipe.<output>.<rarity>`.
-    pub id: String,
-    /// Part archetype made.
-    pub output: String,
-    /// Items made per craft (4 for a set of tyres).
-    #[serde(default = "one")]
-    pub count: u32,
-    /// Tier of the output.
-    pub rarity: Rarity,
-    /// Station needed.
-    pub station: Station,
-    /// Materials spent: (material id, grams).
-    pub inputs: Vec<(String, u32)>,
-    /// Crafting time, s.
-    pub time_s: f32,
-    /// Needs a pattern (FATE-45); Phase 1 recipes do not.
-    pub requires_pattern: bool,
-}
-
-fn one() -> u32 {
-    1
-}
-
-impl Recipe {
-    /// Parses and validates a recipe against the material list.
-    pub fn parse(text: &str, defs: &MaterialDefs) -> Result<Self, String> {
-        let r: Self = ron::from_str(text).map_err(|e| e.to_string())?;
-        if r.version != 1 {
-            return Err(format!("unsupported version {}", r.version));
-        }
-        if r.count == 0 || r.inputs.is_empty() || r.time_s.is_nan() || r.time_s < 0.0 {
-            return Err(format!("{}: count, inputs and time must be set", r.id));
-        }
-        for (m, g) in &r.inputs {
-            if defs.get(m).is_none() {
-                return Err(format!("{}: unknown material {m}", r.id));
-            }
-            if *g == 0 {
-                return Err(format!("{}: {m} needs a positive amount", r.id));
-            }
-        }
-        Ok(r)
-    }
-
+/// Ticks a recipe takes at the fixed step.
+pub trait RecipeTicks {
     /// Ticks the craft takes.
-    pub fn ticks(&self) -> u32 {
+    fn ticks(&self) -> u32;
+}
+
+impl RecipeTicks for Recipe {
+    fn ticks(&self) -> u32 {
         (self.time_s * fate_core::TICK_HZ as f32).round() as u32
     }
 }
@@ -152,7 +123,9 @@ pub fn recipes() -> &'static [Recipe] {
         let defs = MaterialDefs::builtin();
         RECIPE_FILES
             .iter()
-            .map(|(p, t)| Recipe::parse(t, defs).unwrap_or_else(|e| panic!("{p}: {e}")))
+            .map(|(p, t)| {
+                Recipe::parse(t, |m| defs.get(m).is_some()).unwrap_or_else(|e| panic!("{p}: {e}"))
+            })
             .collect()
     })
 }
@@ -274,24 +247,17 @@ pub fn craft(
 pub fn repair_cost(archetype: &str, health: f32) -> Result<Vec<(String, u32)>, CraftError> {
     let r = recipe_for(archetype)
         .ok_or_else(|| CraftError::Unknown(format!("recipe for {archetype}")))?;
-    // Data and health are f32: round both to a millionth so 0.3 and 0.5
-    // behave as the decimals they stand for.
-    let micro = |x: f32| (f64::from(x) * 1e6).round() / 1e6;
-    let missing = 1.0 - micro(health.clamp(0.0, 1.0));
+    let missing = 1.0 - fate_meta::craft::micro(health.clamp(0.0, 1.0));
     if missing <= 0.0 {
         return Err(CraftError::Undamaged);
     }
-    let k = micro(CraftRules::builtin().repair_fraction) * missing / f64::from(r.count);
-    Ok(r.inputs
-        .iter()
-        .map(|(m, g)| {
-            // Rounded to a microgram first, so f32 noise in the data
-            // (0.3 is not exact) cannot push a whole gram up.
-            let exact = (f64::from(*g) * k * 1e6).round() / 1e6;
-            (m.clone(), exact.ceil() as u32)
-        })
-        .filter(|(_, g)| *g > 0)
-        .collect())
+    // The store's formula (fate_meta::craft::repair_cost), on grams.
+    Ok(fate_meta::craft::repair_cost(
+        &r.inputs,
+        r.count,
+        missing,
+        CraftRules::builtin().repair_fraction,
+    ))
 }
 
 /// Repairs an inventory item to full health, spending [`repair_cost`].
@@ -401,6 +367,7 @@ pub fn install(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::items::Rarity;
 
     fn stocked() -> Inventory {
         let mut inv = Inventory::default();
@@ -426,11 +393,15 @@ mod tests {
         on_disk.sort();
         let listed: Vec<String> = RECIPE_FILES.iter().map(|(p, _)| p.to_string()).collect();
         assert_eq!(on_disk, listed);
-        // Outputs are parts, except the data-only winch.
+        // Outputs are parts, materials (refining, FATE-45) or the data-only
+        // winch.
         let lib = crate::content::library().expect("parts");
+        let mats = MaterialDefs::builtin();
         for r in recipes() {
             assert!(
-                r.output == "winch.basic" || lib.part(&r.output).is_some(),
+                r.output == "winch.basic"
+                    || lib.part(&r.output).is_some()
+                    || mats.get(&r.output).is_some(),
                 "{}",
                 r.id
             );

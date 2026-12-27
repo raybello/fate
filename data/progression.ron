@@ -1,0 +1,18 @@
+// The progression model for `fate-tools balance craft` (FATE-45): story
+// pacing and the material income of typical play. It is a model for tuning,
+// not game rules: nothing in the game reads it. Every number is tunable.
+(
+    version: 1,
+    // Hours of play until each station is available: Mission 1 builds the
+    // workbench, Mission 2 the smelter (Water works), Mission 3 the
+    // fabricator, Mission 4 the foundry (07a §4), with free play between.
+    stations: [(Workbench, 0.3), (Smelter, 1.1), (Fabricator, 2.3), (Foundry, 5.0)],
+    // Salvage nodes used per hour of play, by salvage table id (the yields
+    // come from data/loot/salvage_*.ron, every charge used).
+    salvage_per_hour: [("loot.wreck", 6.0), ("loot.ruin", 4.0), ("loot.gas_station", 1.5)],
+    // Mining: minutes per hour of play spent digging, with this class, at
+    // this share of the plausibility table's maximum yield (data/meta.ron).
+    mining_class: "vehicle.excavator",
+    mining_minutes_per_hour: 4.0,
+    mining_efficiency: 0.25,
+)

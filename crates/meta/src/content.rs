@@ -1,0 +1,232 @@
+//! The store's content, built from the repository's data (FATE-45): the
+//! catalog (archetypes from `data/parts` with their Common recipe costs from
+//! `data/recipes`, vehicle classes and stock parts from `data/vehicles`,
+//! materials from `data/materials_items.ron`) and the loot library.
+//! `fate-tools docs-gen` writes it as the bundle the SpacetimeDB module
+//! embeds; native stores load it directly.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::craft::Recipe;
+use crate::loot::LootLibrary;
+use crate::rules::{
+    ArchetypeDef, Catalog, ItemKind, MetaRules, PartKindName, RulesError, VehicleClassDef,
+};
+use crate::*;
+
+/// Everything a store resolves against.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Content {
+    /// Archetypes, vehicles, materials and projects.
+    pub catalog: Catalog,
+    /// Loot tables and perk pools.
+    pub loot: LootLibrary,
+    /// Every recipe, by id (refining recipes included).
+    pub recipes: BTreeMap<String, Recipe>,
+}
+
+// Readers for files other crates own: only the fields used here.
+#[derive(Deserialize)]
+struct PartFile {
+    id: String,
+    kind: PartKindName,
+}
+
+#[derive(Deserialize)]
+struct Mount {
+    anchor: String,
+    part: String,
+}
+
+#[derive(Deserialize)]
+struct WeaponMount {
+    anchor: String,
+    size: WeaponSize,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy)]
+enum WeaponSize {
+    Light,
+    Medium,
+    Heavy,
+}
+
+#[derive(Deserialize)]
+struct VehicleFile {
+    id: String,
+    frame: String,
+    mounts: Vec<Mount>,
+    #[serde(default)]
+    weapon_mounts: Vec<WeaponMount>,
+}
+
+#[derive(Deserialize)]
+struct MatEntry {
+    id: String,
+    tier: Rarity,
+    unit_g: u32,
+}
+
+#[derive(Deserialize)]
+struct MatFile {
+    materials: Vec<MatEntry>,
+}
+
+/// A weapon mount's slot: the anchor plus `#weapon`, since the mount part
+/// itself sits at the same anchor.
+pub fn weapon_slot(anchor: &str) -> MountSlot {
+    MountSlot::of(&format!("{anchor}#weapon"))
+}
+
+/// The slot kind of a weapon mount of a size (`"Weapon.Heavy"`).
+fn weapon_kind(size: WeaponSize) -> SlotKind {
+    SlotKind::of(&format!("Weapon.{size:?}"))
+}
+
+fn invalid(m: String) -> RulesError {
+    RulesError::Invalid(m)
+}
+
+fn ron_files(dir: &Path) -> Result<Vec<(String, String)>, RulesError> {
+    let mut v = vec![];
+    for e in std::fs::read_dir(dir)? {
+        let p = e?.path();
+        if p.extension().is_some_and(|x| x == "ron") {
+            v.push((
+                p.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                std::fs::read_to_string(&p)?,
+            ));
+        }
+    }
+    v.sort();
+    Ok(v)
+}
+
+impl Content {
+    /// Builds everything from a data folder.
+    pub fn load(data: &Path, rules: &MetaRules) -> Result<Self, RulesError> {
+        let mut catalog = Catalog::default();
+        let mats: MatFile =
+            ron::from_str(&std::fs::read_to_string(data.join("materials_items.ron"))?)
+                .map_err(|e| invalid(format!("materials_items.ron: {e}")))?;
+        for m in &mats.materials {
+            catalog.add_material_g(&m.id, m.tier, m.unit_g);
+        }
+        let mut recipes = BTreeMap::new();
+        for (name, text) in ron_files(&data.join("recipes"))? {
+            let r = Recipe::parse(&text, |m| {
+                catalog.materials.contains_key(&MaterialId::of(m))
+            })
+            .map_err(|e| invalid(format!("recipes/{name}: {e}")))?;
+            recipes.insert(r.id.clone(), r);
+        }
+        let tier_material: BTreeMap<Rarity, MaterialId> = rules
+            .file
+            .tier_materials
+            .iter()
+            .map(|(r, k)| (*r, MaterialId::of(k)))
+            .collect();
+        for m in tier_material.values() {
+            if !catalog.materials.contains_key(m) {
+                return Err(invalid(format!(
+                    "meta.ron tier_materials names an unknown material {m:?}"
+                )));
+            }
+        }
+        let tunable: Vec<StatId> = (0..rules.file.tunable_stats.len() as u8)
+            .map(StatId)
+            .collect();
+        let mut kinds: BTreeMap<String, PartKindName> = BTreeMap::new();
+        for (name, text) in ron_files(&data.join("parts"))? {
+            let p: PartFile =
+                ron::from_str(&text).map_err(|e| invalid(format!("parts/{name}: {e}")))?;
+            let common = recipes
+                .values()
+                .find(|r| r.output == p.id && r.rarity == Rarity::Common);
+            catalog.add_archetype(ArchetypeDef {
+                key: p.id.clone(),
+                kind: if p.kind == PartKindName::Frame {
+                    ItemKind::Frame
+                } else {
+                    ItemKind::Part
+                },
+                slot: (p.kind != PartKindName::Frame).then(|| p.kind.slot()),
+                base_cost: common.map_or(vec![], |r| {
+                    r.inputs
+                        .iter()
+                        .map(|(m, g)| (MaterialId::of(m), *g))
+                        .collect()
+                }),
+                craft_count: common.map_or(1, |r| r.count),
+                common_needs_pattern: common.is_none_or(|r| r.requires_pattern),
+                tier_material: tier_material.clone(),
+                tunable: tunable.clone(),
+            })?;
+            kinds.insert(p.id, p.kind);
+        }
+        for (name, text) in ron_files(&data.join("vehicles"))? {
+            let v: VehicleFile =
+                ron::from_str(&text).map_err(|e| invalid(format!("vehicles/{name}: {e}")))?;
+            if !kinds.contains_key(&v.frame) {
+                return Err(invalid(format!("{}: unknown frame {}", v.id, v.frame)));
+            }
+            let mut slots = vec![];
+            let mut stock = vec![];
+            for m in &v.mounts {
+                let k = kinds
+                    .get(&m.part)
+                    .ok_or_else(|| invalid(format!("{}: unknown part {}", v.id, m.part)))?;
+                slots.push((MountSlot::of(&m.anchor), k.slot()));
+                stock.push((MountSlot::of(&m.anchor), ArchetypeId::of(&m.part)));
+            }
+            for w in &v.weapon_mounts {
+                slots.push((weapon_slot(&w.anchor), weapon_kind(w.size)));
+            }
+            catalog.add_vehicle(VehicleClassDef {
+                key: v.id,
+                frame: ArchetypeId::of(&v.frame),
+                slots,
+                stock,
+            })?;
+        }
+        for r in recipes.values() {
+            let out = MaterialId::of(&r.output);
+            if catalog.materials.contains_key(&out) {
+                catalog.refining.insert(
+                    r.id.clone(),
+                    crate::rules::RefineDef {
+                        station: r.station.utility(),
+                        inputs: r
+                            .inputs
+                            .iter()
+                            .map(|(m, g)| (MaterialId::of(m), *g))
+                            .collect(),
+                        output: out,
+                        count: r.count,
+                    },
+                );
+            }
+            let known = catalog.archetypes.contains_key(&ArchetypeId::of(&r.output))
+                || catalog.materials.contains_key(&MaterialId::of(&r.output));
+            // The winch is data only (06b §15): there is no winch part yet.
+            if !known && !r.output.starts_with("winch.") {
+                return Err(invalid(format!(
+                    "{}: output {} is neither a part nor a material",
+                    r.id, r.output
+                )));
+            }
+        }
+        catalog.check(rules)?;
+        Ok(Self {
+            catalog,
+            loot: LootLibrary::load(data, rules)?,
+            recipes,
+        })
+    }
+}

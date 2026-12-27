@@ -1,0 +1,14 @@
+// Refining (FATE-45, design plan 01b's chains): copper ore smelted into an
+// ingot at the smelter. Every number is tunable. `count` is units of the
+// output material (1 kg each).
+(
+    version: 1,
+    id: "refine.copper_ingot",
+    output: "mat.copper_ingot",
+    count: 1,
+    rarity: Uncommon,
+    station: Smelter,
+    inputs: [("mat.copper_ore", 2000)],
+    time_s: 6.0,
+    requires_pattern: false,
+)

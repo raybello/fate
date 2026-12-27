@@ -1,0 +1,13 @@
+// Refining (FATE-45, plan 01b: silica sand to silicon to wafers) at the
+// fabricator. Every number is tunable. One wafer unit is 100 g.
+(
+    version: 1,
+    id: "refine.silicon_wafer",
+    output: "mat.silicon_wafer",
+    count: 2,
+    rarity: Rare,
+    station: Fabricator,
+    inputs: [("mat.silica_sand", 3000)],
+    time_s: 12.0,
+    requires_pattern: false,
+)
