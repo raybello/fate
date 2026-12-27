@@ -1,0 +1,78 @@
+// Meta-game store rules (FATE-42; Plane spec 07a §2, §4, §5 and §6). Every
+// number is tunable. The rarity tiers (perk columns, tuning caps) come from
+// rarity.ron and the repair fraction from crafting.ron. The `fate-meta` store
+// adapters load all three through `MetaRules::load`.
+(
+    version: 1,
+    // Granted on first sign-in (07a §2): a Common pickup, Common tyres and
+    // 50 scrap steel.
+    starter: (
+        vehicle_class: "vehicle.pickup_4x4_art",
+        vehicle_name: "Pickup",
+        // Slots by index into the class's slot list.
+        fitted: [
+            (0, "tire.all_terrain"), (1, "tire.all_terrain"),
+            (2, "tire.all_terrain"), (3, "tire.all_terrain"),
+        ],
+        items: [
+            "tire.all_terrain", "tire.all_terrain",
+            "tire.all_terrain", "tire.all_terrain",
+        ],
+        materials: [("mat.scrap_steel", 50)],
+        // Mission 1 crafts tyres at the workbench without dismantling any.
+        patterns: ["tire.all_terrain"],
+        utilities: [Workbench],
+    ),
+    // Lent when nothing in the garage is drivable (07a §5).
+    loaner_class: "vehicle.pickup_4x4_art",
+    garage_slots: 6,
+    exotic_parts_per_vehicle: 1,
+    exotic_weapons_per_vehicle: 1,
+    // 07a §6: units per account per UTC day from solo sources, by the
+    // material's tier. Rare and above come only from servers.
+    daily_caps: [
+        (Common, 5000), (Uncommon, 1200), (Rare, 0), (Legendary, 0), (Exotic, 0),
+    ],
+    solo_max_rarity: Uncommon,
+    // Reject a claim if amount > T/60 x max_yield_per_min x 1.25.
+    plausibility_margin: 1.25,
+    // Wall-clock time since the previous claim must be at least 90 % of
+    // the ticks claimed.
+    min_wall_clock_ratio: 0.9,
+    max_yield_per_min: [
+        ("vehicle.excavator", [
+            ("mat.dirt", 600.0), ("mat.mud", 600.0), ("mat.sand", 600.0),
+            ("mat.iron_ore", 180.0), ("mat.copper_ore", 180.0), ("mat.bauxite", 180.0),
+            ("mat.silica_sand", 180.0), ("mat.rare_earth", 180.0),
+        ]),
+        ("vehicle.pickup_4x4", [("mat.scrap_steel", 120.0)]),
+        ("vehicle.pickup_4x4_art", [("mat.scrap_steel", 120.0)]),
+        // The dump truck mines nothing; it carries other vehicles' haul.
+        ("vehicle.dump_truck", []),
+    ],
+    // Loot-source claims (enemy kills, solo jobs) per minute of play.
+    solo_item_claims_per_min: 6.0,
+    // 07a §4: Uncommon 1.5x plus 4 uncommon-tier material, Rare 2.5x plus
+    // 6 rare-tier, Legendary 4x plus 4 legendary-tier and 8 rare-tier.
+    rarity_cost: [
+        (Uncommon, (factor: 1.5, extra: [(Uncommon, 4)])),
+        (Rare, (factor: 2.5, extra: [(Rare, 6)])),
+        (Legendary, (factor: 4.0, extra: [(Legendary, 4), (Rare, 8)])),
+        // Exotics are never crafted; this prices their dismantle and repair.
+        (Exotic, (factor: 4.0, extra: [(Legendary, 4), (Rare, 8)])),
+    ],
+    // Workbench Common, smelter Uncommon, fabricator Rare, foundry
+    // Legendary. Exotic patterns come only from named sources.
+    craft_gate: [
+        (Common, Workbench), (Uncommon, Smelter), (Rare, Fabricator), (Legendary, Foundry),
+    ],
+    dismantle_return: 0.4,
+    pattern_dismantles: 3,
+    // Level k costs k x this many units of the item's tier material.
+    tune_cost: [(Uncommon, 2), (Rare, 3), (Legendary, 4), (Exotic, 4)],
+    // 07a §5: a breakdown takes at least 300 condition from each part, and
+    // the frame becomes scrap steel worth 50 % of its craft cost.
+    min_wreck_damage: 300,
+    frame_scrap_fraction: 0.5,
+    scrap_material: "mat.scrap_steel",
+)

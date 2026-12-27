@@ -243,6 +243,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-trait"
+version = "0.1.95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1240,6 +1251,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "fate-meta"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bincode",
+ "futures-core",
+ "pollster",
+ "ron",
+ "serde",
+ "smallvec",
+ "thiserror 2.0.24",
+ "xxhash-rust",
+]
+
+[[package]]
+name = "fate-meta-memory"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "fate-meta",
+ "futures-channel",
+ "pollster",
+ "xxhash-rust",
+]
+
+[[package]]
 name = "fate-net"
 version = "0.1.0"
 dependencies = [
@@ -1319,6 +1356,7 @@ dependencies = [
  "clap",
  "fate-core",
  "fate-game",
+ "fate-meta",
  "fate-net",
  "fate-sim",
  "fate-world",
@@ -3552,6 +3590,9 @@ name = "smallvec"
 version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "smithay-client-toolkit"

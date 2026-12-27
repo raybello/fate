@@ -16,6 +16,8 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-render",
         "fate-audio",
         "fate-ui",
+        "fate-meta",
+        "fate-meta-memory",
     ];
     const SERVER: &[&str] = &[
         "fate-core",
@@ -23,19 +25,34 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-world",
         "fate-game",
         "fate-net",
+        "fate-meta",
+        "fate-meta-memory",
     ];
     BTreeMap::from([
         ("fate-core", &[][..]),
         ("fate-sim", &["fate-core"][..]),
         ("fate-world", &["fate-core", "fate-sim"][..]),
-        ("fate-game", &["fate-core", "fate-sim", "fate-world"][..]),
+        (
+            "fate-game",
+            &["fate-core", "fate-sim", "fate-world", "fate-meta"][..],
+        ),
         (
             "fate-net",
-            &["fate-core", "fate-sim", "fate-game", "fate-world"][..],
+            &[
+                "fate-core",
+                "fate-sim",
+                "fate-game",
+                "fate-world",
+                "fate-meta",
+            ][..],
         ),
         ("fate-render", &["fate-core", "fate-world"][..]),
         ("fate-audio", &["fate-core"][..]),
         ("fate-ui", &["fate-core"][..]),
+        // Persistence (FATE-42): the interface has no internal deps, and
+        // each adapter depends only on it.
+        ("fate-meta", &[][..]),
+        ("fate-meta-memory", &["fate-meta"][..]),
         ("fate-client-web", CLIENT),
         ("fate-client-native", CLIENT),
         ("fate-server-activity", SERVER),

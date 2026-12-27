@@ -1,0 +1,206 @@
+//! The `MetaStore` trait (07a §1): everything persistent passes through it.
+
+use std::pin::Pin;
+
+use async_trait::async_trait;
+use futures_core::Stream;
+
+use crate::error::MetaError;
+use crate::ids::*;
+use crate::types::*;
+
+/// A boxed, sendable stream (the shape `futures::stream::BoxStream` has).
+pub type BoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + Send + 'a>>;
+
+/// The meta-game store. Object safe: hold it as `Arc<dyn MetaStore>`.
+///
+/// Rules every backend keeps (checked by [`crate::conformance`] when the
+/// `conformance` feature is on):
+///
+/// - **Server-authoritative.** Clients submit claims and choices; every
+///   roll (loot, perks) happens inside the store. No method takes an item,
+///   rarity or perk roll from a client.
+/// - **Idempotent.** Every mutating call takes a [`RequestId`]. Repeating a
+///   call that succeeded returns its first result and changes nothing.
+///   Reusing an id for a different call is [`MetaError::Conflict`]. A call
+///   that failed changed nothing, so it can be retried.
+/// - **All or nothing**, with one audit row per inventory change.
+/// - **Scoped** to one account or one world per call (no trading), so a
+///   backend can shard by `AccountId` and `WorldId` (ADR 0010).
+#[async_trait]
+pub trait MetaStore: Send + Sync {
+    // identity
+
+    /// Signs in, creating the account and granting the starter kit on first
+    /// sign-in.
+    async fn sign_in(&self, cred: Credential) -> Result<Session, MetaError>;
+    /// The signed-in account.
+    async fn account(&self, s: &Session) -> Result<AccountView, MetaError>;
+
+    // inventory
+
+    /// Items, material stacks and patterns.
+    async fn inventory(&self, s: &Session) -> Result<Inventory, MetaError>;
+    /// Changes to the inventory from now on.
+    fn subscribe_inventory(
+        &self,
+        s: &Session,
+    ) -> Result<BoxStream<'static, InventoryDelta>, MetaError>;
+    /// Fits an item into a vehicle slot, unfitting whatever was there.
+    async fn equip(
+        &self,
+        req: RequestId,
+        s: &Session,
+        vehicle: VehicleId,
+        slot: MountSlot,
+        item: ItemId,
+    ) -> Result<(), MetaError>;
+    /// Empties a vehicle slot, returning the item that was in it.
+    async fn unequip(
+        &self,
+        req: RequestId,
+        s: &Session,
+        vehicle: VehicleId,
+        slot: MountSlot,
+    ) -> Result<Option<ItemId>, MetaError>;
+    /// Chooses the active option in a two-option perk column.
+    async fn select_perk(
+        &self,
+        req: RequestId,
+        s: &Session,
+        item: ItemId,
+        column: u8,
+        option: u8,
+    ) -> Result<(), MetaError>;
+
+    // loot: clients submit claims; the store rolls
+
+    /// Solo PVE and mining rewards, after the plausibility checks and daily
+    /// caps (07a §6).
+    async fn claim_solo_rewards(
+        &self,
+        s: &Session,
+        claim: SoloRewardClaim,
+    ) -> Result<GrantReceipt, MetaError>;
+    /// A signed match result from an activity server (trusted only). The
+    /// match id is the idempotency key.
+    async fn grant_loot(
+        &self,
+        auth: &ServerAuth,
+        report: MatchResultReport,
+    ) -> Result<Vec<GrantReceipt>, MetaError>;
+
+    // crafting
+
+    /// Crafts an item from an unlocked pattern.
+    async fn craft(&self, s: &Session, req: CraftRequest) -> Result<ItemId, MetaError>;
+    /// Dismantles an item into materials and pattern progress.
+    async fn dismantle(
+        &self,
+        req: RequestId,
+        s: &Session,
+        item: ItemId,
+    ) -> Result<DismantleReceipt, MetaError>;
+    /// Raises one stat by one level, returning the new level.
+    async fn tune(
+        &self,
+        req: RequestId,
+        s: &Session,
+        item: ItemId,
+        stat: StatId,
+    ) -> Result<u8, MetaError>;
+    /// Repairs an item to full condition, returning it (1000).
+    async fn repair(&self, req: RequestId, s: &Session, item: ItemId) -> Result<u16, MetaError>;
+
+    // vehicles, wrecks and the garage
+
+    /// The garage, including the loaner when no vehicle is drivable.
+    async fn garage(&self, s: &Session) -> Result<Vec<VehicleView>, MetaError>;
+    /// Renames a vehicle.
+    async fn rename_vehicle(
+        &self,
+        req: RequestId,
+        s: &Session,
+        vehicle: VehicleId,
+        name: String,
+    ) -> Result<(), MetaError>;
+    /// Marks a vehicle wrecked for good, with damage per fitted part.
+    async fn record_wreck(
+        &self,
+        req: RequestId,
+        auth: &WreckAuthority,
+        vehicle: VehicleId,
+        damage: Vec<(ItemId, u16)>,
+    ) -> Result<(), MetaError>;
+    /// Breaks a wreck down into its parts (perks kept) and frame scrap.
+    async fn break_down(
+        &self,
+        req: RequestId,
+        s: &Session,
+        vehicle: VehicleId,
+    ) -> Result<BreakdownReceipt, MetaError>;
+
+    // settlements
+
+    /// Contributes materials to a settlement project.
+    async fn contribute(
+        &self,
+        req: RequestId,
+        s: &Session,
+        project: ProjectId,
+        mats: Vec<(MaterialId, u32)>,
+    ) -> Result<ProjectProgress, MetaError>;
+
+    // worlds and edit logs
+
+    /// Creates a world owned by the caller.
+    async fn create_world(
+        &self,
+        req: RequestId,
+        s: &Session,
+        seed: u64,
+        settings: WorldSettings,
+    ) -> Result<WorldId, MetaError>;
+    /// Appends edits at `from_seq`, returning the next sequence number. A
+    /// stale `from_seq` is [`MetaError::Conflict`]: refetch and retry.
+    async fn append_edits(
+        &self,
+        req: RequestId,
+        auth: &WorldAuth,
+        world: WorldId,
+        chunk: ChunkCoord,
+        from_seq: u32,
+        edits: Vec<EditOp>,
+    ) -> Result<u32, MetaError>;
+    /// The newest snapshot and the edits from `seq` on.
+    async fn edits_since(
+        &self,
+        auth: &WorldAuth,
+        world: WorldId,
+        chunk: ChunkCoord,
+        seq: u32,
+    ) -> Result<ChunkEdits, MetaError>;
+    /// Records a chunk snapshot covering edits up to `upto_seq`.
+    async fn put_snapshot(
+        &self,
+        req: RequestId,
+        auth: &WorldAuth,
+        world: WorldId,
+        chunk: ChunkCoord,
+        upto_seq: u32,
+        object_key: String,
+    ) -> Result<(), MetaError>;
+
+    // matchmaking (Phase 3)
+
+    /// Queues for an activity with one drivable vehicle.
+    async fn enqueue(
+        &self,
+        req: RequestId,
+        s: &Session,
+        activity: ActivityId,
+        vehicle: VehicleId,
+    ) -> Result<QueueTicket, MetaError>;
+    /// Leaves the queue.
+    async fn dequeue(&self, req: RequestId, s: &Session) -> Result<(), MetaError>;
+}

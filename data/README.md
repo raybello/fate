@@ -30,6 +30,7 @@ Files:
 - `recipes/`: one crafting recipe per file (FATE-35). See `docs/specs/recipes.md`.
 - `crafting.ron`: the workbench radius and the repair fraction (FATE-35).
 - `garage.ron`: garage capacity, the exotic limits, the frame rating, construction machines, needed part kinds and the loaner (FATE-98). See `docs/design/garage.md`.
+- `meta.ron`: the meta-game store rules (FATE-42): the starter kit, the daily caps and solo yield table, crafting costs by rarity, tuning, dismantling, wrecks and the Exotic limits. See `docs/architecture/meta.md`.
 - `scavenging.ron`: scavenge hold time and range, pickup radius, the 5 t cap and the 600 kg/min yield guard (FATE-34).
 - Engine, gearbox, differential and power-cell stats live in their part files (FATE-24): `parts/engine_*.ron`, `trans_*.ron`, `diff_*.ron`, `battery_*.ron`. Per-surface grip lives in `parts/tire_*.ron`.
 

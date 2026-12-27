@@ -1,0 +1,159 @@
+//! The memory store against the backend conformance suite (FATE-42), plus
+//! the checks only this adapter can make: the audit invariants, the
+//! per-call budget and determinism.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use async_trait::async_trait;
+use fate_meta::conformance::{self, FixtureRoller, Harness, catalog};
+use fate_meta::*;
+use fate_meta_memory::{ManualClock, MemoryConfig, MemoryStore, TestVerifier};
+
+/// Noon UTC on 2026-12-27, so a run never crosses a daily-cap boundary.
+const START_MS: u64 = 1_798_372_800_000;
+
+struct Mem {
+    store: Arc<MemoryStore>,
+    clock: Arc<ManualClock>,
+    verifier: Arc<TestVerifier>,
+    rules: Arc<MetaRules>,
+}
+
+fn mem(seed: u64) -> Mem {
+    let rules =
+        Arc::new(MetaRules::load(&MetaRules::repo_data_dir()).expect("data/meta.ron loads"));
+    let cat = Arc::new(catalog());
+    cat.check(&rules)
+        .expect("fixture catalog covers the starter kit");
+    let clock = Arc::new(ManualClock::new(START_MS));
+    let mut v = TestVerifier::default();
+    v.register(1, ServerRole::Activity, 0xa11);
+    v.register(2, ServerRole::World, 0xb22);
+    let verifier = Arc::new(v);
+    let store = Arc::new(MemoryStore::new(MemoryConfig {
+        rules: rules.clone(),
+        catalog: cat,
+        roller: Arc::new(FixtureRoller),
+        verifier: verifier.clone(),
+        clock: clock.clone(),
+        seed,
+        allow_sandbox: true,
+    }));
+    Mem {
+        store,
+        clock,
+        verifier,
+        rules,
+    }
+}
+
+#[async_trait]
+impl Harness for Mem {
+    fn store(&self) -> Arc<dyn MetaStore> {
+        self.store.clone()
+    }
+    fn rules(&self) -> &MetaRules {
+        &self.rules
+    }
+    fn sign(&self, role: ServerRole, msg: &[u8]) -> ServerAuth {
+        let id = match role {
+            ServerRole::Activity => 1,
+            _ => 2,
+        };
+        self.verifier.sign(id, msg)
+    }
+    async fn advance_secs(&self, secs: u64) {
+        self.clock.advance_ms(secs * 1000);
+    }
+    fn supports_sandbox(&self) -> bool {
+        true
+    }
+    fn run_nonce(&self) -> u64 {
+        7
+    }
+}
+
+#[test]
+fn memory_store_passes_the_conformance_suite() {
+    let h = mem(1);
+    let t = Instant::now();
+    let r = pollster::block_on(conformance::run(&h));
+    let took = t.elapsed();
+    if let Err(failures) = r {
+        panic!(
+            "{} of {} cases failed:\n{}",
+            failures.len(),
+            conformance::case_names().len(),
+            failures.join("\n")
+        );
+    }
+    assert!(took.as_secs_f64() < 5.0, "suite took {took:?} (budget 5 s)");
+    h.store
+        .check_invariants()
+        .expect("audit invariants hold after the suite");
+    println!(
+        "conformance: {} cases in {took:?}",
+        conformance::case_names().len()
+    );
+}
+
+#[test]
+fn every_inventory_change_has_an_audit_row() {
+    let h = mem(2);
+    pollster::block_on(conformance::run(&h)).expect("suite");
+    let log = h.store.audit_log();
+    assert!(log.len() > 100, "{} rows", log.len());
+    assert!(log.iter().all(|r| !r.note.is_empty()));
+}
+
+/// The same seed and the same calls give the same rolls, ids and audit.
+#[test]
+fn runs_are_deterministic() {
+    let a = mem(9);
+    let b = mem(9);
+    pollster::block_on(conformance::run(&a)).expect("a");
+    pollster::block_on(conformance::run(&b)).expect("b");
+    assert_eq!(a.store.audit_log(), b.store.audit_log());
+}
+
+/// FATE-42 budget: each in-memory call takes 50 µs or less.
+#[test]
+fn calls_fit_the_50us_budget() {
+    let h = mem(3);
+    let s = h.store.clone();
+    let session = pollster::block_on(s.sign_in(Credential::Dev {
+        subject: "perf".into(),
+        display_name: "Perf".into(),
+    }))
+    .expect("sign in");
+    let car = pollster::block_on(s.garage(&session)).expect("garage")[0].clone();
+    let loose: Vec<_> = pollster::block_on(s.inventory(&session))
+        .expect("inv")
+        .items
+        .into_iter()
+        .filter(|i| {
+            i.equipped_on.is_none() && i.archetype == ArchetypeId::of(conformance::keys::TIRE)
+        })
+        .map(|i| i.id)
+        .collect();
+    let n = 2000u32;
+    let t = Instant::now();
+    for k in 0..n {
+        let item = loose[k as usize % loose.len()];
+        pollster::block_on(s.equip(
+            k as u128 + 1,
+            &session,
+            car.id,
+            MountSlot((k % 4) as u8),
+            item,
+        ))
+        .ok();
+        pollster::block_on(s.inventory(&session)).expect("inv");
+    }
+    let per = t.elapsed().as_secs_f64() * 1e6 / (2 * n) as f64;
+    println!("memory store: {per:.2} us per call");
+    // Debug builds are slower; the budget is for release.
+    let budget = if cfg!(debug_assertions) { 500.0 } else { 50.0 };
+    assert!(per <= budget, "{per:.1} us per call (budget {budget} us)");
+}
