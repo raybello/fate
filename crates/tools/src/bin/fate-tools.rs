@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--fleet30-json <json>]... [--baseline <json>] [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--fleet30-json <json>]... [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -35,6 +35,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
     match it.next().as_deref() {
         Some("docs-gen") => {}
         Some("perf-check") => return perf_check(it.collect()),
+        Some("calibrate") => return calibrate(it.collect()),
         Some("asset-check") => return asset_check_cmd(it.collect()),
         Some("credits-check") => return credits_check_cmd(it.collect()),
         Some("vfx-capture") => return vfx_capture(it.collect()),
@@ -229,6 +230,28 @@ fn print_report(glb: &str, report: &asset_check::Report) -> bool {
     report.passed()
 }
 
+/// `fate-tools calibrate [--out <json>]`: the runner-speed kernel's time.
+fn calibrate(args: Vec<String>) -> Result<ExitCode> {
+    let mut out = None;
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => out = Some(it.next().context("--out needs a value")?),
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    let (ms, sum) = fate_tools::calib::measure_ms();
+    let json = format!(
+        "{{\"calib_ms\": {ms:.3}, \"repeats\": {}, \"checksum\": {sum}}}\n",
+        fate_tools::calib::REPEATS
+    );
+    print!("{json}");
+    if let Some(p) = out {
+        std::fs::write(&p, json).with_context(|| format!("writing {p}"))?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn perf_check(args: Vec<String>) -> Result<ExitCode> {
     let mut pos = Vec::new();
     let mut extra = perf::Extra::default();
@@ -259,6 +282,10 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
             "--cargo-json" => {
                 let path = val("--cargo-json")?;
                 extra.cargo_overhead_pct = Some(json_f64(&path, "cargo_overhead_pct")?);
+            }
+            "--calib-json" => {
+                let path = val("--calib-json")?;
+                extra.calib_ms = Some(json_f64(&path, "calib_ms")?);
             }
             "--fleet30-json" => {
                 // Repeatable: the budget is checked on the median p99.

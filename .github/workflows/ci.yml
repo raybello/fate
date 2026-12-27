@@ -255,6 +255,8 @@ jobs:
           if [ -n "$run" ]; then
             gh run download "$run" -R "$GITHUB_REPOSITORY" -n perf-result -D baseline || echo "no perf-result artefact in run $run"
           fi
+      - name: Runner speed (calibration kernel; the sim budgets are scaled to the reference runner)
+        run: target/release/fate-tools calibrate --out calib.json
       - name: Run the benchmark scenario (three runs; the budget is on the median p99)
         run: |
           s=bench.vehicles30
@@ -303,6 +305,7 @@ jobs:
             --gen-json gen.json \
             --cargo-json cargo.json \
             --fleet30-json fleet30.json --fleet30-json fleet30-2.json --fleet30-json fleet30-3.json \
+            --calib-json calib.json \
             --baseline baseline/perf-result.json \
             --out perf-result.json
       - name: Store result (history on main, 90 days)
@@ -319,4 +322,5 @@ jobs:
             fleet30.json
             fleet30-2.json
             fleet30-3.json
+            calib.json
           retention-days: 90
