@@ -4,7 +4,9 @@ FATE-42, spec 07a §1. Everything persistent passes through one trait,
 `fate_meta::MetaStore`: accounts, inventory, items, perk rolls, crafting,
 garages and wrecks, settlements, world edit logs and matchmaking. Each backend
 is one adapter crate. Replacing SpacetimeDB with Postgres changes only that
-adapter. The hosting decision is ADR 0010 (FATE-41).
+adapter. The hosting decision is
+[ADR 0010](../adr/0010-spacetimedb-hosting.md) (FATE-41); the SpacetimeDB
+schema is in [Persistence](persistence.md).
 
 ```mermaid
 flowchart LR
