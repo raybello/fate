@@ -2,8 +2,9 @@
 # Copies the files the clients load on demand instead of compiling in
 # (FATE-119) into <out>/assets/..., keeping their repo paths:
 #
-# - every vehicle and prop glb that data/parts, data/vehicles, data/props and
-#   data/structures reference (FATE-98: assets/props);
+# - every vehicle, prop and weapon glb that data/parts, data/vehicles,
+#   data/props and data/structures reference (FATE-98: assets/props;
+#   FATE-49: assets/weapons);
 # - every prefab model (`model: Some(("assets/props/...", node))`) in
 #   data/prefabs (FATE-52: the camp's props);
 # - every UI image marked `stream: true` in data/icons.ron (the title
@@ -19,7 +20,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 out=${1:?usage: copy-streamed-assets.sh <out-dir>}
-models=$(grep -oh '"assets/\(vehicles\|props\)/[^"]*\.glb"' data/parts/*.ron data/vehicles/*.ron data/props/*.ron \
+models=$(grep -ohE '"assets/(vehicles|props|weapons)/[^"]*\.glb' data/parts/*.ron data/vehicles/*.ron data/props/*.ron \
   data/structures/*.ron data/prefabs/*.ron | tr -d '"' | sort -u)
 [ -n "$models" ] || { echo "no vehicle models referenced" >&2; exit 1; }
 ui=$(grep 'stream: true' data/icons.ron | sed -n 's/.*id: *"\([^"]*\)".*/assets\/ui\/\1.png/p')

@@ -1,0 +1,24 @@
+// Light machine gun, Balanced archetype (FATE-49, spec 07a §10): 600 rpm at
+// 18 damage before perks (data/weapons/mg.ron). Fits a light weapon mount.
+// Model: the `base`, `yoke` (yaws about the mount's up axis) and `gun`
+// (pitches about pitch_pivot_m) nodes of its glb; rounds leave at muzzle_m
+// (gun-local from the pivot).
+(
+    version: 1,
+    id: "weapon.mg_light_balanced",
+    kind: WeaponMount,
+    mesh: "assets/weapons/mg_balanced/mg_balanced.glb#base",
+    hulls: ["COL_base", "COL_yoke", "COL_gun"],
+    mass: 45.0,
+    inertia_scale: 1.0,
+    health: 400.0,
+    anchors: [],
+    stats: Weapon((
+        archetype: "mg.balanced",
+        // From assets/weapons/mg_balanced/mg_balanced.ron: the gun's hinge, and the
+        // muzzle from it.
+        pitch_pivot_m: (-0.006, 0.3585, 0.0058),
+        muzzle_m: (-0.0024, 0.0928, -0.5284),
+    )),
+    perk_slots: 0,
+)

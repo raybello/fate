@@ -39,8 +39,10 @@ $$
 
 ## Weapon perk columns
 
-Barrel, Feed, Trait 1, Trait 2 and Origin. The data lives in
-`data/perks/weapons.ron`.
+Barrel, Feed, Trait 1, Trait 2 and Origin (FATE-49). The data lives in
+`data/perks/weapons.ron`; see [Light weapons](../design/weapons.md#perks).
+
+--8<-- "reference/generated/weapons-perks.md"
 
 ## Core chip stats
 

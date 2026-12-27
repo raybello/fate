@@ -316,6 +316,17 @@ impl Mixer {
                     );
                 }
             }
+            // A gun (FATE-49): the light impact one-shot until the weapon
+            // sounds are made (audio worker).
+            AudioEventKind::Gunshot => {
+                self.play(
+                    Sound::one_shot(OneShotKind::Impact(crate::synth::Tier::Light), seed),
+                    pos,
+                    Bus::Sfx,
+                    p.impact_light,
+                    0.5 + 0.5 * e.intensity.clamp(0.0, 1.0),
+                );
+            }
             AudioEventKind::PartBreak => {
                 self.play(
                     Sound::one_shot(OneShotKind::PartBreak, seed),

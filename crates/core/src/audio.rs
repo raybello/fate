@@ -32,6 +32,8 @@ pub enum AudioEventKind {
     UiClick,
     /// A cutscene stinger (not positional; music bus).
     Stinger,
+    /// A gun fired (FATE-49); `intensity` is the round's weight, 0 to 1.
+    Gunshot,
 }
 
 /// One sound request.

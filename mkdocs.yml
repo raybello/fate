@@ -119,6 +119,7 @@ nav:
       - Inventory and garage: design/ui-inventory.md
       - Garage and vehicle selection: design/garage.md
       - Settlements: design/settlements.md
+      - "Light weapons: machine guns": design/weapons.md
       - Risks: design/risks.md
       - Decision log: design/decisions.md
   - Architecture:
@@ -128,6 +129,7 @@ nav:
       - sim: architecture/sim.md
       - Towing and class tyres: architecture/towing.md
       - Physics props: architecture/props.md
+      - Combat: architecture/combat.md
       - world: architecture/world.md
       - World persistence: architecture/world-persistence.md
       - game: architecture/game.md

@@ -1,7 +1,7 @@
 //! FATE-119: the sim needs only each vehicle glb's node tree, vertex
 //! positions and triangles, not its textures, normals or UVs (about 75 % of
 //! the bytes). This writes a geometry-only copy of every
-//! `assets/vehicles/*/*.glb` into `OUT_DIR/sim/`, which `content::MODELS`
+//! `assets/vehicles/*/*.glb` and `assets/weapons/*/*.glb` (FATE-49) into `OUT_DIR/sim/`, which `content::MODELS`
 //! embeds; clients stream the full glb for drawing. Node order, names,
 //! transforms, positions and indices are copied unchanged, so the sim's
 //! `Model` is identical (a test in `content.rs` checks it).
@@ -30,9 +30,15 @@ fn chunks(bytes: &[u8], path: &Path) -> (Value, Vec<u8>) {
     (json, bin)
 }
 
-/// The geometry-only glb of `bytes`.
-fn strip(bytes: &[u8], path: &Path) -> Vec<u8> {
+/// The geometry-only glb of `bytes`. With `hulls_only` (the weapons,
+/// FATE-49) only the `COL_*` nodes keep a mesh: the sim reads a weapon's
+/// node tree, hulls and anchors, and the clients stream the full glb to
+/// draw it, so its render meshes would only grow the wasm.
+fn strip(bytes: &[u8], path: &Path, hulls_only: bool) -> Vec<u8> {
     let (mut doc, bin) = chunks(bytes, path);
+    if hulls_only {
+        hull_meshes_only(&mut doc);
+    }
     let accessors = doc["accessors"].as_array().cloned().unwrap_or_default();
     let views = doc["bufferViews"].as_array().cloned().unwrap_or_default();
     let mut new_acc: Vec<Value> = Vec::new();
@@ -145,12 +151,37 @@ fn strip(bytes: &[u8], path: &Path) -> Vec<u8> {
     out
 }
 
+/// Drops the mesh of every node not named `COL_*`, and the meshes no node
+/// uses then, renumbering the rest.
+fn hull_meshes_only(doc: &mut Value) {
+    let meshes = doc["meshes"].as_array().cloned().unwrap_or_default();
+    let mut map: Vec<Option<usize>> = vec![None; meshes.len()];
+    let mut kept: Vec<Value> = Vec::new();
+    for node in doc["nodes"].as_array_mut().into_iter().flatten() {
+        let Some(m) = node["mesh"].as_u64().map(|m| m as usize) else {
+            continue;
+        };
+        let hull = node["name"].as_str().is_some_and(|n| n.starts_with("COL_"));
+        let obj = node.as_object_mut().expect("node is an object");
+        if !hull {
+            obj.remove("mesh");
+            continue;
+        }
+        let n = *map[m].get_or_insert_with(|| {
+            kept.push(meshes[m].clone());
+            kept.len() - 1
+        });
+        obj.insert("mesh".into(), json!(n));
+    }
+    doc["meshes"] = Value::Array(kept);
+}
+
 fn main() {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("sim");
-    // Vehicles, and the structures' props (FATE-98).
+    // Vehicles, the structures' props (FATE-98) and the weapons (FATE-49).
     let mut dirs: Vec<PathBuf> = Vec::new();
-    for top in ["assets/vehicles", "assets/props"] {
+    for top in ["assets/vehicles", "assets/props", "assets/weapons"] {
         let top = root.join(top);
         println!("cargo:rerun-if-changed={}", top.display());
         let Ok(rd) = std::fs::read_dir(&top) else {
@@ -166,7 +197,7 @@ fn main() {
     for dir in dirs {
         println!("cargo:rerun-if-changed={}", dir.display());
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .expect("vehicle dir")
+            .expect("model dir")
             .filter_map(Result::ok)
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x == "glb"))
@@ -178,7 +209,8 @@ fn main() {
             let dst = out.join(rel);
             std::fs::create_dir_all(dst.parent().unwrap()).expect("mkdir");
             let bytes = std::fs::read(&f).expect("read glb");
-            std::fs::write(&dst, strip(&bytes, &f)).expect("write glb");
+            let hulls_only = rel.starts_with("assets/weapons");
+            std::fs::write(&dst, strip(&bytes, &f, hulls_only)).expect("write glb");
         }
     }
 }

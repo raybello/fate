@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use glam::Vec3;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::VehicleError;
 
@@ -293,6 +293,55 @@ pub enum PartStats {
     Diff(crate::drivetrain::DiffDef),
     /// Power-cell stats (FATE-24).
     Battery(crate::drivetrain::BatteryDef),
+    /// A mounted weapon (FATE-49): which archetype it is and its rolled
+    /// perks. The archetype's numbers live in `data/weapons/*.ron`.
+    Weapon(WeaponStats),
+}
+
+/// A weapon part's stats (FATE-49).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WeaponStats {
+    /// Archetype id in `data/weapons/*.ron`, for example `mg.heavy`.
+    pub archetype: String,
+    /// Rolled perk ids from `data/perks/weapons.ron`, one per column at most.
+    #[serde(default)]
+    pub perks: Vec<String>,
+    /// Where the barrel pitches, mount-local (the turret's `ANCHOR_pitch`),
+    /// m.
+    #[serde(default = "pitch_pivot")]
+    pub pitch_pivot_m: (f32, f32, f32),
+    /// The muzzle, barrel-local from the pivot (its `ANCHOR_muzzle`), m.
+    #[serde(default = "muzzle")]
+    pub muzzle_m: (f32, f32, f32),
+}
+
+fn pitch_pivot() -> (f32, f32, f32) {
+    (0.0, 0.3, 0.0)
+}
+
+fn muzzle() -> (f32, f32, f32) {
+    (0.0, 0.0, -0.6)
+}
+
+/// Armour a part is made of (FATE-49): a hit on it takes `1 − mitigation`
+/// of the damage, with the mitigation from `data/weapons/mg.ron`.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
+pub enum ArmourKind {
+    /// Pressed sheet steel (stock panels).
+    SheetSteel,
+    /// Composite armour plate.
+    Composite,
+}
+
+/// A part's hit box (FATE-49): an oriented box in part-local space.
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Obb {
+    /// Centre, part-local, m.
+    pub centre: (f32, f32, f32),
+    /// Half extents along the part's axes, m.
+    pub half: (f32, f32, f32),
 }
 
 /// One part: a rigid body with geometry, mass, health and anchors.
@@ -339,6 +388,13 @@ pub struct PartDef {
     /// Continuous collision detection on this body (wheels, FATE-23).
     #[serde(default)]
     pub ccd: bool,
+    /// Hit box for projectiles (FATE-49). `None` boxes the part's shapes.
+    #[serde(default)]
+    pub hitbox: Option<Obb>,
+    /// What the part is armoured with (FATE-49). `None`: panels are sheet
+    /// steel, every other part has no armour.
+    #[serde(default)]
+    pub armour: Option<ArmourKind>,
 }
 
 impl PartDef {
@@ -415,6 +471,21 @@ impl PartDef {
             PartStats::Tire(t) => Some(t),
             _ => None,
         }
+    }
+
+    /// The weapon stats of a weapon part (FATE-49).
+    pub fn weapon(&self) -> Option<&WeaponStats> {
+        match &self.stats {
+            PartStats::Weapon(w) => Some(w),
+            _ => None,
+        }
+    }
+
+    /// The armour a hit on this part meets (FATE-49): its own, or sheet
+    /// steel for a panel.
+    pub fn armour_kind(&self) -> Option<ArmourKind> {
+        self.armour
+            .or((self.kind == PartKind::Panel).then_some(ArmourKind::SheetSteel))
     }
 }
 

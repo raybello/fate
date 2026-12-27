@@ -267,13 +267,8 @@ fn record(
         .push(a.parts.iter().filter(|pt| pt.attached).count() as u32);
 }
 
-pub(crate) fn fixed_box(
-    app: &mut App,
-    half: Vec3,
-    pos: Vec3,
-    rot: Quat,
-    surface: Surface,
-) -> BodyHandle {
+/// A fixed box with `surface` at `pos`, tracked for the renderer.
+pub fn fixed_box(app: &mut App, half: Vec3, pos: Vec3, rot: Quat, surface: Surface) -> BodyHandle {
     let shape = Shape::Cuboid(half);
     let body = {
         let mut p = app.world.resource_mut::<Physics>();

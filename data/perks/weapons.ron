@@ -1,0 +1,35 @@
+// Weapon perks (FATE-49, Plane spec 07a §10 and the plan's weapon columns),
+// in the loot perk format (FATE-44): a tier with n random columns rolls the
+// first n columns; a perk appears at most once per item. Stats are the
+// weapon stats `fire_rate`, `damage`, `stability`, `range`, `magazine` and
+// `reload_time`. Adds apply before Muls. A perk tagged `hook` acts only when
+// its condition holds; its parameters are in data/weapons/mg.ron
+// (`perk_hooks`). Every number is tunable.
+(
+    version: 1,
+    applies_to: ["weapon.mg_*"],
+    stock: (id: "perk.weapon.stock", name: "Stock receiver", weight: 1),
+    columns: [
+        (name: "barrel", perks: [
+            (id: "perk.weapon.fluted_bore", name: "Fluted Bore", weight: 1,
+             mods: [(stat: "stability", op: Add, value: 10.0), (stat: "range", op: Add, value: -5.0)]),
+        ]),
+        // The slower, harder-hitting gun made by the roll, not the
+        // archetype: a Heavy (360 rpm, 30) becomes 288 rpm at 39.
+        (name: "feed", perks: [
+            (id: "perk.weapon.overpressure_rounds", name: "Overpressure Rounds", weight: 1,
+             mods: [(stat: "fire_rate", op: Mul, value: 0.8), (stat: "damage", op: Mul, value: 1.3)]),
+        ]),
+        (name: "trait_1", perks: [
+            (id: "perk.weapon.momentum_gunner", name: "Momentum Gunner", weight: 50, tags: ["hook"]),
+            (id: "perk.weapon.scrap_feeder", name: "Scrap Feeder", weight: 50, tags: ["hook"]),
+        ]),
+        (name: "trait_2", perks: [
+            (id: "perk.weapon.momentum_gunner", name: "Momentum Gunner", weight: 50, tags: ["hook"]),
+            (id: "perk.weapon.scrap_feeder", name: "Scrap Feeder", weight: 50, tags: ["hook"]),
+        ]),
+        (name: "origin", perks: [
+            (id: "perk.weapon.convoy_born", name: "Convoy-Born", weight: 1, tags: ["hook", "origin"]),
+        ]),
+    ],
+)

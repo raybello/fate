@@ -329,6 +329,8 @@ jobs:
             target/release/fate-sim-run --scenario bench.fleet30 --ticks 600 --report json > fleet30-$i.json
           done
           cat fleet30.json fleet30-*.json
+      - name: Projectile benchmark (500 rounds in flight; FATE-49)
+        run: cargo run --release -p fate-game --example projectile_bench -- --out "$GITHUB_WORKSPACE/projectiles.json"
       - name: World generation benchmark
         run: cargo run --release -p fate-world --example worldgen_bench -- --out "$GITHUB_WORKSPACE/gen.json"
       - name: Time the docs build
@@ -350,6 +352,7 @@ jobs:
             --hollow-json hollow.json \
             --fleet30-json fleet30.json --fleet30-json fleet30-2.json --fleet30-json fleet30-3.json \
             --fleet30-json fleet30-4.json --fleet30-json fleet30-5.json \
+            --projectiles-json projectiles.json \
             --calib-json calib.json \
             --baseline baseline/perf-result.json \
             --out perf-result.json
@@ -372,5 +375,6 @@ jobs:
             fleet30-3.json
             fleet30-4.json
             fleet30-5.json
+            projectiles.json
             calib.json
           retention-days: 90

@@ -425,6 +425,14 @@ impl GameUi {
         if held(Action::Verb4) {
             f.buttons |= fate_game::crane::BUTTON_VERB_D;
         }
+        // Weapons (FATE-49): fire the active one; the next-weapon key cycles
+        // the mounts. The demo fills in the aim from the camera.
+        if held(Action::Fire) {
+            f.buttons |= fate_game::weapons::BUTTON_FIRE;
+        }
+        if a.pressed.contains(&Action::WeaponNext) {
+            f.buttons |= fate_game::weapons::BUTTON_WEAPON_NEXT;
+        }
         Some(f)
     }
 

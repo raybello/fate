@@ -56,6 +56,11 @@ pub struct AssembledPart {
     /// tread cylinder for primitive wheels, otherwise the collider shapes.
     /// Render-only; never given to the physics world.
     pub render_shapes: Vec<(Shape, Isometry)>,
+    /// The frame `visual`'s node is drawn against: the part's vehicle-space
+    /// pose for a node of the vehicle's model; for a part from its own glb
+    /// (a weapon, FATE-49) the node's pose in that glb, so the body sits at
+    /// the node's origin.
+    pub visual_frame: Isometry,
 }
 
 /// One joint of an assembled vehicle, with the anchors needed to measure drift.
@@ -474,7 +479,14 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
         visual: Option<(String, String)>,
     ) -> Result<usize, VehicleError> {
         let def = self.part_def(id)?.clone();
-        let debris_shapes = part_shapes(self.lib, &def, &pose_vs, suffix, mirrored, &self.def.id)?;
+        // A part from another glb than the vehicle's (a weapon) has its
+        // body at its node's origin: its hulls and mesh are read in the
+        // node's frame of that glb, not the vehicle's.
+        let shape_frame = self
+            .foreign_frame(&def, suffix, parent.is_some())
+            .unwrap_or(pose_vs);
+        let debris_shapes =
+            part_shapes(self.lib, &def, &shape_frame, suffix, mirrored, &self.def.id)?;
         let attached_groups = groups_attached(def.kind);
         let shapes = if attached_groups.is_some() {
             debris_shapes.clone()
@@ -525,11 +537,17 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
                 colliders.push(self.world.add_collider(body, &c));
             }
         }
+        // A visual named by the mount is a node of the vehicle's model.
+        let visual_frame = if visual.is_some() {
+            pose_vs
+        } else {
+            shape_frame
+        };
         let visual = visual.or_else(|| match def.mesh_ref_for(suffix) {
             MeshRef::Node { path, node } => Some((path, node)),
             _ => None,
         });
-        let render_shapes = self.render_shapes(&def, &pose_vs, &visual, &shapes);
+        let render_shapes = self.render_shapes(&def, &visual_frame, &visual, &shapes);
         self.parts.push(AssembledPart {
             part_id: def.id.clone(),
             kind: def.kind,
@@ -551,8 +569,23 @@ impl<W: PhysicsWorld + ?Sized> Builder<'_, W> {
             joint_axis: Vec3::X,
             colliders,
             render_shapes,
+            visual_frame,
         });
         Ok(self.parts.len() - 1)
+    }
+
+    /// The node frame of a mounted part whose mesh is a node of another glb
+    /// than the vehicle's model, or `None`.
+    fn foreign_frame(&self, def: &PartDef, suffix: &str, mounted: bool) -> Option<Isometry> {
+        if !mounted {
+            return None;
+        }
+        match def.mesh_ref_for(suffix) {
+            MeshRef::Node { path, node } if Some(&path) != self.def.model.as_ref() => {
+                self.lib.models.get(&path)?.node(&node).map(|n| n.world)
+            }
+            _ => None,
+        }
     }
 
     fn render_shapes(

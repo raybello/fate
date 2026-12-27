@@ -208,6 +208,9 @@ pub static PARTS: &[(&str, &str)] = files![
     "data/parts/trailer_tyre_f.ron",
     "data/parts/trailer_tyre_r.ron",
     "data/parts/trans_manual5.ron",
+    "data/parts/weapon_mg_light_balanced.ron",
+    "data/parts/weapon_mg_light_heavy.ron",
+    "data/parts/weapon_mg_light_rapid.ron",
 ];
 
 /// Every vehicle file: (repo path, text).
@@ -282,6 +285,13 @@ macro_rules! sim_models {
     };
 }
 
+/// The weapons' models (FATE-49), geometry only like [`MODELS`].
+pub static WEAPON_MODELS: &[(&str, &[u8])] = sim_models![
+    "assets/weapons/mg_balanced/mg_balanced.glb",
+    "assets/weapons/mg_heavy/mg_heavy.glb",
+    "assets/weapons/mg_rapid/mg_rapid.glb",
+];
+
 /// The props' models (FATE-109): class `Prop` vehicles, `data/props` and
 /// `data/structures` (FATE-98),
 /// geometry only like [`MODELS`] (FATE-119), in every build including the
@@ -332,7 +342,7 @@ pub fn tire_model() -> Result<fate_sim::tire::TireModelDef, VehicleError> {
 pub fn library() -> Result<PartLibrary, VehicleError> {
     let mut lib = PartLibrary::new();
     lib.add_parts(PARTS.iter().copied())?;
-    for (path, bytes) in MODELS.iter().chain(PROP_MODELS) {
+    for (path, bytes) in MODELS.iter().chain(PROP_MODELS).chain(WEAPON_MODELS) {
         lib.add_model(path, bytes)?;
     }
     Ok(lib)
@@ -406,6 +416,104 @@ mod tests {
         );
         assert!(vehicle("vehicle.pickup_4x4").is_ok());
         assert!(vehicle("vehicle.nope").is_err());
+    }
+
+    /// The weapons' embedded glbs keep only their hull meshes (FATE-49): the
+    /// node tree, the transforms and the hulls match the full files.
+    #[test]
+    fn stripped_weapon_models_keep_tree_and_hulls() {
+        use fate_sim::vehicle::Model;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for (path, stripped) in WEAPON_MODELS {
+            let full = std::fs::read(root.join(path)).expect("source glb");
+            assert!(stripped.len() * 10 < full.len(), "{path}: not stripped");
+            let s = Model::from_glb(stripped, path).expect("stripped");
+            let f = Model::from_glb(&full, path).expect("full");
+            assert_eq!(
+                s.nodes.keys().collect::<Vec<_>>(),
+                f.nodes.keys().collect::<Vec<_>>(),
+                "{path}"
+            );
+            for (name, n) in &f.nodes {
+                let m = &s.nodes[name];
+                assert_eq!((m.world, &m.parent), (n.world, &n.parent), "{path}#{name}");
+                if name.starts_with("COL_") {
+                    assert_eq!(m.points, n.points, "{path}#{name}");
+                } else {
+                    assert!(m.points.is_empty(), "{path}#{name} kept its mesh");
+                }
+            }
+        }
+    }
+
+    /// The weapon glbs (FATE-49) follow the moving-assets rule and the
+    /// weapon budget: `base`, `yoke` and `gun` nodes in that chain, a hull of
+    /// at most 64 points on each, the four anchors, 3–8k triangles and at
+    /// most 1 MB; and each weapon part's pivot and muzzle match its anchors.
+    #[test]
+    fn weapon_models_have_their_moving_parts() {
+        use fate_sim::vehicle::Model;
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lib = library().expect("library");
+        for (path, _) in WEAPON_MODELS {
+            let full = std::fs::read(root.join(path)).expect("glb");
+            assert!(full.len() <= 1 << 20, "{path}: {} bytes", full.len());
+            let m = Model::from_glb(&full, path).expect("parse");
+            let parent = |n: &str| m.node(n).and_then(|x| x.parent.clone());
+            assert_eq!(parent("yoke").as_deref(), Some("base"), "{path}");
+            assert_eq!(parent("gun").as_deref(), Some("yoke"), "{path}");
+            for (hull, part) in [
+                ("COL_base", "base"),
+                ("COL_yoke", "yoke"),
+                ("COL_gun", "gun"),
+            ] {
+                let n = m.node(hull).unwrap_or_else(|| panic!("{path}: no {hull}"));
+                assert_eq!(n.parent.as_deref(), Some(part), "{path}: {hull}");
+                assert!((4..=64).contains(&n.points.len()), "{path}: {hull}");
+            }
+            for a in [
+                "ANCHOR_mount",
+                "ANCHOR_yaw",
+                "ANCHOR_pitch",
+                "ANCHOR_muzzle",
+            ] {
+                assert!(m.node(a).is_some(), "{path}: no {a}");
+            }
+            let tris: usize = ["base", "yoke", "gun"]
+                .iter()
+                .map(|n| m.node(n).map_or(0, |x| x.triangles.1.len()))
+                .sum();
+            assert!((3000..=8000).contains(&tris), "{path}: {tris} triangles");
+            // The part that draws it: its pivot and muzzle are the anchors'.
+            let part = lib
+                .parts
+                .values()
+                .find(|p| p.mesh.starts_with(path))
+                .unwrap_or_else(|| panic!("no part uses {path}"));
+            let w = part.weapon().expect("weapon stats");
+            let at = |n: &str| m.node(n).expect("anchor").world.pos;
+            let pivot = at("ANCHOR_pitch") - at("ANCHOR_mount");
+            let muzzle = at("ANCHOR_muzzle") - at("ANCHOR_pitch");
+            assert!(
+                pivot.distance(w.pitch_pivot_m.into()) < 1e-3,
+                "{path}: pivot {pivot}"
+            );
+            assert!(
+                muzzle.distance(w.muzzle_m.into()) < 1e-3,
+                "{path}: muzzle {muzzle}"
+            );
+        }
+    }
+
+    /// Construction machines (data/garage.ron) have no weapon mounts
+    /// (spec 07a §10).
+    #[test]
+    fn construction_machines_have_no_weapon_mounts() {
+        let rules = crate::garage::GarageRules::builtin();
+        for id in &rules.construction {
+            let v = vehicle(id).expect("construction vehicle");
+            assert!(v.weapon_mounts.is_empty(), "{id} has weapon mounts");
+        }
     }
 
     /// The embedded geometry-only glbs load the same sim `Model` as the

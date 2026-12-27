@@ -1,0 +1,24 @@
+// Light machine gun, Rapid archetype (FATE-49, spec 07a §10): 900 rpm at
+// 12 damage before perks (data/weapons/mg.ron). Fits a light weapon mount.
+// Model: the `base`, `yoke` (yaws about the mount's up axis) and `gun`
+// (pitches about pitch_pivot_m) nodes of its glb; rounds leave at muzzle_m
+// (gun-local from the pivot).
+(
+    version: 1,
+    id: "weapon.mg_light_rapid",
+    kind: WeaponMount,
+    mesh: "assets/weapons/mg_rapid/mg_rapid.glb#base",
+    hulls: ["COL_base", "COL_yoke", "COL_gun"],
+    mass: 38.0,
+    inertia_scale: 1.0,
+    health: 400.0,
+    anchors: [],
+    stats: Weapon((
+        archetype: "mg.rapid",
+        // From assets/weapons/mg_rapid/mg_rapid.ron: the gun's hinge, and the
+        // muzzle from it.
+        pitch_pivot_m: (-0.004, 0.3315, 0.0016),
+        muzzle_m: (0.0006, 0.1532, -0.5264),
+    )),
+    perk_slots: 0,
+)

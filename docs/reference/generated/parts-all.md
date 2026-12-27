@@ -198,3 +198,6 @@
 | `trans.police_sedan` | Transmission | box 0.2×0.2×0.4 | 70 | 1 | 1360 | 0 | 0 |
 | `trans.sedan` | Transmission | box 0.2×0.2×0.4 | 50 | 1 | 1120 | 0 | 0 |
 | `trans.semi_tractor` | Transmission | box 0.2×0.2×0.4 | 350 | 1 | 6400 | 0 | 0 |
+| `weapon.mg_light_balanced` | WeaponMount | glb `base`, 3 hulls | 45 | 1 | 400 | 0 | 0 |
+| `weapon.mg_light_heavy` | WeaponMount | glb `base`, 3 hulls | 58 | 1 | 400 | 0 | 0 |
+| `weapon.mg_light_rapid` | WeaponMount | glb `base`, 3 hulls | 38 | 1 | 400 | 0 | 0 |

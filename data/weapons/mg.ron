@@ -1,0 +1,67 @@
+// Light weapons: the machine gun archetypes (FATE-49, spec 07a §10). An
+// archetype fixes the base stats, mostly by fire rate; perks
+// (data/perks/weapons.ron) shift them. Every number is tunable; see
+// docs/design/weapons.md. Generated tables: docs/reference/generated/weapons-*.md.
+(
+    version: 1,
+    // Weapon mounts by size: turret yaw speed, and pitch limits relative to
+    // the mount (degrees).
+    mounts: {
+        Light: (yaw_deg_s: 180.0, pitch_min_deg: -10.0, pitch_max_deg: 45.0),
+        Medium: (yaw_deg_s: 120.0, pitch_min_deg: -10.0, pitch_max_deg: 45.0),
+        Heavy: (yaw_deg_s: 80.0, pitch_min_deg: -10.0, pitch_max_deg: 45.0),
+    },
+    // What every machine gun shares.
+    shared: (
+        // Muzzle speed, m/s, and gravity on the round, g.
+        muzzle_mps: 900.0,
+        gravity_g: 1.0,
+        // Magazine, rounds, and its reload, s.
+        magazine: 120,
+        reload_s: 2.5,
+        // Heat: added per shot, the capacity, the cooling per second (only
+        // while not firing: after cool_delay_s without a round, or while
+        // locked), and the lock when the capacity is passed, s. Any MG
+        // overheats on its 84th round of one burst.
+        heat_per_shot: 1.2,
+        heat_capacity: 100.0,
+        heat_dissipation_per_s: 25.0,
+        // The gun cools only after this long without a round (not during a
+        // lock, which cools at once), so feathering keeps its heat.
+        cool_delay_s: 0.3,
+        overheat_lock_s: 2.0,
+        // Damage falls off linearly from falloff_start_m to falloff_end_m,
+        // to falloff_min of full damage; beyond it stays there.
+        falloff_start_m: 120.0,
+        falloff_end_m: 250.0,
+        falloff_min: 0.5,
+        // A round flies at most this far before it is dropped, m.
+        max_range_m: 600.0,
+        // One tracer drawn for this many rounds.
+        tracer_every: 3,
+        // Stability and range out of 100 before perks. Stability sets the
+        // spread cone: spread_max_deg at 0, spread_min_deg at 100. Range
+        // scales the falloff distances by 1 + (range - 50) / 100.
+        stability: 50.0,
+        range: 50.0,
+        spread_max_deg: 1.0,
+        spread_min_deg: 0.2,
+    ),
+    // The archetypes (light mount): rounds per minute and damage per round.
+    archetypes: {
+        "mg.rapid": (name: "Rapid", rpm: 900.0, damage: 12.0),
+        "mg.balanced": (name: "Balanced", rpm: 600.0, damage: 18.0),
+        "mg.heavy": (name: "Heavy", rpm: 360.0, damage: 30.0),
+    },
+    // Armour: the share of a hit's damage a part made of it stops.
+    armour: {
+        SheetSteel: 0.20,
+        Composite: 0.35,
+    },
+    // The conditional perks (data/perks/weapons.ron), by perk id.
+    perk_hooks: {
+        "perk.weapon.momentum_gunner": SpeedAbove(kmh: 80.0, damage_mul: 1.15),
+        "perk.weapon.scrap_feeder": KillRefill(magazine_frac: 0.2),
+        "perk.weapon.convoy_born": NearAlly(radius_m: 30.0, resistance: 0.10),
+    },
+)

@@ -31,6 +31,7 @@ mod props_show;
 mod rig_tests;
 mod scavenge;
 mod vehicles30;
+mod weapons;
 
 pub use assembly::{AssemblyProbe, SETTLE_TICK, SmokePickupArt, TestAssembly};
 pub use box_rig::BoxRigTest;
@@ -54,7 +55,7 @@ pub use pickup::SmokePickup1;
 pub use pickup_tests::{
     BRAKE_TICK, COURSE_END, HUMP, HUMP_AT, KERB, KMH_80, KMH_100, MUD_HILL_TOP, PICKUP, POTHOLE,
     POTHOLES, PickupProbe, PickupTest, PickupTestKind, SpeedGovernor, TURN_SPEED, WALL_AT,
-    WASHBOARD, WheelSample, course_height,
+    WASHBOARD, WheelSample, course_height, fixed_box,
 };
 pub use possess::{FORKLIFT_AT, PossessProbe, TestPossess, TestPossessForklift};
 pub use props_show::{PROP_AT, PropsShow};
@@ -64,6 +65,7 @@ pub use rig_tests::{
 };
 pub use scavenge::{ScavengeProbe, TestScavenge, WRECK_AT};
 pub use vehicles30::BenchVehicles30;
+pub use weapons::{FIRE_FROM, MG_PART, MgProbe, TARGET_AT, TestWeaponsMg, armed_pickup};
 
 /// A runnable scenario.
 pub trait Scenario: Send + Sync {
@@ -88,7 +90,7 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 62] = [
+    let all: [Factory; 63] = [
         || Box::new(SmokeDrop),
         || Box::new(SmokePickup1::default()),
         || Box::new(BenchVehicles30::default()),
@@ -151,6 +153,7 @@ pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
         || Box::new(HollowTest(HollowTestKind::Nest)),
         || Box::new(HollowTest(HollowTestKind::Respawn)),
         || Box::new(HollowTest(HollowTestKind::Bench24)),
+        || Box::new(TestWeaponsMg),
     ];
     all.iter()
         .map(|f| {

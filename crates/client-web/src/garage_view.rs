@@ -155,6 +155,40 @@ fn part_numbers(part_id: &str) -> (Vec<StatBar>, Vec<StatBar>) {
     let mass = bar("Mass", p.mass / 300.0, format!("{:.0} kg", p.mass));
     let health = bar("Health", p.health / 3000.0, format!("{:.0} hp", p.health));
     let (key, mut exact) = match &p.stats {
+        PartStats::Weapon(w) => {
+            // The rolled weapon's stats (FATE-49).
+            let cfg = fate_game::weapons::WeaponsConfig::builtin();
+            match fate_game::weapons::resolve(cfg, &w.archetype, &w.perks) {
+                Ok(prof) => {
+                    let rate = bar(
+                        "Fire rate",
+                        prof.rpm / 900.0,
+                        format!("{:.0} rpm", prof.rpm),
+                    );
+                    let dmg = bar("Damage", prof.damage / 40.0, format!("{:.0}", prof.damage));
+                    let dps = prof.rpm / 60.0 * prof.damage;
+                    let d = bar("DPS", dps / 200.0, format!("{dps:.0}"));
+                    let exact = vec![
+                        rate.clone(),
+                        dmg.clone(),
+                        d.clone(),
+                        bar(
+                            "Stability",
+                            prof.stability / 100.0,
+                            format!("{:.0}", prof.stability),
+                        ),
+                        bar("Range", prof.range / 100.0, format!("{:.0}", prof.range)),
+                        bar(
+                            "Magazine",
+                            prof.magazine as f32 / 200.0,
+                            prof.magazine.to_string(),
+                        ),
+                    ];
+                    (vec![rate, dmg, d], exact)
+                }
+                Err(_) => (Vec::new(), Vec::new()),
+            }
+        }
         PartStats::Tire(t) => {
             let g = bar(
                 "Grip",

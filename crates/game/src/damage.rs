@@ -27,7 +27,7 @@
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
-use bevy_ecs::message::{Message, MessageWriter, Messages};
+use bevy_ecs::message::{Message, MessageReader, MessageWriter, Messages};
 use bevy_ecs::prelude::*;
 use fate_core::audio::{self, AudioEvent, AudioEventKind};
 use fate_core::vfx::{self, VfxEvent, VfxKind};
@@ -413,6 +413,8 @@ pub fn install(app: &mut App) {
     app.world.init_resource::<Messages<PartDamaged>>();
     app.world.init_resource::<Messages<PartBroken>>();
     app.world.init_resource::<Messages<VehicleWrecked>>();
+    app.world
+        .init_resource::<Messages<crate::weapons::HitEvent>>();
     vfx::install(app);
     audio::install(app);
     app.fixed.configure_sets(
@@ -476,7 +478,18 @@ fn apply_damage(
     mut broken: MessageWriter<PartBroken>,
     mut vfx_out: MessageWriter<VfxEvent>,
     mut audio_out: MessageWriter<AudioEvent>,
+    mut weapon_hits: MessageReader<crate::weapons::HitEvent>,
 ) {
+    // Weapon hits (FATE-49): the damage is final (falloff, armour and
+    // resistance already applied); it lands on the part as contact damage
+    // does, so parts break off and vehicles wreck the same way.
+    let mut hits_by: BTreeMap<Entity, Vec<(usize, f32)>> = BTreeMap::new();
+    for h in weapon_hits.read() {
+        hits_by
+            .entry(h.target_vehicle)
+            .or_default()
+            .push((h.part, h.damage));
+    }
     let Some(mut vehicles) = vehicles else { return };
     let tick = tick.0;
     let hits: Vec<_> = p
@@ -501,6 +514,11 @@ fn apply_damage(
             .clone();
         let n = entry.assembly.parts.len();
         let mut dmg = vec![0.0f32; n];
+        for &(part, d) in hits_by.get(&entry.entity).into_iter().flatten() {
+            if part < n && entry.assembly.parts[part].attached {
+                dmg[part] += d;
+            }
+        }
         let mut dents: Vec<(usize, Vec3, f32)> = Vec::new();
         {
             let a = &entry.assembly;
