@@ -19,7 +19,7 @@ use wgpu::util::DeviceExt;
 
 use crate::decals::{DecalRaw, DecalSet};
 use crate::particles::{FeedMode, ParticlePool};
-use crate::textures::{TextureData, mip_chain, terrain_layer};
+use crate::textures::{TextureData, mip_chain};
 use crate::{
     Backend, BackendPreference, Blend, Camera, Decal, DecalId, Frame, Lighting, MaterialDesc,
     MaterialId, MeshData, MeshId, PartGroupId, ParticleBurst, PostEffectId, RenderConfig,
@@ -36,6 +36,29 @@ pub(super) const SHADOW: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float
 pub(super) const LDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// Terrain texture array layers: one per voxel material id (0 is air).
 const TERRAIN_LAYERS: u32 = 16;
+
+/// The material drawn on terrain layer `layer` (layer 0 and unused layers
+/// are dirt).
+fn terrain_layer_material(layer: u32) -> Material {
+    if (1..Material::ALL.len() as u32).contains(&layer) {
+        Material::ALL[layer as usize]
+    } else {
+        Material::Dirt
+    }
+}
+
+/// Terrain layers being built a band of rows at a time (FATE-124, web).
+struct TerrainJob {
+    /// The layer array.
+    tex: wgpu::Texture,
+    /// Layer size, texels.
+    size: u32,
+    /// The layer being built.
+    layer: u32,
+    /// Its mip levels so far: level 0 from the detail generator, each next
+    /// level from the one above; the last is the one being filled.
+    levels: Vec<Vec<u8>>,
+}
 /// Post-pass uniform slots per frame.
 const POST_SLOTS: usize = 32;
 
@@ -238,6 +261,8 @@ pub struct Renderer {
     /// Texture bind groups by slot: 0 is white, n is texture n − 1.
     textures: Vec<wgpu::BindGroup>,
     terrain_bind: Option<wgpu::BindGroup>,
+    /// Web: terrain layers still being built a band at a time (FATE-124).
+    terrain_job: Option<TerrainJob>,
     terrain_params: wgpu::Buffer,
     meshes: Vec<Option<GpuMesh>>,
     materials: Vec<MaterialDesc>,
@@ -591,6 +616,7 @@ impl Renderer {
             shadow_sampler,
             textures: Vec::new(),
             terrain_bind: None,
+            terrain_job: None,
             terrain_params,
             meshes: Vec::new(),
             materials: Vec::new(),
@@ -724,6 +750,7 @@ impl Renderer {
         }
         if old.terrain_texture != eff.terrain_texture && self.terrain_bind.is_some() {
             self.terrain_bind = None;
+            self.terrain_job = None;
             self.ensure_terrain();
         }
     }
@@ -849,60 +876,29 @@ impl Renderer {
             return;
         }
         let size = self.eff.terrain_texture;
-        let layers: Vec<TextureData> = (0..TERRAIN_LAYERS)
-            .map(|i| {
-                let m = if (1..Material::ALL.len() as u32).contains(&i) {
-                    Material::ALL[i as usize]
-                } else {
-                    Material::Dirt
-                };
-                terrain_layer(m, size)
-            })
-            .collect();
-        let mip_count = layers[0].width.ilog2() + 1;
-        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("terrain layers"),
-            size: wgpu::Extent3d {
-                width: size,
-                height: size,
-                depth_or_array_layers: TERRAIN_LAYERS,
-            },
-            mip_level_count: mip_count,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
-        });
-        for (layer, t) in layers.iter().enumerate() {
-            let mut s = size;
-            for (level, data) in mip_chain(t).iter().enumerate() {
-                self.queue.write_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &tex,
-                        mip_level: level as u32,
-                        origin: wgpu::Origin3d {
-                            x: 0,
-                            y: 0,
-                            z: layer as u32,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    data,
-                    wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(4 * s),
-                        rows_per_image: Some(s),
-                    },
-                    wgpu::Extent3d {
-                        width: s,
-                        height: s,
-                        depth_or_array_layers: 1,
-                    },
-                );
-                s = (s / 2).max(1);
-            }
+        let tex = self.terrain_texture(size);
+        // Natively the layers are built at once. On the web, building them
+        // took 2.4 s before the first frame (FATE-124): each layer starts as
+        // its material's flat colour and the detail is built a band of rows
+        // per frame ([`Self::pump_terrain_detail`]), with the same pixels.
+        for layer in 0..TERRAIN_LAYERS {
+            let m = terrain_layer_material(layer);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.write_terrain_layer(&tex, layer, &crate::textures::terrain_layer(m, size));
+            #[cfg(target_arch = "wasm32")]
+            self.write_terrain_layer_flat(&tex, layer, m, size);
+        }
+        // The detail goes into a second array that nothing draws from yet,
+        // swapped in when every layer is done: writing into the array the GPU
+        // was sampling stalled the page about a second per layer.
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.terrain_job = Some(TerrainJob {
+                tex: self.terrain_texture(size),
+                size,
+                layer: 0,
+                levels: vec![Vec::new()],
+            });
         }
         // Tile sizes and roughness per material.
         let mut params = [[0f32; 4]; TERRAIN_LAYERS as usize];
@@ -918,11 +914,35 @@ impl Renderer {
         }
         self.queue
             .write_buffer(&self.terrain_params, 0, bytemuck::cast_slice(&params));
+        self.terrain_bind = Some(self.terrain_bind_group(&tex));
+    }
+
+    /// An empty terrain layer array of `size` texels with a full mip chain.
+    fn terrain_texture(&self, size: u32) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("terrain layers"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: TERRAIN_LAYERS,
+            },
+            mip_level_count: size.ilog2() + 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
+        })
+    }
+
+    /// The terrain bind group for layer array `tex`.
+    fn terrain_bind_group(&self, tex: &wgpu::Texture) -> wgpu::BindGroup {
         let view = tex.create_view(&wgpu::TextureViewDescriptor {
             dimension: Some(wgpu::TextureViewDimension::D2Array),
             ..Default::default()
         });
-        self.terrain_bind = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("terrain"),
             layout: &self.layouts.terrain,
             entries: &[
@@ -939,7 +959,137 @@ impl Renderer {
                     resource: self.terrain_params.as_entire_binding(),
                 },
             ],
-        }));
+        })
+    }
+
+    /// Writes layer `layer` of the terrain array with `t` and its mip chain.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_terrain_layer(&self, tex: &wgpu::Texture, layer: u32, t: &TextureData) {
+        self.write_terrain_levels(tex, layer, t.width, &mip_chain(t));
+    }
+
+    /// Writes layer `layer` as `m`'s flat colour at every mip level: the
+    /// web's stand-in until the detail is built (no mip filtering needed).
+    #[cfg(target_arch = "wasm32")]
+    fn write_terrain_layer_flat(&self, tex: &wgpu::Texture, layer: u32, m: Material, size: u32) {
+        let px = crate::textures::terrain_layer_flat(m, 1).rgba;
+        let mut s = size;
+        let mut level = 0;
+        loop {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: level,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &px.repeat((s * s) as usize),
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * s),
+                    rows_per_image: Some(s),
+                },
+                wgpu::Extent3d {
+                    width: s,
+                    height: s,
+                    depth_or_array_layers: 1,
+                },
+            );
+            if s == 1 {
+                break;
+            }
+            s /= 2;
+            level += 1;
+        }
+    }
+
+    /// Builds the terrain layers' detail for up to `budget_ms` on `clock`
+    /// (web, FATE-124): a layer's rows, then each of its mip levels, a few
+    /// rows at a time; the layer's levels are written when all are done, and
+    /// the finished array is swapped in after the last layer. Returns true
+    /// once nothing is left (always true natively).
+    pub fn pump_terrain_detail(&mut self, clock: fn() -> f64, budget_ms: f64) -> bool {
+        let Some(mut job) = self.terrain_job.take() else {
+            return true;
+        };
+        let t0 = clock();
+        let size = job.size;
+        let mip_count = size.ilog2() as usize + 1;
+        while job.layer < TERRAIN_LAYERS && clock() - t0 < budget_ms {
+            let level = job.levels.len() - 1;
+            let w = (size >> level).max(1);
+            let done_rows = (job.levels[level].len() / (w as usize * 4)) as u32;
+            // A few rows at a time keeps the clock reads cheap.
+            let end = (done_rows + 4).min(w);
+            if level == 0 {
+                let m = terrain_layer_material(job.layer);
+                crate::textures::terrain_layer_rows(m, size, done_rows..end, &mut job.levels[0]);
+            } else {
+                let (above, this) = job.levels.split_at_mut(level);
+                let src_w = (size >> (level - 1)).max(1);
+                crate::textures::mip_rows(
+                    &above[level - 1],
+                    src_w,
+                    src_w,
+                    true,
+                    done_rows..end,
+                    &mut this[0],
+                );
+            }
+            if end < w {
+                continue;
+            }
+            if job.levels.len() < mip_count {
+                job.levels.push(Vec::new());
+                continue;
+            }
+            // Every level of this layer is built: write them all.
+            let levels = std::mem::replace(&mut job.levels, vec![Vec::new()]);
+            self.write_terrain_levels(&job.tex, job.layer, size, &levels);
+            job.layer += 1;
+        }
+        if job.layer < TERRAIN_LAYERS {
+            self.terrain_job = Some(job);
+            false
+        } else {
+            self.terrain_bind = Some(self.terrain_bind_group(&job.tex));
+            true
+        }
+    }
+
+    /// Writes layer `layer`'s mip `levels` (level 0 is `size` texels).
+    fn write_terrain_levels(&self, tex: &wgpu::Texture, layer: u32, size: u32, levels: &[Vec<u8>]) {
+        let mut s = size;
+        for (level, data) in levels.iter().enumerate() {
+            self.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: tex,
+                    mip_level: level as u32,
+                    origin: wgpu::Origin3d {
+                        x: 0,
+                        y: 0,
+                        z: layer,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                data,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4 * s),
+                    rows_per_image: Some(s),
+                },
+                wgpu::Extent3d {
+                    width: s,
+                    height: s,
+                    depth_or_array_layers: 1,
+                },
+            );
+            s = (s / 2).max(1);
+        }
     }
 
     fn insert_mesh(&mut self, gpu: GpuMesh) -> MeshId {

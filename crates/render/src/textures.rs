@@ -113,34 +113,49 @@ pub fn mip_chain(t: &TextureData) -> Vec<Vec<u8>> {
     while w > 1 || h > 1 {
         let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
         let src = levels.last().expect("level 0 exists");
-        let mut dst = vec![0u8; (nw * nh * 4) as usize];
-        for y in 0..nh {
-            for x in 0..nw {
-                for c in 0..4 {
-                    let mut acc = 0.0f32;
-                    for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
-                        let sx = (x * 2 + dx).min(w - 1);
-                        let sy = (y * 2 + dy).min(h - 1);
-                        let v = src[((sy * w + sx) * 4 + c) as usize];
-                        acc += if t.srgb && c < 3 {
-                            srgb_to_linear(v)
-                        } else {
-                            f32::from(v) / 255.0
-                        };
-                    }
-                    acc *= 0.25;
-                    dst[((y * nw + x) * 4 + c) as usize] = if t.srgb && c < 3 {
-                        linear_to_srgb(acc)
-                    } else {
-                        (acc * 255.0 + 0.5) as u8
-                    };
-                }
-            }
-        }
+        let mut dst = Vec::with_capacity((nw * nh * 4) as usize);
+        mip_rows(src, w, h, t.srgb, 0..nh, &mut dst);
         levels.push(dst);
         (w, h) = (nw, nh);
     }
     levels
+}
+
+/// Appends rows `rows` of the mip level below `src` (`w` × `h`) to `dst`: the
+/// 2 × 2 box filter [`mip_chain`] uses, so a level can be built a band at a
+/// time with the same pixels (FATE-124).
+pub fn mip_rows(
+    src: &[u8],
+    w: u32,
+    h: u32,
+    srgb: bool,
+    rows: std::ops::Range<u32>,
+    dst: &mut Vec<u8>,
+) {
+    let nw = (w / 2).max(1);
+    for y in rows {
+        for x in 0..nw {
+            for c in 0..4 {
+                let mut acc = 0.0f32;
+                for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                    let sx = (x * 2 + dx).min(w - 1);
+                    let sy = (y * 2 + dy).min(h - 1);
+                    let v = src[((sy * w + sx) * 4 + c) as usize];
+                    acc += if srgb && c < 3 {
+                        srgb_to_linear(v)
+                    } else {
+                        f32::from(v) / 255.0
+                    };
+                }
+                acc *= 0.25;
+                dst.push(if srgb && c < 3 {
+                    linear_to_srgb(acc)
+                } else {
+                    (acc * 255.0 + 0.5) as u8
+                });
+            }
+        }
+    }
 }
 
 fn hash2(x: i32, y: i32, seed: u32) -> f32 {
@@ -191,16 +206,50 @@ fn style(m: Material) -> (f32, f32, u8) {
     }
 }
 
-/// One terrain layer for `m`, `size` × `size`, tileable, sRGB.
-pub fn terrain_layer(m: Material, size: u32) -> TextureData {
-    let base = MaterialTable::builtin()
+fn base_colour(m: Material) -> (f32, f32, f32) {
+    MaterialTable::builtin()
         .get(m)
         .or_else(|| MaterialTable::builtin().get(Material::Dirt))
-        .map_or((0.5, 0.5, 0.5), |p| p.colour);
+        .map_or((0.5, 0.5, 0.5), |p| p.colour)
+}
+
+/// One terrain layer for `m`, `size` × `size`, tileable, sRGB.
+pub fn terrain_layer(m: Material, size: u32) -> TextureData {
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    terrain_layer_rows(m, size, 0..size, &mut rgba);
+    TextureData {
+        width: size,
+        height: size,
+        rgba,
+        srgb: true,
+    }
+}
+
+/// `m`'s flat base colour as a `size` × `size` layer: a stand-in while the
+/// detailed layer is built a band at a time (FATE-124, web).
+pub fn terrain_layer_flat(m: Material, size: u32) -> TextureData {
+    let b = base_colour(m);
+    let px = [
+        linear_to_srgb(b.0),
+        linear_to_srgb(b.1),
+        linear_to_srgb(b.2),
+        255,
+    ];
+    TextureData {
+        width: size,
+        height: size,
+        rgba: px.repeat((size * size) as usize),
+        srgb: true,
+    }
+}
+
+/// Appends rows `rows` of [`terrain_layer`]`(m, size)` to `out`, so a layer
+/// can be built a band at a time with the same pixels (FATE-124).
+pub fn terrain_layer_rows(m: Material, size: u32, rows: std::ops::Range<u32>, rgba: &mut Vec<u8>) {
+    let base = base_colour(m);
     let (tone, grain, detail) = style(m);
     let seed = m as u32 * 7919 + 13;
-    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
+    for y in rows {
         for x in 0..size {
             let (u, v) = (x as f32 / size as f32, y as f32 / size as f32);
             let lo = fbm(u, v, 4, 3, seed) - 0.5;
@@ -249,17 +298,55 @@ pub fn terrain_layer(m: Material, size: u32) -> TextureData {
             rgba.push(255);
         }
     }
-    TextureData {
-        width: size,
-        height: size,
-        rgba,
-        srgb: true,
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layers_built_in_bands_match_the_whole() {
+        for m in [
+            Material::Grass,
+            Material::Asphalt,
+            Material::Rock,
+            Material::Sand,
+        ] {
+            let whole = terrain_layer(m, 48);
+            let mut bands = Vec::new();
+            for y0 in (0..48).step_by(7) {
+                terrain_layer_rows(m, 48, y0..(y0 + 7).min(48), &mut bands);
+            }
+            assert_eq!(bands, whole.rgba, "{m:?}");
+        }
+    }
+
+    /// FATE-124: the web builds each mip level a band of rows at a time;
+    /// the result is `mip_chain`'s, byte for byte.
+    #[test]
+    fn mip_levels_built_in_bands_match_the_chain() {
+        let t = terrain_layer(Material::Grass, 64);
+        let chain = mip_chain(&t);
+        let mut levels = vec![t.rgba.clone()];
+        let mut w = 64;
+        while w > 1 {
+            let nw = w / 2;
+            let mut dst = Vec::new();
+            for y0 in (0..nw).step_by(3) {
+                mip_rows(
+                    levels.last().unwrap(),
+                    w,
+                    w,
+                    true,
+                    y0..(y0 + 3).min(nw),
+                    &mut dst,
+                );
+            }
+            levels.push(dst);
+            w = nw;
+        }
+        assert_eq!(levels, chain);
+    }
 
     #[test]
     fn layers_tile_seamlessly() {

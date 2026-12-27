@@ -165,6 +165,74 @@ sets the cached time.
     - **Time to first frame barely moves when cached:** building the Mission 1
       scene, not the download, takes most of it.
 
+### Time to first frame (FATE-124)
+
+Building Mission 1 took 9 to 12 s on the web main thread after the wasm was
+in, so the first frame came 10 to 15 s after navigation. Two things set that
+time, and neither was needed for the first frame:
+
+1. **Terrain residency.** `terrain::prime` generated the whole 1 km set
+   (2,711 chunks). It now loads only the synchronous ring physics reads,
+   96 m and 136 chunks; the rest streams in over the next ticks (see
+   [world, Residency](world.md#residency)). This took the scene build from
+   3.5–6.4 s natively to 150 ms, and on wasm to about 340 ms.
+2. **Terrain textures.** The first terrain upload built 16 material layers at
+   512² with their mips, 2.4 s on wasm. The web build now starts with flat
+   colours and builds the detail after the first frame, 4 ms per frame (see
+   [render, Terrain](render.md#terrain)).
+
+The first frame also meshes only the chunks within 48 m, 32 chunks in about
+60 ms. After the first frame, the web client spends at most 4 ms per frame
+each on loading terrain beyond the ring, meshing, and texture detail, so a
+slow device streams the world in over more frames instead of dropping them.
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "Mission 1 load timeline, ?playtest=1: seconds since navigation, before and after FATE-124", "width": "container", "height": 220, "data": {"values": [{"run": "Local, before", "phase": "wasm download", "start": 0.0, "end": 0.2}, {"run": "Local, before", "phase": "renderer", "start": 0.2, "end": 0.25}, {"run": "Local, before", "phase": "scene build", "start": 0.25, "end": 11.82}, {"run": "Local, before", "phase": "UI and first frame", "start": 11.82, "end": 12.13}, {"run": "Local, after", "phase": "wasm download", "start": 0.0, "end": 0.22}, {"run": "Local, after", "phase": "renderer", "start": 0.22, "end": 0.28}, {"run": "Local, after", "phase": "scene build", "start": 0.28, "end": 0.71}, {"run": "Local, after", "phase": "UI and first frame", "start": 0.71, "end": 1.0}, {"run": "Local, after", "phase": "terrain detail (after the first frame)", "start": 1.0, "end": 12.46}, {"run": "Hosted first visit, before", "phase": "wasm download", "start": 0.0, "end": 3.3}, {"run": "Hosted first visit, before", "phase": "renderer", "start": 3.3, "end": 3.37}, {"run": "Hosted first visit, before", "phase": "scene build", "start": 3.37, "end": 13.12}, {"run": "Hosted first visit, before", "phase": "UI and first frame", "start": 13.12, "end": 13.6}, {"run": "Hosted first visit, after (estimated)", "phase": "wasm download", "start": 0.0, "end": 3.3}, {"run": "Hosted first visit, after (estimated)", "phase": "renderer", "start": 3.3, "end": 3.35}, {"run": "Hosted first visit, after (estimated)", "phase": "scene build", "start": 3.35, "end": 3.79}, {"run": "Hosted first visit, after (estimated)", "phase": "UI and first frame", "start": 3.79, "end": 4.07}, {"run": "Hosted first visit, after (estimated)", "phase": "terrain detail (after the first frame)", "start": 4.07, "end": 15.53}, {"run": "Hosted cached, before", "phase": "wasm download", "start": 0.0, "end": 0.3}, {"run": "Hosted cached, before", "phase": "renderer", "start": 0.3, "end": 0.35}, {"run": "Hosted cached, before", "phase": "scene build", "start": 0.35, "end": 9.95}, {"run": "Hosted cached, before", "phase": "UI and first frame", "start": 9.95, "end": 10.35}, {"run": "Hosted cached, after (estimated)", "phase": "wasm download", "start": 0.0, "end": 0.3}, {"run": "Hosted cached, after (estimated)", "phase": "renderer", "start": 0.3, "end": 0.35}, {"run": "Hosted cached, after (estimated)", "phase": "scene build", "start": 0.35, "end": 0.79}, {"run": "Hosted cached, after (estimated)", "phase": "UI and first frame", "start": 0.79, "end": 1.07}, {"run": "Hosted cached, after (estimated)", "phase": "terrain detail (after the first frame)", "start": 1.07, "end": 12.53}]}, "mark": {"type": "bar", "tooltip": true}, "encoding": {"y": {"field": "run", "type": "nominal", "title": null, "sort": null}, "x": {"field": "start", "type": "quantitative", "title": "Seconds since navigation"}, "x2": {"field": "end"}, "color": {"field": "phase", "type": "nominal", "title": null, "sort": ["wasm download", "renderer", "scene build", "UI and first frame", "terrain detail (after the first frame)"]}}}
+```
+
+| `?playtest=1`, Mission 1 | Before (main, 45fb978) | After |
+| --- | --- | --- |
+| Local, wasm ready | 0.20 s | 0.22–0.26 s |
+| Local, scene built | 11.8 s | 0.71–0.80 s |
+| Local, first frame | 12.1 s | **1.00–1.13 s** (0.77–0.87 s after the wasm) |
+| Local, terrain detail done | before the first frame | 12.5–12.8 s |
+| Hosted first visit, first frame | 13.6 s (wasm in at 3.3 s) | about 4.1 s, measured after the deploy |
+| Hosted cached, first frame | 10.2–10.5 s | about 1.1 s, measured after the deploy |
+
+Local times are a fresh-profile headless Chromium 160 (new headless mode,
+WebGPU on Metal, background throttling off) on an M1 Pro, against
+`devserve.py`, which sends no-cache headers. The hosted "before" numbers are
+the render worker's from Orca's Chromium pane. The hosted "after" figures
+add the local times from wasm-ready onwards to the hosted wasm arrival.
+
+**The 10 s after the first frame.** Main had loaded everything before its
+first frame, so it then ran at the display rate. The new build streams the
+1 km set during those seconds and stays smooth: 502 frames against main's
+356, a median of 16.7 ms, p95 33 ms, and the client's own frame work
+averages 19.5 ms. Both builds have one long frame of about 1 to 2.8 s a few
+seconds in: the first use of Mission 1's scene effects builds their GPU
+resources (`Renderer::queue_vfx`). That hitch is not caused by this change,
+and is a follow-up for the VFX runtime. wasm memory now grows during
+streaming (39 to 204 MB in 369 steps) where main had 433 MB at the first
+frame. Reserving 512 MB up front removed the growth but did not change the
+frame times, so no reservation is made.
+
+```vegalite
+{"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "Longest frame interval in each 0.25 s, for 10 s after the first frame (headless Chromium, M1 Pro)", "width": "container", "height": 220, "data": {"values": [{"t": 0.0, "ms": 16.7, "build": "before (main)"}, {"t": 0.25, "ms": 16.7, "build": "before (main)"}, {"t": 0.5, "ms": 16.7, "build": "before (main)"}, {"t": 0.75, "ms": 16.7, "build": "before (main)"}, {"t": 1.0, "ms": 16.7, "build": "before (main)"}, {"t": 1.25, "ms": 16.7, "build": "before (main)"}, {"t": 1.5, "ms": 16.7, "build": "before (main)"}, {"t": 1.75, "ms": 16.7, "build": "before (main)"}, {"t": 2.0, "ms": 16.7, "build": "before (main)"}, {"t": 2.25, "ms": 16.7, "build": "before (main)"}, {"t": 2.5, "ms": 16.7, "build": "before (main)"}, {"t": 2.75, "ms": 16.7, "build": "before (main)"}, {"t": 3.0, "ms": 16.7, "build": "before (main)"}, {"t": 3.25, "ms": 16.7, "build": "before (main)"}, {"t": 3.5, "ms": 16.7, "build": "before (main)"}, {"t": 3.75, "ms": 16.7, "build": "before (main)"}, {"t": 4.0, "ms": 16.7, "build": "before (main)"}, {"t": 5.0, "ms": 1066.6, "build": "before (main)"}, {"t": 7.75, "ms": 2783.2, "build": "before (main)"}, {"t": 8.0, "ms": 16.7, "build": "before (main)"}, {"t": 8.25, "ms": 16.7, "build": "before (main)"}, {"t": 8.5, "ms": 16.7, "build": "before (main)"}, {"t": 8.75, "ms": 16.7, "build": "before (main)"}, {"t": 9.0, "ms": 16.7, "build": "before (main)"}, {"t": 9.25, "ms": 16.7, "build": "before (main)"}, {"t": 9.5, "ms": 16.7, "build": "before (main)"}, {"t": 9.75, "ms": 16.7, "build": "before (main)"}, {"t": 0.0, "ms": 50, "build": "after"}, {"t": 0.25, "ms": 33.3, "build": "after"}, {"t": 0.5, "ms": 16.7, "build": "after"}, {"t": 0.75, "ms": 33.3, "build": "after"}, {"t": 1.0, "ms": 16.7, "build": "after"}, {"t": 1.25, "ms": 16.7, "build": "after"}, {"t": 1.5, "ms": 33.3, "build": "after"}, {"t": 1.75, "ms": 33.3, "build": "after"}, {"t": 2.0, "ms": 16.7, "build": "after"}, {"t": 2.25, "ms": 33.3, "build": "after"}, {"t": 2.5, "ms": 16.7, "build": "after"}, {"t": 2.75, "ms": 33.3, "build": "after"}, {"t": 3.0, "ms": 33.3, "build": "after"}, {"t": 3.25, "ms": 33.3, "build": "after"}, {"t": 3.5, "ms": 33.3, "build": "after"}, {"t": 3.75, "ms": 33.3, "build": "after"}, {"t": 4.0, "ms": 33.3, "build": "after"}, {"t": 5.0, "ms": 1083.3, "build": "after"}, {"t": 5.25, "ms": 66.7, "build": "after"}, {"t": 5.5, "ms": 16.7, "build": "after"}, {"t": 5.75, "ms": 16.7, "build": "after"}, {"t": 6.0, "ms": 33.3, "build": "after"}, {"t": 6.25, "ms": 16.7, "build": "after"}, {"t": 6.5, "ms": 33.3, "build": "after"}, {"t": 6.75, "ms": 33.3, "build": "after"}, {"t": 7.0, "ms": 33.3, "build": "after"}, {"t": 7.25, "ms": 16.7, "build": "after"}, {"t": 7.5, "ms": 33.3, "build": "after"}, {"t": 7.75, "ms": 33.3, "build": "after"}, {"t": 8.0, "ms": 16.7, "build": "after"}, {"t": 8.25, "ms": 33.3, "build": "after"}, {"t": 8.5, "ms": 16.7, "build": "after"}, {"t": 8.75, "ms": 33.3, "build": "after"}, {"t": 9.0, "ms": 16.7, "build": "after"}, {"t": 9.25, "ms": 33.3, "build": "after"}, {"t": 9.5, "ms": 16.7, "build": "after"}, {"t": 9.75, "ms": 33.3, "build": "after"}]}, "mark": {"type": "line", "point": true, "tooltip": true}, "encoding": {"x": {"field": "t", "type": "quantitative", "title": "Seconds after the first frame"}, "y": {"field": "ms", "type": "quantitative", "title": "Longest frame interval (ms)", "scale": {"type": "log"}}, "color": {"field": "build", "type": "nominal", "title": null}}}
+```
+
+??? warning "Differences from Plane (FATE-124)"
+    - **No worker and no IndexedDB cache.** Plane listed building in a worker
+      on the threaded build and caching chunks in IndexedDB. Measurement
+      showed that neither the residency nor the textures were needed before
+      the first frame, so deferring them was enough. That works on every
+      build: single-threaded, threaded and WebGL2.
+    - **The hosted timings after the change** are estimated from local runs
+      until the playtest build deploys from main; they will be measured then.
+    - **Load order can never change the simulation**, by construction: the
+      synchronous ring holds everything physics reads, and a test proves it.
+      No golden replay changed.
+
 ## client-native
 
 ```text

@@ -238,6 +238,18 @@ with tone noise, grain, and a per-material detail: pebbles, grass streaks,
 speckle, strata or ripples. The layers tile seamlessly, and a unit test
 checks it.
 
+**On the web the detail is built after the first frame** (FATE-124).
+Generating the 16 layers at 512² with their mips took 2.4 s on the wasm main
+thread before the first terrain draw. The web build starts each layer as its
+material's flat colour. `Renderer::pump_terrain_detail` then builds the
+detail a band of rows per frame within a time budget (the client uses 4 ms):
+first a layer's rows, then each of its mip levels. It writes the layer when
+all its levels are done, into a second array that nothing draws from yet,
+and swaps that array in after the last layer. The pixels are the same as the
+native path's: `terrain_layer_rows` and `mip_rows` are the loops
+`terrain_layer` and `mip_chain` use, and unit tests compare them byte for
+byte. Natively the layers are still built at once.
+
 ## Sky and fog
 
 The sky is a full-screen triangle drawn at the far plane after the opaque
