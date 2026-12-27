@@ -591,7 +591,9 @@ fn brushArmFast(p: vec2<f32>, halfSpan: f32, phase_2: f32, inkWeight: f32, compa
     return (max(_e247, _e248) * _e250);
 }
 
-fn fourPoint(p_2: vec2<f32>, span: f32, phase_4: f32, inkWeight_2: f32, compact_2: f32) -> f32 {
+// FATE-105: dp, fwidth(p), comes from the caller, taken in uniform control
+// flow at the top of main_1 (WebGPU takes derivatives only there).
+fn fourPoint(p_2: vec2<f32>, dp_in: vec2<f32>, span: f32, phase_4: f32, inkWeight_2: f32, compact_2: f32) -> f32 {
     var p_3: vec2<f32>;
     var span_1: f32;
     var phase_5: f32;
@@ -606,9 +608,7 @@ fn fourPoint(p_2: vec2<f32>, span: f32, phase_4: f32, inkWeight_2: f32, compact_
     phase_5 = phase_4;
     inkWeight_3 = inkWeight_2;
     compact_3 = compact_2;
-    let _e50 = p_3;
-    let _e51 = fwidth(_e50);
-    dp = _e51;
+    dp = dp_in;
     let _e53 = p_3;
     let _e54 = span_1;
     let _e57 = phase_5;
@@ -790,6 +790,9 @@ fn main_1() {
     var paper: f32;
     var bw: f32;
 
+    // FATE-105: the UV's screen-space width, before any branch: fourPoint's
+    // argument is vUv·scale − anchor over (max(w, 0.1), 1), all uniform but vUv.
+    let fateUvWidth = fwidth(vUv_1);
     let _e40 = vUv_1;
     let _e42 = fx_sample(tInput_tex, tInput_smp, _e40, 0f);
     source = _e42;
@@ -1212,7 +1215,7 @@ fn main_1() {
                             let _e636 = phase_8;
                             let _e637 = inkWeight_4;
                             let _e638 = bodyWeight;
-                            let _e639 = fourPoint((_e625 / vec2<f32>(max(_e628.w, 0.1f), 1f)), _e635, _e636, _e637, _e638);
+                            let _e639 = fourPoint((_e625 / vec2<f32>(max(_e628.w, 0.1f), 1f)), ((fateUvWidth * scale_4) / vec2<f32>(max(_e628.w, 0.1f), 1f)), _e635, _e636, _e637, _e638);
                             star = _e639;
                             let _e641 = i_1;
                             let _e643 = global.reverseStars_v[_e641];

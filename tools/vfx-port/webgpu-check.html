@@ -1,0 +1,27 @@
+<!-- FATE-105: compiles every ported VFX shader with WebGPU and reports the browser's errors. Stage with webgpu-check.py. -->
+<!doctype html><html><body><pre id="out">running</pre><script type="module">
+const out = document.getElementById('out');
+const files = await (await fetch('files.json')).json();
+const res = {adapter: false, errors: [], checked: 0};
+if (!navigator.gpu) { res.error = 'no navigator.gpu'; }
+else {
+  const adapter = await navigator.gpu.requestAdapter();
+  res.adapter = !!adapter;
+  if (adapter) {
+    const device = await adapter.requestDevice();
+    for (const f of files) {
+      const code = await (await fetch(f)).text();
+      device.pushErrorScope('validation');
+      const m = device.createShaderModule({code});
+      const info = await m.getCompilationInfo();
+      const err = await device.popErrorScope();
+      const msgs = info.messages.filter(x => x.type === 'error').map(x => `${x.lineNum}:${x.linePos} ${x.message}`);
+      if (msgs.length || err) res.errors.push({f, msgs, err: err && err.message});
+      res.checked++;
+    }
+  }
+}
+window.RESULT = res;
+out.textContent = JSON.stringify(res, null, 1);
+document.title = 'done';
+</script></body></html>
