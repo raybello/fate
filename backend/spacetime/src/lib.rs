@@ -46,7 +46,10 @@ pub struct Account {
     pub identity: Identity,
     pub display_name: String,
     pub created_ms: u64,
-    pub lineage: u8,
+    /// The chosen lineage (`LineageId`), if any.
+    pub lineage: Option<u16>,
+    /// Chips in the account's four slots.
+    pub chips: Vec<ChipEntry>,
     /// Bit 0 banned, bit 1 tester.
     pub flags: u32,
     pub utilities: u32,
@@ -76,6 +79,8 @@ pub struct ItemInstance {
     pub equipped_vehicle: u64,
     pub equipped_slot: u32,
     pub source: u8,
+    /// A core chip's points, by `ChipStat` index (empty for other items).
+    pub chip_stats: Vec<u8>,
 }
 
 #[table(accessor = perk_roll)]
@@ -140,6 +145,12 @@ pub struct PatternUnlock {
     pub unlocked: bool,
     pub unlocked_perks: Vec<u32>,
     pub dismantle_count: u16,
+}
+
+#[derive(SpacetimeType, Clone, Copy)]
+pub struct ChipEntry {
+    pub slot: u8,
+    pub item: u64,
 }
 
 #[derive(SpacetimeType, Clone, Copy)]
@@ -522,6 +533,12 @@ impl Db for TxDb<'_> {
             last_claim: a.last_claim_end.zip(a.last_claim_at),
             selected: a.selected_vehicle,
             bucket: (a.bucket_milli, a.bucket_at_ms),
+            lineage: a.lineage.map(LineageId),
+            chips: a
+                .chips
+                .iter()
+                .map(|c| (ChipSlot::ALL[(c.slot as usize).min(3)], c.item))
+                .collect(),
         })
     }
 
@@ -536,6 +553,15 @@ impl Db for TxDb<'_> {
         a.selected_vehicle = row.selected;
         a.bucket_milli = row.bucket.0;
         a.bucket_at_ms = row.bucket.1;
+        a.lineage = row.lineage.map(|l| l.0);
+        a.chips = row
+            .chips
+            .iter()
+            .map(|(slot, item)| ChipEntry {
+                slot: ChipSlot::ALL.iter().position(|x| x == slot).unwrap_or(0) as u8,
+                item: *item,
+            })
+            .collect();
         self.tx.db.account().id().update(a);
     }
 
@@ -557,6 +583,13 @@ impl Db for TxDb<'_> {
             equipped_vehicle: row.equipped.map_or(0, |e| e.0),
             equipped_slot: row.equipped.map_or(0, |e| e.1.0),
             source: source_code(row.source),
+            chip_stats: if row.chip_stats.is_empty() {
+                vec![]
+            } else {
+                ChipStat::ALL
+                    .map(|s| row.chip_stats.iter().find(|x| x.0 == s).map_or(0, |x| x.1))
+                    .to_vec()
+            },
         };
         if db.item_instance().id().find(id).is_some() {
             db.item_instance().id().update(inst);
@@ -1210,6 +1243,12 @@ impl TxDb<'_> {
             equipped: (i.equipped_vehicle != 0)
                 .then_some((i.equipped_vehicle, MountSlot(i.equipped_slot))),
             source: source_of(i.source),
+            chip_stats: ChipStat::ALL
+                .iter()
+                .zip(i.chip_stats.iter())
+                .filter(|(_, p)| **p > 0)
+                .map(|(s, p)| (*s, *p))
+                .collect(),
         }
     }
 }
@@ -1335,7 +1374,8 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
                 identity: sender,
                 display_name: display_name.clone(),
                 created_ms: now_ms,
-                lineage: 0,
+                lineage: None,
+                chips: vec![],
                 flags: 0,
                 utilities: 0,
                 last_claim_end: None,
@@ -1415,6 +1455,7 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
                     sandbox: false,
                     equipped: None,
                     source: ItemSource::Drop,
+                    chip_stats: vec![],
                 },
             );
             let n = db.material(account, material);

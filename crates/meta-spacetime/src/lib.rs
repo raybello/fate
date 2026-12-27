@@ -346,6 +346,12 @@ fn item_view(db: &module_bindings::RemoteTables, row: &module_bindings::ItemInst
             ItemSource::Breakdown,
             ItemSource::Starter,
         ][(row.source as usize).min(3)],
+        chip_stats: ChipStat::ALL
+            .iter()
+            .zip(row.chip_stats.iter())
+            .filter(|(_, p)| **p > 0)
+            .map(|(s, p)| (*s, *p))
+            .collect(),
     }
 }
 
@@ -655,6 +661,30 @@ impl MetaStore for SpacetimeStore {
 
     async fn release_vehicle(&self, req: RequestId, s: &Session) -> R<()> {
         expect!(self.call(s, Call::ReleaseVehicle { req }).await)
+    }
+
+    async fn equip_chip(
+        &self,
+        req: RequestId,
+        s: &Session,
+        slot: ChipSlot,
+        item: ItemId,
+    ) -> R<Option<ItemId>> {
+        expect!(
+            self.call(s, Call::EquipChip { req, slot, item }).await,
+            Unequipped
+        )
+    }
+
+    async fn unequip_chip(&self, req: RequestId, s: &Session, slot: ChipSlot) -> R<Option<ItemId>> {
+        expect!(
+            self.call(s, Call::UnequipChip { req, slot }).await,
+            Unequipped
+        )
+    }
+
+    async fn select_lineage(&self, req: RequestId, s: &Session, lineage: LineageId) -> R<()> {
+        expect!(self.call(s, Call::SelectLineage { req, lineage }).await)
     }
 
     async fn break_down(

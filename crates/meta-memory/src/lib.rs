@@ -458,6 +458,7 @@ impl MemoryStore {
                 sandbox: false,
                 equipped: None,
                 source: ItemSource::Drop,
+                chip_stats: vec![],
             },
         );
         *t.materials.entry((account, material)).or_default() += 1;
@@ -678,6 +679,30 @@ impl MetaStore for MemoryStore {
         let mut st = self.lock();
         let acc = st.session(s)?;
         self.engine.release_vehicle(&mut st.t, req, acc)
+    }
+
+    async fn equip_chip(
+        &self,
+        req: RequestId,
+        s: &Session,
+        slot: ChipSlot,
+        item: ItemId,
+    ) -> R<Option<ItemId>> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.equip_chip(&mut st.t, req, acc, slot, item)
+    }
+
+    async fn unequip_chip(&self, req: RequestId, s: &Session, slot: ChipSlot) -> R<Option<ItemId>> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.unequip_chip(&mut st.t, req, acc, slot)
+    }
+
+    async fn select_lineage(&self, req: RequestId, s: &Session, lineage: LineageId) -> R<()> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.select_lineage(&mut st.t, req, acc, lineage)
     }
 
     async fn break_down(

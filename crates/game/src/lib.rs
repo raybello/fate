@@ -5,6 +5,7 @@
 //! scripted scenes ([`scenarios`]) shared by the headless runner and the
 //! clients. See `docs/architecture/game.md`.
 
+pub mod abilities;
 pub mod cargo;
 pub mod content;
 pub mod craft;

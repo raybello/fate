@@ -1,0 +1,11 @@
+// The generic core chip table (FATE-51): one chip for a random slot at the
+// generic weights of data/rarity.ron. Its points roll from
+// data/core_chips.ron. Every number is tunable.
+(
+    version: 1,
+    source: "generic.chips",
+    drops: (base: 1, per_drop: 0, max: 1),
+    entries: [
+        (weight: 1, pool: ["chip.cortex", "chip.sensor", "chip.conduit", "chip.heart"], rarity: Some(Generic)),
+    ],
+)

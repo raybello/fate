@@ -87,6 +87,19 @@ pub enum Call {
     ReleaseVehicle {
         req: RequestId,
     },
+    EquipChip {
+        req: RequestId,
+        slot: ChipSlot,
+        item: ItemId,
+    },
+    UnequipChip {
+        req: RequestId,
+        slot: ChipSlot,
+    },
+    SelectLineage {
+        req: RequestId,
+        lineage: LineageId,
+    },
     BreakDown {
         req: RequestId,
         vehicle: VehicleId,
@@ -354,6 +367,16 @@ pub fn dispatch(
         }
         Call::ReleaseVehicle { req } => {
             e.release_vehicle(db, req, player()?)?;
+            Reply::Unit
+        }
+        Call::EquipChip { req, slot, item } => {
+            Reply::Unequipped(e.equip_chip(db, req, player()?, slot, item)?)
+        }
+        Call::UnequipChip { req, slot } => {
+            Reply::Unequipped(e.unequip_chip(db, req, player()?, slot)?)
+        }
+        Call::SelectLineage { req, lineage } => {
+            e.select_lineage(db, req, player()?, lineage)?;
             Reply::Unit
         }
         Call::Enqueue {

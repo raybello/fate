@@ -1,0 +1,25 @@
+// Forge lineage: a Phase 5 stub (FATE-77). Not selectable yet; the numbers
+// are Conduit's placeholders and unused.
+(
+    version: 1,
+    id: "lineage.forge",
+    name: "Forge",
+    selectable: false,
+    storm_host: (
+        duration_s: 10.0, interval_s: 0.5, max_targets: 4, radius_m: 25.0, damage: 35.0,
+        chain_radius_m: 10.0, chain_frac: 0.5,
+        // The Super meter: full at 1,000, from damage dealt (points per hit
+        // point), objective time (points per second) and the Drift Charger
+        // perk (points per second of drifting).
+        meter_max: 1000.0, meter_per_damage: 1.0, meter_per_objective_s: 4.0, meter_per_drift_s: 6.0,
+        energy_kwh: 2.0,
+    ),
+    // Pulse: EMP burst. Thrown `throw_m`, radius `radius_m`. Engines in range
+    // drop to 0 power for `engine_stall_s`; drones are disabled for
+    // `drone_disable_s`.
+    emp: (throw_m: 30.0, radius_m: 12.0, engine_stall_s: 2.5, drone_disable_s: 3.0, cooldown_s: 30.0, energy_kwh: 0.5),
+    // Surge: Magnetic dash. A lateral velocity change at the centre of mass.
+    dash: (delta_v_mps: 9.0, charges: 2, cooldown_s: 12.0, energy_kwh: 0.0),
+    // Two Trait slots, reserved for Phase 5 (FATE-77).
+    traits: [None, None],
+)

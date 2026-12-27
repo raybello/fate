@@ -185,6 +185,7 @@ impl Content {
                 common_needs_pattern: common.is_none_or(|r| r.requires_pattern),
                 tier_material: tier_material.clone(),
                 tunable: tunable.clone(),
+                chip_slot: None,
             })?;
             kinds.insert(p.id, p.kind);
         }
@@ -266,6 +267,35 @@ impl Content {
                     unlocks: p.unlocks,
                 });
             }
+        }
+        // Core chips: drop-only items for the account's four slots (FATE-51).
+        let chips = crate::chips::CoreChipFile::parse(&std::fs::read_to_string(
+            data.join("core_chips.ron"),
+        )?)
+        .map_err(invalid)?;
+        for c in &chips.chips {
+            catalog.add_archetype(ArchetypeDef {
+                key: c.id.clone(),
+                kind: ItemKind::Chip,
+                slot: None,
+                base_cost: vec![],
+                craft_count: 1,
+                common_needs_pattern: true,
+                tier_material: tier_material.clone(),
+                tunable: vec![],
+                chip_slot: Some(c.slot),
+            })?;
+        }
+        // Lineages: the store only needs which can be chosen.
+        #[derive(Deserialize)]
+        struct LineageHead {
+            id: String,
+            selectable: bool,
+        }
+        for (name, text) in ron_files(&data.join("lineages"))? {
+            let l: LineageHead =
+                ron::from_str(&text).map_err(|e| invalid(format!("lineages/{name}: {e}")))?;
+            catalog.lineages.insert(LineageId::of(&l.id), l.selectable);
         }
         catalog.check(rules)?;
         Ok(Self {

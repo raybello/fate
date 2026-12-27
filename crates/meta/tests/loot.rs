@@ -252,3 +252,41 @@ fn the_module_bundle_matches_the_data() {
         "backend/spacetime/content/content.ron is stale: run fate-tools docs-gen"
     );
 }
+
+/// FATE-51: a chip's points total lands in its tier's range and is spread
+/// over the six stats; chips roll no perks (Exotics only their fixed one).
+#[test]
+fn chips_roll_points_in_the_tier_range() {
+    let (lib, _) = lib();
+    let data = MetaRules::repo_data_dir();
+    let chips = fate_meta::chips::CoreChipFile::parse(
+        &std::fs::read_to_string(data.join("core_chips.ron")).expect("reads"),
+    )
+    .expect("parses");
+    let mut seen = std::collections::BTreeSet::new();
+    for seed in 0..5000u64 {
+        for d in lib.roll(&RollRequest {
+            pity_runs: 8,
+            ..req("generic.chips", seed)
+        }) {
+            let Drop::Item {
+                rarity,
+                perks,
+                chip_stats,
+                ..
+            } = d
+            else {
+                panic!("a chip table dropped a material")
+            };
+            let (lo, hi) = chips.total(rarity);
+            let total: u32 = chip_stats.iter().map(|x| x.1 as u32).sum();
+            assert!(
+                (lo as u32..=hi as u32).contains(&total),
+                "{rarity:?} chip with {total} points"
+            );
+            assert!(perks.is_empty(), "a chip rolled perks");
+            seen.insert(rarity);
+        }
+    }
+    assert!(seen.len() >= 4, "{seen:?}");
+}

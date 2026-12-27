@@ -4,6 +4,8 @@
 #![allow(unused, clippy::all)]
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
+use super::chip_entry_type::ChipEntry;
+
 #[derive(__lib::ser::Serialize, __lib::de::Deserialize, Clone, PartialEq, Debug)]
 #[sats(crate = __lib)]
 pub struct Account {
@@ -11,7 +13,8 @@ pub struct Account {
     pub identity: __sdk::Identity,
     pub display_name: String,
     pub created_ms: u64,
-    pub lineage: u8,
+    pub lineage: Option<u16>,
+    pub chips: Vec<ChipEntry>,
     pub flags: u32,
     pub utilities: u32,
     pub last_claim_end: Option<u64>,
@@ -33,7 +36,8 @@ pub struct AccountCols {
     pub identity: __sdk::__query_builder::Col<Account, __sdk::Identity>,
     pub display_name: __sdk::__query_builder::Col<Account, String>,
     pub created_ms: __sdk::__query_builder::Col<Account, u64>,
-    pub lineage: __sdk::__query_builder::Col<Account, u8>,
+    pub lineage: __sdk::__query_builder::Col<Account, Option<u16>>,
+    pub chips: __sdk::__query_builder::Col<Account, Vec<ChipEntry>>,
     pub flags: __sdk::__query_builder::Col<Account, u32>,
     pub utilities: __sdk::__query_builder::Col<Account, u32>,
     pub last_claim_end: __sdk::__query_builder::Col<Account, Option<u64>>,
@@ -52,6 +56,7 @@ impl __sdk::__query_builder::HasCols for Account {
             display_name: __sdk::__query_builder::Col::new(table_name, "display_name"),
             created_ms: __sdk::__query_builder::Col::new(table_name, "created_ms"),
             lineage: __sdk::__query_builder::Col::new(table_name, "lineage"),
+            chips: __sdk::__query_builder::Col::new(table_name, "chips"),
             flags: __sdk::__query_builder::Col::new(table_name, "flags"),
             utilities: __sdk::__query_builder::Col::new(table_name, "utilities"),
             last_claim_end: __sdk::__query_builder::Col::new(table_name, "last_claim_end"),

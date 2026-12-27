@@ -33,6 +33,8 @@ Files:
 - `progression.ron`: the story pacing and income model behind `fate-tools balance craft` (FATE-45). Nothing in the game reads it. See `docs/design/progression.md`.
 - `crafting.ron`: the workbench radius and the repair fraction (FATE-35).
 - `garage.ron`: garage capacity, the exotic limits, the frame rating, construction machines, needed part kinds and the loaner (FATE-98). See `docs/design/garage.md`.
+- `core_chips.ron`: the alien's four chip slots, the six stats, the points per rarity, the cap and the stat effects (FATE-51). See `docs/design/core-chips.md`.
+- `lineages/`: one alien lineage per file, with its abilities' numbers; only Conduit is selectable in Phase 2 (FATE-51). See `docs/design/lineages.md`.
 - `economy.ron`: economy safety (FATE-48): the daily caps, the plausibility margin and yield table, the claim rate and the rate limit. See `docs/design/economy-safety.md`.
 - `meta.ron`: the meta-game store rules (FATE-42): the starter kit, the daily caps and solo yield table, crafting costs by rarity, tuning, dismantling, wrecks and the Exotic limits. See `docs/architecture/meta.md`.
 - `scavenging.ron`: scavenge hold time and range, pickup radius, the 5 t cap and the 600 kg/min yield guard (FATE-34).

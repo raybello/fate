@@ -8,6 +8,7 @@ pub fn version() -> String {
     format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
 }
 
+pub mod abilities_gen;
 pub mod asset_check;
 pub mod balance;
 pub mod calib;

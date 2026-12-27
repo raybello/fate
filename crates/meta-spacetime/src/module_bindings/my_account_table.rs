@@ -3,6 +3,7 @@
 
 #![allow(unused, clippy::all)]
 use super::account_type::Account;
+use super::chip_entry_type::ChipEntry;
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
 /// Table handle for the table `my_account`.

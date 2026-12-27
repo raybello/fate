@@ -110,6 +110,8 @@ nav:
       - Crafting: design/crafting.md
       - Progression: design/progression.md
       - Economy safety: design/economy-safety.md
+      - Alien lineages: design/lineages.md
+      - Core chips: design/core-chips.md
       - Story and loop: design/story-and-loop.md
       - "Mission 1: First Host": design/mission-1.md
       - UI and HUD: design/ui-hud.md

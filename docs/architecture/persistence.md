@@ -163,6 +163,6 @@ v2.19.0 on an M-series Mac:
 | --- | --- | --- |
 | A call with 200 items (client round trip, so the reducer time is less) | 1 ms in the module | 1.5–1.9 ms round trip p50 |
 | The initial `my_items` subscription, 500 items, localhost | 300 ms | 4–7 ms |
-| The conformance suite, 28 cases | 5 s | 1.4 s |
+| The conformance suite, 29 cases | 5 s | 1.5 s |
 
 Running it locally is covered in [the dev backend guide](../guides/dev-backend.md).
