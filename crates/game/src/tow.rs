@@ -76,15 +76,19 @@ pub fn couple(world: &mut World, tractor: usize, trailer: usize) -> Result<Joint
         let r = vs.0.get(trailer).ok_or("no trailer")?;
         let (i, local, def) = t.hitch.clone().ok_or("the tractor has no hitch")?;
         let kingpin = r.kingpin.ok_or("the trailer has no kingpin")?;
+        let kind = match def.kind {
+            fate_sim::vehicle::HitchKind::Swivel => JointKind::Revolute {
+                axis: Vec3::X,
+                limits: Some((-def.yaw_limit_rad, def.yaw_limit_rad)),
+            },
+            fate_sim::vehicle::HitchKind::Fixed => JointKind::Fixed,
+        };
         let mut d = JointDesc::new(
             t.assembly.parts[i].body,
             r.assembly.root,
             local,
             kingpin,
-            JointKind::Revolute {
-                axis: Vec3::X,
-                limits: Some((-def.yaw_limit_rad, def.yaw_limit_rad)),
-            },
+            kind,
         );
         d.break_impulse = Some(def.break_impulse_ns);
         (d, t.entity, r.entity)

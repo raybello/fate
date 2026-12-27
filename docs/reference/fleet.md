@@ -105,3 +105,19 @@ The trailer couples to the semi's fifth wheel (see
 ??? note "`trailer` parts and tuning"
     --8<-- "reference/generated/vehicle-trailer.md"
 
+## Props
+
+The bus chassis, the locomotive, the box body and the loose chunks (see
+[Physics props](../architecture/props.md)).
+
+![Every prop in test.props](../assets/img/fate-109/props.png)
+
+??? note "`bus_chassis` parts"
+    --8<-- "reference/generated/vehicle-bus_chassis.md"
+
+??? note "`locomotive` parts"
+    --8<-- "reference/generated/vehicle-locomotive.md"
+
+??? note "`box_body` parts"
+    --8<-- "reference/generated/vehicle-box_body.md"
+

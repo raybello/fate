@@ -118,6 +118,7 @@ nav:
       - core: architecture/core.md
       - sim: architecture/sim.md
       - Towing and class tyres: architecture/towing.md
+      - Physics props: architecture/props.md
       - world: architecture/world.md
       - game: architecture/game.md
       - net: architecture/net.md

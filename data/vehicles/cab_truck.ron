@@ -56,9 +56,11 @@
     // Frame centre of mass (vehicle space): from examples/frame_com.rs, for the class
     // centre-of-mass height and front weight share (tunable).
     frame_com: Some((0.0073, 1.1086, 0.4801)),
+    // Coupling (FATE-109): the box body locks onto the body mount.
+    hitch: Some((anchor: "ANCHOR_mount_body", kind: Fixed, yaw_limit_rad: 0.0, break_impulse_ns: 600.0)),
     // Weapon mounts: the class sets how many and what size (FATE-109).
     weapon_mounts: [
-        (anchor: "ANCHOR_mount_body", size: Heavy, label: "FRAME H"),
+        (anchor: "ANCHOR_mount_roof", size: Heavy, label: "ROOF H", pos: Some((0.0, 2.19, -1.78))),
     ],
     // Class band the tests check (tunable): 0-100 km/h time and top speed.
     targets: Some((accel_to_kmh: 100.0, accel_s: (24.0, 40.0), top_kmh: (100.0, 115.0))),

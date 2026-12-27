@@ -1,0 +1,17 @@
+// The bus chassis (FATE-109, FATE-108 model): a physics prop. Its wheels roll freely
+// on the city bus's tyres (no brakes, no drive).
+(
+    version: 1,
+    id: "vehicle.bus_chassis",
+    class: Prop,
+    model: Some("assets/vehicles/bus_chassis/bus_chassis.glb"),
+    frame: "frame.bus_chassis",
+    mounts: [
+        (anchor: "ANCHOR_wheel_fl", part: "tire.city_bus_f", suffix: "fl", node: Some("wheel_fl")),
+        (anchor: "ANCHOR_wheel_fr", part: "tire.city_bus_f", suffix: "fr", node: Some("wheel_fr")),
+        (anchor: "ANCHOR_wheel_rl", part: "tire.city_bus_r", suffix: "rl", node: Some("wheel_rl")),
+        (anchor: "ANCHOR_wheel_rr", part: "tire.city_bus_r", suffix: "rr", node: Some("wheel_rr")),
+    ],
+    // Rolling resistance and drag, so a push dies away (the bus's, tunable).
+    aero: Some((cd_a_m2: 4.0, rolling: 0.012, air_density: 1.2)),
+)

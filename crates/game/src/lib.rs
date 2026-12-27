@@ -17,6 +17,7 @@ pub mod mission;
 pub mod origin;
 pub mod physics;
 pub mod possess;
+pub mod props;
 pub mod save;
 pub mod scavenge;
 pub mod scenarios;

@@ -85,10 +85,13 @@
 | `frame.ambulance` | Frame | glb `frame`, 2 hulls | 1890 | 1 | 11200 | 17 | 0 |
 | `frame.armoured_car` | Frame | glb `frame`, 2 hulls | 2055 | 1 | 12800 | 18 | 0 |
 | `frame.armoured_van` | Frame | glb `frame`, 2 hulls | 2207 | 1 | 13866.667 | 17 | 0 |
+| `frame.box_body` | Frame | glb `frame`, 2 hulls | 1500 | 1 | 6000 | 0 | 0 |
 | `frame.box_truck` | Frame | glb `frame`, 2 hulls | 3715 | 1 | 20000 | 15 | 0 |
+| `frame.bus_chassis` | Frame | glb `frame`, 3 hulls | 5000 | 1 | 20000 | 4 | 0 |
 | `frame.cab_truck` | Frame | glb `frame`, 3 hulls | 4368 | 1 | 17333.334 | 14 | 0 |
 | `frame.city_bus` | Frame | glb `frame`, 3 hulls | 9164 | 1 | 32000 | 11 | 0 |
 | `frame.ladder_pickup` | Frame | box 0.9×0.25×2.6 | 672 | 1 | 4000 | 19 | 0 |
+| `frame.locomotive` | Frame | glb `frame`, 3 hulls | 70000 | 1 | 200000 | 2 | 0 |
 | `frame.panel_van` | Frame | glb `frame`, 2 hulls | 1460 | 1 | 6400 | 18 | 0 |
 | `frame.pickup_art` | Frame | glb `frame`, 2 hulls | 547 | 1 | 4000 | 19 | 0 |
 | `frame.police_sedan` | Frame | glb `frame`, 2 hulls | 965 | 1 | 4533.3335 | 20 | 0 |
@@ -107,6 +110,8 @@
 | `hub.sedan` | Suspension | none (mass only) | 14 | 4 | 746.6667 | 1 | 0 |
 | `hub.semi_tractor` | Suspension | none (mass only) | 76 | 4 | 4266.6665 | 1 | 0 |
 | `hub.trailer` | Suspension | none (mass only) | 66 | 4 | 3733.3333 | 1 | 0 |
+| `locomotive.bogie_f` | Utility | glb `bogie_f`, 1 hulls | 12000 | 1 | 50000 | 0 | 0 |
+| `locomotive.bogie_r` | Utility | glb `bogie_r`, 1 hulls | 12000 | 1 | 50000 | 0 | 0 |
 | `mount.heavy_bed` | WeaponMount | box 0.15×0.15×0.15 | 30 | 1 | 800 | 0 | 1 |
 | `panel.armour_sheet` | Panel | box 0.04×0.4×0.45 | 45 | 1 | 700 | 0 | 0 |
 | `panel.door` | Panel | box 0.03×0.4×0.45 | 25 | 1 | 300 | 0 | 0 |

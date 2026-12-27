@@ -559,7 +559,17 @@ impl Demo {
         }));
         Ok(Self {
             app,
-            orbit: OrbitCamera::default(),
+            orbit: if id == "test.props" {
+                // Every prop in view (FATE-109).
+                OrbitCamera {
+                    target: fate_core::Vec3::new(10.0, 0.0, 0.0),
+                    yaw: 0.5,
+                    pitch: 0.45,
+                    distance: 56.0,
+                }
+            } else {
+                OrbitCamera::default()
+            },
             mode: if chase_scene {
                 CameraMode::Chase
             } else {

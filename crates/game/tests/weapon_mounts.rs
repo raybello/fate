@@ -21,7 +21,7 @@ const EXPECTED: &[(&str, &[(&str, MountSize)])] = &[
     ("ambulance", &[("ROOF M", MountSize::Medium)]),
     ("armoured_van", &[("ROOF M", MountSize::Medium)]),
     ("armoured_car", &[("TURRET H", MountSize::Heavy)]),
-    ("cab_truck", &[("FRAME H", MountSize::Heavy)]),
+    ("cab_truck", &[("ROOF H", MountSize::Heavy)]),
     ("box_truck", &[("ROOF H", MountSize::Heavy)]),
     (
         "city_bus",

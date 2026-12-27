@@ -114,7 +114,12 @@ the checks. The code is `fate_sim::vehicle` (see
         (`TowedDef`: the kingpin anchor) and `walking_beams`
         (`WalkingBeamDef`: front and rear corner, and the share of stiffness
         the beam takes out of their opposed mode); `PhysicsWorld` gains
-        `joint_impulse`.
+        `joint_impulse`;
+      - third PR: `HitchDef::kind` (`Swivel`, the default, or `Fixed`), a
+        hitch anchor may be a model node on the frame, a `Prop` vehicle may
+        have no wheels, and loose props live in `data/props/*.ron`
+        (`PropDef`: model, salvage loot table, and per chunk its node,
+        hulls, mass, break impulse and salvage kind).
 
       See [The fleet](../architecture/sim.md#the-fleet-fate-109).
     - **`smoke.pickup_art`** (moved here from FATE-95) drives the art pickup

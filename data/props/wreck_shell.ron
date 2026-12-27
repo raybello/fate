@@ -1,0 +1,14 @@
+// A burnt-out car (FATE-109 prop): four loose pieces of shell. A hard hit breaks a
+// piece into salvage; the player can scavenge each (tunable).
+(
+    version: 1,
+    id: "prop.wreck_shell",
+    model: "assets/vehicles/wreck_shell/wreck_shell.glb",
+    salvage: Some("loot.wreck"),
+    chunks: [
+        (node: "chunk_0", hulls: ["COL_chunk_0"], mass: 300.0, break_impulse_ns: 1500.0, kind: Panel),
+        (node: "chunk_1", hulls: ["COL_chunk_1"], mass: 250.0, break_impulse_ns: 1500.0, kind: Panel),
+        (node: "chunk_2", hulls: ["COL_chunk_2"], mass: 150.0, break_impulse_ns: 1200.0, kind: Panel),
+        (node: "chunk_3", hulls: ["COL_chunk_3"], mass: 60.0, break_impulse_ns: 800.0, kind: Panel),
+    ],
+)

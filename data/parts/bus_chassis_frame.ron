@@ -1,0 +1,18 @@
+// Bus chassis (FATE-109 prop): the stripped frame; its wheels spin freely on it.
+(
+    version: 1,
+    id: "frame.bus_chassis",
+    kind: Frame,
+    mesh: "assets/vehicles/bus_chassis/bus_chassis.glb#frame",
+    hulls: ["COL_frame_0", "COL_frame_1", "COL_frame_2"],
+    mass: 5000.0,
+    inertia_scale: 1.0,
+    health: 20000.0,
+    anchors: [
+        (name: "ANCHOR_wheel_fl", joint: Some((kind: Revolute(None), multibody: true))),
+        (name: "ANCHOR_wheel_fr", joint: Some((kind: Revolute(None), multibody: true))),
+        (name: "ANCHOR_wheel_rl", joint: Some((kind: Revolute(None), multibody: true))),
+        (name: "ANCHOR_wheel_rr", joint: Some((kind: Revolute(None), multibody: true))),
+    ],
+    perk_slots: 0,
+)

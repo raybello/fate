@@ -220,6 +220,46 @@ fn tire_charts(root: &Path, lib: &PartLibrary) -> Result<Vec<GeneratedFile>, Doc
 }
 
 /// Cargo prefabs and rules (FATE-32): `data/cargo/*.ron`.
+/// The loose props' chunks (FATE-109), from `data/props/*.ron`.
+fn props_docs(root: &Path) -> Result<GeneratedFile, DocsGenError> {
+    let dir = root.join("data/props");
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .map_err(|e| err(&dir, e))?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "ron"))
+        .collect();
+    names.sort();
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/props/*.ron -->\n\n");
+    t.push_str("| Prop | Chunk | Hulls | Mass (kg) | Breaks above (N·s) | Salvage bill | Scavenge table |\n");
+    t.push_str("| --- | --- | --- | --- | --- | --- | --- |\n");
+    for path in names {
+        let text = std::fs::read_to_string(&path).map_err(|e| err(&path, e))?;
+        let p = fate_game::props::PropDef::parse(&text, &path.display().to_string())
+            .map_err(|e| err(&path, e))?;
+        for c in &p.chunks {
+            let _ = writeln!(
+                t,
+                "| `{}` | `{}` | {} | {} | {} | {:?} | {} |",
+                p.id,
+                c.node,
+                c.hulls.len(),
+                c.mass,
+                c.break_impulse_ns,
+                c.kind,
+                p.salvage
+                    .as_deref()
+                    .map_or("—".into(), |s| format!("`{s}`"))
+            );
+        }
+    }
+    Ok(GeneratedFile {
+        path: format!("{GENERATED_DIR}/props.md"),
+        contents: t,
+    })
+}
+
 fn cargo_docs(root: &Path) -> Result<GeneratedFile, DocsGenError> {
     use fate_sim::cargo::{CargoLibrary, CargoRules, CargoShape};
     let dir = root.join("data/cargo");
@@ -494,6 +534,7 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let mut files = Vec::new();
     files.extend(drivetrain_docs(&lib));
     files.push(cargo_docs(root)?);
+    files.push(props_docs(root)?);
     files.extend(tire_charts(root, &lib)?);
 
     let mut t = String::from(BANNER);
