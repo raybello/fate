@@ -47,6 +47,13 @@ struct Visual(Vec<(MeshId, MaterialId, Mat4)>);
 #[derive(Component)]
 struct GroupMember;
 
+/// An art vehicle's part that sits hidden inside the body (no colliders
+/// while attached) and has no glb node: its placeholder box is not drawn
+/// until it breaks off (playtest finding 13: the core chip's magenta box
+/// showed in the pickup's bed).
+#[derive(Component)]
+struct HiddenWhileAttached;
+
 /// An art vehicle's textured parts as one part group (FATE-30).
 #[derive(Component)]
 struct VehicleGroup {
@@ -65,6 +72,28 @@ struct VehicleGroup {
 
 fn iso_mat(i: &Isometry) -> Mat4 {
     Mat4::from_rotation_translation(i.rot, i.pos)
+}
+
+/// The colour of a modelled weapon-mount base: dark gunmetal, linear RGB.
+const MOUNT_RGB: [f32; 3] = [0.06, 0.065, 0.07];
+
+/// An empty weapon mount (playtest finding 13), in the space of its
+/// placeholder box of half extents `half`: a bolted base plate on the box's
+/// floor, a pedestal and a turntable plate on top, about half the box's
+/// height so it does not crowd the bed.
+fn mount_base_mesh(half: fate_core::Vec3) -> MeshData {
+    use fate_core::Vec3;
+    let (w, h) = (half.x.min(half.z), half.y);
+    let at = |y: f32| Isometry::from_pos(Vec3::new(0.0, y - h, 0.0));
+    let mut m = MeshData::default();
+    // Base plate, pedestal, turntable plate, stacked from the box's floor.
+    m.append(
+        &MeshData::cuboid(Vec3::new(w * 1.1, h * 0.12, w * 1.1)),
+        at(h * 0.12),
+    );
+    m.append(&MeshData::cylinder(h * 0.35, w * 0.32, 20), at(h * 0.59));
+    m.append(&MeshData::cylinder(h * 0.08, w * 0.7, 24), at(h * 1.02));
+    m
 }
 
 /// Gives every art vehicle (parts with a glb `visual`) a [`VehicleGroup`]
@@ -94,10 +123,47 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
             if parts.is_empty() {
                 continue;
             }
-            plans.push((v.entity, v.parts[0], v.assembly.parts[0].pose_vs, parts));
+            let hidden: Vec<Entity> = v
+                .assembly
+                .parts
+                .iter()
+                .zip(&v.parts)
+                .filter(|(p, _)| p.visual.is_none() && !p.kind.collides_attached())
+                .map(|(_, e)| *e)
+                .collect();
+            // Weapon mounts with no glb node: a modelled base instead of the
+            // placeholder box (playtest finding 13).
+            let mounts: Vec<(Entity, fate_core::Vec3, Isometry)> = v
+                .assembly
+                .parts
+                .iter()
+                .zip(&v.parts)
+                .filter(|(p, _)| {
+                    p.visual.is_none() && p.kind == fate_sim::vehicle::PartKind::WeaponMount
+                })
+                .filter_map(|(p, e)| match p.render_shapes.first() {
+                    Some((Shape::Cuboid(h), iso)) => Some((*e, *h, *iso)),
+                    _ => None,
+                })
+                .collect();
+            plans.push((
+                v.entity,
+                v.parts[0],
+                v.assembly.parts[0].pose_vs,
+                parts,
+                hidden,
+                mounts,
+            ));
         }
     }
-    for (vehicle, frame, frame_pose, parts) in plans {
+    let gunmetal = (!plans.is_empty()).then(|| {
+        r.upload_material(&MaterialDesc {
+            roughness: 0.45,
+            metallic: 0.8,
+            ..MaterialDesc::solid(MOUNT_RGB)
+        })
+    });
+    for (vehicle, frame, frame_pose, parts, hidden, mounts) in plans {
         let mut members = Vec::new();
         let mut group_parts: Vec<(MeshId, MeshData, MaterialId, Mat4)> = Vec::new();
         for (e, pose, path, node) in &parts {
@@ -114,6 +180,17 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
                 group_parts.push((*mesh, data.clone(), *mat, gn.world));
             }
             app.world.entity_mut(*e).insert(GroupMember);
+        }
+        for e in &hidden {
+            app.world.entity_mut(*e).insert(HiddenWhileAttached);
+        }
+        if let Some(mat) = gunmetal {
+            for (e, half, iso) in &mounts {
+                let mesh = r.upload_mesh(&mount_base_mesh(*half));
+                app.world
+                    .entity_mut(*e)
+                    .insert(Visual(vec![(mesh, mat, iso_mat(iso))]));
+            }
         }
         if members.is_empty() {
             continue;
@@ -168,6 +245,10 @@ impl Default for Turntable {
     }
 }
 
+/// The chase camera's clearance from walls, m: the radius of the sphere it
+/// sweeps, a little more than the near plane needs (playtest finding 12).
+const CHASE_CLEARANCE_M: f32 = 0.3;
+
 /// Seconds of no input before the turntable turns by itself, and its rate.
 const TURNTABLE_IDLE_S: f32 = 2.0;
 const TURNTABLE_RAD_S: f32 = 0.3;
@@ -211,6 +292,9 @@ pub struct Demo {
     /// Vehicles shown last frame without their glb yet (FATE-119): their
     /// part group fades in from primer when it arrives.
     model_waiting: std::collections::BTreeSet<Entity>,
+    /// Keep the chase camera out of walls (playtest finding 12); off only
+    /// for before/after captures.
+    pub chase_collision: bool,
     /// The garage screen's stat deltas, kept between frames.
     garage_cache: garage_view::DeltaCache,
     /// Textured vehicle models by vehicle entity, to free them when a swap
@@ -375,6 +459,7 @@ impl Demo {
                 turntable: None,
                 dents: true,
                 model_waiting: Default::default(),
+                chase_collision: true,
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -417,6 +502,7 @@ impl Demo {
                 turntable: None,
                 dents: true,
                 model_waiting: Default::default(),
+                chase_collision: true,
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -629,6 +715,7 @@ impl Demo {
             turntable: None,
             dents: true,
             model_waiting: Default::default(),
+            chase_collision: true,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -710,6 +797,7 @@ impl Demo {
             turntable: None,
             dents: true,
             model_waiting: Default::default(),
+            chase_collision: true,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -1593,7 +1681,34 @@ impl Demo {
         };
         let mut cam: Camera = match (self.mode, focus) {
             _ if turntable.is_some() => turntable.expect("checked"),
-            (CameraMode::Chase, Some(t)) => self.chase.update(t.pos, t.rot, dt as f32),
+            (CameraMode::Chase, Some(t)) => {
+                // Keep the camera out of buildings and terrain (playtest
+                // finding 12): sweep a clearance sphere from the target
+                // towards the camera against world geometry only, so the
+                // vehicle, cargo and debris do not pull it in.
+                use fate_sim::PhysicsWorld as _;
+                let physics = self.app.world.get_resource::<fate_game::physics::Physics>();
+                let ball = fate_sim::Shape::Ball(CHASE_CLEARANCE_M);
+                let filter = fate_sim::QueryFilter {
+                    groups: fate_sim::CollisionGroups::new(
+                        fate_sim::groups::ALL,
+                        fate_sim::groups::TERRAIN,
+                    ),
+                    exclude_body: None,
+                    exclude_sensors: true,
+                };
+                let on = self.chase_collision;
+                self.chase
+                    .update_occluded(t.pos, t.rot, dt as f32, |from, dir, len| {
+                        if !on {
+                            return None;
+                        }
+                        physics?
+                            .world
+                            .shape_cast(&ball, from, fate_core::Quat::IDENTITY, dir, len, filter)
+                            .map(|h| h.toi)
+                    })
+            }
             (_, f) => {
                 if let Some(t) = f {
                     self.orbit.target = t.pos;
@@ -1622,11 +1737,17 @@ impl Demo {
         self.feed_audio(&cam);
 
         let mut f = r.begin_frame(&cam);
-        let mut q = self
-            .app
-            .world
-            .query_filtered::<(&Transform, &PrevTransform, &Visual), Without<GroupMember>>();
-        for (cur, prev, vis) in q.iter(&self.app.world) {
+        let mut q = self.app.world.query_filtered::<(
+            &Transform,
+            &PrevTransform,
+            &Visual,
+            Has<HiddenWhileAttached>,
+            Has<fate_game::vehicle::PartOf>,
+        ), Without<GroupMember>>();
+        for (cur, prev, vis, hidden, attached) in q.iter(&self.app.world) {
+            if hidden && attached {
+                continue;
+            }
             let t = interp(&prev.0, cur, alpha);
             let body = Mat4::from_rotation_translation(t.rot, t.pos);
             for (mesh, mat, local) in &vis.0 {

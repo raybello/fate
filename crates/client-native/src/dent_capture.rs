@@ -291,3 +291,151 @@ pub fn run(out: &Path) -> Result<()> {
     println!("wrote {}", out.join("dents.gif").display());
     Ok(())
 }
+
+/// `--camera-capture <dir>` (playtest finding 12): Mission 1's pickup
+/// moved to the nearest spot and heading where the chase camera's boom runs
+/// into the town (a building or the gas station's canopy). Writes `<dir>/camera-off.png`
+/// (no collision: the view from inside the wall) and `<dir>/camera-on.png`
+/// (the boom pulled in), at the same moment after two seconds of following.
+pub fn camera(out: &Path) -> Result<()> {
+    use fate_core::{Quat, Vec3};
+    use fate_sim::PhysicsWorld as _;
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(W, H);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    // Play mode with no input, so the pickup stays where it is put.
+    let mut d = Demo::with_mode(&mut r, "m1.first_host", 1, true).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    // No intro cutscene: the chase camera follows from the start.
+    let no_cutscene = |d: &mut Demo| {
+        if let Some(mut run) = d
+            .app
+            .world
+            .get_resource_mut::<fate_game::mission::MissionRun>()
+        {
+            run.cutscene = None;
+        }
+    };
+    for _ in 0..30 {
+        no_cutscene(&mut d);
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        r.render_offscreen(f);
+    }
+    let (root, bodies) = {
+        let v = &d.app.world.resource::<fate_game::vehicle::Vehicles>().0[0];
+        (
+            v.assembly.root,
+            v.assembly.parts.iter().map(|p| p.body).collect::<Vec<_>>(),
+        )
+    };
+    let filter = fate_sim::QueryFilter {
+        groups: fate_sim::CollisionGroups::new(fate_sim::groups::ALL, fate_sim::groups::TERRAIN),
+        exclude_body: Some(root),
+        exclude_sensors: true,
+    };
+    // A spot and heading near the start where the chase camera's boom
+    // (9 m back, 3 m right, 3.5 m up) runs into the town: the first of a
+    // spiral of samples whose boom is blocked before 60 % of its length.
+    let (start, target, turn, blocked) = {
+        let p = &d.app.world.resource::<fate_game::physics::Physics>().world;
+        let start = p.body_state(root);
+        let ground = |x: f32, z: f32| {
+            p.raycast(
+                Vec3::new(x, start.pos.y + 30.0, z),
+                Vec3::NEG_Y,
+                80.0,
+                filter,
+            )
+            .map(|h| h.point.y)
+        };
+        let lift = start.pos.y - ground(start.pos.x, start.pos.z).unwrap_or(start.pos.y);
+        // A turn of θ about +Y takes −Z to (−sin θ, 0, −cos θ).
+        let heading = |f: Vec3| (-f.x).atan2(-f.z);
+        let h0 = heading(start.rot * Vec3::NEG_Z);
+        let mut found = None;
+        'search: for ring in 0..40 {
+            let rad = ring as f32 * 1.5;
+            let n = (ring * 8).max(1);
+            for k in 0..n {
+                let a = k as f32 / n as f32 * std::f32::consts::TAU;
+                let (x, z) = (start.pos.x + rad * a.sin(), start.pos.z + rad * a.cos());
+                let Some(g) = ground(x, z) else { continue };
+                let pos = Vec3::new(x, g + lift, z);
+                // The pickup itself must fit: nothing within 3 m around.
+                let clear = (0..8).all(|q| {
+                    let b = q as f32 / 8.0 * std::f32::consts::TAU;
+                    p.raycast(
+                        pos + Vec3::Y * 0.6,
+                        Vec3::new(b.sin(), 0.0, b.cos()),
+                        3.0,
+                        filter,
+                    )
+                    .is_none()
+                });
+                if !clear {
+                    continue;
+                }
+                for hk in 0..16 {
+                    let h = hk as f32 / 16.0 * std::f32::consts::TAU;
+                    let fwd = Vec3::new(-h.sin(), 0.0, -h.cos());
+                    let right = fwd.cross(Vec3::Y);
+                    let eye = pos - fwd * 9.0 + right * 3.0 + Vec3::Y * 3.5;
+                    let from = pos + Vec3::Y * 0.8;
+                    let boom = eye - from;
+                    if let Some(hit) = p.shape_cast(
+                        &fate_sim::Shape::Ball(0.3),
+                        from,
+                        Quat::IDENTITY,
+                        boom.normalize(),
+                        boom.length(),
+                        filter,
+                    ) && hit.toi < boom.length() * 0.6
+                    {
+                        found = Some((pos, Quat::from_rotation_y(h - h0), hit.toi));
+                        break 'search;
+                    }
+                }
+            }
+        }
+        let (pos, turn, toi) = found.context("no spot where the boom is blocked")?;
+        (start, pos, turn, toi)
+    };
+    {
+        let p = &mut d
+            .app
+            .world
+            .resource_mut::<fate_game::physics::Physics>()
+            .world;
+        for b in bodies {
+            if !p.body_exists(b) {
+                continue;
+            }
+            let mut s = p.body_state(b);
+            s.pos = target + turn * (s.pos - start.pos);
+            s.rot = turn * s.rot;
+            s.lin_vel = Vec3::ZERO;
+            s.ang_vel = Vec3::ZERO;
+            p.set_body_state(b, &s);
+        }
+    }
+    println!(
+        "pickup moved to ({:.1}, {:.1}); its boom is blocked {:.1} m out",
+        target.x, target.z, blocked
+    );
+    // Two seconds of following without collision, then the same moment
+    // with it (the pull-in is immediate, so no step is needed).
+    d.chase_collision = false;
+    for _ in 0..120 {
+        no_cutscene(&mut d);
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        r.render_offscreen(f);
+    }
+    for (name, on) in [("camera-off.png", false), ("camera-on.png", true)] {
+        d.chase_collision = on;
+        let f = d.frame(&mut r, 0.0, "");
+        crate::save_png(&out.join(name), &r.capture(f))?;
+        println!("wrote {}", out.join(name).display());
+    }
+    Ok(())
+}

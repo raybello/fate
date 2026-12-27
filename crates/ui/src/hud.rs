@@ -357,20 +357,32 @@ fn radar(p: &Painter, t: &Theme, s: &HudState, c: Pos2) {
         Stroke::NONE,
     ));
     if let Some((mission, step)) = &s.objective {
+        // On a panel of its own, so it reads over bright sky (playtest
+        // finding 14): the mission in cyan, the step larger and semibold.
         let x = c.x - r;
-        let y = c.y + r + t.px(14.0);
-        t.label(p, pos2(x, y), mission, t.dim);
+        let y = c.y + r + t.px(16.0);
+        let pad = t.px(10.0);
+        let step_g = p.layout_no_wrap(step.clone(), t.objective(), t.text);
+        let label_h = t.px(t.file.text_label + 5.0);
+        let w = step_g.size().x.max(t.px(120.0)) + pad * 2.0 + t.px(6.0);
+        let h = label_h + step_g.size().y + pad * 2.0;
+        let panel = Rect::from_min_size(pos2(x - pad, y - pad), vec2(w, h));
+        t.panel(p, panel);
+        p.line_segment(
+            [
+                pos2(panel.left() + t.px(3.0), panel.top() + pad * 0.6),
+                pos2(panel.left() + t.px(3.0), panel.bottom() - pad * 0.6),
+            ],
+            Stroke::new(t.px(3.0), t.cyan),
+        );
+        t.label(p, pos2(x + t.px(6.0), y), mission, t.cyan);
         t.text(
             p,
-            pos2(x, y + t.px(18.0)),
+            pos2(x + t.px(6.0), y + label_h),
             Align2::LEFT_TOP,
             step,
-            t.body(),
+            t.objective(),
             t.text,
-        );
-        p.line_segment(
-            [pos2(x - t.px(8.0), y), pos2(x - t.px(8.0), y + t.px(38.0))],
-            Stroke::new(t.px(2.0), t.cyan),
         );
     }
 }

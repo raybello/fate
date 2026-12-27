@@ -8,6 +8,9 @@
     text_body: 15.0,
     text_label: 13.0,
     text_title: 22.0,
+    // The objective line under the radar, on its own panel so it reads over
+    // bright sky (playtest finding 14).
+    text_objective: 18.0,
     text_display: 44.0,
     // Uppercase labels are letter-spaced by this many points.
     label_tracking: 1.6,
