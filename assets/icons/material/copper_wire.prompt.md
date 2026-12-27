@@ -1,0 +1,5 @@
+Size: 1024x1024
+Notes: Material icon (one recognisable chunk or bundle). Generated as pure white glyph on solid pure black background, then keyed to transparent RGBA PNG at 1024x1024. Style matched to material.ore_iron.png.
+
+Prompt:
+One recognizable bundle of copper wire: a compact industrial flanged spool tightly wound with layered strands of heavy wire and one loose angular wire tail extending slightly. Flat monochrome vector-style game icon: a single pure white (#FFFFFF) glyph on a solid pure black (#000000) background. Angular, chamfered, machined alien-tech aesthetic matching the reference style (clean flat white fills separated by crisp, uniform thin pure black interior cut lines for faceted geometric detail). Strictly pure white (#FFFFFF) and pure black (#000000) only—no grey tones, no gradients, no glow, no haze, no texture, no anti-aliased fog, no drop shadow, no outer frame or border, and no text or letters. Centered in the frame with generous 10% pure black padding on every side. Bold, high-contrast silhouette that remains immediately readable when scaled down to 32px.

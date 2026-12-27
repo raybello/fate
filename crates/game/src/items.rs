@@ -56,7 +56,7 @@ pub struct MaterialDef {
     pub unit_g: u32,
     /// The voxel material mining turns into this item.
     pub from_voxel: Option<Material>,
-    /// HUD icon path.
+    /// Icon id in `data/icons.ron`, `material.<name>` (FATE-112).
     pub icon: String,
 }
 

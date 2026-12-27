@@ -2,7 +2,7 @@
 
 Every icon the HUD, menus and garage ask for, from [`data/icons.ron`](https://github.com/raybello/fate/blob/main/data/icons.ron), with one contact sheet per kind.
 
-The art comes from the image worker (decision FATE-112) as white glyphs on pure black, or (round 3) as white line art on transparency; both import the same way. Each image arrives with the prompt that made it, which is committed next to the icon. `fate-tools icon-import` keys black to transparency, resizes the glyph to its kind's size, writes `assets/icons/<kind>/<name>.png` and refreshes the rows in `assets/CREDITS.md`. `fate-tools docs-gen` then draws these sheets and generates the clients' icon table. How the import works: [UI architecture](../architecture/ui.md#theme-and-icons).
+The art comes from the image worker (decision FATE-112) as white glyphs on pure black, or (rounds 3 to 5) as white line art on transparency; both import the same way. Each image arrives with the prompt that made it, which is committed next to the icon. `fate-tools icon-import` keys black to transparency, resizes the glyph to its kind's size, writes `assets/icons/<kind>/<name>.png` and refreshes the rows in `assets/CREDITS.md`. `fate-tools docs-gen` then draws these sheets and generates the clients' icon table. How the import works: [UI architecture](../architecture/ui.md#theme-and-icons).
 
 ```sh
 cargo run -p fate-tools -- icon-import --src ~/Github/Fate-refs/generated-art/batch-01

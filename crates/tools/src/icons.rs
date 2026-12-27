@@ -931,6 +931,31 @@ mod tests {
         );
     }
 
+    /// Every material icon reaches the inventory: some material in
+    /// `data/materials_items.ron` names it. The inventory once built
+    /// `material.<id>` from `mat.stone`, `mat.iron_ore`, … and never found
+    /// `material.rock` or `material.ore_iron`.
+    #[test]
+    fn every_material_icon_is_named_by_a_material() {
+        let f = load(&root()).expect("parses");
+        let mats = fate_game::items::MaterialDefs::builtin();
+        for i in f.of_kind("material") {
+            assert!(
+                mats.materials.iter().any(|m| m.icon == i.id),
+                "{} is not the icon of any material",
+                i.id
+            );
+        }
+        for m in &mats.materials {
+            assert!(
+                m.icon.starts_with("material."),
+                "{}: icon {:?}",
+                m.id,
+                m.icon
+            );
+        }
+    }
+
     #[test]
     fn the_regions_mask_holds_only_table_colours() {
         #[derive(Deserialize)]

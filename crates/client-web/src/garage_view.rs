@@ -552,7 +552,10 @@ pub fn build(
         cells.push(InventoryCell {
             name: def.map_or_else(|| id.clone(), |d| d.name.clone()),
             rarity: rarity_name(def.map_or(Rarity::Common, |d| d.tier)),
-            icon: format!("material.{}", id.trim_start_matches("mat.")),
+            icon: def.map_or_else(
+                || format!("material.{}", id.trim_start_matches("mat.")),
+                |d| d.icon.clone(),
+            ),
             group: "Material".into(),
             amount: if *g >= 1000 {
                 format!("{:.0} kg", f64::from(*g) / 1000.0)
