@@ -120,3 +120,20 @@ fn content_ids_are_stable() {
     );
     assert_eq!(key_hash(""), 0x2d06800538d394c2);
 }
+
+#[test]
+fn garage_ron_extra_fields_do_not_break_the_store() {
+    // fate-game owns data/garage.ron and may add fields; the store reads only
+    // the ones it needs.
+    let data = MetaRules::repo_data_dir();
+    let read = |f: &str| std::fs::read_to_string(data.join(f)).expect("reads");
+    let garage =
+        read("garage.ron").replacen("name_max_chars:", "future_field: 1, name_max_chars:", 1);
+    MetaRules::from_ron(
+        &read("meta.ron"),
+        &read("rarity.ron"),
+        &read("crafting.ron"),
+        &garage,
+    )
+    .expect("extra fields are ignored");
+}

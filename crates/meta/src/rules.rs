@@ -157,9 +157,10 @@ impl PartKindName {
     }
 }
 
-/// The loaner in `data/garage.ron`.
+/// The loaner in `data/garage.ron`: the fields the store needs. fate-game's
+/// loader owns the file and rejects unknown fields; this reader takes only
+/// what it uses, so FATE-98 can grow the file without breaking the store.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LoanerDef {
     /// The vehicle class.
     pub vehicle: String,
@@ -167,9 +168,10 @@ pub struct LoanerDef {
     pub name: String,
 }
 
-/// `data/garage.ron` (FATE-98, shared with fate-game's garage).
+/// `data/garage.ron` (FATE-98): the fields the store needs. fate-game's
+/// `GarageRules` owns the file and rejects unknown fields; this reader
+/// ignores the fields it does not use.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct GarageFile {
     /// File version.
     pub version: u32,
