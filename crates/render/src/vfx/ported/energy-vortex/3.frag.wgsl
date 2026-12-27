@@ -230,37 +230,17 @@ fn band(x: f32, width: f32) -> f32 {
 }
 
 fn steadyMain() {
-    var q: vec2<f32>;
-    var a_1: f32;
-    var c_2: vec3<f32>;
-
-    let _e35 = vUv_1;
-    q = ((_e35 * 2f) - vec2(1f));
-    let _e45 = q;
-    let _e48 = q;
-    let _e50 = q;
-    a_1 = (1f - smoothstep(0.65f, 0.95f, (abs(_e45.y) + (_e48.x * _e50.x))));
-    let _e57 = global.uColor;
-    let _e59 = vUv_1;
-    c_2 = (_e57 * (0.2f + (_e59.y * 0.3f)));
-    let _e66 = q;
-    let _e69 = q;
-    let _e76 = band(((abs(_e66.x) + abs(_e69.y)) - 0.65f), 0.09f);
-    a_1 = _e76;
-    let _e77 = global.uColor;
-    c_2 = (_e77 * 1.8f);
-    let _e80 = global.uColor;
-    let _e84 = vUv_1;
-    let _e89 = styleColor((_e80 * 0.65f), (0.2f + (_e84.y * 0.65f)));
-    c_2 = _e89;
-    let _e90 = global.uColor;
-    let _e92 = styleColor(_e90, 0.8f);
-    c_2 = _e92;
-    let _e93 = c_2;
-    let _e94 = a_1;
-    let _e95 = vFade_1;
-    let _e97 = global.uDetail;
-    fxFragColor = vec4<f32>(_e93.x, _e93.y, _e93.z, ((_e94 * _e95) * _e97));
+    if (vFade_1 < 0.002f) {
+        discard;
+    }
+    let q = ((vUv_1 * 2f) - vec2(1f));
+    let x = ((abs(q.x) + abs(q.y)) - 0.65f);
+    if (abs(x) > 0.095f) {
+        discard;
+    }
+    let a_1 = (1f - smoothstep(0.09f, 0.094f, abs(x)));
+    let c_2 = (mix(global.uColor, vec3(1f), vec3(0.38f)) * 1.04f);
+    fxFragColor = vec4<f32>(c_2.x, c_2.y, c_2.z, ((a_1 * vFade_1) * global.uDetail));
     return;
 }
 

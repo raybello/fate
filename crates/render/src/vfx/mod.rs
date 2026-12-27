@@ -907,8 +907,30 @@ impl VfxManager {
         (self.spawned, self.recycled)
     }
 
-    /// Builds this frame's draw list for `cam` at `aspect`.
+    /// Per-draw visibility window including draw index for unnamed draws whose
+    /// shader fades to zero early in the burst.
+    fn draw_window_at(id: &str, draw: usize, name: &str, t: f32) -> (bool, Option<u32>) {
+        if id == "energy-burst" {
+            return match draw {
+                // Core flash fades to zero by t = 0.52 s.
+                4 => (t > 0.0 && t < 0.52, None),
+                // Ground shockwave ring fades to zero by t = 0.80 s.
+                5 => (t > 0.0 && t < 0.80, None),
+                _ => (true, None),
+            };
+        }
+        draw_window(id, name, t)
+    }
+
+    /// Builds this frame's draw list for `cam` at `aspect` (full density).
     pub fn draws(&self, cam: &Camera, aspect: f32) -> Vec<VfxDrawCmd> {
+        self.draws_scaled(cam, aspect, 1.0)
+    }
+
+    /// Builds this frame's draw list for `cam` at `aspect`, scaling instanced
+    /// particle counts by `density_scale` (from `data/graphics.ron`).
+    pub fn draws_scaled(&self, cam: &Camera, aspect: f32, density_scale: f32) -> Vec<VfxDrawCmd> {
+        let density_scale = density_scale.clamp(0.1, 1.0);
         let view = glam::camera::rh::view::look_at_mat4(cam.eye, cam.target, cam.up);
         let proj = cam.view_proj(aspect) * view.inverse();
         let mut out = Vec::new();
@@ -924,11 +946,11 @@ impl VfxManager {
             let t = l.effect.time();
             let life = l.effect.life();
             if l.preset.source.id == "meteor-strike" {
-                self.meteor_draws(l, pe, group, view, proj, cam.eye, &mut out);
+                self.meteor_draws(l, pe, group, view, proj, cam.eye, density_scale, &mut out);
                 continue;
             }
             for (k, d) in pe.draws.iter().enumerate() {
-                let (visible, count) = draw_window(&l.preset.source.id, &d.name, t);
+                let (visible, count) = Self::draw_window_at(&l.preset.source.id, k, &d.name, t);
                 if !visible {
                     continue;
                 }
@@ -955,7 +977,7 @@ impl VfxManager {
                     instances: instances_at(
                         d.instance_count,
                         pe.geometry[k].max_instances,
-                        opts.density,
+                        opts.density * density_scale,
                     ),
                     count,
                     order: (d.render_order, -dist),
@@ -964,12 +986,15 @@ impl VfxManager {
             }
         }
         // Three.js draws transparent objects by render order, then back to
-        // front.
+        // front; tie-break by (effect, draw) so same-effect instances batch
+        // pipeline and vertex-buffer state.
         out.sort_by(|a, b| {
             a.order
                 .0
                 .cmp(&b.order.0)
                 .then(a.order.1.total_cmp(&b.order.1))
+                .then(a.effect.cmp(&b.effect))
+                .then(a.draw.cmp(&b.draw))
         });
         out
     }
@@ -984,6 +1009,7 @@ impl VfxManager {
         view: Mat4,
         proj: Mat4,
         eye: Vec3,
+        density_scale: f32,
         out: &mut Vec<VfxDrawCmd>,
     ) {
         let g = meteor::Graph::builtin();
@@ -1017,16 +1043,40 @@ impl VfxManager {
             for (name, v) in &frame.uniforms[k] {
                 set_uniform(d, &mut block, name, v);
             }
+            let total = d.instance_count.unwrap_or(0) as usize;
+            let keep = if total > 8 && density_scale < 0.999 {
+                ((total as f32 * density_scale).round() as usize).clamp(1, total)
+            } else {
+                total
+            };
+            // Uniform Bresenham decimation preserves every ring and plume of
+            // meteor-strike's choreography while scaling dense instanced pools.
+            let decimate = |vals: &[f32], stride: usize| -> Vec<f32> {
+                if keep >= total || vals.len() < total * stride {
+                    return vals.to_vec();
+                }
+                let mut out = Vec::with_capacity(keep * stride);
+                for i in 0..total {
+                    if i == 0 || (i * keep) / total != ((i - 1) * keep) / total {
+                        out.extend_from_slice(&vals[i * stride..(i + 1) * stride]);
+                    }
+                }
+                out
+            };
             let mut dynamic: Vec<(String, Vec<f32>)> = frame.attributes[k]
                 .iter()
                 .map(|(n, v)| {
                     // Accent colours are warm too.
                     let v = if *n == "aColor" {
-                        v.as_chunks::<3>()
+                        let recolored: Vec<f32> = v
+                            .as_chunks::<3>()
                             .0
                             .iter()
                             .flat_map(|c| meteor::recolor(*c, shift))
-                            .collect()
+                            .collect();
+                        decimate(&recolored, 3)
+                    } else if total > 0 && v.len() % total == 0 {
+                        decimate(v, v.len() / total)
                     } else {
                         v.clone()
                     };
@@ -1034,14 +1084,14 @@ impl VfxManager {
                 })
                 .collect();
             if let Some(m) = &frame.instances[k] {
-                dynamic.push(("instanceMatrix".into(), m.clone()));
+                dynamic.push(("instanceMatrix".into(), decimate(m, 16)));
             }
             let dist = world.w_axis.truncate().distance(eye);
             out.push(VfxDrawCmd {
                 effect: l.ported,
                 draw: k,
                 uniforms: block,
-                instances: d.instance_count,
+                instances: d.instance_count.map(|_| keep as u32),
                 count: None,
                 order: (d.render_order, -dist),
                 dynamic,

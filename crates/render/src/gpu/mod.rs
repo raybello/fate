@@ -164,6 +164,7 @@ struct Effective {
     samples: u32,
     lod_distance: f32,
     terrain_texture: u32,
+    vfx_density: f32,
 }
 
 /// Size-dependent targets.
@@ -323,6 +324,7 @@ fn effective(
         },
         lod_distance: p.part_lod_distance,
         terrain_texture: p.terrain_texture,
+        vfx_density: p.vfx_density,
     }
 }
 

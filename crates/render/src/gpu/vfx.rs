@@ -381,7 +381,7 @@ impl Renderer {
             }
         }
         let (w, h) = self.size();
-        f.vfx = m.draws(&f.camera, w as f32 / h.max(1) as f32);
+        f.vfx = m.draws_scaled(&f.camera, w as f32 / h.max(1) as f32, self.eff.vfx_density);
     }
 
     /// Writes the frame's VFX uniform blocks; returns the bind group.
@@ -432,22 +432,29 @@ impl Renderer {
         bind: &wgpu::BindGroup,
     ) -> u32 {
         let mut calls = 0;
+        let mut bound: Option<(usize, usize)> = None;
         for (i, c) in cmds.iter().enumerate() {
             let Some(d) = self.vfx.get(c.effect).and_then(|e| e.draws.get(c.draw)) else {
                 continue;
             };
-            pass.set_pipeline(&d.pipeline);
+            let key = (c.effect, c.draw);
+            if bound != Some(key) {
+                pass.set_pipeline(&d.pipeline);
+                if let Some(t) = &d.textures {
+                    pass.set_bind_group(1, t, &[]);
+                }
+                for (slot, b) in d.buffers.iter().enumerate() {
+                    pass.set_vertex_buffer(slot as u32, b.slice(..));
+                }
+                if let Some((ib, _)) = &d.index {
+                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                }
+                bound = Some(key);
+            }
             pass.set_bind_group(0, bind, &[(i as u64 * UNIFORM_STRIDE) as u32]);
-            if let Some(t) = &d.textures {
-                pass.set_bind_group(1, t, &[]);
-            }
-            for (slot, b) in d.buffers.iter().enumerate() {
-                pass.set_vertex_buffer(slot as u32, b.slice(..));
-            }
             let instances = c.instances.unwrap_or(1);
             match &d.index {
-                Some((ib, n)) => {
-                    pass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                Some((_, n)) => {
                     let count = c.count.map_or(*n, |k| k.min(*n));
                     pass.draw_indexed(0..count, 0, 0..instances);
                 }

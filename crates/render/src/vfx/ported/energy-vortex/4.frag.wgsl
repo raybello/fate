@@ -165,12 +165,10 @@ fn styleHeat(tint_2: vec3<f32>, heat: f32) -> vec3<f32> {
     return mix(_e46, mix(_e47, vec3<f32>(1f, 0.88f, 0.51f), vec3(0.62f)), vec3(_e57));
 }
 
-fn hash(p_2: vec2<f32>) -> f32 {
-    var p_3: vec2<f32>;
-
-    p_3 = p_2;
-    let _e32 = p_3;
-    return fract((sin(dot(_e32, vec2<f32>(127.1f, 311.7f))) * 43758.547f));
+fn hash(p_h: vec2<f32>) -> f32 {
+    var p3: vec3<f32> = fract(vec3<f32>(p_h.x, p_h.y, p_h.x) * 0.1031f);
+    p3 = (p3 + vec3(dot(p3, (p3.yzx + vec3(33.33f)))));
+    return fract(((p3.x + p3.y) * p3.z));
 }
 
 fn noise2_(p_4: vec2<f32>) -> f32 {
@@ -227,58 +225,29 @@ fn band(x: f32, width: f32) -> f32 {
 }
 
 fn steadyMain() {
-    var p_8: vec2<f32>;
-    var r_1: f32;
-    var a_1: f32;
-    var turn: f32;
-    var polar: vec2<f32>;
-    var broad: f32;
-    var detail: f32;
-    var mask: f32;
-    var c_2: vec3<f32>;
-
-    let _e30 = vUv_1;
-    p_8 = ((_e30 * 2f) - vec2(1f));
-    let _e37 = p_8;
-    r_1 = length(_e37);
-    let _e40 = p_8;
-    let _e42 = p_8;
-    a_1 = atan2(_e40.y, _e42.x);
-    let _e46 = a_1;
-    let _e47 = global.uTime;
-    let _e51 = r_1;
-    turn = ((_e46 - (_e47 * 1.7f)) + (_e51 * 4f));
-    let _e56 = turn;
-    let _e58 = turn;
-    polar = vec2<f32>(cos(_e56), sin(_e58));
-    let _e62 = polar;
-    let _e64 = r_1;
-    let _e69 = r_1;
-    let _e72 = global.uTime;
-    let _e77 = noise2_(((_e62 * (2f + (_e64 * 3f))) + vec2<f32>((_e69 * 4f), (_e72 * 0.2f))));
-    broad = _e77;
-    let _e79 = a_1;
-    let _e80 = global.uTime;
-    let _e84 = r_1;
-    let _e89 = a_1;
-    let _e90 = global.uTime;
-    let _e94 = r_1;
-    let _e101 = r_1;
-    let _e106 = noise2_((vec2<f32>(cos(((_e79 - (_e80 * 2.4f)) + (_e84 * 7f))), sin(((_e89 - (_e90 * 2.4f)) + (_e94 * 7f)))) * (5f + (_e101 * 7f))));
-    detail = _e106;
-    let _e108 = r_1;
-    let _e119 = broad;
-    let _e120 = detail;
-    mask = (exp(-(pow(((_e108 - 0.42f) * 4f), 2f))) * smoothstep(0.18f, 0.5f, (_e119 * _e120)));
-    let _e125 = global.uColor;
-    c_2 = (_e125 * 0.06f);
-    let _e129 = global.uColor;
-    let _e133 = broad;
-    let _e137 = styleColor((_e129 * 0.12f), (0.18f + (_e133 * 0.65f)));
-    c_2 = _e137;
-    let _e138 = c_2;
-    let _e139 = mask;
-    fxFragColor = vec4<f32>(_e138.x, _e138.y, _e138.z, (_e139 * 0.3f));
+    let p_8 = ((vUv_1 * 2f) - vec2(1f));
+    let r2 = dot(p_8, p_8);
+    if (r2 > 1f) {
+        discard;
+    }
+    let r_1 = sqrt(r2);
+    let dr = ((r_1 - 0.42f) * 4f);
+    let ring = exp((-(dr) * dr));
+    if (ring < 0.004f) {
+        discard;
+    }
+    let a_1 = atan2(p_8.y, p_8.x);
+    let turn = ((a_1 - (global.uTime * 1.7f)) + (r_1 * 4f));
+    let polar = vec2<f32>(cos(turn), sin(turn));
+    let broad = noise2_(((polar * (2f + (r_1 * 3f))) + vec2<f32>((r_1 * 4f), (global.uTime * 0.2f))));
+    let turn2 = ((a_1 - (global.uTime * 2.4f)) + (r_1 * 7f));
+    let detail = noise2_((vec2<f32>(cos(turn2), sin(turn2)) * (5f + (r_1 * 7f))));
+    let mask = (ring * smoothstep(0.18f, 0.5f, (broad * detail)));
+    if (mask < 0.004f) {
+        discard;
+    }
+    let c_2 = styleColor((global.uColor * 0.12f), (0.18f + (broad * 0.65f)));
+    fxFragColor = vec4<f32>(c_2.x, c_2.y, c_2.z, (mask * 0.3f));
     return;
 }
 

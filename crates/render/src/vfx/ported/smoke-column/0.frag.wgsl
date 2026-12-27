@@ -119,11 +119,9 @@ fn phaseCoverage(p: vec3<f32>) -> f32 {
 }
 
 fn hash(p_2: vec2<f32>) -> f32 {
-    var p_3: vec2<f32>;
-
-    p_3 = p_2;
-    let _e51 = p_3;
-    return fract((sin(dot(_e51, vec2<f32>(127.1f, 311.7f))) * 43758.547f));
+    var p3: vec3<f32> = fract(vec3<f32>(p_2.x, p_2.y, p_2.x) * 0.1031f);
+    p3 = (p3 + vec3(dot(p3, (p3.yzx + vec3(33.33f)))));
+    return fract(((p3.x + p3.y) * p3.z));
 }
 
 fn noise2_(p_4: vec2<f32>) -> f32 {
@@ -270,45 +268,15 @@ fn curlFlow(p_10: vec3<f32>, t: f32) -> vec3<f32> {
 }
 
 fn smokeOptics(q: vec2<f32>, densityGradient: vec2<f32>, density: f32, lightDir: vec3<f32>) -> vec2<f32> {
-    var q_1: vec2<f32>;
-    var densityGradient_1: vec2<f32>;
-    var density_1: f32;
-    var lightDir_1: vec3<f32>;
-    var dome: f32;
-    var n: vec3<f32>;
-    var wrap: f32;
-    var thickness: f32;
-    var transmission: f32;
-    var rim: f32;
-
-    q_1 = q;
-    densityGradient_1 = densityGradient;
-    density_1 = density;
-    lightDir_1 = lightDir;
-    let _e59 = q_1;
-    let _e60 = q_1;
-    dome = sqrt(max(0.015f, (1f - dot(_e59, _e60))));
-    let _e66 = q_1;
-    let _e67 = densityGradient_1;
-    let _e70 = (_e66 - (_e67 * 0.13f));
-    let _e71 = dome;
-    n = normalize(vec3<f32>(_e70.x, _e70.y, _e71));
-    let _e77 = n;
-    let _e78 = lightDir_1;
-    wrap = clamp(((dot(_e77, _e78) * 0.7f) + 0.3f), 0f, 1f);
-    let _e88 = dome;
-    let _e90 = density_1;
-    thickness = (_e88 * (0.3f + (_e90 * 1.1f)));
-    let _e96 = thickness;
-    transmission = exp((-(_e96) * 1.7f));
-    let _e103 = dome;
-    let _e107 = wrap;
-    rim = ((pow((1f - _e103), 2f) * _e107) * 0.2f);
-    let _e113 = wrap;
-    let _e119 = transmission;
-    let _e122 = rim;
-    let _e125 = thickness;
-    return vec2<f32>((((0.16f + (_e113 * 0.7f)) * mix(0.55f, 1f, _e119)) + _e122), (1f - exp((-(_e125) * 1.8f))));
+    let dome = sqrt(max(0.015f, (1f - dot(q, q))));
+    let g = (q - (densityGradient * 0.13f));
+    let n = normalize(vec3<f32>(g.x, g.y, dome));
+    let wrap = clamp(((dot(n, lightDir) * 0.7f) + 0.3f), 0f, 1f);
+    let thickness = (dome * (0.3f + (density * 1.1f)));
+    let transmission = exp((-(thickness) * 1.75f));
+    let om = (1f - dome);
+    let rim = (((om * om) * wrap) * 0.2f);
+    return vec2<f32>((((0.16f + (wrap * 0.7f)) * mix(0.55f, 1f, transmission)) + rim), (1f - transmission));
 }
 
 fn flameErosion(uv: vec2<f32>, t_2: f32, seed: f32) -> vec3<f32> {
@@ -397,96 +365,32 @@ fn flameColor(tint: vec3<f32>, heat_1: f32) -> vec3<f32> {
 }
 
 fn steadyMain() {
-    var q_2: vec2<f32>;
-    var d_1: f32;
-    var alpha: f32;
-    var color: vec3<f32>;
-    var original: vec2<f32>;
-    var angle: f32;
-    var rotation: mat2x2<f32>;
-    var coarse: vec3<f32>;
-    var fine_1: vec3<f32>;
-    var n_1: f32;
-    var gradient: vec2<f32>;
-    var puff: f32;
-    var body: f32;
-    var optics: vec2<f32>;
-    var light: f32;
-
-    let _e49 = vUv_1;
-    q_2 = ((_e49 * 2f) - vec2(1f));
-    let _e56 = q_2;
-    d_1 = length(_e56);
-    let _e59 = d_1;
-    if (_e59 > 1f) {
+    if (vAlpha_1 < 0.002f) {
         discard;
     }
-    let _e62 = d_1;
-    let _e64 = d_1;
-    let _e72 = d_1;
-    alpha = (exp(((-(_e62) * _e64) * 5f)) * (1f - smoothstep(0.65f, 1f, _e72)));
-    let _e77 = global.uColor;
-    let _e81 = d_1;
-    color = mix(_e77, vec3(1f), vec3((pow((1f - _e81), 8f) * 0.35f)));
-    let _e90 = q_2;
-    original = _e90;
-    let _e92 = vSeed_1;
-    let _e95 = global.uTime;
-    angle = ((_e92 * 6.28f) + (_e95 * 0.18f));
-    let _e100 = angle;
-    let _e102 = angle;
-    let _e105 = angle;
-    let _e107 = angle;
-    rotation = mat2x2<f32>(vec2<f32>(cos(_e100), -(sin(_e102))), vec2<f32>(sin(_e105), cos(_e107)));
-    let _e113 = rotation;
-    let _e114 = q_2;
-    q_2 = (_e113 * _e114);
-    let _e116 = q_2;
-    let _e119 = vSeed_1;
-    let _e122 = global.uTime;
-    let _e128 = noiseGradient(((_e116 * 2.8f) + vec2<f32>((_e119 * 17f), (-(_e122) * 0.18f))));
-    coarse = _e128;
-    let _e130 = q_2;
-    let _e133 = vSeed_1;
-    let _e136 = global.uTime;
-    let _e142 = noiseGradient(((_e130 * 5.7f) + vec2<f32>((_e133 * 31f), (-(_e136) * 0.31f))));
-    fine_1 = _e142;
-    let _e144 = coarse;
-    let _e148 = fine_1;
-    n_1 = ((_e144.x * 0.72f) + (_e148.x * 0.28f));
-    let _e154 = angle;
-    let _e156 = angle;
-    let _e158 = angle;
-    let _e161 = angle;
-    let _e166 = coarse;
-    let _e172 = fine_1;
-    gradient = (mat2x2<f32>(vec2<f32>(cos(_e154), sin(_e156)), vec2<f32>(-(sin(_e158)), cos(_e161))) * (((_e166.yz * 2.8f) * 0.72f) + ((_e172.yz * 5.7f) * 0.28f)));
-    let _e184 = d_1;
-    let _e185 = n_1;
-    puff = (1f - smoothstep(0.43f, 1f, (_e184 + ((_e185 - 0.5f) * 0.43f))));
-    let _e196 = n_1;
-    let _e198 = d_1;
-    body = smoothstep(0.14f, 0.76f, (_e196 + ((1f - _e198) * 0.55f)));
-    let _e205 = original;
-    let _e206 = gradient;
-    let _e207 = n_1;
-    let _e208 = vKeyLight_1;
-    let _e209 = smokeOptics(_e205, _e206, _e207, _e208);
-    optics = _e209;
-    let _e211 = optics;
-    light = _e211.x;
-    let _e214 = global.uColor;
-    let _e215 = light;
-    color = ((_e214 * _e215) * 1.15f);
-    let _e219 = puff;
-    let _e220 = body;
-    let _e222 = optics;
-    alpha = (((_e219 * _e220) * _e222.y) * 1.35f);
-    let _e227 = color;
-    let _e228 = alpha;
-    let _e229 = vAlpha_1;
-    let _e231 = global.uDetail;
-    fxFragColor = vec4<f32>(_e227.x, _e227.y, _e227.z, ((_e228 * _e229) * _e231));
+    let original = ((vUv_1 * 2f) - vec2(1f));
+    let d2 = dot(original, original);
+    if (d2 > 1f) {
+        discard;
+    }
+    let d_1 = sqrt(d2);
+    let angle = ((vSeed_1 * 6.28f) + (global.uTime * 0.18f));
+    let ca = cos(angle);
+    let sa = sin(angle);
+    let q_2 = (mat2x2<f32>(vec2<f32>(ca, -(sa)), vec2<f32>(sa, ca)) * original);
+    let coarse = noiseGradient(((q_2 * 2.8f) + vec2<f32>((vSeed_1 * 17f), (-(global.uTime) * 0.18f))));
+    let fine_1 = noise2_(((q_2 * 5.7f) + vec2<f32>((vSeed_1 * 31f), (-(global.uTime) * 0.31f))));
+    let n_1 = ((coarse.x * 0.72f) + (fine_1 * 0.28f));
+    let puff = (1f - smoothstep(0.43f, 1f, (d_1 + ((n_1 - 0.5f) * 0.43f))));
+    if (puff < 0.002f) {
+        discard;
+    }
+    let gradient = (mat2x2<f32>(vec2<f32>(ca, sa), vec2<f32>(-(sa), ca)) * (coarse.yz * 2.016f));
+    let body = smoothstep(0.14f, 0.76f, (n_1 + ((1f - d_1) * 0.55f)));
+    let optics = smokeOptics(original, gradient, n_1, vKeyLight_1);
+    let color = ((global.uColor * optics.x) * 1.15f);
+    let alpha = (((puff * body) * optics.y) * 1.35f);
+    fxFragColor = vec4<f32>(color.x, color.y, color.z, ((alpha * vAlpha_1) * global.uDetail));
     return;
 }
 

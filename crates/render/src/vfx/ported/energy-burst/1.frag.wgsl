@@ -138,11 +138,9 @@ fn styleHeat(tint_2: vec3<f32>, heat: f32) -> vec3<f32> {
 }
 
 fn hash(p: vec2<f32>) -> f32 {
-    var p_1: vec2<f32>;
-
-    p_1 = p;
-    let _e35 = p_1;
-    return fract((sin(dot(_e35, vec2<f32>(127.1f, 311.7f))) * 43758.547f));
+    var p3: vec3<f32> = fract(vec3<f32>(p.x, p.y, p.x) * 0.1031f);
+    p3 = (p3 + vec3(dot(p3, (p3.yzx + vec3(33.33f)))));
+    return fract(((p3.x + p3.y) * p3.z));
 }
 
 fn noise2_(p_2: vec2<f32>) -> f32 {
@@ -416,118 +414,24 @@ fn flameColor(tint_4: vec3<f32>, heat_3: f32) -> vec3<f32> {
 }
 
 fn main_1() {
-    var q_2: vec2<f32>;
-    var d_1: f32;
-    var alpha: f32;
-    var color: vec3<f32>;
-    var original: vec2<f32>;
-    var angle: f32;
-    var rotation: mat2x2<f32>;
-    var coarse: vec3<f32>;
-    var fine_1: vec3<f32>;
-    var n_1: f32;
-    var gradient: vec2<f32>;
-    var puff: f32;
-    var body: f32;
-    var optics: vec2<f32>;
-    var light_2: f32;
-    var hot: f32;
-
-    let _e33 = vUv_1;
-    q_2 = ((_e33 * 2f) - vec2(1f));
-    let _e40 = q_2;
-    d_1 = length(_e40);
-    let _e43 = d_1;
-    if (_e43 > 1f) {
+    if (vAlpha_1 < 0.002f) {
         discard;
     }
-    let _e46 = d_1;
-    let _e48 = d_1;
-    let _e56 = d_1;
-    alpha = (exp(((-(_e46) * _e48) * 5f)) * (1f - smoothstep(0.65f, 1f, _e56)));
-    let _e61 = global.uColor;
-    let _e65 = d_1;
-    color = mix(_e61, vec3(1f), vec3((pow((1f - _e65), 8f) * 0.35f)));
-    let _e74 = q_2;
-    original = _e74;
-    let _e76 = vSeed_1;
-    let _e79 = global.uTime;
-    angle = ((_e76 * 6.28f) + (_e79 * 0.18f));
-    let _e84 = angle;
-    let _e86 = angle;
-    let _e89 = angle;
-    let _e91 = angle;
-    rotation = mat2x2<f32>(vec2<f32>(cos(_e84), -(sin(_e86))), vec2<f32>(sin(_e89), cos(_e91)));
-    let _e97 = rotation;
-    let _e98 = q_2;
-    q_2 = (_e97 * _e98);
-    let _e100 = q_2;
-    let _e103 = vSeed_1;
-    let _e106 = global.uTime;
-    let _e112 = noiseGradient(((_e100 * 2.8f) + vec2<f32>((_e103 * 17f), (-(_e106) * 0.18f))));
-    coarse = _e112;
-    let _e114 = coarse;
-    fine_1 = _e114;
-    let _e116 = coarse;
-    let _e120 = fine_1;
-    n_1 = ((_e116.x * 0.72f) + (_e120.x * 0.28f));
-    let _e126 = angle;
-    let _e128 = angle;
-    let _e130 = angle;
-    let _e133 = angle;
-    let _e138 = coarse;
-    let _e144 = fine_1;
-    gradient = (mat2x2<f32>(vec2<f32>(cos(_e126), sin(_e128)), vec2<f32>(-(sin(_e130)), cos(_e133))) * (((_e138.yz * 2.8f) * 0.72f) + ((_e144.yz * 5.7f) * 0.28f)));
-    let _e156 = d_1;
-    let _e157 = n_1;
-    puff = (1f - smoothstep(0.43f, 1f, (_e156 + ((_e157 - 0.5f) * 0.43f))));
-    let _e168 = n_1;
-    let _e170 = d_1;
-    body = smoothstep(0.14f, 0.76f, (_e168 + ((1f - _e170) * 0.55f)));
-    let _e177 = original;
-    let _e178 = gradient;
-    let _e179 = n_1;
-    let _e180 = vKeyLight_1;
-    let _e181 = smokeOptics(_e177, _e178, _e179, _e180);
-    optics = _e181;
-    let _e183 = optics;
-    light_2 = _e183.x;
-    let _e186 = global.uColor;
-    let _e187 = light_2;
-    color = ((_e186 * _e187) * 1.15f);
-    let _e191 = puff;
-    let _e192 = body;
-    let _e194 = optics;
-    alpha = (((_e191 * _e192) * _e194.y) * 1.35f);
-    let _e199 = vLight_1;
-    let _e201 = body;
-    hot = (_e199 * (0.4f + (_e201 * 0.6f)));
-    let _e207 = global.uColor;
-    let _e210 = global.uColor;
-    let _e213 = hot;
-    color = mix((_e207 * 0.35f), (_e210 * 1.7f), vec3(_e213));
-    let _e216 = global.uColor;
-    let _e218 = light_2;
-    let _e222 = n_1;
-    let _e226 = styleColor(_e216, ((0.2f + (_e218 * 0.65f)) + (_e222 * 0.18f)));
-    color = _e226;
-    let _e230 = d_1;
-    let _e231 = n_1;
-    let _e241 = n_1;
-    let _e243 = d_1;
-    alpha = (((1f - smoothstep(0.68f, 0.98f, (_e230 + ((_e231 - 0.5f) * 0.35f)))) * smoothstep(0.18f, 0.42f, (_e241 + ((1f - _e243) * 0.35f)))) * 0.82f);
-    let _e252 = d_1;
-    let _e254 = d_1;
-    let _e262 = d_1;
-    alpha = (exp(((-(_e252) * _e254) * 5f)) * (1f - smoothstep(0.7f, 1f, _e262)));
-    let _e266 = global.uColor;
-    let _e268 = body;
-    color = (_e266 * (0.6f + (_e268 * 0.4f)));
-    let _e273 = color;
-    let _e274 = alpha;
-    let _e275 = vAlpha_1;
-    let _e277 = global.uDetail;
-    fxFragColor = vec4<f32>(_e273.x, _e273.y, _e273.z, ((_e274 * _e275) * _e277));
+    let original = ((vUv_1 * 2f) - vec2(1f));
+    let d2 = dot(original, original);
+    if (d2 > 1f) {
+        discard;
+    }
+    let d_1 = sqrt(d2);
+    let angle = ((vSeed_1 * 6.28f) + (global.uTime * 0.18f));
+    let ca = cos(angle);
+    let sa = sin(angle);
+    let q_2 = (mat2x2<f32>(vec2<f32>(ca, -(sa)), vec2<f32>(sa, ca)) * original);
+    let n_1 = noise2_(((q_2 * 2.8f) + vec2<f32>((vSeed_1 * 17f), (-(global.uTime) * 0.18f))));
+    let body = smoothstep(0.14f, 0.76f, (n_1 + ((1f - d_1) * 0.55f)));
+    let alpha = (exp((-(d2) * 5f)) * (1f - smoothstep(0.7f, 1f, d_1)));
+    let color = (global.uColor * (0.6f + (body * 0.4f)));
+    fxFragColor = vec4<f32>(color.x, color.y, color.z, ((alpha * vAlpha_1) * global.uDetail));
     return;
 }
 

@@ -159,12 +159,10 @@ fn stageShape(p: vec3<f32>, s: f32, e: f32, part: f32) -> vec3<f32> {
     return _e171;
 }
 
-fn hash(p_2: vec2<f32>) -> f32 {
-    var p_3: vec2<f32>;
-
-    p_3 = p_2;
-    let _e53 = p_3;
-    return fract((sin(dot(_e53, vec2<f32>(127.1f, 311.7f))) * 43758.547f));
+fn hash(p_h: vec2<f32>) -> f32 {
+    var p3: vec3<f32> = fract(vec3<f32>(p_h.x, p_h.y, p_h.x) * 0.1031f);
+    p3 = (p3 + vec3(dot(p3, (p3.yzx + vec3(33.33f)))));
+    return fract(((p3.x + p3.y) * p3.z));
 }
 
 fn noise2_(p_4: vec2<f32>) -> f32 {

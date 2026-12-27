@@ -3,8 +3,8 @@
   "gif_fps": 20,
   "gif_frames": 96,
   "gpu_method": "throughput",
-  "gpu_ms_median": 0.719,
-  "gpu_ms_p95": 0.981,
+  "gpu_ms_median": 0.262,
+  "gpu_ms_p95": 0.431,
   "id": "meteor-strike",
-  "source_hash": "4ab356af5ed4f805"
+  "source_hash": "5988ddc2d3b2e307"
 }

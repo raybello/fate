@@ -136,12 +136,10 @@ fn styleHeat(tint_2: vec3<f32>, heat: f32) -> vec3<f32> {
     return mix(_e45, mix(_e46, vec3<f32>(1f, 0.88f, 0.51f), vec3(0.62f)), vec3(_e56));
 }
 
-fn hash(p: vec2<f32>) -> f32 {
-    var p_1: vec2<f32>;
-
-    p_1 = p;
-    let _e31 = p_1;
-    return fract((sin(dot(_e31, vec2<f32>(127.1f, 311.7f))) * 43758.547f));
+fn hash(p_h: vec2<f32>) -> f32 {
+    var p3: vec3<f32> = fract(vec3<f32>(p_h.x, p_h.y, p_h.x) * 0.1031f);
+    p3 = (p3 + vec3(dot(p3, (p3.yzx + vec3(33.33f)))));
+    return fract(((p3.x + p3.y) * p3.z));
 }
 
 fn noise2_(p_2: vec2<f32>) -> f32 {
@@ -288,45 +286,15 @@ fn curlFlow(p_8: vec3<f32>, t: f32) -> vec3<f32> {
 }
 
 fn smokeOptics(q: vec2<f32>, densityGradient: vec2<f32>, density: f32, lightDir: vec3<f32>) -> vec2<f32> {
-    var q_1: vec2<f32>;
-    var densityGradient_1: vec2<f32>;
-    var density_1: f32;
-    var lightDir_1: vec3<f32>;
-    var dome: f32;
-    var n: vec3<f32>;
-    var wrap: f32;
-    var thickness: f32;
-    var transmission: f32;
-    var rim: f32;
-
-    q_1 = q;
-    densityGradient_1 = densityGradient;
-    density_1 = density;
-    lightDir_1 = lightDir;
-    let _e39 = q_1;
-    let _e40 = q_1;
-    dome = sqrt(max(0.015f, (1f - dot(_e39, _e40))));
-    let _e46 = q_1;
-    let _e47 = densityGradient_1;
-    let _e50 = (_e46 - (_e47 * 0.13f));
-    let _e51 = dome;
-    n = normalize(vec3<f32>(_e50.x, _e50.y, _e51));
-    let _e57 = n;
-    let _e58 = lightDir_1;
-    wrap = clamp(((dot(_e57, _e58) * 0.7f) + 0.3f), 0f, 1f);
-    let _e68 = dome;
-    let _e70 = density_1;
-    thickness = (_e68 * (0.3f + (_e70 * 1.1f)));
-    let _e76 = thickness;
-    transmission = exp((-(_e76) * 1.7f));
-    let _e83 = dome;
-    let _e87 = wrap;
-    rim = ((pow((1f - _e83), 2f) * _e87) * 0.2f);
-    let _e93 = wrap;
-    let _e99 = transmission;
-    let _e102 = rim;
-    let _e105 = thickness;
-    return vec2<f32>((((0.16f + (_e93 * 0.7f)) * mix(0.55f, 1f, _e99)) + _e102), (1f - exp((-(_e105) * 1.8f))));
+    let dome = sqrt(max(0.015f, (1f - dot(q, q))));
+    let g = (q - (densityGradient * 0.13f));
+    let n = normalize(vec3<f32>(g.x, g.y, dome));
+    let wrap = clamp(((dot(n, lightDir) * 0.7f) + 0.3f), 0f, 1f);
+    let thickness = (dome * (0.3f + (density * 1.1f)));
+    let transmission = exp((-(thickness) * 1.75f));
+    let om = (1f - dome);
+    let rim = (((om * om) * wrap) * 0.2f);
+    return vec2<f32>((((0.16f + (wrap * 0.7f)) * mix(0.55f, 1f, transmission)) + rim), (1f - transmission));
 }
 
 fn flameErosion(uv: vec2<f32>, t_2: f32, seed: f32) -> vec3<f32> {
@@ -450,239 +418,76 @@ fn main_1() {
     var local_1: f32;
     var local_2: f32;
 
-    let _e29 = vVolume_1;
-    if (_e29 > 0.5f) {
-        {
-            let _e32 = vUv_1;
-            q_2 = ((_e32 * 2f) - vec2(1f));
-            let _e39 = global.uTime;
-            let _e43 = vSeed_1;
-            spin = ((-(_e39) * 0.8f) + (_e43 * 0.7f));
-            let _e48 = spin;
-            let _e50 = spin;
-            let _e53 = spin;
-            let _e55 = spin;
-            let _e60 = q_2;
-            q_2 = (mat2x2<f32>(vec2<f32>(cos(_e48), -(sin(_e50))), vec2<f32>(sin(_e53), cos(_e55))) * _e60);
-            let _e62 = q_2;
-            let _e65 = vSeed_1;
-            let _e68 = global.uTime;
-            let _e74 = noiseGradient(((_e62 * 2.4f) + vec2<f32>((_e65 * 9f), (-(_e68) * 0.45f))));
-            n_1 = _e74;
-            let _e76 = q_2;
-            let _e78 = n_1;
-            d_1 = (length(_e76) + ((_e78.x - 0.5f) * 0.35f));
-            let _e92 = q_2;
-            let _e93 = n_1;
-            let _e97 = n_1;
-            let _e99 = key;
-            let _e100 = smokeOptics(_e92, (_e93.yz * 2.4f), _e97.x, _e99);
-            optics = _e100;
-            let _e105 = d_1;
-            let _e110 = n_1;
-            let _e113 = d_1;
-            let _e120 = vFade_1;
-            a_1 = (((1f - smoothstep(0.73f, 0.98f, _e105)) * smoothstep(0.02f, 0.18f, (_e110.x + ((1f - _e113) * 0.3f)))) * _e120);
-            let _e123 = global.uColor;
-            let _e127 = optics;
-            let _e132 = n_1;
-            let _e137 = styleColor((_e123 * 0.8f), ((0.2f + (_e127.x * 0.44f)) + (_e132.x * 0.1f)));
-            c_4 = _e137;
-            let _e139 = a_1;
-            if false {
-                local = 0.46f;
-            } else {
-                local = 0.42f;
-            }
-            let _e146 = local;
-            a_1 = (_e139 * _e146);
-            let _e148 = a_1;
-            if (_e148 < 0.004f) {
-                discard;
-            }
-            let _e151 = c_4;
-            let _e152 = a_1;
-            fxFragColor = vec4<f32>(_e151.x, _e151.y, _e151.z, _e152);
-            return;
+    if (vVolume_1 > 0.5f) {
+        if (vFade_1 < 0.004f) {
+            discard;
         }
-    }
-    let _e157 = vUv_1;
-    s = _e157.x;
-    let _e160 = vUv_1;
-    w = _e160.y;
-    let _e163 = s;
-    let _e164 = w;
-    let _e168 = w;
-    let _e169 = s;
-    skew = vec2<f32>((_e163 + (_e164 * 0.28f)), (_e168 + (_e169 * 0.16f)));
-    let _e175 = skew;
-    let _e180 = global.uTime;
-    let _e184 = vSeed_1;
-    let _e189 = noise2_(((_e175 * vec2<f32>(8f, 3f)) + vec2<f32>((-(_e180) * 0.55f), (_e184 * 2.3f))));
-    warp_1 = _e189;
-    let _e191 = vSeed_1;
-    family = _e191;
-    let _e193 = s;
-    let _e196 = global.uTime;
-    let _e200 = w;
-    let _e203 = family;
-    let _e207 = warp_1;
-    let _e212 = noise2_(vec2<f32>(((_e193 * 7f) - (_e196 * 0.95f)), (((_e200 * 2.1f) + (_e203 * 3.7f)) + (_e207 * 0.6f))));
-    n_2 = _e212;
-    let _e214 = s;
-    let _e217 = global.uTime;
-    let _e221 = w;
-    let _e224 = vSeed_1;
-    let _e227 = noise2_(vec2<f32>(((_e214 * 10f) - (_e217 * 2f)), ((_e221 * 31f) + _e224)));
-    fiber = _e227;
-    let _e229 = w;
-    rim_1 = abs(((_e229 * 2f) - 1f));
-    let _e238 = n_2;
-    let _e243 = n_2;
-    let _e247 = rim_1;
-    silhouette = (1f - smoothstep((0.56f + (_e238 * 0.3f)), (0.72f + (_e243 * 0.28f)), _e247));
-    let _e253 = n_2;
-    let _e254 = w;
-    let _e257 = s;
-    split = smoothstep(0.2f, 0.46f, (_e253 + (sin(((_e254 * 29f) + (_e257 * 7f))) * 0.09f)));
-    let _e269 = n_2;
-    split = smoothstep(0.18f, 0.36f, _e269);
-    let _e273 = n_2;
-    split = smoothstep(0.28f, 0.47f, _e273);
-    let _e277 = s;
-    let _e282 = s;
-    tip = (smoothstep(0f, 0.04f, _e277) * (1f - smoothstep(0.8f, 1f, _e282)));
-    let _e287 = global.uRetire;
-    let _e292 = global.uRetire;
-    let _e297 = n_2;
-    let _e301 = s;
-    departure = smoothstep(((_e287 * 0.85f) - 0.15f), ((_e292 * 0.85f) + 0.08f), ((_e297 * 0.55f) + ((1f - _e301) * 0.45f)));
-    let _e308 = silhouette;
-    let _e309 = split;
-    let _e311 = tip;
-    let _e313 = vFade_1;
-    let _e315 = departure;
-    alpha = ((((_e308 * _e309) * _e311) * _e313) * _e315);
-    let _e318 = s;
-    let _e321 = w;
-    let _e324 = global.uTime;
-    let _e328 = vSeed_1;
-    let _e331 = noise2_(vec2<f32>((_e318 * 21f), (((_e321 * 34f) - (_e324 * 2f)) + _e328)));
-    grain = _e331;
-    let _e333 = alpha;
-    let _e337 = grain;
-    let _e341 = global.uRetire;
-    alpha = (_e333 * mix(1f, smoothstep(0.18f, 0.4f, _e337), smoothstep(0.1f, 0.55f, _e341)));
-    let _e345 = alpha;
-    let _e346 = global.uRetire;
-    let _e351 = global.uRetire;
-    let _e356 = n_2;
-    alpha = (_e345 * smoothstep(((_e346 * 0.55f) - 0.08f), ((_e351 * 0.55f) + 0.12f), _e356));
-    let _e359 = w;
-    let _e362 = n_2;
-    crest = exp(-(pow((((_e359 - 0.68f) - ((_e362 - 0.5f) * 0.32f)) * 18f), 2f)));
-    let _e376 = w;
-    let _e379 = n_2;
-    let _e383 = s;
-    streak = pow(max(0f, sin((((_e376 * 48f) + (_e379 * 6f)) + (_e383 * 3f)))), 16f);
-    let _e394 = vLight_1;
-    lum = (0.25f + (_e394 * 0.75f));
-    let _e399 = global.uColor;
-    let _e401 = lum;
-    let _e405 = fiber;
-    c_5 = (_e399 * ((0.09f + (_e401 * 0.4f)) + (_e405 * 0.13f)));
-    let _e410 = alpha;
-    alpha = (_e410 * 0.85f);
-    let _e413 = global.uColor;
-    let _e415 = vLight_1;
-    let _e419 = n_2;
-    let _e423 = crest;
-    let _e427 = styleColor(_e413, (((0.15f + (_e415 * 0.6f)) + (_e419 * 0.18f)) + (_e423 * 0.16f)));
-    c_5 = _e427;
-    let _e428 = global.uColor;
-    let _e432 = vLight_1;
-    let _e436 = n_2;
-    let _e440 = crest;
-    let _e444 = styleColor((_e428 * 0.82f), (((0.2f + (_e432 * 0.37f)) + (_e436 * 0.12f)) + (_e440 * 0.08f)));
-    c_5 = _e444;
-    let _e445 = global.uGlow;
-    if (_e445 > 0.5f) {
-        {
-            let _e448 = alpha;
-            let _e449 = crest;
-            let _e451 = lum;
-            let _e456 = streak;
-            alpha = (_e448 * ((_e449 * (0.25f + (_e451 * 0.75f))) + (_e456 * 0.1f)));
-            let _e462 = gl_FrontFacing_1;
-            if !(_e462) {
-                let _e464 = alpha;
-                alpha = (_e464 * 0.3f);
-            }
-            let _e467 = alpha;
-            alpha = (_e467 * 0.12f);
-            let _e470 = global.uColor;
-            let _e477 = crest;
-            c_5 = ((_e470 * 1.7f) + (vec3<f32>(0.3f, 0.19f, 0.07f) * _e477));
-            let _e480 = alpha;
-            let _e481 = global.uDetail;
-            alpha = (_e480 * (_e481 * 0.8f));
+        let orig = ((vUv_1 * 2f) - vec2(1f));
+        let r2 = dot(orig, orig);
+        if (r2 > 1.35f) {
+            discard;
         }
-    }
-    let _e485 = global.uGlow;
-    if (_e485 > 0.5f) {
-        {
-            let _e488 = global.uColor;
-            let _e490 = styleColor(_e488, 0.82f);
-            c_5 = _e490;
-            let _e491 = alpha;
-            alpha = (_e491 * 0.28f);
+        spin = ((-(global.uTime) * 0.8f) + (vSeed_1 * 0.7f));
+        let ca = cos(spin);
+        let sa = sin(spin);
+        q_2 = (mat2x2<f32>(vec2<f32>(ca, -(sa)), vec2<f32>(sa, ca)) * orig);
+        n_1 = noiseGradient(((q_2 * 2.4f) + vec2<f32>((vSeed_1 * 9f), (-(global.uTime) * 0.45f))));
+        d_1 = (sqrt(r2) + ((n_1.x - 0.5f) * 0.35f));
+        if (d_1 >= 0.98f) {
+            discard;
         }
+        a_1 = ((((1f - smoothstep(0.73f, 0.98f, d_1)) * smoothstep(0.02f, 0.18f, (n_1.x + ((1f - d_1) * 0.3f)))) * vFade_1) * 0.42f);
+        if (a_1 < 0.004f) {
+            discard;
+        }
+        optics = smokeOptics(q_2, (n_1.yz * 2.4f), n_1.x, key);
+        c_4 = styleColor((global.uColor * 0.8f), ((0.2f + (optics.x * 0.44f)) + (n_1.x * 0.1f)));
+        fxFragColor = vec4<f32>(c_4.x, c_4.y, c_4.z, a_1);
+        return;
     }
-    let _e495 = n_2;
-    let _e499 = rim_1;
-    contour = ((0.65f + (_e495 * 0.28f)) - _e499);
-    let _e502 = contour;
-    let _e503 = s;
-    let _e507 = s;
-    contour = min(_e502, min((_e503 * 5f), ((1f - _e507) * 2f)));
-    let _e513 = contour;
-    let _e514 = fwidth(_e513);
-    pixel = max(_e514, 0.002f);
-    let _e519 = pixel;
-    let _e522 = pixel;
-    let _e525 = contour;
-    ink = (1f - smoothstep((_e519 * 0.5f), (_e522 * 1.9f), _e525));
-    let _e529 = pixel;
-    let _e531 = pixel;
-    let _e532 = contour;
-    edgeCoverage = smoothstep(-(_e529), _e531, _e532);
-    let _e535 = alpha;
-    let _e536 = edgeCoverage;
-    alpha = (_e535 * _e536);
-    let _e542 = global.uColor;
-    inkColor = mix(vec3<f32>(0.012f, 0.016f, 0.022f), (_e542 * 0.055f), vec3(0.65f));
-    let _e549 = c_5;
-    let _e550 = inkColor;
-    let _e551 = ink;
-    if false {
-        local_1 = 0.55f;
-    } else {
-        local_1 = 0.25f;
+    s = vUv_1.x;
+    w = vUv_1.y;
+    rim_1 = abs(((w * 2f) - 1f));
+    if ((vFade_1 < 0.002f) || (rim_1 > 0.995f)) {
+        discard;
     }
-    let _e558 = local_1;
-    let _e561 = global.uRetire;
-    c_5 = mix(_e549, _e550, vec3(((_e551 * _e558) * (1f - (_e561 * 0.7f)))));
-    let _e568 = alpha;
-    if false {
-        local_2 = 0.9f;
-    } else {
-        local_2 = 0.62f;
+    skew = vec2<f32>((s + (w * 0.28f)), (w + (s * 0.16f)));
+    warp_1 = noise2_(((skew * vec2<f32>(8f, 3f)) + vec2<f32>((-(global.uTime) * 0.55f), (vSeed_1 * 2.3f))));
+    n_2 = noise2_(vec2<f32>(((s * 7f) - (global.uTime * 0.95f)), (((w * 2.1f) + (vSeed_1 * 3.7f)) + (warp_1 * 0.6f))));
+    silhouette = (1f - smoothstep((0.56f + (n_2 * 0.3f)), (0.72f + (n_2 * 0.28f)), rim_1));
+    split = smoothstep(0.28f, 0.47f, n_2);
+    tip = (smoothstep(0f, 0.04f, s) * (1f - smoothstep(0.8f, 1f, s)));
+    departure = smoothstep(((global.uRetire * 0.85f) - 0.15f), ((global.uRetire * 0.85f) + 0.08f), ((n_2 * 0.55f) + ((1f - s) * 0.45f)));
+    alpha = (((((silhouette * split) * tip) * vFade_1) * departure) * 0.85f);
+    if (alpha < 0.002f) {
+        discard;
     }
-    let _e575 = local_2;
-    alpha = (_e568 * _e575);
-    let _e577 = c_5;
-    let _e578 = alpha;
-    fxFragColor = vec4<f32>(_e577.x, _e577.y, _e577.z, _e578);
+    if (global.uRetire > 0.05f) {
+        grain = noise2_(vec2<f32>((s * 21f), (((w * 34f) - (global.uTime * 2f)) + vSeed_1)));
+        alpha = (alpha * mix(1f, smoothstep(0.18f, 0.4f, grain), smoothstep(0.1f, 0.55f, global.uRetire)));
+    }
+    alpha = (alpha * smoothstep(((global.uRetire * 0.55f) - 0.08f), ((global.uRetire * 0.55f) + 0.12f), n_2));
+    let dc = (((w - 0.68f) - ((n_2 - 0.5f) * 0.32f)) * 18f);
+    crest = exp((-(dc) * dc));
+    c_5 = styleColor((global.uColor * 0.82f), (((0.2f + (vLight_1 * 0.37f)) + (n_2 * 0.12f)) + (crest * 0.08f)));
+    if (global.uGlow > 0.5f) {
+        lum = (0.25f + (vLight_1 * 0.75f));
+        streak = pow(max(0f, sin((((w * 48f) + (n_2 * 6f)) + (s * 3f)))), 16f);
+        alpha = (alpha * ((crest * (0.25f + (lum * 0.75f))) + (streak * 0.1f)));
+        if !(gl_FrontFacing_1) {
+            alpha = (alpha * 0.3f);
+        }
+        alpha = (((alpha * 0.12f) * (global.uDetail * 0.8f)) * 0.28f);
+        c_5 = styleColor(global.uColor, 0.82f);
+    }
+    contour = min(((0.65f + (n_2 * 0.28f)) - rim_1), min((s * 5f), ((1f - s) * 2f)));
+    pixel = max(fwidth(contour), 0.002f);
+    ink = (1f - smoothstep((pixel * 0.5f), (pixel * 1.9f), contour));
+    edgeCoverage = smoothstep(-(pixel), pixel, contour);
+    alpha = ((alpha * edgeCoverage) * 0.62f);
+    inkColor = mix(vec3<f32>(0.012f, 0.016f, 0.022f), (global.uColor * 0.055f), vec3(0.65f));
+    c_5 = mix(c_5, inkColor, vec3(((ink * 0.25f) * (1f - (global.uRetire * 0.7f)))));
+    fxFragColor = vec4<f32>(c_5.x, c_5.y, c_5.z, alpha);
     return;
 }
 

@@ -456,42 +456,18 @@ fn flameColor(tint_4: vec3<f32>, heat_3: f32) -> vec3<f32> {
 }
 
 fn steadyMain() {
-    var q_2: vec2<f32>;
-    var d_1: f32;
-    var alpha: f32;
-    var color: vec3<f32>;
-
-    let _e49 = vUv_1;
-    q_2 = ((_e49 * 2f) - vec2(1f));
-    let _e56 = q_2;
-    d_1 = length(_e56);
-    let _e59 = d_1;
-    if (_e59 > 1f) {
+    if (vAlpha_1 < 0.002f) {
         discard;
     }
-    let _e62 = d_1;
-    let _e64 = d_1;
-    let _e72 = d_1;
-    alpha = (exp(((-(_e62) * _e64) * 5f)) * (1f - smoothstep(0.65f, 1f, _e72)));
-    let _e77 = global.uColor;
-    let _e81 = d_1;
-    color = mix(_e77, vec3(1f), vec3((pow((1f - _e81), 8f) * 0.35f)));
-    let _e93 = q_2;
-    let _e96 = q_2;
-    alpha = (1f - smoothstep(0.7f, 1f, (abs(_e93.x) + abs(_e96.y))));
-    let _e102 = color;
-    let _e104 = q_2;
-    color = (_e102 * (0.7f + (step(_e104.x, 0f) * 0.5f)));
-    let _e112 = global.uColor;
-    let _e115 = d_1;
-    let _e120 = vLight_1;
-    let _e124 = styleColor(_e112, ((0.28f + ((1f - _e115) * 0.5f)) + (_e120 * 0.1f)));
-    color = _e124;
-    let _e125 = color;
-    let _e126 = alpha;
-    let _e127 = vAlpha_1;
-    let _e129 = global.uDetail;
-    fxFragColor = vec4<f32>(_e125.x, _e125.y, _e125.z, ((_e126 * _e127) * _e129));
+    let q_2 = ((vUv_1 * 2f) - vec2(1f));
+    let manhattan = (abs(q_2.x) + abs(q_2.y));
+    if (manhattan >= 1f) {
+        discard;
+    }
+    let d_1 = length(q_2);
+    let alpha = (1f - smoothstep(0.7f, 1f, manhattan));
+    let color = styleColor(global.uColor, ((0.28f + ((1f - d_1) * 0.5f)) + (vLight_1 * 0.1f)));
+    fxFragColor = vec4<f32>(color.x, color.y, color.z, ((alpha * vAlpha_1) * global.uDetail));
     return;
 }
 

@@ -1021,12 +1021,12 @@ fn main_1() {
             stepDir = (_e387 / _e388);
             loop {
                 let _e393 = i;
-                if !((_e393 <= 16i)) {
+                if !((_e393 <= 8i)) {
                     break;
                 }
                 {
                     let _e400 = i;
-                    t_4 = (f32(_e400) / 16f);
+                    t_4 = (f32(_e400) / 8f);
                     let _e405 = t_4;
                     let _e406 = fine_3;
                     let _e407 = brushTaper(_e405, _e406);

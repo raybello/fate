@@ -128,30 +128,19 @@ fn styleHeat(tint_2: vec3<f32>, heat: f32) -> vec3<f32> {
 }
 
 fn main_1() {
-    var q: vec2<f32>;
-    var core: f32;
-    var halo: f32;
-    var tip: f32;
-
-    let _e17 = vUv_1;
-    q = ((_e17 * 2f) - vec2(1f));
-    let _e24 = q;
-    let _e27 = q;
-    core = exp(((-(_e24.y) * _e27.y) * 90f));
-    let _e34 = q;
-    let _e37 = q;
-    halo = exp(((-(_e34.y) * _e37.y) * 8f));
-    let _e47 = q;
-    tip = (1f - smoothstep(0.2f, 1f, abs(_e47.x)));
-    let _e53 = global.uColor;
-    let _e56 = core;
-    let _e60 = ((_e53 * 1.3f) + vec3((_e56 * 1.8f)));
-    let _e61 = core;
-    let _e62 = halo;
-    let _e66 = tip;
-    let _e68 = vFade_1;
-    let _e70 = global.uDetail;
-    fxFragColor = vec4<f32>(_e60.x, _e60.y, _e60.z, ((((_e61 + (_e62 * 0.25f)) * _e66) * _e68) * _e70));
+    if (vFade_1 <= 0.002f) {
+        discard;
+    }
+    let q = ((vUv_1 * 2f) - vec2(1f));
+    if (abs(q.y) > 0.85f) {
+        discard;
+    }
+    let qy2 = (q.y * q.y);
+    let core = exp((-(qy2) * 90f));
+    let halo = exp((-(qy2) * 8f));
+    let tip = (1f - smoothstep(0.2f, 1f, abs(q.x)));
+    let col = ((global.uColor * 1.3f) + vec3((core * 1.8f)));
+    fxFragColor = vec4<f32>(col.x, col.y, col.z, ((((core + (halo * 0.25f)) * tip) * vFade_1) * global.uDetail));
     return;
 }
 

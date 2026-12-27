@@ -12,12 +12,13 @@
 // - fxaa: FXAA after tone mapping.
 // - msaa: 1 or 4 samples. WebGL2 always gets 1.
 // - part_lod_distance: metres beyond which a vehicle draws as one merged mesh.
+// - vfx_density: multiplier on ported VFX instanced particle counts (0.1 to 1.0).
 (
     version: 1,
     presets: [
-        (id: Low,    shadow_size: 1024, cascades: 1, shadow_distance: 60.0,  terrain_texture: 256, particles: 2048,  decals: 16, bloom: false, fxaa: false, msaa: 1, part_lod_distance: 40.0),
-        (id: Medium, shadow_size: 2048, cascades: 3, shadow_distance: 150.0, terrain_texture: 512, particles: 8192,  decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 60.0),
-        (id: High,   shadow_size: 2048, cascades: 4, shadow_distance: 220.0, terrain_texture: 512, particles: 16384, decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 90.0),
+        (id: Low,    shadow_size: 1024, cascades: 1, shadow_distance: 60.0,  terrain_texture: 256, particles: 2048,  decals: 16, bloom: false, fxaa: false, msaa: 1, part_lod_distance: 40.0, vfx_density: 0.4),
+        (id: Medium, shadow_size: 2048, cascades: 3, shadow_distance: 150.0, terrain_texture: 512, particles: 8192,  decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 60.0, vfx_density: 0.65),
+        (id: High,   shadow_size: 2048, cascades: 4, shadow_distance: 220.0, terrain_texture: 512, particles: 16384, decals: 64, bloom: true,  fxaa: true,  msaa: 4, part_lod_distance: 90.0, vfx_density: 1.0),
     ],
     // Practical split scheme: 0 is uniform, 1 is logarithmic.
     cascade_lambda: 0.8,
