@@ -43,6 +43,17 @@ pub mod vfx_view;
 #[derive(Component)]
 struct Visual(Vec<(MeshId, MaterialId, Mat4)>);
 
+/// Where the VFX prewarm is (FATE-37).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum VfxWarm {
+    /// The first frame has not been drawn.
+    FirstFrame,
+    /// Building, a slice per frame.
+    Warming,
+    /// Everything the event table can start is built.
+    Done,
+}
+
 /// A part drawn by its vehicle's [`VehicleGroup`], not by its own [`Visual`].
 #[derive(Component)]
 struct GroupMember;
@@ -281,6 +292,14 @@ pub struct Demo {
     pub vfx_view: Option<vfx_view::VfxView>,
     /// Effects from game `VfxEvent`s.
     pub vfx: fate_render::vfx::VfxManager,
+    /// Building the scene's effects ahead of their first use (FATE-37).
+    vfx_warm: VfxWarm,
+    /// The baked meteor textures handed to the renderer (or failed).
+    vfx_textures_given: Vec<fate_render::vfx::meteor::MeteorTexture>,
+    /// For reports: when the VFX prewarm finished ([`clock_ms`]).
+    pub vfx_warm_done_ms: Option<f64>,
+    /// For reports: the VFX prewarm's longest frame, ms.
+    pub vfx_warm_max_ms: f64,
     /// Draw the text overlay (off for captures).
     pub show_overlay: bool,
     /// Where the inventory is saved, in scenes that have one (FATE-34).
@@ -461,6 +480,10 @@ impl Demo {
                 turntable: None,
                 dents: true,
                 model_waiting: Default::default(),
+                vfx_warm: VfxWarm::FirstFrame,
+                vfx_textures_given: Vec::new(),
+                vfx_warm_done_ms: None,
+                vfx_warm_max_ms: 0.0,
                 chase_collision: true,
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
@@ -505,6 +528,10 @@ impl Demo {
                 turntable: None,
                 dents: true,
                 model_waiting: Default::default(),
+                vfx_warm: VfxWarm::FirstFrame,
+                vfx_textures_given: Vec::new(),
+                vfx_warm_done_ms: None,
+                vfx_warm_max_ms: 0.0,
                 chase_collision: true,
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
@@ -719,6 +746,10 @@ impl Demo {
             turntable: None,
             dents: true,
             model_waiting: Default::default(),
+            vfx_warm: VfxWarm::FirstFrame,
+            vfx_textures_given: Vec::new(),
+            vfx_warm_done_ms: None,
+            vfx_warm_max_ms: 0.0,
             chase_collision: true,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
@@ -802,6 +833,10 @@ impl Demo {
             turntable: None,
             dents: true,
             model_waiting: Default::default(),
+            vfx_warm: VfxWarm::FirstFrame,
+            vfx_textures_given: Vec::new(),
+            vfx_warm_done_ms: None,
+            vfx_warm_max_ms: 0.0,
             chase_collision: true,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
@@ -1894,6 +1929,47 @@ impl Demo {
             r.queue_vfx(&mut f, &v.manager);
         } else {
             r.queue_vfx(&mut f, &self.vfx);
+            // Nothing on the first frame, so the first picture is not held
+            // up; then the event table's effects are loaded and built a slice
+            // at a time (FATE-37 playtest: the first meteor-strike took
+            // 1.08 s of one frame on the web).
+            self.vfx_warm = match self.vfx_warm {
+                VfxWarm::FirstFrame => {
+                    self.vfx.preload_events();
+                    VfxWarm::Warming
+                }
+                VfxWarm::Warming => {
+                    // The meteor-strike's baked textures stream in like the
+                    // vehicle models; hand each over once it is here.
+                    for kind in fate_render::vfx::meteor::MeteorTexture::ALL {
+                        if self.vfx_textures_given.contains(&kind) {
+                            continue;
+                        }
+                        match assets::file(kind.asset_path()) {
+                            assets::Fetch::Ready(bytes) => {
+                                r.provide_vfx_texture(kind, bytes.to_vec());
+                                self.vfx_textures_given.push(kind);
+                            }
+                            assets::Fetch::Failed => self.vfx_textures_given.push(kind),
+                            assets::Fetch::Pending => {}
+                        }
+                    }
+                    let budget = f64::from(fate_render::GraphicsTable::builtin().vfx_prewarm_ms);
+                    let t0 = clock_ms();
+                    // Pipelines too only in the browser, where they compile off
+                    // the main thread.
+                    let done =
+                        r.prewarm_vfx(&self.vfx, clock_ms, budget, cfg!(target_arch = "wasm32"));
+                    self.vfx_warm_max_ms = self.vfx_warm_max_ms.max(clock_ms() - t0);
+                    if done {
+                        self.vfx_warm_done_ms = Some(clock_ms());
+                        VfxWarm::Done
+                    } else {
+                        VfxWarm::Warming
+                    }
+                }
+                VfxWarm::Done => VfxWarm::Done,
+            };
         }
         if let Some(g) = &self.game_terrain {
             g.draw(&mut f, &self.app);

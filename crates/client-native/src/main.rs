@@ -160,6 +160,10 @@ struct Args {
     /// then exit (playtest finding 12).
     #[arg(long, value_name = "DIR")]
     camera_capture: Option<PathBuf>,
+    /// Run Mission 1 headless for 3,000 fixed-step frames and write each
+    /// frame's main-thread time into this folder, then exit (FATE-37).
+    #[arg(long, value_name = "DIR")]
+    frame_capture: Option<PathBuf>,
     /// Output folder for `--vfx-capture`.
     #[arg(long, default_value = "docs/assets/vfx")]
     out: PathBuf,
@@ -969,6 +973,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.garage_capture {
         return garage_capture::run(dir);
+    }
+    if let Some(dir) = &args.frame_capture {
+        return dent_capture::frames(dir);
     }
     if let Some(dir) = &args.camera_capture {
         return dent_capture::camera(dir);

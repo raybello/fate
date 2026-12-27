@@ -770,6 +770,24 @@ impl VfxManager {
         Some(self.effects.len() - 1)
     }
 
+    /// Loads (parses) every effect the event table can start, so the
+    /// renderer can build them ahead of their first use
+    /// ([`crate::Renderer::prewarm_vfx`], FATE-37). Effects not on the ported
+    /// path are skipped.
+    pub fn preload_events(&mut self) {
+        let ids: Vec<String> = self
+            .events
+            .events
+            .iter()
+            .flat_map(|r| r.effects.iter().cloned())
+            .collect();
+        for id in ids {
+            if let Some(p) = preset(&id) {
+                self.ported_index(&p.source.id);
+            }
+        }
+    }
+
     /// Starts preset `id` with its group at `transform`, size multiplied by
     /// `size`. Returns `None` for unknown ids or effects not on the ported
     /// path (meteor-strike, impact-frame).

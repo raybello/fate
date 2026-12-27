@@ -120,6 +120,10 @@ pub struct GraphicsTable {
     pub loading_primer: [f32; 3],
     /// How long that fade takes, s.
     pub model_fade_s: f32,
+    /// Main-thread time per frame the VFX prewarm may take, ms (FATE-37):
+    /// after the first frame, the scene's effects are built ahead of their
+    /// first use within this budget.
+    pub vfx_prewarm_ms: f32,
 }
 
 /// `data/graphics.ron`, compiled in.

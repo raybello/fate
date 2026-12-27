@@ -1182,6 +1182,54 @@ impl Canvas {
     }
 }
 
+/// The meteor-strike's generated textures. They take over a second of CPU
+/// to paint (more in wasm), so the clients load them baked as PNGs from
+/// `assets/vfx/` (FATE-37 VFX prewarm); [`rune_texture`] and
+/// [`crater_texture`] stay the source of truth, and a test checks the files
+/// match them.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum MeteorTexture {
+    /// The rune circle (`uMap`), sRGB colour.
+    Rune,
+    /// The crater data texture (`uCraterMap`), linear data.
+    Crater,
+}
+
+impl MeteorTexture {
+    /// Both.
+    pub const ALL: [Self; 2] = [Self::Rune, Self::Crater];
+
+    /// The texture behind a library uniform name, if it is one of these.
+    pub fn for_uniform(name: &str) -> Option<Self> {
+        match name {
+            "uMap" => Some(Self::Rune),
+            "uCraterMap" => Some(Self::Crater),
+            _ => None,
+        }
+    }
+
+    /// The baked PNG's repo path.
+    pub fn asset_path(self) -> &'static str {
+        match self {
+            Self::Rune => "assets/vfx/meteor-rune.png",
+            Self::Crater => "assets/vfx/meteor-crater.png",
+        }
+    }
+
+    /// Whether the texture holds sRGB colour (else linear data).
+    pub fn srgb(self) -> bool {
+        self == Self::Rune
+    }
+
+    /// Paints it (slow: the baked PNG is the fast path).
+    pub fn generate(self) -> TextureData {
+        match self {
+            Self::Rune => rune_texture(1024),
+            Self::Crater => crater_texture(1024),
+        }
+    }
+}
+
 fn rgba(r: f32, g: f32, b: f32, a: f32) -> [f32; 4] {
     [r / 255.0, g / 255.0, b / 255.0, a]
 }
@@ -1536,6 +1584,51 @@ mod tests {
             .unwrap()
             .1;
         assert_eq!(recolor(smoke, shift), smoke);
+    }
+
+    /// The baked PNGs in `assets/vfx/` are exactly what the generators
+    /// paint. `FATE_BLESS=1` rewrites them.
+    #[test]
+    fn baked_textures_match_the_generator() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        for kind in MeteorTexture::ALL {
+            let t = kind.generate();
+            let path = root.join(kind.asset_path());
+            if std::env::var_os("FATE_BLESS").is_some() {
+                let mut out = Vec::new();
+                {
+                    let mut enc = png::Encoder::new(&mut out, t.width, t.height);
+                    enc.set_color(png::ColorType::Rgba);
+                    enc.set_depth(png::BitDepth::Eight);
+                    enc.set_compression(png::Compression::High);
+                    enc.write_header()
+                        .and_then(|mut w| w.write_image_data(&t.rgba))
+                        .expect("encode");
+                }
+                std::fs::write(&path, out).expect("write the baked PNG");
+                continue;
+            }
+            let bytes = std::fs::read(&path).expect("baked PNG (FATE_BLESS=1 writes it)");
+            let mut r = png::Decoder::new(std::io::Cursor::new(bytes))
+                .read_info()
+                .expect("png");
+            let mut buf = vec![0; r.output_buffer_size().expect("size")];
+            let info = r.next_frame(&mut buf).expect("frame");
+            assert_eq!((info.width, info.height), (t.width, t.height), "{kind:?}");
+            // Trigonometry can differ in the last bit between platforms, so
+            // compare with a tolerance far below any real change.
+            let (mut sum, mut max) = (0u64, 0u8);
+            for (a, b) in buf[..info.buffer_size()].iter().zip(&t.rgba) {
+                let d = a.abs_diff(*b);
+                sum += u64::from(d);
+                max = max.max(d);
+            }
+            let mean = sum as f64 / t.rgba.len() as f64;
+            assert!(
+                mean < 0.05 && max <= 8,
+                "{kind:?}: mean {mean:.4}, max {max}; rerun with FATE_BLESS=1"
+            );
+        }
     }
 
     #[test]
