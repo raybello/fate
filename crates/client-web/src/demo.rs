@@ -160,6 +160,10 @@ impl Default for Turntable {
 const TURNTABLE_IDLE_S: f32 = 2.0;
 const TURNTABLE_RAD_S: f32 = 0.3;
 
+/// The model the HUD damage silhouette's regions mask is rendered from
+/// (`tools/blender/topdown_pickup.py`).
+const SILHOUETTE_GLB: &str = "assets/vehicles/pickup/pickup.glb";
+
 /// A running demo scene.
 pub struct Demo {
     /// The ECS app stepping the scenario.
@@ -629,7 +633,17 @@ impl Demo {
     /// Connects the platform's audio output (FATE-39): game events and the
     /// vehicles' engines, tyres and wind go to `mixer` every frame.
     pub fn attach_audio(&mut self, mixer: std::sync::Arc<std::sync::Mutex<fate_audio::Mixer>>) {
-        fate_game::sound::install(&mut self.app);
+        // The game's sound events come from physics contacts: scenes without
+        // physics (render.showcase, the VFX scenes) only get the mixer, or
+        // the sound system would panic on the missing resource.
+        if self
+            .app
+            .world
+            .get_resource::<fate_game::physics::Physics>()
+            .is_some()
+        {
+            fate_game::sound::install(&mut self.app);
+        }
         self.audio = Some(mixer);
     }
 
@@ -835,26 +849,6 @@ impl Demo {
                     charge: 1.0,
                 },
             ],
-            weapons: [
-                WeaponSlot {
-                    icon: "weapon.mg_light".into(),
-                    name: "Light mount".into(),
-                    rarity: "Common".into(),
-                    ..Default::default()
-                },
-                WeaponSlot {
-                    icon: "weapon.autocannon".into(),
-                    name: "Medium mount".into(),
-                    rarity: "Common".into(),
-                    ..Default::default()
-                },
-                WeaponSlot {
-                    icon: "weapon.rocket_pod".into(),
-                    name: "Heavy mount".into(),
-                    rarity: "Common".into(),
-                    ..Default::default()
-                },
-            ],
             objective: Some(("First Host".into(), "Drive to the gas station".into())),
             ..Default::default()
         };
@@ -866,6 +860,21 @@ impl Demo {
         }
         h.speed_kmh = self.forward_speed() * 3.6;
         if let Some(v) = self.vehicle() {
+            // Weapons belong to the vehicle: one slot per weapon mount it
+            // has, labelled by the mount. No weapon parts exist yet, so the
+            // mounts show empty.
+            h.weapons = v
+                .assembly
+                .parts
+                .iter()
+                .filter(|p| p.attached && p.kind == fate_sim::vehicle::PartKind::WeaponMount)
+                .filter_map(|p| {
+                    Some(WeaponSlot {
+                        mount: fate_ui::hud::mount_label(p.anchor.as_deref()?, &p.part_id),
+                        ..Default::default()
+                    })
+                })
+                .collect();
             let tel = &v.drive_telemetry;
             h.rpm = tel.rpm;
             h.gear = tel.gear;
@@ -887,12 +896,15 @@ impl Demo {
                 sum += hp.current.max(0.0);
                 max += hp.max;
                 let frac = (hp.current / hp.max.max(1.0)).clamp(0.0, 1.0);
-                // The silhouette paints parts by their model node.
-                if let Some((_, node)) = v
+                // The silhouette paints parts by their model node. Its regions
+                // mask is rendered from the pickup's glb, so only that model's
+                // nodes count (the FATE-109 fleet reuses the node names).
+                if let Some((path, node)) = v
                     .assembly
                     .parts
                     .get(slot.index)
                     .and_then(|p| p.visual.as_ref())
+                    && path == SILHOUETTE_GLB
                 {
                     h.part_nodes.push((node.clone(), frac));
                 }

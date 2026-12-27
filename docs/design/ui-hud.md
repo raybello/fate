@@ -14,12 +14,13 @@ Each screen below lists the conventions it uses. How it is built: [ui architectu
     - The damage silhouette is the real vehicle seen from above, rendered from `pickup.glb` in Blender, not a drawn outline.
     - The workbench menu shows representative data. The inventory and the garage are one full screen since FATE-111: see [Inventory and garage](ui-inventory.md).
     - The title shows a text wordmark until the image worker delivers `logo_fate` and `title_bg`.
+    - **Weapons belong to the vehicle** (owner rule). The vehicle's class sets how many mounts it has and their sizes; the player swaps what's in them at the garage and switches between them in the field. So the weapon block shows only the current vehicle's mounts: one or two on most vehicles, none on construction vehicles. There are no fixed primary, special and heavy slots. The mounts come from the vehicle's WeaponMount parts; there are no weapon parts yet, so live mounts show "Empty mount".
 
 ## HUD
 
 ![HUD at noon](../assets/img/ui/hud.jpg)
 
-The representative values (`--hud demo`) at noon in the Dead Town, native at 1600 × 900. Below, the same at dusk.
+The representative values (`--hud demo`, a vehicle with a light hood mount and a heavy bed mount) at noon in the Dead Town, native at 1600 × 900. Below, the same at dusk.
 
 ![HUD at dusk](../assets/img/ui/hud-dusk.jpg)
 
@@ -35,8 +36,8 @@ The representative values (`--hud demo`) at noon in the Dead Town, native at 160
 │                                                                           │
 │ feed / event log                                                          │
 │ ⬡ super  ⬡ ⬡ ⬡ abilities         [ HOLD POSSESS ]                         │
-│ ┌ primary ── 42 / 380 ┐        INTEGRITY ▬▬▬▬▬ 74%    ┌▣┐ ┌ 70 KM/H   3 ┐ │
-│ └ special ┘└ heavy ┘           ▭▭ ▭▭ ▭▭ ▭ segments    │ │ │ RPM ▬▬▬      │ │
+│ ┌ 1 HOOD L ── 42 / 380┐        INTEGRITY ▬▬▬▬▬ 74%    ┌▣┐ ┌ 70 KM/H   3 ┐ │
+│ └ 2 BED H ──────── 8 ┘         ▭▭ ▭▭ ▭▭ ▭ segments    │ │ │ RPM ▬▬▬      │ │
 │                                [DAMAGE list]          └▣┘ └ CHARGE HEAT ┘ │
 └──────────────────────────────────────────────────────────────────────────┘
 ```
@@ -47,7 +48,7 @@ The representative values (`--hud demo`) at noon in the Dead Town, native at 160
 | Top-centre | Compass strip with waypoint and distance; boss or elite bar | Heading tape at the top edge; waypoint pin with metres; boss name above a wide bar with phase ticks |
 | Centre | Crosshair; hit numbers | Small neutral reticle; damage numbers rise and fade, crits larger |
 | Right edge | Pickup toasts | Short-lived "+ item" cards stacking on the right |
-| Bottom-left | Feed; super; three abilities; primary, special and heavy weapons | Kill feed and event log above the loadout; super as the largest charge ring; abilities as smaller hexes with cooldown fill; active weapon in the large card with magazine large and reserve small; switched with 1, 2 and 3, the wheel, or Y |
+| Bottom-left | Feed; super; three abilities; one card per weapon mount the vehicle has | Kill feed and event log above the loadout; super as the largest charge ring; abilities as smaller hexes with cooldown fill; the active mount in the large card with magazine large and reserve small, the others small below; each card labelled by its mount and number (`1 HOOD L`, `2 BED H`); switched with 1, 2 and 3, the wheel, or a tap of Y, cycling only the mounts that exist |
 | Bottom-centre | Possession or scavenge prompt; vehicle integrity and shield | Context prompt with button glyph and a hold ring; health bar segmented per part, shield bar over it; damaged-part list while hit |
 | Bottom-right | Damage silhouette; speed, gear, rpm, charge, heat | Vehicle silhouette coloured by part health; big speed with unit; gear in a box; thin bars that turn red near their limits (redline, empty cell, overheating) |
 

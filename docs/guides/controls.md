@@ -28,6 +28,7 @@ Some rows work differently from a plain press:
 
 - **Hold actions.** Possess and Interact/scavenge must be held for `hold_time`. The prompt's ring fills while you hold.
 - **Tap or hold.** `North` (Y) does two jobs: a tap shorter than `hold_time` cycles the weapon, and a hold possesses.
+- **Weapons.** Weapons sit on the vehicle's mounts, so 1, 2 and 3 select the first, second and third mount the vehicle has, and the wheel or a tap of Y cycles only the mounts that exist. A vehicle with no mounts has nothing to switch.
 - **Brake and reverse.** Brake becomes reverse below 0.8 m/s forward. S or LT both slow you down and back you up.
 - **Look.** The mouse turns the camera only while the cursor is captured (in play, with no menu open). On the web, click the canvas once to capture it.
 

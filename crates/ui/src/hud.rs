@@ -71,7 +71,9 @@ pub struct AbilitySlot {
 /// A weapon slot.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct WeaponSlot {
-    /// Icon id (`weapon.mg_light`, ...).
+    /// The mount it sits on, as labelled on the HUD (`BED H`, `TURRET`).
+    pub mount: String,
+    /// Icon id (`weapon.mg_light`, ...); empty when the mount has no weapon.
     pub icon: String,
     /// Display name.
     pub name: String,
@@ -179,8 +181,9 @@ pub struct HudState {
     pub super_charge: f32,
     /// The three abilities: Pulse, Surge, Possession.
     pub abilities: [AbilitySlot; 3],
-    /// Primary, special and heavy weapons.
-    pub weapons: [WeaponSlot; 3],
+    /// The current vehicle's weapon mounts, in mount order: weapons belong to
+    /// the vehicle, so most have one or two and construction vehicles none.
+    pub weapons: Vec<WeaponSlot>,
     /// Selected weapon.
     pub active_weapon: usize,
     /// Boss or elite.
@@ -233,6 +236,51 @@ pub(crate) fn icon(p: &Painter, t: &Theme, icons: Icons<'_>, id: &str, r: Rect, 
         ),
         tint,
     );
+}
+
+/// A weapon mount's HUD label from its anchor and part id: the anchor's
+/// name (`ANCHOR_mount_bed` → `BED`) and the mount size the part id names
+/// (`L`, `M` or `H`), e.g. `BED H`, or `TURRET` when the id names no size.
+pub fn mount_label(anchor: &str, part_id: &str) -> String {
+    let name = anchor
+        .trim_start_matches("ANCHOR_")
+        .trim_start_matches("mount_")
+        .replace('_', " ")
+        .to_uppercase();
+    let size = ["light", "medium", "heavy"]
+        .iter()
+        .find(|w| part_id.contains(*w))
+        .map(|w| w[..1].to_uppercase());
+    match size {
+        Some(s) => format!("{name} {s}"),
+        None => name,
+    }
+}
+
+/// The active weapon slot after this frame's input, among `n` mounts:
+/// Weapon 1, 2 and 3 pick a slot that exists; next and previous (the wheel,
+/// a tap of gamepad Y) cycle through the slots there are.
+pub fn cycle_weapon(active: usize, n: usize, a: &crate::input::ActionState) -> usize {
+    use crate::settings::Action;
+    if n == 0 {
+        return 0;
+    }
+    let active = active.min(n - 1);
+    for (i, x) in [Action::Weapon1, Action::Weapon2, Action::Weapon3]
+        .iter()
+        .enumerate()
+    {
+        if a.pressed.contains(x) && i < n {
+            return i;
+        }
+    }
+    if a.tapped.contains(&Action::WeaponNext) {
+        return (active + 1) % n;
+    }
+    if a.tapped.contains(&Action::WeaponPrev) {
+        return (active + n - 1) % n;
+    }
+    active
 }
 
 /// Draws the HUD over the whole screen.
@@ -496,24 +544,62 @@ fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
     let m = t.px(t.file.margin);
     let left = screen.left() + m;
     let bottom = screen.bottom() - m;
-    // Weapons: primary large, special and heavy side by side below.
+    // Weapons: one card per mount the vehicle has. The active one is large;
+    // the others sit side by side below it. No mounts, no cards.
     let slot_w = t.px(300.0);
-    let primary = Rect::from_min_size(pos2(left, bottom - t.px(124.0)), vec2(slot_w, t.px(64.0)));
-    let small_w = (slot_w - t.px(8.0)) * 0.5;
-    let special = Rect::from_min_size(pos2(left, bottom - t.px(52.0)), vec2(small_w, t.px(52.0)));
-    let heavy = Rect::from_min_size(
-        pos2(left + small_w + t.px(8.0), bottom - t.px(52.0)),
-        vec2(small_w, t.px(52.0)),
+    let n = s.weapons.len();
+    let active = s.active_weapon.min(n.saturating_sub(1));
+    let others: Vec<usize> = (0..n).filter(|&i| i != active).collect();
+    let lower = if others.is_empty() { 0.0 } else { t.px(60.0) };
+    let big = Rect::from_min_size(
+        pos2(left, bottom - lower - t.px(64.0)),
+        vec2(slot_w, t.px(64.0)),
     );
-    for (i, r) in [primary, special, heavy].into_iter().enumerate() {
+    let small_w = if others.is_empty() {
+        0.0
+    } else {
+        (slot_w - t.px(8.0) * (others.len() as f32 - 1.0)) / others.len() as f32
+    };
+    let mut cards: Vec<(usize, Rect)> = Vec::new();
+    if n > 0 {
+        cards.push((active, big));
+    }
+    for (k, &i) in others.iter().enumerate() {
+        cards.push((
+            i,
+            Rect::from_min_size(
+                pos2(left + k as f32 * (small_w + t.px(8.0)), bottom - t.px(52.0)),
+                vec2(small_w, t.px(52.0)),
+            ),
+        ));
+    }
+    for (i, r) in cards {
         let wpn = &s.weapons[i];
+        let is_active = i == active;
         t.panel(p, r);
-        let active = s.active_weapon == i;
-        if active {
+        if is_active {
             p.line_segment(
                 [r.left_top(), r.left_bottom()],
                 Stroke::new(t.px(3.0), t.cyan),
             );
+        }
+        // The mount label, top-left, and the key that selects it.
+        t.label(
+            p,
+            r.min + vec2(t.px(8.0), t.px(4.0)),
+            &format!("{}  {}", i + 1, wpn.mount),
+            if is_active { t.cyan } else { t.dim },
+        );
+        if wpn.icon.is_empty() {
+            t.text(
+                p,
+                pos2(r.left() + t.px(10.0), r.bottom() - t.px(8.0)),
+                Align2::LEFT_BOTTOM,
+                "Empty mount",
+                t.small(),
+                t.dim,
+            );
+            continue;
         }
         let rarity = t.rarity(&wpn.rarity);
         p.line_segment(
@@ -523,20 +609,20 @@ fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
             ],
             Stroke::new(t.px(2.0), rarity),
         );
-        let ih = r.height() - t.px(12.0);
-        let ir = Rect::from_min_size(r.min + vec2(t.px(10.0), t.px(6.0)), vec2(ih * 2.0, ih));
+        let ih = r.height() - t.px(24.0);
+        let ir = Rect::from_min_size(r.min + vec2(t.px(10.0), t.px(18.0)), vec2(ih * 2.0, ih));
         icon(
             p,
             t,
             icons,
             &wpn.icon,
             ir,
-            if active { t.text } else { t.dim },
+            if is_active { t.text } else { t.dim },
         );
-        if i == 0 {
+        if is_active {
             t.text(
                 p,
-                pos2(r.right() - t.px(84.0), r.center().y),
+                pos2(r.right() - t.px(84.0), r.center().y + t.px(4.0)),
                 Align2::RIGHT_CENTER,
                 wpn.mag.to_string(),
                 t.display(),
@@ -544,7 +630,7 @@ fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
             );
             t.text(
                 p,
-                pos2(r.right() - t.px(12.0), r.center().y + t.px(8.0)),
+                pos2(r.right() - t.px(12.0), r.center().y + t.px(12.0)),
                 Align2::RIGHT_CENTER,
                 wpn.reserve.to_string(),
                 t.body(),
@@ -553,14 +639,19 @@ fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
         } else {
             t.text(
                 p,
-                pos2(r.right() - t.px(10.0), r.center().y),
+                pos2(r.right() - t.px(10.0), r.center().y + t.px(6.0)),
                 Align2::RIGHT_CENTER,
                 wpn.reserve.to_string(),
                 t.body(),
-                if active { t.text } else { t.dim },
+                t.dim,
             );
         }
     }
+    let primary = if n > 0 {
+        big
+    } else {
+        Rect::from_min_size(pos2(left, bottom), vec2(slot_w, 0.0))
+    };
     // Super and abilities above the weapons.
     let row = primary.top() - t.px(16.0);
     let sr = t.px(34.0);
@@ -995,8 +1086,9 @@ pub fn demo_state(t: f32) -> HudState {
                 charge: 1.0,
             },
         ],
-        weapons: [
+        weapons: vec![
             WeaponSlot {
+                mount: "HOOD L".into(),
                 icon: "weapon.mg_light".into(),
                 name: "Light MG".into(),
                 mag: 42,
@@ -1004,13 +1096,7 @@ pub fn demo_state(t: f32) -> HudState {
                 rarity: "Uncommon".into(),
             },
             WeaponSlot {
-                icon: "weapon.autocannon".into(),
-                name: "Autocannon".into(),
-                mag: 6,
-                reserve: 24,
-                rarity: "Rare".into(),
-            },
-            WeaponSlot {
+                mount: "BED H".into(),
                 icon: "weapon.rocket_pod".into(),
                 name: "Rocket pod".into(),
                 mag: 4,
@@ -1078,6 +1164,34 @@ pub fn demo_state(t: f32) -> HudState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mounts_are_labelled_and_only_existing_slots_cycle() {
+        assert_eq!(mount_label("ANCHOR_mount_bed", "mount.heavy_bed"), "BED H");
+        assert_eq!(
+            mount_label("ANCHOR_turret", "armoured_car.turret"),
+            "TURRET"
+        );
+        let press = |x: crate::settings::Action| {
+            let mut a = crate::input::ActionState::default();
+            a.pressed.insert(x);
+            a
+        };
+        let tap = |x: crate::settings::Action| {
+            let mut a = crate::input::ActionState::default();
+            a.tapped.insert(x);
+            a
+        };
+        use crate::settings::Action;
+        // Two mounts: 3 does nothing, next wraps, 2 picks the second.
+        assert_eq!(cycle_weapon(0, 2, &press(Action::Weapon3)), 0);
+        assert_eq!(cycle_weapon(0, 2, &press(Action::Weapon2)), 1);
+        assert_eq!(cycle_weapon(1, 2, &tap(Action::WeaponNext)), 0);
+        assert_eq!(cycle_weapon(0, 2, &tap(Action::WeaponPrev)), 1);
+        // One mount stays put; none is always 0.
+        assert_eq!(cycle_weapon(0, 1, &tap(Action::WeaponNext)), 0);
+        assert_eq!(cycle_weapon(2, 0, &press(Action::Weapon1)), 0);
+    }
 
     fn run(state: &HudState) -> usize {
         let ctx = egui::Context::default();

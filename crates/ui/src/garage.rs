@@ -1567,16 +1567,20 @@ pub fn demo_view() -> GarageView {
         class: "Light truck · Possessed".into(),
         lineage_icon: "super.resonance_overload".into(),
         slots: vec![
-            slot("weapon.light", "Light mount", Column::Left, None, vec![], 1),
+            // The vehicle's own weapon mounts (the pickup has one, in the bed).
             slot(
-                "weapon.medium",
-                "Medium mount",
+                "mount:ANCHOR_mount_bed",
+                "BED H mount",
                 Column::Left,
-                None,
+                Some(fitted(
+                    "Mount",
+                    "Heavy bed mount",
+                    "part.weapon_mount",
+                    "Common",
+                )),
                 vec![],
                 1,
             ),
-            slot("weapon.heavy", "Heavy mount", Column::Left, None, vec![], 1),
             slot(
                 "chip",
                 "Core chip",
@@ -1782,7 +1786,7 @@ mod tests {
         let v = demo_view();
         let mut g = GarageScreen::default();
         // Start on the left column's first slot.
-        // The light mount has no options: Right switches column.
+        // The bed mount has no options: Right switches column.
         g.handle(&press(Action::MenuRight), &v);
         assert_eq!(g.column, 1);
         let (_, row) = tyre_slot(&v);

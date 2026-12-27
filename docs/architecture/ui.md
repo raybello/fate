@@ -97,7 +97,7 @@ $$
 | Compass and waypoint | Heading; waypoint bearing and distance |
 | Boss or elite bar | Name, health, phase ticks |
 | Crosshair and hit numbers | Floating damage values that rise and fade |
-| Weapons, super and abilities | Icon, magazine and reserve; charge rings |
+| Weapons, super and abilities | One card per weapon mount on the vehicle (`hud::mount_label`: `BED H`, `TURRET`), with icon, magazine and reserve, or "Empty mount"; `hud::cycle_weapon` picks the active one among the mounts that exist; charge rings |
 | Feed and toasts | Event lines that fade; pickup toasts |
 | Integrity | Total health, shield, one segment per visible part, damaged-part list |
 | Damage silhouette | The vehicle from above, each part tinted by health |

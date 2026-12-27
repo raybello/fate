@@ -70,6 +70,9 @@ pub struct GameUi {
     garage_message: Option<String>,
     /// Show the representative garage view instead of the game's (docs).
     pub garage_demo: bool,
+    /// The active weapon slot (FATE-38 follow-up: slots are the vehicle's
+    /// mounts).
+    active_weapon: usize,
     /// The feedback note being typed (F8), while its box is open.
     feedback: Option<String>,
     /// A finished note, handed to the client at the end of the frame.
@@ -166,6 +169,7 @@ impl GameUi {
             garage_message: None,
             garage_focus: None,
             garage_demo: false,
+            active_weapon: 0,
             feedback: None,
             pending_feedback: None,
             feedback_toast: None,
@@ -337,6 +341,7 @@ impl GameUi {
         if !self.playing() {
             return Some(InputFrame::default());
         }
+        self.active_weapon = hud::cycle_weapon(self.active_weapon, self.hud.weapons.len(), &a);
         let d = DriveIntent::from_actions(&a, forward_mps);
         let mut f = drive_frame(&d);
         // Possession (FATE-36): Possess is held to jump; Weapon 1 and 2 are a
@@ -370,6 +375,9 @@ impl GameUi {
         } else {
             demo.hud(self.theme.file.heat_full)
         };
+        let n = self.hud.weapons.len();
+        self.active_weapon = self.active_weapon.min(n.saturating_sub(1));
+        self.hud.active_weapon = self.active_weapon;
         if !self.demo_hud {
             // The possession prompt while the Possess action is held.
             let a = self.input.actions();
@@ -463,8 +471,15 @@ impl GameUi {
             }
             if show_hud {
                 let icons = &self.icons;
-                // No silhouette without part health (no vehicle).
-                let no_parts = self.hud.part_nodes.is_empty();
+                // No silhouette without part health (no vehicle), or for a
+                // vehicle the regions mask doesn't cover (only the pickup has
+                // one so far; the FATE-109 fleet shows none).
+                let no_parts = !self.damage.as_ref().is_some_and(|d| {
+                    self.hud
+                        .part_nodes
+                        .iter()
+                        .any(|(n, _)| d.map.nodes.contains(n))
+                });
                 hud::draw(ctx, &self.hud, &self.theme, &|id| {
                     if no_parts && id == "vehicle.damage" {
                         None
