@@ -28,8 +28,10 @@ materials). See the [dependency rules](overview.md#dependency-rules).
     - **Terrain textures** are generated at start-up from the debug colours
       in `data/materials.ron`: one tileable 512² layer per voxel material, in
       a 16-layer array. No texture files ship yet.
-    - **glTF part textures** are decoded by `fate-render` (`GlbModel`, PNG
-      only), and drawn double-sided as the glb asks.
+    - **glTF part textures** are decoded by `fate-render` (`GlbModel`): PNG
+      (the vehicle pack) and JPEG (the GenCraft + TRELLIS.2 props, FATE-52,
+      through the pure-Rust `zune-jpeg`, on native and on the web). They are
+      drawn double-sided as the glb asks.
     - **Presets** add a *High* tier (4 cascades, 220 m) and set MSAA, FXAA,
       bloom, decal slots and the part-LOD distance per preset. *Medium* is
       the spec's budget target.

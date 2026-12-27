@@ -53,6 +53,9 @@ winit = "0.30"
 bytemuck = { version = "1", features = ["derive"] }
 pollster = "0.4"
 png = "0.18"
+# JPEG textures in glb models (FATE-52: the GenCraft + TRELLIS.2 pipeline
+# exports JPEG). Pure Rust, so wasm needs no C toolchain.
+zune-jpeg = { version = "0.5", default-features = false, features = ["std", "x86", "neon"] }
 # Animated GIF captures of VFX (FATE-105).
 gif = "0.14"
 # Immediate-mode UI (FATE-38); drawn by fate-render's own painter, since

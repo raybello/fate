@@ -50,23 +50,27 @@ impl GlbModel {
         let blob = g.blob.as_deref().unwrap_or(&[]);
         let mut out = GlbModel::default();
         for img in g.document.images() {
-            let data = match img.source() {
+            let (data, mime) = match img.source() {
                 gltf::image::Source::View { view, mime_type } => {
-                    if mime_type != "image/png" {
-                        return Err(format!(
-                            "image {}: {mime_type} is not supported",
-                            img.index()
-                        ));
-                    }
                     let start = view.offset();
-                    blob.get(start..start + view.length())
-                        .ok_or("image view is outside the binary chunk")?
+                    let data = blob
+                        .get(start..start + view.length())
+                        .ok_or("image view is outside the binary chunk")?;
+                    (data, mime_type)
                 }
                 gltf::image::Source::Uri { .. } => {
                     return Err("external image URIs are not supported".into());
                 }
             };
-            out.textures.push(TextureData::from_png(data)?);
+            // PNG (the vehicle pack) and JPEG (the GenCraft + TRELLIS.2
+            // pipeline, FATE-52).
+            let tex = match mime {
+                "image/png" => TextureData::from_png(data),
+                "image/jpeg" => TextureData::from_jpeg(data),
+                other => return Err(format!("image {}: {other} is not supported", img.index())),
+            };
+            out.textures
+                .push(tex.map_err(|e| format!("image {}: {e}", img.index()))?);
         }
         for m in g.document.materials() {
             let pbr = m.pbr_metallic_roughness();
@@ -145,6 +149,27 @@ impl GlbModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// FATE-52: JPEG textures decode (the GenCraft + TRELLIS.2 pipeline's
+    /// format). The fixture's 64 × 64 texture is red on its left half and
+    /// blue on its right.
+    #[test]
+    fn a_jpeg_texture_decodes() {
+        let m = GlbModel::parse(include_bytes!("../tests/data/jpeg_plane.glb")).unwrap();
+        assert_eq!(m.textures.len(), 1);
+        let t = &m.textures[0];
+        assert_eq!((t.width, t.height), (64, 64));
+        let at = |x: u32, y: u32| {
+            let i = ((y * t.width + x) * 4) as usize;
+            [t.rgba[i], t.rgba[i + 1], t.rgba[i + 2], t.rgba[i + 3]]
+        };
+        let (red, blue) = (at(8, 32), at(56, 32));
+        assert!(red[0] > 180 && red[2] < 90, "{red:?}");
+        assert!(blue[2] > 180 && blue[0] < 90, "{blue:?}");
+        assert_eq!(red[3], 255);
+        let plane = m.nodes.values().next().unwrap();
+        assert_eq!(m.materials[plane.primitives[0].1.unwrap()].texture, Some(0));
+    }
 
     #[test]
     fn the_pickup_loads_with_textures_and_no_hulls() {
