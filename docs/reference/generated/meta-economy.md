@@ -20,5 +20,4 @@
 | Repair cost | 0.3 × craft cost × missing condition |
 | Least wreck damage per part | 300 of 1000 |
 | Frame scrap | 50 % of its craft cost, as mat.scrap_steel |
-| Garage slots | 6 |
-| Exotic parts / weapons per vehicle | 1 / 1 |
+| Garage, Exotic limits, needed parts, loaner | from data/garage.ron (see the garage design page) |

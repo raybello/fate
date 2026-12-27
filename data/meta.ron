@@ -23,11 +23,8 @@
         patterns: ["tire.all_terrain"],
         utilities: [Workbench],
     ),
-    // Lent when nothing in the garage is drivable (07a §5).
-    loaner_class: "vehicle.pickup_4x4_art",
-    garage_slots: 6,
-    exotic_parts_per_vehicle: 1,
-    exotic_weapons_per_vehicle: 1,
+    // The garage size, the Exotic limits, the needed part kinds and the
+    // loaner are in garage.ron (FATE-98), which the store also reads.
     // 07a §6: units per account per UTC day from solo sources, by the
     // material's tier. Rare and above come only from servers.
     daily_caps: [

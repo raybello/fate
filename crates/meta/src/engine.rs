@@ -138,6 +138,8 @@ pub struct StoredRequest {
     pub owner: AccountId,
     /// The method.
     pub method: String,
+    /// A hash of the call's arguments.
+    pub args: u64,
     /// Its result.
     pub outcome: Outcome,
 }
@@ -402,36 +404,57 @@ fn destroy_item(db: &mut dyn Db, tx: &mut Tx, id: ItemId) {
     }
 }
 
-fn replay(db: &dyn Db, req: RequestId, owner: AccountId, method: &str) -> R<Option<Outcome>> {
+/// A hash of a call's arguments, kept with its result: a repeat must carry
+/// the same arguments, or it is a `Conflict` (a captured request id cannot
+/// be reused for a different call, signed or not).
+fn args_hash<T: Serialize>(method: &str, args: &T) -> u64 {
+    xxh3_64(&crate::rules::signing_bytes(method, args))
+}
+
+fn replay(
+    db: &dyn Db,
+    req: RequestId,
+    owner: AccountId,
+    args: u64,
+    method: &str,
+) -> R<Option<Outcome>> {
     match db.request(req) {
         None => Ok(None),
-        Some(r) if r.owner == owner && r.method == method => Ok(Some(r.outcome)),
+        Some(r) if r.owner == owner && r.method == method && r.args == args => Ok(Some(r.outcome)),
         Some(_) => Err(MetaError::Conflict),
     }
 }
 
-fn store(db: &mut dyn Db, req: RequestId, owner: AccountId, method: &str, outcome: Outcome) {
+fn store(
+    db: &mut dyn Db,
+    req: RequestId,
+    owner: AccountId,
+    args: u64,
+    method: &str,
+    outcome: Outcome,
+) {
     db.put_request(
         req,
         StoredRequest {
             owner,
             method: method.into(),
+            args,
             outcome,
         },
     );
 }
 
 macro_rules! replay {
-    ($db:expr, $req:expr, $owner:expr, $method:literal, $variant:ident) => {
-        if let Some(out) = replay($db, $req, $owner, $method)? {
+    ($db:expr, $req:expr, $owner:expr, $args:expr, $method:literal, $variant:ident) => {
+        if let Some(out) = replay($db, $req, $owner, $args, $method)? {
             return match out {
                 Outcome::$variant(x) => Ok(x),
                 _ => Err(MetaError::Conflict),
             };
         }
     };
-    ($db:expr, $req:expr, $owner:expr, $method:literal) => {
-        if replay($db, $req, $owner, $method)?.is_some() {
+    ($db:expr, $req:expr, $owner:expr, $args:expr, $method:literal) => {
+        if replay($db, $req, $owner, $args, $method)?.is_some() {
             return Ok(());
         }
     };
@@ -607,15 +630,15 @@ impl Engine {
             loaner,
             VehicleRow {
                 owner: acc,
-                class: VehicleClass::of(&rules.file.loaner_class),
-                name: "Loaner".into(),
+                class: VehicleClass::of(&rules.garage.loaner.vehicle),
+                name: rules.garage.loaner.name.clone(),
                 frame_item: 0,
                 state: VehicleState::Ok,
                 loaner: true,
                 wreck_damage: vec![],
             },
         );
-        store(db, tx.req, acc, "sign_in", Outcome::Unit);
+        store(db, tx.req, acc, 0, "sign_in", Outcome::Unit);
         Ok(acc)
     }
 
@@ -677,7 +700,8 @@ impl Engine {
         slot: MountSlot,
         item: ItemId,
     ) -> R<()> {
-        replay!(db, req, acc, "equip");
+        let h = args_hash("equip", &(vehicle, slot, item));
+        replay!(db, req, acc, h, "equip");
         let v = owned_vehicle(db, acc, vehicle)?;
         if v.loaner {
             return Err(MetaError::Locked);
@@ -710,7 +734,7 @@ impl Engine {
             return Err(MetaError::Unauthorized);
         }
         if it.equipped == Some((vehicle, slot)) {
-            store(db, req, acc, "equip", Outcome::Unit);
+            store(db, req, acc, h, "equip", Outcome::Unit);
             return Ok(());
         }
         if it.equipped.is_some() {
@@ -719,8 +743,8 @@ impl Engine {
         let on = db.items_on(vehicle);
         if it.rarity == Rarity::Exotic {
             let limit = match def.kind {
-                ItemKind::Weapon => self.rules().file.exotic_weapons_per_vehicle,
-                _ => self.rules().file.exotic_parts_per_vehicle,
+                ItemKind::Weapon => self.rules().garage.max_exotic_weapons,
+                _ => self.rules().garage.max_exotic_parts,
             } as usize;
             let n = on
                 .iter()
@@ -750,7 +774,7 @@ impl Engine {
         let mut it = it;
         it.equipped = Some((vehicle, slot));
         put_item_logged(db, &mut tx, item, it);
-        store(db, req, acc, "equip", Outcome::Unit);
+        store(db, req, acc, h, "equip", Outcome::Unit);
         Ok(())
     }
 
@@ -763,9 +787,21 @@ impl Engine {
         vehicle: VehicleId,
         slot: MountSlot,
     ) -> R<Option<ItemId>> {
-        replay!(db, req, acc, "unequip", Unequipped);
-        if owned_vehicle(db, acc, vehicle)?.state != VehicleState::Ok {
+        let h = args_hash("unequip", &(vehicle, slot));
+        replay!(db, req, acc, h, "unequip", Unequipped);
+        let v = owned_vehicle(db, acc, vehicle)?;
+        if v.state != VehicleState::Ok {
             return Err(MetaError::Conflict);
+        }
+        // Needed part kinds (data/garage.ron) can be swapped, not taken off.
+        let kind = self
+            .catalog
+            .vehicles
+            .get(&v.class)
+            .and_then(|c| c.slots.iter().find(|s| s.0 == slot))
+            .map(|s| s.1);
+        if kind.is_some_and(|k| self.rules().garage.needed(k)) {
+            return Err(MetaError::Locked);
         }
         let mut tx = Self::tx(db, req, acc, None, "unequip");
         let old = db
@@ -777,7 +813,7 @@ impl Engine {
             row.equipped = None;
             put_item_logged(db, &mut tx, old, row);
         }
-        store(db, req, acc, "unequip", Outcome::Unequipped(id));
+        store(db, req, acc, h, "unequip", Outcome::Unequipped(id));
         Ok(id)
     }
 
@@ -791,7 +827,8 @@ impl Engine {
         column: u8,
         option: u8,
     ) -> R<()> {
-        replay!(db, req, acc, "select_perk");
+        let h = args_hash("select_perk", &(item, column, option));
+        replay!(db, req, acc, h, "select_perk");
         let mut it = owned_item(db, acc, item)?;
         let col = it
             .perks
@@ -804,7 +841,7 @@ impl Engine {
         let mut tx = Self::tx(db, req, acc, None, "select_perk");
         it.perks[col].selected = option;
         put_item_logged(db, &mut tx, item, it);
-        store(db, req, acc, "select_perk", Outcome::Unit);
+        store(db, req, acc, h, "select_perk", Outcome::Unit);
         Ok(())
     }
 
@@ -933,7 +970,8 @@ impl Engine {
         acc: AccountId,
         claim: SoloRewardClaim,
     ) -> R<GrantReceipt> {
-        replay!(db, claim.request_id, acc, "claim_solo_rewards", Grant);
+        let h = args_hash("claim_solo_rewards", &&claim);
+        replay!(db, claim.request_id, acc, h, "claim_solo_rewards", Grant);
         let now = db.now_ms();
         self.check_claim(db, acc, &claim, now)?;
         let cap = self.rules().file.solo_max_rarity;
@@ -980,6 +1018,7 @@ impl Engine {
             db,
             claim.request_id,
             acc,
+            h,
             "claim_solo_rewards",
             Outcome::Grant(receipt.clone()),
         );
@@ -995,7 +1034,8 @@ impl Engine {
     ) -> R<Vec<GrantReceipt>> {
         self.verify(auth, &[ServerRole::Activity], &signing::grant_loot(&report))?;
         let req = internal_req(4, report.match_id);
-        replay!(db, req, 0, "grant_loot", Grants);
+        let h = args_hash("grant_loot", &&report);
+        replay!(db, req, 0, h, "grant_loot", Grants);
         for p in &report.players {
             if db.account(p.account).ok_or(MetaError::NotFound)?.sandbox {
                 return Err(MetaError::Unauthorized);
@@ -1035,13 +1075,21 @@ impl Engine {
             );
             receipts.push(r);
         }
-        store(db, req, 0, "grant_loot", Outcome::Grants(receipts.clone()));
+        store(
+            db,
+            req,
+            0,
+            h,
+            "grant_loot",
+            Outcome::Grants(receipts.clone()),
+        );
         Ok(receipts)
     }
 
     /// `MetaStore::craft`.
     pub fn craft(&self, db: &mut dyn Db, acc: AccountId, req: CraftRequest) -> R<ItemId> {
-        replay!(db, req.request_id, acc, "craft", Item);
+        let h = args_hash("craft", &&req);
+        replay!(db, req.request_id, acc, h, "craft", Item);
         let rules = self.rules();
         let def = self
             .catalog
@@ -1096,7 +1144,7 @@ impl Engine {
             None,
             ItemSource::Craft,
         );
-        store(db, req.request_id, acc, "craft", Outcome::Item(id));
+        store(db, req.request_id, acc, h, "craft", Outcome::Item(id));
         Ok(id)
     }
 
@@ -1108,7 +1156,8 @@ impl Engine {
         acc: AccountId,
         item: ItemId,
     ) -> R<DismantleReceipt> {
-        replay!(db, req, acc, "dismantle", Dismantle);
+        let h = args_hash("dismantle", &item);
+        replay!(db, req, acc, h, "dismantle", Dismantle);
         let it = owned_item(db, acc, item)?;
         let in_use = db
             .vehicles_of(acc)
@@ -1152,7 +1201,7 @@ impl Engine {
             materials: back,
             pattern,
         };
-        store(db, req, acc, "dismantle", Outcome::Dismantle(r.clone()));
+        store(db, req, acc, h, "dismantle", Outcome::Dismantle(r.clone()));
         Ok(r)
     }
 
@@ -1165,7 +1214,8 @@ impl Engine {
         item: ItemId,
         stat: StatId,
     ) -> R<u8> {
-        replay!(db, req, acc, "tune", Level);
+        let h = args_hash("tune", &(item, stat));
+        replay!(db, req, acc, h, "tune", Level);
         let rules = self.rules();
         let mut it = owned_item(db, acc, item)?;
         let cap = rules.tuning_cap[&it.rarity];
@@ -1199,13 +1249,14 @@ impl Engine {
         it.tuning.push((stat, level));
         it.tuning.sort();
         put_item_logged(db, &mut tx, item, it);
-        store(db, req, acc, "tune", Outcome::Level(level));
+        store(db, req, acc, h, "tune", Outcome::Level(level));
         Ok(level)
     }
 
     /// `MetaStore::repair`.
     pub fn repair(&self, db: &mut dyn Db, req: RequestId, acc: AccountId, item: ItemId) -> R<u16> {
-        replay!(db, req, acc, "repair", Condition);
+        let h = args_hash("repair", &item);
+        replay!(db, req, acc, h, "repair", Condition);
         let rules = self.rules();
         let mut it = owned_item(db, acc, item)?;
         let def = self
@@ -1234,7 +1285,7 @@ impl Engine {
         }
         it.condition = 1000;
         put_item_logged(db, &mut tx, item, it);
-        store(db, req, acc, "repair", Outcome::Condition(1000));
+        store(db, req, acc, h, "repair", Outcome::Condition(1000));
         Ok(1000)
     }
 
@@ -1247,19 +1298,22 @@ impl Engine {
         vehicle: VehicleId,
         name: String,
     ) -> R<()> {
-        replay!(db, req, acc, "rename_vehicle");
+        let h = args_hash("rename_vehicle", &(vehicle, &name));
+        replay!(db, req, acc, h, "rename_vehicle");
         let mut v = owned_vehicle(db, acc, vehicle)?;
         if v.loaner {
             return Err(MetaError::Locked);
         }
-        if name.trim().is_empty() || name.chars().count() > 32 {
+        if name.trim().is_empty()
+            || name.chars().count() > self.rules().garage.name_max_chars as usize
+        {
             return Err(MetaError::Conflict);
         }
         let mut tx = Self::tx(db, req, acc, None, "rename_vehicle");
         v.name = name;
         db.put_vehicle(vehicle, v);
         tx.log(db, acc, AuditKind::Vehicle, None, Some(vehicle), None, 0);
-        store(db, req, acc, "rename_vehicle", Outcome::Unit);
+        store(db, req, acc, h, "rename_vehicle", Outcome::Unit);
         Ok(())
     }
 
@@ -1288,7 +1342,8 @@ impl Engine {
             return Err(MetaError::Unauthorized);
         }
         let owner = v.owner;
-        replay!(db, req, owner, "record_wreck");
+        let h = args_hash("record_wreck", &(vehicle, &damage));
+        replay!(db, req, owner, h, "record_wreck");
         if v.loaner {
             return Err(MetaError::Locked);
         }
@@ -1309,7 +1364,7 @@ impl Engine {
         v.state = VehicleState::Wrecked;
         db.put_vehicle(vehicle, v);
         tx.log(db, owner, AuditKind::Vehicle, None, Some(vehicle), None, 0);
-        store(db, req, owner, "record_wreck", Outcome::Unit);
+        store(db, req, owner, h, "record_wreck", Outcome::Unit);
         Ok(())
     }
 
@@ -1321,7 +1376,8 @@ impl Engine {
         acc: AccountId,
         vehicle: VehicleId,
     ) -> R<BreakdownReceipt> {
-        replay!(db, req, acc, "break_down", Breakdown);
+        let h = args_hash("break_down", &vehicle);
+        replay!(db, req, acc, h, "break_down", Breakdown);
         let mut v = owned_vehicle(db, acc, vehicle)?;
         if v.loaner {
             return Err(MetaError::Locked);
@@ -1366,7 +1422,7 @@ impl Engine {
         db.put_vehicle(vehicle, v);
         tx.log(db, acc, AuditKind::Vehicle, None, Some(vehicle), None, 0);
         let r = BreakdownReceipt { items, materials };
-        store(db, req, acc, "break_down", Outcome::Breakdown(r.clone()));
+        store(db, req, acc, h, "break_down", Outcome::Breakdown(r.clone()));
         Ok(r)
     }
 
@@ -1379,7 +1435,8 @@ impl Engine {
         project: ProjectId,
         mats: Vec<(MaterialId, u32)>,
     ) -> R<ProjectProgress> {
-        replay!(db, req, acc, "contribute", Progress);
+        let h = args_hash("contribute", &(project, &mats));
+        replay!(db, req, acc, h, "contribute", Progress);
         let def = self
             .catalog
             .projects
@@ -1429,7 +1486,7 @@ impl Engine {
             materials_in,
             done: finished,
         };
-        store(db, req, acc, "contribute", Outcome::Progress(p.clone()));
+        store(db, req, acc, h, "contribute", Outcome::Progress(p.clone()));
         Ok(p)
     }
 
@@ -1442,7 +1499,8 @@ impl Engine {
         seed: u64,
         settings: WorldSettings,
     ) -> R<WorldId> {
-        replay!(db, req, acc, "create_world", World);
+        let h = args_hash("create_world", &(seed, &settings));
+        replay!(db, req, acc, h, "create_world", World);
         let id = db.next_id();
         db.put_world(
             id,
@@ -1453,7 +1511,7 @@ impl Engine {
                 settings,
             },
         );
-        store(db, req, acc, "create_world", Outcome::World(id));
+        store(db, req, acc, h, "create_world", Outcome::World(id));
         Ok(id)
     }
 
@@ -1514,7 +1572,8 @@ impl Engine {
         let (w, _, _) = self.world_actor(db, by, world, || {
             signing::append_edits(req, world, chunk, from_seq, &edits)
         })?;
-        replay!(db, req, w.owner, "append_edits", Seq);
+        let h = args_hash("append_edits", &(world, chunk, from_seq, &edits));
+        replay!(db, req, w.owner, h, "append_edits", Seq);
         if w.settings.kind == WorldKind::Activity {
             return Err(MetaError::Locked);
         }
@@ -1523,7 +1582,7 @@ impl Engine {
         }
         db.append_edits(world, chunk, from_seq, &edits);
         let next = from_seq + edits.len() as u32;
-        store(db, req, w.owner, "append_edits", Outcome::Seq(next));
+        store(db, req, w.owner, h, "append_edits", Outcome::Seq(next));
         Ok(next)
     }
 
@@ -1561,7 +1620,8 @@ impl Engine {
         let (w, _, _) = self.world_actor(db, by, world, || {
             signing::put_snapshot(req, world, chunk, upto_seq, &object_key)
         })?;
-        replay!(db, req, w.owner, "put_snapshot");
+        let h = args_hash("put_snapshot", &(world, chunk, upto_seq, &object_key));
+        replay!(db, req, w.owner, h, "put_snapshot");
         if upto_seq >= db.chunk_len(world, chunk)
             || db
                 .snapshot(world, chunk)
@@ -1577,7 +1637,7 @@ impl Engine {
                 object_key,
             },
         );
-        store(db, req, w.owner, "put_snapshot", Outcome::Unit);
+        store(db, req, w.owner, h, "put_snapshot", Outcome::Unit);
         Ok(())
     }
 
@@ -1590,7 +1650,8 @@ impl Engine {
         activity: ActivityId,
         vehicle: VehicleId,
     ) -> R<QueueTicket> {
-        replay!(db, req, acc, "enqueue", Ticket);
+        let h = args_hash("enqueue", &(activity, vehicle));
+        replay!(db, req, acc, h, "enqueue", Ticket);
         if owned_vehicle(db, acc, vehicle)?.state != VehicleState::Ok || db.ticket(acc).is_some() {
             return Err(MetaError::Conflict);
         }
@@ -1600,16 +1661,17 @@ impl Engine {
             vehicle,
         };
         db.set_ticket(acc, Some(t));
-        store(db, req, acc, "enqueue", Outcome::Ticket(t));
+        store(db, req, acc, h, "enqueue", Outcome::Ticket(t));
         Ok(t)
     }
 
     /// `MetaStore::dequeue`.
     pub fn dequeue(&self, db: &mut dyn Db, req: RequestId, acc: AccountId) -> R<()> {
-        replay!(db, req, acc, "dequeue");
+        let h = args_hash("dequeue", &());
+        replay!(db, req, acc, h, "dequeue");
         db.ticket(acc).ok_or(MetaError::NotFound)?;
         db.set_ticket(acc, None);
-        store(db, req, acc, "dequeue", Outcome::Unit);
+        store(db, req, acc, h, "dequeue", Outcome::Unit);
         Ok(())
     }
 }

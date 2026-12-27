@@ -53,14 +53,6 @@ pub struct MetaFile {
     pub version: u32,
     /// The starter kit.
     pub starter: StarterKit,
-    /// The vehicle class lent when nothing in the garage is drivable.
-    pub loaner_class: String,
-    /// Garage size before settlement upgrades.
-    pub garage_slots: u16,
-    /// Exotic parts allowed per vehicle.
-    pub exotic_parts_per_vehicle: u8,
-    /// Exotic weapons allowed per vehicle.
-    pub exotic_weapons_per_vehicle: u8,
     /// Units per account per UTC day from solo sources, by material tier.
     pub daily_caps: Vec<(Rarity, u64)>,
     /// The highest rarity a solo claim can roll.
@@ -136,6 +128,79 @@ pub struct CraftingFile {
     pub repair_fraction: f32,
 }
 
+/// A part kind, as `fate_sim::vehicle::PartKind` names it in data files.
+/// A mount's [`SlotKind`] is `SlotKind::of` this name (`"Tire"`).
+#[allow(missing_docs)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum PartKindName {
+    Frame,
+    Panel,
+    Engine,
+    Transmission,
+    Differential,
+    Suspension,
+    Tire,
+    Wheel,
+    Brake,
+    Battery,
+    CoreChip,
+    Cooling,
+    Utility,
+    WeaponMount,
+    Bed,
+}
+
+impl PartKindName {
+    /// The slot kind for mounts of this part kind.
+    pub fn slot(self) -> SlotKind {
+        SlotKind::of(&format!("{self:?}"))
+    }
+}
+
+/// The loaner in `data/garage.ron`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoanerDef {
+    /// The vehicle class.
+    pub vehicle: String,
+    /// Its name.
+    pub name: String,
+}
+
+/// `data/garage.ron` (FATE-98, shared with fate-game's garage).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GarageFile {
+    /// File version.
+    pub version: u32,
+    /// Garage size at settlement tier 0.
+    pub capacity_base: u32,
+    /// More vehicles per settlement tier.
+    pub capacity_per_tier: u32,
+    /// Exotic parts per vehicle.
+    pub max_exotic_parts: u32,
+    /// Exotic weapons per vehicle.
+    pub max_exotic_weapons: u32,
+    /// The frame carries at most this multiple of its stock parts' mass.
+    pub frame_rating: f32,
+    /// Construction machines, never in a garage.
+    pub construction: Vec<String>,
+    /// Part kinds a vehicle cannot go without: assemble fills every such
+    /// mount, and they can be swapped but not taken off.
+    pub needs: Vec<PartKindName>,
+    /// Longest vehicle name, in characters.
+    pub name_max_chars: u32,
+    /// The loaner.
+    pub loaner: LoanerDef,
+}
+
+impl GarageFile {
+    /// Whether mounts of this slot kind must stay filled.
+    pub fn needed(&self, kind: SlotKind) -> bool {
+        self.needs.iter().any(|k| k.slot() == kind)
+    }
+}
+
 /// The rules a store runs, resolved to ids.
 #[derive(Clone, Debug)]
 pub struct MetaRules {
@@ -159,6 +224,8 @@ pub struct MetaRules {
     pub tune_cost: BTreeMap<Rarity, u32>,
     /// The scrap material.
     pub scrap: MaterialId,
+    /// `data/garage.ron`.
+    pub garage: GarageFile,
 }
 
 /// A rules file failed to parse or is inconsistent.
@@ -182,7 +249,16 @@ pub enum RulesError {
 
 impl MetaRules {
     /// Parses the three files' text (for wasm, which has no file system).
-    pub fn from_ron(meta: &str, rarity: &str, crafting: &str) -> Result<Self, RulesError> {
+    pub fn from_ron(
+        meta: &str,
+        rarity: &str,
+        crafting: &str,
+        garage: &str,
+    ) -> Result<Self, RulesError> {
+        let garage: GarageFile = ron::from_str(garage).map_err(|err| RulesError::Parse {
+            file: "garage.ron",
+            err,
+        })?;
         let file: MetaFile = ron::from_str(meta).map_err(|err| RulesError::Parse {
             file: "meta.ron",
             err,
@@ -218,6 +294,7 @@ impl MetaRules {
             perk_columns,
             tuning_cap,
             repair_fraction: crafting.repair_fraction,
+            garage,
             daily_caps: file.daily_caps.iter().copied().collect(),
             yields,
             rarity_cost: file.rarity_cost.iter().cloned().collect(),
@@ -228,13 +305,15 @@ impl MetaRules {
         })
     }
 
-    /// Loads `meta.ron`, `rarity.ron` and `crafting.ron` from a data folder.
+    /// Loads `meta.ron`, `rarity.ron`, `crafting.ron` and `garage.ron` from a
+    /// data folder.
     pub fn load(data_dir: &std::path::Path) -> Result<Self, RulesError> {
         let read = |f: &str| std::fs::read_to_string(data_dir.join(f));
         Self::from_ron(
             &read("meta.ron")?,
             &read("rarity.ron")?,
             &read("crafting.ron")?,
+            &read("garage.ron")?,
         )
     }
 
@@ -373,7 +452,7 @@ impl Catalog {
         let missing = |what: &str, key: &str| {
             RulesError::Invalid(format!("{what} {key} is not in the catalog"))
         };
-        for key in [&s.vehicle_class, &rules.file.loaner_class] {
+        for key in [&s.vehicle_class, &rules.garage.loaner.vehicle] {
             if !self.vehicles.contains_key(&VehicleClass::of(key)) {
                 return Err(missing("vehicle class", key));
             }

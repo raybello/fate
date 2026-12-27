@@ -106,7 +106,9 @@ fn unknown_fields_are_rejected() {
     let bad = meta.replacen("version: 1,", "version: 1, surprise: 3,", 1);
     let rarity = std::fs::read_to_string(data.join("rarity.ron")).expect("reads");
     let crafting = std::fs::read_to_string(data.join("crafting.ron")).expect("reads");
-    assert!(MetaRules::from_ron(&bad, &rarity, &crafting).is_err());
+    let garage = std::fs::read_to_string(data.join("garage.ron")).expect("reads");
+    assert!(MetaRules::from_ron(&bad, &rarity, &crafting, &garage).is_err());
+    assert!(MetaRules::from_ron(&meta, &rarity, &crafting, &garage).is_ok());
 }
 
 #[test]

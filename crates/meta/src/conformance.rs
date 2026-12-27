@@ -125,9 +125,10 @@ pub fn catalog() -> Catalog {
         (Rarity::Exotic, mat(keys::MAT_LEGENDARY)),
     ]
     .into();
-    let tire = SlotKind::of("slot.tire");
-    let armour = SlotKind::of("slot.armour");
-    let weapon = SlotKind::of("slot.weapon_light");
+    // Mount kinds are part kinds, as data/garage.ron's `needs` names them.
+    let tire = PartKindName::Tire.slot();
+    let armour = PartKindName::Panel.slot();
+    let weapon = PartKindName::WeaponMount.slot();
     let part = |key: &str, kind, slot: Option<SlotKind>| ArchetypeDef {
         key: key.into(),
         kind,
@@ -387,6 +388,7 @@ const CASES: &[(&str, Case)] = cases![
     world_chunks_listed,
     inventory_subscription,
     matchmaking_queue,
+    replays_do_nothing_new,
 ];
 
 /// The case names, in order.
@@ -803,6 +805,11 @@ async fn exotic_equip_limit(c: &Ctx<'_>) -> Result<(), String> {
         c.s.dismantle(c.req(), &a, ex[1]).await,
         &[MetaError::Locked],
         "dismantle an equipped item",
+    )?;
+    expect_err(
+        c.s.unequip(c.req(), &a, car.id, slot(0)).await,
+        &[MetaError::Locked],
+        "take off a needed tyre (data/garage.ron)",
     )?;
     let off =
         c.s.unequip(c.req(), &a, car.id, slot(4))
@@ -1564,6 +1571,158 @@ async fn matchmaking_queue(c: &Ctx<'_>) -> Result<(), String> {
         c.s.dequeue(c.req(), &a).await,
         &[MetaError::NotFound],
         "dequeue when not queued",
+    )?;
+    Ok(())
+}
+
+/// A captured call replayed later changes nothing; the same request id (or
+/// match id) with different contents is refused, even when validly signed.
+async fn replays_do_nothing_new(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("replayer").await?;
+    let count = |inv: &Inventory| inv.items.len();
+    // A signed match report, replayed.
+    let report = MatchResultReport {
+        match_id: c.req() as u64 ^ (c.h.run_nonce() << 32),
+        activity: ActivityId::of("activity.test"),
+        source: LootSourceId::of(keys::SRC_RARE_TIRES),
+        origin: None,
+        players: vec![PlayerResult {
+            account: a.account,
+            contribution: 10,
+            completed: true,
+        }],
+    };
+    let auth =
+        c.h.sign(ServerRole::Activity, &signing::grant_loot(&report));
+    let first =
+        c.s.grant_loot(&auth, report.clone())
+            .await
+            .map_err(|e| e.to_string())?;
+    let after = count(&c.inv(&a).await?);
+    c.h.advance_secs(3600).await;
+    let again =
+        c.s.grant_loot(&auth, report.clone())
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(
+        again == first && count(&c.inv(&a).await?) == after,
+        "a replayed report granted again"
+    );
+    let mut bigger = report.clone();
+    bigger.players[0].contribution = 5000;
+    let auth2 =
+        c.h.sign(ServerRole::Activity, &signing::grant_loot(&bigger));
+    expect_err(
+        c.s.grant_loot(&auth2, bigger).await,
+        &[MetaError::Conflict],
+        "a signed report reusing a match id",
+    )?;
+    ensure!(
+        count(&c.inv(&a).await?) == after,
+        "a reused match id granted items"
+    );
+    // A signed wreck, replayed and then reused with other damage.
+    let car = c.pickup(&a).await?;
+    let tyre = car.fitted[0].1;
+    let r = c.req();
+    let dmg = vec![(tyre, 100u16)];
+    let wauth = WreckAuthority::Server(c.h.sign(
+        ServerRole::Activity,
+        &signing::record_wreck(r, car.id, &dmg),
+    ));
+    c.s.record_wreck(r, &wauth, car.id, dmg.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    c.s.record_wreck(r, &wauth, car.id, dmg)
+        .await
+        .map_err(|e| format!("replayed wreck: {e}"))?;
+    let worse = vec![(tyre, 1000u16)];
+    let wauth2 = WreckAuthority::Server(c.h.sign(
+        ServerRole::Activity,
+        &signing::record_wreck(r, car.id, &worse),
+    ));
+    expect_err(
+        c.s.record_wreck(r, &wauth2, car.id, worse).await,
+        &[MetaError::Conflict],
+        "a signed wreck reusing a request id",
+    )?;
+    let back =
+        c.s.break_down(c.req(), &a, car.id)
+            .await
+            .map_err(|e| e.to_string())?;
+    let t = back
+        .items
+        .iter()
+        .find(|i| i.id == tyre)
+        .ok_or("tyre missing")?;
+    ensure!(
+        t.condition == 1000 - 100u16.max(c.h.rules().file.min_wreck_damage),
+        "the reused wreck changed the damage: {}",
+        t.condition
+    );
+    // Signed world edits, replayed and reused with other edits.
+    let w =
+        c.s.create_world(
+            c.req(),
+            &a,
+            1,
+            WorldSettings {
+                kind: WorldKind::PlayerWorld,
+                settings_ron: "()".into(),
+                gen_version: 1,
+            },
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    let ch = ChunkCoord { x: 0, y: 0, z: 0 };
+    let r = c.req();
+    let ops = vec![EditRecord([1; 16])];
+    let srv =
+        WorldAuth::Server(c.h.sign(ServerRole::World, &signing::append_edits(r, w, ch, 0, &ops)));
+    ensure!(
+        c.s.append_edits(r, &srv, w, ch, 0, ops.clone())
+            .await
+            .map_err(|e| e.to_string())?
+            == 1,
+        "append"
+    );
+    ensure!(
+        c.s.append_edits(r, &srv, w, ch, 0, ops)
+            .await
+            .map_err(|e| e.to_string())?
+            == 1,
+        "replayed append moved the log"
+    );
+    let other = vec![EditRecord([2; 16])];
+    let srv2 = WorldAuth::Server(c.h.sign(
+        ServerRole::World,
+        &signing::append_edits(r, w, ch, 0, &other),
+    ));
+    expect_err(
+        c.s.append_edits(r, &srv2, w, ch, 0, other).await,
+        &[MetaError::Conflict],
+        "signed edits reusing a request id",
+    )?;
+    let log =
+        c.s.edits_since(&WorldAuth::Member(a), w, ch, 0)
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(
+        log.edits == vec![(0, EditRecord([1; 16]))],
+        "log {:?}",
+        log.edits
+    );
+    // A player call reusing its id with other arguments.
+    let g2 = c.s.garage(&a).await.map_err(|e| e.to_string())?;
+    let any = g2.iter().find(|v| !v.loaner).ok_or("no vehicle")?.id;
+    let r = c.req();
+    c.s.rename_vehicle(r, &a, any, "One".into())
+        .await
+        .map_err(|e| e.to_string())?;
+    expect_err(
+        c.s.rename_vehicle(r, &a, any, "Two".into()).await,
+        &[MetaError::Conflict],
+        "a request id reused with another name",
     )?;
     Ok(())
 }

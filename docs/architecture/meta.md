@@ -57,6 +57,14 @@ flowchart LR
     - **Mounts are anchors.** `MountSlot` is the hash of the anchor name
       (`"ANCHOR_wheel_fl"`), matching FATE-98's loadouts; 07a's
       `equipped_slot` column holds that `u32`.
+    - **The garage rules come from `data/garage.ron` (FATE-98):** the
+      capacity, the Exotic limits, the needed part kinds, the name length
+      and the loaner. `meta.ron` does not repeat them. A mount's slot kind is
+      its part kind's name (`"Tire"`), so `needs` applies directly: needed
+      parts can be swapped but not taken off.
+    - **A repeat must match.** The engine stores a hash of each call's
+      arguments with its result. Reusing a request id (or a match id) with
+      different contents is `Conflict`, even when a server signed it.
     - **Rate limiting (20 calls a second) is not in the memory store.** It
       belongs to the reducer layer (FATE-48).
 
@@ -84,8 +92,8 @@ The rules every backend keeps:
   from a client. Rolls run inside the store through the injected
   `LootRoller`, which FATE-44's `fate_game::loot` will implement.
 - **Idempotent.** Repeating a call that succeeded returns its first result
-  and applies nothing. Reusing a request id for a different call is
-  `Conflict`. A failed call changed nothing, so it can be retried.
+  and applies nothing. Reusing a request id for a different call, or for
+  the same call with different arguments, is `Conflict`. A failed call changed nothing, so it can be retried.
 - **All or nothing**, with one audit row per inventory change.
 - **One account or one world per call.** There is no trading, so a backend
   can shard by `AccountId` and `WorldId` (ADR 0010).
@@ -264,7 +272,7 @@ identical audit logs (`runs_are_deterministic`). `check_invariants` runs
 | Budget (FATE-42) | Limit | Measured |
 | --- | --- | --- |
 | One memory-store call | 50 µs | about 3 µs (debug build, M-series Mac) |
-| The conformance suite on the memory store | 5 s | about 3 ms (19 cases) |
+| The conformance suite on the memory store | 5 s | about 4 ms (20 cases) |
 
 ## The conformance suite
 
@@ -295,6 +303,7 @@ ignores the rarity cap, so the suite checks that the store enforces it.
 | `world_chunks_listed` | `chunks` lists each chunk with edits once, sorted, for members and world servers only |
 | `inventory_subscription` | deltas arrive; another account's changes do not |
 | `matchmaking_queue` | one ticket per account |
+| `replays_do_nothing_new` | a captured signed report, wreck or edit batch replayed later changes nothing; the same match or request id with different contents is `Conflict`, even when validly signed; so is a player id reused with other arguments |
 
 ## Adding an adapter
 

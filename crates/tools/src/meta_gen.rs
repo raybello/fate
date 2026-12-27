@@ -84,13 +84,9 @@ fn economy(r: &MetaRules) -> GeneratedFile {
                 f.scrap_material
             ),
         ),
-        ("Garage slots", format!("{}", f.garage_slots)),
         (
-            "Exotic parts / weapons per vehicle",
-            format!(
-                "{} / {}",
-                f.exotic_parts_per_vehicle, f.exotic_weapons_per_vehicle
-            ),
+            "Garage, Exotic limits, needed parts, loaner",
+            "from data/garage.ron (see the garage design page)".to_string(),
         ),
     ];
     for (k, v) in rows {
