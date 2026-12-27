@@ -131,6 +131,9 @@ pub struct Prompt {
     pub progress: f32,
     /// Seconds of cooldown left (0 = available).
     pub cooldown: f32,
+    /// Cooldown left as a fraction of the whole (1 just used, 0 ready): the
+    /// key ring drains with it.
+    pub cooldown_frac: f32,
 }
 
 /// Everything the HUD shows this frame.
@@ -198,7 +201,7 @@ pub struct HudState {
 pub type Icons<'a> = &'a dyn Fn(&str) -> Option<TextureId>;
 
 /// Draws an icon, or a theme glyph when there is no texture yet.
-fn icon(p: &Painter, t: &Theme, icons: Icons<'_>, id: &str, r: Rect, tint: Color32) {
+pub(crate) fn icon(p: &Painter, t: &Theme, icons: Icons<'_>, id: &str, r: Rect, tint: Color32) {
     if let Some(tex) = icons(id) {
         p.image(
             tex,
@@ -845,7 +848,12 @@ fn prompt(p: &Painter, t: &Theme, pr: &Prompt, screen: Rect) {
     t.panel(p, r);
     let kc = pos2(r.left() + t.px(26.0), r.center().y);
     t.ring(p, kc, t.px(15.0), 1.0, t.px(2.0), Theme::fade(t.text, 0.2));
-    t.ring(p, kc, t.px(15.0), pr.progress, t.px(2.5), t.cyan);
+    if pr.cooldown > 0.0 {
+        // Cooling down: the ring drains in heat orange.
+        t.ring(p, kc, t.px(15.0), pr.cooldown_frac, t.px(2.5), t.heat);
+    } else {
+        t.ring(p, kc, t.px(15.0), pr.progress, t.px(2.5), t.cyan);
+    }
     t.text(
         p,
         kc,
@@ -1061,6 +1069,7 @@ pub fn demo_state(t: f32) -> HudState {
             button: "F".into(),
             progress: 0.6,
             cooldown: 0.0,
+            cooldown_frac: 0.0,
         }),
         scavenge: None,
     }

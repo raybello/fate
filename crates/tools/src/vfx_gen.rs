@@ -291,7 +291,14 @@ pub fn render(root: &Path, presets: &[VfxPreset]) -> GeneratedFile {
 pub fn render_events(t: &fate_core::visual::VfxEventTable) -> GeneratedFile {
     let mut out = String::from(BANNER);
     out.push_str("<!-- Source: data/vfx_events.ron -->\n\n| `VfxKind` | Effects started | Size at intensity 0 → 1 | Runs |\n| --- | --- | --- | --- |\n");
-    let looping = ["RadiatorSteam", "EngineSmoke", "Fire", "Wreck", "TyreDust"];
+    let looping = [
+        "RadiatorSteam",
+        "EngineSmoke",
+        "Fire",
+        "Wreck",
+        "TyreDust",
+        "PossessSiphon",
+    ];
     for e in &t.events {
         let fx: Vec<String> = e
             .effects

@@ -38,6 +38,8 @@ struct Loop {
     pad: [bool; 16],
     /// The canvas holds the pointer lock.
     locked: bool,
+    /// Smoothed main-thread time of our frame callback, ms.
+    cpu_ms: f64,
 }
 
 /// Starts the client on the canvas with id `canvas_id`. Resolves once the
@@ -127,6 +129,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         last: None,
         pad: [false; 16],
         locked: false,
+        cpu_ms: 0.0,
     }));
     listen(&window, &document, &canvas, &state)?;
 
@@ -149,6 +152,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
 
 /// One frame: input, the demo, the UI, present.
 fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loop, now_ms: f64) {
+    let t0 = win.performance().map_or(0.0, |p| p.now());
     let dt = s.last.map_or(fate_core::DT_F64, |t| (now_ms - t) / 1e3);
     s.last = Some(now_ms);
     let dpr = win.device_pixel_ratio();
@@ -172,7 +176,7 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         s.demo.toggle_camera();
     }
     let mut f = s.demo.frame(&mut s.renderer, dt, &s.status);
-    let req = s.ui.end(&mut s.renderer, &mut f, &s.demo);
+    let req = s.ui.end(&mut s.renderer, &mut f, &mut s.demo);
     // The lock needs a click to take (see `mousedown`); a menu gives it back.
     if !req.capture_cursor
         && s.locked
@@ -181,6 +185,18 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         d.exit_pointer_lock();
     }
     s.renderer.end_frame(f);
+    // For tests and budgets: what a frame costs, independent of how often the
+    // browser schedules it (a background window runs at a few fps).
+    let spent = win.performance().map_or(0.0, |p| p.now()) - t0;
+    s.cpu_ms = if s.cpu_ms == 0.0 {
+        spent
+    } else {
+        s.cpu_ms * 0.95 + spent * 0.05
+    };
+    let _ = canvas.set_attribute("data-cpu-ms", &format!("{:.2}", s.cpu_ms));
+    if let Some(g) = s.renderer.stats().gpu_total_ms() {
+        let _ = canvas.set_attribute("data-gpu-ms", &format!("{g:.2}"));
+    }
     // For tests and screenshots: grams held, when the scene has an inventory.
     if let Some(g) = s.demo.inventory_grams() {
         let _ = canvas.set_attribute("data-inventory-g", &g.to_string());

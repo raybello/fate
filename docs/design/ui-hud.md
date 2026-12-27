@@ -12,7 +12,7 @@ Each screen below lists the conventions it uses. How it is built: [ui architectu
 ??? warning "Differences from Plane (spec 06b §18, FATE-38)"
     - The HUD carries a full combat layer (radar, weapons, abilities, super, boss bar, hit numbers, feed) beyond §18's driving list, by the lead's FATE-38 scope. Its values are representative until the combat items land; the driving values (speed, gear, rpm, charge, heat, part health) are live.
     - The damage silhouette is the real vehicle seen from above, rendered from `pickup.glb` in Blender, not a drawn outline.
-    - Inventory, workbench and garage show representative data until FATE-33 and FATE-34 merge; FATE-111 builds the full garage.
+    - The workbench menu shows representative data. The inventory and the garage are one full screen since FATE-111: see [Inventory and garage](ui-inventory.md).
     - The title shows a text wordmark until the image worker delivers `logo_fate` and `title_bg`.
 
 ## HUD
@@ -89,11 +89,9 @@ Everything works with a mouse, a keyboard or a gamepad alone.
 | Screen | Conventions it uses |
 | --- | --- |
 | Title | Wordmark over the live scene, vertical list (Continue, Settings, Credits, Quit) |
-| Pause | Dims the game; Resume first; quick routes to inventory and garage |
+| Pause | Dims the game; Resume first; quick routes to the [inventory and garage screen](ui-inventory.md) |
 | Settings | Tabs as the first rows (Graphics, Audio, Controls); sliders adjust with ← →; rebinding asks "press a key"; Esc cancels |
-| Inventory | Item rows with quantities, rarity-coloured names |
 | Workbench | Recipe rows with have/need counts; missing inputs flagged |
-| Garage | Slots with the fitted part; expand a slot to its options; stat panel beside with the focused option's change in green and red |
 | Credits | Read from `assets/CREDITS.md`: title, author, licence |
 
 === "Title"
@@ -104,12 +102,8 @@ Everything works with a mouse, a keyboard or a gamepad alone.
     ![Graphics settings](../assets/img/ui/menu-graphics.jpg)
 === "Controls"
     ![Controls](../assets/img/ui/menu-controls.jpg)
-=== "Inventory"
-    ![Inventory](../assets/img/ui/menu-inventory.jpg)
 === "Workbench"
     ![Workbench](../assets/img/ui/menu-workbench.jpg)
-=== "Garage"
-    ![Garage](../assets/img/ui/menu-garage.jpg)
 === "Credits"
     ![Credits](../assets/img/ui/menu-credits.jpg)
 

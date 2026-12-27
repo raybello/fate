@@ -25,7 +25,7 @@
 | Look up | – | `RightY-` |
 | Look down | – | `RightY+` |
 | Map | `M` | `View` |
-| Inventory | `Tab` | `View` |
+| Inventory | `I`, `Tab` | `View` |
 | Pause | `Escape` | `Menu` |
 | Camera mode | `C` | `LeftStick` |
 | Menu up | `ArrowUp` | `DPadUp`, `LeftY-` |

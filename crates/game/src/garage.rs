@@ -47,6 +47,100 @@ pub struct FieldToolkit(pub bool);
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct Loadout(pub VehicleDef);
 
+/// The inventory items fitted to a vehicle, by mount anchor (FATE-111), so
+/// a part keeps its rarity and perks when it comes off again. Parts the
+/// vehicle was built with have no entry and come off as Common.
+#[derive(Component, Clone, Debug, Default, PartialEq)]
+pub struct Fitted(pub std::collections::BTreeMap<String, ItemInstance>);
+
+/// One part mounted on a vehicle, for the garage screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FittedPart {
+    /// Mount anchor (`ANCHOR_wheel_fl`); `None` for the frame.
+    pub anchor: Option<String>,
+    /// Part archetype id.
+    pub part_id: String,
+    /// Part kind.
+    pub kind: fate_sim::vehicle::PartKind,
+    /// Still attached (not broken off).
+    pub attached: bool,
+    /// Condition, 0 to 1.
+    pub health: f32,
+    /// The inventory item it came from, when it was fitted from one.
+    pub item: Option<ItemInstance>,
+}
+
+/// Every part of vehicle `v`, in assembly order, with its fitted item.
+pub fn fitted_parts(world: &World, v: usize) -> Vec<FittedPart> {
+    let Some(entry) = world.get_resource::<Vehicles>().and_then(|vs| vs.0.get(v)) else {
+        return Vec::new();
+    };
+    let fitted = world.get::<Fitted>(entry.entity);
+    entry
+        .assembly
+        .parts
+        .iter()
+        .zip(&entry.parts)
+        .map(|(p, e)| FittedPart {
+            anchor: p.anchor.clone(),
+            part_id: p.part_id.clone(),
+            kind: p.kind,
+            attached: p.attached,
+            health: world.get::<PartHealth>(*e).map_or(1.0, |h| {
+                if h.max > 0.0 {
+                    (h.current / h.max).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                }
+            }),
+            item: p
+                .anchor
+                .as_ref()
+                .and_then(|a| fitted.and_then(|f| f.0.get(a)).cloned()),
+        })
+        .collect()
+}
+
+/// Checks the exotic limits (FATE-111): at most one exotic part and one
+/// exotic weapon on a vehicle, counting what is fitted after `swaps`.
+pub fn check_exotic_limits(
+    world: &World,
+    v: usize,
+    swaps: &[(&str, u64)],
+) -> Result<(), CraftError> {
+    let Some(entry) = world.get_resource::<Vehicles>().and_then(|vs| vs.0.get(v)) else {
+        return Ok(());
+    };
+    let lib = library();
+    let inv = world.resource::<Inventory>();
+    let mut fitted: std::collections::BTreeMap<String, ItemInstance> = world
+        .get::<Fitted>(entry.entity)
+        .map(|f| f.0.clone())
+        .unwrap_or_default();
+    for (anchor, id) in swaps {
+        if let Some(item) = inv.items.iter().find(|i| i.instance_id == *id) {
+            fitted.insert((*anchor).to_string(), item.clone());
+        }
+    }
+    let is_weapon = |i: &ItemInstance| {
+        lib.part(&i.archetype)
+            .is_some_and(|p| p.kind == fate_sim::vehicle::PartKind::WeaponMount)
+    };
+    let exotic = fitted.values().filter(|i| i.rarity == Rarity::Exotic);
+    let (weapons, parts): (Vec<_>, Vec<_>) = exotic.partition(|i| is_weapon(i));
+    if parts.len() > 1 {
+        return Err(CraftError::Incompatible(
+            "one exotic part per vehicle".into(),
+        ));
+    }
+    if weapons.len() > 1 {
+        return Err(CraftError::Incompatible(
+            "one exotic weapon per vehicle".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// What a swap did.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SwapReport {
@@ -66,13 +160,28 @@ pub fn library() -> &'static PartLibrary {
     LIB.get_or_init(|| content::library().expect("embedded part data"))
 }
 
-/// The definition vehicle entity `e` was last assembled from: its
-/// [`Loadout`], or the embedded definition of its id.
+/// The definition vehicle `e` was last assembled from: its [`Loadout`],
+/// else its vehicle file with the parts actually mounted. A scene may spawn
+/// a vehicle from a modified definition without a `Loadout` (`test.craft.fit`
+/// spawns street tyres), and the file alone would give the wrong parts.
 pub fn loadout_of(world: &World, e: Entity) -> Option<VehicleDef> {
     if let Some(l) = world.get::<Loadout>(e) {
         return Some(l.0.clone());
     }
-    content::vehicle(&world.get::<Vehicle>(e)?.id).ok()
+    let mut def = content::vehicle(&world.get::<Vehicle>(e)?.id).ok()?;
+    let entry = world
+        .get_resource::<Vehicles>()?
+        .0
+        .iter()
+        .find(|x| x.entity == e)?;
+    for p in &entry.assembly.parts {
+        if let Some(a) = &p.anchor {
+            for m in def.mounts.iter_mut().filter(|m| &m.anchor == a) {
+                m.part.clone_from(&p.part_id);
+            }
+        }
+    }
+    Some(def)
 }
 
 /// Vehicle `v`'s current stats ([`crate::stats::compute`]), with each
@@ -131,6 +240,7 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
     if !can_work_on(world, v) {
         return Err(CraftError::NotAtWorkbench);
     }
+    check_exotic_limits(world, v, swaps)?;
     let lib = library();
     // Check everything before touching anything.
     let (old_entity, root, def, removed, cargo_loaded) = {
@@ -183,14 +293,27 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
             let health = world
                 .get::<PartHealth>(entry.parts[idx])
                 .map_or(1.0, |h| if h.max > 0.0 { h.current / h.max } else { 1.0 });
-            removed.push(ItemInstance {
-                instance_id: 0,
-                archetype: old.part_id.clone(),
-                rarity: Rarity::Common,
-                perks: Vec::new(),
-                health: health.clamp(0.0, 1.0),
-                flags: 0,
-            });
+            // A part fitted from the inventory comes back as that item.
+            let back = match world
+                .get::<Fitted>(entry.entity)
+                .and_then(|f| f.0.get(*anchor))
+            {
+                Some(item) => ItemInstance {
+                    instance_id: 0,
+                    health: health.clamp(0.0, 1.0),
+                    flags: item.flags & !crate::items::item_flags::EQUIPPED,
+                    ..item.clone()
+                },
+                None => ItemInstance {
+                    instance_id: 0,
+                    archetype: old.part_id.clone(),
+                    rarity: Rarity::Common,
+                    perks: Vec::new(),
+                    health: health.clamp(0.0, 1.0),
+                    flags: 0,
+                },
+            };
+            removed.push(back);
         }
         let cargo_loaded = entry.cargo.as_ref().is_some_and(|c| !c.items.is_empty());
         (
@@ -249,6 +372,19 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
         )
     };
     let driver = world.get::<DriverInput>(old_entity).copied();
+    let mut fitted = world.get::<Fitted>(old_entity).cloned().unwrap_or_default();
+    for (anchor, id) in swaps {
+        if let Some(item) = world
+            .resource::<Inventory>()
+            .items
+            .iter()
+            .find(|i| i.instance_id == *id)
+        {
+            let mut item = item.clone();
+            item.flags |= crate::items::item_flags::EQUIPPED;
+            fitted.0.insert((*anchor).to_string(), item);
+        }
+    }
     {
         let mut p = world.resource_mut::<Physics>();
         for b in bodies {
@@ -272,7 +408,9 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
         (a.root, a.wheels.map(|w| w.body))
     };
     let rebuild_ms = now_ms() - t0;
-    world.entity_mut(new_entity).insert(Loadout(new_def));
+    world
+        .entity_mut(new_entity)
+        .insert((Loadout(new_def), fitted));
     if let Some(d) = driver {
         world.entity_mut(new_entity).insert(d);
     }

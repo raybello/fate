@@ -108,6 +108,7 @@ nav:
       - Loot sandbox: design/loot-sandbox.md
       - Story and loop: design/story-and-loop.md
       - UI and HUD: design/ui-hud.md
+      - Inventory and garage: design/ui-inventory.md
       - Risks: design/risks.md
       - Decision log: design/decisions.md
   - Architecture:

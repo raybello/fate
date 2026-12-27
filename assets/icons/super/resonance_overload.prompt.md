@@ -1,7 +1,3 @@
-Prompt not recorded: this icon was generated first, as the style reference for
-art batch-01 (FATE-112), before prompts were saved. The batch manifest
-describes it as "radiating crystal core bursting outward (the reference for
-style)", in the shared style: a single pure white glyph on pure black,
-angular, chamfered, machined alien-tech look, flat white fills with thin black
-interior cut lines, no gradients, frame, shadow or text, centred with 10%
-padding.
+Generate an image with your image generation tool and save it as a PNG file named super.resonance_overload.png. Subject: a game UI ability icon. A single pure white (#FFFFFF) glyph on a fully transparent background: a radiating crystal core bursting outward, angular chamfered alien-tech style, flat fills with thin interior cut lines, no gradients, no outer frame, no drop shadow, no text, 10% padding on all sides, 1024x1024. If your tool cannot output transparency, generate it on a pure black background instead and say so.
+
+(Generated with Antigravity, model gemini-4-neon-medium, on 2026-12-26. The tool produced a pure black background.)

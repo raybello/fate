@@ -25,8 +25,12 @@ use fate_sim::{BodyKind, Isometry, Shape};
 
 #[path = "game_ui.rs"]
 pub mod game_ui;
+#[path = "garage_view.rs"]
+pub mod garage_view;
 #[path = "showcase.rs"]
 pub mod showcase;
+#[path = "stats.rs"]
+pub mod stats;
 #[path = "terrain_view.rs"]
 pub mod terrain_view;
 #[path = "vfx_view.rs"]
@@ -64,6 +68,9 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
     let mut plans = Vec::new();
     if let Some(vs) = app.world.get_resource::<Vehicles>() {
         for v in &vs.0 {
+            if app.world.get::<VehicleGroup>(v.entity).is_some() {
+                continue;
+            }
             let parts: Vec<(Entity, Isometry, String, String)> = v
                 .assembly
                 .parts
@@ -124,6 +131,35 @@ pub enum CameraMode {
     Orbit,
 }
 
+/// The garage screen's turntable (FATE-111): the camera circles the
+/// player's vehicle, turning slowly by itself when left alone.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Turntable {
+    /// Angle about +Y, radians.
+    pub yaw: f32,
+    /// Angle above the horizon, radians.
+    pub pitch: f32,
+    /// Distance from the vehicle, m.
+    pub distance: f32,
+    /// Seconds since the player last turned it.
+    pub idle_s: f32,
+}
+
+impl Default for Turntable {
+    fn default() -> Self {
+        Self {
+            yaw: 0.7,
+            pitch: 0.28,
+            distance: 8.0,
+            idle_s: 0.0,
+        }
+    }
+}
+
+/// Seconds of no input before the turntable turns by itself, and its rate.
+const TURNTABLE_IDLE_S: f32 = 2.0;
+const TURNTABLE_RAD_S: f32 = 0.3;
+
 /// A running demo scene.
 pub struct Demo {
     /// The ECS app stepping the scenario.
@@ -152,6 +188,13 @@ pub struct Demo {
     pub show_overlay: bool,
     /// Where the inventory is saved, in scenes that have one (FATE-34).
     save: Option<SaveLink>,
+    /// The garage screen's camera, while it is open.
+    pub turntable: Option<Turntable>,
+    /// The garage screen's stat deltas, kept between frames.
+    garage_cache: garage_view::DeltaCache,
+    /// Textured vehicle models by vehicle entity, to free them when a swap
+    /// replaces the vehicle.
+    art_groups: Vec<(Entity, PartGroupId)>,
 }
 
 /// A save store attached to a scene's inventory.
@@ -247,6 +290,9 @@ impl Demo {
                 vfx: Default::default(),
                 show_overlay: true,
                 save: None,
+                turntable: None,
+                garage_cache: Default::default(),
+                art_groups: Vec::new(),
             });
         }
         if let Some(fx) = id.strip_prefix("vfx.") {
@@ -278,6 +324,9 @@ impl Demo {
                 vfx: Default::default(),
                 show_overlay: true,
                 save: None,
+                turntable: None,
+                garage_cache: Default::default(),
+                art_groups: Vec::new(),
             });
         }
         let scenario = scenarios::make(id).ok_or_else(|| {
@@ -411,6 +460,9 @@ impl Demo {
             vfx: Default::default(),
             show_overlay: true,
             save: None,
+            turntable: None,
+            garage_cache: Default::default(),
+            art_groups: Vec::new(),
         })
     }
 
@@ -481,6 +533,9 @@ impl Demo {
             vfx: Default::default(),
             show_overlay: true,
             save: None,
+            turntable: None,
+            garage_cache: Default::default(),
+            art_groups: Vec::new(),
         })
     }
 
@@ -557,21 +612,27 @@ impl Demo {
     }
 
     /// Possession (FATE-36): the current target's name, and the machine
-    /// cooldown left as a fraction (0 when ready).
-    pub fn possession_target(&self) -> (Option<String>, f32) {
+    /// cooldown left as a fraction (0 when ready) and in seconds.
+    pub fn possession_target(&self) -> (Option<String>, f32, f32) {
         let w = &self.app.world;
         let Some(p) = w.get_resource::<fate_game::possess::Possession>() else {
-            return (None, 0.0);
+            return (None, 0.0, 0.0);
         };
         let name = p.target.and_then(|t| {
             let d = w.get::<fate_game::possess::Possessable>(t)?;
-            Some(d.def.trim_start_matches("possess.").replace('_', " "))
+            let n = d.def.trim_start_matches("possess.").replace('_', " ");
+            let mut c = n.chars();
+            c.next().map(|f| f.to_uppercase().chain(c).collect())
         });
         let tick = w.resource::<Tick>().0;
         let left = p.machine_ready_tick.saturating_sub(tick) as f32;
         let full = fate_game::possess::def("possess.forklift").map_or(1.0, |d| d.cooldown_s)
             * fate_core::TICK_HZ as f32;
-        (name, (left / full).clamp(0.0, 1.0))
+        (
+            name,
+            (left / full).clamp(0.0, 1.0),
+            left / fate_core::TICK_HZ as f32,
+        )
     }
 
     /// After a possession jump the camera follows the new host: a vehicle's
@@ -593,6 +654,16 @@ impl Demo {
         {
             self.focus = Some(target);
         }
+    }
+
+    /// The player's vehicle's index in `Vehicles` (see [`Self::vehicle`]).
+    fn vehicle_index(&self) -> usize {
+        let e = self.vehicle().map(|v| v.entity);
+        self.app
+            .world
+            .get_resource::<fate_game::vehicle::Vehicles>()
+            .and_then(|vs| vs.0.iter().position(|v| Some(v.entity) == e))
+            .unwrap_or(0)
     }
 
     /// The focus body's velocity along its forward axis (−Z), m/s.
@@ -714,6 +785,112 @@ impl Demo {
             h.integrity = if max > 0.0 { sum / max } else { 1.0 };
         }
         h
+    }
+
+    /// Debug and captures: puts `count` × `archetype` of `rarity` in the
+    /// inventory (creating it in scenes without one).
+    pub fn give(&mut self, archetype: &str, rarity: fate_game::items::Rarity, count: u32) {
+        let w = &mut self.app.world;
+        if w.get_resource::<fate_game::items::Inventory>().is_none() {
+            w.init_resource::<fate_game::items::Inventory>();
+        }
+        let mut inv = w.resource_mut::<fate_game::items::Inventory>();
+        for _ in 0..count {
+            inv.add_item(fate_game::items::ItemInstance {
+                instance_id: 0,
+                archetype: archetype.into(),
+                rarity,
+                perks: Vec::new(),
+                health: 1.0,
+                flags: 0,
+            });
+        }
+    }
+
+    /// Lets parts be swapped anywhere (the mission toolkit), for captures.
+    pub fn set_field_toolkit(&mut self, on: bool) {
+        self.app
+            .world
+            .insert_resource(fate_game::garage::FieldToolkit(on));
+    }
+
+    /// Opens (`true`) or closes the garage screen's turntable.
+    pub fn set_turntable(&mut self, on: bool) {
+        self.turntable = on.then(|| self.turntable.unwrap_or_default());
+    }
+
+    /// Turns the turntable by `(yaw, pitch)` radians.
+    pub fn turn(&mut self, yaw: f32, pitch: f32) {
+        if let Some(tt) = self.turntable.as_mut() {
+            tt.yaw += yaw;
+            tt.pitch = (tt.pitch + pitch).clamp(-0.1, 1.2);
+            tt.idle_s = 0.0;
+        }
+    }
+
+    /// Zooms the turntable: positive is closer.
+    pub fn zoom(&mut self, by: f32) {
+        if let Some(tt) = self.turntable.as_mut() {
+            tt.distance = (tt.distance * (1.0 - by)).clamp(4.0, 16.0);
+            tt.idle_s = 0.0;
+        }
+    }
+
+    /// The garage screen's view of the first vehicle (FATE-111).
+    pub fn garage_view(&mut self, message: Option<String>) -> Option<fate_ui::garage::GarageView> {
+        {
+            let v = self.vehicle_index();
+            garage_view::build_cached(&mut self.app.world, v, message, &mut self.garage_cache)
+        }
+    }
+
+    /// Fits a card from the garage screen, then rebuilds the vehicle's
+    /// textured model (the swap respawned it).
+    pub fn equip(
+        &mut self,
+        r: &mut Renderer,
+        slot: &str,
+        card: &fate_ui::garage::PartCard,
+    ) -> Result<String, String> {
+        let v = self.vehicle_index();
+        let msg = garage_view::equip(&mut self.app.world, v, slot, card)?;
+        self.refresh_vehicles(r);
+        Ok(msg)
+    }
+
+    /// After a part swap (from the garage screen or a scene's script) a
+    /// vehicle is a new entity: frees the old textured model, builds the new
+    /// one, and moves the chase camera onto the new frame body.
+    fn refresh_vehicles(&mut self, r: &mut Renderer) {
+        let alive: Vec<(Entity, PartGroupId)> = {
+            let mut q = self.app.world.query::<(Entity, &VehicleGroup)>();
+            q.iter(&self.app.world).map(|(e, g)| (e, g.group)).collect()
+        };
+        for (e, g) in std::mem::take(&mut self.art_groups) {
+            if !alive.iter().any(|(a, _)| *a == e) {
+                r.free_part_group(g);
+            }
+        }
+        let missing = self
+            .app
+            .world
+            .get_resource::<fate_game::vehicle::Vehicles>()
+            .is_some_and(|vs| {
+                vs.0.iter().any(|v| {
+                    self.app.world.get::<VehicleGroup>(v.entity).is_none()
+                        && v.assembly.parts.iter().any(|p| p.visual.is_some())
+                })
+            });
+        if missing {
+            art_vehicles(r, &mut self.app);
+        }
+        let mut q = self.app.world.query::<(Entity, &VehicleGroup)>();
+        self.art_groups = q.iter(&self.app.world).map(|(e, g)| (e, g.group)).collect();
+        if let Some(f) = self.focus
+            && self.app.world.get_entity(f).is_err()
+        {
+            self.focus = self.vehicle().map(|v| v.parts[0]);
+        }
     }
 
     /// Switches between chase and orbit.
@@ -855,6 +1032,7 @@ impl Demo {
                 self.app.world.entity_mut(e).insert(Visual(parts));
             }
         }
+        self.refresh_vehicles(r);
         let alpha = self.app.world.resource::<FrameTime>().alpha;
         let tick = *self.app.world.resource::<Tick>();
 
@@ -864,7 +1042,31 @@ impl Demo {
             Some(interp(&prev.0, cur, alpha))
         };
         let focus = self.focus.and_then(|e| shown(&self.app.world, e));
+        // The garage screen's turntable takes over the camera.
+        let root = self.vehicle().map(|v| v.parts[0]);
+        let turntable = match (
+            self.turntable.as_mut(),
+            root.and_then(|e| shown(&self.app.world, e)),
+        ) {
+            (Some(tt), Some(t)) => {
+                tt.idle_s += dt as f32;
+                if tt.idle_s > TURNTABLE_IDLE_S {
+                    tt.yaw += TURNTABLE_RAD_S * dt as f32;
+                }
+                Some(
+                    OrbitCamera {
+                        target: t.pos + fate_core::Vec3::Y * 0.6,
+                        yaw: tt.yaw,
+                        pitch: tt.pitch,
+                        distance: tt.distance,
+                    }
+                    .camera(),
+                )
+            }
+            _ => None,
+        };
         let cam: Camera = match (self.mode, focus) {
+            _ if turntable.is_some() => turntable.expect("checked"),
             (CameraMode::Chase, Some(t)) => self.chase.update(t.pos, t.rot, dt as f32),
             (_, f) => {
                 if let Some(t) = f {

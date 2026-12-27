@@ -40,6 +40,7 @@ mod demo;
 use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo};
 
+mod garage_capture;
 mod vfx_capture;
 
 // Package names of the internal crates this crate depends on, in
@@ -129,6 +130,10 @@ struct Args {
     /// (see `fate-tools vfx-capture`).
     #[arg(long, value_name = "ID")]
     vfx_capture: Option<String>,
+    /// Capture the garage screen's GIF and stills headless into this folder,
+    /// then exit (FATE-111).
+    #[arg(long, value_name = "DIR")]
+    garage_capture: Option<PathBuf>,
     /// Output folder for `--vfx-capture`.
     #[arg(long, default_value = "docs/assets/vfx")]
     out: PathBuf,
@@ -149,6 +154,20 @@ struct Args {
     /// `fate-sim-run --inputs`.
     #[arg(long, value_name = "FILE")]
     record_inputs: Option<PathBuf>,
+    /// Put items in the inventory: `<part>:<rarity>:<count>`, repeatable
+    /// (`--give tire.mud:Rare:4`); for the garage screen's captures.
+    #[arg(long, value_name = "ITEM")]
+    give: Vec<String>,
+    /// Allow part swaps away from a workbench (the field toolkit).
+    #[arg(long)]
+    field_toolkit: bool,
+    /// Garage screen focus for captures: `<slot>[:<option>][:detail]`
+    /// (`tire:1:detail`).
+    #[arg(long, value_name = "FOCUS")]
+    garage_focus: Option<String>,
+    /// Show the garage screen's representative values (`fate_ui::garage::demo_view`).
+    #[arg(long)]
+    garage_demo: bool,
     /// Settings file (created when you change a setting).
     #[arg(long, default_value = "save/settings.ron")]
     settings: PathBuf,
@@ -244,6 +263,35 @@ impl Client {
         if let Some(name) = &self.args.menu_screen {
             ui.open_screen(name).map_err(anyhow::Error::msg)?;
         }
+        for g in &self.args.give {
+            let mut it = g.split(':');
+            let (Some(part), rarity, count) = (it.next(), it.next(), it.next()) else {
+                anyhow::bail!("--give wants <part>:<rarity>:<count>, got {g:?}");
+            };
+            use fate_game::items::Rarity;
+            let rarity = match rarity.unwrap_or("Common") {
+                "Uncommon" => Rarity::Uncommon,
+                "Rare" => Rarity::Rare,
+                "Legendary" => Rarity::Legendary,
+                "Exotic" => Rarity::Exotic,
+                _ => Rarity::Common,
+            };
+            demo.give(
+                part,
+                rarity,
+                count.and_then(|c| c.parse().ok()).unwrap_or(1),
+            );
+        }
+        if self.args.field_toolkit {
+            demo.set_field_toolkit(true);
+        }
+        ui.garage_demo = self.args.garage_demo;
+        if let Some(f) = &self.args.garage_focus {
+            let mut it = f.split(':');
+            let slot = it.next().unwrap_or("").to_string();
+            let option = it.next().and_then(|o| o.parse().ok());
+            ui.garage_focus = Some((slot, option, it.next() == Some("detail")));
+        }
         let gilrs = gilrs::Gilrs::new().ok();
         if let Some(s) = demo.showcase.as_mut() {
             s.flash_on = self.args.flash;
@@ -327,7 +375,7 @@ impl Client {
         }
         let mut frame = r.demo.frame(&mut r.renderer, dt, "NATIVE");
         let ui_start = Instant::now();
-        let req = r.ui.end(&mut r.renderer, &mut frame, &r.demo);
+        let req = r.ui.end(&mut r.renderer, &mut frame, &mut r.demo);
         ui_ms += ui_start.elapsed().as_secs_f64() * 1e3;
         if r.frames > 30 {
             r.ui_ms.push(ui_ms);
@@ -665,6 +713,9 @@ fn main() -> Result<()> {
     if args.print_version {
         println!("{}", version_line());
         return Ok(());
+    }
+    if let Some(dir) = &args.garage_capture {
+        return garage_capture::run(dir);
     }
     if let Some(id) = &args.vfx_capture {
         return vfx_capture::run(id, &args.out);
