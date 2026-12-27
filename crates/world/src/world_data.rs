@@ -429,6 +429,25 @@ impl WorldData {
         dirty
     }
 
+    /// Makes a live world persist from now on (FATE-47): every loaded chunk
+    /// is rebuilt from `saved` and reported dirty, and every edit from now
+    /// on is quantised and journaled. Attach before play: edits applied
+    /// before are not journaled. An activity world's save is ignored.
+    /// Returns the chunks rebuilt.
+    pub fn attach_save(&mut self, saved: crate::persist::SavedWorld) -> Vec<ChunkCoord> {
+        if !saved.meta.kind.persists() {
+            return Vec::new();
+        }
+        self.saved = Some(saved);
+        let loaded: Vec<ChunkCoord> = self.chunks.keys().copied().collect();
+        for c in &loaded {
+            let chunk = self.build(*c);
+            self.chunks.insert(*c, chunk);
+            self.events.push(ChunkEvent::Dirty(*c));
+        }
+        loaded
+    }
+
     /// Advances a persistent world's save by `dt` seconds: flushes the
     /// journal when it is due and compacts chunks with many edits
     /// (`data/world_saves.ron`). Does nothing for a world that does not

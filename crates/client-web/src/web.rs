@@ -208,6 +208,12 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             } else {
                 crate::idb::IdbStore::open(&slot).await
             };
+            // The player's world (FATE-47, FATE-52), in the same database.
+            let worlds = if saves_off {
+                Err(JsValue::from_str("saves=off"))
+            } else {
+                crate::idb::IdbWorldStore::open().await
+            };
             let mut s = state.borrow_mut();
             // Too late: the scene already started without saves.
             if s.save != SaveState::Pending {
@@ -230,6 +236,18 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
                 Some(found) => {
                     s.save = SaveState::Ready;
                     let _ = canvas.set_attribute("data-save", if found { "loaded" } else { "new" });
+                    // The solo map keeps its terrain edits.
+                    let world = match worlds {
+                        Ok(store) => s.demo.attach_world_store(Box::new(store)),
+                        Err(e) => Err(format!("{e:?}")),
+                    };
+                    match world {
+                        Ok(Some(id)) => {
+                            let _ = canvas.set_attribute("data-world", &id.0);
+                        }
+                        Ok(None) => {}
+                        Err(e) => web_sys::console::warn_1(&format!("world saves off: {e}").into()),
+                    }
                 }
                 None => {
                     s.save = SaveState::Unavailable;

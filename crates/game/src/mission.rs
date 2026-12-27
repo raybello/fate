@@ -2208,6 +2208,14 @@ pub fn save_file(world: &World) -> SaveFile {
     if let Some(g) = world.get_resource::<garage::Garage>() {
         s.garage = g.clone();
     }
+    // The camp's utilities, and the player's world in the world store
+    // (FATE-52, FATE-47).
+    if let Some(st) = world.get_resource::<crate::settlement::Settlements>() {
+        s.settlements = st.0.clone();
+    }
+    s.world = world
+        .get_resource::<crate::terrain::Terrain>()
+        .and_then(|t| t.world.saved.as_ref().map(|w| w.meta.id.clone()));
     let Some(run) = world.get_resource::<MissionRun>() else {
         return s;
     };
@@ -2254,6 +2262,7 @@ pub fn resume(app: &mut App, save: &SaveFile) -> bool {
 pub fn resume_in(world: &mut World, save: &SaveFile) -> bool {
     *world.resource_mut::<Inventory>() = save.inventory.clone();
     world.insert_resource(save.garage.clone());
+    world.insert_resource(crate::settlement::Settlements(save.settlements.clone()));
     let mut run = world.resource::<MissionRun>().clone();
     run.unlocks = save.unlocks.clone();
     let Some(m) = save.missions.get(&run.def.id).cloned() else {

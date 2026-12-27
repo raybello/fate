@@ -117,6 +117,7 @@ nav:
       - UI and HUD: design/ui-hud.md
       - Inventory and garage: design/ui-inventory.md
       - Garage and vehicle selection: design/garage.md
+      - Settlements: design/settlements.md
       - Risks: design/risks.md
       - Decision log: design/decisions.md
   - Architecture:

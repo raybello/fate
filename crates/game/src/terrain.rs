@@ -481,3 +481,53 @@ fn terrain_post(
     }
     t.clumps = keep;
 }
+
+/// Attaches the player's world store (FATE-47, FATE-52): opens world `id`
+/// or, with none, creates the player's world with the terrain's seed, then
+/// makes the terrain persist from now on. The solo map is the player's
+/// world ([`fate_world::persist::WorldKind::PlayerWorld`]); call it before
+/// play. Returns the world id, which the save keeps.
+pub fn attach_world_store(
+    app: &mut App,
+    store: &mut dyn fate_world::persist::WorldStore,
+    id: Option<&fate_world::persist::WorldId>,
+) -> Result<fate_world::persist::WorldId, fate_world::persist::OpenError> {
+    use fate_world::persist::{GEN_VERSION, SavedWorld, WorldKind};
+    let seed = app.world.resource::<Terrain>().world.seed;
+    let id = match id {
+        Some(id) if store.world(id)?.is_some() => id.clone(),
+        _ => store.create_world(seed, GEN_VERSION, WorldKind::PlayerWorld)?,
+    };
+    let saved = SavedWorld::open(store, &id)?;
+    let rebuilt = app.world.resource_mut::<Terrain>().world.attach_save(saved);
+    if !rebuilt.is_empty() {
+        prime(app);
+    }
+    Ok(id)
+}
+
+/// Advances the player's world save by `dt` seconds (flush and compact
+/// when due, `data/world_saves.ron`). Nothing without an attached store.
+pub fn save_world(
+    app: &mut App,
+    dt: f32,
+    store: &mut dyn fate_world::persist::WorldStore,
+) -> Result<(), fate_world::persist::StoreError> {
+    let rules = fate_world::persist::SaveRules::builtin();
+    match app.world.get_resource_mut::<Terrain>() {
+        Some(mut t) => t.world.tick_save(dt, store, rules),
+        None => Ok(()),
+    }
+}
+
+/// Flushes the player's world save now (autosave, quit).
+pub fn save_world_now(
+    app: &mut App,
+    store: &mut dyn fate_world::persist::WorldStore,
+) -> Result<(), fate_world::persist::StoreError> {
+    let rules = fate_world::persist::SaveRules::builtin();
+    match app.world.get_resource_mut::<Terrain>() {
+        Some(mut t) => t.world.save_now(store, rules),
+        None => Ok(()),
+    }
+}

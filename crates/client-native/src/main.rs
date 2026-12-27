@@ -392,6 +392,17 @@ impl Client {
                 Ok(false) => {}
                 Err(e) => eprintln!("fate-client-native: {} not loaded: {e}", file.display()),
             }
+            // The solo map keeps its terrain edits (FATE-47, FATE-52).
+            let worlds = dir.join("worlds");
+            match demo
+                .attach_world_store(Box::new(fate_world::persist::FileWorldStore::new(&worlds)))
+            {
+                Ok(Some(id)) => {
+                    println!("fate-client-native: world {} in {}", id.0, worlds.display())
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("fate-client-native: world saves off: {e}"),
+            }
         }
         // Sound (FATE-39): recorded offline with --record, live otherwise
         // (captures and benchmarks stay silent).

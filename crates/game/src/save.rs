@@ -31,6 +31,14 @@ pub struct SaveFile {
     /// it load with an empty garage.
     #[serde(default)]
     pub garage: crate::garage::Garage,
+    /// Settlements by id (FATE-52): the camp's utilities. Files without it
+    /// load with none.
+    #[serde(default)]
+    pub settlements: BTreeMap<String, crate::settlement::SettlementRecord>,
+    /// The player's world in the world store (FATE-47): its edits persist.
+    /// Files without it make a new world on first attach.
+    #[serde(default)]
+    pub world: Option<fate_world::persist::WorldId>,
 }
 
 /// One mission's progress: where it resumes.
@@ -55,6 +63,8 @@ impl SaveFile {
             unlocks: BTreeSet::new(),
             missions: BTreeMap::new(),
             garage: crate::garage::Garage::default(),
+            settlements: BTreeMap::new(),
+            world: None,
         }
     }
 

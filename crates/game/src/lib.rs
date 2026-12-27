@@ -24,6 +24,7 @@ pub mod props;
 pub mod save;
 pub mod scavenge;
 pub mod scenarios;
+pub mod settlement;
 pub mod sound;
 pub mod stats;
 pub mod structure;
