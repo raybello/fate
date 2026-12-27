@@ -157,7 +157,10 @@ impl PartKindName {
     }
 }
 
-/// The loaner in `data/garage.ron`.
+/// The loaner in `data/garage.ron`: the owner's scrap vehicle (FATE-100,
+/// FATE-98). fate-game builds its loadout (`LoanerDef::loadout`); the store
+/// only needs its name and vehicle, and reads the rest so the file stays one
+/// source.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LoanerDef {
@@ -165,6 +168,31 @@ pub struct LoanerDef {
     pub vehicle: String,
     /// Its name.
     pub name: String,
+    /// Lower-tier parts in place of the file's: (anchor, part id).
+    #[serde(default)]
+    pub parts: Vec<(String, String)>,
+    /// Every part's condition, (lowest, highest), 0 to 1.
+    #[serde(default = "full_condition")]
+    pub condition: (f32, f32),
+    /// The scrap look the client draws.
+    #[serde(default)]
+    pub look: LoanerLook,
+}
+
+fn full_condition() -> (f32, f32) {
+    (1.0, 1.0)
+}
+
+/// The loaner's scrap finish in `data/garage.ron` (fate-game's `Finish`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoanerLook {
+    /// Linear RGB tint.
+    pub tint: (f32, f32, f32),
+    /// How far the albedo mixes towards the tint, 0 to 1.
+    pub amount: f32,
+    /// Lowest roughness.
+    pub roughness: f32,
 }
 
 /// `data/garage.ron` (FATE-98, shared with fate-game's garage).
