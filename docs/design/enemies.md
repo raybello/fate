@@ -15,11 +15,12 @@ number comes from `data/enemies/hollow.ron` and can be tuned there.
     - **The parts move only in the clients.** Rotor spin, arm bank and leg
       gait are drawn from the drone's state; the sim body never turns, so
       the golden replays do not see them.
-    - **Drone hits on vehicles do not apply damage yet.** Drones write a
-      `DroneAttack` message. The vehicle worker turns it into a `HitEvent`
-      with the armour mitigation once PR 90 lands. Weapons hitting drones
-      also arrive with PR 90, through `HollowHits`. Until then, **rams are
-      the only way a vehicle kills a drone.**
+    - **Hits work both ways (FATE-49's weapons).** A drone's attack lands on
+      the vehicle part a straight line from the drone meets first, resolved
+      like a round, so armour shields what is behind it, and the armour's
+      mitigation applies. Rounds hit drones through their `Hitbox`, and a gun
+      kill is credited to the shooter for the solo claim. Chip resistance
+      (Integrity) on the target comes with FATE-51 part 2.
     - **Nests are not placed by world generation yet.** There is no
       `hollow_nest` ruin tag, so scenarios and missions add nests to the
       `Nests` resource.
@@ -200,6 +201,7 @@ caps. The client never rolls Hollow loot.
 | `test.hollow.chase50` | 10 Skitters 45 m off the road catch a pickup passing at 50 km/h: they chase and land hits |
 | `test.hollow.chase90` | The same pack never lands a hit at 90 km/h, and every Skitter gives up and heads home |
 | `test.hollow.nest` (golden) | A pickup drives through a nest at 60 km/h: the nest wakes, Skitters charge and are rammed, a Wasp holds off and fires. Recorded in `tests/golden/test_hollow_nest` |
+| `test.hollow.gunfight` (golden) | 6 Skitters reach a parked pickup and land 4 hits (54 damage after armour, from 60); then its Heavy MG, aimed at the nearest, kills all six with 12 hits, each kill credited to the pickup |
 | `test.hollow.respawn` | A nest wiped out at tick 120 refills only after its respawn time (20 s in the test), and never while a camera looks at it |
 | `spawns_obey_the_rules_over_10k_random_ticks` | A property test: wandering players and cameras, random deaths, 12 nests. No spawn ever lands within 60 m or in view, the cap is never passed by spawning, and no nest refills early |
 | `bench.hollow24` | 24 drones chase a circling pickup: the 0.5 ms budget (see [AI architecture](../architecture/ai.md#budgets)) |

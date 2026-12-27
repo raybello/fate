@@ -110,3 +110,30 @@ fn a_pickup_rams_through_a_nest_the_same_every_run() {
     assert!(pa.stats.attacks >= 1, "{:?}", pa.stats);
     assert!(pa.stats.peak_active <= 24);
 }
+
+#[test]
+fn rounds_kill_skitters_and_their_hits_land_on_the_pickup_through_armour() {
+    let a = run("test.hollow.gunfight");
+    let p = a.world.resource::<HollowProbe>().clone();
+    assert!(p.rounds_hit > 0, "rounds hit drones");
+    assert!(p.stats.killed >= 2, "{:?}", p.stats);
+    let ledger = a.world.resource::<HollowLedger>();
+    let kills: u16 = ledger.kills.values().sum();
+    assert_eq!(
+        kills as u32, p.stats.killed,
+        "gun kills are credited to the shooter"
+    );
+    assert!(p.vehicle_hits > 0, "survivors reach the pickup and hit it");
+    assert!(p.vehicle_damage > 0.0);
+    assert!(
+        p.vehicle_damage <= p.stats.damage_dealt + 1e-3,
+        "armour only takes damage away"
+    );
+    // The same every run.
+    let b = run("test.hollow.gunfight");
+    assert_eq!(&p, b.world.resource::<HollowProbe>());
+    assert_eq!(
+        fate_game::physics::state_hash(&a),
+        fate_game::physics::state_hash(&b)
+    );
+}

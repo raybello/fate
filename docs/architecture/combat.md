@@ -63,6 +63,16 @@ flowchart LR
 5. **`kill_credit`** gives Scrap Feeder's refill when a vehicle its owner
    hit in the last 300 ticks is wrecked.
 
+**Targets that are not vehicles** (FATE-50: the Hollow drones) carry a
+`Hitbox { pos, rot, obb }` component, kept current by their owner. Once a
+tick, `fly_projectiles` collects them in entity order; a round that meets
+one before any vehicle part (and before terrain) writes a
+`TargetHit { shooter, target, damage, pos, tick }` with the falloff applied
+and no armour, and the owner applies it (`ai::take_target_hits`). With no
+`Hitbox` entities the step is unchanged, so `test_weapons_mg` keeps its
+hashes. `read_weapon_input` and `fire_weapons` are public so a scenario can
+order an aim script between them (`test.hollow.gunfight`).
+
 `HitEvent { shooter, target_vehicle, part, damage, pos, tick }` is the
 interface FATE-59 will send over the net. Damage reads it beside the impact
 damage, so health, part loss and wrecks work as for crashes.

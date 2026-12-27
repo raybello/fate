@@ -127,8 +127,8 @@ fight twice and compares every recorded value.
 
 | Seam | Owner | State |
 | --- | --- | --- |
-| `DroneAttack → HitEvent`, with armour mitigation | Vehicle worker, PR 90 | Messages written; nothing applies them yet |
-| Weapons → `HollowHits` (`Hitbox` and `TargetHit`) | Vehicle worker, after PR 90 | Resource in place |
+| `DroneAttack → HitEvent`, with armour mitigation | `ai::drone_hits_vehicles` | Live: the part is chosen by `ai::struck_part` (a segment from the drone through the frame, resolved by `weapons::pick_hit`), less `WeaponsConfig::mitigation` of its armour |
+| Rounds → drones (`weapons::Hitbox`, `weapons::TargetHit`) | `weapons::fly_projectiles`, `ai::take_target_hits` | Live: each drone carries a `Hitbox` cube kept on it by `ai::sync_hitboxes`; a round that meets one before any vehicle part or terrain writes a `TargetHit`, which becomes a `DroneHit` credited to the shooter |
 | `WaveSpawner` → `spawn_group`, `HollowKilled` | World worker, FATE-52 PR 4 | FATE-50 part 3 |
 | EMP: `DroneHit::disable_ticks`, `vehicle::EngineStall` | FATE-51 part 2 | Both read; nothing casts the EMP yet |
 | Noise: `HollowNoise` | Weapons, perks | Read; nothing writes it yet |
