@@ -16,7 +16,9 @@ warn_regression_pct = 10
 
 [sim]
 # p99 step time in ms over a 600-tick run, keyed by scenario id with dots as
-# underscores. The perf job runs bench.vehicles30. Enforced as of FATE-101.
+# underscores. The perf job runs bench.vehicles30 three times and checks the
+# median p99 (one run's tail spike from a shared runner drops out). Enforced
+# as of FATE-101.
 bench_vehicles30_p99_ms = 8.0
 # Stand-in until FATE-13 lands (proposal, tunable): tight enough that a 5 ms
 # stall fails.
@@ -26,7 +28,8 @@ smoke_pickup1_p99_ms = 2.0
 # `cargo run --release -p fate-game --example cargo_bench`.
 cargo_overhead_pct = 10.0
 # 30 mixed part-level vehicles, three of each pack vehicle (FATE-109): p99
-# step time, ms, from `fate-sim-run --scenario bench.fleet30 --ticks 600`.
+# step time, ms, from `fate-sim-run --scenario bench.fleet30 --ticks 600`,
+# the median of three runs.
 bench_fleet30_p99_ms = 8.0
 
 [world]
