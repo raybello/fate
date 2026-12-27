@@ -215,6 +215,56 @@ after `vehicle::install`. Its systems run in the `DamagePost` set, inside
 5. `respawn_wrecked` (with a `WreckRespawn`) gives the player a fresh
    vehicle at camp.
 
+### Dents on the skin
+
+FATE-122. A dent goes into a panel's `DentMap` at the point of the struck
+part's render surface nearest the contact, not at the contact. The contact
+$\mathbf c$, in vehicle space, is moved into the part's frame and projected
+onto its triangles:
+
+$$
+\mathbf d = \underset{\mathbf q \,\in\, \text{skin}}{\arg\min} \lVert \mathbf q - R_p^{-1}(\mathbf c - \mathbf t_p) \rVert
+$$
+
+where $(R_p, \mathbf t_p)$ is the part's rest pose and the skin is its
+`render_shapes` (for art parts the glb node's triangle mesh, the mirror
+included on a door). Each triangle's nearest point follows Ericson's
+*Real-Time Collision Detection* (5.1.5).
+
+!!! example "Worked example: the 80 km/h crash (`test.pickup.crash`)"
+    The crash leaves three dents. The struck fender's came from a spread hit
+    recorded 1.337 m from its skin; the hood's and the second fender's, both
+    on panels that broke off, 0.238 m and 0.362 m. Projected, all three sit
+    0.000 m from the skin (the acceptance bound is 0.02 m), at depths of
+    0.047, 0.080 and 0.080 m.
+
+| Crash dent | Before (at the contact) | After (projected) | On debris |
+| --- | --- | --- | --- |
+| `panel.pickup_fender`, spread hit | 1.337 m | 0.000 m | no |
+| `panel.pickup_hood` | 0.238 m | 0.000 m | yes |
+| `panel.pickup_fender` | 0.362 m | 0.000 m | yes |
+
+Before, the client snapped attached panels' dents but not debris's (it
+looked the part up through `PartOf`), so the broken-off panels showed none.
+
+![The crash's front, before and after](../assets/img/fate-122/crash-front.jpg)
+
+![Wider, with the fender that broke off, before and after](../assets/img/fate-122/crash-debris.jpg)
+
+![The hood's edge at 4×, before and after: the projected dent notches it](../assets/img/fate-122/hood-zoom.jpg)
+
+*`fate-client-native --crash-capture <dir>`: the crash run to its end, then
+the turntable camera at the front. Left before, right after.*
+
+??? warning "Differences from Plane (FATE-122)"
+    - **The door hulls are unchanged.** Dents now project onto the render
+      mesh, not the collision hull, so the mirror in the hull no longer
+      lifts them off the skin; a tighter hull would change the physics and
+      the golden hashes for no visual gain.
+    - **Debris needed no change:** a detached panel keeps its entity and its
+      `DentMap`. A test now checks that the crash's broken-off panels carry
+      their dents.
+
 With damage installed, `vehicle::impact_breakage` (the FATE-23 rule) does
 nothing. Formulas, worked examples and tables are in
 [Damage model](../specs/damage-model.md).

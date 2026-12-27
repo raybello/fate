@@ -151,6 +151,10 @@ struct Args {
     /// folder, then exit (FATE-31 follow-up).
     #[arg(long, value_name = "DIR")]
     dent_capture: Option<PathBuf>,
+    /// Run `test.pickup.crash` to the end and write stills of the dented,
+    /// broken front into this folder, then exit (FATE-122).
+    #[arg(long, value_name = "DIR")]
+    crash_capture: Option<PathBuf>,
     /// Output folder for `--vfx-capture`.
     #[arg(long, default_value = "docs/assets/vfx")]
     out: PathBuf,
@@ -965,6 +969,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.garage_capture {
         return garage_capture::run(dir);
+    }
+    if let Some(dir) = &args.crash_capture {
+        return dent_capture::crash(dir);
     }
     if let Some(dir) = &args.dent_capture {
         return dent_capture::run(dir);
