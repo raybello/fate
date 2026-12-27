@@ -1,0 +1,102 @@
+name: Playtest builds
+
+# Desktop playtest downloads (FATE-116): a universal macOS app, Windows and
+# Linux. Run it from the Actions tab (workflow_dispatch) to publish a GitHub
+# pre-release named playtest-YYYYMMDD-<sha> with the three packages. Pull
+# requests that change the packaging only build them, as a check.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/playtest.yml
+      - scripts/package-desktop.sh
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+
+jobs:
+  package:
+    name: package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos
+            runner: macos-latest
+          - os: windows
+            runner: windows-latest
+          - os: linux
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: playtest-${{ matrix.os }}
+      - name: System libraries (libudev for gilrs gamepads)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
+      - name: Build (macOS universal)
+        if: matrix.os == 'macos'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release -p fate-client-native --target aarch64-apple-darwin
+          cargo build --release -p fate-client-native --target x86_64-apple-darwin
+      - name: Build
+        if: matrix.os != 'macos'
+        run: cargo build --release -p fate-client-native
+      - name: Smoke test (prints the version)
+        shell: bash
+        run: |
+          if [ "${{ matrix.os }}" = macos ]; then
+            target/aarch64-apple-darwin/release/fate-client-native --print-version
+          else
+            target/release/fate-client-native --print-version
+          fi
+      - name: Package
+        shell: bash
+        run: scripts/package-desktop.sh ${{ matrix.os }} packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: playtest-${{ matrix.os }}
+          path: packages/*
+
+  release:
+    name: pre-release
+    if: github.event_name == 'workflow_dispatch'
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish playtest-YYYYMMDD-<sha>
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="playtest-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          cat > notes.md <<EOF
+          Playtest build of ${GITHUB_SHA::7}. Unsigned for now.
+
+          - **macOS** (Apple silicon and Intel): unzip, then right-click Fate.app and choose Open the first time.
+          - **Windows**: unzip, then double-click "Play Fate.bat". If SmartScreen warns, choose More info, then Run anyway.
+          - **Linux**: untar, then run ./play.sh.
+
+          Or play in the browser: https://raybello.github.io/fate/play/
+
+          How to play, what to try and how to send feedback (F8): https://raybello.github.io/fate/guides/playtest/
+          EOF
+          gh release create "$tag" packages/* --prerelease --target "$GITHUB_SHA" \
+            --title "Playtest $(date -u +%Y-%m-%d) (${GITHUB_SHA::7})" --notes-file notes.md
+          echo "published $tag"

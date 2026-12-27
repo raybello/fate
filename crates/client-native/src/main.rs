@@ -36,6 +36,8 @@ use winit::window::{Window, WindowId};
 
 #[path = "../../client-web/src/demo.rs"]
 mod demo;
+#[path = "../../client-web/src/playtest.rs"]
+mod playtest;
 
 use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo};
@@ -174,13 +176,27 @@ struct Args {
     /// Show the garage screen's representative values (`fate_ui::garage::demo_view`).
     #[arg(long)]
     garage_demo: bool,
-    /// Settings file (created when you change a setting).
-    #[arg(long, default_value = "save/settings.ron")]
-    settings: PathBuf,
+    /// Settings file (created when you change a setting); default
+    /// `<save dir>/settings.ron`.
+    #[arg(long)]
+    settings: Option<PathBuf>,
+    /// Folder for settings, the inventory save and feedback notes; default
+    /// `save/`, or the per-user data folder with `--playtest`.
+    #[arg(long, value_name = "DIR")]
+    save_dir: Option<PathBuf>,
+    /// Playtest build (FATE-116): scene, play mode and title menu from
+    /// `data/playtest.ron`, saves in the per-user data folder. The desktop
+    /// downloads start with this.
+    #[arg(long)]
+    playtest: bool,
     /// Test input: hold throttle and steer right from this frame (exercises
     /// the whole input path without a person; with --play).
     #[arg(long, value_name = "FRAME")]
     autodrive: Option<u32>,
+    /// Test input: at this frame press F8, type a note and press Enter (the
+    /// feedback path without a person).
+    #[arg(long, value_name = "FRAME", hide = true)]
+    feedback_test: Option<u32>,
     /// Print the version line and exit.
     #[arg(long)]
     print_version: bool,
@@ -250,8 +266,8 @@ impl Client {
             self.args.play,
         )
         .map_err(anyhow::Error::msg)?;
-        let saved = std::fs::read_to_string(&self.args.settings).ok();
-        let path = self.args.settings.clone();
+        let path = self.settings_path();
+        let saved = std::fs::read_to_string(&path).ok();
         let mut ui = GameUi::new(
             &mut renderer,
             saved.as_deref(),
@@ -309,10 +325,17 @@ impl Client {
         // Scenes with an inventory (test.scavenge) load and save save/slot0.ron;
         // captures never touch it.
         if self.args.screenshot.is_none() && !self.args.stats && self.args.record.is_none() {
-            match demo.attach_save(Box::new(fate_game::save::FileStore::default())) {
-                Ok(true) => println!("fate-client-native: loaded save/slot0.ron"),
+            let dir = self.save_dir();
+            match demo.attach_save(Box::new(fate_game::save::FileStore::new(dir.clone()))) {
+                Ok(true) => println!(
+                    "fate-client-native: loaded {}",
+                    dir.join("slot0.ron").display()
+                ),
                 Ok(false) => {}
-                Err(e) => eprintln!("fate-client-native: save/slot0.ron not loaded: {e}"),
+                Err(e) => eprintln!(
+                    "fate-client-native: {} not loaded: {e}",
+                    dir.join("slot0.ron").display()
+                ),
             }
         }
         // Sound (FATE-39): recorded offline with --record, live otherwise
@@ -360,6 +383,7 @@ impl Client {
     }
 
     fn redraw(&mut self, el: &ActiveEventLoop) -> Result<()> {
+        let save_dir = self.save_dir();
         let Some(r) = self.run.as_mut() else {
             return Ok(());
         };
@@ -380,6 +404,15 @@ impl Client {
         {
             r.ui.input.key("W", true);
             r.ui.input.key("D", true);
+        }
+        if let Some(n) = self.args.feedback_test {
+            match r.frames.checked_sub(n) {
+                Some(0) => r.ui.key("F8", true),
+                Some(1) => r.ui.key("F8", false),
+                Some(3) => r.ui.text("Test note: the pickup drifted left at 40 km/h."),
+                Some(5) => r.ui.key("Enter", true),
+                _ => {}
+            }
         }
         let ui_start = Instant::now();
         let live = r.ui.begin(dt as f32, r.demo.forward_speed());
@@ -443,15 +476,30 @@ impl Client {
             }
             return Ok(());
         }
-        match shot {
-            Some(path) if r.frames >= limit => {
-                let img = r.renderer.capture(frame);
-                save_png(path, &img)?;
-                println!("saved {} ({}x{})", path.display(), img.width, img.height);
-                print_terrain_latency(&r.demo);
-                el.exit();
+        if let Some(note) = req.feedback {
+            // F8 (FATE-116): this frame, without the note box, goes in the
+            // feedback folder with the note and the session's inputs.
+            let img = r.renderer.capture(frame);
+            let place = match save_feedback(&save_dir, &note, &img, &r.demo, &r.renderer) {
+                Ok(dir) => dir.display().to_string(),
+                Err(e) => {
+                    eprintln!("feedback not saved: {e:#}");
+                    format!("not saved ({e})")
+                }
+            };
+            println!("feedback: {place}");
+            r.ui.feedback_saved(&place);
+        } else {
+            match shot {
+                Some(path) if r.frames >= limit => {
+                    let img = r.renderer.capture(frame);
+                    save_png(path, &img)?;
+                    println!("saved {} ({}x{})", path.display(), img.width, img.height);
+                    print_terrain_latency(&r.demo);
+                    el.exit();
+                }
+                _ => r.renderer.end_frame(frame),
             }
-            _ => r.renderer.end_frame(frame),
         }
         if self.args.stats {
             let st = r.renderer.stats();
@@ -651,7 +699,14 @@ impl ApplicationHandler for Client {
                     Key::Character(c) => c.to_string(),
                     _ => return,
                 };
-                r.ui.input.key(&name, down);
+                let typing = r.ui.typing();
+                r.ui.key(&name, down);
+                if down && let Some(t) = &event.text {
+                    r.ui.text(t);
+                }
+                if typing {
+                    return;
+                }
                 // Debug (FATE-32): load a cargo item into the bed, L loose, K
                 // strapped. Neither key is bound to an action.
                 if down && (name.eq_ignore_ascii_case("l") || name.eq_ignore_ascii_case("k")) {
@@ -754,8 +809,110 @@ impl ApplicationHandler for Client {
     }
 }
 
+/// The per-user folder playtest builds save into: Application Support on
+/// macOS, `%APPDATA%` on Windows, the XDG data folder elsewhere.
+fn user_data_dir() -> PathBuf {
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    let home = env("HOME").unwrap_or_else(|| PathBuf::from("."));
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support/Fate")
+    } else if cfg!(target_os = "windows") {
+        env("APPDATA").unwrap_or(home).join("Fate")
+    } else {
+        env("XDG_DATA_HOME")
+            .unwrap_or_else(|| home.join(".local/share"))
+            .join("fate")
+    }
+}
+
+impl Client {
+    /// Where settings, the inventory save and feedback go.
+    fn save_dir(&self) -> PathBuf {
+        match (&self.args.save_dir, self.args.playtest) {
+            (Some(d), _) => d.clone(),
+            (None, true) => user_data_dir(),
+            (None, false) => PathBuf::from("save"),
+        }
+    }
+
+    fn settings_path(&self) -> PathBuf {
+        self.args
+            .settings
+            .clone()
+            .unwrap_or_else(|| self.save_dir().join("settings.ron"))
+    }
+}
+
+/// UTC date and time of `secs` since the Unix epoch, as `YYYYMMDD-HHMMSS`
+/// (the civil-from-days algorithm; no date crate needed).
+fn utc_stamp(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}{m:02}{d:02}-{:02}{:02}{:02}",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60
+    )
+}
+
+/// Writes a feedback folder: `<save dir>/feedback/<UTC stamp>/` with
+/// `note.txt`, `screenshot.png`, `session.fateinputs.ron` (play mode) and
+/// `info.txt`. Returns the folder.
+fn save_feedback(
+    base: &std::path::Path,
+    note: &str,
+    img: &fate_render::Image,
+    demo: &Demo,
+    r: &Renderer,
+) -> Result<PathBuf> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    let dir = base.join("feedback").join(utc_stamp(now));
+    std::fs::create_dir_all(&dir).with_context(|| format!("create {}", dir.display()))?;
+    std::fs::write(dir.join("note.txt"), format!("{note}\n"))?;
+    save_png(&dir.join("screenshot.png"), img)?;
+    let replay = match demo.input_log() {
+        Some(log) => {
+            std::fs::write(dir.join("session.fateinputs.ron"), log.to_ron())?;
+            "session.fateinputs.ron: every input since the scene started; replay it with\n  fate-sim-run --inputs session.fateinputs.ron\n"
+        }
+        None => "No replay: the scene was not in play mode.\n",
+    };
+    let info = format!(
+        "{}\nscene: {}\ntick: {} ({:.1} s)\nrenderer: {} on {}, {} preset\nos: {} {}\n\n{replay}",
+        version_line(),
+        demo.scenario(),
+        demo.tick(),
+        f64::from(demo.tick()) / f64::from(fate_core::TICK_HZ),
+        r.backend(),
+        r.adapter_name(),
+        r.preset().name(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    );
+    std::fs::write(dir.join("info.txt"), info)?;
+    Ok(dir)
+}
+
 fn main() -> Result<()> {
-    let args = Args::parse();
+    let mut args = Args::parse();
+    if args.playtest {
+        let p = playtest::Playtest::builtin();
+        args.scene = p.scene();
+        args.play = p.play;
+        args.menu = p.title_menu;
+    }
     if args.print_version {
         println!("{}", version_line());
         return Ok(());

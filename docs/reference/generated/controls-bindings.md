@@ -28,6 +28,7 @@
 | Inventory | `I`, `Tab` | `View` |
 | Pause | `Escape` | `Menu` |
 | Camera mode | `C` | `LeftStick` |
+| Feedback note | `F8` | – |
 | Menu up | `ArrowUp` | `DPadUp`, `LeftY-` |
 | Menu down | `ArrowDown` | `DPadDown`, `LeftY+` |
 | Menu left | `ArrowLeft` | `DPadLeft`, `LeftX-` |

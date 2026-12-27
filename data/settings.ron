@@ -38,6 +38,8 @@
         (action: Inventory,   inputs: [Key("I"), Key("Tab"), Pad(View)]),
         (action: Pause,       inputs: [Key("Escape"), Pad(Menu)]),
         (action: Camera,      inputs: [Key("C"), Pad(LeftStick)]),
+        // Playtest feedback: a note with a screenshot and the session replay.
+        (action: Feedback,    inputs: [Key("F8")]),
         // Menu navigation (gamepad and keyboard).
         (action: MenuUp,      inputs: [Key("ArrowUp"), Pad(DPadUp), Axis(LeftY, Negative)]),
         (action: MenuDown,    inputs: [Key("ArrowDown"), Pad(DPadDown), Axis(LeftY, Positive)]),

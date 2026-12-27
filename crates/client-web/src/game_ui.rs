@@ -25,12 +25,15 @@ use super::Demo;
 pub type SaveFn = Box<dyn FnMut(&str)>;
 
 /// What the client should do after a frame.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Requests {
     /// Leave the game.
     pub quit: bool,
     /// Hide and capture the cursor (playing) or release it (menus).
     pub capture_cursor: bool,
+    /// A playtest feedback note to save with a screenshot of this frame and
+    /// the session's input log (FATE-116). This frame has no note box on it.
+    pub feedback: Option<String>,
 }
 
 /// The UI state.
@@ -67,6 +70,12 @@ pub struct GameUi {
     garage_message: Option<String>,
     /// Show the representative garage view instead of the game's (docs).
     pub garage_demo: bool,
+    /// The feedback note being typed (F8), while its box is open.
+    feedback: Option<String>,
+    /// A finished note, handed to the client at the end of the frame.
+    pending_feedback: Option<String>,
+    /// "Saved to …" and when it was shown ([`Self::time`], s).
+    feedback_toast: Option<(String, f32)>,
     /// For captures: focus this slot key, option and detail view once the
     /// garage screen has its view.
     pub garage_focus: Option<(String, Option<usize>, bool)>,
@@ -157,6 +166,9 @@ impl GameUi {
             garage_message: None,
             garage_focus: None,
             garage_demo: false,
+            feedback: None,
+            pending_feedback: None,
+            feedback_toast: None,
         }
     }
 
@@ -238,9 +250,54 @@ impl GameUi {
         }
     }
 
-    /// Whether gameplay owns the mouse (no menu or garage screen open).
+    /// Whether gameplay owns the mouse (no menu, garage screen or feedback
+    /// note open).
     pub fn playing(&self) -> bool {
-        !self.menu.is_open() && self.garage.is_none()
+        !self.menu.is_open() && self.garage.is_none() && self.feedback.is_none()
+    }
+
+    /// A key changed (`name` as for [`InputState::key`]). While the feedback
+    /// note is open, keys edit it instead of playing: Enter saves, Esc
+    /// cancels, Backspace deletes.
+    pub fn key(&mut self, name: &str, down: bool) {
+        let Some(note) = self.feedback.as_mut() else {
+            self.input.key(name, down);
+            return;
+        };
+        if !down {
+            return;
+        }
+        match name {
+            "Enter" | "Return" => {
+                self.pending_feedback = self.feedback.take();
+                self.input.release_all();
+            }
+            "Escape" | "Esc" => {
+                self.feedback = None;
+                self.input.release_all();
+            }
+            "Backspace" => {
+                note.pop();
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether the feedback note is open (keys type into it).
+    pub fn typing(&self) -> bool {
+        self.feedback.is_some()
+    }
+
+    /// Text typed (one or more characters), for the feedback note.
+    pub fn text(&mut self, s: &str) {
+        if let Some(note) = self.feedback.as_mut() {
+            fate_ui::feedback::type_into(note, s);
+        }
+    }
+
+    /// The client saved a feedback note to `place`; shows it for a while.
+    pub fn feedback_saved(&mut self, place: &str) {
+        self.feedback_toast = Some((format!("Feedback saved: {place}"), self.time));
     }
 
     /// Starts a frame `dt` seconds long: derives actions, opens and closes
@@ -258,6 +315,12 @@ impl GameUi {
             }
         }
         let a = self.input.actions().clone();
+        if self.feedback.is_none() && a.pressed.contains(&Action::Feedback) {
+            // F8 opens the note over whatever is on screen.
+            self.feedback = Some(String::new());
+            self.input.release_all();
+            return Some(InputFrame::default());
+        }
         if self.garage.is_some() {
             // The Inventory key closes the screen again.
             if a.tapped.contains(&Action::Inventory) {
@@ -391,6 +454,13 @@ impl GameUi {
         let ctx = self.ctx.clone();
         let show_hud = self.show_hud && self.playing();
         let mut out = ctx.run_pass(raw, |ctx| {
+            if let Some(note) = &self.feedback {
+                fate_ui::feedback::draw_note(ctx, &self.theme, note, self.time);
+            }
+            if let Some((msg, at)) = &self.feedback_toast {
+                let k = (1.0 - (self.time - at - 3.0) / 1.0).clamp(0.0, 1.0);
+                fate_ui::feedback::draw_toast(ctx, &self.theme, msg, k);
+            }
             if show_hud {
                 let icons = &self.icons;
                 // No silhouette without part health (no vehicle).
@@ -464,7 +534,15 @@ impl GameUi {
         f.ui(prims, ppp);
         self.input.end_frame();
         self.requests.capture_cursor = self.playing() && demo.playing();
-        self.requests
+        self.requests.feedback = self.pending_feedback.take();
+        if self
+            .feedback_toast
+            .as_ref()
+            .is_some_and(|(_, at)| self.time - at > 4.0)
+        {
+            self.feedback_toast = None;
+        }
+        std::mem::take(&mut self.requests)
     }
 }
 

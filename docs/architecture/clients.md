@@ -59,25 +59,33 @@ it.
 ```text
 fate-client-native [--scene smoke.pickup1] [--seed 1] [--backend auto|gl]
                    [--size 1280x720] [--no-vsync]
+                   [--play] [--menu] [--hud game|demo|off]   # FATE-38
+                   [--playtest] [--save-dir DIR]             # FATE-116
                    [--frames N]                     # run N frames, print fps, exit
                    [--screenshot out.png [--frames 240]]
+                   [--record-inputs run.fateinputs.ron]
 ```
 
-- Keys: `C` switches between chase and orbit, dragging orbits, scrolling
-  zooms, `Esc` quits.
-- The window title shows the backend and frame time. The in-frame overlay
-  shows the same, so screenshots carry it.
-- `--screenshot` advances exactly 1/60 s per frame and renders the last frame
-  through `Renderer::capture`, so the image does not depend on machine speed.
+- **Input and UI.** Keys go through the action map ([Controls](../guides/controls.md)): Esc pauses, I or Tab opens the inventory and garage screen, C switches between chase and orbit, and F8 writes a feedback note. Outside play mode, dragging orbits and scrolling zooms.
+- **`--playtest`.** Starts the playtest build: the scene, play mode and title menu come from `data/playtest.ron`. Settings, the inventory save and feedback notes go to the per-user data folder: Application Support on macOS, `%APPDATA%` on Windows, the XDG data folder elsewhere. The desktop downloads start with it ([Playtest](../guides/playtest.md)).
+- **`--save-dir`.** Moves those files elsewhere; the default is `save/`.
+- **Screenshots.** `--screenshot` advances exactly 1/60 s per frame and renders the last frame through `Renderer::capture`, so the image doesn't depend on machine speed.
 
 ## client-web
 
-- `start(canvas_id)` (wasm-bindgen, async) creates the renderer on the
-  canvas, starts the `requestAnimationFrame` loop and sets the canvas
-  attribute `data-backend` to `WebGPU` or `WebGL2`.
-- URL flags: `?backend=webgl2` forces the fallback, `?scene=smoke.drop` picks
-  a scenario and `?seed=N` sets the seed.
-- The canvas follows its CSS size times `devicePixelRatio`. The overlay
-  shows `ISOLATED YES` when `crossOriginIsolated` is true.
-- `crates/client-web/web/index.html` is the page. `scripts/web-build.sh`
-  builds `dist/web`.
+- **Start.** `start(canvas_id)` (wasm-bindgen, async) creates the renderer on the canvas, starts the `requestAnimationFrame` loop and sets the canvas attribute `data-backend` to `WebGPU` or `WebGL2`.
+- **URL flags.**
+
+    | Flag | Effect |
+    | --- | --- |
+    | `?backend=webgl2` | Forces the WebGL2 fallback |
+    | `?scene=smoke.drop`, `?seed=N` | Picks the scenario and its seed |
+    | `?play=1`, `?hud=`, `?menu=` | Play mode, the HUD's values, a menu screen (FATE-38) |
+    | `?playtest=1` | Takes the scene, play mode and menu from `data/playtest.ron`, unless the URL gives them |
+
+- **Size.** The canvas follows its CSS size times `devicePixelRatio`. The overlay shows `ISOLATED YES` when `crossOriginIsolated` is true.
+- **Frame cost.** `data-cpu-ms` and `data-gpu-ms` on the canvas give the smoothed cost of a frame, even when the browser throttles the window.
+- **Page and builds.**
+    - `crates/client-web/web/index.html` is the page. On a host that can't send COOP/COEP headers, it registers `coi-sw.js`, a service worker that adds them, and reloads once.
+    - `scripts/web-build.sh` builds `dist/web`.
+    - `scripts/web-play-package.sh` packs the hosted playtest build that Pages serves at `/play/`.

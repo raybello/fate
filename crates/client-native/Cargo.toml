@@ -12,6 +12,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+ron.workspace = true
+serde.workspace = true
 fate-core.workspace = true
 fate-sim.workspace = true
 fate-world.workspace = true
