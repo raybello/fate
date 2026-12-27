@@ -305,7 +305,9 @@ hold the wheel up. Once per tick, for each wheel:
    body to a surface: `GroundSurfaces` holds flat test ground, and voxel
    terrain maps materials through `surface_from_world` and
    `data/materials.ron`.
-2. **Load.** $F_z$ is the corner spring and end-stop force, plus the
+2. **Load.** A tyre with a spring ([tyre springs](#tyre-springs-fate-113))
+   takes $F_z$ from that spring's force on the last step. Otherwise $F_z$ is the
+   corner spring and end-stop force, plus the
    anti-roll bar's share ([suspension feel](#suspension-feel-fate-107)),
    plus the unsprung weight, clamped at 0; it is 0 without contact.
 3. **Slip.** $v_x$ and $v_y$ are the contact velocity along the wheel's
@@ -538,8 +540,13 @@ ground, with the sphere kept as the rim's backstop.
   that bottoms in a landing takes damage like the underbody does (a 30 m
   drop still destroys all four). A flat tyre has no spring: it rides on the
   rim.
-- **The tyre model is unchanged.** Its $F_z$ still comes from the corner
-  spring, and its contact ray still reaches $r + 0.05$ m.
+- **The tyre load is the spring's force** (FATE-123 folded in): $F_z$ for
+  the tyre model is $k\,c + d_t\,v$ from the last substep of the previous
+  step, half a tick old, with no estimate and so no feedback from the
+  tyre's own $F_x$. Squashed onto its rim the backstop carries the rest, so
+  there $F_z$ is the larger of the spring force and the corner-spring
+  estimate (main's, with no drive jacking). Rigid tyres, Jolt and the first
+  tick keep the estimate. The contact ray still reaches $r + 0.05$ m.
 
 **Why each substep.** `RapierWorld::step` runs two outer substeps per tick,
 and casts every spring again before each one, adding the force and taking
@@ -637,8 +644,12 @@ forward component read low and full throttle spun the truck.
     - **The backstop reports contacts:** bottoming on the rim damages the
       tyres, as the underbody rule did for rigid tyres.
     - **The pickup's travel to the rim is 35 mm**, the fleet's 50 mm.
-    - **The tyre model's load still comes from the corner spring**, not the
-      tyre spring.
+    - **The tyre model's load is the tyre spring's force**, which replaces
+      the corner-spring estimate (and FATE-123's drive jacking, which made it
+      run away) wherever a tyre has a spring.
+    - **The pickup's anti-roll stiffness is split evenly** (1,500 N·m/rad
+      front and rear, from 3,000 at the front only), so the skidpad holds
+      0.85 g on the physical load.
     - **The semi's drive axles are rated for the kingpin load.**
 
 ## Drivetrain
@@ -1122,6 +1133,22 @@ $\Delta F_z = m\,a_y\,h / T$, 3.2 kN at 0.5 g. The tyres see 0.93 of that,
 the rest going through the sphere contacts. The front-biased roll stiffness
 makes the pickup understeer: the front slips 1.0° more than the rear at
 0.36 g and 3.9° more at 0.65 g.
+
+!!! note "FATE-113: the bars split evenly"
+    Once the tyre load is the tyre spring's own force
+    ([tyre springs](#tyre-springs-fate-113)), the tyres see all of the lateral
+    load transfer, including the part that goes through the arms. With the
+    whole bar at the front, the outer front tyre carried 7.8 of the axle's
+    8.7 kN and the front saturated at 0.73 g on the skidpad. The pickup now
+    has a 1,500 N·m/rad bar on each axle ($k_w = 6$ kN/m):
+
+    - front: $\tfrac12 \cdot 28{,}000 \cdot 1.757^2 + 6{,}000 \cdot 1.757^2 = 61.7$ kN·m/rad (52%);
+    - rear: $\tfrac12 \cdot 22{,}000 \cdot 1.849^2 + 6{,}000 \cdot 1.849^2 = 58.1$ kN·m/rad;
+    - roll per g: $1{,}487 \cdot 9.81 \cdot 0.79 / 119{,}800 = 0.096$ rad, or 5.5°/g
+      (`steady_cornering` measures 5.3°/g).
+
+    The skidpad holds 0.85 g, and the understeer gradient falls from 8.3°/g
+    to 0.9°/g. The chart below is from before the change.
 
 ```vegalite
 {"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "description": "test.tire.skidpad up to the limit: body roll and understeer angle against lateral acceleration", "width": "container", "height": 240, "data": {"values": [{"ay": 0.193, "what": "body roll (°)", "deg": 1.86}, {"ay": 0.193, "what": "understeer: front − rear slip (°)", "deg": 0.285}, {"ay": 0.25, "what": "body roll (°)", "deg": 2.244}, {"ay": 0.25, "what": "understeer: front − rear slip (°)", "deg": 0.293}, {"ay": 0.271, "what": "body roll (°)", "deg": 2.824}, {"ay": 0.271, "what": "understeer: front − rear slip (°)", "deg": 1.304}, {"ay": 0.299, "what": "body roll (°)", "deg": 2.792}, {"ay": 0.299, "what": "understeer: front − rear slip (°)", "deg": 1.278}, {"ay": 0.322, "what": "body roll (°)", "deg": 2.779}, {"ay": 0.322, "what": "understeer: front − rear slip (°)", "deg": 1.122}, {"ay": 0.339, "what": "body roll (°)", "deg": 2.856}, {"ay": 0.339, "what": "understeer: front − rear slip (°)", "deg": 1.031}, {"ay": 0.351, "what": "body roll (°)", "deg": 2.927}, {"ay": 0.351, "what": "understeer: front − rear slip (°)", "deg": 1.001}, {"ay": 0.362, "what": "body roll (°)", "deg": 2.979}, {"ay": 0.362, "what": "understeer: front − rear slip (°)", "deg": 1.003}, {"ay": 0.371, "what": "body roll (°)", "deg": 3.022}, {"ay": 0.371, "what": "understeer: front − rear slip (°)", "deg": 1.022}, {"ay": 0.379, "what": "body roll (°)", "deg": 3.063}, {"ay": 0.379, "what": "understeer: front − rear slip (°)", "deg": 1.043}, {"ay": 0.386, "what": "body roll (°)", "deg": 3.101}, {"ay": 0.386, "what": "understeer: front − rear slip (°)", "deg": 1.073}, {"ay": 0.394, "what": "body roll (°)", "deg": 3.136}, {"ay": 0.394, "what": "understeer: front − rear slip (°)", "deg": 1.105}, {"ay": 0.401, "what": "body roll (°)", "deg": 3.169}, {"ay": 0.401, "what": "understeer: front − rear slip (°)", "deg": 1.137}, {"ay": 0.408, "what": "body roll (°)", "deg": 3.202}, {"ay": 0.408, "what": "understeer: front − rear slip (°)", "deg": 1.174}, {"ay": 0.415, "what": "body roll (°)", "deg": 3.234}, {"ay": 0.415, "what": "understeer: front − rear slip (°)", "deg": 1.213}, {"ay": 0.422, "what": "body roll (°)", "deg": 3.265}, {"ay": 0.422, "what": "understeer: front − rear slip (°)", "deg": 1.257}, {"ay": 0.429, "what": "body roll (°)", "deg": 3.296}, {"ay": 0.429, "what": "understeer: front − rear slip (°)", "deg": 1.298}, {"ay": 0.436, "what": "body roll (°)", "deg": 3.325}, {"ay": 0.436, "what": "understeer: front − rear slip (°)", "deg": 1.346}, {"ay": 0.442, "what": "body roll (°)", "deg": 3.354}, {"ay": 0.442, "what": "understeer: front − rear slip (°)", "deg": 1.397}, {"ay": 0.449, "what": "body roll (°)", "deg": 3.383}, {"ay": 0.449, "what": "understeer: front − rear slip (°)", "deg": 1.451}, {"ay": 0.455, "what": "body roll (°)", "deg": 3.41}, {"ay": 0.455, "what": "understeer: front − rear slip (°)", "deg": 1.506}, {"ay": 0.461, "what": "body roll (°)", "deg": 3.437}, {"ay": 0.461, "what": "understeer: front − rear slip (°)", "deg": 1.559}, {"ay": 0.467, "what": "body roll (°)", "deg": 3.463}, {"ay": 0.467, "what": "understeer: front − rear slip (°)", "deg": 1.616}, {"ay": 0.473, "what": "body roll (°)", "deg": 3.489}, {"ay": 0.473, "what": "understeer: front − rear slip (°)", "deg": 1.684}, {"ay": 0.479, "what": "body roll (°)", "deg": 3.513}, {"ay": 0.479, "what": "understeer: front − rear slip (°)", "deg": 1.742}, {"ay": 0.485, "what": "body roll (°)", "deg": 3.537}, {"ay": 0.485, "what": "understeer: front − rear slip (°)", "deg": 1.806}, {"ay": 0.491, "what": "body roll (°)", "deg": 3.561}, {"ay": 0.491, "what": "understeer: front − rear slip (°)", "deg": 1.874}, {"ay": 0.496, "what": "body roll (°)", "deg": 3.583}, {"ay": 0.496, "what": "understeer: front − rear slip (°)", "deg": 1.941}, {"ay": 0.502, "what": "body roll (°)", "deg": 3.605}, {"ay": 0.502, "what": "understeer: front − rear slip (°)", "deg": 2.009}, {"ay": 0.508, "what": "body roll (°)", "deg": 3.627}, {"ay": 0.508, "what": "understeer: front − rear slip (°)", "deg": 2.078}, {"ay": 0.513, "what": "body roll (°)", "deg": 3.648}, {"ay": 0.513, "what": "understeer: front − rear slip (°)", "deg": 2.144}, {"ay": 0.518, "what": "body roll (°)", "deg": 3.669}, {"ay": 0.518, "what": "understeer: front − rear slip (°)", "deg": 2.217}, {"ay": 0.524, "what": "body roll (°)", "deg": 3.689}, {"ay": 0.524, "what": "understeer: front − rear slip (°)", "deg": 2.279}, {"ay": 0.529, "what": "body roll (°)", "deg": 3.709}, {"ay": 0.529, "what": "understeer: front − rear slip (°)", "deg": 2.352}, {"ay": 0.534, "what": "body roll (°)", "deg": 3.728}, {"ay": 0.534, "what": "understeer: front − rear slip (°)", "deg": 2.419}, {"ay": 0.539, "what": "body roll (°)", "deg": 3.747}, {"ay": 0.539, "what": "understeer: front − rear slip (°)", "deg": 2.489}, {"ay": 0.544, "what": "body roll (°)", "deg": 3.766}, {"ay": 0.544, "what": "understeer: front − rear slip (°)", "deg": 2.558}, {"ay": 0.549, "what": "body roll (°)", "deg": 3.784}, {"ay": 0.549, "what": "understeer: front − rear slip (°)", "deg": 2.627}, {"ay": 0.553, "what": "body roll (°)", "deg": 3.802}, {"ay": 0.553, "what": "understeer: front − rear slip (°)", "deg": 2.694}, {"ay": 0.558, "what": "body roll (°)", "deg": 3.819}, {"ay": 0.558, "what": "understeer: front − rear slip (°)", "deg": 2.761}, {"ay": 0.563, "what": "body roll (°)", "deg": 3.836}, {"ay": 0.563, "what": "understeer: front − rear slip (°)", "deg": 2.835}, {"ay": 0.567, "what": "body roll (°)", "deg": 3.853}, {"ay": 0.567, "what": "understeer: front − rear slip (°)", "deg": 2.904}, {"ay": 0.572, "what": "body roll (°)", "deg": 3.87}, {"ay": 0.572, "what": "understeer: front − rear slip (°)", "deg": 2.978}, {"ay": 0.576, "what": "body roll (°)", "deg": 3.887}, {"ay": 0.576, "what": "understeer: front − rear slip (°)", "deg": 3.042}, {"ay": 0.581, "what": "body roll (°)", "deg": 3.903}, {"ay": 0.581, "what": "understeer: front − rear slip (°)", "deg": 3.114}, {"ay": 0.585, "what": "body roll (°)", "deg": 3.918}, {"ay": 0.585, "what": "understeer: front − rear slip (°)", "deg": 3.18}, {"ay": 0.589, "what": "body roll (°)", "deg": 3.933}, {"ay": 0.589, "what": "understeer: front − rear slip (°)", "deg": 3.248}, {"ay": 0.594, "what": "body roll (°)", "deg": 3.944}, {"ay": 0.594, "what": "understeer: front − rear slip (°)", "deg": 3.304}, {"ay": 0.599, "what": "body roll (°)", "deg": 3.956}, {"ay": 0.599, "what": "understeer: front − rear slip (°)", "deg": 3.353}, {"ay": 0.605, "what": "body roll (°)", "deg": 3.969}, {"ay": 0.605, "what": "understeer: front − rear slip (°)", "deg": 3.4}, {"ay": 0.61, "what": "body roll (°)", "deg": 3.981}, {"ay": 0.61, "what": "understeer: front − rear slip (°)", "deg": 3.45}, {"ay": 0.615, "what": "body roll (°)", "deg": 3.993}, {"ay": 0.615, "what": "understeer: front − rear slip (°)", "deg": 3.5}, {"ay": 0.62, "what": "body roll (°)", "deg": 4.005}, {"ay": 0.62, "what": "understeer: front − rear slip (°)", "deg": 3.549}, {"ay": 0.624, "what": "body roll (°)", "deg": 4.017}, {"ay": 0.624, "what": "understeer: front − rear slip (°)", "deg": 3.599}, {"ay": 0.629, "what": "body roll (°)", "deg": 4.028}, {"ay": 0.629, "what": "understeer: front − rear slip (°)", "deg": 3.648}, {"ay": 0.634, "what": "body roll (°)", "deg": 4.038}, {"ay": 0.634, "what": "understeer: front − rear slip (°)", "deg": 3.702}, {"ay": 0.638, "what": "body roll (°)", "deg": 4.049}, {"ay": 0.638, "what": "understeer: front − rear slip (°)", "deg": 3.757}, {"ay": 0.642, "what": "body roll (°)", "deg": 4.058}, {"ay": 0.642, "what": "understeer: front − rear slip (°)", "deg": 3.814}, {"ay": 0.646, "what": "body roll (°)", "deg": 4.066}, {"ay": 0.646, "what": "understeer: front − rear slip (°)", "deg": 3.866}, {"ay": 0.65, "what": "body roll (°)", "deg": 4.075}, {"ay": 0.65, "what": "understeer: front − rear slip (°)", "deg": 3.919}, {"ay": 0.584, "what": "body roll (°)", "deg": 4.501}, {"ay": 0.584, "what": "understeer: front − rear slip (°)", "deg": 7.811}]}, "mark": {"type": "point", "filled": true, "size": 18, "tooltip": true}, "encoding": {"x": {"field": "ay", "type": "quantitative", "title": "Lateral acceleration (g)"}, "y": {"field": "deg", "type": "quantitative", "title": "Angle (°)"}, "color": {"field": "what", "type": "nominal", "title": null}}}

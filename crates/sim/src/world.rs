@@ -59,8 +59,11 @@ pub trait PhysicsWorld {
     fn set_ray_springs(&mut self, springs: &[RaySpring]) {
         for s in springs {
             let b = self.body_state(s.body);
-            if let Some(hit) = self.raycast(b.pos, s.dir, s.length, s.filter) {
-                let c = s.length - hit.toi;
+            if let Some(hit) = self
+                .raycast(b.pos, s.dir, s.length, s.filter)
+                .filter(|h| h.toi > 0.0)
+            {
+                let c = (s.length - hit.toi).min(s.max_compression);
                 let n = hit.normal;
                 let v = -b.lin_vel.dot(n);
                 let f = (s.stiffness * c + s.damping * v).max(0.0);

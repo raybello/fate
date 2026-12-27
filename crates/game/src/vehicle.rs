@@ -1134,6 +1134,7 @@ fn apply_tires(
                 body: part.body,
                 dir: -up,
                 length: w.radius + nominal / v.stiffness_n_m.max(1.0),
+                max_compression: nominal / v.stiffness_n_m.max(1.0) + v.travel_m,
                 stiffness: v.stiffness_n_m,
                 damping: v.damping_ns_m,
                 filter: QueryFilter {
@@ -1152,15 +1153,33 @@ fn apply_tires(
         });
         let braked = controls.brake > 0.0 || (controls.handbrake && w.axle != 'f');
         let jack = arm_jacking(world, a, wt, w, up, braked);
+        // The estimate: the corner spring carries the contact load plus the
+        // moment the tyre's longitudinal force puts on the arm (FATE-121);
+        // take that out.
+        let estimate = (spring_n + wt.unsprung_kg * 9.81 - jack * wt.telemetry.fx).max(0.0);
+        // A compliant tyre's load is its own spring's force (FATE-113): no
+        // estimate and no feedback. Squashed onto the rim, the backstop
+        // carries the rest, so the larger of the two counts there.
+        let load_n = match (last, stats.vertical) {
+            (Some(o), Some(v)) => {
+                let rim = stats.nominal_load_n.unwrap_or(model.nominal_load_n)
+                    / v.stiffness_n_m.max(1.0)
+                    + v.travel_m;
+                if o.compression >= rim - 1e-4 {
+                    o.force.max(estimate)
+                } else {
+                    o.force
+                }
+            }
+            _ => estimate,
+        };
         let input = tire::WheelInput {
             wheel: part.body,
             hub: hub.body,
             radius: w.radius,
             spin_inertia: wt.spin_inertia,
             tire: stats,
-            // The spring carries the contact load plus the moment the tyre's
-            // longitudinal force puts on the arm (FATE-121); take that out.
-            load_n: (spring_n + wt.unsprung_kg * 9.81 - jack * wt.telemetry.fx).max(0.0),
+            load_n,
             corner_mass,
             up,
             brake_hold: braked,

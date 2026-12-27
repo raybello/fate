@@ -87,11 +87,12 @@ fn the_intro_skips_holds_the_truck_and_a_flip_respawns() {
     let i = app.world.resource::<CurrentInputs>().0[0];
     assert_eq!(i.buttons & BUTTON_POSSESS, 0);
 
-    // Roll the truck onto its roof: after 4 s it respawns at the spawn
-    // checkpoint, upright.
+    // Turn the truck onto its roof, end over end: after 4 s it respawns at
+    // the spawn checkpoint, upright. (Rolled about its long axis, it could
+    // land on a slope of the voxel ground and roll back onto its wheels.)
     {
         let (c, _) = frame_pos(&app);
-        let flip = Quat::from_rotation_z(core::f32::consts::PI);
+        let flip = Quat::from_rotation_x(core::f32::consts::PI);
         let bodies: Vec<_> = app.world.resource::<Vehicles>().0[0]
             .assembly
             .parts
@@ -122,8 +123,9 @@ fn the_intro_skips_holds_the_truck_and_a_flip_respawns() {
         }
     }
     let t = respawned.expect("no respawn after a flip");
-    // 4 s once it reads as flipped, after it lands.
-    assert!((240..480).contains(&t), "respawned after {t} ticks");
+    // 4 s once it reads as flipped: 240 ticks, the first at t = 0. It reads
+    // as flipped from the turn, so that is the soonest.
+    assert!((239..480).contains(&t), "respawned after {t} ticks");
     for _ in 0..60 {
         step(&mut app, InputFrame::default());
     }
