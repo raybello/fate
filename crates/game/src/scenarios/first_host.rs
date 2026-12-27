@@ -60,6 +60,10 @@ pub fn build(app: &mut App, seed: u64) {
     scavenge::install(app, Inventory::default());
     craft::install(app);
     crate::stats::install(app);
+    // The camp's garage bay door and the garage roster (FATE-98), for the
+    // bay the camp places on its pad (FATE-52).
+    crate::structure::install(app);
+    crate::garage::roster::install(app);
 
     let wo = *app.world.resource::<WorldOrigin>();
     let spawn = wo.to_local(g.spawn());
@@ -93,6 +97,10 @@ pub fn build(app: &mut App, seed: u64) {
         ground: Box::new(move |x, z| ground_gen.column(x, z).height),
     };
     let areas = mission::resolve_areas(def, &anchors);
+    // The camp's slots, off the same anchor (FATE-52).
+    app.world
+        .insert_resource(crate::settlement::camp_site(s, road, &*anchors.ground));
+    app.world.init_resource::<crate::settlement::Settlements>();
 
     let vdef = mission::start_vehicle(def).expect("starting vehicle");
     let at = mission::start_pose(&areas[&def.start.area], &wo);
@@ -132,6 +140,7 @@ pub fn build(app: &mut App, seed: u64) {
         vehicle: def.start.vehicle.clone(),
     });
     mission::install(app, def, &anchors);
+    crate::settlement::spawn_structures(&mut app.world);
     // LOD tiers (§20): vehicles far from the player drop to cheaper tiers.
     // Mission 1's only other vehicle, the crane, stays within 40 m of the
     // player (and a crane stays at tier 1), so this changes nothing yet;

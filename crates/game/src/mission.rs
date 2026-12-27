@@ -2251,6 +2251,8 @@ pub fn save_file(world: &World) -> SaveFile {
 /// parts. Returns whether the save had this mission.
 pub fn resume(app: &mut App, save: &SaveFile) -> bool {
     let found = resume_in(&mut app.world, save);
+    // The camp's structures the save's progress calls for (FATE-52).
+    crate::settlement::spawn_structures(&mut app.world);
     // The checkpoint may be far from where the scene was primed.
     if found && app.world.contains_resource::<crate::terrain::Terrain>() {
         crate::terrain::prime(app);

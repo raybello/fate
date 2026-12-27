@@ -585,6 +585,16 @@ pub fn spawn_prefab_in(
         .map(|p| [p.colour.0, p.colour.1, p.colour.2])
         .collect();
     world.entity_mut(e).insert(crate::physics::Tint(tint));
+    // Its model, drawn as a structure's is (FATE-52: the camp's props).
+    if let Some((model, node)) = &def.model {
+        world
+            .entity_mut(e)
+            .insert(crate::structure::StructureModel {
+                model: model.clone(),
+                node: node.clone(),
+                local: Isometry::IDENTITY,
+            });
+    }
     if let Some(id) = &def.salvage {
         let charges = loot::get(id).map_or(1, |t| t.charges);
         world.entity_mut(e).insert(SalvageNode {

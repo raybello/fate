@@ -10,6 +10,7 @@ use fate_game::physics;
 use fate_game::save::SaveFile;
 use fate_game::settlement::{SettlementDef, Settlements, Utility};
 use fate_game::terrain::{self, Terrain};
+use fate_sim::PhysicsWorld as _;
 use fate_world::persist::{MemoryWorldStore, WorldKind, WorldStore};
 use fate_world::source::LayeredFlatSource;
 use fate_world::{ChunkCoord, Edit, EditOp, Material, WorldData};
@@ -125,4 +126,84 @@ fn the_save_carries_the_garage_beside_settlements_and_the_world() {
     assert_eq!(back.garage.next_id, 7);
     assert!(Settlements(back.settlements).camp().has(Utility::Water));
     assert_eq!(back.world, Some(id));
+}
+
+/// After Mission 1 the camp places its builds (FATE-52): the garage bay and
+/// its shelf on the pad (FATE-98), facing the town so the roster opens in
+/// front of it, and the grid pylon; the smelter only once the camp has
+/// water.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only")]
+fn after_mission_1_the_camp_places_its_bay_pylon_and_with_water_its_smelter() {
+    use fate_game::settlement::{Build, CampSite};
+    use fate_game::structure::{self, StructureModel};
+    for water in [false, true] {
+        let mut app = App::new();
+        fate_game::scenarios::make("m1.first_host")
+            .expect("registered")
+            .build(&mut app, 1);
+        let drawn = |app: &mut App| -> Vec<String> {
+            let mut q = app.world.query::<&StructureModel>();
+            let mut v: Vec<String> = q.iter(&app.world).map(|m| m.node.clone()).collect();
+            v.sort();
+            v
+        };
+        // Before Mission 1 is done, the camp places nothing.
+        assert!(!drawn(&mut app).contains(&"bay".to_string()));
+        let mut save = fate_game::mission::save_file(&app.world);
+        // Mission 1 done, resumed at its last checkpoint on the camp pad.
+        save.unlocks.insert("camp".into());
+        let m1 = fate_game::mission::get("m1_first_host").expect("mission 1");
+        let m = save.missions.entry(m1.id.clone()).or_default();
+        m.complete = true;
+        m.checkpoint_beat = m1.beats.len() as u32 - 1;
+        m.checkpoint_area = "camp_pad".into();
+        if water {
+            let mut st = Settlements::default();
+            st.grant_camp(Utility::Water);
+            save.settlements = st.0;
+        }
+        fate_game::mission::resume(&mut app, &save);
+        let nodes = drawn(&mut app);
+        for n in ["bay", "door", "shelf", "grid_pylon"] {
+            assert!(nodes.contains(&n.to_string()), "{n} missing: {nodes:?}");
+        }
+        assert_eq!(nodes.contains(&"smelter".to_string()), water, "{nodes:?}");
+        // The pad is in front of the bay's opening, which faces the town,
+        // and covers the slot (Mission 1's camp_pad, where the player
+        // resumes), 6 m out from the bay.
+        let site = app.world.resource::<CampSite>().clone();
+        let (build, abs, rot) = &site.slots["garage_pad"][0];
+        assert_eq!(*build, Build::Structure("structure.garage_bay".into()));
+        let origin = *app.world.resource::<fate_core::WorldOrigin>();
+        let at = origin.to_local(WorldPos::new(I64Vec3::ZERO, *abs));
+        let slot = at + *rot * Vec3::new(0.0, 0.0, -6.0);
+        assert!(structure::on_garage_pad(&mut app.world, slot));
+        assert!(!structure::on_garage_pad(
+            &mut app.world,
+            at + *rot * Vec3::new(0.0, 0.0, 14.0)
+        ));
+        // The player resumed on the slot, clear of the bay.
+        let body = app.world.resource::<fate_game::scavenge::Player>().body;
+        let player = app
+            .world
+            .resource::<physics::Physics>()
+            .world
+            .body_state(body)
+            .pos;
+        assert!(
+            Vec3::new(player.x - slot.x, 0.0, player.z - slot.z).length() < 1.0,
+            "player at {player}, slot at {slot}"
+        );
+        // Resuming again places none of the camp's builds twice.
+        let camp = |app: &mut App| {
+            drawn(app)
+                .into_iter()
+                .filter(|n| ["bay", "door", "shelf", "grid_pylon", "smelter"].contains(&n.as_str()))
+                .count()
+        };
+        let before = camp(&mut app);
+        fate_game::mission::resume(&mut app, &save);
+        assert_eq!(camp(&mut app), before);
+    }
 }

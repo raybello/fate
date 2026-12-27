@@ -11,9 +11,12 @@
 //!   inside it, not a world of its own. `WorldKind::Settlement` is for
 //!   hosted settlements later.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
+use bevy_ecs::prelude::*;
+use fate_core::{Quat, Vec2, Vec3, WorldOrigin, WorldPos};
+use fate_sim::Isometry;
 use serde::{Deserialize, Serialize};
 
 use crate::craft::{Recipe, Station};
@@ -56,6 +59,10 @@ pub struct Slot {
     pub offset: (f32, f32),
     /// Utilities it needs before it appears.
     pub needs: Vec<Utility>,
+    /// What it puts in the world when it appears. Empty for the slots
+    /// Mission 1's beats fill (the workbench and the seed).
+    #[serde(default)]
+    pub builds: Vec<Placed>,
 }
 
 /// What a utility unlocks.
@@ -190,7 +197,7 @@ impl CraftAccess {
 
 /// Every settlement's record, by settlement id (the save's
 /// `settlements`).
-#[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Settlements(pub std::collections::BTreeMap<String, SettlementRecord>);
 
 impl Settlements {
@@ -208,6 +215,124 @@ impl Settlements {
             .entry(SettlementDef::camp().id.clone())
             .or_default()
             .grant(u);
+    }
+}
+
+/// One thing a slot puts in the world.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub enum Build {
+    /// A prefab (`data/prefabs`, by id): box collision, drawn from its
+    /// model.
+    Prefab(String),
+    /// A structure (`data/structures`, by id): `COL_*` hulls and doors.
+    Structure(String),
+}
+
+/// A build at a slot, placed in the slot's frame.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Placed {
+    /// What.
+    pub build: Build,
+    /// Offset from the slot, m: (right of the road, along the road).
+    #[serde(default)]
+    pub offset: (f32, f32),
+    /// Turn about +Y from facing along the road (its -Z away from the
+    /// town), degrees. 180 faces the town.
+    #[serde(default)]
+    pub yaw_deg: f32,
+}
+
+/// Where the camp's builds go in this world: absolute positions on the
+/// ground and rotations, placed off the settlement anchor as Mission 1's
+/// areas are.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct CampSite {
+    /// Slot id → its builds, each with its absolute position and rotation.
+    pub slots: BTreeMap<String, Vec<(Build, Vec3, Quat)>>,
+    /// Slots whose builds are already spawned.
+    pub spawned: BTreeSet<String>,
+}
+
+/// The camp's builds placed off the settlement anchor at absolute `site`,
+/// with the road's direction (x, z) from the town and the ground height.
+pub fn camp_site(site: Vec3, road: Vec2, ground: &dyn Fn(f32, f32) -> f32) -> CampSite {
+    let fwd = Vec3::new(road.x, 0.0, road.y).normalize_or(Vec3::NEG_Z);
+    let right = Vec3::new(-fwd.z, 0.0, fwd.x);
+    // Turns -Z onto `fwd` (and +X onto `right`).
+    let along = Quat::from_rotation_y(libm::atan2f(-fwd.x, -fwd.z));
+    let slots = SettlementDef::camp()
+        .slots
+        .iter()
+        .map(|s| {
+            let at = site + right * s.offset.0 + fwd * s.offset.1;
+            let builds = s
+                .builds
+                .iter()
+                .map(|b| {
+                    let p = at + right * b.offset.0 + fwd * b.offset.1;
+                    let rot = along * Quat::from_rotation_y(b.yaw_deg.to_radians());
+                    (b.build.clone(), Vec3::new(p.x, ground(p.x, p.z), p.z), rot)
+                })
+                .collect();
+            (s.id.clone(), builds)
+        })
+        .collect();
+    CampSite {
+        slots,
+        spawned: BTreeSet::new(),
+    }
+}
+
+/// Spawns the builds of the camp's slots that are due and not yet there,
+/// once Mission 1 has unlocked the camp: the garage bay and its shelf on
+/// the pad, the grid pylon, and the smelter when the camp has water. Runs
+/// when a scene is built and when a save resumes, never mid-run, so a
+/// mission in progress does not change.
+pub fn spawn_structures(world: &mut World) {
+    let unlocked = world
+        .get_resource::<crate::mission::MissionRun>()
+        .is_some_and(|r| r.unlocks.contains("camp"));
+    let (Some(site), true) = (world.get_resource::<CampSite>().cloned(), unlocked) else {
+        return;
+    };
+    let record = world
+        .get_resource::<Settlements>()
+        .map(Settlements::camp)
+        .unwrap_or_default();
+    let origin = world
+        .get_resource::<WorldOrigin>()
+        .copied()
+        .unwrap_or_default();
+    for slot in SettlementDef::camp().present(&record) {
+        if site.spawned.contains(&slot.id) {
+            continue;
+        }
+        for (build, abs, rot) in site.slots.get(&slot.id).into_iter().flatten() {
+            let pos = origin.to_local(WorldPos::new(fate_core::math::I64Vec3::ZERO, *abs));
+            match build {
+                Build::Prefab(id) => {
+                    let def = fate_world::prefab::get(id)
+                        .unwrap_or_else(|| panic!("camp slot {}: no prefab {id}", slot.id));
+                    crate::scavenge::spawn_prefab_in(world, def, pos, *rot, 0);
+                }
+                Build::Structure(id) => {
+                    let def = crate::structure::get(id)
+                        .unwrap_or_else(|| panic!("camp slot {}: no structure {id}", slot.id));
+                    crate::structure::spawn(
+                        world,
+                        def,
+                        crate::garage::library(),
+                        Isometry { pos, rot: *rot },
+                    )
+                    .unwrap_or_else(|e| panic!("camp slot {}: {e}", slot.id));
+                }
+            }
+        }
+        world
+            .resource_mut::<CampSite>()
+            .spawned
+            .insert(slot.id.clone());
     }
 }
 
@@ -233,6 +358,35 @@ impl SettlementRecord {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_camp_build_exists() {
+        for slot in &SettlementDef::camp().slots {
+            for b in &slot.builds {
+                match &b.build {
+                    Build::Prefab(id) => assert!(fate_world::prefab::get(id).is_some(), "{id}"),
+                    Build::Structure(id) => assert!(crate::structure::get(id).is_some(), "{id}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_garage_bay_faces_the_town() {
+        // The road runs +X from the town.
+        let site = camp_site(Vec3::ZERO, Vec2::X, &|_, _| 2.0);
+        let (_, at, rot) = &site.slots["garage_pad"][0];
+        // The slot is 18 m along the road and 4 m to its left, and the bay
+        // 6 m beyond it.
+        assert!(
+            (at.x - 24.0).abs() < 1e-4 && (at.z + 4.0).abs() < 1e-4,
+            "{at}"
+        );
+        assert_eq!(at.y, 2.0);
+        // Its opening (-Z) points back along the road, to the town.
+        let opening = *rot * Vec3::NEG_Z;
+        assert!(opening.distance(Vec3::NEG_X) < 1e-4, "{opening}");
+    }
 
     fn recipe(station: Station, rarity: Rarity) -> Recipe {
         Recipe {

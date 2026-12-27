@@ -1,9 +1,12 @@
 // The camp workbench (FATE-35, FATE-37): Common crafting, unlocked by
-// Mission 1. Primitive boxes until the art arrives.
+// Mission 1.
 (
     version: 1,
     id: "workbench",
     mesh: "assets/prefabs/workbench.glb#Workbench",
+    // Made through GenCraft and TRELLIS.2 (FATE-52); the pieces below are its
+    // collision.
+    model: Some(("assets/props/workbench/workbench.glb", "workbench")),
     salvage: None,
     pieces: [
         (name: "top", half: (1.1, 0.06, 0.5), offset: (0.0, 0.95, 0.0), mass: 60.0, break_impulse: None, colour: (0.48, 0.34, 0.20)),
