@@ -8,6 +8,7 @@
 //! fate-tools vfx-capture <id>... | --all   (needs a GPU; runs fate-client-native)
 //! fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]   (FATE-37)
 //! fate-tools mission-capture [--out <dir>]   (FATE-37; Mission 1 GIFs and stills)
+//! fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]   (FATE-44)
 //! fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file.wasm>]
 //!            [--docs-build-s <s>] [--baseline <perf-result.json>] [--out <perf-result.json>]
 //! ```
@@ -18,7 +19,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--fleet30-json <json>]... [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--fleet30-json <json>]... [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -42,6 +43,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("cutscene-preview") => return cutscene_preview(it.collect()),
         Some("mission-capture") => return mission_capture(it.collect()),
         Some("icon-import") => return icon_import(it.collect()),
+        Some("balance") => return balance(it.collect()),
         Some("--version") => {
             println!("{}", fate_tools::version());
             return Ok(ExitCode::SUCCESS);
@@ -564,4 +566,35 @@ fn mission_capture(args: Vec<String>) -> Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// `fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]`.
+fn balance(args: Vec<String>) -> Result<ExitCode> {
+    let mut it = args.into_iter();
+    if it.next().as_deref() != Some("loot") {
+        bail!("{USAGE}");
+    }
+    let mut run = fate_tools::balance::LootRun {
+        table: String::new(),
+        runs: 100_000,
+        pity: false,
+        score: 0,
+    };
+    let mut root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--table" => run.table = it.next().context("--table needs a source id")?,
+            "--runs" => run.runs = it.next().context("--runs needs a number")?.parse()?,
+            "--score" => run.score = it.next().context("--score needs a number")?.parse()?,
+            "--pity" => run.pity = true,
+            "--root" => root = it.next().context("--root needs a path")?.into(),
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    if run.table.is_empty() {
+        bail!("--table is required\n{USAGE}");
+    }
+    let report = fate_tools::balance::loot_cmd(&root, &run).map_err(anyhow::Error::msg)?;
+    print!("{report}");
+    Ok(ExitCode::SUCCESS)
 }

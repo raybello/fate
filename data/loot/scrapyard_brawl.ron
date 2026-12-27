@@ -1,0 +1,18 @@
+// Scrapyard Brawl drops (FATE-44, Plane spec 07a §3's example). Every number
+// is tunable. Rolled only on the server, from the signed match report.
+// Machine guns join the first pool when FATE-49's weapons land; rare-tier
+// materials join the last entry when FATE-45 adds them.
+(
+    version: 1,
+    source: "activity.scrapyard_brawl",
+    origin: Some("origin.scrap_born"),
+    drops: (base: 1, per_drop: 400, max: 3),
+    entries: [
+        (weight: 50, pool: ["tire.all_terrain", "tire.mud", "tire.street", "tire.sand_paddle"],
+         rarity: Some(Weights({Uncommon: 60, Rare: 32, Legendary: 8}))),
+        (weight: 30, pool: ["panel.armour_*"],
+         rarity: Some(Weights({Uncommon: 55, Rare: 35, Legendary: 10}))),
+        (weight: 20, pool: ["mat.copper_wire", "mat.polymer", "mat.glass"], amount: Some((4, 12))),
+    ],
+    legendary_double_options: false,
+)

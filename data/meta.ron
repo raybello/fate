@@ -67,6 +67,10 @@
     pattern_dismantles: 3,
     // Level k costs k x this many units of the item's tier material.
     tune_cost: [(Uncommon, 2), (Rare, 3), (Legendary, 4), (Exotic, 4)],
+    // 07a §3 pity: after 8 runs of one activity without a Legendary, the
+    // Legendary weight is multiplied by 4 until one drops.
+    pity_runs: 8,
+    pity_legendary_multiplier: 4,
     // 07a §5: a breakdown takes at least 300 condition from each part, and
     // the frame becomes scrap steel worth 50 % of its craft cost.
     min_wreck_damage: 300,

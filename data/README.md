@@ -21,6 +21,8 @@ Files:
 - `lighting.ron`: time-of-day lighting presets, `noon` and `dusk` (FATE-30).
 - `materials_items.ron`: crafting materials held in the inventory, with grams per unit and the voxel each is mined from (FATE-34).
 - `loot/salvage_*.ron`: salvage loot tables for wrecks, ruins and the gas station (FATE-34).
+- `loot/<source>.ron` (the rest): server loot tables by source, rolled by `fate_meta::loot` (FATE-44). See `docs/design/loot.md`.
+- `perks/*.ron`: perk pools by archetype family: the stock perk and the random columns (FATE-44).
 - `audio.ron`: the mixer (voices, distance roll-off) and the synthesis parameters of every sound (FATE-39).
 - `possession.ron` and `possessables/`: possession range, hold time and targeting, and each possessable's kind, verbs, control time and cooldown (FATE-36).
 - `missions/`: story missions as beats with triggers, objectives and events, placed by named areas (FATE-37, Mission 1 `m1_first_host.ron`).

@@ -1,0 +1,33 @@
+// Armour panel perks (FATE-44, Plane spec 07a §3 and §10). Every number is
+// tunable. A tier with n random columns rolls the first n columns; a perk
+// appears at most once per item.
+(
+    version: 1,
+    applies_to: ["panel.armour_*"],
+    stock: (id: "perk.panel.stock", name: "Stock plate", weight: 1),
+    columns: [
+        (name: "plate", perks: [
+            (id: "perk.panel.hardened", name: "Hardened", weight: 40,
+             mods: [(stat: "durability", op: Mul, value: 1.15)]),
+            (id: "perk.panel.light_alloy", name: "Light alloy", weight: 35,
+             mods: [(stat: "speed", op: Add, value: 2.0), (stat: "durability", op: Mul, value: 0.95)]),
+            (id: "perk.panel.composite", name: "Composite", weight: 25,
+             mods: [(stat: "durability", op: Mul, value: 1.25), (stat: "speed", op: Add, value: -2.0)]),
+        ]),
+        (name: "mount", perks: [
+            (id: "perk.panel.quick_release", name: "Quick release", weight: 50, tags: ["swap"]),
+            (id: "perk.panel.welded", name: "Welded", weight: 50,
+             mods: [(stat: "durability", op: Add, value: 4.0)]),
+        ]),
+        (name: "trait_1", perks: [
+            (id: "perk.panel.spall_liner", name: "Spall liner", weight: 50, tags: ["protect_crew"]),
+            (id: "perk.panel.reactive", name: "Reactive", weight: 30, tags: ["impact_burst"]),
+            (id: "perk.panel.scavenged", name: "Scavenged", weight: 20, tags: ["salvage"]),
+        ]),
+        (name: "trait_2", perks: [
+            (id: "perk.panel.spall_liner", name: "Spall liner", weight: 50, tags: ["protect_crew"]),
+            (id: "perk.panel.reactive", name: "Reactive", weight: 30, tags: ["impact_burst"]),
+            (id: "perk.panel.scavenged", name: "Scavenged", weight: 20, tags: ["salvage"]),
+        ]),
+    ],
+)

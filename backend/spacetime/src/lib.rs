@@ -363,8 +363,8 @@ fn rules() -> Arc<MetaRules> {
 }
 
 /// The content catalog and loot roller. The conformance build uses the
-/// suite's fixtures; the real ones come from FATE-45 (catalog from
-/// `data/parts`) and FATE-44 (`fate_game::loot`).
+/// suite's fixtures. The production build rolls with the loot bundle
+/// (`content/loot.ron`, FATE-44); its catalog comes from FATE-45.
 fn content() -> (Arc<Catalog>, Arc<dyn LootRoller>) {
     #[cfg(feature = "conformance")]
     {
@@ -375,13 +375,18 @@ fn content() -> (Arc<Catalog>, Arc<dyn LootRoller>) {
     }
     #[cfg(not(feature = "conformance"))]
     {
-        struct NoLoot;
-        impl LootRoller for NoLoot {
-            fn roll(&self, _: &fate_meta::RollRequest) -> Vec<fate_meta::Drop> {
-                vec![]
-            }
-        }
-        (Arc::new(Catalog::default()), Arc::new(NoLoot))
+        // The loot tables and perk pools, resolved by `fate-tools docs-gen`
+        // from data/ (FATE-44). The catalog comes with FATE-45.
+        static LOOT: OnceLock<Arc<fate_meta::loot::LootLibrary>> = OnceLock::new();
+        let loot = LOOT
+            .get_or_init(|| {
+                Arc::new(
+                    ron::from_str(include_str!("../content/loot.ron"))
+                        .expect("content/loot.ron parses"),
+                )
+            })
+            .clone();
+        (Arc::new(Catalog::default()), loot)
     }
 }
 

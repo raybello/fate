@@ -106,6 +106,7 @@ nav:
       - World: design/world.md
       - Multiplayer: design/multiplayer.md
       - Loot sandbox: design/loot-sandbox.md
+      - Loot tables and tiers: design/loot.md
       - Story and loop: design/story-and-loop.md
       - "Mission 1: First Host": design/mission-1.md
       - UI and HUD: design/ui-hud.md
@@ -133,6 +134,7 @@ nav:
       - Servers: architecture/servers.md
       - Persistence: architecture/persistence.md
       - meta (persistence interface): architecture/meta.md
+      - Loot rolls: architecture/loot.md
       - tools: architecture/tools.md
   - Reference:
       - reference/README.md

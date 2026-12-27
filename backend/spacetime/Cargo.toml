@@ -24,3 +24,4 @@ spacetimedb = "=2.19.0"
 fate-meta = { path = "../../crates/meta" }
 ed25519-dalek = { version = "2", default-features = false }
 log = "0.4"
+ron = "0.12"

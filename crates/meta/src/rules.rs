@@ -76,6 +76,10 @@ pub struct MetaFile {
     pub pattern_dismantles: u16,
     /// Units of the tier material per tuning level, by rarity.
     pub tune_cost: Vec<(Rarity, u32)>,
+    /// Runs of one activity without a Legendary before pity applies.
+    pub pity_runs: u16,
+    /// The Legendary weight multiplier under pity.
+    pub pity_legendary_multiplier: u32,
     /// The least damage a wreck does to each part in a breakdown.
     pub min_wreck_damage: u16,
     /// Fraction of the frame's craft cost returned as scrap.
