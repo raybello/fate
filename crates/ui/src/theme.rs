@@ -67,8 +67,6 @@ pub struct ThemeFile {
     pub chamfer: f32,
     /// Screen margin, points.
     pub margin: f32,
-    /// Heat shown as a full HUD bar, heat units.
-    pub heat_full: f32,
     /// Opacity of the grain texture over panels (0 turns it off).
     pub grain_alpha: f32,
     /// Grain texture scale: points per texture repeat at 1080p.

@@ -87,7 +87,8 @@
       lock. See [sim: tyre model](../architecture/sim.md#tyre-model).
     - **§3 (FATE-24):** the drivetrain runs once per tick: the clutch is
       locked or slipping with a dead-beat limit. The auto-clutch holds
-      `launch_rpm`. Auto shifting reads the slowest wheel with a 1 s hold.
+      `launch_rpm`. Auto shifting reads the slowest wheel with a 1 s hold, at a
+      point that follows the throttle (playtest finding 10), and the engine cools.
       Gearbox clutch fields and `aero` drag are added. Rated power from the
       curve is 106 kW. The cell file is `battery_lead_acid.ron`. See
       [sim: drivetrain](../architecture/sim.md#drivetrain) and

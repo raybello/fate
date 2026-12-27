@@ -10,6 +10,6 @@
     anchors: [
     ],
     stats: Gearbox((ratios: [3.4, 1.9, 1.4, 1.0, 0.8, 0.67], reverse: 3.4, final_drive: 7.346, shift_time_s: 0.4,
-        efficiency: 0.9, clutch_max_nm: 2800.0, clutch_engage_s: 0.35, low_range: 2.6, launch_rpm: 1375.0)),
+        efficiency: 0.9, clutch_max_nm: 2800.0, clutch_engage_s: 0.35, low_range: 2.6, launch_rpm: 1375.0, upshift_light: 0.3, upshift_full: 0.92)),
     perk_slots: 0,
 )
