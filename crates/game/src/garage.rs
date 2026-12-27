@@ -401,8 +401,8 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
 }
 
 /// Tears vehicle `v` down and assembles `def` in its place, at `at` or (with
-/// `None`) where it stands, keeping its index in [`Vehicles`], its driver and
-/// its [`Fitted`] items. The player, the terrain focus, the floating-origin
+/// `None`) where it stands, keeping its index in [`Vehicles`], its driver,
+/// its [`Fitted`] items, its [`GarageId`] and its [`Finish`]. The player, the terrain focus, the floating-origin
 /// focus and possession follow the new bodies. Returns the new entity and
 /// the rebuild time, ms.
 pub fn rebuild(
@@ -447,6 +447,9 @@ pub fn rebuild(
     };
     let driver = world.get::<DriverInput>(old_entity).copied();
     let fitted = world.get::<Fitted>(old_entity).cloned();
+    // Which garage vehicle it is, and its finish (FATE-98), stay with it.
+    let garage_id = world.get::<GarageId>(old_entity).copied();
+    let finish = world.get::<Finish>(old_entity).copied();
     {
         let mut p = world.resource_mut::<Physics>();
         for b in bodies {
@@ -482,6 +485,12 @@ pub fn rebuild(
     }
     if let Some(d) = driver {
         world.entity_mut(new_entity).insert(d);
+    }
+    if let Some(id) = garage_id {
+        world.entity_mut(new_entity).insert(id);
+    }
+    if let Some(f) = finish {
+        world.entity_mut(new_entity).insert(f);
     }
     if parked {
         world.entity_mut(new_entity).insert(crate::possess::Parked);
@@ -541,8 +550,13 @@ pub fn spawn_loadout(
                 .insert(GarageRules::builtin().loaner.look);
         }
     }
-    // Each part's health from its item.
     let v = world.resource::<Vehicles>().0.len() - 1;
+    apply_condition(world, v, loadout);
+    Ok(e)
+}
+
+/// Sets each part of vehicle `v` to the condition of its item in `loadout`.
+fn apply_condition(world: &mut World, v: usize, loadout: &Loadout) {
     let parts: Vec<(usize, Entity, f32)> = {
         let entry = &world.resource::<Vehicles>().0[v];
         entry
@@ -565,6 +579,99 @@ pub fn spawn_loadout(
         let p = &mut vs.0[v].assembly.parts[i];
         p.health = p.max_health * frac;
     }
+}
+
+/// Vehicle `v` as a [`Loadout`]: its [`Fitted`] items, and the other parts
+/// it carries as Common items (id 0), each with its current condition.
+/// Parts broken off are not on it.
+pub fn loadout_from_world(world: &World, v: usize) -> Option<Loadout> {
+    let entry = world.get_resource::<Vehicles>()?.0.get(v)?;
+    let id = world.get::<Vehicle>(entry.entity)?.id.clone();
+    let fitted = world.get::<Fitted>(entry.entity);
+    let mut l = Loadout {
+        vehicle: id,
+        fitted: Default::default(),
+    };
+    for (p, pe) in entry.assembly.parts.iter().zip(&entry.parts) {
+        let Some(anchor) = &p.anchor else { continue };
+        if !p.attached {
+            continue;
+        }
+        let mut item = fitted
+            .and_then(|f| f.0.get(anchor).cloned())
+            .unwrap_or_else(|| fitting::stock_item(&p.part_id));
+        item.archetype.clone_from(&p.part_id);
+        item.health = world.get::<PartHealth>(*pe).map_or(1.0, |h| {
+            if h.max > 0.0 {
+                (h.current / h.max).clamp(0.0, 1.0)
+            } else {
+                1.0
+            }
+        });
+        l.fitted.insert(anchor.clone(), item);
+    }
+    Some(l)
+}
+
+/// Writes vehicle `v` back to its garage record (its [`GarageId`]), after
+/// swaps at the garage pad or a run. Does nothing for a vehicle that is
+/// not a garage vehicle.
+pub fn sync_to_garage(world: &mut World, v: usize) {
+    let Some(entity) = world
+        .get_resource::<Vehicles>()
+        .and_then(|vs| vs.0.get(v))
+        .map(|e| e.entity)
+    else {
+        return;
+    };
+    let Some(GarageId(id)) = world.get::<GarageId>(entity).copied() else {
+        return;
+    };
+    let Some(l) = loadout_from_world(world, v) else {
+        return;
+    };
+    if let Some(mut g) = world.get_resource_mut::<Garage>()
+        && let Some(rec) = g.vehicles.iter_mut().find(|r| r.id == id)
+    {
+        rec.loadout = l;
+    }
+}
+
+/// Puts `selected` in place of vehicle `v`, where it stands (FATE-98: the
+/// garage pad shows the focused garage vehicle; a run starts in the picked
+/// one). The outgoing vehicle is written back to its garage record first.
+/// Returns the new entity.
+pub fn swap_in(world: &mut World, v: usize, selected: Selected) -> Result<Entity, CraftError> {
+    sync_to_garage(world, v);
+    let rules = GarageRules::builtin();
+    let loadout = match selected {
+        Selected::Owned(id) => world
+            .get_resource::<Garage>()
+            .and_then(|g| g.get(id))
+            .map(|r| r.loadout.clone())
+            .ok_or_else(|| CraftError::Unknown(format!("garage vehicle {id}")))?,
+        Selected::Loaner => rules
+            .loaner
+            .loadout(library())
+            .map_err(CraftError::Unknown)?,
+    };
+    let base =
+        content::vehicle(&loadout.vehicle).map_err(|e| CraftError::Unknown(e.to_string()))?;
+    let def = loadout.def(&base);
+    let (e, _) = rebuild(world, v, &def, None)?;
+    world
+        .entity_mut(e)
+        .insert(Fitted(loadout.fitted.clone()))
+        .remove::<(GarageId, Finish)>();
+    match selected {
+        Selected::Owned(id) => {
+            world.entity_mut(e).insert(GarageId(id));
+        }
+        Selected::Loaner => {
+            world.entity_mut(e).insert(rules.loaner.look);
+        }
+    }
+    apply_condition(world, v, &loadout);
     Ok(e)
 }
 

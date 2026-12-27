@@ -161,3 +161,96 @@ pub fn run(out: &Path) -> Result<()> {
     println!("wrote {}", out.join("garage-swap.gif").display());
     Ok(())
 }
+
+/// `--roster-capture <dir>` (FATE-98): the garage roster in `test.garage`,
+/// headless. Writes `<dir>/garage-roster.gif`: the roster turning on the
+/// pickup, the focus moving to the sedan (the pad swaps it in) and to the
+/// wrecked van (it stays put), back to the pickup, then the pick before a
+/// run taking it; 800 × 450 at 8 fps. Also the stills `garage-roster.png`,
+/// `garage-roster-sedan.png` and `garage-pick.png`.
+pub fn run_roster(out: &Path) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(W, H);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::new(&mut r, "test.garage", 1).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    let mut ui = GameUi::new(&mut r, None, Box::new(|_| {}), false);
+    ui.show_hud = false;
+    ui.open_screen("roster").map_err(anyhow::Error::msg)?;
+
+    let name = "garage-roster.gif";
+    let file = std::fs::File::create(out.join(name))?;
+    let mut enc = gif::Encoder::new(
+        std::io::BufWriter::new(file),
+        (W / 2) as u16,
+        (H / 2) as u16,
+        &[],
+    )?;
+    enc.set_repeat(gif::Repeat::Infinite)?;
+    let dt = 1.0 / f64::from(FPS);
+    let sim_dt = dt / 3.0;
+    // Beats, in frames: (frame, key) presses; the pick screen opens at
+    // `pick_at`.
+    let presses: [(u32, &str); 5] = [
+        (FPS * 2, "ArrowDown"),
+        (FPS * 5, "ArrowDown"),
+        (FPS * 7, "ArrowUp"),
+        (FPS * 7 + 4, "ArrowUp"),
+        (FPS * 11, "Enter"),
+    ];
+    let pick_at = FPS * 9;
+    let end = FPS * 13;
+    let mut prev: Option<Vec<u8>> = None;
+    let mut held: Option<&str> = None;
+    for k in 0..end {
+        if let Some(key) = held.take() {
+            ui.key(key, false);
+        }
+        if let Some((_, key)) = presses.iter().find(|(f, _)| *f == k) {
+            ui.key(key, true);
+            held = Some(key);
+        }
+        if k == pick_at {
+            ui.open_roster(fate_ui::roster::RosterMode::Pick {
+                activity: "Running Water".into(),
+            });
+        }
+        ui.begin(dt as f32, 0.0);
+        d.turn(0.3 * dt as f32, 0.0);
+        let mut f = d.frame(&mut r, sim_dt, "");
+        ui.end(&mut r, &mut f, &mut d);
+        let img = r.capture(f);
+        if k == FPS * 2 - 1 {
+            crate::save_png(&out.join("garage-roster.png"), &img)?;
+        }
+        if k == FPS * 4 {
+            crate::save_png(&out.join("garage-roster-sedan.png"), &img)?;
+        }
+        if k == FPS * 11 - 1 {
+            crate::save_png(&out.join("garage-pick.png"), &img)?;
+        }
+        let px = halve(&img);
+        let w = W / 2;
+        let rect = match &prev {
+            None => Some((0, 0, w, H / 2)),
+            Some(p) => changed(p, &px, w),
+        };
+        let (x, y, rw, rh) = rect.unwrap_or((0, 0, 1, 1));
+        let mut crop = Vec::with_capacity((rw * rh * 4) as usize);
+        for row in y..y + rh {
+            let s = ((row * w + x) * 4) as usize;
+            crop.extend_from_slice(&px[s..s + (rw * 4) as usize]);
+        }
+        let mut frame = gif::Frame::from_rgba_speed(rw as u16, rh as u16, &mut crop, 10);
+        frame.left = x as u16;
+        frame.top = y as u16;
+        frame.dispose = gif::DisposalMethod::Keep;
+        frame.delay = (100 / FPS) as u16;
+        enc.write_frame(&frame)?;
+        prev = Some(px);
+    }
+    drop(enc);
+    println!("wrote {}", out.join(name).display());
+    Ok(())
+}

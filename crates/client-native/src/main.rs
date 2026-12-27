@@ -147,6 +147,10 @@ struct Args {
     /// then exit (FATE-111).
     #[arg(long, value_name = "DIR")]
     garage_capture: Option<PathBuf>,
+    /// Capture the garage roster's GIF and stills headless into this
+    /// folder, then exit (FATE-98).
+    #[arg(long, value_name = "DIR")]
+    roster_capture: Option<PathBuf>,
     /// Capture the panel-dent GIF, stills and cost headless into this
     /// folder, then exit (FATE-31 follow-up).
     #[arg(long, value_name = "DIR")]
@@ -321,6 +325,9 @@ impl Client {
         // The HUD replaces the debug overlay unless asked for (--hud off).
         demo.show_overlay = !ui.show_hud;
         ui.demo_hud = self.args.hud == "demo";
+        if let Some(activity) = demo.pick_at_start() {
+            ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });
+        }
         if let Some(name) = &self.args.menu_screen {
             ui.open_screen(name).map_err(anyhow::Error::msg)?;
         }
@@ -971,6 +978,9 @@ fn main() -> Result<()> {
     if args.print_version {
         println!("{}", version_line());
         return Ok(());
+    }
+    if let Some(dir) = &args.roster_capture {
+        return garage_capture::run_roster(dir);
     }
     if let Some(dir) = &args.garage_capture {
         return garage_capture::run(dir);

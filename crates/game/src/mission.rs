@@ -103,6 +103,11 @@ pub struct StartDef {
     pub tire_health: f32,
     /// The area it starts in.
     pub area: String,
+    /// Before the mission starts, the player picks exactly one vehicle from
+    /// their garage, or the loaner (FATE-98). Mission 1 starts in its story
+    /// pickup (false); the vehicle above is then only the fallback.
+    #[serde(default)]
+    pub choose_vehicle: bool,
 }
 
 /// What an area is placed off.
@@ -1327,6 +1332,9 @@ fn fire(world: &mut World, run: &mut MissionRun, e: &EventDef, resuming: bool) {
         EventDef::Unlock(flag) => {
             if run.unlocks.insert(flag.clone()) && !resuming {
                 emit(world, MissionEvent::Unlocked { flag: flag.clone() });
+                if flag == "m1_complete" {
+                    grant_story_vehicle(world);
+                }
             }
         }
         EventDef::Checkpoint(area) => {
@@ -2158,6 +2166,34 @@ pub fn cutscene_shot(world: &World, alpha: f32) -> Option<Shot> {
     Some(c.frame.shot_local(&origin, c.timeline.camera_at(t)))
 }
 
+/// Mission 1 is done: the pickup the player drove becomes their first garage
+/// vehicle (FATE-98), as it stands, unless the garage already has vehicles.
+fn grant_story_vehicle(world: &mut World) {
+    world.init_resource::<garage::Garage>();
+    if !world.resource::<garage::Garage>().vehicles.is_empty() {
+        return;
+    }
+    let Some(v) = player_vehicle(world) else {
+        return;
+    };
+    let Some(loadout) = garage::loadout_from_world(world, v) else {
+        return;
+    };
+    let cx = garage::roster::Context {
+        rules: garage::GarageRules::builtin(),
+        lib: garage::library(),
+        tier: 0,
+    };
+    let entity = world.resource::<Vehicles>().0[v].entity;
+    let granted = {
+        let mut g = world.resource_mut::<garage::Garage>();
+        garage::roster::grant(&mut g, cx, "Utility pickup", loadout)
+    };
+    if let Ok(id) = granted {
+        world.entity_mut(entity).insert(garage::GarageId(id));
+    }
+}
+
 // ------------------------------------------------------------ save/resume --
 
 /// The save for the current state: the inventory, the profile flags, and
@@ -2168,6 +2204,10 @@ pub fn save_file(world: &World) -> SaveFile {
         .cloned()
         .unwrap_or_default();
     let mut s = SaveFile::new(inv);
+    // The garage rides in the same save (FATE-98).
+    if let Some(g) = world.get_resource::<garage::Garage>() {
+        s.garage = g.clone();
+    }
     let Some(run) = world.get_resource::<MissionRun>() else {
         return s;
     };
@@ -2213,6 +2253,7 @@ pub fn resume(app: &mut App, save: &SaveFile) -> bool {
 /// [`resume`] on a bare world, without priming the terrain.
 pub fn resume_in(world: &mut World, save: &SaveFile) -> bool {
     *world.resource_mut::<Inventory>() = save.inventory.clone();
+    world.insert_resource(save.garage.clone());
     let mut run = world.resource::<MissionRun>().clone();
     run.unlocks = save.unlocks.clone();
     let Some(m) = save.missions.get(&run.def.id).cloned() else {

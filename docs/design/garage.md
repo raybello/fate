@@ -12,10 +12,11 @@ The code is `fate_game::garage` and every number is in `data/garage.ron`:
 - `roster` holds the garage itself and its ops.
 
 !!! info "This page grows with FATE-98"
-    The first PR is the model: the garage, the fitting rules, the ops, the
-    loaner, the solo save and the tests. The garage screen at the camp's
-    garage pad, the pick before a mission and the capture GIF come in the
-    second PR.
+    Landed so far: the model (the garage, the fitting rules, the ops, the
+    solo save), the scrap loaner, and the garage screen with the pick
+    before a run. Still to come: the garage pad's own props at the camp
+    (a workshop bay with a sliding door and a parts shelf, made with the
+    GenCraft and TRELLIS.2 pipeline).
 
 ??? warning "Differences from Plane (spec 07a §9 and FATE-98)"
     - **The garage lives in the solo save until FATE-43.** Plane puts it in
@@ -51,6 +52,17 @@ The code is `fate_game::garage` and every number is in `data/garage.ron`:
       vehicle without arms or hubs cannot hold its wheels. Panels and
       weapons can start empty. The same parts can be swapped but never
       taken off.
+    - **The pad holds one live vehicle.** Focusing a vehicle on the roster
+      swaps it in where the player's vehicle stands, so the existing parts
+      screen (FATE-111) fits parts on it unchanged and every rule still
+      runs through `validate_fit`. Each swap writes the outgoing vehicle
+      back to its garage record. Plane does not say how the 3D car is
+      shown; this keeps one physics vehicle at the pad.
+    - **The pick is a mission flag.** `start.choose_vehicle` in a mission
+      file opens the pick before the run. Mission 1 keeps its story pickup
+      (false). When it completes, that pickup becomes the first garage
+      vehicle, so Mission 2 and later can ask for the pick. Until FATE-60's
+      matchmaking, the solo mission start is the only activity.
     - **Break down and repair wait for FATE-46 and FATE-45.** The model has
       the `Wrecked` and `BrokenDown` states, and the sim marks a garage
       vehicle wrecked (`roster::note_wrecks`, on the existing
@@ -110,6 +122,59 @@ Each op checks everything first and changes nothing on an error.
 | `Select(Vehicle(id))` | Locks one `Ok` vehicle for the run | It is wrecked or broken down; a run is already selected |
 | `Select(Loaner)` | Locks the loaner | Some vehicle can go |
 | `Release` | Ends the run's lock | — |
+
+## The garage screen
+
+At the garage pad the roster lists every vehicle with its state, its
+condition and its class. The focused vehicle turns on the pad in the middle,
+and its numbers, weapon mounts and actions are on the right. It is the
+original Fate look of the parts screen (FATE-111): dark side panels, a cyan
+focus rule and state stripes.
+
+![The roster: the focus moves from the pickup to the sedan (the pad swaps it in), past the wrecked van, then the pick before a run takes the pickup](../assets/img/fate-98/garage-roster.gif)
+
+*`fate-client-native --roster-capture docs/assets/img/fate-98` in
+`test.garage`: a pickup, a sedan and a wrecked van.*
+
+| Garage | Focus on the sedan | The pick before a run |
+| --- | --- | --- |
+| ![Roster](../assets/img/fate-98/garage-roster.jpg) | ![Sedan on the pad](../assets/img/fate-98/garage-roster-sedan.jpg) | ![Pick](../assets/img/fate-98/garage-pick.jpg) |
+
+| Input | Garage | Pick before a run |
+| --- | --- | --- |
+| ↑↓ or D-pad | Focus a vehicle; the pad swaps it in (a wreck stays off the pad) | The same |
+| Enter or Ⓐ | Open its parts (the parts screen, on the pad's vehicle) | Take it: `Select`, locked for the run |
+| E or Ⓧ | Rename (type, Enter saves, Esc cancels) | — |
+| F or Ⓨ | Assemble a new vehicle from a frame in the inventory | — |
+| Drag, right stick, wheel | Turn and zoom the turntable | The same |
+| Esc or Ⓑ | Close | Back |
+
+Break down and repair show on every vehicle, disabled: "coming with
+FATE-46" and "coming with FATE-45". In the pick, a wrecked vehicle shows
+"wrecked: can't go", and the scrap loaner appears at the end of the list
+only when no vehicle can go.
+
+```mermaid
+sequenceDiagram
+    participant P as Player
+    participant R as Roster screen
+    participant C as Client (garage_roster)
+    participant G as Garage ops
+    participant W as World (pad)
+    P->>R: ↓ (focus the sedan)
+    R->>C: Focus(Owned 2)
+    C->>W: sync_to_garage(pad vehicle), swap_in(sedan)
+    P->>R: Enter (pick)
+    R->>C: Pick(Owned 2)
+    C->>G: Select(Vehicle 2), locked
+    C->>W: swap_in(sedan): the run starts in it
+```
+
+Missions with `start.choose_vehicle: true` open the pick when they start.
+Mission 1 starts in its story pickup, and on `m1_complete` that pickup, as
+the player left it, becomes the first garage vehicle ("Utility pickup").
+The garage rides in the solo save, and a garage change saves like an
+inventory change.
 
 ## Fitting rules
 
@@ -213,3 +278,21 @@ on the left, the stock art pickup on the right.*
 
 The existing `garage_swap` and `weapon_mounts` tests run through
 `validate_fit` now, unchanged.
+
+The UI flow, scripted through the real screens with no GPU
+(`cargo test -p fate-client-web garage_roster`, in `test.garage`):
+
+1. On the parts screen, focus Tyres, step the fan to the mud tyres and
+   accept. The equip goes through `garage::fit`, and Traction rises.
+2. On the pick, Enter on the wrecked van picks nothing. Enter on the pickup
+   selects it: the garage locks it, its record has the mud tyres, and the
+   pad holds it.
+3. With every vehicle wrecked, the loaner is offered (worn, unarmed) and
+   comes out with its scrap finish.
+4. Focus swaps the pad and writes the last vehicle back. Rename goes
+   through the op, and an empty name is refused.
+5. Assemble picks parts from the inventory and builds a sedan.
+
+`fate-ui`'s `roster` tests cover the screen alone: focus, rename, the wreck
+refusing Parts, the pick refusing a wreck and taking the loaner, and
+headless drawing.

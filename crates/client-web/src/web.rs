@@ -159,6 +159,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     ui.show_hud = opts.hud != "off";
     ui.demo_hud = opts.hud == "demo";
     demo.show_overlay = !ui.show_hud;
+    if let Some(activity) = demo.pick_at_start() {
+        ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });
+    }
     if let Some(m) = &opts.menu {
         ui.open_screen(m).map_err(err)?;
     }

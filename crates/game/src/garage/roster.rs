@@ -547,3 +547,14 @@ pub fn note_wrecks(mut garage: ResMut<Garage>, q: Query<&GarageId, Added<crate::
         garage.record_wreck(id.0);
     }
 }
+
+/// Adds the [`Garage`] resource (empty unless a save fills it) and
+/// [`note_wrecks`], after the damage systems when they are installed.
+pub fn install(app: &mut fate_core::App) {
+    app.world.init_resource::<Garage>();
+    app.fixed.add_systems(
+        note_wrecks
+            .in_set(fate_core::FixedPostUpdate)
+            .after(crate::damage::DamagePost),
+    );
+}
