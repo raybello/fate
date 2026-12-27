@@ -1,0 +1,29 @@
+// The settlement garage bay (FATE-98): a one-car workshop at the garage pad,
+// made with GenCraft + TRELLIS.2 (assets/props/garage_bay). Its up-and-over
+// door swings open when the player comes near. Every number is tunable.
+(
+    version: 1,
+    id: "structure.garage_bay",
+    model: "assets/props/garage_bay/garage_bay.glb",
+    // The fixed part: its node and its COL_* hulls.
+    node: "bay",
+    hulls: ["COL_bay_left", "COL_bay_right", "COL_bay_back", "COL_bay_roof"],
+    doors: [
+        (
+            node: "door",
+            hulls: ["COL_door"],
+            // Opening turns the door about its hinge's X axis by up to
+            // open_deg; the sign swings its bottom into the bay.
+            open_deg: 90.0,
+            inward: true,
+            // Seconds from shut to open.
+            open_s: 1.6,
+            // It opens while the player is within this distance of the hinge
+            // (horizontally), m.
+            trigger_m: 7.0,
+        ),
+    ],
+    // The garage pad: the roster opens from within this distance of the
+    // bay's front, m (FATE-98).
+    pad_m: 7.0,
+)

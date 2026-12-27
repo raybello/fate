@@ -1,9 +1,15 @@
 //! `test.garage` (FATE-98): the camp workbench scene (`test.craft.fit`) with
 //! a garage of three vehicles: the pickup that stands at the pad, a sedan
-//! and a wrecked panel van, and four Rare mud tyres in the inventory. For
-//! the roster screen's captures and playtesting; nothing is scripted.
+//! and a wrecked panel van, and four Rare mud tyres in the inventory. The
+//! garage bay stands 16 m ahead with its opening towards the pickup, and
+//! the parts shelf beside it. For the roster screen's captures and
+//! playtesting; nothing is scripted.
+//!
+//! `test.garage.drive` is the same scene with the pickup driving up to the
+//! bay: the door swings open as it comes near, and it stops on the pad.
 
-use fate_core::{App, InputFrame, Tick};
+use fate_core::{App, InputFrame, Quat, Tick, Vec3};
+use fate_sim::Isometry;
 
 use super::{CraftFit, Scenario};
 use crate::garage::roster::{self, Context};
@@ -11,16 +17,30 @@ use crate::garage::{self, Garage, GarageId, GarageRules};
 use crate::items::{Inventory, ItemInstance, Rarity};
 use crate::vehicle::Vehicles;
 
-/// See the module docs.
+/// Where the garage bay stands (its opening faces +Z, towards the pickup)
+/// and the shelf, m.
+pub const BAY_AT: Vec3 = Vec3::new(0.0, 0.0, -16.0);
+/// The parts shelf, beside the bay.
+pub const SHELF_AT: Vec3 = Vec3::new(-4.2, 0.0, -14.5);
+
+/// See the module docs. `true` drives up to the bay.
 #[derive(Default)]
-pub struct GaragePad;
+pub struct GaragePad(pub bool);
 
 impl Scenario for GaragePad {
     fn id(&self) -> &'static str {
-        "test.garage"
+        if self.0 {
+            "test.garage.drive"
+        } else {
+            "test.garage"
+        }
     }
     fn description(&self) -> &'static str {
-        "the camp workbench with a garage of three vehicles (one wrecked) and mud tyres to fit (FATE-98)"
+        if self.0 {
+            "the pickup drives up to the garage bay; its door swings open, and it stops on the pad (FATE-98)"
+        } else {
+            "the camp workbench with a garage of three vehicles (one wrecked), mud tyres to fit and the garage bay (FATE-98)"
+        }
     }
     fn default_ticks(&self) -> u32 {
         600
@@ -28,6 +48,21 @@ impl Scenario for GaragePad {
     fn build(&mut self, app: &mut App, seed: u64) {
         CraftFit.build(app, seed);
         roster::install(app);
+        crate::structure::install(app);
+        let lib = garage::library();
+        let turn = Quat::from_rotation_y(core::f32::consts::PI);
+        for (id, at, rot) in [
+            ("structure.garage_bay", BAY_AT, turn),
+            (
+                "structure.parts_shelf",
+                SHELF_AT,
+                Quat::from_rotation_y(core::f32::consts::FRAC_PI_2),
+            ),
+        ] {
+            let def = crate::structure::get(id).expect("structure");
+            crate::structure::spawn(&mut app.world, def, lib, Isometry { pos: at, rot })
+                .expect("spawn structure");
+        }
         let cx = Context {
             rules: GarageRules::builtin(),
             lib: garage::library(),
@@ -62,7 +97,20 @@ impl Scenario for GaragePad {
         let e = app.world.resource::<Vehicles>().0[0].entity;
         app.world.entity_mut(e).insert(GarageId(id));
     }
-    fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
-        vec![InputFrame::default()]
+    fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
+        // Drive: ease forward towards the bay, then brake on the pad.
+        let drive = self.0 && (30..360).contains(&tick.0);
+        vec![if drive {
+            InputFrame {
+                throttle: InputFrame::axis(0.3),
+                ..Default::default()
+            }
+        } else {
+            InputFrame {
+                brake: 255,
+                buttons: crate::vehicle::BUTTON_HANDBRAKE,
+                ..Default::default()
+            }
+        }]
     }
 }

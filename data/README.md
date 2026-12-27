@@ -31,6 +31,7 @@ Files:
 - `damage.ron`: contact damage, spread and underbody rules, wreck rules, debris life, salvage share and material bills per part kind (FATE-31). See `docs/specs/damage-model.md`.
 - `recipes/`: one crafting recipe per file (FATE-35). See `docs/specs/recipes.md`.
 - `crafting.ron`: the workbench radius and the repair fraction (FATE-35).
+- `structures/`: fixed buildings drawn from a glb, with doors: the garage bay and its pad, the parts shelf (FATE-98). A new file must also be added to `fate_game::structure::STRUCTURES` (a test checks this).
 - `garage.ron`: garage capacity, the exotic limits, the frame rating, construction machines, needed part kinds and the loaner (FATE-98). See `docs/design/garage.md`.
 - `meta.ron`: the meta-game store rules (FATE-42): the starter kit, the daily caps and solo yield table, crafting costs by rarity, tuning, dismantling, wrecks and the Exotic limits. See `docs/architecture/meta.md`.
 - `scavenging.ron`: scavenge hold time and range, pickup radius, the 5 t cap and the 600 kg/min yield guard (FATE-34).

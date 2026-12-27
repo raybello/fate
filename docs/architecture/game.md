@@ -186,6 +186,10 @@ loop. Formats, the repair formula and the differences from Plane are in
   the run lock and the loaner, and `note_wrecks`, which marks a garage
   vehicle wrecked from `damage::Wrecked`.
 
+- `fate_game::structure`: fixed buildings from `data/structures/` with
+  their glb hulls, kinematic doors that `drive_doors` turns about their
+  hinges near the player, and the garage pad (`on_garage_pad`).
+
 The component that keeps a live vehicle's last definition is
 `garage::Assembled` (it was `Loadout` before FATE-98). See
 [Garage and vehicle selection](../design/garage.md).

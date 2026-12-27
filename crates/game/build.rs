@@ -148,14 +148,20 @@ fn strip(bytes: &[u8], path: &Path) -> Vec<u8> {
 fn main() {
     let root = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../..");
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("sim");
-    let vehicles = root.join("assets/vehicles");
-    println!("cargo:rerun-if-changed={}", vehicles.display());
-    let mut dirs: Vec<PathBuf> = std::fs::read_dir(&vehicles)
-        .expect("assets/vehicles")
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
-        .collect();
+    // Vehicles, and the structures' props (FATE-98).
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for top in ["assets/vehicles", "assets/props"] {
+        let top = root.join(top);
+        println!("cargo:rerun-if-changed={}", top.display());
+        let Ok(rd) = std::fs::read_dir(&top) else {
+            continue;
+        };
+        dirs.extend(
+            rd.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| p.is_dir()),
+        );
+    }
     dirs.sort();
     for dir in dirs {
         println!("cargo:rerun-if-changed={}", dir.display());

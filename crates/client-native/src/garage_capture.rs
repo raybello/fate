@@ -254,3 +254,83 @@ pub fn run_roster(out: &Path) -> Result<()> {
     println!("wrote {}", out.join(name).display());
     Ok(())
 }
+
+/// `--pad-capture <dir>` (FATE-98): `test.garage.drive` headless. Writes
+/// `<dir>/garage-pad.gif`: the pickup drives up to the garage bay, the
+/// up-and-over door swings open about its hinge, and the pickup stops on
+/// the pad; 800 × 450 at 8 fps, 14 s. Also `garage-bay-shut.png`,
+/// `garage-bay-open.png` (the door at 0 and 90 degrees) and
+/// `garage-pad-prompt.png` (the HUD's Garage prompt on the pad).
+pub fn run_pad(out: &Path) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(W, H);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::new(&mut r, "test.garage.drive", 1).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    d.mode = crate::demo::CameraMode::Orbit;
+    d.orbit = fate_render::OrbitCamera {
+        target: fate_core::Vec3::new(0.0, 1.5, -13.5),
+        yaw: 0.45,
+        pitch: 0.2,
+        distance: 15.0,
+    };
+    let mut ui = GameUi::new(&mut r, None, Box::new(|_| {}), false);
+    ui.show_hud = false;
+
+    let name = "garage-pad.gif";
+    let file = std::fs::File::create(out.join(name))?;
+    let mut enc = gif::Encoder::new(
+        std::io::BufWriter::new(file),
+        (W / 2) as u16,
+        (H / 2) as u16,
+        &[],
+    )?;
+    enc.set_repeat(gif::Repeat::Infinite)?;
+    let dt = 1.0 / f64::from(FPS);
+    // The demo runs at most a few ticks a frame, so the drive (ticks 30 to
+    // 360) and the stop take about 14 s of capture.
+    let end = FPS * 14;
+    let mut prev: Option<Vec<u8>> = None;
+    for k in 0..end {
+        if k == end - FPS {
+            // The last second with the HUD: the Garage prompt on the pad.
+            ui.show_hud = true;
+        }
+        ui.begin(dt as f32, 0.0);
+        let mut f = d.frame(&mut r, dt, "");
+        ui.end(&mut r, &mut f, &mut d);
+        let img = r.capture(f);
+        if k == FPS {
+            crate::save_png(&out.join("garage-bay-shut.png"), &img)?;
+        }
+        if k == end - FPS - 1 {
+            crate::save_png(&out.join("garage-bay-open.png"), &img)?;
+        }
+        if k == end - 1 {
+            crate::save_png(&out.join("garage-pad-prompt.png"), &img)?;
+        }
+        let px = halve(&img);
+        let w = W / 2;
+        let rect = match &prev {
+            None => Some((0, 0, w, H / 2)),
+            Some(p) => changed(p, &px, w),
+        };
+        let (x, y, rw, rh) = rect.unwrap_or((0, 0, 1, 1));
+        let mut crop = Vec::with_capacity((rw * rh * 4) as usize);
+        for row in y..y + rh {
+            let s = ((row * w + x) * 4) as usize;
+            crop.extend_from_slice(&px[s..s + (rw * 4) as usize]);
+        }
+        let mut frame = gif::Frame::from_rgba_speed(rw as u16, rh as u16, &mut crop, 10);
+        frame.left = x as u16;
+        frame.top = y as u16;
+        frame.dispose = gif::DisposalMethod::Keep;
+        frame.delay = (100 / FPS) as u16;
+        enc.write_frame(&frame)?;
+        prev = Some(px);
+    }
+    drop(enc);
+    println!("wrote {}", out.join(name).display());
+    Ok(())
+}
