@@ -23,8 +23,7 @@ pub struct ColliderBudget {
     /// Urgent swaps per tick (FATE-133): stale chunks within
     /// `urgent_reach_m` of a wheel are meshed and swapped in the same tick,
     /// before the physics step, nearest the wheel first, so a wheel never
-    /// meets the surface from before an edit. 0 turns it off (the default
-    /// until the goldens it changes are approved).
+    /// meets the surface from before an edit. 0 turns it off.
     #[serde(default)]
     pub urgent_per_tick: u32,
     /// How close to a wheel a stale chunk must be to be urgent, m.

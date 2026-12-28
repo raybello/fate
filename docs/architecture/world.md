@@ -428,7 +428,7 @@ xychart-beta
 
 A wheel only reaches the chunks within 3 m of it, and chunks above the ground hold no surface, so even an 8 m crater beside a pickup on a chunk corner needs only 4 urgent swaps: the cap was never exceeded. If it were, the chunks past the cap would wait for the normal rebuild, and a wheel over one would meet the surface from before the edit until then. `TickStats::urgent_over` counts them. A dig under the wheels every tick for 120 ticks costs 0.11 ms on average (p99 0.34 ms), and no wheel is ever on stale geometry; with urgent swaps off, wheels are on stale geometry in 20 of the 120 ticks.
 
-Urgent swaps are off (`urgent_per_tick: 0`) until the owner approves the goldens they change: `test_dig_drive` digs right in front of the wheels.
+Urgent swaps are on (`urgent_per_tick: 4`). Every golden matches with them on: `test_dig_drive`, which digs right in front of the wheels, records each collider swap and replays them in `Follow` mode, which does not apply the urgent rule. `TickStats::rebuilds` counts the normal budget's swaps; `urgent` counts the urgent ones.
 
 ??? warning "Differences from Plane (FATE-133)"
     - **For one tick, the surface under the wheels is a heightfield, not the exact mesh.** It matches the mesh to within a voxel (both follow the same samples), but it has no roofs: a tunnel's ceiling is missing for that tick. Plane asked that the colliders come from the same mesh as the render. The exact mesh follows on the next tick near a wheel, and a mesh built in the urgent tick cost up to 6.4 ms.

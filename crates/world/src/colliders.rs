@@ -620,8 +620,10 @@ impl ColliderManager {
                 *self.building.get_mut().unwrap_or_else(|e| e.into_inner()) = building;
             }
         }
+        // Rebuilds are the normal budget's swaps; urgent ones have their own
+        // cap and count (FATE-133).
         if !matches!(self.mode, SwapMode::Live) {
-            stats.rebuilds = swapped.len() as u32;
+            stats.rebuilds = swapped.len() as u32 - stats.urgent;
         }
         for (chunk, version) in &swapped {
             self.log.push(SwapRecord {
@@ -712,7 +714,8 @@ mod tests {
     #[test]
     fn rebuilds_respect_the_budget_and_wheels_go_first() {
         let (mut w, mut p) = setup();
-        let mut m = ColliderManager::default();
+        // The normal budget alone (urgent swaps tested below).
+        let mut m = urgent(0);
         let focus = [
             wheel(1.0, 1.0),
             Focus {
@@ -766,7 +769,10 @@ mod tests {
         assert!(m.history.iter().all(|h| h.rebuilds <= 2));
         assert_eq!(
             m.log.len(),
-            m.history.iter().map(|h| h.rebuilds as usize).sum::<usize>()
+            m.history
+                .iter()
+                .map(|h| (h.rebuilds + h.urgent) as usize)
+                .sum::<usize>()
         );
     }
 
@@ -808,10 +814,10 @@ mod tests {
         assert_eq!((h.urgent, h.urgent_over, h.stale_under_wheels), (4, 0, 0));
         // The ray finds the bottom of the 1 m hole, not the old ground.
         assert!(ground_y_at(&mut p, 1.0, 1.0) < 3.2);
-        // Off (the default), the same dig waits a tick and the wheel is on
-        // the old surface meanwhile.
+        // Off, the same dig waits a tick and the wheel is on the old surface
+        // meanwhile.
         let (mut w, mut p) = setup();
-        let mut m = ColliderManager::default();
+        let mut m = urgent(0);
         m.prime(&w, IVec3::ZERO, &focus, &mut p);
         w.apply(&Edit::shovel(WorldPos::new(
             I64Vec3::ZERO,
