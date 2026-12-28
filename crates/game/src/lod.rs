@@ -744,6 +744,7 @@ pub fn chassis_forces(
                     shift_up: ctl.shift_up,
                     shift_down: ctl.shift_down,
                     low_range: ctl.low_range,
+                    ability_kw: 0.0,
                 };
                 let t = st.step(def, dt, &omegas, &input);
                 a.wheels

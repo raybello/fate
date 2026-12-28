@@ -26,6 +26,7 @@ pub mod mission;
 pub mod origin;
 pub mod physics;
 pub mod possess;
+pub mod power;
 pub mod props;
 pub mod pump;
 pub mod save;

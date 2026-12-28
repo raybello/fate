@@ -1438,9 +1438,21 @@ impl Demo {
             h.limp = tel.limp;
             // Full at the heat sustained rated power settles at (finding 10).
             h.heat = tel.heat_frac;
+            h.cell_empty = tel.empty;
             if let Some((def, _)) = &v.drivetrain {
                 h.rpm_max = def.engine.redline_rpm;
-                h.charge = tel.charge_kwh / def.battery.capacity_kwh.max(1e-3);
+                h.charge = tel.charge_frac;
+                h.charge_kwh = tel.charge_kwh;
+            }
+            // The range estimate and charging (FATE-97).
+            if let Some(r) = self
+                .app
+                .world
+                .get_resource::<fate_game::power::PowerState>()
+                .and_then(|rs| rs.readout(v.entity))
+            {
+                h.range_km = r.range_km(tel.charge_kwh);
+                h.charging = r.charging_kw > 0.0;
             }
             let mut parts = Vec::new();
             let (mut sum, mut max) = (0.0, 0.0);

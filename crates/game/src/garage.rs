@@ -672,10 +672,31 @@ pub fn sync_to_garage(world: &mut World, v: usize) {
     let Some(l) = loadout_from_world(world, v) else {
         return;
     };
+    // The cell's charge (FATE-97): kept per vehicle; activities start full.
+    let charge = world
+        .get_resource::<Vehicles>()
+        .and_then(|vs| vs.0.get(v))
+        .and_then(|e| e.drivetrain.as_ref())
+        .map(|(def, st)| st.charge_frac(def));
     if let Some(mut g) = world.get_resource_mut::<Garage>()
         && let Some(rec) = g.vehicles.iter_mut().find(|r| r.id == id)
     {
         rec.loadout = l;
+        if let Some(c) = charge {
+            rec.charge = c;
+        }
+    }
+}
+
+/// Sets vehicle `v`'s cell to `frac` of its capacity (FATE-97: a garage
+/// vehicle resumed in the open world keeps its charge; activities start
+/// full).
+pub fn set_charge(world: &mut World, v: usize, frac: f32) {
+    let Some(mut vs) = world.get_resource_mut::<Vehicles>() else {
+        return;
+    };
+    if let Some((def, st)) = vs.0.get_mut(v).and_then(|e| e.drivetrain.as_mut()) {
+        st.charge_kwh = def.battery.capacity_kwh * frac.clamp(0.0, 1.0);
     }
 }
 

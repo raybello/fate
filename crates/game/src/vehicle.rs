@@ -900,6 +900,7 @@ fn drivetrain_def(
         rear: diff(&spec.rear_diff)?,
         centre: diff(&spec.centre_diff)?,
         battery,
+        power: crate::power::PowerFile::builtin().cell,
         wheel_inertia: tires.first().map_or(1.0, |t| t.spin_inertia),
         axles: drive_axles(a, &spec.driven),
     })
@@ -936,6 +937,7 @@ fn step_drivetrain(
             shift_up: c.shift_up && !fx.gear_stuck,
             shift_down: c.shift_down && !fx.gear_stuck,
             low_range: c.low_range,
+            ability_kw: 0.0,
         };
         entry.wheel_torque = dt_state.step(def, dt, &omegas, &input);
         entry.drive_telemetry = dt_state.telemetry(def);
@@ -1430,6 +1432,7 @@ pub fn apply_vehicle_controls(
     terrain: Option<Res<crate::terrain::Terrain>>,
     origin: Option<Res<fate_core::WorldOrigin>>,
     couplings: Option<ResMut<crate::tow::Couplings>>,
+    mut power: Option<ResMut<crate::power::PowerState>>,
     mut q: Query<(&VehicleController, &mut ControlState)>,
 ) {
     let Some(mut vehicles) = vehicles else { return };
@@ -1490,6 +1493,12 @@ pub fn apply_vehicle_controls(
                 forward_speed(&p.world, entry),
             );
             step_drivetrain(&mut p.world, entry, controls, dt);
+            // The power cell: grid-point charging and the readout (FATE-97).
+            if let Some(ps) = power.as_deref_mut() {
+                let s = p.world.body_state(entry.assembly.root);
+                let o = origin;
+                crate::power::tick(ps, entry, s.pos, s.lin_vel.length(), o, dt);
+            }
         }
         let entry = &*entry;
         let a = &entry.assembly;
@@ -1641,6 +1650,8 @@ pub fn install(app: &mut App) {
         crate::content::tire_model().expect("embedded data/tire_model.ron"),
     ));
     crate::cargo::install(app);
+    // The power cell: grid-point charging and the range readout (FATE-97).
+    crate::power::install(app);
     app.fixed.add_systems(
         (
             (read_driver_input, apply_vehicle_controls)

@@ -168,8 +168,18 @@ pub struct HudState {
     pub charge: f32,
     /// Engine heat 0..1.
     pub heat: f32,
-    /// The cell is empty and power is capped.
+    /// Limp mode: the cell is low, power is capped, abilities are off
+    /// (FATE-97).
     pub limp: bool,
+    /// The cell is empty: power at its floor.
+    pub cell_empty: bool,
+    /// Energy left, kWh.
+    pub charge_kwh: f32,
+    /// Range left at the last minute's draw and speed, km (`None` while
+    /// standing).
+    pub range_km: Option<f32>,
+    /// Charging at a grid point now.
+    pub charging: bool,
     /// Heading, radians: 0 faces −Z (north), positive turns right.
     pub heading: f32,
     /// Radar contacts.
@@ -1023,6 +1033,21 @@ fn readouts(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect
         t.title(),
         t.text,
     );
+    // The cell: energy left and the range at the last minute's draw
+    // (FATE-97), under the gear.
+    if s.charge_kwh > 0.0 || s.cell_empty {
+        let range = s
+            .range_km
+            .map_or("".to_string(), |km| format!("  ·  {km:.0} km"));
+        t.text(
+            p,
+            pos2(r.right() - pad, r.top() + t.px(74.0)),
+            Align2::RIGHT_CENTER,
+            format!("{:.1} kWh{range}", s.charge_kwh),
+            t.small(),
+            if s.limp { t.danger } else { t.dim },
+        );
+    }
     // rpm, charge and heat bars.
     let rows = [
         (
@@ -1035,9 +1060,23 @@ fn readouts(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect
             },
         ),
         (
-            if s.limp { "CELL EMPTY" } else { "CHARGE" },
+            if s.cell_empty {
+                "CELL EMPTY"
+            } else if s.limp {
+                "LIMP MODE"
+            } else if s.charging {
+                "CHARGING"
+            } else {
+                "CHARGE"
+            },
             s.charge,
-            if s.limp { t.danger } else { t.cyan },
+            if s.limp {
+                t.danger
+            } else if s.charging {
+                t.good
+            } else {
+                t.cyan
+            },
         ),
         ("HEAT", s.heat, if s.heat > 0.8 { t.danger } else { t.heat }),
     ];
@@ -1167,6 +1206,10 @@ pub fn demo_state(t: f32) -> HudState {
         charge: 0.68,
         heat: 0.41,
         limp: false,
+        cell_empty: false,
+        charge_kwh: 13.6,
+        range_km: Some(41.0),
+        charging: false,
         heading: 0.35,
         blips: vec![
             Blip {

@@ -9,9 +9,9 @@
 //! - **Inputs.** [`BUTTON_PULSE`], [`BUTTON_SURGE`] and [`BUTTON_SUPER`] in
 //!   the input frame; a cast fires on the press, not while held.
 //! - **The power cell.** Each cast spends its kWh from the vehicle's cell
-//!   (the drivetrain's charge, spec "Power cell"); at 0 kWh the cell is in
-//!   Limp mode and every ability is refused. FATE-97 replaces the seam
-//!   ([`cell_of`], [`set_charge`]) with its charge system.
+//!   (the drivetrain's charge, FATE-97's charge system); below the limp
+//!   threshold (10% of capacity, `data/power.ron`) the cell is in Limp mode
+//!   and every ability is refused ([`cell_of`], [`set_charge`]).
 //! - **EMP burst (Pulse).** Bursts `throw_m` ahead of the vehicle: other
 //!   vehicles within `radius_m` get an [`EngineStall`], drones are disabled
 //!   (`DroneHit::disable_ticks`).
@@ -99,12 +99,13 @@ pub struct AbilityLog {
 }
 
 /// The power cell of `v`, as abilities see it: the drivetrain's charge, and
-/// Limp mode at 0 kWh. `None` for a vehicle with no cell.
+/// Limp mode below the limp threshold (FATE-97: 10% of capacity). `None`
+/// for a vehicle with no cell.
 pub fn cell_of(v: &VehicleEntry) -> Option<Cell> {
     let (def, dt) = v.drivetrain.as_ref()?;
     (def.battery.capacity_kwh > 0.0).then_some(Cell {
         charge_kwh: dt.charge_kwh,
-        limp: dt.charge_kwh <= 0.0,
+        limp: def.power.limping(dt.charge_frac(def)),
     })
 }
 

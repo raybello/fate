@@ -21,9 +21,9 @@
 //! - **Differentials:** open (50/50), limited-slip (up to
 //!   `preload + lock_ratio · |T_in|` toward the slower side) and locking (a
 //!   coupling that equalises the two sides each tick).
-//! - **Power cell:** engine power drains it (`ΔE = P Δt`); when it is empty,
-//!   power is capped at `limp_power_frac` (35%) of rated. It never strands
-//!   the vehicle.
+//! - **Power cell** ([`crate::energy`], FATE-97): engine power, abilities
+//!   and an idle draw drain it (`ΔE = P Δt`); below 10% power is capped at
+//!   15% of rated, and at 0 at an 8% floor. It never strands the vehicle.
 //! - **Heat:** `heat += (P · heat_per_kw − heat / cool_s) · Δt`: the engine
 //!   warms with its output and sheds heat to its cooling (playtest finding
 //!   10). Telemetry gives it as a share of what sustained rated power would
@@ -109,10 +109,9 @@ pub struct DiffDef {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BatteryDef {
-    /// Usable energy, kWh.
+    /// Usable energy, kWh. The limp rules are the same for every cell
+    /// ([`crate::energy::PowerRules`], FATE-97).
     pub capacity_kwh: f32,
-    /// Power cap when empty, as a fraction of the engine's rated power.
-    pub limp_power_frac: f32,
 }
 
 /// Everything the drivetrain needs, gathered from the vehicle's parts.
@@ -130,6 +129,8 @@ pub struct DrivetrainDef {
     pub centre: DiffKind,
     /// Power cell.
     pub battery: BatteryDef,
+    /// The power cell's rules (FATE-97: drain, limp).
+    pub power: crate::energy::PowerRules,
     /// Wheel spin inertia, kg·m² (for the locking couplings).
     pub wheel_inertia: f32,
     /// The axles, front to back (FATE-109).
@@ -180,6 +181,9 @@ pub struct DriveInput {
     pub shift_down: bool,
     /// Low range: multiplies the ratio and locks the centre diff.
     pub low_range: bool,
+    /// What the vehicle's abilities draw from the cell now, kW (FATE-97;
+    /// FATE-51 sets it).
+    pub ability_kw: f32,
 }
 
 /// What the HUD shows.
@@ -197,8 +201,14 @@ pub struct DrivetrainTelemetry {
     pub heat_frac: f32,
     /// Power-cell charge, kWh.
     pub charge_kwh: f32,
-    /// The cell is empty and power is capped.
+    /// Charge as a share of capacity (1 with no cell).
+    pub charge_frac: f32,
+    /// Limp mode: below `limp_below`, power capped and abilities off.
     pub limp: bool,
+    /// The cell is empty: power at its floor.
+    pub empty: bool,
+    /// What the cell gave last tick, kW.
+    pub drain_kw: f32,
     /// Clutch engagement, 0..1.
     pub clutch: f32,
 }
@@ -224,6 +234,7 @@ pub struct Drivetrain {
     last_down: bool,
     kw: f32,
     since_shift: f32,
+    drain_kw: f32,
 }
 
 const RPM_PER_RAD_S: f32 = 60.0 / core::f32::consts::TAU;
@@ -305,6 +316,7 @@ impl Drivetrain {
             last_down: false,
             kw: 0.0,
             since_shift: 10.0,
+            drain_kw: 0.0,
         }
     }
 
@@ -316,6 +328,15 @@ impl Drivetrain {
             n => g.ratios.get(n as usize - 1).copied().unwrap_or(0.0),
         };
         r * g.final_drive * if low { g.low_range } else { 1.0 }
+    }
+
+    /// Charge as a share of capacity (1 with no cell).
+    pub fn charge_frac(&self, def: &DrivetrainDef) -> f32 {
+        if def.battery.capacity_kwh > 0.0 {
+            (self.charge_kwh / def.battery.capacity_kwh).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
     }
 
     /// Telemetry for the HUD.
@@ -331,7 +352,10 @@ impl Drivetrain {
                 if full > 0.0 { self.heat / full } else { 0.0 }
             },
             charge_kwh: self.charge_kwh,
-            limp: self.charge_kwh <= 0.0 && def.battery.capacity_kwh > 0.0,
+            charge_frac: self.charge_frac(def),
+            limp: def.battery.capacity_kwh > 0.0 && def.power.limping(self.charge_frac(def)),
+            empty: def.battery.capacity_kwh > 0.0 && self.charge_kwh <= 0.0,
+            drain_kw: self.drain_kw,
             clutch: self.clutch,
         }
     }
@@ -452,9 +476,14 @@ impl Drivetrain {
         self.throttle = input.throttle.clamp(0.0, 1.0);
         let omega_e = self.rpm / RPM_PER_RAD_S;
         let mut t_e = e.torque(self.rpm, self.throttle);
-        let limp = def.battery.capacity_kwh > 0.0 && self.charge_kwh <= 0.0;
-        if limp && t_e > 0.0 {
-            let cap_w = def.battery.limp_power_frac * e.rated_kw() * 1000.0;
+        // Limp mode (FATE-97): below 10% a 15% cap, at 0 an 8% floor.
+        let cap = (def.battery.capacity_kwh > 0.0)
+            .then(|| def.power.power_cap(self.charge_frac(def)))
+            .flatten();
+        if let Some(frac) = cap
+            && t_e > 0.0
+        {
+            let cap_w = frac * e.rated_kw() * 1000.0;
             t_e = t_e.min(cap_w / omega_e.max(1.0));
         }
 
@@ -518,8 +547,11 @@ impl Drivetrain {
         let p_kw = (t_e.max(0.0) * self.rpm / RPM_PER_RAD_S) / 1000.0;
         self.kw = p_kw;
         self.heat += (p_kw * e.heat_per_kw - self.heat / e.cool_s.max(1e-3)) * dt;
+        // The cell feeds the engine (wheel power over the drivetrain's
+        // efficiency), the abilities and the idle draw (FATE-97).
+        self.drain_kw = def.power.drain_kw(p_kw, input.ability_kw);
         if def.battery.capacity_kwh > 0.0 {
-            self.charge_kwh = (self.charge_kwh - p_kw * dt / 3600.0).max(0.0);
+            self.charge_kwh = (self.charge_kwh - self.drain_kw * dt / 3600.0).max(0.0);
         }
 
         // Gearbox and diffs.
@@ -597,10 +629,8 @@ mod tests {
                 lock_ratio: 0.3,
             },
             centre: DiffKind::Open,
-            battery: BatteryDef {
-                capacity_kwh: 20.0,
-                limp_power_frac: 0.35,
-            },
+            battery: BatteryDef { capacity_kwh: 20.0 },
+            power: crate::energy::PowerRules::default(),
             wheel_inertia: 4.0,
             axles: DriveAxle::four_by_four(),
         }
@@ -688,7 +718,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drained_cell_caps_power_at_35_percent() {
+    fn a_drained_cell_keeps_an_8_percent_floor_and_a_low_one_15() {
         let d = def();
         let mut dt = Drivetrain::new(&d);
         dt.charge_kwh = 0.0;
@@ -703,10 +733,25 @@ mod tests {
         dt.rpm = 4000.0;
         let t = dt.step(&d, 1.0 / 60.0, &[w; 4], &inp);
         let tel = dt.telemetry(&d);
-        assert!(tel.limp);
-        let cap = 0.35 * d.engine.rated_kw();
+        assert!(tel.limp && tel.empty);
+        let cap = 0.08 * d.engine.rated_kw();
         assert!(tel.kw <= cap + 0.5, "{} kW > {cap}", tel.kw);
         assert!(t.iter().sum::<f32>() > 0.0, "it still drives");
+        // At 5% the cap is 15% of rated.
+        let mut dt = Drivetrain::new(&d);
+        dt.charge_kwh = 0.05 * d.battery.capacity_kwh;
+        dt.gear = 3;
+        dt.clutch = 1.0;
+        dt.rpm = 4000.0;
+        dt.step(&d, 1.0 / 60.0, &[w; 4], &inp);
+        let tel = dt.telemetry(&d);
+        assert!(tel.limp && !tel.empty);
+        let cap = 0.15 * d.engine.rated_kw();
+        assert!(
+            tel.kw <= cap + 0.5 && tel.kw > 0.08 * d.engine.rated_kw(),
+            "{} kW",
+            tel.kw
+        );
     }
 
     #[test]
