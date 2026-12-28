@@ -415,7 +415,7 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         "nav_tile_ms",
     );
     let fleet30_label = format!(
-        "bench.fleet30 p99 step (30 mixed part-level vehicles, 600 ticks{})",
+        "bench.fleet30 p99 step (30 mixed part-level vehicles, 1,800 ticks{})",
         runs_note(extra.fleet30_runs)
     );
     push(

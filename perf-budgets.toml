@@ -39,9 +39,19 @@ smoke_pickup1_p99_ms = 2.0
 # `cargo run --release -p fate-game --example cargo_bench`.
 cargo_overhead_pct = 10.0
 # 30 mixed part-level vehicles, three of each pack vehicle (FATE-109): p99
-# step time, ms, from `fate-sim-run --scenario bench.fleet30 --ticks 600`,
+# step time, ms, from `fate-sim-run --scenario bench.fleet30 --ticks 1800`,
 # the median of five runs, on the reference runner.
-bench_fleet30_p99_ms = 8.0
+#
+# FATE-131 round 2a: the run covers the scenario's full 30 s. The first 600
+# ticks (the old run, budget 8 ms) end before the lanes touch, about tick
+# 840; from then on an impact boost on any vehicle makes Rapier solve every
+# vehicle at the boosted substep count (multibody scenes solve as one
+# group), and the step goes from about 7 to 19-25 ms. Measured: 24.9 ms raw
+# on an M1 Pro, about 28.5 ms on the reference runner. This budget passes
+# today's code with a margin; round 2b (the Rapier patch: per-group
+# substeps in multibody scenes) must bring it to 16.7 ms, where it then
+# tightens.
+bench_fleet30_p99_ms = 34.0
 # Hollow drones (07a §11, FATE-50), from
 # `cargo run --release -p fate-game --example hollow_bench`: the mean
 # step-time cost of 24 drones chasing a pickup (bench.hollow24 against the
