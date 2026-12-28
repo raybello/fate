@@ -2534,10 +2534,13 @@
             (53733): false,
         },
         sources: {
+            (524147685): "mission.m2_running_water.wire",
+            (1087649521): "mission.m2_running_water.steel",
             (1255751060): "generic.parts",
             (3177449342): "generic.chips",
             (3569355399): "enemy.hollow_drone",
             (3642963017): "activity.scrapyard_brawl",
+            (3943118986): "mission.m2_running_water.polymer",
         },
     ),
     loot: (
