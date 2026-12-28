@@ -1,0 +1,29 @@
+// The old pump station (FATE-52, Mission 2 "Running Water"): a fixed
+// machine the alien possesses to switch on (crates/game/src/pump.rs). Its
+// model, assets/props/pump_station/pump_station.glb, has three nodes, each
+// with its pivot at the node origin:
+//
+//   pump_station  the housing on its plinth, origin on the ground at its
+//                 centre, front (the handwheel side) towards -Z
+//     wheel       the handwheel: spins about its axle (+Z) while the pump runs
+//     lever       the throw lever: turns about +X from off to on
+//
+// The geometry here matches the glb's ANCHOR_* empties (a test checks it).
+// Every number is tunable.
+(
+    version: 1,
+    model: "assets/props/pump_station/pump_station.glb",
+    // The housing's collision box (half extents and centre, m). This box and
+    // both pivots are measured from the model by
+    // tools/blender/assemble_pump_station.py.
+    body: (half: (0.63, 0.55, 1.02), centre: (0.0, 0.55, 0.0)),
+    // The handwheel's pivot (on the axle stub), m, and how fast it turns
+    // while the pump runs, rad/s.
+    wheel_at: (0.01, 0.61, -1.09),
+    wheel_rad_s: 2.5,
+    // The lever's pivot, m; its angle off and on, degrees about +X; and how
+    // long a throw takes, s.
+    lever_at: (0.76, 0.46, 0.0),
+    lever_deg: (35.0, -35.0),
+    lever_s: 0.6,
+)

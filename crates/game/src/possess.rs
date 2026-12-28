@@ -62,6 +62,10 @@ pub const POSSESSABLE_FILES: &[(&str, &str)] = &[
         include_str!("../../../data/possessables/pump.ron"),
     ),
     (
+        "data/possessables/pump_station.ron",
+        include_str!("../../../data/possessables/pump_station.ron"),
+    ),
+    (
         "data/possessables/turret.ron",
         include_str!("../../../data/possessables/turret.ron"),
     ),
@@ -528,6 +532,9 @@ pub fn best_target(
     let r = PossessionRules::builtin();
     let eye = at + Vec3::new(0.0, r.eye_height_m, 0.0);
     let flat_fwd = Vec3::new(fwd.x, 0.0, fwd.z).normalize_or_zero();
+    // A fixed host (a pump station, FATE-52) is static geometry itself: its
+    // own body must not block its view.
+    let host_body = candidates.iter().find(|c| c.0 == host).map(|c| c.3);
     let mut best: Option<(f32, Entity)> = None;
     for &(e, pos, radius, body) in candidates {
         if e == host {
@@ -543,7 +550,7 @@ pub fn best_target(
         let len = aim.length();
         let filter = QueryFilter {
             groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
-            exclude_body: None,
+            exclude_body: host_body,
             exclude_sensors: true,
             exclude_fixed: false,
         };
@@ -842,7 +849,9 @@ fn hold_parked(mut q: Query<&mut VehicleController, With<Parked>>) {
     }
 }
 
-fn drive_machines(
+/// Turns each machine's state from the possessing player's input (the
+/// forklift drives and lifts, a pump switches, a turret turns).
+pub fn drive_machines(
     st: Res<Possession>,
     inputs: Option<Res<CurrentInputs>>,
     mut physics: ResMut<Physics>,

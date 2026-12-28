@@ -53,6 +53,7 @@ mod garage_capture;
 mod hollow_capture;
 mod mission_capture;
 mod pipes_capture;
+mod pumps_capture;
 mod vfx_capture;
 mod visual_smoke;
 
@@ -176,6 +177,10 @@ struct Args {
     /// stills) headless into this folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
     pipes_capture: Option<PathBuf>,
+    /// Capture the pump stations being switched on and held (GIF and a
+    /// still) headless into this folder, then exit (FATE-52).
+    #[arg(long, value_name = "DIR")]
+    pumps_capture: Option<PathBuf>,
     /// Capture the machine gun firing (tracers, muzzle flash, sparks, the
     /// HUD weapon block) headless into this folder, then exit (FATE-49).
     #[arg(long, value_name = "DIR")]
@@ -1043,6 +1048,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.pipes_capture {
         return pipes_capture::run(dir);
+    }
+    if let Some(dir) = &args.pumps_capture {
+        return pumps_capture::run(dir);
     }
     if let Some(dir) = &args.hollow_capture {
         return hollow_capture::run(dir);

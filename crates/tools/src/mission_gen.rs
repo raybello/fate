@@ -50,6 +50,7 @@ pub fn objective_kind(k: &ObjectiveKind) -> String {
         ObjectiveKind::Deliver(t, a) => format!("Deliver(`{t}`, `{a}`)"),
         ObjectiveKind::DigChannel(c) => format!("DigChannel(`{c}`)"),
         ObjectiveKind::Haul(i, n, to, depot) => format!("Haul(`{i}`, {n}, `{to}`, from `{depot}`)"),
+        ObjectiveKind::Hold(h) => format!("Hold(`{h}`)"),
     }
 }
 
@@ -65,6 +66,7 @@ pub fn event(e: &EventDef) -> String {
                 SpawnKind::Crate(c) => format!("`{}`", c.item),
                 SpawnKind::Workbench => "workbench".into(),
                 SpawnKind::Pickups(i, n) => format!("{n} × `{i}` pickups"),
+                SpawnKind::PumpStation => "pump station".into(),
             };
             format!("Spawn({what} at `{}`)", s.at)
         }

@@ -1,0 +1,1 @@
+FATE-52: Mission 2's pump hold from an embedded mission: the alien possesses one pump station from the pickup and the second from the first, switches both on, and the 90 s hold runs with its three Hollow waves (16 drones)

@@ -13,6 +13,7 @@ fn old_rules(id: &str) -> SceneView {
         || id.starts_with("test.hollow")
         || id.starts_with("test.excavator")
         || id.starts_with("test.pipes")
+        || id == "test.pumps"
         || id == "bench.hollow24"
         || id.starts_with("test.cargo")
         || id.starts_with("fleet.")
@@ -26,7 +27,8 @@ fn old_rules(id: &str) -> SceneView {
         plain_ground: id.starts_with("m1.")
             || id == "test.m1.autoplay"
             || id.starts_with("test.excavator")
-            || id.starts_with("test.pipes"),
+            || id.starts_with("test.pipes")
+            || id == "test.pumps",
         ..SceneView::default()
     };
     if id == "test.props" {

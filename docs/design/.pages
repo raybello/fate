@@ -25,6 +25,7 @@ nav:
   - "Light weapons: machine guns": weapons.md
   - The excavator and channels: excavator.md
   - Pipe sections: pipes.md
+  - Pump stations and the hold: pumps.md
   - Risks: risks.md
   - Decision log: decisions.md
   - ...
