@@ -2482,7 +2482,14 @@
                 unit_g: 500,
             ),
         },
-        projects: {},
+        projects: {
+            (52639): (
+                key: "project.water_works",
+                settlement: "camp",
+                needs: [((45284), 200000), ((60049), 40000), ((37793), 20000)],
+                unlocks: [Water, Smelter],
+            ),
+        },
         refining: {
             "refine.aluminium": (
                 station: Smelter,
@@ -2535,6 +2542,14 @@
     ),
     loot: (
         tables: {
+            (524147685): (
+                file: (version: 1, source: "mission.m2_running_water.wire", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 1, pool: ["mat.copper_wire"], rarity: None, amount: Some((80, 80)), exotic_perk: None)], legendary_double_options: false),
+                entries: [(weight: 1, pool: Material(materials: [(60049)], min: 80, max: 80))],
+            ),
+            (1087649521): (
+                file: (version: 1, source: "mission.m2_running_water.steel", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 1, pool: ["mat.scrap_steel"], rarity: None, amount: Some((200, 200)), exotic_perk: None)], legendary_double_options: false),
+                entries: [(weight: 1, pool: Material(materials: [(45284)], min: 200, max: 200))],
+            ),
             (1255751060): (
                 file: (version: 1, source: "generic.parts", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 1, pool: ["tire.all_terrain", "tire.mud", "tire.street", "tire.sand_paddle", "tire.solid_industrial", "panel.armour_*"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false),
                 entries: [(weight: 1, pool: Items(archetypes: [((3950845488), 0), ((2034146297), 1), ((251136488), 1), ((3472139498), 1), ((177107065), 1), ((2955425999), 1)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
@@ -2550,6 +2565,10 @@
             (3642963017): (
                 file: (version: 1, source: "activity.scrapyard_brawl", origin: Some("origin.scrap_born"), drops: (base: 1, per_drop: 400, max: 3), entries: [(weight: 50, pool: ["tire.all_terrain", "tire.mud", "tire.street", "tire.sand_paddle"], rarity: Some(Weights({Uncommon: 60, Rare: 32, Legendary: 8})), amount: None, exotic_perk: None), (weight: 30, pool: ["panel.armour_*"], rarity: Some(Weights({Uncommon: 55, Rare: 35, Legendary: 10})), amount: None, exotic_perk: None), (weight: 20, pool: ["mat.copper_wire", "mat.polymer", "mat.glass"], rarity: None, amount: Some((4, 12)), exotic_perk: None)], legendary_double_options: false),
                 entries: [(weight: 50, pool: Items(archetypes: [((2034146297), 1), ((251136488), 1), ((3472139498), 1), ((2955425999), 1)], rarity: {Uncommon: 60, Rare: 32, Legendary: 8}, exotic_perk: None)), (weight: 30, pool: Items(archetypes: [((3950845488), 0)], rarity: {Uncommon: 55, Rare: 35, Legendary: 10}, exotic_perk: None)), (weight: 20, pool: Material(materials: [(60049), (46887), (37793)], min: 4, max: 12))],
+            ),
+            (3943118986): (
+                file: (version: 1, source: "mission.m2_running_water.polymer", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 1, pool: ["mat.polymer"], rarity: None, amount: Some((40, 40)), exotic_perk: None)], legendary_double_options: false),
+                entries: [(weight: 1, pool: Material(materials: [(37793)], min: 40, max: 40))],
             ),
         },
         pools: [

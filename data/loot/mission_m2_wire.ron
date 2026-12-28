@@ -1,0 +1,15 @@
+// Mission 2 "Running Water" reward (FATE-52): one of three guaranteed
+// drops that together cover the Water works project (data/settlements/
+// projects.ron). A table rolls weighted entries with replacement, so each
+// material is its own source. Claimed once, on the mission's contribute
+// beat, through the solo claim (FATE-136). Until scavenged materials reach
+// the store (FATE-136 part 3a) the reward covers the whole project; cut it
+// back afterwards so the player tops it up. Every number is tunable.
+(
+    version: 1,
+    source: "mission.m2_running_water.wire",
+    drops: (base: 1, per_drop: 0, max: 1),
+    entries: [
+        (weight: 1, pool: ["mat.copper_wire"], amount: Some((80, 80))),
+    ],
+)
