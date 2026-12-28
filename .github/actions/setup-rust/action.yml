@@ -2,9 +2,34 @@ name: Set up Rust
 description: Install the exact toolchain pinned in rust-toolchain.toml and restore the cargo cache.
 inputs:
   cache-key:
-    description: Extra key for Swatinem/rust-cache, so jobs with different outputs keep separate caches.
+    description: Extra key for Swatinem/rust-cache, so jobs with different outputs keep separate caches (the job id is added to it).
     required: false
     default: ""
+  shared-key:
+    description: >-
+      One cache for several jobs (FATE-141): jobs that build the same profile,
+      target and features pass the same shared key, and the job id is left
+      out. Set `save` to "true" on the one job whose build covers the others.
+    required: false
+    default: ""
+  save:
+    description: >-
+      "true" (the default) saves the cache, from main only; "false" never
+      saves (the playtest packages, and all but one job of a shared key).
+    required: false
+    default: "true"
+  restore:
+    description: >-
+      "false" skips the cache entirely: the weekly scheduled CI run builds
+      from nothing, so a clean build is still proven (FATE-141).
+    required: false
+    default: "true"
+  cache-targets:
+    description: >-
+      "false" caches the cargo registry only, not target/ (wasm-threads:
+      its nightly build-std output was 1.7 GB, FATE-141).
+    required: false
+    default: "true"
 runs:
   using: composite
   steps:
@@ -19,6 +44,9 @@ runs:
         rustc --version
         cargo --version
     - uses: Swatinem/rust-cache@v2
+      if: inputs.restore != 'false'
       with:
         key: ${{ inputs.cache-key }}
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        shared-key: ${{ inputs.shared-key }}
+        cache-targets: ${{ inputs.cache-targets }}
+        save-if: ${{ inputs.save != 'false' && github.ref == 'refs/heads/main' }}
