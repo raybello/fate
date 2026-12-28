@@ -390,3 +390,49 @@ fn the_debris_grid_ends_where_f32_loses_an_eighth_of_a_voxel() {
     assert!(step(edge.next_down()) <= fine, "inside the grid");
     assert!(step(edge) > fine, "at the edge");
 }
+
+/// FATE-136: every object the game can break is in the store's catalog, of
+/// its class, so in store mode the unpriced fallback (which grants
+/// nothing) never fires in normal play: every chunk of every prop, and
+/// every part mounted on every vehicle (frames never come off).
+#[test]
+fn every_breakable_object_has_a_store_price() {
+    use fate_meta::{ChunkCoord, DebrisClass, Placement};
+    use fate_sim::vehicle::{PartKind, VehicleDef};
+    let at = |class| Placement {
+        chunk: ChunkCoord { x: 0, y: 0, z: 0 },
+        index: 0,
+        piece: 0,
+        class,
+    };
+    let mut checked = 0;
+    for (path, text) in fate_game::content::PROPS {
+        let p = fate_game::props::PropDef::parse(text, path).expect("prop");
+        for c in &p.chunks {
+            let key = format!("{}/{}", p.id, c.node);
+            assert!(
+                fate_game::debris::claimable(at(DebrisClass::Prop), &key).is_some(),
+                "{key}"
+            );
+            checked += 1;
+        }
+    }
+    let lib = fate_game::garage::library();
+    for (path, text) in fate_game::content::VEHICLES {
+        let def = VehicleDef::parse(text, path).expect("vehicle");
+        for m in &def.mounts {
+            let Some(p) = lib.part(&m.part) else { continue };
+            if p.kind == PartKind::Frame {
+                continue;
+            }
+            assert!(
+                fate_game::debris::claimable(at(DebrisClass::VehiclePart), &m.part).is_some(),
+                "{}: {}",
+                def.id,
+                m.part
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 100, "{checked} objects");
+}

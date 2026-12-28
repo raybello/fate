@@ -25,17 +25,6 @@
         // The dump truck mines nothing; it carries other vehicles' haul.
         ("vehicle.dump_truck", []),
     ],
-    // Material pickups (FATE-136), in units per minute, whatever the
-    // vehicle: what the client credits and claims as grams, which since
-    // part 4b is only pickups (broken props' and vehicle parts' salvage,
-    // FATE-31). Salvage nodes are rolled by the store and not claimed as
-    // grams. A claim's allowance for a material is its class yield plus
-    // this. The rates were set from the FATE-34 salvage tables (the most
-    // one scavenge could give, 24 times a minute) and still bound pickups.
-    scavenge_yield_per_min: [
-        ("mat.cloth", 96.0), ("mat.copper_wire", 72.0), ("mat.glass", 72.0),
-        ("mat.polymer", 72.0), ("mat.rubber", 192.0), ("mat.scrap_steel", 432.0),
-    ],
     // Salvage (FATE-136): a part that broke off one of the player's vehicles
     // gives back salvage_fraction of its material bill (its recipe's share,
     // else FATE-31's bill for its kind and mass; damage.ron's

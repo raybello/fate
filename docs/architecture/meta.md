@@ -546,10 +546,10 @@ flowchart LR
     - **Salvage is still rolled by the game.** `data/loot/salvage_*.ron`
       are Phase 1 tables, so this PR claims the rolled materials. Store
       rolls for scavenging come in part 4.
-    - **`scavenge_yield_per_min` is new** in `data/economy.ron`. The yield
-      table covered only mining, so a claim from a salvage run would have
-      been refused whole. The rates are derived from the salvage tables, and
-      a test keeps them in step.
+    - **`scavenge_yield_per_min` was added** to `data/economy.ron` here, for
+      the material pickups of a salvage run. Since the debris claims no
+      pickup in store mode is claimed as grams, so it is gone, and a claim's
+      allowance is its class yield alone.
     - **`winch.basic` cannot be crafted in store mode.** Its recipe
       (FATE-35) has no part file, so it is not a store item.
       `start_craft_in` refuses it with a clear error.
@@ -561,7 +561,7 @@ inventory to the store:
 
 | Writer | In the sim | In the store |
 | --- | --- | --- |
-| Scavenging, pickups, mining | credited at once (the game's guard and cap as before), and noted in `PendingClaim` | `claim_solo_rewards` every 30 s of ticks, before any spend, and at quit |
+| Mining (and the starter class's scrap steel) | credited at once (the game's guard and cap as before), and noted in `PendingClaim` | `claim_solo_rewards` every 30 s of ticks, before any spend, and at quit |
 | Crafting (`craft::start_craft_in`) | checked locally; the materials leave at once | the pending claim first, then `craft` (`refine` for a material); the items arrive with the job's delivery tick |
 | Loot sources earned (a mission reward, `inventory_store::claim_items`) | none | rides the next claim with the pending grams, once the window allows an item claim; the claim sent is returned, for a replay after a restart |
 | Cargo, the cell's charge | stay in the save | none |
@@ -591,7 +591,7 @@ session, but the windows never overlap. The store accepts a claim of $g$
 grams of a material when
 
 $$
-\frac{g}{u} \le \frac{T}{60} \, (y_{\text{class}} + y_{\text{scavenge}}) \times 1.25
+\frac{g}{u} \le \frac{T}{60} \, y_{\text{class}} \times 1.25
 \quad\text{and}\quad
 \text{wall time since the last claim} \ge 0.9\,T,
 $$
@@ -599,15 +599,14 @@ $$
 where $u$ is the material's grams per unit, $T$ is the window in seconds,
 and the $y$ are units per minute.
 
-*Worked example.* After two seconds of play ($T = 2$), a 5 kg rubber pickup
-($u = 1000$) on foot needs $5 \le \frac{2}{60} \times 192 \times 1.25 = 8$. It
-passes. The scavenge rate comes from the richest salvage table: the gas
-station gives up to 6 + 2 = 8 units of rubber per scavenge, and
-$8 \times 60 / 2.5 = 192$ a minute. The rule is a rate, so a large pickup
-claimed moments after another claim is refused at first: two ticks allow
-only $\frac{2/60}{60} \times 192 \times 1.25 = 0.13$ units. It stays
-pending and lands once its window is long enough. For 300 kg of rubber that
-is $300 / (192 \times 1.25) = 1.25$ minutes.
+*Worked example.* In the excavator, whose class yields 180 units of iron
+ore a minute, 300 kg of ore mined in one second ($u = 1000$) allows
+$\frac{1}{60} \times 180 \times 1.25 = 3.75$ units. The claim carries
+3,750 g and the rest stays pending, so a large amount claimed moments after
+another claim lands once its window is long enough: 300 kg needs
+$300 / (180 \times 1.25) = 1.33$ minutes. (Until the debris claims,
+material pickups were claimed this way too, with `scavenge_yield_per_min`
+on top of the class's yield; now they are store claims.)
 
 ```mermaid
 sequenceDiagram
@@ -626,10 +625,10 @@ sequenceDiagram
 
 | Test (`crates/game/tests/inventory_store.rs`) | Checks |
 | --- | --- |
-| `a_craft_right_after_a_pickup_succeeds` | street tyres from rubber and polymer just picked up: the claim lands before the craft, the tyres stay hidden until delivery, they are the store's items, and the dupe scan is clean |
-| `pickups_are_claimed_and_still_there_after_a_restart` | the claim period, a flush at quit, a restart whose first claim does not overlap the last session's |
-| `a_burst_too_big_for_its_window_waits_and_is_claimed_later` | 300 kg of rubber in a second is refused at first, stays pending and shown, and is claimed on the retry after 75 s |
-| `the_daily_cap_is_final` | 5,100 Common units in a plausible window: 100 are refused for good (`Clamp::Store`) and not retried |
+| `a_craft_right_after_a_pickup_succeeds` | street tyres from rubber and polymer claimed as debris, and scrap steel just earned and not claimed: the claim lands before the craft, the tyres stay hidden until delivery, they are the store's items, and the dupe scan is clean |
+| `pickups_are_claimed_and_still_there_after_a_restart` | scrap steel in the starter pickup's class: the claim period, a flush at quit, a restart whose first claim does not overlap the last session's |
+| `a_burst_too_big_for_its_window_waits_and_is_claimed_later` | 300 kg of iron ore mined in a second: 3,750 g go with the first claim, the rest stays pending and shown and is claimed by the following claims |
+| `the_daily_cap_is_final` | 5,100 Common units of dirt and sand mined in a plausible window: 100 are refused for good (`Clamp::Store`) and not retried |
 | `mission_1_drives_the_starter_pickup_and_fits_through_the_store` | `m1.first_host` in store mode: the pickup is the starter vehicle with the store's worn street tyres. Crafting and fitting all-terrain tyres reaches the store as `equip`, the street tyres keep their store ids, and the dupe scan is clean |
 | `a_crafted_item_survives_a_restart` | four all-terrain tyres are still there after a restart |
 | `every_workbench_recipe_costs_the_same_in_the_store` | each part recipe's inputs, count and pattern rule match the store's archetype |
@@ -826,17 +825,23 @@ derives both from `data/vehicles`, `data/parts` and `damage.ron`.
     - **Unverified until Phase 3.** The world id is the client's. Each
       grant's audit rows carry `claim_debris unverified world=<id>`, so
       Phase 3's server signing can audit them.
-    - **`scavenge_yield_per_min` stays** for now. No game pickup in store
-      mode is claimed as grams any more except a fallback (a part with no
-      store item, an object outside the catalog or the grid), but the store
-      tests of the claim path (`inventory_store.rs`) still credit rubber and
-      polymer pickups through it. Removing it moves those tests to mining
-      or debris claims.
-    - **Placements are spawn order.** The n-th object spawned in a chunk
-      since the world opened. A scene spawns the same objects in the same
-      order, so a reload names the same placements. An enemy vehicle
-      spawned at run time in a later session takes the index an earlier
-      one had, so its parts count as already claimed.
+    - **`scavenge_yield_per_min` is gone** (follow-up PR). A claim's
+      allowance is its class yield alone, so grams claimed outside the
+      catalog are only what the vehicle class mines.
+    - **Unpriced debris grants nothing.** In store mode a part with no store
+      item, or an object outside the catalog or the grid, leaves no pickup
+      at all. It is logged and counted (`debris::Unpriced`), and
+      `every_breakable_object_has_a_store_price` keeps every prop chunk and
+      every mounted part in the catalog, so this never fires in normal play.
+    - **Two placement spaces.** A world-placed object (spawned with the
+      scene, before its first tick) is the n-th spawned in its chunk since
+      the world opened, so a reload names the same placements and claims
+      stay claimed. A run-time spawn (after the first tick: an enemy, a
+      vehicle that arrives during play) is the n-th run-time spawn in its
+      chunk this session, claimed in the session's world: the world mixed
+      with the session nonce (`debris::claim_world`). A later session's
+      enemy at the same index is a new object. An activity run will use its
+      run id the same way.
 
 `claim_debris(world, placement, object)` works like this:
 
@@ -907,6 +912,9 @@ sequenceDiagram
 | `in_store_mode_a_broken_chunk_is_a_debris_claim` (`props.rs`) | a broken wreck chunk leaves one pickup with the prop's placement, the chunk's piece and object, and the catalog's preview |
 | `the_debris_catalog_is_every_prop_chunk_and_part` (`salvage_store.rs`) | one entry per prop chunk and non-frame part, each with `damage.ron`'s bill for its kind times its mass |
 | `the_set_piece_threshold_is_where_a_minute_of_grams_ends`, `the_debris_grid_ends_where_f32_loses_an_eighth_of_a_voxel` | the two new numbers against the data |
+| `every_breakable_object_has_a_store_price` (`salvage_store.rs`) | every prop chunk and every part mounted on every vehicle (not frames) is claimable |
+| `a_run_time_spawn_is_claimed_once_per_session` (`inventory_store.rs`) | an enemy spawned at run time, its part claimed in session 1; a new enemy in session 2 at the same spawn index is granted once too; session 1's claim from session 2 is refused; the dupe scan is clean |
+| `unpriced_debris_grants_nothing` (`inventory_store.rs`) | a vehicle placed outside the grid sheds a part: no pickup of any kind, one unpriced count |
 
 ## Adding an adapter
 

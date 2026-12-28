@@ -490,6 +490,7 @@ pub fn install(app: &mut App) {
         return;
     }
     app.world.insert_resource(DamageRules::builtin().clone());
+    app.world.init_resource::<crate::debris::Unpriced>();
     app.world.init_resource::<DamageCache>();
     app.world.init_resource::<Landings>();
     app.world.init_resource::<Messages<PartDamaged>>();
@@ -975,13 +976,12 @@ fn age_debris(
     mut q: Query<(Entity, &DebrisOf, &SimBody, &PartSlot, Option<&mut Debris>)>,
     mut broken: MessageWriter<PartBroken>,
     mut vfx_out: MessageWriter<VfxEvent>,
-    store: Option<Res<crate::garage::store::StoreMode>>,
     owned: Query<(&crate::garage::Fitted, &crate::garage::GarageId)>,
     placed: Query<&crate::debris::Placed>,
-    terrain: Option<Res<crate::terrain::Terrain>>,
+    mut dctx: crate::debris::DebrisCtx,
 ) {
     let Some(vehicles) = vehicles else { return };
-    let store_on = store.is_some_and(|s| s.0);
+    let store_on = dctx.store_on();
     let life = (rules.debris_life_s * fate_core::TICK_HZ as f32).round() as u32;
     let scav = crate::items::ScavengeRules::builtin();
     let mut done = Vec::new();
@@ -1002,16 +1002,10 @@ fn age_debris(
                 // A vehicle the player does not own: the store's claim.
                 let claim = (store_on && item.is_none() && owned.get(of.0).is_err())
                     .then(|| {
-                        let placement = placed
-                            .get(of.0)
-                            .ok()?
-                            .piece(slot.index, fate_meta::DebrisClass::VehiclePart);
+                        let at = *placed.get(of.0).ok()?;
+                        let placement = at.piece(slot.index, fate_meta::DebrisClass::VehiclePart);
                         let object = crate::debris::claimable(placement, &slot.part_id)?;
-                        Some((
-                            crate::debris::world_id(terrain.as_deref()),
-                            placement,
-                            object,
-                        ))
+                        Some((dctx.world(at), placement, object))
                     })
                     .flatten();
                 commands.entity(e).insert(Debris {
@@ -1084,6 +1078,12 @@ fn age_debris(
                 pos,
                 scav,
             );
+            continue;
+        }
+        // Store mode, and the store cannot price it (a part with no store
+        // item, an object outside the catalog or the grid): nothing.
+        if store_on {
+            dctx.unpriced(&format!("{kind:?}, {mass} kg"));
             continue;
         }
         for (k, (material, grams)) in rules.salvage(kind, mass).into_iter().enumerate() {

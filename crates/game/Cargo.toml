@@ -28,6 +28,7 @@ pollster.workspace = true
 xxhash-rust.workspace = true
 ron.workspace = true
 serde.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 fate-meta-memory.workspace = true

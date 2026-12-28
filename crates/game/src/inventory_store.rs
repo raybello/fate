@@ -290,12 +290,6 @@ fn flush_with(
             .get(&(class, MaterialId::of(k)))
             .copied()
             .unwrap_or(0.0)
-            + rules
-                .economy
-                .scavenge_yield_per_min
-                .iter()
-                .find(|(key, _)| key == k)
-                .map_or(0.0, |s| s.1)
     };
     // A material the class can never earn (dirt credited in a pickup) is
     // never claimable: it leaves the pending grams, shown as refused,
