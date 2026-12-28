@@ -160,6 +160,10 @@ struct Args {
     /// folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
     camp_capture: Option<PathBuf>,
+    /// Capture the machine gun firing (tracers, muzzle flash, sparks, the
+    /// HUD weapon block) headless into this folder, then exit (FATE-49).
+    #[arg(long, value_name = "DIR")]
+    weapons_capture: Option<PathBuf>,
     /// Capture the panel-dent GIF, stills and cost headless into this
     /// folder, then exit (FATE-31 follow-up).
     #[arg(long, value_name = "DIR")]
@@ -998,6 +1002,9 @@ fn main() -> Result<()> {
     if args.print_version {
         println!("{}", version_line());
         return Ok(());
+    }
+    if let Some(dir) = &args.weapons_capture {
+        return garage_capture::run_weapons(dir);
     }
     if let Some(dir) = &args.pad_capture {
         return garage_capture::run_pad(dir);

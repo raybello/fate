@@ -1,0 +1,10 @@
+{
+  "cycle_s": 0.5,
+  "gif_fps": 20,
+  "gif_frames": 10,
+  "gpu_method": "throughput",
+  "gpu_ms_median": 0.348,
+  "gpu_ms_p95": 0.43,
+  "id": "muzzle-flash",
+  "source_hash": "a258f1b54c9c26d0"
+}

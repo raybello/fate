@@ -943,32 +943,55 @@ value and a stopped smoke-column against the library's own values.
 The machine gun effects, as page 09 maps them after Tiny's decision on
 crimson-slash-hit:
 
-| What happens | Game event (`fate_game::weapons`, PR 90) | Effect |
+| What happens | From the game (`fate_game::weapons`) | Effect |
 | --- | --- | --- |
-| A tracer round in flight (one in three) | the `Projectiles` resource, rounds with `tracer` | [`plasma-bolt`](../reference/vfx.md#plasma-bolt), placed on the round each frame |
-| A round hits a vehicle | `VfxEvent` `Sparks` | [`energy-burst`](../reference/vfx.md#energy-burst) |
-| A heavy hit | `Sparks` at high intensity | [`impact-frame`](../reference/vfx.md#impact-frame) |
+| A round leaves the muzzle | `VfxEvent` `MuzzleFlash` (one per mount per tick that fires) | [`muzzle-flash`](../reference/vfx.md#muzzle-flash): energy-burst recoloured hot orange, cut to 1 s at double speed, no ground ring |
+| A tracer round in flight (one in three) | the `Projectiles` resource, rounds with `tracer` | [`plasma-bolt`](../reference/vfx.md#plasma-bolt), drawn by the client on the round each frame |
+| A round hits a vehicle | `VfxEvent` `Sparks` (intensity = damage / 40) | [`energy-burst`](../reference/vfx.md#energy-burst) |
+| A heavy hit (intensity 0.95 and up, damage 38 and up; no machine gun) | `Sparks`, via the table's `heavy` | [`impact-frame`](../reference/vfx.md#impact-frame) over the screen at the hit |
 | A round hits the ground | `VfxEvent` `ImpactDust` | [`smoke-puff`](../reference/vfx.md#smoke-puff) |
-| The gun overheats | the mount's overheat lock | [`steam-jet`](../reference/vfx.md#steam-jet) |
+| The gun overheats | the mount's `lock_left` (the client watches it) | [`steam-jet`](../reference/vfx.md#steam-jet) from the gun while the lock lasts |
 | *(reserved)* | — | crimson-slash-hit: a later melee or alien ability hit |
 
+![The heavy hood gun firing at the parked pickup: muzzle flash, tracer streaks, sparks on the hits, and the HUD's rounds and heat](../assets/img/fate-49/mg-fire.gif)
+
+*`fate-client-native --weapons-capture docs/assets/img/fate-49` in `test.weapons.mg`.*
+
+**Tracers.** A round flies 15 m a tick (900 m/s), so on a 25 m range it lives
+about two ticks. The client keeps a pool of plasma-bolt instances, one per
+tracer round. Each frame it places a dart at the round's position between
+ticks, `pos − vel·dt·(1 − α)`, stretched along its velocity over the last
+tick's path. With the dart's length at its preset scale $L = 1.2$ m:
+
+$$
+\text{stretch} = \max\!\left(1,\ \frac{|v|\,\Delta t}{L}\right) = \frac{900 \times \tfrac{1}{60}}{1.2} = 12.5
+$$
+
+A streak 15 m long reads as a tracer. When its round lands, the dart fades
+where it was; the sim's sparks mark the hit. Instances stay in the pool
+because plasma-bolt fades in over 0.35 s: new ones skip the fade-in, and
+spare ones are parked at zero scale.
+
+**Post-process effects from events.** impact-frame is a screen pass, not an
+instance. An event row that names it (Explosion, a heavy Sparks) now queues
+it (`VfxManager::take_post`), and the client projects the event's point to
+the screen and runs the pass there. Before this, the Explosion row's
+impact-frame was silently dropped.
+
+**Turrets.** The hood gun's `yoke` and `gun` nodes turn with the mount's live
+`yaw` and `pitch` (`Armaments`). The yoke turns about the vertical through
+the gun's hinge, and the gun also pitches about the hinge
+(`pitch_pivot_m`), as the sim aims. At distance, the vehicle's merged LOD
+mesh draws the turret at rest.
+
 plasma-bolt is the first library projectile (kind 0) in the port, so
-`LegacyEffect` now has the projectile parts of the library's lifecycle:
+`LegacyEffect` has the projectile parts of the library's lifecycle:
 
-- `set_travel(dir, speed)` is the library's `setDirection(vector, speed)`:
-  it turns the effect and sets it flying. `update` moves it by
-  `velocity × dt` (the real step, as in the library) until it stops.
-- `hit(point, normal)` ends the flight: the effect moves to the contact, its
-  impact draws (`lifecycle-impact`, `lifecycle-contact-glow`) show, and it
-  fades. Other kinds ignore hits, as in the library.
-- A preset's `hide_draws` leaves library draws out by name. The tracer
-  drops the dart's lightning (`projectile-envelope`, `projectile-trails`),
-  which reads as a spell rather than a round, and keeps the hot-orange core,
-  halo and spark trail.
-
-The catalogue flies it across the view and hits it at the end of the loop.
-The event mapping, the tracers drawn from `Projectiles`, and the HUD weapon
-block come with the weapon sim (PR 90).
+- `set_travel(dir, speed)` is the library's `setDirection(vector, speed)`.
+- `hit(point, normal)` ends the flight and shows the impact draws.
+- A preset's `hide_draws` leaves library draws out, by name or as
+  `#<index>` for unnamed ones. The tracer drops the dart's lightning, and
+  the muzzle flash drops energy-burst's ground ring (`#5`).
 
 ## Events from the game
 

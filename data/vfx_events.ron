@@ -4,7 +4,12 @@
 (
     version: 1,
     events: [
-        (kind: "Sparks",        effects: ["energy-burst"],               size: (0.25, 0.6)),
+        // A round's hit (FATE-49) or metal on metal: sparks, plus the impact
+        // frame (a hit-stop flash) for a heavy hit. Intensity is damage / 40,
+        // so no machine gun reaches it (heavy MG 30 damage = 0.75); it is for
+        // heavier weapons (Phase 5).
+        (kind: "Sparks",        effects: ["energy-burst"],               size: (0.25, 0.6),
+            heavy: Some((at: 0.95, effects: ["impact-frame"]))),
         (kind: "ImpactDust",    effects: ["smoke-puff"],                 size: (0.3, 0.8)),
         (kind: "PartBreak",     effects: ["smoke-puff", "energy-burst"], size: (0.4, 0.8)),
         (kind: "RadiatorSteam", effects: ["steam-jet"],                  size: (0.3, 0.5)),
@@ -13,6 +18,10 @@
         (kind: "Explosion",     effects: ["fire-explosion", "shockwave", "impact-frame"], size: (0.6, 1.2)),
         (kind: "Wreck",         effects: ["smoke-column"],               size: (0.6, 1.0)),
         (kind: "TyreDust",      effects: ["dust-devil"],                 size: (0.25, 0.45)),
+        // Weapons (FATE-49): each round's flash at the muzzle. Tracers are
+        // drawn from the rounds in flight (plasma-bolt), not from events,
+        // and an overheated gun vents steam (RadiatorSteam, from the client).
+        (kind: "MuzzleFlash",   effects: ["muzzle-flash"],               size: (0.7, 1.2)),
         // Possession (FATE-36): the siphon loops on the target while the
         // player holds Possess, the spark is the jump, the gate the arrival.
         (kind: "PossessSiphon", effects: ["soul-siphon"],                size: (0.5, 1.0)),

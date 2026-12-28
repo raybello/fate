@@ -334,3 +334,75 @@ pub fn run_pad(out: &Path) -> Result<()> {
     println!("wrote {}", out.join(name).display());
     Ok(())
 }
+
+/// `--weapons-capture <dir>` (FATE-49): `test.weapons.mg` headless, from the
+/// side. Writes `<dir>/mg-fire.gif`: the hood gun opening fire on the parked
+/// pickup, with the muzzle flash, tracers (plasma-bolt, one round in three),
+/// sparks and impact frames on the hits, and the HUD weapon block's rounds
+/// and heat; 800 × 450 at 12 fps, 7 s. Also `mg-fire.png` mid-burst and
+/// `mg-hud.png`, the HUD at the end.
+pub fn run_weapons(out: &Path) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let fps = 12u32;
+    let mut cfg = RenderConfig::new(W, H);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::new(&mut r, "test.weapons.mg", 1).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    d.mode = crate::demo::CameraMode::Orbit;
+    d.orbit = fate_render::OrbitCamera {
+        target: fate_core::Vec3::new(0.0, 1.0, -12.5),
+        yaw: 1.2,
+        pitch: 0.16,
+        distance: 19.0,
+    };
+    let mut ui = GameUi::new(&mut r, None, Box::new(|_| {}), false);
+    ui.show_hud = true;
+    let name = "mg-fire.gif";
+    let file = std::fs::File::create(out.join(name))?;
+    let mut enc = gif::Encoder::new(
+        std::io::BufWriter::new(file),
+        (W / 2) as u16,
+        (H / 2) as u16,
+        &[],
+    )?;
+    enc.set_repeat(gif::Repeat::Infinite)?;
+    // A fixed 1/60 s step per sim tick, three ticks a frame: 20 ticks/s of
+    // GIF time shows each round's flight, which lasts a couple of ticks.
+    let end = fps * 7;
+    let mut prev: Option<Vec<u8>> = None;
+    for k in 0..end {
+        ui.begin(1.0 / fps as f32, 0.0);
+        let mut f = d.frame(&mut r, 3.0 * fate_core::DT_F64, "");
+        ui.end(&mut r, &mut f, &mut d);
+        let img = r.capture(f);
+        if k == fps * 3 {
+            crate::save_png(&out.join("mg-fire.png"), &img)?;
+        }
+        if k == end - 1 {
+            crate::save_png(&out.join("mg-hud.png"), &img)?;
+        }
+        let px = halve(&img);
+        let w = W / 2;
+        let rect = match &prev {
+            None => Some((0, 0, w, H / 2)),
+            Some(p) => changed(p, &px, w),
+        };
+        let (x, y, rw, rh) = rect.unwrap_or((0, 0, 1, 1));
+        let mut crop = Vec::with_capacity((rw * rh * 4) as usize);
+        for row in y..y + rh {
+            let s = ((row * w + x) * 4) as usize;
+            crop.extend_from_slice(&px[s..s + (rw * 4) as usize]);
+        }
+        let mut frame = gif::Frame::from_rgba_speed(rw as u16, rh as u16, &mut crop, 10);
+        frame.left = x as u16;
+        frame.top = y as u16;
+        frame.dispose = gif::DisposalMethod::Keep;
+        frame.delay = (100 / fps) as u16;
+        enc.write_frame(&frame)?;
+        prev = Some(px);
+    }
+    drop(enc);
+    println!("wrote {}", out.join(name).display());
+    Ok(())
+}
