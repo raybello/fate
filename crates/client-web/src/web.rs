@@ -90,6 +90,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     cfg.set_max_level(tracing::Level::INFO)
         .set_report_logs_in_timings(cfg!(feature = "perf"));
     tracing_wasm::set_as_global_default_with_config(cfg.build());
+    // Interactive play: models prepare a slice per frame and show when
+    // ready, and terrain uploads keep to their budget (FATE-131).
+    crate::demo::showcase::WAIT_FOR_MODELS.store(false, std::sync::atomic::Ordering::Relaxed);
     let window = web_sys::window().ok_or("no window")?;
     // Start-up phases, ms since navigation, for load-time reports (FATE-119).
     let now = || {

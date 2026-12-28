@@ -46,9 +46,22 @@ impl GlbModel {
     /// Parses a self-contained glb. Nodes named `COL_*` or `ANCHOR_*` are
     /// left out.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        let (mut out, images) = Self::parse_parts(bytes)?;
+        for (i, image) in images.iter().enumerate() {
+            out.textures
+                .push(image.decode().map_err(|e| format!("image {i}: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    /// The model without its textures, and its images still encoded (in
+    /// glTF image order), for a caller that decodes them later or a few at a
+    /// time ([`GlbPrep`]).
+    fn parse_parts(bytes: &[u8]) -> Result<(Self, Vec<EncodedImage>), String> {
         let g = gltf::Gltf::from_slice(bytes).map_err(|e| e.to_string())?;
         let blob = g.blob.as_deref().unwrap_or(&[]);
         let mut out = GlbModel::default();
+        let mut images = Vec::new();
         for img in g.document.images() {
             let (data, mime) = match img.source() {
                 gltf::image::Source::View { view, mime_type } => {
@@ -64,13 +77,15 @@ impl GlbModel {
             };
             // PNG (the vehicle pack) and JPEG (the GenCraft + TRELLIS.2
             // pipeline, FATE-52).
-            let tex = match mime {
-                "image/png" => TextureData::from_png(data),
-                "image/jpeg" => TextureData::from_jpeg(data),
+            let jpeg = match mime {
+                "image/png" => false,
+                "image/jpeg" => true,
                 other => return Err(format!("image {}: {other} is not supported", img.index())),
             };
-            out.textures
-                .push(tex.map_err(|e| format!("image {}: {e}", img.index()))?);
+            images.push(EncodedImage {
+                jpeg,
+                data: data.to_vec(),
+            });
         }
         for m in g.document.materials() {
             let pbr = m.pbr_metallic_roughness();
@@ -142,7 +157,112 @@ impl GlbModel {
                 },
             );
         }
-        Ok(out)
+        Ok((out, images))
+    }
+}
+
+/// An image as stored in the glb.
+struct EncodedImage {
+    jpeg: bool,
+    data: Vec<u8>,
+}
+
+impl EncodedImage {
+    fn decode(&self) -> Result<TextureData, String> {
+        let t = if self.jpeg {
+            TextureData::from_jpeg(&self.data)
+        } else {
+            TextureData::from_png(&self.data)
+        };
+        t.map_err(|e| e.to_string())
+    }
+}
+
+/// A glb being prepared to upload a step at a time (FATE-131): parsed, its
+/// images decoded one per step, and each texture's mip chain built a band of
+/// rows at a time ([`crate::textures::mip_rows`]). The result equals
+/// [`GlbModel::parse`] and [`crate::textures::mip_chain`] of each texture.
+/// A job runs it to the end at once; the single-threaded web build steps it
+/// within a per-frame budget, so a large model never costs a whole frame.
+pub struct GlbPrep {
+    model: GlbModel,
+    images: Vec<EncodedImage>,
+    /// Finished mip chains, one per texture done.
+    mips: Vec<Vec<Vec<u8>>>,
+    /// The texture whose chain is being built: its levels so far and the
+    /// rows of the next level done.
+    building: Option<(Vec<Vec<u8>>, Vec<u8>)>,
+}
+
+/// Rows of a mip level built per step.
+const MIP_BAND_ROWS: u32 = 32;
+
+impl GlbPrep {
+    /// Parses `bytes` (the structure and meshes; no image is decoded yet).
+    pub fn new(bytes: &[u8]) -> Result<Self, String> {
+        let (model, images) = GlbModel::parse_parts(bytes)?;
+        Ok(Self {
+            model,
+            images,
+            mips: Vec::new(),
+            building: None,
+        })
+    }
+
+    /// Whether everything is ready.
+    pub fn done(&self) -> bool {
+        self.mips.len() == self.images.len() && self.building.is_none()
+    }
+
+    /// Works until done or until `clock()` (ms) has passed `budget_ms` since
+    /// the call began; one step always runs. Returns whether it is done.
+    pub fn step(&mut self, clock: &dyn Fn() -> f64, budget_ms: f64) -> Result<bool, String> {
+        let t0 = clock();
+        loop {
+            if self.done() {
+                return Ok(true);
+            }
+            self.one_step()?;
+            if clock() - t0 >= budget_ms {
+                return Ok(self.done());
+            }
+        }
+    }
+
+    fn one_step(&mut self) -> Result<(), String> {
+        let i = self.mips.len();
+        let Some((levels, next)) = self.building.as_mut() else {
+            // Decode the next image and start its chain.
+            let tex = self.images[i]
+                .decode()
+                .map_err(|e| format!("image {i}: {e}"))?;
+            self.building = Some((vec![tex.rgba.clone()], Vec::new()));
+            self.model.textures.push(tex);
+            return Ok(());
+        };
+        let tex = &self.model.textures[i];
+        let level = levels.len() - 1;
+        let (w, h) = ((tex.width >> level).max(1), (tex.height >> level).max(1));
+        if w == 1 && h == 1 {
+            let (levels, _) = self.building.take().expect("building");
+            self.mips.push(levels);
+            return Ok(());
+        }
+        let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+        let done_rows = (next.len() / (nw as usize * 4)) as u32;
+        let rows = done_rows..(done_rows + MIP_BAND_ROWS).min(nh);
+        crate::textures::mip_rows(levels.last().expect("level 0"), w, h, tex.srgb, rows, next);
+        if next.len() == (nw * nh * 4) as usize {
+            levels.push(std::mem::take(next));
+        }
+        Ok(())
+    }
+
+    /// The model and each texture's mip chain (level 0 first). Call when
+    /// [`Self::done`].
+    pub fn finish(self) -> (GlbModel, Vec<Vec<Vec<u8>>>) {
+        debug_assert!(self.done());
+        (self.model, self.mips)
     }
 }
 
@@ -169,6 +289,26 @@ mod tests {
         assert_eq!(red[3], 255);
         let plane = m.nodes.values().next().unwrap();
         assert_eq!(m.materials[plane.primitives[0].1.unwrap()].texture, Some(0));
+    }
+
+    #[test]
+    fn a_stepped_preparation_equals_the_parse_and_the_mip_chains() {
+        let bytes = include_bytes!("../tests/data/jpeg_plane.glb");
+        let whole = GlbModel::parse(bytes).unwrap();
+        let mut prep = GlbPrep::new(bytes).unwrap();
+        // Tiny budget: one step per call.
+        let mut steps = 0;
+        while !prep.step(&|| 0.0, 0.0).unwrap() {
+            steps += 1;
+        }
+        assert!(steps > 2, "{steps}");
+        let (model, mips) = prep.finish();
+        assert_eq!(model.textures.len(), whole.textures.len());
+        for (t, m) in whole.textures.iter().zip(&mips) {
+            assert_eq!(*m, crate::textures::mip_chain(t));
+        }
+        assert_eq!(model.textures[0].rgba, whole.textures[0].rgba);
+        assert_eq!(model.nodes.len(), whole.nodes.len());
     }
 
     #[test]

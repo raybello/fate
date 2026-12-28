@@ -2482,6 +2482,8 @@ impl Demo {
         }
         drop(p);
         let p = phase("props_vfx");
+        // Sliced glb preparation (single-threaded web build, FATE-131).
+        showcase::pump(clock_ms, showcase::GLB_SLICE_BUDGET_MS);
         self.draw_structures(r);
         self.draw_drones(r);
         self.follow_host();

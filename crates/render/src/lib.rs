@@ -41,7 +41,7 @@ pub use camera::{Camera, ChaseCamera, OrbitCamera};
 pub use decals::{Decal, DecalId, DecalKind};
 pub use fate_core::visual::{GraphicsPreset, GraphicsTable, LightingTable, PresetId};
 pub use fate_world::MeshData;
-pub use glb::GlbModel;
+pub use glb::{GlbModel, GlbPrep};
 pub use gpu::{Image, Renderer};
 pub use particles::{Blend, FeedMode, ParticleBurst, ParticleShape};
 pub use textures::TextureData;
