@@ -70,10 +70,12 @@ thread_local! {
         Default::default();
 }
 
-/// Whether [`prepared`] waits for a glb's job (the default: headless
-/// captures render the same frames as before) or returns `None` until it is
-/// done (the interactive native client and the frame profiler, so the
-/// frame never waits on it).
+/// Headless-capture mode (the default), off in the interactive native
+/// client and the frame profiler. When on, [`prepared`] waits for a glb's
+/// job, and new terrain meshes upload without the per-frame budget, so a
+/// capture renders the same frame on any machine. When off, a glb returns
+/// `None` until its job is done and uploads keep to the budget, so the frame
+/// never waits on either.
 pub static WAIT_FOR_MODELS: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(true);
 

@@ -137,8 +137,19 @@ impl ChunkMeshes {
                     self.ready.push_back(res);
                 }
             }
+            // Headless captures (models waited for, `WAIT_FOR_MODELS`) upload
+            // everything finished, as before the budget: a capture's frame must
+            // not depend on how fast its machine uploads (the visual check
+            // caught chunks still queued at tick 120 on CI's software Vulkan).
+            let budget = if crate::demo::showcase::WAIT_FOR_MODELS
+                .load(std::sync::atomic::Ordering::Relaxed)
+            {
+                f64::INFINITY
+            } else {
+                NATIVE_UPLOAD_BUDGET_MS
+            };
             let t0 = crate::demo::clock_ms();
-            while crate::demo::clock_ms() - t0 < NATIVE_UPLOAD_BUDGET_MS {
+            while crate::demo::clock_ms() - t0 < budget {
                 let Some(res) = self.ready.pop_front() else {
                     break;
                 };
