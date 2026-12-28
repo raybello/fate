@@ -1,0 +1,13 @@
+// The crawler excavator (FATE-52, Mission 2): a tool like the forklift,
+// controlled until the alien jumps back (duration 0 = no limit), with no
+// cooldown. Drive on the tracks, raise and lower the boom (1 / 2), slew the
+// house (3 / 4) and hold Interact for a dig stroke. Tuning is in
+// data/excavator.ron.
+(
+    version: 1,
+    id: "possess.excavator",
+    kind: Machine,
+    verbs: [Drive, Boom, Slew, Dig],
+    duration_s: 0.0,
+    cooldown_s: 0.0,
+)

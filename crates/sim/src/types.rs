@@ -491,6 +491,11 @@ pub struct QueryFilter {
     pub exclude_body: Option<BodyHandle>,
     /// Ignore sensors.
     pub exclude_sensors: bool,
+    /// Ignore fixed bodies: terrain and static world geometry, whatever
+    /// their groups (FATE-52: the excavator's stall sweeps). The Rapier
+    /// backends honour it; the optional Jolt backend does not yet.
+    #[serde(default)]
+    pub exclude_fixed: bool,
 }
 
 impl Default for QueryFilter {
@@ -499,6 +504,7 @@ impl Default for QueryFilter {
             groups: CollisionGroups::ALL,
             exclude_body: None,
             exclude_sensors: true,
+            exclude_fixed: false,
         }
     }
 }

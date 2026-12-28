@@ -8,11 +8,13 @@
 pub mod abilities;
 pub mod ai;
 pub mod cargo;
+pub mod channel;
 pub mod content;
 pub mod craft;
 pub mod crane;
 pub mod cutscene;
 pub mod damage;
+pub mod excavator;
 pub mod garage;
 pub mod items;
 pub mod lod;

@@ -17,6 +17,7 @@ mod craft_fit;
 mod crane;
 mod dig_drive;
 mod drop;
+mod excavator;
 mod first_host;
 mod fleet30;
 mod fleet_show;
@@ -41,6 +42,10 @@ pub use craft_fit::{CraftFit, CraftProbe, WHEELS, starting_inventory, street_pic
 pub use crane::{CRANE, CraneProbe, TestCrane, build_crane};
 pub use dig_drive::{DigDrive, DigProbe};
 pub use drop::SmokeDrop;
+pub use excavator::{
+    EXCAVATOR_CHANNEL, EXCAVATOR_CHANNEL_DEPTH, EXCAVATOR_CHANNEL_DONE, EXCAVATOR_GROUND,
+    ExcavatorProbe, ExcavatorTest, ExcavatorTestKind,
+};
 pub use first_host::{AUTOPLAY_TICKS, Autopilot, AutopilotSlot, FirstHost, M1Autoplay};
 pub use fleet_show::{FLEET_SHOW, FleetShow, RigShow};
 pub use fleet30::{BenchFleet30, FLEET30};
@@ -90,7 +95,7 @@ type Factory = fn() -> Box<dyn Scenario>;
 
 /// Every registered scenario: id, description and factory.
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 63] = [
+    let all: [Factory; 65] = [
         || Box::new(SmokeDrop),
         || Box::new(SmokePickup1::default()),
         || Box::new(BenchVehicles30::default()),
@@ -121,6 +126,8 @@ pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
         || Box::new(PickupTest(PickupTestKind::Crash)),
         || Box::new(PickupTest(PickupTestKind::Drop30)),
         || Box::new(DigDrive),
+        || Box::new(ExcavatorTest::new(ExcavatorTestKind::Dig)),
+        || Box::new(ExcavatorTest::new(ExcavatorTestKind::Swing)),
         || Box::new(PickupTest(PickupTestKind::Skidpad)),
         || Box::new(PickupTest(PickupTestKind::Braking)),
         || Box::new(PickupTest(PickupTestKind::MudHillMud)),

@@ -20,6 +20,7 @@ file with a release build of `fate-sim-run` and diffs the hashes.
 | `pickup_crash` | `test.pickup.crash` | 1 | 1200 (FATE-31: the art pickup into a wall at 80 km/h with the damage model on; the hood and the left fender come off) |
 | `test_hollow_nest` | `test.hollow.nest` | 1 | 1500 (FATE-50: the art pickup drives through a Hollow nest at 60 km/h; it wakes, Skitters charge and are rammed, a Wasp holds off and fires its beam) |
 | `test_weapons_mg` | `test.weapons.mg` | 1 | 2100 (FATE-49: a Heavy light MG on a pickup's hood fires at a pickup parked broadside; the near door takes the first hits and comes off, then the far door, then the frame; wrecked at tick 2044) |
+| `test_excavator` | `test.excavator` | 1 | 10800 (FATE-52: the alien possesses the excavator and an autopilot digs a 60 m channel to 70 % with dig strokes, about 150 terrain edits; the kinematic rig follows the ground on its tracks) |
 
 `play_pickup_drive.fateinputs.ron` is a client play-mode input log (FATE-38):
 `fate-client-native --scene smoke.pickup_art --play --autodrive 20

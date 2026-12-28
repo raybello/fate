@@ -762,6 +762,7 @@ pub fn impact_boost(
                 ),
                 exclude_body: Some(a.root),
                 exclude_sensors: true,
+                exclude_fixed: false,
             };
             p.world
                 .shape_cast(&shape, pos, frame.rot, dir, speed * def.lookahead_s, filter)
@@ -1196,6 +1197,7 @@ fn apply_tires(
                     groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
                     exclude_body: Some(part.body),
                     exclude_sensors: true,
+                    exclude_fixed: false,
                 },
             });
         }

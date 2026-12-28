@@ -852,6 +852,7 @@ impl Demo {
             || id == "test.dig.drive"
             || id == "test.scavenge"
             || id.starts_with("test.possess")
+            || id.starts_with("test.excavator")
             || id.starts_with("m1.")
             || id == "test.m1.autoplay";
         let t_mesh = clock_ms();
@@ -859,7 +860,9 @@ impl Demo {
         let t_meshed = clock_ms();
         // The collider tint is a debug view; the mission shows plain ground.
         if let Some(g) = game_terrain.as_mut() {
-            g.tint_colliders = !id.starts_with("m1.") && id != "test.m1.autoplay";
+            g.tint_colliders = !id.starts_with("m1.")
+                && id != "test.m1.autoplay"
+                && !id.starts_with("test.excavator");
         }
         let chunks = app
             .world
@@ -2427,6 +2430,7 @@ impl Demo {
                     ),
                     exclude_body: None,
                     exclude_sensors: true,
+                    exclude_fixed: false,
                 };
                 let on = self.chase_collision;
                 self.chase

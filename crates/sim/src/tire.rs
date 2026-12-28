@@ -275,6 +275,7 @@ pub fn apply<W: PhysicsWorld + ?Sized>(
         groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
         exclude_body: Some(w.wheel),
         exclude_sensors: true,
+        exclude_fixed: false,
     };
     let Some(hit) = world.raycast(ws.pos, -up, radius + def.contact_margin_m, filter) else {
         state.bristle_x = 0.0;

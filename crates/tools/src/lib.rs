@@ -16,6 +16,7 @@ pub mod craft_gen;
 pub mod credits_check;
 pub mod damage_gen;
 pub mod docs_gen;
+pub mod excavator_gen;
 pub mod garage_gen;
 pub mod hollow_gen;
 pub mod icons;

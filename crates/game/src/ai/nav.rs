@@ -127,6 +127,7 @@ impl NavGrid {
             groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
             exclude_body: None,
             exclude_sensors: true,
+            exclude_fixed: false,
         };
         for z in 0..t {
             for x in 0..t {
