@@ -1653,6 +1653,8 @@ dependencies = [
  "fate-audio",
  "fate-core",
  "fate-game",
+ "fate-meta",
+ "fate-meta-memory",
  "fate-net",
  "fate-render",
  "fate-sim",
@@ -1667,6 +1669,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "winit",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -1679,12 +1682,15 @@ dependencies = [
  "fate-audio",
  "fate-core",
  "fate-game",
+ "fate-meta",
+ "fate-meta-memory",
  "fate-net",
  "fate-render",
  "fate-sim",
  "fate-ui",
  "fate-world",
  "js-sys",
+ "pollster",
  "ron",
  "serde",
  "tracing",
@@ -1693,6 +1699,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-bindgen-rayon",
  "web-sys",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -1717,13 +1724,16 @@ dependencies = [
  "bevy_ecs",
  "fate-core",
  "fate-meta",
+ "fate-meta-memory",
  "fate-sim",
  "fate-world",
  "glam 0.33.12",
  "libm",
+ "pollster",
  "ron",
  "serde",
  "serde_json",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -1751,6 +1761,7 @@ dependencies = [
  "fate-meta",
  "futures-channel",
  "pollster",
+ "serde",
  "xxhash-rust",
 ]
 
@@ -1849,6 +1860,7 @@ dependencies = [
  "fate-core",
  "fate-game",
  "fate-meta",
+ "fate-meta-memory",
  "fate-meta-spacetime",
  "fate-net",
  "fate-sim",

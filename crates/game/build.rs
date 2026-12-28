@@ -215,10 +215,38 @@ fn scenarios(manifest: &Path) {
     }
 }
 
+/// FATE-136: the solo store's rules (`data/meta.ron` and its companions)
+/// and content bundle (`backend/spacetime/content/content.ron`), parsed here
+/// and written as one bincode file, `OUT_DIR/meta.bin`, which
+/// `meta_bridge::solo_parts` decodes: the web build carries no RON parser
+/// for them.
+fn meta_bundle(root: &Path) {
+    let read = |rel: &str| {
+        let p = root.join(rel);
+        println!("cargo:rerun-if-changed={}", p.display());
+        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+    };
+    let rules = fate_meta::MetaRules::from_ron(
+        &read("data/meta.ron"),
+        &read("data/rarity.ron"),
+        &read("data/crafting.ron"),
+        &read("data/garage.ron"),
+        &read("data/economy.ron"),
+    )
+    .unwrap_or_else(|e| panic!("data/meta.ron and its companions: {e}"));
+    let content: fate_meta::content::Content =
+        ron::from_str(&read("backend/spacetime/content/content.ron"))
+            .unwrap_or_else(|e| panic!("backend/spacetime/content/content.ron: {e}"));
+    let bytes = fate_meta::content::encode_solo_bundle(&rules, &content);
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("meta.bin");
+    std::fs::write(&out, bytes).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+}
+
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     scenarios(&manifest);
     let root = manifest.join("../..");
+    meta_bundle(&root);
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("sim");
     // Vehicles, the structures' props (FATE-98) and the weapons (FATE-49).
     let mut dirs: Vec<PathBuf> = Vec::new();

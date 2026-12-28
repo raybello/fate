@@ -224,8 +224,9 @@ impl GarageFile {
     }
 }
 
-/// The rules a store runs, resolved to ids.
-#[derive(Clone, Debug)]
+/// The rules a store runs, resolved to ids. Serializable, so a client can
+/// embed them pre-parsed (the web build's solo store, FATE-136).
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MetaRules {
     /// `data/meta.ron` as written.
     pub file: MetaFile,

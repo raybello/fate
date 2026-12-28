@@ -223,10 +223,24 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             if let Ok(store) = opened.as_mut() {
                 crate::sim_models::fetch(&crate::sim_models::for_save(store, &slot)).await;
             }
+            // The player's solo store (FATE-136): its snapshot and journal
+            // slots, in the same database.
+            let [snap, journal] = crate::demo::solo_meta::slots("profile-0");
+            let meta = if saves_off {
+                Err(JsValue::from_str("saves=off"))
+            } else {
+                crate::idb::IdbStore::open_slots(&[&snap, &journal]).await
+            };
             let mut s = state.borrow_mut();
             // Too late: the scene already started without saves.
             if s.save != SaveState::Pending {
                 return;
+            }
+            if let Ok(m) = meta {
+                let storage = crate::demo::solo_meta::SlotStorage::new(Box::new(m), "profile-0");
+                if let Err(e) = s.demo.attach_meta(Box::new(storage), "profile-0") {
+                    web_sys::console::warn_1(&e.into());
+                }
             }
             let found = match opened {
                 Ok(store) => match s.demo.attach_save(Box::new(store)) {

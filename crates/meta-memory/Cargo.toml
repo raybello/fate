@@ -15,6 +15,7 @@ workspace = true
 fate-meta.workspace = true
 async-trait.workspace = true
 futures-channel.workspace = true
+serde.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]

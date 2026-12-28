@@ -326,6 +326,85 @@ ignores the rarity cap, so the suite checks that the store enforces it.
 | `dupe_scan_is_clean` | the admin dupe scan over the whole store after every other case |
 | `assemble_select_release` | `assemble` from a loose frame and parts (mount kinds, one part per mount, parts already fitted, frames in use); the run lock from `select_vehicle` and `enqueue` blocks refits until `release_vehicle` or `dequeue` |
 
+## The game bridge and the solo store (FATE-136)
+
+The game reaches the store through a request bridge, `fate_game::meta_bridge`,
+so the deterministic sim never waits on it.
+
+```mermaid
+sequenceDiagram
+    participant Sim as sim system (tick t)
+    participant Q as MetaRequests
+    participant C as client (between ticks)
+    participant S as MetaStore
+    participant R as MetaReply (tick t+1)
+    Sim->>Q: push(tick, player, Call)
+    C->>Q: drain()
+    C->>S: wire::call_store(call)
+    S-->>C: Reply or MetaError
+    C->>R: MetaInbox, delivered in FixedPreUpdate
+    R-->>Sim: matched by request id
+```
+
+- **Requests** are `fate_meta::wire::Call`s with an id, the player and the tick.
+  Ids are `xxh3_128(session nonce, player, tick, seq)`. The nonce is the
+  client's (a clock reading), so a new play session never repeats an old
+  session's ids in the store's idempotency table. Headless runs use a fixed
+  nonce and a fresh store.
+- **Replies** come back as `MetaReply` messages at a fixed point: the start of
+  the next tick (`FixedPreUpdate`), before any `FixedUpdate` system. A loot
+  drop appears only after the store's reply, in live play and in tests.
+- **`wire::call_store`** runs a client's `Call` through any `MetaStore` and
+  wraps the result as a `Reply`. Server, world-log, queue, admin and dev
+  calls are refused.
+- **Draining:** the client calls `SoloMeta::drain` after each frame. Headless
+  tests call `meta_bridge::drain_blocking` with a `MemoryStore`, and
+  `fate-sim-run` drains any scene that has `MetaRequests` against a fresh
+  `MemoryStore` per run, on a clock that follows the ticks, so goldens replay
+  exactly.
+
+**The solo store** (`fate_meta_memory::persist`) is a `MemoryStore` for the
+player's profile that survives restarts:
+
+- a **snapshot** of the account-side tables and the credential subjects
+  (`MemoryStore::snapshot`, `restore`). The world-log and queue tables are
+  left out: `call_store` refuses those calls, so a solo store never fills
+  them;
+- a **journal** of each successful call that changes something, with the time
+  it was made. Opening replays it over the snapshot at the recorded times
+  (a clock override in the tables). The engine is deterministic, so the
+  replay rebuilds the same rows, and the request table comes back too, so a
+  replayed duplicate is still a duplicate. Every 64 entries, and on quit, the
+  journal folds into a new snapshot;
+- **storage** through `SoloStorage`. The clients keep the snapshot and the
+  journal in two text slots of the save store they already have
+  (`meta.<profile>.snapshot` and `.journal`): IndexedDB on the web, files on
+  desktop (`client-web/src/solo_meta.rs`).
+
+The solo store is built from `meta_bridge::solo_parts()`: the rules and the
+content bundle the SpacetimeDB module embeds. The game's build script parses
+those RON files and embeds them as one bincode file
+(`fate_meta::content::encode_solo_bundle`), so the web build carries no RON
+parser for them.
+
+**Its cost in the web build.** The solo store adds about 0.22 MB gzip to the
+wasm. Five measures keep it down:
+
+| Measure | Why |
+| --- | --- |
+| Rules and content as build-time bincode | Removes the RON visitors for `Catalog`, `LootLibrary` and the rule files (about 0.1 MB gzip) |
+| `call_store` generic over the store | Links only the store methods it calls, not the trait's whole vtable (world logs, the queue, admin) |
+| `opt-level = "z"` for `fate-meta` and `fate-meta-memory` | These run a few calls a minute, so size matters more than speed (about 25 KB gzip) |
+| One non-generic `decode_solo_bundle` | Its decoder is built once, inside `fate-meta` |
+| No world-log or queue tables in the snapshot | Their encoders and decoders drop out | Profile 0 signs in with
+`Credential::Dev { subject: "profile-0" }`, so its account is the same after
+every restart.
+
+This first step adds the bridge and the persisted store. Moving inventory,
+crafting, scavenging, the garage, projects and loot onto it follows in the
+next FATE-136 PRs; until then no scene pushes requests, so nothing in play or
+in the goldens changes.
+
 ## Adding an adapter
 
 1. Make a crate `crates/meta-<backend>` that depends on `fate-meta` only,

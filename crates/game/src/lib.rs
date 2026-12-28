@@ -21,6 +21,7 @@ pub mod haul;
 pub mod items;
 pub mod lod;
 pub mod loot;
+pub mod meta_bridge;
 pub mod mission;
 pub mod origin;
 pub mod physics;

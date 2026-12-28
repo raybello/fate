@@ -20,6 +20,8 @@ use fate_meta::*;
 use futures_channel::mpsc::{UnboundedSender, unbounded};
 use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 
+pub mod persist;
+
 /// This crate's package name.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
 
@@ -117,6 +119,8 @@ pub struct MemoryConfig {
 /// The rows, in ordered maps so iteration is deterministic.
 struct Tables {
     clock: Arc<dyn Clock>,
+    /// While replaying a journal: the time each call was made at.
+    clock_override: Option<u64>,
     next_id: u64,
     accounts: BTreeMap<AccountId, AccountRow>,
     items: BTreeMap<ItemId, ItemRow>,
@@ -143,7 +147,7 @@ struct State {
 
 impl Db for Tables {
     fn now_ms(&self) -> u64 {
-        self.clock.now_ms()
+        self.clock_override.unwrap_or_else(|| self.clock.now_ms())
     }
     fn next_id(&mut self) -> u64 {
         let id = self.next_id;
@@ -346,6 +350,7 @@ impl MemoryStore {
     pub fn new(cfg: MemoryConfig) -> Self {
         let t = Tables {
             clock: cfg.clock,
+            clock_override: None,
             next_id: 1,
             accounts: BTreeMap::new(),
             items: BTreeMap::new(),

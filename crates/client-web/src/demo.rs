@@ -34,6 +34,8 @@ pub mod garage_roster;
 pub mod garage_view;
 #[path = "showcase.rs"]
 pub mod showcase;
+#[path = "solo_meta.rs"]
+pub mod solo_meta;
 #[path = "stats.rs"]
 pub mod stats;
 #[path = "terrain_view.rs"]
@@ -494,6 +496,8 @@ pub struct Demo {
     venting: std::collections::BTreeSet<Entity>,
     /// Structures' glbs (FATE-98), loaded once each.
     structure_models: std::collections::BTreeMap<String, showcase::UploadedModel>,
+    /// The player's solo store, answering the sim's requests (FATE-136).
+    meta: Option<solo_meta::SoloMeta>,
     /// Keep the chase camera out of walls (playtest finding 12); off only
     /// for before/after captures.
     pub chase_collision: bool,
@@ -681,6 +685,7 @@ impl Demo {
                 dents: true,
                 model_waiting: Default::default(),
                 structure_models: Default::default(),
+                meta: None,
                 tracers: Vec::new(),
                 impact_fx: Default::default(),
                 frame_dt: 0.0,
@@ -737,6 +742,7 @@ impl Demo {
                 dents: true,
                 model_waiting: Default::default(),
                 structure_models: Default::default(),
+                meta: None,
                 tracers: Vec::new(),
                 impact_fx: Default::default(),
                 frame_dt: 0.0,
@@ -927,6 +933,7 @@ impl Demo {
             dents: true,
             model_waiting: Default::default(),
             structure_models: Default::default(),
+            meta: None,
             tracers: Vec::new(),
             impact_fx: Default::default(),
             frame_dt: 0.0,
@@ -1022,6 +1029,7 @@ impl Demo {
             dents: true,
             model_waiting: Default::default(),
             structure_models: Default::default(),
+            meta: None,
             tracers: Vec::new(),
             impact_fx: Default::default(),
             frame_dt: 0.0,
@@ -2154,6 +2162,45 @@ impl Demo {
         Ok(found)
     }
 
+    /// Attaches the player's solo store (FATE-136) for profile `profile`,
+    /// persisted in `storage`: from now on it answers the scene's store
+    /// requests after every frame. A scene without the request bridge gets
+    /// it (it does nothing until a system asks). The request ids are keyed
+    /// on this session, so they never repeat an earlier session's.
+    pub fn attach_meta(
+        &mut self,
+        storage: Box<dyn fate_meta_memory::persist::SoloStorage>,
+        profile: &str,
+    ) -> Result<(), String> {
+        let meta = solo_meta::SoloMeta::open(storage, profile)?;
+        let nonce = fate_meta::rules::Clock::now_ms(&solo_meta::WallClock);
+        if !self
+            .app
+            .world
+            .contains_resource::<fate_game::meta_bridge::MetaRequests>()
+        {
+            fate_game::meta_bridge::install(&mut self.app);
+        }
+        let mut reqs = self
+            .app
+            .world
+            .resource_mut::<fate_game::meta_bridge::MetaRequests>();
+        if reqs.is_empty() {
+            reqs.nonce = nonce;
+        }
+        self.meta = Some(meta);
+        Ok(())
+    }
+
+    /// Folds the solo store's journal into its snapshot (on quit).
+    pub fn compact_meta(&mut self) {
+        if let Some(m) = self.meta.as_mut()
+            && let Err(e) = m.compact()
+        {
+            tracing::warn!("solo store not compacted: {e}");
+        }
+    }
+
     /// Attaches the player's world store on the solo map (mission scenes
     /// with terrain): the terrain persists its edits from now on, in the
     /// world the save names or a new one (FATE-47, FATE-52). Attach after
@@ -2290,6 +2337,11 @@ impl Demo {
             None => self.app.run_frame(dt),
         }
         self.autosave(dt);
+        // The store answers this frame's requests; the replies arrive at the
+        // start of the next tick (FATE-136).
+        if let Some(m) = self.meta.as_mut() {
+            m.drain(&mut self.app.world);
+        }
         self.draw_structures(r);
         self.draw_drones(r);
         self.follow_host();

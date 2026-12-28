@@ -30,6 +30,10 @@ render = [
 threads = ["dep:wasm-bindgen-rayon"]
 
 [dependencies]
+fate-meta.workspace = true
+fate-meta-memory.workspace = true
+xxhash-rust.workspace = true
+pollster.workspace = true
 fate-core.workspace = true
 fate-sim.workspace = true
 fate-world.workspace = true

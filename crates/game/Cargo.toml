@@ -12,6 +12,8 @@ publish.workspace = true
 workspace = true
 
 [build-dependencies]
+fate-meta.workspace = true
+ron.workspace = true
 serde_json.workspace = true
 
 [dependencies]
@@ -22,5 +24,10 @@ fate-meta.workspace = true
 bevy_ecs.workspace = true
 glam.workspace = true
 libm.workspace = true
+pollster.workspace = true
+xxhash-rust.workspace = true
 ron.workspace = true
 serde.workspace = true
+
+[dev-dependencies]
+fate-meta-memory.workspace = true
