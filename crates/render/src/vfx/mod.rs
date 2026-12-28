@@ -922,7 +922,12 @@ impl VfxManager {
             .events
             .events
             .iter()
-            .flat_map(|r| r.effects.iter())
+            .flat_map(|r| {
+                r.effects
+                    .iter()
+                    .chain(r.heavy.iter().flat_map(|h| h.effects.iter()))
+            })
+            .chain(self.events.prewarm.iter())
             .filter_map(|id| preset(id))
             .map(|p| p.source.id.as_str())
             .filter_map(|id| ported(id).map(|s| s.id))
@@ -1341,6 +1346,15 @@ mod tests {
             assert!(calls < 20, "preload never finished");
         }
         assert!(m.effects.len() >= 2);
+        // The weapon tracer, which the client starts itself rather than from
+        // an event, is prewarmed too (FATE-131). Effects without ported
+        // shaders (the impact frame, a post-process) have no pipelines.
+        let tracer = preset("plasma-bolt").expect("the tracer preset");
+        assert!(ported(&tracer.source.id).is_some());
+        assert!(
+            m.effects.iter().any(|e| e.id == tracer.source.id),
+            "the tracer is not prewarmed"
+        );
     }
 
     #[test]

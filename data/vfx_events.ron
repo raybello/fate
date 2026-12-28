@@ -19,8 +19,9 @@
         (kind: "Wreck",         effects: ["smoke-column"],               size: (0.6, 1.0)),
         (kind: "TyreDust",      effects: ["dust-devil"],                 size: (0.25, 0.45)),
         // Weapons (FATE-49): each round's flash at the muzzle. Tracers are
-        // drawn from the rounds in flight (plasma-bolt), not from events,
-        // and an overheated gun vents steam (RadiatorSteam, from the client).
+        // drawn from the rounds in flight (plasma-bolt, prewarmed below),
+        // not from events, and an overheated gun vents steam (RadiatorSteam,
+        // from the client).
         (kind: "MuzzleFlash",   effects: ["muzzle-flash"],               size: (0.7, 1.2)),
         // Possession (FATE-36): the siphon loops on the target while the
         // player holds Possess, the spark is the jump, the gate the arrival.
@@ -42,4 +43,8 @@
         (kind: "StormStrike",   effects: ["energy-burst", "impact-frame"], size: (0.35, 0.7)),
         (kind: "StormHostAura", effects: ["energy-vortex"],              size: (0.8, 1.1)),
     ],
+    // Effects the client starts itself, not from an event, prewarmed with the
+    // events' at scene start (FATE-131: the first shot compiled the tracer's
+    // pipelines, 53 ms in one frame).
+    prewarm: ["plasma-bolt"],
 )
