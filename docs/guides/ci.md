@@ -121,8 +121,35 @@ Every job uses the local action `.github/actions/setup-rust`. It reads
 rustfmt, clippy and the wasm32 target, so CI and local builds match. Bump the
 toolchain by editing `rust-toolchain.toml` only.
 
-`Swatinem/rust-cache@v2` caches `~/.cargo` and `target/` per job type. Only
-runs on `main` save the cache; pull requests restore from it.
+`Swatinem/rust-cache@v2` caches `~/.cargo` and the dependencies in
+`target/`. Only runs on `main` save a cache; pull requests restore from it.
+GitHub keeps at most 10 GB of caches per repository and evicts the oldest
+past that, so FATE-141 keeps the total near 7 GB. `setup-rust` takes four
+inputs for it:
+
+| Input | Default | Used by |
+| --- | --- | --- |
+| `cache-key` | none | One cache per job (the job id is added): `lint`, `test`, `wasm`, `wasm-threads`, `spacetime` and the macOS and playtest builds |
+| `shared-key` | none | One cache for several jobs: `release` for the Linux release builds (`native`, `visual`, `golden`, `physics-bench` and `perf`) |
+| `save` | `"true"` | `"false"` never saves. Only `perf`, whose build covers the most, saves `release` on Linux, and the playtest packages save nothing |
+| `restore` | `"true"` | The weekly scheduled CI run (Sundays at 05:00 UTC) passes `"false"`: it builds from nothing, so a clean build is still proven |
+| `cache-targets` | `"true"` | `wasm-threads` passes `"false"`: it keeps the cargo registry only, because its nightly `-Z build-std` output was 1.7 GB |
+
+```mermaid
+flowchart LR
+  subgraph release["shared key: release (Linux)"]
+    perf["perf (saves)"]
+    native["native (Linux)"]
+    visual
+    golden
+    pb["physics-bench"]
+  end
+  own["own caches: lint, test, wasm,<br/>spacetime, native (Windows), macOS"]
+  reg["registry only: wasm-threads"]
+  none["save nothing: playtest packages"]
+```
+
+To see the caches, run `gh api repos/raybello/fate/actions/caches`.
 
 The `wasm` job installs the `wasm-bindgen` CLI at the exact version in
 `Cargo.lock`, because the CLI and the library must match. The library is pinned

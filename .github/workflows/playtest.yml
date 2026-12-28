@@ -40,6 +40,9 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: playtest-${{ matrix.os }}
+          # Restore from main, never save: the packages' caches (about 1 GB)
+          # pushed the lint cache out of the 10 GB limit (FATE-141).
+          save: "false"
       - name: System libraries (libudev for gilrs gamepads)
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev

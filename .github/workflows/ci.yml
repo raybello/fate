@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly, with no cache restored, so a clean build is still proven
+  # (FATE-141).
+  schedule:
+    - cron: "0 5 * * 0"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -26,6 +30,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: lint
+          restore: ${{ github.event_name != 'schedule' }}
       - name: System libraries (libudev for gilrs gamepads)
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
@@ -57,6 +62,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: test
+          restore: ${{ github.event_name != 'schedule' }}
       - name: System libraries (libudev for gilrs gamepads)
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
@@ -73,6 +79,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: wasm
+          restore: ${{ github.event_name != 'schedule' }}
       - name: Build client-web (wasm-release)
         run: cargo build -p fate-client-web --target wasm32-unknown-unknown --profile wasm-release
       - name: fate-meta and the memory store build for wasm32 (FATE-42)
@@ -124,6 +131,9 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: wasm-threads
+          # The registry only: its nightly build-std target/ was 1.7 GB.
+          cache-targets: "false"
+          restore: ${{ github.event_name != 'schedule' }}
       - name: Install the pinned nightly (rust-src for build-std)
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal \
@@ -162,7 +172,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: native
+          # One cache for the Linux release builds (native, visual, golden,
+          # physics-bench and perf, FATE-141); perf's build covers the most,
+          # so it alone saves it on Linux. Windows has its own entry.
+          shared-key: release
+          save: ${{ runner.os != 'Linux' }}
+          restore: ${{ github.event_name != 'schedule' }}
       - name: System libraries (libudev for gilrs gamepads)
         if: runner.os == 'Linux'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
@@ -183,6 +198,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: spacetime
+          restore: ${{ github.event_name != 'schedule' }}
       - name: Cache the pinned SpacetimeDB release
         uses: actions/cache@v4
         with:
@@ -216,7 +232,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: physics-bench
+          # One cache for the Linux release builds (native, visual, golden,
+          # physics-bench and perf, FATE-141); perf's build covers the most,
+          # so it alone saves it.
+          shared-key: release
+          save: "false"
+          restore: ${{ github.event_name != 'schedule' }}
       - name: Run bench.vehicles30 (linux x86_64)
         run: |
           mkdir -p bench-results
@@ -249,7 +270,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: golden
+          # One cache for the Linux release builds (native, visual, golden,
+          # physics-bench and perf, FATE-141); perf's build covers the most,
+          # so it alone saves it.
+          shared-key: release
+          save: "false"
+          restore: ${{ github.event_name != 'schedule' }}
       - name: Build fate-sim-run (release)
         run: cargo build --release -p fate-tools --bin fate-sim-run
       - name: Replay tests/golden and compare hashes
@@ -273,7 +299,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: native
+          # One cache for the Linux release builds (native, visual, golden,
+          # physics-bench and perf, FATE-141); perf's build covers the most,
+          # so it alone saves it.
+          shared-key: release
+          save: "false"
+          restore: ${{ github.event_name != 'schedule' }}
       - name: System libraries (lavapipe for a GPU, libudev for gilrs)
         run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libudev-dev
       - name: Build the client and fate-tools (release)
@@ -310,7 +341,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: perf
+          # One cache for the Linux release builds (native, visual, golden,
+          # physics-bench and perf, FATE-141); perf's build covers the most,
+          # so it alone saves it.
+          shared-key: release
+          restore: ${{ github.event_name != 'schedule' }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
