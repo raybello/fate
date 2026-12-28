@@ -24,7 +24,7 @@
 
 use bevy_ecs::prelude::*;
 use fate_core::rng::{self, Rng};
-use fate_core::{App, FixedUpdate, PrevTransform, Tick, Transform, Vec3, WorldOrigin};
+use fate_core::{App, FixedUpdate, PrevTransform, Tick, Transform, Vec3, WorldOrigin, WorldPos};
 use fate_sim::{BodyDesc, BodyHandle, BodyKind, ColliderDesc, Isometry, PhysicsWorld, Shape};
 use fate_world::colliders::{ColliderManager, Focus, SwapMode, SwapRecord};
 use fate_world::tuning::EditTuning;
@@ -184,6 +184,7 @@ pub struct TerrainPre;
 pub fn install(app: &mut App, terrain: Terrain) {
     app.world.insert_resource(terrain);
     app.world.init_resource::<WorldOrigin>();
+    app.world.init_resource::<Held>();
     app.fixed.add_systems(
         (
             terrain_pre.in_set(TerrainPre).before(PhysicsStep),
@@ -191,6 +192,80 @@ pub fn install(app: &mut App, terrain: Terrain) {
         )
             .in_set(FixedUpdate),
     );
+}
+
+/// Dynamic bodies held still because no terrain collider is live under them
+/// (FATE-139), with the world pose each is held at.
+///
+/// Colliders exist only around the focus bodies (the collider ring), so a
+/// loose body elsewhere (a crate, debris, a salvage pickup, a parked vehicle
+/// that LOD does not manage) would fall through the ground. Each tick, before
+/// the physics step, a dynamic body with no live collider in its chunk
+/// column at or below it is put to sleep at the pose it had when it was
+/// first held; if anything wakes it while it is still unsupported, it goes
+/// back to that pose. Once a collider is live under it, it is let go. Soil
+/// clumps are left out: they re-voxelise at their lifetime cap anyway.
+/// Sleeping bodies do not integrate gravity, and the held pose is a world
+/// position, so the floating origin moving does not drift it.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct Held {
+    /// Held bodies and their world poses.
+    pub bodies: std::collections::BTreeMap<BodyHandle, (WorldPos, fate_core::Quat)>,
+}
+
+/// See [`Held`]. Runs at the end of `terrain_pre`, once this tick's
+/// colliders are in (a step of that system, not a system of its own, so the
+/// fixed schedule's order is unchanged).
+fn hold_unsupported(
+    origin: WorldOrigin,
+    terrain: &Terrain,
+    physics: &mut Physics,
+    held: &mut Held,
+    q: &Query<(&SimBody, &BodyShapes)>,
+) {
+    // The lowest live LOD 0 collider chunk in each column.
+    let mut columns: std::collections::BTreeMap<(i64, i64), i64> = Default::default();
+    for (c, _) in terrain.colliders.live() {
+        if c.lod == 0 {
+            let y = columns.entry((c.x, c.z)).or_insert(c.y);
+            *y = (*y).min(c.y);
+        }
+    }
+    // Soil clumps are the terrain's own: they re-voxelise at their lifetime
+    // cap wherever they are.
+    let clumps: std::collections::BTreeSet<BodyHandle> =
+        terrain.clumps.iter().map(|c| c.body).collect();
+    for (sb, shapes) in q {
+        let b = sb.0;
+        if shapes.kind != BodyKind::Dynamic || clumps.contains(&b) || !physics.world.body_exists(b)
+        {
+            continue;
+        }
+        let mut s = physics.world.body_state(b);
+        let at = origin.to_world(s.pos);
+        let supported = columns
+            .get(&(at.chunk.x, at.chunk.z))
+            .is_some_and(|&lowest| lowest <= at.chunk.y);
+        if supported {
+            if held.bodies.remove(&b).is_some() {
+                s.sleeping = false;
+                physics.world.set_body_state(b, &s);
+            }
+            continue;
+        }
+        let (pos, rot) = *held.bodies.entry(b).or_insert((at, s.rot));
+        let pos = origin.to_local(pos);
+        if !s.sleeping || s.pos != pos || s.rot != rot {
+            s.pos = pos;
+            s.rot = rot;
+            s.lin_vel = Vec3::ZERO;
+            s.ang_vel = Vec3::ZERO;
+            s.sleeping = true;
+            physics.world.set_body_state(b, &s);
+        }
+    }
+    let world = &physics.world;
+    held.bodies.retain(|b, _| world.body_exists(*b));
 }
 
 /// Loads residency's synchronous ring around the first focus body (the
@@ -363,6 +438,8 @@ fn terrain_pre(
     origin: Res<WorldOrigin>,
     mut terrain: ResMut<Terrain>,
     mut physics: ResMut<Physics>,
+    mut held: ResMut<Held>,
+    bodies: Query<(&SimBody, &BodyShapes)>,
     mut commands: Commands,
 ) {
     let t = &mut *terrain;
@@ -410,6 +487,7 @@ fn terrain_pre(
     if t.keep_events {
         t.events.extend(ev);
     }
+    hold_unsupported(origin, t, &mut physics, &mut held, &bodies);
 }
 
 /// Wakes the focus bodies and clumps standing on chunks that just swapped,
