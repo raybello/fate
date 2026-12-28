@@ -356,6 +356,50 @@ fn production_build_refuses_non_owners() {
             garage.iter().any(|v| !v.loaner && v.fitted.len() > 20),
             "starter pickup is not fully fitted"
         );
+        // FATE-136 part 4b: the production loot tables' fixed lines. A
+        // wreck's scavenge (a signed match grant of `salvage.wreck`) gives
+        // its always-dropped lines every time: rubber 2..5 units, scrap
+        // steel 8..15, polymer 1..2.
+        for k in 0..3u64 {
+            let report = MatchResultReport {
+                match_id: (nonce << 8) ^ (0xf1 + k),
+                activity: ActivityId::of("activity.test"),
+                source: LootSourceId::of("salvage.wreck"),
+                origin: None,
+                players: vec![PlayerResult {
+                    account: me.account,
+                    contribution: 0,
+                    completed: true,
+                }],
+            };
+            let auth = key.sign(&signing::grant_loot(&report));
+            let got = owner
+                .grant_loot(&auth, report)
+                .await
+                .expect("a signed salvage grant");
+            let grams = |m: &str| {
+                got.iter()
+                    .flat_map(|r| r.materials.iter())
+                    .filter(|x| x.0 == MaterialId::of(m))
+                    .map(|x| x.1)
+                    .sum::<u32>()
+            };
+            assert!(
+                (2000..=5000).contains(&grams("mat.rubber")),
+                "rubber {}",
+                grams("mat.rubber")
+            );
+            assert!(
+                (8000..=15000).contains(&grams("mat.scrap_steel")),
+                "scrap {}",
+                grams("mat.scrap_steel")
+            );
+            assert!(
+                (500..=1000).contains(&grams("mat.polymer")),
+                "polymer {}",
+                grams("mat.polymer")
+            );
+        }
         // A key registered by a stranger on a dev build is refused too.
         let (Some((_, dev)),) = (server(),) else {
             return;

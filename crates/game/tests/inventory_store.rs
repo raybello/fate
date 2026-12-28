@@ -392,38 +392,6 @@ fn every_workbench_recipe_costs_the_same_in_the_store() {
 }
 
 #[test]
-fn the_scavenge_yields_cover_every_salvage_table() {
-    let (rules, _, _) = meta_bridge::solo_parts();
-    let hold_s = fate_game::items::ScavengeRules::builtin().scavenge_hold_s;
-    let per_min = 60.0 / hold_s;
-    let defs = fate_game::items::MaterialDefs::builtin();
-    let mut need: std::collections::BTreeMap<String, f32> = Default::default();
-    for t in fate_game::loot::library() {
-        let mut once: std::collections::BTreeMap<&str, u32> = Default::default();
-        for e in t.entries.iter().chain(&t.debris) {
-            *once.entry(&e.material).or_default() += e.max;
-        }
-        for (m, units) in once {
-            let n = need.entry(m.to_string()).or_default();
-            *n = n.max(units as f32 * per_min);
-        }
-    }
-    for (m, n) in need {
-        assert!(defs.get(&m).is_some(), "{m}");
-        let have = rules
-            .economy
-            .scavenge_yield_per_min
-            .iter()
-            .find(|(k, _)| *k == m)
-            .map_or(0.0, |r| r.1);
-        assert!(
-            have >= n,
-            "data/economy.ron scavenge_yield_per_min {m}: {have} a minute, but salvage can give {n}"
-        );
-    }
-}
-
-#[test]
 fn a_mission_reward_rides_the_claims_and_replays() {
     let storage = Shared::default();
     let mut s = Session::open(&storage, new_clock());
@@ -940,18 +908,31 @@ fn scavenging_is_rolled_by_the_store() {
         "no thrown-out debris: it came as material"
     );
     assert_ne!(store_stuff(&mut s), before, "the store rolled the loot");
-    // The scene digs with the pickup: its dirt is more than a pickup may
-    // claim (it mines no dirt), so it stays pending and holds nothing else
+    // The scene digs with the pickup, which can never claim dirt: the dirt
+    // is refused (shown), not left pending for ever, and holds nothing else
     // back.
-    let pending: Vec<String> = s
-        .app
-        .world
-        .resource::<PendingClaim>()
-        .grams
-        .keys()
-        .cloned()
-        .collect();
-    assert_eq!(pending, ["mat.dirt"]);
+    s.step(60);
+    inventory_store::flush_claim(&mut s.app.world);
+    s.step(2);
+    assert!(
+        !s.app
+            .world
+            .resource::<PendingClaim>()
+            .grams
+            .contains_key("mat.dirt")
+    );
+    assert!(
+        s.app
+            .world
+            .resource::<ScavengeEvents>()
+            .events
+            .iter()
+            .any(|e| matches!(
+                e,
+                ScavengeEvent::Refused { material, why: Clamp::Store, .. } if material == "mat.dirt"
+            )),
+        "the dirt shows as refused"
+    );
     assert_eq!(s.scan(), Vec::<String>::new());
     the_store_holds_the_session(&storage, s);
 }

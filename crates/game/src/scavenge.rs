@@ -16,7 +16,6 @@
 //! loot lines) collect in [`ScavengeEvents`].
 
 use bevy_ecs::prelude::*;
-use fate_core::rng::{self, Rng};
 use fate_core::{
     App, CurrentInputs, FixedUpdate, PrevTransform, Quat, Tick, Transform, Vec3, WorldOrigin,
 };
@@ -29,7 +28,6 @@ use crate::items::{
 };
 use crate::loot::{self, Roll};
 use crate::physics::{BodyShapes, Physics, SimBody};
-use crate::scenarios::uniform;
 use crate::terrain::Terrain;
 
 /// `InputFrame::buttons` bit: Interact (hold to scavenge). E on keyboard,
@@ -297,7 +295,7 @@ fn scavenge_post(
     inputs: Option<Res<CurrentInputs>>,
     player: Option<Res<Player>>,
     terrain: Option<ResMut<Terrain>>,
-    mut physics: ResMut<Physics>,
+    physics: ResMut<Physics>,
     mut inv: ResMut<Inventory>,
     mut guard: ResMut<YieldGuard>,
     mut state: ResMut<ScavengeState>,
@@ -397,10 +395,13 @@ fn scavenge_post(
             state.needs_release = true;
         } else if state.held_ticks >= need
             && let Ok((_, mut node)) = nodes.get_mut(node_e)
-            && let Some(table) = loot::get(&node.table)
+            && node.left() > 0
         {
+            // No store: the store's table, rolled here with the node's seed
+            // (the last charge's roll carries its debris, as material).
+            let last = node.left() == 1;
             let mut got = Vec::new();
-            for (id, grams) in table.roll(node.seed, node.used) {
+            for (id, grams) in loot::roll(&node.table, node.seed, node.used, last) {
                 let added = give(inv, guard, stats, events, &id, grams, t, rules);
                 claim.note(&id, added, t);
                 if added > 0 {
@@ -413,23 +414,6 @@ fn scavenge_post(
                 node: node_e,
                 rolls: got,
             });
-            if node.left() == 0 {
-                let debris = table.roll_debris(node.seed);
-                let mut rng = rng::stream(node.seed ^ 0x5ca7_7e12, rng::LOOT_LOCAL);
-                for (k, (id, grams)) in debris.into_iter().enumerate() {
-                    // Thrown out around the footprint, on the ground.
-                    let angle = uniform(rng.next_u64(), 0.0, 2.0 * core::f32::consts::PI);
-                    let dist = node.reach + uniform(rng.next_u64(), 1.0, 2.5);
-                    let pos = node.pos
-                        + Vec3::new(
-                            libm::cosf(angle) * dist,
-                            0.25 + 0.1 * k as f32,
-                            libm::sinf(angle) * dist,
-                        );
-                    spawn_pickup_at(&mut physics.world, &mut commands, &id, grams, pos, rules);
-                    stats.pickups_spawned += 1;
-                }
-            }
             state.held_ticks = 0;
             state.target = None;
             state.needs_release = true;
@@ -647,7 +631,7 @@ mod tests {
         install(&mut app, Inventory::default());
         let e = spawn_prefab(&mut app, def, Vec3::ZERO, Quat::IDENTITY, 7);
         let n = app.world.get::<SalvageNode>(e).expect("node");
-        assert_eq!((n.table.as_str(), n.charges), ("loot.wreck", 1));
+        assert_eq!((n.table.as_str(), n.charges), ("salvage.wreck", 1));
         assert!((2.0..2.6).contains(&n.reach), "{}", n.reach);
     }
 }

@@ -4,7 +4,7 @@
     version: 1,
     id: "prop.wreck_shell",
     model: "assets/vehicles/wreck_shell/wreck_shell.glb",
-    salvage: Some((table: "loot.wreck", charges: 1)),
+    salvage: Some((table: "salvage.wreck", charges: 1)),
     chunks: [
         (node: "chunk_0", hulls: ["COL_chunk_0"], mass: 300.0, break_impulse_ns: 1500.0, kind: Panel),
         (node: "chunk_1", hulls: ["COL_chunk_1"], mass: 250.0, break_impulse_ns: 1500.0, kind: Panel),

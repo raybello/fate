@@ -1,21 +1,24 @@
 // The last charge of a gas station (FATE-136, rolled by the store): one charge's
 // loot and the debris thrown out when the node is used up, as one source, so
-// the last scavenge is one claim like the others. Generated from the FATE-34
-// table it replaces, as `scavenge_gas_station.ron` is, with its debris lines added
-// (marked): each of the 5 picks takes a line with probability chance / 5.
-// A fate-game test checks the expectation within 5 %. Every number is
-// tunable.
+// the last scavenge is one claim like the others. Generated as
+// `scavenge_gas_station.ron` is, with FATE-34's debris lines added. A fate-game test
+// checks the expectation within 5 %. Every number is tunable.
 (
     version: 1,
     source: "salvage.gas_station.last",
-    drops: (base: 5, per_drop: 0, max: 5),
+    // Every roll: FATE-34's lines with chance 1.
+    fixed: [
+        (material: "mat.rubber", amount: (3, 6)),
+        (material: "mat.scrap_steel", amount: (4, 8)),
+    ],
+    // Then 3 picks: each takes a line with probability chance / 3, at
+    // the line's own amount, or nothing.
+    drops: (base: 3, per_drop: 0, max: 3),
     entries: [
-        (weight: 200, pool: ["mat.rubber"], amount: Some((3, 6))),
-        (weight: 200, pool: ["mat.scrap_steel"], amount: Some((4, 8))),
-        (weight: 140, pool: ["mat.polymer"], amount: Some((1, 3))),
-        (weight: 100, pool: ["mat.copper_wire"], amount: Some((1, 2))),
-        (weight: 100, pool: ["mat.rubber"], amount: Some((1, 2))),  // debris
-        // Nothing: the lines' chances leave 260 of 1000 picks empty.
-        (weight: 260, pool: ["mat.rubber"], amount: Some((0, 0))),
+        (weight: 233, pool: ["mat.polymer"], amount: Some((1, 3))),
+        (weight: 167, pool: ["mat.copper_wire"], amount: Some((1, 2))),
+        (weight: 167, pool: ["mat.rubber"], amount: Some((1, 2))),
+        // Nothing: the lines' chances leave 433 of 1000 picks empty.
+        (weight: 433, pool: ["mat.polymer"], amount: Some((0, 0))),
     ],
 )

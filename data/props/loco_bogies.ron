@@ -4,7 +4,7 @@
     version: 1,
     id: "prop.loco_bogies",
     model: "assets/vehicles/loco_bogies/loco_bogies.glb",
-    salvage: Some((table: "loot.wreck", charges: 1)),
+    salvage: Some((table: "salvage.wreck", charges: 1)),
     chunks: [
         (node: "chunk_0", hulls: ["COL_chunk_0"], mass: 400.0, break_impulse_ns: 4000.0, kind: Utility),
         (node: "chunk_1", hulls: ["COL_chunk_1"], mass: 8000.0, break_impulse_ns: 30000.0, kind: Utility),

@@ -31,8 +31,8 @@ pub struct PrefabPiece {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Salvage {
-    /// Its loot table (`loot.wreck`). The store rolls `salvage.<name>` for
-    /// it (`salvage.<name>.last` on the last charge, with the debris).
+    /// Its store loot source (`salvage.wreck`; `salvage.wreck.last` on the
+    /// last charge, with the debris).
     pub table: String,
     /// Times it can be scavenged.
     pub charges: u8,

@@ -1,7 +1,7 @@
 //! Server-side loot rolls (FATE-44, spec 07a §3).
 //!
-//! Tables are `data/loot/<source>.ron` (any file that is not a Phase 1
-//! `salvage_*.ron`) and perk pools are `data/perks/*.ron`. [`LootLibrary`]
+//! Tables are `data/loot/*.ron` (salvage too since FATE-136) and perk
+//! pools are `data/perks/*.ron`. [`LootLibrary`]
 //! resolves them against the part ids in `data/parts` and the materials in
 //! `data/materials_items.ron`, and implements [`LootRoller`]: pure and
 //! deterministic in [`RollRequest::seed`], so the memory store, the
@@ -84,6 +84,20 @@ pub struct LootTableFile {
     /// A Legendary drop rolls two options per column (top activities).
     #[serde(default)]
     pub legendary_double_options: bool,
+    /// Materials given on every roll, before the weighted picks (FATE-136:
+    /// a salvage line that always dropped in FATE-34).
+    #[serde(default)]
+    pub fixed: Vec<FixedLine>,
+}
+
+/// A material a table gives on every roll.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FixedLine {
+    /// The material key.
+    pub material: String,
+    /// Units, inclusive, uniform.
+    pub amount: (u32, u32),
 }
 
 /// A stat modifier (07a §3). Adds apply before Muls.
@@ -189,6 +203,9 @@ pub struct LootTable {
     /// The file as written.
     pub file: LootTableFile,
     entries: Vec<Entry>,
+    /// The fixed lines, resolved: (material, min, max) units.
+    #[serde(default)]
+    fixed: Vec<(MaterialId, u32, u32)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -324,8 +341,30 @@ impl LootLibrary {
             if t.version != 1 {
                 return Err(invalid(format!("{}: version {}", t.source, t.version)));
             }
-            if t.entries.is_empty() || t.entries.iter().all(|e| e.weight == 0) {
+            if (t.entries.is_empty() || t.entries.iter().all(|e| e.weight == 0))
+                && t.fixed.is_empty()
+            {
                 return Err(invalid(format!("{}: no weighted entries", t.source)));
+            }
+            let mut fixed = vec![];
+            for f in &t.fixed {
+                let (min, max) = f.amount;
+                if min > max {
+                    return Err(invalid(format!(
+                        "{}: fixed amount ({min}, {max})",
+                        t.source
+                    )));
+                }
+                let m = materials
+                    .iter()
+                    .find(|m| m.key == f.material)
+                    .ok_or_else(|| {
+                        invalid(format!(
+                            "{}: fixed {}: no such material",
+                            t.source, f.material
+                        ))
+                    })?;
+                fixed.push((m.id, min, max));
             }
             if t.drops.max < t.drops.base {
                 return Err(invalid(format!("{}: max drops below base", t.source)));
@@ -421,6 +460,7 @@ impl LootLibrary {
                     LootTable {
                         file: t.clone(),
                         entries,
+                        fixed,
                     },
                 )
                 .is_some()
@@ -465,8 +505,7 @@ impl LootLibrary {
         })
     }
 
-    /// Loads everything from a data folder: `loot/*.ron` (not
-    /// `salvage_*`), `perks/*.ron`, the part ids in `parts/*.ron` and
+    /// Loads everything from a data folder: `loot/*.ron`, `perks/*.ron`, the part ids in `parts/*.ron` and
     /// `materials_items.ron`.
     pub fn load(data: &Path, rules: &MetaRules) -> Result<Self, RulesError> {
         let files = |dir: &str| -> Result<Vec<(String, String)>, RulesError> {
@@ -501,10 +540,7 @@ impl LootLibrary {
             materials: Vec<MatEntry>,
         }
         let mut tables = vec![];
-        for (name, text) in files("loot")?
-            .iter()
-            .filter(|(n, _)| !n.starts_with("salvage_"))
-        {
+        for (name, text) in files("loot")?.iter() {
             tables.push(ron::from_str(text).map_err(|e| invalid(format!("loot/{name}: {e}")))?);
         }
         let mut perks = vec![];
@@ -747,6 +783,13 @@ impl LootRoller for LootLibrary {
             .map(|(i, e)| (i, e.weight))
             .collect();
         let mut out = vec![];
+        // The fixed lines first, every roll.
+        for &(id, min, max) in &table.fixed {
+            let amount = uniform(&mut rng, min, max);
+            if amount > 0 {
+                out.push(Drop::Material { id, amount });
+            }
+        }
         for _ in 0..n {
             let Some(i) = pick(&mut rng, &entries) else {
                 break;
