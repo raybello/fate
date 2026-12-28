@@ -27,6 +27,14 @@ pub enum Brush {
         /// Depth along local −z (forward), metres.
         d: f32,
     },
+    /// A cone with its apex at the edit position, opening along local +y to
+    /// a base of radius `size.x` at height `size.y` (FATE-133): a crater
+    /// funnel, or, turned over, a drill bit.
+    Cone,
+    /// A swept capsule (FATE-133): radius `size.x` around the segment from
+    /// the edit position `size.y` metres along local −z (forward). One stroke
+    /// of a bucket or drill; a tool path is a run of strokes.
+    Stroke,
 }
 
 /// What an edit does to the field.
@@ -59,6 +67,22 @@ pub struct Edit {
     pub op: EditOp,
     /// Order in the world's edit list; [`crate::WorldData::apply`] assigns it.
     pub seq: u64,
+    /// Tool strength for a Remove (FATE-133): samples of a material harder
+    /// than this stay (`data/terrain_edits.ron` `hardness`). [`FULL_STRENGTH`]
+    /// removes everything, as every edit before FATE-133 did.
+    ///
+    /// Not serialised with the edit, so replays recorded before FATE-133 keep
+    /// their byte layout: a replay carries a strength in
+    /// `TerrainEvent::ToolEdit`, a save in byte 15 of its record.
+    #[serde(skip, default = "full_strength")]
+    pub strength: u8,
+}
+
+/// The strength that ignores hardness: every material gives way.
+pub const FULL_STRENGTH: u8 = 255;
+
+fn full_strength() -> u8 {
+    FULL_STRENGTH
 }
 
 impl Edit {
@@ -72,6 +96,7 @@ impl Edit {
             material,
             op,
             seq: 0,
+            strength: FULL_STRENGTH,
         }
     }
 
@@ -111,7 +136,51 @@ impl Edit {
             material,
             op,
             seq: 0,
+            strength: FULL_STRENGTH,
         }
+    }
+
+    /// A cone of base radius `r` and height `h`, apex at `pos`, opening along
+    /// `rot · +Y` (FATE-133).
+    pub fn cone(pos: WorldPos, rot: Quat, r: f32, h: f32, op: EditOp, material: Material) -> Self {
+        Self {
+            brush: Brush::Cone,
+            size: Vec3::new(r, h, 0.0),
+            pos,
+            rot,
+            material,
+            op,
+            seq: 0,
+            strength: FULL_STRENGTH,
+        }
+    }
+
+    /// One tool stroke (FATE-133): radius `r` around the segment from `from`
+    /// to `to`. A stroke of zero length is a sphere.
+    pub fn stroke(from: WorldPos, to: WorldPos, r: f32, op: EditOp, material: Material) -> Self {
+        let d = (to.chunk - from.chunk).as_vec3() * fate_core::CHUNK_SIZE + (to.local - from.local);
+        let len = d.length();
+        let rot = if len > 1e-6 {
+            Quat::from_rotation_arc(Vec3::NEG_Z, d / len)
+        } else {
+            Quat::IDENTITY
+        };
+        Self {
+            brush: Brush::Stroke,
+            size: Vec3::new(r, len, 0.0),
+            pos: from,
+            rot,
+            material,
+            op,
+            seq: 0,
+            strength: FULL_STRENGTH,
+        }
+    }
+
+    /// This edit with tool `strength` (see [`Edit::strength`]).
+    pub fn with_strength(mut self, strength: u8) -> Self {
+        self.strength = strength;
+        self
     }
 
     /// Signed distance from the brush surface at `p`, which is relative to
@@ -129,6 +198,14 @@ impl Edit {
                 let half = Vec3::new(w, h, d) * 0.5;
                 box_sdf(q - Vec3::new(0.0, half.y, -half.z), half)
             }
+            Brush::Cone => {
+                let hh = self.size.y * 0.5;
+                capped_cone_sdf(q - Vec3::new(0.0, hh, 0.0), hh, 0.0, self.size.x)
+            }
+            Brush::Stroke => {
+                let z = q.z.clamp(-self.size.y, 0.0);
+                (q - Vec3::new(0.0, 0.0, z)).length() - self.size.x
+            }
         }
     }
 
@@ -140,6 +217,8 @@ impl Edit {
             Brush::Box => self.size.length(),
             Brush::Capsule => self.size.x + self.size.y,
             Brush::Blade { w, h, d } => Vec3::new(w * 0.5, h, d).length(),
+            Brush::Cone => self.size.x.hypot(self.size.y),
+            Brush::Stroke => self.size.x + self.size.y,
         };
         Vec3::splat(r)
     }
@@ -155,8 +234,29 @@ impl Edit {
                 PI * r * r * (4.0 / 3.0 * r + 2.0 * self.size.y)
             }
             Brush::Blade { w, h, d } => w * h * d,
+            Brush::Cone => PI * self.size.x * self.size.x * self.size.y / 3.0,
+            Brush::Stroke => {
+                let r = self.size.x;
+                PI * r * r * (4.0 / 3.0 * r + self.size.y)
+            }
         }
     }
+}
+
+/// The exact signed distance to a capped cone centred on the origin along
+/// y, radius `r1` at `y = −h` and `r2` at `y = +h` (Quilez's exact form).
+fn capped_cone_sdf(p: Vec3, h: f32, r1: f32, r2: f32) -> f32 {
+    use fate_core::Vec2;
+    let q = Vec2::new(Vec2::new(p.x, p.z).length(), p.y);
+    let k1 = Vec2::new(r2, h);
+    let k2 = Vec2::new(r2 - r1, 2.0 * h);
+    let ca = Vec2::new(
+        q.x - q.x.min(if q.y < 0.0 { r1 } else { r2 }),
+        q.y.abs() - h,
+    );
+    let cb = q - k1 + k2 * ((k1 - q).dot(k2) / k2.dot(k2)).clamp(0.0, 1.0);
+    let s = if cb.x < 0.0 && ca.y < 0.0 { -1.0 } else { 1.0 };
+    s * ca.dot(ca).min(cb.dot(cb)).sqrt()
 }
 
 fn box_sdf(q: Vec3, half: Vec3) -> f32 {
@@ -177,6 +277,7 @@ mod tests {
             material: Material::Dirt,
             op: EditOp::Add,
             seq: 0,
+            strength: FULL_STRENGTH,
         }
     }
 

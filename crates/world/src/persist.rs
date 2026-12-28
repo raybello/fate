@@ -86,12 +86,13 @@ pub const SIZE_STEPS: f32 = 16.0;
 /// ```text
 /// 0..6   x, y, z   i16 ×3   position from the chunk's corner, 1/64 m (±512 m)
 /// 6..9   sx, sy, sz u8 ×3   size, 1/16 m (to 15.9 m)
-/// 9      brush | op << 2    brush 0 sphere, 1 box, 2 capsule, 3 blade; op 0 add, 1 remove, 2 smooth, 3 paint
+/// 9      brush | op << 2 | brush_hi << 4   brush 0 sphere, 1 box, 2 capsule, 3 blade, 4 cone, 5 stroke
+///                           (bits 0-1 and 4-5; FATE-133); op 0 add, 1 remove, 2 smooth, 3 paint
 /// 10     material   u8
 /// 11..13 yaw        u16     [−π, π) in 65,536 steps
 /// 13     pitch      i8      [−π/2, π/2] in 254 steps
 /// 14     roll       i8      [−π, π] in 254 steps
-/// 15     strength   u8      255 = full (reserved: every Phase 1 edit is full)
+/// 15     strength   u8      tool strength against material hardness, 255 = full (FATE-133)
 /// ```
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct EditRecord(pub [u8; RECORD_BYTES]);
@@ -140,6 +141,8 @@ impl EditRecord {
             Brush::Box => 1,
             Brush::Capsule => 2,
             Brush::Blade { .. } => 3,
+            Brush::Cone => 4,
+            Brush::Stroke => 5,
         };
         let op = match e.op {
             EditOp::Add => 0u8,
@@ -159,12 +162,12 @@ impl EditRecord {
         b[6] = sx;
         b[7] = sy;
         b[8] = sz;
-        b[9] = brush | (op << 2);
+        b[9] = (brush & 3) | (op << 2) | ((brush >> 2) << 4);
         b[10] = e.material as u8;
         b[11..13].copy_from_slice(&yaw_q.to_le_bytes());
         b[13] = pitch_q as u8;
         b[14] = roll_q as u8;
-        b[15] = 255;
+        b[15] = e.strength;
         Ok(Self(b))
     }
 
@@ -174,15 +177,18 @@ impl EditRecord {
         let i16_at = |o: usize| i16::from_le_bytes([b[o], b[o + 1]]) as f32 / POS_STEPS;
         let rel = Vec3::new(i16_at(0), i16_at(2), i16_at(4));
         let size = Vec3::new(b[6] as f32, b[7] as f32, b[8] as f32) / SIZE_STEPS;
-        let brush = match b[9] & 3 {
+        let brush = match (b[9] & 3) | ((b[9] >> 4) & 3) << 2 {
             0 => Brush::Sphere,
             1 => Brush::Box,
             2 => Brush::Capsule,
-            _ => Brush::Blade {
+            3 => Brush::Blade {
                 w: size.x,
                 h: size.y,
                 d: size.z,
             },
+            4 => Brush::Cone,
+            5 => Brush::Stroke,
+            _ => return Err(RecordError::Kind(b[9])),
         };
         let op = match (b[9] >> 2) & 3 {
             0 => EditOp::Add,
@@ -190,7 +196,7 @@ impl EditRecord {
             2 => EditOp::Smooth,
             _ => EditOp::Paint,
         };
-        if b[9] >> 4 != 0 {
+        if b[9] >> 6 != 0 {
             return Err(RecordError::Kind(b[9]));
         }
         let pi = std::f32::consts::PI;
@@ -211,6 +217,7 @@ impl EditRecord {
             material: Material::from_id(b[10]),
             op,
             seq: 0,
+            strength: b[15],
         })
     }
 }

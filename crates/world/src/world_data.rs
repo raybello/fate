@@ -171,6 +171,15 @@ pub fn apply_to_chunk(chunk: &mut Chunk, c: ChunkCoord, e: &Edit) -> bool {
                         };
                         (nd, m)
                     }
+                    // A tool weaker than the material leaves it (FATE-133).
+                    EditOp::Remove
+                        if e.strength != crate::edit::FULL_STRENGTH
+                            && crate::tuning::EditTuning::builtin()
+                                .hardness(Material::from_id(old_mat))
+                                > e.strength =>
+                    {
+                        continue;
+                    }
                     EditOp::Remove => {
                         let nd = d.max(-db);
                         (

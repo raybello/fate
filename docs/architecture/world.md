@@ -215,6 +215,43 @@ flowchart LR
 | Shovel (debug tool) | `Edit::shovel(pos)`: sphere Remove | `shovel_radius_m` |
 | Explosion | `Edit::explosion(pos)`: sphere Remove | `explosion_radius_m` |
 | Bulldozer blade | `Edit::blade(pos, rot, w, h, d, op, material)`: an oriented box whose back face sits at `pos` | the API exists now; the Phase 5 bulldozer uses it |
+| Cone (FATE-133) | `Edit::cone(pos, rot, r, h, op, material)`: apex at `pos`, opening along `rot · +Y` to radius `r` at height `h` | a crater funnel, or turned over, a drill bit |
+| Tool stroke (FATE-133) | `Edit::stroke(from, to, r, op, material)`: a capsule of radius `r` around the segment `from → to` | one bucket or drill stroke; a tool path is a run of strokes |
+
+**Exact CSG (FATE-133).** Every brush has an analytic signed distance $b(\mathbf p)$, negative inside. An edit combines it with the stored field $d$ at each sample:
+
+$$
+d' = \begin{cases} \max(d,\,-b) & \text{Remove} \\ \min(d,\,b) & \text{Add} \end{cases}
+$$
+
+The stroke from $\mathbf a$ to $\mathbf b$ is the distance to the segment less the radius, with $t = \operatorname{clamp}\!\big(\tfrac{(\mathbf p-\mathbf a)\cdot(\mathbf b-\mathbf a)}{\lVert \mathbf b-\mathbf a\rVert^2}, 0, 1\big)$:
+
+$$
+b_{\text{stroke}}(\mathbf p) = \lVert \mathbf p - \mathbf a - t(\mathbf b-\mathbf a) \rVert - r
+$$
+
+The cone uses Quilez's exact capped-cone distance, with radius 0 at the apex. Because both terms are exact distances, the stored field is the true CSG of the ground and the brush wherever it lies inside the stored band of ±2 cells. Surface nets then places the surface at sub-voxel accuracy, and the colliders are built from the same mesh.
+
+!!! example "Worked example: a stroke into flat ground"
+    Take ground at $y = 8$ m and a stroke from $(4, 8.2, 8)$ to $(11, 7.1, 9.5)$ with $r = 1.3$ m. A sample at $(7.5, 7.5, 8.5)$ is 0.5 m below the ground, so $d = -0.5$. The closest point on the segment is at $t \approx 0.50$, 0.29 m away, so $b \approx 0.29 - 1.3 = -1.01$ and $d' = \max(-0.5, 1.01) = 1.01$: air, 1.01 m from the new wall. `tests/brushes.rs` checks every sample in the band against this formula for a stroke and two cones. The worst error is half a quantisation step (1/127 m), which is the storage precision.
+
+**Tool strength and hardness.** A Remove carries a strength from 0 to 255. A sample whose material is harder than the strength stays, so a light tool scrapes soil off rock. Strength 255 removes everything, as every edit before FATE-133 did. The hardness of each material comes from `data/terrain_edits.ron`:
+
+--8<-- "reference/generated/terrain-hardness.md"
+
+```mermaid
+xychart-beta
+    title "Material hardness (tool strength needed to dig)"
+    x-axis ["Sand", "Mud", "Grass", "Dirt", "Asphalt", "Rock", "Bauxite", "Copper", "Iron", "Rare earth", "Concrete"]
+    y-axis "hardness" 0 --> 255
+    bar [20, 25, 35, 40, 120, 150, 150, 160, 170, 170, 190]
+```
+
+The 16-byte edit record stores the new brushes in the spare high bits of byte 9 and the strength in byte 15, which held 255 in every record before FATE-133. Old saves load unchanged.
+
+??? warning "Differences from Plane (FATE-133)"
+    - **Strength and hardness share one byte scale (0 to 255)**, not a physical unit, so the record holds the strength exactly and the test is a plain comparison. A tool's strength comes from its data; real dig forces can map onto it later.
+    - **A sample is kept or removed whole.** A tool cannot half-dig a rock sample; a stronger tool removes it.
 
 ### Colliders
 

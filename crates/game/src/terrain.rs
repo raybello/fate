@@ -44,6 +44,9 @@ pub enum TerrainEvent {
     Edit(Edit),
     /// A collider swap, so a replay of a live session swaps on the same tick.
     ColliderSwap(SwapRecord),
+    /// An edit made with less than full tool strength (FATE-133), and its
+    /// strength. A new variant, so replays recorded before it still read.
+    ToolEdit(Edit, u8),
 }
 
 /// A soil clump: a small dynamic box of dug-out material.
@@ -152,7 +155,13 @@ impl Terrain {
             .log
             .iter()
             .filter(|(t, _)| *t == tick)
-            .map(|(_, e)| TerrainEvent::Edit(*e))
+            .map(|(_, e)| {
+                if e.strength == fate_world::edit::FULL_STRENGTH {
+                    TerrainEvent::Edit(*e)
+                } else {
+                    TerrainEvent::ToolEdit(*e, e.strength)
+                }
+            })
             .collect();
         out.extend(
             self.colliders
@@ -233,8 +242,10 @@ pub fn feed_replay(app: &mut App, all_swaps: &[SwapRecord], tick_events: &[Terra
         }
     }
     for ev in tick_events {
-        if let TerrainEvent::Edit(e) = ev {
-            t.pending.push(*e);
+        match ev {
+            TerrainEvent::Edit(e) => t.pending.push(*e),
+            TerrainEvent::ToolEdit(e, s) => t.pending.push(e.with_strength(*s)),
+            TerrainEvent::ColliderSwap(_) => {}
         }
     }
 }
