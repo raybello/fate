@@ -36,16 +36,22 @@ server.
 | --- | --- | --- |
 | 0–5 | Position from the chunk's corner | `i16` × 3, 1/64 m (±512 m) |
 | 6–8 | Size | `u8` × 3, 1/16 m (to 15.9 m) |
-| 9 | Brush and op | brush (sphere, box, capsule, blade) in bits 0–1, op (add, remove, smooth, paint) in bits 2–3 |
+| 9 | Brush and op | brush in bits 0–1 and 4–5: 0 sphere, 1 box, 2 capsule, 3 blade, and from FATE-133 4 cone, 5 stroke, 6 island; op (add, remove, smooth, paint) in bits 2–3 |
 | 10 | Material | `u8` |
 | 11–12 | Yaw | `u16`, [−π, π) |
 | 13 | Pitch | `i8`, [−π/2, π/2] |
 | 14 | Roll | `i8`, [−π, π] |
-| 15 | Strength | `u8`, 255 (reserved) |
+| 15 | Strength | `u8`, tool strength against material hardness, 255 = full (FATE-133; every older record holds 255) |
 
 An edit goes into the log of every LOD 0 chunk its brush can change, with its position relative to
 each. The chunk grid is a whole number of 1/64 m steps (16 m = 1,024 steps), so every copy decodes to
 the same absolute edit, and each chunk loads on its own: its snapshot, then its own edits.
+
+FATE-133's edits are all ordinary records. A crater is its bowl (or cavity) and rim mounds. A
+detached island is removed by island records (brush 6), one per connected piece per chunk, each
+stored in every chunk log that holds its seed sample, so a chunk that loads alone clears exactly
+what the live world cleared ([Detached islands](world.md#detached-islands-and-bridges-fate-133)).
+Island records are made only by the simulation; a server must refuse one from a client.
 
 ## The store
 
@@ -128,4 +134,6 @@ bytes, then its snapshot (2,283 B in the compaction test).
 | `an_offline_journal_catches_up` (Test 3) | 375 records kept while offline, flushed when the store is back, and the reload matches | pass |
 | `activity_maps_keep_no_edits_and_other_generators_refuse_to_load` | Activity appends refused; a newer generator version refuses to open | pass |
 | `sequence_numbers_follow_the_seam` | Next seq, conflicts, inclusive `edits_since`, snapshot bounds, `chunks`, `remap` | pass |
+| `craters_and_islands_survive_a_save` (`--test islands`, FATE-133) | A bridge blown at both ends in a persistent world: the crater records and the island records that drop the span save and reopen to the same terrain | pass |
+| `a_version_1_save_opens_and_replays_without_caves` (`--test caves`, FATE-133) | A world saved by generator version 1 reopens on its own ground, without caves | pass |
 | `the_budgets_hold` | Record 16 B; snapshots 296 B on average (max 870 B); 1,000 edits 16,013 B; snapshot plus 256 digs 2.40 ms | pass |

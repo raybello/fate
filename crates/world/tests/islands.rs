@@ -253,3 +253,65 @@ fn a_save_without_island_records_reloads_to_the_same_terrain() {
         assert_eq!(chunk.sdf, reloaded.chunk(*c).unwrap().sdf, "chunk {c:?}");
     }
 }
+
+/// FATE-133 part 6: a bridge blown at both ends in a persistent world (the
+/// crater edits, then the Island records that drop the freed span) saves
+/// and reopens to the same terrain.
+#[test]
+fn craters_and_islands_survive_a_save() {
+    use fate_world::persist::{
+        GEN_VERSION, MemoryWorldStore, SaveRules, SavedWorld, WorldKind, WorldStore,
+    };
+    let source = || {
+        Box::new(FlatSource {
+            height: GROUND,
+            material: Material::Dirt,
+        })
+    };
+    let chunks: Vec<ChunkCoord> = (-4..4)
+        .flat_map(|z| (-4..4).flat_map(move |x| (-1..2).map(move |y| ChunkCoord::new(x, y, z))))
+        .collect();
+    let mut store = MemoryWorldStore::default();
+    let id = store
+        .create_world(1, GEN_VERSION, WorldKind::PlayerWorld)
+        .expect("create");
+    let meta = store.world(&id).expect("read").expect("exists");
+    let mut w = WorldData::persistent(source(), SavedWorld::new(meta));
+    for c in &chunks {
+        w.load(*c);
+    }
+    bridge(&mut w);
+    let mut found = 0;
+    for x in [-3.0f32, 3.0] {
+        // 40 MJ: a 3.18 m crater whose bowl cuts through the 1 m span.
+        for e in fate_world::edit::crater(at(x, GROUND + 4.0, 0.0), 40_000.0, 0.0).edits {
+            w.apply(&e);
+            for island in w.detached_islands(&e) {
+                found += 1;
+                for ie in &island.edits {
+                    w.apply(ie);
+                }
+            }
+        }
+    }
+    assert!(found >= 1, "the span came loose");
+    assert!(
+        w.sample(at(0.0, GROUND + 3.5, 0.0)).0 > 0.0,
+        "and was removed"
+    );
+    let live: Vec<u64> = chunks
+        .iter()
+        .map(|c| w.chunk(*c).expect("loaded").hash())
+        .collect();
+    w.save_now(&mut store, SaveRules::builtin()).expect("save");
+    let saved = SavedWorld::open(&mut store, &id).expect("open");
+    let mut back = WorldData::persistent(source(), saved);
+    for c in &chunks {
+        back.load(*c);
+    }
+    let reopened: Vec<u64> = chunks
+        .iter()
+        .map(|c| back.chunk(*c).expect("loaded").hash())
+        .collect();
+    assert_eq!(reopened, live);
+}

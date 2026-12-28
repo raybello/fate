@@ -40,7 +40,7 @@ fn region(g: &Generator, at: Vec2) -> Vec<ChunkCoord> {
     let mut out = Vec::new();
     for z in cz - 3..cz + 3 {
         for x in cx - 3..cx + 3 {
-            let (lo, hi) = g.surface_layers(x, z, 0);
+            let (lo, hi) = g.deep_layers(x, z, 0);
             for y in lo..=hi {
                 out.push(ChunkCoord::new(x, y, z));
             }
@@ -114,6 +114,11 @@ fn caves_stay_clear_of_the_route() {
                 let (x, z) = (cx + dx, cz + dz);
                 let (lo, hi) = g.surface_layers(x, z, 0);
                 assert_eq!((lo, hi), v1.surface_layers(x, z, 0), "seed {seed}: layers");
+                assert_eq!(
+                    g.deep_layers(x, z, 0),
+                    (lo, hi),
+                    "seed {seed}: no caves under"
+                );
                 for y in lo - 1..=hi {
                     let c = ChunkCoord::new(x, y, z);
                     assert_eq!(g.chunk(c).hash(), v1.chunk(c).hash(), "seed {seed}: {c:?}");
@@ -128,7 +133,7 @@ fn cave_chunks_agree_on_shared_faces() {
     let g = Generator::new(SEED);
     let at = district(&g);
     let (cx, cz) = ((at.x / 16.0).floor() as i64, (at.y / 16.0).floor() as i64);
-    let (lo, _) = g.surface_layers(cx, cz, 0);
+    let (lo, _) = g.deep_layers(cx, cz, 0);
     let mut checked = 0;
     for y in lo..lo + 2 {
         let a = g.chunk(ChunkCoord::new(cx, y, cz));
@@ -161,8 +166,8 @@ fn the_loaded_layers_reach_the_cave_floor() {
     let mut deeper = 0;
     for z in cz - 6..cz + 6 {
         for x in cx - 6..cx + 6 {
-            let (lo, _) = g.surface_layers(x, z, 0);
-            deeper += usize::from(lo < v1.surface_layers(x, z, 0).0);
+            let (lo, _) = g.deep_layers(x, z, 0);
+            deeper += usize::from(lo < v1.deep_layers(x, z, 0).0);
             // The layer under the lowest loaded one is untouched by caves,
             // so no tunnel runs into a chunk that is never loaded.
             let c = ChunkCoord::new(x, lo - 1, z);
@@ -171,9 +176,12 @@ fn the_loaded_layers_reach_the_cave_floor() {
                 v1.chunk(c).hash(),
                 "caves below the loaded layers at {c:?}"
             );
-            // Coarser LODs have no caves and load as before.
+            // The surface layers alone are version 1's; coarser LODs have no
+            // caves and load as before either way.
+            assert_eq!(g.surface_layers(x, z, 0), v1.surface_layers(x, z, 0));
             for lod in 1..=2 {
                 assert_eq!(g.surface_layers(x, z, lod), v1.surface_layers(x, z, lod));
+                assert_eq!(g.deep_layers(x, z, lod), v1.surface_layers(x, z, lod));
             }
         }
     }
@@ -339,4 +347,46 @@ fn residency_forgets_the_layers_of_the_version_it_left() {
     assert_eq!(r.wanted(), r.wanted_set(&w, focus(16.0)).as_slice());
     let v1 = WorldData::new(SEED, Box::new(g.clone().with_gen_version(1)));
     assert_eq!(r.wanted(), r.wanted_set(&v1, focus(16.0)).as_slice());
+}
+
+#[test]
+fn cave_layers_load_only_near_the_focus() {
+    use fate_world::{Residency, ResidencyConfig};
+    let g = Generator::new(SEED);
+    let at = district(&g);
+    let focus = WorldPos::new(
+        I64Vec3::ZERO,
+        Vec3::new(at.x, g.column(at.x, at.y).height, at.y),
+    );
+    let config = ResidencyConfig {
+        cap: usize::MAX,
+        ..Default::default()
+    };
+    let r = Residency::new(config);
+    let w2 = WorldData::new(SEED, Box::new(g.clone()));
+    let w1 = WorldData::new(SEED, Box::new(g.clone().with_gen_version(1)));
+    let (new, old) = (r.wanted_set(&w2, focus), r.wanted_set(&w1, focus));
+    // Every extra chunk is an LOD 0 cave layer within sync_m of the focus.
+    let extra: Vec<&ChunkCoord> = new.iter().filter(|c| !old.contains(c)).collect();
+    assert!(!extra.is_empty(), "caves load under the focus");
+    for c in &extra {
+        assert_eq!(c.lod, 0, "{c:?}");
+        let centre = Vec2::new((c.x as f32 + 0.5) * 16.0, (c.z as f32 + 0.5) * 16.0);
+        let d = (centre - at).length();
+        assert!(d <= config.sync_m + 12.0, "{c:?} is {d} m out");
+        let (lo, _) = g.surface_layers(c.x, c.z, 0);
+        assert!(c.y < lo, "{c:?} is a cave layer");
+    }
+    assert!(old.iter().all(|c| new.contains(c)), "nothing is pushed out");
+    // At the game's cap the far rings stay as version 1 has them: the cave
+    // layers come on top.
+    let capped = Residency::new(ResidencyConfig::default());
+    let (new, old) = (capped.wanted_set(&w2, focus), capped.wanted_set(&w1, focus));
+    let surface: Vec<&ChunkCoord> = new.iter().filter(|c| !extra.contains(c)).collect();
+    assert_eq!(surface.len(), old.len().min(ResidencyConfig::default().cap));
+    assert!(
+        old.iter().all(|c| new.contains(c)),
+        "the far rings are not pushed out"
+    );
+    assert_eq!(new.len(), old.len() + extra.len());
 }

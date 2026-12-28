@@ -175,6 +175,11 @@ impl NavGrid {
         built
     }
 
+    /// The cells of the box `min..max`, lowest and highest.
+    pub fn cells_of(&self, min: Vec3, max: Vec3) -> (Cell, Cell) {
+        (self.cell_of(min), self.cell_of(max))
+    }
+
     /// Drops the tiles overlapping the box `min..max` (terrain changed).
     pub fn invalidate(&mut self, min: Vec3, max: Vec3) {
         let span = self.cell_m * self.tile_cells as f32;
@@ -230,6 +235,12 @@ impl FlowField {
         self.index(c)
             .map(|i| self.dist[i])
             .filter(|d| *d != u32::MAX)
+    }
+
+    /// True if its window overlaps the cells `lo..=hi`.
+    pub fn overlaps(&self, lo: Cell, hi: Cell) -> bool {
+        let (t, h) = (self.target, self.half);
+        t.0 + h >= lo.0 && t.0 - h <= hi.0 && t.1 + h >= lo.1 && t.1 - h <= hi.1
     }
 
     /// Dijkstra from `target` over the grid, `half` cells each way. A

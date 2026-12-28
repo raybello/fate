@@ -7,10 +7,13 @@
 //! while nearer than the inner ring. Distance is horizontal, from the focus
 //! to the nearest point of the column. The result tiles the ground with no
 //! overlaps or gaps. Each column then loads only the layers its
-//! [`ChunkSource::surface_layers`] says can hold the surface.
+//! [`ChunkSource::surface_layers`](crate::ChunkSource::surface_layers) says can hold the surface. LOD 0 columns
+//! within `sync_m` of the focus also load the cave layers under them
+//! ([`ChunkSource::deep_layers`](crate::ChunkSource::deep_layers), FATE-133), outside the cap.
 //!
 //! Chunks that leave the wanted set stay cached until the resident count
-//! passes the cap; then the least recently wanted go first (LRU).
+//! passes the cap (plus the cave layers wanted); then the least recently
+//! wanted go first (LRU).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,6 +57,16 @@ impl Default for ResidencyConfig {
     }
 }
 
+/// A column's layers: with what lies under the surface (caves) when
+/// `near`, else the surface alone (FATE-133).
+fn layers_of(world: &WorldData, x: i64, z: i64, lod: u8, near: bool) -> (i64, i64) {
+    if near {
+        world.source().deep_layers(x, z, lod)
+    } else {
+        world.source().surface_layers(x, z, lod)
+    }
+}
+
 /// How far the focus may move, in metres, before [`Residency::update`]
 /// recomputes the wanted set.
 pub const REFRESH_M: f32 = 4.0;
@@ -84,7 +97,9 @@ pub struct Residency {
     /// Each column's surface layers, from the generator (FATE-131): the
     /// wanted set asks for thousands every 4 m of travel, which cost up to
     /// 46 ms a refresh. Only columns the last refresh wanted are kept.
-    layers: BTreeMap<(i64, i64, u8), (i64, i64)>,
+    layers: BTreeMap<(i64, i64, u8, bool), (i64, i64)>,
+    /// Cave layers in the wanted set (FATE-133): loaded on top of the cap.
+    deep: usize,
 }
 
 /// Horizontal distance from `focus` (metres, relative to the column origin
@@ -106,7 +121,14 @@ impl Residency {
 
     /// The wanted chunks around `focus`, nearest first.
     pub fn wanted_set(&self, world: &WorldData, focus: WorldPos) -> Vec<ChunkCoord> {
-        self.wanted_columns(focus, |x, z, lod| world.source().surface_layers(x, z, lod))
+        self.wanted_columns(focus, |x, z, lod, near| layers_of(world, x, z, lod, near))
+            .0
+    }
+
+    /// Most chunks kept loaded now: the cap, plus the cave layers under the
+    /// focus, which never push the far rings out (FATE-133).
+    pub fn limit(&self) -> usize {
+        self.config.cap + self.deep
     }
 
     /// Drops the cached column layers (FATE-133): call it when the source
@@ -118,26 +140,34 @@ impl Residency {
 
     /// [`Self::wanted_set`] with the column layers cached across updates.
     /// The layers come from the generator alone, so the result is the same.
-    fn wanted_set_cached(&mut self, world: &WorldData, focus: WorldPos) -> Vec<ChunkCoord> {
+    fn wanted_set_cached(
+        &mut self,
+        world: &WorldData,
+        focus: WorldPos,
+    ) -> (Vec<ChunkCoord>, usize) {
         let mut cache = std::mem::take(&mut self.layers);
         let mut kept = BTreeMap::new();
-        let out = self.wanted_columns(focus, |x, z, lod| {
+        let out = self.wanted_columns(focus, |x, z, lod, near| {
             let v = cache
-                .remove(&(x, z, lod))
-                .unwrap_or_else(|| world.source().surface_layers(x, z, lod));
-            kept.insert((x, z, lod), v);
+                .remove(&(x, z, lod, near))
+                .unwrap_or_else(|| layers_of(world, x, z, lod, near));
+            kept.insert((x, z, lod, near), v);
             v
         });
         self.layers = kept;
         out
     }
 
-    /// The wanted set, with `layers(x, z, lod)` giving a column's layers.
+    /// The wanted set, with `layers(x, z, lod, deep)` giving a column's
+    /// layers, and how many of them are cave layers. LOD 0 columns within
+    /// [`ResidencyConfig::sync_m`] also want what lies under the surface
+    /// ([`ChunkSource::deep_layers`](crate::ChunkSource::deep_layers)); those layers do not count towards
+    /// the cap, so caves never push the far rings out (FATE-133).
     fn wanted_columns(
         &self,
         focus: WorldPos,
-        mut layers: impl FnMut(i64, i64, u8) -> (i64, i64),
-    ) -> Vec<ChunkCoord> {
+        mut layers: impl FnMut(i64, i64, u8, bool) -> (i64, i64),
+    ) -> (Vec<ChunkCoord>, usize) {
         // Work relative to the focus chunk, so distances stay small floats.
         let base = focus.chunk;
         let fx = focus.local.x;
@@ -176,19 +206,34 @@ impl Residency {
             }
             cols.push((d, x, z, lod));
         }
+        let sync = self.config.sync_m;
         cols.sort_by(|a, b| {
             a.0.total_cmp(&b.0)
                 .then((a.3, a.1, a.2).cmp(&(b.3, b.1, b.2)))
         });
         let mut out = Vec::new();
-        for (_, x, z, lod) in cols {
-            let (lo, hi) = layers(x, z, lod);
+        let (mut surface, mut deep) = (0, 0);
+        'cols: for (d, x, z, lod) in cols {
+            if surface == self.config.cap {
+                break;
+            }
+            let (lo, hi) = layers(x, z, lod, false);
+            if lod == 0 && d <= sync {
+                let (dlo, _) = layers(x, z, lod, true);
+                for y in dlo..lo {
+                    out.push(ChunkCoord::at_lod(x, y, z, lod));
+                    deep += 1;
+                }
+            }
             for y in lo..=hi {
+                if surface == self.config.cap {
+                    break 'cols;
+                }
                 out.push(ChunkCoord::at_lod(x, y, z, lod));
+                surface += 1;
             }
         }
-        out.truncate(self.config.cap);
-        out
+        (out, deep)
     }
 
     /// The chunks the last update wanted, nearest first. Renderers draw the
@@ -234,7 +279,7 @@ impl Residency {
             Some((at, pending)) => {
                 let d = (focus.chunk - at.chunk).as_vec3() * CHUNK_SIZE + focus.local - at.local;
                 (
-                    d.length() > REFRESH_M || world.loaded() > self.config.cap,
+                    d.length() > REFRESH_M || world.loaded() > self.limit(),
                     pending,
                 )
             }
@@ -248,7 +293,7 @@ impl Residency {
         let at = if refresh {
             self.generation += 1;
             let _p = fate_core::prof::span("residency wanted");
-            self.wanted = self.wanted_set_cached(world, focus);
+            (self.wanted, self.deep) = self.wanted_set_cached(world, focus);
             for c in &self.wanted {
                 self.last_wanted.insert(*c, self.generation);
             }
@@ -347,7 +392,7 @@ impl Residency {
     ) -> ResidencyStats {
         self.last = Some((at, stats.pending > 0));
         let _p = fate_core::prof::span("residency evict");
-        if world.loaded() > self.config.cap {
+        if world.loaded() > self.limit() {
             let wanted: BTreeSet<ChunkCoord> = self.wanted.iter().copied().collect();
             let mut old: Vec<(u64, ChunkCoord)> = world
                 .chunks()
@@ -357,7 +402,7 @@ impl Residency {
                 .collect();
             old.sort();
             for (_, c) in old {
-                if world.loaded() <= self.config.cap {
+                if world.loaded() <= self.limit() {
                     break;
                 }
                 world.evict(c);

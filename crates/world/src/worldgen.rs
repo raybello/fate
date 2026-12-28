@@ -487,7 +487,7 @@ impl Generator {
     }
 
     /// How strongly caves are carved in the column at `(x, z)`, 0..1: 0
-    /// within `clear_outer_m` of the route (where [`Self::clearance`] is
+    /// within `clear_outer_m` of the route (where the route clearance is
     /// below 1), outside cave districts, and for a version 1 world.
     pub fn cave_strength(&self, x: f32, z: f32) -> f32 {
         if !self.caves() {
@@ -511,6 +511,38 @@ impl Generator {
             self.seeds[S_ORE] ^ CAVE_SALT[0],
         );
         route * smoothstep(c.district_threshold, c.district_threshold + 0.1, d)
+    }
+
+    /// The chunk layers that may hold the surface in a column, and with
+    /// `deep`, the caves under it (LOD 0 only).
+    fn layers(&self, x: i64, z: i64, lod: u8, deep: bool) -> (i64, i64) {
+        let c = ChunkCoord::at_lod(x, 0, z, lod);
+        let size = c.size();
+        let (x0, z0) = (x as f32 * size, z as f32 * size);
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        let n = 8;
+        let mut cavey = false;
+        for j in 0..=n {
+            for i in 0..=n {
+                let s = size / n as f32;
+                let (px, pz) = (x0 + i as f32 * s, z0 + j as f32 * s);
+                let hgt = self.column(px, pz).height;
+                lo = lo.min(hgt);
+                hi = hi.max(hgt);
+                cavey |= deep && lod == 0 && self.caves_near(px, pz);
+            }
+        }
+        // Margins: the quantisation band, and peaks between the probes
+        // (ridges can rise a few metres between samples 8 cells apart).
+        let margin = 2.0 * c.voxel() + 1.0 + 0.05 * size;
+        // Where caves can be, down to their floor, so a tunnel never runs
+        // into a chunk that is not loaded (FATE-133). Caves are LOD 0 only:
+        // a 2 m tunnel does not show in coarser voxels.
+        let below = if cavey { self.p.caves.floor_m } else { 0.0 };
+        (
+            ((lo - margin - below) / size).floor() as i64,
+            ((hi + margin) / size).floor() as i64,
+        )
     }
 
     /// True if caves may be within a few metres of the column at `(x, z)`:
@@ -1059,33 +1091,11 @@ impl ChunkSource for Generator {
     }
 
     fn surface_layers(&self, x: i64, z: i64, lod: u8) -> (i64, i64) {
-        let c = ChunkCoord::at_lod(x, 0, z, lod);
-        let size = c.size();
-        let (x0, z0) = (x as f32 * size, z as f32 * size);
-        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-        let n = 8;
-        let mut cavey = false;
-        for j in 0..=n {
-            for i in 0..=n {
-                let s = size / n as f32;
-                let (px, pz) = (x0 + i as f32 * s, z0 + j as f32 * s);
-                let hgt = self.column(px, pz).height;
-                lo = lo.min(hgt);
-                hi = hi.max(hgt);
-                cavey |= lod == 0 && self.caves_near(px, pz);
-            }
-        }
-        // Margins: the quantisation band, and peaks between the probes
-        // (ridges can rise a few metres between samples 8 cells apart).
-        let margin = 2.0 * c.voxel() + 1.0 + 0.05 * size;
-        // Where caves can be, down to their floor, so a tunnel never runs
-        // into a chunk that is not loaded (FATE-133). Caves are LOD 0 only:
-        // a 2 m tunnel does not show in coarser voxels.
-        let below = if cavey { self.p.caves.floor_m } else { 0.0 };
-        (
-            ((lo - margin - below) / size).floor() as i64,
-            ((hi + margin) / size).floor() as i64,
-        )
+        self.layers(x, z, lod, false)
+    }
+
+    fn deep_layers(&self, x: i64, z: i64, lod: u8) -> (i64, i64) {
+        self.layers(x, z, lod, true)
     }
 }
 

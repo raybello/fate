@@ -31,7 +31,7 @@ fn chunk_times(g: &Generator, cx: i64, cz: i64) -> (f64, f64, usize) {
     let mut t = Vec::new();
     for z in cz - 8..cz + 8 {
         for x in cx - 8..cx + 8 {
-            let (lo, hi) = g.surface_layers(x, z, 0);
+            let (lo, hi) = g.deep_layers(x, z, 0);
             for y in lo..=hi {
                 let s = Instant::now();
                 std::hint::black_box(g.chunk(ChunkCoord::new(x, y, z)));
@@ -63,7 +63,7 @@ fn dig(g: &Generator, x: f32, z: f32, depth: f32, r: f32) -> (f64, f64, usize) {
         let mut w = WorldData::new(g.seed, Box::new(g.clone()));
         for zz in cz - 3..=cz + 3 {
             for xx in cx - 3..=cx + 3 {
-                let (lo, hi) = g.surface_layers(xx, zz, 0);
+                let (lo, hi) = g.deep_layers(xx, zz, 0);
                 for y in lo - 1..=hi {
                     w.load(ChunkCoord::new(xx, y, zz));
                 }
@@ -110,9 +110,8 @@ fn main() {
             }
             land += 1;
             let s = g.cave_strength(x, z);
-            let (lo, _) = g.surface_layers((x / 16.0).floor() as i64, (z / 16.0).floor() as i64, 0);
-            let (lo1, _) =
-                v1.surface_layers((x / 16.0).floor() as i64, (z / 16.0).floor() as i64, 0);
+            let (lo, _) = g.deep_layers((x / 16.0).floor() as i64, (z / 16.0).floor() as i64, 0);
+            let (lo1, _) = v1.deep_layers((x / 16.0).floor() as i64, (z / 16.0).floor() as i64, 0);
             near += u32::from(lo < lo1);
             if s <= 0.0 {
                 continue;
