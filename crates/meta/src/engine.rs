@@ -636,6 +636,7 @@ impl Engine {
         for (slot, key) in &kit.fitted {
             fit.insert(MountSlot::of(slot), ArchetypeId::of(key));
         }
+        let worn: BTreeSet<MountSlot> = kit.fitted.iter().map(|f| MountSlot::of(&f.0)).collect();
         for (slot, archetype) in fit {
             let id = self.create_item(
                 db,
@@ -649,6 +650,11 @@ impl Engine {
             );
             let mut row = db.item(id).expect("just made");
             row.equipped = Some((vid, slot));
+            if worn.contains(&slot)
+                && let Some(c) = kit.fitted_condition
+            {
+                row.condition = c.min(1000);
+            }
             db.put_item(id, row);
         }
         for key in &kit.items {
@@ -742,8 +748,10 @@ impl Engine {
     /// save's vehicles, fitted parts, items and materials are created. Every
     /// row is audited under [`Engine::import_req`] with the note `import`,
     /// so the dupe scan counts them as creations. The starter vehicle's row
-    /// is reused for the save's first vehicle (rows are never deleted); with
-    /// no vehicle in the save it is left broken down. Unknown classes,
+    /// is reused for the save's vehicle of the same class (the Mission 1
+    /// pickup a pre-store build granted), else its first vehicle (rows are
+    /// never deleted). A save with no garage keeps the starter vehicle and
+    /// its parts; a starter row no save vehicle took is left broken down. Unknown classes,
     /// archetypes, slots and materials are dropped and listed. A second call
     /// changes nothing and returns `imported: false`.
     pub fn import_solo(
@@ -764,22 +772,46 @@ impl Engine {
         let mut tx = Self::tx(db, req, acc, None, "import");
         let mut dropped = vec![];
         let mine = db.vehicles_of(acc);
-        let loaners: BTreeSet<VehicleId> =
-            mine.iter().filter(|(_, v)| v.loaner).map(|x| x.0).collect();
+        // A save with no garage (from before FATE-98, mid Mission 1) keeps
+        // the starter vehicle and its parts: it is the pickup the player
+        // drives. Otherwise only the loaner's parts stay.
+        let keep: BTreeSet<VehicleId> = mine
+            .iter()
+            .filter(|(_, v)| v.loaner || imp.vehicles.is_empty())
+            .map(|x| x.0)
+            .collect();
         for (id, row) in db.items_of(acc) {
-            if !row.equipped.is_some_and(|(v, _)| loaners.contains(&v)) {
+            let on_kept = row.equipped.is_some_and(|(v, _)| keep.contains(&v));
+            let kept_frame = mine
+                .iter()
+                .any(|(v, r)| keep.contains(v) && r.frame_item == id);
+            if !on_kept && !kept_frame {
                 destroy_item(db, &mut tx, id);
             }
         }
         for m in db.materials_of(acc) {
             add_mat(db, &mut tx, acc, m.material, -(m.amount as i64));
         }
-        let mut reuse = mine
+        // The starter rows, reused for the save's vehicles of the same class
+        // first: a Mission 1 pickup granted before the store takes over the
+        // starter pickup's row (FATE-136), so no second pickup appears.
+        let mut reuse: Vec<(VehicleId, VehicleClass)> = mine
             .iter()
-            .filter(|(_, v)| !v.loaner)
-            .map(|x| x.0)
-            .collect::<Vec<_>>()
-            .into_iter();
+            .filter(|(id, _)| !keep.contains(id))
+            .map(|(id, v)| (*id, v.class))
+            .collect();
+        // Two passes: same class first, then any row left.
+        let mut rows: Vec<Option<VehicleId>> = vec![None; imp.vehicles.len()];
+        for (k, v) in imp.vehicles.iter().enumerate() {
+            if let Some(j) = reuse.iter().position(|r| r.1 == v.class) {
+                rows[k] = Some(reuse.remove(j).0);
+            }
+        }
+        for row in rows.iter_mut().filter(|r| r.is_none()) {
+            if !reuse.is_empty() {
+                *row = Some(reuse.remove(0).0);
+            }
+        }
         let fits = |slots: &[(MountSlot, SlotKind)], slot: MountSlot, a: ArchetypeId| {
             let kind = slots.iter().find(|s| s.0 == slot).map(|s| s.1);
             kind.is_some()
@@ -790,8 +822,12 @@ impl Engine {
                     .is_some_and(|d| d.slot == kind)
         };
         let mut vehicles = vec![];
-        for v in &imp.vehicles {
+        for (k, v) in imp.vehicles.iter().enumerate() {
             let Some(class) = self.catalog.vehicles.get(&v.class) else {
+                // Its row, if it had one, stays for the record.
+                if let Some(r) = rows[k] {
+                    reuse.push((r, v.class));
+                }
                 dropped.push(format!("vehicle {:?}: unknown class", v.name));
                 vehicles.push(None);
                 continue;
@@ -806,7 +842,7 @@ impl Engine {
                 None,
                 ItemSource::Import,
             );
-            let vid = reuse.next().unwrap_or_else(|| db.next_id());
+            let vid = rows[k].unwrap_or_else(|| db.next_id());
             let mut on: BTreeMap<MountSlot, ItemId> = BTreeMap::new();
             for (slot, it) in &v.fitted {
                 if on.contains_key(slot) || !fits(&class.slots, *slot, it.archetype) {
@@ -843,7 +879,7 @@ impl Engine {
             vehicles.push(Some(vid));
         }
         // Starter rows the save had no vehicle for: empty and broken down.
-        for vid in reuse {
+        for (vid, _) in reuse {
             if let Some(mut row) = db.vehicle(vid) {
                 row.state = VehicleState::BrokenDown;
                 row.frame_item = 0;

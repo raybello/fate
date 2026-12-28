@@ -108,12 +108,23 @@ impl ClaimClock {
 /// next drain.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct StoreCalls {
-    /// Claims in flight: the grams each carried, by material.
-    pub claims: BTreeMap<RequestId, Vec<(String, u32)>>,
+    /// Claims in flight.
+    pub claims: BTreeMap<RequestId, InFlightClaim>,
     /// The projection is out of date (a delivery, a reply).
     pub refresh: bool,
     /// Messages for the HUD (a refused craft).
     pub notices: Vec<String>,
+}
+
+/// A claim the store has not answered yet.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InFlightClaim {
+    /// The grams it carried, by material.
+    pub grams: Vec<(String, u32)>,
+    /// Its window, in store ticks.
+    pub start: u64,
+    /// The window's end.
+    pub end: u64,
 }
 
 /// Whether the inventory goes through the store: the store mode is on and
@@ -208,7 +219,14 @@ fn flush_with(
     world
         .get_resource_or_insert_with(StoreCalls::default)
         .claims
-        .insert(id, grams);
+        .insert(
+            id,
+            InFlightClaim {
+                grams,
+                start: clock.last_end,
+                end,
+            },
+        );
     sent.map(|c| (id, c))
 }
 
@@ -259,26 +277,45 @@ fn claim_every(world: &mut World) {
 /// Reads the store's answers to claims and crafts: what a claim refused
 /// becomes a [`ScavengeEvent::Refused`]; a craft's item ids go to its job,
 /// and a refused craft is dropped with a notice.
+#[allow(clippy::too_many_arguments)]
 fn store_replies(
+    tick: Option<Res<Tick>>,
     mut replies: MessageReader<MetaReply>,
     mut calls: ResMut<StoreCalls>,
+    mut pending: ResMut<PendingClaim>,
+    mut clock: ResMut<ClaimClock>,
     events: Option<ResMut<ScavengeEvents>>,
     queue: Option<ResMut<CraftQueue>>,
 ) {
     let mut events = events;
     let mut queue = queue;
     let keys = Keys::solo();
+    let now = tick.map_or(0, |t| t.0);
     for r in replies.read() {
-        if let Some(grams) = calls.claims.remove(&r.id) {
+        if let Some(claim) = calls.claims.remove(&r.id) {
             calls.refresh = true;
             let refused: Vec<(String, u32)> = match &r.result {
+                // The daily caps are final.
                 Ok(Reply::Grant(g)) => g
                     .refused
                     .iter()
                     .map(|(m, n)| (keys.material_key(*m), *n))
                     .collect(),
                 Ok(_) => vec![],
-                Err(_) => grams,
+                // Too much for its window (claimed moments after another,
+                // say): nothing is lost. The grams wait for the next claim,
+                // whose window takes this one's time back if no claim came
+                // after it.
+                Err(fate_meta::MetaError::Implausible) => {
+                    for (m, g) in &claim.grams {
+                        pending.add(m, *g, now);
+                    }
+                    if clock.last_end == claim.end {
+                        clock.last_end = claim.start;
+                    }
+                    vec![]
+                }
+                Err(_) => claim.grams,
             };
             if let Some(ev) = events.as_mut() {
                 for (material, grams) in refused.into_iter().filter(|r| r.1 > 0) {
@@ -402,4 +439,60 @@ pub fn refresh_world(
         }
         .refresh()
     })
+}
+
+/// In store mode, makes the mission's player vehicle the store's drivable
+/// vehicle of its class: the starter pickup in Mission 1 (FATE-136 part
+/// 3b). The vehicle is rebuilt to the store's loadout if it differs, its
+/// fitted parts become the store's items (by id), and it gets the store
+/// vehicle's [`crate::garage::GarageId`], so the workbench fit is a store
+/// `equip` and the end of Mission 1 grants nothing new. Does nothing when
+/// it is already a garage vehicle. Returns whether it bound one.
+pub fn bind_player_vehicle(world: &mut World) -> bool {
+    use crate::garage::{Fitted, GarageId, VehicleState};
+    if !active(world) {
+        return false;
+    }
+    let Some(v) = crate::mission::player_vehicle(world) else {
+        return false;
+    };
+    let entity = world.resource::<crate::vehicle::Vehicles>().0[v].entity;
+    if world.get::<GarageId>(entity).is_some() {
+        return false;
+    }
+    let Some(def) = crate::garage::loadout_of(world, entity) else {
+        return false;
+    };
+    let Some(rec) = world.get_resource::<Garage>().and_then(|g| {
+        g.vehicles
+            .iter()
+            .find(|r| r.loadout.vehicle == def.id && r.state == VehicleState::Ok)
+            .cloned()
+    }) else {
+        return false;
+    };
+    let Ok(want) = rec.def() else {
+        return false;
+    };
+    let parts = |d: &fate_sim::vehicle::VehicleDef| {
+        let mut p: Vec<(String, String)> = d
+            .mounts
+            .iter()
+            .map(|m| (m.anchor.clone(), m.part.clone()))
+            .collect();
+        p.sort();
+        p
+    };
+    let e = if parts(&want) == parts(&def) {
+        entity
+    } else {
+        match crate::garage::rebuild(world, v, &want, None) {
+            Ok((e, _)) => e,
+            Err(_) => return false,
+        }
+    };
+    world
+        .entity_mut(e)
+        .insert((Fitted(rec.loadout.fitted.clone()), GarageId(rec.id)));
+    true
 }

@@ -59,6 +59,15 @@ struct Session {
 
 impl Session {
     fn open(storage: &Shared, clock: Arc<ManualClock>) -> Self {
+        let mut app = App::new();
+        app.world.insert_resource(Inventory::default());
+        app.world.init_resource::<ScavengeEvents>();
+        craft::install(&mut app);
+        Self::open_in(storage, clock, app)
+    }
+
+    /// A session over a scene that is already built.
+    fn open_in(storage: &Shared, clock: Arc<ManualClock>, mut app: App) -> Self {
         let (rules, catalog, roller) = meta_bridge::solo_parts();
         let cfg = MemoryConfig {
             rules,
@@ -77,10 +86,6 @@ impl Session {
         ))
         .expect("open");
         let mut solo = Solo { store, seq: 0 };
-        let mut app = App::new();
-        app.world.insert_resource(Inventory::default());
-        app.world.init_resource::<ScavengeEvents>();
-        craft::install(&mut app);
         meta_bridge::install(&mut app);
         inventory_store::install(&mut app);
         app.world
@@ -258,23 +263,67 @@ fn pickups_are_claimed_and_still_there_after_a_restart() {
 }
 
 #[test]
-fn an_implausible_burst_is_refused_and_shown() {
+fn a_burst_too_big_for_its_window_waits_and_is_claimed_later() {
     let storage = Shared::default();
     let mut s = Session::open(&storage, new_clock());
     s.app.world.resource_mut::<ScavengeEvents>().keep = true;
     s.step(60);
-    // 300 kg of rubber in a second: far over 192 units a minute.
+    // 300 kg of rubber in a second: far over 192 units a minute for one
+    // second. The store refuses the claim, but nothing is lost.
     s.pick_up("mat.rubber", 300_000);
-    assert_eq!(s.grams("mat.rubber"), 300_000);
     inventory_store::flush_claim(&mut s.app.world);
     // Drained after this tick; the reply is read on the next.
     s.step(2);
-    assert_eq!(
-        s.refused(),
-        vec![("mat.rubber".to_string(), 300_000, Clamp::Store)]
-    );
+    assert_eq!(s.refused(), vec![]);
     assert_eq!(s.store_grams("mat.rubber"), 0);
-    assert_eq!(s.grams("mat.rubber"), 0, "the store's amount shows");
+    assert_eq!(s.grams("mat.rubber"), 300_000, "still shown, still pending");
+    assert_eq!(
+        s.app
+            .world
+            .resource::<PendingClaim>()
+            .grams
+            .get("mat.rubber"),
+        Some(&300_000)
+    );
+    // Retried every claim period from the same window start: 300 units
+    // need 300 / (192 x 1.25) = 1.25 min, so the third retry (91 s) lands.
+    s.step(100 * 60);
+    assert_eq!(s.refused(), vec![]);
+    assert_eq!(s.store_grams("mat.rubber"), 300_000);
+    assert_eq!(s.grams("mat.rubber"), 300_000);
+    assert!(s.app.world.resource::<PendingClaim>().grams.is_empty());
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
+
+#[test]
+fn the_daily_cap_is_final() {
+    let storage = Shared::default();
+    let mut s = Session::open(&storage, new_clock());
+    s.app.world.resource_mut::<ScavengeEvents>().keep = true;
+    // Eight minutes of play make 5,100 Common units plausible, 100 over the
+    // day's 5,000 (data/economy.ron).
+    s.step(8 * 60 * 60);
+    s.pick_up("mat.scrap_steel", 4_000_000);
+    s.pick_up("mat.rubber", 1_100_000);
+    inventory_store::flush_claim(&mut s.app.world);
+    s.step(2);
+    let refused: u32 = s.refused().iter().map(|r| r.1).sum();
+    assert!(
+        s.refused().iter().all(|r| r.2 == Clamp::Store),
+        "{:?}",
+        s.refused()
+    );
+    assert_eq!(refused, 100_000, "100 units over the cap, refused for good");
+    let got = s.store_grams("mat.scrap_steel") + s.store_grams("mat.rubber");
+    // The starter kit's 50 kg of scrap steel are not a solo claim.
+    assert_eq!(got, 50_000 + 5_000_000);
+    assert!(s.app.world.resource::<PendingClaim>().grams.is_empty());
+    s.step(CLAIM_EVERY_TICKS + 2);
+    assert_eq!(
+        refused,
+        s.refused().iter().map(|r| r.1).sum::<u32>(),
+        "not retried"
+    );
     assert_eq!(s.scan(), Vec::<String>::new());
 }
 
@@ -299,8 +348,8 @@ fn a_crafted_item_survives_a_restart() {
             .count()
     };
     let made = count(&s);
-    // The starter kit's four spares, and four new.
-    assert_eq!(made, 8);
+    // A craft makes four (the starter kit has no spares).
+    assert_eq!(made, 4);
     drop(s);
     let s = Session::open(&storage, clock);
     assert_eq!(count(&s), made);
@@ -398,5 +447,90 @@ fn a_mission_reward_rides_the_claims_and_replays() {
     let again = s.solo.call(Call::ClaimSoloRewards { claim });
     assert_eq!(first.unwrap(), again.unwrap());
     assert_eq!(s.store_grams("mat.rubber"), 1000, "not granted twice");
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
+
+#[test]
+fn mission_1_drives_the_starter_pickup_and_fits_through_the_store() {
+    use fate_game::garage::{self, FieldToolkit, Fitted, GarageId};
+    let mut app = App::new();
+    fate_game::scenarios::make("m1.first_host")
+        .expect("registered")
+        .build(&mut app, 1);
+    let storage = Shared::default();
+    let mut s = Session::open_in(&storage, new_clock(), app);
+    let Reply::Garage(g) = s.solo.call(Call::Garage).unwrap() else {
+        panic!()
+    };
+    let starter = g.iter().find(|v| !v.loaner).expect("the starter pickup").id;
+    assert!(inventory_store::bind_player_vehicle(&mut s.app.world));
+    let v = fate_game::mission::player_vehicle(&s.app.world).expect("the pickup");
+    let e = s.app.world.resource::<fate_game::vehicle::Vehicles>().0[v].entity;
+    assert_eq!(s.app.world.get::<GarageId>(e), Some(&GarageId(starter)));
+    // Every part is a store item; the tyres are the worn street tyres.
+    let all = s.app.world.get::<Fitted>(e).expect("fitted").0.clone();
+    let Reply::Inventory(inv) = s.solo.call(Call::Inventory).unwrap() else {
+        panic!()
+    };
+    for item in all.values() {
+        assert!(
+            inv.items.iter().any(|i| i.id == item.instance_id),
+            "{item:?}"
+        );
+    }
+    let fitted: std::collections::BTreeMap<String, fate_game::items::ItemInstance> = all
+        .into_iter()
+        .filter(|(_, i)| i.archetype.starts_with("tire."))
+        .collect();
+    assert_eq!(fitted.len(), 4);
+    for item in fitted.values() {
+        let row = inv
+            .items
+            .iter()
+            .find(|i| i.id == item.instance_id)
+            .expect("a store item");
+        assert_eq!(row.condition, 450);
+        assert_eq!(item.archetype, "tire.street");
+    }
+    // Craft the all-terrain set (the pickup's materials are claimed first),
+    // then fit it.
+    s.step(180);
+    s.pick_up("mat.rubber", 6000);
+    s.pick_up("mat.polymer", 500);
+    let r = craft::recipe("recipe.tire.all_terrain.common").expect("recipe");
+    craft::start_craft_in(&mut s.app.world, r, Station::Workbench).expect("craft");
+    s.step(r.ticks() + 2);
+    let new: Vec<u64> = s.app.world.resource::<CraftQueue>().delivered.clone();
+    assert_eq!(new.len(), 4);
+    s.app.world.insert_resource(FieldToolkit(true));
+    let anchors: Vec<String> = fitted.keys().cloned().collect();
+    let swaps: Vec<(&str, u64)> = anchors
+        .iter()
+        .map(|a| a.as_str())
+        .zip(new.iter().copied())
+        .collect();
+    let report = garage::fit(&mut s.app.world, v, &swaps).expect("fit");
+    // The street tyres come back with their store ids.
+    let old: std::collections::BTreeSet<u64> = fitted.values().map(|i| i.instance_id).collect();
+    assert_eq!(
+        report
+            .removed
+            .iter()
+            .map(|i| i.instance_id)
+            .collect::<std::collections::BTreeSet<_>>(),
+        old
+    );
+    s.step(2);
+    let Reply::Garage(g) = s.solo.call(Call::Garage).unwrap() else {
+        panic!()
+    };
+    let car = g.iter().find(|x| x.id == starter).expect("the pickup");
+    let on: std::collections::BTreeSet<u64> = car.fitted.iter().map(|f| f.1).collect();
+    for id in &new {
+        assert!(on.contains(id), "the store has new tyre {id} fitted");
+    }
+    for id in &old {
+        assert!(!on.contains(id), "street tyre {id} came off in the store");
+    }
     assert_eq!(s.scan(), Vec::<String>::new());
 }

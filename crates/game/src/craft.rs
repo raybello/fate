@@ -436,7 +436,7 @@ pub fn deliver(tick: Res<Tick>, mut queue: ResMut<CraftQueue>, mut inv: ResMut<I
                     health: 1.0,
                     flags: item_flags::CRAFTED,
                 });
-                inv.next_instance = inv.next_instance.max(id + 1);
+                inv.next_instance = inv.next_instance.max(id);
                 queue.delivered.push(id);
             }
             continue;

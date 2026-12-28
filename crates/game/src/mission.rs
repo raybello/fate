@@ -2495,7 +2495,13 @@ pub fn cutscene_shot(world: &World, alpha: f32) -> Option<Shot> {
 
 /// Mission 1 is done: the pickup the player drove becomes their first garage
 /// vehicle (FATE-98), as it stands, unless the garage already has vehicles.
+/// In store mode it always has: the pickup is the store's starter vehicle
+/// from the start (`inventory_store::bind_player_vehicle`), so this grants
+/// nothing (FATE-136 part 3b).
 fn grant_story_vehicle(world: &mut World) {
+    if crate::inventory_store::active(world) {
+        return;
+    }
     world.init_resource::<garage::Garage>();
     if !world.resource::<garage::Garage>().vehicles.is_empty() {
         return;

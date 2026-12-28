@@ -2154,6 +2154,13 @@ impl Demo {
         }
         let loaded = store.load(&self.save_slot()).map_err(|e| e.to_string())?;
         let found = loaded.is_some();
+        // A new profile has nothing to import into the solo store (FATE-136):
+        // the store's starter kit is its start.
+        if !found {
+            self.app
+                .world
+                .insert_resource(fate_game::garage::store::MetaImported(true));
+        }
         if let Some(s) = &loaded {
             self.save_world_id = s.world.clone();
         }
@@ -2220,6 +2227,12 @@ impl Demo {
             reqs.nonce = nonce;
         }
         self.meta = Some(meta);
+        // From here the inventory and the garage are the store's (FATE-136
+        // part 3b): headless scenes never get here, so they keep the local
+        // path.
+        self.app
+            .world
+            .insert_resource(fate_game::garage::store::StoreMode(true));
         self.start_claims()?;
         self.sync_meta()
     }
@@ -2262,7 +2275,9 @@ impl Demo {
         };
         w.init_resource::<fate_game::garage::Garage>();
         w.init_resource::<Inventory>();
-        if !w.get_resource::<MetaImported>().is_some_and(|m| m.0) {
+        // Only a loaded save that predates the store is imported (no save:
+        // `attach_save` marks it done; no save store: nothing to import).
+        if w.get_resource::<MetaImported>().is_some_and(|m| !m.0) {
             let cap_g = fate_game::items::ScavengeRules::builtin().material_cap_g;
             let imp = store::solo_import(
                 Keys::solo(),
@@ -2278,9 +2293,11 @@ impl Demo {
             store::renumber(&mut w.resource_mut::<fate_game::garage::Garage>(), &r);
             w.insert_resource(MetaImported(true));
         }
-        fate_game::inventory_store::refresh_world(w, meta)
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        fate_game::inventory_store::refresh_world(w, meta).map_err(|e| e.to_string())?;
+        // The mission's vehicle is the store's (the starter pickup in
+        // Mission 1).
+        fate_game::inventory_store::bind_player_vehicle(w);
+        Ok(())
     }
 
     /// Folds the solo store's journal into its snapshot (on quit). In store

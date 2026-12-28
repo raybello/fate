@@ -505,3 +505,65 @@ fn write_the_fate98_fixture() {
     )
     .expect("write");
 }
+
+#[test]
+fn the_granted_mission_1_pickup_takes_the_starter_row() {
+    let save = SaveFile::from_text(FATE98).expect("the pre-store save loads");
+    let keys = Keys::solo();
+    let mut solo = Solo::open(&Shared::default());
+    let Reply::Garage(before) = solo.call(Call::Garage).unwrap() else {
+        panic!()
+    };
+    let starter = before
+        .iter()
+        .find(|v| !v.loaner)
+        .expect("the starter pickup");
+    // The save lists its sedan before its pickup: the pickup still takes
+    // the starter's row.
+    let mut g = save.garage.clone();
+    g.vehicles.rotate_left(1);
+    let pickup_at = g
+        .vehicles
+        .iter()
+        .position(|v| v.loadout.vehicle == "vehicle.pickup_4x4_art")
+        .expect("the save's pickup");
+    assert_ne!(pickup_at, 0);
+    let r = solo
+        .store
+        .import(&solo_import(keys, &g, &save.inventory, CAP_G))
+        .expect("import");
+    assert_eq!(r.vehicles[pickup_at], Some(starter.id));
+    let (garage, _) = projection(&mut solo, keys);
+    let pickups = garage
+        .vehicles
+        .iter()
+        .filter(|v| {
+            v.loadout.vehicle == "vehicle.pickup_4x4_art" && v.state != VehicleState::BrokenDown
+        })
+        .count();
+    assert_eq!(pickups, 1, "no second pickup");
+    assert_eq!(solo.scan(), Vec::<String>::new());
+}
+
+#[test]
+fn a_save_from_mid_mission_1_keeps_the_starter_pickup() {
+    // FATE-37's save: materials, no garage (the pickup was not granted yet).
+    let save = SaveFile::from_text(include_str!("data/save_fate37.ron")).expect("loads");
+    assert!(save.garage.vehicles.is_empty());
+    let keys = Keys::solo();
+    let mut solo = Solo::open(&Shared::default());
+    let (before, _) = projection(&mut solo, keys);
+    let r = solo
+        .store
+        .import(&solo_import(keys, &save.garage, &save.inventory, CAP_G))
+        .expect("import");
+    assert!(r.imported);
+    let (after, inv) = projection(&mut solo, keys);
+    // The starter pickup and its worn street tyres are still there.
+    assert_eq!(after.vehicles, before.vehicles);
+    // Its one material uses an id no build ever had (`mat.steel_scrap`, the
+    // fixture's): dropped and listed, not imported.
+    assert!(inv.materials.is_empty(), "{:?}", inv.materials);
+    assert_eq!(r.dropped.len(), 1, "{:?}", r.dropped);
+    assert_eq!(solo.scan(), Vec::<String>::new());
+}

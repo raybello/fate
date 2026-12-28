@@ -276,6 +276,7 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
     }
     let lib = library();
     let rules = GarageRules::builtin();
+    let store_ids = crate::inventory_store::active(world);
     // Check everything before touching anything.
     let (old_entity, def, removed, cargo_loaded) = {
         let vehicles = world.resource::<Vehicles>();
@@ -338,7 +339,8 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
                 .and_then(|f| f.0.get(*anchor))
             {
                 Some(item) => ItemInstance {
-                    instance_id: 0,
+                    // The store's id, in store mode (FATE-136).
+                    instance_id: if store_ids { item.instance_id } else { 0 },
                     health: health.clamp(0.0, 1.0),
                     flags: item.flags & !crate::items::item_flags::EQUIPPED,
                     ..item.clone()
@@ -407,12 +409,43 @@ pub fn fit(world: &mut World, v: usize, swaps: &[(&str, u64)]) -> Result<SwapRep
     let (new_entity, rebuild_ms) = rebuild(world, v, &new_def, None)?;
     world.entity_mut(new_entity).insert(fitted);
 
+    // In store mode (FATE-136) a garage vehicle's swaps go to the store as
+    // `equip` calls, and the parts that come off keep their store ids.
+    let store = store_ids;
+    if store && let Some(GarageId(vehicle)) = world.get::<GarageId>(new_entity).copied() {
+        let keys = store::Keys::solo();
+        let tick = world.get_resource::<fate_core::Tick>().map_or(0, |t| t.0);
+        let calls: Vec<(fate_meta::MountSlot, u64)> = swaps
+            .iter()
+            .filter_map(|(anchor, id)| {
+                let inv = world.resource::<Inventory>();
+                let a = &inv.items.iter().find(|i| i.instance_id == *id)?.archetype;
+                Some((store::slot_of(keys, anchor, a), *id))
+            })
+            .collect();
+        let mut reqs = world.resource_mut::<crate::meta_bridge::MetaRequests>();
+        for (slot, item) in calls {
+            reqs.push(tick, 0, |req| fate_meta::wire::Call::Equip {
+                req,
+                vehicle,
+                slot,
+                item,
+            });
+        }
+    }
     // Inventory: the new parts leave it, the old ones come back.
     let mut inv = world.resource_mut::<Inventory>();
     let ids: Vec<u64> = swaps.iter().map(|(_, id)| *id).collect();
     inv.items.retain(|i| !ids.contains(&i.instance_id));
     let mut back = Vec::new();
-    for item in removed.into_iter().flatten() {
+    for mut item in removed.into_iter().flatten() {
+        if store && item.instance_id != 0 {
+            item.flags &= !crate::items::item_flags::EQUIPPED;
+            inv.next_instance = inv.next_instance.max(item.instance_id);
+            inv.items.push(item.clone());
+            back.push(item);
+            continue;
+        }
         let id = inv.add_item(item);
         back.push(inv.items.last().cloned().expect("just added"));
         debug_assert_eq!(back.last().map(|i| i.instance_id), Some(id));
