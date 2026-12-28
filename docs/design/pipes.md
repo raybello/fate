@@ -25,9 +25,22 @@ it up in a later PR; `test.pipes` and `test.pipes.crash` exercise it now.
 --8<-- "reference/generated/cargo.md"
 
 It is 1.6 m long and 0.34 m across its flanges, lying along the bed, so six fit in the art
-pickup's bed in two layers of three (`test.pipes` loads all six). Worked example: three pipes side
-by side take $3 \times 0.34 = 1.02$ m of the bed's width, and a second layer sits on the first. A
-full load is $6 \times 55 = 330$ kg.
+pickup's bed in two layers (`test.pipes` loads all six). A full load is $6 \times 55 = 330$ kg.
+
+A pipe loads at the lowest free spot in the bed, found by sweeping it down at points on a grid. For
+round items the grid is 5 cm (crates use 20 cm), so a pipe settles into the groove between two
+others rather than on one's crown. Worked example: on two floor pipes $s = 0.35$ m apart, a nested
+pipe's centre sits
+
+$$
+h = \sqrt{(2r)^2 - (s/2)^2} = \sqrt{0.34^2 - 0.175^2} \approx 0.29 \text{ m}
+$$
+
+above theirs, held by both, against $2r = 0.34$ m balanced on a single crown.
+
+![The six pipes in the bed before and after: on the 0.2 m grid the upper pipes balance on the lower ones' crowns, one beside the side wall; on the 5 cm grid they settle into the grooves (native, test.pipes)](../assets/img/fate-52/pipes-bed-before-after.jpg) On the coarser grid a
+pipe could only land on a crown, and the ride rolled it over the side: on all-terrain tyres one
+rolled out on the way to the pump yard in Mission 2's autoplay.
 
 A pipe breaks when a single contact impulse on it passes $J_\text{break} = 500$ N·s. For a 55 kg
 pipe that is a velocity change of

@@ -633,12 +633,20 @@ fn free_spot(
         exclude_fixed: false,
     };
     let mut best: Option<(f32, Vec3)> = None;
-    let nx = ((2.0 * (h.x - he.x)) / 0.2).floor().max(0.0) as i32;
-    let nz = ((2.0 * (h.z - he.z)) / 0.2).floor().max(0.0) as i32;
+    // A fine grid for round items (FATE-52): pipes pack edge to edge on the
+    // floor and the next layer settles into the grooves between them. On a
+    // 0.2 m grid a lying pipe could only perch on another's curve, and the
+    // ride rolled it over the side.
+    let step = match def.shape {
+        fate_sim::cargo::CargoShape::Cylinder { .. } => 0.05,
+        _ => 0.2,
+    };
+    let nx = ((2.0 * (h.x - he.x)) / step).floor().max(0.0) as i32;
+    let nz = ((2.0 * (h.z - he.z)) / step).floor().max(0.0) as i32;
     for iz in 0..=nz {
         for ix in 0..=nx {
-            let x = c.x - (h.x - he.x) + 0.2 * ix as f32;
-            let z = c.z - (h.z - he.z) + 0.2 * iz as f32;
+            let x = c.x - (h.x - he.x) + step * ix as f32;
+            let z = c.z - (h.z - he.z) + step * iz as f32;
             let top = Vec3::new(x, c.y + h.y + he.y + 0.3, z);
             let wpos = bed_iso.pos + bed_iso.rot * top;
             let down = bed_iso.rot * Vec3::NEG_Y;

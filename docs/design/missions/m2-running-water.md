@@ -124,7 +124,8 @@ taking twice (`crates/game/tests/water_works.rs`).
 It skips the cutscenes; drives behind the excavator and possesses it; digs with strokes; recalls;
 drives the road to the depot (the route is kept in world positions, so the floating origin can move
 under it); crawls through the pipes; stops in the pump yard; possesses pump A from the pickup and
-pump B from A; and waits out the hold. With seed 1 it completes at tick 19,376 (323 s):
+pump B from A; and waits out the hold. It drives the pickup as Mission 1 leaves it, on all-terrain
+tyres. With seed 1 it completes at tick 19,076 (318 s):
 
 ```mermaid
 gantt

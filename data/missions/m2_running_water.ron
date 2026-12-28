@@ -23,7 +23,7 @@
     ),
     start: (
         vehicle: "vehicle.pickup_4x4_art",
-        tires: "tire.street",
+        tires: "tire.all_terrain",
         tire_health: 1.0,
         area: "camp_pad",
     ),
