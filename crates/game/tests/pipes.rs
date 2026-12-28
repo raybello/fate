@@ -50,7 +50,7 @@ fn depot_pickups(app: &mut App) -> usize {
         .filter(|b| phys.body_exists(**b))
         .filter(|b| {
             let p = phys.body_state(**b).pos;
-            (p.x - DEPOT_AT.x).hypot(p.z - DEPOT_AT.z) < 5.0
+            libm::hypotf(p.x - DEPOT_AT.x, p.z - DEPOT_AT.z) < 5.0
         })
         .count()
 }

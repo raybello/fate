@@ -112,38 +112,149 @@ impl WaveSpawner for NoSpawner {
 }
 
 /// Spawns Hollow drones (FATE-50) on a ring around the area, evenly spaced
-/// from an angle the seed picks.
-pub struct HollowSpawner;
+/// from an angle the seed picks, under the nest spawn rules
+/// (`data/enemies/hollow.ron`, [`crate::ai::spawn`]):
+///
+/// - **never on screen or close:** a ring point within `min_player_m` of a
+///   player or inside a camera's view cone moves around the ring to the
+///   nearest allowed spot, then outward in 5 m steps, so no drone pops in on
+///   screen; the mission data can set a larger ring;
+/// - **the cap:** a wave spawns at most the room left under `max_active`
+///   drones near the players; the rest are held and join the next wave.
+///
+/// The angles come from `libm` (`cosf`, `sinf`), so every platform places the
+/// drones on the same bits.
+#[derive(Default)]
+pub struct HollowSpawner {
+    /// Drones a wave could not place (the cap, or no allowed spot), carried
+    /// to the next wave of the hold: (kind id, count).
+    pub held: Vec<(String, u32)>,
+}
+
+/// Steps around the ring per try, of a full turn.
+const RING_STEPS: u32 = 48;
+/// How far round the ring a point may move, steps each way.
+const RING_TRIES: i32 = 12;
+/// How far outward, 5 m steps.
+const OUT_TRIES: u32 = 40;
+
+impl HollowSpawner {
+    /// The nearest allowed spot to the ring point at angle `a`: around the
+    /// ring first, then outward. `None` if there is none within reach.
+    fn place(
+        rules: &crate::ai::SpawnRules,
+        centre: Vec3,
+        radius_m: f32,
+        a: f32,
+        players: &[Vec3],
+        views: &[crate::ai::ViewCone],
+    ) -> Option<Vec3> {
+        let step = std::f32::consts::TAU / RING_STEPS as f32;
+        for out in 0..=OUT_TRIES {
+            let r = radius_m + 5.0 * out as f32;
+            for k in 0..=RING_TRIES {
+                for sign in [1.0f32, -1.0] {
+                    if k == 0 && sign < 0.0 {
+                        continue;
+                    }
+                    let t = a + sign * k as f32 * step;
+                    let p = centre + Vec3::new(libm::cosf(t) * r, 1.0, libm::sinf(t) * r);
+                    if crate::ai::spawn::point_allowed(rules, p, players, views) {
+                        return Some(p);
+                    }
+                }
+            }
+        }
+        None
+    }
+}
 
 impl WaveSpawner for HollowSpawner {
     fn spawn(&mut self, world: &mut World, req: &WaveRequest) -> Vec<Entity> {
-        let Some(kinds) = world
-            .get_resource::<crate::ai::HollowFile>()
-            .map(|f| f.kinds.iter().map(|k| k.id.clone()).collect::<Vec<_>>())
-        else {
+        let Some((kinds, rules)) = world.get_resource::<crate::ai::HollowFile>().map(|f| {
+            (
+                f.kinds.iter().map(|k| k.id.clone()).collect::<Vec<_>>(),
+                f.spawn,
+            )
+        }) else {
             return Vec::new();
         };
-        let total: u32 = req.enemies.iter().map(|(_, n)| n).sum();
+        // Held drones first, then this wave's.
+        let mut queue: Vec<(String, u32)> = std::mem::take(&mut self.held);
+        for (id, n) in &req.enemies {
+            match queue.iter_mut().find(|(q, _)| q == id) {
+                Some(q) => q.1 += n,
+                None => queue.push((id.clone(), *n)),
+            }
+        }
+        // The players: every entity a player drives or inhabits (a vehicle,
+        // at its frame, or a possessed machine, at its transform); their
+        // cameras; and the live drones.
+        let players: Vec<Vec3> = {
+            let mut q = world.query_filtered::<Entity, With<crate::vehicle::DriverInput>>();
+            let mut hosts: Vec<Entity> = q.iter(world).collect();
+            // A possessed machine is where the player is, too (FATE-36).
+            if let Some(h) = world
+                .get_resource::<crate::possess::Possession>()
+                .map(|p| p.host)
+                && !hosts.contains(&h)
+            {
+                hosts.push(h);
+            }
+            let driven: Vec<(Entity, Option<Vec3>)> = hosts
+                .into_iter()
+                .map(|e| (e, world.get::<fate_core::Transform>(e).map(|t| t.pos)))
+                .collect();
+            let p = world.resource::<crate::physics::Physics>();
+            let vehicles = world.get_resource::<crate::vehicle::Vehicles>();
+            driven
+                .into_iter()
+                .filter_map(|(e, t)| {
+                    vehicles
+                        .and_then(|v| v.0.iter().find(|x| x.entity == e))
+                        .filter(|x| fate_sim::PhysicsWorld::body_exists(&p.world, x.assembly.root))
+                        .map(|x| fate_sim::PhysicsWorld::body_state(&p.world, x.assembly.root).pos)
+                        .or(t)
+                })
+                .collect()
+        };
+        let views: Vec<crate::ai::ViewCone> = world
+            .get_resource::<crate::ai::PlayerViews>()
+            .map(|v| v.0.clone())
+            .unwrap_or_default();
+        let drones: Vec<Vec3> = {
+            let mut q = world.query::<&crate::ai::Drone>();
+            q.iter(world).map(|d| d.pos).collect()
+        };
+        let total: u32 = queue.iter().map(|(_, n)| n).sum();
+        let room = crate::ai::spawn::room(&rules, &drones, &players);
+        let count = total.min(room);
         let start = (req.seed % 3600) as f32 / 3600.0 * std::f32::consts::TAU;
         let mut out = Vec::new();
         let mut k = 0u32;
-        for (id, n) in &req.enemies {
+        for (id, n) in queue.iter_mut() {
             let Some(kind) = kinds.iter().position(|x| x == id) else {
+                *n = 0;
                 continue;
             };
-            for _ in 0..*n {
-                let a = start + k as f32 / total.max(1) as f32 * std::f32::consts::TAU;
-                let pos = req.centre
-                    + Vec3::new(a.cos(), 1.0, a.sin()) * Vec3::new(req.radius_m, 1.0, req.radius_m);
+            while *n > 0 && k < count {
+                let a = start + k as f32 / count.max(1) as f32 * std::f32::consts::TAU;
+                let Some(pos) = Self::place(&rules, req.centre, req.radius_m, a, &players, &views)
+                else {
+                    break;
+                };
                 out.push(crate::ai::spawn_drone(world, kind, pos, None));
+                *n -= 1;
                 k += 1;
             }
         }
+        self.held = queue.into_iter().filter(|(_, n)| *n > 0).collect();
         out
     }
     fn clear(&mut self, _world: &mut World, _hold: &str) {
         // Drones left at the end stay and fight on; the hold just stops
-        // counting them.
+        // counting them. What it still held is dropped with it.
+        self.held.clear();
     }
 }
 

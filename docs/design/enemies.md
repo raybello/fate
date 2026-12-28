@@ -6,9 +6,10 @@ ship in Phase 2: the ground **Skitter** and the flying **Wasp**. Every
 number comes from `data/enemies/hollow.ron` and can be tuned there.
 
 ??? warning "Differences from Plane (spec 07a §11 and FATE-50), and what is next"
-    - **Parts 1 and 2 are in: the data, the AI, the spawner, the scenarios
-      and the models** (see [Models](#models)). Part 3 fills the Mission 2
-      wave hook (FATE-52) with `fate_game::ai::spawn_group`.
+    - **All three parts are in:** the data, the AI, the spawner, the
+      scenarios, the models ([Models](#models)) and the Mission 2 waves
+      ([Waves](#waves)). The waves come from FATE-52's hold and its
+      `HollowSpawner`, under the nest spawn rules.
     - **The corrupted-glow material is not in yet.** The models carry
       TRELLIS's own textures, with the sickly green eye and dome; a shared
       glow material and the audio come with the render and audio work.
@@ -185,6 +186,25 @@ runs have none. A nest draws its size, its kinds and its spawn points from
 its own random stream (`seed ^ generation`, the AI stream), so each fill of
 a nest is the same on every machine. When its last drone dies, the nest is
 cleared. It refills 20 minutes later and wakes again by the same rules.
+
+## Waves
+
+Mission waves (FATE-52's holds, `crate::waves`) spawn through the same
+rules as nests (FATE-50 part 3). `HollowSpawner` places each wave's drones
+evenly on the hold's ring, from an angle the wave's seed picks:
+
+- **Never close or on screen.** A ring point within 60 m of a player, or
+  inside a player's camera cone, moves around the ring to the nearest allowed
+  spot (up to a quarter turn each way, in 7.5° steps), then outward in 5 m
+  steps. So no drone pops in on screen, and a ring smaller than 60 m around
+  the player is pushed out; the mission data can set a larger ring. A player
+  is wherever they drive or inhabit: their vehicle, or a possessed machine.
+- **The 24-drone cap.** A wave spawns at most the room left under the cap
+  near the players. The rest are held and join the next wave of the hold;
+  what is still held when the hold ends is dropped.
+- **Deterministic.** The ring angles come from `libm` (`cosf`, `sinf`), not
+  the platform's maths library, so every platform places the same drones on
+  the same bits.
 
 ## Drops
 

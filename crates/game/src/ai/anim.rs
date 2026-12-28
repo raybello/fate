@@ -92,10 +92,10 @@ pub fn part_rotation(def: &KindDef, part: &PartDef, d: &Drone, time_s: f32) -> Q
             // Still when it stands, full steps from 30 % of top speed.
             let speed = Vec3::new(d.vel.x, 0.0, d.vel.z).length();
             let k = (speed / (0.3 * def.speed_mps)).clamp(0.0, 1.0);
-            let swing = Quat::from_rotation_y(swing_deg.to_radians() * phase.sin() * k);
+            let swing = Quat::from_rotation_y(swing_deg.to_radians() * libm::sinf(phase) * k);
             let lift = Quat::from_axis_angle(
                 v3(*lift_axis).normalize_or_zero(),
-                lift_deg.to_radians() * phase.cos().max(0.0) * k,
+                lift_deg.to_radians() * libm::cosf(phase).max(0.0) * k,
             );
             swing * lift
         }
@@ -207,7 +207,7 @@ mod tests {
         let across = Vec3::Y.cross(v3(axis).normalize());
         let d = drone(w, across * def.speed_mps, 0.0);
         let q = part_rotation(def, arm, &d, 0.0);
-        let angle = 2.0 * q.w.clamp(-1.0, 1.0).acos();
+        let angle = 2.0 * libm::acosf(q.w.clamp(-1.0, 1.0));
         assert!(
             (angle.to_degrees() - 25.0).abs() < 0.5,
             "{}",

@@ -64,8 +64,8 @@ fn the_crane_swings_lifts_carries_and_drops() {
         sxz += d.x * d.z;
         szz += d.z * d.z;
     }
-    let ang = 0.5 * (2.0 * sxz).atan2(sxx - szz);
-    let axis = fate_core::Vec3::new(ang.cos(), 0.0, ang.sin());
+    let ang = 0.5 * libm::atan2f(2.0 * sxz, sxx - szz);
+    let axis = fate_core::Vec3::new(libm::cosf(ang), 0.0, libm::sinf(ang));
     let off: Vec<f32> = pts.iter().map(|q| q.dot(axis)).collect();
     let mean = off.iter().sum::<f32>() / off.len() as f32;
     let crossings: Vec<usize> = off

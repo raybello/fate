@@ -51,7 +51,7 @@ fn locked_rear_wheels_in_a_turn_spin_the_pickup() {
         {
             let st = state(&app);
             let heading = st.rot * Vec3::NEG_Z;
-            let yaw = heading.x.atan2(-heading.z);
+            let yaw = libm::atan2f(heading.x, -heading.z);
             let y0 = *yaw0.get_or_insert(yaw);
             yaw_max = yaw_max.max((yaw - y0).abs());
             let v = Vec3::new(st.lin_vel.x, 0.0, st.lin_vel.z);

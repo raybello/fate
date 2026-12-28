@@ -681,7 +681,7 @@ mod tests {
             } else {
                 (-right, -left)
             };
-            let lhs = 1.0 / outer.tan() - 1.0 / inner.tan();
+            let lhs = 1.0 / libm::tanf(outer) - 1.0 / libm::tanf(inner);
             assert!((lhs - t / l).abs() < 1e-4, "{delta}: {lhs} vs {}", t / l);
             assert!(inner > outer);
         }
