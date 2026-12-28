@@ -25,6 +25,16 @@
         // Explosion: a sphere Remove.
         explosion_radius_m: 2.0,
     ),
+    // Material hardness on the tool-strength scale, 0 to 254 (FATE-133): a
+    // Remove whose strength is below a sample's hardness leaves that sample,
+    // so a light tool scrapes soil off rock. Strength 255 (every edit before
+    // FATE-133, the debug shovel, explosions) removes everything. Materials
+    // not listed have hardness 0.
+    hardness: [
+        (Sand, 20), (SilicaSand, 20), (Mud, 25), (Grass, 35), (Dirt, 40),
+        (LithiumBrine, 40), (Asphalt, 120), (Rock, 150), (OreBauxite, 150),
+        (OreCopper, 160), (OreIron, 170), (RareEarth, 170), (Concrete, 190),
+    ],
     // Moved material: dug-out soil is thrown out around the hole as clumps
     // that settle and re-voxelise.
     clumps: (

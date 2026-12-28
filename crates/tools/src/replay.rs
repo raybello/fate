@@ -278,7 +278,7 @@ impl Replay {
             .iter()
             .filter_map(|(_, e)| match e {
                 TerrainEvent::ColliderSwap(r) => Some(*r),
-                TerrainEvent::Edit(_) => None,
+                TerrainEvent::Edit(_) | TerrainEvent::ToolEdit(..) => None,
             })
             .collect()
     }
@@ -511,6 +511,27 @@ mod tests {
         assert_eq!(back.events_at(30), vec![TerrainEvent::Edit(dig)]);
         assert!(back.events_at(29).is_empty());
         assert_eq!(back.swaps().len(), 1);
+    }
+
+    #[test]
+    fn a_tool_edit_keeps_its_strength_through_the_replay() {
+        // FATE-133: the strength rides in its own event, so the edit's own
+        // bytes, and every replay recorded before, stay as they were.
+        use fate_core::{Vec3, WorldPos};
+        use fate_world::{Edit, EditOp, Material};
+        let mut r = Recorder::new(header());
+        for t in 0..40 {
+            r.record(t, &frame(10, 0));
+        }
+        let at = |x: f32| WorldPos::new(Default::default(), Vec3::new(x, 4.0, -3.0));
+        let scrape =
+            Edit::stroke(at(0.0), at(2.0), 0.6, EditOp::Remove, Material::Air).with_strength(90);
+        r.record_events(30, vec![TerrainEvent::ToolEdit(scrape, 90)]);
+        let back = Replay::from_bytes(&r.finish().to_bytes().unwrap()).unwrap();
+        match back.events_at(30).as_slice() {
+            [TerrainEvent::ToolEdit(e, 90)] => assert_eq!(e.brush, fate_world::Brush::Stroke),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

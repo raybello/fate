@@ -694,6 +694,27 @@ pub fn render_terrain_edits(t: &fate_world::tuning::EditTuning) -> GeneratedFile
     }
 }
 
+/// Renders the material hardness table from `data/terrain_edits.ron`
+/// (FATE-133): what a tool of a given strength can remove.
+pub fn render_terrain_hardness(t: &fate_world::tuning::EditTuning) -> GeneratedFile {
+    let mut rows: Vec<(fate_world::voxel::Material, u8)> = fate_world::voxel::Material::ALL
+        .iter()
+        .filter(|m| **m != fate_world::voxel::Material::Air)
+        .map(|m| (*m, t.hardness(*m)))
+        .collect();
+    rows.sort_by_key(|(m, h)| (*h, m.id()));
+    let mut out = String::from(BANNER);
+    out.push_str("<!-- Source: data/terrain_edits.ron -->\n\n| Material | Hardness (0 to 254) | Removed by a tool of strength |\n| --- | --- | --- |\n");
+    for (m, h) in rows {
+        let _ = writeln!(out, "| {m:?} | {h} | {} or more |", u16::from(h) + 1);
+    }
+    out.push_str("\nStrength 255 (every edit before FATE-133, the debug shovel, explosions) removes every material.\n");
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/terrain-hardness.md"),
+        contents: out,
+    }
+}
+
 /// Renders the world generation parameter tables from `data/worldgen.ron`
 /// and the prefab table from `data/prefabs/*.ron` (FATE-28).
 pub fn render_worldgen(p: &fate_world::worldgen::WorldgenParams) -> Vec<GeneratedFile> {
@@ -927,6 +948,7 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         }
     })?;
     files.push(render_terrain_edits(&edits));
+    files.push(render_terrain_hardness(&edits));
     let rel = "data/worldgen.ron";
     let wg = fate_world::worldgen::WorldgenParams::parse(&read(root, rel)?).map_err(|message| {
         DocsGenError::Data {

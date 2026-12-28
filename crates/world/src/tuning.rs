@@ -57,7 +57,7 @@ pub struct ClumpRules {
 }
 
 /// The whole file.
-#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EditTuning {
     /// Format version (1).
@@ -68,6 +68,11 @@ pub struct EditTuning {
     pub brushes: BrushSizes,
     /// Soil clumps.
     pub clumps: ClumpRules,
+    /// Material hardness on the tool-strength scale (FATE-133): a Remove
+    /// with [`crate::Edit::strength`] below a sample's hardness leaves it.
+    /// Materials not listed have hardness 0.
+    #[serde(default)]
+    pub hardness: Vec<(crate::voxel::Material, u8)>,
 }
 
 /// The data file, compiled in.
@@ -86,7 +91,21 @@ impl EditTuning {
         if t.clumps.max_count == 0 || t.clumps.volume_per_clump_m3 <= 0.0 {
             return Err("clumps need a positive count and volume".into());
         }
+        if t.hardness
+            .iter()
+            .any(|(_, h)| *h == crate::edit::FULL_STRENGTH)
+        {
+            return Err("a hardness of 255 would resist even a full-strength edit".into());
+        }
         Ok(t)
+    }
+
+    /// The hardness of `m` (0 when not listed).
+    pub fn hardness(&self, m: crate::voxel::Material) -> u8 {
+        self.hardness
+            .iter()
+            .find(|(k, _)| *k == m)
+            .map_or(0, |(_, h)| *h)
     }
 
     /// The compiled-in tuning.
