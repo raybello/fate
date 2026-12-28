@@ -1352,6 +1352,21 @@ impl Demo {
             h.heading = f.x.atan2(-f.z);
         }
         h.speed_kmh = self.forward_speed() * 3.6;
+        // The alien's ability bar (FATE-51): cooldowns, dash charges and the
+        // Super meter, from the player's alien and the vehicle's cell.
+        if let Some(alien) = self
+            .app
+            .world
+            .get_resource::<fate_game::ability_systems::Aliens>()
+            .and_then(|a| a.0.get(&0))
+        {
+            let cell = self.vehicle().and_then(fate_game::ability_systems::cell_of);
+            let tick = self.app.world.resource::<fate_core::Tick>().0 as u64;
+            let (pulse, surge, meter) = fate_game::ability_systems::hud_charges(alien, cell, tick);
+            h.abilities[0].charge = pulse;
+            h.abilities[1].charge = surge;
+            h.super_charge = meter;
+        }
         // Only the mounts this vehicle has, labelled as in its file, each
         // with its weapon's live state (FATE-49) when one is fitted.
         let v = self.vehicle_index();

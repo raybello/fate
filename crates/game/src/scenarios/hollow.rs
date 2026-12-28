@@ -268,6 +268,9 @@ impl Scenario for HollowTest {
             crate::weapons::install(app);
         }
         ai::install(app);
+        // The alien's abilities, so the combat scenes are playable with them
+        // (FATE-51); nothing casts unless a button is pressed.
+        crate::ability_systems::install(app);
         let _ = fixed_box(
             app,
             Vec3::new(400.0, 0.5, 1400.0),

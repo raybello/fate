@@ -63,6 +63,16 @@ pub enum VfxKind {
     MuzzleFlash,
     /// A tracer round (FATE-49) leaving the muzzle along `normal`.
     Tracer,
+    /// The EMP burst (FATE-51, Conduit's Pulse) at `pos`.
+    EmpBurst,
+    /// The Magnetic dash (FATE-51, Conduit's Surge) on `attach`; `normal`
+    /// is the dash direction.
+    Dash,
+    /// One Storm Host strike (FATE-51) on the enemy at `pos`; `intensity` is
+    /// the damage over a full strike's (a chain strike is weaker).
+    StormStrike,
+    /// Storm Host active around `attach` (looping until a `Stop`).
+    StormHostAura,
 }
 
 impl VfxKind {
@@ -79,6 +89,7 @@ impl VfxKind {
                 | Self::SparkWake
                 | Self::GroundFog
                 | Self::CrystalSeed
+                | Self::StormHostAura
         )
     }
 }
