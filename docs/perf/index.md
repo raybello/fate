@@ -11,8 +11,8 @@ The work goes in rounds, each profiled before and after:
 | --- | --- | --- |
 | 0 | The baseline: every spike source and its cost | [Round 0](round-0.md) |
 | 1 | The sim's chunk loads, model decoding on jobs and budgeted uploads, pipeline prewarm on jobs, `JobPool::scope_map` | [Round 1](round-1.md) |
-| 2a | `bench.fleet30`'s CI run over its full 1,800 ticks (the contact phase the 600-tick run missed); budget 34 ms on the reference runner, passing today's code | this PR |
-| 2b | Rapier: per-group substeps in multibody scenes, so an impact boost costs only the boosted vehicle; must bring the fleet budget to 16.7 ms | next |
+| 2a | `bench.fleet30`'s CI run over its full 1,800 ticks (the contact phase the 600-tick run missed) | [Round 2](round-2.md) |
+| 2b | Vendored rapier3d with per-group substeps in multibody scenes: an impact boost costs only the boosted vehicle; the fleet budget is 16.7 ms | [Round 2](round-2.md) |
 
 ## The profiler
 
