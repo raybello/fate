@@ -551,6 +551,20 @@ const SAVE_EVERY_S: f64 = 1.0;
 #[derive(Resource, Default)]
 pub struct LiveInput(pub InputFrame);
 
+/// Hands the renderer each ported effect's geometry as it arrives
+/// (FATE-132: `assets/vfx/<id>.vfxgeo` streams like the vehicle models; on
+/// native the renderer reads it from disk itself).
+fn stream_vfx_geometry() {
+    for id in fate_render::vfx::geometry_missing() {
+        let Some(src) = fate_render::vfx::ported(id) else {
+            continue;
+        };
+        if let assets::Fetch::Ready(bytes) = assets::file(&src.geometry_path()) {
+            fate_render::vfx::provide_geometry(id, bytes.to_vec());
+        }
+    }
+}
+
 /// Milliseconds on a monotonic clock, for the start-up timeline (FATE-124):
 /// `performance.now()` in a browser, time since first use natively.
 pub fn clock_ms() -> f64 {
@@ -2602,6 +2616,7 @@ impl Demo {
         if let Some(s) = &self.showcase {
             s.draw(&mut f);
         }
+        stream_vfx_geometry();
         if let Some(v) = &self.vfx_view {
             v.draw(&mut f);
             r.queue_vfx(&mut f, &v.manager);
@@ -2612,10 +2627,7 @@ impl Demo {
             // at a time (FATE-37 playtest: the first meteor-strike took
             // 1.08 s of one frame on the web).
             self.vfx_warm = match self.vfx_warm {
-                VfxWarm::FirstFrame => {
-                    self.vfx.preload_events();
-                    VfxWarm::Warming
-                }
+                VfxWarm::FirstFrame => VfxWarm::Warming,
                 VfxWarm::Warming => {
                     // The meteor-strike's baked textures stream in like the
                     // vehicle models; hand each over once it is here.
@@ -2634,10 +2646,16 @@ impl Demo {
                     }
                     let budget = f64::from(fate_render::GraphicsTable::builtin().vfx_prewarm_ms);
                     let t0 = clock_ms();
+                    // The event table's effects load (parse) one a frame as
+                    // their geometry arrives (FATE-132: it streams too).
+                    let loaded = self.vfx.preload_events();
                     // Pipelines too only in the browser, where they compile off
                     // the main thread.
-                    let done =
-                        r.prewarm_vfx(&self.vfx, clock_ms, budget, cfg!(target_arch = "wasm32"));
+                    // The parse counts against the same budget.
+                    let left = (budget - (clock_ms() - t0)).max(0.0);
+                    let warm =
+                        r.prewarm_vfx(&self.vfx, clock_ms, left, cfg!(target_arch = "wasm32"));
+                    let done = loaded && warm;
                     self.vfx_warm_max_ms = self.vfx_warm_max_ms.max(clock_ms() - t0);
                     if done {
                         self.vfx_warm_done_ms = Some(clock_ms());

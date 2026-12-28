@@ -121,7 +121,7 @@ every push to `main`.
 | Stand-in until FATE-13 | `[sim] smoke_pickup1_p99_ms` | 2.0 ms (proposal) | yes | the same, on `smoke.pickup1` |
 | Cargo overhead (FATE-32) | `[sim] cargo_overhead_pct` | 10% | yes | `cargo run --release -p fate-game --example cargo_bench`: p50 step time of `test.cargo.offroad` with its 10 crates over the same drive with an empty bed |
 | Projectiles (FATE-49) | `[sim] projectiles500_p99_ms` | 0.3 ms | yes | `cargo run --release -p fate-game --example projectile_bench`: the projectile step alone with 500 rounds in flight over 20 parked pickups, p99 over 600 ticks, median of five runs, scaled to the reference runner |
-| Browser download | `[web] wasm_gz_mb` | 9 MB (spec ceiling 20 MB) | yes | `gzip -9` of the wasm-bindgen output |
+| Browser download | `[web] wasm_gz_mb` | 7.5 MB (spec ceiling 20 MB) | yes | `gzip -9` of the served wasm-bindgen output (no name section) |
 | Runner memory | `[mem] runner_rss_mb` | 1024 MB | yes | peak RSS (`VmHWM`) of `fate-sim-run` |
 | Docs build | `[docs] build_s` | 60 s | yes | wall time of `mkdocs build --strict` |
 
@@ -346,6 +346,30 @@ CI run 51931481361 (linux-x86_64):
 | runner peak RSS | 6.184 MB | 1024.0 MB | 0.6% |
 | mkdocs build --strict | 0.85 s | 60.0 s | 1.42% |
 <!-- perf-chart:end -->
+
+### Reading a web panic
+
+The served wasm has no function-name section (FATE-132: it was 0.43 MB of
+the 7.69 MB gzip download), so a browser panic stack shows frame numbers:
+
+```text
+at fate_client_web_bg.wasm.wasm-function[1234]:0x5f3a1
+```
+
+`scripts/wasm-bindgen.sh` writes the named copy,
+`fate_client_web_bg.names.wasm`, beside the served one. It has the same
+function indices (only the `name` custom section differs). CI keeps it in the
+`fate-client-web` artefact (7 days) and the docs deploy uploads it as
+`fate-client-web-names-<sha>` (90 days) for the hosted build. Find the commit
+in the playtest report, download that artefact, then:
+
+```sh
+scripts/wasm-symbolicate.py fate_client_web_bg.names.wasm < stack.txt
+```
+
+Each `wasm-function[N]` becomes `<rust path> (wasm-function[N])`. A local
+`scripts/web-build.sh` keeps the copy in `dist/web` unless wasm-opt ran
+(wasm-opt renumbers functions, so the script deletes it).
 
 ### Raising a budget
 

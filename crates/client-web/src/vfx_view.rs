@@ -12,6 +12,9 @@ pub struct VfxView {
     /// The effect manager.
     pub manager: VfxManager,
     handle: Option<VfxHandle>,
+    /// Whether the first cycle is still waiting for the effect's geometry
+    /// (web: it streams in, FATE-132).
+    waiting: bool,
     /// Seconds since the current cycle began.
     pub cycle_t: f32,
     /// Seconds a looping effect runs before `stop`.
@@ -34,7 +37,8 @@ impl VfxView {
         } else {
             id
         };
-        let handle = Self::spawn_shown(&mut manager, shown)?;
+        fate_render::vfx::ported(&preset(shown)?.source.id)?;
+        let handle = Self::spawn_shown(&mut manager, shown);
         let ground = (
             r.upload_mesh(&MeshData::cuboid(Vec3::new(40.0, 0.05, 40.0))),
             r.upload_material(&MaterialDesc {
@@ -63,7 +67,8 @@ impl VfxView {
         Some((
             Self {
                 manager,
-                handle: Some(handle),
+                waiting: handle.is_none(),
+                handle,
                 cycle_t: 0.0,
                 loop_for: 2.5,
                 ground,
@@ -100,6 +105,14 @@ impl VfxView {
     /// Advances by `dt`: stops looping effects after `loop_for`, and starts a
     /// new cycle once the effect finishes.
     pub fn update(&mut self, dt: f32) {
+        if self.waiting {
+            self.handle = Self::spawn_shown(&mut self.manager, &self.shown);
+            self.waiting = self.handle.is_none();
+            if self.waiting {
+                return;
+            }
+            self.cycle_t = 0.0;
+        }
         let before = self.cycle_t;
         self.cycle_t += dt;
         self.manager.update(dt);
@@ -137,6 +150,7 @@ impl VfxView {
     pub fn clear(&mut self) {
         self.manager = VfxManager::new();
         self.handle = None;
+        self.waiting = false;
     }
 
     /// Queues the ground.

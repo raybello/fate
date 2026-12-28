@@ -17,7 +17,8 @@
       the GLSL as GLSL 4.50 and translates it to WGSL with naga. The shaders
       are the library's own maths, with its MIT and Three.js notices.
       Geometry the library builds in JavaScript is exported into
-      `assets/vfx/<id>.vfxgeo`. The library's lifecycle code is ported to Rust
+      `assets/vfx/<id>.vfxgeo`, which streams like the vehicle models
+      (FATE-132, [clients, Wasm diet](clients.md#wasm-diet-fate-132)). The library's lifecycle code is ported to Rust
       by hand ([`LegacyEffect`](#lifecycle)), as are meteor-strike's
       choreography and textures and impact-frame's sequence.
     - **No CPU particle fallback is needed.** The library computes every
@@ -69,7 +70,7 @@ flowchart LR
     cmds --> pass["scene pass (HDR, MSAA)<br/>after particles,<br/>library blend modes"]
   end
   wgsl --> pass
-  geo --> pass
+  geo -->|"streamed (FATE-132):<br/>fetch on the web,<br/>read from assets/ natively"| mgr
 ```
 
 Each draw is one pipeline: the library's blend mode (normal, additive or

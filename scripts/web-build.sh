@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the browser client into dist/web (FATE-17):
 #   1. cargo build -p fate-client-web for wasm32 (wasm-release profile);
-#   2. wasm-bindgen --target web, with the CLI version Cargo.lock pins;
+#   2. wasm-bindgen --target web, with the CLI version Cargo.lock pins, through
+#      scripts/wasm-bindgen.sh (no name section; the named copy alongside);
 #   3. wasm-opt -Oz when it is installed (optional);
 #   4. copies crates/client-web/web/index.html.
 #
@@ -31,13 +32,15 @@ fi
 
 cargo build -p fate-client-web --target wasm32-unknown-unknown --profile "$profile"
 mkdir -p "$out"
-"$wb" --target web --no-typescript --out-dir "$out" \
-  "target/wasm32-unknown-unknown/$profile/fate_client_web.wasm"
+WASM_BINDGEN="$wb" scripts/wasm-bindgen.sh \
+  "target/wasm32-unknown-unknown/$profile/fate_client_web.wasm" "$out"
 
 wasm="$out/fate_client_web_bg.wasm"
 if command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -Oz --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int \
     --enable-sign-ext --enable-mutable-globals "$wasm" -o "$wasm.opt" && mv "$wasm.opt" "$wasm"
+  # wasm-opt renumbers functions, so the named copy no longer matches.
+  rm -f "$out/fate_client_web_bg.names.wasm"
 else
   echo "note: wasm-opt not found; skipping (optional)"
 fi

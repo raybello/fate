@@ -634,8 +634,9 @@ mod tests {
     fn repo_budgets_parse_with_the_spec_values() {
         let b = Budgets::parse(BUDGETS).unwrap();
         assert_eq!(b.get("sim", "bench_vehicles30_p99_ms"), Some(8.0));
-        // Below the spec's 20 MB ceiling, to catch regressions early (9 since FATE-50).
-        assert_eq!(b.get("web", "wasm_gz_mb"), Some(9.0));
+        // Below the spec's 20 MB ceiling, to catch regressions early (7.5
+        // since FATE-132, the wasm diet).
+        assert_eq!(b.get("web", "wasm_gz_mb"), Some(7.5));
         assert_eq!(b.get("sim", "projectiles500_p99_ms"), Some(0.3));
         assert_eq!(b.get("mem", "runner_rss_mb"), Some(1024.0));
         assert_eq!(b.get("docs", "build_s"), Some(60.0));
