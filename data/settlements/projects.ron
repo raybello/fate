@@ -1,0 +1,17 @@
+// Settlement projects (FATE-52, spec 07a §13): what the camp builds from
+// contributed materials, and the utilities each completion unlocks. The
+// store (fate-meta) owns the progress; the sim contributes through the
+// bridge (FATE-136). Needs are in units of data/materials_items.ron (the
+// loader converts them to grams). Every number is tunable.
+(
+    version: 1,
+    projects: [
+        // Mission 2 "Running Water": the pumps and the channel feed the camp.
+        (
+            key: "project.water_works",
+            settlement: "camp",
+            needs_units: [("mat.scrap_steel", 200), ("mat.copper_wire", 80), ("mat.polymer", 40)],
+            unlocks: [Water, Smelter],
+        ),
+    ],
+)

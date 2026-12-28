@@ -57,6 +57,10 @@ pub struct MissionSave {
     pub loadout: Vec<(String, String)>,
     /// Finished.
     pub complete: bool,
+    /// The mission's settlement-project calls (FATE-52), resent unchanged
+    /// on resume. Files without it have none.
+    #[serde(default)]
+    pub project: crate::project::ProjectCalls,
 }
 
 impl SaveFile {

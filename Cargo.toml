@@ -66,7 +66,8 @@ gilrs = "0.11"
 
 # Serialisation
 serde = { version = "1", features = ["derive"] }
-ron = "0.12"
+# integer128: saves carry store request ids (u128), FATE-52.
+ron = { version = "0.12", features = ["integer128"] }
 # Native audio output on macOS and Windows (FATE-39). Linux stays silent:
 # cpal needs the ALSA headers there.
 cpal = "0.18"
