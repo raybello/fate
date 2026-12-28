@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan) --url <server> --db <database> --token <token>";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan) --url <server> --db <database> --token <token>";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -47,6 +47,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("cutscene-preview") => return cutscene_preview(it.collect()),
         Some("mission-capture") => return mission_capture(it.collect()),
         Some("icon-import") => return icon_import(it.collect()),
+        Some("visual-check") => return visual_check(it.collect()),
         Some("balance") => return balance(it.collect()),
         Some("admin") => return admin(it.collect()),
         Some("--version") => {
@@ -432,6 +433,49 @@ fn gzip_len(bytes: &[u8]) -> Result<usize> {
 /// renderer), then stamps the capture with its source hash.
 /// `icon-import [--src <dir>]`: imports the image worker's icons (default
 /// source: the shared art folder next to the repository's checkout).
+/// `visual-check`: compares `--visual-smoke` frames with `tests/visual/`
+/// (FATE-37 follow-up) and fails on a wrong picture.
+fn visual_check(args: Vec<String>) -> Result<ExitCode> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut frames: Option<PathBuf> = None;
+    let mut refs = root.join("tests/visual");
+    let mut diffs = PathBuf::from("visual-diffs");
+    let mut it = args.into_iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--refs" => refs = it.next().context("--refs needs a folder")?.into(),
+            "--diffs" => diffs = it.next().context("--diffs needs a folder")?.into(),
+            other if frames.is_none() && !other.starts_with("--") => frames = Some(other.into()),
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    let frames = frames.context("visual-check needs the frames folder")?;
+    let out = fate_tools::visual::check(&frames, &refs, &diffs).map_err(anyhow::Error::msg)?;
+    let mut ok = true;
+    for o in &out {
+        match &o.result {
+            Ok(c) => println!(
+                "{} {}: {} of {} cells changed ({:.2} %, limit {:.2} %), worst {:.3}",
+                if c.passes() { "pass" } else { "FAIL" },
+                o.name,
+                c.changed,
+                c.cells,
+                100.0 * c.changed_fraction(),
+                100.0 * fate_tools::visual::MAX_CHANGED,
+                c.worst
+            ),
+            Err(e) => println!("FAIL {}: {e}", o.name),
+        }
+        ok &= o.passes();
+    }
+    println!("diff images in {}", diffs.display());
+    Ok(if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
 fn icon_import(args: Vec<String>) -> Result<ExitCode> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut src = PathBuf::from(std::env::var("HOME").unwrap_or_default())

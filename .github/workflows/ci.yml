@@ -259,6 +259,42 @@ jobs:
       - name: Mission 1 autoplay (release)
         run: cargo test --release -p fate-game --test m1_autoplay
 
+  visual:
+    # FATE-37 follow-up: the sim tests and goldens stayed green while every
+    # aligned wheel drew a whole vehicle, because nothing looked at a frame.
+    # One headless frame of each key scene, on Mesa's software Vulkan
+    # (lavapipe), compared with tests/visual/ by `fate-tools visual-check`
+    # (perceptual: changed cells, not exact pixels). docs/guides/ci.md,
+    # "Visual check", covers updating the references.
+    name: visual
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: native
+      - name: System libraries (lavapipe for a GPU, libudev for gilrs)
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libudev-dev
+      - name: Build the client and fate-tools (release)
+        # Two builds: `--bin` would apply to both packages.
+        run: |
+          cargo build --release -p fate-client-native
+          cargo build --release -p fate-tools --bin fate-tools
+      - name: Render the key scenes
+        env:
+          WGPU_BACKEND: vulkan
+        run: target/release/fate-client-native --visual-smoke visual-frames
+      - name: Compare with tests/visual
+        run: target/release/fate-tools visual-check visual-frames --diffs visual-diffs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: visual
+          path: |
+            visual-frames
+            visual-diffs
+          retention-days: 14
+
   perf:
     name: perf
     needs: wasm
