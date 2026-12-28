@@ -17,6 +17,19 @@
             attack: Melee(damage: 15.0, interval_s: 1.5, reach_m: 3.2),
             flee_below_hp_frac: None,
             loot: "enemy.hollow_drone",
+            // The model (FATE-50 part 2): six legs walking in two tripods,
+            // l1, r2, l3 against r1, l2, r3. Each leg swings about its hip's
+            // vertical axis and lifts about the axis along the body's side;
+            // axes are glTF model space, pivots are the nodes' origins.
+            model: Some("assets/enemies/hollow_skitter/hollow_skitter.glb"),
+            parts: [
+                (node: "leg_l1", motion: Gait(swing_deg: 20.0, lift_axis: (-0.725, 0.0, 0.6887), lift_deg: 15.0, stride_m: 2.4, group: 0)),
+                (node: "leg_l2", motion: Gait(swing_deg: 20.0, lift_axis: (0.0517, 0.0, 0.9987), lift_deg: 15.0, stride_m: 2.4, group: 1)),
+                (node: "leg_l3", motion: Gait(swing_deg: 20.0, lift_axis: (0.9373, 0.0, 0.3485), lift_deg: 15.0, stride_m: 2.4, group: 0)),
+                (node: "leg_r1", motion: Gait(swing_deg: 20.0, lift_axis: (-0.7377, 0.0, -0.6752), lift_deg: 15.0, stride_m: 2.4, group: 1)),
+                (node: "leg_r2", motion: Gait(swing_deg: 20.0, lift_axis: (0.1738, 0.0, -0.9848), lift_deg: 15.0, stride_m: 2.4, group: 0)),
+                (node: "leg_r3", motion: Gait(swing_deg: 20.0, lift_axis: (0.8821, 0.0, -0.4711), lift_deg: 15.0, stride_m: 2.4, group: 1)),
+            ],
         ),
         (
             id: "hollow.wasp",
@@ -31,6 +44,20 @@
             attack: Beam(damage: 6.0, rate_hz: 5.0, range_m: 40.0),
             flee_below_hp_frac: Some(0.2),
             loot: "enemy.hollow_drone",
+            // Four arms, each with a ducted rotor. An arm banks about its own
+            // length (up to 25 degrees) to lean its duct into the flight
+            // direction; its rotor spins inside the duct.
+            model: Some("assets/enemies/hollow_wasp/hollow_wasp.glb"),
+            parts: [
+                (node: "arm_fl", motion: Bank(axis: (-0.7127, 0.0, -0.7014), max_deg: 25.0)),
+                (node: "arm_fr", motion: Bank(axis: (0.7176, 0.0, -0.6965), max_deg: 25.0)),
+                (node: "arm_rl", motion: Bank(axis: (-0.7368, 0.0, 0.6761), max_deg: 25.0)),
+                (node: "arm_rr", motion: Bank(axis: (0.7463, 0.0, 0.6656), max_deg: 25.0)),
+                (node: "rotor_fl", parent: Some("arm_fl"), motion: Spin(rpm: 2400.0)),
+                (node: "rotor_fr", parent: Some("arm_fr"), motion: Spin(rpm: 2400.0)),
+                (node: "rotor_rl", parent: Some("arm_rl"), motion: Spin(rpm: 2400.0)),
+                (node: "rotor_rr", parent: Some("arm_rr"), motion: Spin(rpm: 2400.0)),
+            ],
         ),
     ],
     senses: (
@@ -86,5 +113,6 @@
         rebuild_s: 0.25,
     ),
     // Wasps steer by velocity obstacles: this many headings, this horizon.
-    avoid: (samples: 16, horizon_s: 1.5, separation_m: 2.0),
+    // Skitters crowding inside the gap push apart at up to `push_mps`.
+    avoid: (samples: 16, horizon_s: 1.5, separation_m: 2.0, push_mps: 6.0),
 )

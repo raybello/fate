@@ -90,6 +90,15 @@ fn weapon_slot(
 #[derive(Component)]
 struct StructureDrawn;
 
+/// On a Hollow drone whose glb replaced its ball (FATE-50 part 2): each
+/// node's rest pose and its draws, posed every frame by
+/// [`fate_game::ai::anim::node_poses`].
+#[derive(Component)]
+struct DroneDrawn {
+    nodes: Vec<(String, Mat4)>,
+    draws: Vec<(usize, MeshId, MaterialId)>,
+}
+
 /// Where the VFX prewarm is (FATE-37).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum VfxWarm {
@@ -836,6 +845,8 @@ impl Demo {
 
         let chase_scene = id.starts_with("smoke.pickup")
             || id.starts_with("test.pickup")
+            || id.starts_with("test.hollow")
+            || id == "bench.hollow24"
             || id.starts_with("test.cargo")
             || id.starts_with("fleet.")
             || id == "test.dig.drive"
@@ -1784,6 +1795,68 @@ impl Demo {
         }
     }
 
+    /// Draws each Hollow drone (FATE-50 part 2) with its kind's glb in
+    /// place of its ball, once the glb is here (it streams in on the web),
+    /// and poses its moving parts every frame: rotors spin, Wasp arms bank
+    /// into the flight direction, Skitter legs walk with the ground covered.
+    fn draw_drones(&mut self, r: &mut Renderer) {
+        use fate_game::ai::{Drone, HollowFile, anim};
+        let Some(rules) = self.app.world.get_resource::<HollowFile>().cloned() else {
+            return;
+        };
+        let todo: Vec<(Entity, usize)> = {
+            let mut q = self
+                .app
+                .world
+                .query_filtered::<(Entity, &Drone), Without<DroneDrawn>>();
+            q.iter(&self.app.world).map(|(e, d)| (e, d.kind)).collect()
+        };
+        for (e, kind) in todo {
+            let Some(path) = rules.kinds.get(kind).and_then(|k| k.model.clone()) else {
+                continue;
+            };
+            if !self.structure_models.contains_key(&path) {
+                let Some(loaded) = showcase::UploadedModel::load(r, &path) else {
+                    continue;
+                };
+                self.structure_models.insert(path.clone(), loaded);
+            }
+            let model = &self.structure_models[&path];
+            let mut nodes = Vec::new();
+            let mut draws = Vec::new();
+            for (name, node) in &model.model.nodes {
+                if name.starts_with("COL_") || name.starts_with("ANCHOR_") {
+                    continue;
+                }
+                let Some(d) = model.draws.get(name) else {
+                    continue;
+                };
+                for (mesh, mat) in d {
+                    draws.push((nodes.len(), *mesh, *mat));
+                }
+                nodes.push((name.clone(), node.world));
+            }
+            self.app
+                .world
+                .entity_mut(e)
+                .insert(DroneDrawn { nodes, draws });
+        }
+        let time_s =
+            self.app.world.resource::<fate_core::Tick>().0 as f32 / fate_core::TICK_HZ as f32;
+        let mut q = self.app.world.query::<(&Drone, &DroneDrawn, &mut Visual)>();
+        for (d, drawn, mut vis) in q.iter_mut(&mut self.app.world) {
+            let Some(def) = rules.kinds.get(d.kind) else {
+                continue;
+            };
+            let poses = anim::node_poses(def, d, time_s, &drawn.nodes);
+            vis.0 = drawn
+                .draws
+                .iter()
+                .map(|(i, mesh, mat)| (*mesh, *mat, poses[*i].1))
+                .collect();
+        }
+    }
+
     /// Whether the player's vehicle is on a garage pad (FATE-98): the
     /// roster opens from here.
     pub fn at_garage_pad(&mut self) -> bool {
@@ -2230,6 +2303,7 @@ impl Demo {
         }
         self.autosave(dt);
         self.draw_structures(r);
+        self.draw_drones(r);
         self.follow_host();
         self.cinema = self.update_cinema(dt as f32);
         if let Some(s) = self.showcase.as_mut() {

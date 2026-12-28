@@ -7,6 +7,7 @@
 #   FATE-49: assets/weapons);
 # - every prefab model (`model: Some(("assets/props/...", node))`) in
 #   data/prefabs (FATE-52: the camp's props);
+# - every enemy model in data/enemies (FATE-50: the Hollow drones);
 # - every UI image marked `stream: true` in data/icons.ron (the title
 #   backdrop);
 # - the meteor-strike's baked textures, assets/vfx/meteor-*.png (FATE-37:
@@ -20,8 +21,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 out=${1:?usage: copy-streamed-assets.sh <out-dir>}
-models=$(grep -ohE '"assets/(vehicles|props|weapons)/[^"]*\.glb' data/parts/*.ron data/vehicles/*.ron data/props/*.ron \
-  data/structures/*.ron data/prefabs/*.ron | tr -d '"' | sort -u)
+models=$(grep -ohE '"assets/(vehicles|props|weapons|enemies)/[^"]*\.glb' data/parts/*.ron data/vehicles/*.ron data/props/*.ron \
+  data/structures/*.ron data/prefabs/*.ron data/enemies/*.ron | tr -d '"' | sort -u)
 [ -n "$models" ] || { echo "no vehicle models referenced" >&2; exit 1; }
 ui=$(grep 'stream: true' data/icons.ron | sed -n 's/.*id: *"\([^"]*\)".*/assets\/ui\/\1.png/p')
 vfx=$(ls assets/vfx/meteor-*.png)

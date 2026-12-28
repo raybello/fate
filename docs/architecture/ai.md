@@ -9,6 +9,7 @@ are in [Enemies](../design/enemies.md). This page covers how the code works.
 | `ai::nav` | `NavGrid` (tiles of ground cells) and `FlowField` (Dijkstra distances) |
 | `ai::steer` | Seek, the intercept (`lead`), the acceleration limit and Wasp velocity obstacles |
 | `ai::spawn` | The spawn rules, as pure functions: `plan_nest`, `point_allowed`, `room`, `refilled`, `roll_nest` |
+| `ai::anim` | How the models' moving parts move (rotor spin, arm bank, leg gait), for the clients: `part_rotation`, `facing`, `node_poses` |
 
 ## One tick
 
@@ -91,6 +92,28 @@ is rebuilt when its target changes cell, at most every `rebuild_s`.
   that already overlap count as hitting now unless the candidate moves them
   apart, so a stack of Wasps spreads out.
 
+## Drawing the models
+
+Each kind names its glb and its moving parts in `hollow.ron` (FATE-50 part
+2). The client (`Demo::draw_drones`) swaps a drone's debug ball for the glb's
+nodes once the file is loaded (it streams on the web), then every frame sets
+each node's pose from `ai::anim::node_poses`:
+
+$$
+P(n) = P(\text{parent}) \cdot R(\text{parent})^{-1} \cdot R(n) \cdot Q(n),
+$$
+
+where $R$ is a node's rest pose from the glb, $Q$ its turn about its own
+origin (the hinge), and the drawn heading turns the whole model. The heading
+(`Drone::facing`) and the ground covered (`Drone::gait_m`) live on the
+component and turn and advance with the velocity; the kinematic body itself
+never turns, so the physics state hash and the golden replays do not see
+any of it. Only the clients call `ai::anim`, so it may use `sin` and `cos`.
+
+Skitters also push apart where they crowd (`steer::separate`): each other
+drone within the two radii plus `separation_m` adds a push away from it of up
+to `push_mps`, so a pack spreads around its target.
+
 ## Determinism
 
 Drones update in spawn-id order. All their randomness comes from
@@ -118,7 +141,7 @@ perf-check --hollow-json` checks it against `perf-budgets.toml`.
 
 | Metric | Budget | Measured (Apple M-series, release) |
 | --- | --- | --- |
-| `sim.hollow24_tick_ms`: the mean step-time cost of 24 drones chasing a pickup (`bench.hollow24`, against the same drive with the drones removed) | 0.5 ms | 0.12 ms |
+| `sim.hollow24_tick_ms`: the mean step-time cost of 24 drones chasing a pickup (`bench.hollow24`, against the same drive with the drones removed) | 0.5 ms | 0.15 ms |
 | `sim.nav_tile_ms`: one nav tile (a terrain chunk) built, median | 2 ms | 0.015 ms |
 
 The bench turns rams off, so all 24 drones stay alive and chasing for the
