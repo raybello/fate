@@ -146,6 +146,23 @@ impl ChunkMeshes {
                 Self::free(r, &old);
             }
         }
+        // Headless captures (`WAIT_FOR_MODELS`) mesh and upload everything
+        // pending before the frame, as `prime` does at start: a captured frame
+        // must not depend on how fast the machine meshes or uploads. On CI's
+        // software Vulkan, chunks a residency refresh loaded a few ticks
+        // earlier were still meshing at the visual check's capture tick.
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::demo::showcase::WAIT_FOR_MODELS.load(std::sync::atomic::Ordering::Relaxed) {
+            for res in self.ready.drain(..).collect::<Vec<_>>() {
+                if world.is_loaded(res.coord) {
+                    self.upload(r, &res);
+                }
+            }
+            for res in self.queue.finish(world, focus) {
+                self.upload(r, &res);
+            }
+            return;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             {
@@ -160,19 +177,8 @@ impl ChunkMeshes {
                     self.ready.push_back(res);
                 }
             }
-            // Headless captures (models waited for, `WAIT_FOR_MODELS`) upload
-            // everything finished, as before the budget: a capture's frame must
-            // not depend on how fast its machine uploads (the visual check
-            // caught chunks still queued at tick 120 on CI's software Vulkan).
-            let budget = if crate::demo::showcase::WAIT_FOR_MODELS
-                .load(std::sync::atomic::Ordering::Relaxed)
-            {
-                f64::INFINITY
-            } else {
-                NATIVE_UPLOAD_BUDGET_MS
-            };
             let t0 = crate::demo::clock_ms();
-            while crate::demo::clock_ms() - t0 < budget {
+            while crate::demo::clock_ms() - t0 < NATIVE_UPLOAD_BUDGET_MS {
                 let Some(res) = self.ready.pop_front() else {
                     break;
                 };
