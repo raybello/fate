@@ -411,10 +411,26 @@ fn unlocked(g: &Garage, id: u64) -> Result<(), GarageError> {
 
 /// The vehicle file whose frame is part `frame`, if it can be garaged.
 pub fn vehicle_for_frame(rules: &GarageRules, frame: &str) -> Option<VehicleDef> {
-    crate::content::VEHICLES
+    vehicle_defs()
         .iter()
-        .filter_map(|(p, t)| VehicleDef::parse(t, p).ok())
         .find(|d| d.frame == frame && rules.garageable(d))
+        .cloned()
+}
+
+/// Every vehicle file, parsed once (FATE-98: the roster asks
+/// [`vehicle_for_frame`] for each inventory item every frame, and parsing
+/// the 17 files each time took 426 ms with 500 items). It cannot go stale:
+/// the files are compiled into the binary ([`crate::content::VEHICLES`] is
+/// `include_str!`), so they cannot change while the game runs, and there is
+/// no content hot-reload. One that came would have to rebuild this.
+fn vehicle_defs() -> &'static [VehicleDef] {
+    static DEFS: std::sync::OnceLock<Vec<VehicleDef>> = std::sync::OnceLock::new();
+    DEFS.get_or_init(|| {
+        crate::content::VEHICLES
+            .iter()
+            .filter_map(|(p, t)| VehicleDef::parse(t, p).ok())
+            .collect()
+    })
 }
 
 /// Applies `op` to the garage and the inventory. Checks everything first:

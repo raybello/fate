@@ -434,6 +434,8 @@ const TURNTABLE_RAD_S: f32 = 0.3;
 pub struct Demo {
     /// The ECS app stepping the scenario.
     pub app: App,
+    /// The garage roster's last view (FATE-98).
+    roster_cache: garage_roster::ViewCache,
     /// Orbit controller, used in [`CameraMode::Orbit`].
     pub orbit: OrbitCamera,
     /// Current camera mode.
@@ -660,6 +662,7 @@ impl Demo {
             let (sc, orbit) = showcase::Showcase::new(r, seed);
             return Ok(Self {
                 app: App::new(),
+                roster_cache: Default::default(),
                 orbit,
                 mode: CameraMode::Orbit,
                 chase: ChaseCamera::default(),
@@ -717,6 +720,7 @@ impl Demo {
             r.lighting = l;
             return Ok(Self {
                 app: App::new(),
+                roster_cache: Default::default(),
                 orbit,
                 mode: CameraMode::Orbit,
                 chase: ChaseCamera::default(),
@@ -885,6 +889,7 @@ impl Demo {
         }));
         Ok(Self {
             app,
+            roster_cache: Default::default(),
             orbit: view
                 .orbit
                 .map_or_else(OrbitCamera::default, |o| OrbitCamera {
@@ -1004,6 +1009,7 @@ impl Demo {
         };
         Ok(Self {
             app: App::new(),
+            roster_cache: Default::default(),
             orbit,
             mode: CameraMode::Orbit,
             chase: ChaseCamera::default(),
@@ -1888,13 +1894,14 @@ impl Demo {
         fate_game::structure::on_garage_pad(&mut self.app.world, pos)
     }
 
-    /// The garage roster for `mode` (FATE-98).
+    /// The garage roster for `mode` (FATE-98), rebuilt only when the garage,
+    /// the inventory, store mode, `mode` or `message` changed.
     pub fn roster_view(
-        &self,
+        &mut self,
         mode: fate_ui::roster::RosterMode,
         message: Option<String>,
     ) -> fate_ui::roster::RosterView {
-        garage_roster::build(&self.app.world, mode, message)
+        garage_roster::build_cached(&mut self.app.world, &mut self.roster_cache, mode, message)
     }
 
     /// Carries out a roster event (the pad's vehicle swaps for a focus or a
