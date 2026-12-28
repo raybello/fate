@@ -196,7 +196,7 @@ impl Scenario for PipeTest {
             .push((frame, false));
         match self.0 {
             PipeTestKind::Haul => {
-                haul::spawn_row(&mut app.world, PIPE, &depot(), 0, 6);
+                haul::spawn_row(&mut app.world, PIPE, &depot(), 0, 6, false);
             }
             PipeTestKind::Crash => {
                 // A 4 m kicker rising about 0.9 m, its top edge 0.9 m up.

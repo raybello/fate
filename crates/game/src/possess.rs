@@ -6,9 +6,11 @@
 //!   `distance / range + angle_weight · angle / π`, where the angle is off the
 //!   host's forward axis. Only static world geometry blocks the view.
 //! - **Transfer.** Hold Possess ([`BUTTON_POSSESS`]) on the same target for
-//!   `hold_s`. A vehicle becomes the new home for good, and the old one parks
-//!   with the handbrake on. A machine is controlled for its `duration_s`, then
-//!   control returns home and machines are locked out for its `cooldown_s`.
+//!   `hold_s`. From a tool machine with no target in reach, the target is the
+//!   home vehicle, wherever it is (a recall; FATE-52). A vehicle becomes the
+//!   new home for good, and the old one parks with the handbrake on. A
+//!   machine is controlled for its `duration_s`, then control returns home
+//!   and machines are locked out for its `cooldown_s`.
 //!   A `duration_s` of 0 makes the machine a tool (the forklift): controlled
 //!   until the alien jumps back, with no limit.
 //! - **Machines.** Their verbs map to inputs: Drive to throttle and steer;
@@ -687,13 +689,26 @@ fn possess(world: &mut World) {
         .filter(|(_, b, _)| world.resource::<Physics>().world.body_exists(*b))
         .map(|(e, b, r)| (e, world.resource::<Physics>().world.body_state(b).pos, r, b))
         .collect();
-    let target = best_target(
+    let mut target = best_target(
         &world.resource::<Physics>().world,
         st.host,
         at,
         fwd,
         &candidates,
     );
+    // From a tool machine (no time limit: the forklift, the excavator, a
+    // pump station) with nothing in reach, Possess recalls the alien to its
+    // home vehicle wherever it is (FATE-52: the excavator ends its channel
+    // far from the pickup).
+    if target.is_none() && st.host != st.home {
+        let tool = world
+            .get::<Possessable>(st.host)
+            .and_then(|p| def(&p.def))
+            .is_some_and(|d| d.kind == PossessKind::Machine && d.duration_s == 0.0);
+        if tool && candidates.iter().any(|c| c.0 == st.home) {
+            target = Some(st.home);
+        }
+    }
     let anchor = fx_anchor(world, st.host);
     // A tool (the crane) is climbed into and out of quietly.
     let loud = |e: Option<Entity>| {

@@ -107,13 +107,15 @@ fn footprint(world: &World, item: &str) -> Option<(f32, f32)> {
 }
 
 /// Spawns `count` pickups of `item` in a row at `at` (the depot), from slot
-/// `first` on. Returns their entities.
+/// `first` on: `fixed` ones rest where they are laid, loose ones are bodies
+/// (see [`crate::cargo::spawn_pickup_in`]). Returns their entities.
 pub fn spawn_row(
     world: &mut World,
     item: &str,
     at: &Isometry,
     first: u32,
     count: u32,
+    fixed: bool,
 ) -> Vec<Entity> {
     let Some((w, h)) = footprint(world, item) else {
         return Vec::new();
@@ -121,11 +123,11 @@ pub fn spawn_row(
     let mut out = Vec::new();
     for k in first..first + count {
         let pose = row(at, k % 6, w, h + (k / 6) as f32 * 2.0 * h);
-        let Some((e, body)) = crate::cargo::spawn_pickup_in(world, item, pose) else {
+        let Some((e, body)) = crate::cargo::spawn_pickup_in(world, item, pose, fixed) else {
             continue;
         };
-        // Terrain colliders follow it, so it rests on the ground.
-        if let Some(mut t) = world.get_resource_mut::<crate::terrain::Terrain>() {
+        // Terrain colliders follow a loose one, so it rests on the ground.
+        if !fixed && let Some(mut t) = world.get_resource_mut::<crate::terrain::Terrain>() {
             t.focus.push((body, false));
         }
         out.push(e);
@@ -133,8 +135,8 @@ pub fn spawn_row(
     out
 }
 
-/// Replaces every broken `item` with a pickup at the depot. Returns how
-/// many.
+/// Replaces every broken `item` with a pickup at the depot, resting there
+/// (fixed). Returns how many.
 pub fn respawn_broken(world: &mut World, item: &str, depot: &Isometry) -> u32 {
     let n = {
         let Some(mut b) = world.get_resource_mut::<CargoBreaks>() else {
@@ -145,7 +147,7 @@ pub fn respawn_broken(world: &mut World, item: &str, depot: &Isometry) -> u32 {
         (before - b.events.len()) as u32
     };
     if n > 0 {
-        spawn_row(world, item, depot, 0, n);
+        spawn_row(world, item, depot, 0, n, true);
     }
     n
 }

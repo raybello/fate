@@ -50,10 +50,16 @@ use crate::vehicle::{BUTTON_HANDBRAKE, PartHealth, Vehicles};
 
 /// Every mission file: (repo path, text). A test checks the list against the
 /// directory.
-pub const MISSION_FILES: &[(&str, &str)] = &[(
-    "data/missions/m1_first_host.ron",
-    include_str!("../../../data/missions/m1_first_host.ron"),
-)];
+pub const MISSION_FILES: &[(&str, &str)] = &[
+    (
+        "data/missions/m1_first_host.ron",
+        include_str!("../../../data/missions/m1_first_host.ron"),
+    ),
+    (
+        "data/missions/m2_running_water.ron",
+        include_str!("../../../data/missions/m2_running_water.ron"),
+    ),
+];
 
 /// The four wheel anchors of the pickup.
 pub const WHEELS: [&str; 4] = [
@@ -231,6 +237,8 @@ pub enum SpawnKind {
     Pickups(String, u32),
     /// An old pump station, switched off (FATE-52).
     PumpStation,
+    /// The crawler excavator (FATE-52), facing the area's way.
+    Excavator,
 }
 
 /// A crate to spawn.
@@ -274,6 +282,9 @@ pub enum EventDef {
     FieldToolkit(bool),
     /// An audio cue hook (an extension; FATE-39 plays it).
     Audio(String),
+    /// Give the camp a utility (FATE-52: Mission 2's Water): its record in
+    /// the save gains it, so its slots and crafting follow.
+    GrantUtility(crate::settlement::Utility),
 }
 
 /// One beat.
@@ -1507,7 +1518,18 @@ fn fire(world: &mut World, run: &mut MissionRun, e: &EventDef, resuming: bool) {
             });
             emit(world, MissionEvent::CutsceneStarted { id: id.clone() });
         }
+        // Cargo pickups a finished beat laid were used up; a resume does
+        // not lay them again (FATE-52: the pipe depot).
+        EventDef::Spawn(SpawnDef {
+            what: SpawnKind::Pickups(..),
+            ..
+        }) if resuming => {}
         EventDef::Spawn(s) => spawn(world, run, s),
+        EventDef::GrantUtility(u) => {
+            world
+                .get_resource_or_insert_with(crate::settlement::Settlements::default)
+                .grant_camp(*u);
+        }
         EventDef::Subtitle(s) if !resuming => {
             let until = tick + (s.secs * fate_core::TICK_HZ as f32).round() as u32;
             run.subtitle = Some((s.text.clone(), until));
@@ -1592,6 +1614,15 @@ fn spawn(world: &mut World, run: &mut MissionRun, s: &SpawnDef) {
                 loaded: false,
             }
         }
+        SpawnKind::Excavator => {
+            let e = crate::excavator::spawn_in(world, at, yaw);
+            Tagged {
+                entity: e,
+                body: None,
+                item: None,
+                loaded: false,
+            }
+        }
         SpawnKind::PumpStation => {
             let e = crate::pump::spawn_in(world, Isometry { pos: at, rot });
             Tagged {
@@ -1602,7 +1633,8 @@ fn spawn(world: &mut World, run: &mut MissionRun, s: &SpawnDef) {
             }
         }
         SpawnKind::Pickups(item, count) => {
-            let es = crate::haul::spawn_row(world, item, &Isometry { pos: at, rot }, 0, *count);
+            let es =
+                crate::haul::spawn_row(world, item, &Isometry { pos: at, rot }, 0, *count, true);
             let Some(&e) = es.first() else { return };
             Tagged {
                 entity: e,

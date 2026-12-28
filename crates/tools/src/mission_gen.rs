@@ -67,6 +67,7 @@ pub fn event(e: &EventDef) -> String {
                 SpawnKind::Workbench => "workbench".into(),
                 SpawnKind::Pickups(i, n) => format!("{n} × `{i}` pickups"),
                 SpawnKind::PumpStation => "pump station".into(),
+                SpawnKind::Excavator => "excavator".into(),
             };
             format!("Spawn({what} at `{}`)", s.at)
         }
@@ -77,6 +78,7 @@ pub fn event(e: &EventDef) -> String {
         EventDef::Checkpoint(a) => format!("💾 Checkpoint(`{a}`)"),
         EventDef::FieldToolkit(on) => format!("FieldToolkit({})", if *on { "on" } else { "off" }),
         EventDef::Audio(c) => format!("🔊 Audio(`{c}`)"),
+        EventDef::GrantUtility(u) => format!("💧 GrantUtility({u:?})"),
     }
 }
 
