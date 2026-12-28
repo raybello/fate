@@ -33,6 +33,7 @@ pub const INTERNAL_DEPS: &[&str] = &[fate_core::CRATE_NAME];
 pub mod bench;
 pub mod cargo;
 pub mod drivetrain;
+pub mod energy;
 pub mod hash;
 pub mod prepared;
 pub mod tire;

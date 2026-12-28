@@ -47,6 +47,14 @@ pub struct GarageVehicle {
     /// [`WreckRules::min_wreck_damage`] from each.
     #[serde(default)]
     pub wreck_damage: BTreeMap<String, u16>,
+    /// Its power cell's charge, share of capacity (FATE-97; saves without it
+    /// load full).
+    #[serde(default = "full")]
+    pub charge: f32,
+}
+
+fn full() -> f32 {
+    1.0
 }
 
 impl GarageVehicle {
@@ -144,6 +152,7 @@ impl Garage {
             state: VehicleState::Ok,
             loadout,
             wreck_damage: BTreeMap::new(),
+            charge: 1.0,
         });
         id
     }

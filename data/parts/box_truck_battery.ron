@@ -9,6 +9,6 @@
     health: 2000.0,
     anchors: [
     ],
-    stats: Battery((capacity_kwh: 52.5, limp_power_frac: 0.35)),
+    stats: Battery((capacity_kwh: 52.5)),
     perk_slots: 0,
 )

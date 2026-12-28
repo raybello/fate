@@ -1,0 +1,32 @@
+// The power cell (FATE-97, spec 07a §8; owner-approved mechanic, FATE-88):
+// every vehicle runs on its cell, engines included. A flat cell slows the
+// vehicle to a crawl but never strands it. Every number is tunable; see
+// docs/design/power.md.
+(
+    version: 1,
+    cell: (
+        // Below this share of capacity: limp mode, power capped at
+        // limp_power_frac of the engine's rated power, abilities off.
+        limp_below: 0.10,
+        limp_power_frac: 0.15,
+        // Empty: power at this floor (about 20 km/h on flat ground).
+        empty_power_frac: 0.08,
+        // Drawn standing still, kW (drain = engine + abilities + this).
+        idle_kw: 0.2,
+    ),
+    grid: (
+        // A grid point charges at this rate, kW; upgraded_kw once the
+        // settlement's Power grid project is built (FATE-78).
+        charge_kw: 50.0,
+        upgraded_kw: 150.0,
+        // Charging starts by itself within radius_m, slower than
+        // max_speed_kmh.
+        radius_m: 4.0,
+        max_speed_kmh: 5.0,
+    ),
+    // Possessing a derelict generator tops the cell up once by this share.
+    generator_topup: 0.25,
+    // The range estimate divides the charge left by the average draw over
+    // this window, s.
+    range_window_s: 60.0,
+)

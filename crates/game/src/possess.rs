@@ -58,6 +58,10 @@ pub const POSSESSABLE_FILES: &[(&str, &str)] = &[
         include_str!("../../../data/possessables/forklift.ron"),
     ),
     (
+        "data/possessables/generator.ron",
+        include_str!("../../../data/possessables/generator.ron"),
+    ),
+    (
         "data/possessables/pump.ron",
         include_str!("../../../data/possessables/pump.ron"),
     ),
@@ -795,6 +799,9 @@ fn possess(world: &mut World) {
                     }
                 }
                 events.push(PossessionEvent::Possessed { entity: t, kind });
+                // A derelict generator's one top-up (FATE-97).
+                let home = st.home;
+                crate::power::on_possessed(world, t, home);
             }
         }
     }
@@ -874,11 +881,14 @@ pub fn take_over(world: &mut World, t: Entity) -> Option<PossessKind> {
     st.hold_ticks = 0;
     st.needs_release = true;
     events.push(PossessionEvent::Possessed { entity: t, kind });
+    let home = st.home;
     *world.resource_mut::<Possession>() = st;
     world
         .resource_mut::<PossessionEvents>()
         .events
         .extend(events);
+    // A derelict generator's one top-up (FATE-97), from a spark too.
+    crate::power::on_possessed(world, t, home);
     Some(kind)
 }
 

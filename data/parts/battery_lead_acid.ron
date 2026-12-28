@@ -1,5 +1,5 @@
-// Lead-acid power cell (FATE-24): engine power drains it; empty, power is capped
-// at 35% of rated and the vehicle limps on (approved mechanic; FATE-97 adds charging).
+// Lead-acid power cell (FATE-24, FATE-97): the engine, abilities and an idle draw
+// drain it; low or empty, the vehicle limps on (data/power.ron) and never strands.
 (
     version: 1,
     id: "battery.lead_acid",
@@ -9,6 +9,6 @@
     inertia_scale: 1.0,
     health: 400.0,
     anchors: [],
-    stats: Battery((capacity_kwh: 20.0, limp_power_frac: 0.35)),
+    stats: Battery((capacity_kwh: 20.0)),
     perk_slots: 0,
 )

@@ -560,10 +560,8 @@ fn drivetrain_docs(lib: &PartLibrary) -> Vec<GeneratedFile> {
             PartStats::Battery(b) => {
                 let _ = writeln!(
                     t,
-                    "| `{}` | Power cell | {} kWh; empty, power capped at {:.0}% of rated |",
-                    p.id,
-                    b.capacity_kwh,
-                    b.limp_power_frac * 100.0
+                    "| `{}` | Power cell | {} kWh (limp mode and the floor: `data/power.ron`) |",
+                    p.id, b.capacity_kwh
                 );
             }
             _ => {}

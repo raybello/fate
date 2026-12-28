@@ -1,0 +1,11 @@
+// A derelict generator (FATE-97, spec 07a §8): possessing it once tops up the
+// home vehicle's power cell by data/power.ron's generator_topup (25%). A short
+// possession; no verbs.
+(
+    version: 1,
+    id: "possess.generator",
+    kind: Machine,
+    verbs: [],
+    duration_s: 2.0,
+    cooldown_s: 0.0,
+)

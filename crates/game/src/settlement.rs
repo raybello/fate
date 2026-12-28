@@ -329,6 +329,15 @@ pub fn spawn_structures(world: &mut World) {
                 }
             }
         }
+        // The grid point charges vehicles at the pylon (FATE-97).
+        if slot.kind == SlotKind::GridPoint
+            && let Some((_, abs, _)) = site.slots.get(&slot.id).and_then(|b| b.first())
+        {
+            crate::power::spawn_grid_point(
+                world,
+                WorldPos::new(fate_core::math::I64Vec3::ZERO, *abs),
+            );
+        }
         world
             .resource_mut::<CampSite>()
             .spawned

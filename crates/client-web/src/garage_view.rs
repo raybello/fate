@@ -272,10 +272,12 @@ fn part_numbers(part_id: &str) -> (Vec<StatBar>, Vec<StatBar>) {
                 b.capacity_kwh / 100.0,
                 format!("{:.0} kWh", b.capacity_kwh),
             );
+            // Endurance at a 25 kW cruise (FATE-97: the cell runs everything).
+            let mins = b.capacity_kwh / 25.0 * 60.0;
             let l = bar(
-                "Limp power",
-                b.limp_power_frac,
-                format!("{:.0}%", b.limp_power_frac * 100.0),
+                "Cruise time",
+                mins / 180.0,
+                format!("{mins:.0} min at 25 kW"),
             );
             (vec![c.clone(), l.clone()], vec![c, l])
         }
