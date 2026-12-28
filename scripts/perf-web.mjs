@@ -1,0 +1,119 @@
+// The frame profiler for the web build (FATE-131): plays the reference
+// scenes in headless Chromium and writes each frame's interval and
+// main-thread cost, in the same JSON as `fate-client-native --perf-capture`,
+// for `scripts/perf-report.py`.
+//
+//   node scripts/perf-web.mjs <out-dir> [--url http://127.0.0.1:8080/]
+//        [--scenes m1,camp] [--seconds N] [--backend webgpu|webgl2]
+//        [--chrome <path to chrome-headless-shell>]
+//
+// Serve the build first (scripts/web-build.sh, then scripts/devserve.py).
+// Needs `playwright-core` (npm i playwright-core, no browser download) and a
+// Chromium: by default Playwright's cached headless shell. Nothing opens on
+// screen.
+//
+// The page logs the last 3,600 frames on the canvas (`data-frame-log`:
+// `interval/cpu` pairs, ms). A frame's cost here is its main-thread time;
+// the interval shows what the browser actually achieved (vsync-paced, so
+// 16.7 ms when on time). The GPU time is not split out on the web.
+
+import { mkdirSync, writeFileSync, readdirSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { homedir } from "node:os";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+let pw;
+try {
+  pw = require("playwright-core");
+} catch {
+  pw = require(join(process.env.PLAYWRIGHT_DIR ?? "/tmp/webperf", "node_modules", "playwright-core"));
+}
+
+// (name, scene, seconds): the mission autoplays run about as long as they
+// take at 60 fps; the rest 30 s, or --seconds.
+const SCENES = [
+  ["m1", "test.m1.autoplay", 200],
+  ["m2", "test.m2.autoplay", 330],
+  ["camp", "test.camp", 30],
+  ["fleet", "bench.fleet30", 30],
+  ["drones", "test.hollow.gunfight", 30],
+  ["dig", "test.dig.drive", 30],
+];
+
+const args = process.argv.slice(2);
+const out = args[0];
+const opt = (k, d) => {
+  const i = args.indexOf(k);
+  return i >= 0 ? args[i + 1] : d;
+};
+const url = opt("--url", "http://127.0.0.1:8080/");
+const fixedSeconds = opt("--seconds", null);
+const backend = opt("--backend", "webgpu");
+const pick = opt("--scenes", null)?.split(",");
+
+function defaultChrome() {
+  const base = join(homedir(), "Library/Caches/ms-playwright");
+  const shells = existsSync(base) ? readdirSync(base).filter((d) => d.startsWith("chromium_headless_shell")).sort() : [];
+  if (!shells.length) return undefined;
+  const dir = join(base, shells.at(-1));
+  const sub = readdirSync(dir).find((d) => d.startsWith("chrome-headless-shell"));
+  return join(dir, sub, "chrome-headless-shell");
+}
+
+const browser = await pw.chromium.launch({
+  executablePath: opt("--chrome", defaultChrome()),
+  headless: true,
+  args: ["--enable-unsafe-webgpu", "--enable-features=WebGPU,Vulkan", "--use-angle=metal", "--enable-gpu", "--disable-software-rasterizer", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"],
+});
+mkdirSync(out, { recursive: true });
+const index = [];
+for (const [name, scene, sceneSeconds] of SCENES) {
+  const seconds = fixedSeconds ? Number(fixedSeconds) : sceneSeconds;
+  if (pick && !pick.includes(name)) continue;
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  const logs = [];
+  page.on("console", (m) => logs.push(m.text()));
+  const q = `?scene=${scene}&play=0&saves=off${backend === "webgl2" ? "&backend=webgl2" : ""}`;
+  const t0 = Date.now();
+  await page.goto(url + q);
+  await page.waitForFunction(() => document.querySelector("canvas")?.hasAttribute("data-first-frame-ms"), null, { timeout: 120000 });
+  const load = await page.evaluate(() => Number(document.querySelector("canvas").getAttribute("data-first-frame-ms")));
+  const info = await page.evaluate(async () => {
+    const a = navigator.gpu ? await navigator.gpu.requestAdapter() : null;
+    return {
+      gpu: !!a,
+      adapter: a?.info ? `${a.info.vendor} ${a.info.architecture} ${a.info.description}`.trim() : "",
+      threads: navigator.hardwareConcurrency,
+      isolated: self.crossOriginIsolated,
+    };
+  });
+  // The log holds the last 3,600 frames; poll it every 15 s and keep the
+  // frames new since the last poll (`data-frames` counts them).
+  const pairs = [];
+  let seen = 0;
+  const poll = async () => {
+    const [log, n] = await page.evaluate(() => {
+      const c = document.querySelector("canvas");
+      return [c.getAttribute("data-frame-log") ?? "", Number(c.getAttribute("data-frames") ?? 0)];
+    });
+    const all = log.split(",").filter(Boolean).map((p) => p.split("/").map(Number));
+    const fresh = Math.min(all.length, n - seen);
+    pairs.push(...all.slice(all.length - fresh));
+    seen = n;
+  };
+  const end = Date.now() + seconds * 1000;
+  while (Date.now() < end) {
+    await page.waitForTimeout(Math.min(15000, end - Date.now()));
+    await poll();
+  }
+  const rows = pairs.map(([interval, cpu], frame) => JSON.stringify({ frame, tick: 0, cpu_ms: cpu, demo_ms: cpu, gpu_wait_ms: 0, gpu_ms: 0, interval_ms: interval, draws: 0, triangles: 0, spans: {} }));
+  writeFileSync(join(out, `${name}.json`), rows.join("\n") + "\n");
+  index.push({ name, scene, frames: rows.length, load_ms: load, wall_s: (Date.now() - t0) / 1000, preset: "medium", backend: info.gpu && backend === "webgpu" ? "WebGPU" : "WebGL2", adapter: info.adapter || "headless Chromium", threads: info.threads, isolated: info.isolated });
+  console.log(JSON.stringify(index.at(-1)));
+  const errs = logs.filter((l) => /error|panic/i.test(l));
+  if (errs.length) console.log(`  console: ${errs.slice(0, 3).join(" | ")}`);
+  await page.close();
+}
+writeFileSync(join(out, "index.json"), JSON.stringify(index, null, 1));
+await browser.close();

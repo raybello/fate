@@ -9,6 +9,7 @@ nav:
   - Specs: specs
   - ADRs: adr
   - Guides: guides
+  - Performance: perf
   - Phase gates: phase-gates
   - Roadmap: roadmap.md
   - ...

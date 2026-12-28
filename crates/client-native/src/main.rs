@@ -53,6 +53,7 @@ mod garage_capture;
 mod hollow_capture;
 mod m2_capture;
 mod mission_capture;
+mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
 mod vfx_capture;
@@ -178,6 +179,15 @@ struct Args {
     /// into this folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
     m2_capture: Option<PathBuf>,
+    /// Profile the reference scenes headless and write each frame's cost by
+    /// phase and by system as JSON into this folder, then exit (FATE-131;
+    /// `scripts/perf-report.py` turns it into the report). `--perf-scenes`
+    /// picks scenes by name (`m1,camp`).
+    #[arg(long, value_name = "DIR")]
+    perf_capture: Option<PathBuf>,
+    /// With `--perf-capture`: the scenes to profile, comma-separated.
+    #[arg(long)]
+    perf_scenes: Option<String>,
     /// Capture the pipe sections being hauled and thrown out (GIF and
     /// stills) headless into this folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
@@ -1061,6 +1071,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.excavator_capture {
         return excavator_capture::run(dir);
+    }
+    if let Some(dir) = &args.perf_capture {
+        return perf_capture::run(dir, args.perf_scenes.as_deref(), &args.preset);
     }
     if let Some(dir) = &args.m2_capture {
         return m2_capture::run(dir);

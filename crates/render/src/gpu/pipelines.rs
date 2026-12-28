@@ -228,6 +228,7 @@ struct Desc<'a> {
 }
 
 fn build(device: &wgpu::Device, d: Desc<'_>) -> wgpu::RenderPipeline {
+    let _span = fate_core::prof::span("render pipeline build");
     let targets = [d.target.map(|format| wgpu::ColorTargetState {
         format,
         blend: d.blend,

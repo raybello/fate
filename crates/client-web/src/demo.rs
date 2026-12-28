@@ -2444,6 +2444,7 @@ impl Demo {
         self.frame_ms += (dt * 1e3 - self.frame_ms) * 0.1;
         self.frame_dt = dt as f32;
         r.update(dt as f32);
+        let p = phase("sim");
         match self.preview.as_mut() {
             Some(p) => {
                 if p.playing {
@@ -2453,6 +2454,8 @@ impl Demo {
             None if self.paused => {}
             None => self.app.run_frame(dt),
         }
+        drop(p);
+        let p = phase("save_meta");
         self.autosave(dt);
         // The store answers this frame's requests; the replies arrive at the
         // start of the next tick (FATE-136).
@@ -2469,6 +2472,8 @@ impl Demo {
                 tracing::warn!("inventory not refreshed from the store: {e}");
             }
         }
+        drop(p);
+        let p = phase("props_vfx");
         self.draw_structures(r);
         self.draw_drones(r);
         self.follow_host();
@@ -2492,12 +2497,16 @@ impl Demo {
         }
         self.weapon_fx();
         self.vfx.update(dt as f32);
+        drop(p);
+        let p = phase("terrain");
         if let Some(t) = self.terrain.as_mut() {
             t.frame(r);
         }
         if let Some(g) = self.game_terrain.as_mut() {
             g.frame(r, &mut self.app);
         }
+        drop(p);
+        let p = phase("meshes");
         // Bodies spawned since the scene started (soil clumps) get meshes.
         if let Some(mat) = self.late_material {
             let mut q = self
@@ -2545,6 +2554,8 @@ impl Demo {
                 g.fade = (g.fade - dt as f32 / fade_s).max(0.0);
             }
         }
+        drop(p);
+        let p = phase("camera");
         let alpha = self.app.world.resource::<FrameTime>().alpha;
         let tick = *self.app.world.resource::<Tick>();
 
@@ -2655,6 +2666,8 @@ impl Demo {
         self.feed_audio(&cam);
         self.aim = (cam.target - cam.eye).normalize_or_zero();
 
+        drop(p);
+        let _p = phase("draw_list");
         let mut f = r.begin_frame(&cam);
         // Post-process effects events asked for (FATE-49): the impact frame
         // over the screen at the event's point (an explosion, a heavy hit).
@@ -2946,6 +2959,20 @@ impl Demo {
             }
         }
     }
+}
+
+/// A span over one phase of [`Demo::frame`], for the frame profiler
+/// (FATE-131): compiled away unless fate-core's `perf` feature is on.
+fn phase(name: &'static str) -> fate_core::prof::Span {
+    fate_core::prof::span(match name {
+        "sim" => "client sim",
+        "save_meta" => "client save_meta",
+        "props_vfx" => "client props_vfx",
+        "terrain" => "client terrain",
+        "meshes" => "client meshes",
+        "camera" => "client camera",
+        _ => "client draw_list",
+    })
 }
 
 /// Every vehicle part drawn from a glb (FATE-119: these wait for it in

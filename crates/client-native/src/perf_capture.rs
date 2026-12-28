@@ -1,0 +1,306 @@
+//! `--perf-capture <dir>` (FATE-131): the frame profiler. Plays the
+//! reference scenes headless and writes, per scene, every frame's cost
+//! broken down by phase and by ECS system, as JSON for
+//! `scripts/perf-report.py`.
+//!
+//! - Each frame advances exactly one fixed tick (1/60 s), so a run repeats
+//!   and two builds compare frame for frame.
+//! - The CPU side is timed with tracing spans: bevy_ecs's per-system spans
+//!   (its `trace` feature, on in this binary only) and the phases of
+//!   `Demo::frame` (`demo` spans). Spans on job-pool threads are kept apart
+//!   (`worker` totals): they are off the main thread's critical path.
+//! - The GPU side is the renderer's timestamp queries, when the adapter has
+//!   them. The frame is rendered offscreen and the GPU is drained after
+//!   each frame, so the GPU time is measured alone; a presented frame
+//!   overlaps CPU and GPU, so its cost is about the larger of the two.
+//!
+//! The scenes: Mission 1 and Mission 2 (their autoplays, start to finish),
+//! the camp, the 30-vehicle fleet, a drone fight, the dig drive, and the
+//! dig drive with a crater blasted every two seconds (`perf.craters`).
+
+use std::collections::BTreeMap;
+use std::io::Write as _;
+use std::path::Path;
+use std::sync::Mutex;
+use std::time::Instant;
+
+use anyhow::{Context, Result};
+use fate_render::{RenderConfig, Renderer};
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id};
+use tracing::{Metadata, Subscriber, subscriber::Interest};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::Context as LayerCtx;
+use tracing_subscriber::prelude::*;
+use tracing_subscriber::registry::LookupSpan;
+
+use crate::demo::Demo;
+
+/// The reference scenes: `(name, scenario, frames)`. `None` frames runs a
+/// mission autoplay until it completes.
+pub const SCENES: &[(&str, &str, Option<u32>)] = &[
+    ("m1", "test.m1.autoplay", None),
+    ("m2", "test.m2.autoplay", None),
+    ("camp", "test.camp", Some(1800)),
+    ("fleet", "bench.fleet30", Some(1800)),
+    ("drones", "test.hollow.gunfight", Some(1800)),
+    ("dig", "test.dig.drive", Some(1800)),
+    ("craters", "test.dig.drive", Some(1800)),
+];
+
+/// The longest a mission autoplay runs.
+const MISSION_CAP: u32 = 30_000;
+/// Frames between craters in `craters`.
+const CRATER_EVERY: u32 = 120;
+
+/// Accumulated span time this frame, ms, by key.
+static ACC: Mutex<BTreeMap<String, f64>> = Mutex::new(BTreeMap::new());
+
+thread_local! {
+    static MAIN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The span's key, kept in its extensions.
+struct Key(String);
+/// When the span was last entered.
+struct Entered(Instant);
+
+#[derive(Default)]
+struct Fields {
+    name: Option<String>,
+    phase: Option<String>,
+}
+
+impl Visit for Fields {
+    fn record_debug(&mut self, f: &Field, v: &dyn std::fmt::Debug) {
+        match f.name() {
+            "name" => self.name = Some(format!("{v:?}").trim_matches('"').to_string()),
+            "phase" => self.phase = Some(format!("{v:?}").trim_matches('"').to_string()),
+            _ => {}
+        }
+    }
+    fn record_str(&mut self, f: &Field, v: &str) {
+        match f.name() {
+            "name" => self.name = Some(v.to_string()),
+            "phase" => self.phase = Some(v.to_string()),
+            _ => {}
+        }
+    }
+}
+
+/// Times spans into [`ACC`].
+struct Timing;
+
+impl<S: Subscriber + for<'a> LookupSpan<'a>> Layer<S> for Timing {
+    fn register_callsite(&self, m: &'static Metadata<'static>) -> Interest {
+        let t = m.target();
+        if m.is_span() && (t.starts_with("bevy_ecs") || t.starts_with("fate")) {
+            Interest::always()
+        } else {
+            Interest::never()
+        }
+    }
+
+    fn on_new_span(&self, attrs: &Attributes<'_>, id: &Id, ctx: LayerCtx<'_, S>) {
+        let mut f = Fields::default();
+        attrs.record(&mut f);
+        let name = attrs.metadata().name();
+        let key = match (name, f.name, f.phase) {
+            ("system", Some(n), _) => format!("sys {}", short(&n)),
+            ("prof", _, Some(p)) => p,
+            ("schedule", Some(n), _) => format!("schedule {n}"),
+            (other, _, _) => other.to_string(),
+        };
+        if let Some(s) = ctx.span(id) {
+            s.extensions_mut().insert(Key(key));
+        }
+    }
+
+    fn on_enter(&self, id: &Id, ctx: LayerCtx<'_, S>) {
+        if let Some(s) = ctx.span(id) {
+            s.extensions_mut().replace(Entered(Instant::now()));
+        }
+    }
+
+    fn on_exit(&self, id: &Id, ctx: LayerCtx<'_, S>) {
+        let Some(s) = ctx.span(id) else { return };
+        let ext = s.extensions();
+        let (Some(k), Some(e)) = (ext.get::<Key>(), ext.get::<Entered>()) else {
+            return;
+        };
+        let ms = e.0.elapsed().as_secs_f64() * 1e3;
+        let key = if MAIN.with(|m| m.get()) {
+            k.0.clone()
+        } else {
+            format!("worker {}", k.0)
+        };
+        *ACC.lock().expect("acc").entry(key).or_default() += ms;
+    }
+}
+
+/// A system's path without its crate and module prefixes:
+/// `fate_game::terrain::terrain_pre` is `terrain::terrain_pre`.
+fn short(path: &str) -> String {
+    let p: Vec<&str> = path.split("::").collect();
+    if p.len() > 2 {
+        p[p.len() - 2..].join("::")
+    } else {
+        path.to_string()
+    }
+}
+
+/// Runs the capture; see the module docs. `only` picks scenes by name.
+pub fn run(out: &Path, only: Option<&str>, preset: &str) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    tracing_subscriber::registry().with(Timing).init();
+    MAIN.with(|m| m.set(true));
+    let pick: Option<Vec<&str>> = only.map(|s| s.split(',').collect());
+    let mut index = vec![];
+    for &(name, scene, frames) in SCENES {
+        if pick.as_ref().is_some_and(|p| !p.contains(&name)) {
+            continue;
+        }
+        let path = out.join(format!("{name}.json"));
+        let summary = capture(name, scene, frames, preset, &path)?;
+        println!("{summary}");
+        index.push(summary);
+    }
+    let mut f = std::fs::File::create(out.join("index.json"))?;
+    writeln!(f, "[{}]", index.join(",\n"))?;
+    Ok(())
+}
+
+fn capture(
+    name: &str,
+    scene: &str,
+    frames: Option<u32>,
+    preset: &str,
+    path: &Path,
+) -> Result<String> {
+    let mut cfg = RenderConfig::new(1920, 1080);
+    cfg.vsync = false;
+    cfg.preset =
+        fate_render::PresetId::parse(preset).context("--preset must be low, medium or high")?;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let load = Instant::now();
+    let mut d = Demo::new(&mut r, scene, 1).map_err(anyhow::Error::msg)?;
+    let load_ms = load.elapsed().as_secs_f64() * 1e3;
+    let mission = frames.is_none();
+    let cap = frames.unwrap_or(MISSION_CAP);
+    let mut rows = String::new();
+    let wall = Instant::now();
+    let mut n = 0;
+    for k in 0..cap {
+        ACC.lock().expect("acc").clear();
+        if name == "craters" && k > 0 && k % CRATER_EVERY == 0 {
+            crater_ahead(&mut d);
+        }
+        let t0 = Instant::now();
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        let t1 = Instant::now();
+        r.render_offscreen(f);
+        let t2 = Instant::now();
+        r.wait_idle();
+        let t3 = Instant::now();
+        let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1e3;
+        let st = r.stats();
+        let mut spans = std::mem::take(&mut *ACC.lock().expect("acc"));
+        spans.insert("render encode+submit".into(), ms(t1, t2));
+        let row = Row {
+            frame: k,
+            tick: d.app.world.resource::<fate_core::Tick>().0,
+            cpu_ms: ms(t0, t2),
+            demo_ms: ms(t0, t1),
+            gpu_wait_ms: ms(t2, t3),
+            gpu_ms: st.gpu_total_ms().unwrap_or(0.0),
+            draws: st.draw_calls,
+            triangles: st.triangles,
+            spans,
+        };
+        rows.push_str(&row.json());
+        rows.push('\n');
+        n += 1;
+        if mission && mission_done(&d) {
+            break;
+        }
+    }
+    let wall_s = wall.elapsed().as_secs_f64();
+    std::fs::write(path, rows)?;
+    Ok(format!(
+        "{{\"name\":\"{name}\",\"scene\":\"{scene}\",\"frames\":{n},\"load_ms\":{load_ms:.1},\"wall_s\":{wall_s:.2},\"preset\":\"{preset}\",\"backend\":\"{}\",\"adapter\":\"{}\",\"threads\":{}}}",
+        r.backend(),
+        r.adapter_name().replace('"', "'"),
+        fate_core::JobPool::global().threads()
+    ))
+}
+
+/// Whether the scene's mission has completed.
+fn mission_done(d: &Demo) -> bool {
+    d.app
+        .world
+        .get_resource::<fate_game::mission::MissionRun>()
+        .is_some_and(|m| m.complete)
+}
+
+/// Blasts a crater 12 m ahead of the player's vehicle.
+fn crater_ahead(d: &mut Demo) {
+    let Some(v) = d
+        .app
+        .world
+        .get_resource::<fate_game::vehicle::Vehicles>()
+        .and_then(|v| v.0.first())
+        .map(|v| v.assembly.root)
+    else {
+        return;
+    };
+    let t = {
+        use fate_sim::PhysicsWorld as _;
+        d.app
+            .world
+            .resource::<fate_game::physics::Physics>()
+            .world
+            .body_state(v)
+    };
+    let ahead = t.rot * fate_core::Vec3::NEG_Z;
+    let at = t.pos + fate_core::Vec3::new(ahead.x, 0.0, ahead.z).normalize_or_zero() * 12.0;
+    let _ = fate_game::terrain::blast(&mut d.app.world, at, 400.0);
+}
+
+struct Row {
+    frame: u32,
+    tick: u32,
+    cpu_ms: f64,
+    demo_ms: f64,
+    gpu_wait_ms: f64,
+    gpu_ms: f32,
+    draws: u32,
+    triangles: u64,
+    spans: BTreeMap<String, f64>,
+}
+
+impl Row {
+    fn json(&self) -> String {
+        let spans: Vec<String> = self
+            .spans
+            .iter()
+            .filter(|(_, v)| **v >= 0.001)
+            .map(|(k, v)| format!("{}:{v:.3}", json_str(k)))
+            .collect();
+        format!(
+            "{{\"frame\":{},\"tick\":{},\"cpu_ms\":{:.3},\"demo_ms\":{:.3},\"gpu_wait_ms\":{:.3},\"gpu_ms\":{:.3},\"draws\":{},\"triangles\":{},\"spans\":{{{}}}}}",
+            self.frame,
+            self.tick,
+            self.cpu_ms,
+            self.demo_ms,
+            self.gpu_wait_ms,
+            self.gpu_ms,
+            self.draws,
+            self.triangles,
+            spans.join(",")
+        )
+    }
+}
+
+fn json_str(s: &str) -> String {
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}

@@ -871,6 +871,7 @@ impl Renderer {
 
     /// Uploads a texture (mipmapped) for [`MaterialDesc::texture`].
     pub fn upload_texture(&mut self, t: &TextureData) -> TextureId {
+        let _span = fate_core::prof::span("render upload texture");
         let b = self.texture_bind(t);
         self.textures.push(b);
         TextureId(self.textures.len() as u32 - 2)
@@ -1223,6 +1224,7 @@ impl Renderer {
         &mut self,
         model: &crate::GlbModel,
     ) -> std::collections::BTreeMap<String, Vec<(MeshId, MaterialId)>> {
+        let _span = fate_core::prof::span("render upload glb");
         let tex: Vec<TextureId> = model
             .textures
             .iter()
@@ -1438,6 +1440,15 @@ impl Renderer {
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
         let cmd = self.encode(&f, &view);
         self.queue.submit([cmd]);
+        // GPU pass times, as `end_frame` keeps them (the frame profiler,
+        // FATE-131): this frame's land a frame or two later.
+        if let Some(t) = &mut self.timer {
+            t.after_submit();
+            let _ = self.device.poll(wgpu::PollType::Poll);
+            t.collect();
+            self.stats.gpu_ms = t.last.clone();
+            self.stats.gpu_frame_ms = t.span;
+        }
     }
 
     /// Blocks until the GPU has finished everything submitted; native only.

@@ -28,6 +28,10 @@ render = [
 # wasm threads through wasm-bindgen-rayon. Needs the nightly build in
 # scripts/web-build-bench.sh (+atomics, -Z build-std); see ADR 0003.
 threads = ["dep:wasm-bindgen-rayon"]
+# The frame profiler (FATE-131): profiling spans and bevy_ecs's per-system
+# spans, which the page's tracing layer turns into `performance.measure`
+# entries for `scripts/perf-web.mjs --profile`. Never in a shipping build.
+perf = ["fate-core/perf", "bevy_ecs?/trace", "bevy_ecs?/debug"]
 
 [dependencies]
 fate-meta.workspace = true
