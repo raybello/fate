@@ -991,7 +991,7 @@ mod tests {
 
     #[test]
     fn credits_come_from_the_asset_table() {
-        let rows = credits_from_markdown(include_str!("../../../assets/CREDITS.md"));
+        let rows = credits_from_markdown(include_str!(concat!(env!("OUT_DIR"), "/CREDITS.md")));
         assert!(rows.len() >= 5, "{rows:?}");
         assert!(
             rows.iter()

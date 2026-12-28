@@ -18,7 +18,8 @@ get an ADR here, linked from their Plane decision item.
 | [0010](0010-spacetimedb-hosting.md) | SpacetimeDB licence and hosting (FATE-41) | Accepted |
 
 To write one, copy [the template](0000-template.md) to `NNNN-short-title.md`
-and add it to the table and to `nav` in `mkdocs.yml`.
+and add it to the table. The nav picks it up by itself (`docs/adr/.pages`
+orders the folder; FATE-134).
 
 ```mermaid
 stateDiagram-v2

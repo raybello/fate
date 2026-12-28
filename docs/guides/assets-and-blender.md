@@ -105,8 +105,11 @@ repo-relative.
 
 ## Licensing
 
-Every third-party file needs a row in `assets/CREDITS.md`: path, title,
-author, SPDX licence, source URL, date added, status and notes. A derived
+Every third-party file needs a credits row: path, title, author, SPDX
+licence, source URL, date added, status and notes. Since FATE-134 each row is
+a one-line `<name>.credit.md` file beside the asset it credits, and
+`assets/CREDITS.md` is assembled from them (`fate-tools credits-gen`, the
+clients' build scripts and the desktop package); it is not committed. A derived
 file (split, retopologised or re-textured) gets its own row with the same
 attribution and the note "modified from <original>".
 
@@ -127,11 +130,11 @@ decision is recorded in its row.
    `assets/README.md`). Keep third-party originals unchanged in
    `assets/source/`.
 2. **Third-party, or derived from third-party** (a split, render or
-   re-texture): add a row to the table under `## Assets` in
-   `assets/CREDITS.md`. The row has eight cells: backticked path or glob,
-   title, author, SPDX licence id, source link, date added, status and notes.
-   A derived file says what it was made from. CC-BY needs an attribution
-   paragraph under `## Attribution text` for the credits screen.
+   re-texture): add a `<name>.credit.md` file beside it holding one table
+   row with eight cells: backticked path or glob, title, author, SPDX licence
+   id, source link, date added, status and notes. A derived file says what it
+   was made from. CC-BY needs an attribution paragraph under
+   `## Attribution text` in `assets/CREDITS.base.md` for the credits screen.
 3. **Made in-house** (generated textures, manifests, prompts, docs): make
    sure a glob in `assets/ORIGINAL.md` covers it, or add a bullet with the
    glob.
@@ -149,7 +152,7 @@ decision is recorded in its row.
 flowchart LR
   file["new file under assets/"] --> q{"made by us?"}
   q -- yes --> orig["assets/ORIGINAL.md<br/>glob"]
-  q -- no, or derived --> cred["assets/CREDITS.md<br/>row + attribution"]
+  q -- no, or derived --> cred["name.credit.md beside it<br/>row (+ attribution in CREDITS.base.md)"]
   orig & cred --> check["fate-tools credits-check<br/>(CI lint)"]
   cred --> screen["in-game credits screen<br/>(fate_core::credits)"]
 ```

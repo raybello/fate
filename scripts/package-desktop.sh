@@ -11,8 +11,10 @@
 # the client with --playtest (scene, play mode and title menu from
 # data/playtest.ron; saves in the per-user data folder). The client embeds
 # its data; the vehicle models ship beside it in assets/ (FATE-119), in
-# Contents/Resources on macOS. assets/CREDITS.md ships as CREDITS.md next to
-# README.txt, so the CC-BY attribution travels with every download.
+# Contents/Resources on macOS. CREDITS.md ships next to README.txt, so the
+# CC-BY attribution travels with every download; since FATE-134 it is
+# assembled here from assets/CREDITS.base.md and the *.credit.md row files,
+# exactly as `fate-tools credits-gen` does.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,6 +25,18 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
+
+# assets/CREDITS.md: the base up to the marker line, the row files in byte
+# order, then the rest of the base (fate_core::credits_files::assemble).
+marker='credit rows: assembled from'
+credits="$stage/CREDITS.assembled.md"
+{
+  sed -n "/$marker/q;p" assets/CREDITS.base.md
+  find assets -name '*.credit.md' | LC_ALL=C sort | while read -r f; do
+    grep -v '^[[:space:]]*$' "$f"
+  done
+  sed "1,/$marker/d" assets/CREDITS.base.md
+} > "$credits"
 
 readme() {
   cat <<EOF
@@ -72,7 +86,7 @@ EOF
 EOF
   readme > "$stage/README.txt"
   echo "Unsigned for now: the first time, right-click Fate.app and choose Open." >> "$stage/README.txt"
-  cp assets/CREDITS.md "$stage/CREDITS.md"
+  cp "$credits" "$stage/CREDITS.md"
   (cd "$stage" && ditto -c -k --keepParent Fate.app "$out/$name-macos.zip" \
     && zip -q "$out/$name-macos.zip" README.txt CREDITS.md)
   lipo -info "$app/Contents/MacOS/fate-client-native"
@@ -85,7 +99,7 @@ windows)
   printf '@echo off\r\nstart "" "%%~dp0fate-client-native.exe" --playtest %%*\r\n' > "$d/Play Fate.bat"
   readme | sed 's/$/\r/' > "$d/README.txt"
   printf 'Double-click "Play Fate.bat". If SmartScreen warns, choose More info, then Run anyway.\r\n' >> "$d/README.txt"
-  sed 's/\r*$/\r/' assets/CREDITS.md > "$d/CREDITS.md"
+  sed 's/\r*$/\r/' "$credits" > "$d/CREDITS.md"
   (cd "$stage" && 7z a -tzip -bso0 "$out/$name-windows.zip" "$name-windows" >/dev/null 2>&1 \
     || powershell -NoProfile -Command "Compress-Archive -Path '$name-windows' -DestinationPath '$(cygpath -w "$out")\\$name-windows.zip' -Force")
   ;;
@@ -101,7 +115,7 @@ EOF
   chmod +x "$d/play.sh" "$d/fate-client-native"
   readme > "$d/README.txt"
   echo "Run ./play.sh. Needs Vulkan drivers and libudev (installed on most desktops)." >> "$d/README.txt"
-  cp assets/CREDITS.md "$d/CREDITS.md"
+  cp "$credits" "$d/CREDITS.md"
   tar -C "$stage" -czf "$out/$name-linux.tar.gz" "$name-linux"
   ;;
 *)

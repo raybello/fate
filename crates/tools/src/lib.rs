@@ -8,34 +8,18 @@ pub fn version() -> String {
     format!("{} {}", env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
 }
 
-pub mod abilities_gen;
 pub mod asset_check;
 pub mod balance;
 pub mod calib;
-pub mod craft_gen;
 pub mod credits_check;
-pub mod damage_gen;
 pub mod docs_gen;
-pub mod excavator_gen;
-pub mod garage_gen;
-pub mod hollow_gen;
 pub mod icons;
-pub mod items_gen;
-pub mod lod_gen;
-pub mod loot_gen;
-pub mod meta_gen;
-pub mod mission_gen;
-pub mod parts_gen;
 pub mod perf;
-pub mod render_gen;
 pub mod replay;
 pub mod runner;
-pub mod settlement_gen;
-pub mod stats_gen;
-pub mod ui_gen;
-pub mod vfx_gen;
-pub mod weapons_gen;
-pub mod world_saves_gen;
+
+// The docs-gen generators: every `src/*_gen.rs` (FATE-134; see build.rs).
+include!(concat!(env!("OUT_DIR"), "/generators.rs"));
 
 /// The physics glue and scenarios live in `fate-game` so the clients can
 /// draw the same scenes; they are re-exported here for the runner.

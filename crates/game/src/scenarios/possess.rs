@@ -127,6 +127,9 @@ impl Scenario for TestPossess {
     fn id(&self) -> &'static str {
         "test.possess"
     }
+    fn view(&self) -> super::SceneView {
+        super::SceneView::chase()
+    }
     fn description(&self) -> &'static str {
         "possess an abandoned pickup, drive it 50 m; the old one stays parked (FATE-36)"
     }
@@ -175,6 +178,9 @@ impl Scenario for TestPossessForklift {
     fn id(&self) -> &'static str {
         "test.possess.forklift"
     }
+    fn view(&self) -> super::SceneView {
+        super::SceneView::chase()
+    }
     fn description(&self) -> &'static str {
         "possess the forklift, lift a crate onto the pickup's bed, and hit the cooldown (FATE-36)"
     }
@@ -209,4 +215,13 @@ impl Scenario for TestPossessForklift {
             _ => frame(0, 0.0),
         }]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(TestPossess),
+        || Box::new(TestPossessForklift),
+    ]
 }

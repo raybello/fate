@@ -1,0 +1,1 @@
+| `assets/icons/ability/*.png` | Fate UI icons: abilities (pulse, surge, possession) | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/ability/*.prompt.md` | 2026-12-26 | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to 128×128 by `fate-tools icon-import`. |

@@ -1,0 +1,1 @@
+| `assets/ui/logo_fate.png` | Fate UI image: logo_fate | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompt in `assets/ui/logo_fate.prompt.md` | 2026-12-26 | cleared | Title screen wordmark, imported at 1024×256 by `fate-tools icon-import` (keyed: alpha from the brightest channel). |

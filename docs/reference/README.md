@@ -7,9 +7,9 @@ rates and formulas, with worked examples and charts.
     Tables and charts built from game data are generated from `data/*.ron` by
     `fate-tools docs-gen` into `docs/reference/generated/`, and the pages pull
     them in. Never edit a generated table by hand: change the data file and run
-    `cargo run -p fate-tools -- docs-gen`. CI runs `docs-gen --check` and fails
-    when the committed pages are stale, so these pages cannot drift from the
-    numbers in the game.
+    `cargo run -p fate-tools -- docs-gen`. The docs build generates them on
+    every run (they are not committed since FATE-134), so these pages cannot
+    drift from the numbers in the game.
 
 !!! warning "Proposal, tunable"
     Until the systems land (Phases 1 and 2), the numbers here are proposals

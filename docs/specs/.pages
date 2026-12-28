@@ -1,0 +1,24 @@
+# Order of this folder in the site nav (awesome-pages). A page not
+# listed here still appears, after these, through `...`; list it only to
+# place it.
+title: Specs
+nav:
+  - index.md
+  - Technical conventions: conventions.md
+  - Phase 0: phase0.md
+  - Phase 1: phase1.md
+  - Replay format: replay-format.md
+  - Physics benchmark: physics-benchmark.md
+  - Part data format: part-data-format.md
+  - Power cell: power-cell.md
+  - Asset pipeline: asset-pipeline.md
+  - Vehicle assets: vehicle-assets.md
+  - Item model: item-model.md
+  - Recipes: recipes.md
+  - Vehicle stats: vehicle-stats.md
+  - Damage model: damage-model.md
+  - Possession: possession.md
+  - LOD tiers: lod-tiers.md
+  - Mobile crane: crane.md
+  - Mission and cutscene format: mission-format.md
+  - ...

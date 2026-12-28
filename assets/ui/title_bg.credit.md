@@ -1,0 +1,1 @@
+| `assets/ui/title_bg.png` | Fate UI image: title_bg | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompt in `assets/ui/title_bg.prompt.md` | 2026-12-26 | cleared | Title screen backdrop, imported at 1280×720 by `fate-tools icon-import` (not keyed). |

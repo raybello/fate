@@ -1,0 +1,16 @@
+# Order of this folder in the site nav (awesome-pages). A page not
+# listed here still appears, after these, through `...`; list it only to
+# place it.
+title: Reference
+nav:
+  - README.md
+  - Items: items.md
+  - Parts: parts.md
+  - Perks: perks.md
+  - Rarity and drop rates: rarity.md
+  - VFX catalogue: vfx.md
+  - UI icons: icons.md
+  - Vehicles: vehicles.md
+  - The fleet: fleet.md
+  - Formulas: formulas
+  - ...

@@ -106,18 +106,27 @@ After changing a data file, run:
 cargo run -p fate-tools -- docs-gen
 ```
 
-Commit the regenerated files with the data change. CI runs
-`docs-gen --check` and fails if they are stale. `docs/reference/generated/` is
-excluded from the page list, so the snippets don't appear as pages of their own.
+The snippets under `docs/reference/generated/` are **not committed** (FATE-134):
+the docs build generates them, so two PRs that change data never conflict over
+them. Run `cargo run -p fate-tools -- docs-gen` before `mkdocs serve` or
+`mkdocs build`. The few generated files that code or other builds read stay
+committed (the SpacetimeDB content bundle, the clients' icon table,
+`docs/reference/vfx.md` and the icon contact sheets), and CI runs
+`docs-gen --check` on those. `docs/reference/generated/` is excluded from the
+page list, so the snippets don't appear as pages of their own. A new
+generator is a new `crates/tools/src/<name>_gen.rs` with a
+`pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError>`;
+the build script finds it, so no registry needs a line.
 
 ## Adding a page
 
-1. Create the Markdown file in the right folder.
-2. Add it to `nav` in `mkdocs.yml`. A page missing from `nav` is still built,
-   but readers won't find it.
-3. Use relative links to `.md` files (`../reference/rarity.md`). Strict mode
+1. Create the Markdown file in the right folder. It appears in the nav by
+   itself, after the folder's listed pages (the awesome-pages plugin,
+   FATE-134). To place it, add it to that folder's `.pages` file; there is no
+   `nav` in `mkdocs.yml`.
+2. Use relative links to `.md` files (`../reference/rarity.md`). Strict mode
    fails on links that don't resolve.
-4. Run `mkdocs build --strict`.
+3. Run `cargo run -p fate-tools -- docs-gen`, then `mkdocs build --strict`.
 
 ## Adding an ADR
 

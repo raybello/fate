@@ -178,6 +178,9 @@ impl Scenario for HollowTest {
             HollowTestKind::Bench24 => "bench.hollow24",
         }
     }
+    fn view(&self) -> super::SceneView {
+        super::SceneView::chase()
+    }
     fn description(&self) -> &'static str {
         match self.0 {
             HollowTestKind::Chase50 => "10 Skitters catch a pickup passing at 50 km/h (FATE-50)",
@@ -278,4 +281,16 @@ impl Scenario for HollowTest {
             ..Default::default()
         }]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(HollowTest(HollowTestKind::Chase50)),
+        || Box::new(HollowTest(HollowTestKind::Chase90)),
+        || Box::new(HollowTest(HollowTestKind::Nest)),
+        || Box::new(HollowTest(HollowTestKind::Respawn)),
+        || Box::new(HollowTest(HollowTestKind::Bench24)),
+    ]
 }

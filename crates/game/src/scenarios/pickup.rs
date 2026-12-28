@@ -55,6 +55,9 @@ impl Scenario for SmokePickup1 {
     fn id(&self) -> &'static str {
         "smoke.pickup1"
     }
+    fn view(&self) -> super::SceneView {
+        super::SceneView::chase()
+    }
     fn description(&self) -> &'static str {
         "one primitive 4-wheel pickup driving on flat ground, scripted inputs"
     }
@@ -171,4 +174,12 @@ impl Scenario for SmokePickup1 {
             ..Default::default()
         }]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(SmokePickup1::default()),
+    ]
 }

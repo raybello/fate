@@ -32,7 +32,7 @@ use crate::vehicle::{self, DriverInput, Vehicles};
 /// Ground height, m. Inside chunk layer 0, clear of the chunk border, and
 /// between sample rows so the 0.35 m grass layer shows on top and a dig
 /// exposes the dirt under it.
-pub const GROUND: f32 = 4.25;
+const GROUND: f32 = 4.25;
 
 #[derive(Resource)]
 struct Car {
@@ -153,6 +153,14 @@ impl Scenario for DigDrive {
     fn id(&self) -> &'static str {
         "test.dig.drive"
     }
+    fn view(&self) -> super::SceneView {
+        // Higher and further back, to see the digs around the pickup.
+        super::SceneView {
+            chase_distance: Some(15.0),
+            chase_height: Some(9.0),
+            ..super::SceneView::chase()
+        }
+    }
     fn description(&self) -> &'static str {
         "a pickup drives over voxel terrain while trenches are dug ahead of and under it (FATE-29)"
     }
@@ -222,4 +230,12 @@ impl Scenario for DigDrive {
             ..Default::default()
         }]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(DigDrive),
+    ]
 }

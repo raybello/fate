@@ -1,0 +1,15 @@
+# Order of this folder in the site nav (awesome-pages). A page not
+# listed here still appears, after these, through `...`; list it only to
+# place it.
+title: ADRs
+nav:
+  - index.md
+  - 0000 Template: 0000-template.md
+  - 0001 Technical conventions: 0001-technical-conventions.md
+  - 0002 Physics engine: 0002-physics-engine.md
+  - 0003 Web threads and SIMD: 0003-web-threads.md
+  - 0004 Large-world precision: 0004-large-world-precision.md
+  - 0005 Impact solver boost: 0005-impact-solver-boost.md
+  - 0010 SpacetimeDB hosting: 0010-spacetimedb-hosting.md
+  - 0010 Vendor question: 0010-vendor-question.md
+  - ...

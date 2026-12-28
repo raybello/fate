@@ -761,6 +761,8 @@ impl Demo {
             let known: Vec<_> = scenarios::registry().iter().map(|s| s.0).collect();
             format!("unknown scene {id:?}; known: {}", known.join(", "))
         })?;
+        // How the scene frames itself (FATE-134: no per-scene table here).
+        let view = scenario.view();
         let mut app = App::new();
         let t_build = clock_ms();
         if play {
@@ -857,26 +859,13 @@ impl Demo {
 
         art_vehicles(r, &mut app);
 
-        let chase_scene = id.starts_with("smoke.pickup")
-            || id.starts_with("test.pickup")
-            || id.starts_with("test.hollow")
-            || id == "bench.hollow24"
-            || id.starts_with("test.cargo")
-            || id.starts_with("fleet.")
-            || id == "test.dig.drive"
-            || id == "test.scavenge"
-            || id.starts_with("test.possess")
-            || id.starts_with("test.excavator")
-            || id.starts_with("m1.")
-            || id == "test.m1.autoplay";
+        let chase_scene = view.chase;
         let t_mesh = clock_ms();
         let mut game_terrain = terrain_view::GameTerrainView::new(r, &mut app);
         let t_meshed = clock_ms();
         // The collider tint is a debug view; the mission shows plain ground.
         if let Some(g) = game_terrain.as_mut() {
-            g.tint_colliders = !id.starts_with("m1.")
-                && id != "test.m1.autoplay"
-                && !id.starts_with("test.excavator");
+            g.tint_colliders = !view.plain_ground;
         }
         let chunks = app
             .world
@@ -894,25 +883,14 @@ impl Demo {
         }));
         Ok(Self {
             app,
-            orbit: if id == "test.props" {
-                // Every prop in view (FATE-109).
-                OrbitCamera {
-                    target: fate_core::Vec3::new(10.0, 0.0, 0.0),
-                    yaw: 0.5,
-                    pitch: 0.45,
-                    distance: 56.0,
-                }
-            } else if id == "test.garage.loaner" {
-                // Both pickups from the front three-quarter (FATE-98).
-                OrbitCamera {
-                    target: fate_core::Vec3::new(0.0, 0.8, 0.0),
-                    yaw: 3.75,
-                    pitch: 0.22,
-                    distance: 11.0,
-                }
-            } else {
-                OrbitCamera::default()
-            },
+            orbit: view
+                .orbit
+                .map_or_else(OrbitCamera::default, |o| OrbitCamera {
+                    target: o.target,
+                    yaw: o.yaw,
+                    pitch: o.pitch,
+                    distance: o.distance,
+                }),
             mode: if chase_scene {
                 CameraMode::Chase
             } else {
@@ -920,41 +898,14 @@ impl Demo {
             },
             chase: {
                 let mut c = ChaseCamera::default();
-                if id == "test.dig.drive" {
-                    // Higher and further back, to see the digs around the pickup.
-                    c.distance = 15.0;
-                    c.height = 9.0;
+                if let Some(d) = view.chase_distance {
+                    c.distance = d;
                 }
-                if id.starts_with("test.pickup.bumps") {
-                    // Low and from the right (the kerb side), to see the wheels move.
-                    c.distance = 3.0;
-                    c.height = 1.0;
-                    c.side = 7.0;
+                if let Some(h) = view.chase_height {
+                    c.height = h;
                 }
-                if id.starts_with("test.cargo") {
-                    // Above and to the right, looking down into the bed.
-                    c.distance = 4.5;
-                    c.height = 4.0;
-                    c.side = 3.5;
-                }
-                if let Some(v) = id.strip_prefix("fleet.") {
-                    // Behind, above and to the right; further back for the
-                    // long vehicles (FATE-109 gallery).
-                    let long = matches!(v, "city_bus" | "semi_tractor" | "box_truck" | "cab_truck");
-                    let (distance, height, side) = match v {
-                        "semi_trailer" => (22.0, 9.0, 10.0),
-                        _ if long => (12.5, 5.0, 6.5),
-                        _ => (7.0, 3.0, 4.0),
-                    };
-                    c.distance = distance;
-                    c.height = height;
-                    c.side = side;
-                }
-                if id == "test.pickup.turn_circle" {
-                    // In front and above, to see both front wheels at full lock.
-                    c.distance = -6.0;
-                    c.height = 4.0;
-                    c.side = 2.5;
+                if let Some(s) = view.chase_side {
+                    c.side = s;
                 }
                 c
             },

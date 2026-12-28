@@ -935,26 +935,12 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         }
     })?;
     files.extend(render_worldgen(&wg));
-    files.extend(crate::parts_gen::generate(root)?);
-    files.extend(crate::items_gen::generate(root)?);
-    files.extend(crate::stats_gen::generate(root)?);
-    files.extend(crate::damage_gen::generate(root)?);
-    files.extend(crate::garage_gen::generate(root)?);
-    files.extend(crate::weapons_gen::generate(root)?);
-    files.extend(crate::lod_gen::generate(root)?);
-    files.extend(crate::world_saves_gen::generate(root)?);
-    files.extend(crate::meta_gen::generate(root)?);
-    files.extend(crate::loot_gen::generate(root)?);
-    files.extend(crate::craft_gen::generate(root)?);
-    files.extend(crate::abilities_gen::generate(root)?);
-    files.extend(crate::settlement_gen::generate(root)?);
-    files.extend(crate::hollow_gen::generate(root)?);
-    files.extend(crate::excavator_gen::generate(root)?);
-    files.extend(crate::render_gen::generate(root)?);
-    files.extend(crate::vfx_gen::generate(root)?);
+    // Every `src/*_gen.rs` generator (FATE-134: found by the build
+    // script, so a new page needs no line here), then the icon pages.
+    for (_, generate) in crate::generators() {
+        files.extend(generate(root)?);
+    }
     files.extend(crate::icons::generate(root)?);
-    files.extend(crate::ui_gen::generate(root)?);
-    files.extend(crate::mission_gen::generate(root)?);
     Ok(files)
 }
 
@@ -978,10 +964,21 @@ pub fn write(root: &Path, files: &[GeneratedFile]) -> Result<Vec<String>, DocsGe
     Ok(changed)
 }
 
-/// Returns the generated files whose on-disk copy is missing or different.
+/// Whether a generated file is committed. Since FATE-134 the reference
+/// snippets under [`GENERATED_DIR`] are not: the docs build generates them,
+/// so two PRs never fight over them. What code or other builds read stays
+/// committed and checked: the SpacetimeDB content bundle, the clients' icon
+/// table, `docs/reference/vfx.md` and the icon contact sheets.
+pub fn committed(path: &str) -> bool {
+    !path.starts_with(GENERATED_DIR)
+}
+
+/// Returns the committed generated files whose on-disk copy is missing or
+/// different.
 pub fn stale(root: &Path, files: &[GeneratedFile]) -> Vec<String> {
     files
         .iter()
+        .filter(|f| committed(&f.path))
         .filter(|f| {
             fs::read_to_string(root.join(&f.path)).ok().as_deref() != Some(f.contents.as_str())
         })
@@ -991,6 +988,22 @@ pub fn stale(root: &Path, files: &[GeneratedFile]) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_generator_is_found_and_no_two_write_the_same_file() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let names: Vec<&str> = crate::generators().iter().map(|g| g.0).collect();
+        // Spot-check the discovery (FATE-134): early and late generators.
+        for n in ["abilities_gen", "hollow_gen", "world_saves_gen"] {
+            assert!(names.contains(&n), "{names:?}");
+        }
+        let files = super::generate(&root).expect("generate");
+        let mut paths: Vec<&str> = files.iter().map(|f| f.path.as_str()).collect();
+        let n = paths.len();
+        paths.sort_unstable();
+        paths.dedup();
+        assert_eq!(paths.len(), n, "two generators write the same file");
+    }
+
     use super::*;
 
     fn repo_root() -> PathBuf {

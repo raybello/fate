@@ -35,7 +35,7 @@ use crate::terrain::{self, EditSource, Terrain};
 use crate::vehicle::{self, BUTTON_HANDBRAKE, DriverInput, Vehicles};
 
 /// Ground height, m (as `test.dig.drive`).
-pub const GROUND: f32 = 4.25;
+const GROUND: f32 = 4.25;
 /// Where the pickup comes to rest at each wreck (frame z, m), measured from
 /// the script, and the wrecks' sideways offset.
 pub const WRECK_AT: [(f32, f32); 2] = [(3.5, -17.8), (-3.5, -25.2)];
@@ -123,6 +123,9 @@ impl Scenario for TestScavenge {
     fn id(&self) -> &'static str {
         "test.scavenge"
     }
+    fn view(&self) -> super::SceneView {
+        super::SceneView::chase()
+    }
     fn description(&self) -> &'static str {
         "a pickup scavenges two car wrecks and digs once; loot goes to the inventory (FATE-34)"
     }
@@ -205,4 +208,12 @@ impl Scenario for TestScavenge {
             _ => brake(false),
         }]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(TestScavenge),
+    ]
 }
