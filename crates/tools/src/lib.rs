@@ -17,6 +17,7 @@ pub mod icons;
 pub mod perf;
 pub mod replay;
 pub mod runner;
+pub mod visual;
 
 // The docs-gen generators: every `src/*_gen.rs` (FATE-134; see build.rs).
 include!(concat!(env!("OUT_DIR"), "/generators.rs"));

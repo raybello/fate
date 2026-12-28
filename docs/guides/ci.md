@@ -21,6 +21,8 @@ flowchart LR
   setup --> pbench["physics-bench<br/>linux + wasm32 hashes"]
   pbench --> part[("artefact<br/>physics-bench, 30 days")]
   golden["golden<br/>replay tests/golden, diff hashes"]
+  setup --> visual["visual<br/>headless frames (lavapipe)<br/>vs tests/visual"]
+  visual --> vart[("artefact<br/>visual, 14 days")]
   wasm --> perf["perf<br/>step time, RSS, wasm gz, docs build,<br/>terrain meshing<br/>vs perf-budgets.toml"]
 ```
 
@@ -36,8 +38,47 @@ The jobs run in parallel. A green run looks like this:
 | `native` | ubuntu, windows | Release build of `fate-client-native`, `fate-server-activity` and `fate-server-world`. macOS is in `macos.yml`, below |
 | `physics-bench` | ubuntu | Runs `bench.vehicles30` (3,600 ticks) natively and as wasm32-wasip1 under Node, and checks both against `crates/sim/benches/vehicles30.hashes`. Uploads the JSON reports as the `physics-bench` artefact (kept 30 days). Timing is not gated here; see [Physics benchmark](../specs/physics-benchmark.md) |
 | `golden` | ubuntu | Builds `fate-sim-run` (release) and runs `scripts/ci/golden.sh`: replays every `tests/golden/*.fatereplay` and diffs its `.hashes`. A mismatch fails with the first diverging tick and a note that owner review is needed |
+| `visual` | ubuntu | Renders one frame of each key scene headless on Mesa's software Vulkan (`fate-client-native --visual-smoke`) and compares it with `tests/visual/` (`fate-tools visual-check`). Uploads the frames and diff images as the `visual` artefact (14 days). See [Visual check](#visual-check) |
 | `wasm-threads` | ubuntu | Optional, not required (ADR 0003). Installs the pinned `nightly-2026-08-21` with `rust-src`, runs `scripts/web-build-bench.sh` (the four threads/SIMD spike variants, the threaded ones with `-Z build-std`), checks the threaded module carries the wasm-bindgen-rayon pool, and uploads `dist/web` as `fate-threads-spike` (7 days) |
 | `perf` | ubuntu, after `wasm` | Runs the benchmark scenario for 600 ticks, runs the terrain meshing benchmark natively and as wasm32-wasip1 under Node (FATE-27) and the terrain edit benchmark (collider work and dig spike, FATE-29), times `mkdocs build --strict`, takes the wasm from the `wasm` artefact, and runs `fate-tools perf-check` against `perf-budgets.toml`. Posts the table to the run summary and stores `perf-result` (90 days) |
+
+## Visual check
+
+The sim tests and the goldens hash physics state, not pictures. When every aligned wheel drew a whole vehicle (FATE-37, the stacked pickups on the hosted playtest), all of them stayed green. The `visual` job looks at rendered frames:
+
+1. `fate-client-native --visual-smoke <dir>` builds each scene in `crates/client-native/src/visual_smoke.rs` and runs its scripted inputs for the listed ticks without drawing. It then renders one 480 × 270 frame headless and saves `<dir>/<name>.png`. The scenes are Mission 1 after the intro (tick 600), `test.cargo.brake` (tick 120), the camp and `fleet.ambulance`.
+2. `fate-tools visual-check <dir>` compares each `tests/visual/<name>.png` with the frame of the same name. It cuts both into 4 × 4 pixel cells and compares each cell's mean colour:
+
+$$
+d = \frac{\lVert \bar c_{\text{frame}} - \bar c_{\text{ref}} \rVert_2}{\sqrt 3}
+$$
+
+A cell with $d > 0.12$ has changed, and a frame fails when more than 0.40 % of its cells changed. This passes driver noise and small shading changes, but fails on a missing or extra object. The thresholds are `CELL_TOLERANCE` and `MAX_CHANGED` in `crates/tools/src/visual.rs`.
+
+!!! example "Worked example: the FATE-37 frames"
+    A 480 × 270 frame has $120 \times 68 = 8160$ cells. The same frame scores 0 changed cells, and two local runs differ by at most $d = 0.004$. With the wheel bug back, the scenes fail:
+
+    | Scene | Changed cells | Share | Result |
+    | --- | --- | --- | --- |
+    | `fleet-ambulance` | 1,689 | 20.70 % | fail |
+    | `cargo-brake` | 250 | 3.06 % | fail |
+    | `m1-start` | 143 | 1.75 % | fail |
+    | `camp` | 80 | 0.98 % | fail |
+
+    Even the camp, where the pickup is small in frame, is 2.4 times over the 0.40 % limit.
+
+| Frame with the bug | Diff (changed cells in red) | Frame after the fix |
+| --- | --- | --- |
+| ![Mission 1 with the stacked pickups](../assets/img/fate-37-visual/m1-start-broken.jpg) | ![Its diff](../assets/img/fate-37-visual/m1-start-diff.jpg) | ![Mission 1, one pickup](../assets/img/fate-37-visual/m1-start-ok.jpg) |
+| ![The ambulance with copies at its wheels](../assets/img/fate-37-visual/fleet-ambulance-broken.jpg) | ![Its diff](../assets/img/fate-37-visual/fleet-ambulance-diff.jpg) | ![One ambulance](../assets/img/fate-37-visual/fleet-ambulance-ok.jpg) |
+
+*Local Metal frames. The committed references are the CI runner's lavapipe frames, because Metal and lavapipe shade slightly differently.*
+
+**When a picture changes on purpose** (new art, lighting, a camera), the job fails and the `visual` artefact holds the new frames. Check them, copy them into `tests/visual/`, and say in the PR which scenes changed and why. To add a scene, add a line to `SCENES` and commit its frame from the artefact.
+
+??? warning "Differences from Plane"
+    - **Cells, not SSIM.** Plane asked for a perceptual tolerance. Mean colour per 4 × 4 cell, with a share of changed cells, is simple, dependency-free and easy to read in the diff image, and it catches the failures we have had. It does not judge texture detail inside a cell.
+    - **References from CI's software GPU**, not from a developer's machine, so the job compares like with like.
 
 ## macOS
 
