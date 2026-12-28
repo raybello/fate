@@ -244,9 +244,9 @@ flowchart LR
   then it ran 600, which end before the lanes touch (about tick 840). From
   there an impact boost on any vehicle makes the whole step about three times
   as long, which the short run never measured: 7.1 ms p99 over 600 ticks,
-  24.9 ms over 1,800 (M1 Pro, raw). Its budget, 34 ms on the reference
-  runner, passes today's code with a margin; round 2b must bring it to
-  16.7 ms ([Performance](../perf/index.md)).
+  24.9 ms over 1,800 (M1 Pro, raw). Round 2b's Rapier patch confines a boost
+  to the boosted vehicle (10.5 ms), and the budget is now the frame budget,
+  16.7 ms ([Performance](../perf/round-2.md)).
 - **Runner speed:** GitHub's ubuntu runners come in at least four CPU models,
   and one commit's step time differs by 1.8 times between them. The perf job
   times a fixed calibration (`fate-tools calibrate`: two kernels, a physics-like

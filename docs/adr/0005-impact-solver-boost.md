@@ -58,6 +58,36 @@ too late. All the numbers live in the vehicle file (`impact_boost`).
   revisits this with many vehicles.
 - **Jolt** ignores the method; its default solver effort is higher anyway.
 
+## Amendment: the boost in scenes with many vehicles (FATE-131, 2026-12-28)
+
+The boost turned out to cost every vehicle, not one. Rapier 0.36 splits extra
+solver iterations per contact or joint group ("substep solve-groups"), but a
+scene with any multibody joint was solved as one group at the largest extra
+count (`staged_island_solver/init.rs`: "generic tables not group-major yet").
+Every vehicle's wheel hubs are multibody revolutes. So in `bench.fleet30`,
+one boosted vehicle made all 30 run 1 + 2 = 3 times the substeps, and the step
+went from about 7 ms to 19–25 ms once the lanes touched (tick 840 onward).
+
+**Decision:** rapier3d 0.36.1 is vendored under `third_party/rapier3d` with
+one patch, through `[patch.crates-io]`. Each generic (multibody) element, which
+covers multibody roots, generic joints and generic contacts, is tagged with the
+solve-group that owns its bodies and solved in that group's substep loop. A
+multibody's links always share one group, since the groups' union-find follows
+multibody links. The boost then costs only the boosted vehicle and whatever it
+is jointed to or touching. `enhanced-determinism` stays on. A single-group step
+is unchanged, bit for bit.
+
+- **Golden:** `pickup_crash` moves from tick 840, the crash. The hood and the
+  left fender break off there, and as separate groups they now run the base
+  substep count instead of the boosted one. Approved by the owner.
+- **Test:** `crates/game/tests/solver_groups.rs`. A pickup in another lane is
+  bit-identical with and without a boost on the first, and the run repeats
+  exactly. Pristine 0.36.1 fails it.
+- **To drop the patch:** once a rapier3d release solves multibody scenes in
+  per-group substeps, remove the `[patch.crates-io]` entry and
+  `third_party/rapier3d`, then run `scripts/ci/golden.sh`. The patch stays in
+  this repository; the owner chose not to offer it upstream.
+
 ## Evidence
 
 The ten-variant crash sweep (`crates/game/tests/crash_sweep.rs`, run in CI):

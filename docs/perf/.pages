@@ -4,4 +4,5 @@ nav:
   - index.md
   - Round 0, the baseline: round-0.md
   - "Round 1: chunk loads, models, pipelines": round-1.md
+  - "Round 2: the fleet's physics": round-2.md
   - ...
