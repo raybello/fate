@@ -1,0 +1,20 @@
+// Mission 2 outro, "Running water" (FATE-52, spec 07a §13): the pumps run
+// and the seed cools. 8 s. Same schema as m1_intro.ron.
+(
+    version: 1,
+    id: "m2_outro",
+    duration_s: 8.0,
+    anchor: "seed",
+    cameras: [
+        (t: 0.0, pos: (-9.0, 4.5, 8.0), look_at: (0.0, 1.4, 0.0), fov_deg: 48.0),
+        (t: 8.0, pos: (6.0, 2.4, 6.5),  look_at: (0.0, 1.6, 0.0), fov_deg: 42.0),
+    ],
+    events: [
+        (t: 0.0, cue: Audio("m1.seed.hum")),
+        (t: 0.2, cue: Vfx((kind: "CrystalSeed", at: (0.0, 1.6, 0.0), intensity: 0.4, attach: Tag("seed")))),
+    ],
+    subtitles: [
+        (t: 0.4, until: 3.8, text: "Water reaches the camp. The seed cools."),
+        (t: 4.2, until: 7.8, text: "With water, the smelter can run."),
+    ],
+)

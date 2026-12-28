@@ -343,14 +343,17 @@ fn add_item_body(
     (body, collider)
 }
 
-/// Spawns cargo item `item_id` loose at `at` (local) as a pickup: driving
-/// within the pickup radius collects it into the inventory, and a mission
-/// loads it into the bed (FATE-52: the pipe sections at the depot). Returns
-/// its entity and body, or `None` for an unknown item.
+/// Spawns cargo item `item_id` at `at` (local) as a pickup: driving within
+/// the pickup radius collects it into the inventory, and a mission loads it
+/// into the bed (FATE-52: the pipe sections at the depot). A `fixed` one
+/// rests where it is placed (a mission's depot, which may be far from the
+/// terrain colliders around the player); otherwise it is a loose body.
+/// Returns its entity and body, or `None` for an unknown item.
 pub fn spawn_pickup_in(
     world: &mut World,
     item_id: &str,
     at: Isometry,
+    fixed: bool,
 ) -> Option<(Entity, BodyHandle)> {
     let (def, rules) = {
         let c = world.get_resource::<CargoContent>()?;
@@ -358,8 +361,13 @@ pub fn spawn_pickup_in(
     };
     let (body, pickup) = {
         let mut p = world.resource_mut::<Physics>();
+        let kind = if fixed {
+            BodyKind::Fixed
+        } else {
+            BodyKind::Dynamic
+        };
         let body = p.world.add_body(&BodyDesc {
-            kind: BodyKind::Dynamic,
+            kind,
             pos: at.pos,
             rot: at.rot,
             mass: Some(def.mass_kg),
@@ -374,7 +382,11 @@ pub fn spawn_pickup_in(
     let e = crate::physics::track_in(
         world,
         body,
-        BodyKind::Dynamic,
+        if fixed {
+            BodyKind::Fixed
+        } else {
+            BodyKind::Dynamic
+        },
         vec![(
             shape,
             Isometry {

@@ -18,6 +18,7 @@ nav:
   - "Enemies: the Hollow": enemies.md
   - Story and loop: story-and-loop.md
   - "Mission 1: First Host": mission-1.md
+  - Missions: missions
   - UI and HUD: ui-hud.md
   - Inventory and garage: ui-inventory.md
   - Garage and vehicle selection: garage.md

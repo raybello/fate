@@ -51,6 +51,7 @@ mod dent_capture;
 mod excavator_capture;
 mod garage_capture;
 mod hollow_capture;
+mod m2_capture;
 mod mission_capture;
 mod pipes_capture;
 mod pumps_capture;
@@ -173,6 +174,10 @@ struct Args {
     /// folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
     excavator_capture: Option<PathBuf>,
+    /// Play Mission 2 headless and capture its docs media (GIF and stills)
+    /// into this folder, then exit (FATE-52).
+    #[arg(long, value_name = "DIR")]
+    m2_capture: Option<PathBuf>,
     /// Capture the pipe sections being hauled and thrown out (GIF and
     /// stills) headless into this folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
@@ -1056,6 +1061,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.excavator_capture {
         return excavator_capture::run(dir);
+    }
+    if let Some(dir) = &args.m2_capture {
+        return m2_capture::run(dir);
     }
     if let Some(dir) = &args.pipes_capture {
         return pipes_capture::run(dir);

@@ -34,6 +34,14 @@ pub const CUTSCENE_FILES: &[(&str, &str)] = &[
         "data/cutscenes/m1_seed.ron",
         include_str!("../../../data/cutscenes/m1_seed.ron"),
     ),
+    (
+        "data/cutscenes/m2_intro.ron",
+        include_str!("../../../data/cutscenes/m2_intro.ron"),
+    ),
+    (
+        "data/cutscenes/m2_outro.ron",
+        include_str!("../../../data/cutscenes/m2_outro.ron"),
+    ),
 ];
 
 /// One camera key.

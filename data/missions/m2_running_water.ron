@@ -1,0 +1,127 @@
+// Mission 2, "Running Water" (FATE-52, spec 07a §13; plan story table: dig
+// a channel with an excavator, haul pipe in the pickup bed, possess the old
+// pumps while Hollow drones attack). It runs on the solo map after Mission
+// 1, from the camp. Areas are placed off the world generator's anchors as
+// offsets (right of the settlement road, along it towards the camp), m.
+// The design doc is docs/design/missions/m2-running-water.md. Every number
+// is tunable.
+(
+    version: 1,
+    id: "m2_running_water",
+    name: "Running Water",
+    rules: (
+        action_hold_s: 0.8,
+        skip_hold_s: 0.6,
+        flip_respawn_s: 4.0,
+        flip_up_y: 0.3,
+        stuck_respawn_s: 8.0,
+        stuck_mps: 0.4,
+        load_settle_s: 0.75,
+        load_rest_mps: 0.25,
+        deliver_max_mps: 1.5,
+        area_height_m: 12.0,
+    ),
+    start: (
+        vehicle: "vehicle.pickup_4x4_art",
+        tires: "tire.street",
+        tire_health: 1.0,
+        area: "camp_pad",
+    ),
+    areas: [
+        // The camp (Mission 1's areas, the same offsets).
+        (id: "camp_pad",  anchor: Settlement, offset: (-4.0, 18.0),  radius_m: 6.0, facing: Road((0.0, -1.0))),
+        (id: "seed",      anchor: Settlement, offset: (-10.0, 6.0),  radius_m: 4.0, facing: Toward("camp_pad")),
+        (id: "tent",      anchor: Settlement, offset: (-12.0, 20.0), radius_m: 3.0, facing: Toward("camp_pad")),
+        (id: "workbench", anchor: Settlement, offset: (4.0, 22.0),   radius_m: 3.0, facing: Toward("camp_pad")),
+        // The excavator, west of the camp, facing the town: the channel runs
+        // 60 m ahead of it (its teeth dig 0.25 m right of its centre line).
+        (id: "excavator", anchor: Settlement, offset: (-34.0, 10.5), radius_m: 4.0, facing: Road((0.0, -1.0))),
+        // The pipe depot: a stack left on the road 60 m short of the ford,
+        // laid across it, so the pickup collects it driving towards the town.
+        (id: "depot",     anchor: Ford, offset: (0.0, 60.0),  radius_m: 6.0, facing: Road((0.0, -1.0))),
+        // The pump yard, on the road 20 m short of the ford: stop to unload;
+        // the stations stand ahead on the left, A facing B.
+        (id: "pump_yard", anchor: Ford, offset: (0.0, 20.0),   radius_m: 8.0,  facing: Road((0.0, -1.0))),
+        (id: "pump_a",    anchor: Ford, offset: (-3.0, 12.0),  radius_m: 2.0,  facing: Road((-1.0, 0.0))),
+        (id: "pump_b",    anchor: Ford, offset: (-11.0, 12.0), radius_m: 2.0,  facing: Road((0.0, -1.0))),
+        (id: "pumps",     anchor: Ford, offset: (-7.0, 12.0),  radius_m: 14.0, facing: Road((0.0, -1.0))),
+    ],
+    // The channel the excavator digs: 60 m along its teeth's line, 1 m deep;
+    // 70 % of it completes the dig.
+    channels: [
+        (id: "water_channel", anchor: Settlement, points: [(-34.25, 4.0), (-34.25, -56.0)], depth_m: 1.0, width_m: 1.2, done_frac: 0.7),
+    ],
+    // The pump hold: 90 s while both stations run, against three Hollow
+    // waves on a 30 m ring.
+    holds: [
+        (id: "pump_hold", area: "pumps", duration_s: 90.0, needs_on: ["pump_a", "pump_b"], spawn_radius_m: 30.0, waves: [
+            (at_s: 0.0,  enemies: [("hollow.skitter", 4)]),
+            (at_s: 30.0, enemies: [("hollow.skitter", 3), ("hollow.wasp", 2)]),
+            (at_s: 60.0, enemies: [("hollow.skitter", 4), ("hollow.wasp", 3)]),
+        ]),
+    ],
+    beats: [
+        // 1. The seed runs hot; dig the channel.
+        (
+            id: "dig",
+            title: "Dig the channel",
+            trigger: Start,
+            events: [
+                // Mission 1's camp props.
+                Spawn((what: Prefab("crystal_seed"), at: "seed", tag: Some("seed"))),
+                Spawn((what: Prefab("camp_tent"), at: "tent", tag: None)),
+                Spawn((what: Workbench, at: "workbench", tag: None)),
+                Spawn((what: Excavator, at: "excavator", tag: Some("excavator"))),
+                Cutscene("m2_intro"),
+                Checkpoint("camp_pad"),
+                Waypoint(Some("excavator")),
+            ],
+            objectives: [
+                (kind: Possess("possess.excavator"), text: "Possess the old excavator", hint: Some("Face it and hold F")),
+                (kind: DigChannel("water_channel"), text: "Dig the channel towards the town", hint: Some("2: boom down   hold E: dig   1: boom up   W: drive on")),
+            ],
+            done: [
+                Subtitle((text: "Good. Now the pipe. A stack was left on the road to the ford.", secs: 4.0)),
+            ],
+        ),
+        // 2. Haul six pipe sections from the depot to the pump yard.
+        (
+            id: "pipes",
+            title: "Haul the pipe",
+            trigger: Previous,
+            events: [
+                Spawn((what: Pickups("cargo.pipe_section", 6), at: "depot", tag: None)),
+                Checkpoint("camp_pad"),
+                Waypoint(Some("depot")),
+            ],
+            objectives: [
+                (kind: Haul("cargo.pipe_section", 6, "pump_yard", "depot"), text: "Bring six pipe sections to the pump yard by the ford", hint: Some("Drive over a pipe to load it; drive gently, a pipe that falls out breaks")),
+            ],
+            done: [
+                Subtitle((text: "The pumps are old, but they will run. Wake them.", secs: 4.0)),
+            ],
+        ),
+        // 3. Possess both pumps, switch them on and hold them.
+        (
+            id: "pumps",
+            title: "Hold the pumps",
+            trigger: Previous,
+            events: [
+                Spawn((what: PumpStation, at: "pump_a", tag: Some("pump_a"))),
+                Spawn((what: PumpStation, at: "pump_b", tag: Some("pump_b"))),
+                Checkpoint("pump_yard"),
+                Waypoint(Some("pumps")),
+            ],
+            objectives: [
+                (kind: Hold("pump_hold"), text: "Switch both pumps on and hold them", hint: None),
+            ],
+            done: [
+                Cutscene("m2_outro"),
+                GrantUtility(Water),
+                Unlock("water"),
+                Unlock("smelter"),
+                Unlock("light_mounts"),
+            ],
+        ),
+    ],
+)

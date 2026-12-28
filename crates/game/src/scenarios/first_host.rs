@@ -50,8 +50,15 @@ const SPAWN_CLEAR_M: f32 = 8.0;
 /// Builds Mission 1 into `app` for world `seed`: the generated terrain, the
 /// Dead Town's prefabs, the starting pickup, possession and the mission.
 pub fn build(app: &mut App, seed: u64) {
+    build_mission(app, seed, mission::get(MISSION).expect("embedded mission"));
+}
+
+/// Builds the solo map for world `seed` with mission `def` running on it:
+/// the generated terrain, the Dead Town's prefabs, the camp's slots, the
+/// starting pickup at the mission's start area, possession, damage,
+/// weapons and the mission (Mission 2 builds on it too, FATE-52).
+pub fn build_mission(app: &mut App, seed: u64, def: &'static mission::MissionDef) {
     let g = Generator::new(seed);
-    let def = mission::get(MISSION).expect("embedded mission");
     physics::install(app);
     origin::install(app);
     terrain::install(app, Terrain::new(WorldData::new(seed, Box::new(g.clone()))));
@@ -184,14 +191,14 @@ pub struct Autopilot {
 #[derive(Resource, Clone, Default)]
 pub struct AutopilotSlot(pub Arc<Mutex<Autopilot>>);
 
-fn yaw_err(fwd: Vec3, to: Vec3) -> f32 {
+pub(super) fn yaw_err(fwd: Vec3, to: Vec3) -> f32 {
     let right = Vec3::new(-fwd.z, 0.0, fwd.x);
     libm::atan2f(to.dot(right), to.dot(fwd))
 }
 
 /// Steers and drives towards `target` at up to `cruise` m/s, slowing to stop
 /// at it.
-fn drive(pos: Vec3, fwd: Vec3, vel: Vec3, target: Vec3, cruise: f32, stop: bool) -> InputFrame {
+pub(super) fn drive(pos: Vec3, fwd: Vec3, vel: Vec3, target: Vec3, cruise: f32, stop: bool) -> InputFrame {
     let to = Vec3::new(target.x - pos.x, 0.0, target.z - pos.z);
     let d = to.length();
     let ang = yaw_err(Vec3::new(fwd.x, 0.0, fwd.z).normalize_or(Vec3::NEG_Z), to);
@@ -226,7 +233,7 @@ fn drive(pos: Vec3, fwd: Vec3, vel: Vec3, target: Vec3, cruise: f32, stop: bool)
     }
 }
 
-fn hold(buttons: u32) -> InputFrame {
+pub(super) fn hold(buttons: u32) -> InputFrame {
     InputFrame {
         brake: 255,
         buttons: buttons | BUTTON_HANDBRAKE,
