@@ -128,7 +128,7 @@ impl Residency {
     /// Most chunks kept loaded now: the cap, plus the cave layers under the
     /// focus, which never push the far rings out (FATE-133).
     pub fn limit(&self) -> usize {
-        self.config.cap + self.deep
+        self.config.cap.saturating_add(self.deep)
     }
 
     /// Drops the cached column layers (FATE-133): call it when the source
