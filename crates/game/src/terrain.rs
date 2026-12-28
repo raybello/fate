@@ -703,7 +703,14 @@ pub fn attach_world_store(
         _ => store.create_world(seed, GEN_VERSION, WorldKind::PlayerWorld)?,
     };
     let saved = SavedWorld::open(store, &id)?;
-    let rebuilt = app.world.resource_mut::<Terrain>().world.attach_save(saved);
+    let rebuilt = {
+        let mut t = app.world.resource_mut::<Terrain>();
+        let rebuilt = t.world.attach_save(saved);
+        // The save may set another generator version, whose layers differ
+        // (FATE-133: version 1 loads no deeper for caves).
+        t.residency.forget_layers();
+        rebuilt
+    };
     if !rebuilt.is_empty() {
         prime(app);
     }

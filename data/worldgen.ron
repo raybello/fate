@@ -109,4 +109,27 @@
         clear_inner_m: 80.0,
         clear_outer_m: 300.0,
     ),
+    // Layer 7 (FATE-133, generator version 2): caves. Worm tunnels where two
+    // 3D noise fields are both within `worm_width` of zero, and caverns where
+    // a third passes `cavern_threshold`, carved between `roof_m` and
+    // `floor_m` under the ground. Only in cave districts (a 2D field above
+    // `district_threshold`) and never within `clear_outer_m` of the route:
+    // they fade in over `fade_m` beyond it. Where the entrance field passes
+    // `entrance_threshold` the roof thins to nothing and tunnels open to
+    // the sky. Worlds saved by generator version 1 keep generating without
+    // caves.
+    caves: (
+        district_scale_m: 700.0,
+        district_threshold: 0.15,
+        fade_m: 80.0,
+        roof_m: 3.5,
+        floor_m: 10.0,
+        worm_scale_m: 48.0,
+        worm_width: 0.15,
+        worm_squash: 1.8,
+        cavern_scale_m: 22.0,
+        cavern_threshold: 0.66,
+        entrance_scale_m: 120.0,
+        entrance_threshold: 0.2,
+    ),
 )

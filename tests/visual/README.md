@@ -16,3 +16,4 @@ differently: use the CI frames.
 | `cargo-brake.png` | `test.cargo.brake` | 120 |
 | `camp.png` | `test.camp` | 120 |
 | `fleet-ambulance.png` | `fleet.ambulance` | 120 |
+| `caves.png` | `test.caves` | 120 |

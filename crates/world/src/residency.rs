@@ -109,6 +109,13 @@ impl Residency {
         self.wanted_columns(focus, |x, z, lod| world.source().surface_layers(x, z, lod))
     }
 
+    /// Drops the cached column layers (FATE-133): call it when the source
+    /// changes what it makes, as when a saved world sets its generator
+    /// version and a version 1 world loads no deeper for caves.
+    pub fn forget_layers(&mut self) {
+        self.layers.clear();
+    }
+
     /// [`Self::wanted_set`] with the column layers cached across updates.
     /// The layers come from the generator alone, so the result is the same.
     fn wanted_set_cached(&mut self, world: &WorldData, focus: WorldPos) -> Vec<ChunkCoord> {

@@ -514,6 +514,8 @@ flowchart TB
   H --> MAT["materials by depth<br/>surface · dirt · rock"]
   rng --> L5["5 · Ore veins<br/>3D noise, below 4 m"]
   L5 --> MAT
+  rng --> L7["7 · Caves (version 2)<br/>worms + caverns, 3.5 to 10 m down<br/>away from the route, LOD 0"]
+  L7 --> SDF
   L6 --> PF[["PrefabPlacement<br/>houses, gas station, wrecks"]]
 ```
 
@@ -569,6 +571,86 @@ The **settlement site** is 1.2 km away on a seeded bearing, on a flat pad. A 7 m
 
 *`--scene world.ford --seed 1`. The renderer draws no water yet. The channel is 3 m deep, and the ford in the road is 0.5 m.*
 
+### Caves (FATE-133)
+
+Generator version 2 carves caves out of the ground: **worm tunnels** that wind for hundreds of metres, and **caverns** where they widen. Now and then the roof thins to nothing and a cave opens to the sky. Every number is in `data/worldgen.ron` `caves`.
+
+![The pickup on the rim of a cave opening: a cavern whose roof thinned to nothing, with dirt and rock walls](../assets/img/world/fate-133-caves-1.jpg)
+
+*`test.caves`, seed 1, as the CI visual check frames it (`tests/visual/caves.png`). The pickup parks on the lower rim of the widest opening within 640 m of spawn (else within 1.2 km).*
+
+**The field.** At a point $\mathbf p$ with depth $\delta$ below its column's ground, the cave field (metres, below 0 inside a cave) is
+
+$$
+\begin{aligned}
+w(\mathbf p) &= \Big(\sqrt{a^2 + b^2} - w_0\Big)\,\frac{\lambda_w}{1.5} && \text{worms: } a, b = \text{value noise at } (x,\ s\,y,\ z)/\lambda_w \\
+v(\mathbf p) &= \big(\tau - c\big)\,\frac{\lambda_c}{1.5} && \text{caverns: } c = \text{value noise at } \mathbf p/\lambda_c \\
+\kappa(\mathbf p) &= \max\Big(\min(w, v) + 4\,(1 - S),\ \ \rho - \delta,\ \ \delta - \phi\Big)
+\end{aligned}
+$$
+
+A worm is where both noise fields $a$ and $b$ are near zero at once: two thin sheets crossing make a tube. $w_0$ = `worm_width` sets its width, and $s$ = `worm_squash` keeps it flatter than tall. A cavern is where a third field passes $\tau$ = `cavern_threshold`. The factor $\lambda/1.5$ turns a noise margin into metres, since value noise changes by at most about 1.5 per wavelength. The last two terms keep caves between the roof $\rho$ (3.5 m, thinning to 0 at entrances) and the floor $\phi$ (10 m). $S \in [0, 1]$ is the column's cave strength. It is 0 within `clear_outer_m` (300 m) of the route, so caves never touch the missions' ground. It rises over `fade_m` beyond that, and only in cave districts (a 700 m field above `district_threshold`). A weak column shrinks its caves to nothing. The ground's own distance $d$ becomes $\max(d, -\kappa)$.
+
+!!! example "Worked example: a sample 6 m down"
+    Take full strength ($S = 1$) and no entrance, so $\rho = 3.5$ m and $\phi = 10$ m. With $a = 0.05$ and $b = 0.08$, $\sqrt{a^2 + b^2} = 0.094$, so $w = (0.094 - 0.15) \times 48 / 1.5 = -1.8$ m: inside a tunnel. With $c = 0.3$, $v = (0.66 - 0.3) \times 22 / 1.5 = 5.3$ m: no cavern. The band terms are $3.5 - 6 = -2.5$ and $6 - 10 = -4$. So $\kappa = \max(-1.8, -2.5, -4) = -1.8$. The ground's distance is $-6$ m (6 m into solid ground), so the sample becomes $\max(-6, 1.8) = 1.8$ m: air, stored as the band's +1 m.
+
+**Cost.** The three noise fields are sampled on a 1 m lattice (every other LOD 0 sample) and interpolated between. That is an eighth of the noise calls. The lattice sits on even global samples, so neighbouring chunks agree on their shared faces. Caves are carved in **LOD 0 chunks only**: a 2 to 4 m tunnel does not show in 1 m or 2 m voxels, and the far rings stay as they were.
+
+**Loaded layers.** Residency loads only the chunk layers that may hold the surface (`surface_layers`). Where caves can be, the LOD 0 band reaches down another `floor_m`, so a tunnel never runs into a chunk that is never loaded. That is the main cost of caves:
+
+```mermaid
+xychart-beta
+    title "Seed 1, a cave district: version 1 against version 2"
+    x-axis ["gen median (ms)", "gen p95 (ms)", "LOD 0 chunks / 100", "chunks wanted / 1,000"]
+    y-axis "value" 0 --> 4
+    bar [0.53, 1.00, 4.47, 3.42]
+    bar [0.95, 1.27, 5.92, 3.80]
+```
+
+*Left bars of each pair: version 1; right: version 2. `cargo run --release -p fate-world --example cave_stats -- <seed>`, M1 Pro.*
+
+| Seed | Columns with caves | Loaded deeper | Cave band that is air | Gen median, v1 → v2 | Gen p95, v1 → v2 | Chunks wanted in a cave district, v1 → v2 | Nearest entrance |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 22.6 % | 18.2 % | 3.8 % | 0.53 → 0.95 ms | 1.00 → 1.27 ms | 3,416 → 3,802 (+11 %) | 501 m |
+| 2 | 24.8 % | 20.8 % | 3.8 % | 0.58 → 0.96 ms | 0.91 → 1.24 ms | 3,391 → 3,807 (+12 %) | 480 m |
+| 3 | 25.7 % | 20.6 % | 3.2 % | 0.59 → 0.93 ms | 0.94 → 1.25 ms | 3,497 → 3,779 (+8 %) | 936 m |
+
+*Generation is per LOD 0 chunk of a 256 m square in the nearest full-strength cave district (budget 2 ms). "Chunks wanted" is the residency manager's full set at the game's rings there; the cap (3,000) keeps the resident count where it was, so in a cave district the outermost LOD 2 chunks go first. Spawn, the road and the settlement are unchanged.*
+
+**Digging.** Caves leave a dig's cost where it was. Over a tunnel 5 m down at seed 1 (medians of 9):
+
+| Dig | Apply, v1 → v2 | Island check, v1 → v2 | Islands |
+| --- | --- | --- | --- |
+| shovel, r = 1 m | 0.018 → 0.018 ms | 0.098 → 0.105 ms | 0 |
+| into the tunnel, r = 4 m, 3 m down | 0.145 → 0.144 ms | 0.269 → 0.232 ms | 0 |
+| crater, r = 8 m | 0.634 → 0.638 ms | 0.793 → 0.784 ms | 0 |
+
+**Old worlds.** A world keeps the generator version it was made with (`WorldMeta::gen_version`). `SavedWorld::open` opens any world up to this build's `GEN_VERSION` (2), and `WorldData::persistent` and `attach_save` set the source to that version with `ChunkSource::set_gen_version`. A version 1 world goes on generating, and replaying its edits on, the ground it was made with, without caves, so no saved dig lands on different ground. Only a world from a newer generator is refused. Residency caches each column's layers (FATE-131), so `attach_world_store` calls `Residency::forget_layers` after attaching, and the next refresh asks the version 1 generator. `tests/caves.rs` checks this:
+
+- a version 1 save reopens and replays exactly as version 1 made it, which is not what version 2 makes;
+- a version 2 save replays with its caves;
+- attaching a version 1 save to a live world rebuilds its loaded chunks without caves, and residency then wants what version 1 wants;
+- caves stay clear of the route for seeds 1 to 3, and the chunks there are as version 1 made them;
+- chunks agree on shared faces;
+- no cave reaches the layer below the loaded ones.
+
+`tests/cross_platform.rs` pins the hash of 16 cave chunks, natively and on wasm32.
+
+```mermaid
+flowchart LR
+  O["open world"] --> V{"saved gen_version"}
+  V -->|"1"| G1["source.set_gen_version(1)<br/>no caves"]
+  V -->|"2"| G2["version 2<br/>caves"]
+  V -->|"above 2"| X["refused: update the game"]
+  G1 --> R["chunks: generator, then saved edits"]
+  G2 --> R
+```
+
+??? warning "Differences from Plane (FATE-133)"
+    - **Caves are LOD 0 only.** Plane did not say. A tunnel is narrower than a far voxel, so it pops in at the LOD 0 ring (256 m), and an opening shows from there.
+    - **Caves add depth to the loaded band** in cave districts (about a fifth of land) rather than loading deeper everywhere. Under the 3,000 cap, the farthest LOD 2 chunks give way first there.
+    - **Old worlds keep their ground.** Plane asked for version gating. A version 1 world never gets caves, even in chunks it never touched, so its saved edits always land where they were made.
+
 ### Parameters
 
 --8<-- "reference/generated/worldgen.md"
@@ -578,10 +660,11 @@ The **settlement site** is 1.2 km away on a seeded bearing, on a flat pad. A 7 m
 | Budget (06b §7) | Target | Measured (M1 Pro, `cargo run --release -p fate-world --example worldgen_bench`) |
 | --- | --- | --- |
 | Generate one LOD 0 chunk, native, one thread | ≤ 2 ms | 0.46 ms median, 0.51 ms p95 |
+| Generate one LOD 0 chunk in a cave district (FATE-133) | ≤ 2 ms | 0.95 ms median, 1.27 ms p95 (`cave_stats`) |
 | Generate the spawn region (512 m radius) on the job pool | ≤ 3 s | 0.16 s for 1,736 chunks on 10 threads |
 | 64-chunk hash, native = wasm | equal | equal (`tests/cross_platform.rs`, seeds 1 to 3) |
 
-The `perf` CI job checks `[world] gen_chunk_ms` and `spawn_region_s`. The generator uses only `+ − × ÷`, `floor`, `sqrt` and `libm` on `f32`, with hand-rolled noise (`noise.rs`: 2D gradient noise, fBm, ridged fBm, 3D value noise) rather than the `noise` crate. `tests/cross_platform.rs` holds the golden hashes of a 4 × 4 × 4 block at spawn for three seeds, checked natively and in Node on wasm32.
+The `perf` CI job checks `[world] gen_chunk_ms` and `spawn_region_s`. The generator uses only `+ − × ÷`, `floor`, `sqrt` and `libm` on `f32`, with hand-rolled noise (`noise.rs`: 2D gradient noise, fBm, ridged fBm, 3D value noise) rather than the `noise` crate. `tests/cross_platform.rs` holds the golden hashes of a 4 × 4 × 4 block at spawn for three seeds, and of 16 cave chunks (FATE-133), checked natively and in Node on wasm32.
 
 ## Residency
 

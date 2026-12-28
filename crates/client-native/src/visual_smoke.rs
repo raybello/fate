@@ -28,6 +28,8 @@ pub const SCENES: &[(&str, &str, u32)] = &[
     ("camp", "test.camp", 120),
     // A fleet vehicle with its full art and alignment.
     ("fleet-ambulance", "fleet.ambulance", 120),
+    // Generated caves: the pickup at a cave opening (FATE-133).
+    ("caves", "test.caves", 120),
 ];
 
 /// Renders every scene in [`SCENES`] into `out`.
