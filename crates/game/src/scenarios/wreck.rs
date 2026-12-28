@@ -22,7 +22,7 @@ use super::pickup_tests::fixed_box;
 use crate::damage::{self, WreckCause, WreckEvent, WreckMode, WreckRespawn};
 use crate::garage::{self, Garage, GarageId, Selected};
 use crate::items::Inventory;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::vehicle::{self, DriverInput, Vehicles};
 
 /// The vehicle file.
@@ -189,7 +189,7 @@ impl Scenario for TestWreckWall {
         app.world.init_resource::<WreckProbe>();
         app.world.init_resource::<CurrentInputs>();
         app.fixed
-            .add_systems(script.before(PhysicsStep).in_set(FixedUpdate));
+            .add_systems(script.in_set(crate::physics::PreStep::Script).in_set(FixedUpdate));
         app.fixed.add_systems(
             probe
                 .after(damage::DamagePost)

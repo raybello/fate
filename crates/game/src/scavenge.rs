@@ -28,7 +28,7 @@ use crate::items::{
     item_flags,
 };
 use crate::loot::{self, Roll};
-use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody};
+use crate::physics::{BodyShapes, Physics, SimBody};
 use crate::scenarios::uniform;
 use crate::terrain::Terrain;
 
@@ -219,6 +219,10 @@ pub struct ScavengeStats {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ScavengePost;
 
+/// The scavenge system before the physics step (`PreStep::World`, first).
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ScavengePre;
+
 /// Bodies of collected pickups, removed at the start of the next tick.
 #[derive(Resource, Default)]
 struct DeadPickups(Vec<BodyHandle>);
@@ -236,8 +240,12 @@ pub fn install(app: &mut App, inventory: Inventory) {
     app.world.init_resource::<WorldOrigin>();
     app.fixed.add_systems(
         (
-            scavenge_pre.before(PhysicsStep),
-            scavenge_post.in_set(ScavengePost).after(PhysicsStep),
+            scavenge_pre
+                .in_set(ScavengePre)
+                .in_set(crate::physics::PreStep::World),
+            scavenge_post
+                .in_set(ScavengePost)
+                .in_set(crate::physics::PostStep::Scavenge),
         )
             .in_set(FixedUpdate),
     );

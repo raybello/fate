@@ -24,7 +24,7 @@ use fate_core::{App, CurrentInputs, FixedUpdate, Quat, Vec3};
 use fate_sim::{BodyHandle, Isometry, JointDesc, JointHandle, JointKind, PhysicsWorld, Shape};
 use serde::Deserialize;
 
-use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody};
+use crate::physics::{BodyShapes, Physics, SimBody};
 use crate::possess::{BUTTON_VERB_A, BUTTON_VERB_B};
 use crate::scavenge::BUTTON_INTERACT;
 use crate::vehicle::{DriverInput, PartOf, Vehicles};
@@ -246,8 +246,8 @@ pub fn install(app: &mut App) {
     app.fixed.add_systems(
         crane_control
             .in_set(CraneSet)
-            .after(crate::vehicle::read_driver_input)
-            .before(PhysicsStep)
+            .in_set(crate::physics::PreStep::Machines)
+            .after(crate::possess::drive_machines)
             .in_set(FixedUpdate),
     );
 }

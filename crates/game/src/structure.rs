@@ -341,6 +341,7 @@ pub fn install(app: &mut fate_core::App) {
     app.fixed.add_systems(
         drive_doors
             .in_set(fate_core::FixedUpdate)
-            .before(crate::physics::PhysicsStep),
+            .in_set(crate::physics::PreStep::World)
+            .after(crate::scavenge::ScavengePre),
     );
 }

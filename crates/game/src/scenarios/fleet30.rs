@@ -83,8 +83,7 @@ impl Scenario for BenchFleet30 {
         }
         app.fixed.add_systems(
             govern
-                .after(vehicle::read_driver_input)
-                .before(vehicle::apply_vehicle_controls)
+                .in_set(crate::physics::PreStep::Script)
                 .in_set(fate_core::FixedUpdate),
         );
     }

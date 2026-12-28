@@ -13,7 +13,7 @@ use fate_sim::{
 };
 
 use super::{Scenario, uniform};
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 
 /// Wheel radius in metres.
 const WHEEL_R: f32 = 0.40;
@@ -151,7 +151,7 @@ impl Scenario for SmokePickup1 {
         app.world.insert_resource(Wheels(wheels));
         app.world.init_resource::<CurrentInputs>();
         app.fixed
-            .add_systems(drive.in_set(FixedUpdate).before(PhysicsStep));
+            .add_systems(drive.in_set(FixedUpdate).in_set(crate::physics::PreStep::Script));
     }
 
     /// Throttle 0.6–1.0 and a new steering value every 2 s, plus a 0.5 s hard

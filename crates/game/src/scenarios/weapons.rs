@@ -24,7 +24,7 @@ use super::{PICKUP, Scenario};
 use crate::content;
 use crate::damage::{self, VehicleWrecked};
 use crate::garage;
-use crate::physics::{self, PhysicsStep};
+use crate::physics::{self};
 use crate::vehicle::{self, DriverInput, Vehicles};
 use crate::weapons::{self, Armaments, BUTTON_FIRE, HitEvent, Team, WeaponControl};
 
@@ -169,8 +169,7 @@ impl Scenario for TestWeaponsMg {
         app.world.init_resource::<CurrentInputs>();
         app.fixed.add_systems(
             probe
-                .after(PhysicsStep)
-                .after(weapons::WeaponsStep)
+                .in_set(crate::physics::PostStep::Observe)
                 .in_set(FixedUpdate),
         );
     }

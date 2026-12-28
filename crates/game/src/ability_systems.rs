@@ -39,7 +39,7 @@ use fate_meta::chips::ChipTotals;
 use fate_sim::PhysicsWorld;
 
 use crate::abilities::{self, AbilitySlot, AbilityState, Cell, EmpEffect, Lineage, Refusal};
-use crate::physics::{Physics, PhysicsStep};
+use crate::physics::Physics;
 use crate::vehicle::{DriverInput, EngineStall, VehicleEntry, Vehicles};
 
 /// `InputFrame::buttons` bit: the Pulse ability (Conduit: EMP burst).
@@ -425,13 +425,10 @@ pub fn install(app: &mut App) {
     init_resources(app);
     app.fixed.add_systems(
         (
-            cast_abilities
-                .after(crate::vehicle::read_driver_input)
-                .before(crate::vehicle::apply_vehicle_controls)
-                .before(PhysicsStep),
+            cast_abilities.in_set(crate::physics::PreStep::Override),
             charge_meters
-                .after(crate::weapons::WeaponsStep)
-                .after(PhysicsStep),
+                .in_set(crate::physics::PostStep::Weapons)
+                .after(crate::weapons::WeaponsStep),
         )
             .in_set(AbilityStep)
             .in_set(fate_core::FixedUpdate),

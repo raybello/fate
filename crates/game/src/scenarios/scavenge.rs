@@ -30,7 +30,7 @@ use super::{PICKUP, Scenario};
 use crate::content;
 use crate::items::Inventory;
 use crate::physics::{self, Physics};
-use crate::scavenge::{self, BUTTON_INTERACT, Player, ScavengeEvent, ScavengeEvents, ScavengePost};
+use crate::scavenge::{self, BUTTON_INTERACT, Player, ScavengeEvent, ScavengeEvents};
 use crate::terrain::{self, EditSource, Terrain};
 use crate::vehicle::{self, BUTTON_HANDBRAKE, DriverInput, Vehicles};
 
@@ -184,7 +184,7 @@ impl Scenario for TestScavenge {
         app.world.init_resource::<ScavengeProbe>();
         app.world.init_resource::<CurrentInputs>();
         app.fixed.add_systems(
-            (dig.before(terrain::TerrainPre), probe.after(ScavengePost)).in_set(FixedUpdate),
+            (dig.in_set(crate::physics::PreStep::Terrain).before(terrain::TerrainPre), probe.in_set(crate::physics::PostStep::Observe)).in_set(FixedUpdate),
         );
     }
 

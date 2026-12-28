@@ -24,7 +24,7 @@ use fate_sim::{BodyHandle, Isometry, PhysicsWorld};
 use super::Scenario;
 use super::pickup_tests::fixed_box;
 use crate::crane::{self, BUTTON_VERB_C, BUTTON_VERB_D, MagnetEvent, MagnetEvents};
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::possess::BUTTON_VERB_A;
 use crate::scavenge::BUTTON_INTERACT;
 use crate::vehicle::{self, BUTTON_HANDBRAKE, DriverInput};
@@ -149,7 +149,7 @@ impl Scenario for TestCrane {
         );
         app.world.insert_resource(CrateBody(body));
         app.fixed
-            .add_systems(probe.after(PhysicsStep).in_set(FixedUpdate));
+            .add_systems(probe.in_set(crate::physics::PostStep::Observe).in_set(FixedUpdate));
     }
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
         let t = tick.0;

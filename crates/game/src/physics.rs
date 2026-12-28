@@ -26,10 +26,111 @@ pub struct Physics {
     pub events: Vec<PhysicsEvent>,
 }
 
-/// The physics step, inside `FixedUpdate`. Game systems that drive physics
-/// (motors, forces) run `.before(PhysicsStep)`.
+/// The physics step, inside `FixedUpdate`, between [`PreStep`] and
+/// [`PostStep`].
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PhysicsStep;
+
+/// What runs before the physics step, in this order (FATE-140). A fixed-step
+/// system goes in the stage it belongs to; two systems in one stage that
+/// share data need an edge between them. The test
+/// `the_fixed_step_has_no_ambiguous_systems` names any pair that has none, so
+/// adding a system can never reorder others by accident (the single-threaded
+/// executor breaks ties by insertion, which moved goldens).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PreStep {
+    /// The spark flying to a host (`spark::fly`).
+    Spark,
+    /// The world before anyone drives: scavenge digs, doors, cargo pick-up.
+    World,
+    /// Mission input and possession.
+    Possess,
+    /// LOD tiers, then driver input (`read_driver_input`).
+    Input,
+    /// What overrides or adds to the input: holds and ability casts.
+    Override,
+    /// Scenario scripts that steer (governors, autopilots, moving rigs).
+    Script,
+    /// Vehicle controls, then LOD chassis forces.
+    Vehicles,
+    /// Machines: possessed machines first (they hand the input on), then
+    /// the crane, the excavator and the pumps.
+    Machines,
+    /// Scenario terrain edits, then terrain collider streaming
+    /// (`terrain::TerrainPre`).
+    Terrain,
+}
+
+/// What runs after the physics step, in this order (FATE-140; see
+/// [`PreStep`]).
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PostStep {
+    /// Poses into `Transform` (`sync_transforms`).
+    Sync,
+    /// Terrain after the step (`terrain_post`).
+    Terrain,
+    /// Cargo beds and loads.
+    Cargo,
+    /// Impacts: boost, breakage, detached parts.
+    Impacts,
+    /// Breakable props.
+    Props,
+    /// Scavenging results (`scavenge::ScavengePost`).
+    Scavenge,
+    /// Crafting deliveries and stats.
+    Meta,
+    /// Weapons (`weapons::WeaponsStep`), then ability meters.
+    Weapons,
+    /// The Hollow (`ai::HollowStep`).
+    Hollow,
+    /// The mission's post-step (`mission::MissionSet`), which sees this
+    /// tick's Hollow results.
+    Mission,
+    /// LOD frames following their chassis, and sound.
+    Follow,
+    /// Scenario probes and recorders, which only read.
+    Observe,
+}
+
+/// Orders the fixed step's stages: [`PreStep`], [`PhysicsStep`], [`PostStep`].
+pub fn configure_order(app: &mut App) {
+    use PostStep as Post;
+    use PreStep as Pre;
+    app.fixed.configure_sets(
+        (
+            (
+                Pre::Spark,
+                Pre::World,
+                Pre::Possess,
+                Pre::Input,
+                Pre::Override,
+                Pre::Script,
+                Pre::Vehicles,
+                Pre::Machines,
+                Pre::Terrain,
+            )
+                .chain(),
+            PhysicsStep,
+            (
+                Post::Sync,
+                Post::Terrain,
+                Post::Cargo,
+                Post::Impacts,
+                Post::Props,
+                Post::Scavenge,
+                Post::Meta,
+                Post::Weapons,
+                Post::Hollow,
+                Post::Mission,
+                Post::Follow,
+                Post::Observe,
+            )
+                .chain(),
+        )
+            .chain()
+            .in_set(FixedUpdate),
+    );
+}
 
 fn physics_step(mut p: ResMut<Physics>) {
     let Physics { world, cfg, events } = &mut *p;
@@ -112,10 +213,11 @@ pub fn install(app: &mut App) {
         cfg: StepConfig::default(),
         events: Vec::new(),
     });
+    configure_order(app);
     app.fixed.add_systems(
         (
             physics_step.in_set(PhysicsStep),
-            sync_transforms.after(PhysicsStep),
+            sync_transforms.in_set(PostStep::Sync),
         )
             .in_set(FixedUpdate),
     );

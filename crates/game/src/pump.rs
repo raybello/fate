@@ -17,7 +17,7 @@ use fate_sim::{BodyDesc, BodyHandle, BodyKind, ColliderDesc, Isometry, PhysicsWo
 use serde::Deserialize;
 
 use crate::excavator::Hull;
-use crate::physics::{Physics, PhysicsStep};
+use crate::physics::Physics;
 use crate::possess::{Machine, Possessable};
 
 /// `data/pump_station.ron`.
@@ -237,8 +237,10 @@ pub fn install(app: &mut App) {
     app.fixed.add_systems(
         animate_pumps
             .in_set(FixedUpdate)
+            .in_set(crate::physics::PreStep::Machines)
             .after(crate::possess::drive_machines)
-            .before(PhysicsStep),
+            .after(crate::crane::CraneSet)
+            .after(crate::excavator::excavator_control),
     );
 }
 

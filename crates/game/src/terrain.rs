@@ -34,7 +34,7 @@ use fate_world::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody};
+use crate::physics::{BodyShapes, Physics, SimBody};
 use crate::scenarios::uniform;
 
 /// A terrain event in a replay (format version 2).
@@ -187,8 +187,10 @@ pub fn install(app: &mut App, terrain: Terrain) {
     app.world.init_resource::<Held>();
     app.fixed.add_systems(
         (
-            terrain_pre.in_set(TerrainPre).before(PhysicsStep),
-            terrain_post.after(PhysicsStep),
+            terrain_pre
+                .in_set(TerrainPre)
+                .in_set(crate::physics::PreStep::Terrain),
+            terrain_post.in_set(crate::physics::PostStep::Terrain),
         )
             .in_set(FixedUpdate),
     );

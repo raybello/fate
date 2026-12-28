@@ -16,7 +16,7 @@ use fate_sim::{Isometry, PhysicsWorld};
 use super::Scenario;
 use super::pickup_tests::fixed_box;
 use crate::content;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::tow::{self, Couplings};
 use crate::vehicle::{self, DriverInput, Vehicles};
 
@@ -200,12 +200,11 @@ impl Scenario for RigTest {
         app.world.insert_resource(Kind(self.0));
         app.fixed.add_systems(
             govern
-                .after(vehicle::read_driver_input)
-                .before(vehicle::apply_vehicle_controls)
+                .in_set(crate::physics::PreStep::Script)
                 .in_set(fate_core::FixedUpdate),
         );
         app.fixed
-            .add_systems(record.after(PhysicsStep).in_set(fate_core::FixedUpdate));
+            .add_systems(record.in_set(crate::physics::PostStep::Observe).in_set(fate_core::FixedUpdate));
     }
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
         let t = tick.0;

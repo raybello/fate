@@ -32,7 +32,7 @@ use fate_sim::{
 };
 use serde::Deserialize;
 
-use crate::physics::{Physics, PhysicsStep, SimBody};
+use crate::physics::{Physics, PostStep, PreStep, SimBody};
 use crate::vehicle::{self, GroundSurfaces, TireModel, VehicleController, VehicleEntry, Vehicles};
 
 /// `data/lod.ron`, compiled in.
@@ -911,11 +911,13 @@ pub fn install(app: &mut App) {
     app.world.init_resource::<LodState>();
     app.fixed.add_systems(
         (
-            decide_tiers.before(vehicle::read_driver_input),
+            decide_tiers
+                .in_set(PreStep::Input)
+                .before(vehicle::read_driver_input),
             chassis_forces
-                .after(vehicle::apply_vehicle_controls)
-                .before(PhysicsStep),
-            follow_frame.after(PhysicsStep),
+                .in_set(PreStep::Vehicles)
+                .after(vehicle::apply_vehicle_controls),
+            follow_frame.in_set(PostStep::Follow),
         )
             .in_set(fate_core::FixedUpdate),
     );

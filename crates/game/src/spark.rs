@@ -19,7 +19,7 @@ use fate_core::{App, CurrentInputs, FixedUpdate, Tick, Vec3};
 use fate_sim::PhysicsWorld;
 
 use crate::damage::{DamageRules, Wrecked};
-use crate::physics::{Physics, PhysicsStep};
+use crate::physics::Physics;
 use crate::possess::{BUTTON_POSSESS, Possessable, PossessionRules};
 use crate::scavenge::BUTTON_INTERACT;
 use crate::vehicle::{DriverInput, Vehicles};
@@ -235,9 +235,7 @@ pub fn install(app: &mut App) {
     app.world.init_resource::<SparkState>();
     // Before possession, which stands down while a spark flies.
     app.fixed.add_systems(
-        fly.before(PhysicsStep)
-            .before(crate::possess::PossessSet)
-            .before(crate::vehicle::read_driver_input)
+        fly.in_set(crate::physics::PreStep::Spark)
             .in_set(FixedUpdate),
     );
 }

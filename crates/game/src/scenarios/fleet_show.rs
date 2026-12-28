@@ -96,8 +96,7 @@ impl Scenario for FleetShow {
         app.world.entity_mut(e).insert(DriverInput(0));
         app.fixed.add_systems(
             govern
-                .after(vehicle::read_driver_input)
-                .before(vehicle::apply_vehicle_controls)
+                .in_set(crate::physics::PreStep::Script)
                 .in_set(fate_core::FixedUpdate),
         );
     }
@@ -162,13 +161,12 @@ impl Scenario for RigShow {
         app.world.init_resource::<super::RigProbe>();
         app.fixed.add_systems(
             govern
-                .after(vehicle::read_driver_input)
-                .before(vehicle::apply_vehicle_controls)
+                .in_set(crate::physics::PreStep::Script)
                 .in_set(fate_core::FixedUpdate),
         );
         app.fixed.add_systems(
             super::rig_tests::record
-                .after(crate::physics::PhysicsStep)
+                .in_set(crate::physics::PostStep::Observe)
                 .in_set(fate_core::FixedUpdate),
         );
     }

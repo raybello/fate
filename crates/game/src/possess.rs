@@ -33,7 +33,7 @@ use fate_sim::{
 };
 use serde::Deserialize;
 
-use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody};
+use crate::physics::{BodyShapes, Physics, PreStep, SimBody};
 use crate::scavenge::Player;
 use crate::terrain::Terrain;
 use crate::vehicle::{DriverInput, VehicleController, Vehicles};
@@ -377,13 +377,9 @@ pub fn install(app: &mut App, home: Entity) {
     app.world.init_resource::<PossessionEvents>();
     app.fixed.add_systems(
         (
-            possess
-                .in_set(PossessSet)
-                .before(crate::vehicle::read_driver_input),
-            hold_parked
-                .after(crate::vehicle::read_driver_input)
-                .before(crate::vehicle::apply_vehicle_controls),
-            drive_machines.before(PhysicsStep),
+            possess.in_set(PossessSet).in_set(PreStep::Possess),
+            hold_parked.in_set(PreStep::Override),
+            drive_machines.in_set(PreStep::Machines),
         )
             .in_set(FixedUpdate),
     );
@@ -953,7 +949,7 @@ fn retarget_player(world: &mut World, vehicle: Entity) {
     }
 }
 
-fn hold_parked(mut q: Query<&mut VehicleController, With<Parked>>) {
+pub(crate) fn hold_parked(mut q: Query<&mut VehicleController, With<Parked>>) {
     for mut c in &mut q {
         *c = VehicleController {
             brake: 1.0,

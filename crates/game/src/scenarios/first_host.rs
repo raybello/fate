@@ -721,7 +721,8 @@ pub const AUTOPLAY_TICKS: u32 = 13_200;
 fn build_with_autopilot(app: &mut App, seed: u64, slot: &AutopilotSlot) {
     build(app, seed);
     app.world.insert_resource(slot.clone());
-    app.fixed.add_systems(autopilot.in_set(FixedPostUpdate));
+    app.fixed
+        .add_systems(autopilot.in_set(FixedPostUpdate).before(crate::damage::DamagePost));
 }
 
 fn next(slot: &AutopilotSlot) -> Vec<InputFrame> {

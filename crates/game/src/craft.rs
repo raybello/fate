@@ -13,7 +13,6 @@ use fate_core::{App, FixedUpdate, Tick};
 use serde::Deserialize;
 
 use crate::items::{Inventory, ItemInstance, MaterialDefs, item_flags};
-use crate::physics::PhysicsStep;
 
 /// Every recipe file, compiled in: (repo path, text).
 pub const RECIPE_FILES: &[(&str, &str)] = &[
@@ -459,8 +458,11 @@ pub fn deliver(tick: Res<Tick>, mut queue: ResMut<CraftQueue>, mut inv: ResMut<I
 /// Needs an [`Inventory`] (see [`crate::scavenge::install`]).
 pub fn install(app: &mut App) {
     app.world.init_resource::<CraftQueue>();
-    app.fixed
-        .add_systems(deliver.after(PhysicsStep).in_set(FixedUpdate));
+    app.fixed.add_systems(
+        deliver
+            .in_set(crate::physics::PostStep::Meta)
+            .in_set(FixedUpdate),
+    );
 }
 
 #[cfg(test)]

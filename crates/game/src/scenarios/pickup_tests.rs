@@ -34,7 +34,7 @@ use fate_sim::{
 
 use super::Scenario;
 use crate::content;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::vehicle::{self, DriverInput, GroundSurfaces, Vehicles};
 
 /// The vehicle every pickup test drives.
@@ -600,13 +600,12 @@ impl PickupTest {
         app.world.insert_resource(SpeedGovernor(self.0));
         app.fixed.add_systems(
             govern
-                .after(vehicle::read_driver_input)
-                .before(vehicle::apply_vehicle_controls)
+                .in_set(crate::physics::PreStep::Script)
                 .in_set(fate_core::FixedUpdate),
         );
         app.world.init_resource::<PickupProbe>();
         app.fixed
-            .add_systems(record.after(PhysicsStep).in_set(fate_core::FixedUpdate));
+            .add_systems(record.in_set(crate::physics::PostStep::Observe).in_set(fate_core::FixedUpdate));
     }
 }
 
