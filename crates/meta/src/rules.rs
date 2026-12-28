@@ -423,6 +423,12 @@ pub struct ArchetypeDef {
     pub slot: Option<SlotKind>,
     /// The Common recipe's inputs in grams, for `craft_count` items.
     pub base_cost: Vec<(MaterialId, u32)>,
+    /// The part's material bill in grams, for one item, when it has no
+    /// recipe: `data/damage.ron`'s bill for its kind (grams per kg) times
+    /// its mass, FATE-31's salvage bill. Repair prices from it; crafting
+    /// still needs `base_cost` (FATE-136).
+    #[serde(default)]
+    pub repair_bill: Vec<(MaterialId, u32)>,
     /// Items one craft makes (a set of four tyres).
     #[serde(default = "one")]
     pub craft_count: u32,

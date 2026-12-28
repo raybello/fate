@@ -58,6 +58,12 @@ pub mod keys {
     pub const STREET_TIRE: &str = "tire.street";
     /// Four Common all-terrain tyres (the starter kit has no spares).
     pub const SRC_COMMON_TIRES: &str = "test.source.common_tires";
+    /// A panel with no recipe but a material bill (FATE-136).
+    pub const BILLED_PANEL: &str = "test.billed_panel";
+    /// A panel with neither a recipe nor a bill.
+    pub const UNBILLED_PANEL: &str = "test.unbilled_panel";
+    /// One of each.
+    pub const SRC_PANELS: &str = "test.source.panels";
     /// An armour panel with no starter pattern.
     pub const ARMOUR: &str = "test.armour";
     /// An Exotic armour panel.
@@ -172,6 +178,7 @@ pub fn catalog() -> Catalog {
         craft_count: 1,
         common_needs_pattern: true,
         chip_slot: None,
+        repair_bill: vec![],
     };
     for a in [
         part(keys::PICKUP_FRAME, ItemKind::Frame, None),
@@ -181,6 +188,17 @@ pub fn catalog() -> Catalog {
         part(keys::ARMOUR, ItemKind::Part, Some(armour)),
         part(keys::EXOTIC_ARMOUR, ItemKind::Part, Some(armour)),
         part(keys::EXOTIC_MG, ItemKind::Weapon, Some(weapon)),
+        // FATE-136: a part with no recipe but a material bill (an engine or a
+        // body panel in the real data), and one with neither.
+        ArchetypeDef {
+            base_cost: vec![],
+            repair_bill: vec![(mat("mat.scrap_steel"), 2_000), (mat("mat.rubber"), 200)],
+            ..part(keys::BILLED_PANEL, ItemKind::Part, Some(armour))
+        },
+        ArchetypeDef {
+            base_cost: vec![],
+            ..part(keys::UNBILLED_PANEL, ItemKind::Part, Some(armour))
+        },
     ] {
         c.add_archetype(a).expect("fixture ids are distinct");
     }
@@ -227,6 +245,7 @@ pub fn catalog() -> Catalog {
             tier_material: BTreeMap::new(),
             tunable: vec![],
             chip_slot: Some(s),
+            repair_bill: vec![],
         })
         .expect("distinct");
     }
@@ -282,6 +301,11 @@ impl LootRoller for FixtureRoller {
                     id: mat(keys::MAT_RARE),
                     amount: 100,
                 },
+            ]
+        } else if src == LootSourceId::of(keys::SRC_PANELS) {
+            vec![
+                item(keys::BILLED_PANEL, Rarity::Common, vec![]),
+                item(keys::UNBILLED_PANEL, Rarity::Common, vec![]),
             ]
         } else if src == LootSourceId::of(keys::SRC_COMMON_TIRES) {
             (0..4)
@@ -493,6 +517,7 @@ const CASES: &[(&str, Case)] = cases![
     revert_restores_balances,
     dupe_double_spends_refused,
     dupe_concurrent_repeats_apply_once,
+    repair_prices_from_the_material_bill,
     // Last: the whole store passes the dupe scan after everything above.
     dupe_scan_is_clean,
     assemble_select_release,
@@ -1181,6 +1206,87 @@ async fn wreck_then_breakdown_keeps_perks(c: &Ctx<'_>) -> Result<(), String> {
         before - c.amount(&a, "mat.rubber").await? == want,
         "repair cost rubber"
     );
+    Ok(())
+}
+
+/// FATE-136: a part with no recipe is repaired from its material bill
+/// (FATE-31's, for its kind and mass); a part with neither stays Locked.
+async fn repair_prices_from_the_material_bill(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("mender").await?;
+    c.grant(a.account, keys::SRC_MATERIALS).await?;
+    c.grant(a.account, keys::SRC_PANELS).await?;
+    let car = c.pickup(&a).await?;
+    let inv = c.inv(&a).await?;
+    let id = |key: &str| {
+        inv.items
+            .iter()
+            .find(|i| i.archetype == ArchetypeId::of(key))
+            .map(|i| i.id)
+            .ok_or(format!("no {key}"))
+    };
+    let (billed, unbilled) = (id(keys::BILLED_PANEL)?, id(keys::UNBILLED_PANEL)?);
+    for (k, item) in [(4, billed), (5, unbilled)] {
+        c.s.equip(c.req(), &a, car.id, slot(k), item)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    c.s.record_wreck(
+        c.req(),
+        &WreckAuthority::Solo(a),
+        car.id,
+        vec![(billed, 300), (unbilled, 300)],
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let back =
+        c.s.break_down(c.req(), &a, car.id)
+            .await
+            .map_err(|e| e.to_string())?;
+    let worn = |id: ItemId| {
+        back.items
+            .iter()
+            .find(|i| i.id == id)
+            .ok_or(format!("item {id} did not come back"))
+    };
+    let b = worn(billed)?;
+    ensure!(b.condition < 1000, "the billed panel is not worn");
+    // The bill: 30 % of the material bill, times the missing condition,
+    // rounded up per material.
+    let cat = catalog();
+    let want = crate::craft::repair_bill(
+        &cat,
+        c.h.rules(),
+        &cat.archetypes[&ArchetypeId::of(keys::BILLED_PANEL)],
+        Rarity::Common,
+        b.condition,
+    )
+    .map_err(|e| e.to_string())?;
+    let missing = f64::from(1000 - b.condition) / 1000.0;
+    let fraction = f64::from(c.h.rules().repair_fraction);
+    let steel = want
+        .iter()
+        .find(|(m, _)| *m == mat("mat.scrap_steel"))
+        .map_or(0, |x| x.1);
+    let expect = 2_000.0 * fraction * missing;
+    ensure!(
+        steel.abs_diff(expect.round() as u32) <= 1,
+        "steel bill {steel}, about {expect:.0} expected"
+    );
+    let before = c.amount(&a, "mat.scrap_steel").await?;
+    let cond =
+        c.s.repair(c.req(), &a, billed)
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(cond == 1000, "repaired to {cond}");
+    ensure!(
+        before - c.amount(&a, "mat.scrap_steel").await? == u64::from(steel),
+        "the store charged another bill"
+    );
+    expect_err(
+        c.s.repair(c.req(), &a, unbilled).await,
+        &[MetaError::Locked],
+        "repair a part with no recipe and no bill",
+    )?;
     Ok(())
 }
 

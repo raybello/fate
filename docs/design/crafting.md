@@ -18,6 +18,10 @@ repair costs the same grams offline and online.
       rubber, 1.5 kg of steel and 0.5 kg of polymer for a set of four.
     - **One craft makes the recipe's `count`.** `craft` returns every new
       item.
+    - **Repair needs a bill, not a recipe** (FATE-136). Parts with no recipe
+      are priced from FATE-31's material bill for their kind and mass, so
+      every vehicle part can be repaired. Crafting still needs a recipe and
+      its pattern.
     - **A Common recipe with `requires_pattern: false` needs no pattern.**
       Mission 1's tyres are like this. Every higher tier needs the pattern.
     - **The tier materials are one per tier** (`tier_materials` in
@@ -75,6 +79,22 @@ $$
 $$
 \text{repair}_m = \left\lceil \frac{1000 - c}{1000} \cdot 0.3 \cdot \frac{\text{cost}_m}{\text{count}} \right\rceil
 $$
+
+The cost is the part's recipe when it has one. A part with no recipe (an
+engine, a body panel, almost every vehicle part) is priced from its
+**material bill** instead (FATE-136): `data/damage.ron`'s bill for its kind,
+in grams per kilogram, times its mass, with $\text{count} = 1$. This is the
+bill FATE-31's salvage comes from, and the rarity's cost applies as for a
+craft. An archetype with neither a recipe nor a bill (the core chips) cannot
+be repaired (`Locked`). `fate_meta::craft::repair_bill` holds the rule. The
+store and the garage card (FATE-98) both call it.
+
+*Worked example.* The panel van's engine weighs 230 kg, and an Engine's bill
+is 900 g of scrap steel, 60 g of copper wire and 40 g of rubber per
+kilogram. So its bill is 207 kg of steel, 13.8 kg of wire and 9.2 kg of
+rubber. At half condition ($c = 500$) a repair costs
+$\lceil 0.5 \times 0.3 \times 207\,000 \rceil = 31\,050$ g of steel, 2,070 g of
+wire and 1,380 g of rubber.
 
 **Tuning** level $k$ costs $k \times$ the tier's tune cost, in units of the
 item's tier material. The tier's cap is 0, 2, 5 or 10.

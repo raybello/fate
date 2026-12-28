@@ -414,7 +414,8 @@ fn the_card_bill_is_what_the_store_charges() {
         bill.iter().map(|(_, g)| g).sum::<u32>(),
         "nothing else"
     );
-    // The store refuses the van's engine; the card's rule says Locked.
+    // The van's engine has no recipe, but it has a material bill (FATE-136:
+    // FATE-31's bill for its kind and mass), so the card prices it.
     let engine = garage
         .garage()
         .vehicles
@@ -425,11 +426,19 @@ fn the_card_bill_is_what_the_store_charges() {
         .expect("the van's engine");
     let mut worn = engine.clone();
     worn.health = 0.5;
+    let bill = fate_game::garage::store::repair_bill(&worn).expect("the engine has a bill");
+    assert!(
+        bill.iter().any(|(m, g)| m == "mat.scrap_steel" && *g > 0),
+        "{bill:?}"
+    );
+    // An archetype with neither a recipe nor a bill (a core chip) stays
+    // Locked.
+    let mut chip = worn.clone();
+    chip.archetype = "chip.cortex".into();
     assert_eq!(
-        fate_game::garage::store::repair_bill(&worn),
+        fate_game::garage::store::repair_bill(&chip),
         Err(MetaError::Locked)
     );
-    assert!(garage.repair(engine.instance_id).is_err());
 }
 
 #[test]
