@@ -203,6 +203,23 @@ impl Content {
                 .filter(|(_, g)| *g > 0)
                 .collect()
         };
+        // FATE-31's material bills by part kind (grams per kg), for the
+        // repair bill of a part with no recipe (FATE-136). fate-game owns
+        // the file; this reader takes only the bills.
+        #[derive(Deserialize)]
+        struct DamageFile {
+            bills: BTreeMap<PartKindName, Vec<(String, f32)>>,
+        }
+        let damage: DamageFile = ron::from_str(&std::fs::read_to_string(data.join("damage.ron"))?)
+            .map_err(|e| invalid(format!("damage.ron: {e}")))?;
+        let bill = |kind: PartKindName, mass: f32| -> Vec<(MaterialId, u32)> {
+            damage.bills.get(&kind).map_or(vec![], |b| {
+                b.iter()
+                    .map(|(m, g_per_kg)| (MaterialId::of(m), (g_per_kg * mass).round() as u32))
+                    .filter(|(_, g)| *g > 0)
+                    .collect()
+            })
+        };
         let mut kinds: BTreeMap<String, PartKindName> = BTreeMap::new();
         for (name, text) in ron_files(&data.join("parts"))? {
             let p: PartFile =
@@ -232,6 +249,11 @@ impl Content {
                 tier_material: tier_material.clone(),
                 tunable: tunable.clone(),
                 chip_slot: None,
+                repair_bill: if common.is_none() && p.kind != PartKindName::Frame {
+                    bill(p.kind, p.mass)
+                } else {
+                    vec![]
+                },
             })?;
             kinds.insert(p.id, p.kind);
         }
@@ -330,6 +352,7 @@ impl Content {
                 tier_material: tier_material.clone(),
                 tunable: vec![],
                 chip_slot: Some(c.slot),
+                repair_bill: vec![],
             })?;
         }
         // Lineages: the store only needs which can be chosen.

@@ -91,11 +91,12 @@ pub fn micro(x: f32) -> f64 {
 }
 
 /// What repairing an item of archetype `def` at `rarity`, now at
-/// `condition` per mille, costs: the [`repair_cost`] of its craft bill. An
-/// archetype the store cannot repair is [`MetaError::Locked`]: today one with
-/// no `base_cost` (a recipe, 06b §15). The store's `repair` and the game's
-/// garage card (FATE-98) both call this, so the card's bill and lock are the
-/// store's; FATE-136 part 4 widens the rule here.
+/// `condition` per mille, costs: the [`repair_cost`] of its craft bill.
+/// That is its recipe's (`base_cost`) when it has one, else its material
+/// bill (`repair_bill`, FATE-31's bill for its kind and mass, FATE-136),
+/// at the rarity's cost either way. An archetype with neither is
+/// [`MetaError::Locked`]. The store's `repair` and the game's garage card
+/// (FATE-98) both call this, so the card's bill and lock are the store's.
 pub fn repair_bill(
     catalog: &Catalog,
     rules: &MetaRules,
@@ -103,13 +104,27 @@ pub fn repair_bill(
     rarity: Rarity,
     condition: u16,
 ) -> Result<Vec<(MaterialId, u32)>, MetaError> {
-    if def.base_cost.is_empty() {
+    let missing = f64::from(1000 - condition.min(1000)) / 1000.0;
+    if !def.base_cost.is_empty() {
+        return Ok(repair_cost(
+            &rules.craft_cost(catalog, def, rarity),
+            def.craft_count,
+            missing,
+            rules.repair_fraction,
+        ));
+    }
+    if def.repair_bill.is_empty() {
         return Err(MetaError::Locked);
     }
-    let missing = f64::from(1000 - condition.min(1000)) / 1000.0;
+    // The bill stands in for a one-item recipe, at the rarity's cost.
+    let as_recipe = ArchetypeDef {
+        base_cost: def.repair_bill.clone(),
+        craft_count: 1,
+        ..def.clone()
+    };
     Ok(repair_cost(
-        &rules.craft_cost(catalog, def, rarity),
-        def.craft_count,
+        &rules.craft_cost(catalog, &as_recipe, rarity),
+        1,
         missing,
         rules.repair_fraction,
     ))

@@ -98,6 +98,7 @@ fn fate_meta_catalog() -> Catalog {
         craft_count: 1,
         common_needs_pattern: true,
         chip_slot: None,
+        repair_bill: vec![],
     })
     .expect("adds");
     c
