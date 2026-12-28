@@ -542,3 +542,60 @@ pub fn save_world_now(
         None => Ok(()),
     }
 }
+
+/// An explosion at `pos` (floating-origin local) of `energy_kj` (FATE-133):
+/// carves a crater, or a closed cavity when the blast is buried deeper than
+/// the crater radius ([`fate_world::edit::crater`]), and plays the explosion
+/// effect.
+///
+/// The edits are made by the simulation, so they are applied at the start
+/// of the next tick like settled clumps and a replay makes them again; the
+/// soil they remove is thrown out as clumps (`data/terrain_edits.ron`
+/// `clumps`). Returns the crater, or `None` in a scene without terrain.
+pub fn blast(world: &mut World, pos: Vec3, energy_kj: f32) -> Option<fate_world::edit::Crater> {
+    let origin = *world.resource::<WorldOrigin>();
+    let at = origin.to_world(pos);
+    let crater = {
+        let mut t = world.get_resource_mut::<Terrain>()?;
+        // Depth below the surface: the stored field only holds distances
+        // within a metre of it, so step up in half-voxels to the first air
+        // (or until deeper than any crater cares about).
+        let max_depth = {
+            let c = EditTuning::builtin().craters;
+            c.cavity_depth_ratio * c.max_radius_m + 1.0
+        };
+        let mut depth = 0.0f32;
+        let d0 = t.world.sample(at).0;
+        if d0 < 0.0 {
+            depth = -d0;
+            let mut up = 0.0f32;
+            while depth < max_depth {
+                up += fate_world::VOXEL * 0.5;
+                let probe = fate_core::WorldPos::new(at.chunk, at.local + Vec3::new(0.0, up, 0.0));
+                let d = t.world.sample(probe).0;
+                if d >= 0.0 || d == f32::MAX {
+                    break;
+                }
+                depth = up - d;
+            }
+        }
+        let c = fate_world::edit::crater(at, energy_kj, depth);
+        t.internal.extend(c.edits.iter().copied());
+        c
+    };
+    let tick = world.resource::<Tick>().0;
+    if let Some(mut m) =
+        world.get_resource_mut::<bevy_ecs::message::Messages<fate_core::vfx::VfxEvent>>()
+    {
+        let max = EditTuning::builtin().craters.max_radius_m;
+        m.write(fate_core::vfx::VfxEvent {
+            kind: fate_core::vfx::VfxKind::Explosion,
+            pos,
+            normal: Vec3::Y,
+            intensity: (crater.radius / max).clamp(0.0, 1.0),
+            attach: None,
+            tick,
+        });
+    }
+    Some(crater)
+}

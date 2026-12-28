@@ -692,6 +692,31 @@ pub fn render_terrain_edits(t: &fate_world::tuning::EditTuning) -> GeneratedFile
         ),
         ("Re-voxelise after resting", format!("{}", k.rest_s), "s"),
         ("Re-voxelise anyway after", format!("{}", k.max_life_s), "s"),
+        (
+            "Crater radius per cube root of blast energy (FATE-133)",
+            format!("{}", t.craters.radius_per_cbrt_kj),
+            "m/kJ^(1/3)",
+        ),
+        (
+            "Crater depth, fraction of its radius",
+            format!("{}", t.craters.depth_ratio),
+            "",
+        ),
+        (
+            "Crater radius, smallest to largest",
+            format!("{} to {}", t.craters.min_radius_m, t.craters.max_radius_m),
+            "m",
+        ),
+        (
+            "Rim mounds (radius, fraction of the crater's)",
+            format!("{} ({})", t.craters.rim_count, t.craters.rim_ratio),
+            "",
+        ),
+        (
+            "Buried deeper than this many radii: a cavity",
+            format!("{}", t.craters.cavity_depth_ratio),
+            "",
+        ),
     ];
     let mut out = String::from(BANNER);
     out.push_str("<!-- Source: data/terrain_edits.ron -->\n\n| Setting | Value | Unit |\n| --- | --- | --- |\n");
