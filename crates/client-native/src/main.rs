@@ -56,6 +56,7 @@ mod mission_capture;
 mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
+mod terrain_capture;
 mod vfx_capture;
 mod visual_smoke;
 mod water_capture;
@@ -188,6 +189,11 @@ struct Args {
     /// folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
     excavator_capture: Option<PathBuf>,
+    /// Capture a tunnel dug through a hill, the pickup driving through it
+    /// and a crater (GIFs and stills) headless into this folder, then exit
+    /// (FATE-133).
+    #[arg(long, value_name = "DIR")]
+    terrain_capture: Option<PathBuf>,
     /// Play Mission 2 headless and capture its docs media (GIF and stills)
     /// into this folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
@@ -1093,6 +1099,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.excavator_capture {
         return excavator_capture::run(dir);
+    }
+    if let Some(dir) = &args.terrain_capture {
+        return terrain_capture::run(dir);
     }
     if let Some(dir) = &args.perf_capture {
         return perf_capture::run(dir, args.perf_scenes.as_deref(), &args.preset);

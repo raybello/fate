@@ -232,6 +232,16 @@ flowchart LR
   G["generator v2<br/>caves"] --> W
 ```
 
+**A tunnel through a hill, and a crater** (`test.tunnel.drive`). A script digs a tunnel through an 8 m dirt hill in 2 m segments. Each segment is a box with a flat floor on the ground (3.2 m wide) and a stroke along its top for an arched roof (3.8 m at the crown). Then the pickup drives through, and a 20 MJ blast leaves a crater beside the exit. `tests/tunnel_drive.rs` is the acceptance test. The pickup comes out the far side, no wheel centre goes into the ground, the frame never drops below the floor, and no wheel stands on a stale collider.
+
+| Digging the tunnel | Driving through | The crater |
+| --- | --- | --- |
+| ![The tunnel dug segment by segment into the hill](../assets/img/world/fate-133-tunnel-dig.gif) | ![The pickup driving into the tunnel](../assets/img/world/fate-133-tunnel-drive.gif) | ![A 20 MJ blast beside the exit throws soil clumps and leaves a crater](../assets/img/world/fate-133-crater.gif) |
+
+![Looking down the finished tunnel: flat floor, arched roof, daylight at the far end](../assets/img/world/fate-133-tunnel.jpg)
+
+*`fate-client-native --terrain-capture <dir>`, Metal, re-encoded at 560 px with a 96-colour palette.*
+
 ### Brushes
 
 | Brush | Edit | Size |

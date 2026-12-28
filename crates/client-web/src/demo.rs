@@ -441,7 +441,7 @@ pub struct Demo {
     /// Current camera mode.
     pub mode: CameraMode,
     chase: ChaseCamera,
-    focus: Option<Entity>,
+    pub(crate) focus: Option<Entity>,
     scenario: String,
     frame_ms: f64,
     /// The camera's forward on the last drawn frame: where the player aims
