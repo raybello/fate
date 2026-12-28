@@ -18,13 +18,12 @@ and `Hold` (the pump stations). It runs on the solo map after Mission 1 (`m2.run
     - **The contribution is a fourth beat, right after the hold**, wherever the player is: the
       salvage goes into the camp's water works through the store, without a drive back to the seed.
     - **The mission loot is the project's materials**, store-rolled: three loot sources, one per
-      material, because a table draws its entries with replacement. Until scavenged materials
-      reach the store in play (FATE-136 part 3b turns the store mode on), the reward covers the
-      whole project; cutting it back so the player tops it up is a data change.
-    - **Until the store mode is on, the contribution is skipped**: the objective is met at once and
-      the beat's `GrantUtility(Water)` and flags stand in, as in the first PR. With it on, the
-      beat waits for the store to report the project done, and the store unlocks Water and the
-      smelter on the account.
+      material, because a table draws its entries with replacement. For now the reward covers the
+      whole project; cutting it back so the player tops it up from scavenging is a data change.
+    - **The clients play it through the store** (store mode on since FATE-136 part 3b): the beat
+      waits for the store to report the project done, and the store unlocks Water and the smelter
+      on the account. The headless scenes and goldens keep the store mode off: there the
+      objective is met at once, and the beat's `GrantUtility(Water)` and flags stand in.
     - **Checkpoints are the save's mission checkpoints** (one at each stage's start). Mission 2
       resumes at its last stage, as Mission 1 does. The project's progress is the store's
       (`project_progress`); the save keeps only the calls in flight, to resend them.

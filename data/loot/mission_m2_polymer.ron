@@ -2,9 +2,9 @@
 // drops that together cover the Water works project (data/settlements/
 // projects.ron). A table rolls weighted entries with replacement, so each
 // material is its own source. Claimed once, on the mission's contribute
-// beat, through the solo claim (FATE-136). Until scavenged materials reach
-// the store (FATE-136 part 3a) the reward covers the whole project; cut it
-// back afterwards so the player tops it up. Every number is tunable.
+// beat, with the scavenge claims (FATE-136). For now the reward covers the
+// whole project; cut it back so the player tops it up from scavenging.
+// Every number is tunable.
 (
     version: 1,
     source: "mission.m2_running_water.polymer",

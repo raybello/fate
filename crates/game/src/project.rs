@@ -18,9 +18,9 @@
 //!   Done --> [*]
 //! ```
 //!
-//! With the store mode off (every headless scene, and the clients until
-//! FATE-136 part 3b), the objective completes at once and the mission's
-//! `GrantUtility` stands in, as in Mission 2's first PR.
+//! With the store mode off (the headless scenes; the clients have it on
+//! since FATE-136 part 3b), the objective completes at once and the
+//! mission's `GrantUtility` stands in, as in Mission 2's first PR.
 //!
 //! The calls are kept in the save ([`ProjectCalls`]), and a resume resends
 //! them unchanged, so the store replays its answers instead of granting or

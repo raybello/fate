@@ -120,7 +120,7 @@
         // 4. The water works: the mission's reward (store-rolled, with the
         // scavenge claims) goes into the camp's project, and its completion
         // turns the water on (data/settlements/projects.ron). Without the
-        // store (until FATE-136 part 3b) it completes at once.
+        // store (the headless scenes) it completes at once.
         (
             id: "water_works",
             title: "Build the water works",
