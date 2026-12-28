@@ -428,7 +428,10 @@ The UI flow, scripted through the real screens with no GPU
 5. Repair (FATE-98): with an empty inventory the card says what it needs
    and R does nothing. With the materials, R once shows the bill, R again
    repairs the worn tyres and pays exactly the bill, and the engine stays
-   listed as not repairable.
+   listed as not repairable. In store mode, when the store refuses the
+   second of several parts, the first stays repaired and charged once, on
+   the pad and in the record (a later sync keeps it), and the message says
+   how many were repaired before the refusal.
 
 `cargo test -p fate-game --test garage_store
 the_card_bill_is_what_the_store_charges` checks that the card's bill is

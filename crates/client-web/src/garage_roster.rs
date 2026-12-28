@@ -459,23 +459,41 @@ pub fn apply(
             if parts.is_empty() {
                 return Err("nothing to repair".into());
             }
-            match store.filter(|_| through_store) {
+            // A part the store refuses stops the run, but the parts before
+            // it are repaired and paid: the pad and the record take them
+            // either way, so a later sync cannot write the old wear back.
+            let mut done = 0usize;
+            let result = match store.filter(|_| through_store) {
                 Some(store) => {
-                    through(world, store, |g| {
-                        parts
-                            .iter()
-                            .try_for_each(|(_, i)| g.repair(i.instance_id).map(drop))
-                    })
-                    .map_err(err)?;
+                    let r = through(world, store, |g| {
+                        for (_, i) in &parts {
+                            g.repair(i.instance_id)?;
+                            done += 1;
+                        }
+                        Ok(())
+                    });
                     // The store's record is the truth: the pad follows it.
                     garage::load_condition(world, v);
+                    r.map_err(err)
                 }
                 None => {
+                    let mut r = Ok(());
                     for (anchor, _) in &parts {
-                        garage::repair_part(world, v, anchor).map_err(|e| e.to_string())?;
+                        if let Err(e) = garage::repair_part(world, v, anchor) {
+                            r = Err(e.to_string());
+                            break;
+                        }
+                        done += 1;
                     }
                     garage::sync_to_garage(world, v);
+                    r
                 }
+            };
+            let n = parts.len();
+            if let Err(e) = result {
+                return Err(format!(
+                    "Repaired {done} of {n} parts on {name}, then refused: {e}"
+                ));
             }
             let mats = MaterialDefs::builtin();
             let paid = RepairPreview {
@@ -490,7 +508,6 @@ pub fn apply(
                     .collect(),
                 ..Default::default()
             };
-            let n = parts.len();
             Ok(format!(
                 "Repaired {n} part{} on {name} for {}",
                 if n == 1 { "" } else { "s" },
@@ -770,6 +787,107 @@ mod tests {
                 "nothing to repair"
             })
         );
+    }
+
+    /// The solo store, refusing the `nth` Repair call (1-based).
+    struct RefuseRepair {
+        inner: super::super::solo_meta::SoloMeta,
+        nth: u32,
+        seen: u32,
+    }
+
+    impl MetaCall for RefuseRepair {
+        fn next_req(&mut self) -> fate_meta::RequestId {
+            self.inner.next_req()
+        }
+
+        fn call(
+            &mut self,
+            call: fate_meta::wire::Call,
+        ) -> Result<fate_meta::wire::Reply, fate_meta::MetaError> {
+            if matches!(call, fate_meta::wire::Call::Repair { .. }) {
+                self.seen += 1;
+                if self.seen == self.nth {
+                    return Err(fate_meta::MetaError::InsufficientMaterials);
+                }
+            }
+            self.inner.call(call)
+        }
+    }
+
+    /// FATE-98 review: in store mode, a part the store refuses partway
+    /// through keeps the repairs before it. The first part stays repaired
+    /// and charged once, on the pad and in the record, and a later sync
+    /// does not write its old wear back.
+    #[test]
+    fn a_refused_part_keeps_the_repairs_before_it() {
+        let mut app = scene();
+        let w = &mut app.world;
+        let mut meta = RefuseRepair {
+            inner: super::super::solo_meta::SoloMeta::open(
+                Box::new(fate_meta_memory::persist::MemoryStorage::default()),
+                "fate98-repair",
+            )
+            .expect("the solo store"),
+            nth: 2,
+            seen: 0,
+        };
+        // Import the scene's garage, its tyres worn to 45%, and enough
+        // materials for every bill.
+        for v in &mut w.resource_mut::<Garage>().vehicles {
+            for i in v.loadout.fitted.values_mut() {
+                if i.archetype.starts_with("tire.") {
+                    i.health = 0.45;
+                }
+            }
+        }
+        let mut inv = w.resource::<Inventory>().clone();
+        for m in &MaterialDefs::builtin().materials {
+            inv.materials.insert(m.id.clone(), 20_000);
+        }
+        let imp = store::solo_import(Keys::solo(), w.resource::<Garage>(), &inv, 5_000_000);
+        meta.inner.import(&imp).expect("import");
+        w.insert_resource(StoreMode(true));
+        fate_game::inventory_store::refresh_world(w, &mut meta).expect("refresh");
+        // The store's starter pickup, with its worn street tyres.
+        let id = w
+            .resource::<Garage>()
+            .vehicles
+            .iter()
+            .find(|v| super::repairable(true, v).0.len() >= 2)
+            .map(|v| v.id)
+            .expect("a store vehicle with two parts to repair");
+        apply(
+            w,
+            0,
+            &RosterEvent::Focus(CardId::Owned(id)),
+            Some(&mut meta),
+        )
+        .unwrap();
+        let (parts, _) = super::repairable(true, w.resource::<Garage>().get(id).unwrap());
+        let first = store::repair_bill(&parts[0].1).expect("a bill");
+        let before = w.resource::<Inventory>().materials.clone();
+        let e = apply(w, 0, &RosterEvent::Repair(id), Some(&mut meta)).unwrap_err();
+        assert!(e.starts_with("Repaired 1 of "), "{e}");
+        let health = |w: &World, anchor: &str| {
+            w.resource::<Garage>().get(id).unwrap().loadout.fitted[anchor].health
+        };
+        assert!(health(w, &parts[0].0) > 0.999, "the first part is repaired");
+        assert!(health(w, &parts[1].0) < WHOLE, "the refused part is not");
+        // Charged once: exactly the first part's bill.
+        let inv = w.resource::<Inventory>();
+        for (m, g) in &first {
+            assert_eq!(
+                before.get(m).copied().unwrap_or(0) - inv.grams(m),
+                *g,
+                "{m}"
+            );
+        }
+        // The pad took the repair, so a sync keeps it.
+        let pad = garage::loadout_from_world(w, 0).unwrap();
+        assert!(pad.fitted[&parts[0].0].health > 0.999, "the pad");
+        garage::sync_to_garage(w, 0);
+        assert!(health(w, &parts[0].0) > 0.999, "kept after a sync");
     }
 
     #[test]
