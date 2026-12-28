@@ -92,6 +92,27 @@ pub struct Strap {
     pub len: f32,
 }
 
+/// An item that broke (FATE-52): its prefab id and where it was, local.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CargoBreak {
+    /// Cargo prefab id.
+    pub item_id: String,
+    /// The vehicle it was in (index into `Vehicles`).
+    pub vehicle: usize,
+    /// Where it broke, local.
+    pub pos: Vec3,
+}
+
+/// Items broken by hard hits, oldest first; a mission drains them.
+#[derive(Resource, Clone, Debug, Default)]
+pub struct CargoBreaks {
+    /// The breaks not yet taken.
+    pub events: Vec<CargoBreak>,
+    /// Bodies of broken items, removed at the start of the next tick:
+    /// their entities are despawned by a deferred command first.
+    dead: Vec<BodyHandle>,
+}
+
 /// A live item in a vehicle's bed.
 #[derive(Clone, Debug)]
 pub struct LiveItem {
@@ -113,6 +134,8 @@ pub struct LiveItem {
     pub mass: f32,
     /// Friction μ against the bed.
     pub friction: f32,
+    /// Broken by a hard hit (FATE-52): removed once it is a body.
+    pub broken: bool,
 }
 
 impl LiveItem {
@@ -149,6 +172,8 @@ pub struct VehicleCargo {
     pub accel: Vec3,
     /// Items that fell out so far.
     pub fallen: u32,
+    /// Items broken by hard hits so far (FATE-52).
+    pub broken: u32,
     /// Weld releases so far by cause: apparent gravity, contact on the item,
     /// contact on the bed, crash.
     pub releases: [u32; 4],
@@ -184,6 +209,7 @@ impl VehicleCargo {
             prev_vel: None,
             accel: Vec3::ZERO,
             fallen: 0,
+            broken: 0,
             releases: [0; 4],
         })
     }
@@ -317,6 +343,59 @@ fn add_item_body(
     (body, collider)
 }
 
+/// Spawns cargo item `item_id` loose at `at` (local) as a pickup: driving
+/// within the pickup radius collects it into the inventory, and a mission
+/// loads it into the bed (FATE-52: the pipe sections at the depot). Returns
+/// its entity and body, or `None` for an unknown item.
+pub fn spawn_pickup_in(
+    world: &mut World,
+    item_id: &str,
+    at: Isometry,
+) -> Option<(Entity, BodyHandle)> {
+    let (def, rules) = {
+        let c = world.get_resource::<CargoContent>()?;
+        (c.lib.get(item_id)?.clone(), c.rules.clone())
+    };
+    let (body, pickup) = {
+        let mut p = world.resource_mut::<Physics>();
+        let body = p.world.add_body(&BodyDesc {
+            kind: BodyKind::Dynamic,
+            pos: at.pos,
+            rot: at.rot,
+            mass: Some(def.mass_kg),
+            ..Default::default()
+        });
+        p.world
+            .add_collider(body, &collider_desc(&def, &rules, Isometry::IDENTITY));
+        let pickup = crate::scavenge::Pickup::cargo(&mut p.world, item_id, body);
+        (body, pickup)
+    };
+    let (shape, srot) = def.shape.physics();
+    let e = crate::physics::track_in(
+        world,
+        body,
+        BodyKind::Dynamic,
+        vec![(
+            shape,
+            Isometry {
+                pos: Vec3::ZERO,
+                rot: srot,
+            },
+        )],
+    );
+    world.entity_mut(e).insert(pickup);
+    if let Some((glb, node)) = &def.model {
+        world
+            .entity_mut(e)
+            .insert(crate::structure::StructureModel {
+                model: glb.clone(),
+                node: node.clone(),
+                local: Isometry::IDENTITY,
+            });
+    }
+    Some((e, body))
+}
+
 /// Spawns one item and its entity: as a body (with its straps), or welded.
 #[allow(clippy::too_many_arguments)]
 fn spawn_item(
@@ -354,6 +433,15 @@ fn spawn_item(
     let tag = CargoItem {
         item_id: def.id.clone(),
     };
+    // Its model, drawn as a structure's is (FATE-52: the pipe sections).
+    let model = def
+        .model
+        .as_ref()
+        .map(|(glb, node)| crate::structure::StructureModel {
+            model: glb.clone(),
+            node: node.clone(),
+            local: Isometry::IDENTITY,
+        });
     if weld {
         let collider = world.add_collider(bed, &collider_desc(def, rules, local));
         cargo.welded_mass += def.mass_kg;
@@ -367,6 +455,9 @@ fn spawn_item(
                 tag,
             ))
             .id();
+        if let Some(m) = model {
+            commands.entity(entity).insert(m);
+        }
         return LiveItem {
             entity,
             body: None,
@@ -377,6 +468,7 @@ fn spawn_item(
             still_ticks: 0,
             mass: def.mass_kg,
             friction: def.friction,
+            broken: false,
         };
     }
     let (body, collider) = add_item_body(world, rules, def, bed, local);
@@ -384,6 +476,9 @@ fn spawn_item(
     let entity = commands
         .spawn((SimBody(body), shapes, t, PrevTransform(t), tag))
         .id();
+    if let Some(m) = model {
+        commands.entity(entity).insert(m);
+    }
     LiveItem {
         entity,
         body: Some(body),
@@ -394,6 +489,7 @@ fn spawn_item(
         still_ticks: 0,
         mass: def.mass_kg,
         friction: def.friction,
+        broken: false,
     }
 }
 
@@ -558,7 +654,16 @@ pub fn load_cargo(
     content: Option<Res<CargoContent>>,
     queue: Option<ResMut<CargoQueue>>,
     vehicles: Option<ResMut<Vehicles>>,
+    breaks: Option<ResMut<CargoBreaks>>,
 ) {
+    // Broken items' bodies (FATE-52): their entities went last tick.
+    if let Some(mut b) = breaks {
+        for body in std::mem::take(&mut b.dead) {
+            if p.world.body_exists(body) {
+                p.world.remove_body(body);
+            }
+        }
+    }
     let (Some(content), Some(mut queue), Some(mut vehicles)) = (content, queue, vehicles) else {
         return;
     };
@@ -616,6 +721,7 @@ pub fn update_cargo(
     content: Option<Res<CargoContent>>,
     focus: Option<Res<CargoFocus>>,
     vehicles: Option<ResMut<Vehicles>>,
+    mut breaks: Option<ResMut<CargoBreaks>>,
 ) {
     let (Some(content), Some(mut vehicles)) = (content, vehicles) else {
         return;
@@ -624,7 +730,7 @@ pub fn update_cargo(
     let dt = p.cfg.dt;
     let settle = (rules.weld_settle_s / dt).round() as u32;
     let p = &mut *p;
-    for entry in vehicles.0.iter_mut() {
+    for (vi, entry) in vehicles.0.iter_mut().enumerate() {
         let a = &entry.assembly;
         let Some(cargo) = entry.cargo.as_mut() else {
             continue;
@@ -708,6 +814,7 @@ pub fn update_cargo(
         // Releases from hard contacts on the items or the bed.
         let bed_colliders = &part.colliders;
         let mut hit = vec![false; cargo.items.len()];
+        let mut peak = vec![0.0_f32; cargo.items.len()];
         let mut bed_hit = false;
         for ev in &p.events {
             match ev {
@@ -717,6 +824,7 @@ pub fn update_cargo(
                     for (k, item) in cargo.items.iter().enumerate() {
                         if item.collider == *a || item.collider == *b {
                             hit[k] = true;
+                            peak[k] = peak[k].max(*impulse);
                         }
                     }
                     if bed_colliders.contains(a) || bed_colliders.contains(b) {
@@ -738,6 +846,17 @@ pub fn update_cargo(
             }
         }
 
+        // A hit over an item's break impulse breaks it (FATE-52); the hit
+        // also releases a welded item, and it goes once it is a body.
+        for (k, item) in cargo.items.iter_mut().enumerate() {
+            let breaks_at = content
+                .lib
+                .get(&cargo.manifest.entries[k].item_id)
+                .and_then(|d| d.break_impulse_ns);
+            if breaks_at.is_some_and(|b| peak[k] > b) {
+                item.broken = true;
+            }
+        }
         let (vc, vh) = cargo.volume_local(&part.pose_vs);
         let margin = Vec3::splat(rules.fall_out_margin_m);
         let mut k = 0;
@@ -767,12 +886,43 @@ pub fn update_cargo(
                         release_item(&mut p.world, &mut commands, rules, def, cargo, bed, k);
                     }
                 }
+                Some(body) if cargo.items[k].broken => {
+                    let s = p.world.body_state(body);
+                    let id = cargo.manifest.entries.remove(k).item_id;
+                    let item = cargo.items.remove(k);
+                    for j in item.straps {
+                        if p.world.joint_exists(j) {
+                            p.world.remove_joint(j);
+                        }
+                    }
+                    commands.entity(item.entity).despawn();
+                    // `install` adds CargoBreaks with the cargo systems.
+                    if let Some(b) = breaks.as_deref_mut() {
+                        b.dead.push(body);
+                        b.events.push(CargoBreak {
+                            item_id: id,
+                            vehicle: vi,
+                            pos: s.pos,
+                        });
+                    }
+                    cargo.broken += 1;
+                    continue;
+                }
                 Some(body) => {
                     let s = p.world.body_state(body);
                     let local_pos = bed_iso.rot.inverse() * (s.pos - bed_iso.pos);
                     let local_rot = bed_iso.rot.inverse() * s.rot;
                     // Fallen out: outside the volume, with no strap left.
                     let off = (local_pos - vc).abs() - vh - margin;
+                    if cargo.items[k].strap_specs.is_empty()
+                        && off.max_element() > 0.0
+                        && def.break_impulse_ns.is_some()
+                    {
+                        // A breakable item that falls out breaks on landing
+                        // (FATE-52: a pipe section cracks a flange).
+                        cargo.items[k].broken = true;
+                        continue;
+                    }
                     if cargo.items[k].strap_specs.is_empty() && off.max_element() > 0.0 {
                         let id = cargo.manifest.entries.remove(k).item_id;
                         let item = cargo.items.remove(k);
@@ -828,6 +978,7 @@ pub fn install(app: &mut App) {
     });
     app.world.init_resource::<CargoQueue>();
     app.world.init_resource::<CargoFocus>();
+    app.world.init_resource::<CargoBreaks>();
     app.fixed.add_systems(
         (
             load_cargo.before(PhysicsStep),

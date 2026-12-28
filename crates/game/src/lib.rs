@@ -16,6 +16,7 @@ pub mod cutscene;
 pub mod damage;
 pub mod excavator;
 pub mod garage;
+pub mod haul;
 pub mod items;
 pub mod lod;
 pub mod loot;

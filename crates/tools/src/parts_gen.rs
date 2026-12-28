@@ -344,8 +344,8 @@ fn cargo_docs(root: &Path) -> Result<GeneratedFile, DocsGenError> {
 
 ",
     );
-    t.push_str("| Item | Name | Shape | Mass (kg) | μ | Slides past | Restitution |\n");
-    t.push_str("| --- | --- | --- | --- | --- | --- | --- |\n");
+    t.push_str("| Item | Name | Shape | Mass (kg) | μ | Slides past | Restitution | Breaks |\n");
+    t.push_str("| --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for d in lib.items.values() {
         let shape = match d.shape {
             CargoShape::Box((x, y, z)) => {
@@ -358,16 +358,21 @@ fn cargo_docs(root: &Path) -> Result<GeneratedFile, DocsGenError> {
                 if lying { "lying" } else { "standing" }
             ),
         };
+        // FATE-52: a breakable item breaks on a hard hit or a fall out.
+        let breaks = d.break_impulse_ns.map_or("—".to_string(), |b| {
+            format!("over {b} N·s, or falling out")
+        });
         let _ = writeln!(
             t,
-            "| `{}` | {} | {} | {} | {} | {:.1}° | {} |",
+            "| `{}` | {} | {} | {} | {} | {:.1}° | {} | {} |",
             d.id,
             d.name,
             shape,
             d.mass_kg,
             d.friction,
             d.friction.atan().to_degrees(),
-            d.restitution
+            d.restitution,
+            breaks
         );
     }
     t.push_str("\n| Rule | Value |\n| --- | --- |\n");

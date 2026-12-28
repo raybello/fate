@@ -77,6 +77,15 @@ pub struct CargoDef {
     pub friction: f32,
     /// Restitution (bounce), 0 to 1.
     pub restitution: f32,
+    /// The model the client draws for it: (glb, node), centred on the
+    /// item's origin (FATE-52). Without one, its shape is drawn.
+    #[serde(default)]
+    pub model: Option<(String, String)>,
+    /// A contact impulse on it above this breaks it, N·s, and so does
+    /// falling out of the bed (FATE-52: the Mission 2 pipe sections).
+    /// Without one, it never breaks, and a fallen item becomes a pickup.
+    #[serde(default)]
+    pub break_impulse_ns: Option<f32>,
 }
 
 /// Cargo tuning (`data/cargo/rules.ron`).

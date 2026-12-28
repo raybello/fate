@@ -1,0 +1,17 @@
+// A water-main pipe section (FATE-52, Mission 2 "Running Water"): 1.6 m
+// long and 0.34 m across the flanges, lying along the bed, so six fit in
+// the pickup's bed in two layers of three. It breaks if it falls out of the
+// bed or takes a hard hit (a contact impulse over break_impulse_ns, about a
+// 9 m/s hit), and Mission 2 brings a new one to the depot. Made with GenCraft + TRELLIS.2
+// (assets/props/pipe_section). Every number is tunable.
+(
+    version: 1,
+    id: "cargo.pipe_section",
+    name: "Pipe section",
+    shape: Cylinder(half_h: 0.8, r: 0.17, lying: true),
+    mass_kg: 55.0,
+    friction: 0.5,
+    restitution: 0.1,
+    model: Some(("assets/props/pipe_section/pipe_section.glb", "pipe_section")),
+    break_impulse_ns: Some(500.0),
+)
