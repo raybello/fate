@@ -23,6 +23,7 @@
 pub mod bench;
 pub mod colliders;
 pub mod edit;
+pub mod islands;
 pub mod materials;
 pub mod mesh;
 pub mod mesh_queue;

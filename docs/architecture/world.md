@@ -300,6 +300,62 @@ Before this PR, the 12 m blast's tick reached 15 ms: measuring the soil a 15 m s
     - **Debris is the existing soil clumps**, at their caps, not a new debris kind. The FATE-31 salvage path already takes scavengeable volume from Remove edits made by players. Blast edits are the simulation's, so they yield clumps but no inventory.
     - **The rim is a ring of mounds** (8 by default), not a continuous lip. It reads as a raised edge and costs 8 small Add edits.
 
+### Detached islands and bridges (FATE-133)
+
+A Remove can cut ground loose: the middle of a bridge deck blown through at both ends, or the roof of a cave dug away beneath it. Nothing floats. After every Remove, `WorldData::detached_islands` looks for solid ground that the cut left joined to nothing, and the game drops what it finds.
+
+**The rule.** The search region is the edit's box plus `margin_m` on every side. Per axis, with the edit's half-extent $e$ in samples, 2 samples of apron and a margin of $m$ samples:
+
+$$
+\text{region} = \text{centre} \pm (e + 2 + m)
+$$
+
+A flood fill over solid samples starts from the solid samples in a thin shell just outside the brush, $-\tfrac12 h \le b(\mathbf p) \le \tfrac32 h$; only ground the cut touches can have been cut loose. A component that reaches the region's edge, an unloaded chunk, or ground already known to be held, is held. Anything else is an island. A sample exactly on the surface (distance 0) counts as solid, so a pillar standing on flat ground, whose base meets the ground on a sample plane, is joined to it as the mesh joins them.
+
+**The limit.** Ground that reaches the region's edge counts as held, even when the cut has freed it. A piece longer than the region in every direction therefore stays up. Worked example: a 1.8 m cut has $e = 3.6$ samples, and the 6 m margin is $m = 12$ samples, so the region reaches $3.6 + 2 + 12 = 17.6$ samples, 8.8 m, from the cut's centre. A freed piece that runs further than that is not dropped. `tests/islands.rs` checks this on both sides of the limit.
+
+**Removal.** An island is removed with `Brush::Island` edits, record brush id 6. Each record clears the solid samples connected to a seed sample, within a box of half-extents `size` around it, in each LOD 0 chunk that holds the seed. The detector writes one record per connected piece in every chunk the island touches. It is stored in the log of every chunk that holds the seed (up to 8, since shared faces are stored twice). So a persistent world, which replays each chunk's log on its own as the chunk loads, clears exactly what the live world cleared. A piece whose box would need more than 15.9 m is split into several records. Island edits are made only by the simulation: no tool brush makes one, and a server must refuse one from a client. Coarser LODs are not cleared; a far view of the piece stays until its chunk is rebuilt.
+
+**Debris.** An island up to `clump_max_m3` (2 m³) falls as soil clumps. A larger one splits into up to `max_pieces` (6) slabs across its longest axis. Each slab becomes a dynamic convex-hull body with the mass of its samples, and settles and re-voxelises like a clump.
+
+```mermaid
+flowchart LR
+  R["Remove applied"] --> S["seeds: solid samples<br/>in a shell outside the brush"]
+  S --> F["flood fill each component"]
+  F -->|"reaches the region's edge,<br/>an unloaded chunk or held ground"| H["held: stays"]
+  F -->|"closed"| I["island"]
+  I --> E["Island records per chunk piece<br/>(persisted, replayable per chunk)"]
+  I --> D["debris: clumps (≤ 2 m³)<br/>or up to 6 rigid slabs"]
+```
+
+**Cost.** Detection runs after every Remove, so a dig in open ground must stay cheap:
+
+| Remove | Islands found | Detection (before) | Detection (after) |
+| --- | --- | --- | --- |
+| sphere r = 1 m in open ground | 0 | 0.75 ms | 0.10 ms |
+| sphere r = 4 m in open ground | 0 | 2.09 ms | 0.24 ms |
+| sphere r = 8 m in open ground | 0 | 7.93 ms | 0.74 ms |
+| sphere r = 12 m in open ground | 0 | 20.81 ms | 1.76 ms |
+| the cut that frees a 16 m bridge deck | 1 | 0.69 ms | 0.16 ms |
+
+```mermaid
+xychart-beta
+    title "Island detection after a Remove in open ground (ms)"
+    x-axis "dig radius (m)" ["1", "4", "8", "12"]
+    y-axis "ms" 0 --> 22
+    bar [0.75, 2.09, 7.93, 20.81]
+    bar [0.10, 0.24, 0.74, 1.76]
+```
+
+*`examples/island_cost.rs`, release, M1 Pro, medians of 9. "Before" seeded a fill from every solid sample in the edit's box and kept hash sets. "After" seeds from the shell only, keeps dense arrays over the region, and caches the last chunk looked up. In the chart, the tall bars are before and the short bars after.*
+
+`tests/bridge.rs` is the acceptance test. A 16 m concrete deck on two rock pillars carries the pickup. Two 40 MJ blasts beside the pillars cut through it, the middle is found as an island and removed, and the pickup falls more than 2 m.
+
+??? warning "Differences from Plane (FATE-133)"
+    - **Islands are dropped, never left floating.** Plane left the choice open. A floating rock reads as a bug, and the bounded search keeps the cost predictable.
+    - **A piece longer than the search region stays up** (the limit above). Searching the whole world after every dig is out of budget.
+    - **Large debris is a few slabs**, not a fracture into fragments, and it re-voxelises as a ball of the same volume once it settles.
+
 ### Colliders
 
 Every tick, before the physics step, `ColliderManager::update`:

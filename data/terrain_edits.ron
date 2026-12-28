@@ -49,6 +49,17 @@
         rim_ratio: 0.15,
         cavity_depth_ratio: 1.0,
     ),
+    // Detached islands (FATE-133): after a Remove, solid ground no longer
+    // joined to anything within the edit's box plus margin_m is removed and
+    // dropped. Ground that reaches the region's edge counts as held, so a
+    // span longer than the box plus twice the margin stays up. Islands up to
+    // clump_max_m3 fall as soil clumps; larger ones as up to max_pieces rigid
+    // pieces.
+    islands: (
+        margin_m: 6.0,
+        clump_max_m3: 2.0,
+        max_pieces: 6,
+    ),
     // Material hardness on the tool-strength scale, 0 to 254 (FATE-133): a
     // Remove whose strength is below a sample's hardness leaves that sample,
     // so a light tool scrapes soil off rock. Strength 255 (every edit before

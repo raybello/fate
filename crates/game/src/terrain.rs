@@ -73,6 +73,8 @@ pub struct TerrainStats {
     pub edits: u32,
     /// Clumps spawned.
     pub clumps_spawned: u32,
+    /// Detached islands dropped (FATE-133).
+    pub islands: u32,
     /// Clumps that settled and re-voxelised.
     pub clumps_settled: u32,
     /// Clumps re-voxelised at the lifetime cap without settling.
@@ -356,6 +358,99 @@ fn mined_yield(volumes: &std::collections::BTreeMap<Material, f32>) -> Vec<(Mate
     out.into_iter().collect()
 }
 
+/// Drops a detached island as debris (FATE-133): soil clumps when it is
+/// small (`islands.clump_max_m3`), otherwise a few rigid convex pieces, slabs
+/// across its longest axis. Both kinds settle and re-voxelise like clumps.
+fn drop_island(
+    t: &mut Terrain,
+    island: &fate_world::islands::Island,
+    origin: WorldOrigin,
+    physics: &mut dyn PhysicsWorld,
+    commands: &mut Commands,
+) {
+    let rules = EditTuning::builtin().islands;
+    if island.volume <= rules.clump_max_m3 {
+        let r = libm::cbrtf(3.0 * island.volume / (4.0 * core::f32::consts::PI));
+        let at = Edit::sphere(island.centroid, r, EditOp::Remove, island.material);
+        let volumes = std::collections::BTreeMap::from([(island.material, island.volume)]);
+        spawn_clumps(t, &at, &volumes, origin, physics, commands);
+        return;
+    }
+    let density = MaterialTable::builtin()
+        .get(island.material)
+        .map_or(1500.0, |p| p.density);
+    let pts: Vec<Vec3> = island
+        .samples
+        .iter()
+        .map(|g| {
+            origin.to_local(fate_core::WorldPos::new(
+                Default::default(),
+                g.as_vec3() * fate_world::VOXEL,
+            ))
+        })
+        .collect();
+    let (lo, hi) = pts.iter().fold(
+        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+        |(a, b), p| (a.min(*p), b.max(*p)),
+    );
+    let span = hi - lo;
+    let axis = if span.x >= span.y && span.x >= span.z {
+        0
+    } else if span.y >= span.z {
+        1
+    } else {
+        2
+    };
+    let k =
+        (libm::ceilf(island.volume / rules.clump_max_m3) as u32).clamp(1, rules.max_pieces.max(1));
+    let width = span[axis] / k as f32 + 1e-3;
+    let mut slabs: Vec<Vec<Vec3>> = vec![Vec::new(); k as usize];
+    for p in &pts {
+        let i = (((p[axis] - lo[axis]) / width) as usize).min(k as usize - 1);
+        slabs[i].push(*p);
+    }
+    let cell = fate_world::VOXEL * fate_world::VOXEL * fate_world::VOXEL;
+    for slab in slabs.into_iter().filter(|s| s.len() >= 4) {
+        let centre = slab.iter().fold(Vec3::ZERO, |a, p| a + *p) / slab.len() as f32;
+        let volume = slab.len() as f32 * cell;
+        // The hull of the sample centres; its mass is the samples' volume.
+        let hull: Vec<Vec3> = slab.iter().map(|p| *p - centre).collect();
+        let shape = Shape::ConvexHull(hull);
+        let body = physics.add_body(&BodyDesc {
+            pos: centre,
+            mass: Some(volume * density),
+            ..Default::default()
+        });
+        let mut c = ColliderDesc::new(shape.clone());
+        c.friction = 0.9;
+        physics.add_collider(body, &c);
+        let tr = Transform {
+            pos: centre,
+            rot: fate_core::Quat::IDENTITY,
+        };
+        let entity = commands
+            .spawn((
+                SimBody(body),
+                BodyShapes {
+                    shapes: vec![(shape, Isometry::IDENTITY)],
+                    kind: BodyKind::Dynamic,
+                },
+                tr,
+                PrevTransform(tr),
+            ))
+            .id();
+        t.clumps.push(Clump {
+            body,
+            entity,
+            radius: libm::cbrtf(3.0 * volume / (4.0 * core::f32::consts::PI)),
+            material: island.material,
+            rest_ticks: 0,
+            age_ticks: 0,
+        });
+        t.stats.clumps_spawned += 1;
+    }
+}
+
 fn spawn_clumps(
     t: &mut Terrain,
     e: &Edit,
@@ -470,6 +565,17 @@ fn terrain_pre(
         }
         t.world.apply(e);
         t.stats.edits += 1;
+        // Ground this Remove cut loose drops (FATE-133): its removal is the
+        // simulation's own edit, so a replay finds and drops it again.
+        if e.op == EditOp::Remove {
+            for island in t.world.detached_islands(e) {
+                for ie in &island.edits {
+                    t.world.apply(ie);
+                }
+                drop_island(t, &island, origin, world, &mut commands);
+                t.stats.islands += 1;
+            }
+        }
         if logged {
             t.log
                 .push((tick.0, *t.world.edits.last().expect("just applied")));

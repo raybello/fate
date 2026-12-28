@@ -124,6 +124,11 @@ fn touched_range(c: ChunkCoord, e: &Edit, pad: f32, max: i64) -> Option<([usize;
 /// The LOD 0 chunks whose samples `e` can change, in coordinate order: the
 /// logs a persistent world writes it to (FATE-47).
 pub fn lod0_chunks(e: &Edit) -> Vec<ChunkCoord> {
+    // An island record belongs to every chunk that stores its seed sample,
+    // so each of them clears its own copy of the piece on reload (FATE-133).
+    if e.brush == crate::edit::Brush::Island {
+        return crate::islands::chunks_of(crate::islands::sample_at(e.pos));
+    }
     let reach = e.half_extent().max_element() + 2.0 * crate::voxel::VOXEL;
     let n = (reach / (CHUNK as f32 * crate::voxel::VOXEL)).ceil() as i64 + 1;
     let home = e.pos.chunk;
@@ -144,6 +149,9 @@ pub fn lod0_chunks(e: &Edit) -> Vec<ChunkCoord> {
 
 /// Applies `e` to one chunk at `c`. Returns true if any sample changed.
 pub fn apply_to_chunk(chunk: &mut Chunk, c: ChunkCoord, e: &Edit) -> bool {
+    if e.brush == crate::edit::Brush::Island {
+        return crate::islands::apply_to_chunk(chunk, c, e);
+    }
     let Some((lo, hi)) = touched_range(c, e, 0.0, CHUNK as i64) else {
         return false;
     };
@@ -300,6 +308,16 @@ impl WorldData {
     /// The loaded chunk at `c`.
     pub fn chunk(&self, c: ChunkCoord) -> Option<&Chunk> {
         self.chunks.get(&c)
+    }
+
+    /// The ground `e` (just applied) cut loose: islands no longer joined to
+    /// anything within the search region ([`crate::islands`], FATE-133).
+    /// Remove each with its [`crate::islands::Island::edits`].
+    pub fn detached_islands(&self, e: &Edit) -> Vec<crate::islands::Island> {
+        if e.op != EditOp::Remove || e.brush == crate::edit::Brush::Island {
+            return Vec::new();
+        }
+        crate::islands::detect(&self.chunks, e)
     }
 
     /// Every loaded chunk, in coordinate order.

@@ -717,6 +717,21 @@ pub fn render_terrain_edits(t: &fate_world::tuning::EditTuning) -> GeneratedFile
             format!("{}", t.craters.cavity_depth_ratio),
             "",
         ),
+        (
+            "Island search margin around the edit (FATE-133)",
+            format!("{}", t.islands.margin_m),
+            "m",
+        ),
+        (
+            "Islands up to this volume fall as clumps",
+            format!("{}", t.islands.clump_max_m3),
+            "m³",
+        ),
+        (
+            "Rigid pieces a larger island splits into, at most",
+            t.islands.max_pieces.to_string(),
+            "count",
+        ),
     ];
     let mut out = String::from(BANNER);
     out.push_str("<!-- Source: data/terrain_edits.ron -->\n\n| Setting | Value | Unit |\n| --- | --- | --- |\n");

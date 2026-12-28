@@ -66,6 +66,19 @@ pub struct CraterRules {
     pub cavity_depth_ratio: f32,
 }
 
+/// Detached islands (FATE-133).
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IslandRules {
+    /// The search region is the edit's box plus this much on every side, m.
+    pub margin_m: f32,
+    /// An island up to this volume drops as soil clumps, m³; a larger one
+    /// as a few rigid pieces.
+    pub clump_max_m3: f32,
+    /// Rigid pieces a larger island splits into, at most.
+    pub max_pieces: u32,
+}
+
 /// Soil clump rules.
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -104,6 +117,8 @@ pub struct EditTuning {
     pub clumps: ClumpRules,
     /// Explosion craters (FATE-133).
     pub craters: CraterRules,
+    /// Detached islands (FATE-133).
+    pub islands: IslandRules,
     /// Material hardness on the tool-strength scale (FATE-133): a Remove
     /// with [`crate::Edit::strength`] below a sample's hardness leaves it.
     /// Materials not listed have hardness 0.
