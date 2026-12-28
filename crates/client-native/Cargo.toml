@@ -11,6 +11,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The frame profiler's per-system times (FATE-131, `--perf-capture`): bevy_ecs
+# opens a tracing span around every system run. Off by default.
+perf = ["bevy_ecs/trace", "bevy_ecs/debug", "fate-core/perf"]
+
 [dependencies]
 fate-meta.workspace = true
 fate-meta-memory.workspace = true

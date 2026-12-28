@@ -97,6 +97,7 @@ pub(crate) fn blend(d: &DrawDesc) -> Option<wgpu::BlendState> {
 /// Draw `k` of `e`: its shader modules, pipeline and buffers. Its textures
 /// come from the renderer's cache (see [`Renderer::vfx_texture_view`]).
 fn build_draw(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource, k: usize) -> GpuDraw {
+    let _span = fate_core::prof::span("render vfx pipeline build");
     let device = &r.device;
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("vfx"),
@@ -487,6 +488,7 @@ impl Renderer {
 
     /// Advances the texture `kind` by one slice.
     fn vfx_texture_slice(&mut self, kind: MeteorTexture) -> Slice {
+        let _span = fate_core::prof::span("render vfx texture slice");
         let stage = match self.vfx_warm.tex.take() {
             Some((k, st)) if k == kind => st,
             other => {
@@ -596,6 +598,7 @@ impl Renderer {
     /// from the baked PNG when provided, carrying on from any progress, else
     /// painted.
     fn vfx_texture_now(&mut self, kind: MeteorTexture) {
+        let _span = fate_core::prof::span("render vfx texture paint");
         loop {
             match self.vfx_texture_slice(kind) {
                 Slice::Done => return,

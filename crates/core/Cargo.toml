@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Profiling spans for the frame profiler (FATE-131, `prof::span`).
+perf = ["dep:tracing"]
+
 [dependencies]
 glam.workspace = true
 bevy_ecs.workspace = true
@@ -20,6 +24,7 @@ serde.workspace = true
 ron.workspace = true
 xxhash-rust.workspace = true
 rayon.workspace = true
+tracing = { workspace = true, optional = true }
 
 [dev-dependencies]
 wasm-bindgen-test.workspace = true

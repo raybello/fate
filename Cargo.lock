@@ -375,6 +375,7 @@ dependencies = [
  "slotmap",
  "smallvec",
  "thiserror 2.0.24",
+ "tracing",
  "variadics_please",
 ]
 
@@ -1714,6 +1715,7 @@ dependencies = [
  "rayon",
  "ron",
  "serde",
+ "tracing",
  "wasm-bindgen-test",
  "xxhash-rust",
 ]

@@ -1,0 +1,66 @@
+# Performance
+
+FATE-131: the game runs at **60 fps or better on every platform**. On the reference scenes, the
+99th-percentile frame is at most 16.7 ms and no steady frame is over 33 ms. The platforms are the
+hosted web build (WebGPU, and the single-thread build) and native macOS, Windows and Linux. A CI
+perf budget guards it, and the golden replays stay unchanged.
+
+The work goes in rounds, each profiled before and after:
+
+| Round | What | Report |
+| --- | --- | --- |
+| 0 | The baseline: every spike source and its cost | [Round 0](round-0.md) |
+| 1 | Far chunk loads off the sim thread, decoding on jobs and budgeted uploads, pipeline prewarm | next |
+| 2 | Fleet physics (a determinism-safe design first) | later |
+
+## The profiler
+
+The **native profiler** plays the reference scenes off screen, one fixed tick per frame. It writes
+each frame's cost by phase and by ECS system:
+
+```sh
+cargo build --release -p fate-client-native --features perf
+target/release/fate-client-native --perf-capture /tmp/perf          # all scenes
+target/release/fate-client-native --perf-capture /tmp/perf --perf-scenes m1,camp
+python3 scripts/perf-report.py /tmp/perf report.md --title "Round N"
+python3 scripts/perf-report.py /tmp/perf report.md --before /tmp/perf-before   # compare
+```
+
+- **The `perf` feature** turns on bevy_ecs's per-system spans and fate-core's profiling spans
+  (`fate_core::prof::span`). Without it, `prof::span` compiles to nothing, so shipping builds
+  carry no spans. That matters on the web, where the tracing layer would turn each span into a
+  `performance.measure` that the page keeps.
+- **CPU cost** is everything on the main thread: the sim's systems, the client's frame phases
+  (`client terrain`, `client draw_list`, ...) and the render encode. Spans on job threads are
+  counted apart, as off the critical path.
+- **GPU cost** comes from the renderer's timestamp queries, measured alone: the GPU is drained after
+  each frame.
+- **A frame's cost** is $\max(t_\text{CPU}, t_\text{GPU})$, because a presented frame overlaps the
+  two. For example, a frame of 5.1 ms CPU and 8.4 ms GPU costs 8.4 ms, and is within budget.
+
+The **web profiler** plays the same scenes in headless Chromium (Playwright's headless shell,
+WebGPU on the machine's GPU, nothing on screen) and reads the page's frame log:
+
+```sh
+scripts/web-build.sh && scripts/copy-sim-models.sh target/wasm32-unknown-unknown/wasm-release dist/web \
+  && scripts/copy-streamed-assets.sh dist/web
+python3 scripts/devserve.py --port 8093 &
+npm i --prefix /tmp/webperf playwright-core
+node scripts/perf-web.mjs /tmp/perf-web --url http://127.0.0.1:8093/
+python3 scripts/perf-report.py /tmp/perf-web web.md
+```
+
+The page's cost is its main-thread time per frame. The interval column shows what the browser
+achieved, and a frame whose interval is over 25 ms missed a vsync.
+
+The reference scenes:
+
+| Name | Scenario | Length |
+| --- | --- | --- |
+| m1 | `test.m1.autoplay` | until Mission 1 completes |
+| m2 | `test.m2.autoplay` | until Mission 2 completes |
+| camp | `test.camp` | 30 s |
+| fleet | `bench.fleet30` | 30 s |
+| drones | `test.hollow.gunfight` | 30 s |
+| dig | `test.dig.drive` | 30 s |
+| craters | `test.dig.drive` with a 400 kJ crater 12 m ahead every 2 s (native) | 30 s |

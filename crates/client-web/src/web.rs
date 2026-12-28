@@ -392,6 +392,9 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
             .map(|(i, c)| format!("{i:.1}/{c:.1}"))
             .collect();
         let _ = canvas.set_attribute("data-frame-log", &log.join(","));
+        // FATE-131: frames so far, so a profiler polling the log can stitch
+        // a run longer than the log.
+        let _ = canvas.set_attribute("data-frames", &s.frames.to_string());
     }
     s.cpu_ms = if s.cpu_ms == 0.0 {
         spent

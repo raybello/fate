@@ -447,6 +447,7 @@ fn terrain_pre(
     let t = &mut *terrain;
     let origin = *origin;
     let world = &mut physics.world;
+    let span = fate_core::prof::span("terrain edits");
     for b in std::mem::take(&mut t.dead) {
         world.remove_body(b);
     }
@@ -474,11 +475,15 @@ fn terrain_pre(
                 .push((tick.0, *t.world.edits.last().expect("just applied")));
         }
     }
+    drop(span);
+    let span = fate_core::prof::span("terrain residency");
     let focus = focus_list(t, world);
     if let Some(f) = focus.first() {
         let at = origin.to_world(f.pos);
         t.residency.update(&mut t.world, at);
     }
+    drop(span);
+    let span = fate_core::prof::span("terrain colliders");
     let swapped = t
         .colliders
         .update(tick.0, &t.world, origin.0, &focus, world);
@@ -489,6 +494,8 @@ fn terrain_pre(
     if t.keep_events {
         t.events.extend(ev);
     }
+    drop(span);
+    let _span = fate_core::prof::span("terrain hold");
     hold_unsupported(origin, t, &mut physics, &mut held, &bodies);
 }
 
