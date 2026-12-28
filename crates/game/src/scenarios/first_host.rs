@@ -724,6 +724,13 @@ impl Scenario for FirstHost {
     fn id(&self) -> &'static str {
         "m1.first_host"
     }
+    fn view(&self) -> super::SceneView {
+        // The mission shows plain ground, not the collider debug tint.
+        super::SceneView {
+            plain_ground: true,
+            ..super::SceneView::chase()
+        }
+    }
     fn description(&self) -> &'static str {
         "Mission 1 \"First Host\" in the Dead Town: play it with --play (FATE-37)"
     }
@@ -742,6 +749,13 @@ impl Scenario for M1Autoplay {
     fn id(&self) -> &'static str {
         "test.m1.autoplay"
     }
+    fn view(&self) -> super::SceneView {
+        // The mission shows plain ground, not the collider debug tint.
+        super::SceneView {
+            plain_ground: true,
+            ..super::SceneView::chase()
+        }
+    }
     fn description(&self) -> &'static str {
         "Mission 1 played start to finish by a closed-loop autopilot (FATE-37)"
     }
@@ -754,4 +768,13 @@ impl Scenario for M1Autoplay {
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
         next(&self.slot)
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(FirstHost::default()),
+        || Box::new(M1Autoplay::default()),
+    ]
 }

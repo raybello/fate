@@ -1,0 +1,22 @@
+# Order of this folder in the site nav (awesome-pages). A page not
+# listed here still appears, after these, through `...`; list it only to
+# place it.
+title: Guides
+nav:
+  - Building: building.md
+  - Running: running.md
+  - Running web and native: running-web-and-native.md
+  - Controls: controls.md
+  - Playtest: playtest.md
+  - "Playtest report: Phase 1": playtest-report-phase1.md
+  - Phase 1 gate evidence: phase1-gate-evidence.md
+  - Headless runner: headless-runner.md
+  - CI: ci.md
+  - Dev backend (SpacetimeDB): dev-backend.md
+  - Admin tools: admin-tools.md
+  - Assets and Blender: assets-and-blender.md
+  - Tuning vehicles: tuning-vehicles.md
+  - Contributing: contributing.md
+  - Agent workflow: agent-workflow.md
+  - Writing docs: writing-docs.md
+  - ...

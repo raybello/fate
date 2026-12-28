@@ -2,13 +2,10 @@
 # Copies the files the clients load on demand instead of compiling in
 # (FATE-119) into <out>/assets/..., keeping their repo paths:
 #
-# - every vehicle, prop and weapon glb that data/parts, data/vehicles,
-#   data/props and data/structures reference (FATE-98: assets/props;
-#   FATE-49: assets/weapons);
-# - every prefab model (`model: Some(("assets/props/...", node))`) in
-#   data/prefabs (FATE-52: the camp's props), and the excavator's
-#   (data/excavator.ron);
-# - every enemy model in data/enemies (FATE-50: the Hollow drones);
+# - every glb that any file under data/ references (`"assets/....glb"`):
+#   vehicles, props, weapons, prefab models, enemies. FATE-134: this is
+#   derived, so a new feature's models need no line here. A reference to a
+#   file that does not exist yet (a placeholder) is reported and skipped;
 # - every UI image marked `stream: true` in data/icons.ron (the title
 #   backdrop);
 # - the meteor-strike's baked textures, assets/vfx/meteor-*.png (FATE-37:
@@ -24,9 +21,15 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 out=${1:?usage: copy-streamed-assets.sh <out-dir>}
-models=$(grep -ohE '"assets/(vehicles|props|weapons|enemies)/[^"]*\.glb' data/parts/*.ron data/vehicles/*.ron data/props/*.ron \
-  data/structures/*.ron data/prefabs/*.ron data/enemies/*.ron data/excavator.ron | tr -d '"' | sort -u)
-[ -n "$models" ] || { echo "no vehicle models referenced" >&2; exit 1; }
+models=""
+for p in $(grep -rohE '"assets/[^"]+\.glb' data | tr -d '"' | sort -u); do
+  if [ -f "$p" ]; then
+    models="$models $p"
+  else
+    echo "skipped $p: referenced in data/ but not in the repo yet" >&2
+  fi
+done
+[ -n "$models" ] || { echo "no models referenced" >&2; exit 1; }
 ui=$(grep 'stream: true' data/icons.ron | sed -n 's/.*id: *"\([^"]*\)".*/assets\/ui\/\1.png/p')
 vfx=$(ls assets/vfx/meteor-*.png assets/vfx/*.vfxgeo)
 n=0

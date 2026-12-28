@@ -12,6 +12,7 @@
 pub mod app;
 pub mod audio;
 pub mod credits;
+pub mod credits_files;
 pub mod hash;
 pub mod input;
 pub mod jobs;

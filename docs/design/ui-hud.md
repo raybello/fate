@@ -120,7 +120,7 @@ Everything works with a mouse, a keyboard or a gamepad alone.
 | Pause | Dims the game; Resume first; quick routes to the [inventory and garage screen](ui-inventory.md) |
 | Settings | Tabs as the first rows (Graphics, Audio, Controls); sliders adjust with ← →; rebinding asks "press a key"; Esc cancels |
 | Workbench | Recipe rows with have/need counts; missing inputs flagged |
-| Credits | Read from `assets/CREDITS.md`: title, author, licence. Authors show by name, without their profile links, so a row with two authors (the crane's Randonavt and the magnet's C.U.V) fits |
+| Credits | Read from the credits table (assembled from the `*.credit.md` row files): title, author, licence. Authors show by name, without their profile links, so a row with two authors (the crane's Randonavt and the magnet's C.U.V) fits |
 
 === "Title"
     ![Title](../assets/img/ui/menu-title.jpg)

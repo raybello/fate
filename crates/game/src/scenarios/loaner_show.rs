@@ -26,6 +26,18 @@ impl Scenario for LoanerShow {
     fn id(&self) -> &'static str {
         "test.garage.loaner"
     }
+    fn view(&self) -> super::SceneView {
+        // Both pickups from the front three-quarter (FATE-98).
+        super::SceneView {
+            orbit: Some(super::OrbitView {
+                target: Vec3::new(0.0, 0.8, 0.0),
+                yaw: 3.75,
+                pitch: 0.22,
+                distance: 11.0,
+            }),
+            ..super::SceneView::default()
+        }
+    }
     fn description(&self) -> &'static str {
         "the scrap loaner beside the stock art pickup, parked on asphalt (FATE-98)"
     }
@@ -59,4 +71,12 @@ impl Scenario for LoanerShow {
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
         vec![InputFrame::default()]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(LoanerShow),
+    ]
 }

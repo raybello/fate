@@ -226,6 +226,13 @@ impl Scenario for ExcavatorTest {
             ExcavatorTestKind::Swing => "test.excavator.swing",
         }
     }
+    fn view(&self) -> super::SceneView {
+        // The chase camera on plain ground (no collider debug tint).
+        super::SceneView {
+            plain_ground: true,
+            ..super::SceneView::chase()
+        }
+    }
     fn description(&self) -> &'static str {
         match self.kind {
             ExcavatorTestKind::Dig => {
@@ -312,4 +319,13 @@ impl Scenario for ExcavatorTest {
         f.buttons |= BUTTON_HANDBRAKE;
         vec![f]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(ExcavatorTest::new(ExcavatorTestKind::Dig)),
+        || Box::new(ExcavatorTest::new(ExcavatorTestKind::Swing)),
+    ]
 }

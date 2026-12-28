@@ -1,0 +1,14 @@
+# Order of this folder in the site nav (awesome-pages). A page not
+# listed here still appears, after these, through `...`; list it only to
+# place it.
+nav:
+  - Home: index.md
+  - Design: design
+  - Architecture: architecture
+  - Reference: reference
+  - Specs: specs
+  - ADRs: adr
+  - Guides: guides
+  - Phase gates: phase-gates
+  - Roadmap: roadmap.md
+  - ...

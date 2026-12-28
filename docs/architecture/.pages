@@ -1,0 +1,29 @@
+# Order of this folder in the site nav (awesome-pages). A page not
+# listed here still appears, after these, through `...`; list it only to
+# place it.
+title: Architecture
+nav:
+  - overview.md
+  - Client and server split: client-server.md
+  - core: core.md
+  - sim: sim.md
+  - Towing and class tyres: towing.md
+  - Physics props: props.md
+  - Combat: combat.md
+  - world: world.md
+  - World persistence: world-persistence.md
+  - game: game.md
+  - "AI: the Hollow": ai.md
+  - net: net.md
+  - render: render.md
+  - VFX: vfx.md
+  - Threading: threading.md
+  - ui: ui.md
+  - audio: audio.md
+  - Clients: clients.md
+  - Servers: servers.md
+  - Persistence: persistence.md
+  - meta (persistence interface): meta.md
+  - Loot rolls: loot.md
+  - tools: tools.md
+  - ...

@@ -630,6 +630,20 @@ impl Scenario for PickupTest {
             PickupTestKind::Bumps90 => "test.pickup.bumps_90",
         }
     }
+    fn view(&self) -> super::SceneView {
+        let id = self.id();
+        if id.starts_with("test.pickup.bumps") {
+            // Low and from the right (the kerb side), to see the wheels move.
+            super::SceneView::chase_at(3.0, 1.0, 7.0)
+        } else if id == "test.pickup.turn_circle" {
+            // In front and above, to see both front wheels at full lock.
+            super::SceneView::chase_at(-6.0, 4.0, 2.5)
+        } else if id.starts_with("test.pickup") {
+            super::SceneView::chase()
+        } else {
+            super::SceneView::default()
+        }
+    }
     fn description(&self) -> &'static str {
         match self.0 {
             PickupTestKind::Straight => "art pickup: full throttle, wheel straight, 40 s (06b §2)",
@@ -760,4 +774,26 @@ impl Scenario for PickupTest {
         };
         vec![f]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(PickupTest(PickupTestKind::Straight)),
+        || Box::new(PickupTest(PickupTestKind::Slalom)),
+        || Box::new(PickupTest(PickupTestKind::Jump)),
+        || Box::new(PickupTest(PickupTestKind::Crash)),
+        || Box::new(PickupTest(PickupTestKind::Drop30)),
+        || Box::new(PickupTest(PickupTestKind::Skidpad)),
+        || Box::new(PickupTest(PickupTestKind::Braking)),
+        || Box::new(PickupTest(PickupTestKind::MudHillMud)),
+        || Box::new(PickupTest(PickupTestKind::MudHillStreet)),
+        || Box::new(PickupTest(PickupTestKind::Parked)),
+        || Box::new(PickupTest(PickupTestKind::Accel)),
+        || Box::new(PickupTest(PickupTestKind::TurnCircle)),
+        || Box::new(PickupTest(PickupTestKind::Bumps30)),
+        || Box::new(PickupTest(PickupTestKind::Bumps60)),
+        || Box::new(PickupTest(PickupTestKind::Bumps90)),
+    ]
 }

@@ -57,7 +57,7 @@
     - Collision hulls are convex meshes named `COL_<part>[_n]`.
     - Joint anchors are empties named `ANCHOR_<joint>`, with local X as the hinge axis.
     - Wheels are centred on the hub.
-    - Credits go in `assets/CREDITS.md` and originals in `assets/source/`.
+    - Credits go in a `<name>.credit.md` row file beside each asset (assembled into `assets/CREDITS.md`, FATE-134) and originals in `assets/source/`.
     - Blender 5.3 is used headless.
 
 ## Replays

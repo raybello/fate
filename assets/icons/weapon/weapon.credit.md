@@ -1,0 +1,1 @@
+| `assets/icons/weapon/*.png` | Fate UI icons: weapons (mg_light, autocannon, rocket_pod) | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/weapon/*.prompt.md` | 2026-12-26 | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to 256×128 by `fate-tools icon-import`. |

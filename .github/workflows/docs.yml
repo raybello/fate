@@ -27,15 +27,20 @@ jobs:
           cache: pip
           cache-dependency-path: docs/requirements.txt
       - run: pip install -r docs/requirements.txt
+      # The reference snippets and the golden table are generated, not
+      # committed (FATE-134): generate them before the build.
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: docs
+      - name: System libraries (libudev for gilrs gamepads)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
+      - name: Generate the reference snippets (fate-tools docs-gen)
+        run: cargo run -p fate-tools -- docs-gen
       - name: mkdocs build --strict
         run: mkdocs build --strict
       # The hosted playtest build (FATE-116): the web client under /play/,
       # with a service worker for cross-origin isolation (Pages can't send
       # COOP/COEP headers). Only on main, where the site deploys.
-      - uses: ./.github/actions/setup-rust
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          cache-key: wasm-play
       - name: Read wasm-bindgen version from Cargo.lock
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         id: wb

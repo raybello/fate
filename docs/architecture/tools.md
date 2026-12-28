@@ -31,7 +31,8 @@ checks node references and origins, hub-centred wheels, hull parents and
 vertex limits, anchor orthonormality and hinge axes, the anchors the
 vehicle's kind requires (FATE-108), and the triangle, texture and file-size
 budgets. `fate-tools credits-check [--root <repo>]` (FATE-96) checks that every
-file under `assets/` is covered by an `assets/CREDITS.md` row or an
+file under `assets/` is covered by a credits row (the `*.credit.md` files
+beside the assets, assembled with `assets/CREDITS.base.md`; FATE-134) or an
 `assets/ORIGINAL.md` glob, that no entry is stale, and that no restricted
 licence is cleared (see the
 [Assets and Blender guide](../guides/assets-and-blender.md#adding-an-asset)).

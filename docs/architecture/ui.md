@@ -8,7 +8,7 @@
     - **Extra actions.** Weapons 1/2/3, next and previous weapon, fire, two abilities and a super are bound and drawn. Gamepad `North` (Y) switches weapon on a tap and possesses on a hold.
     - **Map** is bound (M; holding View) but there is no map screen yet.
     - **The workbench** menu shows representative data. The inventory and the garage became one full screen in FATE-111 ([below](#inventory-and-garage-screen)).
-    - **Credits** are read from `assets/CREDITS.md` at compile time (FATE-96's table), not from a separate file, so the screen cannot drift from the table. The author cell drops each author's parenthesised profile link, so every name fits; a test checks that no author is cut and that the crane's row names both authors. Desktop packages also ship the table as `CREDITS.md`.
+    - **Credits** are read from the credits table at compile time (FATE-96's table), not from a separate file, so the screen cannot drift from the table. Since FATE-134 the build script assembles the table from `assets/CREDITS.base.md` and the `*.credit.md` row files into `OUT_DIR/CREDITS.md`. The author cell drops each author's parenthesised profile link, so every name fits; a test checks that no author is cut and that the crane's row names both authors. Desktop packages also ship the table as `CREDITS.md`.
     - **Settings** live in `fate_core::settings`, not in `fate-ui`, so docs-gen can read `data/settings.ron`. `fate_ui::settings` re-exports them.
 
 ## Data flow

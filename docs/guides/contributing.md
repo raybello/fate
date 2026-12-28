@@ -31,10 +31,47 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 cargo run -p fate-tools -- docs-gen --check
+cargo run -p fate-tools -- docs-gen
 mkdocs build --strict
 ```
 
 See [CI](ci.md) for what runs on GitHub.
+
+## Avoiding conflicts
+
+Several workers merge into `main` every day. A conflict costs a rebase and a
+full CI run, and nearly all of them used to hit the same central lists, which
+every feature appended to. Since FATE-134 those lists build themselves, so a
+feature adds files instead of editing shared ones:
+
+| To add | Add this | Not this (gone) |
+| --- | --- | --- |
+| A scenario | A file in `crates/game/src/scenarios/` with `pub(super) fn scenarios() -> Vec<super::Factory>`; override `Scenario::view` for a chase or orbit camera | `mod`, `pub use` and registry lines in `scenarios/mod.rs`; scene tables in the client's `demo.rs` |
+| A reference page generator | `crates/tools/src/<name>_gen.rs` with `pub fn generate(root)` | A `pub mod` in `lib.rs` and a line in `docs_gen::generate` |
+| A docs page | The page in its folder; to place it, a line in that folder's `.pages` | `nav` in `mkdocs.yml` |
+| A credited asset | `<name>.credit.md` beside it, one table row | A row in `assets/CREDITS.md` (now assembled, not committed) |
+| A streamed model | Its `"assets/....glb"` reference in `data/` | A pattern in `scripts/copy-streamed-assets.sh` |
+| A golden replay | `<name>.fatereplay`, `.hashes` and an optional one-line `<name>.md` | A row in `tests/golden/README.md` |
+| A generated reference table | Nothing to commit: the docs build runs `docs-gen` | Committed files under `docs/reference/generated/` |
+
+How it works:
+
+- **Build scripts discover files.** `crates/game/build.rs` declares every
+  scenario module (`#[path]`), re-exports its public items and collects its
+  `scenarios()`; `crates/tools/build.rs` does the same for `*_gen.rs`. The
+  registry is sorted by id.
+- **Per-folder nav.** The awesome-pages plugin reads each docs folder's
+  `.pages` file, and `...` at its end takes every page not listed.
+- **Row files.** `fate_core::credits_files::assemble` joins
+  `assets/CREDITS.base.md` and the `*.credit.md` files in path order; the
+  credits screen, `credits-check`, `credits-gen` and the desktop package all
+  use it (the package script in shell, byte for byte the same).
+- **The lists that stay** are kept sorted, so two additions land on different
+  lines: `mod` lines in every `lib.rs` (a test in `fate-tools` checks it), and
+  any table you still edit by hand.
+
+Before you ask for review, rebase onto `origin/main` and check that
+`gh pr view <n> --json mergeable` says `MERGEABLE`.
 
 ## Docs and specs
 

@@ -1,0 +1,29 @@
+# Order of this folder in the site nav (awesome-pages). A page not
+# listed here still appears, after these, through `...`; list it only to
+# place it.
+title: Design
+nav:
+  - index.md
+  - Architecture: architecture.md
+  - Physics and vehicles: physics-and-vehicles.md
+  - World: world.md
+  - Multiplayer: multiplayer.md
+  - Loot sandbox: loot-sandbox.md
+  - Loot tables and tiers: loot.md
+  - Crafting: crafting.md
+  - Progression: progression.md
+  - Economy safety: economy-safety.md
+  - Alien lineages: lineages.md
+  - Core chips: core-chips.md
+  - "Enemies: the Hollow": enemies.md
+  - Story and loop: story-and-loop.md
+  - "Mission 1: First Host": mission-1.md
+  - UI and HUD: ui-hud.md
+  - Inventory and garage: ui-inventory.md
+  - Garage and vehicle selection: garage.md
+  - Settlements: settlements.md
+  - "Light weapons: machine guns": weapons.md
+  - The excavator and channels: excavator.md
+  - Risks: risks.md
+  - Decision log: decisions.md
+  - ...

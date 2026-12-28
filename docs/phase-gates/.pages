@@ -1,0 +1,8 @@
+# Order of this folder in the site nav (awesome-pages). A page not
+# listed here still appears, after these, through `...`; list it only to
+# place it.
+title: Phase gates
+nav:
+  - Phase 0: phase-0.md
+  - Phase 1 gate report: phase-1-report.md
+  - ...

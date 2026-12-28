@@ -112,6 +112,9 @@ impl Scenario for SmokePickupArt {
     fn id(&self) -> &'static str {
         "smoke.pickup_art"
     }
+    fn view(&self) -> super::SceneView {
+        super::SceneView::chase()
+    }
     fn description(&self) -> &'static str {
         "the art pickup (FATE-95 glb) assembled from parts, driving 200 m straight"
     }
@@ -137,4 +140,13 @@ impl Scenario for SmokePickupArt {
             ..Default::default()
         }]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(TestAssembly),
+        || Box::new(SmokePickupArt),
+    ]
 }

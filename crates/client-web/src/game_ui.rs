@@ -153,9 +153,10 @@ impl GameUi {
                 MenuState::closed()
             },
             data: fate_ui::menu::MenuData {
-                credits: fate_ui::menu::credits_from_markdown(include_str!(
-                    "../../../assets/CREDITS.md"
-                )),
+                credits: fate_ui::menu::credits_from_markdown(include_str!(concat!(
+                    env!("OUT_DIR"),
+                    "/CREDITS.md"
+                ))),
                 logo: icons.get("ui.logo_fate").copied(),
                 backdrop: icons.get("ui.title_bg").copied(),
                 ..fate_ui::menu::demo_data()

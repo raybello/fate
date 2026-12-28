@@ -30,6 +30,18 @@ impl Scenario for PropsShow {
     fn id(&self) -> &'static str {
         "test.props"
     }
+    fn view(&self) -> super::SceneView {
+        // Every prop in view (FATE-109).
+        super::SceneView {
+            orbit: Some(super::OrbitView {
+                target: Vec3::new(10.0, 0.0, 0.0),
+                yaw: 0.5,
+                pitch: 0.45,
+                distance: 56.0,
+            }),
+            ..super::SceneView::default()
+        }
+    }
     fn description(&self) -> &'static str {
         "every physics prop settles on asphalt: bus chassis, locomotive, wreck and bogie chunks, box body on the cab truck (FATE-109)"
     }
@@ -66,4 +78,12 @@ impl Scenario for PropsShow {
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
         vec![InputFrame::default()]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(PropsShow),
+    ]
 }

@@ -1,7 +1,7 @@
 # Phase 1 gate evidence
 
 !!! success "The owner passed the Phase 1 gate on 2026-12-27"
-    See the [Phase 1 gate report](phase1-gate-report.md) for the result, the golden replay change log and the known issues carried into Phase 2.
+    See the [Phase 1 gate report](../phase-gates/phase-1-report.md) for the result, the golden replay change log and the known issues carried into Phase 2.
 
 FATE-40, spec [Phase 1 §21](../specs/phase1.md#21-phase-1-gate-fate-40) and the
 [roadmap](../roadmap.md): before the owner playtests, Tiny checks that the

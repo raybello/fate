@@ -9,68 +9,11 @@
 use bevy_ecs::prelude::*;
 use fate_core::{App, CurrentInputs, FixedPreUpdate, InputFrame, Tick};
 
-mod assembly;
-mod box_rig;
-mod camp;
-mod cargo_tests;
-mod craft_fit;
-mod crane;
-mod dig_drive;
-mod drop;
-mod excavator;
-mod first_host;
-mod fleet30;
-mod fleet_show;
-mod garage_pad;
-mod hollow;
-mod loaner_show;
-mod longdrive;
-mod pickup;
-mod pickup_tests;
-mod possess;
-mod props_show;
-mod rig_tests;
-mod scavenge;
-mod vehicles30;
-mod weapons;
-
-pub use assembly::{AssemblyProbe, SETTLE_TICK, SmokePickupArt, TestAssembly};
-pub use box_rig::BoxRigTest;
-pub use camp::Camp;
-pub use cargo_tests::{CargoProbe, CargoTest, CargoTestKind, load_plan, offroad_height};
-pub use craft_fit::{CraftFit, CraftProbe, WHEELS, starting_inventory, street_pickup};
-pub use crane::{CRANE, CraneProbe, TestCrane, build_crane};
-pub use dig_drive::{DigDrive, DigProbe};
-pub use drop::SmokeDrop;
-pub use excavator::{
-    EXCAVATOR_CHANNEL, EXCAVATOR_CHANNEL_DEPTH, EXCAVATOR_CHANNEL_DONE, EXCAVATOR_GROUND,
-    ExcavatorProbe, ExcavatorTest, ExcavatorTestKind,
-};
-pub use first_host::{AUTOPLAY_TICKS, Autopilot, AutopilotSlot, FirstHost, M1Autoplay};
-pub use fleet_show::{FLEET_SHOW, FleetShow, RigShow};
-pub use fleet30::{BenchFleet30, FLEET30};
-pub use garage_pad::{BAY_AT, GaragePad, SHELF_AT};
-pub use hollow::{
-    CHASE_AT, HollowProbe, HollowTest, HollowTestKind, NEST_AT, RESPAWN_NEST_AT, RESPAWN_S,
-    STRIKE_TICK,
-};
-pub use loaner_show::{LOANER_SHOW_X, LoanerShow};
-pub use longdrive::{LongDrive, LongDriveCar, LongDriveProbe};
-pub use pickup::SmokePickup1;
-pub use pickup_tests::{
-    BRAKE_TICK, COURSE_END, HUMP, HUMP_AT, KERB, KMH_80, KMH_100, MUD_HILL_TOP, PICKUP, POTHOLE,
-    POTHOLES, PickupProbe, PickupTest, PickupTestKind, SpeedGovernor, TURN_SPEED, WALL_AT,
-    WASHBOARD, WheelSample, course_height, fixed_box,
-};
-pub use possess::{FORKLIFT_AT, PossessProbe, TestPossess, TestPossessForklift};
-pub use props_show::{PROP_AT, PropsShow};
-pub use rig_tests::{
-    RIG_BRAKE, RIG_BRAKE_AT, RIG_CURVE_STEER, RIG_SPEED, RIG_STOP_SPEED, RIG_WALL_AT, RigProbe,
-    RigTest, RigTestKind,
-};
-pub use scavenge::{ScavengeProbe, TestScavenge, WRECK_AT};
-pub use vehicles30::BenchVehicles30;
-pub use weapons::{FIRE_FROM, MG_PART, MgProbe, TARGET_AT, TestWeaponsMg, armed_pickup};
+// Every `*.rs` file in this folder is a scenario module: the build script
+// declares it, re-exports its public items (`pub use module::*`) and adds its
+// `scenarios()` to the registry (FATE-134). A new scenario is a new file and
+// nothing else.
+include!(concat!(env!("OUT_DIR"), "/scenarios.rs"));
 
 /// A runnable scenario.
 pub trait Scenario: Send + Sync {
@@ -89,85 +32,80 @@ pub trait Scenario: Send + Sync {
     /// Scripted inputs for `tick`, one per player. Only used when not
     /// playing back a replay.
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame>;
+    /// How a client frames it (FATE-134: each scenario says so itself, so
+    /// the clients keep no per-scene table). By default the orbit camera.
+    fn view(&self) -> SceneView {
+        SceneView::default()
+    }
+}
+
+/// How a client frames a scenario.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct SceneView {
+    /// Follow the first dynamic body with the chase camera (else orbit).
+    pub chase: bool,
+    /// Chase camera distance behind, m (the client's default when `None`).
+    pub chase_distance: Option<f32>,
+    /// Chase camera height, m.
+    pub chase_height: Option<f32>,
+    /// Chase camera offset to the right, m.
+    pub chase_side: Option<f32>,
+    /// The orbit camera's start, when not the client's default.
+    pub orbit: Option<OrbitView>,
+    /// Plain ground: no debug tint on terrain colliders (the mission map).
+    pub plain_ground: bool,
+}
+
+impl SceneView {
+    /// The chase camera at its default offset.
+    pub fn chase() -> Self {
+        Self {
+            chase: true,
+            ..Self::default()
+        }
+    }
+
+    /// The chase camera at `distance` behind, `height` up and `side` right.
+    pub fn chase_at(distance: f32, height: f32, side: f32) -> Self {
+        Self {
+            chase: true,
+            chase_distance: Some(distance),
+            chase_height: Some(height),
+            chase_side: Some(side),
+            ..Self::default()
+        }
+    }
+}
+
+/// An orbit camera start: the point orbited, yaw (0 looks along −Z), pitch
+/// and distance.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct OrbitView {
+    /// Point orbited.
+    pub target: fate_core::Vec3,
+    /// Angle about +Y, radians.
+    pub yaw: f32,
+    /// Angle above the horizon, radians.
+    pub pitch: f32,
+    /// Distance from the target, m.
+    pub distance: f32,
 }
 
 type Factory = fn() -> Box<dyn Scenario>;
 
-/// Every registered scenario: id, description and factory.
+/// Every registered scenario: id, description and factory, sorted by id.
+/// Each scenario module lists its own in a `scenarios()` function; the
+/// build script collects them (FATE-134).
 pub fn registry() -> Vec<(&'static str, &'static str, Factory)> {
-    let all: [Factory; 65] = [
-        || Box::new(SmokeDrop),
-        || Box::new(SmokePickup1::default()),
-        || Box::new(BenchVehicles30::default()),
-        || Box::new(BenchFleet30),
-        || Box::new(FleetShow(0)),
-        || Box::new(FleetShow(1)),
-        || Box::new(FleetShow(2)),
-        || Box::new(FleetShow(3)),
-        || Box::new(FleetShow(4)),
-        || Box::new(FleetShow(5)),
-        || Box::new(FleetShow(6)),
-        || Box::new(FleetShow(7)),
-        || Box::new(FleetShow(8)),
-        || Box::new(FleetShow(9)),
-        || Box::new(RigShow),
-        || Box::new(PropsShow),
-        || Box::new(BoxRigTest(RigTestKind::Crash)),
-        || Box::new(BoxRigTest(RigTestKind::Brake)),
-        || Box::new(RigTest(RigTestKind::Crash)),
-        || Box::new(RigTest(RigTestKind::Brake)),
-        || Box::new(RigTest(RigTestKind::Jackknife)),
-        || Box::new(LongDrive::default()),
-        || Box::new(TestAssembly),
-        || Box::new(SmokePickupArt),
-        || Box::new(PickupTest(PickupTestKind::Straight)),
-        || Box::new(PickupTest(PickupTestKind::Slalom)),
-        || Box::new(PickupTest(PickupTestKind::Jump)),
-        || Box::new(PickupTest(PickupTestKind::Crash)),
-        || Box::new(PickupTest(PickupTestKind::Drop30)),
-        || Box::new(DigDrive),
-        || Box::new(ExcavatorTest::new(ExcavatorTestKind::Dig)),
-        || Box::new(ExcavatorTest::new(ExcavatorTestKind::Swing)),
-        || Box::new(PickupTest(PickupTestKind::Skidpad)),
-        || Box::new(PickupTest(PickupTestKind::Braking)),
-        || Box::new(PickupTest(PickupTestKind::MudHillMud)),
-        || Box::new(PickupTest(PickupTestKind::MudHillStreet)),
-        || Box::new(PickupTest(PickupTestKind::Parked)),
-        || Box::new(PickupTest(PickupTestKind::Accel)),
-        || Box::new(PickupTest(PickupTestKind::TurnCircle)),
-        || Box::new(PickupTest(PickupTestKind::Bumps30)),
-        || Box::new(PickupTest(PickupTestKind::Bumps60)),
-        || Box::new(PickupTest(PickupTestKind::Bumps90)),
-        || Box::new(CargoTest(CargoTestKind::Offroad)),
-        || Box::new(CargoTest(CargoTestKind::Brake)),
-        || Box::new(CargoTest(CargoTestKind::Turn)),
-        || Box::new(CargoTest(CargoTestKind::Bump)),
-        || Box::new(CargoTest(CargoTestKind::Tilt)),
-        || Box::new(CargoTest(CargoTestKind::Stow)),
-        || Box::new(TestScavenge),
-        || Box::new(CraftFit),
-        || Box::new(TestPossess),
-        || Box::new(TestPossessForklift),
-        || Box::new(FirstHost::default()),
-        || Box::new(M1Autoplay::default()),
-        || Box::new(TestCrane),
-        || Box::new(LoanerShow),
-        || Box::new(GaragePad(false)),
-        || Box::new(GaragePad(true)),
-        || Box::new(Camp::default()),
-        || Box::new(HollowTest(HollowTestKind::Chase50)),
-        || Box::new(HollowTest(HollowTestKind::Chase90)),
-        || Box::new(HollowTest(HollowTestKind::Nest)),
-        || Box::new(HollowTest(HollowTestKind::Respawn)),
-        || Box::new(HollowTest(HollowTestKind::Bench24)),
-        || Box::new(TestWeaponsMg),
-    ];
-    all.iter()
+    let mut all: Vec<(&'static str, &'static str, Factory)> = discovered()
+        .into_iter()
         .map(|f| {
             let s = f();
-            (s.id(), s.description(), *f)
+            (s.id(), s.description(), f)
         })
-        .collect()
+        .collect();
+    all.sort_by_key(|(id, _, _)| *id);
+    all
 }
 
 /// A new scenario by id.

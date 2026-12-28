@@ -58,6 +58,16 @@ impl Scenario for FleetShow {
     fn id(&self) -> &'static str {
         FLEET_SHOW[self.0].0
     }
+    fn view(&self) -> super::SceneView {
+        // Behind, above and to the right; further back for the long
+        // vehicles (FATE-109 gallery).
+        let v = FLEET_SHOW[self.0].0.trim_start_matches("fleet.");
+        if matches!(v, "city_bus" | "semi_tractor" | "box_truck" | "cab_truck") {
+            super::SceneView::chase_at(12.5, 5.0, 6.5)
+        } else {
+            super::SceneView::chase_at(7.0, 3.0, 4.0)
+        }
+    }
     fn description(&self) -> &'static str {
         "a pack vehicle pulls away, changes lane and turns at full lock (FATE-109)"
     }
@@ -118,6 +128,9 @@ impl Scenario for RigShow {
     fn id(&self) -> &'static str {
         "fleet.semi_trailer"
     }
+    fn view(&self) -> super::SceneView {
+        super::SceneView::chase_at(22.0, 9.0, 10.0)
+    }
     fn description(&self) -> &'static str {
         "the semi tows its trailer: pulls away, changes lane and turns at full lock (FATE-109)"
     }
@@ -162,4 +175,22 @@ impl Scenario for RigShow {
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
         FleetShow(0).inputs(tick)
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(FleetShow(0)),
+        || Box::new(FleetShow(1)),
+        || Box::new(FleetShow(2)),
+        || Box::new(FleetShow(3)),
+        || Box::new(FleetShow(4)),
+        || Box::new(FleetShow(5)),
+        || Box::new(FleetShow(6)),
+        || Box::new(FleetShow(7)),
+        || Box::new(FleetShow(8)),
+        || Box::new(FleetShow(9)),
+        || Box::new(RigShow),
+    ]
 }

@@ -43,3 +43,11 @@ impl Scenario for Camp {
         self.0.inputs(tick)
     }
 }
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(Camp::default()),
+    ]
+}

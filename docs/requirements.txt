@@ -1,6 +1,7 @@
 # Docs toolchain for CI. Locally, install the same set once with pipx:
-#   pipx install mkdocs && pipx inject mkdocs mkdocs-material mkdocs-charts-plugin
+#   pipx install mkdocs && pipx inject mkdocs mkdocs-material mkdocs-charts-plugin mkdocs-awesome-pages-plugin
 mkdocs==1.6.1
 mkdocs-material==9.8.3
 mkdocs-charts-plugin==0.0.13
 pymdown-extensions==14.0.1
+mkdocs-awesome-pages-plugin==2.10.1

@@ -381,6 +381,10 @@ impl Scenario for CargoTest {
             CargoTestKind::Stow => "test.cargo.stow",
         }
     }
+    fn view(&self) -> super::SceneView {
+        // Above and to the right, looking down into the bed.
+        super::SceneView::chase_at(4.5, 4.0, 3.5)
+    }
     fn description(&self) -> &'static str {
         match self.0 {
             CargoTestKind::Offroad => {
@@ -455,4 +459,17 @@ impl Scenario for CargoTest {
         };
         vec![f]
     }
+}
+
+/// This module's scenarios, for the registry (`scenarios::registry`, which
+/// the build script assembles from every module that has this function).
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![
+        || Box::new(CargoTest(CargoTestKind::Offroad)),
+        || Box::new(CargoTest(CargoTestKind::Brake)),
+        || Box::new(CargoTest(CargoTestKind::Turn)),
+        || Box::new(CargoTest(CargoTestKind::Bump)),
+        || Box::new(CargoTest(CargoTestKind::Tilt)),
+        || Box::new(CargoTest(CargoTestKind::Stow)),
+    ]
 }

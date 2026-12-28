@@ -459,84 +459,63 @@ pub fn import(root: &Path, src: &Path) -> Result<ImportReport, String> {
     Ok(rep)
 }
 
-/// Rewrites the generated-icon rows of `assets/CREDITS.md`: one row per kind
-/// with delivered icons, after the table's last row.
+/// Writes the generated icons' credit rows (FATE-134: row files beside the
+/// assets, see `fate_core::credits_files`): one
+/// `assets/icons/<kind>/<kind>.credit.md` per kind with delivered icons and
+/// one `assets/ui/<id>.credit.md` per delivered UI image. A kind with no
+/// icons loses its row file.
 fn update_credits(root: &Path, file: &IconsFile) -> Result<(), String> {
-    let path = root.join("assets/CREDITS.md");
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let ui_rows: Vec<String> = file
-        .ui
-        .iter()
-        .map(|u| format!("| `{}` |", ui_path(&u.id)))
-        .collect();
-    let mut lines: Vec<String> = text
-        .lines()
-        .filter(|l| {
-            !l.starts_with("| `assets/icons/") && !ui_rows.iter().any(|r| l.starts_with(r.as_str()))
-        })
-        .map(str::to_string)
-        .collect();
-    let rows: Vec<String> = file
-        .kinds
-        .iter()
-        .filter_map(|k| {
-            let have: Vec<&str> = file
-                .of_kind(&k.kind)
-                .filter(|i| root.join(asset_path(&i.id)).exists())
-                .map(|i| i.id.split_once('.').map_or(i.id.as_str(), |(_, n)| n))
-                .collect();
-            (!have.is_empty()).then(|| {
-                format!(
-                    "| `assets/icons/{}/*.png` | Fate UI icons: {} ({}) | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/{}/*.prompt.md` | {} | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to {}×{} by `fate-tools icon-import`. |",
-                    k.kind,
-                    k.title.to_lowercase(),
-                    have.join(", "),
-                    k.kind,
-                    "2026-12-26",
-                    k.size.0,
-                    k.size.1
-                )
-            })
-        })
-        .collect();
-    let mut rows = rows;
-    for u in file
-        .ui
-        .iter()
-        .filter(|u| root.join(ui_path(&u.id)).exists())
-    {
-        rows.push(format!(
-            "| `{}` | Fate UI image: {} | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompt in `assets/ui/{}.prompt.md` | 2026-12-26 | cleared | {}, imported at {}×{} by `fate-tools icon-import` ({}). |",
-            ui_path(&u.id),
-            u.id,
-            u.id,
-            u.usage,
-            u.size.0,
-            u.size.1,
-            match u.key {
-                Keying::MaxChannel => "keyed: alpha from the brightest channel",
-                Keying::Opaque => "not keyed",
-            }
-        ));
-    }
-    // After the last row of the first table under "## Assets".
-    let start = lines
-        .iter()
-        .position(|l| l == "## Assets")
-        .ok_or("CREDITS.md has no `## Assets`")?;
-    let mut last = None;
-    for (i, l) in lines.iter().enumerate().skip(start) {
-        if l.starts_with('|') {
-            last = Some(i);
-        } else if last.is_some() && !l.trim().is_empty() {
-            break;
+    let write = |rel: String, row: Option<String>| -> Result<(), String> {
+        let path = root.join(&rel);
+        match row {
+            Some(r) => std::fs::write(&path, r + "\n").map_err(|e| format!("{rel}: {e}")),
+            None => match std::fs::remove_file(&path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("{rel}: {e}")),
+                _ => Ok(()),
+            },
+        }
+    };
+    for k in &file.kinds {
+        let have: Vec<&str> = file
+            .of_kind(&k.kind)
+            .filter(|i| root.join(asset_path(&i.id)).exists())
+            .map(|i| i.id.split_once('.').map_or(i.id.as_str(), |(_, n)| n))
+            .collect();
+        let row = (!have.is_empty()).then(|| {
+            format!(
+                "| `assets/icons/{}/*.png` | Fate UI icons: {} ({}) | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/{}/*.prompt.md` | {} | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to {}×{} by `fate-tools icon-import`. |",
+                k.kind,
+                k.title.to_lowercase(),
+                have.join(", "),
+                k.kind,
+                "2026-12-26",
+                k.size.0,
+                k.size.1
+            )
+        });
+        if row.is_some() || root.join(format!("assets/icons/{}", k.kind)).is_dir() {
+            write(format!("assets/icons/{0}/{0}.credit.md", k.kind), row)?;
         }
     }
-    let at = last.ok_or("CREDITS.md has no asset table")? + 1;
-    lines.splice(at..at, rows);
-    let mut out = lines.join("\n");
-    out.push('\n');
-    std::fs::write(&path, out).map_err(|e| format!("{}: {e}", path.display()))
+    for u in &file.ui {
+        let row = root.join(ui_path(&u.id)).exists().then(|| {
+            format!(
+                "| `{}` | Fate UI image: {} | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompt in `assets/ui/{}.prompt.md` | 2026-12-26 | cleared | {}, imported at {}×{} by `fate-tools icon-import` ({}). |",
+                ui_path(&u.id),
+                u.id,
+                u.id,
+                u.usage,
+                u.size.0,
+                u.size.1,
+                match u.key {
+                    Keying::MaxChannel => "keyed: alpha from the brightest channel",
+                    Keying::Opaque => "not keyed",
+                }
+            )
+        });
+        write(format!("assets/ui/{}.credit.md", u.id), row)?;
+    }
+    Ok(())
 }
 
 /// sRGB colour plus alpha, straight.

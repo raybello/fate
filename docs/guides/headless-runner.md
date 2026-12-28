@@ -103,7 +103,12 @@ The budget is at least 20× real time on `smoke.pickup1`.
    Call `physics::track(app, body, kind, shapes)` for every body the clients
    should draw; tracking never touches the physics state, so it does not
    change hashes.
-3. Register the factory in `scenarios::registry()`.
+3. List the factory in the module's own `scenarios()` function:
+   `pub(super) fn scenarios() -> Vec<super::Factory> { vec![|| Box::new(MyScenario)] }`.
+   The build script finds every file in `crates/game/src/scenarios/`, declares
+   it and adds its `scenarios()` to the registry (FATE-134), so no shared file
+   changes. If the clients should frame it with the chase camera or a set
+   orbit, override `Scenario::view`.
 4. If it should guard determinism, record a golden replay:
    `fate-sim-run --scenario <id> --seed 1 --record tests/golden/<id_with_underscores>.fatereplay --write-hashes`.
 
