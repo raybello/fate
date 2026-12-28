@@ -1611,17 +1611,7 @@ impl Engine {
             .archetypes
             .get(&it.archetype)
             .ok_or(MetaError::NotFound)?;
-        if def.base_cost.is_empty() {
-            // Repair needs a recipe (06b §15).
-            return Err(MetaError::Locked);
-        }
-        let missing = (1000 - it.condition.min(1000)) as f64 / 1000.0;
-        let cost = crate::craft::repair_cost(
-            &rules.craft_cost(&self.catalog, def, it.rarity),
-            def.craft_count,
-            missing,
-            rules.repair_fraction,
-        );
+        let cost = crate::craft::repair_bill(&self.catalog, rules, def, it.rarity, it.condition)?;
         if !has(db, acc, &cost) {
             return Err(MetaError::InsufficientMaterials);
         }

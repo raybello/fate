@@ -90,6 +90,62 @@ pub struct VehicleCard {
     pub mounts: Vec<(String, Option<String>)>,
     /// For a wreck: what breaking it down gives back (FATE-46).
     pub breakdown: Option<BreakdownPreview>,
+    /// For a vehicle that can be worked on: what repairing it takes
+    /// (FATE-98).
+    pub repair: Option<RepairPreview>,
+}
+
+/// What repairing a vehicle's parts takes, as the card shows it (FATE-98).
+/// The client builds it from the store's own rule, so a part shows as not
+/// repairable exactly when the store would refuse it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RepairPreview {
+    /// The damaged parts a repair restores: name and condition now (0 to 1).
+    pub parts: Vec<(String, f32)>,
+    /// Damaged parts that cannot be repaired, by name.
+    pub locked: Vec<String>,
+    /// The bill for all of them: material name and grams.
+    pub bill: Vec<(String, u32)>,
+    /// What the inventory is short of: material name and grams.
+    pub short: Vec<(String, u32)>,
+}
+
+impl RepairPreview {
+    /// Why Repair is off (`nothing to repair`, `not repairable`,
+    /// `needs 1.2 kg Rubber`), or `None` when it can go ahead.
+    pub fn blocked(&self) -> Option<String> {
+        if self.parts.is_empty() {
+            return Some(if self.locked.is_empty() {
+                "nothing to repair".into()
+            } else {
+                "not repairable".into()
+            });
+        }
+        self.short
+            .first()
+            .map(|(m, g)| format!("needs {} {m}", grams(*g)))
+    }
+
+    /// The bill on one line: `600 g Rubber, 1.2 kg Scrap steel`.
+    pub fn bill_line(&self) -> String {
+        if self.bill.is_empty() {
+            return "free".into();
+        }
+        self.bill
+            .iter()
+            .map(|(m, g)| format!("{} {m}", grams(*g)))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+/// Grams as the cards show them: `600 g`, `1.2 kg`.
+pub fn grams(g: u32) -> String {
+    if g >= 1000 {
+        format!("{:.1} kg", g as f32 / 1000.0)
+    } else {
+        format!("{g} g")
+    }
 }
 
 /// What breaking a wreck down gives back, as the card shows it (FATE-46).
@@ -151,6 +207,8 @@ pub enum RosterEvent {
     Pick(CardId),
     /// Break this wreck down into its parts (FATE-46), confirmed.
     BreakDown(u64),
+    /// Repair this vehicle's damaged parts (FATE-98), confirmed.
+    Repair(u64),
     /// Turn the turntable by `(yaw, pitch)` radians.
     Turn(f32, f32),
     /// Zoom: positive is closer.
@@ -170,6 +228,8 @@ pub struct RosterScreen {
     pub shown: Option<CardId>,
     /// A wreck whose Break down was pressed once: the next press confirms.
     pub confirm_breakdown: Option<u64>,
+    /// A vehicle whose Repair was pressed once: the next press confirms.
+    pub confirm_repair: Option<u64>,
 }
 
 impl RosterScreen {
@@ -232,10 +292,13 @@ impl RosterScreen {
         if self.shown != Some(card.id) {
             self.shown = Some(card.id);
             self.confirm_breakdown = None;
+            self.confirm_repair = None;
             out.push(RosterEvent::Focus(card.id));
         }
         if p(Action::MenuBack) {
-            if self.confirm_breakdown.take().is_none() {
+            let confirming =
+                self.confirm_breakdown.take().is_some() | self.confirm_repair.take().is_some();
+            if !confirming {
                 out.push(RosterEvent::Close);
             }
             return out;
@@ -255,6 +318,17 @@ impl RosterScreen {
                         }
                     } else if p(Action::Interact) {
                         self.renaming = Some(card.name.clone());
+                    } else if p(Action::AbilitySurge)
+                        && card.state == CardState::Ready
+                        && card.repair.as_ref().is_some_and(|r| r.blocked().is_none())
+                    {
+                        // Once to see the bill, again to pay it.
+                        if self.confirm_repair == Some(id) {
+                            self.confirm_repair = None;
+                            out.push(RosterEvent::Repair(id));
+                        } else {
+                            self.confirm_repair = Some(id);
+                        }
                     }
                 }
                 if p(Action::Possess) && view.can_assemble {
@@ -395,8 +469,11 @@ impl RosterScreen {
                 if self.confirm_breakdown.is_some() {
                     return "Enter / Ⓐ break it down   Esc / Ⓑ keep it".into();
                 }
+                if self.confirm_repair.is_some() {
+                    return "R / ▶ repair it   Esc / Ⓑ cancel".into();
+                }
                 format!(
-                    "↑↓ / D-pad choose   Enter / Ⓐ parts (break down a wreck)   E / Ⓧ rename{assemble}   drag turn   Esc / Ⓑ close"
+                    "↑↓ / D-pad choose   Enter / Ⓐ parts (break down a wreck)   E / Ⓧ rename   R / ▶ repair{assemble}   drag turn   Esc / Ⓑ close"
                 )
             }
             RosterMode::Pick { .. } => {
@@ -651,6 +728,47 @@ impl RosterScreen {
             );
             y += t.px(20.0);
         }
+        // Repair, once pressed: what it restores and what it costs (FATE-98).
+        if let (Some(r), CardId::Owned(id)) = (&c.repair, c.id)
+            && self.confirm_repair == Some(id)
+        {
+            y += t.px(6.0);
+            t.label(p, pos2(left, y), "REPAIR", t.dim);
+            y += t.px(22.0);
+            for (name, now) in &r.parts {
+                t.text(p, pos2(left, y), Align2::LEFT_TOP, name, t.small(), t.text);
+                t.text(
+                    p,
+                    pos2(left + w, y),
+                    Align2::RIGHT_TOP,
+                    format!("{:.0} % → 100 %", now * 100.0),
+                    t.small(),
+                    t.good,
+                );
+                y += t.px(20.0);
+            }
+            for name in &r.locked {
+                t.text(p, pos2(left, y), Align2::LEFT_TOP, name, t.small(), t.dim);
+                t.text(
+                    p,
+                    pos2(left + w, y),
+                    Align2::RIGHT_TOP,
+                    "not repairable",
+                    t.small(),
+                    t.dim,
+                );
+                y += t.px(20.0);
+            }
+            t.text(
+                p,
+                pos2(left, y),
+                Align2::LEFT_TOP,
+                format!("Costs {}", r.bill_line()),
+                t.small(),
+                t.cyan,
+            );
+            y += t.px(20.0);
+        }
         // Actions.
         y += t.px(14.0);
         t.label(p, pos2(left, y), "ACTIONS", t.dim);
@@ -694,7 +812,21 @@ impl RosterScreen {
                         Some("wrecks only")
                     },
                 );
-                action("Repair", "", false, Some("coming with FATE-45"));
+                let confirming =
+                    matches!(c.id, CardId::Owned(id) if self.confirm_repair == Some(id));
+                let blocked = if c.state == CardState::Ready {
+                    c.repair
+                        .as_ref()
+                        .map_or(Some("nothing to repair".into()), RepairPreview::blocked)
+                } else {
+                    Some("not in the garage".into())
+                };
+                let note = if confirming {
+                    Some("press again to confirm".to_string())
+                } else {
+                    blocked.clone()
+                };
+                action("Repair", "R / ▶", blocked.is_none(), note.as_deref());
             }
             RosterMode::Pick { .. } => {
                 let note = match c.state {
@@ -742,6 +874,12 @@ pub fn demo_view() -> RosterView {
                 stats: stats(48.0, 55.0, 30.0, 72.0),
                 mounts: vec![("BED H".into(), None), ("HOOD L".into(), None)],
                 breakdown: None,
+                repair: Some(RepairPreview {
+                    parts: vec![("Street tyres".into(), 0.45)],
+                    locked: vec!["Engine".into()],
+                    bill: vec![("Rubber".into(), 1210)],
+                    short: vec![],
+                }),
             },
             VehicleCard {
                 id: CardId::Owned(2),
@@ -752,6 +890,7 @@ pub fn demo_view() -> RosterView {
                 stats: stats(52.0, 70.0, 18.0, 25.0),
                 mounts: vec![("HOOD L".into(), None)],
                 breakdown: None,
+                repair: None,
             },
             VehicleCard {
                 id: CardId::Owned(3),
@@ -769,6 +908,7 @@ pub fn demo_view() -> RosterView {
                     ],
                     steel_kg: 730.0,
                 }),
+                repair: None,
             },
         ],
         held: (3, 6),
@@ -868,6 +1008,59 @@ mod tests {
         assert_eq!(r.confirm_breakdown, None);
     }
 
+    /// FATE-98: Repair (R / ▶) on a ready vehicle shows the bill on the
+    /// first press and asks for the repair on the second; Esc cancels; a
+    /// card it cannot repair says why and does nothing.
+    #[test]
+    fn repair_needs_two_presses_and_says_why_it_is_off() {
+        let mut v = demo_view();
+        let worn = RepairPreview {
+            parts: vec![("Street tyres".into(), 0.45)],
+            locked: vec!["Engine".into()],
+            bill: vec![("Rubber".into(), 1200)],
+            short: vec![],
+        };
+        v.cards[0].repair = Some(worn.clone());
+        let id = match v.cards[0].id {
+            CardId::Owned(id) => id,
+            CardId::Loaner => unreachable!(),
+        };
+        let mut r = RosterScreen::default();
+        r.handle(&ActionState::default(), &v);
+        assert!(r.handle(&press(Action::AbilitySurge), &v).is_empty());
+        assert_eq!(r.confirm_repair, Some(id));
+        // Esc backs out of the confirm, not the screen.
+        assert!(r.handle(&press(Action::MenuBack), &v).is_empty());
+        assert_eq!(r.confirm_repair, None);
+        r.handle(&press(Action::AbilitySurge), &v);
+        assert_eq!(
+            r.handle(&press(Action::AbilitySurge), &v),
+            vec![RosterEvent::Repair(id)]
+        );
+        assert_eq!(worn.bill_line(), "1.2 kg Rubber");
+        // Why it is off.
+        let short = RepairPreview {
+            short: vec![("Rubber".into(), 600)],
+            ..worn.clone()
+        };
+        assert_eq!(short.blocked().as_deref(), Some("needs 600 g Rubber"));
+        let locked_only = RepairPreview {
+            parts: vec![],
+            bill: vec![],
+            ..worn.clone()
+        };
+        assert_eq!(locked_only.blocked().as_deref(), Some("not repairable"));
+        assert_eq!(
+            RepairPreview::default().blocked().as_deref(),
+            Some("nothing to repair")
+        );
+        v.cards[0].repair = Some(short);
+        let mut r = RosterScreen::default();
+        r.handle(&ActionState::default(), &v);
+        assert!(r.handle(&press(Action::AbilitySurge), &v).is_empty());
+        assert_eq!(r.confirm_repair, None);
+    }
+
     #[test]
     fn picking_takes_only_a_vehicle_that_can_go() {
         let mut v = demo_view();
@@ -896,6 +1089,7 @@ mod tests {
             stats: Vec::new(),
             mounts: Vec::new(),
             breakdown: None,
+            repair: None,
         });
         r.focus = 3;
         let out = r.handle(&press(Action::MenuAccept), &v);

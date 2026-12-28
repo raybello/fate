@@ -657,6 +657,30 @@ fn apply_condition(world: &mut World, v: usize, loadout: &Loadout) {
     }
 }
 
+/// Sets vehicle `v`'s parts to the condition in its garage record (its
+/// [`GarageId`]), after the record changed under it: a repair through the
+/// store (FATE-98). Unlike [`swap_in`], it does not write the vehicle back
+/// to the record first. Does nothing for a vehicle that is not a garage
+/// vehicle.
+pub fn load_condition(world: &mut World, v: usize) {
+    let Some(id) = world
+        .get_resource::<Vehicles>()
+        .and_then(|vs| vs.0.get(v))
+        .and_then(|e| world.get::<GarageId>(e.entity))
+        .map(|g| g.0)
+    else {
+        return;
+    };
+    let Some(loadout) = world
+        .get_resource::<Garage>()
+        .and_then(|g| g.get(id))
+        .map(|r| r.loadout.clone())
+    else {
+        return;
+    };
+    apply_condition(world, v, &loadout);
+}
+
 /// Vehicle `v` as a [`Loadout`]: its [`Fitted`] items, and the other parts
 /// it carries as Common items (id 0), each with its current condition.
 /// Parts broken off are not on it.

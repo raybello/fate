@@ -90,6 +90,31 @@ pub fn micro(x: f32) -> f64 {
     (f64::from(x) * 1e6).round() / 1e6
 }
 
+/// What repairing an item of archetype `def` at `rarity`, now at
+/// `condition` per mille, costs: the [`repair_cost`] of its craft bill. An
+/// archetype the store cannot repair is [`MetaError::Locked`]: today one with
+/// no `base_cost` (a recipe, 06b §15). The store's `repair` and the game's
+/// garage card (FATE-98) both call this, so the card's bill and lock are the
+/// store's; FATE-136 part 4 widens the rule here.
+pub fn repair_bill(
+    catalog: &Catalog,
+    rules: &MetaRules,
+    def: &ArchetypeDef,
+    rarity: Rarity,
+    condition: u16,
+) -> Result<Vec<(MaterialId, u32)>, MetaError> {
+    if def.base_cost.is_empty() {
+        return Err(MetaError::Locked);
+    }
+    let missing = f64::from(1000 - condition.min(1000)) / 1000.0;
+    Ok(repair_cost(
+        &rules.craft_cost(catalog, def, rarity),
+        def.craft_count,
+        missing,
+        rules.repair_fraction,
+    ))
+}
+
 /// The materials that repair one item: `fraction` of its share of a craft
 /// (`inputs` make `count` items), times the `missing` condition (0 to 1),
 /// rounded up to whole grams. Amounts round to a microgram first, so f32
