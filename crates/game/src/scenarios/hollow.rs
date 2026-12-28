@@ -9,6 +9,7 @@
 //! | `test.hollow.nest` | A nest 150 m ahead; the pickup drives through it at 60 km/h, ramming (golden) |
 //! | `test.hollow.respawn` | A nest is wiped out by a scripted strike and refills after its respawn time (20 s here) |
 //! | `bench.hollow24` | 24 drones chase a pickup driving in a circle (the budget run) |
+//! | `test.hollow.gunfight` | 6 Skitters reach a parked pickup and hit it; from 5.5 s its Heavy MG, aimed at the nearest, cuts them down (golden) |
 
 use bevy_ecs::prelude::*;
 use fate_core::{App, InputFrame, Quat, Tick, Vec3};
@@ -30,6 +31,11 @@ pub const CHASE_AT: Vec3 = Vec3::new(45.0, 0.0, -260.0);
 pub const NEST_AT: Vec3 = Vec3::new(0.0, 0.0, -150.0);
 /// The nest in `test.hollow.respawn`, 100 m from the parked pickup.
 pub const RESPAWN_NEST_AT: Vec3 = Vec3::new(100.0, 0.0, 0.0);
+/// Where `test.hollow.gunfight`'s Skitters start: 70 m dead ahead.
+pub const GUNFIGHT_AT: Vec3 = Vec3::new(0.0, 0.0, -70.0);
+/// The tick `test.hollow.gunfight`'s gunner opens fire (5.5 s, when the
+/// Skitters have reached the pickup).
+pub const GUNFIGHT_FIRE_FROM: u32 = 330;
 /// Tick of the scripted strike in `test.hollow.respawn`.
 pub const STRIKE_TICK: u32 = 120;
 /// `nest_respawn_s` in `test.hollow.respawn`, sped up from 20 minutes.
@@ -48,6 +54,8 @@ pub enum HollowTestKind {
     Respawn,
     /// `bench.hollow24`.
     Bench24,
+    /// `test.hollow.gunfight`.
+    Gunfight,
 }
 
 impl HollowTestKind {
@@ -59,6 +67,7 @@ impl HollowTestKind {
             Self::Nest => 60.0 / 3.6,
             Self::Respawn => 0.0,
             Self::Bench24 => 11.0,
+            Self::Gunfight => 0.0,
         }
     }
 }
@@ -84,6 +93,12 @@ pub struct HollowProbe {
     pub closest: Vec<f32>,
     /// The stats at the end of each tick.
     pub stats: HollowStats,
+    /// Rounds that hit a drone (`test.hollow.gunfight`).
+    pub rounds_hit: u32,
+    /// Drone hits that landed on the pickup as `HitEvent`s.
+    pub vehicle_hits: u32,
+    /// Damage those hits dealt, after armour.
+    pub vehicle_damage: f32,
 }
 
 /// The scenario's target speed.
@@ -127,6 +142,48 @@ fn strike(
             by,
             disable_ticks: 0,
         });
+    }
+}
+
+/// `test.hollow.gunfight`: the gunner aims at the nearest Skitter, from
+/// about the muzzle (0.8 m above and 2.4 m ahead of the pickup's frame).
+/// Rounds fly at hundreds of m/s, so it does not lead.
+fn aim_at_nearest(
+    p: Res<Physics>,
+    v: Res<Vehicles>,
+    drones: Query<&Drone>,
+    mut q: Query<&mut crate::weapons::WeaponControl>,
+) {
+    let Some(entry) = v.0.first() else { return };
+    let s = p.world.body_state(entry.assembly.root);
+    let muzzle = s.pos + s.rot * Vec3::new(0.0, 0.8, -2.4);
+    let Some(d) = drones.iter().min_by(|a, b| {
+        (a.pos - muzzle)
+            .length_squared()
+            .total_cmp(&(b.pos - muzzle).length_squared())
+            .then(a.id.cmp(&b.id))
+    }) else {
+        return;
+    };
+    if let Ok(mut c) = q.get_mut(entry.entity) {
+        c.aim = (d.pos - muzzle).normalize_or_zero();
+    }
+}
+
+/// `test.hollow.gunfight`: counts rounds on drones and drone hits on the
+/// pickup.
+fn record_hits(
+    mut rounds: bevy_ecs::message::MessageReader<crate::weapons::TargetHit>,
+    mut hits: bevy_ecs::message::MessageReader<crate::weapons::HitEvent>,
+    drones: Query<(), With<Drone>>,
+    mut probe: ResMut<HollowProbe>,
+) {
+    probe.rounds_hit += rounds.read().count() as u32;
+    for h in hits.read() {
+        if drones.get(h.shooter).is_ok() {
+            probe.vehicle_hits += 1;
+            probe.vehicle_damage += h.damage;
+        }
     }
 }
 
@@ -176,6 +233,7 @@ impl Scenario for HollowTest {
             HollowTestKind::Nest => "test.hollow.nest",
             HollowTestKind::Respawn => "test.hollow.respawn",
             HollowTestKind::Bench24 => "bench.hollow24",
+            HollowTestKind::Gunfight => "test.hollow.gunfight",
         }
     }
     fn view(&self) -> super::SceneView {
@@ -188,6 +246,9 @@ impl Scenario for HollowTest {
             HollowTestKind::Nest => "pickup rams through a Hollow nest at 60 km/h (FATE-50)",
             HollowTestKind::Respawn => "a cleared nest refills after its respawn time (FATE-50)",
             HollowTestKind::Bench24 => "24 drones chase a circling pickup: AI budget (FATE-50)",
+            HollowTestKind::Gunfight => {
+                "a parked pickup's MG against 6 Skitters: rounds and hits both ways (FATE-50)"
+            }
         }
     }
     fn default_ticks(&self) -> u32 {
@@ -196,11 +257,16 @@ impl Scenario for HollowTest {
             HollowTestKind::Nest => 1500,
             HollowTestKind::Respawn => STRIKE_TICK + crate::ai::ticks(RESPAWN_S) + 240,
             HollowTestKind::Bench24 => 1200,
+            HollowTestKind::Gunfight => 1200,
         }
     }
     fn build(&mut self, app: &mut App, seed: u64) {
         physics::install(app);
         vehicle::install(app);
+        if self.0 == HollowTestKind::Gunfight {
+            crate::damage::install(app);
+            crate::weapons::install(app);
+        }
         ai::install(app);
         let _ = fixed_box(
             app,
@@ -209,15 +275,30 @@ impl Scenario for HollowTest {
             Quat::IDENTITY,
             Surface::Asphalt,
         );
-        let lib = content::library().expect("embedded part data");
-        let def = content::vehicle(PICKUP).expect("embedded vehicle");
-        let e = vehicle::spawn_vehicle(
-            app,
-            &def,
-            &lib,
-            Isometry::from_pos(Vec3::new(0.0, 0.02, 0.0)),
-        )
-        .expect("assemble");
+        let e = if self.0 == HollowTestKind::Gunfight {
+            let e = vehicle::spawn_vehicle(
+                app,
+                &super::weapons::armed_pickup(),
+                crate::garage::library(),
+                Isometry::from_pos(Vec3::new(0.0, 0.02, 0.0)),
+            )
+            .expect("assemble the armed pickup");
+            app.world.entity_mut(e).insert((
+                crate::weapons::WeaponControl::default(),
+                crate::weapons::Team(0),
+            ));
+            e
+        } else {
+            let lib = content::library().expect("embedded part data");
+            let def = content::vehicle(PICKUP).expect("embedded vehicle");
+            vehicle::spawn_vehicle(
+                app,
+                &def,
+                &lib,
+                Isometry::from_pos(Vec3::new(0.0, 0.02, 0.0)),
+            )
+            .expect("assemble")
+        };
         app.world.entity_mut(e).insert(DriverInput(0));
         let f = app.world.resource::<HollowFile>().clone();
         let skitter = f.kind_index("hollow.skitter").expect("skitter");
@@ -236,6 +317,18 @@ impl Scenario for HollowTest {
                     .add(RESPAWN_NEST_AT, seed, 0.3);
                 app.fixed
                     .add_systems(strike.before(PhysicsStep).in_set(fate_core::FixedUpdate));
+            }
+            HollowTestKind::Gunfight => {
+                ai::spawn_group(&mut app.world, skitter, 6, GUNFIGHT_AT, 4.0, seed);
+                app.fixed.add_systems(
+                    (
+                        aim_at_nearest
+                            .after(crate::weapons::read_weapon_input)
+                            .before(crate::weapons::fire_weapons),
+                        record_hits.after(ai::HollowStep),
+                    )
+                        .in_set(fate_core::FixedUpdate),
+                );
             }
             HollowTestKind::Bench24 => {
                 // Keep all 24 alive: the budget is for a full pack.
@@ -269,7 +362,25 @@ impl Scenario for HollowTest {
         app.fixed
             .add_systems(record.after(ai::HollowStep).in_set(fate_core::FixedUpdate));
     }
-    fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
+    fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
+        if self.0 == HollowTestKind::Gunfight {
+            // Parked; holding fire until the pack has reached it, so the
+            // drones land hits first. The aim comes from `aim_at_nearest`;
+            // the frame's own aim (dead ahead, 3.3 degrees down) is only
+            // its starting point.
+            let fire = if tick.0 >= GUNFIGHT_FIRE_FROM {
+                crate::weapons::BUTTON_FIRE
+            } else {
+                0
+            };
+            return vec![InputFrame {
+                brake: 255,
+                buttons: vehicle::BUTTON_HANDBRAKE | fire,
+                aim_yaw: 0,
+                aim_pitch: -594,
+                ..Default::default()
+            }];
+        }
         let steer = if self.0 == HollowTestKind::Bench24 {
             InputFrame::axis(0.35)
         } else {
@@ -292,5 +403,6 @@ pub(super) fn scenarios() -> Vec<super::Factory> {
         || Box::new(HollowTest(HollowTestKind::Nest)),
         || Box::new(HollowTest(HollowTestKind::Respawn)),
         || Box::new(HollowTest(HollowTestKind::Bench24)),
+        || Box::new(HollowTest(HollowTestKind::Gunfight)),
     ]
 }

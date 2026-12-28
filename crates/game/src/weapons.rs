@@ -653,6 +653,34 @@ pub struct HitEvent {
     pub tick: u32,
 }
 
+/// A target that is not a vehicle (FATE-50: the Hollow drones): a box at a
+/// world pose, kept current by its owner. Rounds that meet it write a
+/// [`TargetHit`] instead of a [`HitEvent`].
+#[derive(Component, Copy, Clone, Debug, PartialEq)]
+pub struct Hitbox {
+    /// World position of the box's frame.
+    pub pos: Vec3,
+    /// World rotation of the box's frame.
+    pub rot: Quat,
+    /// The box in that frame.
+    pub obb: Obb,
+}
+
+/// A round hit a [`Hitbox`] target. The owner applies the damage.
+#[derive(Message, Copy, Clone, Debug, PartialEq)]
+pub struct TargetHit {
+    /// The vehicle that fired.
+    pub shooter: Entity,
+    /// The entity with the [`Hitbox`].
+    pub target: Entity,
+    /// Damage after falloff (no armour: the owner applies its own).
+    pub damage: f32,
+    /// Where it hit, floating-origin local.
+    pub pos: Vec3,
+    /// The tick.
+    pub tick: u32,
+}
+
 /// Who last hit each vehicle, for kill credit: (shooter, tick).
 #[derive(Resource, Default)]
 pub struct LastHits(pub BTreeMap<Entity, (Entity, u32)>);
@@ -974,8 +1002,9 @@ impl VehicleBoxes {
 #[derive(Resource, Default)]
 pub struct Hitboxes(pub BTreeMap<Entity, VehicleBoxes>);
 
-/// Fire and aim from the driver's input frame.
-fn read_weapon_input(
+/// Fire and aim from the driver's input frame. Public so scenarios can
+/// order an aim script after it (FATE-50's `test.hollow.gunfight`).
+pub fn read_weapon_input(
     inputs: Option<Res<CurrentInputs>>,
     mut q: Query<(&DriverInput, &mut WeaponControl)>,
     mut last: Local<BTreeMap<usize, u32>>,
@@ -992,9 +1021,9 @@ fn read_weapon_input(
     }
 }
 
-/// Slews turrets, steps the guns and spawns rounds.
+/// Slews turrets, steps the guns and spawns rounds. Public for ordering.
 #[allow(clippy::too_many_arguments)]
-fn fire_weapons(
+pub fn fire_weapons(
     cfg: Res<WeaponsConfig>,
     tick: Res<Tick>,
     p: Res<Physics>,
@@ -1123,6 +1152,8 @@ pub fn fly_projectiles(
     mut vfx: MessageWriter<VfxEvent>,
     mut last: ResMut<LastHits>,
     health: Query<&PartHealth>,
+    hitboxes: Query<(Entity, &Hitbox)>,
+    mut target_hits: MessageWriter<TargetHit>,
 ) {
     let Some(vehicles) = vehicles else { return };
     let s = &cfg.weapons.shared;
@@ -1179,6 +1210,9 @@ pub fn fly_projectiles(
             })
         })
         .collect();
+    // Other targets (drones), in entity order so every run agrees.
+    let mut others: Vec<(Entity, Hitbox)> = hitboxes.iter().map(|(e, h)| (e, *h)).collect();
+    others.sort_unstable_by_key(|(e, _)| *e);
     let static_filter = QueryFilter {
         groups: CollisionGroups::new(groups::ALL, groups::TERRAIN),
         exclude_body: None,
@@ -1222,8 +1256,14 @@ pub fn fly_projectiles(
                 best = Some((t, vi, pi));
             }
         }
-        // The static world, up to the part (or the segment's end).
-        let reach = best.map_or(len, |(t, _, _)| t * len);
+        // A drone nearer than any vehicle part takes the round.
+        let other = others
+            .iter()
+            .filter_map(|(e, h)| segment_obb(a, b, h.pos, h.rot, &h.obb).map(|t| (t, *e)))
+            .filter(|(t, _)| best.is_none_or(|(bt, _, _)| *t < bt))
+            .min_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        // The static world, up to the part or drone (or the segment's end).
+        let reach = other.map_or(best.map_or(len, |(t, _, _)| t * len), |(t, _)| t * len);
         let world = (len > 1e-6)
             .then(|| p.world.raycast(a, seg / len, reach, static_filter))
             .flatten();
@@ -1233,6 +1273,34 @@ pub fn fly_projectiles(
                 pos: h.point,
                 normal: h.normal,
                 intensity: 0.2,
+                attach: None,
+                tick: tick.0,
+            });
+            continue;
+        }
+        if let Some((t, target)) = other {
+            let at = a + seg * t;
+            let distance = pr.travelled + len * t;
+            let (fa, fb) = pr.falloff;
+            let fall = if distance <= fa {
+                1.0
+            } else if distance >= fb {
+                s.falloff_min
+            } else {
+                1.0 - (1.0 - s.falloff_min) * (distance - fa) / (fb - fa)
+            };
+            target_hits.write(TargetHit {
+                shooter: pr.shooter,
+                target,
+                damage: pr.damage * fall,
+                pos: at,
+                tick: tick.0,
+            });
+            vfx.write(VfxEvent {
+                kind: VfxKind::Sparks,
+                pos: at,
+                normal: -seg / len.max(1e-6),
+                intensity: (pr.damage / 40.0).clamp(0.0, 1.0),
                 attach: None,
                 tick: tick.0,
             });
@@ -1367,6 +1435,7 @@ pub fn install(app: &mut App) {
     app.world.init_resource::<Projectiles>();
     app.world.init_resource::<LastHits>();
     app.world.init_resource::<Messages<HitEvent>>();
+    app.world.init_resource::<Messages<TargetHit>>();
     app.world.init_resource::<Messages<VehicleWrecked>>();
     fate_core::vfx::install(app);
     fate_core::audio::install(app);
@@ -1387,9 +1456,12 @@ pub fn install(app: &mut App) {
 }
 
 /// Keeps unread hit events bounded in headless runs.
-fn bound_hits(mut m: ResMut<Messages<HitEvent>>) {
+fn bound_hits(mut m: ResMut<Messages<HitEvent>>, mut t: ResMut<Messages<TargetHit>>) {
     if m.len() > 8192 {
         m.update();
+    }
+    if t.len() > 8192 {
+        t.update();
     }
 }
 

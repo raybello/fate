@@ -1,0 +1,1 @@
+FATE-50: 6 Skitters reach a parked pickup and land 4 hits through its armour; from 5.5 s its Heavy MG, aimed at the nearest Skitter, kills all six (rounds hit their Hitboxes, kills credited to the shooter)

@@ -581,6 +581,16 @@ pub fn spawn_drone(world: &mut World, kind: usize, pos: Vec3, nest: Option<usize
             Tint(vec![tint]),
             t,
             PrevTransform(t),
+            // What rounds hit (FATE-49's `fly_projectiles`): a cube round
+            // the ball, kept on the drone by `sync_hitboxes`.
+            crate::weapons::Hitbox {
+                pos,
+                rot: fate_core::Quat::IDENTITY,
+                obb: fate_sim::vehicle::Obb {
+                    centre: (0.0, 0.0, 0.0),
+                    half: (def.radius_m, def.radius_m, def.radius_m),
+                },
+            },
         ))
         .id()
 }
@@ -1252,6 +1262,119 @@ fn hollow_tick(
     }
 }
 
+/// Rounds that hit drones (`TargetHit`, from the weapons) become drone hits,
+/// credited to the vehicle that fired.
+fn take_target_hits(
+    mut hits_in: MessageReader<crate::weapons::TargetHit>,
+    drones: Query<(), With<Drone>>,
+    mut hits: ResMut<HollowHits>,
+) {
+    for h in hits_in.read() {
+        if drones.get(h.target).is_ok() {
+            hits.0.push(DroneHit {
+                drone: h.target,
+                damage: h.damage,
+                by: Some(h.shooter),
+                disable_ticks: 0,
+            });
+        }
+    }
+}
+
+/// Keeps each drone's hit box on it, after it moved.
+fn sync_hitboxes(mut q: Query<(&Drone, &mut crate::weapons::Hitbox)>) {
+    for (d, mut h) in &mut q {
+        h.pos = d.pos;
+    }
+}
+
+/// The part of vehicle `v` that a hit from `from` lands on: a segment from
+/// `from` through the vehicle's frame, resolved like a round
+/// ([`crate::weapons::pick_hit`]), so armour shields what is behind it.
+/// The frame when the vehicle has no hit boxes.
+pub fn struck_part(
+    world: &fate_sim::RapierWorld,
+    v: &crate::vehicle::VehicleEntry,
+    boxes: Option<&crate::weapons::VehicleBoxes>,
+    from: Vec3,
+) -> usize {
+    use crate::weapons::{pick_hit, segment_obb_span};
+    let Some(bx) = boxes else { return 0 };
+    let to = world.body_state(v.assembly.root).pos;
+    let d = to - from;
+    let len = d.length();
+    if len < 1e-4 {
+        return 0;
+    }
+    // Through the whole vehicle: on past the frame by its radius.
+    let b = to + d / len * bx.radius;
+    let mut crossed = Vec::new();
+    let mut classes = Vec::new();
+    for (pi, part) in v.assembly.parts.iter().enumerate() {
+        let Some((obb, class)) = bx.parts.get(pi).copied().flatten() else {
+            continue;
+        };
+        if !part.attached || !world.body_exists(part.body) {
+            continue;
+        }
+        let st = world.body_state(part.body);
+        if let Some((t0, t1)) = segment_obb_span(from, b, st.pos, st.rot, &obb) {
+            crossed.push((t0, t1, classes.len()));
+            classes.push((pi, class));
+        }
+    }
+    pick_hit(&crossed, |k| classes[k].1).map_or(0, |(_, k)| classes[k].0)
+}
+
+/// Drone attacks become `HitEvent`s on the part struck, less its armour's
+/// mitigation (FATE-49's `WeaponsConfig::mitigation`), when the damage
+/// model and the weapons are installed.
+fn drone_hits_vehicles(
+    mut attacks: MessageReader<DroneAttack>,
+    drones: Query<&Drone>,
+    vehicles: Res<Vehicles>,
+    p: Res<Physics>,
+    boxes: Option<Res<crate::weapons::Hitboxes>>,
+    cfg: Option<Res<crate::weapons::WeaponsConfig>>,
+    out: Option<ResMut<Messages<crate::weapons::HitEvent>>>,
+) {
+    let Some(mut out) = out else {
+        attacks.clear();
+        return;
+    };
+    let lib = crate::garage::library();
+    for a in attacks.read() {
+        let Some(v) = vehicles.0.iter().find(|v| v.entity == a.target) else {
+            continue;
+        };
+        if !p.world.body_exists(v.assembly.root) {
+            continue;
+        }
+        let from = drones.get(a.drone).map_or(a.pos, |d| d.pos);
+        let part = struck_part(
+            &p.world,
+            v,
+            boxes.as_ref().and_then(|b| b.0.get(&v.entity)),
+            from,
+        );
+        let armour = v
+            .assembly
+            .parts
+            .get(part)
+            .and_then(|pt| lib.part(&pt.part_id))
+            .and_then(|d| d.armour_kind());
+        let mitigation = cfg.as_ref().map_or(0.0, |c| c.mitigation(armour));
+        out.write(crate::weapons::HitEvent {
+            shooter: a.drone,
+            target_vehicle: v.entity,
+            part,
+            damage: a.damage * (1.0 - mitigation),
+            pos: a.pos,
+            tick: a.tick,
+        });
+    }
+}
+
 /// Keeps the message buffers bounded when nothing reads them.
 fn bound_messages(mut a: ResMut<Messages<DroneAttack>>, mut k: ResMut<Messages<HollowKilled>>) {
     if a.len() > 4096 {
@@ -1276,12 +1399,21 @@ pub fn install(app: &mut App) {
     app.world.init_resource::<HollowLedger>();
     app.world.init_resource::<Messages<DroneAttack>>();
     app.world.init_resource::<Messages<HollowKilled>>();
+    app.world
+        .init_resource::<Messages<crate::weapons::TargetHit>>();
     app.fixed.add_systems(
-        (hollow_tick, bound_messages)
+        (
+            take_target_hits,
+            hollow_tick,
+            sync_hitboxes,
+            drone_hits_vehicles,
+            bound_messages,
+        )
             .chain()
             .in_set(HollowStep)
             .after(PhysicsStep)
             .after(crate::vehicle::detach_broken_parts)
+            .after(crate::weapons::WeaponsStep)
             .in_set(FixedUpdate),
     );
 }
