@@ -92,7 +92,10 @@ spawn_region_s = 3.0
 # Lowered to 7.5 in FATE-132 (the wasm diet, part 1): the VFX geometry streams
 # and the served wasm drops its name section, 8.154 -> 7.264 MB. Part 2
 # streams the sim's geometry copies on the web and lowers it again.
-wasm_gz_mb = 7.5
+# Lowered to 6.4 in FATE-132 part 2: the web build streams the sim's
+# geometry-only models per scene (and the save's garage), 7.34 -> 5.84 MB,
+# leaving about 0.5 MB of headroom.
+wasm_gz_mb = 6.4
 
 [mem]
 # Peak resident memory of fate-sim-run during the perf run.

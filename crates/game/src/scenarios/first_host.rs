@@ -720,9 +720,23 @@ fn next(slot: &AutopilotSlot) -> Vec<InputFrame> {
     vec![slot.0.lock().expect("autopilot").next]
 }
 
+/// What Mission 1 can spawn (FATE-132): the mission's vehicles, the loaner,
+/// and the camp's garage bay and parts shelf once the camp is built.
+pub fn m1_models() -> super::SceneModels {
+    super::SceneModels {
+        missions: vec!["m1_first_host"],
+        loaner: true,
+        structures: vec!["structure.garage_bay", "structure.parts_shelf"],
+        ..Default::default()
+    }
+}
+
 impl Scenario for FirstHost {
     fn id(&self) -> &'static str {
         "m1.first_host"
+    }
+    fn models(&self) -> Option<super::SceneModels> {
+        Some(m1_models())
     }
     fn view(&self) -> super::SceneView {
         // The mission shows plain ground, not the collider debug tint.
@@ -748,6 +762,9 @@ impl Scenario for FirstHost {
 impl Scenario for M1Autoplay {
     fn id(&self) -> &'static str {
         "test.m1.autoplay"
+    }
+    fn models(&self) -> Option<super::SceneModels> {
+        Some(m1_models())
     }
     fn view(&self) -> super::SceneView {
         // The mission shows plain ground, not the collider debug tint.

@@ -127,6 +127,12 @@ impl Scenario for TestPossess {
     fn id(&self) -> &'static str {
         "test.possess"
     }
+    fn models(&self) -> Option<super::SceneModels> {
+        Some(super::SceneModels {
+            vehicles: vec![PICKUP],
+            ..Default::default()
+        })
+    }
     fn view(&self) -> super::SceneView {
         super::SceneView::chase()
     }

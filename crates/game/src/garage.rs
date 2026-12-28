@@ -27,8 +27,6 @@ pub use roster::{
     SoloGarage, VehicleState,
 };
 
-use std::sync::OnceLock;
-
 use bevy_ecs::prelude::*;
 use fate_core::Vec3;
 use fate_sim::vehicle::{PartLibrary, VehicleDef, iso_inv, iso_mul};
@@ -162,9 +160,35 @@ pub struct SwapReport {
 }
 
 /// The part library, parsed once.
+///
+/// On the web the sim's models stream in (FATE-132): a library built before
+/// some arrived is rebuilt, once per batch, after they do. The superseded
+/// one is leaked, since callers hold `&'static` references to it; that
+/// happens at most a few times a session.
 pub fn library() -> &'static PartLibrary {
-    static LIB: OnceLock<PartLibrary> = OnceLock::new();
-    LIB.get_or_init(|| content::library().expect("embedded part data"))
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        static LIB: std::sync::OnceLock<PartLibrary> = std::sync::OnceLock::new();
+        LIB.get_or_init(|| content::library().expect("embedded part data"))
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        static LIB: std::sync::Mutex<Option<(u64, &'static PartLibrary)>> =
+            std::sync::Mutex::new(None);
+        let mut l = LIB
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let generation = content::models_generation();
+        match *l {
+            Some((g, lib)) if g == generation => lib,
+            _ => {
+                let lib: &'static PartLibrary =
+                    Box::leak(Box::new(content::library().expect("embedded part data")));
+                *l = Some((generation, lib));
+                lib
+            }
+        }
+    }
 }
 
 /// The definition vehicle `e` was last assembled from: its [`Assembled`],
@@ -228,7 +252,7 @@ pub fn can_work_on(world: &mut World, v: usize) -> bool {
 fn now_ms() -> f64 {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        static START: OnceLock<std::time::Instant> = OnceLock::new();
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
         START
             .get_or_init(std::time::Instant::now)
             .elapsed()

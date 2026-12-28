@@ -18,6 +18,10 @@ cp "$src"/fate_client_web.js "$src"/fate_client_web_bg.wasm "$out"/
 cp crates/client-web/web/coi-sw.js "$out"/
 # The vehicle models, fetched by the client on demand (FATE-119).
 scripts/copy-streamed-assets.sh "$out"
+# The sim's geometry-only models (FATE-132), from the web build.
+[ -d "$src/assets/sim" ] || { echo "no $src/assets/sim (run scripts/copy-sim-models.sh)" >&2; exit 2; }
+mkdir -p "$out/assets/sim"
+cp -R "$src/assets/sim/." "$out/assets/sim/"
 sed 's|<html lang="en">|<html lang="en" data-default-query="?playtest=1">|' \
   crates/client-web/web/index.html > "$out/index.html"
 grep -q 'data-default-query="?playtest=1"' "$out/index.html" \

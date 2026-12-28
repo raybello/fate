@@ -28,6 +28,8 @@ mod bench;
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
 pub mod idb;
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
+mod sim_models;
+#[cfg(all(target_arch = "wasm32", feature = "render"))]
 mod web_audio;
 
 #[cfg(all(target_arch = "wasm32", feature = "threads"))]

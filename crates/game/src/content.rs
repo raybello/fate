@@ -3,7 +3,9 @@
 //! `data/vehicles/*.ron` and the glb models they use. A test checks the lists
 //! against the directories.
 
-use fate_sim::vehicle::{PartLibrary, VehicleDef, VehicleError};
+use std::collections::BTreeSet;
+
+use fate_sim::vehicle::{MeshRef, PartLibrary, VehicleDef, VehicleError};
 
 macro_rules! files {
     ($($path:literal),* $(,)?) => {
@@ -280,10 +282,121 @@ pub fn cargo_rules() -> Result<fate_sim::cargo::CargoRules, VehicleError> {
     fate_sim::cargo::CargoRules::parse(text, path)
 }
 
+/// (repo path, geometry-only glb) per model. The web build carries the
+/// paths only: its client fetches each copy when a scene needs it and hands
+/// it over with [`provide_model`] before the scene is built (FATE-132, the
+/// wasm diet). Native, the tests and the goldens embed the bytes.
+#[cfg(not(target_arch = "wasm32"))]
 macro_rules! sim_models {
     ($($path:literal),* $(,)?) => {
         &[$(($path, include_bytes!(concat!(env!("OUT_DIR"), "/sim/", $path)))),*]
     };
+}
+
+#[cfg(target_arch = "wasm32")]
+macro_rules! sim_models {
+    ($($path:literal),* $(,)?) => {
+        &[$(($path, &[])),*]
+    };
+}
+
+/// Streamed sim models handed over by the web client, by repo path.
+static STREAMED: std::sync::Mutex<std::collections::BTreeMap<&'static str, &'static [u8]>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// Bumped by each [`provide_model`] that adds a model.
+static STREAMED_GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Every sim model path: vehicles, props and weapons.
+pub fn model_paths() -> impl Iterator<Item = &'static str> {
+    MODELS
+        .iter()
+        .chain(PROP_MODELS)
+        .chain(WEAPON_MODELS)
+        .map(|(p, _)| *p)
+}
+
+/// The geometry-only glb at `path`: embedded, or handed over by the web
+/// client. `None` for an unknown path or a copy not streamed in yet.
+pub fn model_bytes(path: &str) -> Option<&'static [u8]> {
+    let (p, b) = MODELS
+        .iter()
+        .chain(PROP_MODELS)
+        .chain(WEAPON_MODELS)
+        .find(|(p, _)| *p == path)?;
+    if !b.is_empty() {
+        return Some(b);
+    }
+    let s = STREAMED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    s.get(p).copied()
+}
+
+/// Hands over the geometry-only glb of a streamed sim model (web; the
+/// packaging scripts copy them to `assets/sim/<path>`). Unknown paths and
+/// models already present are ignored. Libraries built afterwards include
+/// it ([`library`], [`crate::garage::library`]).
+pub fn provide_model(path: &str, bytes: Vec<u8>) {
+    let Some(p) = model_paths().find(|p| *p == path) else {
+        return;
+    };
+    if model_bytes(p).is_some() {
+        return;
+    }
+    let mut s = STREAMED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    s.insert(p, Box::leak(bytes.into_boxed_slice()));
+    STREAMED_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Changes whenever a streamed model arrives, so a cached library can tell
+/// it is missing one.
+pub fn models_generation() -> u64 {
+    STREAMED_GEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The sim models (repo paths) a vehicle definition uses: its own model and
+/// the mesh of its frame and every mounted part.
+pub fn vehicle_models(def: &VehicleDef, lib: &PartLibrary) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    if let Some(m) = &def.model {
+        out.insert(m.clone());
+    }
+    let mut part = |id: &str, suffix: &str| {
+        if let Some(p) = lib.parts.get(id)
+            && let MeshRef::Node { path, .. } = p.mesh_ref_for(suffix)
+        {
+            out.insert(path);
+        }
+    };
+    part(&def.frame, "");
+    for m in &def.mounts {
+        part(&m.part, &m.suffix);
+    }
+    out
+}
+
+/// The sim models (repo paths) the player's garage can spawn: every owned
+/// vehicle as fitted, weapons included (FATE-132: the web client fetches
+/// them from the save before the scene uses them).
+pub fn garage_models(garage: &crate::garage::Garage, lib: &PartLibrary) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for v in &garage.vehicles {
+        if let Ok(base) = vehicle(&v.loadout.vehicle) {
+            out.extend(vehicle_models(&v.loadout.def(&base), lib));
+        }
+    }
+    out
+}
+
+/// The sim model (repo path) of part `id`'s mesh, if it has one.
+pub fn part_model(id: &str, lib: &PartLibrary) -> Option<String> {
+    match lib.parts.get(id)?.mesh_ref() {
+        MeshRef::Node { path, .. } => Some(path),
+        _ => None,
+    }
 }
 
 /// The weapons' models (FATE-49), geometry only like [`MODELS`].
@@ -343,8 +456,11 @@ pub fn tire_model() -> Result<fate_sim::tire::TireModelDef, VehicleError> {
 pub fn library() -> Result<PartLibrary, VehicleError> {
     let mut lib = PartLibrary::new();
     lib.add_parts(PARTS.iter().copied())?;
-    for (path, bytes) in MODELS.iter().chain(PROP_MODELS).chain(WEAPON_MODELS) {
-        lib.add_model(path, bytes)?;
+    // On the web, only the models streamed in so far (FATE-132).
+    for path in model_paths() {
+        if let Some(bytes) = model_bytes(path) {
+            lib.add_model(path, bytes)?;
+        }
     }
     Ok(lib)
 }

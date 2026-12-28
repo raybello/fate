@@ -103,7 +103,74 @@ pub struct PartLibrary {
     /// Parts by id.
     pub parts: BTreeMap<String, PartDef>,
     /// Models by repo-relative path.
-    pub models: BTreeMap<String, Model>,
+    pub models: Models,
+}
+
+thread_local! {
+    /// The model paths looked up on this thread while [`record_models`] runs.
+    static RECORDED: std::cell::RefCell<Option<std::collections::BTreeSet<String>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` and returns, with its result, every model path that a
+/// [`Models::get`] or [`Models::contains_key`] on this thread looked up
+/// meanwhile, loaded or not. The web client streams the sim's models, so
+/// each scene declares the ones it can use (FATE-132); a test records
+/// what a scene really touches and checks it against the declaration.
+pub fn record_models<R>(f: impl FnOnce() -> R) -> (R, std::collections::BTreeSet<String>) {
+    RECORDED.with(|r| *r.borrow_mut() = Some(Default::default()));
+    let out = f();
+    let seen = RECORDED.with(|r| r.borrow_mut().take()).unwrap_or_default();
+    (out, seen)
+}
+
+/// The library's models by repo-relative path: a map that notes each
+/// lookup while [`record_models`] runs.
+#[derive(Clone, Debug, Default)]
+pub struct Models(BTreeMap<String, Model>);
+
+impl Models {
+    fn note(path: &str) {
+        RECORDED.with(|r| {
+            if let Some(seen) = r.borrow_mut().as_mut()
+                && !seen.contains(path)
+            {
+                seen.insert(path.to_owned());
+            }
+        });
+    }
+
+    /// The model at `path`, if loaded.
+    pub fn get(&self, path: &str) -> Option<&Model> {
+        Self::note(path);
+        self.0.get(path)
+    }
+
+    /// Whether the model at `path` is loaded.
+    pub fn contains_key(&self, path: &str) -> bool {
+        Self::note(path);
+        self.0.contains_key(path)
+    }
+
+    /// Adds or replaces the model at `path`.
+    pub fn insert(&mut self, path: String, model: Model) -> Option<Model> {
+        self.0.insert(path, model)
+    }
+
+    /// Loaded paths, sorted (not recorded).
+    pub fn keys(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+
+    /// How many models are loaded.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether no model is loaded.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
 }
 
 impl PartLibrary {

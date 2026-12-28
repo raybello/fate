@@ -421,6 +421,25 @@ impl MissionDef {
         Ok(m)
     }
 
+    /// The `data/vehicles` ids it can put in the world: the start vehicle
+    /// and every vehicle a beat spawns (FATE-132: the web client fetches
+    /// their models before the scene is built).
+    pub fn spawned_vehicles(&self) -> Vec<String> {
+        let mut out = vec![self.start.vehicle.clone()];
+        for b in &self.beats {
+            for e in b.events.iter().chain(&b.done) {
+                if let EventDef::Spawn(SpawnDef {
+                    what: SpawnKind::Vehicle(v),
+                    ..
+                }) = e
+                {
+                    out.push(v.clone());
+                }
+            }
+        }
+        out
+    }
+
     /// The area with `id`.
     pub fn area(&self, id: &str) -> Option<&AreaDef> {
         self.areas.iter().find(|a| a.id == id)

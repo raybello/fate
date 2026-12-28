@@ -18,6 +18,9 @@ impl Scenario for Camp {
     fn id(&self) -> &'static str {
         "test.camp"
     }
+    fn models(&self) -> Option<super::SceneModels> {
+        Some(super::first_host::m1_models())
+    }
     fn description(&self) -> &'static str {
         "the settlement camp after Mission 1, with water: every camp build stands (FATE-52)"
     }
