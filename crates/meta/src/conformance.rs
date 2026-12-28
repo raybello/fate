@@ -518,6 +518,7 @@ const CASES: &[(&str, Case)] = cases![
     dupe_double_spends_refused,
     dupe_concurrent_repeats_apply_once,
     repair_prices_from_the_material_bill,
+    salvage_destroys_the_part_once,
     // Last: the whole store passes the dupe scan after everything above.
     dupe_scan_is_clean,
     assemble_select_release,
@@ -1286,6 +1287,66 @@ async fn repair_prices_from_the_material_bill(c: &Ctx<'_>) -> Result<(), String>
         c.s.repair(c.req(), &a, unbilled).await,
         &[MetaError::Locked],
         "repair a part with no recipe and no bill",
+    )?;
+    Ok(())
+}
+
+/// FATE-136: salvaging a part that broke off the account's vehicle
+/// destroys the item and gives `salvage_fraction` of one item's craft cost
+/// back, once; a part not fitted to a vehicle cannot be salvaged.
+async fn salvage_destroys_the_part_once(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("salvager").await?;
+    c.grant(a.account, keys::SRC_COMMON_TIRES).await?;
+    let car = c.pickup(&a).await?;
+    let fitted = car.fitted[0].1;
+    let rules = c.h.rules();
+    let cat = catalog();
+    let def = &cat.archetypes[&ArchetypeId::of(keys::TIRE)];
+    let rubber_cost = rules
+        .craft_cost(&cat, def, Rarity::Common)
+        .iter()
+        .find(|(m, _)| *m == mat("mat.rubber"))
+        .map_or(0, |x| x.1);
+    let want = (f64::from(rubber_cost) / f64::from(def.craft_count.max(1))
+        * f64::from(rules.economy.salvage_fraction))
+    .floor() as u64;
+    let before = c.amount(&a, "mat.rubber").await?;
+    let r = c.req();
+    let got =
+        c.s.salvage_item(r, &a, fitted)
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(!got.is_empty(), "nothing salvaged");
+    ensure!(
+        c.amount(&a, "mat.rubber").await? - before == want,
+        "salvaged rubber, {want} expected"
+    );
+    ensure!(
+        !c.inv(&a).await?.items.iter().any(|i| i.id == fitted),
+        "the item survived its salvage"
+    );
+    // The same request replays; another one finds nothing.
+    let again =
+        c.s.salvage_item(r, &a, fitted)
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(again == got, "the replay differs");
+    expect_err(
+        c.s.salvage_item(c.req(), &a, fitted).await,
+        &[MetaError::NotFound],
+        "salvage a part twice",
+    )?;
+    let loose = c
+        .inv(&a)
+        .await?
+        .items
+        .into_iter()
+        .find(|i| i.equipped_on.is_none() && i.archetype == ArchetypeId::of(keys::TIRE))
+        .ok_or("no loose tyre")?;
+    expect_err(
+        c.s.salvage_item(c.req(), &a, loose.id).await,
+        &[MetaError::Locked],
+        "salvage a part that is not fitted",
     )?;
     Ok(())
 }

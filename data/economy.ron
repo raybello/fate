@@ -36,6 +36,20 @@
         ("mat.cloth", 96.0), ("mat.copper_wire", 72.0), ("mat.glass", 72.0),
         ("mat.polymer", 72.0), ("mat.rubber", 192.0), ("mat.scrap_steel", 432.0),
     ],
+    // Salvage (FATE-136): a part that broke off one of the player's vehicles
+    // gives back salvage_fraction of its material bill (its recipe's share,
+    // else FATE-31's bill for its kind and mass; damage.ron's
+    // salvage_fraction, which a test keeps equal). The most a player can
+    // break in a minute is every part of the vehicle they drive, so the
+    // claims and the grams a minute are the largest garageable vehicle's
+    // (the semi tractor, the armoured car for glass), rounded up. A fate-game
+    // test derives them from data/vehicles, data/parts and damage.ron.
+    salvage_fraction: 0.3,
+    debris_claims_per_min: 27.0,
+    debris_grams_per_min: [
+        ("mat.copper_wire", 29000.0), ("mat.glass", 36000.0), ("mat.polymer", 28000.0),
+        ("mat.rubber", 241000.0), ("mat.scrap_steel", 1181000.0),
+    ],
     // Enemy kills (FATE-136), per minute, for sources named enemy.*: a full
     // spawn cap (data/enemies/hollow.ron spawn.max_active, 24) cleared in
     // 24 s, so 24 x 60 / 24 = 60, which with the 1.25 margin allows 75: a

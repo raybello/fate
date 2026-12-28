@@ -288,6 +288,9 @@ pub struct Debris {
     pub kind: PartKind,
     /// Mass, kg.
     pub mass: f32,
+    /// In store mode, the store item of a part off one of the player's
+    /// garage vehicles (FATE-136): its salvage is the store's.
+    pub item: Option<u64>,
 }
 
 /// Dent slots per part (spec 06b §10).
@@ -968,8 +971,11 @@ fn age_debris(
     mut q: Query<(Entity, &DebrisOf, &SimBody, &PartSlot, Option<&mut Debris>)>,
     mut broken: MessageWriter<PartBroken>,
     mut vfx_out: MessageWriter<VfxEvent>,
+    store: Option<Res<crate::garage::store::StoreMode>>,
+    owned: Query<(&crate::garage::Fitted, &crate::garage::GarageId)>,
 ) {
     let Some(vehicles) = vehicles else { return };
+    let store_on = store.is_some_and(|s| s.0);
     let life = (rules.debris_life_s * fate_core::TICK_HZ as f32).round() as u32;
     let scav = crate::items::ScavengeRules::builtin();
     let mut done = Vec::new();
@@ -979,10 +985,19 @@ fn age_debris(
             None => {
                 let Some(entry) = entry else { continue };
                 let pt = &entry.assembly.parts[slot.index];
+                // The player's own part (store mode): its store item.
+                let item = store_on
+                    .then(|| {
+                        let (fitted, _) = owned.get(of.0).ok()?;
+                        let id = fitted.0.get(pt.anchor.as_deref()?)?.instance_id;
+                        (id != 0).then_some(id)
+                    })
+                    .flatten();
                 commands.entity(e).insert(Debris {
                     age_ticks: 0,
                     kind: pt.kind,
                     mass: pt.mass,
+                    item,
                 });
                 broken.write(PartBroken {
                     vehicle: of.0,
@@ -1005,12 +1020,12 @@ fn age_debris(
             Some(mut d) => {
                 d.age_ticks += 1;
                 if d.age_ticks >= life {
-                    done.push((e, body.0, d.kind, d.mass));
+                    done.push((e, body.0, d.kind, d.mass, d.item));
                 }
             }
         }
     }
-    for (e, b, kind, mass) in done {
+    for (e, b, kind, mass, item) in done {
         if !p.world.body_exists(b) {
             commands.entity(e).despawn();
             continue;
@@ -1018,6 +1033,20 @@ fn age_debris(
         let pos = p.world.body_state(b).pos;
         p.world.remove_body(b);
         commands.entity(e).despawn();
+        // Store mode, the player's own part: one pickup the store salvages.
+        if let Some(item) = item {
+            crate::scavenge::spawn_contents_at(
+                &mut p.world,
+                &mut commands,
+                crate::scavenge::PickupContents::Salvage {
+                    item,
+                    preview: rules.salvage(kind, mass),
+                },
+                pos,
+                scav,
+            );
+            continue;
+        }
         for (k, (material, grams)) in rules.salvage(kind, mass).into_iter().enumerate() {
             // Side by side, so they do not overlap.
             let at = pos + Vec3::new(0.6 * k as f32, 0.0, 0.0);

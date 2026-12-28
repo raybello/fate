@@ -87,6 +87,14 @@ impl ClaimNote<'_> {
         self.mode.as_ref().is_some_and(|m| m.0) && self.queue.is_some()
     }
 
+    /// Queues a salvage of the player's own part `item` (FATE-136): the
+    /// store destroys the item and gives its bill's share back.
+    pub fn queue_salvage_item(&mut self, item: u64) {
+        if let Some(q) = self.queue.as_mut() {
+            q.salvage.push(item);
+        }
+    }
+
     /// Queues one scavenge of `node` for the store to roll (FATE-136 part
     /// 4b): its table's `salvage.<name>` source, or `salvage.<name>.last`
     /// (its loot and its debris) on the node's last charge when the store
@@ -117,6 +125,12 @@ pub struct SourceQueue {
     pub counts: BTreeMap<String, u16>,
     /// Scavenged nodes, oldest first.
     pub nodes: std::collections::VecDeque<Entity>,
+    /// Own parts to salvage (store item ids), oldest first (FATE-136).
+    pub salvage: Vec<u64>,
+    /// Salvages sent, by request: the item, for a retry.
+    pub salvaging: BTreeMap<RequestId, u64>,
+    /// No salvage goes out before this tick (after a refusal for the rate).
+    pub salvage_after: u32,
 }
 
 /// Claim windows in store ticks.
@@ -496,6 +510,35 @@ fn claim_kills(world: &mut World) {
     }
 }
 
+/// Ticks a salvage refused for the rate waits before it is sent again (5 s).
+pub const SALVAGE_RETRY_TICKS: u32 = 5 * fate_core::TICK_HZ;
+
+/// Sends the queued own-part salvages to the store (FATE-136): one
+/// `salvage_item` each. Its answer gives the materials (with the refresh),
+/// or, refused for the debris rate, puts it back for a later try.
+fn send_salvage(world: &mut World) {
+    if !active(world) {
+        return;
+    }
+    let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
+    let Some(mut q) = world.get_resource_mut::<SourceQueue>() else {
+        return;
+    };
+    if q.salvage.is_empty() || tick < q.salvage_after {
+        return;
+    }
+    let items = std::mem::take(&mut q.salvage);
+    let mut sent = vec![];
+    {
+        let mut reqs = world.resource_mut::<MetaRequests>();
+        for item in items {
+            let id = reqs.push(tick, 0, |req| Call::SalvageItem { req, item });
+            sent.push((id, item));
+        }
+    }
+    world.resource_mut::<SourceQueue>().salvaging.extend(sent);
+}
+
 /// Claims what is pending every [`CLAIM_EVERY_TICKS`].
 fn claim_every(world: &mut World) {
     let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
@@ -545,6 +588,36 @@ fn store_replies(
     let keys = Keys::solo();
     let now = tick.map_or(0, |t| t.0);
     for r in replies.read() {
+        // An own-part salvage.
+        if let Some(item) = sources.as_mut().and_then(|q| q.salvaging.remove(&r.id)) {
+            calls.refresh = true;
+            match &r.result {
+                Ok(Reply::Materials(got)) => {
+                    if let Some(ev) = events.as_mut() {
+                        for (m, g) in got {
+                            ev.events.push(ScavengeEvent::Collected {
+                                material: keys.material_key(*m),
+                                grams: *g,
+                            });
+                        }
+                    }
+                }
+                Err(fate_meta::MetaError::Implausible) => {
+                    if let Some(q) = sources.as_mut() {
+                        q.salvage.push(item);
+                        q.salvage_after = now + SALVAGE_RETRY_TICKS;
+                    }
+                }
+                other => {
+                    let why = match other {
+                        Err(e) => e.to_string(),
+                        Ok(_) => "unexpected reply".into(),
+                    };
+                    calls.notices.push(format!("salvage refused ({why})"));
+                }
+            }
+            continue;
+        }
         if let Some(claim) = calls.claims.remove(&r.id) {
             calls.refresh = true;
             let refused: Vec<(String, u32)> = match &r.result {
@@ -661,7 +734,7 @@ pub fn install(app: &mut App) {
     app.world
         .init_resource::<bevy_ecs::message::Messages<MetaReply>>();
     app.fixed.add_systems(
-        (store_replies, claim_kills, claim_every)
+        (store_replies, claim_kills, send_salvage, claim_every)
             .chain()
             .in_set(fate_core::FixedUpdate)
             // After scavenging, crafting and the Hollow wrote this tick's

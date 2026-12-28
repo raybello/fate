@@ -120,6 +120,16 @@ pub trait MetaStore: Send + Sync {
     ) -> Result<u8, MetaError>;
     /// Repairs an item to full condition, returning it (1000).
     async fn repair(&self, req: RequestId, s: &Session, item: ItemId) -> Result<u16, MetaError>;
+    /// Salvages a part that broke off one of the account's vehicles
+    /// (FATE-136): the item is destroyed, and its material bill times
+    /// `salvage_fraction` comes back, within the debris rate classes.
+    /// Returns the grams given.
+    async fn salvage_item(
+        &self,
+        req: RequestId,
+        s: &Session,
+        item: ItemId,
+    ) -> Result<Vec<(MaterialId, u32)>, MetaError>;
 
     // vehicles, wrecks and the garage
 

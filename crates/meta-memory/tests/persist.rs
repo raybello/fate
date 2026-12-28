@@ -202,3 +202,184 @@ fn a_replay_gives_rows_the_ids_they_had() {
         );
     }
 }
+
+/// FATE-136: an own-part salvage claims once, and its rate classes hold,
+/// across a compaction and a restart. Claim once rests on the item being
+/// destroyed and the request table (never pruned); the rates on the last
+/// minute's audit rows (never pruned), both in the snapshot.
+#[test]
+fn salvage_claims_once_and_its_rates_hold_across_restarts() {
+    let clock = Arc::new(ManualClock::new(1_798_416_000_000));
+    let mut v = TestVerifier::default();
+    v.register(1, ServerRole::Activity, 0xa11);
+    let v = Arc::new(v);
+    let cfg = || MemoryConfig {
+        verifier: v.clone(),
+        ..cfg(clock.clone())
+    };
+    let storage = Shared::default();
+    let open = || {
+        pollster::block_on(SoloStore::open(cfg(), Box::new(storage.clone()), "p", "p"))
+            .expect("open")
+    };
+    let call = |s: &mut SoloStore, c: Call| {
+        clock.advance_ms(100);
+        pollster::block_on(s.call(c))
+    };
+    let mut s = open();
+    let me = s.session();
+    // Spare tyres from a signed grant, and the pickup they go on.
+    for k in 0..10u64 {
+        let report = MatchResultReport {
+            match_id: 900 + k,
+            activity: ActivityId::of("activity.test"),
+            source: LootSourceId::of(keys::SRC_COMMON_TIRES),
+            origin: None,
+            players: vec![PlayerResult {
+                account: me.account,
+                contribution: 100,
+                completed: true,
+            }],
+        };
+        let auth = v.sign(1, &fate_meta::signing::grant_loot(&report));
+        pollster::block_on(s.store().grant_loot(&auth, report)).expect("tyres");
+    }
+    let Reply::Garage(g) = call(&mut s, Call::Garage).unwrap() else {
+        panic!()
+    };
+    let car = g.into_iter().find(|v| !v.loaner).expect("pickup");
+    let slot = car.fitted[0].0;
+    let tyres: Vec<ItemId> = pollster::block_on(s.store().inventory(&me))
+        .unwrap()
+        .items
+        .iter()
+        .filter(|i| i.archetype == ArchetypeId::of(keys::TIRE) && i.equipped_on.is_none())
+        .map(|i| i.id)
+        .collect();
+    let rules = cfg().rules;
+    let limit = (rules.economy.debris_claims_per_min * rules.economy.plausibility_margin) as usize;
+    assert!(tyres.len() > limit, "{} tyres", tyres.len());
+    // Fit and salvage up to the claims a minute.
+    let mut salvaged = vec![];
+    for (k, t) in tyres.iter().enumerate().take(limit) {
+        call(
+            &mut s,
+            Call::Equip {
+                req: 10_000 + k as u128,
+                vehicle: car.id,
+                slot,
+                item: *t,
+            },
+        )
+        .expect("equip");
+        let got = call(
+            &mut s,
+            Call::SalvageItem {
+                req: 20_000 + k as u128,
+                item: *t,
+            },
+        )
+        .expect("salvage");
+        assert!(
+            matches!(got, Reply::Materials(ref m) if !m.is_empty()),
+            "{got:?}"
+        );
+        salvaged.push(*t);
+    }
+    // One more is past the rate.
+    let next = tyres[limit];
+    call(
+        &mut s,
+        Call::Equip {
+            req: 30_000,
+            vehicle: car.id,
+            slot,
+            item: next,
+        },
+    )
+    .expect("equip");
+    assert_eq!(
+        call(
+            &mut s,
+            Call::SalvageItem {
+                req: 30_001,
+                item: next
+            }
+        ),
+        Err(MetaError::Implausible)
+    );
+    // The first one again, under a new request: gone.
+    assert_eq!(
+        call(
+            &mut s,
+            Call::SalvageItem {
+                req: 30_002,
+                item: salvaged[0]
+            }
+        ),
+        Err(MetaError::NotFound)
+    );
+    // Compact and restart.
+    s.compact().expect("compact");
+    drop(s);
+    let mut s = open();
+    assert_eq!(
+        call(
+            &mut s,
+            Call::SalvageItem {
+                req: 30_003,
+                item: salvaged[0]
+            }
+        ),
+        Err(MetaError::NotFound),
+        "claimed again after a restart"
+    );
+    assert_eq!(
+        call(
+            &mut s,
+            Call::SalvageItem {
+                req: 30_004,
+                item: next
+            }
+        ),
+        Err(MetaError::Implausible),
+        "the minute's rate held across the restart"
+    );
+    // The first request again replays its answer, granting nothing new.
+    let before = pollster::block_on(s.store().inventory(&s.session()))
+        .unwrap()
+        .materials;
+    assert!(
+        call(
+            &mut s,
+            Call::SalvageItem {
+                req: 20_000,
+                item: salvaged[0]
+            }
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        pollster::block_on(s.store().inventory(&s.session()))
+            .unwrap()
+            .materials,
+        before
+    );
+    // A minute later the rate allows it.
+    clock.advance_ms(61_000);
+    assert!(
+        call(
+            &mut s,
+            Call::SalvageItem {
+                req: 30_005,
+                item: next
+            }
+        )
+        .is_ok()
+    );
+    assert!(
+        pollster::block_on(s.store().dupe_scan())
+            .unwrap()
+            .is_empty()
+    );
+}

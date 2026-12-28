@@ -637,6 +637,17 @@ impl MetaStore for MemoryStore {
         self.engine.tune(&mut st.t, req, acc, item, stat)
     }
 
+    async fn salvage_item(
+        &self,
+        req: RequestId,
+        s: &Session,
+        item: ItemId,
+    ) -> R<Vec<(MaterialId, u32)>> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.salvage_item(&mut st.t, req, acc, item)
+    }
+
     async fn repair(&self, req: RequestId, s: &Session, item: ItemId) -> R<u16> {
         let mut st = self.lock();
         let acc = st.session(s)?;

@@ -758,6 +758,63 @@ built them, covered $49\ \%$.
 | `production_build_refuses_non_owners` (`meta-spacetime`) | the production module: three signed `salvage.wreck` grants each give rubber, scrap steel and polymer from the fixed lines |
 | `two_wrecks_fill_the_inventory_within_the_table_ranges` (`scavenge.rs`) | headless: the wrecks' loot is within the store table's bounds |
 
+## Salvaging your own parts (FATE-136)
+
+??? warning "Differences from Plane (FATE-136), and what is next"
+    - **Salvage of the player's own parts is a store call.** In store mode,
+      a part that breaks off a garage vehicle leaves a pickup naming its
+      store item (`PickupContents::Salvage`). Collecting it sends
+      `salvage_item`, and no grams are credited locally.
+    - **Two debris rate classes** (`data/economy.ron`): claims a minute and
+      grams of each material a minute. They are derived from the most a
+      player can break in a minute.
+    - **`salvage_fraction` is in `data/economy.ron`** too (0.3, equal to
+      `damage.ron`'s, which a test checks).
+    - **Next (part 2):** debris from world objects (props, and parts of
+      vehicles the player does not own) as store claims, priced from a
+      catalog table, claimed once per placement and per set piece, and
+      marked unverified until Phase 3's server signing. After that,
+      `scavenge_yield_per_min` goes.
+
+`salvage_item(item)` works like this:
+1. The item must be the account's and fitted to one of its vehicles, not
+   the loaner.
+2. The store destroys it and grants
+   $\lfloor \text{salvage\_fraction} \times \text{bill}_m \rfloor$: one item's share of
+   its recipe, at its rarity, or else its `repair_bill`. A part with neither
+   is `Locked`.
+3. Claim once is exact. The item no longer exists, so another request is
+   `NotFound`, and the same request replays its answer.
+4. The rate classes count the last minute's `salvage_item` audit rows: at
+   most `debris_claims_per_min` claims and `debris_grams_per_min` grams of
+   each material, times the margin. A refused salvage waits 5 s and is
+   sent again.
+5. Nothing is pruned. The request table and the audit rows are whole in
+   every snapshot, so claim once and the rates hold across a compaction
+   and a restart (`salvage_claims_once_and_its_rates_hold_across_restarts`).
+
+**The rates.** The most a player can break in a minute is every part of the
+vehicle they drive. So over the garageable vehicles,
+
+$$
+r_\text{claims} = \max_v \#\{\text{parts of } v\}, \qquad
+r_m = \max_v \sum_{p \in v} \text{bill}_m(\text{kind}_p) \cdot \text{mass}_p \cdot \text{salvage\_fraction}.
+$$
+
+*Worked example.* The semi tractor has 27 parts besides its frame, so
+$r_\text{claims} = 27$ a minute, and $27 \times 1.25 = 33$ are allowed. Its
+parts' scrap steel at $0.3$ of their bill comes to 1,180.5 kg, so
+`debris_grams_per_min` allows 1,181 kg of scrap a minute. The armoured car
+sets the glass rate, at 35.7 kg. `the_debris_rates_follow_the_largest_garageable_vehicle`
+derives both from `data/vehicles`, `data/parts` and `damage.ron`.
+
+| Test | Checks |
+| --- | --- |
+| `salvage_destroys_the_part_once` (conformance) | the rubber back is `salvage_fraction` of one tyre's craft cost; the item is gone; the same request replays; another is `NotFound`; an unfitted part is `Locked` |
+| `salvage_claims_once_and_its_rates_hold_across_restarts` (`meta-memory`) | 33 salvages in a minute pass and the 34th is refused; after a compaction and a restart the first is still `NotFound` and the 34th still refused; the first request replays with nothing new; a minute later it passes; the dupe scan is clean |
+| `an_own_part_is_salvaged_once` (`inventory_store.rs`) | store mode on the Mission 1 pickup: a part's pickup collected twice gives its rubber once and the second is refused; after a reload, once more is refused; the scan is clean |
+| `the_debris_rates_follow_the_largest_garageable_vehicle` (`salvage_store.rs`) | both rate classes and `salvage_fraction` against the data |
+
 ## Adding an adapter
 
 1. Make a crate `crates/meta-<backend>` that depends on `fate-meta` only,

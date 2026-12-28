@@ -75,6 +75,15 @@ pub enum PickupContents {
         /// Cargo prefab id (`data/cargo`).
         item_id: String,
     },
+    /// A part that broke off one of the player's garage vehicles, in store
+    /// mode (FATE-136): collected, the store salvages its item and gives
+    /// back its bill's share; `preview` is what that should be, for the HUD.
+    Salvage {
+        /// The part's store item id.
+        item: u64,
+        /// Material id and grams, the local estimate.
+        preview: Vec<(String, u32)>,
+    },
 }
 
 /// Something lying in the world that is collected by driving within
@@ -444,6 +453,10 @@ fn scavenge_post(
                     grams: added,
                 });
             }
+            PickupContents::Salvage { item, .. } => {
+                // The store salvages it; the materials show with its answer.
+                claim.queue_salvage_item(item);
+            }
             PickupContents::Cargo { item_id } => {
                 let instance_id = inv.add_item(ItemInstance {
                     instance_id: 0,
@@ -477,6 +490,26 @@ pub(crate) fn spawn_pickup_at(
     pos: Vec3,
     rules: &ScavengeRules,
 ) -> Entity {
+    spawn_contents_at(
+        world,
+        commands,
+        PickupContents::Material {
+            id: material.to_string(),
+            grams,
+        },
+        pos,
+        rules,
+    )
+}
+
+/// A pickup of `contents` at `pos`.
+pub(crate) fn spawn_contents_at(
+    world: &mut dyn PhysicsWorld,
+    commands: &mut Commands,
+    contents: PickupContents,
+    pos: Vec3,
+    rules: &ScavengeRules,
+) -> Entity {
     let body = world.add_body(&BodyDesc {
         kind: BodyKind::Fixed,
         pos,
@@ -492,10 +525,7 @@ pub(crate) fn spawn_pickup_at(
     commands
         .spawn((
             Pickup {
-                contents: PickupContents::Material {
-                    id: material.to_string(),
-                    grams,
-                },
+                contents,
                 body,
                 age_ticks: 0,
                 delay_ticks: (rules.pickup_delay_s * fate_core::TICK_HZ as f32) as u32,

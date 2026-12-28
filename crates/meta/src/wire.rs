@@ -182,6 +182,12 @@ pub enum Call {
         archetype: ArchetypeId,
         material: MaterialId,
     },
+    /// `MetaStore::salvage_item` (FATE-136). Last, so journals written
+    /// before it still decode.
+    SalvageItem {
+        req: RequestId,
+        item: ItemId,
+    },
 }
 
 /// One reply.
@@ -290,6 +296,9 @@ pub fn dispatch(
         Call::Dismantle { req, item } => Reply::Dismantle(e.dismantle(db, req, player()?, item)?),
         Call::Tune { req, item, stat } => Reply::Level(e.tune(db, req, player()?, item, stat)?),
         Call::Repair { req, item } => Reply::Condition(e.repair(db, req, player()?, item)?),
+        Call::SalvageItem { req, item } => {
+            Reply::Materials(e.salvage_item(db, req, player()?, item)?)
+        }
         Call::Garage => Reply::Garage(e.garage(db, player()?)),
         Call::RenameVehicle { req, vehicle, name } => {
             e.rename_vehicle(db, req, player()?, vehicle, name)?;
@@ -435,6 +444,9 @@ pub async fn call_store<S: crate::store::MetaStore + ?Sized>(
         Call::Dismantle { req, item } => Reply::Dismantle(store.dismantle(req, s, item).await?),
         Call::Tune { req, item, stat } => Reply::Level(store.tune(req, s, item, stat).await?),
         Call::Repair { req, item } => Reply::Condition(store.repair(req, s, item).await?),
+        Call::SalvageItem { req, item } => {
+            Reply::Materials(store.salvage_item(req, s, item).await?)
+        }
         Call::Garage => Reply::Garage(store.garage(s).await?),
         Call::RenameVehicle { req, vehicle, name } => {
             store.rename_vehicle(req, s, vehicle, name).await?;

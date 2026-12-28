@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use fate_game::meta_bridge;
-use fate_meta::LootSourceId;
+use fate_meta::{LootSourceId, Rarity};
 
 /// The FATE-34 tables' expected units per scavenge, by material: each
 /// line's chance x its mean amount. `last` adds the debris of the last
@@ -129,4 +129,145 @@ fn the_salvage_claim_rate_follows_the_hold_time() {
         fate_meta::rules::claim_rate(&rules, &catalog, LootSourceId::of("salvage.ruin"));
     let hold = fate_game::items::ScavengeRules::builtin().scavenge_hold_s;
     assert_eq!(rate, 60.0 / hold);
+}
+
+/// FATE-136: the debris rate classes are what a player can break in a
+/// minute: every part of the largest vehicle they can own (garageable), its
+/// count and, per material, `salvage_fraction` of its FATE-31 bill. And the
+/// store's `salvage_fraction` is damage.ron's.
+#[test]
+fn the_debris_rates_follow_the_largest_garageable_vehicle() {
+    use fate_sim::vehicle::{PartKind, VehicleDef};
+    let (rules, _, _) = meta_bridge::solo_parts();
+    let e = &rules.economy;
+    let damage = fate_game::damage::DamageRules::builtin();
+    assert_eq!(e.salvage_fraction, damage.salvage_fraction);
+    let lib = fate_game::garage::library();
+    let garage = fate_game::garage::GarageRules::builtin();
+    let mut max_parts = 0usize;
+    let mut max_g: BTreeMap<String, u32> = BTreeMap::new();
+    for (path, text) in fate_game::content::VEHICLES {
+        let def = VehicleDef::parse(text, path).expect("vehicle");
+        if !garage.garageable(&def) {
+            continue;
+        }
+        let mut n = 0;
+        let mut g: BTreeMap<String, u32> = BTreeMap::new();
+        for m in &def.mounts {
+            let Some(p) = lib.part(&m.part) else { continue };
+            if p.kind == PartKind::Frame {
+                continue;
+            }
+            n += 1;
+            for (mat, grams) in damage.salvage(p.kind, p.mass) {
+                *g.entry(mat).or_default() += grams;
+            }
+        }
+        max_parts = max_parts.max(n);
+        for (m, v) in g {
+            let x = max_g.entry(m).or_default();
+            *x = (*x).max(v);
+        }
+    }
+    assert_eq!(e.debris_claims_per_min, max_parts as f32, "claims a minute");
+    for (m, want) in &max_g {
+        let have = e
+            .debris_grams_per_min
+            .iter()
+            .find(|(k, _)| k == m)
+            .map_or(0.0, |r| r.1);
+        // Rounded up to the next kilogram.
+        assert!(
+            have >= *want as f32 && have <= *want as f32 + 1000.0,
+            "{m}: {have} g a minute, the largest vehicle's parts give {want}"
+        );
+    }
+}
+
+/// FATE-136: no loop makes material. Salvaging an own part gives
+/// `salvage_fraction` of one item's bill, rounded down; that is below what
+/// crafting the item costs, and at most what repairing it from empty costs
+/// (rounded up), for every archetype at every rarity. Salvage destroys the
+/// item, so a repair-then-salvage loop can only lose material.
+#[test]
+fn salvage_never_pays_more_than_the_part_costs() {
+    let (rules, catalog, _) = meta_bridge::solo_parts();
+    let mut checked = 0;
+    let mut equal_to_repair = 0;
+    for def in catalog.archetypes.values() {
+        for rarity in [
+            Rarity::Common,
+            Rarity::Uncommon,
+            Rarity::Rare,
+            Rarity::Legendary,
+        ] {
+            let (bill, craft): (Vec<(fate_meta::MaterialId, f64)>, bool) =
+                if !def.base_cost.is_empty() {
+                    (
+                        rules
+                            .craft_cost(&catalog, def, rarity)
+                            .into_iter()
+                            .map(|(m, g)| (m, f64::from(g) / f64::from(def.craft_count.max(1))))
+                            .collect(),
+                        true,
+                    )
+                } else if !def.repair_bill.is_empty() {
+                    let as_recipe = fate_meta::ArchetypeDef {
+                        base_cost: def.repair_bill.clone(),
+                        craft_count: 1,
+                        ..def.clone()
+                    };
+                    (
+                        rules
+                            .craft_cost(&catalog, &as_recipe, rarity)
+                            .into_iter()
+                            .map(|(m, g)| (m, f64::from(g)))
+                            .collect(),
+                        false,
+                    )
+                } else {
+                    continue;
+                };
+            let repair = fate_meta::craft::repair_bill(&catalog, &rules, def, rarity, 0)
+                .expect("a part with a bill can be repaired");
+            // The loop: hold one broken item, repair it from empty, salvage
+            // it. The item is used up, so the loop runs once per item; it
+            // must never end with more of any material than it began with.
+            let mut net: BTreeMap<fate_meta::MaterialId, i64> = BTreeMap::new();
+            for (m, g) in &repair {
+                *net.entry(*m).or_default() -= i64::from(*g);
+            }
+            for (m, share) in bill {
+                let salvage =
+                    fate_meta::craft::salvage_grams(share, rules.economy.salvage_fraction);
+                let repair_m = repair.iter().find(|r| r.0 == m).map_or(0, |r| r.1);
+                assert!(
+                    salvage <= repair_m,
+                    "{} {rarity:?}: salvage {salvage} g over a repair from empty {repair_m} g",
+                    def.key
+                );
+                if craft && share > 0.0 {
+                    assert!(
+                        f64::from(salvage) < share,
+                        "{} {rarity:?}: salvage {salvage} g not below its craft share {share} g",
+                        def.key
+                    );
+                }
+                equal_to_repair += usize::from(salvage == repair_m && salvage > 0);
+                checked += 1;
+                *net.entry(m).or_default() += i64::from(salvage);
+            }
+            for (m, g) in &net {
+                assert!(
+                    *g <= 0,
+                    "{} {rarity:?}: a repair-then-salvage loop gains {g} g of {m:?}",
+                    def.key
+                );
+            }
+        }
+    }
+    eprintln!(
+        "{checked} archetype, rarity and material lines; {equal_to_repair} equal to a repair from empty"
+    );
+    assert!(checked > 100);
 }
