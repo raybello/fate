@@ -200,6 +200,9 @@ pub struct HudState {
     /// Health by glb part node, for the damage silhouette (the client
     /// paints it into the `vehicle.damage` image).
     pub part_nodes: Vec<(String, f32)>,
+    /// The current vehicle's model (glb path): the client draws its
+    /// silhouette.
+    pub silhouette_model: Option<String>,
     /// Recent damage 0..1: shows the part silhouette while above 0.
     pub damage_flash: f32,
     /// Super charge 0..1.
@@ -1265,6 +1268,7 @@ pub fn demo_state(t: f32) -> HudState {
         .iter()
         .map(|(n, f)| ((*n).to_string(), *f))
         .collect(),
+        silhouette_model: Some("assets/vehicles/pickup/pickup.glb".into()),
         damage_flash: 0.8,
         super_charge: 0.72,
         abilities: [

@@ -1058,6 +1058,72 @@ mod tests {
         );
     }
 
+    /// Every vehicle's damage silhouette mask (`tools/blender/topdown_all.sh`):
+    /// only table colours, at the table's size, mostly covered, with the
+    /// front wheels above the rear ones (front at the top).
+    #[test]
+    fn every_vehicle_silhouette_mask_holds_only_table_colours() {
+        #[derive(Deserialize)]
+        struct Region {
+            node: String,
+            color: String,
+        }
+        #[derive(Deserialize)]
+        #[allow(dead_code)]
+        struct Regions {
+            version: u32,
+            image: String,
+            size: (u32, u32),
+            regions: Vec<Region>,
+        }
+        let r = root();
+        let mut rons: Vec<_> = std::fs::read_dir(r.join("assets/ui"))
+            .expect("assets/ui")
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("vehicle_topdown_") && n.ends_with("_regions.ron"))
+            .collect();
+        rons.sort();
+        assert_eq!(rons.len(), 12, "{rons:?}");
+        let hex = |p: &[u8]| format!("#{:02X}{:02X}{:02X}", p[0], p[1], p[2]);
+        for name in rons {
+            let t: Regions =
+                ron::from_str(&std::fs::read_to_string(r.join("assets/ui").join(&name)).unwrap())
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
+            let img = decode_png(&std::fs::read(r.join(&t.image)).expect("reads")).expect("png");
+            assert_eq!((img.width, img.height), t.size, "{name}");
+            let mut seen = std::collections::BTreeMap::<String, usize>::new();
+            for p in img.rgba.as_chunks::<4>().0.iter().filter(|p| p[3] > 0) {
+                assert_eq!(p[3], 255, "{name}: partial alpha");
+                *seen.entry(hex(p)).or_default() += 1;
+            }
+            for c in seen.keys() {
+                assert!(t.regions.iter().any(|g| &g.color == c), "{name}: stray {c}");
+            }
+            let covered: usize = seen.values().sum();
+            assert!(covered > 20_000, "{name}: only {covered} pixels");
+            let centre_y = |prefix: &str| {
+                let cols: Vec<&String> = t
+                    .regions
+                    .iter()
+                    .filter(|g| g.node.starts_with(prefix))
+                    .map(|g| &g.color)
+                    .collect();
+                let (mut sy, mut n) = (0.0, 0.0);
+                for (i, p) in img.rgba.as_chunks::<4>().0.iter().enumerate() {
+                    if p[3] > 0 && cols.contains(&&hex(p)) {
+                        sy += (i as u32 / img.width) as f32;
+                        n += 1.0;
+                    }
+                }
+                (n > 0.0).then(|| sy / n)
+            };
+            if let (Some(f), Some(r)) = (centre_y("wheel_f"), centre_y("wheel_r")) {
+                assert!(f < r, "{name}: front not at the top");
+            }
+        }
+    }
+
     #[test]
     fn the_panel_grain_tiles_and_varies() {
         let g = panel_grain();

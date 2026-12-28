@@ -1,7 +1,7 @@
 //! The HUD damage silhouette (FATE-38): the vehicle seen from above with
 //! each part tinted by its health.
 //!
-//! `tools/blender/topdown_pickup.py` renders a regions mask (one flat colour
+//! `tools/blender/topdown_vehicle.py` renders each vehicle's regions mask (one flat colour
 //! per glb part node) and its colour table. [`Silhouette::new`] reduces the
 //! mask to a small map of part indices once; [`Silhouette::tint`] paints it
 //! from the parts' health (white when whole, through heat orange to danger

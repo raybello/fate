@@ -8,6 +8,9 @@
 #   file that does not exist yet (a placeholder) is reported and skipped;
 # - every UI image marked `stream: true` in data/icons.ron (the title
 #   backdrop);
+# - the HUD's damage-silhouette masks, assets/ui/vehicle_topdown_*_regions.png
+#   (FATE-138: the HUD fetches the current vehicle's; their colour tables
+#   stay compiled in);
 # - the meteor-strike's baked textures, assets/vfx/meteor-*.png (FATE-37:
 #   painting them took over a second);
 # - every ported effect's geometry, assets/vfx/*.vfxgeo (the wasm diet: it
@@ -31,9 +34,10 @@ for p in $(grep -rohE '"assets/[^"]+\.glb' data | tr -d '"' | sort -u); do
 done
 [ -n "$models" ] || { echo "no models referenced" >&2; exit 1; }
 ui=$(grep 'stream: true' data/icons.ron | sed -n 's/.*id: *"\([^"]*\)".*/assets\/ui\/\1.png/p')
+silhouettes=$(ls assets/ui/vehicle_topdown_*_regions.png)
 vfx=$(ls assets/vfx/meteor-*.png assets/vfx/*.vfxgeo)
 n=0
-for p in $models $ui $vfx; do
+for p in $models $ui $silhouettes $vfx; do
   [ -f "$p" ] || { echo "missing $p" >&2; exit 1; }
   mkdir -p "$out/$(dirname "$p")"
   cp "$p" "$out/$p"

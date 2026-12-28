@@ -430,10 +430,6 @@ const CHASE_CLEARANCE_M: f32 = 0.3;
 const TURNTABLE_IDLE_S: f32 = 2.0;
 const TURNTABLE_RAD_S: f32 = 0.3;
 
-/// The model the HUD damage silhouette's regions mask is rendered from
-/// (`tools/blender/topdown_pickup.py`).
-const SILHOUETTE_GLB: &str = "assets/vehicles/pickup/pickup.glb";
-
 /// A running demo scene.
 pub struct Demo {
     /// The ECS app stepping the scenario.
@@ -1454,6 +1450,15 @@ impl Demo {
                 h.range_km = r.range_km(tel.charge_kwh);
                 h.charging = r.charging_kw > 0.0;
             }
+            // The vehicle's model: its frame's glb (the HUD draws its
+            // silhouette).
+            let model = v
+                .assembly
+                .parts
+                .first()
+                .and_then(|p| p.visual.as_ref())
+                .map(|(path, _)| path.clone());
+            h.silhouette_model.clone_from(&model);
             let mut parts = Vec::new();
             let (mut sum, mut max) = (0.0, 0.0);
             for e in &v.parts {
@@ -1466,15 +1471,15 @@ impl Demo {
                 sum += hp.current.max(0.0);
                 max += hp.max;
                 let frac = (hp.current / hp.max.max(1.0)).clamp(0.0, 1.0);
-                // The silhouette paints parts by their model node. Its regions
-                // mask is rendered from the pickup's glb, so only that model's
-                // nodes count (the FATE-109 fleet reuses the node names).
+                // The silhouette paints parts by their model node, from the
+                // current vehicle's own mask (`tools/blender/topdown_all.sh`),
+                // so only nodes of its model count.
                 if let Some((path, node)) = v
                     .assembly
                     .parts
                     .get(slot.index)
                     .and_then(|p| p.visual.as_ref())
-                    && path == SILHOUETTE_GLB
+                    && Some(path) == model.as_ref()
                 {
                     h.part_nodes.push((node.clone(), frac));
                 }
