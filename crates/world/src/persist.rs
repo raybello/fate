@@ -67,9 +67,16 @@ impl SaveRules {
     }
 }
 
-/// The terrain generator's version. A save made with another refuses to
-/// load (the chunks it never touched would come out different).
-pub const GEN_VERSION: u32 = 1;
+/// The terrain generator's version. A world keeps the version it was made
+/// with: an older world loads and generates its untouched chunks as that
+/// version did (version 1 has no caves, FATE-133), and a world from a newer
+/// generator refuses to load.
+///
+/// | Version | Adds |
+/// | --- | --- |
+/// | 1 | FATE-28 generation |
+/// | 2 | caves ([`crate::worldgen::CAVES_FROM`], FATE-133) |
+pub const GEN_VERSION: u32 = 2;
 
 /// Bytes in one [`EditRecord`].
 pub const RECORD_BYTES: usize = 16;
@@ -990,9 +997,9 @@ pub enum OpenError {
     /// The store failed.
     #[error(transparent)]
     Store(#[from] StoreError),
-    /// Saved with another terrain generator: needs a migration.
+    /// Saved by a newer terrain generator than this build's.
     #[error(
-        "world {id:?} was made with generator version {saved}, this build has {current}: it needs migrating"
+        "world {id:?} was made with generator version {saved}, this build only has up to {current}: update the game"
     )]
     GenVersion {
         /// The world.
@@ -1018,12 +1025,13 @@ impl SavedWorld {
     }
 
     /// Reads world `id` from `store`: every saved chunk's snapshot and its
-    /// edits since. Refuses a world made with another generator version.
+    /// edits since. A world from an older generator version opens (it keeps
+    /// generating as that version); one from a newer version is refused.
     pub fn open(store: &mut dyn WorldStore, id: &WorldId) -> Result<Self, OpenError> {
         let meta = store
             .world(id)?
             .ok_or_else(|| StoreError::NoWorld(id.clone()))?;
-        if meta.gen_version != GEN_VERSION {
+        if meta.gen_version > GEN_VERSION {
             return Err(OpenError::GenVersion {
                 id: id.clone(),
                 saved: meta.gen_version,

@@ -27,6 +27,11 @@ pub trait ChunkSource: Send + Sync {
     /// the surface in the column of LOD `lod` chunks at `(x, z)`. The
     /// residency manager loads only these layers.
     fn surface_layers(&self, x: i64, z: i64, lod: u8) -> (i64, i64);
+
+    /// Makes the terrain of generator version `v` from now on (FATE-133): a
+    /// saved world keeps the ground it was made with. Sources with a single
+    /// version ignore it.
+    fn set_gen_version(&mut self, _v: u32) {}
 }
 
 /// A change to the set of loaded chunks or their contents.
@@ -292,7 +297,8 @@ impl WorldData {
     /// saved chunks build from their snapshots and edits, and every edit
     /// from now on is quantised and journaled. An activity world's save
     /// state is ignored.
-    pub fn persistent(source: Box<dyn ChunkSource>, saved: crate::persist::SavedWorld) -> Self {
+    pub fn persistent(mut source: Box<dyn ChunkSource>, saved: crate::persist::SavedWorld) -> Self {
+        source.set_gen_version(saved.meta.gen_version);
         let mut w = Self::new(saved.meta.seed, source);
         if saved.meta.kind.persists() {
             w.saved = Some(saved);
@@ -465,6 +471,8 @@ impl WorldData {
         if !saved.meta.kind.persists() {
             return Vec::new();
         }
+        // The ground it was made with: a version 1 world has no caves.
+        self.source.set_gen_version(saved.meta.gen_version);
         self.saved = Some(saved);
         let loaded: Vec<ChunkCoord> = self.chunks.keys().copied().collect();
         for c in &loaded {

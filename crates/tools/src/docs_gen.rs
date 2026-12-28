@@ -902,6 +902,38 @@ pub fn render_worldgen(p: &fate_world::worldgen::WorldgenParams) -> Vec<Generate
             st.clear_inner_m, st.clear_outer_m
         ),
     );
+    let cv = &p.caves;
+    row(
+        "7 Caves (v2)",
+        "districts: wavelength, threshold; fade beyond the clear zone",
+        format!(
+            "{} m, {}; {} m",
+            cv.district_scale_m, cv.district_threshold, cv.fade_m
+        ),
+    );
+    row(
+        "7 Caves (v2)",
+        "depth band: roof, floor",
+        format!("{} m to {} m under the ground", cv.roof_m, cv.floor_m),
+    );
+    row(
+        "7 Caves (v2)",
+        "worms: wavelength, width, vertical squash",
+        format!(
+            "{} m, {}, {}",
+            cv.worm_scale_m, cv.worm_width, cv.worm_squash
+        ),
+    );
+    row(
+        "7 Caves (v2)",
+        "caverns: wavelength, threshold",
+        format!("{} m, {}", cv.cavern_scale_m, cv.cavern_threshold),
+    );
+    row(
+        "7 Caves (v2)",
+        "entrances: wavelength, threshold",
+        format!("{} m, {}", cv.entrance_scale_m, cv.entrance_threshold),
+    );
 
     let mut pf = String::from(BANNER);
     pf.push_str("<!-- Source: data/prefabs/*.ron -->\n\n| Prefab | Pieces | Breakable | Mass (t) | Salvage | Art |\n| --- | --- | --- | --- | --- | --- |\n");

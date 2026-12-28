@@ -19,6 +19,12 @@
 //! 6. **Ruins**: the Dead Town at the origin (flattened, a grid of asphalt
 //!    roads, prefab placements) and a settlement site 1.2 km away on a dirt
 //!    road.
+//! 7. **Caves** (FATE-133, generator version 2): worm tunnels and caverns
+//!    carved out of the ground in cave districts, between a roof and a
+//!    floor depth, with entrances where the roof thins to nothing. None
+//!    within `clear_outer_m` of the route, so the missions' ground is the
+//!    same as before. A world saved by generator version 1 keeps generating
+//!    without them ([`Generator::with_gen_version`]).
 //!
 //! Every value comes from `+ − × ÷`, `floor`, `sqrt` and `libm`, so wasm and
 //! native agree bit for bit (`tests/cross_platform.rs`).
@@ -188,6 +194,39 @@ pub struct SettlementParams {
     pub clear_outer_m: f32,
 }
 
+/// Caves (FATE-133): worm tunnels where two 3D noise fields are both near
+/// zero, and caverns where a third passes a threshold, in districts picked
+/// by a 2D field.
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaveParams {
+    /// District field wavelength, m.
+    pub district_scale_m: f32,
+    /// Caves where the district field passes this.
+    pub district_threshold: f32,
+    /// Caves fade in over this beyond `clear_outer_m` from the route, m.
+    pub fade_m: f32,
+    /// No cave shallower than this under the ground (but at entrances), m.
+    pub roof_m: f32,
+    /// No cave deeper than this under the ground, m.
+    pub floor_m: f32,
+    /// Worm field wavelength, m.
+    pub worm_scale_m: f32,
+    /// Worm half-width in noise units: a tunnel where both fields are
+    /// within this of zero.
+    pub worm_width: f32,
+    /// Vertical frequency multiplier: above 1 keeps tunnels flatter.
+    pub worm_squash: f32,
+    /// Cavern field wavelength, m.
+    pub cavern_scale_m: f32,
+    /// A cavern where the cavern field passes this.
+    pub cavern_threshold: f32,
+    /// Entrance field wavelength, m.
+    pub entrance_scale_m: f32,
+    /// The roof thins to nothing where the entrance field passes this.
+    pub entrance_threshold: f32,
+}
+
 /// The whole file.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -214,6 +253,8 @@ pub struct WorldgenParams {
     pub town: TownParams,
     /// The settlement.
     pub settlement: SettlementParams,
+    /// Layer 7 (generator version 2).
+    pub caves: CaveParams,
 }
 
 /// The data file, compiled in.
@@ -289,6 +330,9 @@ pub struct Column {
 pub struct Generator {
     /// World seed.
     pub seed: u64,
+    /// The generator version it makes ([`crate::persist::GEN_VERSION`] by
+    /// default; caves from [`CAVES_FROM`]).
+    gen_version: u32,
     p: WorldgenParams,
     seeds: [u32; 8],
     town_base: f32,
@@ -307,6 +351,23 @@ const S_MOIST: usize = 4;
 const S_RIVER: usize = 5;
 const S_ORE: usize = 6;
 const S_KIND: usize = 7;
+
+/// The first generator version with caves (FATE-133).
+pub const CAVES_FROM: u32 = 2;
+
+/// Seeds of the cave fields, mixed from the ore seed so the existing
+/// streams (and so every older world) stay as they were.
+const CAVE_SALT: [u32; 5] = [
+    0x0c4e_0001,
+    0x0c4e_0002,
+    0x0c4e_0003,
+    0x0c4e_0004,
+    0x0c4e_0005,
+];
+
+/// How much a value noise field can change per wavelength, at most about:
+/// turns a field margin into metres without overshooting the true distance.
+const NOISE_SLOPE: f32 = 1.5;
 
 fn dist_to_segment(p: Vec2, a: Vec2, b: Vec2) -> (f32, f32) {
     let ab = b - a;
@@ -331,6 +392,7 @@ impl Generator {
         let ford = road_dir * (p.settlement.distance_m * p.settlement.ford_at);
         let mut g = Self {
             seed,
+            gen_version: crate::persist::GEN_VERSION,
             p,
             seeds,
             town_base: 0.0,
@@ -350,6 +412,23 @@ impl Generator {
     /// The parameters in use.
     pub fn params(&self) -> &WorldgenParams {
         &self.p
+    }
+
+    /// The same generator making version `v`'s terrain (FATE-133): a world
+    /// saved by version 1 keeps its ground without caves.
+    pub fn with_gen_version(mut self, v: u32) -> Self {
+        self.gen_version = v;
+        self
+    }
+
+    /// The generator version it makes.
+    pub fn gen_version(&self) -> u32 {
+        self.gen_version
+    }
+
+    /// True if it carves caves (version 2 on).
+    pub fn caves(&self) -> bool {
+        self.gen_version >= CAVES_FROM
     }
 
     /// Where the player starts: the town centre, on the road.
@@ -389,17 +468,147 @@ impl Generator {
             .collect()
     }
 
-    /// Route clearance: 0 on the town, road and settlement, 1 far from them.
-    fn clearance(&self, p: Vec2) -> f32 {
+    /// Distance from the route (the town, the road and the settlement), m.
+    fn route_distance(&self, p: Vec2) -> f32 {
         let s = &self.p.settlement;
         let d_town = (p.length() - self.p.town.radius_m).max(0.0);
         let d_road = dist_to_segment(p, Vec2::ZERO, self.settle).0;
         let d_settle = ((p - self.settle).length() - s.pad_radius_m).max(0.0);
-        smoothstep(
-            s.clear_inner_m,
-            s.clear_outer_m,
-            d_town.min(d_road).min(d_settle),
-        )
+        d_town.min(d_road).min(d_settle)
+    }
+
+    /// Route clearance: 0 on the town, road and settlement, 1 far from them.
+    fn clearance(&self, p: Vec2) -> f32 {
+        let s = &self.p.settlement;
+        smoothstep(s.clear_inner_m, s.clear_outer_m, self.route_distance(p))
+    }
+
+    /// How strongly caves are carved in the column at `(x, z)`, 0..1: 0
+    /// within `clear_outer_m` of the route (where [`Self::clearance`] is
+    /// below 1), outside cave districts, and for a version 1 world.
+    pub fn cave_strength(&self, x: f32, z: f32) -> f32 {
+        if !self.caves() {
+            return 0.0;
+        }
+        let c = &self.p.caves;
+        let outer = self.p.settlement.clear_outer_m;
+        let route = smoothstep(
+            outer,
+            outer + c.fade_m,
+            self.route_distance(Vec2::new(x, z)),
+        );
+        if route <= 0.0 {
+            return 0.0;
+        }
+        let d = fbm2(
+            x,
+            z,
+            c.district_scale_m,
+            2,
+            self.seeds[S_ORE] ^ CAVE_SALT[0],
+        );
+        route * smoothstep(c.district_threshold, c.district_threshold + 0.1, d)
+    }
+
+    /// True if caves may be within a few metres of the column at `(x, z)`:
+    /// a looser test than [`Self::cave_strength`] above 0, for the loaded
+    /// layers, whose probes are a few metres apart.
+    fn caves_near(&self, x: f32, z: f32) -> bool {
+        if !self.caves() {
+            return false;
+        }
+        let c = &self.p.caves;
+        if self.route_distance(Vec2::new(x, z)) < self.p.settlement.clear_outer_m - 8.0 {
+            return false;
+        }
+        fbm2(
+            x,
+            z,
+            c.district_scale_m,
+            2,
+            self.seeds[S_ORE] ^ CAVE_SALT[0],
+        ) >= c.district_threshold - 0.03
+    }
+
+    /// The cave roof depth in the column at `(x, z)`, m: `roof_m`, thinning
+    /// to 0 at entrances.
+    fn cave_roof(&self, x: f32, z: f32) -> f32 {
+        let c = &self.p.caves;
+        let e = fbm2(
+            x,
+            z,
+            c.entrance_scale_m,
+            2,
+            self.seeds[S_ORE] ^ CAVE_SALT[1],
+        );
+        c.roof_m * (1.0 - smoothstep(c.entrance_threshold, c.entrance_threshold + 0.08, e))
+    }
+
+    /// Signed distance to cave air at `p`, m (below 0 inside a cave), for a
+    /// column of strength `strength` ([`Self::cave_strength`]), roof `roof`
+    /// and ground `height`. Positive everywhere when `strength` is 0.
+    fn cave_distance(&self, p: Vec3, strength: f32, roof: f32, height: f32) -> f32 {
+        self.cave_shape(self.cave_noise_lerp(p), height - p.y, strength, roof)
+    }
+
+    /// The cave field from its noise part `noise` (m) at depth `depth`: kept
+    /// within the roof and floor, and shrunk in weak columns.
+    fn cave_shape(&self, noise: f32, depth: f32, strength: f32, roof: f32) -> f32 {
+        let c = &self.p.caves;
+        // Outside the depth band: solid, at the distance to the band.
+        let band = (roof - depth).max(depth - c.floor_m);
+        // A weak column shrinks its caves to nothing.
+        let fade = (1.0 - strength) * 4.0;
+        (noise + fade).max(band)
+    }
+
+    /// The cave noise at `p`, trilinear between the nodes of the 1 m
+    /// lattice (every other LOD 0 sample), as chunks generate it.
+    fn cave_noise_lerp(&self, p: Vec3) -> f32 {
+        let s = 2.0 * crate::voxel::VOXEL;
+        let g = p * (1.0 / s);
+        let i = g.floor();
+        let f = g - i;
+        let at = |dx: f32, dy: f32, dz: f32| {
+            self.cave_noise(Vec3::new((i.x + dx) * s, (i.y + dy) * s, (i.z + dz) * s))
+        };
+        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+        let x00 = lerp(at(0.0, 0.0, 0.0), at(1.0, 0.0, 0.0), f.x);
+        let x10 = lerp(at(0.0, 1.0, 0.0), at(1.0, 1.0, 0.0), f.x);
+        let x01 = lerp(at(0.0, 0.0, 1.0), at(1.0, 0.0, 1.0), f.x);
+        let x11 = lerp(at(0.0, 1.0, 1.0), at(1.0, 1.0, 1.0), f.x);
+        lerp(lerp(x00, x10, f.y), lerp(x01, x11, f.y), f.z)
+    }
+
+    /// The noise part of the cave field at `p`, m: worm tunnels and
+    /// caverns, below 0 inside.
+    fn cave_noise(&self, p: Vec3) -> f32 {
+        let c = &self.p.caves;
+        let q = Vec3::new(p.x, p.y * c.worm_squash, p.z) * (1.0 / c.worm_scale_m);
+        let a = value3(q, self.seeds[S_ORE] ^ CAVE_SALT[2]);
+        let b = value3(q, self.seeds[S_ORE] ^ CAVE_SALT[3]);
+        let worm = ((a * a + b * b).sqrt() - c.worm_width) * c.worm_scale_m / NOISE_SLOPE;
+        let v = value3(
+            p * (1.0 / c.cavern_scale_m),
+            self.seeds[S_ORE] ^ CAVE_SALT[4],
+        );
+        let cavern = (c.cavern_threshold - v) * c.cavern_scale_m / NOISE_SLOPE;
+        worm.min(cavern)
+    }
+
+    /// The signed distance to cave air at `p` (world metres near the
+    /// origin), m: below 0 inside a cave. For tests, tools and scenes.
+    pub fn cave_air(&self, p: Vec3) -> f32 {
+        let s = self.cave_strength(p.x, p.z);
+        if s <= 0.0 {
+            return f32::MAX;
+        }
+        let col = self.column(p.x, p.z);
+        let s = s * (1.0 - smoothstep(0.05, 0.3, col.river));
+        if s <= 0.0 {
+            return f32::MAX;
+        }
+        self.cave_distance(p, s, self.cave_roof(p.x, p.z), col.height)
     }
 
     /// Terrain before the town, road and placed river: (height, hills
@@ -655,18 +864,23 @@ impl Generator {
 }
 
 impl ChunkSource for Generator {
+    fn set_gen_version(&mut self, v: u32) {
+        self.gen_version = v;
+    }
+
     fn chunk(&self, c: ChunkCoord) -> Chunk {
         let h = c.voxel();
         let g0 = sample_index(c, 0, 0, 0);
         // Columns −1..=33 so every sample column has neighbours for the slope.
         const N: usize = SAMPLES + 2;
         let mut cols = Vec::with_capacity(N * N);
-        let mut hi = f32::MIN;
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         for k in 0..N {
             for i in 0..N {
                 let x = (g0.x + i as i64 - 1) as f32 * h;
                 let z = (g0.z + k as i64 - 1) as f32 * h;
                 let col = self.column(x, z);
+                lo = lo.min(col.height);
                 hi = hi.max(col.height);
                 cols.push(col);
             }
@@ -676,6 +890,62 @@ impl ChunkSource for Generator {
         if y0 > hi + band {
             return Chunk::air();
         }
+        // Caves (FATE-133): per column (strength, roof), only when the chunk
+        // reaches into the cave band of some column.
+        let y1 = y0 + (SAMPLES - 1) as f32 * h;
+        let cave_cols: Vec<(f32, f32)> =
+            if self.caves() && c.lod == 0 && y1 >= lo - self.p.caves.floor_m - band && y0 <= hi {
+                let mut v = Vec::with_capacity(SAMPLES * SAMPLES);
+                for k in 0..SAMPLES {
+                    for i in 0..SAMPLES {
+                        let x = (g0.x + i as i64) as f32 * h;
+                        let z = (g0.z + k as i64) as f32 * h;
+                        let col = &cols[(k + 1) * N + (i + 1)];
+                        let s = self.cave_strength(x, z) * (1.0 - smoothstep(0.05, 0.3, col.river));
+                        v.push(if s > 0.0 {
+                            (s, self.cave_roof(x, z))
+                        } else {
+                            (0.0, 0.0)
+                        });
+                    }
+                }
+                v
+            } else {
+                Vec::new()
+            };
+        let floor_m = self.p.caves.floor_m;
+        // The cave noise on the 1 m lattice (every other sample), filled in
+        // as samples need it; samples between nodes interpolate. Lattice
+        // nodes sit on even global samples, so neighbours agree on shared
+        // faces.
+        const L: usize = SAMPLES / 2 + 1;
+        let mut lattice = vec![f32::NAN; if cave_cols.is_empty() { 0 } else { L * L * L }];
+        let mut node = |a: usize, b: usize, cc: usize| {
+            let n = &mut lattice[(cc * L + b) * L + a];
+            if n.is_nan() {
+                *n = self.cave_noise(Vec3::new(
+                    (g0.x + 2 * a as i64) as f32 * h,
+                    (g0.y + 2 * b as i64) as f32 * h,
+                    (g0.z + 2 * cc as i64) as f32 * h,
+                ));
+            }
+            *n
+        };
+        let mut cave_noise_at = |i: usize, j: usize, k: usize| {
+            let (a, b, cc) = (i / 2, j / 2, k / 2);
+            let (fa, fb, fc) = (i % 2, j % 2, k % 2);
+            let mut sum = 0.0;
+            let mut n = 0.0;
+            for dc in 0..=fc {
+                for db in 0..=fb {
+                    for da in 0..=fa {
+                        sum += node(a + da, b + db, cc + dc);
+                        n += 1.0;
+                    }
+                }
+            }
+            sum / n
+        };
         let mut chunk = Chunk::air();
         let rock_slope = self.p.surface.rock_slope;
         let layer_scale = (1u32 << c.lod) as f32;
@@ -693,9 +963,22 @@ impl ChunkSource for Generator {
                 let rocky = col.biome == Biome::RockyHills && slope2 > rock_slope * rock_slope;
                 let x = (g0.x + i as i64) as f32 * h;
                 let z = (g0.z + k as i64) as f32 * h;
+                let (strength, roof) = cave_cols
+                    .get(k * SAMPLES + i)
+                    .copied()
+                    .unwrap_or((0.0, 0.0));
                 for j in 0..SAMPLES {
                     let y = (g0.y + j as i64) as f32 * h;
-                    let d = (y - col.height) * scale;
+                    let mut d = (y - col.height) * scale;
+                    // Carve only solid samples near or inside the cave band:
+                    // elsewhere the cave cannot reach within the stored band.
+                    if strength > 0.0 && d < band {
+                        let depth = col.height - y;
+                        if depth >= roof - band && depth <= floor_m + band {
+                            let noise = cave_noise_at(i, j, k);
+                            d = d.max(-self.cave_shape(noise, depth, strength, roof));
+                        }
+                    }
                     let idx = index(i, j, k);
                     let q = quantise(d / h);
                     chunk.sdf[idx] = q;
@@ -718,19 +1001,26 @@ impl ChunkSource for Generator {
         let (x0, z0) = (x as f32 * size, z as f32 * size);
         let (mut lo, mut hi) = (f32::MAX, f32::MIN);
         let n = 8;
+        let mut cavey = false;
         for j in 0..=n {
             for i in 0..=n {
                 let s = size / n as f32;
-                let hgt = self.column(x0 + i as f32 * s, z0 + j as f32 * s).height;
+                let (px, pz) = (x0 + i as f32 * s, z0 + j as f32 * s);
+                let hgt = self.column(px, pz).height;
                 lo = lo.min(hgt);
                 hi = hi.max(hgt);
+                cavey |= lod == 0 && self.caves_near(px, pz);
             }
         }
         // Margins: the quantisation band, and peaks between the probes
         // (ridges can rise a few metres between samples 8 cells apart).
         let margin = 2.0 * c.voxel() + 1.0 + 0.05 * size;
+        // Where caves can be, down to their floor, so a tunnel never runs
+        // into a chunk that is not loaded (FATE-133). Caves are LOD 0 only:
+        // a 2 m tunnel does not show in coarser voxels.
+        let below = if cavey { self.p.caves.floor_m } else { 0.0 };
         (
-            ((lo - margin) / size).floor() as i64,
+            ((lo - margin - below) / size).floor() as i64,
             ((hi + margin) / size).floor() as i64,
         )
     }
