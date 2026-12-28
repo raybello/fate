@@ -2207,16 +2207,14 @@ pub fn useful_node(world: &World, at: Vec3, wanted: &[String]) -> Option<Salvage
         if n.left() == 0 {
             continue;
         }
-        let drops = crate::loot::get(&n.table).map_or(0, |t| {
+        let drops = {
+            let m = crate::loot::materials(&n.table);
             if wanted.is_empty() {
-                1
+                usize::from(!m.is_empty())
             } else {
-                t.entries
-                    .iter()
-                    .filter(|e| wanted.contains(&e.material))
-                    .count()
+                m.iter().filter(|x| wanted.contains(x)).count()
             }
-        });
+        };
         if drops == 0 {
             continue;
         }

@@ -93,12 +93,7 @@ impl ClaimNote<'_> {
     /// has one. The loot shows when the store answers.
     pub fn queue_salvage(&mut self, node: Entity, table: &str, last: bool) {
         let Some(q) = self.queue.as_mut() else { return };
-        let base = salvage_source(table);
-        let lib = crate::meta_bridge::solo_library();
-        let key = match format!("{base}.last") {
-            k if last && lib.tables.contains_key(&fate_meta::LootSourceId::of(&k)) => k,
-            _ => base,
-        };
+        let key = crate::loot::source(table, last);
         *q.counts.entry(key).or_default() += 1;
         q.nodes.push_back(node);
     }
@@ -111,12 +106,6 @@ impl ClaimNote<'_> {
             p.add(id, grams, tick);
         }
     }
-}
-
-/// The store source a salvage table's scavenge rolls: `loot.ruin` is
-/// `salvage.ruin`.
-pub fn salvage_source(table: &str) -> String {
-    format!("salvage.{}", table.strip_prefix("loot.").unwrap_or(table))
 }
 
 /// Loot sources waiting for a claim (store mode): scavenges and kills, by
@@ -250,26 +239,62 @@ fn flush_with(
     // hold every other gram back. The rest stays pending.
     let window_s = (end - clock.last_end) as f64 / f64::from(fate_core::TICK_HZ);
     let (rules, catalog, _) = crate::meta_bridge::solo_parts();
+    let yield_of = |k: &str| {
+        rules
+            .yields
+            .get(&(class, MaterialId::of(k)))
+            .copied()
+            .unwrap_or(0.0)
+            + rules
+                .economy
+                .scavenge_yield_per_min
+                .iter()
+                .find(|(key, _)| key == k)
+                .map_or(0.0, |s| s.1)
+    };
+    // A material the class can never earn (dirt credited in a pickup) is
+    // never claimable: it leaves the pending grams, shown as refused,
+    // rather than waiting for ever.
+    let never: Vec<(String, u32)> = pending
+        .grams
+        .iter()
+        .filter(|(k, g)| **g > 0 && yield_of(k) <= 0.0)
+        .map(|(k, g)| (k.clone(), *g))
+        .collect();
     let grams: Vec<(String, u32)> = pending
         .grams
         .iter()
+        .filter(|(k, _)| yield_of(k) > 0.0)
         .map(|(k, g)| {
             let m = MaterialId::of(k);
-            let y = rules.yields.get(&(class, m)).copied().unwrap_or(0.0)
-                + rules
-                    .economy
-                    .scavenge_yield_per_min
-                    .iter()
-                    .find(|(key, _)| key == k)
-                    .map_or(0.0, |s| s.1);
             let room = window_s / 60.0
-                * f64::from(y)
+                * f64::from(yield_of(k))
                 * f64::from(rules.economy.plausibility_margin)
                 * f64::from(catalog.unit_g(m));
             (k.clone(), (*g).min(room.floor().max(0.0) as u32))
         })
         .filter(|(_, g)| *g > 0)
         .collect();
+    if !never.is_empty() {
+        let mut p = world.resource_mut::<PendingClaim>();
+        for (k, _) in &never {
+            p.grams.remove(k);
+        }
+        if p.grams.is_empty() {
+            p.since_tick = None;
+            p.class = None;
+        }
+        if let Some(mut ev) = world.get_resource_mut::<ScavengeEvents>() {
+            for (material, grams) in never {
+                ev.events.push(ScavengeEvent::Refused {
+                    material,
+                    grams,
+                    why: Clamp::Store,
+                });
+            }
+        }
+        world.resource_mut::<StoreCalls>().refresh = true;
+    }
     if grams.is_empty() && items.is_empty() {
         return None;
     }

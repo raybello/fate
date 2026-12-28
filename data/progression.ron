@@ -9,7 +9,7 @@
     stations: [(Workbench, 0.3), (Smelter, 1.1), (Fabricator, 2.3), (Foundry, 5.0)],
     // Salvage nodes used per hour of play, by salvage table id (the yields
     // come from data/loot/salvage_*.ron, every charge used).
-    salvage_per_hour: [("loot.wreck", 6.0), ("loot.ruin", 4.0), ("loot.gas_station", 1.5)],
+    salvage_per_hour: [("salvage.wreck", 6.0), ("salvage.ruin", 4.0), ("salvage.gas_station", 1.5)],
     // Mining: minutes per hour of play spent digging, with this class, at
     // this share of the plausibility table's maximum yield (data/meta.ron).
     mining_class: "vehicle.excavator",

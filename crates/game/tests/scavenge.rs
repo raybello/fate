@@ -1,5 +1,5 @@
 //! `test.scavenge` acceptance (FATE-34, spec 06b §14): scavenging two wrecks
-//! fills the inventory within the loot table's ranges, a dig adds mined
+//! fills the inventory within the store table's bounds (FATE-136), a dig adds mined
 //! material, and the inventory survives a save and load.
 
 use fate_core::{App, CurrentInputs, Tick};
@@ -30,18 +30,25 @@ fn two_wrecks_fill_the_inventory_within_the_table_ranges() {
         eprintln!("seed {seed}: {p:?}\n{stats:?}");
         assert_eq!(p.scavenges, 2, "seed {seed}: both wrecks scavenged; {p:?}");
         assert!(p.max_progress >= 1.0 && p.progress_ticks >= 300, "{p:?}");
-        let table = loot::get("loot.wreck").expect("table");
-        for e in &table.entries {
-            let (lo, hi) = table.range_g(&e.material);
-            let got = p.looted.get(&e.material).copied().unwrap_or(0);
-            assert!(
-                (2 * lo..=2 * hi).contains(&got),
-                "seed {seed}: {} {got} g not in {}..={}",
-                e.material,
-                2 * lo,
-                2 * hi
-            );
+        // Each wreck has one charge, so each scavenge rolls the store table
+        // `salvage.wreck.last` (its loot and its debris): `n` picks, so at
+        // most `n` x the largest amount of a material, per wreck.
+        let table = loot::table(&loot::source("salvage.wreck", true)).expect("table");
+        let n = table.file.drops.base;
+        let defs = MaterialDefs::builtin();
+        for (m, got) in &p.looted {
+            let max_units = table
+                .file
+                .entries
+                .iter()
+                .filter(|e| e.pool.contains(m))
+                .filter_map(|e| e.amount.map(|a| a.1))
+                .max()
+                .unwrap_or_else(|| panic!("seed {seed}: {m} is not in the table"));
+            let hi = 2 * n * max_units * defs.get(m).map_or(0, |d| d.unit_g);
+            assert!(*got <= hi, "seed {seed}: {m} {got} g over {hi}");
         }
+        assert!(!p.looted.is_empty(), "seed {seed}: the wrecks gave loot");
         // The inventory is exactly loot + pickups + mining.
         for (id, g) in &inv.materials {
             let want = p.looted.get(id).unwrap_or(&0)

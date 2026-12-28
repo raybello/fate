@@ -177,16 +177,17 @@ pub fn income(
 ) -> std::collections::BTreeMap<String, f64> {
     let mut out: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
     let defs = fate_game::items::MaterialDefs::builtin();
+    // Nodes an hour of each salvage source, each giving every charge's
+    // expected loot (the store tables, FATE-136); a node's charges are its
+    // prefab's.
     for (id, per_h) in &p.salvage_per_hour {
-        if let Some(t) = fate_game::loot::library().iter().find(|t| &t.id == id) {
-            for e in &t.entries {
-                *out.entry(e.material.clone()).or_default() +=
-                    t.expected_g(&e.material) as f64 * t.charges as f64 * per_h
-                        / t.entries
-                            .iter()
-                            .filter(|x| x.material == e.material)
-                            .count() as f64;
-            }
+        let charges = fate_world::prefab::library()
+            .iter()
+            .filter_map(|d| d.salvage.as_ref())
+            .find(|s| &s.table == id)
+            .map_or(1, |s| s.charges);
+        for (m, g) in fate_game::loot::expected_node_g(id, charges) {
+            *out.entry(m).or_default() += g * per_h;
         }
     }
     for (class, mats) in &rules.economy.max_yield_per_min {

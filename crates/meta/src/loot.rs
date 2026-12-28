@@ -1,7 +1,7 @@
 //! Server-side loot rolls (FATE-44, spec 07a §3).
 //!
-//! Tables are `data/loot/<source>.ron` (any file that is not a Phase 1
-//! `salvage_*.ron`) and perk pools are `data/perks/*.ron`. [`LootLibrary`]
+//! Tables are `data/loot/*.ron` (salvage too since FATE-136) and perk
+//! pools are `data/perks/*.ron`. [`LootLibrary`]
 //! resolves them against the part ids in `data/parts` and the materials in
 //! `data/materials_items.ron`, and implements [`LootRoller`]: pure and
 //! deterministic in [`RollRequest::seed`], so the memory store, the
@@ -465,8 +465,7 @@ impl LootLibrary {
         })
     }
 
-    /// Loads everything from a data folder: `loot/*.ron` (not
-    /// `salvage_*`), `perks/*.ron`, the part ids in `parts/*.ron` and
+    /// Loads everything from a data folder: `loot/*.ron`, `perks/*.ron`, the part ids in `parts/*.ron` and
     /// `materials_items.ron`.
     pub fn load(data: &Path, rules: &MetaRules) -> Result<Self, RulesError> {
         let files = |dir: &str| -> Result<Vec<(String, String)>, RulesError> {
@@ -501,10 +500,7 @@ impl LootLibrary {
             materials: Vec<MatEntry>,
         }
         let mut tables = vec![];
-        for (name, text) in files("loot")?
-            .iter()
-            .filter(|(n, _)| !n.starts_with("salvage_"))
-        {
+        for (name, text) in files("loot")?.iter() {
             tables.push(ron::from_str(text).map_err(|e| invalid(format!("loot/{name}: {e}")))?);
         }
         let mut perks = vec![];

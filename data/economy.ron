@@ -25,13 +25,13 @@
         // The dump truck mines nothing; it carries other vehicles' haul.
         ("vehicle.dump_truck", []),
     ],
-    // Scavenging salvage (FATE-136), in units per minute, whatever the
-    // vehicle. A claim's allowance for a material is its class yield plus
-    // this. Each rate is the most units one scavenge of any data/loot/salvage_*
-    // table can give (its entries and debris at their max), times
-    // 60 / scavenge_hold_s (2.5 s, data/scavenging.ron) = 24 scavenges a
-    // minute. A fate-game test keeps these at or above what the tables can
-    // give.
+    // Material pickups (FATE-136), in units per minute, whatever the
+    // vehicle: what the client credits and claims as grams, which since
+    // part 4b is only pickups (broken props' and vehicle parts' salvage,
+    // FATE-31). Salvage nodes are rolled by the store and not claimed as
+    // grams. A claim's allowance for a material is its class yield plus
+    // this. The rates were set from the FATE-34 salvage tables (the most
+    // one scavenge could give, 24 times a minute) and still bound pickups.
     scavenge_yield_per_min: [
         ("mat.cloth", 96.0), ("mat.copper_wire", 72.0), ("mat.glass", 72.0),
         ("mat.polymer", 72.0), ("mat.rubber", 192.0), ("mat.scrap_steel", 432.0),
