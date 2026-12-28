@@ -798,10 +798,19 @@ pub fn assemble<W: PhysicsWorld + ?Sized>(
                 // Turn the wheel with its spin axis, about the anchor, so its
                 // centre stays on the new axis.
                 let p = &mut b.parts[idx];
+                // A node of the vehicle's model is drawn against the part's
+                // pose, so its frame turns with it. Left behind, it no longer
+                // equals the pose, and the clients took the wheel for a part
+                // with its own glb and drew the whole vehicle model at each
+                // wheel (the stacked pickups at spawn, FATE-37).
+                let follows_pose = p.visual_frame == p.pose_vs;
                 p.pose_vs = Isometry {
                     pos: frame_vs.pos + r * (p.pose_vs.pos - frame_vs.pos),
                     rot: r * p.pose_vs.rot,
                 };
+                if follows_pose {
+                    p.visual_frame = p.pose_vs;
+                }
                 let world_pose = iso_mul(&b.at, &p.pose_vs);
                 let body = p.body;
                 let mut s = b.world.body_state(body);

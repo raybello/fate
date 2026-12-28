@@ -552,7 +552,25 @@ pub fn spawn_loadout(
     }
     let v = world.resource::<Vehicles>().0.len() - 1;
     apply_condition(world, v, loadout);
+    debug_assert_one_live_each(world);
     Ok(e)
+}
+
+/// Debug builds: panics if two live vehicles are the same garage vehicle
+/// (FATE-37: the stacked pickups at spawn were first taken for one).
+#[track_caller]
+pub fn debug_assert_one_live_each(world: &mut World) {
+    if cfg!(debug_assertions) {
+        let mut ids: Vec<u64> = world
+            .query::<&GarageId>()
+            .iter(world)
+            .map(|g| g.0)
+            .collect();
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "a garage vehicle is live more than once");
+    }
 }
 
 /// Sets each part of vehicle `v` to the condition of its item in `loadout`.
@@ -672,6 +690,7 @@ pub fn swap_in(world: &mut World, v: usize, selected: Selected) -> Result<Entity
         }
     }
     apply_condition(world, v, &loadout);
+    debug_assert_one_live_each(world);
     Ok(e)
 }
 
