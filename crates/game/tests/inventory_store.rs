@@ -936,3 +936,67 @@ fn scavenging_is_rolled_by_the_store() {
     assert_eq!(s.scan(), Vec::<String>::new());
     the_store_holds_the_session(&storage, s);
 }
+
+/// FATE-136: a part off the player's own vehicle is salvaged by the store,
+/// once. Collected twice (a double pickup), and again after a reload, only
+/// the first gives anything.
+#[test]
+fn an_own_part_is_salvaged_once() {
+    use fate_game::garage::Fitted;
+    let mut app = App::new();
+    fate_game::scenarios::make("m1.first_host")
+        .expect("registered")
+        .build(&mut app, 1);
+    let storage = Shared::default();
+    let clock = new_clock();
+    let mut s = Session::open_in(&storage, clock.clone(), app);
+    assert!(inventory_store::bind_player_vehicle(&mut s.app.world));
+    let v = fate_game::mission::player_vehicle(&s.app.world).expect("the pickup");
+    let e = s.app.world.resource::<fate_game::vehicle::Vehicles>().0[v].entity;
+    let part = s
+        .app
+        .world
+        .get::<Fitted>(e)
+        .expect("fitted")
+        .0
+        .values()
+        .find(|i| i.archetype.starts_with("tire."))
+        .map(|i| i.instance_id)
+        .expect("a tyre");
+    s.app.world.resource_mut::<ScavengeEvents>().keep = true;
+    let steel = |s: &mut Session| s.store_grams("mat.rubber");
+    let before = steel(&mut s);
+    // The same part's pickup collected twice.
+    for _ in 0..2 {
+        s.app
+            .world
+            .resource_mut::<inventory_store::SourceQueue>()
+            .salvage
+            .push(part);
+    }
+    s.step(3);
+    let after = steel(&mut s);
+    assert!(after > before, "the store gave the tyre's rubber back");
+    assert_eq!(
+        s.app.world.resource::<StoreCalls>().notices.len(),
+        1,
+        "the second is refused: {:?}",
+        s.app.world.resource::<StoreCalls>().notices
+    );
+    drop(s);
+    // After a reload, once more: refused.
+    let mut app = App::new();
+    fate_game::scenarios::make("m1.first_host")
+        .expect("registered")
+        .build(&mut app, 1);
+    let mut s = Session::open_in(&storage, clock, app);
+    s.app
+        .world
+        .resource_mut::<inventory_store::SourceQueue>()
+        .salvage
+        .push(part);
+    s.step(3);
+    assert_eq!(steel(&mut s), after, "nothing more after the reload");
+    assert_eq!(s.app.world.resource::<StoreCalls>().notices.len(), 1);
+    assert_eq!(s.scan(), Vec::<String>::new());
+}

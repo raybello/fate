@@ -130,6 +130,15 @@ pub fn repair_bill(
     ))
 }
 
+/// The grams salvaging one item gives of a material it costs `share`
+/// grams of: `fraction` of it, rounded down to whole grams. Like
+/// [`repair_cost`], the amount rounds to a microgram first, so f32 noise in
+/// the data (0.3 is not exact) cannot push it a gram up, past a repair from
+/// empty (FATE-136); the fraction is taken to a millionth, as there.
+pub fn salvage_grams(share: f64, fraction: f32) -> u32 {
+    ((share * micro(fraction) * 1e6).round() / 1e6).floor() as u32
+}
+
 /// The materials that repair one item: `fraction` of its share of a craft
 /// (`inputs` make `count` items), times the `missing` condition (0 to 1),
 /// rounded up to whole grams. Amounts round to a microgram first, so f32

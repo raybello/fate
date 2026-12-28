@@ -1549,6 +1549,107 @@ impl Engine {
         Ok(r)
     }
 
+    /// `MetaStore::salvage_item` (FATE-136): a part that broke off one of
+    /// the account's vehicles. The item must be the account's and fitted
+    /// to one of its vehicles (the loaner's parts give nothing). It is
+    /// destroyed, and `salvage_fraction` of one item's bill comes back: its
+    /// recipe's share (`base_cost / craft_count`, at its rarity), else its
+    /// `repair_bill`. A part with neither is `Locked`. The debris rate
+    /// classes bound it: at most `debris_claims_per_min` salvages and
+    /// `debris_grams_per_min` grams of each material in any minute (times
+    /// the plausibility margin), counted from the audit rows, so they hold
+    /// across restarts.
+    pub fn salvage_item(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        item: ItemId,
+    ) -> R<Vec<(MaterialId, u32)>> {
+        let h = args_hash("salvage_item", &item);
+        replay!(db, req, acc, h, "salvage_item", Materials);
+        self.throttle(db, acc)?;
+        let it = owned_item(db, acc, item)?;
+        let (vehicle, _) = it.equipped.ok_or(MetaError::Locked)?;
+        if owned_vehicle(db, acc, vehicle)?.loaner {
+            return Err(MetaError::Locked);
+        }
+        let rules = self.rules();
+        let e = &rules.economy;
+        let def = self
+            .catalog
+            .archetypes
+            .get(&it.archetype)
+            .ok_or(MetaError::NotFound)?;
+        let bill: Vec<(MaterialId, f64)> = if !def.base_cost.is_empty() {
+            rules
+                .craft_cost(&self.catalog, def, it.rarity)
+                .into_iter()
+                .map(|(m, g)| (m, f64::from(g) / f64::from(def.craft_count.max(1))))
+                .collect()
+        } else if !def.repair_bill.is_empty() {
+            let as_recipe = ArchetypeDef {
+                base_cost: def.repair_bill.clone(),
+                craft_count: 1,
+                ..def.clone()
+            };
+            rules
+                .craft_cost(&self.catalog, &as_recipe, it.rarity)
+                .into_iter()
+                .map(|(m, g)| (m, f64::from(g)))
+                .collect()
+        } else {
+            return Err(MetaError::Locked);
+        };
+        let back: Vec<(MaterialId, u32)> = bill
+            .into_iter()
+            .map(|(m, g)| (m, crate::craft::salvage_grams(g, e.salvage_fraction)))
+            .filter(|&(_, g)| g > 0)
+            .collect();
+        // The debris rate classes, over the last minute of salvage rows.
+        let now = db.now_ms();
+        let recent: Vec<AuditRow> = db
+            .audit_rows(Some(acc), now.saturating_sub(60_000))
+            .into_iter()
+            .filter(|r| r.note == "salvage_item")
+            .collect();
+        let margin = f64::from(e.plausibility_margin);
+        let claims: BTreeSet<RequestId> = recent.iter().map(|r| r.request_id).collect();
+        if (claims.len() + 1) as f64 > f64::from(e.debris_claims_per_min) * margin {
+            return Err(MetaError::Implausible);
+        }
+        for &(m, g) in &back {
+            let had: i64 = recent
+                .iter()
+                .filter(|r| r.kind == AuditKind::Material && r.material == Some(m))
+                .map(|r| r.delta)
+                .sum();
+            let cap = e
+                .debris_grams_per_min
+                .iter()
+                .find(|(k, _)| MaterialId::of(k) == m)
+                .map_or(0.0, |c| f64::from(c.1))
+                * margin;
+            if (had + i64::from(g)) as f64 > cap {
+                return Err(MetaError::Implausible);
+            }
+        }
+        let mut tx = Self::tx(db, req, acc, None, "salvage_item");
+        for &(m, g) in &back {
+            add_mat(db, &mut tx, acc, m, i64::from(g));
+        }
+        destroy_item(db, &mut tx, item);
+        store(
+            db,
+            req,
+            acc,
+            h,
+            "salvage_item",
+            Outcome::Materials(back.clone()),
+        );
+        Ok(back)
+    }
+
     /// `MetaStore::tune`.
     pub fn tune(
         &self,

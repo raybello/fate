@@ -113,6 +113,16 @@ pub struct EconomyFile {
     /// prefix is checked on its own (FATE-136).
     #[serde(default)]
     pub claim_rates: Vec<(String, f32)>,
+    /// The share of a part's material bill its salvage gives back
+    /// (FATE-31's `salvage_fraction`, FATE-136).
+    #[serde(default)]
+    pub salvage_fraction: f32,
+    /// Salvage claims a minute (`salvage_item`, FATE-136).
+    #[serde(default)]
+    pub debris_claims_per_min: f32,
+    /// Salvage grams a minute, by material (FATE-136).
+    #[serde(default)]
+    pub debris_grams_per_min: Vec<(String, f32)>,
     /// Mutating calls per second per account (token refill rate).
     pub rate_limit_per_s: u32,
     /// The token bucket's size: the longest burst.

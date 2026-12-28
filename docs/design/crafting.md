@@ -18,6 +18,18 @@ repair costs the same grams offline and online.
       rubber, 1.5 kg of steel and 0.5 kg of polymer for a set of four.
     - **One craft makes the recipe's `count`.** `craft` returns every new
       item.
+    - **Salvage never pays more than the part costs** (FATE-136). Salvaging
+      an own part gives `salvage_fraction` (0.3) of one item's bill, rounded
+      down. That is below its craft cost. It is at most a repair from empty,
+      which costs `repair_fraction` (also 0.3) of the bill, rounded up, and
+      it is often exactly equal. The equal case makes nothing: a
+      repair-then-salvage loop ends with no more of any material than it
+      began with, and it uses up the item, which exists once (crafted,
+      dropped or imported). `salvage_never_pays_more_than_the_part_costs`
+      checks all three, strictly below the craft, at most the repair and a
+      loop that never gains, for every archetype at every rarity.
+      `fate_meta::craft::salvage_grams` holds the rounding, shared by the
+      store and the test.
     - **Repair needs a bill, not a recipe** (FATE-136). Parts with no recipe
       are priced from FATE-31's material bill for their kind and mass, so
       every vehicle part can be repaired. Crafting still needs a recipe and

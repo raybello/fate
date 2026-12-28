@@ -587,6 +587,18 @@ impl MetaStore for SpacetimeStore {
         expect!(self.call(s, Call::Tune { req, item, stat }).await, Level)
     }
 
+    async fn salvage_item(
+        &self,
+        req: RequestId,
+        s: &Session,
+        item: ItemId,
+    ) -> R<Vec<(MaterialId, u32)>> {
+        expect!(
+            self.call(s, Call::SalvageItem { req, item }).await,
+            Materials
+        )
+    }
+
     async fn repair(&self, req: RequestId, s: &Session, item: ItemId) -> R<u16> {
         expect!(self.call(s, Call::Repair { req, item }).await, Condition)
     }
