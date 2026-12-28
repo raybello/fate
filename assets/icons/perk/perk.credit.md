@@ -1,0 +1,1 @@
+| `assets/icons/perk/*.png` | Fate UI icons: perks (generic) | generated (Codex) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/perk/*.prompt.md` | 2026-12-28 | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to 96×96 by `fate-tools icon-import`. |

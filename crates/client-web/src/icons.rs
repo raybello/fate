@@ -165,12 +165,32 @@ pub const ALL: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/hud/charge.png"),
     ),
     (
+        "hud.heat",
+        include_bytes!("../../../assets/icons/hud/heat.png"),
+    ),
+    (
         "hud.warning",
         include_bytes!("../../../assets/icons/hud/warning.png"),
     ),
     (
         "hud.elite",
         include_bytes!("../../../assets/icons/hud/elite.png"),
+    ),
+    (
+        "hud.boss",
+        include_bytes!("../../../assets/icons/hud/boss.png"),
+    ),
+    (
+        "hud.ally",
+        include_bytes!("../../../assets/icons/hud/ally.png"),
+    ),
+    (
+        "hud.enemy",
+        include_bytes!("../../../assets/icons/hud/enemy.png"),
+    ),
+    (
+        "perk.generic",
+        include_bytes!("../../../assets/icons/perk/generic.png"),
     ),
     (
         "ui.logo_fate",

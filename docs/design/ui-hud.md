@@ -83,6 +83,23 @@ The HUD's glyphs from art round 5 are in: `hud.objective` is the compass's
 objective marker (it falls back to `hud.waypoint`), `hud.scavenge` sits in
 the scavenge ring, and `hud.charge` marks the power cell's charge row.
 
+### Glyphs (FATE-112 batch 01)
+
+The last five batch 01 icons complete the set (49 of 49). They are
+generated with Codex image generation, and `fate-tools icon-import` imports
+them like the rest:
+
+- `hud.heat` sits on the HEAT row, beside `hud.charge` on the CHARGE row;
+- `hud.ally` and `hud.enemy` are the radar blips, tinted cyan and red (a dot
+  until the texture loads);
+- `hud.boss` heads the boss bar (`hud.elite` for elites);
+- `perk.generic` sits in each perk cell of the part detail, above the
+  perk's initials.
+
+| Radar: enemies and an ally | Readouts: charge and heat | Boss bar |
+| --- | --- | --- |
+| ![Radar blips](../assets/img/fate-112/batch01-radar.jpg) | ![Readouts](../assets/img/fate-112/batch01-readout.jpg) | ![Boss bar](../assets/img/fate-112/batch01-boss.jpg) |
+
 ### Damage silhouette
 
 ![Silhouette and regions mask](../assets/img/ui/topdown-pickup.png)

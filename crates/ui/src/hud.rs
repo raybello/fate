@@ -265,6 +265,7 @@ pub fn draw(ctx: &egui::Context, s: &HudState, t: &Theme, icons: Icons<'_>) {
         &p,
         t,
         s,
+        icons,
         pos2(
             screen.left() + m + t.px(92.0),
             screen.top() + m + t.px(92.0),
@@ -308,7 +309,7 @@ pub fn draw(ctx: &egui::Context, s: &HudState, t: &Theme, icons: Icons<'_>) {
     toasts(&p, t, s, screen);
 }
 
-fn radar(p: &Painter, t: &Theme, s: &HudState, c: Pos2) {
+fn radar(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, c: Pos2) {
     let r = t.px(84.0);
     p.circle_filled(c, r, t.panel);
     p.circle_stroke(c, r, Stroke::new(t.px(1.0), t.rule));
@@ -353,11 +354,26 @@ fn radar(p: &Painter, t: &Theme, s: &HudState, c: Pos2) {
             BlipKind::Waypoint => {
                 p.circle_stroke(q, t.px(5.0), Stroke::new(t.px(1.5), t.cyan));
             }
-            BlipKind::Ally => {
-                p.circle_filled(q, t.px(3.5), t.cyan);
-            }
-            BlipKind::Enemy => {
-                p.circle_filled(q, t.px(3.5), t.danger);
+            // Their glyphs (FATE-112 batch 01), a dot until they load.
+            BlipKind::Ally | BlipKind::Enemy => {
+                let (id, colour) = if b.kind == BlipKind::Ally {
+                    ("hud.ally", t.cyan)
+                } else {
+                    ("hud.enemy", t.danger)
+                };
+                match icons(id) {
+                    Some(tex) => {
+                        p.image(
+                            tex,
+                            Rect::from_center_size(q, vec2(t.px(11.0), t.px(11.0))),
+                            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                            colour,
+                        );
+                    }
+                    None => {
+                        p.circle_filled(q, t.px(3.5), colour);
+                    }
+                }
             }
             BlipKind::Salvage => {
                 p.rect_filled(
@@ -1014,10 +1030,14 @@ fn readouts(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect
             t.small(),
             t.dim,
         );
-        // The charge row's glyph (FATE-112 round 5), just before its bar.
-        if i == 1
-            && let Some(tex) = icons("hud.charge")
-        {
+        // The charge and heat rows' glyphs (FATE-112 batch 01), just
+        // before their bars.
+        let glyph = match i {
+            1 => Some("hud.charge"),
+            2 => Some("hud.heat"),
+            _ => None,
+        };
+        if let Some(tex) = glyph.and_then(icons) {
             let ic = Rect::from_center_size(
                 pos2(r.left() + t.px(86.0), y),
                 vec2(t.px(12.0), t.px(12.0)),
