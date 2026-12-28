@@ -908,6 +908,16 @@ fn drivetrain_def(
 
 /// Steps the drivetrain from the wheel spin rates and the controls, and
 /// applies drag to the frame.
+/// The empty cell's governor (FATE-97 follow-up): the throttle fades to 0
+/// over the last 2 km/h below `empty_top_kmh`, so the floor's power climbs
+/// the steepest road without making the empty vehicle fast on the flat.
+fn empty_governor(def: &DrivetrainDef, charge_kwh: f32, speed_kmh: f32) -> f32 {
+    if def.battery.capacity_kwh <= 0.0 || charge_kwh > 0.0 {
+        return 1.0;
+    }
+    ((def.power.empty_top_kmh - speed_kmh) / 2.0).clamp(0.0, 1.0)
+}
+
 fn step_drivetrain(
     world: &mut fate_sim::RapierWorld,
     entry: &mut VehicleEntry,
@@ -923,11 +933,17 @@ fn step_drivetrain(
         }
     }
     let fx = entry.effects;
+    let speed_kmh = forward_speed(world, entry).abs() * 3.6;
     if let Some((def, dt_state)) = &mut entry.drivetrain {
+        let throttle = if fx.engine_dead {
+            0.0
+        } else {
+            c.throttle * empty_governor(def, dt_state.charge_kwh, speed_kmh)
+        };
         // A stuck gearbox holds its gear: manual, no shifts, and reverse
         // only if it is already in reverse.
         let input = DriveInput {
-            throttle: if fx.engine_dead { 0.0 } else { c.throttle },
+            throttle,
             reverse: if fx.gear_stuck {
                 dt_state.gear < 0
             } else {

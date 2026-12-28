@@ -8,8 +8,8 @@
 //!   efficiency, so this is the spec's `wheel_kW / eff + abilities + 0.2`.
 //! - **Limp**: below `limp_below` of capacity the engine's power is capped
 //!   at `limp_power_frac` of its rated power and abilities are off; at 0
-//!   the cap is `empty_power_frac`, which still moves the vehicle (about
-//!   20 km/h on flat ground for the stock pickup).
+//!   the cap is `empty_power_frac` (3%), which still climbs the steepest road,
+//!   with the drive cut above `empty_top_kmh` (22 km/h) on the flat.
 //!
 //! The numbers come from `data/power.ron` through fate-game; [`Default`]
 //! is the spec's values, for tests.
@@ -26,6 +26,27 @@ pub struct PowerRules {
     pub empty_power_frac: f32,
     /// What the vehicle draws standing still, kW.
     pub idle_kw: f32,
+    /// With an empty cell the drive cuts out above this speed, km/h (the
+    /// game's governor), so the floor's power climbs without making the
+    /// empty vehicle fast on the flat.
+    pub empty_top_kmh: f32,
+    /// Where the limp cap applies (FATE-97 follow-up): at the wheels, as
+    /// shipped; at the engine is the first model, kept for comparison.
+    #[serde(default)]
+    pub cap_at: CapAt,
+}
+
+/// Where the limp cap applies.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+pub enum CapAt {
+    /// On the power delivered at the driven wheels: plenty of torque at low
+    /// speed (pulls away uphill).
+    #[default]
+    Wheels,
+    /// On the engine's torque, at power ÷ engine speed (the first model:
+    /// through a slipping clutch at launch it had almost no torque, so it
+    /// could strand a vehicle uphill).
+    Engine,
 }
 
 impl Default for PowerRules {
@@ -33,8 +54,10 @@ impl Default for PowerRules {
         Self {
             limp_below: 0.10,
             limp_power_frac: 0.15,
-            empty_power_frac: 0.08,
+            empty_power_frac: 0.03,
             idle_kw: 0.2,
+            empty_top_kmh: 22.0,
+            cap_at: CapAt::Wheels,
         }
     }
 }
@@ -73,7 +96,7 @@ mod tests {
         assert_eq!(r.power_cap(0.5), None);
         assert_eq!(r.power_cap(0.10), None);
         assert_eq!(r.power_cap(0.099), Some(0.15));
-        assert_eq!(r.power_cap(0.0), Some(0.08));
+        assert_eq!(r.power_cap(0.0), Some(0.03));
         assert!(r.limping(0.05) && !r.limping(0.2));
         assert!((r.drain_kw(10.0, 2.0) - 12.2).abs() < 1e-6);
         // Engine braking gives nothing back.

@@ -9,8 +9,11 @@
         // limp_power_frac of the engine's rated power, abilities off.
         limp_below: 0.10,
         limp_power_frac: 0.15,
-        // Empty: power at this floor (about 20 km/h on flat ground).
-        empty_power_frac: 0.08,
+        // Empty: power at this floor, at the wheels; with the drive cut above
+        // empty_top_kmh. 3% of the art pickup's 106 kW climbs the steepest
+        // road grade (8.7%) at 6.8 km/h; 22 km/h is its top speed on the flat.
+        empty_power_frac: 0.03,
+        empty_top_kmh: 22.0,
         // Drawn standing still, kW (drain = engine + abilities + this).
         idle_kw: 0.2,
     ),
