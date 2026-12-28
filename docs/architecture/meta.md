@@ -75,6 +75,12 @@ flowchart LR
     - **Chips and lineage** (FATE-51): `equip_chip`, `unequip_chip` and
       `select_lineage` act on the account, so they follow the player across
       vehicles.
+    - **The starter kit is Mission 1's start** (FATE-136, matching the
+      FATE-43 text). It is the pickup on four Common street tyres at
+      450 per mille (`fitted_condition`, Mission 1's worn tyres), with no
+      spare items, 50 scrap steel, the all-terrain tyre pattern and the
+      workbench. Before this it had all-terrain tyres and four spares. The
+      conformance suite gets its spare tyres from a fixture source.
     - **The rate limit** (FATE-48) is a token bucket in the engine, from
       `data/economy.ron`. The admin tools are `MetaAdmin` (`audit`,
       `revert`, `dupe_scan`), separate from `MetaStore`. `project_progress` reads a settlement project, loaded from
@@ -408,12 +414,10 @@ or in the goldens changes.
 ## The garage through the store (FATE-136)
 
 ??? warning "Differences from Plane (FATE-136 part 2), and what is next"
-    - **The store mode is off.** `StoreGarage` and the import are in, and
-      tested headless, but `fate_game::garage::store::StoreMode` stays off
-      in the clients. Pickups, hauling and the workbench still change the
-      save's inventory directly. With the store mode on, a refresh would
-      undo those changes. The next PR moves those writers onto the bridge
-      and turns the mode on.
+    - **The store mode is on in both clients** since part 3b; part 2
+      added `StoreGarage` and the import with it off, until pickups,
+      hauling and the workbench went through the store too (parts 3a and
+      3b).
     - **The garage and inventory become a projection.** The roster, the pad
       and the sim keep their types (`Garage`, `Inventory`). Under the store
       mode those are rebuilt from the store after every op, never written on
@@ -487,8 +491,10 @@ stock part, which the store keeps in its own slot.
    materials.
 3. It creates the save's vehicles (a Common frame item each), fitted parts,
    items and materials. Every row carries the note `import`, so the dupe
-   scan counts the rows as creations. The starter vehicle's row is reused,
-   because rows are never deleted.
+   scan counts the rows as creations. Rows are never deleted, so the
+   starter vehicle's row is reused: for the save's vehicle of the same
+   class first (the Mission 1 pickup a pre-store build granted, so no
+   second pickup appears), else for its first vehicle.
 4. It drops unknown classes, archetypes, slots and materials and lists them
    in the receipt.
 
@@ -516,14 +522,27 @@ flowchart LR
 | `garage_ops_go_through_the_store` | rename, equip (the old part comes back), break down, select and release. The dupe scan is clean, and everything is there after a restart |
 | `repair_pays_the_store_bill_by_item_id` | a worn street tyre is repaired to 1000 and materials are spent; a part with no recipe is refused |
 | `a_vehicle_keeps_its_charge_across_an_op_and_a_reload` | each vehicle's charge survives the import, an op, a drain and a save-and-restart in store mode |
+| `the_granted_mission_1_pickup_takes_the_starter_row` | a save's pickup takes the starter row even when it comes after a sedan in the save, with no second pickup |
+| `a_save_from_mid_mission_1_keeps_the_starter_pickup` | `save_fate37.ron` (no garage) keeps the starter pickup and its parts; its unknown material is listed |
 | `the_projection_keeps_local_cargo` | cargo items stay in the projection |
 
 ## Pickups and crafting through the store (FATE-136)
 
 ??? warning "Differences from Plane (FATE-136 part 3a), and what is next"
-    - **The store mode is still off.** Part 3b moves the workbench fit to
-      the store and makes the Mission 1 pickup the store's starter vehicle.
-      Then it turns the store mode on in both clients.
+    - **The store mode is on in both clients** (part 3b). `attach_meta`
+      sets it. Headless scenes never attach a store, so they keep the local
+      path, and the goldens do not change.
+    - **The workbench fit is a store `equip`** (part 3b). `garage::fit` sends
+      one for each swap on a garage vehicle, and the parts that come off
+      keep their store ids.
+    - **Mission 1 drives the store's starter pickup** (part 3b).
+      `bind_player_vehicle` gives the mission's vehicle the starter
+      vehicle's id and parts at attach, so `grant_story_vehicle` grants
+      nothing in store mode. The import puts a pickup granted before the
+      store onto the starter's row. A save with no garage (mid Mission 1)
+      keeps the starter pickup.
+    - **Only a loaded save is imported.** A new profile starts from the
+      store's starter kit.
     - **Salvage is still rolled by the game.** `data/loot/salvage_*.ron`
       are Phase 1 tables, so this PR claims the rolled materials. Store
       rolls for scavenging come in part 4.
@@ -550,9 +569,14 @@ inventory to the store:
 **The refresh.** After a drain whose answers the sim has read
 (`StoreCalls::refresh`), the client rebuilds the inventory and garage from
 the store (`refresh_world`). It adds the pending grams, local cargo and each
-vehicle's charge, and hides crafted items still waiting for delivery. A
-claim's refused grams, or a refused claim, show as `ScavengeEvent::Refused`
-with `Clamp::Store`.
+vehicle's charge, and hides crafted items still waiting for delivery.
+
+**Refusals.** A claim refused as implausible (too much for its window) loses
+nothing (part 3b). Its grams go back to `PendingClaim`, and if no later claim
+was sent, the next window starts where the refused one did. So the grams are
+claimed once enough time has passed. The daily caps are final: what a grant
+refuses shows as `ScavengeEvent::Refused` with `Clamp::Store`, and so does a
+claim refused for any other reason.
 
 **Claim windows.** A claim covers the store ticks from the last claim's
 end to now. The store tick is `ClaimClock::base` plus the sim tick, and
@@ -574,8 +598,10 @@ and the $y$ are units per minute.
 passes. The scavenge rate comes from the richest salvage table: the gas
 station gives up to 6 + 2 = 8 units of rubber per scavenge, and
 $8 \times 60 / 2.5 = 192$ a minute. The rule is a rate, so a large pickup
-claimed moments after another claim can be refused. Two ticks allow only
-$\frac{2/60}{60} \times 192 \times 1.25 = 0.13$ units.
+claimed moments after another claim is refused at first: two ticks allow
+only $\frac{2/60}{60} \times 192 \times 1.25 = 0.13$ units. It stays
+pending and lands once its window is long enough. For 300 kg of rubber that
+is $300 / (192 \times 1.25) = 1.25$ minutes.
 
 ```mermaid
 sequenceDiagram
@@ -596,7 +622,9 @@ sequenceDiagram
 | --- | --- |
 | `a_craft_right_after_a_pickup_succeeds` | street tyres from rubber and polymer just picked up: the claim lands before the craft, the tyres stay hidden until delivery, they are the store's items, and the dupe scan is clean |
 | `pickups_are_claimed_and_still_there_after_a_restart` | the claim period, a flush at quit, a restart whose first claim does not overlap the last session's |
-| `an_implausible_burst_is_refused_and_shown` | 300 kg of rubber in a second: refused, shown as `Clamp::Store`, the store's amount shows |
+| `a_burst_too_big_for_its_window_waits_and_is_claimed_later` | 300 kg of rubber in a second is refused at first, stays pending and shown, and is claimed on the retry after 75 s |
+| `the_daily_cap_is_final` | 5,100 Common units in a plausible window: 100 are refused for good (`Clamp::Store`) and not retried |
+| `mission_1_drives_the_starter_pickup_and_fits_through_the_store` | `m1.first_host` in store mode: the pickup is the starter vehicle with the store's worn street tyres. Crafting and fitting all-terrain tyres reaches the store as `equip`, the street tyres keep their store ids, and the dupe scan is clean |
 | `a_crafted_item_survives_a_restart` | four all-terrain tyres are still there after a restart |
 | `every_workbench_recipe_costs_the_same_in_the_store` | each part recipe's inputs, count and pattern rule match the store's archetype |
 | `a_mission_reward_rides_the_claims_and_replays` | `claim_items` waits for a window long enough for an item claim (8 s for one), sends the pending grams with it, and resending the same claim replays it, with no second grant |

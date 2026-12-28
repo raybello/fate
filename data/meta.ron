@@ -9,15 +9,16 @@
     starter: (
         vehicle_class: "vehicle.pickup_4x4_art",
         vehicle_name: "Pickup",
-        // (anchor, archetype), with the anchors from data/vehicles.
+        // (anchor, archetype), with the anchors from data/vehicles. Mission 1
+        // starts on worn Common street tyres (FATE-136): the player crafts
+        // all-terrain tyres at the workbench and fits them.
         fitted: [
-            ("ANCHOR_wheel_fl", "tire.all_terrain"), ("ANCHOR_wheel_fr", "tire.all_terrain"),
-            ("ANCHOR_wheel_rl", "tire.all_terrain"), ("ANCHOR_wheel_rr", "tire.all_terrain"),
+            ("ANCHOR_wheel_fl", "tire.street"), ("ANCHOR_wheel_fr", "tire.street"),
+            ("ANCHOR_wheel_rl", "tire.street"), ("ANCHOR_wheel_rr", "tire.street"),
         ],
-        items: [
-            "tire.all_terrain", "tire.all_terrain",
-            "tire.all_terrain", "tire.all_terrain",
-        ],
+        // The fitted parts' condition, per mille (Mission 1's tire_health).
+        fitted_condition: Some(450),
+        items: [],
         materials: [("mat.scrap_steel", 50)],
         // Mission 1 crafts tyres at the workbench without dismantling any.
         patterns: ["tire.all_terrain"],

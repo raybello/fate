@@ -25,6 +25,10 @@ pub struct StarterKit {
     pub vehicle_name: String,
     /// Parts fitted to it: (anchor, archetype).
     pub fitted: Vec<(String, String)>,
+    /// The condition of the `fitted` parts, per mille (Mission 1's worn
+    /// street tyres, FATE-136); full when absent.
+    #[serde(default)]
+    pub fitted_condition: Option<u16>,
     /// Loose items.
     pub items: Vec<String>,
     /// Materials.

@@ -51,8 +51,13 @@ pub mod keys {
     pub const EXCAVATOR: &str = "vehicle.excavator";
     /// The pickup's frame.
     pub const PICKUP_FRAME: &str = "frame.pickup_art";
-    /// The starter tyre (matches `data/meta.ron`).
+    /// The tyre the tests craft and fit (`data/meta.ron`'s starter
+    /// pattern).
     pub const TIRE: &str = "tire.all_terrain";
+    /// The starter kit's fitted tyre (`data/meta.ron`).
+    pub const STREET_TIRE: &str = "tire.street";
+    /// Four Common all-terrain tyres (the starter kit has no spares).
+    pub const SRC_COMMON_TIRES: &str = "test.source.common_tires";
     /// An armour panel with no starter pattern.
     pub const ARMOUR: &str = "test.armour";
     /// An Exotic armour panel.
@@ -172,6 +177,7 @@ pub fn catalog() -> Catalog {
         part(keys::PICKUP_FRAME, ItemKind::Frame, None),
         part("frame.excavator", ItemKind::Frame, None),
         part(keys::TIRE, ItemKind::Part, Some(tire)),
+        part(keys::STREET_TIRE, ItemKind::Part, Some(tire)),
         part(keys::ARMOUR, ItemKind::Part, Some(armour)),
         part(keys::EXOTIC_ARMOUR, ItemKind::Part, Some(armour)),
         part(keys::EXOTIC_MG, ItemKind::Weapon, Some(weapon)),
@@ -277,6 +283,10 @@ impl LootRoller for FixtureRoller {
                     amount: 100,
                 },
             ]
+        } else if src == LootSourceId::of(keys::SRC_COMMON_TIRES) {
+            (0..4)
+                .map(|_| item(keys::TIRE, Rarity::Common, vec![]))
+                .collect()
         } else if src == LootSourceId::of(keys::SRC_RARE_TIRES) {
             (0..3)
                 .map(|i| item(keys::TIRE, Rarity::Rare, vec![col(0, i % 2), col(1, 2)]))
@@ -558,6 +568,8 @@ async fn starter_kit_once(c: &Ctx<'_>) -> Result<(), String> {
 async fn sessions_are_private(c: &Ctx<'_>) -> Result<(), String> {
     let a = c.player("alice").await?;
     let b = c.player("bob").await?;
+    c.grant(a.account, keys::SRC_COMMON_TIRES).await?;
+    c.grant(b.account, keys::SRC_COMMON_TIRES).await?;
     let forged = Session {
         account: a.account,
         token: b.token ^ 0x5a5a,
@@ -956,6 +968,7 @@ async fn select_perk_on_double_column(c: &Ctx<'_>) -> Result<(), String> {
 
 async fn tuning_stops_at_cap(c: &Ctx<'_>) -> Result<(), String> {
     let a = c.player("tuner").await?;
+    c.grant(a.account, keys::SRC_COMMON_TIRES).await?;
     c.grant(a.account, keys::SRC_MATERIALS).await?;
     c.grant(a.account, keys::SRC_MATERIALS).await?;
     c.grant(a.account, keys::SRC_RARE_TIRES).await?;
@@ -1752,6 +1765,14 @@ async fn replays_do_nothing_new(c: &Ctx<'_>) -> Result<(), String> {
     // A signed wreck, replayed and then reused with other damage.
     let car = c.pickup(&a).await?;
     let tyre = car.fitted[0].1;
+    // The starter tyres start worn (data/meta.ron `fitted_condition`).
+    let was = c
+        .inv(&a)
+        .await?
+        .items
+        .iter()
+        .find(|i| i.id == tyre)
+        .map_or(1000, |i| i.condition);
     let r = c.req();
     let dmg = vec![(tyre, 100u16)];
     let wauth = WreckAuthority::Server(c.h.sign(
@@ -1784,7 +1805,7 @@ async fn replays_do_nothing_new(c: &Ctx<'_>) -> Result<(), String> {
         .find(|i| i.id == tyre)
         .ok_or("tyre missing")?;
     ensure!(
-        t.condition == 1000 - 100u16.max(c.h.rules().file.min_wreck_damage),
+        t.condition == was.saturating_sub(100u16.max(c.h.rules().file.min_wreck_damage)),
         "the reused wreck changed the damage: {}",
         t.condition
     );
@@ -1857,6 +1878,7 @@ async fn replays_do_nothing_new(c: &Ctx<'_>) -> Result<(), String> {
 
 async fn assemble_select_release(c: &Ctx<'_>) -> Result<(), String> {
     let a = c.player("assembler").await?;
+    c.grant(a.account, keys::SRC_COMMON_TIRES).await?;
     c.grant(a.account, keys::SRC_FRAME).await?;
     let inv = c.inv(&a).await?;
     let first = c.pickup(&a).await?;
@@ -2155,6 +2177,7 @@ async fn rate_limited_per_account(c: &Ctx<'_>) -> Result<(), String> {
 
 async fn revert_restores_balances(c: &Ctx<'_>) -> Result<(), String> {
     let a = c.player("reverted").await?;
+    c.grant(a.account, keys::SRC_COMMON_TIRES).await?;
     let admin = c.h.admin();
     let before = c.inv(&a).await?;
     let report = MatchResultReport {
@@ -2174,7 +2197,8 @@ async fn revert_restores_balances(c: &Ctx<'_>) -> Result<(), String> {
         .await
         .map_err(|e| e.to_string())?;
     let report2 = MatchResultReport {
-        match_id: report.match_id ^ 1,
+        // Its own id: `match_id ^ 1` could be an earlier grant's.
+        match_id: c.req() as u64 ^ (c.h.run_nonce() << 32),
         source: LootSourceId::of(keys::SRC_RARE_TIRES),
         ..report.clone()
     };
@@ -2254,6 +2278,7 @@ async fn revert_restores_balances(c: &Ctx<'_>) -> Result<(), String> {
 
 async fn dupe_double_spends_refused(c: &Ctx<'_>) -> Result<(), String> {
     let a = c.player("doubler").await?;
+    c.grant(a.account, keys::SRC_COMMON_TIRES).await?;
     c.grant(a.account, keys::SRC_RARE_TIRES).await?;
     c.grant(a.account, keys::SRC_FRAME).await?;
     let car = c.pickup(&a).await?;
