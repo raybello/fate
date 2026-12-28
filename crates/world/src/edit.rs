@@ -217,7 +217,7 @@ impl Edit {
             Brush::Box => self.size.length(),
             Brush::Capsule => self.size.x + self.size.y,
             Brush::Blade { w, h, d } => Vec3::new(w * 0.5, h, d).length(),
-            Brush::Cone => self.size.x.hypot(self.size.y),
+            Brush::Cone => (self.size.x * self.size.x + self.size.y * self.size.y).sqrt(),
             Brush::Stroke => self.size.x + self.size.y,
         };
         Vec3::splat(r)
