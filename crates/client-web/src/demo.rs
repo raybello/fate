@@ -2889,7 +2889,7 @@ impl Demo {
         }
         // Vehicle models still streaming in (FATE-119): their parts draw in
         // primer grey until then.
-        let waiting = assets::pending_models();
+        let waiting = assets::pending_models() + showcase::preparing();
         if waiting > 0 {
             // Centred below the compass and the cutscene letterbox's top
             // bar (the 5 × 7 font is 12 px a character at scale 2).

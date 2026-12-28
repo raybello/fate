@@ -53,7 +53,18 @@ pub struct ChunkMeshes {
     queue: MeshQueue,
     shown: BTreeMap<ChunkCoord, Shown>,
     tint_lod: bool,
+    /// Finished meshes of chunks not on screen yet, uploaded within
+    /// [`NATIVE_UPLOAD_BUDGET_MS`] a frame (FATE-131).
+    #[cfg(not(target_arch = "wasm32"))]
+    ready: std::collections::VecDeque<fate_world::mesh_queue::MeshResult>,
 }
+
+/// Native time per frame for uploading new chunks' meshes, ms (FATE-131):
+/// after a burst of chunk loads, every finished mesh uploading in one
+/// frame took up to 125 ms. Remeshes of chunks on screen (edits) are not
+/// held back.
+#[cfg(not(target_arch = "wasm32"))]
+pub const NATIVE_UPLOAD_BUDGET_MS: f64 = 3.0;
 
 /// Debug tints: LOD 0, 1, 2, and a chunk with a live collider.
 const LOD_TINTS: [[f32; 4]; 3] = [
@@ -70,6 +81,8 @@ impl ChunkMeshes {
             queue: MeshQueue::new(fate_core::JobPool::global()),
             shown: BTreeMap::new(),
             tint_lod,
+            #[cfg(not(target_arch = "wasm32"))]
+            ready: Default::default(),
         }
     }
 
@@ -112,9 +125,26 @@ impl ChunkMeshes {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.queue.pump(world, focus);
+            {
+                let _p = fate_core::prof::span("terrain mesh pump");
+                self.queue.pump(world, focus);
+            }
+            let _p = fate_core::prof::span("terrain mesh upload");
             for res in self.queue.poll_dirty() {
-                self.upload(r, res.coord, res.version, &res.mesh);
+                if self.shown.contains_key(&res.coord) {
+                    self.upload(r, res.coord, res.version, &res.mesh);
+                } else {
+                    self.ready.push_back(res);
+                }
+            }
+            let t0 = crate::demo::clock_ms();
+            while crate::demo::clock_ms() - t0 < NATIVE_UPLOAD_BUDGET_MS {
+                let Some(res) = self.ready.pop_front() else {
+                    break;
+                };
+                if world.is_loaded(res.coord) {
+                    self.upload(r, res.coord, res.version, &res.mesh);
+                }
             }
         }
         // The single-threaded web build meshes inline, so it meshes for a

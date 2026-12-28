@@ -10,7 +10,7 @@ The work goes in rounds, each profiled before and after:
 | Round | What | Report |
 | --- | --- | --- |
 | 0 | The baseline: every spike source and its cost | [Round 0](round-0.md) |
-| 1 | Far chunk loads off the sim thread, decoding on jobs and budgeted uploads, pipeline prewarm | next |
+| 1 | The sim's chunk loads, model decoding on jobs and budgeted uploads, pipeline prewarm on jobs, `JobPool::scope_map` | [Round 1](round-1.md) |
 | 2 | Fleet physics (a determinism-safe design first) | later |
 
 ## The profiler
