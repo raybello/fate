@@ -213,6 +213,66 @@ fn frame_item(inv: &Inventory, rules: &GarageRules) -> Option<u64> {
         .map(|i| i.instance_id)
 }
 
+/// What a roster view was built from: the [`Garage`]'s change tick, a
+/// fingerprint of the [`Inventory`], store mode, the screen's mode and its
+/// message.
+#[derive(Clone, Debug, PartialEq)]
+struct ViewKey {
+    garage: Option<u32>,
+    inventory: (usize, u64, u64),
+    store_mode: bool,
+    mode: RosterMode,
+    message: Option<String>,
+}
+
+/// The roster's last view (FATE-98): the client draws the roster every
+/// frame, and building it (each card's stats and repair bill) costs more
+/// than a frame with 20 vehicles, so it is rebuilt only when what it reads
+/// changed.
+#[derive(Default)]
+pub struct ViewCache(Option<(ViewKey, RosterView)>);
+
+/// [`build`], reusing the last view while the garage, the inventory, store
+/// mode, `mode` and `message` are unchanged.
+///
+/// The garage is seen through its change tick (a garage op, a swap or a
+/// refresh from the store marks it); after a rebuild the world's change
+/// tick moves on, so a change later in the same frame has a newer tick. The
+/// inventory is marked changed every tick (scavenging takes it mutably), so
+/// its key is a fingerprint of what the view reads from it instead: the
+/// item count and the next instance id (an item added or removed moves one
+/// of them) and the material grams (the repair bills' shortfall).
+pub fn build_cached(
+    world: &mut World,
+    cache: &mut ViewCache,
+    mode: RosterMode,
+    message: Option<String>,
+) -> RosterView {
+    let changed =
+        |t: Option<bevy_ecs::change_detection::ComponentTicks>| t.map(|t| t.changed.get());
+    let key = ViewKey {
+        garage: changed(world.get_resource_change_ticks::<Garage>()),
+        inventory: world.get_resource::<Inventory>().map_or((0, 0, 0), |inv| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            inv.materials.hash(&mut h);
+            (inv.items.len(), inv.next_instance, h.finish())
+        }),
+        store_mode: world.get_resource::<StoreMode>().is_some_and(|m| m.0),
+        mode,
+        message,
+    };
+    if let Some((k, view)) = &cache.0
+        && *k == key
+    {
+        return view.clone();
+    }
+    let view = build(world, key.mode.clone(), key.message.clone());
+    world.increment_change_tick();
+    cache.0 = Some((key, view.clone()));
+    view
+}
+
 /// The roster for `mode` from the world's [`Garage`] and [`Inventory`].
 pub fn build(world: &World, mode: RosterMode, message: Option<String>) -> RosterView {
     let rules = GarageRules::builtin();
@@ -888,6 +948,52 @@ mod tests {
         assert!(pad.fitted[&parts[0].0].health > 0.999, "the pad");
         garage::sync_to_garage(w, 0);
         assert!(health(w, &parts[0].0) > 0.999, "kept after a sync");
+    }
+
+    /// FATE-98: the roster's cached view is the built one, is reused while
+    /// nothing it reads changed (the sim stepping included: scavenging marks
+    /// the inventory changed every tick), and is rebuilt after a garage op,
+    /// a material change, a store mode change or a new message.
+    #[test]
+    fn the_cached_view_follows_every_change() {
+        let mut app = scene();
+        // Past the scene's opening craft (it spends materials).
+        app.step_ticks(300);
+        let mut cache = ViewCache::default();
+        let m = RosterMode::Manage;
+        let first = build_cached(&mut app.world, &mut cache, m.clone(), None);
+        assert_eq!(first, build(&app.world, m.clone(), None));
+        let key = |c: &ViewCache| c.0.as_ref().map(|(k, _)| k.clone());
+        let k0 = key(&cache);
+        app.step_ticks(5);
+        build_cached(&mut app.world, &mut cache, m.clone(), None);
+        assert_eq!(key(&cache), k0, "stepping the sim reuses the view");
+        // A garage op.
+        apply(
+            &mut app.world,
+            0,
+            &RosterEvent::Rename(1, "Rusty".into()),
+            None,
+        )
+        .unwrap();
+        let v = build_cached(&mut app.world, &mut cache, m.clone(), None);
+        assert!(v.cards.iter().any(|c| c.name == "Rusty"));
+        assert_eq!(v, build(&app.world, m.clone(), None));
+        // A material change (the repair bills' shortfall).
+        app.world
+            .resource_mut::<Inventory>()
+            .materials
+            .insert("mat.rubber".into(), 12_345);
+        let k1 = key(&cache);
+        let v = build_cached(&mut app.world, &mut cache, m.clone(), None);
+        assert_ne!(key(&cache), k1);
+        assert_eq!(v, build(&app.world, m.clone(), None));
+        // Store mode, and a message.
+        app.world.insert_resource(StoreMode(true));
+        let v = build_cached(&mut app.world, &mut cache, m.clone(), None);
+        assert_eq!(v, build(&app.world, m.clone(), None));
+        let v = build_cached(&mut app.world, &mut cache, m.clone(), Some("hi".into()));
+        assert_eq!(v.message.as_deref(), Some("hi"));
     }
 
     #[test]

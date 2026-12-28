@@ -274,6 +274,12 @@ pub struct Extra {
     /// The runner-speed kernel's time on this runner, ms (`fate-tools
     /// calibrate`).
     pub calib_ms: Option<f64>,
+    /// The garage screen opening with 20 vehicles and 500 items in store
+    /// mode, ms, the median of three (FATE-98; `cargo run --release -p
+    /// fate-client-web --example garage_open_bench`).
+    pub garage_open_ms: Option<f64>,
+    /// A frame with that garage screen open, ms (the same bench).
+    pub garage_frame_ms: Option<f64>,
 }
 
 /// Collects every metric that has both a measurement and a budget.
@@ -425,6 +431,22 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.fleet30_p99_ms,
         "sim",
         "bench_fleet30_p99_ms",
+    );
+    push(
+        "ui.garage_open_ms",
+        "garage screen open, 20 vehicles and 500 items, store mode (median of 3)",
+        "ms",
+        extra.garage_open_ms,
+        "ui",
+        "garage_open_ms",
+    );
+    push(
+        "ui.garage_frame_ms",
+        "a frame with the garage screen open, 20 vehicles and 500 items",
+        "ms",
+        extra.garage_frame_ms,
+        "ui",
+        "garage_frame_ms",
     );
     push(
         "sim.projectiles500_p99_ms",
@@ -638,6 +660,32 @@ mod tests {
         assert_eq!(get("sim.hollow24_tick_ms").value, 0.7);
         assert_eq!(get("sim.nav_tile_ms").value, 0.1);
         // 0.7 ms is more than 15 % over the 0.5 ms budget.
+        assert!(check(&r, &b, None).failed);
+    }
+
+    #[test]
+    fn the_garage_budgets_are_checked_unscaled() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        assert_eq!(b.get("ui", "garage_open_ms"), Some(200.0));
+        assert_eq!(b.get("ui", "garage_frame_ms"), Some(16.7));
+        let extra = |open, frame| Extra {
+            garage_open_ms: Some(open),
+            garage_frame_ms: Some(frame),
+            calib_ms: Some(113.6),
+            ..Default::default()
+        };
+        let r = collect(&report("bench.vehicles30", 6.0, 20.0), extra(30.0, 0.1), &b).unwrap();
+        let get = |id: &str| r.metrics.iter().find(|m| m.id == id).unwrap().clone();
+        assert_eq!(get("ui.garage_open_ms").raw, None);
+        assert_eq!(get("ui.garage_open_ms").value, 30.0);
+        assert!(!check(&r, &b, None).failed);
+        // The first build of this check: 432 ms to open, 426 ms a frame.
+        let r = collect(
+            &report("bench.vehicles30", 6.0, 20.0),
+            extra(432.0, 426.0),
+            &b,
+        )
+        .unwrap();
         assert!(check(&r, &b, None).failed);
     }
 

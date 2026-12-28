@@ -384,6 +384,52 @@ on the left, the stock art pickup on the right.*
 
 --8<-- "reference/generated/garage-rules.md"
 
+## Performance
+
+Plane asks that the garage screen opens in 200 ms or less with 20 vehicles
+and 500 items. The owner's 60 fps rule also holds while it is open. Both
+are CI budgets (`[ui]` in `perf-budgets.toml`), measured by
+`cargo run --release -p fate-client-web --example garage_open_bench`. The
+bench runs headless with 20 vehicles and 500 items in store mode and takes
+the median of three runs.
+- **Opening** is the first frame: the roster's view, its egui pass and
+  tessellation, and the focus swap that puts the first vehicle on the pad.
+  The renderer's model upload is not counted.
+- **A frame** is one with the screen open, with the sim stepping between
+  frames.
+
+| | Before | After | Budget |
+| --- | --- | --- | --- |
+| Open (ms) | 432 | 30 | 200 |
+| A frame with it open (ms) | 426 | 0.1 | 16.7 |
+
+```mermaid
+xychart-beta
+    title "Garage screen, 20 vehicles and 500 items, ms (budget: 200 open, 16.7 a frame)"
+    x-axis ["open, before", "open, after", "frame, before", "frame, after"]
+    y-axis "ms" 0 --> 450
+    bar [432, 30, 426, 0.1]
+```
+
+**Why it was slow.** The roster checks whether any inventory item is a
+vehicle frame, so the Assemble action can light up. The check,
+`roster::vehicle_for_frame`, parsed all 17 vehicle files for every item it
+asked about. With 500 items that is about 8,500 RON parses. The view was
+also rebuilt every frame, so every frame paid for it.
+
+**The fix.** There are two parts:
+- The vehicle files are parsed once into a list
+  (`roster::vehicle_defs`, a `OnceLock`). The files are compiled into the
+  binary, so the list cannot go stale.
+- The client rebuilds the view only when the garage, the inventory, store
+  mode, the screen's mode or its message changed
+  (`garage_roster::build_cached`).
+  - The garage is checked through its change tick.
+  - The inventory is checked through a fingerprint: its item count, its
+    next item id and its material grams. Scavenging marks the inventory
+    changed every tick, so its change tick would rebuild the view every
+    frame.
+
 ## Tests
 
 `cargo test -p fate-game --test garage_roster` drives every rule through

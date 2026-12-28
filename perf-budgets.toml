@@ -93,6 +93,17 @@ collider_wait_realtime_ms = 1.0
 gen_chunk_ms = 2.0
 spawn_region_s = 3.0
 
+[ui]
+# The garage screen (FATE-98 acceptance), from `cargo run --release -p
+# fate-client-web --example garage_open_bench`: opening it with 20 vehicles
+# and 500 items in store mode (the view, its egui pass and the focus swap;
+# the median of three), and a frame with it open (the owner's 60 fps rule).
+# Not scaled by the calibration. Measured at 30 ms and 0.1 ms after the
+# fix; 432 ms and 426 ms before it (each frame re-parsed every vehicle file
+# per inventory item).
+garage_open_ms = 200
+garage_frame_ms = 16.7
+
 [web]
 # Browser client, gzip -9 of the wasm-bindgen output. scripts/ci/wasm-size.sh
 # enforces this one with no tolerance, because size is not noisy. The spec's
