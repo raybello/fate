@@ -108,6 +108,11 @@ pub struct EconomyFile {
     pub scavenge_yield_per_min: Vec<(String, f32)>,
     /// Loot-source claims per minute of play.
     pub solo_item_claims_per_min: f32,
+    /// Loot-source claims per minute for sources whose key starts with a
+    /// prefix (`"enemy."`), in place of `solo_item_claims_per_min`; each
+    /// prefix is checked on its own (FATE-136).
+    #[serde(default)]
+    pub claim_rates: Vec<(String, f32)>,
     /// Mutating calls per second per account (token refill rate).
     pub rate_limit_per_s: u32,
     /// The token bucket's size: the longest burst.
@@ -500,6 +505,10 @@ pub struct Catalog {
     /// Lineages, and whether each can be chosen yet.
     #[serde(default)]
     pub lineages: BTreeMap<LineageId, bool>,
+    /// Loot source keys by id (`"enemy.hollow_drone"`), for the claim rate
+    /// each kind of source has (FATE-136, `EconomyFile::claim_rates`).
+    #[serde(default)]
+    pub sources: BTreeMap<LootSourceId, String>,
 }
 
 /// A refining recipe: materials in, a material out, at a station.
@@ -691,4 +700,20 @@ pub trait Clock: Send + Sync {
 /// The UTC day number for a time.
 pub fn utc_day(ms: u64) -> u32 {
     (ms / 86_400_000) as u32
+}
+
+/// The loot-source claims a minute `source` allows, with the index of the
+/// rate it falls under: the first `EconomyFile::claim_rates` prefix its key
+/// starts with, else `solo_item_claims_per_min` (index `u32::MAX`). A claim
+/// is checked per rate (FATE-136).
+pub fn claim_rate(rules: &MetaRules, catalog: &Catalog, source: LootSourceId) -> (u32, f32) {
+    let e = &rules.economy;
+    let key = catalog.sources.get(&source);
+    e.claim_rates
+        .iter()
+        .enumerate()
+        .find(|(_, (p, _))| key.is_some_and(|k| k.starts_with(p.as_str())))
+        .map_or((u32::MAX, e.solo_item_claims_per_min), |(k, (_, r))| {
+            (k as u32, *r)
+        })
 }

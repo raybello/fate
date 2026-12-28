@@ -143,6 +143,11 @@ struct State {
     t: Tables,
     subjects: BTreeMap<String, AccountId>,
     sessions: BTreeMap<u128, AccountId>,
+    /// Sessions made so far, for their tokens. Not the tables' id counter:
+    /// a sign-in must not move the ids rows get, or a journal replayed
+    /// after a restart (which signs in again) would give its rows other
+    /// ids than they had (FATE-136).
+    session_seq: u64,
 }
 
 impl Db for Tables {
@@ -382,6 +387,7 @@ impl MemoryStore {
                 t,
                 subjects: BTreeMap::new(),
                 sessions: BTreeMap::new(),
+                session_seq: 0,
             }),
         }
     }
@@ -519,7 +525,8 @@ impl MetaStore for MemoryStore {
                 }
             }
         };
-        let n = st.t.next_id();
+        st.session_seq += 1;
+        let n = st.session_seq;
         let mut b = self.seed.to_le_bytes().to_vec();
         b.extend_from_slice(&[2u64, acc, n].map(u64::to_le_bytes).concat());
         let token = xxh3_128(&[xxh3_64(&b).to_le_bytes(), n.to_le_bytes()].concat());

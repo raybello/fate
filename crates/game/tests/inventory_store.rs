@@ -534,3 +534,334 @@ fn mission_1_drives_the_starter_pickup_and_fits_through_the_store() {
     }
     assert_eq!(s.scan(), Vec::<String>::new());
 }
+
+fn kill(s: &mut Session, n: u16) {
+    s.app.world.init_resource::<fate_game::ai::HollowLedger>();
+    *s.app
+        .world
+        .resource_mut::<fate_game::ai::HollowLedger>()
+        .kills
+        .entry("enemy.hollow_drone".into())
+        .or_default() += n;
+}
+
+fn store_stuff(s: &mut Session) -> (usize, u64) {
+    let Reply::Inventory(inv) = s.solo.call(Call::Inventory).unwrap() else {
+        panic!()
+    };
+    (
+        inv.items.len(),
+        inv.materials.iter().map(|m| m.amount).sum(),
+    )
+}
+
+#[test]
+fn a_wave_drops_land_within_seconds_of_the_kills() {
+    let storage = Shared::default();
+    let mut s = Session::open(&storage, new_clock());
+    s.step(120);
+    // A claim has just gone out (a pickup), so the window starts now: the
+    // worst case for a wave.
+    s.pick_up("mat.rubber", 1000);
+    inventory_store::flush_claim(&mut s.app.world);
+    s.step(2);
+    let before = store_stuff(&mut s);
+    // A full spawn cap, killed at once.
+    kill(&mut s, 24);
+    let mut ticks = 0;
+    while !s
+        .app
+        .world
+        .resource::<fate_game::ai::HollowLedger>()
+        .kills
+        .is_empty()
+    {
+        s.step(1);
+        ticks += 1;
+        assert!(ticks < 40 * 60, "the kills are still waiting after 40 s");
+    }
+    s.step(2);
+    // 24 kills at 75 a minute need 19.2 s of window; the first part goes
+    // out after 2 s.
+    assert!(ticks <= 20 * 60, "{} s", ticks / 60);
+    let after = store_stuff(&mut s);
+    assert!(
+        after != before,
+        "the store rolled drops: {before:?} -> {after:?}"
+    );
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
+
+#[test]
+fn an_impossible_kill_count_is_refused() {
+    let storage = Shared::default();
+    let mut s = Session::open(&storage, new_clock());
+    s.step(60 * 60);
+    let claim = |n: u16, start: u64, end: u64| fate_meta::SoloRewardClaim {
+        request_id: request_id(8, 0, end as u32, u32::from(n)),
+        start_tick: start,
+        end_tick: end,
+        vehicle_class: fate_meta::VehicleClass::of("vehicle.pickup_4x4_art"),
+        materials: vec![],
+        items: vec![fate_meta::ItemClaim {
+            source: fate_meta::LootSourceId::of("enemy.hollow_drone"),
+            count: n,
+        }],
+    };
+    // A minute allows 75 kills (60 a minute with the 1.25 margin)...
+    assert!(
+        s.solo
+            .call(Call::ClaimSoloRewards {
+                claim: claim(75, 0, 3600)
+            })
+            .is_ok()
+    );
+    s.step(60 * 60);
+    // ...and not 200.
+    assert_eq!(
+        s.solo
+            .call(Call::ClaimSoloRewards {
+                claim: claim(200, 3600, 7200)
+            })
+            .unwrap_err(),
+        MetaError::Implausible
+    );
+}
+
+#[test]
+fn the_enemy_claim_rate_follows_the_spawn_cap() {
+    let (rules, _, _) = meta_bridge::solo_parts();
+    let rate = rules
+        .economy
+        .claim_rates
+        .iter()
+        .find(|r| r.0 == "enemy.")
+        .map(|r| r.1)
+        .expect("an enemy rate");
+    let cap = fate_game::ai::hollow().spawn.max_active as f32;
+    // A full cap cleared in 24 s (data/economy.ron).
+    assert_eq!(rate, cap * 60.0 / 24.0);
+}
+
+#[test]
+fn a_wave_drops_land_at_once_when_no_claim_went_out_recently() {
+    let storage = Shared::default();
+    let mut s = Session::open(&storage, new_clock());
+    // 25 s since the last claim allow 31 kills.
+    s.step(25 * 60);
+    let before = store_stuff(&mut s);
+    kill(&mut s, 24);
+    s.step(3);
+    assert!(
+        s.app
+            .world
+            .resource::<fate_game::ai::HollowLedger>()
+            .kills
+            .is_empty()
+    );
+    assert_ne!(store_stuff(&mut s), before);
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
+
+/// Plays a scripted mission in store mode to completion: the scenario's
+/// inputs each tick, the drain and refresh between ticks. Returns the tick
+/// it completed on.
+fn autoplay_in_store_mode(
+    s: &mut Session,
+    scenario: &mut dyn fate_game::scenarios::Scenario,
+    limit: u32,
+) -> u32 {
+    inventory_store::bind_player_vehicle(&mut s.app.world);
+    for t in 0..limit {
+        let inputs = scenario.inputs(Tick(t));
+        s.app
+            .world
+            .insert_resource(fate_core::CurrentInputs(inputs));
+        s.step(1);
+        let r = s.app.world.resource::<fate_game::mission::MissionRun>();
+        if r.complete && r.cutscene.is_none() {
+            return t;
+        }
+    }
+    let r = s.app.world.resource::<fate_game::mission::MissionRun>();
+    panic!(
+        "not complete in {limit} ticks: beat {} objective {}, notices {:?}",
+        r.beat,
+        r.objective,
+        s.app.world.resource::<StoreCalls>().notices
+    );
+}
+
+/// After a scripted session: a clean dupe scan, the world's inventory and
+/// garage are the store's, and all of it is there after reopening.
+fn the_store_holds_the_session(storage: &Shared, s: Session) {
+    assert_eq!(s.scan(), Vec::<String>::new());
+    let clock = s.clock.clone();
+    let mut s = s;
+    inventory_store::flush_claim(&mut s.app.world);
+    s.step(2);
+    let world_inv = s.app.world.resource::<Inventory>().clone();
+    let world_garage = s.app.world.resource::<fate_game::garage::Garage>().clone();
+    drop(s);
+    let s2 = Session::open(storage, clock);
+    let inv = s2.app.world.resource::<Inventory>();
+    assert_eq!(inv.materials, world_inv.materials);
+    let ids = |i: &Inventory| {
+        let mut v: Vec<u64> = i
+            .items
+            .iter()
+            .filter(|i| i.flags & fate_game::items::item_flags::CARGO == 0)
+            .map(|i| i.instance_id)
+            .collect();
+        v.sort();
+        v
+    };
+    if ids(inv) != ids(&world_inv) {
+        let show = |i: &Inventory| {
+            i.items
+                .iter()
+                .map(|i| (i.instance_id, i.archetype.clone(), i.flags))
+                .collect::<Vec<_>>()
+        };
+        eprintln!("world {:?}\nstore {:?}", show(&world_inv), show(inv));
+    }
+    assert_eq!(ids(inv), ids(&world_inv));
+    let g = s2.app.world.resource::<fate_game::garage::Garage>();
+    let vehicles = |g: &fate_game::garage::Garage| {
+        g.vehicles
+            .iter()
+            .map(|v| {
+                (
+                    v.id,
+                    v.state,
+                    v.loadout
+                        .fitted
+                        .values()
+                        .map(|i| i.instance_id)
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(vehicles(g), vehicles(&world_garage));
+    assert_eq!(s2.scan(), Vec::<String>::new());
+}
+
+/// Plays `scenario` in store mode on `storage` and checks the store holds
+/// the session afterwards.
+fn scripted(storage: &Shared, clock: Arc<ManualClock>, id: &str, limit: u32) -> u32 {
+    let mut scenario = fate_game::scenarios::make(id).expect("registered");
+    let mut app = App::new();
+    scenario.build(&mut app, 1);
+    let mut s = Session::open_in(storage, clock, app);
+    let t = autoplay_in_store_mode(&mut s, scenario.as_mut(), limit);
+    assert_eq!(
+        s.app.world.resource::<StoreCalls>().notices,
+        Vec::<String>::new()
+    );
+    let Reply::Garage(g) = s.solo.call(Call::Garage).unwrap() else {
+        panic!()
+    };
+    assert_eq!(g.iter().filter(|v| !v.loaner).count(), 1, "one pickup");
+    the_store_holds_the_session(storage, s);
+    t
+}
+
+/// FATE-136 acceptance: a scripted Mission 1 and Mission 2 session in store
+/// mode passes the dupe scan, and its inventory and garage are the store's
+/// after every restart. Mission 2 runs on a fresh profile (see below).
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only: about 32,000 ticks")]
+fn missions_1_and_2_scripted_in_store_mode_pass_the_dupe_scan() {
+    let storage = Shared::default();
+    let clock = new_clock();
+    let t1 = scripted(
+        &storage,
+        clock.clone(),
+        "test.m1.autoplay",
+        fate_game::scenarios::AUTOPLAY_TICKS,
+    );
+    eprintln!("Mission 1 complete in store mode at tick {t1}");
+    // Mission 2 on a fresh profile: its data starts the pickup on street
+    // tyres, and its autopilot is tuned for them, while Mission 1 leaves
+    // all-terrain ones fitted (Tiny: until Mission 2 starts from what
+    // Mission 1 leaves, FATE-52).
+    let t2 = scripted(&Shared::default(), clock, "test.m2.autoplay", 21_000);
+    eprintln!("Mission 2 complete in store mode at tick {t2}");
+}
+
+#[test]
+fn dismantle_goes_through_the_store() {
+    let storage = Shared::default();
+    let mut s = Session::open(&storage, new_clock());
+    s.step(120);
+    s.pick_up("mat.rubber", 6000);
+    s.pick_up("mat.polymer", 500);
+    let r = craft::recipe("recipe.tire.all_terrain.common").expect("recipe");
+    craft::start_craft_in(&mut s.app.world, r, Station::Workbench).expect("craft");
+    s.step(r.ticks() + 2);
+    let tyre = s.app.world.resource::<CraftQueue>().delivered[0];
+    let before = s.grams("mat.rubber");
+    let local = inventory_store::local(&s.app.world);
+    let receipt = s.app.world.resource_scope(
+        |w, mut g: bevy_ecs::world::Mut<fate_game::garage::Garage>| {
+            let mut inv = w.resource_mut::<Inventory>();
+            fate_game::garage::store::StoreGarage {
+                garage: &mut g,
+                inventory: &mut inv,
+                cx: fate_game::garage::roster::Context {
+                    rules: fate_game::garage::GarageRules::builtin(),
+                    lib: fate_game::garage::library(),
+                    tier: 0,
+                },
+                store: &mut s.solo,
+                keys: fate_game::garage::store::Keys::solo(),
+                local,
+            }
+            .dismantle(tyre)
+        },
+    );
+    let receipt = receipt.expect("dismantle");
+    assert!(!receipt.materials.is_empty());
+    assert_eq!(receipt.pattern.dismantle_count, 1);
+    assert!(s.grams("mat.rubber") > before, "materials came back");
+    assert!(
+        !s.app
+            .world
+            .resource::<Inventory>()
+            .items
+            .iter()
+            .any(|i| i.instance_id == tyre)
+    );
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
+
+/// FATE-140 in store mode: the store's systems (the bridge, the claims)
+/// share data with no unordered system. The scenario-wide ambiguity test
+/// never installs them, because headless scenes have no store.
+#[test]
+fn the_store_systems_have_no_ambiguous_order() {
+    for id in ["m1.first_host", "test.m2.autoplay"] {
+        let mut app = App::new();
+        fate_game::scenarios::make(id)
+            .expect("registered")
+            .build(&mut app, 1);
+        meta_bridge::install(&mut app);
+        inventory_store::install(&mut app);
+        app.fixed.initialize(&mut app.world).unwrap();
+        let names: std::collections::HashMap<_, String> = app
+            .fixed
+            .systems()
+            .unwrap()
+            .map(|(k, sys)| (k, format!("{}", sys.name())))
+            .collect();
+        let found: Vec<String> = app
+            .fixed
+            .graph()
+            .conflicting_systems()
+            .iter()
+            .map(|(a, b, _)| format!("{id}: {} and {}", names[a], names[b]))
+            .collect();
+        assert!(found.is_empty(), "{found:#?}");
+    }
+}

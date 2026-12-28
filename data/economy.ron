@@ -36,7 +36,15 @@
         ("mat.cloth", 96.0), ("mat.copper_wire", 72.0), ("mat.glass", 72.0),
         ("mat.polymer", 72.0), ("mat.rubber", 192.0), ("mat.scrap_steel", 432.0),
     ],
-    // Loot-source claims (enemy kills, solo jobs) per minute of play.
+    // Enemy kills (FATE-136), per minute, for sources named enemy.*: a full
+    // spawn cap (data/enemies/hollow.ron spawn.max_active, 24) cleared in
+    // 24 s, so 24 x 60 / 24 = 60, which with the 1.25 margin allows 75: a
+    // whole wave can be claimed 19.2 s after its first kill. More kills than
+    // the cap allows are refused. Nests refill only after nest_respawn_s
+    // (1200 s), so they add nothing in a minute. A fate-game test ties this to
+    // max_active.
+    claim_rates: [("enemy.", 60.0)],
+    // Loot-source claims (other solo jobs) per minute of play.
     solo_item_claims_per_min: 6.0,
     // At most this many mutating calls per second per account, with bursts
     // of up to `rate_limit_burst` (a token bucket).

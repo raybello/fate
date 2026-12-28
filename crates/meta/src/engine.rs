@@ -1213,6 +1213,11 @@ impl Engine {
         }
     }
 
+    /// [`crate::rules::claim_rate`] for this engine's rules and catalog.
+    pub fn claim_rate(&self, source: LootSourceId) -> (u32, f32) {
+        crate::rules::claim_rate(self.rules(), &self.catalog, source)
+    }
+
     fn check_claim(&self, db: &dyn Db, acc: AccountId, c: &SoloRewardClaim, now: u64) -> R<()> {
         let rules = self.rules();
         if c.end_tick <= c.start_tick {
@@ -1260,9 +1265,17 @@ impl Engine {
                 return Err(MetaError::Implausible);
             }
         }
-        let kills: u64 = c.items.iter().map(|i| i.count as u64).sum();
-        if kills as f64 > t / 60.0 * rules.economy.solo_item_claims_per_min as f64 * margin {
-            return Err(MetaError::Implausible);
+        // Each kind of source on its own rate (enemy kills, salvage, the
+        // rest).
+        let mut per_rate: BTreeMap<u32, (f32, u64)> = BTreeMap::new();
+        for i in &c.items {
+            let (k, rate) = self.claim_rate(i.source);
+            per_rate.entry(k).or_insert((rate, 0)).1 += i.count as u64;
+        }
+        for (rate, n) in per_rate.values() {
+            if *n as f64 > t / 60.0 * *rate as f64 * margin {
+                return Err(MetaError::Implausible);
+            }
         }
         Ok(())
     }

@@ -630,6 +630,70 @@ sequenceDiagram
 | `a_mission_reward_rides_the_claims_and_replays` | `claim_items` waits for a window long enough for an item claim (8 s for one), sends the pending grams with it, and resending the same claim replays it, with no second grant |
 | `the_scavenge_yields_cover_every_salvage_table` | `scavenge_yield_per_min` is at least what any salvage table can give in a minute |
 
+## Drops rolled by the store (FATE-136)
+
+??? warning "Differences from Plane (FATE-136 part 4a), and what is next"
+    - **Drone drops are rolled by the store.** A kill is counted in
+      `HollowLedger` and claimed as `enemy.hollow_drone`. The store rolls
+      it with `data/loot/hollow_drone.ron`, and the drop shows only after
+      its reply.
+    - **Enemy kills have their own claim rate** (`claim_rates` in
+      `data/economy.ron`), derived from the spawn cap. The other solo
+      sources keep `solo_item_claims_per_min`.
+    - **Salvage is still rolled by the game.** Part 4b moves it to store
+      tables, retires the Phase 1 salvage tables, and adds a salvage rate.
+    - **Repair of parts with no recipe** (the FATE-31 bill) comes in a
+      follow-up, on top of the vehicle worker's `fate_meta::craft::repair_bill`.
+    - **`StoreGarage::dismantle`** sends the store's `dismantle` (materials
+      back, pattern progress). There is no screen for it yet.
+
+**Kills.** In store mode, `inventory_store::claim_kills` drains the kills
+into `claim_items`. It sends as many as the window since the last claim
+allows, and the rest wait in the ledger. A batch it cannot send whole sends
+one part after 2 s, then the rest in one claim once the window covers it.
+Small claims sent one after another would each restart the window and lose
+the rounding. The store checks each rate on its own: claimed sources are
+grouped by the first `claim_rates` prefix their key starts with, through
+`fate_meta::rules::claim_rate` and the catalog's new `sources` map.
+
+**The enemy rate.** It comes from the spawn rules (`data/enemies/hollow.ron`):
+at most $N = 24$ drones are active, and a full cap cleared in $T_c = 24$ s
+is the fastest plausible clear, so
+
+$$
+r_\text{enemy} = \frac{60\,N}{T_c} = \frac{60 \times 24}{24} = 60 \text{ a minute},
+\qquad r_\text{enemy} \times 1.25 = 75 \text{ allowed}.
+$$
+
+*Worked example.* Right after another claim, a wave of 24 needs
+$24 / 75$ min $= 19.2$ s of window: 2 kills go out after 2 s, and 22 at
+19.6 s. With no claim in the last 25 s, the window already allows
+$25 / 60 \times 75 = 31$, so all 24 are claimed at once. 200 kills in a
+minute are refused. Nests refill only after `nest_respawn_s` (1,200 s), so
+they add nothing within a minute.
+
+**Claims follow the class the grams were earned in.** The yield table is
+per class (an excavator digs dirt; a pickup does not), so `PendingClaim`
+records the class the pending grams were earned in, and a change of class
+claims them first. Before this, dirt dug in the excavator and claimed after
+the player had gone back to the pickup was refused for good.
+
+**Replays keep their ids.** A sign-in no longer takes an id from the
+tables' counter: sessions count their own tokens. The journal replay signs
+in for every entry, so before this, rows created after a restart got other
+ids than they had. Equips in the journal then named the wrong items. The
+scripted session below found it.
+
+| Test (`crates/game/tests/inventory_store.rs`) | Checks |
+| --- | --- |
+| `missions_1_and_2_scripted_in_store_mode_pass_the_dupe_scan` | The acceptance test. `test.m1.autoplay` then `test.m2.autoplay` play to completion in store mode, each followed by a restart. After each: a clean dupe scan, no store refusals, one pickup, and the world's inventory and garage are the store's after reopening. Mission 2 runs on a fresh profile: its data starts the pickup on street tyres and its autopilot is tuned for them, while Mission 1 leaves all-terrain ones fitted. The store rebuilds the mission's pickup onto those, and on them the autopilot does not finish the pump hold. Mission 2 will start from what Mission 1 leaves in FATE-52 |
+| `a_wave_drops_land_within_seconds_of_the_kills` | right after a claim, 24 kills are all claimed within 20 s, the store rolled drops, and the scan is clean |
+| `a_wave_drops_land_at_once_when_no_claim_went_out_recently` | 25 s after the last claim, 24 kills are claimed within three ticks |
+| `an_impossible_kill_count_is_refused` | 75 kills in a minute are accepted; 200 are refused (`Implausible`) |
+| `the_enemy_claim_rate_follows_the_spawn_cap` | the `enemy.` rate equals 24 × 60 / 24 from `hollow.ron`'s `max_active` |
+| `dismantle_goes_through_the_store` | a crafted tyre is dismantled: materials come back, the pattern counts one, and the scan is clean |
+| `a_replay_gives_rows_the_ids_they_had` (`crates/meta-memory/tests/persist.rs`) | three restarts with journalled calls give the same snapshot each time |
+
 ## Adding an adapter
 
 1. Make a crate `crates/meta-<backend>` that depends on `fate-meta` only,

@@ -50,6 +50,14 @@ pub struct PendingClaim {
     pub grams: BTreeMap<String, u32>,
     /// The sim tick the first of them was credited on.
     pub since_tick: Option<u32>,
+    /// The tick the oldest unclaimed kill waits from (`claim_kills`).
+    pub kills_since: Option<u32>,
+    /// This batch of kills already sent its one early, partial claim.
+    pub kills_partial: bool,
+    /// The vehicle class the pending grams were earned in (the yield table
+    /// is per class: an excavator digs dirt, a pickup does not). A change of
+    /// class claims what is pending first.
+    pub class: Option<VehicleClass>,
 }
 
 impl PendingClaim {
@@ -125,6 +133,8 @@ pub struct InFlightClaim {
     pub start: u64,
     /// The window's end.
     pub end: u64,
+    /// The class it was checked against.
+    pub class: Option<VehicleClass>,
 }
 
 /// Whether the inventory goes through the store: the store mode is on and
@@ -191,7 +201,7 @@ fn flush_with(
         return None;
     }
     let grams: Vec<(String, u32)> = pending.grams.iter().map(|(k, g)| (k.clone(), *g)).collect();
-    let class = claim_class(world);
+    let class = pending.class.unwrap_or_else(|| claim_class(world));
     let materials = grams.iter().map(|(k, g)| (MaterialId::of(k), *g)).collect();
     let mut sent = None;
     let id = world
@@ -211,7 +221,12 @@ fn flush_with(
             sent = Some(claim.clone());
             Call::ClaimSoloRewards { claim }
         });
-    *world.resource_mut::<PendingClaim>() = PendingClaim::default();
+    {
+        let mut p = world.resource_mut::<PendingClaim>();
+        p.grams.clear();
+        p.since_tick = None;
+        p.class = None;
+    }
     world.insert_resource(ClaimClock {
         last_end: end,
         ..clock
@@ -225,6 +240,7 @@ fn flush_with(
                 grams,
                 start: clock.last_end,
                 end,
+                class: Some(class),
             },
         );
     sent.map(|c| (id, c))
@@ -245,6 +261,21 @@ pub fn claim_items(
     if !active(world) || items.is_empty() {
         return None;
     }
+    let mut per_rate: BTreeMap<u32, (u32, u32)> = BTreeMap::new();
+    for &(source, n) in items {
+        let (k, room) = allowance(world, source);
+        per_rate.entry(k).or_insert((room, 0)).1 += u32::from(n);
+    }
+    if per_rate.values().any(|(room, n)| n > room) {
+        return None;
+    }
+    flush_with(world, items)
+}
+
+/// How many claims of `source` the window since the last claim allows now,
+/// with the index of the rate it falls under (`fate_meta::rules::claim_rate`:
+/// sources on one rate share the allowance).
+pub fn allowance(world: &World, source: fate_meta::LootSourceId) -> (u32, u32) {
     let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
     let clock = world
         .get_resource::<ClaimClock>()
@@ -252,23 +283,112 @@ pub fn claim_items(
         .unwrap_or_default();
     let window_s = (clock.base + u64::from(tick)).saturating_sub(clock.last_end) as f64
         / f64::from(fate_core::TICK_HZ);
-    let (rules, _, _) = crate::meta_bridge::solo_parts();
-    let per_min = f64::from(rules.economy.solo_item_claims_per_min)
-        * f64::from(rules.economy.plausibility_margin);
-    let count: f64 = items.iter().map(|i| f64::from(i.1)).sum();
-    if count > window_s / 60.0 * per_min {
-        return None;
+    let (rules, catalog, _) = crate::meta_bridge::solo_parts();
+    let (k, rate) = fate_meta::rules::claim_rate(&rules, &catalog, source);
+    let room = window_s / 60.0 * f64::from(rate) * f64::from(rules.economy.plausibility_margin);
+    (k, room.floor().max(0.0) as u32)
+}
+
+/// Ticks a kill waits for the window to cover the whole batch before one
+/// partial claim goes out (2 s): a wave's drops land together when they
+/// can, the first of them within seconds when they cannot, and the rest
+/// once the window covers them.
+pub const KILL_BATCH_TICKS: u32 = 2 * fate_core::TICK_HZ;
+
+/// Claims the kills in the [`crate::ai::HollowLedger`] (store mode): the
+/// store rolls their drops (`enemy.*` sources), which arrive with the
+/// refresh after its answer. As many as the window allows go at once;
+/// the rest wait in the ledger.
+fn claim_kills(world: &mut World) {
+    if !active(world) {
+        return;
     }
-    flush_with(world, items)
+    let Some(ledger) = world.get_resource::<crate::ai::HollowLedger>() else {
+        return;
+    };
+    let kills: Vec<(String, u16)> = ledger
+        .kills
+        .iter()
+        .filter(|k| *k.1 > 0)
+        .map(|(k, n)| (k.clone(), *n))
+        .collect();
+    let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
+    if kills.is_empty() {
+        let mut p = world.resource_mut::<PendingClaim>();
+        p.kills_since = None;
+        p.kills_partial = false;
+        return;
+    }
+    let first = *world
+        .resource_mut::<PendingClaim>()
+        .kills_since
+        .get_or_insert(tick);
+    // The allowance each rate has left, shared by its sources.
+    let mut room: BTreeMap<u32, u32> = BTreeMap::new();
+    let mut take: Vec<(fate_meta::LootSourceId, u16)> = vec![];
+    let mut took: Vec<(String, u16)> = vec![];
+    let mut all = true;
+    for (key, n) in &kills {
+        let source = fate_meta::LootSourceId::of(key);
+        let (k, r) = allowance(world, source);
+        let left = room.entry(k).or_insert(r);
+        let m = (*left).min(u32::from(*n)) as u16;
+        *left -= u32::from(m);
+        all &= m == *n;
+        if m > 0 {
+            take.push((source, m));
+            took.push((key.clone(), m));
+        }
+    }
+    // One early part after KILL_BATCH_TICKS, then the rest at once when
+    // the window covers it: claiming small parts again and again would
+    // restart the window each time and lose the rounding.
+    let partial = !world.resource::<PendingClaim>().kills_partial
+        && tick.saturating_sub(first) >= KILL_BATCH_TICKS;
+    if take.is_empty() || !(all || partial) {
+        return;
+    }
+    if claim_items(world, &take).is_some() {
+        let mut ledger = world.resource_mut::<crate::ai::HollowLedger>();
+        for (key, m) in &took {
+            if let Some(n) = ledger.kills.get_mut(key) {
+                *n -= (*m).min(*n);
+            }
+        }
+        ledger.kills.retain(|_, n| *n > 0);
+        let left = !ledger.kills.is_empty();
+        let mut p = world.resource_mut::<PendingClaim>();
+        p.kills_partial = left;
+        if !left {
+            p.kills_since = None;
+        }
+    }
 }
 
 /// Claims what is pending every [`CLAIM_EVERY_TICKS`].
 fn claim_every(world: &mut World) {
     let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
-    let due = world
-        .get_resource::<PendingClaim>()
-        .and_then(|p| p.since_tick)
+    let Some(p) = world.get_resource::<PendingClaim>() else {
+        return;
+    };
+    let due = p
+        .since_tick
         .is_some_and(|s| tick.saturating_sub(s) >= CLAIM_EVERY_TICKS);
+    let (pending, was) = (!p.grams.is_empty(), p.class);
+    if !active(world) || !pending {
+        return;
+    }
+    // Grams are claimed in the class they were earned in: leaving the
+    // excavator claims its dirt first.
+    let now = claim_class(world);
+    match was {
+        None => world.resource_mut::<PendingClaim>().class = Some(now),
+        Some(c) if c != now => {
+            flush_claim(world);
+            return;
+        }
+        Some(_) => {}
+    }
     if due {
         flush_claim(world);
     }
@@ -310,6 +430,7 @@ fn store_replies(
                     for (m, g) in &claim.grams {
                         pending.add(m, *g, now);
                     }
+                    pending.class = pending.class.or(claim.class);
                     if clock.last_end == claim.end {
                         clock.last_end = claim.start;
                     }
@@ -328,12 +449,20 @@ fn store_replies(
             }
             continue;
         }
-        let Some(q) = queue.as_mut() else { continue };
-        let Some(k) = q
-            .jobs
-            .iter()
-            .position(|j| j.store.as_ref().is_some_and(|s| s.request == r.id))
-        else {
+        let job = queue.as_mut().and_then(|q| {
+            q.jobs
+                .iter()
+                .position(|j| j.store.as_ref().is_some_and(|s| s.request == r.id))
+        });
+        let (Some(q), Some(k)) = (queue.as_mut(), job) else {
+            // Another call (an equip, a wreck): a refusal is a notice, and
+            // the refresh shows the store's state either way.
+            calls.refresh = true;
+            if let Err(e) = &r.result {
+                calls
+                    .notices
+                    .push(format!("the store refused a change: {e}"));
+            }
             continue;
         };
         calls.refresh = true;
@@ -373,12 +502,14 @@ pub fn install(app: &mut App) {
     app.world
         .init_resource::<bevy_ecs::message::Messages<MetaReply>>();
     app.fixed.add_systems(
-        (store_replies, claim_every)
+        (store_replies, claim_kills, claim_every)
             .chain()
             .in_set(fate_core::FixedUpdate)
-            // Both write what scavenging and crafting wrote this tick.
-            .after(crate::scavenge::ScavengePost)
-            .after(crate::craft::deliver),
+            // After scavenging, crafting and the Hollow wrote this tick's
+            // credits, deliveries and kills (FATE-140 stages); before the
+            // mission reads the inventory.
+            .in_set(crate::physics::PostStep::Mission)
+            .before(crate::mission::mission_post),
     );
 }
 
