@@ -78,7 +78,7 @@ fn run() -> f64 {
             let mut pr = app.world.resource_mut::<Projectiles>();
             while pr.0.len() < ROUNDS {
                 let a = rng.unit() * std::f32::consts::TAU;
-                let from = Vec3::new(120.0 * a.cos(), 1.2, 120.0 * a.sin());
+                let from = Vec3::new(120.0 * libm::cosf(a), 1.2, 120.0 * libm::sinf(a));
                 let t = targets[(rng.unit() * targets.len() as f32) as usize % targets.len()];
                 let jitter = Vec3::new(rng.unit() - 0.5, rng.unit() - 0.5, rng.unit() - 0.5) * 4.0;
                 pr.0.push(Projectile {

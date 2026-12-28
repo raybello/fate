@@ -613,7 +613,7 @@ impl RapierWorld {
             // One substep's impulse, or the sum over the joint's window.
             let load = match slot.break_window {
                 Some(tau) => {
-                    slot.break_sum = slot.break_sum * (-h_step / tau.max(1e-4)).exp() + lin;
+                    slot.break_sum = slot.break_sum * libm::expf(-h_step / tau.max(1e-4)) + lin;
                     slot.break_sum
                 }
                 None => lin,

@@ -44,7 +44,7 @@ fn turn_metrics(p: &PickupProbe) -> (f32, f32, f32) {
     let mut slip = [0.0_f32; 2];
     for t in w.clone() {
         for (k, s) in slip.iter_mut().enumerate() {
-            *s += p.wheels[t][k].tan_alpha.atan().abs().to_degrees() / n;
+            *s += libm::atanf(p.wheels[t][k].tan_alpha).abs().to_degrees() / n;
         }
     }
     // Kåsa circle fit: x² + z² + a x + b z + c = 0.
@@ -311,7 +311,7 @@ fn steady_cornering() {
     let limit = (120..p.pos.len())
         .find(|&t| {
             peak = peak.max(ay_at(t));
-            (2..4).any(|i| p.wheels[t][i].tan_alpha.atan().abs() > 6f32.to_radians())
+            (2..4).any(|i| libm::atanf(p.wheels[t][i].tan_alpha).abs() > 6f32.to_radians())
                 || (peak > 0.3 && ay_at(t) < 0.95 * peak)
         })
         .unwrap_or(p.pos.len());
@@ -325,7 +325,7 @@ fn steady_cornering() {
         let roll = p.roll[t].abs().to_degrees();
         let w = &p.wheels[t];
         // Understeer: mean front slip angle minus mean rear, deg.
-        let alpha = |i: usize| w[i].tan_alpha.atan().abs().to_degrees();
+        let alpha = |i: usize| libm::atanf(w[i].tan_alpha).abs().to_degrees();
         let us = 0.5 * (alpha(0) + alpha(1)) - 0.5 * (alpha(2) + alpha(3));
         // Turning right: the left wheels are outside.
         let dfz = 0.5 * ((w[0].fz + w[2].fz) - (w[1].fz + w[3].fz));

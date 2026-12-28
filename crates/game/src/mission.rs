@@ -514,7 +514,7 @@ fn hold_step(world: &mut World, run: &mut MissionRun, id: &str) -> bool {
     if !world.contains_resource::<WaveHook>() {
         let hook: Box<dyn crate::waves::WaveSpawner> =
             if world.contains_resource::<crate::ai::HollowFile>() {
-                Box::new(HollowSpawner)
+                Box::new(HollowSpawner::default())
             } else {
                 Box::new(NoSpawner)
             };

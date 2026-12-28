@@ -115,7 +115,7 @@ fn lock_in_a_turn(handbrake: bool) -> (f32, f32, f32) {
     use fate_sim::PhysicsWorld;
     let yaw = |q: Quat| {
         let f = q * Vec3::NEG_Z;
-        f.x.atan2(-f.z).to_degrees()
+        libm::atan2f(f.x, -f.z).to_degrees()
     };
     let wrap = |mut d: f32| {
         while d > 180.0 {
@@ -159,7 +159,7 @@ fn lock_in_a_turn(handbrake: bool) -> (f32, f32, f32) {
         let st = state(&app);
         let v = st.lin_vel;
         if v.length() > 3.0 {
-            let travel = v.x.atan2(-v.z).to_degrees();
+            let travel = libm::atan2f(v.x, -v.z).to_degrees();
             slip = slip.max(wrap(yaw(st.rot) - travel).abs());
         }
         if v.length() > 5.0 {

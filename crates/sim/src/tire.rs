@@ -465,14 +465,14 @@ mod tests {
     fn a_locked_tyre_keeps_only_the_sliding_side_force() {
         let d = def();
         for a_deg in [2.0f32, 5.0, 10.0, 20.0] {
-            let ta = a_deg.to_radians().tan();
+            let ta = libm::tanf(a_deg.to_radians());
             let v = 14.0;
             let slide = v * (1.0 + ta * ta).sqrt();
             let (fx, fy, m) = brush_force(&d, &ASPHALT, -1.0, ta, 4000.0, slide);
             let f = (fx * fx + fy * fy).sqrt();
             assert!((f - m * 4000.0).abs() < 1.0, "α {a_deg}: |F| {f}");
             let side = fy.abs() / f;
-            let want = a_deg.to_radians().sin();
+            let want = libm::sinf(a_deg.to_radians());
             assert!(
                 (side - want).abs() < 0.01,
                 "α {a_deg}: side share {side}, want {want}"

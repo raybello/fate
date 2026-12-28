@@ -101,12 +101,12 @@ impl MeshData {
             let (st, ct) = match j {
                 0 => (0.0, 1.0),
                 _ if j == rings => (0.0, -1.0),
-                _ => theta.sin_cos(),
+                _ => (libm::sinf(theta), libm::cosf(theta)),
             };
             for i in 0..=seg {
                 let u = i as f32 / seg as f32;
                 let phi = u * std::f32::consts::TAU;
-                let n = Vec3::new(st * phi.cos(), ct, -st * phi.sin());
+                let n = Vec3::new(st * libm::cosf(phi), ct, -st * libm::sinf(phi));
                 m.push(n * r, n, [u, v]);
             }
         }
@@ -128,7 +128,7 @@ impl MeshData {
         let mut m = Self::default();
         let dir = |i: u32| {
             let a = i as f32 / seg as f32 * std::f32::consts::TAU;
-            Vec3::new(a.cos(), 0.0, -a.sin())
+            Vec3::new(libm::cosf(a), 0.0, -libm::sinf(a))
         };
         // Side.
         for i in 0..=seg {

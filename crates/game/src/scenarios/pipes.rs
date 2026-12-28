@@ -202,11 +202,11 @@ impl Scenario for PipeTest {
                 // A 4 m kicker rising about 0.9 m, its top edge 0.9 m up.
                 let pitch = 0.23_f32;
                 let half = Vec3::new(3.0, 0.15, 2.0);
-                let mid_z = PIPE_RAMP_Z - half.z * pitch.cos();
+                let mid_z = PIPE_RAMP_Z - half.z * libm::cosf(pitch);
                 fixed_box(
                     app,
                     half,
-                    Vec3::new(0.0, PIPE_GROUND + half.z * pitch.sin() - half.y, mid_z),
+                    Vec3::new(0.0, PIPE_GROUND + half.z * libm::sinf(pitch) - half.y, mid_z),
                     Quat::from_rotation_x(pitch),
                     Surface::Asphalt,
                 );
