@@ -3,8 +3,8 @@
   "gif_fps": 20,
   "gif_frames": 79,
   "gpu_method": "throughput",
-  "gpu_ms_median": 0.35,
-  "gpu_ms_p95": 0.446,
+  "gpu_ms_median": 0.439,
+  "gpu_ms_p95": 0.517,
   "id": "energy-vortex",
-  "source_hash": "fc5b66f5db603943"
+  "source_hash": "a6dfada1ba9fa6a1"
 }

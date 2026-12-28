@@ -281,6 +281,14 @@ pub fn render(root: &Path, presets: &[VfxPreset]) -> GeneratedFile {
         }
         out.push('\n');
     }
+    // Every game effect in one place (FATE-51): which of the effects above
+    // each game event starts, from `data/vfx_events.ron`.
+    out.push_str(
+        "## Game events\n\nWhat the client shows for each `VfxEvent` the game sends: the effects above that \
+         it starts, and their size. An event with no effect of its own (a combination, such as the EMP \
+         burst's shockwave and energy burst) is documented here, with its effects' GIFs above.\n\n\
+         --8<-- \"reference/generated/vfx-events.md\"\n",
+    );
     GeneratedFile {
         path: "docs/reference/vfx.md".into(),
         contents: out,

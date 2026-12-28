@@ -28,6 +28,7 @@
     features: [
         "FATE-36 possession charge",
         "FATE-77 Drift gravity well",
+        "FATE-51 the Magnetic dash (Dash) and the Storm Host aura (StormHostAura)",
     ],
     gpu_budget_ms: 0.5,
 )

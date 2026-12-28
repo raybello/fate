@@ -3,8 +3,8 @@
   "gif_fps": 20,
   "gif_frames": 56,
   "gpu_method": "throughput",
-  "gpu_ms_median": 0.269,
-  "gpu_ms_p95": 0.508,
+  "gpu_ms_median": 0.092,
+  "gpu_ms_p95": 0.23,
   "id": "energy-burst",
-  "source_hash": "f4582ab897a868e6"
+  "source_hash": "d3d0691fa5513b00"
 }

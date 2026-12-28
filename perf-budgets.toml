@@ -49,6 +49,13 @@ bench_fleet30_p99_ms = 8.0
 # (one terrain chunk). Not scaled by the calibration.
 hollow24_tick_ms = 0.5
 nav_tile_ms = 2.0
+# The alien's ability systems (07a §12, FATE-51): p99 time per tick of the
+# casting, EMP, dash, Storm Host strikes and meters for 30 players among 24
+# drones, timed alone, from
+# `cargo run --release -p fate-game --example ability_bench` (median of five
+# runs). A `_p99_ms` budget, so it is scaled by the calibration like the
+# other step times.
+abilities30_p99_ms = 0.1
 # Projectiles (spec 07a §10, FATE-49): the projectile step alone with 500
 # rounds in flight over 20 parked pickups, p99 over 600 ticks, the median of
 # five runs of `cargo run --release -p fate-game --example projectile_bench`,

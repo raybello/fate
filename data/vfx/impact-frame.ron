@@ -28,6 +28,7 @@
     features: [
         "FATE-31 heavy crash hit-stop",
         "FATE-49 heavy weapon hits",
+        "FATE-51 each Storm Host strike (StormStrike), with energy-burst",
     ],
     gpu_budget_ms: 0.5,
 )

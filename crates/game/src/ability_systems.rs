@@ -167,7 +167,7 @@ fn pressed(now: u32, prev: u32, bit: u32) -> bool {
 /// Casts on presses, applies the dash and the EMP, and strikes for an
 /// active Storm Host. Before the physics step, after the controls are read.
 #[allow(clippy::too_many_arguments)] // Bevy system: one parameter per resource.
-fn cast_abilities(
+pub fn cast_abilities(
     mut commands: Commands,
     tick: Res<Tick>,
     inputs: Option<Res<CurrentInputs>>,
@@ -361,7 +361,7 @@ fn cast_abilities(
 
 /// Fills each player's Super meter with the damage their vehicle dealt this
 /// tick: rounds on vehicles (`HitEvent`) and on drones (`TargetHit`).
-fn charge_meters(
+pub fn charge_meters(
     vehicles: Option<Res<Vehicles>>,
     drivers: Query<&DriverInput>,
     mut aliens: ResMut<Aliens>,
@@ -409,13 +409,19 @@ fn charge_meters(
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AbilityStep;
 
+/// The ability resources, without scheduling the systems (the bench runs
+/// [`cast_abilities`] and [`charge_meters`] in its own schedule to time them).
+pub fn init_resources(app: &mut App) {
+    app.world.init_resource::<Aliens>();
+    app.world.init_resource::<AbilityLog>();
+    fate_core::vfx::install(app);
+}
+
 /// Adds the ability systems. Call after [`crate::vehicle::install`] (and
 /// after [`crate::ai::install`] and [`crate::weapons::install`] when the
 /// scene has drones or weapons).
 pub fn install(app: &mut App) {
-    app.world.init_resource::<Aliens>();
-    app.world.init_resource::<AbilityLog>();
-    fate_core::vfx::install(app);
+    init_resources(app);
     app.fixed.add_systems(
         (
             cast_abilities

@@ -258,6 +258,9 @@ pub struct Extra {
     pub hollow24_tick_ms: Option<f64>,
     /// Median time to build one nav-grid tile (a terrain chunk), ms.
     pub nav_tile_ms: Option<f64>,
+    /// p99 time of the ability systems for 30 players, ms, the median of
+    /// five runs (FATE-51; `cargo run -p fate-game --example ability_bench`).
+    pub abilities30_p99_ms: Option<f64>,
     /// p99 step time of `bench.fleet30`, 30 mixed part-level vehicles, ms
     /// (FATE-109; a second `fate-sim-run` report): the median over
     /// `fleet30_runs` runs.
@@ -394,6 +397,14 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.hollow24_tick_ms,
         "sim",
         "hollow24_tick_ms",
+    );
+    push(
+        "sim.abilities30_p99_ms",
+        "ability systems for 30 players, p99 per tick (bench.abilities30, median of 5)",
+        "ms",
+        extra.abilities30_p99_ms,
+        "sim",
+        "abilities30_p99_ms",
     );
     push(
         "sim.nav_tile_ms",
@@ -591,6 +602,25 @@ mod tests {
         assert_eq!(get("sim.cargo_overhead_pct").raw, None);
         assert_eq!(r.calibration, Some((150.0, 100.0)));
         assert!(check(&r, &b, None).table.contains("scaled by 0.667"));
+    }
+
+    #[test]
+    fn the_ability_budget_is_scaled_like_the_step_times() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        let extra = Extra {
+            abilities30_p99_ms: Some(0.06),
+            calib_ms: Some(113.6),
+            ..Default::default()
+        };
+        let r = collect(&report("bench.vehicles30", 6.0, 20.0), extra, &b).unwrap();
+        let m = r
+            .metrics
+            .iter()
+            .find(|m| m.id == "sim.abilities30_p99_ms")
+            .unwrap();
+        // A runner twice as slow as the reference: halved, raw kept.
+        assert_eq!(m.raw, Some(0.06));
+        assert!((m.value - 0.03).abs() < 1e-9, "{}", m.value);
     }
 
     #[test]

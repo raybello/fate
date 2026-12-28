@@ -29,6 +29,7 @@
         "FATE-31 crash shockwave",
         "FATE-46 explosions",
         "FATE-77 Drift gravity slam",
+        "FATE-51 the EMP burst (EmpBurst), with energy-burst",
     ],
     gpu_budget_ms: 0.5,
 )
