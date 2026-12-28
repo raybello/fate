@@ -784,7 +784,7 @@ fn scripted(storage: &Shared, clock: Arc<ManualClock>, id: &str, limit: u32) -> 
 
 /// FATE-136 acceptance: a scripted Mission 1 and Mission 2 session in store
 /// mode passes the dupe scan, and its inventory and garage are the store's
-/// after every restart. Mission 2 runs on a fresh profile (see below).
+/// after every restart. Mission 2 runs on the profile Mission 1 left.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "release only: about 32,000 ticks")]
 fn missions_1_and_2_scripted_in_store_mode_pass_the_dupe_scan() {
@@ -797,11 +797,9 @@ fn missions_1_and_2_scripted_in_store_mode_pass_the_dupe_scan() {
         fate_game::scenarios::AUTOPLAY_TICKS,
     );
     eprintln!("Mission 1 complete in store mode at tick {t1}");
-    // Mission 2 on a fresh profile: its data starts the pickup on street
-    // tyres, and its autopilot is tuned for them, while Mission 1 leaves
-    // all-terrain ones fitted (Tiny: until Mission 2 starts from what
-    // Mission 1 leaves, FATE-52).
-    let t2 = scripted(&Shared::default(), clock, "test.m2.autoplay", 21_000);
+    // Mission 2 on the same profile, on the pickup Mission 1 left with its
+    // all-terrain tyres (FATE-52).
+    let t2 = scripted(&storage, clock, "test.m2.autoplay", 21_000);
     eprintln!("Mission 2 complete in store mode at tick {t2}");
 }
 
