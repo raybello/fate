@@ -13,7 +13,7 @@
     spread_m: 2.0,
     // A contact lower than the wheel centres is the underbody, or a tyre's
     // rim, bottoming out: a landing, when it comes after landing_gap_s with
-    // none. Once per landing every tyre and suspension part loses
+    // none. Once per landing every part of a landing_kinds kind loses
     // max(0, h − landing_safe_m) / (landing_destroy_m − landing_safe_m)
     // · underbody_share of its health, because the whole running gear took
     // the load (FATE-113). h = v² / 2g is the height the vehicle fell from,
@@ -23,14 +23,32 @@
     landing_gap_s: 0.1,
     landing_safe_m: 2.5,
     landing_destroy_m: 20.0,
+    // The frame takes the same share (FATE-46): a drop of 20 m or more
+    // destroys it and wrecks the vehicle; from 10 m it keeps 57 %.
+    landing_kinds: [Tire, Suspension, Frame],
     // Kinds that fall off at 0 health, when their mount joint is breakable.
     // Every other kind stays on and stops working (spec 06b §10).
     detach_at_zero: [Panel, Utility, WeaponMount],
-    // Wrecked: the frame at 0 health, or this many vital parts destroyed.
-    vital: [Engine, Transmission, Tire],
+    // Wrecked: the frame at 0 health, or this many vital parts destroyed
+    // (07a §5: engine, transmission, core chip and power cell; the battery
+    // stands in for the cell until FATE-97).
+    vital: [Engine, Transmission, CoreChip, Battery],
     wreck_vital_count: 3,
-    // Phase 1: seconds from a wreck to the player's fresh vehicle at camp.
-    respawn_after_s: 3.0,
+    // FATE-46: on a wreck the alien escapes as a spark (flies at
+    // spark_speed_mps for up to spark_max_s, highlights what it can possess
+    // within spark_range_m). The player's next vehicle (the scrap loaner
+    // where wrecks are permanent, a fresh one where they are free) comes:
+    // AfterSpark (the owner's rule, 2026-12-27): only once the spark ends,
+    //   when it times out, is given up, or a possession it started ends;
+    // Fixed: loaner_after_s after the wreck (a spark still flying ends then).
+    loaner_after_s: 5.0,
+    loaner_mode: AfterSpark,
+    spark_max_s: 15.0,
+    spark_speed_mps: 12.0,
+    spark_range_m: 40.0,
+    // A wreck stays in the world as a husk this long, then despawns (its
+    // fallen parts still turn into salvage as debris).
+    husk_life_s: 120.0,
     // Broken-off parts lie as debris this long, then turn into salvage.
     debris_life_s: 20.0,
     // Salvage is this share of the part's material bill.

@@ -11,6 +11,10 @@
     version: 1,
     id: "m1_first_host",
     name: "First Host",
+    // The tutorial: a wreck rebuilds the story pickup at the last checkpoint
+    // (it only joins the garage at m1_complete). Missions from 2 on are
+    // Permanent (FATE-46).
+    wreck_mode: Free,
     rules: (
         // Hold Interact this long for a mission action (craft, fit).
         action_hold_s: 0.8,

@@ -160,6 +160,7 @@ impl Scenario for TestPossess {
         app.world.insert_resource(crate::damage::WreckRespawn {
             camp: fate_sim::Isometry::from_pos(Vec3::new(0.0, 0.02, 0.0)),
             vehicle: id,
+            mode: crate::damage::WreckMode::Free,
         });
         finish(app, vec![a, b], None);
     }

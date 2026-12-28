@@ -306,6 +306,12 @@ pub struct MissionDef {
     pub name: String,
     /// Tuning.
     pub rules: MissionRules,
+    /// What a damage wreck costs (FATE-46): `Free` rebuilds the vehicle at
+    /// the last checkpoint; `Permanent` leaves it wrecked in the garage and
+    /// gives the scrap loaner there. Flips, a lost wheel and getting stuck
+    /// always reset for free.
+    #[serde(default)]
+    pub wreck_mode: crate::damage::WreckMode,
     /// The starting vehicle.
     pub start: StartDef,
     /// Named places.
@@ -2014,14 +2020,35 @@ fn check_wreck(world: &mut World, run: &mut MissionRun) {
     // own delay, so the mission keeps its checkpoint and fitted parts.
     let tick = world.resource::<Tick>().0;
     let entity = world.resource::<Vehicles>().0[v].entity;
-    let damage_wreck = world
-        .get::<crate::damage::Wrecked>(entity)
-        .is_some_and(|w| {
-            let after = world
-                .get_resource::<crate::damage::DamageRules>()
-                .map_or(0.0, |r| r.respawn_after_s);
-            !w.respawned && tick >= w.tick + (after * fate_core::TICK_HZ as f32).round() as u32
+    // Where wrecks are permanent, damage's own respawn hands over the scrap
+    // loaner ([`crate::damage::WreckRespawn`], whose camp follows the
+    // checkpoints) and the wreck stays.
+    let permanent = run.def.wreck_mode == crate::damage::WreckMode::Permanent;
+    let mode = world
+        .get_resource::<crate::damage::DamageRules>()
+        .map(|r| r.loaner_mode)
+        .unwrap_or_default();
+    let spark = world
+        .get_resource::<crate::spark::SparkState>()
+        .map_or((false, None), |s| {
+            (s.flying_from(entity), s.ended_from(entity))
         });
+    let damage_wreck = !permanent
+        && world
+            .get::<crate::damage::Wrecked>(entity)
+            .is_some_and(|w| match mode {
+                // The owner's rule (FATE-46): once the spark has ended.
+                crate::damage::LoanerMode::AfterSpark => {
+                    !w.respawned && !spark.0 && spark.1.is_some()
+                }
+                crate::damage::LoanerMode::Fixed => {
+                    let after = world
+                        .get_resource::<crate::damage::DamageRules>()
+                        .map_or(0.0, |r| r.loaner_after_s);
+                    !w.respawned
+                        && tick >= w.tick + (after * fate_core::TICK_HZ as f32).round() as u32
+                }
+            });
     // Throttle held without moving (wedged on a bank, beached): stuck.
     let throttle = world
         .get_resource::<CurrentInputs>()
@@ -2037,6 +2064,10 @@ fn check_wreck(world: &mut World, run: &mut MissionRun) {
     let flip = (rules.flip_respawn_s * fate_core::TICK_HZ as f32).round() as u32;
     if run.flipped_ticks < flip && !wheel_off && !damage_wreck && !stuck {
         return;
+    }
+    // A Fixed-mode rebuild ends a spark still flying (FATE-46).
+    if damage_wreck && spark.0 {
+        crate::spark::end(world, crate::spark::SparkEnd::Replaced);
     }
     run.flipped_ticks = 0;
     run.stuck_ticks = 0;

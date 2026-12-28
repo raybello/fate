@@ -70,11 +70,12 @@ The code is `fate_game::garage` and every number is in `data/garage.ron`:
     - **The door is up-and-over, not a roll-up shutter.** A shutter sliding
       straight up would stand above the 3.4 m roof. The door turns 90° about a
       hinge at the top of the opening and lies flat under the roof.
-    - **Break down and repair wait for FATE-46 and FATE-45.** The model has
-      the `Wrecked` and `BrokenDown` states, and the sim marks a garage
-      vehicle wrecked (`roster::note_wrecks`, on the existing
-      `damage::Wrecked`). The garage screen shows the two buttons
-      disabled until those items land.
+    - **Repair waits for FATE-45; break down is in the model (FATE-46).**
+      The sim marks a garage vehicle wrecked with each part's damage
+      (`roster::note_wrecks`, on `damage::WreckEvent`), and
+      `GarageOp::BreakDown` turns it into parts and scrap steel (see
+      [Wrecks](wrecks.md)). The garage screen's Break down button comes in
+      FATE-46's second PR; Repair stays disabled until FATE-45.
 
 ## The model
 

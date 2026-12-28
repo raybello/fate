@@ -16,7 +16,9 @@ use fate_game::garage::{
 };
 use fate_game::items::Inventory;
 use fate_sim::vehicle::{PartKind, VehicleDef};
-use fate_ui::roster::{CardId, CardState, RosterEvent, RosterMode, RosterView, VehicleCard};
+use fate_ui::roster::{
+    BreakdownPreview, CardId, CardState, RosterEvent, RosterMode, RosterView, VehicleCard,
+};
 
 /// The stats a card shows, by name in [`super::stats::rows`].
 const CARD_STATS: [&str; 4] = ["Top speed", "Handling", "Traction", "Durability"];
@@ -73,7 +75,37 @@ fn card(id: CardId, name: &str, state: CardState, l: &Loadout) -> VehicleCard {
         condition,
         stats,
         mounts,
+        breakdown: None,
     }
+}
+
+/// What breaking down wreck `id` gives back, for its card (FATE-46).
+fn preview(g: &Garage, id: u64) -> Option<BreakdownPreview> {
+    let cx = Context {
+        rules: GarageRules::builtin(),
+        lib: garage::library(),
+        tier: SOLO_TIER,
+    };
+    let r = garage::breakdown_preview(g, cx, id).ok()?;
+    let v = g.get(id)?;
+    // The preview lists the fitted parts in the loadout's order.
+    let parts = v
+        .loadout
+        .fitted
+        .values()
+        .zip(&r.parts)
+        .map(|(now, after)| {
+            (
+                fate_ui::garage::part_name(&now.archetype),
+                now.health,
+                after.health,
+            )
+        })
+        .collect();
+    Some(BreakdownPreview {
+        parts,
+        steel_kg: r.steel as f32 / 1000.0,
+    })
 }
 
 /// Whether the inventory holds a frame a garageable vehicle is built on.
@@ -100,9 +132,15 @@ pub fn build(world: &World, mode: RosterMode, message: Option<String>) -> Roster
                 VehicleState::Wrecked => CardState::Wrecked,
                 VehicleState::BrokenDown => CardState::BrokenDown,
             };
-            card(CardId::Owned(v.id), &v.name, state, &v.loadout)
+            let mut c = card(CardId::Owned(v.id), &v.name, state, &v.loadout);
+            if state == CardState::Wrecked {
+                c.breakdown = preview(g, v.id);
+            }
+            c
         })
         .collect();
+    // Wrecks after the vehicles that can go, under their own heading.
+    cards.sort_by_key(|c| c.state == CardState::Wrecked);
     if matches!(mode, RosterMode::Pick { .. })
         && g.loaner_offered()
         && let Ok(l) = rules.loaner.loadout(garage::library())
@@ -247,6 +285,22 @@ pub fn apply(world: &mut World, v: usize, event: &RosterEvent) -> Result<String,
             };
             Ok(format!("{name} is locked for this run"))
         }
+        RosterEvent::BreakDown(id) => {
+            let name = world
+                .get_resource::<Garage>()
+                .and_then(|g| g.get(*id))
+                .map(|r| r.name.clone())
+                .unwrap_or_default();
+            let r = run(world, &GarageOp::BreakDown { vehicle: *id }).map_err(err)?;
+            Ok(match r {
+                Receipt::BrokenDown(b) => format!(
+                    "Broke down {name}: {} parts and {:.1} kg of scrap steel",
+                    b.parts.len(),
+                    b.steel as f32 / 1000.0
+                ),
+                _ => format!("Broke down {name}"),
+            })
+        }
         RosterEvent::Turn(..) | RosterEvent::Zoom(_) | RosterEvent::Close => Ok(String::new()),
     }
 }
@@ -386,6 +440,81 @@ mod tests {
         assert_eq!(w.get::<GarageId>(e), Some(&GarageId(1)));
     }
 
+    /// FATE-46: a wreck's card shows what breaking it down gives back, sits
+    /// after the vehicles that can go, and breaks down on the second press.
+    #[test]
+    fn a_wreck_previews_and_breaks_down_from_the_roster() {
+        let mut app = scene();
+        let w = &mut app.world;
+        let anchor = {
+            let mut g = w.resource_mut::<Garage>();
+            let a = g
+                .get(1)
+                .unwrap()
+                .loadout
+                .fitted
+                .keys()
+                .next()
+                .cloned()
+                .unwrap();
+            g.record_wreck(1, &[(a.clone(), 500)]);
+            a
+        };
+        let view = build(w, RosterMode::Manage, None);
+        // Wrecks come after every vehicle that can go.
+        let first_wreck = view
+            .cards
+            .iter()
+            .position(|c| c.state == CardState::Wrecked)
+            .unwrap();
+        assert!(
+            view.cards[first_wreck..]
+                .iter()
+                .all(|c| c.state == CardState::Wrecked)
+        );
+        let at = view
+            .cards
+            .iter()
+            .position(|c| c.id == CardId::Owned(1))
+            .unwrap();
+        let last = &view.cards[at];
+        assert_eq!(last.state, CardState::Wrecked);
+        let b = last.breakdown.as_ref().expect("a preview");
+        assert!(b.steel_kg > 0.0);
+        // The damaged part loses its 500; every other part the 300 minimum.
+        let fitted = w
+            .resource::<Garage>()
+            .get(1)
+            .unwrap()
+            .loadout
+            .fitted
+            .clone();
+        assert_eq!(b.parts.len(), fitted.len());
+        let i = fitted.keys().position(|k| *k == anchor).unwrap();
+        assert!((b.parts[i].1 - b.parts[i].2 - 0.5).abs() < 1e-4 || b.parts[i].2 == 0.0);
+        // Enter twice on the wreck: broken down.
+        let mut roster = RosterScreen {
+            focus: at,
+            ..Default::default()
+        };
+        let mut msg = String::new();
+        for _ in 0..2 {
+            for e in roster.handle(&press(Action::MenuAccept), &view) {
+                let m = apply(w, 0, &e).unwrap();
+                if matches!(e, RosterEvent::BreakDown(_)) {
+                    msg = m;
+                }
+            }
+        }
+        assert!(msg.contains("scrap steel"), "{msg}");
+        assert_eq!(
+            w.resource::<Garage>().get(1).unwrap().state,
+            VehicleState::BrokenDown
+        );
+        let view = build(w, RosterMode::Manage, None);
+        assert!(view.cards.iter().all(|c| c.id != CardId::Owned(1)));
+    }
+
     #[test]
     fn the_loaner_is_offered_only_when_nothing_can_go_and_comes_out_scrap() {
         let mut app = scene();
@@ -393,7 +522,7 @@ mod tests {
         {
             let mut g = w.resource_mut::<Garage>();
             for id in [1, 2] {
-                g.record_wreck(id);
+                g.record_wreck(id, &[]);
             }
         }
         let view = build(

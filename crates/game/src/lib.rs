@@ -32,6 +32,7 @@ pub mod scavenge;
 pub mod scenarios;
 pub mod settlement;
 pub mod sound;
+pub mod spark;
 pub mod stats;
 pub mod structure;
 pub mod terrain;

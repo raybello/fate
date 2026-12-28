@@ -33,6 +33,16 @@ pub struct Content {
 struct PartFile {
     id: String,
     kind: PartKindName,
+    /// kg; a frame's craft cost is its scrap bill times this (FATE-46).
+    #[serde(default)]
+    mass: f32,
+}
+
+/// The part of `data/damage.ron` the store reads: each part kind's material
+/// bill, g per kg (FATE-46: a frame's craft cost).
+#[derive(Deserialize)]
+struct DamageBills {
+    bills: BTreeMap<PartKindName, Vec<(String, f32)>>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +170,22 @@ impl Content {
         let tunable: Vec<StatId> = (0..rules.file.tunable_stats.len() as u8)
             .map(StatId)
             .collect();
+        let bills: DamageBills = ron::from_str(&std::fs::read_to_string(data.join("damage.ron"))?)
+            .map_err(|e| invalid(format!("damage.ron: {e}")))?;
+        let scrap = rules.file.scrap_material.clone();
+        // FATE-46: frames have no recipe; a frame's craft cost is its
+        // scrap-material bill from data/damage.ron times its mass.
+        let frame_cost = |mass: f32| -> Vec<(MaterialId, u32)> {
+            bills
+                .bills
+                .get(&PartKindName::Frame)
+                .into_iter()
+                .flatten()
+                .filter(|(m, _)| *m == scrap)
+                .map(|(m, g_per_kg)| (MaterialId::of(m), (g_per_kg * mass).round() as u32))
+                .filter(|(_, g)| *g > 0)
+                .collect()
+        };
         let mut kinds: BTreeMap<String, PartKindName> = BTreeMap::new();
         for (name, text) in ron_files(&data.join("parts"))? {
             let p: PartFile =
@@ -175,12 +201,15 @@ impl Content {
                     ItemKind::Part
                 },
                 slot: (p.kind != PartKindName::Frame).then(|| p.kind.slot()),
-                base_cost: common.map_or(vec![], |r| {
-                    r.inputs
+                base_cost: match common {
+                    Some(r) => r
+                        .inputs
                         .iter()
                         .map(|(m, g)| (MaterialId::of(m), *g))
-                        .collect()
-                }),
+                        .collect(),
+                    None if p.kind == PartKindName::Frame => frame_cost(p.mass),
+                    None => vec![],
+                },
                 craft_count: common.map_or(1, |r| r.count),
                 common_needs_pattern: common.is_none_or(|r| r.requires_pattern),
                 tier_material: tier_material.clone(),

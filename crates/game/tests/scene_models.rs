@@ -122,6 +122,7 @@ fn a_saved_garage_vehicle_the_scene_does_not_list_is_fetched() {
         name: "Saloon".into(),
         state: garage::VehicleState::Ok,
         loadout: loadout.clone(),
+        wreck_damage: Default::default(),
     });
     let from_save = content::garage_models(&g, lib);
     let def = loadout.def(&sedan);

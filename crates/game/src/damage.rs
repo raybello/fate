@@ -34,7 +34,7 @@ use fate_core::vfx::{self, VfxEvent, VfxKind};
 use fate_core::{App, FixedPostUpdate, Tick, Vec3};
 use fate_sim::vehicle::{PartKind, PartLibrary};
 use fate_sim::{Isometry, PhysicsEvent, PhysicsWorld};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::physics::{BodyShapes, Physics, SimBody};
 use crate::vehicle::{self, DebrisOf, DriverInput, PartHealth, PartSlot, Vehicles};
@@ -67,14 +67,29 @@ pub struct DamageRules {
     /// Drop height whose landing takes every tyre and suspension part's
     /// whole health (times `underbody_share`), m; linear in h in between.
     pub landing_destroy_m: f32,
+    /// The part kinds a landing damages (FATE-46: the frame too, so a high
+    /// drop wrecks the vehicle with tyres no longer vital).
+    #[serde(default = "landing_kinds")]
+    pub landing_kinds: Vec<PartKind>,
     /// Kinds that fall off at 0 health when their mount joint is breakable.
     pub detach_at_zero: Vec<PartKind>,
     /// Kinds that count towards a wreck when destroyed.
     pub vital: Vec<PartKind>,
     /// Destroyed vital parts that wreck the vehicle.
     pub wreck_vital_count: u32,
-    /// Phase 1: seconds from a wreck to the player's fresh vehicle at camp.
-    pub respawn_after_s: f32,
+    /// Seconds from a wreck to the player's next vehicle (FATE-46: the
+    /// scrap loaner where wrecks are permanent).
+    pub loaner_after_s: f32,
+    /// Seconds a wreck stays in the world as a husk before it despawns.
+    pub husk_life_s: f32,
+    /// When the next vehicle comes relative to the spark (FATE-46).
+    pub loaner_mode: LoanerMode,
+    /// The spark's longest flight, s.
+    pub spark_max_s: f32,
+    /// The spark's speed, m/s.
+    pub spark_speed_mps: f32,
+    /// What the spark can possess: within this distance, m.
+    pub spark_range_m: f32,
     /// Seconds a broken-off part lies as debris.
     pub debris_life_s: f32,
     /// Share of the material bill a debris part gives as salvage.
@@ -85,6 +100,10 @@ pub struct DamageRules {
     pub steam_below: f32,
     /// Smoke below this share of health (engine).
     pub smoke_below: f32,
+}
+
+fn landing_kinds() -> Vec<PartKind> {
+    vec![PartKind::Tire, PartKind::Suspension]
 }
 
 impl DamageRules {
@@ -105,6 +124,12 @@ impl DamageRules {
         }
         if r.wreck_vital_count == 0 {
             return Err("wreck_vital_count must be at least 1".into());
+        }
+        if !(r.husk_life_s > 0.0 && r.loaner_after_s >= 0.0) {
+            return Err("husk_life_s > 0 and loaner_after_s ≥ 0".into());
+        }
+        if !(r.spark_max_s > 0.0 && r.spark_speed_mps > 0.0 && r.spark_range_m > 0.0) {
+            return Err("spark_max_s, spark_speed_mps and spark_range_m > 0".into());
         }
         Ok(r)
     }
@@ -197,6 +222,47 @@ pub struct VehicleWrecked {
     pub tick: u32,
 }
 
+/// A vehicle was wrecked, with what each of its parts lost (FATE-46, spec
+/// 07a §5): the garage records it, and fate-meta's `record_wreck` takes the
+/// same list. Written beside [`VehicleWrecked`].
+#[derive(Message, Clone, Debug, PartialEq)]
+pub struct WreckEvent {
+    /// The vehicle entity (its `GarageId`, if any, names the garage vehicle).
+    pub vehicle: Entity,
+    /// Why.
+    pub cause: WreckCause,
+    /// Each mounted part by its mount anchor, and the condition it lost,
+    /// 0 to 1000 (1000 = destroyed).
+    pub part_damage: Vec<(String, u16)>,
+    /// The tick.
+    pub tick: u32,
+}
+
+/// When the player's next vehicle comes after a wreck, relative to the
+/// spark (FATE-46; the owner's choice, in `data/damage.ron`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum LoanerMode {
+    /// `loaner_after_s` after the wreck; a spark still flying ends then.
+    #[default]
+    Fixed,
+    /// Only once the spark ends: it times out, is given up, or a machine it
+    /// possessed lets go (the owner's rule, 2026-12-27). No minimum.
+    AfterSpark,
+}
+
+/// What a wreck costs the player (FATE-46): set per mission
+/// (`data/missions/*.ron`) and by scenes through [`WreckRespawn`].
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum WreckMode {
+    /// A fresh copy of the vehicle after `loaner_after_s` (Mission 1, the
+    /// tutorial; Phase 1 scenes).
+    #[default]
+    Free,
+    /// The vehicle stays wrecked in the garage; the player gets the scrap
+    /// loaner after `loaner_after_s` (Mission 2 on, every activity).
+    Permanent,
+}
+
 /// On a vehicle entity: wrecked (the hook for FATE-46's permanent wrecks).
 #[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Wrecked {
@@ -213,10 +279,15 @@ pub struct Wrecked {
 pub struct Destroyed;
 
 /// On a broken-off part: how long it has been debris.
-#[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
+#[derive(Component, Copy, Clone, Debug, PartialEq)]
 pub struct Debris {
     /// Ticks since it came off.
     pub age_ticks: u32,
+    /// What the part is and its mass, kg, for its salvage: kept here so the
+    /// debris outlives its vehicle's husk (FATE-46).
+    pub kind: PartKind,
+    /// Mass, kg.
+    pub mass: f32,
 }
 
 /// Dent slots per part (spec 06b §10).
@@ -330,15 +401,19 @@ impl LoopFx {
     const FIRE: u8 = 4;
 }
 
-/// Phase 1: when the player's vehicle is wrecked, a fresh `vehicle` is
-/// spawned at `camp` after `respawn_after_s` and the player drives it.
-/// FATE-46 replaces this with permanent wrecks.
+/// When the player's vehicle is wrecked, the player gets another at `camp`
+/// after `loaner_after_s` and drives it: a fresh stock `vehicle` where
+/// wrecks are [`WreckMode::Free`], the scrap loaner where they are
+/// [`WreckMode::Permanent`] (FATE-46). Missions do their own respawn at the
+/// last checkpoint (`mission::check_wreck`).
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct WreckRespawn {
     /// Where the camp is (local coordinates).
     pub camp: Isometry,
-    /// The stock vehicle id.
+    /// The stock vehicle id (free mode).
     pub vehicle: String,
+    /// What a wreck costs.
+    pub mode: WreckMode,
 }
 
 /// The damage systems, in `FixedPostUpdate`.
@@ -413,10 +488,13 @@ pub fn install(app: &mut App) {
     app.world.init_resource::<Messages<PartDamaged>>();
     app.world.init_resource::<Messages<PartBroken>>();
     app.world.init_resource::<Messages<VehicleWrecked>>();
+    app.world.init_resource::<Messages<WreckEvent>>();
     app.world
         .init_resource::<Messages<crate::weapons::HitEvent>>();
     vfx::install(app);
     audio::install(app);
+    // The spark the alien escapes a wreck as (FATE-46).
+    crate::spark::install(app);
     app.fixed.configure_sets(
         DamagePost
             .in_set(FixedPostUpdate)
@@ -429,6 +507,7 @@ pub fn install(app: &mut App) {
             check_wrecks,
             age_debris,
             respawn_wrecked,
+            despawn_husks,
             bound_messages,
         )
             .chain()
@@ -450,7 +529,11 @@ fn bound_messages(
     mut a: ResMut<Messages<PartDamaged>>,
     mut b: ResMut<Messages<PartBroken>>,
     mut c: ResMut<Messages<VehicleWrecked>>,
+    mut d: ResMut<Messages<WreckEvent>>,
 ) {
+    if d.len() > 4096 {
+        d.update();
+    }
     if a.len() > 4096 {
         a.update();
     }
@@ -579,7 +662,8 @@ fn apply_damage(
                 });
             }
             // A landing (the underbody or a tyre's rim bottoming out): every
-            // tyre and suspension part takes a share of its health set by the
+            // part of a `landing_kinds` kind (tyres, suspension and, since
+            // FATE-46, the frame) takes a share of its health set by the
             // height the vehicle fell from, v² / 2g at the downward speed just
             // before it (FATE-113).
             // The contacts of one landing split between colliders, substeps
@@ -595,7 +679,7 @@ fn apply_damage(
                         / (rules.landing_destroy_m - rules.landing_safe_m).max(0.01)
                         * rules.underbody_share;
                     for (i, pt) in a.parts.iter().enumerate() {
-                        if pt.attached && matches!(pt.kind, PartKind::Tire | PartKind::Suspension) {
+                        if pt.attached && rules.landing_kinds.contains(&pt.kind) {
                             dmg[i] += share * pt.max_health;
                         }
                     }
@@ -793,6 +877,7 @@ fn check_wrecks(
     health: Query<&PartHealth>,
     wrecked: Query<(), With<Wrecked>>,
     mut out: MessageWriter<VehicleWrecked>,
+    mut wreck_out: MessageWriter<WreckEvent>,
     mut vfx_out: MessageWriter<VfxEvent>,
     mut audio_out: MessageWriter<AudioEvent>,
 ) {
@@ -822,6 +907,28 @@ fn check_wrecks(
         out.write(VehicleWrecked {
             vehicle: entry.entity,
             cause,
+            tick: tick.0,
+        });
+        // What each mounted part lost: 1000 × (1 − health / max).
+        let part_damage = a
+            .parts
+            .iter()
+            .zip(&entry.parts)
+            .filter_map(|(pt, pe)| {
+                let anchor = pt.anchor.clone()?;
+                let h = health.get(*pe).ok()?;
+                let lost = if h.max > 0.0 {
+                    (1.0 - (h.current / h.max).clamp(0.0, 1.0)) * 1000.0
+                } else {
+                    0.0
+                };
+                Some((anchor, lost.round() as u16))
+            })
+            .collect();
+        wreck_out.write(WreckEvent {
+            vehicle: entry.entity,
+            cause,
+            part_damage,
             tick: tick.0,
         });
         let (pos, attach) = frame.map_or((Vec3::ZERO, None), |f| {
@@ -867,13 +974,16 @@ fn age_debris(
     let scav = crate::items::ScavengeRules::builtin();
     let mut done = Vec::new();
     for (e, of, body, slot, debris) in q.iter_mut() {
-        let Some(entry) = vehicles.0.iter().find(|v| v.entity == of.0) else {
-            continue;
-        };
-        let pt = &entry.assembly.parts[slot.index];
+        let entry = vehicles.0.iter().find(|v| v.entity == of.0);
         match debris {
             None => {
-                commands.entity(e).insert(Debris { age_ticks: 0 });
+                let Some(entry) = entry else { continue };
+                let pt = &entry.assembly.parts[slot.index];
+                commands.entity(e).insert(Debris {
+                    age_ticks: 0,
+                    kind: pt.kind,
+                    mass: pt.mass,
+                });
                 broken.write(PartBroken {
                     vehicle: of.0,
                     part: e,
@@ -895,7 +1005,7 @@ fn age_debris(
             Some(mut d) => {
                 d.age_ticks += 1;
                 if d.age_ticks >= life {
-                    done.push((e, body.0, pt.kind, pt.mass));
+                    done.push((e, body.0, d.kind, d.mass));
                 }
             }
         }
@@ -923,33 +1033,83 @@ fn age_debris(
     }
 }
 
-/// Phase 1: the player's wrecked vehicle is replaced by a fresh one at camp.
+/// The scrap loaner at `at` (FATE-46: the player's next vehicle after a
+/// permanent wreck).
+pub fn spawn_loaner(world: &mut World, at: Isometry) -> Option<Entity> {
+    let rules = crate::garage::GarageRules::builtin();
+    let loadout = rules.loaner.loadout(crate::garage::library()).ok()?;
+    crate::garage::spawn_loadout(world, &loadout, crate::garage::Selected::Loaner, at).ok()
+}
+
+/// The player's wrecked vehicle is replaced at camp ([`WreckRespawn`]).
 fn respawn_wrecked(world: &mut World) {
     let Some(rs) = world.get_resource::<WreckRespawn>().cloned() else {
         return;
     };
     let tick = world.resource::<Tick>().0;
-    let after = (world.resource::<DamageRules>().respawn_after_s * fate_core::TICK_HZ as f32)
-        .round() as u32;
-    let due: Vec<(Entity, DriverInput)> = world
+    let after =
+        (world.resource::<DamageRules>().loaner_after_s * fate_core::TICK_HZ as f32).round() as u32;
+    let mode = world.resource::<DamageRules>().loaner_mode;
+    let candidates: Vec<(Entity, u32, DriverInput)> = world
         .query::<(Entity, &Wrecked, &DriverInput)>()
         .iter(world)
-        .filter(|(_, w, _)| !w.respawned && tick >= w.tick + after)
-        .map(|(e, _, d)| (e, *d))
+        .filter(|(_, w, _)| !w.respawned)
+        .map(|(e, w, d)| (e, w.tick, *d))
         .collect();
+    // The spark (FATE-46). AfterSpark: the next vehicle comes once the spark
+    // from this wreck has ended (and the player is back in the wreck: a
+    // machine it possessed has let go). Fixed: it comes `loaner_after_s`
+    // after the wreck, and a spark still flying ends.
+    let mut due = Vec::new();
+    for (wreck, at, driver) in candidates {
+        let (flying, ended) = world
+            .get_resource::<crate::spark::SparkState>()
+            .map_or((false, None), |s| {
+                (s.flying_from(wreck), s.ended_from(wreck))
+            });
+        match mode {
+            LoanerMode::AfterSpark => {
+                if flying || ended.is_none() {
+                    continue;
+                }
+            }
+            LoanerMode::Fixed => {
+                if tick < at + after {
+                    continue;
+                }
+                if flying {
+                    crate::spark::end(world, crate::spark::SparkEnd::Replaced);
+                }
+            }
+        }
+        due.push((wreck, driver));
+    }
     for (wreck, driver) in due {
-        let Ok(def) = crate::content::vehicle(&rs.vehicle) else {
-            continue;
+        let fresh = match rs.mode {
+            WreckMode::Free => {
+                let Ok(def) = crate::content::vehicle(&rs.vehicle) else {
+                    continue;
+                };
+                vehicle::spawn_vehicle_in(world, &def, crate::garage::library(), rs.camp).ok()
+            }
+            WreckMode::Permanent => spawn_loaner(world, rs.camp),
         };
-        let Ok(fresh) = vehicle::spawn_vehicle_in(world, &def, crate::garage::library(), rs.camp)
-        else {
-            continue;
-        };
+        let Some(fresh) = fresh else { continue };
         world.entity_mut(wreck).remove::<DriverInput>();
         if let Some(mut w) = world.get_mut::<Wrecked>(wreck) {
             w.respawned = true;
         }
         world.entity_mut(fresh).insert(driver);
+        // The player's home vehicle is the new one (missions find the
+        // player through it), and so is the host if they were driving.
+        if let Some(mut pos) = world.get_resource_mut::<crate::possess::Possession>() {
+            if pos.home == wreck {
+                pos.home = fresh;
+            }
+            if pos.host == wreck {
+                pos.host = fresh;
+            }
+        }
         // The scavenging player follows the new chassis.
         let root = world
             .resource::<Vehicles>()
@@ -962,6 +1122,23 @@ fn respawn_wrecked(world: &mut World) {
         {
             pl.body = root;
         }
+    }
+}
+
+/// Wrecks older than `husk_life_s` leave the world (FATE-46). Their fallen
+/// parts stay debris and still turn into salvage.
+fn despawn_husks(world: &mut World) {
+    let tick = world.resource::<Tick>().0;
+    let life =
+        (world.resource::<DamageRules>().husk_life_s * fate_core::TICK_HZ as f32).round() as u32;
+    let old: Vec<Entity> = world
+        .query::<(Entity, &Wrecked)>()
+        .iter(world)
+        .filter(|(_, w)| tick >= w.tick.saturating_add(life))
+        .map(|(e, _)| e)
+        .collect();
+    for e in old {
+        vehicle::despawn_vehicle(world, e);
     }
 }
 
