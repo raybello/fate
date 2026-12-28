@@ -9,6 +9,7 @@ use fate_core::{App, CurrentInputs, InputFrame, Quat, Vec3, WorldOrigin};
 use fate_game::power::{self, PowerFile, PowerState};
 use fate_game::vehicle::{self, DriverInput, Vehicles};
 use fate_game::{garage, physics, possess};
+use fate_sim::energy::CapAt;
 use fate_sim::vehicle::Surface;
 use fate_sim::{Isometry, PhysicsWorld};
 
@@ -95,16 +96,22 @@ fn an_empty_cell_keeps_18_km_h_for_five_minutes() {
         step(&mut app, throttle(1.0));
     }
     assert!(tel(&app).empty, "not empty yet: {:?}", tel(&app));
-    let mut slowest = f32::MAX;
-    for _ in 0..5 * 60 * 60 {
+    let (mut slowest, mut fastest) = (f32::MAX, 0.0f32);
+    for t in 0..5 * 60 * 60 {
         step(&mut app, throttle(1.0));
-        slowest = slowest.min(speed_kmh(&app));
+        let v = speed_kmh(&app);
+        slowest = slowest.min(v);
+        if t > 60 * 60 {
+            fastest = fastest.max(v);
+        }
     }
     eprintln!(
-        "empty: slowest {slowest:.1} km/h over 5 min, at {:.0} m",
+        "empty: {slowest:.1} to {fastest:.1} km/h over 5 min, at {:.0} m",
         -pos(&app).z
     );
     assert!(slowest >= 18.0, "slowed to {slowest} km/h");
+    // The governor: no faster than empty_top_kmh (22) and a little.
+    assert!(fastest <= 23.0, "{fastest} km/h empty");
 }
 
 #[test]
@@ -132,7 +139,11 @@ fn limp_mode_starts_at_10_percent() {
     for _ in 0..120 {
         step(&mut app, throttle(1.0));
         let x = tel(&app);
-        assert!(x.kw <= 0.15 * rated + 0.5, "{} kW in limp mode", x.kw);
+        assert!(
+            x.wheel_kw <= 0.15 * rated + 0.01,
+            "{} kW in limp mode",
+            x.wheel_kw
+        );
     }
 }
 
@@ -241,4 +252,136 @@ fn a_derelict_generator_tops_up_once_by_25_percent() {
         step(&mut app, hold);
     }
     assert!(tel(&app).charge_frac <= before + 1e-4);
+}
+
+/// The steepest grade (rise over run) of Mission 1's settlement road over
+/// any 4 m, across world seeds 1 to 10: the climb an empty cell must still
+/// make.
+fn steepest_road_grade() -> f32 {
+    use fate_world::worldgen::Generator;
+    let mut worst = 0.0f32;
+    for seed in 1..=10 {
+        let g = Generator::new(seed);
+        let s = WorldOrigin::default().to_local(g.settlement());
+        let (ex, ez) = (s.x, s.z);
+        let len = (ex * ex + ez * ez).sqrt();
+        let n = len as usize;
+        let h = |d: f32| g.column(ex * d / len, ez * d / len).height;
+        for i in 0..n.saturating_sub(4) {
+            let d = i as f32;
+            worst = worst.max((h(d + 4.0) - h(d)).abs() / 4.0);
+        }
+    }
+    worst
+}
+
+/// The empty pickup's steady speed on a ramp of `grade`, km/h (1 = flat
+/// means grade 0), after 40 s at full throttle from a standstill.
+fn empty_speed_on(grade: f32, floor: f32, cap_at: CapAt) -> f32 {
+    let mut app = App::new();
+    physics::install(&mut app);
+    vehicle::install(&mut app);
+    let angle = libm::atanf(grade);
+    // A ramp rising towards −z.
+    let rot = Quat::from_rotation_x(angle);
+    // The ramp's surface passes through the origin, rising along −z.
+    let _ = fate_game::scenarios::fixed_box(
+        &mut app,
+        Vec3::new(30.0, 0.5, 400.0),
+        rot * Vec3::new(0.0, -0.5, -380.0),
+        rot,
+        Surface::Asphalt,
+    );
+    let def = fate_game::content::vehicle("vehicle.pickup_4x4_art").unwrap();
+    let e = vehicle::spawn_vehicle(
+        &mut app,
+        &def,
+        garage::library(),
+        Isometry {
+            pos: Vec3::new(0.0, 0.3, 0.0),
+            rot,
+        },
+    )
+    .unwrap();
+    app.world.entity_mut(e).insert(DriverInput(0));
+    app.world.init_resource::<CurrentInputs>();
+    {
+        let mut vs = app.world.resource_mut::<Vehicles>();
+        let (def, st) = vs.0[0].drivetrain.as_mut().unwrap();
+        def.power.empty_power_frac = floor;
+        def.power.cap_at = cap_at;
+        st.charge_kwh = 0.0;
+    }
+    for t in 0..60 * 60 {
+        step(&mut app, throttle(1.0));
+        if std::env::var("FATE_TRACE").is_ok() && t % 600 == 0 {
+            let tl = tel(&app);
+            eprintln!(
+                "  grade {grade} t {} s: {:.1} km/h at {:?}, gear {}, rpm {:.0}, kW {:.1}",
+                t / 60,
+                speed_kmh(&app),
+                pos(&app),
+                tl.gear,
+                tl.rpm,
+                tl.wheel_kw
+            );
+        }
+    }
+    let mut sum = 0.0;
+    for _ in 0..5 * 60 {
+        step(&mut app, throttle(1.0));
+        sum += speed_kmh(&app);
+    }
+    sum / 300.0
+}
+
+/// Tiny's FATE-97 follow-up: the empty pickup climbs the steepest grade
+/// on the road from the spawn to the settlement (Mission 1's drive and
+/// Mission 2's camp), over ten world seeds.
+#[test]
+fn an_empty_pickup_climbs_the_steepest_road() {
+    let g = steepest_road_grade();
+    let v = empty_speed_on(g, 0.03, CapAt::Wheels);
+    assert!(v >= 5.0, "{v:.1} km/h on the {:.1}% road", g * 100.0);
+}
+
+/// The steepest grade an empty pickup still climbs (documented in
+/// `docs/design/power.md`: it moves up to 26% and stalls at 28%). At 24% it
+/// still makes 2 km/h; the first model, capped at the engine, is stranded
+/// there (and on anything over 2%).
+#[test]
+fn an_empty_pickup_climbs_24_percent_where_the_engine_cap_stalled() {
+    let wheels = empty_speed_on(0.24, 0.03, CapAt::Wheels);
+    assert!(wheels >= 2.0, "{wheels:.1} km/h at 24%");
+    let engine = empty_speed_on(0.24, 0.03, CapAt::Engine);
+    assert!(engine < 0.5, "the engine cap moved at {engine:.1} km/h");
+}
+
+#[test]
+#[ignore = "a tuning sweep: cargo test --release --test power sweep -- --ignored --nocapture"]
+fn sweep_the_empty_floor() {
+    let g = steepest_road_grade();
+    eprintln!("steepest road grade: {g:.3}");
+    for floor in [0.02f32, 0.025, 0.03, 0.035, 0.04] {
+        let flat = empty_speed_on(0.0, floor, CapAt::Wheels);
+        let climb = empty_speed_on(g, floor, CapAt::Wheels);
+        let c10 = empty_speed_on(0.10, floor, CapAt::Wheels);
+        eprintln!(
+            "floor {floor}: flat {flat:.1} km/h, road grade {climb:.1} km/h, 10% {c10:.1} km/h"
+        );
+    }
+}
+
+/// Speed against slope at the 3% floor, capped at the wheels and at the
+/// engine: the chart in `docs/design/power.md`.
+#[test]
+#[ignore = "chart data: cargo test --release --test power slope_chart -- --ignored --nocapture"]
+fn slope_chart() {
+    eprintln!("grade,wheels_kmh,engine_kmh");
+    for i in 0..=15 {
+        let g = i as f32 * 0.02;
+        let w = empty_speed_on(g, 0.03, CapAt::Wheels);
+        let e = empty_speed_on(g, 0.03, CapAt::Engine);
+        eprintln!("{g:.2},{w:.2},{e:.2}");
+    }
 }

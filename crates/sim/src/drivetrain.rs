@@ -209,6 +209,9 @@ pub struct DrivetrainTelemetry {
     pub empty: bool,
     /// What the cell gave last tick, kW.
     pub drain_kw: f32,
+    /// Power delivered at the driven wheels last tick, kW (the limp cap
+    /// applies to it).
+    pub wheel_kw: f32,
     /// Clutch engagement, 0..1.
     pub clutch: f32,
 }
@@ -235,6 +238,7 @@ pub struct Drivetrain {
     kw: f32,
     since_shift: f32,
     drain_kw: f32,
+    wheel_kw: f32,
 }
 
 const RPM_PER_RAD_S: f32 = 60.0 / core::f32::consts::TAU;
@@ -317,6 +321,7 @@ impl Drivetrain {
             kw: 0.0,
             since_shift: 10.0,
             drain_kw: 0.0,
+            wheel_kw: 0.0,
         }
     }
 
@@ -356,6 +361,7 @@ impl Drivetrain {
             limp: def.battery.capacity_kwh > 0.0 && def.power.limping(self.charge_frac(def)),
             empty: def.battery.capacity_kwh > 0.0 && self.charge_kwh <= 0.0,
             drain_kw: self.drain_kw,
+            wheel_kw: self.wheel_kw,
             clutch: self.clutch,
         }
     }
@@ -475,17 +481,27 @@ impl Drivetrain {
         // Engine torque, capped by the power cell.
         self.throttle = input.throttle.clamp(0.0, 1.0);
         let omega_e = self.rpm / RPM_PER_RAD_S;
-        let mut t_e = e.torque(self.rpm, self.throttle);
-        // Limp mode (FATE-97): below 10% a 15% cap, at 0 an 8% floor.
-        let cap = (def.battery.capacity_kwh > 0.0)
+        let t_e = e.torque(self.rpm, self.throttle);
+        // Limp mode (FATE-97): a cap on the power delivered at the wheels
+        // (below 10% of charge 15% of rated, at 0 a floor). It is applied to
+        // the wheel torques below, not the engine's: through a slipping
+        // clutch a power-capped engine had almost no torque to pull away
+        // uphill, which could strand the vehicle. At the wheels, torque is
+        // plentiful at low speed and fades with speed, as an electric
+        // drive's does ("alien conversion").
+        let cap_w = (def.battery.capacity_kwh > 0.0)
             .then(|| def.power.power_cap(self.charge_frac(def)))
-            .flatten();
-        if let Some(frac) = cap
-            && t_e > 0.0
-        {
-            let cap_w = frac * e.rated_kw() * 1000.0;
-            t_e = t_e.min(cap_w / omega_e.max(1.0));
-        }
+            .flatten()
+            .map(|frac| frac * e.rated_kw() * 1000.0);
+        let wheel_cap_w = cap_w.filter(|_| def.power.cap_at == crate::energy::CapAt::Wheels);
+        // The first model (comparison only): the engine's torque capped at
+        // power ÷ engine speed.
+        let t_e = match cap_w {
+            Some(w) if def.power.cap_at == crate::energy::CapAt::Engine && t_e > 0.0 => {
+                t_e.min(w / omega_e.max(1.0))
+            }
+            _ => t_e,
+        };
 
         // Clutch: locked if it can carry the torque, otherwise slipping.
         let cap = g.clutch_max_nm * self.clutch;
@@ -547,12 +563,6 @@ impl Drivetrain {
         let p_kw = (t_e.max(0.0) * self.rpm / RPM_PER_RAD_S) / 1000.0;
         self.kw = p_kw;
         self.heat += (p_kw * e.heat_per_kw - self.heat / e.cool_s.max(1e-3)) * dt;
-        // The cell feeds the engine (wheel power over the drivetrain's
-        // efficiency), the abilities and the idle draw (FATE-97).
-        self.drain_kw = def.power.drain_kw(p_kw, input.ability_kw);
-        if def.battery.capacity_kwh > 0.0 {
-            self.charge_kwh = (self.charge_kwh - self.drain_kw * dt / 3600.0).max(0.0);
-        }
 
         // Gearbox and diffs.
         let t_out = t_clutch * ratio * g.efficiency;
@@ -584,6 +594,33 @@ impl Drivetrain {
                 out[a.wheels.0] = l;
                 out[a.wheels.1] = r;
             }
+        }
+        // The limp cap on the power at the wheels: the driving torques are
+        // scaled down so that sum(T × omega) stays within it.
+        let mut wheel_w: f32 = out.iter().zip(w).map(|(t, om)| (t * om).max(0.0)).sum();
+        if let Some(cap_w) = wheel_cap_w
+            && wheel_w > cap_w
+        {
+            let k = cap_w / wheel_w;
+            for (t, om) in out.iter_mut().zip(w) {
+                if *t * om > 0.0 {
+                    *t *= k;
+                }
+            }
+            wheel_w = cap_w;
+        }
+        self.wheel_kw = wheel_w / 1000.0;
+        // The cell feeds the drive (the engine's output; while capped, the
+        // wheel power over the gearbox's efficiency), the abilities and the
+        // idle draw (FATE-97).
+        let drive_kw = if wheel_cap_w.is_some() {
+            self.wheel_kw / g.efficiency.max(0.1)
+        } else {
+            p_kw
+        };
+        self.drain_kw = def.power.drain_kw(drive_kw, input.ability_kw);
+        if def.battery.capacity_kwh > 0.0 {
+            self.charge_kwh = (self.charge_kwh - self.drain_kw * dt / 3600.0).max(0.0);
         }
         out
     }
@@ -718,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn a_drained_cell_keeps_an_8_percent_floor_and_a_low_one_15() {
+    fn a_drained_cell_keeps_a_3_percent_floor_and_a_low_one_15() {
         let d = def();
         let mut dt = Drivetrain::new(&d);
         dt.charge_kwh = 0.0;
@@ -734,8 +771,13 @@ mod tests {
         let t = dt.step(&d, 1.0 / 60.0, &[w; 4], &inp);
         let tel = dt.telemetry(&d);
         assert!(tel.limp && tel.empty);
-        let cap = 0.08 * d.engine.rated_kw();
-        assert!(tel.kw <= cap + 0.5, "{} kW > {cap}", tel.kw);
+        let cap = d.power.empty_power_frac * d.engine.rated_kw();
+        assert!(tel.wheel_kw <= cap + 0.01, "{} kW > {cap}", tel.wheel_kw);
+        assert!(
+            tel.wheel_kw > 0.9 * cap,
+            "{} kW at the wheels",
+            tel.wheel_kw
+        );
         assert!(t.iter().sum::<f32>() > 0.0, "it still drives");
         // At 5% the cap is 15% of rated.
         let mut dt = Drivetrain::new(&d);
@@ -746,11 +788,44 @@ mod tests {
         dt.step(&d, 1.0 / 60.0, &[w; 4], &inp);
         let tel = dt.telemetry(&d);
         assert!(tel.limp && !tel.empty);
-        let cap = 0.15 * d.engine.rated_kw();
+        let rated = d.engine.rated_kw();
         assert!(
-            tel.kw <= cap + 0.5 && tel.kw > 0.08 * d.engine.rated_kw(),
+            tel.wheel_kw <= 0.15 * rated + 0.01 && tel.wheel_kw > 0.03 * rated,
             "{} kW",
-            tel.kw
+            tel.wheel_kw
+        );
+    }
+
+    /// The first model capped the engine's torque at power ÷ engine speed,
+    /// so pulling away (wheels slow, engine fast) it had almost no torque:
+    /// the empty pickup stalled on a climb. The cap at the wheels gives the
+    /// same power as torque the slower the wheels turn.
+    #[test]
+    fn the_wheel_cap_pulls_away_where_the_engine_cap_could_not() {
+        let mut d = def();
+        let inp = DriveInput {
+            throttle: 1.0,
+            ..Default::default()
+        };
+        // First gear, wheels at 3 km/h on a 0.35 m tyre, the engine high.
+        let w = 3.0 / 3.6 / 0.35;
+        let pull = |d: &DrivetrainDef| {
+            let mut dt = Drivetrain::new(d);
+            dt.charge_kwh = 0.0;
+            dt.gear = 1;
+            dt.rpm = 4500.0;
+            let mut t = 0.0;
+            for _ in 0..30 {
+                t = dt.step(d, 1.0 / 60.0, &[w; 4], &inp).iter().sum::<f32>();
+            }
+            t
+        };
+        let at_wheels = pull(&d);
+        d.power.cap_at = crate::energy::CapAt::Engine;
+        let at_engine = pull(&d);
+        assert!(
+            at_wheels > 3.0 * at_engine.max(1.0),
+            "wheel torque {at_wheels} N·m vs {at_engine} N·m"
         );
     }
 
