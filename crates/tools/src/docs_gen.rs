@@ -919,9 +919,10 @@ pub fn render_worldgen(p: &fate_world::worldgen::WorldgenParams) -> Vec<Generate
             d.pieces.len(),
             breakable,
             mass / 1000.0,
-            d.salvage
-                .as_deref()
-                .map_or("no".to_string(), |s| format!("`{s}`")),
+            d.salvage.as_ref().map_or("no".to_string(), |s| format!(
+                "`{}` ({} charges)",
+                s.table, s.charges
+            )),
             d.mesh
         );
     }

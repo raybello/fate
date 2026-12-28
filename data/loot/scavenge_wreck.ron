@@ -1,0 +1,19 @@
+// Scavenging a wreck: one charge (FATE-136, rolled by the store). Generated from the FATE-34
+// salvage table it replaces, so each material's expected units per scavenge
+// are the same: each of the 5 picks takes a line with probability
+// chance / 5, at the line's own amount, or nothing. A fate-game test checks
+// the expectation within 5 %. Every number is tunable.
+(
+    version: 1,
+    source: "salvage.wreck",
+    drops: (base: 5, per_drop: 0, max: 5),
+    entries: [
+        (weight: 200, pool: ["mat.scrap_steel"], amount: Some((8, 15))),
+        (weight: 200, pool: ["mat.rubber"], amount: Some((2, 5))),
+        (weight: 200, pool: ["mat.copper_wire"], amount: Some((0, 2))),
+        (weight: 200, pool: ["mat.polymer"], amount: Some((1, 2))),
+        (weight: 20, pool: ["mat.glass"], amount: Some((1, 1))),
+        // Nothing: the lines' chances leave 180 of 1000 picks empty.
+        (weight: 180, pool: ["mat.scrap_steel"], amount: Some((0, 0))),
+    ],
+)

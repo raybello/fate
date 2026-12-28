@@ -4,7 +4,7 @@
     version: 1,
     id: "wreck.car",
     mesh: "assets/prefabs/wreck_car.glb#Wreck",
-    salvage: Some("loot.wreck"),
+    salvage: Some((table: "loot.wreck", charges: 1)),
     pieces: [
         (name: "body", half: (0.9, 0.45, 2.1), offset: (0.0, 0.75, 0.0), mass: 900.0, break_impulse: None, colour: (0.45, 0.24, 0.16)),
         (name: "cabin", half: (0.8, 0.35, 1.0), offset: (0.0, 1.5, 0.2), mass: 150.0, break_impulse: Some(3000.0), colour: (0.40, 0.22, 0.15)),

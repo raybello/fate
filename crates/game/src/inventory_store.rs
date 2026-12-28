@@ -78,9 +78,31 @@ impl PendingClaim {
 pub struct ClaimNote<'w> {
     pending: Option<ResMut<'w, PendingClaim>>,
     mode: Option<Res<'w, StoreMode>>,
+    queue: Option<ResMut<'w, SourceQueue>>,
 }
 
 impl ClaimNote<'_> {
+    /// The store rolls salvage (store mode with the claims installed).
+    pub fn store_rolls(&self) -> bool {
+        self.mode.as_ref().is_some_and(|m| m.0) && self.queue.is_some()
+    }
+
+    /// Queues one scavenge of `node` for the store to roll (FATE-136 part
+    /// 4b): its table's `salvage.<name>` source, or `salvage.<name>.last`
+    /// (its loot and its debris) on the node's last charge when the store
+    /// has one. The loot shows when the store answers.
+    pub fn queue_salvage(&mut self, node: Entity, table: &str, last: bool) {
+        let Some(q) = self.queue.as_mut() else { return };
+        let base = salvage_source(table);
+        let lib = crate::meta_bridge::solo_library();
+        let key = match format!("{base}.last") {
+            k if last && lib.tables.contains_key(&fate_meta::LootSourceId::of(&k)) => k,
+            _ => base,
+        };
+        *q.counts.entry(key).or_default() += 1;
+        q.nodes.push_back(node);
+    }
+
     /// Notes `grams` of `id` credited on `tick` (only in store mode).
     pub fn note(&mut self, id: &str, grams: u32, tick: u32) {
         if self.mode.as_ref().is_some_and(|m| m.0)
@@ -89,6 +111,23 @@ impl ClaimNote<'_> {
             p.add(id, grams, tick);
         }
     }
+}
+
+/// The store source a salvage table's scavenge rolls: `loot.ruin` is
+/// `salvage.ruin`.
+pub fn salvage_source(table: &str) -> String {
+    format!("salvage.{}", table.strip_prefix("loot.").unwrap_or(table))
+}
+
+/// Loot sources waiting for a claim (store mode): scavenges and kills, by
+/// source key, and the nodes whose scavenges wait, oldest first (for the
+/// loot's HUD event when the store answers).
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct SourceQueue {
+    /// Waiting claims by source key.
+    pub counts: BTreeMap<String, u16>,
+    /// Scavenged nodes, oldest first.
+    pub nodes: std::collections::VecDeque<Entity>,
 }
 
 /// Claim windows in store ticks.
@@ -135,6 +174,10 @@ pub struct InFlightClaim {
     pub end: u64,
     /// The class it was checked against.
     pub class: Option<VehicleClass>,
+    /// The loot sources it carried, by key.
+    pub items: Vec<(String, u16)>,
+    /// The salvage nodes whose scavenges it carried.
+    pub nodes: Vec<Entity>,
 }
 
 /// Whether the inventory goes through the store: the store mode is on and
@@ -200,8 +243,36 @@ fn flush_with(
     if end <= clock.last_end {
         return None;
     }
-    let grams: Vec<(String, u32)> = pending.grams.iter().map(|(k, g)| (k.clone(), *g)).collect();
     let class = pending.class.unwrap_or_else(|| claim_class(world));
+    // At most what the store allows each material in this class and
+    // window: a claim with one material over its allowance is refused
+    // whole, so one implausible material (dirt credited in a pickup) would
+    // hold every other gram back. The rest stays pending.
+    let window_s = (end - clock.last_end) as f64 / f64::from(fate_core::TICK_HZ);
+    let (rules, catalog, _) = crate::meta_bridge::solo_parts();
+    let grams: Vec<(String, u32)> = pending
+        .grams
+        .iter()
+        .map(|(k, g)| {
+            let m = MaterialId::of(k);
+            let y = rules.yields.get(&(class, m)).copied().unwrap_or(0.0)
+                + rules
+                    .economy
+                    .scavenge_yield_per_min
+                    .iter()
+                    .find(|(key, _)| key == k)
+                    .map_or(0.0, |s| s.1);
+            let room = window_s / 60.0
+                * f64::from(y)
+                * f64::from(rules.economy.plausibility_margin)
+                * f64::from(catalog.unit_g(m));
+            (k.clone(), (*g).min(room.floor().max(0.0) as u32))
+        })
+        .filter(|(_, g)| *g > 0)
+        .collect();
+    if grams.is_empty() && items.is_empty() {
+        return None;
+    }
     let materials = grams.iter().map(|(k, g)| (MaterialId::of(k), *g)).collect();
     let mut sent = None;
     let id = world
@@ -222,10 +293,21 @@ fn flush_with(
             Call::ClaimSoloRewards { claim }
         });
     {
+        // What was claimed leaves the pending grams; what its window did
+        // not allow waits for the next claim.
         let mut p = world.resource_mut::<PendingClaim>();
-        p.grams.clear();
-        p.since_tick = None;
-        p.class = None;
+        for (k, g) in &grams {
+            if let Some(left) = p.grams.get_mut(k) {
+                *left -= (*g).min(*left);
+            }
+        }
+        p.grams.retain(|_, g| *g > 0);
+        if p.grams.is_empty() {
+            p.since_tick = None;
+            p.class = None;
+        } else {
+            p.since_tick = Some(tick);
+        }
     }
     world.insert_resource(ClaimClock {
         last_end: end,
@@ -241,6 +323,8 @@ fn flush_with(
                 start: clock.last_end,
                 end,
                 class: Some(class),
+                items: vec![],
+                nodes: vec![],
             },
         );
     sent.map(|c| (id, c))
@@ -295,25 +379,33 @@ pub fn allowance(world: &World, source: fate_meta::LootSourceId) -> (u32, u32) {
 /// once the window covers them.
 pub const KILL_BATCH_TICKS: u32 = 2 * fate_core::TICK_HZ;
 
-/// Claims the kills in the [`crate::ai::HollowLedger`] (store mode): the
-/// store rolls their drops (`enemy.*` sources), which arrive with the
-/// refresh after its answer. As many as the window allows go at once;
-/// the rest wait in the ledger.
+/// Claims the waiting loot sources (store mode): the kills in the
+/// [`crate::ai::HollowLedger`] (`enemy.*`) and the queued scavenges
+/// (`salvage.*`, [`SourceQueue`]). The store rolls them, and the loot
+/// arrives with the refresh after its answer. As many as the window allows
+/// go at once; the rest wait.
 fn claim_kills(world: &mut World) {
     if !active(world) {
         return;
     }
-    let Some(ledger) = world.get_resource::<crate::ai::HollowLedger>() else {
-        return;
-    };
-    let kills: Vec<(String, u16)> = ledger
-        .kills
+    world.init_resource::<SourceQueue>();
+    // The kills join the queue.
+    if let Some(mut ledger) = world.get_resource_mut::<crate::ai::HollowLedger>() {
+        let kills = std::mem::take(&mut ledger.kills);
+        let mut q = world.resource_mut::<SourceQueue>();
+        for (k, n) in kills {
+            *q.counts.entry(k).or_default() += n;
+        }
+    }
+    let waiting: Vec<(String, u16)> = world
+        .resource::<SourceQueue>()
+        .counts
         .iter()
         .filter(|k| *k.1 > 0)
         .map(|(k, n)| (k.clone(), *n))
         .collect();
     let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
-    if kills.is_empty() {
+    if waiting.is_empty() {
         let mut p = world.resource_mut::<PendingClaim>();
         p.kills_since = None;
         p.kills_partial = false;
@@ -328,7 +420,7 @@ fn claim_kills(world: &mut World) {
     let mut take: Vec<(fate_meta::LootSourceId, u16)> = vec![];
     let mut took: Vec<(String, u16)> = vec![];
     let mut all = true;
-    for (key, n) in &kills {
+    for (key, n) in &waiting {
         let source = fate_meta::LootSourceId::of(key);
         let (k, r) = allowance(world, source);
         let left = room.entry(k).or_insert(r);
@@ -348,20 +440,34 @@ fn claim_kills(world: &mut World) {
     if take.is_empty() || !(all || partial) {
         return;
     }
-    if claim_items(world, &take).is_some() {
-        let mut ledger = world.resource_mut::<crate::ai::HollowLedger>();
+    let Some((id, _)) = claim_items(world, &take) else {
+        return;
+    };
+    let salvaged: usize = took
+        .iter()
+        .filter(|(k, _)| k.starts_with("salvage."))
+        .map(|(_, n)| usize::from(*n))
+        .sum();
+    let (left, nodes) = {
+        let mut q = world.resource_mut::<SourceQueue>();
         for (key, m) in &took {
-            if let Some(n) = ledger.kills.get_mut(key) {
+            if let Some(n) = q.counts.get_mut(key) {
                 *n -= (*m).min(*n);
             }
         }
-        ledger.kills.retain(|_, n| *n > 0);
-        let left = !ledger.kills.is_empty();
-        let mut p = world.resource_mut::<PendingClaim>();
-        p.kills_partial = left;
-        if !left {
-            p.kills_since = None;
-        }
+        q.counts.retain(|_, n| *n > 0);
+        let k = salvaged.min(q.nodes.len());
+        let nodes: Vec<Entity> = q.nodes.drain(..k).collect();
+        (!q.counts.is_empty(), nodes)
+    };
+    if let Some(c) = world.resource_mut::<StoreCalls>().claims.get_mut(&id) {
+        c.items = took;
+        c.nodes = nodes;
+    }
+    let mut p = world.resource_mut::<PendingClaim>();
+    p.kills_partial = left;
+    if !left {
+        p.kills_since = None;
     }
 }
 
@@ -406,9 +512,11 @@ fn store_replies(
     mut clock: ResMut<ClaimClock>,
     events: Option<ResMut<ScavengeEvents>>,
     queue: Option<ResMut<CraftQueue>>,
+    sources: Option<ResMut<SourceQueue>>,
 ) {
     let mut events = events;
     let mut queue = queue;
+    let mut sources = sources;
     let keys = Keys::solo();
     let now = tick.map_or(0, |t| t.0);
     for r in replies.read() {
@@ -430,6 +538,15 @@ fn store_replies(
                     for (m, g) in &claim.grams {
                         pending.add(m, *g, now);
                     }
+                    // Its loot sources and scavenges wait too.
+                    if let Some(q) = sources.as_mut() {
+                        for (k, n) in &claim.items {
+                            *q.counts.entry(k.clone()).or_default() += *n;
+                        }
+                        for n in claim.nodes.iter().rev() {
+                            q.nodes.push_front(*n);
+                        }
+                    }
                     pending.class = pending.class.or(claim.class);
                     if clock.last_end == claim.end {
                         clock.last_end = claim.start;
@@ -438,6 +555,22 @@ fn store_replies(
                 }
                 Err(_) => claim.grams,
             };
+            // The scavenges it carried show their loot now (all of the
+            // claim's drops with the last of them).
+            if let (Some(ev), Ok(Reply::Grant(g))) = (events.as_mut(), &r.result) {
+                let n = claim.nodes.len();
+                for (k, node) in claim.nodes.iter().enumerate() {
+                    let rolls = if k + 1 == n {
+                        g.materials
+                            .iter()
+                            .map(|(m, grams)| (keys.material_key(*m), *grams))
+                            .collect()
+                    } else {
+                        vec![]
+                    };
+                    ev.events.push(ScavengeEvent::Looted { node: *node, rolls });
+                }
+            }
             if let Some(ev) = events.as_mut() {
                 for (material, grams) in refused.into_iter().filter(|r| r.1 > 0) {
                     ev.events.push(ScavengeEvent::Refused {
@@ -499,6 +632,7 @@ pub fn install(app: &mut App) {
     app.world.init_resource::<PendingClaim>();
     app.world.init_resource::<ClaimClock>();
     app.world.init_resource::<StoreCalls>();
+    app.world.init_resource::<SourceQueue>();
     app.world
         .init_resource::<bevy_ecs::message::Messages<MetaReply>>();
     app.fixed.add_systems(

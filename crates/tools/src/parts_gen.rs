@@ -288,9 +288,10 @@ fn props_docs(root: &Path) -> Result<GeneratedFile, DocsGenError> {
                 c.mass,
                 c.break_impulse_ns,
                 c.kind,
-                p.salvage
-                    .as_deref()
-                    .map_or("—".into(), |s| format!("`{s}`"))
+                p.salvage.as_ref().map_or("—".into(), |s| format!(
+                    "`{}` ({} charges)",
+                    s.table, s.charges
+                ))
             );
         }
     }

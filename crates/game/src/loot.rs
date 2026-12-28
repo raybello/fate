@@ -189,7 +189,8 @@ mod tests {
     #[test]
     fn every_salvage_prefab_has_a_table() {
         for p in fate_world::prefab::library() {
-            if let Some(id) = &p.salvage {
+            if let Some(s) = &p.salvage {
+                let id = &s.table;
                 assert!(get(id).is_some(), "{}: no table {id}", p.id);
             }
         }

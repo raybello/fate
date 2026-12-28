@@ -1,0 +1,18 @@
+// Scavenging a ruin: one charge (FATE-136, rolled by the store). Generated from the FATE-34
+// salvage table it replaces, so each material's expected units per scavenge
+// are the same: each of the 4 picks takes a line with probability
+// chance / 4, at the line's own amount, or nothing. A fate-game test checks
+// the expectation within 5 %. Every number is tunable.
+(
+    version: 1,
+    source: "salvage.ruin",
+    drops: (base: 4, per_drop: 0, max: 4),
+    entries: [
+        (weight: 250, pool: ["mat.scrap_steel"], amount: Some((2, 6))),
+        (weight: 200, pool: ["mat.cloth"], amount: Some((1, 4))),
+        (weight: 125, pool: ["mat.glass"], amount: Some((1, 3))),
+        (weight: 100, pool: ["mat.copper_wire"], amount: Some((1, 3))),
+        // Nothing: the lines' chances leave 325 of 1000 picks empty.
+        (weight: 325, pool: ["mat.scrap_steel"], amount: Some((0, 0))),
+    ],
+)

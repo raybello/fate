@@ -380,7 +380,22 @@ fn scavenge_post(
             node: node_e,
             fraction: (state.held_ticks as f32 / need as f32).min(1.0),
         });
+        // In store mode the store rolls the loot (FATE-136 part 4b): the
+        // scavenge is queued for a claim, and its loot (and on the last
+        // charge, its debris, as material) shows when the store answers.
         if state.held_ticks >= need
+            && claim.store_rolls()
+            && let Ok((_, mut node)) = nodes.get_mut(node_e)
+            && node.left() > 0
+        {
+            node.used += 1;
+            stats.scavenged += 1;
+            let last = node.left() == 0;
+            claim.queue_salvage(node_e, &node.table, last);
+            state.held_ticks = 0;
+            state.target = None;
+            state.needs_release = true;
+        } else if state.held_ticks >= need
             && let Ok((_, mut node)) = nodes.get_mut(node_e)
             && let Some(table) = loot::get(&node.table)
         {
@@ -607,11 +622,10 @@ pub fn spawn_prefab_in(
                 local: Isometry::IDENTITY,
             });
     }
-    if let Some(id) = &def.salvage {
-        let charges = loot::get(id).map_or(1, |t| t.charges);
+    if let Some(s) = &def.salvage {
         world.entity_mut(e).insert(SalvageNode {
-            table: id.clone(),
-            charges,
+            table: s.table.clone(),
+            charges: s.charges,
             used: 0,
             seed,
             pos,
