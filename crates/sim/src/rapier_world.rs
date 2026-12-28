@@ -1128,4 +1128,3 @@ impl PhysicsWorld for RapierWorld {
         h.finish()
     }
 }
-
