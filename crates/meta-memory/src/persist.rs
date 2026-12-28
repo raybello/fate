@@ -1,8 +1,8 @@
 //! The solo store, persisted (FATE-136): a [`MemoryStore`] that survives
 //! restarts as a snapshot plus a journal.
 //!
-//! - **Snapshot:** every table and the credential subjects (not sessions,
-//!   subscribers or the clock), bincode-encoded ([`MemoryStore::snapshot`],
+//! - **Snapshot:** the account-side tables and the credential subjects (not
+//!   sessions, subscribers or the clock), bincode-encoded ([`MemoryStore::snapshot`],
 //!   [`MemoryStore::restore`]).
 //! - **Journal:** each successful call that changes something, with the time
 //!   it was made at ([`JournalEntry`]). Opening replays the journal over the
@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use fate_meta::engine::{AccountRow, ItemRow, PatternRow, StoredRequest, VehicleRow, WorldRow};
+use fate_meta::engine::{AccountRow, ItemRow, PatternRow, StoredRequest, VehicleRow};
 use fate_meta::wire::{Call, Reply, call_store};
 use fate_meta::*;
 use serde::{Deserialize, Serialize};
@@ -41,10 +41,6 @@ struct Snapshot {
     vehicles: BTreeMap<VehicleId, VehicleRow>,
     pity: BTreeMap<(AccountId, ActivityId), u16>,
     projects: BTreeMap<(AccountId, ProjectId), Vec<(MaterialId, u64)>>,
-    worlds: BTreeMap<WorldId, WorldRow>,
-    edits: BTreeMap<(WorldId, ChunkCoord), Vec<EditRecord>>,
-    snapshots: BTreeMap<(WorldId, ChunkCoord), SnapshotRef>,
-    tickets: BTreeMap<AccountId, QueueTicket>,
     requests: BTreeMap<RequestId, StoredRequest>,
     audit: Vec<AuditRow>,
     subjects: BTreeMap<String, AccountId>,
@@ -73,7 +69,11 @@ pub fn mutates(call: &Call) -> bool {
 }
 
 impl MemoryStore {
-    /// Every table and the credential subjects, encoded.
+    /// The account-side tables and the credential subjects, encoded. The
+    /// world-log and queue tables (worlds, edits, chunk snapshots, tickets)
+    /// are left out: a solo store only takes a client's calls
+    /// ([`call_store`] refuses the world-log and queue ones), so they stay
+    /// empty, and leaving them out keeps their code out of the web build.
     pub fn snapshot(&self) -> Vec<u8> {
         let st = self.lock();
         let t = &st.t;
@@ -88,10 +88,6 @@ impl MemoryStore {
             vehicles: t.vehicles.clone(),
             pity: t.pity.clone(),
             projects: t.projects.clone(),
-            worlds: t.worlds.clone(),
-            edits: t.edits.clone(),
-            snapshots: t.snapshots.clone(),
-            tickets: t.tickets.clone(),
             requests: t.requests.clone(),
             audit: t.audit.clone(),
             subjects: st.subjects.clone(),
@@ -120,10 +116,6 @@ impl MemoryStore {
             t.vehicles = s.vehicles;
             t.pity = s.pity;
             t.projects = s.projects;
-            t.worlds = s.worlds;
-            t.edits = s.edits;
-            t.snapshots = s.snapshots;
-            t.tickets = s.tickets;
             t.requests = s.requests;
             t.audit = s.audit;
             st.subjects = s.subjects;

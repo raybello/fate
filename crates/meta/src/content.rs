@@ -136,6 +136,23 @@ fn ron_files(dir: &Path) -> Result<Vec<(String, String)>, RulesError> {
     Ok(v)
 }
 
+/// What a client's solo store is built from, pre-parsed: the rules, the
+/// catalog and the loot library (FATE-136). A game build script encodes it
+/// from the RON files and the client decodes it, so the web build carries
+/// no RON parser for them.
+pub type SoloBundle = (MetaRules, Catalog, LootLibrary);
+
+/// Encodes a [`SoloBundle`].
+pub fn encode_solo_bundle(rules: &MetaRules, content: &Content) -> Vec<u8> {
+    crate::wire::encode(&(rules, &content.catalog, &content.loot))
+}
+
+/// Decodes a [`SoloBundle`]. Not generic, so the decoder is built once, in
+/// this crate (sized for the web build).
+pub fn decode_solo_bundle(bytes: &[u8]) -> Result<SoloBundle, MetaError> {
+    crate::wire::decode(bytes)
+}
+
 impl Content {
     /// Builds everything from a data folder.
     pub fn load(data: &Path, rules: &MetaRules) -> Result<Self, RulesError> {

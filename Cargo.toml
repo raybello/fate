@@ -129,3 +129,11 @@ inherits = "release"
 opt-level = 3
 lto = true
 codegen-units = 1
+
+# The solo store's rules (FATE-136) run a few calls a minute, not per frame:
+# size over speed for them in the web build.
+[profile.wasm-release.package.fate-meta]
+opt-level = "z"
+
+[profile.wasm-release.package.fate-meta-memory]
+opt-level = "z"

@@ -396,8 +396,12 @@ pub fn dispatch(
 /// this). It covers the calls a game client makes for its own account, on
 /// the session `s`; server, world-log, queue, admin and dev calls are
 /// refused, since a client never sends those.
-pub async fn call_store(
-    store: &dyn crate::store::MetaStore,
+///
+/// Generic over the store, so a client that runs one store type links only
+/// the store methods called here, not the whole trait's vtable (world logs,
+/// the queue): the web client's size (FATE-136).
+pub async fn call_store<S: crate::store::MetaStore + ?Sized>(
+    store: &S,
     s: &Session,
     call: Call,
 ) -> Result<Reply, MetaError> {

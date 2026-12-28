@@ -184,7 +184,9 @@ pub fn drain_blocking(world: &mut World, store: &dyn MetaStore, s: &Session) -> 
 /// What a solo store is built from: the rules (`data/meta.ron` and its
 /// companions), the content catalog and the loot roller, from the content
 /// bundle `fate-tools docs-gen` writes (`backend/spacetime/content/
-/// content.ron`, the one the SpacetimeDB module embeds).
+/// content.ron`, the one the SpacetimeDB module embeds). The build script
+/// parses them and embeds them as bincode (`OUT_DIR/meta.bin`), so the web
+/// build carries no RON parser for them.
 pub fn solo_parts() -> (Arc<MetaRules>, Arc<Catalog>, Arc<dyn LootRoller>) {
     type Parts = (
         Arc<MetaRules>,
@@ -193,19 +195,11 @@ pub fn solo_parts() -> (Arc<MetaRules>, Arc<Catalog>, Arc<dyn LootRoller>) {
     );
     static PARTS: OnceLock<Parts> = OnceLock::new();
     let (rules, catalog, loot) = PARTS.get_or_init(|| {
-        let rules = MetaRules::from_ron(
-            include_str!("../../../data/meta.ron"),
-            include_str!("../../../data/rarity.ron"),
-            include_str!("../../../data/crafting.ron"),
-            include_str!("../../../data/garage.ron"),
-            include_str!("../../../data/economy.ron"),
-        )
-        .expect("data/meta.ron and its companions parse");
-        let c: fate_meta::content::Content = ron::from_str(include_str!(
-            "../../../backend/spacetime/content/content.ron"
+        let (rules, catalog, loot) = fate_meta::content::decode_solo_bundle(include_bytes!(
+            concat!(env!("OUT_DIR"), "/meta.bin")
         ))
-        .expect("backend/spacetime/content/content.ron parses");
-        (Arc::new(rules), Arc::new(c.catalog), Arc::new(c.loot))
+        .expect("the embedded meta bundle decodes");
+        (Arc::new(rules), Arc::new(catalog), Arc::new(loot))
     });
     (rules.clone(), catalog.clone(), loot.clone())
 }
