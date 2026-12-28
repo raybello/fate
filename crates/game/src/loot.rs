@@ -81,22 +81,38 @@ pub fn materials(source: &str) -> Vec<String> {
         .iter()
         .filter(|e| e.amount.is_some_and(|a| a.1 > 0))
         .flat_map(|e| e.pool.iter().cloned())
+        .chain(
+            t.file
+                .fixed
+                .iter()
+                .filter(|f| f.amount.1 > 0)
+                .map(|f| f.material.clone()),
+        )
         .collect();
     out.sort();
     out.dedup();
     out
 }
 
-/// The expected units of each material one roll of `source` gives: `n`
-/// picks, each entry with probability weight / total, its amount's mean
-/// split over its pool.
+/// The expected units of each material one roll of `source` gives: its
+/// fixed lines' means, then `n` picks, each entry with probability weight /
+/// total, its amount's mean split over its pool.
 pub fn expected_units(source: &str) -> std::collections::BTreeMap<String, f64> {
     let mut out = std::collections::BTreeMap::new();
     let Some(t) = table(source) else {
         return out;
     };
+    for f in &t.file.fixed {
+        *out.entry(f.material.clone()).or_default() += f64::from(f.amount.0 + f.amount.1) / 2.0;
+    }
     let n = f64::from(t.file.drops.base);
-    let total: f64 = t.file.entries.iter().map(|e| f64::from(e.weight)).sum();
+    let total: f64 = t
+        .file
+        .entries
+        .iter()
+        .map(|e| f64::from(e.weight))
+        .sum::<f64>()
+        .max(1.0);
     for e in &t.file.entries {
         let Some((a, b)) = e.amount else { continue };
         let mean = f64::from(a + b) / 2.0;

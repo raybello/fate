@@ -65,30 +65,44 @@ const FATE34: [(&str, &[(&str, f64)]); 5] = [
 /// picks, each entry with probability weight / total, its amount's mean
 /// split evenly over its pool.
 fn expected(source: &str) -> BTreeMap<String, f64> {
-    let lib = meta_bridge::solo_library();
-    let t = lib
-        .tables
-        .get(&LootSourceId::of(source))
-        .unwrap_or_else(|| panic!("{source} is a store table"));
-    let n = f64::from(t.file.drops.base);
-    assert_eq!(
-        t.file.drops.base, t.file.drops.max,
-        "{source}: a fixed count"
+    assert!(
+        fate_game::loot::table(source).is_some(),
+        "{source} is a store table"
     );
-    let total: f64 = t.file.entries.iter().map(|e| f64::from(e.weight)).sum();
-    let mut out = BTreeMap::new();
-    for e in &t.file.entries {
-        let (a, b) = e
-            .amount
-            .unwrap_or_else(|| panic!("{source}: materials only"));
-        let mean = f64::from(a + b) / 2.0;
-        for m in &e.pool {
-            *out.entry(m.clone()).or_default() +=
-                n * f64::from(e.weight) / total * mean / e.pool.len() as f64;
-        }
+    fate_game::loot::expected_units(source)
+}
+
+/// A table's lines that always dropped in FATE-34 are fixed (given every
+/// roll), so a node gives them every time, as it did.
+#[test]
+fn the_lines_that_always_dropped_still_do() {
+    for (source, always) in [
+        (
+            "salvage.wreck",
+            &[
+                "mat.copper_wire",
+                "mat.polymer",
+                "mat.rubber",
+                "mat.scrap_steel",
+            ][..],
+        ),
+        (
+            "salvage.gas_station",
+            &["mat.rubber", "mat.scrap_steel"][..],
+        ),
+        ("salvage.ruin", &["mat.scrap_steel"][..]),
+    ] {
+        let t = fate_game::loot::table(source).expect("table");
+        let mut fixed: Vec<&str> = t.file.fixed.iter().map(|f| f.material.as_str()).collect();
+        fixed.sort();
+        assert_eq!(fixed, always, "{source}");
     }
-    out.retain(|_, v| *v > 0.0);
-    out
+    // And a roll gives them, every time (rubber 2..5 units, 1 kg each).
+    for seed in 0..200 {
+        let r = fate_game::loot::roll("salvage.wreck", seed, 0, false);
+        let rubber = r.iter().find(|x| x.0 == "mat.rubber").map_or(0, |x| x.1);
+        assert!((2000..=5000).contains(&rubber), "seed {seed}: {rubber} g");
+    }
 }
 
 #[test]

@@ -65,11 +65,23 @@ pub fn render_loot(defs: &MaterialDefs, tables: &[(String, LootTableFile)]) -> V
         let n = f64::from(f.drops.base);
         let _ = writeln!(
             t,
-            "\n**`{}`** (`{rel}`): {} picks per scavenge.\n",
+            "\n**`{}`** (`{rel}`): the fixed lines, then {} picks per scavenge.\n",
             f.source, f.drops.base
         );
-        t.push_str("| Material | Units per pick | Chance per pick | Expected per scavenge (kg) |\n| --- | --- | --- | --- |\n");
+        t.push_str("| Material | Units | Chance | Expected per scavenge (kg) |\n| --- | --- | --- | --- |\n");
         let mut sum = 0.0;
+        for fl in &f.fixed {
+            let (a, b) = fl.amount;
+            let x = f64::from(a + b) / 2.0 * unit(&fl.material);
+            sum += x;
+            rows.push(format!(
+                "    {{\"table\": \"{}\", \"material\": \"{}\", \"expected_kg\": {:.3}}}",
+                f.source,
+                fl.material,
+                x / 1000.0
+            ));
+            let _ = writeln!(t, "| `{}` | {a}–{b} | every scavenge | {} |", fl.material, kg(x));
+        }
         for e in &f.entries {
             let Some((a, b)) = e.amount else { continue };
             if b == 0 {

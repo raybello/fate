@@ -31,21 +31,30 @@ fn two_wrecks_fill_the_inventory_within_the_table_ranges() {
         assert_eq!(p.scavenges, 2, "seed {seed}: both wrecks scavenged; {p:?}");
         assert!(p.max_progress >= 1.0 && p.progress_ticks >= 300, "{p:?}");
         // Each wreck has one charge, so each scavenge rolls the store table
-        // `salvage.wreck.last` (its loot and its debris): `n` picks, so at
-        // most `n` x the largest amount of a material, per wreck.
+        // `salvage.wreck.last` (its loot and its debris): its fixed lines,
+        // then `n` picks.
         let table = loot::table(&loot::source("salvage.wreck", true)).expect("table");
         let n = table.file.drops.base;
         let defs = MaterialDefs::builtin();
         for (m, got) in &p.looted {
-            let max_units = table
+            // Its fixed line every time, plus at most `n` picks of it.
+            let fixed: u32 = table
+                .file
+                .fixed
+                .iter()
+                .filter(|f| &f.material == m)
+                .map(|f| f.amount.1)
+                .sum();
+            let picked = table
                 .file
                 .entries
                 .iter()
                 .filter(|e| e.pool.contains(m))
                 .filter_map(|e| e.amount.map(|a| a.1))
                 .max()
-                .unwrap_or_else(|| panic!("seed {seed}: {m} is not in the table"));
-            let hi = 2 * n * max_units * defs.get(m).map_or(0, |d| d.unit_g);
+                .unwrap_or(0);
+            assert!(fixed + picked > 0, "seed {seed}: {m} is not in the table");
+            let hi = 2 * (fixed + n * picked) * defs.get(m).map_or(0, |d| d.unit_g);
             assert!(*got <= hi, "seed {seed}: {m} {got} g over {hi}");
         }
         assert!(!p.looted.is_empty(), "seed {seed}: the wrecks gave loot");

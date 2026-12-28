@@ -915,12 +915,11 @@ fn scavenging_is_rolled_by_the_store() {
     inventory_store::flush_claim(&mut s.app.world);
     s.step(2);
     assert!(
-        s.app
+        !s.app
             .world
             .resource::<PendingClaim>()
             .grams
-            .get("mat.dirt")
-            .is_none()
+            .contains_key("mat.dirt")
     );
     assert!(
         s.app
