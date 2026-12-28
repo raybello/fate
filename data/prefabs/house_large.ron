@@ -3,7 +3,7 @@
     version: 1,
     id: "house.large",
     mesh: "assets/prefabs/house_large.glb#House",
-    salvage: Some("loot.ruin"),
+    salvage: Some((table: "loot.ruin", charges: 2)),
     pieces: [
         (name: "floor", half: (6.0, 0.15, 4.5), offset: (0.0, 0.15, 0.0), mass: 11000.0, break_impulse: None, colour: (0.55, 0.54, 0.50)),
         (name: "wall_n", half: (6.0, 1.6, 0.15), offset: (0.0, 1.9, -4.35), mass: 3200.0, break_impulse: Some(12000.0), colour: (0.70, 0.66, 0.58)),

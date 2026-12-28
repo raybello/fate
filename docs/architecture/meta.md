@@ -571,6 +571,12 @@ inventory to the store:
 the store (`refresh_world`). It adds the pending grams, local cargo and each
 vehicle's charge, and hides crafted items still waiting for delivery.
 
+**Clipped to the window** (part 4b). A claim carries at most what the store
+allows each material in its class and window, and the rest stays pending.
+So one material the class cannot earn (dirt credited in a pickup) no longer
+holds every other gram back, because a claim with one material over its
+allowance is refused whole.
+
 **Refusals.** A claim refused as implausible (too much for its window) loses
 nothing (part 3b). Its grams go back to `PendingClaim`, and if no later claim
 was sent, the next window starts where the refused one did. So the grams are
@@ -693,6 +699,56 @@ scripted session below found it.
 | `the_enemy_claim_rate_follows_the_spawn_cap` | the `enemy.` rate equals 24 × 60 / 24 from `hollow.ron`'s `max_active` |
 | `dismantle_goes_through_the_store` | a crafted tyre is dismantled: materials come back, the pattern counts one, and the scan is clean |
 | `a_replay_gives_rows_the_ids_they_had` (`crates/meta-memory/tests/persist.rs`) | three restarts with journalled calls give the same snapshot each time |
+
+## Salvage rolled by the store (FATE-136)
+
+??? warning "Differences from Plane (FATE-136 part 4b), and what is next"
+    - **Store tables replace the FATE-34 salvage tables** in store mode:
+      `data/loot/scavenge_{ruin,wreck,gas_station}.ron` and their `_last`
+      variants. They are built to give the same expected units per
+      scavenge.
+    - **Debris is granted as material** on the last charge (the `.last`
+      source), not thrown out as pickups: a pickup already granted must not
+      be claimed again.
+    - **The charge count moved to the prefab** (`salvage: Some((table,
+      charges))`), from the FATE-34 table.
+    - **Headless scenes still roll the FATE-34 tables.** Moving them to the
+      store tables, and deleting the FATE-34 files, is the owner's call, since
+      the goldens that scavenge would change. It comes in its own commit.
+
+In store mode a finished scavenge rolls nothing locally. It queues its
+source (`inventory_store::SourceQueue`): `salvage.<name>`, or
+`salvage.<name>.last` on the node's last charge. The queue is claimed with
+the drone kills. The store rolls the table, and the loot shows with the
+store's answer, as the node's `ScavengeEvent::Looted`. Scavenges have their
+own rate in `claim_rates`: `salvage.` at $60 / 2.5\ \text{s} = 24$ a minute,
+from `scavenge_hold_s`.
+
+**Matching the FATE-34 tables.** A FATE-34 line $i$ rolls on its own, with
+chance $c_i$ and a mean amount $\bar a_i$, so it gives $c_i \bar a_i$ units
+per scavenge. A store table makes $n$ weighted picks. With $n$ the number of
+lines, each line weighted $c_i / n$ at its own amount, and an empty entry
+(amount 0) taking the rest of the weight,
+
+$$
+E_i = n \cdot \frac{c_i}{n} \cdot \bar a_i = c_i\,\bar a_i .
+$$
+
+*Worked example.* The wreck has five lines, so five picks. Scrap steel
+$(8..15)$ at chance 1 gets weight $1/5 = 200$ of 1000, so $E = 5 \times 0.2
+\times 11.5 = 11.5$ units, as FATE-34 gave. Glass $(1..1)$ at chance 0.1 gets
+weight 20, so $E = 5 \times 0.02 \times 1 = 0.1$. The weights add to 820, and
+the empty entry takes the other 180. Each `.last` table adds the debris
+lines the same way, so it has $n$ = lines + debris lines.
+`the_store_salvage_tables_match_fate_34_within_5_percent` computes every
+table's expectation exactly against the FATE-34 values, which the test
+pins.
+
+| Test | Checks |
+| --- | --- |
+| `scavenging_is_rolled_by_the_store` (`inventory_store.rs`) | `test.scavenge` in store mode. Both wrecks' loot shows after their scavenges (within 3 s), no debris pickups are thrown, the store rolled the loot, and the scan is clean. The scene's pickup-dug dirt stays pending, and the store holds the rest after a restart |
+| `the_store_salvage_tables_match_fate_34_within_5_percent` (`salvage_store.rs`) | each store table's exact expected units against FATE-34's |
+| `the_salvage_claim_rate_follows_the_hold_time` | the `salvage.` rate is $60 /$ `scavenge_hold_s` |
 
 ## Adding an adapter
 

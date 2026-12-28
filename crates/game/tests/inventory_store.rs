@@ -269,24 +269,24 @@ fn a_burst_too_big_for_its_window_waits_and_is_claimed_later() {
     s.app.world.resource_mut::<ScavengeEvents>().keep = true;
     s.step(60);
     // 300 kg of rubber in a second: far over 192 units a minute for one
-    // second. The store refuses the claim, but nothing is lost.
+    // second. The claim carries what its window allows (4 units), and the
+    // rest waits: nothing is refused or lost.
     s.pick_up("mat.rubber", 300_000);
     inventory_store::flush_claim(&mut s.app.world);
     // Drained after this tick; the reply is read on the next.
     s.step(2);
     assert_eq!(s.refused(), vec![]);
-    assert_eq!(s.store_grams("mat.rubber"), 0);
-    assert_eq!(s.grams("mat.rubber"), 300_000, "still shown, still pending");
+    assert_eq!(s.store_grams("mat.rubber"), 4000);
+    assert_eq!(s.grams("mat.rubber"), 300_000, "still shown");
     assert_eq!(
         s.app
             .world
             .resource::<PendingClaim>()
             .grams
             .get("mat.rubber"),
-        Some(&300_000)
+        Some(&296_000)
     );
-    // Retried every claim period from the same window start: 300 units
-    // need 300 / (192 x 1.25) = 1.25 min, so the third retry (91 s) lands.
+    // The rest goes with the following claims, as their windows allow.
     s.step(100 * 60);
     assert_eq!(s.refused(), vec![]);
     assert_eq!(s.store_grams("mat.rubber"), 300_000);
@@ -569,13 +569,20 @@ fn a_wave_drops_land_within_seconds_of_the_kills() {
     // A full spawn cap, killed at once.
     kill(&mut s, 24);
     let mut ticks = 0;
-    while !s
-        .app
-        .world
-        .resource::<fate_game::ai::HollowLedger>()
-        .kills
-        .is_empty()
-    {
+    let waiting = |s: &Session| {
+        !s.app
+            .world
+            .resource::<fate_game::ai::HollowLedger>()
+            .kills
+            .is_empty()
+            || !s
+                .app
+                .world
+                .resource::<inventory_store::SourceQueue>()
+                .counts
+                .is_empty()
+    };
+    while waiting(&s) {
         s.step(1);
         ticks += 1;
         assert!(ticks < 40 * 60, "the kills are still waiting after 40 s");
@@ -655,8 +662,8 @@ fn a_wave_drops_land_at_once_when_no_claim_went_out_recently() {
     assert!(
         s.app
             .world
-            .resource::<fate_game::ai::HollowLedger>()
-            .kills
+            .resource::<inventory_store::SourceQueue>()
+            .counts
             .is_empty()
     );
     assert_ne!(store_stuff(&mut s), before);
@@ -700,7 +707,15 @@ fn the_store_holds_the_session(storage: &Shared, s: Session) {
     let mut s = s;
     inventory_store::flush_claim(&mut s.app.world);
     s.step(2);
-    let world_inv = s.app.world.resource::<Inventory>().clone();
+    let mut world_inv = s.app.world.resource::<Inventory>().clone();
+    // Grams still pending (more than their class may claim yet) are shown
+    // but not the store's.
+    for (k, g) in &s.app.world.resource::<PendingClaim>().grams {
+        if let Some(have) = world_inv.materials.get_mut(k) {
+            *have -= (*g).min(*have);
+        }
+    }
+    world_inv.materials.retain(|_, g| *g > 0);
     let world_garage = s.app.world.resource::<fate_game::garage::Garage>().clone();
     drop(s);
     let s2 = Session::open(storage, clock);
@@ -864,4 +879,81 @@ fn the_store_systems_have_no_ambiguous_order() {
             .collect();
         assert!(found.is_empty(), "{found:#?}");
     }
+}
+
+/// FATE-136 part 4b: in store mode the store rolls a scavenge. The node's
+/// loot shows when it answers, a tick or so later; the last charge's debris
+/// comes as material, not thrown-out pickups; and the store holds it all.
+#[test]
+fn scavenging_is_rolled_by_the_store() {
+    let mut scenario = fate_game::scenarios::make("test.scavenge").expect("registered");
+    let mut app = App::new();
+    scenario.build(&mut app, 1);
+    let storage = Shared::default();
+    let mut s = Session::open_in(&storage, new_clock(), app);
+    s.app.world.resource_mut::<ScavengeEvents>().keep = true;
+    let before = store_stuff(&mut s);
+    let ticks = scenario.default_ticks();
+    let mut scavenged_at = vec![];
+    let mut looted_at = vec![];
+    for t in 0..ticks {
+        let inputs = scenario.inputs(Tick(t));
+        s.app
+            .world
+            .insert_resource(fate_core::CurrentInputs(inputs));
+        let was = s
+            .app
+            .world
+            .resource::<fate_game::scavenge::ScavengeStats>()
+            .scavenged;
+        let seen = s.app.world.resource::<ScavengeEvents>().events.len();
+        s.step(1);
+        if s.app
+            .world
+            .resource::<fate_game::scavenge::ScavengeStats>()
+            .scavenged
+            > was
+        {
+            scavenged_at.push(t);
+        }
+        for e in &s.app.world.resource::<ScavengeEvents>().events[seen..] {
+            if let ScavengeEvent::Looted { rolls, .. } = e
+                && !rolls.is_empty()
+            {
+                looted_at.push(t);
+            }
+        }
+    }
+    assert_eq!(scavenged_at.len(), 2, "both wrecks");
+    assert_eq!(looted_at.len(), 2, "both wrecks' loot showed");
+    for (a, b) in scavenged_at.iter().zip(&looted_at) {
+        assert!(
+            b > a && b - a <= 3 * 60,
+            "the loot showed {} ticks after the scavenge",
+            b - a
+        );
+    }
+    assert_eq!(
+        s.app
+            .world
+            .resource::<fate_game::scavenge::ScavengeStats>()
+            .pickups_spawned,
+        0,
+        "no thrown-out debris: it came as material"
+    );
+    assert_ne!(store_stuff(&mut s), before, "the store rolled the loot");
+    // The scene digs with the pickup: its dirt is more than a pickup may
+    // claim (it mines no dirt), so it stays pending and holds nothing else
+    // back.
+    let pending: Vec<String> = s
+        .app
+        .world
+        .resource::<PendingClaim>()
+        .grams
+        .keys()
+        .cloned()
+        .collect();
+    assert_eq!(pending, ["mat.dirt"]);
+    assert_eq!(s.scan(), Vec::<String>::new());
+    the_store_holds_the_session(&storage, s);
 }

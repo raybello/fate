@@ -26,6 +26,18 @@ pub struct PrefabPiece {
     pub colour: (f32, f32, f32),
 }
 
+/// A salvage node: what it rolls and how often (FATE-136: the charge count
+/// moved here from the FATE-34 loot table, which the store table replaces).
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Salvage {
+    /// Its loot table (`loot.wreck`). The store rolls `salvage.<name>` for
+    /// it (`salvage.<name>.last` on the last charge, with the debris).
+    pub table: String,
+    /// Times it can be scavenged.
+    pub charges: u8,
+}
+
 /// One `data/prefabs/*.ron` file.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,8 +54,8 @@ pub struct PrefabDef {
     /// pieces are drawn. The pieces stay the collision either way.
     #[serde(default)]
     pub model: Option<(String, String)>,
-    /// Loot table if this is a salvage node.
-    pub salvage: Option<String>,
+    /// The salvage node, if this is one.
+    pub salvage: Option<Salvage>,
     /// The pieces.
     pub pieces: Vec<PrefabPiece>,
 }

@@ -32,7 +32,7 @@ pub struct PropDef {
     pub model: String,
     /// Loot table the player scavenges each chunk on, if any.
     #[serde(default)]
-    pub salvage: Option<String>,
+    pub salvage: Option<fate_world::prefab::Salvage>,
     /// The chunks.
     pub chunks: Vec<ChunkDef>,
 }
@@ -162,11 +162,10 @@ pub fn spawn_prop(
             kind: c.kind,
             mass: c.mass,
         });
-        if let Some(table) = &def.salvage {
-            let charges = crate::loot::get(table).map_or(1, |t| t.charges);
+        if let Some(s) = &def.salvage {
             world.entity_mut(e).insert(SalvageNode {
-                table: table.clone(),
-                charges,
+                table: s.table.clone(),
+                charges: s.charges,
                 used: 0,
                 seed: seed.wrapping_add(k as u64),
                 pos: pose.pos,

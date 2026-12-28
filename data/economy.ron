@@ -43,7 +43,12 @@
     // the cap allows are refused. Nests refill only after nest_respawn_s
     // (1200 s), so they add nothing in a minute. A fate-game test ties this to
     // max_active.
-    claim_rates: [("enemy.", 60.0)],
+    // Scavenging (FATE-136 part 4b), per minute, for sources named
+    // salvage.*: one claim per scavenge, and a scavenge holds Interact for
+    // scavenge_hold_s (2.5 s, data/scavenging.ron), so 60 / 2.5 = 24. A
+    // node's last charge claims its `.last` source (its loot and its
+    // debris), still one claim.
+    claim_rates: [("enemy.", 60.0), ("salvage.", 24.0)],
     // Loot-source claims (other solo jobs) per minute of play.
     solo_item_claims_per_min: 6.0,
     // At most this many mutating calls per second per account, with bursts
