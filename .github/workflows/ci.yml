@@ -172,10 +172,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          # One cache for the Linux release builds (native, visual, golden,
-          # physics-bench and perf, FATE-141); perf's build covers the most,
-          # so it alone saves it on Linux. Windows has its own entry.
-          shared-key: release
+          # The Linux release cache of the client builds (native and visual,
+          # FATE-141); visual saves it on Linux. Windows has its own entry.
+          shared-key: release-client
           save: ${{ runner.os != 'Linux' }}
           restore: ${{ github.event_name != 'schedule' }}
       - name: System libraries (libudev for gilrs gamepads)
@@ -232,9 +231,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          # One cache for the Linux release builds (native, visual, golden,
-          # physics-bench and perf, FATE-141); perf's build covers the most,
-          # so it alone saves it.
+          # The Linux release cache of the tool builds (golden, physics-bench
+          # and perf, FATE-141); perf's build covers the most, so it saves it.
           shared-key: release
           save: "false"
           restore: ${{ github.event_name != 'schedule' }}
@@ -270,9 +268,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          # One cache for the Linux release builds (native, visual, golden,
-          # physics-bench and perf, FATE-141); perf's build covers the most,
-          # so it alone saves it.
+          # The Linux release cache of the tool builds (golden, physics-bench
+          # and perf, FATE-141); perf's build covers the most, so it saves it.
           shared-key: release
           save: "false"
           restore: ${{ github.event_name != 'schedule' }}
@@ -299,11 +296,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          # One cache for the Linux release builds (native, visual, golden,
-          # physics-bench and perf, FATE-141); perf's build covers the most,
-          # so it alone saves it.
-          shared-key: release
-          save: "false"
+          # The Linux release cache of the client builds (native and visual,
+          # FATE-141); visual saves it.
+          shared-key: release-client
           restore: ${{ github.event_name != 'schedule' }}
       - name: System libraries (lavapipe for a GPU, libudev for gilrs)
         run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libudev-dev
@@ -341,9 +336,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          # One cache for the Linux release builds (native, visual, golden,
-          # physics-bench and perf, FATE-141); perf's build covers the most,
-          # so it alone saves it.
+          # The Linux release cache of the tool builds (golden, physics-bench
+          # and perf, FATE-141); perf's build covers the most, so it saves it.
           shared-key: release
           restore: ${{ github.event_name != 'schedule' }}
       - uses: actions/setup-python@v5

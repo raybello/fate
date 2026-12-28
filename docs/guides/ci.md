@@ -124,23 +124,28 @@ toolchain by editing `rust-toolchain.toml` only.
 `Swatinem/rust-cache@v2` caches `~/.cargo` and the dependencies in
 `target/`. Only runs on `main` save a cache; pull requests restore from it.
 GitHub keeps at most 10 GB of caches per repository and evicts the oldest
-past that, so FATE-141 keeps the total near 7 GB. `setup-rust` takes four
+past that, so FATE-141 keeps the total near 7 GB. The client builds and
+the tool builds share two caches rather than one: with a single shared
+cache saved by `perf`, `visual` rebuilt the native client's own
+dependencies (winit, cpal, gilrs) every run, 3.7 minutes more. `setup-rust` takes four
 inputs for it:
 
 | Input | Default | Used by |
 | --- | --- | --- |
 | `cache-key` | none | One cache per job (the job id is added): `lint`, `test`, `wasm`, `wasm-threads`, `spacetime` and the macOS and playtest builds |
-| `shared-key` | none | One cache for several jobs: `release` for the Linux release builds (`native`, `visual`, `golden`, `physics-bench` and `perf`) |
-| `save` | `"true"` | `"false"` never saves. Only `perf`, whose build covers the most, saves `release` on Linux, and the playtest packages save nothing |
+| `shared-key` | none | One cache for several jobs: `release-client` for the Linux client builds (`native` and `visual`), `release` for the tool builds (`golden`, `physics-bench` and `perf`) |
+| `save` | `"true"` | `"false"` never saves. `visual` saves `release-client` on Linux and `perf`, whose build covers the most, saves `release`; the playtest packages save nothing |
 | `restore` | `"true"` | The weekly scheduled CI run (Sundays at 05:00 UTC) passes `"false"`: it builds from nothing, so a clean build is still proven |
 | `cache-targets` | `"true"` | `wasm-threads` passes `"false"`: it keeps the cargo registry only, because its nightly `-Z build-std` output was 1.7 GB |
 
 ```mermaid
 flowchart LR
+  subgraph client["shared key: release-client (Linux)"]
+    visual["visual (saves)"]
+    native["native (Linux)"]
+  end
   subgraph release["shared key: release (Linux)"]
     perf["perf (saves)"]
-    native["native (Linux)"]
-    visual
     golden
     pb["physics-bench"]
   end
