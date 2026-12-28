@@ -18,6 +18,7 @@ pub mod damage;
 pub mod excavator;
 pub mod garage;
 pub mod haul;
+pub mod inventory_store;
 pub mod items;
 pub mod lod;
 pub mod loot;

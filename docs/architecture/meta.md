@@ -518,6 +518,90 @@ flowchart LR
 | `a_vehicle_keeps_its_charge_across_an_op_and_a_reload` | each vehicle's charge survives the import, an op, a drain and a save-and-restart in store mode |
 | `the_projection_keeps_local_cargo` | cargo items stay in the projection |
 
+## Pickups and crafting through the store (FATE-136)
+
+??? warning "Differences from Plane (FATE-136 part 3a), and what is next"
+    - **The store mode is still off.** Part 3b moves the workbench fit to
+      the store and makes the Mission 1 pickup the store's starter vehicle.
+      Then it turns the store mode on in both clients.
+    - **Salvage is still rolled by the game.** `data/loot/salvage_*.ron`
+      are Phase 1 tables, so this PR claims the rolled materials. Store
+      rolls for scavenging come in part 4.
+    - **`scavenge_yield_per_min` is new** in `data/economy.ron`. The yield
+      table covered only mining, so a claim from a salvage run would have
+      been refused whole. The rates are derived from the salvage tables, and
+      a test keeps them in step.
+    - **`winch.basic` cannot be crafted in store mode.** Its recipe
+      (FATE-35) has no part file, so it is not a store item.
+      `start_craft_in` refuses it with a clear error.
+    - **The web budget is now 6.8 MB gzip** (`perf-budgets.toml`, from
+      6.4), for the store engine on the web until Phase 3.
+
+With `StoreMode` on, `fate_game::inventory_store` sends each writer of the
+inventory to the store:
+
+| Writer | In the sim | In the store |
+| --- | --- | --- |
+| Scavenging, pickups, mining | credited at once (the game's guard and cap as before), and noted in `PendingClaim` | `claim_solo_rewards` every 30 s of ticks, before any spend, and at quit |
+| Crafting (`craft::start_craft_in`) | checked locally; the materials leave at once | the pending claim first, then `craft` (`refine` for a material); the items arrive with the job's delivery tick |
+| Loot sources earned (a mission reward, `inventory_store::claim_items`) | none | rides the next claim with the pending grams, once the window allows an item claim; the claim sent is returned, for a replay after a restart |
+| Cargo, the cell's charge | stay in the save | none |
+
+**The refresh.** After a drain whose answers the sim has read
+(`StoreCalls::refresh`), the client rebuilds the inventory and garage from
+the store (`refresh_world`). It adds the pending grams, local cargo and each
+vehicle's charge, and hides crafted items still waiting for delivery. A
+claim's refused grams, or a refused claim, show as `ScavengeEvent::Refused`
+with `Clamp::Store`.
+
+**Claim windows.** A claim covers the store ticks from the last claim's
+end to now. The store tick is `ClaimClock::base` plus the sim tick, and
+`base` is the account's `last_claim_tick`. The sim tick restarts at 0 each
+session, but the windows never overlap. The store accepts a claim of $g$
+grams of a material when
+
+$$
+\frac{g}{u} \le \frac{T}{60} \, (y_{\text{class}} + y_{\text{scavenge}}) \times 1.25
+\quad\text{and}\quad
+\text{wall time since the last claim} \ge 0.9\,T,
+$$
+
+where $u$ is the material's grams per unit, $T$ is the window in seconds,
+and the $y$ are units per minute.
+
+*Worked example.* After two seconds of play ($T = 2$), a 5 kg rubber pickup
+($u = 1000$) on foot needs $5 \le \frac{2}{60} \times 192 \times 1.25 = 8$. It
+passes. The scavenge rate comes from the richest salvage table: the gas
+station gives up to 6 + 2 = 8 units of rubber per scavenge, and
+$8 \times 60 / 2.5 = 192$ a minute. The rule is a rate, so a large pickup
+claimed moments after another claim can be refused. Two ticks allow only
+$\frac{2/60}{60} \times 192 \times 1.25 = 0.13$ units.
+
+```mermaid
+sequenceDiagram
+    participant Sim as sim (tick t)
+    participant Q as MetaRequests
+    participant S as solo store
+    participant P as projection
+    Sim->>Sim: pickup: Inventory += g, PendingClaim += g
+    Sim->>Q: craft: claim_solo_rewards (pending), then craft
+    Q->>S: drain (in order)
+    S-->>Sim: replies at tick t+1: grant, items
+    Sim->>Sim: job keeps the item ids (hidden)
+    Sim->>Sim: delivery tick: items into the Inventory
+    S->>P: refresh_world: store + pending + cargo + charge
+```
+
+| Test (`crates/game/tests/inventory_store.rs`) | Checks |
+| --- | --- |
+| `a_craft_right_after_a_pickup_succeeds` | street tyres from rubber and polymer just picked up: the claim lands before the craft, the tyres stay hidden until delivery, they are the store's items, and the dupe scan is clean |
+| `pickups_are_claimed_and_still_there_after_a_restart` | the claim period, a flush at quit, a restart whose first claim does not overlap the last session's |
+| `an_implausible_burst_is_refused_and_shown` | 300 kg of rubber in a second: refused, shown as `Clamp::Store`, the store's amount shows |
+| `a_crafted_item_survives_a_restart` | four all-terrain tyres are still there after a restart |
+| `every_workbench_recipe_costs_the_same_in_the_store` | each part recipe's inputs, count and pattern rule match the store's archetype |
+| `a_mission_reward_rides_the_claims_and_replays` | `claim_items` waits for a window long enough for an item claim (8 s for one), sends the pending grams with it, and resending the same claim replays it, with no second grant |
+| `the_scavenge_yields_cover_every_salvage_table` | `scavenge_yield_per_min` is at least what any salvage table can give in a minute |
+
 ## Adding an adapter
 
 1. Make a crate `crates/meta-<backend>` that depends on `fate-meta` only,

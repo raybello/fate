@@ -176,6 +176,7 @@ fn run(world: &mut World, store: Store<'_>, op: &GarageOp) -> Result<Receipt, Ga
     world.init_resource::<Garage>();
     world.init_resource::<Inventory>();
     let through_store = world.get_resource::<StoreMode>().is_some_and(|m| m.0);
+    let local = fate_game::inventory_store::local(world);
     world.resource_scope(|world, mut g: Mut<Garage>| {
         let mut inv = world.resource_mut::<Inventory>();
         let cx = Context {
@@ -190,6 +191,7 @@ fn run(world: &mut World, store: Store<'_>, op: &GarageOp) -> Result<Receipt, Ga
                 cx,
                 store,
                 keys: Keys::solo(),
+                local,
             }
             .apply(op),
             None => SoloGarage {

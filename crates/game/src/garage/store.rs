@@ -117,6 +117,14 @@ impl Keys {
         })
     }
 
+    /// The data key of material `id` (`material#<id>` when unknown).
+    pub fn material_key(&self, id: MaterialId) -> String {
+        self.materials
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| format!("material#{}", id.0))
+    }
+
     fn is_weapon(&self, archetype: &str) -> bool {
         self.weapons.contains(&ArchetypeId::of(archetype))
     }
@@ -262,6 +270,16 @@ fn item(keys: &Keys, v: &ItemView, flags: u32) -> ItemInstance {
     }
 }
 
+/// What a projection adds that the store has not seen yet (FATE-136 part
+/// 3a, `crate::inventory_store::local`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Local {
+    /// Grams credited locally and not claimed yet, by material.
+    pub pending: BTreeMap<String, u32>,
+    /// Crafted items still waiting for their delivery tick.
+    pub hidden: std::collections::BTreeSet<u64>,
+}
+
 /// The store's views as the game's types.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Projection {
@@ -309,6 +327,7 @@ pub fn project(
     vehicles: &[VehicleView],
     local: &Inventory,
     local_garage: &Garage,
+    extra: &Local,
 ) -> Result<Projection, GarageError> {
     let by_id: BTreeMap<u64, &ItemView> = inv.items.iter().map(|i| (i.id, i)).collect();
     let frames: std::collections::BTreeSet<u64> = vehicles.iter().map(|v| v.frame_item).collect();
@@ -379,7 +398,9 @@ pub fn project(
     let mut items: Vec<ItemInstance> = inv
         .items
         .iter()
-        .filter(|i| i.equipped_on.is_none() && !frames.contains(&i.id))
+        .filter(|i| {
+            i.equipped_on.is_none() && !frames.contains(&i.id) && !extra.hidden.contains(&i.id)
+        })
         .map(|i| {
             let flags = if chips.contains(&i.id) {
                 item_flags::EQUIPPED
@@ -409,6 +430,11 @@ pub fn project(
         if !keys.materials.contains_key(&MaterialId::of(k)) {
             materials.insert(k.clone(), *g);
         }
+    }
+    // Grams not claimed yet show on top of the store's.
+    for (k, g) in &extra.pending {
+        let m = materials.entry(k.clone()).or_default();
+        *m = m.saturating_add(*g);
     }
     let next_instance = items
         .iter()
@@ -444,6 +470,8 @@ pub struct StoreGarage<'a> {
     pub store: &'a mut dyn MetaCall,
     /// The data keys.
     pub keys: &'a Keys,
+    /// What the store has not seen yet ([`Local::default`] outside play).
+    pub local: Local,
 }
 
 impl StoreGarage<'_> {
@@ -466,6 +494,7 @@ impl StoreGarage<'_> {
             &vehicles,
             self.inventory,
             self.garage,
+            &self.local,
         )?;
         *self.garage = p.garage;
         *self.inventory = p.inventory;

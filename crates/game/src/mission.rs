@@ -1972,7 +1972,6 @@ fn reload_collected(world: &mut World, v: usize, item: &str) {
 }
 
 fn run_action(world: &mut World, run: &mut MissionRun) {
-    let tick = world.resource::<Tick>().0;
     let Some(verb) = run.action.verb.clone() else {
         return;
     };
@@ -1997,12 +1996,9 @@ fn run_action(world: &mut World, run: &mut MissionRun) {
         }
         (ObjectiveKind::Craft(r), "craft") => {
             let Some(r) = craft::recipe(r) else { return };
-            world.resource_scope(|world, mut inv: Mut<Inventory>| {
-                let mut q = world.resource_mut::<CraftQueue>();
-                craft::start_craft(&mut inv, &mut q, r, Station::Workbench, tick)
-                    .err()
-                    .map(|e| e.to_string())
-            })
+            craft::start_craft_in(world, r, Station::Workbench)
+                .err()
+                .map(|e| e.to_string())
         }
         (ObjectiveKind::EquipPart(arch, _), "fit") => {
             let Some(v) = player_vehicle(world) else {
