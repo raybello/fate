@@ -123,6 +123,15 @@ pub struct EconomyFile {
     /// Salvage grams a minute, by material (FATE-136).
     #[serde(default)]
     pub debris_grams_per_min: Vec<(String, f32)>,
+    /// A world object of at least this mass (kg) is a set piece: claimable
+    /// once per world, whatever its placement, and outside the grams a
+    /// minute (FATE-136).
+    #[serde(default)]
+    pub debris_set_piece_kg: f32,
+    /// The world's chunk grid: a debris placement's chunk is within this many
+    /// chunks of the origin on every axis (FATE-136).
+    #[serde(default)]
+    pub debris_grid_half_chunks: i32,
     /// Mutating calls per second per account (token refill rate).
     pub rate_limit_per_s: u32,
     /// The token bucket's size: the longest burst.
@@ -525,6 +534,26 @@ pub struct Catalog {
     /// each kind of source has (FATE-136, `EconomyFile::claim_rates`).
     #[serde(default)]
     pub sources: BTreeMap<LootSourceId, String>,
+    /// World objects whose debris can be claimed (FATE-136): prop chunks
+    /// and vehicle parts, with what breaking each gives.
+    #[serde(default)]
+    pub debris: BTreeMap<DebrisId, DebrisDef>,
+}
+
+/// One world object's debris (FATE-136), built from `data/props` and
+/// `data/parts` with FATE-31's bills.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DebrisDef {
+    /// The data key: `"<prop id>/<chunk node>"` or a part id.
+    pub key: String,
+    /// A prop chunk or a vehicle part.
+    pub class: DebrisClass,
+    /// kg.
+    pub mass_kg: f32,
+    /// `data/damage.ron`'s bill for its kind times its mass, in grams.
+    pub bill: Vec<(MaterialId, u32)>,
+    /// At least `debris_set_piece_kg`: claimable once per world.
+    pub set_piece: bool,
 }
 
 /// A refining recipe: materials in, a material out, at a station.

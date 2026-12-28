@@ -271,3 +271,122 @@ fn salvage_never_pays_more_than_the_part_costs() {
     );
     assert!(checked > 100);
 }
+
+/// FATE-136 part 2: the store's debris catalog is every prop chunk
+/// (`"<prop>/<node>"`) and every part a vehicle can shed (not frames), each
+/// with FATE-31's bill for its kind times its mass, the same bill the game
+/// salvages from.
+#[test]
+fn the_debris_catalog_is_every_prop_chunk_and_part() {
+    use fate_meta::{DebrisClass, DebrisId};
+    use fate_sim::vehicle::PartKind;
+    let (_, catalog, _) = meta_bridge::solo_parts();
+    let damage = fate_game::damage::DamageRules::builtin();
+    let keys = fate_game::garage::store::Keys::solo();
+    let mut want: Vec<(String, DebrisClass, PartKind, f32)> = vec![];
+    for (path, text) in fate_game::content::PROPS {
+        let p = fate_game::props::PropDef::parse(text, path).expect("prop");
+        for c in &p.chunks {
+            want.push((
+                format!("{}/{}", p.id, c.node),
+                DebrisClass::Prop,
+                c.kind,
+                c.mass,
+            ));
+        }
+    }
+    let lib = fate_game::garage::library();
+    for p in lib.parts.values() {
+        if p.kind != PartKind::Frame {
+            want.push((p.id.clone(), DebrisClass::VehiclePart, p.kind, p.mass));
+        }
+    }
+    assert_eq!(catalog.debris.len(), want.len(), "one entry per object");
+    for (key, class, kind, mass) in want {
+        let d = &catalog.debris[&DebrisId::of(&key)];
+        assert_eq!((d.key.as_str(), d.class), (key.as_str(), class));
+        assert_eq!(d.mass_kg, mass, "{key}");
+        let bill: BTreeMap<String, u32> = d
+            .bill
+            .iter()
+            .map(|&(m, g)| (keys.material_key(m), g))
+            .collect();
+        let from_damage: BTreeMap<String, u32> = damage.bills[&kind]
+            .iter()
+            .map(|(m, g_per_kg)| (m.clone(), (g_per_kg * mass).round() as u32))
+            .filter(|(_, g)| *g > 0)
+            .collect();
+        assert_eq!(bill, from_damage, "{key}");
+    }
+}
+
+/// FATE-136 part 2: `debris_set_piece_kg` splits the catalog where a
+/// minute's grams end. Every object lighter than it fits in one minute's
+/// debris grams (so it can be claimed); every object that does not fit is
+/// at least that heavy (a set piece, claimed once per world, outside the
+/// grams).
+#[test]
+fn the_set_piece_threshold_is_where_a_minute_of_grams_ends() {
+    let (rules, catalog, _) = meta_bridge::solo_parts();
+    let e = &rules.economy;
+    let cap = |m: fate_meta::MaterialId| {
+        e.debris_grams_per_min
+            .iter()
+            .find(|(k, _)| fate_meta::MaterialId::of(k) == m)
+            .map_or(0.0, |c| f64::from(c.1))
+    };
+    let mut lightest_over = f32::MAX;
+    let mut heaviest_under = 0.0_f32;
+    for d in catalog.debris.values() {
+        let fits = d.bill.iter().all(|&(m, g)| {
+            f64::from(fate_meta::craft::salvage_grams(
+                f64::from(g),
+                e.salvage_fraction,
+            )) <= cap(m)
+        });
+        assert_eq!(d.set_piece, d.mass_kg >= e.debris_set_piece_kg, "{}", d.key);
+        if d.set_piece {
+            continue;
+        }
+        assert!(
+            fits,
+            "{} ({} kg) is no set piece but over a minute's grams",
+            d.key, d.mass_kg
+        );
+        heaviest_under = heaviest_under.max(d.mass_kg);
+    }
+    for d in catalog.debris.values().filter(|d| d.set_piece) {
+        let fits = d.bill.iter().all(|&(m, g)| {
+            f64::from(fate_meta::craft::salvage_grams(
+                f64::from(g),
+                e.salvage_fraction,
+            )) <= cap(m)
+        });
+        if !fits {
+            lightest_over = lightest_over.min(d.mass_kg);
+        }
+    }
+    eprintln!(
+        "heaviest object under the threshold {heaviest_under} kg, lightest over a minute's grams {lightest_over} kg"
+    );
+    assert!(heaviest_under < e.debris_set_piece_kg);
+    assert!(lightest_over >= e.debris_set_piece_kg);
+    assert!(
+        catalog.debris.values().any(|d| d.set_piece),
+        "the locomotive's bogies"
+    );
+}
+
+/// FATE-136 part 2: the world's chunk grid for debris placements ends where
+/// f32 metres stop holding an eighth of a voxel: the terrain is generated
+/// from f32 world positions, so past that it is not the world's.
+#[test]
+fn the_debris_grid_ends_where_f32_loses_an_eighth_of_a_voxel() {
+    let (rules, _, _) = meta_bridge::solo_parts();
+    let half = rules.economy.debris_grid_half_chunks;
+    let edge = half as f32 * fate_core::origin::CHUNK_SIZE;
+    let step = |x: f32| x.next_up() - x;
+    let fine = fate_world::voxel::VOXEL / 8.0;
+    assert!(step(edge.next_down()) <= fine, "inside the grid");
+    assert!(step(edge) > fine, "at the edge");
+}

@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::craft::Recipe;
 use crate::loot::LootLibrary;
 use crate::rules::{
-    ArchetypeDef, Catalog, ItemKind, MetaRules, PartKindName, RulesError, VehicleClassDef,
+    ArchetypeDef, Catalog, DebrisDef, ItemKind, MetaRules, PartKindName, RulesError,
+    VehicleClassDef,
 };
 use crate::*;
 
@@ -43,6 +44,20 @@ struct PartFile {
 #[derive(Deserialize)]
 struct DamageBills {
     bills: BTreeMap<PartKindName, Vec<(String, f32)>>,
+}
+
+/// A prop file (`data/props`, fate-game's): its chunks' kinds and masses.
+#[derive(Deserialize)]
+struct PropFile {
+    id: String,
+    chunks: Vec<PropChunkFile>,
+}
+
+#[derive(Deserialize)]
+struct PropChunkFile {
+    node: String,
+    mass: f32,
+    kind: PartKindName,
 }
 
 #[derive(Deserialize)]
@@ -221,6 +236,7 @@ impl Content {
             })
         };
         let mut kinds: BTreeMap<String, PartKindName> = BTreeMap::new();
+        let mut parts: Vec<(String, PartKindName, f32)> = vec![];
         for (name, text) in ron_files(&data.join("parts"))? {
             let p: PartFile =
                 ron::from_str(&text).map_err(|e| invalid(format!("parts/{name}: {e}")))?;
@@ -255,7 +271,49 @@ impl Content {
                     vec![]
                 },
             })?;
+            if p.kind != PartKindName::Frame {
+                parts.push((p.id.clone(), p.kind, p.mass));
+            }
             kinds.insert(p.id, p.kind);
+        }
+        // FATE-136: the world objects whose debris can be claimed, priced
+        // from FATE-31's bills: every prop chunk and every part a vehicle
+        // can shed (a frame is never shed).
+        let set_piece_kg = rules.economy.debris_set_piece_kg;
+        let mut debris = vec![];
+        for (name, text) in ron_files(&data.join("props"))? {
+            let p: PropFile =
+                ron::from_str(&text).map_err(|e| invalid(format!("props/{name}: {e}")))?;
+            for c in p.chunks {
+                debris.push((
+                    format!("{}/{}", p.id, c.node),
+                    DebrisClass::Prop,
+                    c.kind,
+                    c.mass,
+                ));
+            }
+        }
+        for (id, kind, mass) in parts {
+            debris.push((id, DebrisClass::VehiclePart, kind, mass));
+        }
+        for (key, class, kind, mass) in debris {
+            let id = DebrisId::of(&key);
+            if let Some(old) = catalog.debris.get(&id) {
+                return Err(invalid(format!(
+                    "debris ids of {} and {key} collide",
+                    old.key
+                )));
+            }
+            catalog.debris.insert(
+                id,
+                DebrisDef {
+                    key,
+                    class,
+                    mass_kg: mass,
+                    bill: bill(kind, mass),
+                    set_piece: set_piece_kg > 0.0 && mass >= set_piece_kg,
+                },
+            );
         }
         for (name, text) in ron_files(&data.join("vehicles"))? {
             let v: VehicleFile =

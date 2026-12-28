@@ -383,3 +383,140 @@ fn salvage_claims_once_and_its_rates_hold_across_restarts() {
             .is_empty()
     );
 }
+
+/// FATE-136: a world object's debris stays claimed, and a set piece stays
+/// claimed under any placement, across a compaction and a restart, and the
+/// debris claims a minute count own-part salvage and world objects
+/// together. Claim once rests on the placement's mark in the request table
+/// (never pruned), the rates on the last minute's audit rows (never
+/// pruned), both in the snapshot.
+#[test]
+fn debris_claims_once_across_restarts() {
+    let clock = Arc::new(ManualClock::new(1_798_416_000_000));
+    let storage = Shared::default();
+    let open = || {
+        pollster::block_on(SoloStore::open(
+            cfg(clock.clone()),
+            Box::new(storage.clone()),
+            "p",
+            "p",
+        ))
+        .expect("open")
+    };
+    let call = |s: &mut SoloStore, c: Call| {
+        clock.advance_ms(100);
+        pollster::block_on(s.call(c))
+    };
+    let world = 0x5eed_u64;
+    let chunk = DebrisId::of(keys::DEBRIS_CHUNK);
+    let bogie = DebrisId::of(keys::DEBRIS_SET_PIECE);
+    let at = |index: u32, class: DebrisClass| Placement {
+        chunk: ChunkCoord { x: 4, y: 0, z: -1 },
+        index,
+        piece: 0,
+        class,
+    };
+    let claim = |req: u128, index: u32, object: DebrisId, class| Call::ClaimDebris {
+        req,
+        world,
+        placement: at(index, class),
+        object,
+    };
+    let mut s = open();
+    // Break a prop chunk and claim it; claim it again.
+    assert!(matches!(
+        call(&mut s, claim(1, 0, chunk, DebrisClass::Prop)),
+        Ok(Reply::Materials(ref m)) if !m.is_empty()
+    ));
+    assert_eq!(
+        call(&mut s, claim(2, 0, chunk, DebrisClass::Prop)),
+        Err(MetaError::Conflict)
+    );
+    // The set piece, then the set piece under another placement.
+    assert!(call(&mut s, claim(3, 0, bogie, DebrisClass::VehiclePart)).is_ok());
+    assert_eq!(
+        call(&mut s, claim(4, 9, bogie, DebrisClass::VehiclePart)),
+        Err(MetaError::Conflict)
+    );
+    // A forged placement: outside the world's grid.
+    let edge = cfg(clock.clone()).rules.economy.debris_grid_half_chunks;
+    assert_eq!(
+        call(
+            &mut s,
+            Call::ClaimDebris {
+                req: 5,
+                world,
+                placement: Placement {
+                    chunk: ChunkCoord {
+                        x: edge,
+                        y: 0,
+                        z: 0
+                    },
+                    ..at(0, DebrisClass::Prop)
+                },
+                object: chunk,
+            }
+        ),
+        Err(MetaError::Implausible)
+    );
+    // Fill the minute's debris claims (two are in), then one more is past it.
+    let rules = cfg(clock.clone()).rules;
+    let limit = (rules.economy.debris_claims_per_min * rules.economy.plausibility_margin) as u32;
+    for k in 2..limit {
+        assert!(
+            call(
+                &mut s,
+                claim(100 + u128::from(k), k, chunk, DebrisClass::Prop)
+            )
+            .is_ok(),
+            "claim {k}"
+        );
+    }
+    let over = claim(500, limit, chunk, DebrisClass::Prop);
+    assert_eq!(call(&mut s, over.clone()), Err(MetaError::Implausible));
+    // Compact, restart: every refusal holds.
+    s.compact().expect("compact");
+    drop(s);
+    let mut s = open();
+    assert_eq!(
+        call(&mut s, claim(6, 0, chunk, DebrisClass::Prop)),
+        Err(MetaError::Conflict),
+        "a placement claimed again after a restart"
+    );
+    assert_eq!(
+        call(&mut s, claim(7, 3, bogie, DebrisClass::VehiclePart)),
+        Err(MetaError::Conflict),
+        "a set piece claimed again after a restart"
+    );
+    assert_eq!(
+        call(&mut s, claim(8, limit, chunk, DebrisClass::Prop)),
+        Err(MetaError::Implausible),
+        "the minute's rate held across the restart"
+    );
+    // The first request replays its answer, granting nothing new.
+    let before = pollster::block_on(s.store().inventory(&s.session()))
+        .unwrap()
+        .materials;
+    assert!(call(&mut s, claim(1, 0, chunk, DebrisClass::Prop)).is_ok());
+    assert_eq!(
+        pollster::block_on(s.store().inventory(&s.session()))
+            .unwrap()
+            .materials,
+        before
+    );
+    // And without a compaction: reopen from the journal alone.
+    drop(s);
+    let mut s = open();
+    assert_eq!(
+        call(&mut s, claim(9, 0, chunk, DebrisClass::Prop)),
+        Err(MetaError::Conflict)
+    );
+    // A minute later the rate allows the next placement.
+    clock.advance_ms(61_000);
+    assert!(call(&mut s, claim(10, limit, chunk, DebrisClass::Prop)).is_ok());
+    assert!(
+        pollster::block_on(s.store().dupe_scan())
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -634,7 +634,6 @@ sequenceDiagram
 | `a_crafted_item_survives_a_restart` | four all-terrain tyres are still there after a restart |
 | `every_workbench_recipe_costs_the_same_in_the_store` | each part recipe's inputs, count and pattern rule match the store's archetype |
 | `a_mission_reward_rides_the_claims_and_replays` | `claim_items` waits for a window long enough for an item claim (8 s for one), sends the pending grams with it, and resending the same claim replays it, with no second grant |
-| `the_scavenge_yields_cover_every_salvage_table` | `scavenge_yield_per_min` is at least what any salvage table can give in a minute |
 
 ## Drops rolled by the store (FATE-136)
 
@@ -770,11 +769,8 @@ built them, covered $49\ \%$.
       player can break in a minute.
     - **`salvage_fraction` is in `data/economy.ron`** too (0.3, equal to
       `damage.ron`'s, which a test checks).
-    - **Next (part 2):** debris from world objects (props, and parts of
-      vehicles the player does not own) as store claims, priced from a
-      catalog table, claimed once per placement and per set piece, and
-      marked unverified until Phase 3's server signing. After that,
-      `scavenge_yield_per_min` goes.
+    - **Part 2** (below) does the same for world objects: props, and parts
+      of vehicles the player does not own.
 
 `salvage_item(item)` works like this:
 1. The item must be the account's and fitted to one of its vehicles, not
@@ -814,6 +810,103 @@ derives both from `data/vehicles`, `data/parts` and `damage.ron`.
 | `salvage_claims_once_and_its_rates_hold_across_restarts` (`meta-memory`) | 33 salvages in a minute pass and the 34th is refused; after a compaction and a restart the first is still `NotFound` and the 34th still refused; the first request replays with nothing new; a minute later it passes; the dupe scan is clean |
 | `an_own_part_is_salvaged_once` (`inventory_store.rs`) | store mode on the Mission 1 pickup: a part's pickup collected twice gives its rubber once and the second is refused; after a reload, once more is refused; the scan is clean |
 | `the_debris_rates_follow_the_largest_garageable_vehicle` (`salvage_store.rs`) | both rate classes and `salvage_fraction` against the data |
+
+## World objects' debris (FATE-136)
+
+??? warning "Differences from Plane (FATE-136, debris claims part 2)"
+    - **Props and other vehicles' parts are store claims.** In store mode,
+      a broken prop chunk, or a part off a vehicle the player does not
+      own, leaves one pickup (`PickupContents::Debris`). It names the
+      world, the object's placement and its catalog object. Collecting it
+      sends `claim_debris`, and no grams are credited locally.
+    - **The store prices it from its catalog**, never from the client:
+      `Catalog::debris`, built by `fate-tools docs-gen` from `data/props`
+      and `data/parts` with FATE-31's bills. `data/prefabs` adds nothing:
+      prefabs are salvage nodes, rolled by the store, and do not break.
+    - **Unverified until Phase 3.** The world id is the client's. Each
+      grant's audit rows carry `claim_debris unverified world=<id>`, so
+      Phase 3's server signing can audit them.
+    - **`scavenge_yield_per_min` stays** for now. No game pickup in store
+      mode is claimed as grams any more except a fallback (a part with no
+      store item, an object outside the catalog or the grid), but the store
+      tests of the claim path (`inventory_store.rs`) still credit rubber and
+      polymer pickups through it. Removing it moves those tests to mining
+      or debris claims.
+    - **Placements are spawn order.** The n-th object spawned in a chunk
+      since the world opened. A scene spawns the same objects in the same
+      order, so a reload names the same placements. An enemy vehicle
+      spawned at run time in a later session takes the index an earlier
+      one had, so its parts count as already claimed.
+
+`claim_debris(world, placement, object)` works like this:
+
+1. **Well formed.** The object must be in the catalog and of the
+   placement's class (`Prop` or `VehiclePart`). The placement's chunk must
+   be inside the world's grid: each coordinate below
+   `debris_grid_half_chunks` (65,536) in absolute value. Anything else is
+   `Implausible`, and the client checks the same before it queues a claim
+   (`debris::claimable`).
+2. **Claim once.** The claim writes a mark in the request table under
+   `internal_req(8, hash(world, placement, object))`. A set piece (at
+   least `debris_set_piece_kg`, 1,600 kg) is marked under
+   `internal_req(9, hash(world, object))`, so it is claimed once per
+   world, whatever its placement. A claim that finds a mark is `Conflict`.
+   The same request replays its answer.
+3. **The grant** is $\lfloor 0.3 \times \text{bill}_m \rfloor$ for each
+   material, where the bill is `damage.ron`'s bill for the object's kind
+   times its mass.
+4. **The rates** are the own-part salvage's classes, counted over both
+   kinds of rows: at most `debris_claims_per_min` claims in the last
+   minute, and `debris_grams_per_min` of each material, times the margin.
+   A set piece counts as a claim but is outside the grams: one bogie gives
+   more than a minute's grams, and it is claimable once per world.
+5. **Nothing is pruned.** The marks and the audit rows are whole in every
+   snapshot, so no snapshot migration is needed
+   (`debris_claims_once_across_restarts`).
+
+*Worked example.* The wreck's 300 kg `Panel` chunk has a bill of
+$850 \times 300 = 255{,}000$ g of scrap steel, 30,000 g of glass and
+15,000 g of polymer. The claim gives 76,500 g, 9,000 g and 4,500 g. A
+minute allows $36{,}000 \times 1.25 = 45{,}000$ g of glass, so five such
+chunks a minute pass and the sixth waits: glass binds before steel
+($1{,}476{,}250 / 76{,}500 = 19$) and polymer ($35{,}000 / 4{,}500 = 7$).
+
+**The set-piece threshold.** An object must fit in one minute's grams, or
+it could never be claimed. The heaviest object that fits is the box
+truck's 1,500 kg bed. The lightest that does not is the crane's 1,800 kg
+turntable ($0.3 \times 900 \times 1800 \times 1/1000$ = 486 kg of steel
+fits, but its 54 kg of polymer is over $28 \times 1.25 = 35$ kg). So
+1,600 kg sits between them, and
+`the_set_piece_threshold_is_where_a_minute_of_grams_ends` checks both
+sides.
+
+**The grid.** The terrain is generated from f32 world metres. Below
+$2^{20}$ m the step between two f32 values is at most $2^{-4}$ m, an eighth
+of a 0.5 m voxel; at $2^{20}$ m it is $2^{-3}$ m. So the grid is
+$2^{20} / 16 = 65{,}536$ chunks each way
+(`the_debris_grid_ends_where_f32_loses_an_eighth_of_a_voxel`).
+
+```mermaid
+sequenceDiagram
+    participant Sim as sim
+    participant Q as SourceQueue
+    participant S as solo store
+    Sim->>Sim: chunk breaks / part comes off (not the player's)
+    Sim->>Sim: Debris pickup: world, placement, object
+    Sim->>Q: collected: DebrisClaim::World
+    Q->>S: claim_debris
+    S-->>Sim: Materials (or Conflict: claimed before, dropped quietly)
+    S-->>Sim: Implausible (the rate): back in the queue, 5 s later
+```
+
+| Test | Checks |
+| --- | --- |
+| `debris_claims_once_per_placement` (conformance) | the catalog's grant; the replay; a second claim `Conflict`; another piece, placement or world passes; outside the grid (both edges), the wrong class and an unknown object are `Implausible`; a set piece under a second placement is `Conflict`, in another world it passes |
+| `debris_claims_once_across_restarts` (`meta-memory`) | a chunk and a set piece claimed, then refused; a forged placement refused; 33 debris claims a minute; after a compaction and a restart, and after a reopen from the journal alone, every refusal holds; the first request replays with nothing new; a minute later the next passes; the dupe scan is clean |
+| `a_world_object_is_claimed_once` (`inventory_store.rs`) | the crash scene in store mode: the first part off the vehicle leaves a debris pickup; collected twice it gives the catalog's steel once; a forged placement is refused; a set piece under two placements is refused the second time; after a reload the same part has the same placement and gives nothing; the dupe scan is clean |
+| `in_store_mode_a_broken_chunk_is_a_debris_claim` (`props.rs`) | a broken wreck chunk leaves one pickup with the prop's placement, the chunk's piece and object, and the catalog's preview |
+| `the_debris_catalog_is_every_prop_chunk_and_part` (`salvage_store.rs`) | one entry per prop chunk and non-frame part, each with `damage.ron`'s bill for its kind times its mass |
+| `the_set_piece_threshold_is_where_a_minute_of_grams_ends`, `the_debris_grid_ends_where_f32_loses_an_eighth_of_a_voxel` | the two new numbers against the data |
 
 ## Adding an adapter
 

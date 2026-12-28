@@ -295,6 +295,12 @@ pub struct Engine {
 
 type R<T> = Result<T, MetaError>;
 
+/// The audit note of a world-object debris claim (FATE-136), followed by
+/// `unverified world=<id>`; a set piece's starts with [`SET_PIECE_NOTE`].
+pub const DEBRIS_NOTE: &str = "claim_debris";
+/// The audit note of a set piece's debris claim.
+pub const SET_PIECE_NOTE: &str = "claim_debris set_piece";
+
 /// A request id that cannot collide with a client's: the top bit is set.
 pub fn internal_req(tag: u64, id: u64) -> RequestId {
     (1u128 << 127) | ((tag as u128) << 64) | id as u128
@@ -305,7 +311,7 @@ struct Tx {
     req: RequestId,
     actor: AccountId,
     server: Option<u32>,
-    note: &'static str,
+    note: String,
     at_ms: u64,
     seq: u16,
 }
@@ -335,7 +341,7 @@ impl Tx {
             vehicle,
             material,
             delta,
-            note: self.note.into(),
+            note: self.note.clone(),
         });
         self.seq += 1;
     }
@@ -510,13 +516,13 @@ impl Engine {
         req: RequestId,
         actor: AccountId,
         server: Option<u32>,
-        note: &'static str,
+        note: impl Into<String>,
     ) -> Tx {
         Tx {
             req,
             actor,
             server,
-            note,
+            note: note.into(),
             at_ms: db.now_ms(),
             seq: 0,
         }
@@ -1606,22 +1612,58 @@ impl Engine {
             .map(|(m, g)| (m, crate::craft::salvage_grams(g, e.salvage_fraction)))
             .filter(|&(_, g)| g > 0)
             .collect();
-        // The debris rate classes, over the last minute of salvage rows.
+        self.debris_rates(db, acc, &back, true)?;
+        let mut tx = Self::tx(db, req, acc, None, "salvage_item");
+        for &(m, g) in &back {
+            add_mat(db, &mut tx, acc, m, i64::from(g));
+        }
+        destroy_item(db, &mut tx, item);
+        store(
+            db,
+            req,
+            acc,
+            h,
+            "salvage_item",
+            Outcome::Materials(back.clone()),
+        );
+        Ok(back)
+    }
+
+    /// The debris rate classes (FATE-136), over the last minute of debris
+    /// rows (own-part salvage and world-object claims): one more claim, and
+    /// with `grams`, `back` on top of each material's grams, must stay
+    /// within `debris_claims_per_min` and `debris_grams_per_min` times the
+    /// margin. A set piece's rows count as claims, not grams.
+    fn debris_rates(
+        &self,
+        db: &dyn Db,
+        acc: AccountId,
+        back: &[(MaterialId, u32)],
+        grams: bool,
+    ) -> R<()> {
+        let e = &self.rules().economy;
         let now = db.now_ms();
         let recent: Vec<AuditRow> = db
             .audit_rows(Some(acc), now.saturating_sub(60_000))
             .into_iter()
-            .filter(|r| r.note == "salvage_item")
+            .filter(|r| r.note == "salvage_item" || r.note.starts_with(DEBRIS_NOTE))
             .collect();
         let margin = f64::from(e.plausibility_margin);
         let claims: BTreeSet<RequestId> = recent.iter().map(|r| r.request_id).collect();
         if (claims.len() + 1) as f64 > f64::from(e.debris_claims_per_min) * margin {
             return Err(MetaError::Implausible);
         }
-        for &(m, g) in &back {
+        if !grams {
+            return Ok(());
+        }
+        for &(m, g) in back {
             let had: i64 = recent
                 .iter()
-                .filter(|r| r.kind == AuditKind::Material && r.material == Some(m))
+                .filter(|r| {
+                    r.kind == AuditKind::Material
+                        && r.material == Some(m)
+                        && !r.note.starts_with(SET_PIECE_NOTE)
+                })
                 .map(|r| r.delta)
                 .sum();
             let cap = e
@@ -1634,17 +1676,84 @@ impl Engine {
                 return Err(MetaError::Implausible);
             }
         }
-        let mut tx = Self::tx(db, req, acc, None, "salvage_item");
+        Ok(())
+    }
+
+    /// The request id that marks a world object's piece claimed in `world`
+    /// (FATE-136): per placement and object, or for a set piece per object
+    /// alone. Request rows are never pruned, so the mark lasts.
+    pub fn debris_claim_req(
+        world: u64,
+        placement: &Placement,
+        object: DebrisId,
+        set_piece: bool,
+    ) -> RequestId {
+        if set_piece {
+            internal_req(9, args_hash("debris_set_piece", &(world, object)))
+        } else {
+            internal_req(8, args_hash("debris_piece", &(world, placement, object)))
+        }
+    }
+
+    /// `MetaStore::claim_debris`.
+    pub fn claim_debris(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        world: u64,
+        placement: Placement,
+        object: DebrisId,
+    ) -> R<Vec<(MaterialId, u32)>> {
+        let h = args_hash("claim_debris", &(world, placement, object));
+        replay!(db, req, acc, h, "claim_debris", Materials);
+        self.throttle(db, acc)?;
+        let e = &self.rules().economy;
+        let def = self
+            .catalog
+            .debris
+            .get(&object)
+            .ok_or(MetaError::Implausible)?;
+        // Well formed: inside the world's chunk grid, of the object's class.
+        let c = placement.chunk;
+        let inside = |v: i32| v.unsigned_abs() < e.debris_grid_half_chunks.max(0) as u32;
+        if placement.class != def.class || !(inside(c.x) && inside(c.y) && inside(c.z)) {
+            return Err(MetaError::Implausible);
+        }
+        let mark = Self::debris_claim_req(world, &placement, object, def.set_piece);
+        if db.request(mark).is_some() {
+            return Err(MetaError::Conflict);
+        }
+        let back: Vec<(MaterialId, u32)> = def
+            .bill
+            .iter()
+            .map(|&(m, g)| {
+                (
+                    m,
+                    crate::craft::salvage_grams(f64::from(g), e.salvage_fraction),
+                )
+            })
+            .filter(|&(_, g)| g > 0)
+            .collect();
+        self.debris_rates(db, acc, &back, !def.set_piece)?;
+        // Unverified until Phase 3 signs world objects: the world rides in
+        // the note, for that audit.
+        let note = if def.set_piece {
+            format!("{SET_PIECE_NOTE} unverified world={world:016x}")
+        } else {
+            format!("{DEBRIS_NOTE} unverified world={world:016x}")
+        };
+        let mut tx = Self::tx(db, req, acc, None, note);
         for &(m, g) in &back {
             add_mat(db, &mut tx, acc, m, i64::from(g));
         }
-        destroy_item(db, &mut tx, item);
+        store(db, mark, acc, h, "debris_claimed", Outcome::Unit);
         store(
             db,
             req,
             acc,
             h,
-            "salvage_item",
+            "claim_debris",
             Outcome::Materials(back.clone()),
         );
         Ok(back)

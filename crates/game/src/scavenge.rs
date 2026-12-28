@@ -84,6 +84,19 @@ pub enum PickupContents {
         /// Material id and grams, the local estimate.
         preview: Vec<(String, u32)>,
     },
+    /// A prop chunk or a part off a vehicle the player does not own, in
+    /// store mode (FATE-136 part 2): collected, the store claims it once per
+    /// placement and prices it from its catalog.
+    Debris {
+        /// The world or activity run ([`crate::debris::world_id`]).
+        world: u64,
+        /// Where the object was placed, and which piece.
+        placement: fate_meta::Placement,
+        /// Its catalog object.
+        object: fate_meta::DebrisId,
+        /// Material id and grams, what the store gives.
+        preview: Vec<(String, u32)>,
+    },
 }
 
 /// Something lying in the world that is collected by driving within
@@ -457,6 +470,12 @@ fn scavenge_post(
                 // The store salvages it; the materials show with its answer.
                 claim.queue_salvage_item(item);
             }
+            PickupContents::Debris {
+                world,
+                placement,
+                object,
+                ..
+            } => claim.queue_debris(world, placement, object),
             PickupContents::Cargo { item_id } => {
                 let instance_id = inv.add_item(ItemInstance {
                     instance_id: 0,

@@ -188,6 +188,14 @@ pub enum Call {
         req: RequestId,
         item: ItemId,
     },
+    /// `MetaStore::claim_debris` (FATE-136). Last, so journals written
+    /// before it still decode.
+    ClaimDebris {
+        req: RequestId,
+        world: u64,
+        placement: Placement,
+        object: DebrisId,
+    },
 }
 
 /// One reply.
@@ -299,6 +307,12 @@ pub fn dispatch(
         Call::SalvageItem { req, item } => {
             Reply::Materials(e.salvage_item(db, req, player()?, item)?)
         }
+        Call::ClaimDebris {
+            req,
+            world,
+            placement,
+            object,
+        } => Reply::Materials(e.claim_debris(db, req, player()?, world, placement, object)?),
         Call::Garage => Reply::Garage(e.garage(db, player()?)),
         Call::RenameVehicle { req, vehicle, name } => {
             e.rename_vehicle(db, req, player()?, vehicle, name)?;
@@ -447,6 +461,12 @@ pub async fn call_store<S: crate::store::MetaStore + ?Sized>(
         Call::SalvageItem { req, item } => {
             Reply::Materials(store.salvage_item(req, s, item).await?)
         }
+        Call::ClaimDebris {
+            req,
+            world,
+            placement,
+            object,
+        } => Reply::Materials(store.claim_debris(req, s, world, placement, object).await?),
         Call::Garage => Reply::Garage(store.garage(s).await?),
         Call::RenameVehicle { req, vehicle, name } => {
             store.rename_vehicle(req, s, vehicle, name).await?;

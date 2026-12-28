@@ -291,6 +291,10 @@ pub struct Debris {
     /// In store mode, the store item of a part off one of the player's
     /// garage vehicles (FATE-136): its salvage is the store's.
     pub item: Option<u64>,
+    /// In store mode, a part off a vehicle the player does not own
+    /// (FATE-136 part 2): the world, its placement and its catalog object,
+    /// claimed from the store.
+    pub claim: Option<(u64, fate_meta::Placement, fate_meta::DebrisId)>,
 }
 
 /// Dent slots per part (spec 06b §10).
@@ -973,6 +977,8 @@ fn age_debris(
     mut vfx_out: MessageWriter<VfxEvent>,
     store: Option<Res<crate::garage::store::StoreMode>>,
     owned: Query<(&crate::garage::Fitted, &crate::garage::GarageId)>,
+    placed: Query<&crate::debris::Placed>,
+    terrain: Option<Res<crate::terrain::Terrain>>,
 ) {
     let Some(vehicles) = vehicles else { return };
     let store_on = store.is_some_and(|s| s.0);
@@ -993,11 +999,27 @@ fn age_debris(
                         (id != 0).then_some(id)
                     })
                     .flatten();
+                // A vehicle the player does not own: the store's claim.
+                let claim = (store_on && item.is_none() && owned.get(of.0).is_err())
+                    .then(|| {
+                        let placement = placed
+                            .get(of.0)
+                            .ok()?
+                            .piece(slot.index, fate_meta::DebrisClass::VehiclePart);
+                        let object = crate::debris::claimable(placement, &slot.part_id)?;
+                        Some((
+                            crate::debris::world_id(terrain.as_deref()),
+                            placement,
+                            object,
+                        ))
+                    })
+                    .flatten();
                 commands.entity(e).insert(Debris {
                     age_ticks: 0,
                     kind: pt.kind,
                     mass: pt.mass,
                     item,
+                    claim,
                 });
                 broken.write(PartBroken {
                     vehicle: of.0,
@@ -1020,12 +1042,12 @@ fn age_debris(
             Some(mut d) => {
                 d.age_ticks += 1;
                 if d.age_ticks >= life {
-                    done.push((e, body.0, d.kind, d.mass, d.item));
+                    done.push((e, body.0, d.kind, d.mass, d.item, d.claim));
                 }
             }
         }
     }
-    for (e, b, kind, mass, item) in done {
+    for (e, b, kind, mass, item, claim) in done {
         if !p.world.body_exists(b) {
             commands.entity(e).despawn();
             continue;
@@ -1041,6 +1063,23 @@ fn age_debris(
                 crate::scavenge::PickupContents::Salvage {
                     item,
                     preview: rules.salvage(kind, mass),
+                },
+                pos,
+                scav,
+            );
+            continue;
+        }
+        // Store mode, a vehicle the player does not own: one pickup the
+        // store claims (FATE-136 part 2).
+        if let Some((world, placement, object)) = claim {
+            crate::scavenge::spawn_contents_at(
+                &mut p.world,
+                &mut commands,
+                crate::scavenge::PickupContents::Debris {
+                    world,
+                    placement,
+                    object,
+                    preview: crate::debris::preview(object),
                 },
                 pos,
                 scav,

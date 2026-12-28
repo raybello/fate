@@ -7,9 +7,10 @@
 use fate_core::{App, CurrentInputs, Tick, Vec3};
 use fate_game::physics::{Physics, SimBody};
 use fate_game::props::PropChunk;
-use fate_game::scavenge::{Pickup, SalvageNode};
+use fate_game::scavenge::{Pickup, PickupContents, SalvageNode};
 use fate_game::scenarios::{PropsShow, Scenario};
 use fate_game::vehicle::Vehicles;
+use fate_meta::DebrisClass;
 use fate_sim::{BodyDesc, BodyKind, ColliderDesc, PhysicsWorld, Shape};
 
 fn settled() -> (App, PropsShow) {
@@ -124,20 +125,76 @@ fn the_bus_chassis_rolls_on_its_free_wheels() {
 #[cfg_attr(debug_assertions, ignore = "release only")]
 fn a_hard_hit_breaks_a_wreck_chunk_into_salvage() {
     let (mut app, mut s) = settled();
-    // The heaviest wreck chunk.
-    let (target, at) = {
+    let (gone, _) = hit_the_heaviest_wreck_chunk(&mut app, &mut s);
+    let mut q = app.world.query::<&Pickup>();
+    let pickups = q.iter(&app.world).count();
+    eprintln!("wreck hit: chunk gone {gone}, {pickups} salvage pickups");
+    assert!(gone, "the chunk survived");
+    assert!(pickups > 0, "no salvage");
+}
+
+/// FATE-136 part 2: in store mode a broken chunk leaves one pickup, the
+/// store's claim: the prop's placement, the chunk's piece and its catalog
+/// object.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "release only")]
+fn in_store_mode_a_broken_chunk_is_a_debris_claim() {
+    let (mut app, mut s) = settled();
+    app.world
+        .insert_resource(fate_game::garage::store::StoreMode(true));
+    let (gone, chunk) = hit_the_heaviest_wreck_chunk(&mut app, &mut s);
+    assert!(gone, "the chunk survived");
+    let mut q = app.world.query::<&Pickup>();
+    let got: Vec<_> = q
+        .iter(&app.world)
+        .map(|p| match &p.contents {
+            PickupContents::Debris {
+                placement,
+                object,
+                preview,
+                ..
+            } => (*placement, *object, preview.clone()),
+            other => panic!("not a debris claim: {other:?}"),
+        })
+        .collect();
+    // The hit breaks a neighbour too: one pickup for each chunk broken.
+    let want = chunk.placed.piece(chunk.piece, DebrisClass::Prop);
+    let (placement, object, preview) = got
+        .iter()
+        .find(|g| g.0 == want)
+        .cloned()
+        .expect("the chunk's pickup");
+    assert_eq!(
+        got.iter().filter(|g| g.0 == want).count(),
+        1,
+        "one pickup a chunk"
+    );
+    assert_eq!(placement.piece as usize, chunk.piece);
+    assert_eq!(object, fate_meta::DebrisId::of(&chunk.object));
+    assert_eq!(
+        chunk.object,
+        format!("prop.wreck_shell/chunk_{}", chunk.piece)
+    );
+    assert_eq!(preview, fate_game::debris::preview(object));
+    assert!(!preview.is_empty());
+}
+
+/// Drives a 1.5 t block at 50 km/h into the heaviest wreck chunk: whether
+/// the chunk is gone after 2 s, and the chunk.
+fn hit_the_heaviest_wreck_chunk(app: &mut App, s: &mut PropsShow) -> (bool, PropChunk) {
+    let (target, at, chunk) = {
         let mut q = app
             .world
             .query::<(bevy_ecs::entity::Entity, &PropChunk, &SimBody)>();
-        let (e, _, b) = q
+        let (e, c, b) = q
             .iter(&app.world)
             .filter(|(_, c, _)| c.prop == "prop.wreck_shell")
             .max_by(|a, b| a.1.mass.total_cmp(&b.1.mass))
             .expect("a wreck chunk");
         let pos = app.world.resource::<Physics>().world.body_state(b.0).pos;
-        (e, pos)
+        (e, pos, c.clone())
     };
-    // A 1.5 t block at 50 km/h, 6 m out, aimed at it.
+    // 6 m out, aimed at it.
     {
         let mut p = app.world.resource_mut::<Physics>();
         let b = p.world.add_body(&BodyDesc {
@@ -152,13 +209,8 @@ fn a_hard_hit_breaks_a_wreck_chunk_into_salvage() {
             &ColliderDesc::new(Shape::Cuboid(Vec3::new(0.9, 0.5, 2.0))),
         );
     }
-    step(&mut app, &mut s, 600, 120);
-    let gone = app.world.get_entity(target).is_err();
-    let mut q = app.world.query::<&Pickup>();
-    let pickups = q.iter(&app.world).count();
-    eprintln!("wreck hit: chunk gone {gone}, {pickups} salvage pickups");
-    assert!(gone, "the chunk survived");
-    assert!(pickups > 0, "no salvage");
+    step(app, s, 600, 120);
+    (app.world.get_entity(target).is_err(), chunk)
 }
 
 #[test]
