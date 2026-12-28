@@ -180,6 +180,10 @@ pub enum ObjectiveKind {
     Deliver(String, String),
     /// Dig a channel (`channels`) until `done_frac` of it is dug (FATE-52).
     DigChannel(String),
+    /// Haul `n` of a cargo item from the depot area (the last) to the
+    /// drop-off area (the third), in as many trips as it takes; a broken
+    /// one is replaced at the depot (FATE-52).
+    Haul(String, u32, String, String),
 }
 
 /// One objective.
@@ -219,6 +223,9 @@ pub enum SpawnKind {
     Crate(CrateSpawn),
     /// The camp workbench (the `workbench` prefab and a [`Workbench`]).
     Workbench,
+    /// Cargo pickups in a row, `count` of a `data/cargo` item (FATE-52: the
+    /// pipe sections at the depot).
+    Pickups(String, u32),
 }
 
 /// A crate to spawn.
@@ -375,6 +382,14 @@ impl MissionDef {
                     ObjectiveKind::Load(t) if !tags.contains(t) => {
                         return Err(format!("{}: tag {t:?} is not spawned before", m.id));
                     }
+                    ObjectiveKind::Haul(item, _, to, depot) => {
+                        area(to)?;
+                        area(depot)?;
+                        let lib = crate::content::cargo_library().map_err(|e| e.to_string())?;
+                        if lib.get(item).is_none() {
+                            return Err(format!("{}: unknown cargo item {item:?}", m.id));
+                        }
+                    }
                     ObjectiveKind::DigChannel(c) if !m.channels.iter().any(|x| &x.id == c) => {
                         return Err(format!("{}: unknown channel {c:?}", m.id));
                     }
@@ -434,6 +449,11 @@ pub struct Anchors {
 
 fn abs(p: WorldPos) -> Vec3 {
     p.chunk.as_vec3() * fate_core::CHUNK_SIZE + p.local
+}
+
+/// How many `item`s the player's vehicle carries.
+fn mission_vehicle_count(world: &World, item: &str) -> u32 {
+    player_vehicle(world).map_or(0, |v| crate::haul::bed_count(world, v, item))
 }
 
 /// Places every channel of `def` off `anchors`, each sample on the
@@ -659,6 +679,8 @@ pub struct MissionRun {
     pub areas: BTreeMap<String, Area>,
     /// Its channels, placed (FATE-52).
     pub channels: BTreeMap<String, crate::channel::Channel>,
+    /// Items delivered for the current `Haul` objective (FATE-52).
+    pub hauled: u32,
     /// The current beat.
     pub beat: usize,
     /// The beat's start events have fired.
@@ -746,6 +768,7 @@ pub fn install(app: &mut App, def: &'static MissionDef, anchors: &Anchors) {
         def,
         areas: resolve_areas(def, anchors),
         channels: resolve_channels(def, anchors),
+        hauled: 0,
         beat: 0,
         beat_started: false,
         objective: 0,
@@ -1243,6 +1266,7 @@ pub fn mission_post(world: &mut World) {
                     .get_resource::<ScavengeStats>()
                     .map_or(0, |s| s.scavenged);
                 run.driven_m = 0.0;
+                run.hauled = 0;
                 run.last_pos = player_frame(world).map(|s| s.pos);
                 run.rest_ticks = 0;
                 emit(
@@ -1449,6 +1473,16 @@ fn spawn(world: &mut World, run: &mut MissionRun, s: &SpawnDef) {
                 loaded: false,
             }
         }
+        SpawnKind::Pickups(item, count) => {
+            let es = crate::haul::spawn_row(world, item, &Isometry { pos: at, rot }, 0, *count);
+            let Some(&e) = es.first() else { return };
+            Tagged {
+                entity: e,
+                body: None,
+                item: Some(item.clone()),
+                loaded: false,
+            }
+        }
         SpawnKind::Workbench => {
             let Some(def) = fate_world::prefab::get("workbench") else {
                 return;
@@ -1635,6 +1669,31 @@ fn objective_met(world: &mut World, run: &mut MissionRun, o: &ObjectiveDef) -> b
         ObjectiveKind::DigChannel(id) => world
             .get_resource::<crate::terrain::Terrain>()
             .is_some_and(|t| run.channels[id].done(&t.world)),
+        ObjectiveKind::Haul(item, n, to, depot) => {
+            let at = |a: &str| {
+                let area = &run.areas[a];
+                Isometry {
+                    pos: area.local(&origin),
+                    rot: Quat::from_rotation_y(area.yaw()),
+                }
+            };
+            crate::haul::respawn_broken(world, item, &at(depot));
+            if let Some(v) = player_vehicle(world) {
+                crate::haul::load_collected(world, v, item);
+                let stopped = frame.is_some_and(|s| {
+                    run.areas[to].contains(&origin, s.pos, h)
+                        && s.lin_vel.length() <= run.def.rules.deliver_max_mps
+                });
+                if stopped && in_home(world) {
+                    let drop = at(to);
+                    for _ in 0..crate::haul::unload(world, v, item) {
+                        crate::haul::place_delivered(world, item, &drop, run.hauled);
+                        run.hauled += 1;
+                    }
+                }
+            }
+            run.hauled >= *n
+        }
         ObjectiveKind::Deliver(tag, area) => {
             let Some(item) = run.tags.get(tag).and_then(|t| t.item.clone()) else {
                 return true;
@@ -2137,6 +2196,15 @@ pub fn hud(world: &World, alpha: f32) -> Option<MissionHud> {
         }
         ObjectiveKind::ReachArea(a) => waypoint = Some(run.areas[a].local(&origin)),
         ObjectiveKind::Deliver(_, a) => waypoint = Some(run.areas[a].local(&origin)),
+        ObjectiveKind::Haul(item, n, to, depot) => {
+            let carried = mission_vehicle_count(world, item);
+            line = format!(
+                "{line} ({} / {n} delivered, {carried} in the bed)",
+                run.hauled.min(*n)
+            );
+            let target = if carried > 0 { to } else { depot };
+            waypoint = Some(run.areas[target].local(&origin));
+        }
         ObjectiveKind::DigChannel(id) => {
             if let Some(t) = world.get_resource::<crate::terrain::Terrain>() {
                 let c = &run.channels[id];

@@ -244,6 +244,7 @@ pub static CARGO: &[(&str, &str)] = files![
     "data/cargo/crate_large.ron",
     "data/cargo/crate_small.ron",
     "data/cargo/pipe.ron",
+    "data/cargo/pipe_section.ron",
     "data/cargo/rules.ron",
 ];
 
@@ -399,7 +400,7 @@ mod tests {
             listed("data/cargo"),
             "add new cargo files to content::CARGO"
         );
-        assert_eq!(cargo_library().expect("cargo").items.len(), 4);
+        assert_eq!(cargo_library().expect("cargo").items.len(), 5);
         assert!(cargo_rules().is_ok());
     }
 
