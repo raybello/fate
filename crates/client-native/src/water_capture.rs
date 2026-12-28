@@ -1,4 +1,5 @@
 //! `--water-capture <dir>` (FATE-137): the river at the ford, headless.
+//! `--water-gpu <json>`: what the water costs there (see [`gpu`]).
 //! Writes `<dir>/water-ford.gif`: a close orbit over the ford and the river
 //! beside it, the waves running downstream; 3 s at 10 fps, 480 × 270. Also
 //! `water-close.png`, its first frame at 960 × 540.
@@ -71,5 +72,54 @@ pub fn run(out: &Path) -> Result<()> {
     }
     drop(enc);
     println!("wrote {}", out.join(name).display());
+    Ok(())
+}
+
+/// Median of `v`.
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v[v.len() / 2]
+}
+
+/// `--water-gpu <json>` (FATE-137): the ford view at 960 × 540, timed with
+/// and without water on the same build. Writes `water_gpu_ms` (the GPU
+/// frame time with water minus without, medians of 120 frames each),
+/// both medians, the water draws per frame and whether the adapter has
+/// timestamp queries. The CI visual job runs it on lavapipe.
+pub fn gpu(out: &Path) -> Result<()> {
+    use crate::demo::terrain_view::DRAW_WATER;
+    use std::sync::atomic::Ordering;
+    let mut cfg = RenderConfig::new(W, H);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::new(&mut r, "world.ford", 1).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    for _ in 0..240 {
+        let _ = d.frame(&mut r, fate_core::DT_F64, "");
+    }
+    let run = |water: bool, r: &mut Renderer, d: &mut Demo| {
+        DRAW_WATER.store(water, Ordering::Relaxed);
+        let (mut gpu, mut draws) = (Vec::new(), Vec::new());
+        for k in 0..150 {
+            let f = d.frame(r, fate_core::DT_F64, "");
+            let _ = r.capture(f);
+            if k >= 30 {
+                gpu.push(f64::from(r.stats().gpu_total_ms().unwrap_or(0.0)));
+                draws.push(f64::from(r.stats().water_draws));
+            }
+        }
+        (median(gpu), median(draws))
+    };
+    let (with, draws) = run(true, &mut r, &mut d);
+    let (without, _) = run(false, &mut r, &mut d);
+    DRAW_WATER.store(true, Ordering::Relaxed);
+    let json = format!(
+        "{{\"water_gpu_ms\": {:.4}, \"gpu_ms_with_water\": {with:.4}, \"gpu_ms_without_water\": {without:.4}, \"water_draws\": {draws}, \"timing\": {}, \"backend\": \"{}\"}}",
+        (with - without).max(0.0),
+        r.gpu_timing(),
+        r.backend().name()
+    );
+    println!("{json}");
+    std::fs::write(out, json + "\n")?;
     Ok(())
 }

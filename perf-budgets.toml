@@ -90,6 +90,13 @@ collider_wait_realtime_ms = 1.0
 # LOD 0 chunk on one thread, and the 512 m spawn region on the job pool.
 gen_chunk_ms = 2.0
 spawn_region_s = 3.0
+# Water (FATE-137), from `cargo run --release -p fate-world --example
+# water_bench`: the median time to build one chunk's water mesh (the mesh
+# job's extra work; 0.006 ms on an M-series Mac), and the chunks holding water
+# around the ford with the client's residency rings, an upper bound on a
+# frame's water draws (222; the client culls to the view, about 35).
+water_mesh_ms = 0.05
+water_resident_chunks = 300
 
 [ui]
 # The garage screen (FATE-98 acceptance), from `cargo run --release -p
@@ -101,6 +108,17 @@ spawn_region_s = 3.0
 # per inventory item).
 garage_open_ms = 200
 garage_frame_ms = 16.7
+
+[gpu]
+# Measured in the CI `visual` job on lavapipe (software Vulkan), not the
+# perf job, which has no GPU: `fate-client-native --water-gpu`, the ford
+# view at 960 × 540 with and without water (medians of 120 frames each),
+# checked by `fate-tools budget-check` (FATE-137). water_ms is the GPU time
+# water adds (0.29 ms on Metal); it reports only until three main runs give
+# a stable median on lavapipe, then it is enforced at that median plus
+# headroom. water_draws is the water draw calls in that view (35).
+water_ms = { value = 3.0, enforce = false }
+water_draws = 60
 
 [web]
 # Browser client, gzip -9 of the wasm-bindgen output. scripts/ci/wasm-size.sh
