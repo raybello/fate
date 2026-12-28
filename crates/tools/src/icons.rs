@@ -461,22 +461,29 @@ pub fn import(root: &Path, src: &Path) -> Result<ImportReport, String> {
 
 /// The image generators and the latest generation date a kind's prompt
 /// files name: a prompt that says "Generated with Codex image generation on
-/// <date>" (batch 01's last icons) is Codex, any other the image worker's
-/// Antigravity (rounds 1 to 5, 2026-12-26).
+/// <date>" (batch 01's last icons, batch 02) is Codex, one "Rendered on
+/// <date>" a Blender render of the in-game model (batch 02's guns), any other
+/// the image worker's Antigravity (batch 01 rounds 1 to 5, 2026-12-26).
 fn provenance(prompts: &[String]) -> (String, String) {
     let mut tools: Vec<&str> = Vec::new();
     let mut date = String::from("2026-12-26");
     for p in prompts {
-        let tool = if p.contains("Codex image generation") {
-            if let Some(d) = p
-                .split("Codex image generation on ")
-                .nth(1)
-                .and_then(|r| r.get(..10))
+        // The date after `marker`, if it is later than the latest so far.
+        let mut later = |marker: &str| {
+            if let Some(d) = p.split(marker).nth(1).and_then(|r| r.get(..10))
                 && d > date.as_str()
             {
                 date = d.to_string();
             }
+        };
+        let tool = if p.contains("Codex image generation on ") {
+            later("Codex image generation on ");
             "Codex"
+        } else if p.contains("Rendered on ") {
+            // Batch 02's guns: Codex refused weapons, so they are Blender
+            // renders of the in-game models.
+            later("Rendered on ");
+            "Blender"
         } else {
             "Antigravity"
         };
@@ -941,7 +948,10 @@ mod tests {
     #[test]
     fn the_icon_list_parses_with_a_kind_for_every_id() {
         let f = load(&root()).expect("parses");
-        assert_eq!(f.icons.len(), 59);
+        // Batch 01 (59) and batch 02's 40 new ids (its 12 materials were
+        // listed already).
+        assert_eq!(f.icons.len(), 99);
+        assert_eq!(f.kind("map.camp").map(|k| k.size), Some((48, 48)));
         assert_eq!(f.ui.len(), 2);
         assert_eq!(
             f.kind("weapon.autocannon").map(|k| k.size),

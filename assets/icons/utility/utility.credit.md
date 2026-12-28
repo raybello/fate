@@ -1,0 +1,1 @@
+| `assets/icons/utility/*.png` | Fate UI icons: settlement utilities (water, power) | generated (Codex) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/utility/*.prompt.md` | 2026-12-28 | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to 64×64 by `fate-tools icon-import`. |

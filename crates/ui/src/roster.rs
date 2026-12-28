@@ -58,6 +58,16 @@ impl CardState {
             Self::Loaner => "LOANER",
         }
     }
+
+    /// Its badge in `data/icons.ron`, if it has one.
+    pub fn badge(self) -> Option<&'static str> {
+        match self {
+            Self::Wrecked => Some("status.wrecked"),
+            Self::BrokenDown => Some("status.broken_down"),
+            Self::Loaner => Some("status.loaner"),
+            Self::Ready | Self::Locked => None,
+        }
+    }
 }
 
 /// One vehicle in the list.
@@ -241,6 +251,7 @@ impl RosterScreen {
         actions: &ActionState,
         view: &RosterView,
         t: &Theme,
+        icons: crate::hud::Icons<'_>,
     ) -> Vec<RosterEvent> {
         let mut out = self.handle(actions, view);
         // The turntable: right stick turns; drag the middle, wheel zooms.
@@ -305,7 +316,7 @@ impl RosterScreen {
             &sub,
             t.cyan,
         );
-        self.draw_list(&p, t, view, screen, side, m);
+        self.draw_list(&p, t, view, screen, side, m, icons);
         if let Some(card) = self.focused(view) {
             self.draw_detail(&p, t, view, card, screen, side, m);
         } else {
@@ -374,6 +385,7 @@ impl RosterScreen {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn draw_list(
         &self,
         p: &Painter,
@@ -382,6 +394,7 @@ impl RosterScreen {
         screen: Rect,
         side: f32,
         m: f32,
+        icons: crate::hud::Icons<'_>,
     ) {
         let w = side - m * 2.0;
         let h = t.px(74.0);
@@ -439,7 +452,7 @@ impl RosterScreen {
                 t.small(),
                 t.dim,
             );
-            t.text(
+            let label = t.text(
                 p,
                 pos2(r.right() - pad, r.top() + t.px(10.0)),
                 Align2::RIGHT_TOP,
@@ -447,6 +460,18 @@ impl RosterScreen {
                 t.small(),
                 col,
             );
+            // The state's badge (FATE-112 batch 02), left of its label.
+            if let Some(tex) = c.state.badge().and_then(icons) {
+                p.image(
+                    tex,
+                    Rect::from_min_size(
+                        pos2(label.left() - t.px(18.0), label.center().y - t.px(7.0)),
+                        vec2(t.px(14.0), t.px(14.0)),
+                    ),
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    col,
+                );
+            }
             // Condition bar.
             let bar = Rect::from_min_size(
                 pos2(r.left() + pad, r.bottom() - t.px(14.0)),
@@ -755,7 +780,9 @@ mod tests {
             v.mode = mode;
             let mut r = RosterScreen::default();
             let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
-                r.draw(ctx, &ActionState::default(), &v, &Theme::default());
+                r.draw(ctx, &ActionState::default(), &v, &Theme::default(), &|_| {
+                    None
+                });
             });
             out.textures_delta.clear();
             assert!(!out.shapes.is_empty());
@@ -764,7 +791,13 @@ mod tests {
         let empty = RosterView::default();
         let mut r = RosterScreen::default();
         let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
-            r.draw(ctx, &ActionState::default(), &empty, &Theme::default());
+            r.draw(
+                ctx,
+                &ActionState::default(),
+                &empty,
+                &Theme::default(),
+                &|_| None,
+            );
         });
         out.textures_delta.clear();
         assert!(!out.shapes.is_empty());

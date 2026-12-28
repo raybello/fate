@@ -580,7 +580,16 @@ fn crosshair(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
 /// bar turns to the danger colour and drains with the lock; while the gun
 /// waits out its cooling delay a thin bar above the heat shrinks to nothing;
 /// reloading replaces the rounds with the reload's progress.
-fn weapon_state(p: &Painter, t: &Theme, wpn: &WeaponSlot, r: Rect, large: bool, active: bool) {
+#[allow(clippy::too_many_arguments)]
+fn weapon_state(
+    p: &Painter,
+    t: &Theme,
+    icons: Icons<'_>,
+    wpn: &WeaponSlot,
+    r: Rect,
+    large: bool,
+    active: bool,
+) {
     let ink = if active { t.text } else { t.dim };
     let right = r.right() - t.px(if large { 12.0 } else { 10.0 });
     let mid = r.center().y + t.px(if large { 0.0 } else { 4.0 });
@@ -599,7 +608,7 @@ fn weapon_state(p: &Painter, t: &Theme, wpn: &WeaponSlot, r: Rect, large: bool, 
         );
         t.bar(p, bar, prog, t.cyan);
     } else if wpn.lock > 0.0 {
-        t.text(
+        let label = t.text(
             p,
             pos2(right, mid),
             Align2::RIGHT_CENTER,
@@ -607,6 +616,18 @@ fn weapon_state(p: &Painter, t: &Theme, wpn: &WeaponSlot, r: Rect, large: bool, 
             t.label_font(),
             t.danger,
         );
+        // The overheat lock badge (FATE-112 batch 02), left of the label.
+        if let Some(tex) = icons("status.overheat_lock") {
+            p.image(
+                tex,
+                Rect::from_center_size(
+                    pos2(label.left() - t.px(10.0), label.center().y),
+                    vec2(t.px(14.0), t.px(14.0)),
+                ),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                t.danger,
+            );
+        }
     } else if wpn.capacity > 0 {
         if large {
             t.text(
@@ -751,7 +772,7 @@ fn cluster(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect)
                 t.dim,
             );
         } else {
-            weapon_state(p, t, wpn, r, slot == 0, active);
+            weapon_state(p, t, icons, wpn, r, slot == 0, active);
         }
     }
     // Super and abilities above the weapons.

@@ -100,6 +100,31 @@ them like the rest:
 | --- | --- | --- |
 | ![Radar blips](../assets/img/fate-112/batch01-radar.jpg) | ![Readouts](../assets/img/fate-112/batch01-readout.jpg) | ![Boss bar](../assets/img/fate-112/batch01-boss.jpg) |
 
+### Glyphs (FATE-112 batch 02)
+
+Batch 02 adds 52 icons, all white on alpha:
+- 12 higher-tier materials and 5 weapon perks;
+- 3 MG variants: Blender renders of the in-game guns, because Codex refused weapon images;
+- 4 core chip slots and 6 chip stats;
+- 2 utilities and a project;
+- 6 map markers, 5 status badges, 3 Mission 2 objectives and 5 rarity badges.
+
+Eight new kinds hold the new families: `chip`, `stat`, `utility`, `project`, `status`, `objective` and `rarity` at 64 px, and `map` at 48 px.
+
+Wired now:
+- **Materials** show in the inventory and recipes (from `MaterialDef.icon`).
+- **MG variants** show on their part cards: `weapon.mg_light_rapid` uses `weapon.mg_rapid`, and so on.
+- **Weapon perks:** a perk cell shows `perk.<name>` (for example `perk.fluted_bore`) and falls back to `perk.generic`.
+- **Rarity badges** sit on the part tiles and in the part detail, beside the rarity.
+- **Status badges** sit on the roster cards: wrecked, broken down and loaner.
+- **The overheat lock badge** sits beside OVERHEAT in the weapon block.
+
+Not wired yet (no screen to put them on): the `chip.*` and `stat.*` glyphs (the core chip screen, FATE-51 part 2), `utility.*` and `project.water_works` (a camp screen), the `map.*` markers (a map), the `objective.*` glyphs (the Mission 2 HUD), and `status.spark` (FATE-46).
+
+| Garage: the Heavy MG's icon | Roster: the wrecked badge | Weapon block: the overheat lock |
+| --- | --- | --- |
+| ![Garage](../assets/img/fate-112/batch02-garage.jpg) | ![Roster](../assets/img/fate-112/batch02-roster.jpg) | ![Overheat](../assets/img/fate-112/batch02-hud.jpg) |
+
 ### Damage silhouette
 
 ![Silhouette and regions mask](../assets/img/ui/topdown-pickup.png)
