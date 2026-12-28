@@ -345,7 +345,8 @@ fn item_view(db: &module_bindings::RemoteTables, row: &module_bindings::ItemInst
             ItemSource::Craft,
             ItemSource::Breakdown,
             ItemSource::Starter,
-        ][(row.source as usize).min(3)],
+            ItemSource::Import,
+        ][(row.source as usize).min(4)],
         chip_stats: ChipStat::ALL
             .iter()
             .zip(row.chip_stats.iter())

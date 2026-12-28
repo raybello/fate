@@ -39,6 +39,11 @@ pub struct SaveFile {
     /// Files without it make a new world on first attach.
     #[serde(default)]
     pub world: Option<fate_world::persist::WorldId>,
+    /// The garage and inventory went into the solo store (FATE-136): the
+    /// one-time import ran, and the store holds them from then on. Files
+    /// without it have not been imported.
+    #[serde(default)]
+    pub meta_imported: bool,
 }
 
 /// One mission's progress: where it resumes.
@@ -65,6 +70,7 @@ impl SaveFile {
             garage: crate::garage::Garage::default(),
             settlements: BTreeMap::new(),
             world: None,
+            meta_imported: false,
         }
     }
 

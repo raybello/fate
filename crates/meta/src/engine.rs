@@ -727,6 +727,179 @@ impl Engine {
         }
     }
 
+    /// The request id of an account's one-time save import: one per
+    /// account, so the import runs at most once.
+    pub fn import_req(acc: AccountId) -> RequestId {
+        internal_req(7, acc)
+    }
+
+    /// Imports a pre-store solo save's garage and inventory, once
+    /// (FATE-136). Only the solo store calls this; it is not a wire call.
+    ///
+    /// The save takes the starter kit's place: the account's items (except
+    /// the loaner's) are destroyed and its materials emptied, then the
+    /// save's vehicles, fitted parts, items and materials are created. Every
+    /// row is audited under [`Engine::import_req`] with the note `import`,
+    /// so the dupe scan counts them as creations. The starter vehicle's row
+    /// is reused for the save's first vehicle (rows are never deleted); with
+    /// no vehicle in the save it is left broken down. Unknown classes,
+    /// archetypes, slots and materials are dropped and listed. A second call
+    /// changes nothing and returns `imported: false`.
+    pub fn import_solo(
+        &self,
+        db: &mut dyn Db,
+        acc: AccountId,
+        imp: &SoloImport,
+    ) -> R<ImportReceipt> {
+        let req = Self::import_req(acc);
+        if let Some(r) = db.request(req) {
+            return if r.owner == acc && r.method == "import_solo" {
+                Ok(ImportReceipt::default())
+            } else {
+                Err(MetaError::Conflict)
+            };
+        }
+        let mut account = db.account(acc).ok_or(MetaError::NotFound)?;
+        let mut tx = Self::tx(db, req, acc, None, "import");
+        let mut dropped = vec![];
+        let mine = db.vehicles_of(acc);
+        let loaners: BTreeSet<VehicleId> =
+            mine.iter().filter(|(_, v)| v.loaner).map(|x| x.0).collect();
+        for (id, row) in db.items_of(acc) {
+            if !row.equipped.is_some_and(|(v, _)| loaners.contains(&v)) {
+                destroy_item(db, &mut tx, id);
+            }
+        }
+        for m in db.materials_of(acc) {
+            add_mat(db, &mut tx, acc, m.material, -(m.amount as i64));
+        }
+        let mut reuse = mine
+            .iter()
+            .filter(|(_, v)| !v.loaner)
+            .map(|x| x.0)
+            .collect::<Vec<_>>()
+            .into_iter();
+        let fits = |slots: &[(MountSlot, SlotKind)], slot: MountSlot, a: ArchetypeId| {
+            let kind = slots.iter().find(|s| s.0 == slot).map(|s| s.1);
+            kind.is_some()
+                && self
+                    .catalog
+                    .archetypes
+                    .get(&a)
+                    .is_some_and(|d| d.slot == kind)
+        };
+        let mut vehicles = vec![];
+        for v in &imp.vehicles {
+            let Some(class) = self.catalog.vehicles.get(&v.class) else {
+                dropped.push(format!("vehicle {:?}: unknown class", v.name));
+                vehicles.push(None);
+                continue;
+            };
+            let frame = self.create_item(
+                db,
+                &mut tx,
+                acc,
+                class.frame,
+                Rarity::Common,
+                vec![],
+                None,
+                ItemSource::Import,
+            );
+            let vid = reuse.next().unwrap_or_else(|| db.next_id());
+            let mut on: BTreeMap<MountSlot, ItemId> = BTreeMap::new();
+            for (slot, it) in &v.fitted {
+                if on.contains_key(slot) || !fits(&class.slots, *slot, it.archetype) {
+                    dropped.push(format!(
+                        "vehicle {:?}: archetype {} at slot {}",
+                        v.name, it.archetype.0, slot.0
+                    ));
+                    continue;
+                }
+                let id = self.import_item(db, &mut tx, acc, it);
+                let mut row = db.item(id).expect("just made");
+                row.equipped = Some((vid, *slot));
+                db.put_item(id, row);
+                on.insert(*slot, id);
+            }
+            let wreck_damage = v
+                .wreck_damage
+                .iter()
+                .filter_map(|(slot, d)| on.get(slot).map(|id| (*id, (*d).min(1000))))
+                .collect();
+            db.put_vehicle(
+                vid,
+                VehicleRow {
+                    owner: acc,
+                    class: v.class,
+                    name: v.name.clone(),
+                    frame_item: frame,
+                    state: v.state,
+                    loaner: false,
+                    wreck_damage,
+                },
+            );
+            tx.log(db, acc, AuditKind::Vehicle, None, Some(vid), None, 0);
+            vehicles.push(Some(vid));
+        }
+        // Starter rows the save had no vehicle for: empty and broken down.
+        for vid in reuse {
+            if let Some(mut row) = db.vehicle(vid) {
+                row.state = VehicleState::BrokenDown;
+                row.frame_item = 0;
+                row.wreck_damage.clear();
+                db.put_vehicle(vid, row);
+                tx.log(db, acc, AuditKind::Vehicle, None, Some(vid), None, 0);
+            }
+        }
+        for it in &imp.items {
+            if self.catalog.archetypes.contains_key(&it.archetype) {
+                self.import_item(db, &mut tx, acc, it);
+            } else {
+                dropped.push(format!("item: unknown archetype {}", it.archetype.0));
+            }
+        }
+        for &(m, g) in &imp.materials {
+            if self.catalog.materials.contains_key(&m) {
+                add_mat(db, &mut tx, acc, m, g.min(i64::MAX as u64) as i64);
+            } else {
+                dropped.push(format!("material {}: unknown", m.0));
+            }
+        }
+        account.chips.retain(|(_, id)| db.item(*id).is_some());
+        if account
+            .selected
+            .is_some_and(|v| !vehicles.contains(&Some(v)))
+        {
+            account.selected = None;
+        }
+        db.put_account(acc, account);
+        store(db, req, acc, 0, "import_solo", Outcome::Unit);
+        Ok(ImportReceipt {
+            imported: true,
+            vehicles,
+            dropped,
+        })
+    }
+
+    fn import_item(&self, db: &mut dyn Db, tx: &mut Tx, acc: AccountId, it: &ImportItem) -> ItemId {
+        let id = self.create_item(
+            db,
+            tx,
+            acc,
+            it.archetype,
+            it.rarity,
+            it.perks.clone(),
+            None,
+            ItemSource::Import,
+        );
+        if it.condition < 1000 {
+            let mut row = db.item(id).expect("just made");
+            row.condition = it.condition;
+            db.put_item(id, row);
+        }
+        id
+    }
+
     /// The garage, with the loaner when nothing else is drivable.
     pub fn garage(&self, db: &dyn Db, acc: AccountId) -> Vec<VehicleView> {
         let mine = db.vehicles_of(acc);
@@ -743,6 +916,7 @@ impl Engine {
                 state: v.state,
                 loaner: v.loaner,
                 fitted: fitted(db, id),
+                wreck_damage: v.wreck_damage,
             })
             .collect()
     }

@@ -1900,7 +1900,11 @@ impl Demo {
         event: &fate_ui::roster::RosterEvent,
     ) -> Result<String, String> {
         let v = self.vehicle_index();
-        let msg = garage_roster::apply(&mut self.app.world, v, event)?;
+        let store = self
+            .meta
+            .as_mut()
+            .map(|m| m as &mut dyn fate_game::garage::store::MetaCall);
+        let msg = garage_roster::apply(&mut self.app.world, v, event, store)?;
         self.refresh_vehicles(r);
         Ok(msg)
     }
@@ -2163,6 +2167,9 @@ impl Demo {
                 {
                     self.app.world.insert_resource(s.garage);
                 }
+                self.app
+                    .world
+                    .insert_resource(fate_game::garage::store::MetaImported(s.meta_imported));
             }
         }
         self.save = Some(SaveLink {
@@ -2201,7 +2208,57 @@ impl Demo {
             reqs.nonce = nonce;
         }
         self.meta = Some(meta);
-        Ok(())
+        self.sync_meta()
+    }
+
+    /// With the garage going through the store (FATE-136,
+    /// [`fate_game::garage::store::StoreMode`]): imports the save's garage
+    /// and inventory into the store once, then loads the store's into the
+    /// world. Does nothing while the store mode is off.
+    fn sync_meta(&mut self) -> Result<(), String> {
+        use fate_game::garage::store::{self, Keys, MetaImported, StoreMode};
+        let w = &mut self.app.world;
+        let (Some(meta), true) = (
+            self.meta.as_mut(),
+            w.get_resource::<StoreMode>().is_some_and(|m| m.0),
+        ) else {
+            return Ok(());
+        };
+        w.init_resource::<fate_game::garage::Garage>();
+        w.init_resource::<Inventory>();
+        if !w.get_resource::<MetaImported>().is_some_and(|m| m.0) {
+            let cap_g = fate_game::items::ScavengeRules::builtin().material_cap_g;
+            let imp = store::solo_import(
+                Keys::solo(),
+                w.resource::<fate_game::garage::Garage>(),
+                w.resource::<Inventory>(),
+                cap_g,
+            );
+            let r = meta.import(&imp)?;
+            for d in &r.dropped {
+                tracing::warn!("save import left out {d}");
+            }
+            // The save's vehicles take their store ids, keeping their charge.
+            store::renumber(&mut w.resource_mut::<fate_game::garage::Garage>(), &r);
+            w.insert_resource(MetaImported(true));
+        }
+        w.resource_scope(|w, mut g: Mut<fate_game::garage::Garage>| {
+            let mut inv = w.resource_mut::<Inventory>();
+            store::StoreGarage {
+                garage: &mut g,
+                inventory: &mut inv,
+                cx: fate_game::garage::roster::Context {
+                    rules: fate_game::garage::GarageRules::builtin(),
+                    lib: fate_game::garage::library(),
+                    tier: garage_roster::SOLO_TIER,
+                },
+                store: meta,
+                keys: Keys::solo(),
+            }
+            .refresh()
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        })
     }
 
     /// Folds the solo store's journal into its snapshot (on quit).
@@ -2262,6 +2319,11 @@ impl Demo {
             if let Some(g) = self.app.world.get_resource::<fate_game::garage::Garage>() {
                 f.garage = g.clone();
             }
+            f.meta_imported = self
+                .app
+                .world
+                .get_resource::<fate_game::garage::store::MetaImported>()
+                .is_some_and(|m| m.0);
             f
         };
         let checkpoint = self.checkpoint();

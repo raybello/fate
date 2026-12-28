@@ -264,6 +264,19 @@ impl SoloStore {
         r
     }
 
+    /// Imports a pre-store solo save once (FATE-136), then folds it into
+    /// a new snapshot at once: the import is not journalled, so the snapshot
+    /// is what keeps it. Its request id stays in the store, so running it
+    /// again (after a crash before the client marked its save migrated)
+    /// changes nothing.
+    pub fn import(&mut self, imp: &SoloImport) -> Result<ImportReceipt, MetaError> {
+        let r = self.store.import_solo(&self.session, imp)?;
+        if r.imported {
+            self.compact()?;
+        }
+        Ok(r)
+    }
+
     /// Folds the journal into a new snapshot now (on quit, for example).
     pub fn compact(&mut self) -> Result<(), MetaError> {
         self.storage.compact(&self.store.snapshot())?;

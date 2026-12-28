@@ -138,6 +138,8 @@ pub enum ItemSource {
     Breakdown,
     /// The starter kit.
     Starter,
+    /// Imported once from a pre-store solo save (FATE-136).
+    Import,
 }
 
 /// An item as its owner sees it.
@@ -290,6 +292,10 @@ pub struct VehicleView {
     pub loaner: bool,
     /// Fitted items by slot, in slot order.
     pub fitted: Vec<(MountSlot, ItemId)>,
+    /// Once wrecked: what each fitted item lost, per mille (the break-down
+    /// preview needs it).
+    #[serde(default)]
+    pub wreck_damage: Vec<(ItemId, u16)>,
 }
 
 /// A craft order (07a §4, FATE-45).
@@ -558,4 +564,58 @@ pub struct AuditRow {
     pub delta: i64,
     /// The method that wrote it.
     pub note: String,
+}
+
+/// A pre-store solo save's garage and inventory, in store ids, for the
+/// one-time import (FATE-136, `Engine::import_solo`). Only the solo store
+/// runs it: it is not a [`crate::wire::Call`], so no client can send it.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SoloImport {
+    /// The garage's vehicles, oldest first.
+    pub vehicles: Vec<ImportVehicle>,
+    /// Items in the inventory (not fitted).
+    pub items: Vec<ImportItem>,
+    /// Material stacks, grams.
+    pub materials: Vec<(MaterialId, u64)>,
+}
+
+/// One imported vehicle.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImportVehicle {
+    /// Its class.
+    pub class: VehicleClass,
+    /// Its name.
+    pub name: String,
+    /// Its state.
+    pub state: VehicleState,
+    /// What is fitted, by slot.
+    pub fitted: Vec<(MountSlot, ImportItem)>,
+    /// Once wrecked: what each fitted slot lost, per mille.
+    pub wreck_damage: Vec<(MountSlot, u16)>,
+}
+
+/// One imported item.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ImportItem {
+    /// What it is.
+    pub archetype: ArchetypeId,
+    /// Its tier.
+    pub rarity: Rarity,
+    /// Its perks.
+    pub perks: Vec<PerkSlotRoll>,
+    /// Condition, per mille.
+    pub condition: u16,
+}
+
+/// What an import did.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ImportReceipt {
+    /// False when the account was already imported (nothing changed).
+    pub imported: bool,
+    /// Each imported vehicle's new id, in the import's order (`None` for
+    /// one left out).
+    pub vehicles: Vec<Option<VehicleId>>,
+    /// What was left out, and why (unknown archetypes, classes, slots or
+    /// materials).
+    pub dropped: Vec<String>,
 }

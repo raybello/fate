@@ -25,6 +25,7 @@ use std::sync::{Arc, OnceLock};
 use bevy_ecs::message::{MessageWriter, Messages};
 use bevy_ecs::prelude::*;
 use fate_core::App;
+use fate_meta::loot::LootLibrary;
 use fate_meta::rules::{Catalog, LootRoller, MetaRules};
 use fate_meta::wire::{Call, Reply};
 use fate_meta::{MetaError, MetaStore, RequestId, Session};
@@ -188,20 +189,26 @@ pub fn drain_blocking(world: &mut World, store: &dyn MetaStore, s: &Session) -> 
 /// parses them and embeds them as bincode (`OUT_DIR/meta.bin`), so the web
 /// build carries no RON parser for them.
 pub fn solo_parts() -> (Arc<MetaRules>, Arc<Catalog>, Arc<dyn LootRoller>) {
-    type Parts = (
-        Arc<MetaRules>,
-        Arc<Catalog>,
-        Arc<fate_meta::loot::LootLibrary>,
-    );
+    let (rules, catalog, loot) = parts();
+    (rules.clone(), catalog.clone(), loot.clone())
+}
+
+/// The loot library of [`solo_parts`], for its perk and archetype keys.
+pub fn solo_library() -> Arc<LootLibrary> {
+    parts().2.clone()
+}
+
+type Parts = (Arc<MetaRules>, Arc<Catalog>, Arc<LootLibrary>);
+
+fn parts() -> &'static Parts {
     static PARTS: OnceLock<Parts> = OnceLock::new();
-    let (rules, catalog, loot) = PARTS.get_or_init(|| {
+    PARTS.get_or_init(|| {
         let (rules, catalog, loot) = fate_meta::content::decode_solo_bundle(include_bytes!(
             concat!(env!("OUT_DIR"), "/meta.bin")
         ))
         .expect("the embedded meta bundle decodes");
         (Arc::new(rules), Arc::new(catalog), Arc::new(loot))
-    });
-    (rules.clone(), catalog.clone(), loot.clone())
+    })
 }
 
 #[cfg(test)]
