@@ -10,8 +10,9 @@
 //! Input: Up and Down (or the D-pad) move the focus. In the garage, Enter or
 //! Ⓐ opens the vehicle's parts, E or Ⓧ renames it, and F or Ⓨ assembles a
 //! new one. When picking, Enter or Ⓐ takes the vehicle for the run. Esc or
-//! Ⓑ closes. Break down and repair are shown but wait for FATE-46 and
-//! FATE-45.
+//! Ⓑ closes. On a wreck, Enter or Ⓐ breaks it down (FATE-46): the first
+//! press shows what comes back and asks again, the second does it. Repair
+//! waits for FATE-45.
 
 use egui::{Align2, Color32, Painter, Pos2, Rect, Stroke, pos2, vec2};
 
@@ -77,6 +78,17 @@ pub struct VehicleCard {
     pub stats: Vec<(String, f32)>,
     /// Weapon mounts, by label (`HOOD L`), with what is on each.
     pub mounts: Vec<(String, Option<String>)>,
+    /// For a wreck: what breaking it down gives back (FATE-46).
+    pub breakdown: Option<BreakdownPreview>,
+}
+
+/// What breaking a wreck down gives back, as the card shows it (FATE-46).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BreakdownPreview {
+    /// Each part: name, condition now and after (0 to 1).
+    pub parts: Vec<(String, f32, f32)>,
+    /// The frame as scrap steel, kg.
+    pub steel_kg: f32,
 }
 
 impl VehicleCard {
@@ -127,6 +139,8 @@ pub enum RosterEvent {
     Assemble,
     /// Take this vehicle on the run.
     Pick(CardId),
+    /// Break this wreck down into its parts (FATE-46), confirmed.
+    BreakDown(u64),
     /// Turn the turntable by `(yaw, pitch)` radians.
     Turn(f32, f32),
     /// Zoom: positive is closer.
@@ -144,6 +158,8 @@ pub struct RosterScreen {
     pub renaming: Option<String>,
     /// The card last reported with [`RosterEvent::Focus`].
     pub shown: Option<CardId>,
+    /// A wreck whose Break down was pressed once: the next press confirms.
+    pub confirm_breakdown: Option<u64>,
 }
 
 impl RosterScreen {
@@ -205,10 +221,13 @@ impl RosterScreen {
         let card = &view.cards[self.focus];
         if self.shown != Some(card.id) {
             self.shown = Some(card.id);
+            self.confirm_breakdown = None;
             out.push(RosterEvent::Focus(card.id));
         }
         if p(Action::MenuBack) {
-            out.push(RosterEvent::Close);
+            if self.confirm_breakdown.take().is_none() {
+                out.push(RosterEvent::Close);
+            }
             return out;
         }
         match &view.mode {
@@ -216,6 +235,14 @@ impl RosterScreen {
                 if let CardId::Owned(id) = card.id {
                     if p(Action::MenuAccept) && card.state == CardState::Ready {
                         out.push(RosterEvent::Parts(id));
+                    } else if p(Action::MenuAccept) && card.state == CardState::Wrecked {
+                        // Once to see what comes back, again to do it.
+                        if self.confirm_breakdown == Some(id) {
+                            self.confirm_breakdown = None;
+                            out.push(RosterEvent::BreakDown(id));
+                        } else {
+                            self.confirm_breakdown = Some(id);
+                        }
                     } else if p(Action::Interact) {
                         self.renaming = Some(card.name.clone());
                     }
@@ -354,8 +381,11 @@ impl RosterScreen {
                 } else {
                     ""
                 };
+                if self.confirm_breakdown.is_some() {
+                    return "Enter / Ⓐ break it down   Esc / Ⓑ keep it".into();
+                }
                 format!(
-                    "↑↓ / D-pad choose   Enter / Ⓐ parts   E / Ⓧ rename{assemble}   drag turn   Esc / Ⓑ close"
+                    "↑↓ / D-pad choose   Enter / Ⓐ parts (break down a wreck)   E / Ⓧ rename{assemble}   drag turn   Esc / Ⓑ close"
                 )
             }
             RosterMode::Pick { .. } => {
@@ -387,9 +417,28 @@ impl RosterScreen {
         let h = t.px(74.0);
         let gap = t.px(8.0);
         let top = screen.top() + m + t.px(70.0);
+        // Wrecks come last, under their own heading (FATE-46).
+        let header = t.px(26.0);
+        let first_wreck = view
+            .cards
+            .iter()
+            .position(|c| c.state == CardState::Wrecked);
         for (i, c) in view.cards.iter().enumerate() {
+            let below = if first_wreck.is_some_and(|f| i >= f) {
+                header
+            } else {
+                0.0
+            };
+            if first_wreck == Some(i) {
+                t.label(
+                    p,
+                    pos2(screen.left() + m, top + i as f32 * (h + gap) + t.px(4.0)),
+                    "WRECKS",
+                    t.danger,
+                );
+            }
             let r = Rect::from_min_size(
-                pos2(screen.left() + m, top + i as f32 * (h + gap)),
+                pos2(screen.left() + m, top + i as f32 * (h + gap) + below),
                 vec2(w, h),
             );
             let focused = i == self.focus;
@@ -530,6 +579,53 @@ impl RosterScreen {
                 y += t.px(20.0);
             }
         }
+        // A wreck: what breaking it down gives back (FATE-46).
+        if let Some(b) = &c.breakdown {
+            y += t.px(6.0);
+            t.label(p, pos2(left, y), "BREAK DOWN GIVES", t.dim);
+            y += t.px(22.0);
+            const SHOWN: usize = 6;
+            for (name, now, after) in b.parts.iter().take(SHOWN) {
+                t.text(p, pos2(left, y), Align2::LEFT_TOP, name, t.small(), t.text);
+                t.text(
+                    p,
+                    pos2(left + w, y),
+                    Align2::RIGHT_TOP,
+                    format!("{:.0} % → {:.0} %", now * 100.0, after * 100.0),
+                    t.small(),
+                    condition_colour(t, *after),
+                );
+                y += t.px(20.0);
+            }
+            if b.parts.len() > SHOWN {
+                t.text(
+                    p,
+                    pos2(left, y),
+                    Align2::LEFT_TOP,
+                    format!("and {} more parts", b.parts.len() - SHOWN),
+                    t.small(),
+                    t.dim,
+                );
+                y += t.px(20.0);
+            }
+            t.text(
+                p,
+                pos2(left, y),
+                Align2::LEFT_TOP,
+                "Frame → scrap steel",
+                t.small(),
+                t.text,
+            );
+            t.text(
+                p,
+                pos2(left + w, y),
+                Align2::RIGHT_TOP,
+                format!("{:.1} kg", b.steel_kg),
+                t.small(),
+                t.cyan,
+            );
+            y += t.px(20.0);
+        }
         // Actions.
         y += t.px(14.0);
         t.label(p, pos2(left, y), "ACTIONS", t.dim);
@@ -558,15 +654,20 @@ impl RosterScreen {
                     view.can_assemble,
                     (!view.can_assemble).then_some("needs a frame"),
                 );
+                let wreck = c.state == CardState::Wrecked;
+                let confirming =
+                    matches!(c.id, CardId::Owned(id) if self.confirm_breakdown == Some(id));
                 action(
                     "Break down",
-                    "",
-                    false,
-                    Some(if c.state == CardState::Wrecked {
-                        "coming with FATE-46"
+                    "Enter / Ⓐ",
+                    wreck,
+                    if confirming {
+                        Some("press again to confirm")
+                    } else if wreck {
+                        None
                     } else {
-                        "wrecks only"
-                    }),
+                        Some("wrecks only")
+                    },
                 );
                 action("Repair", "", false, Some("coming with FATE-45"));
             }
@@ -615,6 +716,7 @@ pub fn demo_view() -> RosterView {
                 condition: 0.82,
                 stats: stats(48.0, 55.0, 30.0, 72.0),
                 mounts: vec![("BED H".into(), None), ("HOOD L".into(), None)],
+                breakdown: None,
             },
             VehicleCard {
                 id: CardId::Owned(2),
@@ -624,6 +726,7 @@ pub fn demo_view() -> RosterView {
                 condition: 0.95,
                 stats: stats(52.0, 70.0, 18.0, 25.0),
                 mounts: vec![("HOOD L".into(), None)],
+                breakdown: None,
             },
             VehicleCard {
                 id: CardId::Owned(3),
@@ -633,6 +736,14 @@ pub fn demo_view() -> RosterView {
                 condition: 0.12,
                 stats: stats(40.0, 35.0, 42.0, 20.0),
                 mounts: vec![("ROOF M".into(), None)],
+                breakdown: Some(BreakdownPreview {
+                    parts: vec![
+                        ("Engine".into(), 0.0, 0.0),
+                        ("Gearbox".into(), 0.63, 0.33),
+                        ("Roof".into(), 1.0, 0.7),
+                    ],
+                    steel_kg: 730.0,
+                }),
             },
         ],
         held: (3, 6),
@@ -709,6 +820,30 @@ mod tests {
     }
 
     #[test]
+    fn a_wreck_breaks_down_on_the_second_press() {
+        let v = demo_view();
+        let mut r = RosterScreen {
+            focus: 2,
+            ..Default::default()
+        };
+        r.handle(&ActionState::default(), &v);
+        assert!(r.handle(&press(Action::MenuAccept), &v).is_empty());
+        assert_eq!(r.confirm_breakdown, Some(3));
+        // Esc backs out of the confirm, not the screen.
+        assert!(r.handle(&press(Action::MenuBack), &v).is_empty());
+        assert_eq!(r.confirm_breakdown, None);
+        r.handle(&press(Action::MenuAccept), &v);
+        assert_eq!(
+            r.handle(&press(Action::MenuAccept), &v),
+            vec![RosterEvent::BreakDown(3)]
+        );
+        // Moving off the wreck forgets a pending confirm.
+        r.handle(&press(Action::MenuAccept), &v);
+        r.handle(&press(Action::MenuUp), &v);
+        assert_eq!(r.confirm_breakdown, None);
+    }
+
+    #[test]
     fn picking_takes_only_a_vehicle_that_can_go() {
         let mut v = demo_view();
         v.mode = RosterMode::Pick {
@@ -735,6 +870,7 @@ mod tests {
             condition: 0.42,
             stats: Vec::new(),
             mounts: Vec::new(),
+            breakdown: None,
         });
         r.focus = 3;
         let out = r.handle(&press(Action::MenuAccept), &v);

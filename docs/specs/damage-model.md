@@ -161,7 +161,8 @@ hood needs 16,500 N·s and the frame 201,500 N·s.
 transmission, core chip, battery) are destroyed. The vehicle gets a
 `Wrecked` component, a `VehicleWrecked` message and a `WreckEvent` with what
 each mounted part lost (0 to 1000). It can't be driven, and its husk leaves
-the world after 120 s. After 5 s a scene with a `WreckRespawn` gives the
+the world after 120 s. The alien escapes as a spark; once the spark ends, a
+scene with a `WreckRespawn` gives the
 player their next vehicle: the scrap loaner where wrecks are permanent, a
 fresh stock one where they are free. See [Wrecks](../design/wrecks.md).
 
@@ -193,7 +194,7 @@ flowchart LR
   e --> w["check_wrecks"]
   w -->|"VehicleWrecked, Explosion, Wreck"| fx
   w -->|WreckEvent| gar["garage: Wrecked, part damage"]
-  w --> r["next vehicle after 5 s<br/>(loaner if permanent)"]
+  w --> r["spark; next vehicle when it ends<br/>(loaner if permanent)"]
   w --> h["husk despawns after 120 s"]
 ```
 

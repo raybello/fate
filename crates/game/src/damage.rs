@@ -79,9 +79,17 @@ pub struct DamageRules {
     pub wreck_vital_count: u32,
     /// Seconds from a wreck to the player's next vehicle (FATE-46: the
     /// scrap loaner where wrecks are permanent).
-    pub respawn_after_s: f32,
+    pub loaner_after_s: f32,
     /// Seconds a wreck stays in the world as a husk before it despawns.
     pub husk_life_s: f32,
+    /// When the next vehicle comes relative to the spark (FATE-46).
+    pub loaner_mode: LoanerMode,
+    /// The spark's longest flight, s.
+    pub spark_max_s: f32,
+    /// The spark's speed, m/s.
+    pub spark_speed_mps: f32,
+    /// What the spark can possess: within this distance, m.
+    pub spark_range_m: f32,
     /// Seconds a broken-off part lies as debris.
     pub debris_life_s: f32,
     /// Share of the material bill a debris part gives as salvage.
@@ -117,8 +125,11 @@ impl DamageRules {
         if r.wreck_vital_count == 0 {
             return Err("wreck_vital_count must be at least 1".into());
         }
-        if !(r.husk_life_s > 0.0 && r.respawn_after_s >= 0.0) {
-            return Err("husk_life_s > 0 and respawn_after_s ≥ 0".into());
+        if !(r.husk_life_s > 0.0 && r.loaner_after_s >= 0.0) {
+            return Err("husk_life_s > 0 and loaner_after_s ≥ 0".into());
+        }
+        if !(r.spark_max_s > 0.0 && r.spark_speed_mps > 0.0 && r.spark_range_m > 0.0) {
+            return Err("spark_max_s, spark_speed_mps and spark_range_m > 0".into());
         }
         Ok(r)
     }
@@ -227,16 +238,28 @@ pub struct WreckEvent {
     pub tick: u32,
 }
 
+/// When the player's next vehicle comes after a wreck, relative to the
+/// spark (FATE-46; the owner's choice, in `data/damage.ron`).
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub enum LoanerMode {
+    /// `loaner_after_s` after the wreck; a spark still flying ends then.
+    #[default]
+    Fixed,
+    /// Only once the spark ends: it times out, is given up, or a machine it
+    /// possessed lets go (the owner's rule, 2026-12-27). No minimum.
+    AfterSpark,
+}
+
 /// What a wreck costs the player (FATE-46): set per mission
 /// (`data/missions/*.ron`) and by scenes through [`WreckRespawn`].
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub enum WreckMode {
-    /// A fresh copy of the vehicle after `respawn_after_s` (Mission 1, the
+    /// A fresh copy of the vehicle after `loaner_after_s` (Mission 1, the
     /// tutorial; Phase 1 scenes).
     #[default]
     Free,
     /// The vehicle stays wrecked in the garage; the player gets the scrap
-    /// loaner after `respawn_after_s` (Mission 2 on, every activity).
+    /// loaner after `loaner_after_s` (Mission 2 on, every activity).
     Permanent,
 }
 
@@ -379,7 +402,7 @@ impl LoopFx {
 }
 
 /// When the player's vehicle is wrecked, the player gets another at `camp`
-/// after `respawn_after_s` and drives it: a fresh stock `vehicle` where
+/// after `loaner_after_s` and drives it: a fresh stock `vehicle` where
 /// wrecks are [`WreckMode::Free`], the scrap loaner where they are
 /// [`WreckMode::Permanent`] (FATE-46). Missions do their own respawn at the
 /// last checkpoint (`mission::check_wreck`).
@@ -470,6 +493,8 @@ pub fn install(app: &mut App) {
         .init_resource::<Messages<crate::weapons::HitEvent>>();
     vfx::install(app);
     audio::install(app);
+    // The spark the alien escapes a wreck as (FATE-46).
+    crate::spark::install(app);
     app.fixed.configure_sets(
         DamagePost
             .in_set(FixedPostUpdate)
@@ -1022,14 +1047,43 @@ fn respawn_wrecked(world: &mut World) {
         return;
     };
     let tick = world.resource::<Tick>().0;
-    let after = (world.resource::<DamageRules>().respawn_after_s * fate_core::TICK_HZ as f32)
-        .round() as u32;
-    let due: Vec<(Entity, DriverInput)> = world
+    let after =
+        (world.resource::<DamageRules>().loaner_after_s * fate_core::TICK_HZ as f32).round() as u32;
+    let mode = world.resource::<DamageRules>().loaner_mode;
+    let candidates: Vec<(Entity, u32, DriverInput)> = world
         .query::<(Entity, &Wrecked, &DriverInput)>()
         .iter(world)
-        .filter(|(_, w, _)| !w.respawned && tick >= w.tick + after)
-        .map(|(e, _, d)| (e, *d))
+        .filter(|(_, w, _)| !w.respawned)
+        .map(|(e, w, d)| (e, w.tick, *d))
         .collect();
+    // The spark (FATE-46). AfterSpark: the next vehicle comes once the spark
+    // from this wreck has ended (and the player is back in the wreck: a
+    // machine it possessed has let go). Fixed: it comes `loaner_after_s`
+    // after the wreck, and a spark still flying ends.
+    let mut due = Vec::new();
+    for (wreck, at, driver) in candidates {
+        let (flying, ended) = world
+            .get_resource::<crate::spark::SparkState>()
+            .map_or((false, None), |s| {
+                (s.flying_from(wreck), s.ended_from(wreck))
+            });
+        match mode {
+            LoanerMode::AfterSpark => {
+                if flying || ended.is_none() {
+                    continue;
+                }
+            }
+            LoanerMode::Fixed => {
+                if tick < at + after {
+                    continue;
+                }
+                if flying {
+                    crate::spark::end(world, crate::spark::SparkEnd::Replaced);
+                }
+            }
+        }
+        due.push((wreck, driver));
+    }
     for (wreck, driver) in due {
         let fresh = match rs.mode {
             WreckMode::Free => {

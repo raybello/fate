@@ -513,43 +513,23 @@ pub fn apply(
         }
         GarageOp::BreakDown { vehicle } => {
             unlocked(g, *vehicle)?;
-            let v = g.get(*vehicle).ok_or(GarageError::NoVehicle(*vehicle))?;
-            if v.state != VehicleState::Wrecked {
-                return Err(GarageError::NotOk(v.id, v.state));
-            }
-            let base = v.base()?;
-            let frame_mass = cx
-                .lib
-                .part(&base.frame)
-                .map(|p| p.mass)
-                .ok_or_else(|| GarageError::Unknown(base.frame.clone()))?;
-            let rules = WreckRules::builtin();
-            let steel = rules.frame_scrap_g(frame_mass);
-            let back: Vec<ItemInstance> = v
-                .loadout
-                .fitted
-                .iter()
-                .map(|(anchor, item)| {
-                    let dmg = v.wreck_damage.get(anchor).copied().unwrap_or(0);
-                    ItemInstance {
-                        health: rules.after_breakdown(item.health, dmg),
-                        flags: item.flags & !item_flags::EQUIPPED,
-                        ..item.clone()
-                    }
-                })
-                .collect();
+            let preview = breakdown_preview(g, cx, *vehicle)?;
             // Apply.
             let v = g.get_mut(*vehicle)?;
             v.state = VehicleState::BrokenDown;
             v.loadout.fitted.clear();
             v.wreck_damage.clear();
-            let mut parts = Vec::with_capacity(back.len());
-            for item in back {
+            let mut parts = Vec::with_capacity(preview.parts.len());
+            for item in preview.parts {
                 let id = inv.add_item(item);
                 parts.extend(inv.items.iter().find(|i| i.instance_id == id).cloned());
             }
-            inv.add_material(&rules.scrap_material, steel, u32::MAX);
-            Ok(Receipt::BrokenDown(BreakdownReceipt { parts, steel }))
+            let rules = WreckRules::builtin();
+            inv.add_material(&rules.scrap_material, preview.steel, u32::MAX);
+            Ok(Receipt::BrokenDown(BreakdownReceipt {
+                parts,
+                steel: preview.steel,
+            }))
         }
         GarageOp::Select(choice) => {
             if g.locked.is_some() {
@@ -578,6 +558,46 @@ pub fn apply(
             Ok(Receipt::Done)
         }
     }
+}
+
+/// What breaking down wrecked vehicle `id` would give back, without doing
+/// it (the garage screen's preview, FATE-46): each fitted part with the
+/// condition it would keep, by mount order, and the frame's scrap. The
+/// parts keep their inventory ids here; [`GarageOp::BreakDown`] gives them
+/// new ones.
+pub fn breakdown_preview(
+    g: &Garage,
+    cx: Context<'_>,
+    id: u64,
+) -> Result<BreakdownReceipt, GarageError> {
+    let v = g.get(id).ok_or(GarageError::NoVehicle(id))?;
+    if v.state != VehicleState::Wrecked {
+        return Err(GarageError::NotOk(v.id, v.state));
+    }
+    let base = v.base()?;
+    let frame_mass = cx
+        .lib
+        .part(&base.frame)
+        .map(|p| p.mass)
+        .ok_or_else(|| GarageError::Unknown(base.frame.clone()))?;
+    let rules = WreckRules::builtin();
+    let parts = v
+        .loadout
+        .fitted
+        .iter()
+        .map(|(anchor, item)| {
+            let dmg = v.wreck_damage.get(anchor).copied().unwrap_or(0);
+            ItemInstance {
+                health: rules.after_breakdown(item.health, dmg),
+                flags: item.flags & !item_flags::EQUIPPED,
+                ..item.clone()
+            }
+        })
+        .collect();
+    Ok(BreakdownReceipt {
+        parts,
+        steel: rules.frame_scrap_g(frame_mass),
+    })
 }
 
 /// Adds a vehicle as it stands (the story pickup after Mission 1, a starter

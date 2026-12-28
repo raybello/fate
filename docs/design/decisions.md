@@ -5,6 +5,9 @@
 
 Newest decisions are added at the top of each section. Each has a matching `type:decision` item where one exists, and engineering decisions also get an ADR in the MkDocs site.
 
+## Settled: approved by the owner on 2026-12-27 (core mechanics)
+- **The loaner comes after the spark** (FATE-46): when your vehicle is wrecked the alien escapes as a spark for up to 15 s. The scrap loaner comes only once the spark ends (it times out, you give up, or a possession it started ends), at the last checkpoint or the camp. This replaces the fixed 5 s in the 2026-12-26 wreck decision below. See [Wrecks](wrecks.md).
+
 ## Settled: approved by the owner on 2026-12-26 (core mechanics)
 - **Wrecks during group activities** (FATE-100): if your own vehicle is wrecked in an activity, you respawn in a loaner scrap vehicle after 5 s. At match end your own vehicle is wrecked for good and comes back as breakdown parts. `persist_wrecks` defaults to true. Applies to FATE-62, 63 and 46.
 - **Fuel or charge** (FATE-88): vehicles run on power-cell charge that refills at grid points. Running dry slows you down but never strands you.

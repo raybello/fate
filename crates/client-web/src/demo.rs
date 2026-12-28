@@ -1249,7 +1249,12 @@ impl Demo {
         let Some(p) = w.get_resource::<fate_game::possess::Possession>() else {
             return (None, 0.0, 0.0);
         };
-        let name = p.target.and_then(|t| {
+        // While a spark flies (FATE-46) its nearest highlight is the target.
+        let target = w
+            .get_resource::<fate_game::spark::SparkState>()
+            .and_then(|s| s.flying.as_ref())
+            .map_or(p.target, |s| s.highlights.first().copied());
+        let name = target.and_then(|t| {
             let d = w.get::<fate_game::possess::Possessable>(t)?;
             let n = d.def.trim_start_matches("possess.").replace('_', " ");
             let mut c = n.chars();
@@ -2370,6 +2375,25 @@ impl Demo {
             Some(interp(&prev.0, cur, alpha))
         };
         let focus = self.focus.and_then(|e| shown(&self.app.world, e));
+        // While the alien flies as a spark (FATE-46) the camera follows the
+        // spark, facing the way it flies (or the wreck's way while it hovers).
+        let focus = match self
+            .app
+            .world
+            .get_resource::<fate_game::spark::SparkState>()
+            .and_then(|s| s.flying.as_ref())
+        {
+            Some(sp) => {
+                let flat = fate_core::Vec3::new(sp.vel.x, 0.0, sp.vel.z);
+                let rot = if flat.length_squared() > 0.01 {
+                    fate_core::Quat::from_rotation_arc(fate_core::Vec3::NEG_Z, flat.normalize())
+                } else {
+                    focus.map_or(fate_core::Quat::IDENTITY, |f| f.rot)
+                };
+                Some(Transform { pos: sp.pos, rot })
+            }
+            None => focus,
+        };
         // The garage screen's turntable takes over the camera.
         let root = self.vehicle().map(|v| v.parts[0]);
         let turntable = match (

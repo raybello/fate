@@ -5,15 +5,20 @@ husk stays in the world for a while, the player gets the scrap loaner, and
 at the garage the wreck breaks down into damaged parts that keep their perk
 rolls, while the frame becomes scrap steel.
 
-The code is `fate_game::damage` (the wreck, the husk, the respawn) and
-`fate_game::garage::roster` (`record_wreck`, `GarageOp::BreakDown`). The
-numbers are in `data/damage.ron` (timing, vital parts, landings) and
+The code is `fate_game::damage` (the wreck, the husk, the respawn),
+`fate_game::spark` (the spark the alien escapes as) and
+`fate_game::garage::roster` (`record_wreck`, `GarageOp::BreakDown`,
+`breakdown_preview`); the garage screen is `fate_ui::roster`. The numbers
+are in `data/damage.ron` (timing, the spark, vital parts, landings) and
 `data/meta.ron` (the breakdown rules fate-meta shares).
 
-!!! info "This page grows with FATE-46"
-    The first PR is the sim, the garage and persistence. The spark the alien
-    escapes as and the garage screen (the wreck list and the Break down
-    button with its preview) come in the second.
+!!! success "Owner-approved core mechanic, 2026-12-27: the loaner comes after the spark"
+    When the player's vehicle is wrecked the alien escapes as a spark, and
+    the scrap loaner comes **only once the spark ends**: it times out after
+    `spark_max_s` (15 s), the player gives up, or a possession the spark
+    started ends. The loaner then arrives at the last checkpoint or the
+    camp. This replaces the earlier fixed 5 s (`loaner_mode: AfterSpark` in
+    `data/damage.ron`; `Fixed` with `loaner_after_s` is kept as an option).
 
 ??? warning "Differences from Plane (spec 07a §5 and FATE-46)"
     - **The power cell is the battery until FATE-97.** The vital parts are
@@ -33,6 +38,9 @@ numbers are in `data/damage.ron` (timing, vital parts, landings) and
       its `data/damage.ron` bill for frames times its mass, in both the game
       and fate-meta (Tiny, FATE-46). Frames can then be repaired with scrap
       steel like other parts.
+    - **The spark highlights within 40 m without line of sight**, and the
+      nearest is the target; normal possession (15 m) needs line of sight
+      and weighs the angle.
     - **Group activities** wreck the player's own vehicle for good at match
       end and return it as parts (the owner's rule); the activity server
       signs `record_wreck`. That path waits for the activity servers.
@@ -51,9 +59,10 @@ vital parts (engine, transmission, core chip, battery) are destroyed. Then:
 3. A garage vehicle (`GarageId`) is recorded as `Wrecked` in the garage,
    with that part damage (`note_wrecks`, then `Garage::record_wreck`).
    Damage only lowers state: a wreck cannot be wrecked again.
-4. After `respawn_after_s` (5 s) the player gets their next vehicle at the
-   camp or the last checkpoint: the **scrap loaner** where wrecks are
-   permanent, a fresh copy where they are free.
+4. The alien escapes the player's wreck as a **spark** (below). Once the
+   spark ends, the player gets their next vehicle at the last checkpoint or
+   the camp: the **scrap loaner** where wrecks are permanent, a fresh copy
+   where they are free (Mission 1).
 5. After `husk_life_s` (120 s) the husk leaves the world. Parts that already
    fell off stay as debris and still turn into salvage.
 
@@ -103,6 +112,41 @@ steel.
 
 --8<-- "reference/generated/wreck-frame-scrap.md"
 
+## The spark
+
+The spark appears 1.5 m above the wreck the tick after it is wrecked. It
+has no body: it is a point the player steers and the camera follows.
+
+- **Flying:** it moves along the aim (the camera's direction, up and down
+  included) at $12\,\text{m/s} \times$ the throttle (`spark_speed_mps`).
+- **Highlight:** every possessable machine or vehicle within 40 m
+  (`spark_range_m`) is highlighted, nearest first; wrecks are not. The HUD's
+  possession prompt names the nearest.
+- **Possess:** holding Possess on the nearest for the possession hold time
+  (1 s, `data/possession.ron`) takes it over, as a normal possession does:
+  a vehicle becomes the player's; a machine is controlled for its duration
+  (the pump and turret 20 s). Machine cooldowns still apply.
+- **Giving up:** holding Interact ends the spark at once.
+- **Timeout:** after 15 s (`spark_max_s`) it ends.
+
+**Worked example.** A pickup is wrecked 20 m from a pump. The spark
+appears, the pump is highlighted, and the player holds Possess for 1 s: the
+spark ends and the player runs the pump. The loaner waits; 20 s later the
+pump lets go, control returns to the wreck, and the loaner arrives at the
+checkpoint. Had nothing been in range, the loaner would have come 15 s
+after the spark appeared.
+
+Possession stands down while a spark flies (the spark does its own
+targeting), and a vehicle the spark takes over needs no loaner.
+
+## The garage screen
+
+Wrecked vehicles are listed last, under a WRECKS heading. A wreck's detail
+panel shows what breaking it down gives back: each part with its condition
+now and after, and the frame's scrap steel (`garage::breakdown_preview`, the
+same arithmetic as the op). Enter or Ⓐ on a wreck asks again, and a second
+press breaks it down; Esc or Ⓑ keeps it. Repair waits for FATE-45.
+
 ## The loaner
 
 The scrap loaner (`data/garage.ron`, `loaner`) is the art pickup with worn
@@ -125,5 +169,11 @@ multiplayer) and the breakdown is `break_down`, with the same rules from
   breakdown (N − 1 parts, same perks, lower condition, the frame's steel).
 - `cargo test --release -p fate-game --test damage`: the 30 m drop is a frame
   wreck; free and permanent respawns; the husk leaves after 120 s.
+- `cargo test --release -p fate-game --test spark`: the spark flies 12 m/s
+  along the aim and the loaner waits for its timeout; possessing a pump
+  ends it and the loaner comes when the pump lets go; giving up brings the
+  loaner at once.
+- `cargo test -p fate-ui roster` and `-p fate-client-web garage_roster`: the
+  two-press Break down, the preview and the wreck order.
 - fate-meta's conformance suite: `wreck_then_breakdown_keeps_perks` checks
   the frame's scrap is exactly half its craft cost.

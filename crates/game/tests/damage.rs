@@ -278,7 +278,7 @@ fn a_dead_engine_and_a_stuck_gearbox_stop_working() {
 }
 
 /// Where wrecks are free, the player's wrecked vehicle is replaced at camp
-/// by a fresh stock one after `respawn_after_s` (5 s).
+/// by a fresh stock one once the spark ends.
 #[test]
 fn a_wreck_respawns_the_player_at_camp() {
     let (mut app, mut s) = build(PickupTestKind::Drop30);
@@ -287,7 +287,8 @@ fn a_wreck_respawns_the_player_at_camp() {
         vehicle: "vehicle.pickup_4x4_art".into(),
         mode: damage::WreckMode::Free,
     });
-    step(&mut app, &mut s, 0, 500);
+    // The spark nobody steers times out after 15 s; then the vehicle comes.
+    step(&mut app, &mut s, 0, 1200);
     let vs = &app.world.resource::<Vehicles>().0;
     assert_eq!(vs.len(), 2, "no fresh vehicle");
     let (wreck, fresh) = (vs[0].entity, vs[1].entity);
@@ -301,7 +302,7 @@ fn a_wreck_respawns_the_player_at_camp() {
 }
 
 /// Where wrecks are permanent (FATE-46), the player gets the scrap loaner
-/// 5 s after the wreck, the wreck can't be driven, and its husk leaves the
+/// once the spark ends, the wreck can't be driven, and its husk leaves the
 /// world after 120 s while its fallen parts stay as debris.
 #[test]
 fn a_permanent_wreck_gives_the_loaner_and_its_husk_leaves() {
@@ -333,9 +334,16 @@ fn a_permanent_wreck_gives_the_loaner_and_its_husk_leaves() {
         .get::<fate_game::vehicle::VehicleController>(wreck)
         .expect("controller");
     assert_eq!(c, fate_game::vehicle::VehicleController::default());
-    // The loaner 5 s (300 ticks) after the wreck.
-    let due = w.tick + 300;
-    step(&mut app, &mut s, 200, due + 2);
+    // The loaner once the spark ends (the owner's rule): nobody steers it,
+    // so it times out 15 s after it appeared, the tick after the wreck.
+    let due = w.tick + 1 + 15 * 60;
+    step(&mut app, &mut s, 200, due - 10);
+    assert_eq!(
+        app.world.resource::<Vehicles>().0.len(),
+        1,
+        "the loaner came early"
+    );
+    step(&mut app, &mut s, due - 10, due + 2);
     let vs = &app.world.resource::<Vehicles>().0;
     assert_eq!(vs.len(), 2, "no loaner");
     let loaner = vs[1].entity;

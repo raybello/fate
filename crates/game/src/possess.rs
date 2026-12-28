@@ -661,6 +661,19 @@ fn possess(world: &mut World) {
         events.push(PossessionEvent::Released { entity: machine });
     }
 
+    // While the alien flies as a spark (FATE-46) the spark does the
+    // targeting and the transfer ([`crate::spark`]).
+    if crate::spark::flying(world) {
+        st.hold_ticks = 0;
+        st.target = None;
+        *world.resource_mut::<Possession>() = st;
+        let mut ev = world.resource_mut::<PossessionEvents>();
+        if !ev.keep {
+            ev.events.clear();
+        }
+        ev.events.extend(events);
+        return;
+    }
     let Some((_, at, fwd)) = host_pose(world, st.host) else {
         *world.resource_mut::<Possession>() = st;
         return;
@@ -791,6 +804,82 @@ fn possess(world: &mut World) {
         ev.events.clear();
     }
     ev.events.extend(events);
+}
+
+/// Puts the alien in `t` at once, as a completed Possess hold does (FATE-46:
+/// the spark's transfer): a vehicle becomes home and host; a machine
+/// becomes host for its duration, with the home vehicle parked. Returns the
+/// kind, or `None` if it was refused (machines cooling down) or there is no
+/// [`Possession`] (then only a vehicle's driver input moves).
+pub fn take_over(world: &mut World, t: Entity) -> Option<PossessKind> {
+    let tick = world.resource::<Tick>().0;
+    let kind = world
+        .get::<Possessable>(t)
+        .and_then(|p| def(&p.def))
+        .map_or(PossessKind::Vehicle, |d| d.kind);
+    let Some(mut st) = world.get_resource::<Possession>().cloned() else {
+        if kind == PossessKind::Vehicle {
+            let from: Vec<Entity> = world
+                .query_filtered::<Entity, With<DriverInput>>()
+                .iter(world)
+                .collect();
+            for f in from {
+                world.entity_mut(f).remove::<DriverInput>();
+            }
+            world
+                .entity_mut(t)
+                .remove::<Parked>()
+                .insert(DriverInput(0));
+            retarget_player(world, t);
+            return Some(kind);
+        }
+        return None;
+    };
+    let mut events = Vec::new();
+    match kind {
+        PossessKind::Machine if tick < st.machine_ready_tick => {
+            events.push(PossessionEvent::Refused {
+                entity: t,
+                why: Refusal::Cooldown,
+            });
+            world
+                .resource_mut::<PossessionEvents>()
+                .events
+                .extend(events);
+            return None;
+        }
+        PossessKind::Vehicle => {
+            let old_home = st.home;
+            hand_over(world, old_home, t);
+            st.machine_until = None;
+            st.home = t;
+            st.host = t;
+            retarget_player(world, t);
+        }
+        PossessKind::Machine => {
+            let home = st.home;
+            if let Ok(mut e) = world.get_entity_mut(home) {
+                e.remove::<DriverInput>();
+                e.insert(Parked);
+            }
+            let dur = world
+                .get::<Possessable>(t)
+                .and_then(|p| def(&p.def))
+                .map_or(20.0, |d| d.duration_s);
+            st.host = t;
+            st.machine_until =
+                (dur > 0.0).then(|| tick + (dur * fate_core::TICK_HZ as f32).round() as u32);
+        }
+    }
+    st.hold_ticks = 0;
+    st.needs_release = true;
+    events.push(PossessionEvent::Possessed { entity: t, kind });
+    *world.resource_mut::<Possession>() = st;
+    world
+        .resource_mut::<PossessionEvents>()
+        .events
+        .extend(events);
+    Some(kind)
 }
 
 /// A vehicle was rebuilt as a new entity (a garage swap or a mission

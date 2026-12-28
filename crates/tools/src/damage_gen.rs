@@ -86,8 +86,16 @@ fn render_rules(r: &DamageRules) -> GeneratedFile {
         ),
         (
             "Next vehicle after a wreck (loaner where permanent)",
-            format!("{} s", r.respawn_after_s),
+            match r.loaner_mode {
+                fate_game::damage::LoanerMode::AfterSpark => {
+                    "when the spark ends (owner's rule)".to_string()
+                }
+                fate_game::damage::LoanerMode::Fixed => format!("{} s", r.loaner_after_s),
+            },
         ),
+        ("Spark: longest flight", format!("{} s", r.spark_max_s)),
+        ("Spark: speed", format!("{} m/s", r.spark_speed_mps)),
+        ("Spark: possesses within", format!("{} m", r.spark_range_m)),
         ("A wreck's husk stays", format!("{} s", r.husk_life_s)),
     ];
     for (k, v) in rows {

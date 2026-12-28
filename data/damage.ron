@@ -34,9 +34,18 @@
     // stands in for the cell until FATE-97).
     vital: [Engine, Transmission, CoreChip, Battery],
     wreck_vital_count: 3,
-    // Seconds from a wreck to the player's next vehicle: the scrap loaner
-    // where wrecks are permanent, a fresh one where they are free (FATE-46).
-    respawn_after_s: 5.0,
+    // FATE-46: on a wreck the alien escapes as a spark (flies at
+    // spark_speed_mps for up to spark_max_s, highlights what it can possess
+    // within spark_range_m). The player's next vehicle (the scrap loaner
+    // where wrecks are permanent, a fresh one where they are free) comes:
+    // AfterSpark (the owner's rule, 2026-12-27): only once the spark ends,
+    //   when it times out, is given up, or a possession it started ends;
+    // Fixed: loaner_after_s after the wreck (a spark still flying ends then).
+    loaner_after_s: 5.0,
+    loaner_mode: AfterSpark,
+    spark_max_s: 15.0,
+    spark_speed_mps: 12.0,
+    spark_range_m: 40.0,
     // A wreck stays in the world as a husk this long, then despawns (its
     // fallen parts still turn into salvage as debris).
     husk_life_s: 120.0,

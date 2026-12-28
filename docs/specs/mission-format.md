@@ -115,7 +115,8 @@ Mission 1 page are generated from these files by `fate-tools docs-gen`.
 `wreck_mode` (FATE-46; `Free` when absent) is what a damage wreck costs in
 the mission. `Free` rebuilds the vehicle from its loadout at the last
 checkpoint, as before. `Permanent` leaves it wrecked in the garage and gives
-the scrap loaner at the last checkpoint after 5 s. Mission 1 is `Free`;
+the scrap loaner at the last checkpoint once the spark the alien escapes as
+has ended (the owner's rule). Mission 1 is `Free`;
 missions from 2 on are `Permanent`. A flip, a lost wheel or getting stuck
 always rebuilds the vehicle for free. See [Wrecks](../design/wrecks.md).
 
