@@ -31,7 +31,7 @@ fn every_structure_parses_and_its_model_and_hulls_load() {
     assert_eq!(structure::get("structure.parts_shelf").unwrap().pad_m, 0.0);
     // Every structure model is compiled in for the sim.
     for (path, _) in content::PROP_MODELS {
-        assert!(lib.models.contains_key(*path), "{path}");
+        assert!(lib.models.contains_key(path), "{path}");
     }
 }
 

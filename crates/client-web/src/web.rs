@@ -116,6 +116,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         renderer.lighting = l;
     }
     let t_renderer = now();
+    // The sim's models the scene declares stream in first (FATE-132).
+    let fetched = crate::sim_models::fetch(&crate::sim_models::for_scene(&opts.scene)).await;
+    let t_models = now();
     let mut demo =
         Demo::with_mode(&mut renderer, &opts.scene, opts.seed, opts.play).map_err(err)?;
     let t_scene = now();
@@ -168,14 +171,14 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     let t_ui = now();
     tracing::info!(
         "start-up (ms since navigation): wasm ready {t_start:.0}, renderer {t_renderer:.0}, \
-         scene {} {t_scene:.0}, audio {t_audio:.0}, ui {t_ui:.0}",
+         sim models {t_models:.0} ({fetched}), scene {} {t_scene:.0}, audio {t_audio:.0}, ui {t_ui:.0}",
         opts.scene,
     );
     // For load-time reports: the same phases on the canvas.
     let _ = canvas.set_attribute(
         "data-startup-ms",
         &format!(
-            "wasm={t_start:.0},renderer={t_renderer:.0},scene={t_scene:.0},audio={t_audio:.0},ui={t_ui:.0}"
+            "wasm={t_start:.0},renderer={t_renderer:.0},models={t_models:.0},scene={t_scene:.0},audio={t_audio:.0},ui={t_ui:.0}"
         ),
     );
 
@@ -214,6 +217,12 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             } else {
                 crate::idb::IdbWorldStore::open().await
             };
+            // The save's garage vehicles stream in before it is applied
+            // (FATE-132: the scene does not know them).
+            let mut opened = opened;
+            if let Ok(store) = opened.as_mut() {
+                crate::sim_models::fetch(&crate::sim_models::for_save(store, &slot)).await;
+            }
             let mut s = state.borrow_mut();
             // Too late: the scene already started without saves.
             if s.save != SaveState::Pending {

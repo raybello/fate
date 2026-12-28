@@ -32,6 +32,13 @@ pub trait Scenario: Send + Sync {
     /// Scripted inputs for `tick`, one per player. Only used when not
     /// playing back a replay.
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame>;
+    /// What the scene can spawn, for the web client's model fetch before
+    /// [`Scenario::build`] (FATE-132): `None`, the default, fetches every
+    /// sim model. A test builds each declaring scene with a recording
+    /// library and fails on any model outside the declaration.
+    fn models(&self) -> Option<SceneModels> {
+        None
+    }
     /// How a client frames it (FATE-134: each scenario says so itself, so
     /// the clients keep no per-scene table). By default the orbit camera.
     fn view(&self) -> SceneView {
@@ -89,6 +96,84 @@ pub struct OrbitView {
     pub pitch: f32,
     /// Distance from the target, m.
     pub distance: f32,
+}
+
+/// The spawn tables a scene declares (FATE-132). [`SceneModels::paths`]
+/// turns them into the sim models to fetch.
+#[derive(Clone, Debug, Default)]
+pub struct SceneModels {
+    /// `data/vehicles` ids it spawns.
+    pub vehicles: Vec<&'static str>,
+    /// `data/props` ids it spawns.
+    pub props: Vec<&'static str>,
+    /// `data/structures` ids it spawns.
+    pub structures: Vec<&'static str>,
+    /// Part ids it fits beyond its vehicles' own (weapons, spare tyres).
+    pub parts: Vec<&'static str>,
+    /// `data/missions` ids it runs: their start vehicle and tyres and every
+    /// vehicle their beats spawn.
+    pub missions: Vec<&'static str>,
+    /// Whether it can spawn the garage loaner (`data/garage.ron`). The
+    /// player's own garage vehicles come from the save
+    /// ([`crate::content::garage_models`]).
+    pub loaner: bool,
+}
+
+impl SceneModels {
+    /// The sim model paths these tables can use.
+    pub fn paths(
+        &self,
+        lib: &fate_sim::vehicle::PartLibrary,
+    ) -> std::collections::BTreeSet<String> {
+        use crate::content;
+        let mut vehicles: Vec<String> = self.vehicles.iter().map(|v| v.to_string()).collect();
+        let mut parts: Vec<String> = self.parts.iter().map(|p| p.to_string()).collect();
+        let mut out = std::collections::BTreeSet::new();
+        for id in &self.missions {
+            if let Some(m) = crate::mission::library().iter().find(|m| m.id == *id) {
+                vehicles.extend(m.spawned_vehicles());
+                parts.push(m.start.tires.clone());
+            }
+        }
+        if self.loaner {
+            let rules = crate::garage::GarageRules::builtin();
+            vehicles.push(rules.loaner.vehicle.clone());
+            parts.extend(rules.loaner.parts.iter().map(|(_, p)| p.clone()));
+        }
+        for id in &vehicles {
+            if let Ok(def) = content::vehicle(id) {
+                out.extend(content::vehicle_models(&def, lib));
+            }
+        }
+        for id in &parts {
+            out.extend(content::part_model(id, lib));
+        }
+        for id in &self.props {
+            if let Ok(p) = content::prop(id) {
+                out.insert(p.model);
+            }
+        }
+        for id in &self.structures {
+            if let Some(d) = crate::structure::get(id) {
+                out.insert(d.model.clone());
+            }
+        }
+        out
+    }
+}
+
+/// The sim models scene `id` needs before it is built: its declared tables
+/// ([`Scenario::models`]), every model when it declares none, and none for
+/// an id that is not a registered scenario (the clients' terrain, showcase
+/// and VFX views run no sim).
+pub fn scene_models(id: &str, lib: &fate_sim::vehicle::PartLibrary) -> Vec<String> {
+    match make(id) {
+        None => Vec::new(),
+        Some(s) => match s.models() {
+            Some(m) => m.paths(lib).into_iter().collect(),
+            None => crate::content::model_paths().map(str::to_owned).collect(),
+        },
+    }
 }
 
 type Factory = fn() -> Box<dyn Scenario>;

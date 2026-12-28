@@ -157,7 +157,8 @@ flowchart LR
   `data/parts`, `data/vehicles` and `data/props` reference, and the streamed
   UI images, the meteor textures and (FATE-132) the VFX geometry.
   `web-build.sh`, `web-play-package.sh`, the CI `wasm` job and
-  `package-desktop.sh` run it.
+  `package-desktop.sh` run it. `scripts/copy-sim-models.sh` copies the sim's geometry-only
+  models for the web builds (FATE-132 part 2).
 - **Load-time marks.** The canvas gets `data-first-frame-ms` and
   `data-models-ms` (ms since navigation), `data-startup-ms` with the start-up
   phases (wasm ready, renderer, scene, audio, UI; the console logs them
@@ -366,6 +367,78 @@ golden hashes do not change.
       an effect can build.
     - **Under 7 MB comes in part 2.** Part 1 reaches 7.26 MB. The sim's
       geometry copies are the largest block left, about 2.7 MB gzip.
+
+#### Part 2: the sim's models stream per scene
+
+The web build no longer embeds the sim's geometry-only glbs
+(`content::MODELS`, `PROP_MODELS` and `WEAPON_MODELS`, 23 files, 1.60 MB
+gzip; part 1's 2.7 MB estimate counted props that are not embedded). The
+tables keep their paths on wasm, and native, the tests and the goldens keep
+the bytes, so no golden hash changes.
+
+```mermaid
+flowchart LR
+  B["fate-game build.rs<br/>OUT_DIR/sim/*.glb"] -->|"copy-sim-models.sh"| W["dist/web/assets/sim/…"]
+  S["Scenario::models()<br/>(per scenario file)"] --> L["scene_models(scene)"]
+  L -->|"fetch before setup"| P["content::provide_model"]
+  V["save in IndexedDB"] -->|"garage_models(garage)"| P
+  W --> P
+  P --> Lib["content::library()<br/>garage::library() (rebuilt)"] --> Sim["scene build, spawns"]
+```
+
+- **Each scene declares its spawn tables** in its own file
+  (`Scenario::models`): vehicles, props, structures, extra parts, missions
+  (their start vehicle and tyres and every vehicle a beat spawns) and the
+  loaner. `SceneModels::paths` turns them into glb paths. A scene that
+  declares nothing fetches every model, so an undeclared scene still works.
+- **The web client fetches before it builds.** `web.rs` awaits the
+  declared models from `assets/sim/<path>`, then builds the scene. When the
+  save store opens, it reads the save's garage and fetches those vehicles'
+  models before the save is applied. `garage::library()` rebuilds once a
+  batch arrives, because callers hold `&'static` references.
+- **No spawn waits for a model.** A spawn deferred until its model arrived
+  would land on a different tick from native and break web replays.
+- **Tests** (`crates/game/tests/scene_models.rs`):
+  - every declaring scene is built and run for 300 ticks with a recording
+    library (`fate_sim::vehicle::record_models`), and any model it touches
+    outside its declaration fails;
+  - every vehicle file is spawned alone and must touch only the models
+    `content::vehicle_models` lists, which covers the run-time spawn tables;
+  - a save holding a sedan, which the camp does not list, gets its models
+    from the save.
+
+The first-frame cost is the fetch of the declared models, made after the
+renderer is up and before the scene build:
+
+$$
+t_{\text{first}} \approx t_{\text{renderer}} + t_{\text{fetch}}(G_{\text{scene}}) + t_{\text{build}} + t_{\text{frame}}
+$$
+
+!!! example "Worked example: Mission 1, local devserve"
+    Mission 1 declares the art pickup, its street tyres, the crane its
+    beats spawn, the loaner, the garage bay and the parts shelf. The
+    renderer is up at 364 ms and the models are in at 407 ms, so
+    $t_{\text{fetch}}$ = 43 ms. The scene is built at 801 ms and the first frame
+    comes at 927 ms, against 896 ms with part 1, a cost of about 30 ms.
+    On the hosted build the fetch is one round trip for the scene's
+    copies (the pickup is 42 KB gzip), well inside the 0.2 s allowed.
+
+| Web build | main (6344350, CI) | Part 2 (local, same tools) |
+| --- | --- | --- |
+| wasm, raw | 19.28 MB | 16.58 MB |
+| wasm, gzip -9 | 7.365 MB | **5.84 MB** |
+| CI budget `wasm_gz_mb` | 7.5 MB | **6.4 MB** |
+| Mission 1 first frame, local | 896 ms (part 1) | 927 ms |
+
+??? warning "Differences from Plane (FATE-132 part 2)"
+    - **Per-scenario declarations, not a generated manifest.** Scenarios
+      are code, so a build step would have had to run them. Each scenario
+      lists its spawn tables in its own file (approved in review), and the
+      recording test keeps the lists honest.
+    - **The save's garage is fetched when the save store opens**, not
+      before the scene is built. The scene does not step until the save is
+      attached, so its vehicles are there before they can spawn, and the
+      first frame never waits for IndexedDB.
 
 ## client-native
 
