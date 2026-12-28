@@ -449,7 +449,7 @@ fn selection_takes_exactly_one_ready_vehicle_and_locks_it() {
         stock("vehicle.panel_van"),
     )
     .unwrap();
-    g.record_wreck(w);
+    g.record_wreck(w, &[]);
     // A wreck cannot go.
     let e = op(&mut g, &mut inv, &lib, GarageOp::Select(Choice::Vehicle(w))).unwrap_err();
     assert_eq!(e, GarageError::NotOk(w, VehicleState::Wrecked));
@@ -467,7 +467,7 @@ fn selection_takes_exactly_one_ready_vehicle_and_locks_it() {
     op(&mut g, &mut inv, &lib, GarageOp::Release).expect("release");
     assert_eq!(g.locked, None);
     // Wreck the last ready one: now the loaner is offered.
-    g.record_wreck(v);
+    g.record_wreck(v, &[]);
     assert!(g.loaner_offered());
     let r = op(&mut g, &mut inv, &lib, GarageOp::Select(Choice::Loaner)).expect("loaner");
     assert_eq!(r, Receipt::Selected(Selected::Loaner));
@@ -499,17 +499,37 @@ fn a_wreck_in_the_sim_marks_the_garage_vehicle() {
         app.world.resource::<Garage>().get(v).unwrap().state,
         VehicleState::Ok
     );
-    app.world.entity_mut(e).insert(fate_game::damage::Wrecked {
-        tick: 1,
-        cause: fate_game::damage::WreckCause::Frame,
-        respawned: false,
-    });
+    // FATE-46: the garage hears of a wreck through the sim's WreckEvent,
+    // with what each part lost (unfitted anchors are dropped).
+    app.world
+        .init_resource::<bevy_ecs::message::Messages<fate_game::damage::WreckEvent>>();
+    let fitted = app
+        .world
+        .resource::<Garage>()
+        .get(v)
+        .unwrap()
+        .loadout
+        .fitted
+        .keys()
+        .next()
+        .cloned()
+        .unwrap();
+    app.world
+        .resource_mut::<bevy_ecs::message::Messages<fate_game::damage::WreckEvent>>()
+        .write(fate_game::damage::WreckEvent {
+            vehicle: e,
+            cause: fate_game::damage::WreckCause::Frame,
+            part_damage: vec![(fitted.clone(), 640), ("ANCHOR_nope".into(), 1000)],
+            tick: 1,
+        });
     app.world
         .run_system_once(roster::note_wrecks)
         .expect("runs");
+    let gv = app.world.resource::<Garage>().get(v).unwrap().clone();
+    assert_eq!(gv.state, VehicleState::Wrecked);
     assert_eq!(
-        app.world.resource::<Garage>().get(v).unwrap().state,
-        VehicleState::Wrecked
+        gv.wreck_damage.into_iter().collect::<Vec<_>>(),
+        vec![(fitted, 640)]
     );
 }
 

@@ -181,7 +181,9 @@ fn a_30_m_drop_onto_rock_wrecks_the_vehicle() {
         health(&app, PartKind::Tire)
     );
     let w = w.expect("not wrecked");
-    assert!(matches!(w.cause, WreckCause::Vital(n) if n >= 3), "{w:?}");
+    // FATE-46: tyres are no longer vital; the frame takes the landing share
+    // too, so a drop of 20 m or more is a frame wreck.
+    assert_eq!(w.cause, WreckCause::Frame, "{w:?}");
     assert_eq!(punctured, 4);
     let wrecks = drain::<VehicleWrecked>(&mut app);
     assert_eq!(wrecks.len(), 1);
@@ -275,21 +277,81 @@ fn a_dead_engine_and_a_stuck_gearbox_stop_working() {
     );
 }
 
-/// Phase 1: the player's wrecked vehicle is replaced at camp after 3 s.
+/// Where wrecks are free, the player's wrecked vehicle is replaced at camp
+/// by a fresh stock one after `respawn_after_s` (5 s).
 #[test]
 fn a_wreck_respawns_the_player_at_camp() {
     let (mut app, mut s) = build(PickupTestKind::Drop30);
     app.world.insert_resource(damage::WreckRespawn {
         camp: fate_sim::Isometry::from_pos(fate_core::Vec3::new(10.0, 0.05, 0.0)),
         vehicle: "vehicle.pickup_4x4_art".into(),
+        mode: damage::WreckMode::Free,
     });
-    step(&mut app, &mut s, 0, 400);
+    step(&mut app, &mut s, 0, 500);
     let vs = &app.world.resource::<Vehicles>().0;
     assert_eq!(vs.len(), 2, "no fresh vehicle");
     let (wreck, fresh) = (vs[0].entity, vs[1].entity);
     assert!(app.world.get::<DriverInput>(wreck).is_none());
     assert!(app.world.get::<DriverInput>(fresh).is_some());
     assert!(app.world.get::<Wrecked>(wreck).is_some_and(|w| w.respawned));
+    assert!(
+        app.world.get::<fate_game::garage::Finish>(fresh).is_none(),
+        "free mode gave the loaner"
+    );
+}
+
+/// Where wrecks are permanent (FATE-46), the player gets the scrap loaner
+/// 5 s after the wreck, the wreck can't be driven, and its husk leaves the
+/// world after 120 s while its fallen parts stay as debris.
+#[test]
+fn a_permanent_wreck_gives_the_loaner_and_its_husk_leaves() {
+    let (mut app, mut s) = build(PickupTestKind::Drop30);
+    app.world.insert_resource(damage::WreckRespawn {
+        camp: fate_sim::Isometry::from_pos(fate_core::Vec3::new(10.0, 0.05, 0.0)),
+        vehicle: "vehicle.pickup_4x4_art".into(),
+        mode: damage::WreckMode::Permanent,
+    });
+    step(&mut app, &mut s, 0, 200);
+    let wreck = app.world.resource::<Vehicles>().0[0].entity;
+    let w = *app.world.get::<Wrecked>(wreck).expect("wrecked");
+    let events = drain::<damage::WreckEvent>(&mut app);
+    assert_eq!(events.len(), 1);
+    let ev = &events[0];
+    assert_eq!((ev.vehicle, ev.cause), (wreck, WreckCause::Frame));
+    // Every tyre went to 0: they lost all 1000; the frame too.
+    assert_eq!(
+        ev.part_damage
+            .iter()
+            .filter(|(a, _)| a.starts_with("ANCHOR_wheel"))
+            .map(|(_, d)| *d)
+            .collect::<Vec<_>>(),
+        vec![1000; 4]
+    );
+    // Not drivable: full throttle gives no controller input.
+    let c = *app
+        .world
+        .get::<fate_game::vehicle::VehicleController>(wreck)
+        .expect("controller");
+    assert_eq!(c, fate_game::vehicle::VehicleController::default());
+    // The loaner 5 s (300 ticks) after the wreck.
+    let due = w.tick + 300;
+    step(&mut app, &mut s, 200, due + 2);
+    let vs = &app.world.resource::<Vehicles>().0;
+    assert_eq!(vs.len(), 2, "no loaner");
+    let loaner = vs[1].entity;
+    assert!(
+        app.world.get::<fate_game::garage::Finish>(loaner).is_some(),
+        "not the loaner"
+    );
+    assert!(app.world.get::<DriverInput>(loaner).is_some());
+    assert!(app.world.get::<DriverInput>(wreck).is_none());
+    // 120 s after the wreck the husk is gone; the loaner stays (now first).
+    let gone = w.tick + 120 * 60;
+    step(&mut app, &mut s, due + 2, gone + 2);
+    let vs = &app.world.resource::<Vehicles>().0;
+    assert_eq!(vs.len(), 1, "husk still there");
+    assert_eq!(vs[0].entity, loaner);
+    assert!(app.world.get_entity(wreck).is_err());
 }
 
 /// The damage systems cost at most 0.05 ms per vehicle per tick (release):

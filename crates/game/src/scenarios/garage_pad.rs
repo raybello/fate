@@ -81,7 +81,7 @@ impl Scenario for GaragePad {
                 item.health = [0.05, 0.12, 0.0, 0.2][k % 4];
             }
         }
-        g.record_wreck(van);
+        g.record_wreck(van, &[]);
         for _ in 0..4 {
             inv.add_item(ItemInstance {
                 instance_id: 0,

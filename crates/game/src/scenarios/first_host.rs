@@ -138,6 +138,7 @@ pub fn build(app: &mut App, seed: u64) {
     app.world.insert_resource(crate::damage::WreckRespawn {
         camp: at,
         vehicle: def.start.vehicle.clone(),
+        mode: def.wreck_mode,
     });
     // Weapons (FATE-49): any weapon fitted at a weapon mount fires on the
     // driver's Fire button and aims with the camera.

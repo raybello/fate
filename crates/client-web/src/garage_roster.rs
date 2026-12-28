@@ -393,7 +393,7 @@ mod tests {
         {
             let mut g = w.resource_mut::<Garage>();
             for id in [1, 2] {
-                g.record_wreck(id);
+                g.record_wreck(id, &[]);
             }
         }
         let view = build(

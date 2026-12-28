@@ -1108,6 +1108,25 @@ async fn wreck_then_breakdown_keeps_perks(c: &Ctx<'_>) -> Result<(), String> {
     ensure!(!frame, "frame item survived the breakdown");
     let scrap = c.amount(&a, &rules.file.scrap_material).await? - scrap_before;
     ensure!(scrap > 0, "no frame scrap");
+    // FATE-46: the frame comes back in the scrap material as
+    // frame_scrap_fraction of its whole craft cost (every material's grams),
+    // rounded down. Real frames cost only scrap steel (their damage.ron
+    // bill); this fixture's frame has a tyre-like cost.
+    let cat = catalog();
+    let frame_def = cat
+        .archetypes
+        .get(&ArchetypeId::of(keys::PICKUP_FRAME))
+        .ok_or("no frame archetype")?;
+    let cost: u32 = rules
+        .craft_cost(&cat, frame_def, Rarity::Common)
+        .iter()
+        .map(|(_, g)| *g)
+        .sum();
+    let want = (f64::from(cost) * f64::from(rules.file.frame_scrap_fraction)).floor() as u64;
+    ensure!(
+        scrap == want,
+        "frame scrap {scrap} != {want} (half of {cost})"
+    );
     let garage = c.s.garage(&a).await.map_err(|e| e.to_string())?;
     ensure!(
         garage

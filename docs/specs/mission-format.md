@@ -90,6 +90,7 @@ Mission 1 page are generated from these files by `fate-tools docs-gen`.
     version: 1,
     id: "m1_first_host",
     name: "First Host",
+    wreck_mode: Free,
     rules: (action_hold_s: 0.8, skip_hold_s: 0.6, flip_respawn_s: 4.0, flip_up_y: 0.3,
             load_settle_s: 0.75, load_rest_mps: 0.25, deliver_max_mps: 1.5, area_height_m: 12.0),
     start: (vehicle: "vehicle.pickup_4x4_art", tires: "tire.street", tire_health: 0.45, area: "spawn"),
@@ -108,6 +109,15 @@ Mission 1 page are generated from these files by `fate-tools docs-gen`.
     ],
 )
 ```
+
+### Wrecks
+
+`wreck_mode` (FATE-46; `Free` when absent) is what a damage wreck costs in
+the mission. `Free` rebuilds the vehicle from its loadout at the last
+checkpoint, as before. `Permanent` leaves it wrecked in the garage and gives
+the scrap loaner at the last checkpoint after 5 s. Mission 1 is `Free`;
+missions from 2 on are `Permanent`. A flip, a lost wheel or getting stuck
+always rebuilds the vehicle for free. See [Wrecks](../design/wrecks.md).
 
 ### Beats
 

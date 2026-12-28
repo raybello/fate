@@ -36,9 +36,13 @@ every number is in `data/damage.ron`.
       `test.pickup.crash`, `test.pickup.drop30` and the `test.possess`
       playtest scene. Other scenes keep the FATE-23 impact rule, which stands
       down wherever damage is installed, so no existing golden replay changed.
-    - **The camp respawn needs a `WreckRespawn` from the scene.**
-      `test.possess` uses its start position; `m1.first_host` can opt in the
-      same way.
+    - **The respawn after a wreck needs a `WreckRespawn` from the scene**,
+      with a `mode` (FATE-46): `Free` gives a fresh stock vehicle, and
+      `Permanent` gives the scrap loaner and leaves the wreck in the garage.
+      Missions set it per mission (`wreck_mode`). See [Wrecks](../design/wrecks.md).
+    - **The vital parts are the engine, transmission, core chip and battery**
+      (FATE-46, 07a §5), with the battery standing in for the power cell
+      until FATE-97. Tyres were vital until FATE-46.
     - **Dents are data only.** `DentMap` (8 slots per panel) is the render
       hook; the vertex shader that reads it belongs to the render work.
     - **Radiator steam** comes from a `Cooling` part if the vehicle has one.
@@ -65,7 +69,8 @@ $$
 When the contact is lower than the wheel centres, the underbody (or a
 tyre's rim, FATE-113) has bottomed out: a landing, when it comes at least
 `landing_gap_s` (0.1 s) after the last one. The whole running gear took the
-load, so once per landing every tyre and suspension part loses a share of
+load, so once per landing every tyre, suspension part and (since FATE-46)
+the frame loses a share of
 its health set by the height the vehicle fell from:
 
 $$
@@ -103,11 +108,16 @@ One vital part is damaged and none is destroyed, so the pickup is not wrecked.
 just before the first contact:
 
 - $h = 23.8^2 / 19.62 = 28.6$ m;
-- $D_\text{land} = 600 \times (28.6 - 2.5) / 17.5 = 1.49 \times 600$ for each
-  tyre, so four vital parts are destroyed and the vehicle is wrecked.
+- $D_\text{land} = (28.6 - 2.5) / 17.5 = 1.49$ of the health of each tyre,
+  suspension part and the frame: the frame reaches 0 and the vehicle is
+  wrecked (a frame wreck; FATE-46 made the frame a landing kind when tyres
+  stopped being vital).
 
-From 10 m the landing takes 0.40 of the health and the vehicle drives on;
-from 0.5 m, nothing.
+From 10 m the landing takes 0.43 of the health and the vehicle drives on
+with the frame at 57 %; from 0.5 m, nothing. Any drop of 20 m or more
+destroys the frame.
+
+--8<-- "reference/generated/damage-landing-chart.md"
 
 `a_30_m_drop_wrecks_however_it_lands_and_10_m_does_not` (`tests/damage.rs`)
 sweeps the drop for the pickup and two vehicles ten times its mass (tyre
@@ -148,10 +158,12 @@ hood needs 16,500 N·s and the frame 201,500 N·s.
 | Frame | The vehicle is wrecked |
 
 **Wrecked** means the frame is at 0, or three vital parts (engine,
-transmission, tyres) are destroyed. The vehicle gets a `Wrecked` component,
-which is the FATE-46 hook for permanent wrecks, and a `VehicleWrecked`
-message. In Phase 1, a scene with a `WreckRespawn` gives the player a fresh
-stock vehicle at camp after 3 s.
+transmission, core chip, battery) are destroyed. The vehicle gets a
+`Wrecked` component, a `VehicleWrecked` message and a `WreckEvent` with what
+each mounted part lost (0 to 1000). It can't be driven, and its husk leaves
+the world after 120 s. After 5 s a scene with a `WreckRespawn` gives the
+player their next vehicle: the scrap loaner where wrecks are permanent, a
+fresh stock one where they are free. See [Wrecks](../design/wrecks.md).
 
 ## Debris and salvage
 
@@ -180,7 +192,9 @@ flowchart LR
   g -->|"after 20 s"| s["salvage pickups"]
   e --> w["check_wrecks"]
   w -->|"VehicleWrecked, Explosion, Wreck"| fx
-  w --> r["respawn at camp (Phase 1)"]
+  w -->|WreckEvent| gar["garage: Wrecked, part damage"]
+  w --> r["next vehicle after 5 s<br/>(loaner if permanent)"]
+  w --> h["husk despawns after 120 s"]
 ```
 
 | What | Message | Effect (`VfxKind`) | Sound |

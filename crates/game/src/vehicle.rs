@@ -1336,15 +1336,27 @@ fn arm_jacking(
 }
 
 /// Copies each driven vehicle's player input into its [`VehicleController`].
-/// A vehicle with an [`EngineStall`] still running gets no throttle.
+/// A vehicle with an [`EngineStall`] still running gets no throttle, and a
+/// wrecked one ([`crate::damage::Wrecked`], FATE-46) no input at all: it
+/// can't be driven.
+#[allow(clippy::type_complexity)]
 pub fn read_driver_input(
     inputs: Option<Res<CurrentInputs>>,
     tick: Option<Res<fate_core::Tick>>,
-    mut q: Query<(&DriverInput, &mut VehicleController, Option<&EngineStall>)>,
+    mut q: Query<(
+        &DriverInput,
+        &mut VehicleController,
+        Option<&EngineStall>,
+        Has<crate::damage::Wrecked>,
+    )>,
 ) {
     let Some(inputs) = inputs else { return };
     let now = tick.map_or(0, |t| t.0);
-    for (d, mut c, stall) in &mut q {
+    for (d, mut c, stall, wrecked) in &mut q {
+        if wrecked {
+            *c = VehicleController::default();
+            continue;
+        }
         *c = inputs
             .0
             .get(d.0)
@@ -1353,6 +1365,48 @@ pub fn read_driver_input(
         if stall.is_some_and(|s| now < s.until_tick) {
             c.throttle = 0.0;
         }
+    }
+}
+
+/// Removes vehicle `e` from the world (FATE-46: a wreck's husk): its
+/// attached parts' bodies and entities, its entry in [`Vehicles`] (later
+/// vehicles move up one place) and the entity. Parts that already broke off
+/// stay as debris. Does nothing if `e` is not a vehicle.
+pub fn despawn_vehicle(world: &mut World, e: Entity) {
+    let Some(v) = world
+        .get_resource::<Vehicles>()
+        .and_then(|vs| vs.0.iter().position(|x| x.entity == e))
+    else {
+        return;
+    };
+    let entry = world.resource_mut::<Vehicles>().0.remove(v);
+    let attached: Vec<(BodyHandle, Entity)> = entry
+        .assembly
+        .parts
+        .iter()
+        .zip(&entry.parts)
+        .filter(|(p, _)| p.attached)
+        .map(|(p, pe)| (p.body, *pe))
+        .collect();
+    {
+        let mut p = world.resource_mut::<Physics>();
+        for (b, _) in &attached {
+            if p.world.body_exists(*b) {
+                p.world.remove_body(*b);
+            }
+        }
+    }
+    if let Some(mut t) = world.get_resource_mut::<crate::terrain::Terrain>() {
+        t.focus
+            .retain(|(b, _)| !attached.iter().any(|(x, _)| x == b));
+    }
+    for (_, pe) in attached {
+        if world.get_entity(pe).is_ok() {
+            world.despawn(pe);
+        }
+    }
+    if world.get_entity(e).is_ok() {
+        world.despawn(e);
     }
 }
 

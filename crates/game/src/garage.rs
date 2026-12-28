@@ -23,8 +23,8 @@ pub mod roster;
 
 pub use fitting::{Finish, FitError, GarageRules, Loadout, validate_fit};
 pub use roster::{
-    Choice, Garage, GarageError, GarageId, GarageOp, GarageStore, GarageVehicle, Receipt, Selected,
-    SoloGarage, VehicleState,
+    BreakdownReceipt, Choice, Garage, GarageError, GarageId, GarageOp, GarageStore, GarageVehicle,
+    Receipt, Selected, SoloGarage, VehicleState, WreckRules,
 };
 
 use bevy_ecs::prelude::*;

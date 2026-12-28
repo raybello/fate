@@ -10,6 +10,8 @@
 //! [`SoloGarage`] keeps it in the solo save today; a fate-meta adapter takes
 //! its place without the callers changing.
 
+use std::collections::BTreeMap;
+
 use bevy_ecs::prelude::*;
 use fate_sim::vehicle::{PartLibrary, VehicleDef};
 use serde::{Deserialize, Serialize};
@@ -40,6 +42,11 @@ pub struct GarageVehicle {
     pub state: VehicleState,
     /// What is on it.
     pub loadout: Loadout,
+    /// Once wrecked: the condition each part lost in the wreck, by mount
+    /// anchor, 0 to 1000 (FATE-46). Break down takes at least
+    /// [`WreckRules::min_wreck_damage`] from each.
+    #[serde(default)]
+    pub wreck_damage: BTreeMap<String, u16>,
 }
 
 impl GarageVehicle {
@@ -102,14 +109,21 @@ impl Garage {
         self.ready().next().is_none()
     }
 
-    /// Records that vehicle `id` was wrecked (the sim's [`crate::damage`]
-    /// says so; FATE-46 signs it in multiplayer). Damage only lowers state:
-    /// a broken-down vehicle stays broken down.
-    pub fn record_wreck(&mut self, id: u64) {
+    /// Records that vehicle `id` was wrecked, with what each part lost
+    /// ([`crate::damage::WreckEvent`]; fate-meta's `record_wreck` takes the
+    /// same list, signed by the server in multiplayer). Damage only lowers
+    /// state: a wrecked or broken-down vehicle is left as it is, and only
+    /// fitted anchors count, each at most 1000.
+    pub fn record_wreck(&mut self, id: u64, damage: &[(String, u16)]) {
         if let Some(v) = self.vehicles.iter_mut().find(|v| v.id == id)
             && v.state == VehicleState::Ok
         {
             v.state = VehicleState::Wrecked;
+            v.wreck_damage = damage
+                .iter()
+                .filter(|(a, _)| v.loadout.fitted.contains_key(a))
+                .map(|(a, d)| (a.clone(), (*d).min(1000)))
+                .collect();
         }
     }
 
@@ -129,6 +143,7 @@ impl Garage {
             name,
             state: VehicleState::Ok,
             loadout,
+            wreck_damage: BTreeMap::new(),
         });
         id
     }
@@ -182,6 +197,14 @@ pub enum GarageOp {
         /// Its name.
         name: String,
     },
+    /// Break a wrecked vehicle down into its parts (FATE-46): each fitted
+    /// part comes back with its archetype, rarity and perks, less
+    /// `max(wreck damage, min_wreck_damage)` condition; the frame becomes
+    /// scrap steel; the row stays, broken down.
+    BreakDown {
+        /// Garage vehicle id.
+        vehicle: u64,
+    },
     /// Pick exactly one vehicle for a run and lock it.
     Select(Choice),
     /// The run is over: unlock.
@@ -199,6 +222,66 @@ pub enum Receipt {
     Assembled(u64),
     /// The vehicle the run goes out in.
     Selected(Selected),
+    /// What a breakdown gave back.
+    BrokenDown(BreakdownReceipt),
+}
+
+/// What [`GarageOp::BreakDown`] gave back (FATE-46).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BreakdownReceipt {
+    /// The parts, now in the inventory, with their new condition.
+    pub parts: Vec<ItemInstance>,
+    /// The frame as scrap material, grams ([`WreckRules::scrap_material`]).
+    pub steel: u32,
+}
+
+/// The wreck rules the garage shares with fate-meta: the `data/meta.ron`
+/// fields `min_wreck_damage`, `frame_scrap_fraction` and `scrap_material`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct WreckRules {
+    /// The least condition a part loses in a breakdown, of 1000.
+    pub min_wreck_damage: u16,
+    /// The share of the frame's craft cost that comes back.
+    pub frame_scrap_fraction: f32,
+    /// The material the frame comes back as.
+    pub scrap_material: String,
+}
+
+impl WreckRules {
+    /// The compiled-in rules.
+    pub fn builtin() -> &'static Self {
+        static R: std::sync::OnceLock<WreckRules> = std::sync::OnceLock::new();
+        R.get_or_init(|| {
+            ron::from_str(include_str!("../../../../data/meta.ron")).expect("data/meta.ron")
+        })
+    }
+
+    /// A frame's craft cost in the scrap material, grams: its
+    /// `data/damage.ron` bill for frames times its mass (FATE-46; fate-meta
+    /// computes the same).
+    pub fn frame_cost_g(&self, frame_mass_kg: f32) -> u32 {
+        crate::damage::DamageRules::builtin()
+            .bills
+            .get(&fate_sim::vehicle::PartKind::Frame)
+            .into_iter()
+            .flatten()
+            .filter(|(m, _)| *m == self.scrap_material)
+            .map(|(_, g_per_kg)| (g_per_kg * frame_mass_kg).round() as u32)
+            .sum()
+    }
+
+    /// What a breakdown gives for a frame of this mass, grams.
+    pub fn frame_scrap_g(&self, frame_mass_kg: f32) -> u32 {
+        (f64::from(self.frame_cost_g(frame_mass_kg)) * f64::from(self.frame_scrap_fraction)).floor()
+            as u32
+    }
+
+    /// The condition a part keeps after a breakdown, 0 to 1, from its
+    /// condition before and the damage it took in the wreck (of 1000).
+    pub fn after_breakdown(&self, health: f32, wreck_damage: u16) -> f32 {
+        let lost = f32::from(wreck_damage.max(self.min_wreck_damage).min(1000)) / 1000.0;
+        (health - lost).max(0.0)
+    }
 }
 
 /// Why an op was refused. Nothing changed.
@@ -428,6 +511,46 @@ pub fn apply(
             inv.items.retain(|i| !used.contains(&i.instance_id));
             Ok(Receipt::Assembled(g.push(name, loadout)))
         }
+        GarageOp::BreakDown { vehicle } => {
+            unlocked(g, *vehicle)?;
+            let v = g.get(*vehicle).ok_or(GarageError::NoVehicle(*vehicle))?;
+            if v.state != VehicleState::Wrecked {
+                return Err(GarageError::NotOk(v.id, v.state));
+            }
+            let base = v.base()?;
+            let frame_mass = cx
+                .lib
+                .part(&base.frame)
+                .map(|p| p.mass)
+                .ok_or_else(|| GarageError::Unknown(base.frame.clone()))?;
+            let rules = WreckRules::builtin();
+            let steel = rules.frame_scrap_g(frame_mass);
+            let back: Vec<ItemInstance> = v
+                .loadout
+                .fitted
+                .iter()
+                .map(|(anchor, item)| {
+                    let dmg = v.wreck_damage.get(anchor).copied().unwrap_or(0);
+                    ItemInstance {
+                        health: rules.after_breakdown(item.health, dmg),
+                        flags: item.flags & !item_flags::EQUIPPED,
+                        ..item.clone()
+                    }
+                })
+                .collect();
+            // Apply.
+            let v = g.get_mut(*vehicle)?;
+            v.state = VehicleState::BrokenDown;
+            v.loadout.fitted.clear();
+            v.wreck_damage.clear();
+            let mut parts = Vec::with_capacity(back.len());
+            for item in back {
+                let id = inv.add_item(item);
+                parts.extend(inv.items.iter().find(|i| i.instance_id == id).cloned());
+            }
+            inv.add_material(&rules.scrap_material, steel, u32::MAX);
+            Ok(Receipt::BrokenDown(BreakdownReceipt { parts, steel }))
+        }
         GarageOp::Select(choice) => {
             if g.locked.is_some() {
                 return Err(GarageError::AlreadySelected);
@@ -540,11 +663,19 @@ impl GarageStore for SoloGarage<'_> {
 #[derive(Component, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct GarageId(pub u64);
 
-/// Marks garage vehicles wrecked when the sim wrecks their entity
-/// ([`crate::damage::Wrecked`]). Runs in `FixedPostUpdate` after damage.
-pub fn note_wrecks(mut garage: ResMut<Garage>, q: Query<&GarageId, Added<crate::damage::Wrecked>>) {
-    for id in &q {
-        garage.record_wreck(id.0);
+/// Marks garage vehicles wrecked, with each part's damage, when the sim
+/// wrecks their entity ([`crate::damage::WreckEvent`]). Runs in
+/// `FixedPostUpdate` after damage.
+pub fn note_wrecks(
+    mut garage: ResMut<Garage>,
+    events: Option<bevy_ecs::message::MessageReader<crate::damage::WreckEvent>>,
+    q: Query<&GarageId>,
+) {
+    let Some(mut events) = events else { return };
+    for ev in events.read() {
+        if let Ok(id) = q.get(ev.vehicle) {
+            garage.record_wreck(id.0, &ev.part_damage);
+        }
     }
 }
 

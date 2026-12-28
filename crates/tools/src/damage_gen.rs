@@ -66,6 +66,7 @@ fn render_rules(r: &DamageRules) -> GeneratedFile {
         ),
         ("Fall off at 0 health", kinds(&r.detach_at_zero)),
         ("Vital parts", kinds(&r.vital)),
+        ("Landing damages", kinds(&r.landing_kinds)),
         (
             "Vital parts destroyed to wreck",
             format!("{}", r.wreck_vital_count),
@@ -84,9 +85,10 @@ fn render_rules(r: &DamageRules) -> GeneratedFile {
             format!("{:.0}% health", r.smoke_below * 100.0),
         ),
         (
-            "Respawn after a wreck (Phase 1)",
+            "Next vehicle after a wreck (loaner where permanent)",
             format!("{} s", r.respawn_after_s),
         ),
+        ("A wreck's husk stays", format!("{} s", r.husk_life_s)),
     ];
     for (k, v) in rows {
         let _ = writeln!(t, "| {k} | {v} |");
@@ -183,6 +185,102 @@ fn render_parts(r: &DamageRules, lib: &PartLibrary) -> GeneratedFile {
     }
 }
 
+/// Health left after one landing against the drop height, for the landing
+/// kinds (tyres, suspension, the frame): the frame at 0 is a wreck.
+fn render_landing_chart(r: &DamageRules) -> GeneratedFile {
+    let mut c = String::from(BANNER);
+    c.push_str("<!-- Source: data/damage.ron -->\n\n```vegalite\n{\n");
+    c.push_str("  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n");
+    c.push_str("  \"description\": \"Health left after one landing against the drop height: the frame at 0 wrecks the vehicle (tunable)\",\n");
+    c.push_str("  \"width\": \"container\",\n  \"height\": 260,\n  \"layer\": [\n");
+    let mut pts = Vec::new();
+    for k in &r.landing_kinds {
+        for i in 0..=30 {
+            let h = i as f32;
+            let share = (h - r.landing_safe_m).max(0.0)
+                / (r.landing_destroy_m - r.landing_safe_m).max(0.01)
+                * r.underbody_share;
+            pts.push(format!(
+                "{{\"m\": {h}, \"left\": {:.1}, \"part\": \"{k:?}\"}}",
+                ((1.0 - share).max(0.0) * 100.0)
+            ));
+        }
+    }
+    let _ = writeln!(
+        c,
+        "    {{\"data\": {{\"values\": [{}]}}, \"mark\": {{\"type\": \"line\"}},",
+        pts.join(", ")
+    );
+    c.push_str("     \"encoding\": {\"x\": {\"field\": \"m\", \"type\": \"quantitative\", \"title\": \"Drop height h (m)\"},\n");
+    c.push_str("                  \"y\": {\"field\": \"left\", \"type\": \"quantitative\", \"title\": \"Health left (%)\"},\n");
+    c.push_str("                  \"color\": {\"field\": \"part\", \"type\": \"nominal\", \"title\": \"Part kind\"},\n");
+    c.push_str(
+        "                  \"strokeDash\": {\"field\": \"part\", \"type\": \"nominal\"}}},\n",
+    );
+    let _ = writeln!(
+        c,
+        "    {{\"data\": {{\"values\": [{{\"m\": {}}}]}}, \"mark\": {{\"type\": \"rule\", \"strokeDash\": [4, 3]}}, \"encoding\": {{\"x\": {{\"field\": \"m\", \"type\": \"quantitative\"}}}}}}",
+        r.landing_destroy_m
+    );
+    c.push_str("  ]\n}\n```\n");
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/damage-landing-chart.md"),
+        contents: c,
+    }
+}
+
+/// What breaking down each garageable vehicle's frame gives (FATE-46).
+fn render_frame_scrap(root: &Path, lib: &PartLibrary) -> Result<GeneratedFile, DocsGenError> {
+    let rules = fate_game::garage::GarageRules::builtin();
+    let w = fate_game::garage::WreckRules::builtin();
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/vehicles/*.ron, data/parts/*.ron, data/damage.ron, data/meta.ron -->\n\n");
+    let _ = writeln!(
+        t,
+        "| Vehicle | Frame | Frame mass (kg) | Craft cost (`{}`, kg) | Breakdown gives (kg, {:.0}%) |",
+        w.scrap_material,
+        w.frame_scrap_fraction * 100.0
+    );
+    t.push_str("| --- | --- | --- | --- | --- |\n");
+    let mut files: Vec<_> = std::fs::read_dir(root.join("data/vehicles"))
+        .map_err(|source| DocsGenError::Io {
+            path: root.join("data/vehicles"),
+            source,
+        })?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect();
+    files.sort();
+    for f in files {
+        let text = std::fs::read_to_string(&f).map_err(|source| DocsGenError::Io {
+            path: f.clone(),
+            source,
+        })?;
+        let Ok(d) = fate_sim::vehicle::VehicleDef::parse(&text, &f.display().to_string()) else {
+            continue;
+        };
+        if !rules.garageable(&d) {
+            continue;
+        }
+        let Some(frame) = lib.part(&d.frame) else {
+            continue;
+        };
+        let _ = writeln!(
+            t,
+            "| `{}` | `{}` | {} | {:.1} | {:.1} |",
+            d.id,
+            d.frame,
+            thousands(frame.mass),
+            w.frame_cost_g(frame.mass) as f32 / 1000.0,
+            w.frame_scrap_g(frame.mass) as f32 / 1000.0
+        );
+    }
+    Ok(GeneratedFile {
+        path: format!("{GENERATED_DIR}/wreck-frame-scrap.md"),
+        contents: t,
+    })
+}
+
 /// The damage reference files.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let rel = root.join("data/damage.ron");
@@ -196,6 +294,8 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         render_rules(&rules),
         render_chart(&rules, &lib),
         render_parts(&rules, &lib),
+        render_landing_chart(&rules),
+        render_frame_scrap(root, &lib)?,
     ])
 }
 
