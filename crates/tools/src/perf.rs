@@ -665,8 +665,9 @@ mod tests {
         let b = Budgets::parse(BUDGETS).unwrap();
         assert_eq!(b.get("sim", "bench_vehicles30_p99_ms"), Some(8.0));
         // Below the spec's 20 MB ceiling, to catch regressions early (6.4
-        // since FATE-132 part 2, the wasm diet).
-        assert_eq!(b.get("web", "wasm_gz_mb"), Some(6.4));
+        // after FATE-132 part 2, the wasm diet; 6.8 since FATE-136 part 3a,
+        // the solo store on the web).
+        assert_eq!(b.get("web", "wasm_gz_mb"), Some(6.8));
         assert_eq!(b.get("sim", "projectiles500_p99_ms"), Some(0.3));
         assert_eq!(b.get("mem", "runner_rss_mb"), Some(1024.0));
         assert_eq!(b.get("docs", "build_s"), Some(60.0));

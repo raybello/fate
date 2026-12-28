@@ -1,0 +1,405 @@
+//! The inventory's writers through the store (FATE-136 part 3a).
+//!
+//! With [`StoreMode`] on and the request bridge installed:
+//!
+//! - **Scavenging and mining** still credit the [`Inventory`] at once (the
+//!   game's own guard and cap apply as before), and every credited gram is
+//!   also added to the [`PendingClaim`]. Every [`CLAIM_EVERY_TICKS`], and
+//!   before any call that spends materials ([`flush_claim`]), the pending
+//!   grams go to the store as one `claim_solo_rewards`. The store's
+//!   plausibility check, daily caps and wall-clock rule decide what is
+//!   kept; what it refuses becomes [`ScavengeEvent::Refused`] with
+//!   [`Clamp::Store`].
+//! - **Crafting** ([`crate::craft::start_craft_in`]) flushes the claim, then
+//!   sends `craft`. The job keeps the request id; the store's item ids
+//!   arrive in the reply and stay out of the projection until the job's
+//!   delivery tick, when [`crate::craft::deliver`] adds them.
+//! - **The client** drains the requests, then rebuilds the inventory and
+//!   the garage from the store ([`refresh_world`]), adding what the store
+//!   has not seen yet: pending grams, cargo and each vehicle's charge.
+//!
+//! Claim windows are in store ticks: [`ClaimClock::base`] plus the sim
+//! tick, so they never overlap an earlier session's (the sim tick restarts
+//! at 0; the store gives the last claim's end tick in the account view).
+//!
+//! Headless scenes never turn the store mode on: every writer keeps its
+//! local path there, and the goldens do not change.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use bevy_ecs::message::MessageReader;
+use bevy_ecs::prelude::*;
+use fate_core::{App, Tick};
+use fate_meta::wire::{Call, Reply};
+use fate_meta::{MaterialId, RequestId, SoloRewardClaim, VehicleClass};
+
+use crate::craft::CraftQueue;
+use crate::garage::store::{Keys, Local, MetaCall, StoreGarage, StoreMode};
+use crate::garage::{Garage, GarageError};
+use crate::items::{Clamp, Inventory};
+use crate::meta_bridge::{MetaReply, MetaRequests};
+use crate::scavenge::{ScavengeEvent, ScavengeEvents};
+
+/// Ticks between claims while there is something to claim (30 s).
+pub const CLAIM_EVERY_TICKS: u32 = 30 * fate_core::TICK_HZ;
+
+/// Grams credited locally that the store has not been told of yet.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct PendingClaim {
+    /// Grams by material id.
+    pub grams: BTreeMap<String, u32>,
+    /// The sim tick the first of them was credited on.
+    pub since_tick: Option<u32>,
+}
+
+impl PendingClaim {
+    /// Adds `grams` of `id`, credited on `tick`.
+    pub fn add(&mut self, id: &str, grams: u32, tick: u32) {
+        if grams == 0 {
+            return;
+        }
+        let g = self.grams.entry(id.to_string()).or_default();
+        *g = g.saturating_add(grams);
+        self.since_tick.get_or_insert(tick);
+    }
+}
+
+/// What scavenging needs to note its credits for the next claim: the
+/// pending claim, when the store mode is on.
+#[derive(bevy_ecs::system::SystemParam)]
+pub struct ClaimNote<'w> {
+    pending: Option<ResMut<'w, PendingClaim>>,
+    mode: Option<Res<'w, StoreMode>>,
+}
+
+impl ClaimNote<'_> {
+    /// Notes `grams` of `id` credited on `tick` (only in store mode).
+    pub fn note(&mut self, id: &str, grams: u32, tick: u32) {
+        if self.mode.as_ref().is_some_and(|m| m.0)
+            && let Some(p) = self.pending.as_mut()
+        {
+            p.add(id, grams, tick);
+        }
+    }
+}
+
+/// Claim windows in store ticks.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClaimClock {
+    /// Store tick of sim tick 0 this session.
+    pub base: u64,
+    /// Where the next claim's window starts.
+    pub last_end: u64,
+}
+
+impl ClaimClock {
+    /// A session that starts at sim tick `tick`, after a last claim that
+    /// ended on store tick `last` (the account view's `last_claim_tick`).
+    pub fn after(last: Option<u64>, tick: u32) -> Self {
+        let base = last.unwrap_or(0);
+        Self {
+            base,
+            last_end: base + u64::from(tick),
+        }
+    }
+}
+
+/// The store calls in flight, and what the client should do after the
+/// next drain.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct StoreCalls {
+    /// Claims in flight: the grams each carried, by material.
+    pub claims: BTreeMap<RequestId, Vec<(String, u32)>>,
+    /// The projection is out of date (a delivery, a reply).
+    pub refresh: bool,
+    /// Messages for the HUD (a refused craft).
+    pub notices: Vec<String>,
+}
+
+/// Whether the inventory goes through the store: the store mode is on and
+/// the bridge is installed.
+pub fn active(world: &World) -> bool {
+    world.get_resource::<StoreMode>().is_some_and(|m| m.0)
+        && world.contains_resource::<MetaRequests>()
+}
+
+/// The class a claim is checked against: the machine or vehicle the player
+/// is in (a possessed `possess.excavator` counts as `vehicle.excavator`),
+/// else the store's starter class.
+fn claim_class(world: &World) -> VehicleClass {
+    let host = world
+        .get_resource::<crate::possess::Possession>()
+        .map(|p| p.host)
+        .or_else(|| {
+            let v = crate::mission::player_vehicle(world)?;
+            Some(world.resource::<crate::vehicle::Vehicles>().0[v].entity)
+        });
+    if let Some(e) = host {
+        if let Some(p) = world.get::<crate::possess::Possessable>(e) {
+            return VehicleClass::of(&p.def.replacen("possess.", "vehicle.", 1));
+        }
+        if let Some(d) = crate::garage::loadout_of(world, e) {
+            return VehicleClass::of(&d.id);
+        }
+    }
+    let (rules, _, _) = crate::meta_bridge::solo_parts();
+    VehicleClass::of(&rules.file.starter.vehicle_class)
+}
+
+/// Sends the pending grams to the store as one claim, now. Does nothing
+/// (and returns `None`) when the store mode is off, nothing is pending, or
+/// no tick has passed since the last claim. Call it before any call that
+/// spends materials, so a spend never fails only because its materials
+/// were credited locally but not claimed yet.
+pub fn flush_claim(world: &mut World) -> Option<RequestId> {
+    if !active(world) {
+        return None;
+    }
+    if world
+        .get_resource::<PendingClaim>()
+        .is_none_or(|p| p.grams.is_empty())
+    {
+        return None;
+    }
+    flush_with(world, &[]).map(|c| c.0)
+}
+
+/// Sends the pending grams and `items` as one claim (store mode is on).
+fn flush_with(
+    world: &mut World,
+    items: &[(fate_meta::LootSourceId, u16)],
+) -> Option<(RequestId, SoloRewardClaim)> {
+    let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
+    let pending = world.get_resource::<PendingClaim>()?;
+    let clock = world
+        .get_resource::<ClaimClock>()
+        .copied()
+        .unwrap_or_default();
+    let end = clock.base + u64::from(tick);
+    if end <= clock.last_end {
+        return None;
+    }
+    let grams: Vec<(String, u32)> = pending.grams.iter().map(|(k, g)| (k.clone(), *g)).collect();
+    let class = claim_class(world);
+    let materials = grams.iter().map(|(k, g)| (MaterialId::of(k), *g)).collect();
+    let mut sent = None;
+    let id = world
+        .resource_mut::<MetaRequests>()
+        .push(tick, 0, |request_id| {
+            let claim = SoloRewardClaim {
+                request_id,
+                start_tick: clock.last_end,
+                end_tick: end,
+                vehicle_class: class,
+                materials,
+                items: items
+                    .iter()
+                    .map(|&(source, count)| fate_meta::ItemClaim { source, count })
+                    .collect(),
+            };
+            sent = Some(claim.clone());
+            Call::ClaimSoloRewards { claim }
+        });
+    *world.resource_mut::<PendingClaim>() = PendingClaim::default();
+    world.insert_resource(ClaimClock {
+        last_end: end,
+        ..clock
+    });
+    world
+        .get_resource_or_insert_with(StoreCalls::default)
+        .claims
+        .insert(id, grams);
+    sent.map(|c| (id, c))
+}
+
+/// Sends loot sources the player earned (a mission reward, FATE-52) with
+/// the pending grams, as one claim: claims must not overlap, so they share
+/// the scavenge claims' windows. Waits (returns `None`; call again on a
+/// later tick) until the window since the last claim is long enough for
+/// the store's `solo_item_claims_per_min`, or when the store mode is off.
+/// Returns the request id and the claim sent: resending that same claim
+/// (`Call::ClaimSoloRewards`) after a restart replays the store's answer
+/// instead of granting twice.
+pub fn claim_items(
+    world: &mut World,
+    items: &[(fate_meta::LootSourceId, u16)],
+) -> Option<(RequestId, SoloRewardClaim)> {
+    if !active(world) || items.is_empty() {
+        return None;
+    }
+    let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
+    let clock = world
+        .get_resource::<ClaimClock>()
+        .copied()
+        .unwrap_or_default();
+    let window_s = (clock.base + u64::from(tick)).saturating_sub(clock.last_end) as f64
+        / f64::from(fate_core::TICK_HZ);
+    let (rules, _, _) = crate::meta_bridge::solo_parts();
+    let per_min = f64::from(rules.economy.solo_item_claims_per_min)
+        * f64::from(rules.economy.plausibility_margin);
+    let count: f64 = items.iter().map(|i| f64::from(i.1)).sum();
+    if count > window_s / 60.0 * per_min {
+        return None;
+    }
+    flush_with(world, items)
+}
+
+/// Claims what is pending every [`CLAIM_EVERY_TICKS`].
+fn claim_every(world: &mut World) {
+    let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
+    let due = world
+        .get_resource::<PendingClaim>()
+        .and_then(|p| p.since_tick)
+        .is_some_and(|s| tick.saturating_sub(s) >= CLAIM_EVERY_TICKS);
+    if due {
+        flush_claim(world);
+    }
+}
+
+/// Reads the store's answers to claims and crafts: what a claim refused
+/// becomes a [`ScavengeEvent::Refused`]; a craft's item ids go to its job,
+/// and a refused craft is dropped with a notice.
+fn store_replies(
+    mut replies: MessageReader<MetaReply>,
+    mut calls: ResMut<StoreCalls>,
+    events: Option<ResMut<ScavengeEvents>>,
+    queue: Option<ResMut<CraftQueue>>,
+) {
+    let mut events = events;
+    let mut queue = queue;
+    let keys = Keys::solo();
+    for r in replies.read() {
+        if let Some(grams) = calls.claims.remove(&r.id) {
+            calls.refresh = true;
+            let refused: Vec<(String, u32)> = match &r.result {
+                Ok(Reply::Grant(g)) => g
+                    .refused
+                    .iter()
+                    .map(|(m, n)| (keys.material_key(*m), *n))
+                    .collect(),
+                Ok(_) => vec![],
+                Err(_) => grams,
+            };
+            if let Some(ev) = events.as_mut() {
+                for (material, grams) in refused.into_iter().filter(|r| r.1 > 0) {
+                    ev.events.push(ScavengeEvent::Refused {
+                        material,
+                        grams,
+                        why: Clamp::Store,
+                    });
+                }
+            }
+            continue;
+        }
+        let Some(q) = queue.as_mut() else { continue };
+        let Some(k) = q
+            .jobs
+            .iter()
+            .position(|j| j.store.as_ref().is_some_and(|s| s.request == r.id))
+        else {
+            continue;
+        };
+        calls.refresh = true;
+        match &r.result {
+            Ok(Reply::Items(ids)) => {
+                if let Some(s) = q.jobs[k].store.as_mut() {
+                    s.items = Some(ids.clone());
+                }
+            }
+            // A refine: its material shows with the refresh.
+            Ok(Reply::Materials(_)) => {
+                if let Some(s) = q.jobs[k].store.as_mut() {
+                    s.items = Some(vec![]);
+                }
+            }
+            other => {
+                let job = q.jobs.remove(k);
+                let why = match other {
+                    Err(e) => e.to_string(),
+                    Ok(_) => "unexpected reply".into(),
+                };
+                calls
+                    .notices
+                    .push(format!("{}: the store refused ({why})", job.recipe));
+            }
+        }
+    }
+}
+
+/// Adds the pending claim, the claim clock, the calls in flight, and the
+/// systems that claim and read the answers. The store mode stays off until
+/// a client turns it on.
+pub fn install(app: &mut App) {
+    app.world.init_resource::<PendingClaim>();
+    app.world.init_resource::<ClaimClock>();
+    app.world.init_resource::<StoreCalls>();
+    app.world
+        .init_resource::<bevy_ecs::message::Messages<MetaReply>>();
+    app.fixed.add_systems(
+        (store_replies, claim_every)
+            .chain()
+            .in_set(fate_core::FixedUpdate)
+            // Both write what scavenging and crafting wrote this tick.
+            .after(crate::scavenge::ScavengePost)
+            .after(crate::craft::deliver),
+    );
+}
+
+/// What the store has not seen yet, for a projection: the pending grams,
+/// and the crafted items not delivered yet.
+pub fn local(world: &World) -> Local {
+    Local {
+        pending: world
+            .get_resource::<PendingClaim>()
+            .map(|p| p.grams.clone())
+            .unwrap_or_default(),
+        hidden: hidden(world),
+    }
+}
+
+/// The item ids the projection hides: crafted, but not delivered yet.
+fn hidden(world: &World) -> BTreeSet<u64> {
+    world
+        .get_resource::<CraftQueue>()
+        .map(|q| {
+            q.jobs
+                .iter()
+                .filter_map(|j| j.store.as_ref()?.items.as_ref())
+                .flatten()
+                .copied()
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Rebuilds the world's [`Garage`] and [`Inventory`] from the store, with
+/// what it has not seen yet on top: pending grams, cargo, each vehicle's
+/// charge; crafted items not yet delivered stay out. Clears
+/// [`StoreCalls::refresh`]. Returns the loaner's id while it is offered.
+pub fn refresh_world(
+    world: &mut World,
+    store: &mut dyn MetaCall,
+) -> Result<Option<u64>, GarageError> {
+    world.init_resource::<Garage>();
+    world.init_resource::<Inventory>();
+    let local = local(world);
+    if let Some(mut c) = world.get_resource_mut::<StoreCalls>() {
+        c.refresh = false;
+    }
+    world.resource_scope(|world, mut g: Mut<Garage>| {
+        let mut inv = world.resource_mut::<Inventory>();
+        StoreGarage {
+            garage: &mut g,
+            inventory: &mut inv,
+            cx: crate::garage::roster::Context {
+                rules: crate::garage::GarageRules::builtin(),
+                lib: crate::garage::library(),
+                tier: 0,
+            },
+            store,
+            keys: Keys::solo(),
+            local,
+        }
+        .refresh()
+    })
+}

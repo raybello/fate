@@ -2205,6 +2205,13 @@ impl Demo {
         {
             fate_game::meta_bridge::install(&mut self.app);
         }
+        if !self
+            .app
+            .world
+            .contains_resource::<fate_game::inventory_store::PendingClaim>()
+        {
+            fate_game::inventory_store::install(&mut self.app);
+        }
         let mut reqs = self
             .app
             .world
@@ -2213,7 +2220,31 @@ impl Demo {
             reqs.nonce = nonce;
         }
         self.meta = Some(meta);
+        self.start_claims()?;
         self.sync_meta()
+    }
+
+    /// Starts this session's claim windows after the store's last claim
+    /// (FATE-136 part 3a): the sim tick restarts at 0 each session.
+    fn start_claims(&mut self) -> Result<(), String> {
+        use fate_game::garage::store::MetaCall;
+        let Some(meta) = self.meta.as_mut() else {
+            return Ok(());
+        };
+        let fate_meta::wire::Reply::Account(a) = meta
+            .call(fate_meta::wire::Call::Account)
+            .map_err(|e| e.to_string())?
+        else {
+            return Err("account: unexpected reply".into());
+        };
+        let tick = self.app.world.get_resource::<Tick>().map_or(0, |t| t.0);
+        self.app
+            .world
+            .insert_resource(fate_game::inventory_store::ClaimClock::after(
+                a.last_claim_tick,
+                tick,
+            ));
+        Ok(())
     }
 
     /// With the garage going through the store (FATE-136,
@@ -2247,31 +2278,21 @@ impl Demo {
             store::renumber(&mut w.resource_mut::<fate_game::garage::Garage>(), &r);
             w.insert_resource(MetaImported(true));
         }
-        w.resource_scope(|w, mut g: Mut<fate_game::garage::Garage>| {
-            let mut inv = w.resource_mut::<Inventory>();
-            store::StoreGarage {
-                garage: &mut g,
-                inventory: &mut inv,
-                cx: fate_game::garage::roster::Context {
-                    rules: fate_game::garage::GarageRules::builtin(),
-                    lib: fate_game::garage::library(),
-                    tier: garage_roster::SOLO_TIER,
-                },
-                store: meta,
-                keys: Keys::solo(),
-            }
-            .refresh()
+        fate_game::inventory_store::refresh_world(w, meta)
             .map(|_| ())
             .map_err(|e| e.to_string())
-        })
     }
 
-    /// Folds the solo store's journal into its snapshot (on quit).
+    /// Folds the solo store's journal into its snapshot (on quit). In store
+    /// mode the pending scavenge claim goes first, so nothing picked up is
+    /// lost (FATE-136 part 3a).
     pub fn compact_meta(&mut self) {
-        if let Some(m) = self.meta.as_mut()
-            && let Err(e) = m.compact()
-        {
-            tracing::warn!("solo store not compacted: {e}");
+        fate_game::inventory_store::flush_claim(&mut self.app.world);
+        if let Some(m) = self.meta.as_mut() {
+            m.drain(&mut self.app.world);
+            if let Err(e) = m.compact() {
+                tracing::warn!("solo store not compacted: {e}");
+            }
         }
     }
 
@@ -2420,6 +2441,16 @@ impl Demo {
         // start of the next tick (FATE-136).
         if let Some(m) = self.meta.as_mut() {
             m.drain(&mut self.app.world);
+            // The store's answers were read this frame: the inventory and
+            // garage follow the store (FATE-136 part 3a, store mode only).
+            let w = &mut self.app.world;
+            if fate_game::inventory_store::active(w)
+                && w.get_resource::<fate_game::inventory_store::StoreCalls>()
+                    .is_some_and(|c| c.refresh)
+                && let Err(e) = fate_game::inventory_store::refresh_world(w, m)
+            {
+                tracing::warn!("inventory not refreshed from the store: {e}");
+            }
         }
         self.draw_structures(r);
         self.draw_drones(r);

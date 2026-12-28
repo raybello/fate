@@ -101,6 +101,7 @@ fn projection(solo: &mut Solo, keys: &Keys) -> (Garage, Inventory) {
         cx: cx(),
         store: solo,
         keys,
+        local: Default::default(),
     }
     .refresh()
     .expect("refresh");
@@ -223,6 +224,7 @@ fn garage_ops_go_through_the_store() {
         cx: cx(),
         store: &mut solo,
         keys,
+        local: Default::default(),
     };
     garage
         .apply(&GarageOp::Rename {
@@ -324,6 +326,7 @@ fn repair_pays_the_store_bill_by_item_id() {
         cx: cx(),
         store: &mut solo,
         keys,
+        local: Default::default(),
     };
     let tyre = garage
         .inventory()
@@ -393,6 +396,7 @@ fn a_vehicle_keeps_its_charge_across_an_op_and_a_reload() {
         cx: cx(),
         store: &mut solo,
         keys,
+        local: Default::default(),
     };
     garage.refresh().expect("refresh");
     assert_eq!(charges(garage.garage()), want);
@@ -422,6 +426,7 @@ fn a_vehicle_keeps_its_charge_across_an_op_and_a_reload() {
         cx: cx(),
         store: &mut solo,
         keys,
+        local: Default::default(),
     }
     .refresh()
     .expect("refresh after the reload");
@@ -451,7 +456,16 @@ fn the_projection_keeps_local_cargo() {
     let Reply::Garage(v) = solo.call(Call::Garage).unwrap() else {
         panic!()
     };
-    let p = project(keys, &a, &i, &v, &local, &Garage::default()).expect("project");
+    let p = project(
+        keys,
+        &a,
+        &i,
+        &v,
+        &local,
+        &Garage::default(),
+        &Default::default(),
+    )
+    .expect("project");
     assert_eq!(
         p.inventory
             .items

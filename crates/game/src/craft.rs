@@ -299,6 +299,17 @@ pub struct CraftJob {
     pub recipe: String,
     /// Tick it finishes on.
     pub done_tick: u32,
+    /// In store mode (FATE-136): the store's craft for this job.
+    pub store: Option<StoreJob>,
+}
+
+/// A job's craft in the store.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoreJob {
+    /// The `craft` request.
+    pub request: fate_meta::RequestId,
+    /// The items the store made, once it answered.
+    pub items: Option<Vec<u64>>,
 }
 
 /// Crafts waiting for their time. [`start_craft`] spends the materials up
@@ -327,6 +338,77 @@ pub fn start_craft(
     queue.jobs.push(CraftJob {
         recipe: recipe.id.clone(),
         done_tick: done,
+        store: None,
+    });
+    Ok(done)
+}
+
+/// [`start_craft`] on the world. In store mode (FATE-136) the pending
+/// scavenge claim goes first, so the store has every gram the local check
+/// counted, then the store's `craft`: the store spends the materials and
+/// makes the items, which arrive with the job's delivery tick. A refused
+/// craft is dropped with a notice (`inventory_store::StoreCalls`).
+pub fn start_craft_in(
+    world: &mut World,
+    recipe: &Recipe,
+    station: Station,
+) -> Result<u32, CraftError> {
+    let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
+    world.init_resource::<CraftQueue>();
+    if !crate::inventory_store::active(world) {
+        return world.resource_scope(|world, mut inv: Mut<Inventory>| {
+            let mut q = world.resource_mut::<CraftQueue>();
+            start_craft(&mut inv, &mut q, recipe, station, tick)
+        });
+    }
+    can_craft(world.resource::<Inventory>(), recipe, station)?;
+    // A refining recipe makes a material: the store's `refine`.
+    let refines = MaterialDefs::builtin().get(&recipe.output).is_some();
+    let (_, catalog, _) = crate::meta_bridge::solo_parts();
+    if !refines
+        && !catalog
+            .archetypes
+            .contains_key(&fate_meta::ArchetypeId::of(&recipe.output))
+    {
+        return Err(CraftError::Unknown(format!(
+            "{} is not an item the store knows",
+            recipe.output
+        )));
+    }
+    crate::inventory_store::flush_claim(world);
+    let request = world
+        .resource_mut::<crate::meta_bridge::MetaRequests>()
+        .push(tick, 0, |request_id| {
+            if refines {
+                fate_meta::wire::Call::Refine {
+                    req: request_id,
+                    recipe: recipe.id.clone(),
+                }
+            } else {
+                fate_meta::wire::Call::Craft {
+                    req: fate_meta::CraftRequest {
+                        request_id,
+                        archetype: fate_meta::ArchetypeId::of(&recipe.output),
+                        rarity: recipe.rarity,
+                        perk_choices: vec![],
+                    },
+                }
+            }
+        });
+    // Spent here too, so the next check counts what is left; the refresh
+    // after the store's answer sets the store's amounts.
+    let mut inv = world.resource_mut::<Inventory>();
+    for (m, g) in &recipe.inputs {
+        inv.take_material(m, *g);
+    }
+    let done = tick + recipe.ticks();
+    world.resource_mut::<CraftQueue>().jobs.push(CraftJob {
+        recipe: recipe.id.clone(),
+        done_tick: done,
+        store: Some(StoreJob {
+            request,
+            items: None,
+        }),
     });
     Ok(done)
 }
@@ -334,14 +416,31 @@ pub fn start_craft(
 /// Delivers finished jobs into the inventory (after the physics step).
 pub fn deliver(tick: Res<Tick>, mut queue: ResMut<CraftQueue>, mut inv: ResMut<Inventory>) {
     let t = tick.0;
+    // A store job waits for the store's answer as well as its time.
     let (done, wait): (Vec<CraftJob>, Vec<CraftJob>) = std::mem::take(&mut queue.jobs)
         .into_iter()
-        .partition(|j| j.done_tick <= t);
+        .partition(|j| j.done_tick <= t && j.store.as_ref().is_none_or(|s| s.items.is_some()));
     queue.jobs = wait;
     for job in done {
         let Some(r) = recipe(&job.recipe) else {
             continue;
         };
+        if let Some(ids) = job.store.and_then(|s| s.items) {
+            // The store's items, under their store ids.
+            for id in ids {
+                inv.items.push(ItemInstance {
+                    instance_id: id,
+                    archetype: r.output.clone(),
+                    rarity: r.rarity,
+                    perks: Vec::new(),
+                    health: 1.0,
+                    flags: item_flags::CRAFTED,
+                });
+                inv.next_instance = inv.next_instance.max(id + 1);
+                queue.delivered.push(id);
+            }
+            continue;
+        }
         for _ in 0..r.count {
             let id = inv.add_item(ItemInstance {
                 instance_id: 0,

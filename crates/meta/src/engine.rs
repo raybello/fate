@@ -707,6 +707,7 @@ impl Engine {
             selected: a.selected,
             lineage: a.lineage,
             chips: a.chips,
+            last_claim_tick: a.last_claim.map(|c| c.0),
         })
     }
 
@@ -1205,11 +1206,18 @@ impl Engine {
             *per.entry(m).or_default() += n as u64;
         }
         for (m, n) in per {
-            let y = rules
+            let scavenge = rules
+                .economy
+                .scavenge_yield_per_min
+                .iter()
+                .find(|(k, _)| MaterialId::of(k) == m)
+                .map_or(0.0, |s| s.1);
+            let y = (rules
                 .yields
                 .get(&(c.vehicle_class, m))
                 .copied()
-                .unwrap_or(0.0) as f64;
+                .unwrap_or(0.0)
+                + scavenge) as f64;
             // The yield table is in units per minute; claims are grams.
             let units = n as f64 / self.catalog.unit_g(m) as f64;
             if units > t / 60.0 * y * margin {

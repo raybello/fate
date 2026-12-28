@@ -208,6 +208,8 @@ pub enum Clamp {
     Cap,
     /// The per-minute plausibility guard.
     Rate,
+    /// The store refused it (its plausibility check or daily caps, FATE-136).
+    Store,
 }
 
 /// The player's local inventory.

@@ -262,6 +262,10 @@ pub struct AccountView {
     pub lineage: Option<LineageId>,
     /// Chips in the four slots, in slot order.
     pub chips: Vec<(ChipSlot, ItemId)>,
+    /// The end tick of the last solo claim: the next claim starts at or
+    /// after it (FATE-136; the sim tick restarts each session).
+    #[serde(default)]
+    pub last_claim_tick: Option<u64>,
 }
 
 /// A vehicle's state (07a `vehicle.state`).

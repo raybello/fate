@@ -295,6 +295,7 @@ fn scavenge_post(
     mut state: ResMut<ScavengeState>,
     mut events: ResMut<ScavengeEvents>,
     mut stats: ResMut<ScavengeStats>,
+    mut claim: crate::inventory_store::ClaimNote,
     mut dead: ResMut<DeadPickups>,
     mut nodes: Query<(Entity, &mut SalvageNode)>,
     mut pickups: Query<(Entity, &mut Pickup)>,
@@ -313,6 +314,7 @@ fn scavenge_post(
             };
             let grams = (f64::from(kg) * 1000.0).floor().min(f64::from(u32::MAX)) as u32;
             let added = give(inv, guard, stats, events, &def.id, grams, t, rules);
+            claim.note(&def.id, added, t);
             if added > 0 {
                 stats.mined_g += u64::from(added);
                 events.events.push(ScavengeEvent::Mined {
@@ -377,6 +379,7 @@ fn scavenge_post(
             let mut got = Vec::new();
             for (id, grams) in table.roll(node.seed, node.used) {
                 let added = give(inv, guard, stats, events, &id, grams, t, rules);
+                claim.note(&id, added, t);
                 if added > 0 {
                     got.push((id, added));
                 }
@@ -428,6 +431,7 @@ fn scavenge_post(
         match contents {
             PickupContents::Material { id, grams } => {
                 let added = give(inv, guard, stats, events, &id, grams, t, rules);
+                claim.note(&id, added, t);
                 events.events.push(ScavengeEvent::Collected {
                     material: id,
                     grams: added,

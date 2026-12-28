@@ -1,0 +1,402 @@
+//! FATE-136 part 3a: the inventory's writers through the store. Pickups
+//! are claimed in batches, a craft flushes the claim first and its items
+//! arrive with the delivery tick, an implausible burst is refused, and
+//! everything is still there after a restart.
+
+use std::sync::Arc;
+
+use fate_core::{App, Tick};
+use fate_game::craft::{self, CraftQueue, RecipeTicks, Station};
+use fate_game::garage::store::{MetaCall, StoreMode};
+use fate_game::inventory_store::{self, CLAIM_EVERY_TICKS, ClaimClock, PendingClaim, StoreCalls};
+use fate_game::items::{Clamp, Inventory};
+use fate_game::meta_bridge::{self, MetaRequests, request_id};
+use fate_game::scavenge::{ScavengeEvent, ScavengeEvents};
+use fate_meta::wire::{Call, Reply};
+use fate_meta::{MetaAdmin, MetaError, RequestId};
+use fate_meta_memory::persist::{MemoryStorage, SoloStorage, SoloStore};
+use fate_meta_memory::{ManualClock, MemoryConfig, TestVerifier};
+
+/// Wall-clock milliseconds per tick, a little over 1/60 s.
+const TICK_MS: u64 = 17;
+
+#[derive(Clone, Default)]
+struct Shared(std::rc::Rc<std::cell::RefCell<MemoryStorage>>);
+
+impl SoloStorage for Shared {
+    fn load(&mut self) -> Result<fate_meta_memory::persist::Saved, MetaError> {
+        self.0.borrow_mut().load()
+    }
+    fn append(&mut self, entry: &[u8]) -> Result<(), MetaError> {
+        self.0.borrow_mut().append(entry)
+    }
+    fn compact(&mut self, snapshot: &[u8]) -> Result<(), MetaError> {
+        self.0.borrow_mut().compact(snapshot)
+    }
+}
+
+struct Solo {
+    store: SoloStore,
+    seq: u32,
+}
+
+impl MetaCall for Solo {
+    fn next_req(&mut self) -> RequestId {
+        self.seq += 1;
+        request_id(5, usize::MAX, 0, self.seq)
+    }
+    fn call(&mut self, call: Call) -> Result<Reply, MetaError> {
+        pollster::block_on(self.store.call(call))
+    }
+}
+
+/// A play session: the sim in store mode against a persisted solo store.
+struct Session {
+    app: App,
+    solo: Solo,
+    clock: Arc<ManualClock>,
+}
+
+impl Session {
+    fn open(storage: &Shared, clock: Arc<ManualClock>) -> Self {
+        let (rules, catalog, roller) = meta_bridge::solo_parts();
+        let cfg = MemoryConfig {
+            rules,
+            catalog,
+            roller,
+            verifier: Arc::new(TestVerifier::default()),
+            clock: clock.clone(),
+            seed: 3,
+            allow_sandbox: false,
+        };
+        let store = pollster::block_on(SoloStore::open(
+            cfg,
+            Box::new(storage.clone()),
+            "profile-0",
+            "profile-0",
+        ))
+        .expect("open");
+        let mut solo = Solo { store, seq: 0 };
+        let mut app = App::new();
+        app.world.insert_resource(Inventory::default());
+        app.world.init_resource::<ScavengeEvents>();
+        craft::install(&mut app);
+        meta_bridge::install(&mut app);
+        inventory_store::install(&mut app);
+        app.world
+            .insert_resource(MetaRequests::new(clock_ms(&clock)));
+        app.world.insert_resource(StoreMode(true));
+        // What the client does at attach: claims start after the store's
+        // last one, and the world shows the store's inventory.
+        let Reply::Account(a) = solo.call(Call::Account).unwrap() else {
+            panic!("account")
+        };
+        app.world
+            .insert_resource(ClaimClock::after(a.last_claim_tick, 0));
+        inventory_store::refresh_world(&mut app.world, &mut solo).expect("refresh");
+        Self { app, solo, clock }
+    }
+
+    /// Steps `n` ticks the way the client does: each tick, then the drain,
+    /// then a refresh if the store's answers asked for one.
+    fn step(&mut self, n: u32) {
+        for _ in 0..n {
+            self.clock.advance_ms(TICK_MS);
+            self.app.step_ticks(1);
+            let store = &mut self.solo.store;
+            meta_bridge::drain_with(&mut self.app.world, |r| {
+                pollster::block_on(store.call(r.call.clone()))
+            });
+            if self.app.world.resource::<StoreCalls>().refresh {
+                inventory_store::refresh_world(&mut self.app.world, &mut self.solo)
+                    .expect("refresh");
+            }
+        }
+    }
+
+    /// A pickup the way scavenging credits it: into the inventory, and
+    /// noted for the next claim.
+    fn pick_up(&mut self, material: &str, grams: u32) {
+        let tick = self.app.world.resource::<Tick>().0;
+        self.app
+            .world
+            .resource_mut::<Inventory>()
+            .add_material(material, grams, 5_000_000);
+        self.app
+            .world
+            .resource_mut::<PendingClaim>()
+            .add(material, grams, tick);
+    }
+
+    fn grams(&self, material: &str) -> u32 {
+        self.app.world.resource::<Inventory>().grams(material)
+    }
+
+    fn store_grams(&mut self, material: &str) -> u64 {
+        let Reply::Inventory(inv) = self.solo.call(Call::Inventory).unwrap() else {
+            panic!("inventory")
+        };
+        inv.materials
+            .iter()
+            .find(|m| m.material == fate_meta::MaterialId::of(material))
+            .map_or(0, |m| m.amount)
+    }
+
+    fn scan(&self) -> Vec<String> {
+        pollster::block_on(self.solo.store.store().dupe_scan()).expect("scan")
+    }
+
+    fn refused(&self) -> Vec<(String, u32, Clamp)> {
+        self.app
+            .world
+            .resource::<ScavengeEvents>()
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                ScavengeEvent::Refused {
+                    material,
+                    grams,
+                    why,
+                } => Some((material.clone(), *grams, *why)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn clock_ms(c: &ManualClock) -> u64 {
+    fate_meta::rules::Clock::now_ms(c)
+}
+
+fn new_clock() -> Arc<ManualClock> {
+    Arc::new(ManualClock::new(1_798_416_000_000))
+}
+
+#[test]
+fn a_craft_right_after_a_pickup_succeeds() {
+    let storage = Shared::default();
+    let mut s = Session::open(&storage, new_clock());
+    s.app.world.resource_mut::<ScavengeEvents>().keep = true;
+    s.step(120);
+    // The starter kit has scrap steel but no rubber or polymer: the street
+    // tyres need what was just picked up, and not claimed yet.
+    s.pick_up("mat.rubber", 5000);
+    s.pick_up("mat.polymer", 500);
+    assert_eq!(s.store_grams("mat.rubber"), 0);
+    let r = craft::recipe("recipe.tire.street.common").expect("the street tyre recipe");
+    craft::start_craft_in(&mut s.app.world, r, Station::Workbench).expect("craft starts");
+    // Nothing is waiting to be claimed: the craft sent it first.
+    assert!(s.app.world.resource::<PendingClaim>().grams.is_empty());
+    s.step(2);
+    assert!(s.app.world.resource::<StoreCalls>().notices.is_empty());
+    assert_eq!(s.refused(), vec![]);
+    // The store spent them: the claim landed before the craft.
+    assert_eq!(s.store_grams("mat.rubber"), 0);
+    // The tyres are made, but stay out of the inventory until delivery.
+    let tyres = |s: &Session| {
+        s.app
+            .world
+            .resource::<Inventory>()
+            .items
+            .iter()
+            .filter(|i| i.archetype == "tire.street")
+            .count()
+    };
+    assert_eq!(tyres(&s), 0);
+    let wait = r.ticks();
+    s.step(wait);
+    assert_eq!(tyres(&s), 4);
+    assert_eq!(s.app.world.resource::<CraftQueue>().delivered.len(), 4);
+    assert_eq!(s.scan(), Vec::<String>::new());
+    // And the four tyres are the store's.
+    let ids: Vec<u64> = s.app.world.resource::<CraftQueue>().delivered.clone();
+    let Reply::Inventory(inv) = s.solo.call(Call::Inventory).unwrap() else {
+        panic!()
+    };
+    for id in ids {
+        assert!(
+            inv.items.iter().any(|i| i.id == id),
+            "item {id} in the store"
+        );
+    }
+}
+
+#[test]
+fn pickups_are_claimed_and_still_there_after_a_restart() {
+    let storage = Shared::default();
+    let clock = new_clock();
+    let mut s = Session::open(&storage, clock.clone());
+    s.step(60);
+    s.pick_up("mat.rubber", 3000);
+    s.pick_up("mat.cloth", 1000);
+    // Shown at once, claimed within the claim period.
+    assert_eq!(s.grams("mat.rubber"), 3000);
+    s.step(CLAIM_EVERY_TICKS + 1);
+    assert_eq!(s.store_grams("mat.rubber"), 3000);
+    assert_eq!(s.store_grams("mat.cloth"), 1000);
+    assert_eq!(s.grams("mat.rubber"), 3000, "the refresh shows the store's");
+    // Picked up, not claimed yet, at quit: the next session's first claim
+    // must not overlap this one's, though its sim tick starts at 0 again.
+    // A claim is checked against the time since the last one: two seconds
+    // allow eight units of rubber.
+    s.step(120);
+    s.pick_up("mat.rubber", 1000);
+    inventory_store::flush_claim(&mut s.app.world);
+    s.step(2);
+    assert_eq!(s.store_grams("mat.rubber"), 4000);
+    drop(s);
+    let mut s = Session::open(&storage, clock);
+    assert_eq!(s.grams("mat.rubber"), 4000);
+    assert_eq!(s.grams("mat.cloth"), 1000);
+    s.app.world.resource_mut::<ScavengeEvents>().keep = true;
+    s.step(120);
+    s.pick_up("mat.rubber", 2000);
+    s.step(CLAIM_EVERY_TICKS + 1);
+    assert_eq!(s.refused(), vec![]);
+    assert_eq!(s.store_grams("mat.rubber"), 6000);
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
+
+#[test]
+fn an_implausible_burst_is_refused_and_shown() {
+    let storage = Shared::default();
+    let mut s = Session::open(&storage, new_clock());
+    s.app.world.resource_mut::<ScavengeEvents>().keep = true;
+    s.step(60);
+    // 300 kg of rubber in a second: far over 192 units a minute.
+    s.pick_up("mat.rubber", 300_000);
+    assert_eq!(s.grams("mat.rubber"), 300_000);
+    inventory_store::flush_claim(&mut s.app.world);
+    // Drained after this tick; the reply is read on the next.
+    s.step(2);
+    assert_eq!(
+        s.refused(),
+        vec![("mat.rubber".to_string(), 300_000, Clamp::Store)]
+    );
+    assert_eq!(s.store_grams("mat.rubber"), 0);
+    assert_eq!(s.grams("mat.rubber"), 0, "the store's amount shows");
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
+
+#[test]
+fn a_crafted_item_survives_a_restart() {
+    let storage = Shared::default();
+    let clock = new_clock();
+    let mut s = Session::open(&storage, clock.clone());
+    s.step(120);
+    s.pick_up("mat.rubber", 6000);
+    s.pick_up("mat.polymer", 500);
+    let r = craft::recipe("recipe.tire.all_terrain.common").expect("recipe");
+    craft::start_craft_in(&mut s.app.world, r, Station::Workbench).expect("craft");
+    s.step(r.ticks() + 2);
+    let count = |s: &Session| {
+        s.app
+            .world
+            .resource::<Inventory>()
+            .items
+            .iter()
+            .filter(|i| i.archetype == "tire.all_terrain")
+            .count()
+    };
+    let made = count(&s);
+    // The starter kit's four spares, and four new.
+    assert_eq!(made, 8);
+    drop(s);
+    let s = Session::open(&storage, clock);
+    assert_eq!(count(&s), made);
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
+
+#[test]
+fn every_workbench_recipe_costs_the_same_in_the_store() {
+    let (_, catalog, _) = meta_bridge::solo_parts();
+    let defs = fate_game::items::MaterialDefs::builtin();
+    for r in craft::recipes() {
+        // Parts only: a refining recipe makes a material, and an output
+        // with no part file (`winch.basic`) is not an item anywhere.
+        if r.station != Station::Workbench
+            || defs.get(&r.output).is_some()
+            || fate_game::garage::library().part(&r.output).is_none()
+        {
+            continue;
+        }
+        let a = catalog
+            .archetypes
+            .get(&fate_meta::ArchetypeId::of(&r.output))
+            .unwrap_or_else(|| panic!("{} is not a store archetype", r.output));
+        let mut want: Vec<(fate_meta::MaterialId, u32)> = r
+            .inputs
+            .iter()
+            .map(|(m, g)| (fate_meta::MaterialId::of(m), *g))
+            .collect();
+        want.sort();
+        let mut got = a.base_cost.clone();
+        got.sort();
+        assert_eq!(got, want, "{}: the store's cost", r.id);
+        assert_eq!(a.craft_count, r.count, "{}: items per craft", r.id);
+        assert_eq!(
+            a.common_needs_pattern, r.requires_pattern,
+            "{}: the pattern rule",
+            r.id
+        );
+    }
+}
+
+#[test]
+fn the_scavenge_yields_cover_every_salvage_table() {
+    let (rules, _, _) = meta_bridge::solo_parts();
+    let hold_s = fate_game::items::ScavengeRules::builtin().scavenge_hold_s;
+    let per_min = 60.0 / hold_s;
+    let defs = fate_game::items::MaterialDefs::builtin();
+    let mut need: std::collections::BTreeMap<String, f32> = Default::default();
+    for t in fate_game::loot::library() {
+        let mut once: std::collections::BTreeMap<&str, u32> = Default::default();
+        for e in t.entries.iter().chain(&t.debris) {
+            *once.entry(&e.material).or_default() += e.max;
+        }
+        for (m, units) in once {
+            let n = need.entry(m.to_string()).or_default();
+            *n = n.max(units as f32 * per_min);
+        }
+    }
+    for (m, n) in need {
+        assert!(defs.get(&m).is_some(), "{m}");
+        let have = rules
+            .economy
+            .scavenge_yield_per_min
+            .iter()
+            .find(|(k, _)| *k == m)
+            .map_or(0.0, |r| r.1);
+        assert!(
+            have >= n,
+            "data/economy.ron scavenge_yield_per_min {m}: {have} a minute, but salvage can give {n}"
+        );
+    }
+}
+
+#[test]
+fn a_mission_reward_rides_the_claims_and_replays() {
+    let storage = Shared::default();
+    let mut s = Session::open(&storage, new_clock());
+    let source = fate_meta::LootSourceId::of("activity.scrapyard_brawl");
+    s.step(60);
+    // One item claim needs 60 / (6 x 1.25) = 8 s since the last claim.
+    assert!(inventory_store::claim_items(&mut s.app.world, &[(source, 1)]).is_none());
+    s.step(8 * 60);
+    s.pick_up("mat.rubber", 1000);
+    let (id, claim) =
+        inventory_store::claim_items(&mut s.app.world, &[(source, 1)]).expect("claimed");
+    assert_eq!(claim.request_id, id);
+    assert_eq!(claim.materials.len(), 1, "the pending grams ride along");
+    assert!(s.app.world.resource::<PendingClaim>().grams.is_empty());
+    s.step(2);
+    assert_eq!(s.store_grams("mat.rubber"), 1000);
+    // Resending the same claim (after a restart) replays the grant.
+    let first = s.solo.call(Call::ClaimSoloRewards {
+        claim: claim.clone(),
+    });
+    let again = s.solo.call(Call::ClaimSoloRewards { claim });
+    assert_eq!(first.unwrap(), again.unwrap());
+    assert_eq!(s.store_grams("mat.rubber"), 1000, "not granted twice");
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
