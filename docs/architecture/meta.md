@@ -366,8 +366,10 @@ sequenceDiagram
 **The solo store** (`fate_meta_memory::persist`) is a `MemoryStore` for the
 player's profile that survives restarts:
 
-- a **snapshot** of every table and the credential subjects (`MemoryStore::snapshot`,
-  `restore`);
+- a **snapshot** of the account-side tables and the credential subjects
+  (`MemoryStore::snapshot`, `restore`). The world-log and queue tables are
+  left out: `call_store` refuses those calls, so a solo store never fills
+  them;
 - a **journal** of each successful call that changes something, with the time
   it was made. Opening replays it over the snapshot at the recorded times
   (a clock override in the tables). The engine is deterministic, so the
@@ -380,7 +382,21 @@ player's profile that survives restarts:
   desktop (`client-web/src/solo_meta.rs`).
 
 The solo store is built from `meta_bridge::solo_parts()`: the rules and the
-content bundle the SpacetimeDB module embeds. Profile 0 signs in with
+content bundle the SpacetimeDB module embeds. The game's build script parses
+those RON files and embeds them as one bincode file
+(`fate_meta::content::encode_solo_bundle`), so the web build carries no RON
+parser for them.
+
+**Its cost in the web build.** The solo store adds about 0.22 MB gzip to the
+wasm. Five measures keep it down:
+
+| Measure | Why |
+| --- | --- |
+| Rules and content as build-time bincode | Removes the RON visitors for `Catalog`, `LootLibrary` and the rule files (about 0.1 MB gzip) |
+| `call_store` generic over the store | Links only the store methods it calls, not the trait's whole vtable (world logs, the queue, admin) |
+| `opt-level = "z"` for `fate-meta` and `fate-meta-memory` | These run a few calls a minute, so size matters more than speed (about 25 KB gzip) |
+| One non-generic `decode_solo_bundle` | Its decoder is built once, inside `fate-meta` |
+| No world-log or queue tables in the snapshot | Their encoders and decoders drop out | Profile 0 signs in with
 `Credential::Dev { subject: "profile-0" }`, so its account is the same after
 every restart.
 
