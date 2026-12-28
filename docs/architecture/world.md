@@ -625,11 +625,11 @@ xychart-beta
 | into the tunnel, r = 4 m, 3 m down | 0.145 → 0.144 ms | 0.269 → 0.232 ms | 0 |
 | crater, r = 8 m | 0.634 → 0.638 ms | 0.793 → 0.784 ms | 0 |
 
-**Old worlds.** A world keeps the generator version it was made with (`WorldMeta::gen_version`). `SavedWorld::open` opens any world up to this build's `GEN_VERSION` (2), and `WorldData::persistent` and `attach_save` set the source to that version with `ChunkSource::set_gen_version`. A version 1 world goes on generating, and replaying its edits on, the ground it was made with, without caves, so no saved dig lands on different ground. Only a world from a newer generator is refused. `tests/caves.rs` checks this:
+**Old worlds.** A world keeps the generator version it was made with (`WorldMeta::gen_version`). `SavedWorld::open` opens any world up to this build's `GEN_VERSION` (2), and `WorldData::persistent` and `attach_save` set the source to that version with `ChunkSource::set_gen_version`. A version 1 world goes on generating, and replaying its edits on, the ground it was made with, without caves, so no saved dig lands on different ground. Only a world from a newer generator is refused. Residency caches each column's layers (FATE-131), so `attach_world_store` calls `Residency::forget_layers` after attaching, and the next refresh asks the version 1 generator. `tests/caves.rs` checks this:
 
 - a version 1 save reopens and replays exactly as version 1 made it, which is not what version 2 makes;
 - a version 2 save replays with its caves;
-- attaching a version 1 save to a live world rebuilds its loaded chunks without caves;
+- attaching a version 1 save to a live world rebuilds its loaded chunks without caves, and residency then wants what version 1 wants;
 - caves stay clear of the route for seeds 1 to 3, and the chunks there are as version 1 made them;
 - chunks agree on shared faces;
 - no cave reaches the layer below the loaded ones.

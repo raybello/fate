@@ -310,3 +310,33 @@ fn a_world_from_a_newer_generator_is_refused() {
         Err(persist::OpenError::GenVersion { .. })
     ));
 }
+
+#[test]
+fn residency_forgets_the_layers_of_the_version_it_left() {
+    use fate_world::{Residency, ResidencyConfig};
+    let g = Generator::new(SEED);
+    let at = district(&g);
+    let focus = |dx: f32| {
+        let (x, z) = (at.x + dx, at.y);
+        WorldPos::new(I64Vec3::ZERO, Vec3::new(x, g.column(x, z).height, z))
+    };
+    let mut w = WorldData::new(SEED, Box::new(g.clone()));
+    let mut r = Residency::new(ResidencyConfig {
+        rings: [64.0, 64.0, 64.0],
+        cap: usize::MAX,
+        loads_per_update: usize::MAX,
+        ..Default::default()
+    });
+    r.update_sync(&mut w, focus(0.0));
+    let mut store = MemoryWorldStore::default();
+    let id = store
+        .create_world(SEED, 1, WorldKind::PlayerWorld)
+        .expect("create");
+    w.attach_save(SavedWorld::open(&mut store, &id).expect("open"));
+    r.forget_layers();
+    // The next refresh (after moving) wants what version 1 wants.
+    r.update_sync(&mut w, focus(16.0));
+    assert_eq!(r.wanted(), r.wanted_set(&w, focus(16.0)).as_slice());
+    let v1 = WorldData::new(SEED, Box::new(g.clone().with_gen_version(1)));
+    assert_eq!(r.wanted(), r.wanted_set(&v1, focus(16.0)).as_slice());
+}
