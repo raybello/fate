@@ -32,6 +32,13 @@ pub trait ChunkSource: Send + Sync {
     /// saved world keeps the ground it was made with. Sources with a single
     /// version ignore it.
     fn set_gen_version(&mut self, _v: u32) {}
+
+    /// The water grid [`ChunkSource::chunk`] gives chunk `c` (FATE-137), for
+    /// a chunk built from a saved snapshot, which keeps no water. Sources
+    /// with no water give none.
+    fn water(&self, _c: ChunkCoord) -> Option<Box<crate::water::WaterGrid>> {
+        None
+    }
 }
 
 /// A change to the set of loaded chunks or their contents.
@@ -364,7 +371,15 @@ impl WorldData {
             let Some(sc) = saved.chunks.get(&(c.x, c.y, c.z)) else {
                 return build_chunk(&*self.source, &self.edits, c);
             };
-            let mut chunk = sc.base.clone().unwrap_or_else(|| self.source.chunk(c));
+            let mut chunk = match &sc.base {
+                // A snapshot keeps no water: the generator's, as for a
+                // chunk built fresh (FATE-137).
+                Some(base) => Chunk {
+                    water: self.source.water(c),
+                    ..base.clone()
+                },
+                None => self.source.chunk(c),
+            };
             for e in &sc.edits {
                 apply_to_chunk(&mut chunk, c, e);
             }

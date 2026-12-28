@@ -30,6 +30,11 @@ pub struct MeshResult {
     pub mesh: MeshData,
     /// Time the job spent in surface nets, ms (0 where no clock exists).
     pub mesh_ms: f32,
+    /// The chunk's water surface, if it keeps one (FATE-137).
+    pub water: Option<crate::water::WaterMesh>,
+    /// Time the job spent building the water surface, ms (0 where no clock
+    /// exists, or no water).
+    pub water_ms: f32,
 }
 
 /// Pending meshing work.
@@ -194,11 +199,27 @@ fn run(input: MeshInput, opts: MeshOptions) -> MeshResult {
     let mesh_ms = start.elapsed().as_secs_f32() * 1e3;
     #[cfg(target_arch = "wasm32")]
     let mesh_ms = 0.0;
+    #[cfg(not(target_arch = "wasm32"))]
+    let start = std::time::Instant::now();
+    let water = input
+        .water
+        .as_deref()
+        .and_then(|g| crate::water::mesh(g, input.coord));
+    #[cfg(not(target_arch = "wasm32"))]
+    let water_ms = if water.is_some() {
+        start.elapsed().as_secs_f32() * 1e3
+    } else {
+        0.0
+    };
+    #[cfg(target_arch = "wasm32")]
+    let water_ms = 0.0;
     MeshResult {
         coord: input.coord,
         version: input.version,
         mesh,
         mesh_ms,
+        water,
+        water_ms,
     }
 }
 

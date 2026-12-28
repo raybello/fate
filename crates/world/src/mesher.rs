@@ -58,6 +58,8 @@ pub struct MeshInput {
     /// +y, −z, +z. Missing positive neighbours were extrapolated; skirts go
     /// on every face with a missing neighbour.
     pub missing: [bool; 6],
+    /// The chunk's water grid, if it keeps one (FATE-137).
+    pub water: Option<Box<crate::water::WaterGrid>>,
 }
 
 impl MeshInput {
@@ -132,6 +134,7 @@ impl MeshInput {
             sdf,
             mat,
             missing,
+            water: chunk.water.clone(),
         })
     }
 }

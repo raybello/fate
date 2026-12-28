@@ -17,3 +17,4 @@ differently: use the CI frames.
 | `camp.png` | `test.camp` | 120 |
 | `fleet-ambulance.png` | `fleet.ambulance` | 120 |
 | `caves.png` | `test.caves` | 120 |
+| `ford.png` | `world.ford` | 120 |

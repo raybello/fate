@@ -287,6 +287,8 @@ pub struct RenderStats {
     pub decals: u32,
     /// Ported VFX draw calls.
     pub vfx_draws: u32,
+    /// Water surface draw calls in the main pass (FATE-137).
+    pub water_draws: u32,
     /// GPU time per pass group in ms, when the adapter has timestamp
     /// queries. Tile-based GPUs (Apple) overlap passes, so these can sum to
     /// more than the frame; use [`RenderStats::gpu_frame_ms`] for the total.
@@ -347,6 +349,8 @@ pub struct Frame {
     /// (mesh, texture slot, instance).
     draws: Vec<(MeshId, u32, InstanceRaw)>,
     terrain: Vec<(MeshId, TerrainInstanceRaw)>,
+    /// Water surfaces (FATE-137), placed like terrain chunks.
+    water: Vec<(MeshId, TerrainInstanceRaw)>,
     /// Per part group: root, part transforms, and each part's dent slot + 1
     /// (0 = none; may be shorter than the parts).
     groups: Vec<GroupDraw>,
@@ -366,6 +370,7 @@ impl Frame {
             camera,
             draws: Vec::new(),
             terrain: Vec::new(),
+            water: Vec::new(),
             groups: Vec::new(),
             dents: Vec::new(),
             rects: Vec::new(),
@@ -414,6 +419,18 @@ impl Frame {
     /// Draws a terrain chunk mesh (from [`Renderer::upload_terrain_mesh`]).
     pub fn draw_terrain(&mut self, mesh: MeshId, transform: Mat4) {
         self.draw_terrain_tinted(mesh, transform, [0.0; 4]);
+    }
+
+    /// Draws a chunk's water surface (FATE-137) at `transform`, as uploaded
+    /// by [`Renderer::upload_water_mesh`].
+    pub fn draw_water(&mut self, mesh: MeshId, transform: Mat4) {
+        self.water.push((
+            mesh,
+            TerrainInstanceRaw {
+                model: transform.to_cols_array_2d(),
+                tint: [0.0; 4],
+            },
+        ));
     }
 
     /// Draws a terrain chunk mixed towards a debug tint (rgb, strength).

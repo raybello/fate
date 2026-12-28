@@ -58,6 +58,7 @@ mod pipes_capture;
 mod pumps_capture;
 mod vfx_capture;
 mod visual_smoke;
+mod water_capture;
 
 // Package names of the internal crates this crate depends on, in
 // dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
@@ -124,6 +125,14 @@ struct Args {
     /// ffmpeg muxes them. Needs ffmpeg on PATH.
     #[arg(long)]
     record: Option<PathBuf>,
+    /// Capture the river at the ford as a GIF and a still headless into
+    /// this folder, then exit (FATE-137).
+    #[arg(long, value_name = "DIR")]
+    water_capture: Option<PathBuf>,
+    /// Draw no water (FATE-137), for before-and-after captures and
+    /// frame-time comparisons.
+    #[arg(long)]
+    no_water: bool,
     /// Frames to run before the screenshot (default 240), or before exiting
     /// with a frame-time summary when no screenshot is asked for.
     #[arg(long)]
@@ -1048,6 +1057,9 @@ fn save_feedback(
 
 fn main() -> Result<()> {
     let mut args = Args::parse();
+    if args.no_water {
+        crate::demo::terrain_view::DRAW_WATER.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
     if args.playtest {
         let p = playtest::Playtest::builtin();
         args.scene = p.scene();
@@ -1069,6 +1081,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.roster_capture {
         return garage_capture::run_roster(dir);
+    }
+    if let Some(dir) = &args.water_capture {
+        return water_capture::run(dir);
     }
     if let Some(dir) = &args.repair_capture {
         return garage_capture::run_repair(dir);

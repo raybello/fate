@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::noise::{fbm2, ridged2, smoothstep, value3};
 use crate::voxel::{Chunk, ChunkCoord, I64Vec3, Material, SAMPLES, index, quantise};
+use crate::water::{ColumnWater, WaterGrid, WaterKind, WaterParams};
 use crate::world_data::{ChunkSource, sample_index};
 
 // ---------------------------------------------------------------------------
@@ -323,6 +324,8 @@ pub struct Column {
     pub surface: Material,
     /// Thickness of the surface material, m.
     pub surface_depth: f32,
+    /// The water standing in it, if any (FATE-137; render only).
+    pub water: Option<ColumnWater>,
 }
 
 /// The world generator.
@@ -668,9 +671,13 @@ impl Generator {
         let (t, s) = (&p.town, &p.settlement);
         let pos = Vec2::new(x, z);
         let (mut h, hills, mut river) = self.natural(x, z);
+        // How deep the wild river cut here; the blends below fill it in as
+        // they flatten the ground (water, FATE-137).
+        let mut wild_carve = p.rivers.depth_m * river;
         // The town: flat.
         let w_town = 1.0 - smoothstep(t.radius_m, t.radius_m + t.blend_m, pos.length());
         h += (self.town_base - h) * w_town;
+        wild_carve *= 1.0 - w_town;
         // The settlement pad.
         let w_pad = 1.0
             - smoothstep(
@@ -679,12 +686,14 @@ impl Generator {
                 (pos - self.settle).length(),
             );
         h += (self.settle_base - h) * w_pad;
+        wild_carve *= 1.0 - w_pad;
         // The dirt road: cut and fill to a straight grade.
         let (d_road, along) = dist_to_segment(pos, Vec2::ZERO, self.settle);
         let half = s.road_width_m * 0.5;
         let w_road = (1.0 - smoothstep(half, half + s.road_blend_m, d_road)) * (1.0 - w_town);
         let grade = self.town_base + (self.settle_base - self.town_base) * along;
         h += (grade - h) * w_road;
+        wild_carve *= 1.0 - w_road;
         // The placed river across the road, with a shallow ford on the road.
         let across = Vec2::new(-self.road_dir.y, self.road_dir.x);
         let rel = pos - self.ford;
@@ -712,6 +721,7 @@ impl Generator {
         let depth = p.rivers.depth_m + (s.ford_depth_m - p.rivers.depth_m) * on_ford;
         h -= depth * ch;
         river = river.max(ch);
+        let water = Self::water_at(h, wild_carve + depth * ch);
 
         // Surface material.
         let biome = if hills > 0.5 {
@@ -745,7 +755,43 @@ impl Generator {
             river,
             surface,
             surface_depth,
+            water,
         }
+    }
+
+    /// The water of a column with bed `bed`, cut `cut` m by rivers: the
+    /// surface stands `freeboard_m` below the uncut ground, so it is flat
+    /// across a channel and continuous over the ford (`data/water.ron`).
+    fn water_at(bed: f32, cut: f32) -> Option<ColumnWater> {
+        if cut <= 0.0 {
+            return None;
+        }
+        let w = WaterParams::builtin();
+        let level = bed + cut - w.freeboard_m;
+        (level - bed >= w.min_depth_m).then_some(ColumnWater {
+            level,
+            kind: WaterKind::River,
+        })
+    }
+
+    /// The water grid of chunk `c` from its columns, laid out as in
+    /// [`ChunkSource::chunk`]: `n`² columns from sample −1.
+    fn water_grid(c: ChunkCoord, cols: &[Column], n: usize) -> Option<Box<WaterGrid>> {
+        let fb = WaterParams::builtin().freeboard_m;
+        // The uncut ground: smooth across a channel and continuous along it.
+        let ground = |col: &Column| col.water.map_or(col.height, |w| w.level + fb);
+        let h = c.voxel();
+        WaterGrid::build(c, |i, k| {
+            let at = |di: usize, dk: usize| ground(&cols[(k + dk) * n + (i + di)]);
+            let col = &cols[(k + 1) * n + (i + 1)];
+            // Downhill, from the columns either side (the window's apron
+            // holds them at the chunk's edge).
+            let flow = [
+                -(at(2, 1) - at(0, 1)) / (2.0 * h),
+                -(at(1, 2) - at(1, 0)) / (2.0 * h),
+            ];
+            (col.height, col.water, flow)
+        })
     }
 
     /// The material at depth `depth` (m) under a column, at position `p`.
@@ -887,6 +933,7 @@ impl ChunkSource for Generator {
         }
         let y0 = g0.y as f32 * h;
         let band = 2.0 * h;
+        let water = Self::water_grid(c, &cols, N);
         if y0 > hi + band {
             return Chunk::air();
         }
@@ -992,7 +1039,23 @@ impl ChunkSource for Generator {
                 }
             }
         }
+        chunk.water = water;
         chunk
+    }
+
+    fn water(&self, c: ChunkCoord) -> Option<Box<WaterGrid>> {
+        let h = c.voxel();
+        let g0 = sample_index(c, 0, 0, 0);
+        const N: usize = SAMPLES + 2;
+        let mut cols = Vec::with_capacity(N * N);
+        for k in 0..N {
+            for i in 0..N {
+                let x = (g0.x + i as i64 - 1) as f32 * h;
+                let z = (g0.z + k as i64 - 1) as f32 * h;
+                cols.push(self.column(x, z));
+            }
+        }
+        Self::water_grid(c, &cols, N)
     }
 
     fn surface_layers(&self, x: i64, z: i64, lod: u8) -> (i64, i64) {
@@ -1105,6 +1168,82 @@ mod tests {
                 assert_eq!(v.y, c.height);
             }
         }
+    }
+
+    /// FATE-137: the ford holds its shallow water, the river is deep, and
+    /// the surface is level across the channel and continuous over the ford.
+    #[test]
+    fn the_ford_and_the_river_hold_water() {
+        let fb = WaterParams::builtin().freeboard_m;
+        for seed in [1u64, 2, 7, 42] {
+            let g = Generator::new(seed);
+            let s = &g.params().settlement;
+            let f = g.column(g.ford.x, g.ford.y);
+            let w = f.water.expect("water on the ford");
+            assert!(
+                (w.level - f.height - (s.ford_depth_m - fb)).abs() < 0.05,
+                "seed {seed}"
+            );
+            // Down the river, past the ford.
+            let across = Vec2::new(-g.road_dir.y, g.road_dir.x);
+            let at = g.ford + across * (s.ford_width_m + 40.0);
+            let mut wet: Vec<(f32, f32)> = Vec::new();
+            for d in -16..=16 {
+                let p = at + g.road_dir * d as f32;
+                let c = g.column(p.x, p.y);
+                if let Some(w) = c.water {
+                    wet.push((w.level, w.level - c.height));
+                }
+            }
+            assert!(wet.len() >= 8, "seed {seed}: {} wet columns", wet.len());
+            let deepest = wet.iter().map(|w| w.1).fold(0.0f32, f32::max);
+            let full = g.params().rivers.depth_m;
+            assert!(
+                (deepest - (full - fb)).abs() < 0.3,
+                "seed {seed}: {deepest} m deep"
+            );
+            let (lo, hi) = wet
+                .iter()
+                .fold((f32::MAX, f32::MIN), |a, w| (a.0.min(w.0), a.1.max(w.0)));
+            assert!(hi - lo < 0.5, "seed {seed}: level spread {} m", hi - lo);
+            // From the ford into the river, the surface steps by less than
+            // the ground does.
+            let mut last: Option<f32> = None;
+            for d in 0..40 {
+                let p = g.ford + across * d as f32;
+                if let Some(w) = g.column(p.x, p.y).water {
+                    if let Some(l) = last {
+                        assert!((w.level - l).abs() < 0.25, "seed {seed}: step at {d} m");
+                    }
+                    last = Some(w.level);
+                }
+            }
+        }
+    }
+
+    /// FATE-137: no cave opens the bed of a water column, so no water is
+    /// ever seen from inside a cave or tunnel.
+    #[test]
+    fn no_cave_opens_under_water() {
+        let mut checked = 0;
+        for seed in [1u64, 2, 7] {
+            let g = Generator::new(seed);
+            for k in -60..=60 {
+                for i in -60..=60 {
+                    let p = g.ford + Vec2::new(i as f32, k as f32) * 5.0;
+                    let c = g.column(p.x, p.y);
+                    if c.water.is_none() || g.cave_strength(p.x, p.y) <= 0.0 {
+                        continue;
+                    }
+                    checked += 1;
+                    for d in [0.25f32, 0.5, 1.0, 2.0] {
+                        let air = g.cave_air(Vec3::new(p.x, c.height - d, p.y));
+                        assert!(air > 0.0, "seed {seed}: cave {d} m under water at {p}");
+                    }
+                }
+            }
+        }
+        eprintln!("{checked} water columns over cave districts checked");
     }
 
     #[test]

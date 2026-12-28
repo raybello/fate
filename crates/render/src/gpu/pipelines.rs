@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use super::{DEPTH, LDR, SHADOW, TerrainVertex, Vertex};
+use super::{DEPTH, LDR, SHADOW, TerrainVertex, Vertex, WaterVertex};
 use crate::particles::ParticleRaw;
 use crate::{InstanceRaw, RectRaw, TerrainInstanceRaw};
 
@@ -18,6 +18,7 @@ pub(crate) fn sources() -> Vec<(&'static str, String)> {
         ("lit", scene(include_str!("../shaders/lit.wgsl"))),
         ("terrain", scene(include_str!("../shaders/terrain.wgsl"))),
         ("sky", scene(include_str!("../shaders/sky.wgsl"))),
+        ("water", scene(include_str!("../shaders/water.wgsl"))),
         (
             "particles",
             scene(include_str!("../shaders/particles.wgsl")),
@@ -47,6 +48,8 @@ pub(super) struct Layouts {
     pub scene: wgpu::BindGroupLayout,
     pub material: wgpu::BindGroupLayout,
     pub terrain: wgpu::BindGroupLayout,
+    /// The water kinds' wave and colour parameters (FATE-137).
+    pub water: wgpu::BindGroupLayout,
     pub light: wgpu::BindGroupLayout,
     pub fullscreen: wgpu::BindGroupLayout,
     /// Panel dents for the lit vertex shader (FATE-31) and the loading
@@ -133,6 +136,7 @@ impl Layouts {
                     uniform(2, wgpu::ShaderStages::FRAGMENT),
                 ],
             ),
+            water: make("water", &[uniform(0, vf)]),
             light: make("light", &[uniform(0, wgpu::ShaderStages::VERTEX)]),
             dents: make(
                 "dents",
@@ -168,6 +172,8 @@ pub(super) struct Pipelines {
     pub lit_double: wgpu::RenderPipeline,
     pub terrain: wgpu::RenderPipeline,
     pub sky: wgpu::RenderPipeline,
+    /// Water surfaces, alpha blended after the sky (FATE-137).
+    pub water: wgpu::RenderPipeline,
     pub particles_add: wgpu::RenderPipeline,
     pub particles_alpha: wgpu::RenderPipeline,
     pub shadow_lit: wgpu::RenderPipeline,
@@ -192,6 +198,12 @@ const TERRAIN_ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
 ];
 const TERRAIN_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4
+];
+const WATER_ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32, 2 => Float32x2, 3 => Float32
+];
+const WATER_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
 ];
 const PARTICLE_ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
     0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4,
@@ -296,6 +308,7 @@ impl Pipelines {
         let scene_l = pl("scene", &[&l.scene]);
         let lit_l = pl("lit", &[&l.scene, &l.material, &l.dents]);
         let terrain_l = pl("terrain", &[&l.scene, &l.terrain]);
+        let water_l = pl("water", &[&l.scene, &l.water]);
         let light_l = pl("shadow", &[&l.light]);
         let full_l = pl("fullscreen", &[&l.fullscreen]);
         let src = sources();
@@ -317,6 +330,7 @@ impl Pipelines {
             m("shadow"),
         );
         let (bloom_m, tonemap_m, present_m) = (m("bloom"), m("tonemap"), m("present"));
+        let water_m = m("water");
 
         let inst = wgpu::VertexStepMode::Instance;
         let vert = wgpu::VertexStepMode::Vertex;
@@ -330,6 +344,14 @@ impl Pipelines {
                 std::mem::size_of::<TerrainInstanceRaw>(),
                 inst,
                 &TERRAIN_INSTANCE_ATTRS,
+            ),
+        ];
+        let water_buffers = [
+            vb(std::mem::size_of::<WaterVertex>(), vert, &WATER_ATTRS),
+            vb(
+                std::mem::size_of::<TerrainInstanceRaw>(),
+                inst,
+                &WATER_INSTANCE_ATTRS,
             ),
         ];
         let particle_buffers = [vb(
@@ -403,6 +425,22 @@ impl Pipelines {
                 None,
                 (false, wgpu::CompareFunction::LessEqual, no_bias),
             ),
+        );
+        // Seen from above or below, tested against depth but not writing it,
+        // blended over what is behind.
+        let water = build(
+            device,
+            Desc {
+                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                ..scene(
+                    "water",
+                    &water_l,
+                    &water_m,
+                    &water_buffers,
+                    None,
+                    (false, wgpu::CompareFunction::Less, no_bias),
+                )
+            },
         );
         let particles = |label, fs, blend| {
             build(
@@ -501,6 +539,7 @@ impl Pipelines {
             lit_double,
             terrain,
             sky,
+            water,
             particles_add,
             particles_alpha,
             shadow_lit,

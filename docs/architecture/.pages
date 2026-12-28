@@ -16,6 +16,7 @@ nav:
   - "AI: the Hollow": ai.md
   - net: net.md
   - render: render.md
+  - Water: water.md
   - VFX: vfx.md
   - Threading: threading.md
   - ui: ui.md

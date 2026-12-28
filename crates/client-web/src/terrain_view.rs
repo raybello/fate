@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use fate_core::{Mat4, Vec3, WorldPos};
 use fate_render::{Frame, MaterialDesc, MaterialId, MeshData, MeshId, Renderer};
-use fate_world::mesh_queue::MeshQueue;
+use fate_world::mesh_queue::{MeshQueue, MeshResult};
 use fate_world::voxel::I64Vec3;
 use fate_world::worldgen::Generator;
 use fate_world::{
@@ -41,9 +41,15 @@ fn now_ms() -> Option<f64> {
 /// start time in ms where a clock exists, and the frame it was applied.
 type PendingEdit = (Vec<(ChunkCoord, u32)>, Option<f64>, u64);
 
+/// Whether chunks draw their water (FATE-137). Off only for before-and-after
+/// captures and frame-time comparisons (`fate-client-native --no-water`).
+pub static DRAW_WATER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 struct Shown {
     version: u32,
     mesh: MeshId,
+    /// The chunk's water surface, if it keeps one (FATE-137).
+    water: Option<MeshId>,
 }
 
 /// Render meshes for a set of chunks: the meshing queue and the uploaded
@@ -86,22 +92,39 @@ impl ChunkMeshes {
         }
     }
 
-    /// Uploads a finished mesh for chunk `c` and frees the one it replaces.
-    fn upload(&mut self, r: &mut Renderer, c: ChunkCoord, version: u32, mesh: &MeshData) {
+    /// Uploads a finished chunk (its terrain, and its water if any) and
+    /// frees the meshes it replaces.
+    fn upload(&mut self, r: &mut Renderer, res: &MeshResult) {
+        let (c, version) = (res.coord, res.version);
         if self.shown.get(&c).is_some_and(|s| s.version > version) {
             return; // an older job finished late
         }
-        let id = r.upload_terrain_mesh(mesh);
-        // Swap: the new mesh is live; now free the old one.
-        if let Some(old) = self.shown.insert(c, Shown { version, mesh: id }) {
-            r.remove_mesh(old.mesh);
+        let mesh = r.upload_terrain_mesh(&res.mesh);
+        let water = res.water.as_ref().map(|w| r.upload_water_mesh(w));
+        // Swap: the new meshes are live; now free the old ones.
+        if let Some(old) = self.shown.insert(
+            c,
+            Shown {
+                version,
+                mesh,
+                water,
+            },
+        ) {
+            Self::free(r, &old);
+        }
+    }
+
+    fn free(r: &mut Renderer, s: &Shown) {
+        r.remove_mesh(s.mesh);
+        if let Some(w) = s.water {
+            r.remove_mesh(w);
         }
     }
 
     /// Meshes everything queued, blocking; for the first frame.
     fn prime(&mut self, r: &mut Renderer, world: &WorldData, focus: WorldPos) {
         for res in self.queue.finish(world, focus) {
-            self.upload(r, res.coord, res.version, &res.mesh);
+            self.upload(r, &res);
         }
     }
 
@@ -120,7 +143,7 @@ impl ChunkMeshes {
             _ => None,
         }) {
             if let Some(old) = self.shown.remove(&c) {
-                r.remove_mesh(old.mesh);
+                Self::free(r, &old);
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -132,7 +155,7 @@ impl ChunkMeshes {
             let _p = fate_core::prof::span("terrain mesh upload");
             for res in self.queue.poll_dirty() {
                 if self.shown.contains_key(&res.coord) {
-                    self.upload(r, res.coord, res.version, &res.mesh);
+                    self.upload(r, &res);
                 } else {
                     self.ready.push_back(res);
                 }
@@ -154,7 +177,7 @@ impl ChunkMeshes {
                     break;
                 };
                 if world.is_loaded(res.coord) {
-                    self.upload(r, res.coord, res.version, &res.mesh);
+                    self.upload(r, &res);
                 }
             }
         }
@@ -166,7 +189,7 @@ impl ChunkMeshes {
             loop {
                 let started = self.queue.pump(world, focus);
                 for res in self.queue.poll() {
-                    self.upload(r, res.coord, res.version, &res.mesh);
+                    self.upload(r, &res);
                 }
                 if started == 0 || crate::demo::clock_ms() - t0 >= crate::demo::WEB_MESH_BUDGET_MS {
                     break;
@@ -195,6 +218,11 @@ impl ChunkMeshes {
                 [0.0; 4]
             };
             f.draw_terrain_tinted(s.mesh, Mat4::from_translation(o), tint);
+            if let Some(w) = s.water
+                && DRAW_WATER.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                f.draw_water(w, Mat4::from_translation(o));
+            }
         }
     }
 }

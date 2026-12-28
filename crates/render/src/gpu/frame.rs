@@ -251,6 +251,18 @@ impl Renderer {
             &main_frustum,
             &mut tinst,
         );
+        // Water (FATE-137): the main view only; it casts no shadow.
+        let mut water: Vec<(MeshId, u32, bool, TerrainInstanceRaw)> =
+            f.water.iter().map(|(m, r)| (*m, 0, false, *r)).collect();
+        water.sort_by_key(|d| d.0);
+        let mut winst: Vec<TerrainInstanceRaw> = Vec::new();
+        let (main_w, _) = batch(
+            &water,
+            terrain_model,
+            &self.meshes,
+            &main_frustum,
+            &mut winst,
+        );
         let mut shadow_b = Vec::new();
         for c in casc.iter().take(n_casc as usize) {
             let fr = Frustum::from_view_proj(c.view_proj);
@@ -262,6 +274,8 @@ impl Renderer {
             .write(&self.device, &self.queue, bytemuck::cast_slice(&inst));
         self.terrain_instances
             .write(&self.device, &self.queue, bytemuck::cast_slice(&tinst));
+        self.water_instances
+            .write(&self.device, &self.queue, bytemuck::cast_slice(&winst));
         self.rects
             .write(&self.device, &self.queue, bytemuck::cast_slice(&f.rects));
 
@@ -362,6 +376,7 @@ impl Renderer {
                 label: Some("frame"),
             });
         let mut draw_calls = 0u32;
+        let mut water_draws = 0u32;
         let mut shadow_calls = 0u32;
         let mut triangles = 0u64;
 
@@ -491,6 +506,22 @@ impl Renderer {
             pass.set_pipeline(&self.pipes.sky);
             pass.draw(0..3, 0..1);
             draw_calls += 1;
+            // Water over everything opaque and the sky, under particles.
+            if !main_w.is_empty() {
+                pass.set_pipeline(&self.pipes.water);
+                pass.set_bind_group(1, &self.water_bind, &[]);
+                pass.set_vertex_buffer(1, self.water_instances.buf.slice(..));
+                for bt in &main_w {
+                    if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
+                        pass.set_vertex_buffer(0, gm.vertices.slice(..));
+                        pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
+                        pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                        draw_calls += 1;
+                        water_draws += 1;
+                        triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                    }
+                }
+            }
             // Alpha (dust, smoke) first, then additive light on top.
             for (i, pipe) in [
                 (1, &self.pipes.particles_alpha),
@@ -721,6 +752,7 @@ impl Renderer {
             particles: live as u32,
             decals: n_decals as u32,
             vfx_draws: vfx_calls,
+            water_draws,
             gpu_ms: std::mem::take(&mut self.stats.gpu_ms),
             gpu_frame_ms: self.stats.gpu_frame_ms,
         };
