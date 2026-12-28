@@ -809,7 +809,12 @@ impl Renderer {
     }
 
     fn texture_bind(&self, t: &TextureData) -> wgpu::BindGroup {
-        let mips = mip_chain(t);
+        self.texture_bind_mips(t, &mip_chain(t))
+    }
+
+    /// [`Self::texture_bind`] with the mip chain already built (FATE-131:
+    /// on a job, off the frame).
+    fn texture_bind_mips(&self, t: &TextureData, mips: &[Vec<u8>]) -> wgpu::BindGroup {
         let tex = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("material texture"),
             size: wgpu::Extent3d {
@@ -873,6 +878,15 @@ impl Renderer {
     pub fn upload_texture(&mut self, t: &TextureData) -> TextureId {
         let _span = fate_core::prof::span("render upload texture");
         let b = self.texture_bind(t);
+        self.textures.push(b);
+        TextureId(self.textures.len() as u32 - 2)
+    }
+
+    /// [`Self::upload_texture`] with its mip chain ([`crate::textures::mip_chain`])
+    /// built beforehand, for example on a job.
+    pub fn upload_texture_mips(&mut self, t: &TextureData, mips: &[Vec<u8>]) -> TextureId {
+        let _span = fate_core::prof::span("render upload texture");
+        let b = self.texture_bind_mips(t, mips);
         self.textures.push(b);
         TextureId(self.textures.len() as u32 - 2)
     }
@@ -1224,11 +1238,23 @@ impl Renderer {
         &mut self,
         model: &crate::GlbModel,
     ) -> std::collections::BTreeMap<String, Vec<(MeshId, MaterialId)>> {
+        let mips: Vec<Vec<Vec<u8>>> = model.textures.iter().map(mip_chain).collect();
+        self.upload_glb_prepared(model, &mips)
+    }
+
+    /// [`Self::upload_glb`] with each texture's mip chain built beforehand
+    /// (`mips[i]` for `model.textures[i]`), so the frame only copies.
+    pub fn upload_glb_prepared(
+        &mut self,
+        model: &crate::GlbModel,
+        mips: &[Vec<Vec<u8>>],
+    ) -> std::collections::BTreeMap<String, Vec<(MeshId, MaterialId)>> {
         let _span = fate_core::prof::span("render upload glb");
         let tex: Vec<TextureId> = model
             .textures
             .iter()
-            .map(|t| self.upload_texture(t))
+            .zip(mips)
+            .map(|(t, m)| self.upload_texture_mips(t, m))
             .collect();
         let mats: Vec<MaterialId> = model
             .materials

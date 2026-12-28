@@ -153,6 +153,8 @@ fn short(path: &str) -> String {
 pub fn run(out: &Path, only: Option<&str>, preset: &str) -> Result<()> {
     std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
     tracing_subscriber::registry().with(Timing).init();
+    // Models prepare off the frame, as in play.
+    crate::demo::showcase::WAIT_FOR_MODELS.store(false, std::sync::atomic::Ordering::Relaxed);
     MAIN.with(|m| m.set(true));
     let pick: Option<Vec<&str>> = only.map(|s| s.split(',').collect());
     let mut index = vec![];

@@ -96,7 +96,40 @@ pub(crate) fn blend(d: &DrawDesc) -> Option<wgpu::BlendState> {
 
 /// Draw `k` of `e`: its shader modules, pipeline and buffers. Its textures
 /// come from the renderer's cache (see [`Renderer::vfx_texture_view`]).
-fn build_draw(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource, k: usize) -> GpuDraw {
+/// What building an effect's draws needs from the renderer: cheap to clone
+/// and, natively, sendable, so a job can compile the pipelines (FATE-131).
+#[derive(Clone)]
+pub(super) struct VfxBuild {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    vfx_layout: wgpu::BindGroupLayout,
+    material_sampler: wgpu::Sampler,
+    vfx_textures: std::collections::HashMap<MeteorTexture, wgpu::TextureView>,
+    samples: u32,
+    hdr: wgpu::TextureFormat,
+}
+
+impl VfxBuild {
+    fn vfx_texture_view(&self, name: &str) -> Option<&wgpu::TextureView> {
+        MeteorTexture::for_uniform(name).and_then(|k| self.vfx_textures.get(&k))
+    }
+}
+
+impl Renderer {
+    fn vfx_build(&self) -> VfxBuild {
+        VfxBuild {
+            device: self.device.clone(),
+            queue: self.queue.clone(),
+            vfx_layout: self.vfx_layout.clone(),
+            material_sampler: self.material_sampler.clone(),
+            vfx_textures: self.vfx_textures.clone(),
+            samples: self.eff.samples,
+            hdr: self.pipes.formats.hdr,
+        }
+    }
+}
+
+fn build_draw(r: &VfxBuild, e: &PortedEffect, src: &crate::vfx::PortedSource, k: usize) -> GpuDraw {
     let _span = fate_core::prof::span("render vfx pipeline build");
     let device = &r.device;
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -132,7 +165,7 @@ fn build_draw(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource, k:
             entries: &entries,
         })
     };
-    let samples = r.eff.samples;
+    let samples = r.samples;
     let (d, g, (vs, fs)) = (&e.draws[k], &e.geometry[k], src.shaders[k]);
     {
         {
@@ -232,7 +265,7 @@ fn build_draw(r: &Renderer, e: &PortedEffect, src: &crate::vfx::PortedSource, k:
                     entry_point: Some("main"),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: r.pipes.formats.hdr,
+                        format: r.hdr,
                         blend: blend(d),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -400,14 +433,13 @@ pub(super) struct VfxWarm {
     partial: Option<(usize, String, u32, Vec<GpuDraw>)>,
     /// How long the last slice took, ms (to stop before overrunning).
     last_slice_ms: f64,
+    /// Natively, effects whose pipelines are compiling on the job pool
+    /// (FATE-131): index, id, sample count and the job.
+    #[cfg(not(target_arch = "wasm32"))]
+    jobs: Vec<(usize, String, u32, fate_core::JobHandle<Vec<GpuDraw>>)>,
 }
 
 impl Renderer {
-    /// The cached texture behind a library uniform name.
-    fn vfx_texture_view(&self, name: &str) -> Option<&wgpu::TextureView> {
-        MeteorTexture::for_uniform(name).and_then(|k| self.vfx_textures.get(&k))
-    }
-
     /// Hands the renderer a meteor texture's baked PNG
     /// ([`MeteorTexture::asset_path`]); the prewarm decodes it a band at a
     /// time. Without it, a meteor-strike paints its textures when first
@@ -665,6 +697,10 @@ impl Renderer {
                 continue;
             }
             if !draws_too {
+                // Natively a pipeline compiles synchronously, so they compile
+                // on the job pool and are installed when done (FATE-131).
+                #[cfg(not(target_arch = "wasm32"))]
+                self.start_vfx_job(i, e, src);
                 blocked.push(i);
                 continue;
             }
@@ -674,7 +710,7 @@ impl Renderer {
                 _ => Vec::new(),
             };
             let ts = clock();
-            draws.push(build_draw(self, e, src, draws.len()));
+            draws.push(build_draw(&self.vfx_build(), e, src, draws.len()));
             self.vfx_warm.last_slice_ms = clock() - ts;
             if draws.len() == e.draws.len() {
                 self.install_vfx(
@@ -687,6 +723,63 @@ impl Renderer {
                 );
             } else {
                 self.vfx_warm.partial = Some((i, e.id.clone(), samples, draws));
+            }
+        }
+    }
+
+    /// Starts compiling effect `i`'s pipelines on the job pool, once.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn start_vfx_job(
+        &mut self,
+        i: usize,
+        e: &PortedEffect,
+        src: &'static crate::vfx::PortedSource,
+    ) {
+        let samples = self.eff.samples;
+        if self
+            .vfx_warm
+            .jobs
+            .iter()
+            .any(|(ji, id, s, _)| *ji == i && *id == e.id && *s == samples)
+        {
+            return;
+        }
+        let cx = self.vfx_build();
+        let effect = e.clone();
+        let job = fate_core::JobPool::global().spawn(move || {
+            (0..effect.draws.len())
+                .map(|k| build_draw(&cx, &effect, src, k))
+                .collect()
+        });
+        self.vfx_warm.jobs.push((i, e.id.clone(), samples, job));
+    }
+
+    /// Installs the pipeline jobs that finished (all of them, waiting, when
+    /// `wait`); drops jobs for effects that changed meanwhile.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn poll_vfx_jobs(&mut self, m: &VfxManager, wait: bool) {
+        let samples = self.eff.samples;
+        for (i, id, s, job) in std::mem::take(&mut self.vfx_warm.jobs) {
+            let valid = s == samples && m.effects.get(i).is_some_and(|e| e.id == id);
+            let mut job = job;
+            let (done, job) = if wait && valid {
+                (Some(job.join()), None)
+            } else {
+                let d = job.try_take();
+                (d, Some(job))
+            };
+            match done {
+                Some(draws) if valid && m.effects.get(i).is_some_and(|e| self.vfx_stale(i, e)) => {
+                    self.install_vfx(i, GpuEffect { id, samples, draws });
+                }
+                Some(_) => {}
+                None if valid => {
+                    if let Some(job) = job {
+                        self.vfx_warm.jobs.push((i, id, s, job));
+                    }
+                }
+                // Changed effect: let the job finish and drop the result.
+                None => {}
             }
         }
     }
@@ -718,6 +811,8 @@ impl Renderer {
     /// drawn for the first time (or finishing what the prewarm started).
     /// Effects only loaded, not drawn, are left to [`Self::prewarm_vfx`].
     pub fn queue_vfx(&mut self, f: &mut Frame, m: &VfxManager) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_vfx_jobs(m, false);
         let (w, h) = self.size();
         let cmds = m.draws_scaled(&f.camera, w as f32 / h.max(1) as f32, self.eff.vfx_density);
         let mut drawn: Vec<usize> = cmds.iter().map(|c| c.effect).collect();
@@ -734,6 +829,15 @@ impl Renderer {
             for k in self.vfx_missing_textures(e) {
                 self.vfx_texture_now(k);
             }
+            // A pipeline job already running for it: wait for that, which is
+            // shorter than compiling again.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.poll_vfx_jobs(m, true);
+                if !self.vfx_stale(i, e) {
+                    continue;
+                }
+            }
             let samples = self.eff.samples;
             let mut draws = match self.vfx_warm.partial.take() {
                 Some((pi, id, ps, d)) if pi == i && id == e.id && ps == samples => d,
@@ -742,8 +846,9 @@ impl Renderer {
                     Vec::new()
                 }
             };
+            let cx = self.vfx_build();
             for k in draws.len()..e.draws.len() {
-                draws.push(build_draw(self, e, src, k));
+                draws.push(build_draw(&cx, e, src, k));
             }
             self.install_vfx(
                 i,

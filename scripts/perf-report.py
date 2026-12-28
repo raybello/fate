@@ -152,7 +152,7 @@ def timeline_spec(sets, title):
     for label, scenes in sets:
         for s, rows in scenes:
             # About 300 points a scene: the worst frame of each bucket.
-            bucket = max(10, len(rows) // 200)
+            bucket = max(10, len(rows) // (200 if len(sets) == 1 else 120))
             for i in range(0, len(rows), bucket):
                 chunk = rows[i : i + bucket]
                 worst = max(chunk, key=cost)
@@ -343,7 +343,7 @@ def main():
         for f in sorted(fr, key=lambda f: -f[3])[:40]:
             rows.append([f[0], f[1], f[2], f"{f[3]:.1f}", "; ".join(f"{k} {v:.1f}" for k, v in f[5])])
     rows.sort(key=lambda r: -float(r[3]))
-    md.append(table(["Scene", "Frame", "Tick", "Cost ms", "Top three"], rows[:200]) + "\n</details>\n")
+    md.append(table(["Scene", "Frame", "Tick", "Cost ms", "Top three"], rows[:60]) + "\n</details>\n")
     adapter = idx[0].get("adapter", "?") if idx else "?"
     note = f"Captured with `fate-client-native --features perf --perf-capture` at 1920 × 1080, preset {idx[0].get('preset', '?') if idx else '?'}, on {adapter} ({idx[0].get('backend', '?') if idx else '?'}), {idx[0].get('threads', '?') if idx else '?'} job threads.\n\n"
     with open(a.out, "w") as f:

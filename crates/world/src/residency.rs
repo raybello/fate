@@ -81,6 +81,10 @@ pub struct Residency {
     generation: u64,
     /// Focus of the last wanted-set computation and whether loads were left.
     last: Option<(WorldPos, bool)>,
+    /// Each column's surface layers, from the generator (FATE-131): the
+    /// wanted set asks for thousands every 4 m of travel, which cost up to
+    /// 46 ms a refresh. Only columns the last refresh wanted are kept.
+    layers: BTreeMap<(i64, i64, u8), (i64, i64)>,
 }
 
 /// Horizontal distance from `focus` (metres, relative to the column origin
@@ -102,6 +106,31 @@ impl Residency {
 
     /// The wanted chunks around `focus`, nearest first.
     pub fn wanted_set(&self, world: &WorldData, focus: WorldPos) -> Vec<ChunkCoord> {
+        self.wanted_columns(focus, |x, z, lod| world.source().surface_layers(x, z, lod))
+    }
+
+    /// [`Self::wanted_set`] with the column layers cached across updates.
+    /// The layers come from the generator alone, so the result is the same.
+    fn wanted_set_cached(&mut self, world: &WorldData, focus: WorldPos) -> Vec<ChunkCoord> {
+        let mut cache = std::mem::take(&mut self.layers);
+        let mut kept = BTreeMap::new();
+        let out = self.wanted_columns(focus, |x, z, lod| {
+            let v = cache
+                .remove(&(x, z, lod))
+                .unwrap_or_else(|| world.source().surface_layers(x, z, lod));
+            kept.insert((x, z, lod), v);
+            v
+        });
+        self.layers = kept;
+        out
+    }
+
+    /// The wanted set, with `layers(x, z, lod)` giving a column's layers.
+    fn wanted_columns(
+        &self,
+        focus: WorldPos,
+        mut layers: impl FnMut(i64, i64, u8) -> (i64, i64),
+    ) -> Vec<ChunkCoord> {
         // Work relative to the focus chunk, so distances stay small floats.
         let base = focus.chunk;
         let fx = focus.local.x;
@@ -146,7 +175,7 @@ impl Residency {
         });
         let mut out = Vec::new();
         for (_, x, z, lod) in cols {
-            let (lo, hi) = world.source().surface_layers(x, z, lod);
+            let (lo, hi) = layers(x, z, lod);
             for y in lo..=hi {
                 out.push(ChunkCoord::at_lod(x, y, z, lod));
             }
@@ -211,7 +240,8 @@ impl Residency {
         }
         let at = if refresh {
             self.generation += 1;
-            self.wanted = self.wanted_set(world, focus);
+            let _p = fate_core::prof::span("residency wanted");
+            self.wanted = self.wanted_set_cached(world, focus);
             for c in &self.wanted {
                 self.last_wanted.insert(*c, self.generation);
             }
@@ -234,6 +264,43 @@ impl Residency {
                 c.size(),
             ) <= sync_m
         };
+        // Without a time budget (native), every chunk this update loads is
+        // known up front: the synchronous ring, then the nearest
+        // `loads_per_update` others. They are built in parallel, the
+        // calling thread helping (FATE-131), and inserted in the same order
+        // as one by one, so the loaded set and its events do not change.
+        if self.config.far_budget.is_none() {
+            let mut picks: Vec<ChunkCoord> = self
+                .wanted
+                .iter()
+                .filter(|c| near(c) && !world.is_loaded(**c))
+                .copied()
+                .collect();
+            let mut far_left = if far { self.config.loads_per_update } else { 0 };
+            for c in &self.wanted {
+                if near(c) || world.is_loaded(*c) {
+                    continue;
+                }
+                if far_left == 0 {
+                    stats.pending += 1;
+                    continue;
+                }
+                far_left -= 1;
+                picks.push(*c);
+            }
+            let built = {
+                let _p = fate_core::prof::span("residency build");
+                let w: &WorldData = world;
+                fate_core::JobPool::global().scope_map(picks.len(), |i| w.build(picks[i]))
+            };
+            let p = fate_core::prof::span("residency insert");
+            for (c, chunk) in picks.iter().zip(built) {
+                world.insert(*c, chunk);
+            }
+            drop(p);
+            stats.loaded += picks.len();
+            return self.finish(world, at, stats);
+        }
         // The synchronous ring first, whatever the budget.
         for c in &self.wanted {
             if near(c) && !world.is_loaded(*c) {
@@ -260,7 +327,19 @@ impl Residency {
             stats.loaded += 1;
             far_loads += 1;
         }
+        self.finish(world, at, stats)
+    }
+
+    /// Records where the update was and whether loads were left, and evicts
+    /// past the cap.
+    fn finish(
+        &mut self,
+        world: &mut WorldData,
+        at: WorldPos,
+        mut stats: ResidencyStats,
+    ) -> ResidencyStats {
         self.last = Some((at, stats.pending > 0));
+        let _p = fate_core::prof::span("residency evict");
         if world.loaded() > self.config.cap {
             let wanted: BTreeSet<ChunkCoord> = self.wanted.iter().copied().collect();
             let mut old: Vec<(u64, ChunkCoord)> = world

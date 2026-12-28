@@ -1114,6 +1114,9 @@ fn main() -> Result<()> {
                 .unwrap_or_else(|_| "warn,fate_render=info".into()),
         )
         .init();
+    // Interactive play: vehicle and prop models prepare on the job pool and
+    // show when ready, instead of stalling the frame (FATE-131).
+    demo::showcase::WAIT_FOR_MODELS.store(false, std::sync::atomic::Ordering::Relaxed);
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Poll);
     let mut client = Client {

@@ -43,24 +43,113 @@ const PICKUP_GLB: &str = "assets/vehicles/pickup/pickup.glb";
 /// One glb, uploaded, as the draws of each primitive.
 pub struct UploadedModel {
     /// Parsed model (CPU meshes, for part groups).
-    pub model: GlbModel,
+    pub model: std::sync::Arc<GlbModel>,
     /// Per node: one (mesh, material) per primitive.
     pub draws: std::collections::BTreeMap<String, Vec<(MeshId, MaterialId)>>,
 }
 
+/// A glb parsed and its textures' mip chains built, ready to upload.
+struct Prepared {
+    model: std::sync::Arc<GlbModel>,
+    mips: Vec<Vec<Vec<u8>>>,
+}
+
+/// Where a glb's preparation stands.
+enum Prep {
+    Running(fate_core::JobHandle<Option<Prepared>>),
+    Done(Option<std::sync::Arc<Prepared>>),
+}
+
+thread_local! {
+    /// Prepared glbs by path (FATE-131): parsing a glb, decoding its
+    /// textures and building their mip chains took up to 300 ms in the
+    /// frame that first drew it. Natively that now runs on the job pool,
+    /// once per path, and the model shows (primer grey until then) when it
+    /// is ready; the single-threaded web build runs the job inline.
+    static PREPARED: std::cell::RefCell<std::collections::BTreeMap<String, Prep>> =
+        Default::default();
+}
+
+/// Whether [`prepared`] waits for a glb's job (the default: headless
+/// captures render the same frames as before) or returns `None` until it is
+/// done (the interactive native client and the frame profiler, so the
+/// frame never waits on it).
+pub static WAIT_FOR_MODELS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+/// The prepared glb at `path`: starts preparing it on first call; `None`
+/// until it is ready, or for good if it failed.
+fn prepared(path: &str) -> Option<std::sync::Arc<Prepared>> {
+    PREPARED.with(|cell| {
+        let mut map = cell.borrow_mut();
+        if !map.contains_key(path) {
+            let super::assets::Fetch::Ready(bytes) = super::assets::file(path) else {
+                return None;
+            };
+            let bytes = bytes.to_vec();
+            let name = path.to_string();
+            let job = fate_core::JobPool::global().spawn(move || {
+                let _p = fate_core::prof::span("render glb prepare");
+                let model = GlbModel::parse(&bytes)
+                    .map_err(|e| eprintln!("{name}: {e}"))
+                    .ok()?;
+                let mips = model
+                    .textures
+                    .iter()
+                    .map(fate_render::textures::mip_chain)
+                    .collect();
+                Some(Prepared {
+                    model: std::sync::Arc::new(model),
+                    mips,
+                })
+            });
+            map.insert(path.to_string(), Prep::Running(job));
+        }
+        let entry = map.get_mut(path).expect("inserted");
+        if matches!(entry, Prep::Running(_)) {
+            let wait = WAIT_FOR_MODELS.load(std::sync::atomic::Ordering::Relaxed);
+            let Prep::Running(job) = std::mem::replace(entry, Prep::Done(None)) else {
+                unreachable!()
+            };
+            let mut job = job;
+            if wait {
+                *entry = Prep::Done(job.join().map(std::sync::Arc::new));
+            } else if let Some(d) = job.try_take() {
+                *entry = Prep::Done(d.map(std::sync::Arc::new));
+            } else {
+                *entry = Prep::Running(job);
+                return None;
+            }
+        }
+        match entry {
+            Prep::Done(p) => p.clone(),
+            Prep::Running(_) => None,
+        }
+    })
+}
+
+/// How many glbs are still being prepared.
+pub fn preparing() -> usize {
+    PREPARED.with(|cell| {
+        cell.borrow()
+            .values()
+            .filter(|p| matches!(p, Prep::Running(_)))
+            .count()
+    })
+}
+
 impl UploadedModel {
     /// Parses and uploads the glb at repo path `path` (FATE-119: loaded
-    /// by [`super::assets`]). `None` while it is still on its way (web) or
-    /// when it failed; callers try again on a later frame.
+    /// by [`super::assets`]). `None` while it is still on its way (web),
+    /// being prepared on a job (native), or when it failed; callers try
+    /// again on a later frame.
     pub fn load(r: &mut Renderer, path: &str) -> Option<Self> {
-        let super::assets::Fetch::Ready(bytes) = super::assets::file(path) else {
-            return None;
-        };
-        let model = GlbModel::parse(&bytes)
-            .map_err(|e| eprintln!("{path}: {e}"))
-            .ok()?;
-        let draws = r.upload_glb(&model);
-        Some(Self { model, draws })
+        let p = prepared(path)?;
+        let draws = r.upload_glb_prepared(&p.model, &p.mips);
+        Some(Self {
+            model: p.model.clone(),
+            draws,
+        })
     }
 
     /// Registers every node as one part group, each at its model pose.

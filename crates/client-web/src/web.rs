@@ -81,7 +81,15 @@ const SAVES_OFF: &str =
 #[wasm_bindgen]
 pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     console_error_panic_hook::set_once();
-    let _ = tracing_wasm::try_set_as_global_default();
+    // Logs go to the console at INFO and up, and not into the page's
+    // performance timeline: tracing-wasm's default (TRACE, every event a
+    // `performance.measure`) kept an entry per log line for the session
+    // (FATE-131). A profiling build (`--features perf`) keeps the timings,
+    // which `scripts/perf-web.mjs` reads.
+    let mut cfg = tracing_wasm::WASMLayerConfigBuilder::new();
+    cfg.set_max_level(tracing::Level::INFO)
+        .set_report_logs_in_timings(cfg!(feature = "perf"));
+    tracing_wasm::set_as_global_default_with_config(cfg.build());
     let window = web_sys::window().ok_or("no window")?;
     // Start-up phases, ms since navigation, for load-time reports (FATE-119).
     let now = || {
@@ -425,7 +433,9 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     // When each frame ran and what it cost, the first 1,800 frames, for
     // load-time reports.
     log_frame_ms(win, since_nav, spent);
-    if !canvas.has_attribute("data-models-ms") && crate::demo::assets::pending_models() == 0 {
+    if !canvas.has_attribute("data-models-ms")
+        && crate::demo::assets::pending_models() + crate::demo::showcase::preparing() == 0
+    {
         let _ = canvas.set_attribute("data-models-ms", &format!("{since_nav:.0}"));
     }
     if let Some(g) = s.renderer.stats().gpu_total_ms() {
