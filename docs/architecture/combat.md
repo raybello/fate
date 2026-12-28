@@ -90,7 +90,30 @@ A weapon part's mesh is a node of its own glb
 The assembly places it with its attach point on the mount's anchor and reads
 its hulls and mesh in the node's frame of that glb
 (`AssembledPart::visual_frame`). The web client draws every mesh node of
-that glb at the part. `content::WEAPON_MODELS` embeds the geometry-only copy
+that glb at the part.
+
+The clients tell such a part by its visual frame: a node of the vehicle's
+own model is drawn against the part's pose (`visual_frame == pose_vs`), a
+weapon against the node's frame in its glb. FATE-107's wheel alignment
+turns an aligned wheel's pose after the part is placed, so the assembly
+turns its visual frame with it. Before that fix (FATE-37, from PR 90 on) an
+aligned wheel looked like a part with its own glb. Each of the four wheels
+then drew the whole pickup model at its pose, and Mission 1 opened on five
+pickups in a pile. `tests/visual_frames.rs` checks the rule for every
+vehicle and the loaded cargo pickup, and `tests/m1_spawn.rs` checks Mission 1 after spawn, after five
+reloads and from an older save.
+
+| Reported (hosted, main 12b29a3) | Native before the fix (tick 1400) | Native after |
+| --- | --- | --- |
+| ![Five pickups in a pile](../assets/img/fate-37-stacked/hosted-report.jpg) | ![The same pile natively](../assets/img/fate-37-stacked/before.jpg) | ![One pickup](../assets/img/fate-37-stacked/after.jpg) |
+
+The same wheels drew the second truck on the loaded cargo pickup
+(`test.cargo.brake`, tick 300); `tests/visual_frames.rs` checks that scene
+too:
+
+| `test.cargo.brake`, before | After |
+| --- | --- |
+| ![A second truck on the first](../assets/img/fate-37-stacked/cargo-before.jpg) | ![One truck with its crates](../assets/img/fate-37-stacked/cargo-after.jpg) | `content::WEAPON_MODELS` embeds the geometry-only copy
 for the sim (`build.rs` strips it like the vehicles'), and
 `scripts/copy-streamed-assets.sh` ships the full glb for the clients to
 stream.

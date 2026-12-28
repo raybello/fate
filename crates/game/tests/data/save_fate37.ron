@@ -1,0 +1,25 @@
+// A Mission 1 save as the FATE-37 build wrote it (2026-12-26, before the
+// garage, settlements and the player's world were saved): the regression
+// tests load it into today's build.
+(
+    version: 1,
+    inventory: (
+        materials: {"mat.steel_scrap": 1200},
+        items: [],
+        next_instance: 0,
+    ),
+    unlocks: [],
+    missions: {
+        "m1_first_host": (
+            checkpoint_beat: 1,
+            checkpoint_area: "spawn",
+            loadout: [
+                ("ANCHOR_wheel_fl", "tire.street"),
+                ("ANCHOR_wheel_fr", "tire.street"),
+                ("ANCHOR_wheel_rl", "tire.street"),
+                ("ANCHOR_wheel_rr", "tire.street"),
+            ],
+            complete: false,
+        ),
+    },
+)
