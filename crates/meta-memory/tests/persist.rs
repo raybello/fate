@@ -141,3 +141,64 @@ fn progress_survives_a_restart_and_compaction() {
         const { assert!(COMPACT_EVERY > 3) };
     });
 }
+
+/// FATE-136: signing in (which the journal replay does for every entry)
+/// does not move the ids new rows get, so a replay after a restart gives
+/// every row the id it had.
+#[test]
+fn a_replay_gives_rows_the_ids_they_had() {
+    use fate_meta::wire::{Call, Reply};
+    use fate_meta_memory::persist::{MemoryStorage, SoloStorage, SoloStore};
+    #[derive(Clone, Default)]
+    struct Shared(std::rc::Rc<std::cell::RefCell<MemoryStorage>>);
+    impl SoloStorage for Shared {
+        fn load(&mut self) -> Result<fate_meta_memory::persist::Saved, fate_meta::MetaError> {
+            self.0.borrow_mut().load()
+        }
+        fn append(&mut self, e: &[u8]) -> Result<(), fate_meta::MetaError> {
+            self.0.borrow_mut().append(e)
+        }
+        fn compact(&mut self, s: &[u8]) -> Result<(), fate_meta::MetaError> {
+            self.0.borrow_mut().compact(s)
+        }
+    }
+    let storage = Shared::default();
+    let clock = Arc::new(ManualClock::new(1_798_416_000_000));
+    let garage = |s: &mut SoloStore| match pollster::block_on(s.call(Call::Garage)).unwrap() {
+        Reply::Garage(g) => g,
+        _ => panic!(),
+    };
+    let mut a = pollster::block_on(SoloStore::open(
+        cfg(clock.clone()),
+        Box::new(storage.clone()),
+        "p",
+        "p",
+    ))
+    .unwrap();
+    let car = garage(&mut a).into_iter().find(|v| !v.loaner).unwrap();
+    // Journalled calls: renames (they sign in again on replay).
+    for k in 0..5u128 {
+        pollster::block_on(a.call(Call::RenameVehicle {
+            req: 100 + k,
+            vehicle: car.id,
+            name: format!("Car {k}"),
+        }))
+        .unwrap();
+    }
+    let before = a.store().snapshot();
+    drop(a);
+    for _ in 0..3 {
+        let b = pollster::block_on(SoloStore::open(
+            cfg(clock.clone()),
+            Box::new(storage.clone()),
+            "p",
+            "p",
+        ))
+        .unwrap();
+        assert_eq!(
+            b.store().snapshot(),
+            before,
+            "a reopened store is the same store"
+        );
+    }
+}

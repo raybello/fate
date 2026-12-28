@@ -344,9 +344,15 @@ impl Content {
             catalog.lineages.insert(LineageId::of(&l.id), l.selectable);
         }
         catalog.check(rules)?;
+        let loot = LootLibrary::load(data, rules)?;
+        catalog.sources = loot
+            .tables
+            .iter()
+            .map(|(id, t)| (*id, t.file.source.clone()))
+            .collect();
         Ok(Self {
             catalog,
-            loot: LootLibrary::load(data, rules)?,
+            loot,
             recipes,
         })
     }

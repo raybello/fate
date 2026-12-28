@@ -515,6 +515,24 @@ impl StoreGarage<'_> {
         Ok(condition)
     }
 
+    /// Dismantles item `item` (not fitted) in the store (FATE-136): its
+    /// materials come back and its pattern progresses, as the store's
+    /// `dismantle` rules say. Refreshes, and returns the store's receipt.
+    /// No screen calls it yet; a dismantle UI goes through it.
+    pub fn dismantle(&mut self, item: u64) -> Result<fate_meta::DismantleReceipt, GarageError> {
+        let req = self.store.next_req();
+        let r = match self
+            .store
+            .call(Call::Dismantle { req, item })
+            .map_err(store_err)?
+        {
+            Reply::Dismantle(r) => r,
+            _ => return Err(GarageError::Store("dismantle: unexpected reply".into())),
+        };
+        self.refresh()?;
+        Ok(r)
+    }
+
     fn call(&mut self, call: Call) -> Result<Reply, GarageError> {
         self.store.call(call).map_err(store_err)
     }
