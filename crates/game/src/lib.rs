@@ -6,6 +6,7 @@
 //! clients. See `docs/architecture/game.md`.
 
 pub mod abilities;
+pub mod ability_systems;
 pub mod ai;
 pub mod cargo;
 pub mod channel;

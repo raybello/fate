@@ -434,6 +434,16 @@ impl GameUi {
         if a.pressed.contains(&Action::WeaponNext) {
             f.buttons |= fate_game::weapons::BUTTON_WEAPON_NEXT;
         }
+        // The alien's abilities (FATE-51): the sim casts on the press.
+        if held(Action::AbilityPulse) {
+            f.buttons |= fate_game::ability_systems::BUTTON_PULSE;
+        }
+        if held(Action::AbilitySurge) {
+            f.buttons |= fate_game::ability_systems::BUTTON_SURGE;
+        }
+        if held(Action::Super) {
+            f.buttons |= fate_game::ability_systems::BUTTON_SUPER;
+        }
         Some(f)
     }
 
