@@ -645,6 +645,16 @@ pub fn render_terrain_edits(t: &fate_world::tuning::EditTuning) -> GeneratedFile
             "m",
         ),
         (
+            "Urgent swaps per tick (0: off; FATE-133)",
+            c.urgent_per_tick.to_string(),
+            "count",
+        ),
+        (
+            "Urgent: stale chunks within this of a wheel",
+            format!("{}", c.urgent_reach_m),
+            "m",
+        ),
+        (
             "Shovel radius (sphere Remove)",
             format!("{}", b.shovel_radius_m),
             "m",

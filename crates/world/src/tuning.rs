@@ -20,6 +20,20 @@ pub struct ColliderBudget {
     pub free_margin_m: f32,
     /// A chunk this close to a wheel is rebuilt first, m.
     pub wheel_reach_m: f32,
+    /// Urgent swaps per tick (FATE-133): stale chunks within
+    /// `urgent_reach_m` of a wheel are meshed and swapped in the same tick,
+    /// before the physics step, nearest the wheel first, so a wheel never
+    /// meets the surface from before an edit. 0 turns it off (the default
+    /// until the goldens it changes are approved).
+    #[serde(default)]
+    pub urgent_per_tick: u32,
+    /// How close to a wheel a stale chunk must be to be urgent, m.
+    #[serde(default = "default_urgent_reach")]
+    pub urgent_reach_m: f32,
+}
+
+fn default_urgent_reach() -> f32 {
+    3.0
 }
 
 /// Brush sizes.

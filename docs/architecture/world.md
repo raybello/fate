@@ -336,6 +336,57 @@ where \(V\) is the removed volume (`WorldData::removed_volumes`), \(n_{\max}\) i
 
 `crates/tools/tests/dig_replay.rs` records a run, writes and reads the replay, and plays it back with the scenario's own digging off: every hash matches. The golden `tests/golden/test_dig_drive` does the same in CI.
 
+### Urgent swaps (FATE-133)
+
+With the normal budget, a chunk an edit changes is picked one tick and swapped the next. A wheel standing on it meets the old surface for a tick or two: it rides over a hole that is already drawn, or sinks into a pile that is already gone. Urgent swaps close that gap.
+
+In `ColliderManager::update`, before the normal work, the stale chunks within `urgent_reach_m` of a wheel are sorted by distance to the nearest wheel. Up to `urgent_per_tick` of them get an **interim collider** at once, before this tick's physics step. The interim collider is a 33 × 33 heightfield of the surface under the wheels. Each column takes the first crossing from solid to air at or below 1 m above the highest nearby wheel, interpolated between samples, so a wheel in a tunnel gets the tunnel floor, not the hill above. Building it is a scan of the samples, with no triangle tree. The chunk stays on the normal queue, and its exact surface-nets mesh replaces the heightfield within the normal budget, on the next tick when it is near a wheel.
+
+Interim swaps are logged as ordinary `SwapRecord`s with the version's top bit set (`colliders::INTERIM`, which no chunk version reaches). The record keeps its layout, and a `Follow` replay rebuilds the same heightfield on the same tick. The rule only counts chunks and never looks at the clock, so every machine swaps the same chunks.
+
+```mermaid
+sequenceDiagram
+  participant E as edit (tick t)
+  participant C as ColliderManager::update (tick t)
+  participant P as physics step (tick t)
+  participant N as update (tick t+1)
+  E->>C: chunks under the wheels go stale
+  Note over C: urgent: ≤ 4 nearest the wheels get<br/>an interim heightfield now
+  Note over C: exact meshes picked now<br/>(built on the job pool)
+  C->>P: wheels on the new surface
+  P->>N: exact meshes replace the heightfields
+```
+
+**Cost.** The first version meshed the urgent chunks exactly in the edit's tick, and cost up to 6.4 ms. The interim heightfield costs about 0.1 ms over a tick without urgent swaps:
+
+```mermaid
+xychart-beta
+    title "Worst collider tick next to a crater, ms (1 to 8 m craters beside a pickup)"
+    x-axis ["mid-chunk", "chunk corner", "corner + layer boundary"]
+    y-axis "ms" 0 --> 7
+    bar [1.74, 2.71, 6.44]
+    bar [0.79, 0.84, 0.94]
+    line [0.68, 0.76, 0.84]
+```
+
+*First bar: exact meshes in the urgent tick (before). Second bar: interim heightfields (after). Line: urgent swaps off.*
+
+| Placement | Urgent swaps | Exact meshes in the urgent tick (before) | Interim heightfields (after) | Off | Wheels on the new surface | Exact mesh |
+| --- | --- | --- | --- | --- | --- | --- |
+| mid-chunk | 1 | 1.61 to 1.74 ms | 0.68 to 0.79 ms | 0.65 to 0.68 ms | tick 1 | tick 2 |
+| chunk corner | 4 | 2.48 to 2.71 ms | 0.77 to 0.84 ms | 0.70 to 0.76 ms | tick 1 | tick 3 |
+| corner and layer boundary | 4 | 2.34 to 6.44 ms | 0.87 to 0.94 ms | 0.81 to 0.84 ms | tick 1 | tick 3 |
+
+*`examples/urgent_colliders.rs`, release, M1 Pro. "After" and "off" are medians of three runs on a loaded machine. Tick 1 is the edit's own tick. With urgent swaps off, the wheels stand on the old surface until tick 2 or 3.*
+
+A wheel only reaches the chunks within 3 m of it, and chunks above the ground hold no surface, so even an 8 m crater beside a pickup on a chunk corner needs only 4 urgent swaps: the cap was never exceeded. If it were, the chunks past the cap would wait for the normal rebuild, and a wheel over one would meet the surface from before the edit until then. `TickStats::urgent_over` counts them. A dig under the wheels every tick for 120 ticks costs 0.11 ms on average (p99 0.34 ms), and no wheel is ever on stale geometry; with urgent swaps off, wheels are on stale geometry in 20 of the 120 ticks.
+
+Urgent swaps are off (`urgent_per_tick: 0`) until the owner approves the goldens they change: `test_dig_drive` digs right in front of the wheels.
+
+??? warning "Differences from Plane (FATE-133)"
+    - **For one tick, the surface under the wheels is a heightfield, not the exact mesh.** It matches the mesh to within a voxel (both follow the same samples), but it has no roofs: a tunnel's ceiling is missing for that tick. Plane asked that the colliders come from the same mesh as the render. The exact mesh follows on the next tick near a wheel, and a mesh built in the urgent tick cost up to 6.4 ms.
+    - **Only wheels make a chunk urgent**, not the whole vehicle body. Wheels are what meet the surface; a body corner over a fresh crater gets its exact mesh within the normal budget.
+
 ### Edits in replays
 
 Edits from outside the simulation (scripts, players) are logged with their tick and written to the replay as `TerrainEvent::Edit`. Collider swaps are written as `TerrainEvent::ColliderSwap`. Playback feeds the edits back in on their ticks and, if swaps were recorded, switches the colliders to `Follow`. Edits made by the simulation itself (clumps re-voxelising) are not recorded; playback makes them again. See [Replay format, version 2](../specs/replay-format.md).

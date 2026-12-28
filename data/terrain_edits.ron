@@ -18,6 +18,14 @@
         // A chunk within this distance of a wheel is "under a wheel" and
         // rebuilt first, m.
         wheel_reach_m: 1.5,
+        // Urgent swaps per tick (FATE-133): stale chunks within urgent_reach_m
+        // of a wheel are meshed and swapped in the edit's own tick, before the
+        // physics step, nearest the wheel first. 0 is off: turning it on
+        // changes the goldens that dig in front of wheels (test_dig_drive),
+        // which needs the owner's approval first.
+        urgent_per_tick: 0,
+        // How close to a wheel a stale chunk must be to be urgent, m.
+        urgent_reach_m: 3.0,
     ),
     brushes: (
         // Debug shovel: a sphere Remove.

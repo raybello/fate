@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::mesher::{MeshInput, MeshOptions, input_version, surface_nets};
 use crate::tuning::{ColliderBudget, EditTuning};
-use crate::voxel::ChunkCoord;
+use crate::voxel::{ChunkCoord, SAMPLES, VOXEL, index};
 use crate::world_data::WorldData;
 
 /// A body colliders are kept around, in simulation space.
@@ -95,6 +95,16 @@ pub struct TickStats {
     pub wait_ms: f32,
     /// Triangles in the colliders built this tick.
     pub triangles: u32,
+    /// Urgent swaps this tick (FATE-133): stale chunks next to a wheel,
+    /// meshed and swapped before this tick's physics step.
+    pub urgent: u32,
+    /// Interim colliders live after this tick (FATE-133): each is replaced
+    /// by its exact mesh within the normal budget.
+    pub interim: u32,
+    /// Stale chunks next to a wheel beyond the urgent cap this tick: until
+    /// their normal rebuild, a wheel over one meets its surface from before
+    /// the edit.
+    pub urgent_over: u32,
 }
 
 struct Live {
@@ -110,6 +120,73 @@ struct Built {
     version: u32,
     triangles: u32,
     collider: Option<PreparedCollider>,
+    /// Body position relative to the chunk's minimum corner.
+    offset: Vec3,
+}
+
+/// The bit of a [`SwapRecord::version`] that marks an interim collider
+/// (FATE-133): a heightfield of the surface under the wheels, swapped in for
+/// the edit's own tick and replaced by the exact mesh on the next. Chunk
+/// versions never reach it, so records keep their layout.
+pub const INTERIM: u32 = 1 << 31;
+
+/// An interim collider for chunk `c` at `version` (FATE-133): a 33 × 33
+/// heightfield of the surface under the wheels. Each column takes the
+/// first crossing from solid to air at or below `ref_y` (metres above the
+/// chunk's floor), interpolated between samples, so a wheel in a tunnel
+/// gets the tunnel floor, not the hill above it. It costs a scan of the
+/// samples and no triangle tree, a small fraction of the exact mesh.
+fn interim(world: &WorldData, c: ChunkCoord, version: u32, ref_y: f32) -> Built {
+    let empty = Built {
+        coord: c,
+        version: version | INTERIM,
+        triangles: 0,
+        collider: None,
+        offset: Vec3::ZERO,
+    };
+    let Some(ch) = world.chunk(c) else {
+        return empty;
+    };
+    let n = SAMPLES;
+    let top = ((ref_y / VOXEL).floor().max(0.0) as usize).min(n - 1);
+    let d = |x: usize, y: usize, z: usize| ch.distance(index(x, y, z), VOXEL);
+    let mut heights = Vec::with_capacity(n * n);
+    let mut any = false;
+    for z in 0..n {
+        for x in 0..n {
+            let mut h = if d(x, top, z) < 0.0 {
+                top as f32 * VOXEL
+            } else {
+                0.0
+            };
+            for k in (0..top).rev() {
+                let (d0, d1) = (d(x, k, z), d(x, k + 1, z));
+                if d0 < 0.0 && d1 >= 0.0 {
+                    h = (k as f32 + d0 / (d0 - d1)) * VOXEL;
+                    any = true;
+                    break;
+                }
+            }
+            heights.push(h);
+        }
+    }
+    if !any {
+        return empty;
+    }
+    let mut desc = ColliderDesc::new(Shape::HeightField {
+        rows: n as u32,
+        cols: n as u32,
+        heights,
+        scale: Vec3::new(CHUNK_SIZE, 1.0, CHUNK_SIZE),
+    });
+    desc.friction = 1.0;
+    Built {
+        coord: c,
+        version: version | INTERIM,
+        triangles: 0,
+        collider: Some(PreparedCollider::new(desc)),
+        offset: Vec3::new(CHUNK_SIZE * 0.5, 0.0, CHUNK_SIZE * 0.5),
+    }
 }
 
 fn build(input: MeshInput) -> Built {
@@ -128,6 +205,7 @@ fn build(input: MeshInput) -> Built {
         version: input.version,
         triangles,
         collider,
+        offset: Vec3::ZERO,
     }
 }
 
@@ -283,7 +361,7 @@ impl ColliderManager {
     fn swap(&mut self, b: Built, origin: IVec3, physics: &mut dyn PhysicsWorld) -> u32 {
         let tris = b.triangles;
         let body = b.collider.map(|collider| {
-            let pos = (b.coord.xyz() - origin.as_i64vec3()).as_vec3() * CHUNK_SIZE;
+            let pos = (b.coord.xyz() - origin.as_i64vec3()).as_vec3() * CHUNK_SIZE + b.offset;
             let h = physics.add_body(&BodyDesc {
                 kind: BodyKind::Fixed,
                 pos,
@@ -391,7 +469,53 @@ impl ColliderManager {
             v
         };
 
-        let mut swapped = Vec::new();
+        // The height an interim collider scans down from: just above the
+        // highest wheel near chunk `c`, relative to the chunk's floor.
+        let ref_y = |c: ChunkCoord| {
+            let floor = (c.y - i64::from(origin.y)) as f32 * CHUNK_SIZE;
+            focus
+                .iter()
+                .filter(|f| f.wheel && chunk_distance(c, origin, f.pos) <= b.urgent_reach_m)
+                .map(|f| f.pos.y - floor + 1.0)
+                .fold(f32::MIN, f32::max)
+                .max(0.0)
+        };
+        let mut swapped: Vec<(ChunkCoord, u32)> = Vec::new();
+        // Urgent swaps (FATE-133): stale chunks next to a wheel, nearest the
+        // wheel first, meshed and swapped now. Count-based, so deterministic,
+        // and logged like every swap, so a Follow replay repeats them.
+        if b.urgent_per_tick > 0 && !matches!(self.mode, SwapMode::Follow(_)) {
+            let wheel_dist = |c: ChunkCoord| {
+                focus
+                    .iter()
+                    .filter(|f| f.wheel)
+                    .map(|f| chunk_distance(c, origin, f.pos))
+                    .fold(f32::MAX, f32::min)
+            };
+            let mut urgent: Vec<(f32, ChunkCoord)> = stale_list(&self.live)
+                .into_iter()
+                // An interim collider at the current version waits for its
+                // exact mesh from the normal path.
+                .filter(|(_, _, c)| {
+                    self.live.get(c).map(|l| l.version) != version(c).map(|v| v | INTERIM)
+                })
+                .map(|(_, _, c)| (wheel_dist(c), c))
+                .filter(|(d, _)| *d <= b.urgent_reach_m)
+                .collect();
+            urgent.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let cap = b.urgent_per_tick as usize;
+            stats.urgent_over = urgent.len().saturating_sub(cap) as u32;
+            for (_, c) in urgent.into_iter().take(cap) {
+                let Some(v) = version(&c) else { continue };
+                let built = interim(world, c, v, ref_y(c));
+                swapped.push((built.coord, built.version));
+                stats.triangles += self.swap(built, origin, physics);
+                stats.urgent += 1;
+            }
+            if let Ok(b) = self.building.get_mut() {
+                b.retain(|c, _| !swapped.iter().any(|(s, _)| s == c));
+            }
+        }
         match &self.mode {
             SwapMode::Deterministic => {
                 // Swap what was picked last tick (its meshes were built on the
@@ -408,6 +532,7 @@ impl ColliderManager {
                     }
                     if Some(built.version) != version(&built.coord)
                         || !wanted.contains(&built.coord)
+                        || swapped.iter().any(|(c, _)| *c == built.coord)
                     {
                         continue;
                     }
@@ -433,8 +558,18 @@ impl ColliderManager {
                     }
                     self.follow_at += 1;
                 }
+                // Interim records first, as the live run swapped them first.
+                for r in due.iter().filter(|r| r.version & INTERIM != 0) {
+                    if version(&r.chunk) == Some(r.version & !INTERIM) {
+                        let built = interim(world, r.chunk, r.version & !INTERIM, ref_y(r.chunk));
+                        swapped.push((built.coord, built.version));
+                        stats.triangles += self.swap(built, origin, physics);
+                        stats.urgent += 1;
+                    }
+                }
                 let inputs: Vec<MeshInput> = due
                     .iter()
+                    .filter(|r| r.version & INTERIM == 0)
                     .filter_map(|r| {
                         MeshInput::gather(world, r.chunk).filter(|i| i.version == r.version)
                     })
@@ -497,7 +632,20 @@ impl ColliderManager {
         }
         let after = stale_list(&self.live);
         stats.stale = after.len() as u32;
-        stats.stale_under_wheels = after.iter().filter(|s| !s.0).count() as u32;
+        // A wheel on an interim collider at the current version stands on the
+        // new surface (FATE-133), so it does not count here.
+        stats.stale_under_wheels = after
+            .iter()
+            .filter(|s| !s.0)
+            .filter(|s| {
+                self.live.get(&s.2).map(|l| l.version) != version(&s.2).map(|v| v | INTERIM)
+            })
+            .count() as u32;
+        stats.interim = self
+            .live
+            .values()
+            .filter(|l| l.version & INTERIM != 0)
+            .count() as u32;
         if let (Some(a), Some(z)) = (t0, now_ms()) {
             stats.ms = ((z - a) as f32 - stats.wait_ms).max(0.0);
         }
@@ -511,6 +659,7 @@ mod tests {
     use super::*;
     use crate::edit::Edit;
     use crate::source::FlatSource;
+    use crate::tuning::ColliderBudget;
     use crate::voxel::{I64Vec3, Material};
     use fate_core::WorldPos;
     use fate_sim::{PhysicsWorld, QueryFilter, RapierWorld};
@@ -619,6 +768,190 @@ mod tests {
             m.log.len(),
             m.history.iter().map(|h| h.rebuilds as usize).sum::<usize>()
         );
+    }
+
+    fn urgent(n: u32) -> ColliderManager {
+        ColliderManager::new(ColliderBudget {
+            urgent_per_tick: n,
+            ..EditTuning::builtin().colliders
+        })
+    }
+
+    fn ground_y_at(p: &mut RapierWorld, x: f32, z: f32) -> f32 {
+        p.step(&fate_sim::StepConfig::default(), &mut Vec::new());
+        p.raycast(
+            Vec3::new(x, 12.0, z),
+            Vec3::NEG_Y,
+            30.0,
+            QueryFilter::default(),
+        )
+        .expect("ground")
+        .point
+        .y
+    }
+
+    #[test]
+    fn urgent_swaps_put_a_wheel_on_the_dug_surface_in_the_same_tick() {
+        // FATE-133: the dig under the wheel dirties the four chunks the wheel
+        // touches; all four are swapped before this tick's physics step.
+        let (mut w, mut p) = setup();
+        let mut m = urgent(4);
+        let focus = [wheel(1.0, 1.0)];
+        m.prime(&w, IVec3::ZERO, &focus, &mut p);
+        w.apply(&Edit::shovel(WorldPos::new(
+            I64Vec3::ZERO,
+            Vec3::new(1.0, 4.0, 1.0),
+        )));
+        let swapped = m.update(1, &w, IVec3::ZERO, &focus, &mut p);
+        assert_eq!(swapped.len(), 4, "{swapped:?}");
+        let h = m.history[0];
+        assert_eq!((h.urgent, h.urgent_over, h.stale_under_wheels), (4, 0, 0));
+        // The ray finds the bottom of the 1 m hole, not the old ground.
+        assert!(ground_y_at(&mut p, 1.0, 1.0) < 3.2);
+        // Off (the default), the same dig waits a tick and the wheel is on
+        // the old surface meanwhile.
+        let (mut w, mut p) = setup();
+        let mut m = ColliderManager::default();
+        m.prime(&w, IVec3::ZERO, &focus, &mut p);
+        w.apply(&Edit::shovel(WorldPos::new(
+            I64Vec3::ZERO,
+            Vec3::new(1.0, 4.0, 1.0),
+        )));
+        assert!(m.update(1, &w, IVec3::ZERO, &focus, &mut p).is_empty());
+        assert!(m.history[0].stale_under_wheels > 0);
+        assert!((ground_y_at(&mut p, 1.0, 1.0) - 4.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_crater_past_the_cap_swaps_the_nearest_chunks_and_reports_the_rest() {
+        let (mut w, mut p) = setup();
+        // A cap of 2 against the four chunks a wheel on a chunk corner
+        // touches (one wheel reaches at most four within 3 m; a vehicle's
+        // four wheels reach more).
+        let mut m = urgent(2);
+        let focus = [wheel(1.0, 1.0)];
+        m.prime(&w, IVec3::ZERO, &focus, &mut p);
+        // A 9 m crater next to the wheel dirties all four.
+        w.apply(&Edit::sphere(
+            WorldPos::new(I64Vec3::ZERO, Vec3::new(6.0, 4.0, 6.0)),
+            9.0,
+            crate::edit::EditOp::Remove,
+            Material::Air,
+        ));
+        let swapped = m.update(1, &w, IVec3::ZERO, &focus, &mut p);
+        let h = m.history[0];
+        assert_eq!((h.urgent, h.urgent_over), (2, 2), "{h:?}");
+        // The chunks swapped are those nearest the wheel.
+        let d = |c: &ChunkCoord| chunk_distance(*c, IVec3::ZERO, focus[0].pos);
+        let worst_swapped = swapped.iter().map(d).fold(0.0, f32::max);
+        let stale_near: Vec<ChunkCoord> = m
+            .live
+            .iter()
+            .filter(|(c, l)| {
+                Some(l.version) != input_version(&w, **c)
+                    && Some(l.version) != input_version(&w, **c).map(|v| v | INTERIM)
+                    && d(c) <= 3.0
+            })
+            .map(|(c, _)| *c)
+            .collect();
+        assert!(
+            stale_near.iter().all(|c| d(c) >= worst_swapped),
+            "{stale_near:?}"
+        );
+    }
+
+    #[test]
+    fn an_interim_collider_in_a_tunnel_takes_the_floor_under_the_wheel() {
+        // Solid ground to 12 m with a tunnel 3 m high from 4 m; a wheel on the
+        // tunnel floor. The interim heightfield scans down from just above the
+        // wheel, so it holds the floor, not the hill top 8 m above.
+        let mut w = WorldData::new(
+            1,
+            Box::new(FlatSource {
+                height: 12.0,
+                material: Material::Rock,
+            }),
+        );
+        for z in -5..5 {
+            for x in -5..5 {
+                for y in -1..1 {
+                    w.load(ChunkCoord::new(x, y, z));
+                }
+            }
+        }
+        let mut p = RapierWorld::new();
+        let mut m = urgent(4);
+        w.apply(&Edit {
+            brush: crate::edit::Brush::Box,
+            size: Vec3::new(12.0, 1.5, 2.0),
+            ..Edit::sphere(
+                WorldPos::new(I64Vec3::ZERO, Vec3::new(8.0, 5.5, 8.0)),
+                1.0,
+                crate::edit::EditOp::Remove,
+                Material::Air,
+            )
+        });
+        let focus = [Focus {
+            pos: Vec3::new(8.0, 4.4, 8.0),
+            wheel: true,
+        }];
+        m.prime(&w, IVec3::ZERO, &focus, &mut p);
+        // A dig in the floor under the wheel: the urgent swap is interim.
+        w.apply(&Edit::shovel(WorldPos::new(
+            I64Vec3::ZERO,
+            Vec3::new(8.0, 4.0, 8.0),
+        )));
+        m.update(1, &w, IVec3::ZERO, &focus, &mut p);
+        assert_eq!(m.history[0].urgent, 1);
+        assert!(m.log[0].version & INTERIM != 0);
+        p.step(&fate_sim::StepConfig::default(), &mut Vec::new());
+        let floor = p
+            .raycast(
+                Vec3::new(8.0, 6.5, 8.0),
+                Vec3::NEG_Y,
+                10.0,
+                QueryFilter::default(),
+            )
+            .expect("the tunnel floor")
+            .point
+            .y;
+        assert!((2.9..3.2).contains(&floor), "floor {floor}");
+        // The next tick's normal path brings the exact mesh (picked now,
+        // swapped a tick later).
+        m.update(2, &w, IVec3::ZERO, &focus, &mut p);
+        m.update(3, &w, IVec3::ZERO, &focus, &mut p);
+        assert_eq!(m.history.last().unwrap().interim, 0);
+    }
+
+    #[test]
+    fn follow_mode_replays_urgent_swaps() {
+        let run = |mode: SwapMode| {
+            let (mut w, mut p) = setup();
+            let mut m = urgent(4);
+            m.mode = mode;
+            let focus = [wheel(1.0, 1.0)];
+            m.prime(&w, IVec3::ZERO, &focus, &mut p);
+            for t in 1..30u32 {
+                if t % 4 == 0 {
+                    let x = t as f32 * 0.3 - 3.0;
+                    w.apply(&Edit::shovel(WorldPos::new(
+                        I64Vec3::ZERO,
+                        Vec3::new(x, 4.0, 1.0),
+                    )));
+                }
+                m.update(t, &w, IVec3::ZERO, &focus, &mut p);
+            }
+            (
+                m.log.clone(),
+                p.state_hash(),
+                m.history.iter().map(|h| h.urgent).sum::<u32>(),
+            )
+        };
+        let (log, hash, n) = run(SwapMode::Deterministic);
+        assert!(n > 0);
+        let (log2, hash2, _) = run(SwapMode::Follow(log.clone()));
+        assert_eq!(log, log2);
+        assert_eq!(hash, hash2);
     }
 
     #[test]
