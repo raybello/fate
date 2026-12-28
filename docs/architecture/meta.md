@@ -400,10 +400,123 @@ wasm. Five measures keep it down:
 `Credential::Dev { subject: "profile-0" }`, so its account is the same after
 every restart.
 
-This first step adds the bridge and the persisted store. Moving inventory,
-crafting, scavenging, the garage, projects and loot onto it follows in the
-next FATE-136 PRs; until then no scene pushes requests, so nothing in play or
-in the goldens changes.
+The first step added the bridge and the persisted store. The garage came
+next (below). Pickups, hauling, crafting, projects and loot follow in the
+next FATE-136 PRs. Until then no scene pushes requests, so nothing in play
+or in the goldens changes.
+
+## The garage through the store (FATE-136)
+
+??? warning "Differences from Plane (FATE-136 part 2), and what is next"
+    - **The store mode is off.** `StoreGarage` and the import are in, and
+      tested headless, but `fate_game::garage::store::StoreMode` stays off
+      in the clients. Pickups, hauling and the workbench still change the
+      save's inventory directly. With the store mode on, a refresh would
+      undo those changes. The next PR moves those writers onto the bridge
+      and turns the mode on.
+    - **The garage and inventory become a projection.** The roster, the pad
+      and the sim keep their types (`Garage`, `Inventory`). Under the store
+      mode those are rebuilt from the store after every op, never written on
+      their own.
+    - **The import replaces the starter kit.** A new store account gets the
+      store's starter kit. On the first start with the store mode on, the
+      save's garage and inventory take its place, once.
+    - **Cargo stays in the save.** Cargo items (picked-up crates) are not
+      store items. The projection keeps them from the save's inventory, and
+      so do materials the store does not know.
+    - **The cell's charge stays in the save** (FATE-97). It changes on
+      every drive and has no economy, so it is not a store column. The
+      projection keeps each vehicle's charge by vehicle id, and the save
+      carries it as before. After the import, `renumber` gives the save's
+      vehicles their new store ids, so each charge finds its vehicle.
+
+`fate_game::garage::store::StoreGarage` is a `GarageStore`, the seam FATE-98
+left for this. Each `GarageOp` runs the game's own checks on a copy of the
+garage and inventory, the same refusals as `SoloGarage`. Then it makes the
+store call the op was shaped after, and rebuilds the garage and inventory
+from the store's `account`, `inventory` and `garage` views (`project`):
+
+| `GarageOp` | Store call | Receipt from |
+| --- | --- | --- |
+| `Equip`, `Unequip` | `equip`, `unequip` | the items that left the vehicle, after the refresh |
+| `Rename` | `rename_vehicle` | the game's check |
+| `Assemble` | `assemble` | `Reply::Vehicle`: the store's new id |
+| `BreakDown` | `break_down` | the store's `BreakdownReceipt` |
+| `Select`, `Release` | `select_vehicle` (the loaner's store id for `Choice::Loaner`), `release_vehicle` | the choice |
+| `StoreGarage::repair(item)` | `repair` | the new condition |
+
+The ids are the store's: a garage vehicle's id is its `VehicleId`, and an
+item's `instance_id` is its `ItemId`. `repair` takes any item the account
+owns, fitted or not. The bill is the store's: $\text{cost} =
+\text{repair\_cost}(\text{craft cost}, \text{count}, \text{missing},
+\text{repair fraction})$, and an archetype without a recipe is refused
+(`Locked`). With the store mode on, `note_wrecks` also pushes a
+`record_wreck` request through the bridge, with each fitted item's id for
+its anchor.
+
+**Mapping.** Slots and conditions convert as follows:
+
+| Game | Store |
+| --- | --- |
+| a part at anchor $a$ | `MountSlot::of(a)` |
+| a weapon at weapon-mount anchor $a$ | `weapon_slot(a)`, which is `MountSlot::of(a + "#weapon")`; the mount part keeps `MountSlot::of(a)` |
+| health $h \in [0, 1]$ | condition $c = \operatorname{round}(1000\,h)$ per mille |
+| perk `PerkRoll { column, perk_id }` | `PerkSlotRoll { column, options: [PerkId::of(perk_id)], selected: 0 }` |
+| material `"mat.rubber"`, grams | `MaterialId::of("mat.rubber")`, grams |
+
+$$
+c = \operatorname{round}(1000\,h), \qquad h' = \frac{c}{1000}
+$$
+
+*Worked example.* The wrecked panel van's battery is at $h = 0.05$,
+so the import writes $c = \operatorname{round}(1000 \times 0.05) =
+50$‰. The projection reads back $h' = 50 / 1000 = 0.05$. The
+conversion keeps a health only to the nearest 0.001: $h = 0.1234$
+becomes $c = 123$, so $h' = 0.123$.
+
+**The one-time import.** `fate_game::garage::store::solo_import` turns the
+save's garage and inventory into a `fate_meta::SoloImport`. Each material is
+cut to the 5 t cap (`data/scavenging.ron`). A weapon brings its mount's
+stock part, which the store keeps in its own slot.
+`Engine::import_solo` then works like this:
+
+1. It runs once per account. It is keyed on `Engine::import_req(account)`
+   (an internal request id), and a second call changes nothing and returns
+   `imported: false`.
+2. It destroys the starter kit's items (not the loaner's) and empties its
+   materials.
+3. It creates the save's vehicles (a Common frame item each), fitted parts,
+   items and materials. Every row carries the note `import`, so the dupe
+   scan counts the rows as creations. The starter vehicle's row is reused,
+   because rows are never deleted.
+4. It drops unknown classes, archetypes, slots and materials and lists them
+   in the receipt.
+
+It is not a `Call`: only the solo store reaches it, through
+`MemoryStore::import_solo` and `SoloStore::import`. `SoloStore::import`
+compacts at once, because the import is not journalled. The client imports
+at attach (`Demo::sync_meta`), then sets `SaveFile::meta_imported`. If the
+client crashes between the two, the next start imports again and nothing
+changes.
+
+```mermaid
+flowchart LR
+    save["SaveFile<br/>garage · inventory"] -->|solo_import| imp["SoloImport<br/>store ids"]
+    imp -->|"import_solo (once)"| store[("solo store")]
+    store -->|"account · inventory · garage"| proj["project"]
+    proj --> res["Garage · Inventory<br/>(roster, pad, sim)"]
+    res -->|GarageOp| sg["StoreGarage"]
+    sg -->|"equip · assemble · break_down · …"| store
+```
+
+| Test (`crates/game/tests/garage_store.rs`) | Checks |
+| --- | --- |
+| `a_pre_store_save_imports_and_passes_the_dupe_scan` | `tests/data/save_fate98.ron`, a camp save the pre-store build wrote, imports with nothing dropped. The dupe scan is clean, and the projection has the same vehicles, names, states, fitted parts, conditions, wreck damage, items and materials |
+| `the_import_runs_once_even_after_a_crash` | reopening from storage and importing again changes nothing |
+| `garage_ops_go_through_the_store` | rename, equip (the old part comes back), break down, select and release. The dupe scan is clean, and everything is there after a restart |
+| `repair_pays_the_store_bill_by_item_id` | a worn street tyre is repaired to 1000 and materials are spent; a part with no recipe is refused |
+| `a_vehicle_keeps_its_charge_across_an_op_and_a_reload` | each vehicle's charge survives the import, an op, a drain and a save-and-restart in store mode |
+| `the_projection_keeps_local_cargo` | cargo items stay in the projection |
 
 ## Adding an adapter
 

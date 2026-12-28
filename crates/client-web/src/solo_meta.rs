@@ -132,6 +132,10 @@ impl fate_meta::rules::Clock for WallClock {
 /// The player's solo store, answering the sim's requests.
 pub struct SoloMeta {
     store: SoloStore,
+    /// This session's nonce and request count, for the calls the client
+    /// makes itself (the garage).
+    nonce: u64,
+    seq: u32,
 }
 
 impl SoloMeta {
@@ -152,7 +156,11 @@ impl SoloMeta {
         };
         let store = pollster::block_on(SoloStore::open(cfg, storage, profile, profile))
             .map_err(|e| e.to_string())?;
-        Ok(Self { store })
+        Ok(Self {
+            store,
+            nonce: fate_meta::rules::Clock::now_ms(&WallClock),
+            seq: 0,
+        })
     }
 
     /// The signed-in session.
@@ -171,9 +179,30 @@ impl SoloMeta {
         })
     }
 
+    /// Imports a pre-store save once (FATE-136); see
+    /// `fate_meta_memory::persist::SoloStore::import`.
+    pub fn import(
+        &mut self,
+        imp: &fate_meta::SoloImport,
+    ) -> Result<fate_meta::ImportReceipt, String> {
+        self.store.import(imp).map_err(|e| e.to_string())
+    }
+
     /// Folds the journal into the snapshot (on quit).
     pub fn compact(&mut self) -> Result<(), String> {
         self.store.compact().map_err(|e| e.to_string())
+    }
+}
+
+impl fate_game::garage::store::MetaCall for SoloMeta {
+    fn next_req(&mut self) -> fate_meta::RequestId {
+        self.seq = self.seq.wrapping_add(1);
+        // Player usize::MAX: never a sim player, so never a sim request's id.
+        fate_game::meta_bridge::request_id(self.nonce, usize::MAX, 0, self.seq)
+    }
+
+    fn call(&mut self, call: fate_meta::wire::Call) -> Result<fate_meta::wire::Reply, MetaError> {
+        pollster::block_on(self.store.call(call))
     }
 }
 

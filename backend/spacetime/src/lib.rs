@@ -449,6 +449,7 @@ fn source_code(s: ItemSource) -> u8 {
         ItemSource::Craft => 1,
         ItemSource::Breakdown => 2,
         ItemSource::Starter => 3,
+        ItemSource::Import => 4,
     }
 }
 fn source_of(c: u8) -> ItemSource {
@@ -457,7 +458,8 @@ fn source_of(c: u8) -> ItemSource {
         ItemSource::Craft,
         ItemSource::Breakdown,
         ItemSource::Starter,
-    ][(c as usize).min(3)]
+        ItemSource::Import,
+    ][(c as usize).min(4)]
 }
 fn state_code(s: VehicleState) -> u8 {
     match s {

@@ -1,0 +1,493 @@
+//! FATE-136: the garage through the store. A pre-store save imports once
+//! into the solo store and passes the dupe scan; the garage ops and repair
+//! go to the store, and the garage and inventory are its projection.
+
+use std::sync::Arc;
+
+use fate_core::App;
+use fate_game::garage::roster::{Context, GarageOp, GarageStore, Receipt};
+use fate_game::garage::store::{Keys, MetaCall, StoreGarage, project, solo_import};
+use fate_game::garage::{Garage, GarageRules, VehicleState};
+use fate_game::items::{Inventory, item_flags};
+use fate_game::meta_bridge::{self, request_id};
+use fate_game::save::SaveFile;
+use fate_game::scenarios;
+use fate_meta::wire::{Call, Reply};
+use fate_meta::{AuditKind, MetaAdmin, MetaError, RequestId};
+use fate_meta_memory::persist::{MemoryStorage, SoloStorage, SoloStore};
+use fate_meta_memory::{ManualClock, MemoryConfig, TestVerifier};
+
+/// A save the pre-store build wrote (see `write_the_fate98_fixture`).
+const FATE98: &str = include_str!("data/save_fate98.ron");
+
+/// The material cap the items rules give (5 t).
+const CAP_G: u32 = 5_000_000;
+
+fn cfg() -> MemoryConfig {
+    let (rules, catalog, roller) = meta_bridge::solo_parts();
+    MemoryConfig {
+        rules,
+        catalog,
+        roller,
+        verifier: Arc::new(TestVerifier::default()),
+        clock: Arc::new(ManualClock::new(1_798_416_000_000)),
+        seed: 7,
+        allow_sandbox: false,
+    }
+}
+
+/// Storage the test can read after the store has it.
+#[derive(Clone, Default)]
+struct Shared(std::rc::Rc<std::cell::RefCell<MemoryStorage>>);
+
+impl SoloStorage for Shared {
+    fn load(&mut self) -> Result<fate_meta_memory::persist::Saved, MetaError> {
+        self.0.borrow_mut().load()
+    }
+    fn append(&mut self, entry: &[u8]) -> Result<(), MetaError> {
+        self.0.borrow_mut().append(entry)
+    }
+    fn compact(&mut self, snapshot: &[u8]) -> Result<(), MetaError> {
+        self.0.borrow_mut().compact(snapshot)
+    }
+}
+
+struct Solo {
+    store: SoloStore,
+    seq: u32,
+}
+
+impl Solo {
+    fn open(storage: &Shared) -> Self {
+        let store = pollster::block_on(SoloStore::open(
+            cfg(),
+            Box::new(storage.clone()),
+            "profile-0",
+            "profile-0",
+        ))
+        .expect("open");
+        Self { store, seq: 0 }
+    }
+
+    fn scan(&self) -> Vec<String> {
+        pollster::block_on(self.store.store().dupe_scan()).expect("scan")
+    }
+}
+
+impl MetaCall for Solo {
+    fn next_req(&mut self) -> RequestId {
+        self.seq += 1;
+        request_id(9, 0, 0, self.seq)
+    }
+    fn call(&mut self, call: Call) -> Result<Reply, MetaError> {
+        pollster::block_on(self.store.call(call))
+    }
+}
+
+fn cx() -> Context<'static> {
+    Context {
+        rules: GarageRules::builtin(),
+        lib: fate_game::garage::library(),
+        tier: 0,
+    }
+}
+
+/// The store's garage and inventory as the game's types.
+fn projection(solo: &mut Solo, keys: &Keys) -> (Garage, Inventory) {
+    let (mut g, mut inv) = (Garage::default(), Inventory::default());
+    StoreGarage {
+        garage: &mut g,
+        inventory: &mut inv,
+        cx: cx(),
+        store: solo,
+        keys,
+    }
+    .refresh()
+    .expect("refresh");
+    (g, inv)
+}
+
+fn imported() -> (Shared, Solo, &'static Keys, SaveFile) {
+    let save = SaveFile::from_text(FATE98).expect("the pre-store save loads");
+    let keys = Keys::solo();
+    let storage = Shared::default();
+    let mut solo = Solo::open(&storage);
+    let imp = solo_import(keys, &save.garage, &save.inventory, CAP_G);
+    let r = solo.store.import(&imp).expect("import");
+    assert!(r.imported);
+    assert!(r.dropped.is_empty(), "dropped: {:?}", r.dropped);
+    (storage, solo, keys, save)
+}
+
+#[test]
+fn a_pre_store_save_imports_and_passes_the_dupe_scan() {
+    let (_, mut solo, keys, save) = imported();
+    assert_eq!(solo.scan(), Vec::<String>::new());
+    // Every created row is the import's: the starter kit made way.
+    let audit = pollster::block_on(solo.store.store().audit(None, 0)).expect("audit");
+    assert!(
+        audit
+            .iter()
+            .filter(|r| r.kind == AuditKind::ItemCreated && r.note == "import")
+            .count()
+            > 0
+    );
+    let (g, inv) = projection(&mut solo, keys);
+    // The same vehicles, names, states and fitted parts.
+    let shape = |g: &Garage| {
+        g.vehicles
+            .iter()
+            .filter(|v| v.state != VehicleState::BrokenDown)
+            .map(|v| {
+                let parts: Vec<(String, String, u16)> = v
+                    .loadout
+                    .fitted
+                    .iter()
+                    .map(|(a, i)| {
+                        (
+                            a.clone(),
+                            i.archetype.clone(),
+                            (i.health * 1000.0).round() as u16,
+                        )
+                    })
+                    .collect();
+                (v.name.clone(), v.state, v.loadout.vehicle.clone(), parts)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shape(&g), shape(&save.garage));
+    // The wreck keeps what each part lost.
+    let wreck = |g: &Garage| {
+        g.vehicles
+            .iter()
+            .find(|v| v.state == VehicleState::Wrecked)
+            .map(|v| v.wreck_damage.clone())
+    };
+    assert_eq!(wreck(&g), wreck(&save.garage));
+    // The same unfitted items (cargo stays local) and materials.
+    let items = |inv: &Inventory| {
+        let mut v: Vec<(String, String)> = inv
+            .items
+            .iter()
+            .filter(|i| i.flags & item_flags::CARGO == 0)
+            .map(|i| (i.archetype.clone(), format!("{:?} {:?}", i.rarity, i.perks)))
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(items(&inv), items(&save.inventory));
+    assert_eq!(inv.materials, save.inventory.materials);
+}
+
+#[test]
+fn the_import_runs_once_even_after_a_crash() {
+    let (storage, mut solo, keys, save) = imported();
+    let rows = |s: &Solo| {
+        pollster::block_on(s.store.store().audit(None, 0))
+            .unwrap()
+            .len()
+    };
+    let before = (rows(&solo), projection(&mut solo, keys));
+    drop(solo);
+    // The client crashed before it marked the save migrated: the next start
+    // imports again, and nothing changes.
+    let mut again = Solo::open(&storage);
+    let imp = solo_import(keys, &save.garage, &save.inventory, CAP_G);
+    let r = again.store.import(&imp).expect("second import");
+    assert!(!r.imported);
+    assert_eq!((rows(&again), projection(&mut again, keys)), before);
+    assert_eq!(again.scan(), Vec::<String>::new());
+    let (g, _) = projection(&mut again, keys);
+    assert_eq!(
+        g.vehicles
+            .iter()
+            .filter(|v| v.state != VehicleState::BrokenDown)
+            .count(),
+        save.garage.vehicles.len()
+    );
+}
+
+#[test]
+fn garage_ops_go_through_the_store() {
+    let (storage, mut solo, keys, save) = imported();
+    let (mut g, mut inv) = projection(&mut solo, keys);
+    let ok = g
+        .vehicles
+        .iter()
+        .find(|v| v.state == VehicleState::Ok)
+        .expect("a drivable vehicle")
+        .id;
+    let mut garage = StoreGarage {
+        garage: &mut g,
+        inventory: &mut inv,
+        cx: cx(),
+        store: &mut solo,
+        keys,
+    };
+    garage
+        .apply(&GarageOp::Rename {
+            vehicle: ok,
+            name: "  Blue ".into(),
+        })
+        .expect("rename");
+    assert_eq!(garage.garage().get(ok).unwrap().name, "Blue");
+    // Fit a mud tyre where a tyre is: the old one comes back.
+    let (anchor, old) = garage
+        .garage()
+        .get(ok)
+        .unwrap()
+        .loadout
+        .fitted
+        .iter()
+        .find(|(_, i)| i.archetype.starts_with("tire."))
+        .map(|(a, i)| (a.clone(), i.instance_id))
+        .expect("a tyre");
+    let mud = garage
+        .inventory()
+        .items
+        .iter()
+        .find(|i| i.archetype == "tire.mud")
+        .expect("a mud tyre")
+        .instance_id;
+    let r = garage
+        .apply(&GarageOp::Equip {
+            vehicle: ok,
+            anchor: anchor.clone(),
+            item: mud,
+        })
+        .expect("equip");
+    assert!(matches!(&r, Receipt::Returned(v) if v.iter().any(|i| i.instance_id == old)));
+    let fitted = &garage.garage().get(ok).unwrap().loadout.fitted[&anchor];
+    assert_eq!(fitted.instance_id, mud);
+    assert!(
+        garage
+            .inventory()
+            .items
+            .iter()
+            .any(|i| i.instance_id == old)
+    );
+    // Break the wreck down: its parts come back, the frame as scrap.
+    let wreck = garage
+        .garage()
+        .vehicles
+        .iter()
+        .find(|v| v.state == VehicleState::Wrecked)
+        .map(|v| v.id)
+        .expect("the wreck");
+    let r = garage
+        .apply(&GarageOp::BreakDown { vehicle: wreck })
+        .expect("break down");
+    assert!(matches!(&r, Receipt::BrokenDown(b) if !b.parts.is_empty() && b.steel > 0));
+    assert_eq!(
+        garage.garage().get(wreck).unwrap().state,
+        VehicleState::BrokenDown
+    );
+    // Select and release.
+    garage
+        .apply(&GarageOp::Select(fate_game::garage::Choice::Vehicle(ok)))
+        .expect("select");
+    assert!(garage.garage().locked.is_some());
+    garage.apply(&GarageOp::Release).expect("release");
+    assert!(garage.garage().locked.is_none());
+
+    assert_eq!(solo.scan(), Vec::<String>::new());
+    // Everything is still there after a restart.
+    let projected = (g.clone(), inv.clone());
+    drop(solo);
+    let mut reopened = Solo::open(&storage);
+    let (g2, inv2) = projection(&mut reopened, keys);
+    assert_eq!(
+        (g2, inv2.items, inv2.materials),
+        (projected.0, projected.1.items, projected.1.materials)
+    );
+    let _ = save;
+}
+
+#[test]
+fn repair_pays_the_store_bill_by_item_id() {
+    let save = SaveFile::from_text(FATE98).expect("the pre-store save loads");
+    let keys = Keys::solo();
+    let mut solo = Solo::open(&Shared::default());
+    let mut imp = solo_import(keys, &save.garage, &save.inventory, CAP_G);
+    // A worn street tyre: a part with a recipe, so it can be repaired.
+    imp.items.push(fate_meta::ImportItem {
+        archetype: fate_meta::ArchetypeId::of("tire.street"),
+        rarity: fate_game::items::Rarity::Common,
+        perks: vec![],
+        condition: 400,
+    });
+    assert!(solo.store.import(&imp).expect("import").imported);
+    let (mut g, mut inv) = projection(&mut solo, keys);
+    let mut garage = StoreGarage {
+        garage: &mut g,
+        inventory: &mut inv,
+        cx: cx(),
+        store: &mut solo,
+        keys,
+    };
+    let tyre = garage
+        .inventory()
+        .items
+        .iter()
+        .find(|i| i.archetype == "tire.street" && i.health < 1.0)
+        .map(|i| i.instance_id)
+        .expect("the worn tyre");
+    let before = garage.inventory().materials.clone();
+    assert_eq!(garage.repair(tyre).expect("repair"), 1000);
+    assert_ne!(garage.inventory().materials, before, "the bill was paid");
+    let health = |g: &StoreGarage, id| {
+        g.inventory()
+            .items
+            .iter()
+            .find(|i| i.instance_id == id)
+            .map(|i| i.health)
+    };
+    assert_eq!(health(&garage, tyre), Some(1.0));
+    // A part with no recipe cannot be repaired: the store refuses.
+    let van_part = garage
+        .garage()
+        .vehicles
+        .iter()
+        .flat_map(|v| v.loadout.fitted.values())
+        .find(|i| i.archetype == "engine.panel_van")
+        .map(|i| i.instance_id)
+        .expect("the van's engine");
+    assert!(matches!(
+        garage.repair(van_part),
+        Err(fate_game::garage::GarageError::Store(_))
+    ));
+
+    assert_eq!(solo.scan(), Vec::<String>::new());
+}
+
+#[test]
+fn a_vehicle_keeps_its_charge_across_an_op_and_a_reload() {
+    let mut save = SaveFile::from_text(FATE98).expect("the pre-store save loads");
+    // The cell's charge per vehicle (FATE-97), as the pre-store save keeps it.
+    for (k, v) in save.garage.vehicles.iter_mut().enumerate() {
+        v.charge = [0.62, 0.35, 0.9][k % 3];
+    }
+    let charges = |g: &Garage| {
+        g.vehicles
+            .iter()
+            .filter(|v| v.state != VehicleState::BrokenDown)
+            .map(|v| (v.name.clone(), v.charge))
+            .collect::<Vec<_>>()
+    };
+    let want = charges(&save.garage);
+    let keys = Keys::solo();
+    let storage = Shared::default();
+    let mut solo = Solo::open(&storage);
+    let r = solo
+        .store
+        .import(&solo_import(keys, &save.garage, &save.inventory, CAP_G))
+        .expect("import");
+    // What the client does at attach: the save's vehicles take their store
+    // ids, then the projection replaces the garage.
+    let mut g = save.garage.clone();
+    fate_game::garage::store::renumber(&mut g, &r);
+    let mut inv = save.inventory.clone();
+    let mut garage = StoreGarage {
+        garage: &mut g,
+        inventory: &mut inv,
+        cx: cx(),
+        store: &mut solo,
+        keys,
+    };
+    garage.refresh().expect("refresh");
+    assert_eq!(charges(garage.garage()), want);
+    // An op refreshes the projection: the charge stays.
+    let ok = garage.garage().vehicles[0].id;
+    garage
+        .apply(&GarageOp::Rename {
+            vehicle: ok,
+            name: "Sparky".into(),
+        })
+        .expect("rename");
+    let after_op: Vec<f32> = charges(garage.garage()).iter().map(|c| c.1).collect();
+    assert_eq!(after_op, want.iter().map(|c| c.1).collect::<Vec<_>>());
+    // Driving drains it (`sync_to_garage` writes the record).
+    garage.garage.vehicles[0].charge = 0.2;
+    // Quit and restart: the save keeps the projected garage and the flag.
+    let mut file = SaveFile::new(inv.clone());
+    file.garage = g.clone();
+    file.meta_imported = true;
+    let reloaded = SaveFile::from_text(&file.to_text().expect("text")).expect("reload");
+    drop(solo);
+    let mut solo = Solo::open(&storage);
+    let (mut g2, mut inv2) = (reloaded.garage.clone(), reloaded.inventory.clone());
+    StoreGarage {
+        garage: &mut g2,
+        inventory: &mut inv2,
+        cx: cx(),
+        store: &mut solo,
+        keys,
+    }
+    .refresh()
+    .expect("refresh after the reload");
+    let got = charges(&g2);
+    assert_eq!(got[0], ("Sparky".to_string(), 0.2));
+    assert_eq!(got[1..], want[1..]);
+}
+
+#[test]
+fn the_projection_keeps_local_cargo() {
+    let (_, mut solo, keys, _) = imported();
+    let mut local = Inventory::default();
+    local.add_item(fate_game::items::ItemInstance {
+        instance_id: 0,
+        archetype: "cargo.crate".into(),
+        rarity: fate_game::items::Rarity::Common,
+        perks: vec![],
+        health: 1.0,
+        flags: item_flags::CARGO,
+    });
+    let Reply::Account(a) = solo.call(Call::Account).unwrap() else {
+        panic!()
+    };
+    let Reply::Inventory(i) = solo.call(Call::Inventory).unwrap() else {
+        panic!()
+    };
+    let Reply::Garage(v) = solo.call(Call::Garage).unwrap() else {
+        panic!()
+    };
+    let p = project(keys, &a, &i, &v, &local, &Garage::default()).expect("project");
+    assert_eq!(
+        p.inventory
+            .items
+            .iter()
+            .filter(|i| i.flags & item_flags::CARGO != 0)
+            .count(),
+        1
+    );
+}
+
+/// Writes `tests/data/save_fate98.ron` with the pre-store build's own save
+/// code: the `test.garage` camp (Mission 1's pickup, a sedan, a wrecked
+/// panel van, four Rare mud tyres), one more op a player makes there (a
+/// rename), and scrap steel, saved through `mission::save_file`. Run it
+/// with `--ignored` on the build before FATE-136 part 2 to refresh it.
+#[test]
+#[ignore]
+fn write_the_fate98_fixture() {
+    let mut app = App::new();
+    let mut s = scenarios::make("test.garage").expect("registered");
+    s.build(&mut app, 1);
+    *app.world
+        .resource_mut::<Inventory>()
+        .materials
+        .entry("mat.scrap_steel".into())
+        .or_default() += 4200;
+    let save = fate_game::mission::save_file(&app.world);
+    let text = format!(
+        "// A camp save as the pre-store build wrote it (FATE-98, main at c963bfb,\n\
+         // 2026-12-28): the garage and inventory before the solo store held\n\
+         // them. FATE-136 imports it once into the store.\n{}\n",
+        save.to_text().expect("text")
+    );
+    std::fs::write(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/save_fate98.ron"),
+        text,
+    )
+    .expect("write");
+}

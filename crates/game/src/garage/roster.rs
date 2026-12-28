@@ -324,6 +324,8 @@ pub enum GarageError {
     LoanerNotOffered,
     /// Data that does not load.
     Unknown(String),
+    /// The store refused or failed (FATE-136, [`super::store::StoreGarage`]).
+    Store(String),
 }
 
 impl From<FitError> for GarageError {
@@ -349,6 +351,7 @@ impl std::fmt::Display for GarageError {
             Self::NothingThere(a) => write!(f, "nothing at {a}"),
             Self::LoanerNotOffered => write!(f, "the loaner is for when no vehicle can go"),
             Self::Unknown(e) => write!(f, "{e}"),
+            Self::Store(e) => write!(f, "the store says: {e}"),
         }
     }
 }
@@ -695,16 +698,42 @@ pub struct GarageId(pub u64);
 /// Marks garage vehicles wrecked, with each part's damage, when the sim
 /// wrecks their entity ([`crate::damage::WreckEvent`]). Runs in
 /// `FixedPostUpdate` after damage.
+///
+/// With [`super::store::StoreMode`] on, each wreck also goes to the store
+/// as a `record_wreck` request (FATE-136): the garage's ids are the store's
+/// there, and the fitted items' ids stand for their anchors.
 pub fn note_wrecks(
     mut garage: ResMut<Garage>,
     events: Option<bevy_ecs::message::MessageReader<crate::damage::WreckEvent>>,
     q: Query<&GarageId>,
+    store: Option<Res<super::store::StoreMode>>,
+    requests: Option<ResMut<crate::meta_bridge::MetaRequests>>,
+    tick: Option<Res<fate_core::Tick>>,
 ) {
     let Some(mut events) = events else { return };
+    let mut requests = requests.filter(|_| store.is_some_and(|s| s.0));
     for ev in events.read() {
-        if let Ok(id) = q.get(ev.vehicle) {
-            garage.record_wreck(id.0, &ev.part_damage);
+        let Ok(id) = q.get(ev.vehicle) else { continue };
+        if let Some(reqs) = requests.as_mut()
+            && let Some(v) = garage.get(id.0)
+            && v.state == VehicleState::Ok
+        {
+            let damage: Vec<(u64, u16)> = ev
+                .part_damage
+                .iter()
+                .filter_map(|(a, d)| Some((v.loadout.fitted.get(a)?.instance_id, (*d).min(1000))))
+                .collect();
+            let vehicle = id.0;
+            reqs.push(tick.as_ref().map_or(0, |t| t.0), 0, |req| {
+                fate_meta::wire::Call::RecordWreck {
+                    req,
+                    server: None,
+                    vehicle,
+                    damage,
+                }
+            });
         }
+        garage.record_wreck(id.0, &ev.part_damage);
     }
 }
 

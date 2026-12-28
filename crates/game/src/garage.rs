@@ -20,6 +20,7 @@
 
 pub mod fitting;
 pub mod roster;
+pub mod store;
 
 pub use fitting::{Finish, FitError, GarageRules, Loadout, validate_fit};
 pub use roster::{

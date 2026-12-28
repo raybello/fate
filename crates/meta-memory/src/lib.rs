@@ -443,6 +443,16 @@ impl MetaAdmin for MemoryStore {
 }
 
 impl MemoryStore {
+    /// Imports a pre-store solo save into the session's account, once
+    /// (FATE-136, [`fate_meta::engine::Engine::import_solo`]). Not part of
+    /// [`MetaStore`], so no wire call reaches it: only the solo store calls
+    /// it.
+    pub fn import_solo(&self, s: &Session, imp: &SoloImport) -> R<ImportReceipt> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.import_solo(&mut st.t, acc, imp)
+    }
+
     /// Test hook: corrupts the store the way a duplication bug would, so
     /// the dupe scan has something to find (FATE-48). It adds an item with
     /// no creating audit row and grows a material stack with no audit row.

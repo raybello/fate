@@ -10,6 +10,7 @@
 
 use bevy_ecs::prelude::*;
 use fate_game::garage::roster::{self, Context};
+use fate_game::garage::store::{Keys, MetaCall, StoreGarage, StoreMode};
 use fate_game::garage::{
     self, Choice, Garage, GarageError, GarageOp, GarageRules, GarageStore, Loadout, Receipt,
     Selected, SoloGarage, VehicleState,
@@ -164,22 +165,40 @@ pub fn build(world: &World, mode: RosterMode, message: Option<String>) -> Roster
     }
 }
 
-/// Runs a garage op on the world's [`Garage`] and [`Inventory`].
-fn run(world: &mut World, op: &GarageOp) -> Result<Receipt, GarageError> {
+/// The store the roster's ops go to, when the garage goes through it
+/// (FATE-136, [`StoreMode`]).
+pub type Store<'a> = Option<&'a mut dyn MetaCall>;
+
+/// Runs a garage op on the world's [`Garage`] and [`Inventory`]: through
+/// the solo store when `store` is given and [`StoreMode`] is on (the two
+/// are then the store's projection), else on the save's own copy.
+fn run(world: &mut World, store: Store<'_>, op: &GarageOp) -> Result<Receipt, GarageError> {
     world.init_resource::<Garage>();
     world.init_resource::<Inventory>();
+    let through_store = world.get_resource::<StoreMode>().is_some_and(|m| m.0);
     world.resource_scope(|world, mut g: Mut<Garage>| {
         let mut inv = world.resource_mut::<Inventory>();
-        SoloGarage {
-            garage: &mut g,
-            inventory: &mut inv,
-            cx: Context {
-                rules: GarageRules::builtin(),
-                lib: garage::library(),
-                tier: SOLO_TIER,
-            },
+        let cx = Context {
+            rules: GarageRules::builtin(),
+            lib: garage::library(),
+            tier: SOLO_TIER,
+        };
+        match store.filter(|_| through_store) {
+            Some(store) => StoreGarage {
+                garage: &mut g,
+                inventory: &mut inv,
+                cx,
+                store,
+                keys: Keys::solo(),
+            }
+            .apply(op),
+            None => SoloGarage {
+                garage: &mut g,
+                inventory: &mut inv,
+                cx,
+            }
+            .apply(op),
         }
-        .apply(op)
     })
 }
 
@@ -213,7 +232,12 @@ fn assemble_parts(inv: &Inventory, def: &VehicleDef) -> Vec<(String, u64)> {
 
 /// Carries out `event` on the world; `v` is the vehicle on the pad (the
 /// player's). Returns the message to show, or why it was refused.
-pub fn apply(world: &mut World, v: usize, event: &RosterEvent) -> Result<String, String> {
+pub fn apply(
+    world: &mut World,
+    v: usize,
+    event: &RosterEvent,
+    store: Store<'_>,
+) -> Result<String, String> {
     let err = |e: GarageError| e.to_string();
     match event {
         RosterEvent::Focus(CardId::Owned(id)) => {
@@ -237,6 +261,7 @@ pub fn apply(world: &mut World, v: usize, event: &RosterEvent) -> Result<String,
         RosterEvent::Rename(id, name) => {
             run(
                 world,
+                store,
                 &GarageOp::Rename {
                     vehicle: *id,
                     name: name.clone(),
@@ -262,7 +287,7 @@ pub fn apply(world: &mut World, v: usize, event: &RosterEvent) -> Result<String,
                 (frame, parts, class_name(&def))
             };
             let name = format!("New {vehicle}");
-            let r = run(world, &GarageOp::Assemble { frame, parts, name }).map_err(err)?;
+            let r = run(world, store, &GarageOp::Assemble { frame, parts, name }).map_err(err)?;
             Ok(match r {
                 Receipt::Assembled(id) => format!("Assembled vehicle {id}"),
                 _ => "Assembled".into(),
@@ -273,7 +298,7 @@ pub fn apply(world: &mut World, v: usize, event: &RosterEvent) -> Result<String,
                 CardId::Owned(i) => (Choice::Vehicle(*i), Selected::Owned(*i)),
                 CardId::Loaner => (Choice::Loaner, Selected::Loaner),
             };
-            run(world, &GarageOp::Select(choice)).map_err(err)?;
+            run(world, store, &GarageOp::Select(choice)).map_err(err)?;
             garage::swap_in(world, v, selected).map_err(|e| e.to_string())?;
             let name = match selected {
                 Selected::Owned(i) => world
@@ -291,7 +316,7 @@ pub fn apply(world: &mut World, v: usize, event: &RosterEvent) -> Result<String,
                 .and_then(|g| g.get(*id))
                 .map(|r| r.name.clone())
                 .unwrap_or_default();
-            let r = run(world, &GarageOp::BreakDown { vehicle: *id }).map_err(err)?;
+            let r = run(world, store, &GarageOp::BreakDown { vehicle: *id }).map_err(err)?;
             Ok(match r {
                 Receipt::BrokenDown(b) => format!(
                     "Broke down {name}: {} parts and {:.1} kg of scrap steel",
@@ -417,12 +442,12 @@ mod tests {
         roster.focus = wreck;
         for e in roster.handle(&press(Action::MenuAccept), &view) {
             assert!(!matches!(e, RosterEvent::Pick(_)), "picked a wreck");
-            apply(w, 0, &e).unwrap();
+            apply(w, 0, &e, None).unwrap();
         }
         roster.focus = 0;
         let mut picked = None;
         for e in roster.handle(&press(Action::MenuAccept), &view) {
-            let msg = apply(w, 0, &e).unwrap();
+            let msg = apply(w, 0, &e, None).unwrap();
             if let RosterEvent::Pick(id) = e {
                 picked = Some((id, msg));
             }
@@ -500,7 +525,7 @@ mod tests {
         let mut msg = String::new();
         for _ in 0..2 {
             for e in roster.handle(&press(Action::MenuAccept), &view) {
-                let m = apply(w, 0, &e).unwrap();
+                let m = apply(w, 0, &e, None).unwrap();
                 if matches!(e, RosterEvent::BreakDown(_)) {
                     msg = m;
                 }
@@ -540,7 +565,7 @@ mod tests {
         let c = &view.cards[loaner];
         assert!(c.condition < 0.5 && c.condition > 0.35, "{}", c.condition);
         assert!(c.mounts.iter().all(|(_, w)| w.is_none()), "unarmed");
-        apply(w, 0, &RosterEvent::Pick(CardId::Loaner)).expect("loaner");
+        apply(w, 0, &RosterEvent::Pick(CardId::Loaner), None).expect("loaner");
         let e = w.resource::<Vehicles>().0[0].entity;
         assert!(w.get::<fate_game::garage::Finish>(e).is_some());
         assert!(w.get::<GarageId>(e).is_none());
@@ -550,7 +575,7 @@ mod tests {
     fn focus_swaps_the_pad_and_writes_the_last_vehicle_back() {
         let mut app = scene();
         let w = &mut app.world;
-        apply(w, 0, &RosterEvent::Focus(CardId::Owned(2))).unwrap();
+        apply(w, 0, &RosterEvent::Focus(CardId::Owned(2)), None).unwrap();
         let e = w.resource::<Vehicles>().0[0].entity;
         assert_eq!(w.get::<GarageId>(e), Some(&GarageId(2)));
         assert_eq!(
@@ -558,14 +583,14 @@ mod tests {
             "vehicle.sedan"
         );
         // The wreck does not come onto the pad.
-        apply(w, 0, &RosterEvent::Focus(CardId::Owned(3))).unwrap();
+        apply(w, 0, &RosterEvent::Focus(CardId::Owned(3)), None).unwrap();
         let e = w.resource::<Vehicles>().0[0].entity;
         assert_eq!(w.get::<GarageId>(e), Some(&GarageId(2)));
         // Rename through the op.
-        let msg = apply(w, 0, &RosterEvent::Rename(2, " Blue ".into())).unwrap();
+        let msg = apply(w, 0, &RosterEvent::Rename(2, " Blue ".into()), None).unwrap();
         assert_eq!(msg, "Renamed to Blue");
         assert_eq!(w.resource::<Garage>().get(2).unwrap().name, "Blue");
-        assert!(apply(w, 0, &RosterEvent::Rename(2, String::new())).is_err());
+        assert!(apply(w, 0, &RosterEvent::Rename(2, String::new()), None).is_err());
     }
 
     #[test]
@@ -582,7 +607,7 @@ mod tests {
         }
         let view = build(w, RosterMode::Manage, None);
         assert!(view.can_assemble);
-        let msg = apply(w, 0, &RosterEvent::Assemble).expect("assembles");
+        let msg = apply(w, 0, &RosterEvent::Assemble, None).expect("assembles");
         assert!(msg.starts_with("Assembled"), "{msg}");
         let g = w.resource::<Garage>();
         assert_eq!(g.vehicles.len(), 4);
