@@ -364,10 +364,12 @@ jobs:
       - name: Fleet step cost and bench.fleet30 (FATE-109)
         run: |
           cargo run --release -p fate-game --example fleet_cost -- --out "$GITHUB_WORKSPACE/fleet.json"
-          # Five runs; the budget is on the median p99.
-          target/release/fate-sim-run --scenario bench.fleet30 --ticks 600 --report json > fleet30.json
+          # Five runs; the budget is on the median p99. 1,800 ticks (the
+          # scenario's full 30 s): the lanes touch from about tick 840, which
+          # the first 600 never reached (FATE-131).
+          target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30.json
           for i in 2 3 4 5; do
-            target/release/fate-sim-run --scenario bench.fleet30 --ticks 600 --report json > fleet30-$i.json
+            target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30-$i.json
           done
           cat fleet30.json fleet30-*.json
       - name: Projectile benchmark (500 rounds in flight; FATE-49)

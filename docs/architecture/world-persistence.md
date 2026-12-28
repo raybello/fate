@@ -101,8 +101,10 @@ flowchart LR
   built, encoded as an FCHK snapshot covering its edits, stored, and its log pruned. A snapshot
   taken mid-session already contains that session's edits, so the chunk remembers how many it
   folded in and does not apply them twice (smoothing is not idempotent).
-- **Loading.** `SavedWorld::open` reads every chunk's snapshot and its edits since. A world saved
-  with another generator version (`GEN_VERSION`) refuses to load, with a migration notice. A LOD 0
+- **Loading.** `SavedWorld::open` reads every chunk's snapshot and its edits since. A world keeps
+  the generator version it was made with (`GEN_VERSION`, 2 since FATE-133's caves): an older world
+  opens and generates its untouched chunks as that version did, so version 1 worlds have no caves.
+  Only a world from a newer generator refuses to load, asking for a game update. A LOD 0
   chunk builds from its snapshot or the generator, then its saved edits, then this session's.
 
 --8<-- "reference/generated/world-saves-rules.md"
@@ -124,6 +126,6 @@ bytes, then its snapshot (2,283 B in the compaction test).
 | `a_dig_session_reloads_identically` (Test 1) | 2,000 scripted edits saved and the world reopened: every touched chunk's hash and the world hash match, memory and file stores | pass, 36 chunks |
 | `compaction_keeps_the_world_identical` (Test 2) | 400 edits in one chunk compact into a snapshot (seq 0–399, 2,283 B), the log is pruned, and reloading matches, also with an edit after the snapshot | pass |
 | `an_offline_journal_catches_up` (Test 3) | 375 records kept while offline, flushed when the store is back, and the reload matches | pass |
-| `activity_maps_keep_no_edits_and_other_generators_refuse_to_load` | Activity appends refused; another generator version refuses to open | pass |
+| `activity_maps_keep_no_edits_and_other_generators_refuse_to_load` | Activity appends refused; a newer generator version refuses to open | pass |
 | `sequence_numbers_follow_the_seam` | Next seq, conflicts, inclusive `edits_since`, snapshot bounds, `chunks`, `remap` | pass |
 | `the_budgets_hold` | Record 16 B; snapshots 296 B on average (max 870 B); 1,000 edits 16,013 B; snapshot plus 256 digs 2.40 ms | pass |
