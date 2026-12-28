@@ -610,7 +610,10 @@ impl GameUi {
                 });
             }
             if let (Some((r, _)), Some(view)) = (self.roster.as_mut(), roster_view.as_ref()) {
-                roster_events = r.draw(ctx, &actions, view, &self.theme);
+                let icons = &self.icons;
+                roster_events = r.draw(ctx, &actions, view, &self.theme, &|id| {
+                    icons.get(id).copied()
+                });
             }
         });
         let roster_click = roster_events.iter().any(|e| {

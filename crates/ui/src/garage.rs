@@ -1103,6 +1103,19 @@ fn ellipsis(s: &str, max: usize) -> String {
     format!("{}…", cut.trim_end_matches([',', ' ']))
 }
 
+/// The rarity's badge (FATE-112 batch 02) in `r`, tinted; nothing until its
+/// texture loads (the tile's colour already tells the rarity).
+fn rarity_badge(p: &Painter, icons: Icons<'_>, rarity: &str, r: Rect, tint: Color32) {
+    if let Some(tex) = icons(&format!("rarity.{}", rarity.to_lowercase())) {
+        p.image(
+            tex,
+            r,
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            tint,
+        );
+    }
+}
+
 /// A part tile in a slot's fan.
 fn card_tile(p: &Painter, t: &Theme, c: &PartCard, r: Rect, on: bool, icons: Icons<'_>) {
     let col = t.rarity(&c.rarity);
@@ -1116,6 +1129,16 @@ fn card_tile(p: &Painter, t: &Theme, c: &PartCard, r: Rect, on: bool, icons: Ico
         col,
     );
     icon(p, t, icons, &c.icon, r.shrink(t.px(12.0)), col);
+    rarity_badge(
+        p,
+        icons,
+        &c.rarity,
+        Rect::from_min_size(
+            r.min + vec2(t.px(3.0), t.px(3.0)),
+            vec2(t.px(14.0), t.px(14.0)),
+        ),
+        col,
+    );
     if c.count > 1 {
         t.text(
             p,
@@ -1297,9 +1320,21 @@ fn detail(p: &Painter, t: &Theme, c: &PartCard, icons: Icons<'_>, screen: Rect) 
         egui::FontId::new(t.px(30.0), egui::FontFamily::Name("semibold".into())),
         col,
     );
+    rarity_badge(
+        p,
+        icons,
+        &c.rarity,
+        Rect::from_min_size(pos2(x, ic.top() + t.px(38.0)), vec2(t.px(16.0), t.px(16.0))),
+        col,
+    );
+    let badge = if icons(&format!("rarity.{}", c.rarity.to_lowercase())).is_some() {
+        t.px(22.0)
+    } else {
+        0.0
+    };
     t.label(
         p,
-        pos2(x, ic.top() + t.px(40.0)),
+        pos2(x + badge, ic.top() + t.px(40.0)),
         &format!("{} · {}", c.rarity, c.archetype),
         t.dim,
     );
@@ -1372,7 +1407,10 @@ fn detail(p: &Painter, t: &Theme, c: &PartCard, icons: Icons<'_>, screen: Rect) 
                 // initials under it; the initials alone until it loads.
                 let ink = if *rolled { t.text } else { t.dim };
                 let initial: String = name.chars().take(2).collect();
-                if let Some(tex) = icons("perk.generic") {
+                // A perk's own glyph (batch 02's weapon perks), else the
+                // generic one.
+                let own = format!("perk.{}", name.to_lowercase().replace([' ', '-'], "_"));
+                if let Some(tex) = icons(&own).or_else(|| icons("perk.generic")) {
                     p.image(
                         tex,
                         Rect::from_center_size(

@@ -131,6 +131,10 @@ fn icon_for(kind: PartKind, part_id: &str) -> String {
         PartKind::Panel if part_id.contains("fender") => "part.panel_fender",
         PartKind::Panel if part_id.contains("roof") => "part.panel_roof",
         PartKind::Panel => "part.panel_hood",
+        // The MG variants' own icons (FATE-112 batch 02).
+        PartKind::WeaponMount if part_id.starts_with("weapon.mg_light_") => {
+            return format!("weapon.mg_{}", &part_id["weapon.mg_light_".len()..]);
+        }
         PartKind::WeaponMount => "part.weapon_mount",
         PartKind::Bed => "part.bed",
         _ => "part.frame",
