@@ -90,6 +90,12 @@ content_id!(
     ProjectId(u16)
 );
 
+content_id!(
+    /// A world object's debris in the catalog (FATE-136): a prop chunk
+    /// (`"prop.wreck_shell/chunk_0"`) or a vehicle part (`"tire.street"`).
+    DebrisId(u32)
+);
+
 /// A tunable stat (07a `item_tuning.stat`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct StatId(pub u8);

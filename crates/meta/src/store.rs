@@ -130,6 +130,22 @@ pub trait MetaStore: Send + Sync {
         s: &Session,
         item: ItemId,
     ) -> Result<Vec<(MaterialId, u32)>, MetaError>;
+    /// Claims the debris of a world object the account broke (FATE-136): a
+    /// prop chunk or a part off a vehicle it does not own, at `placement` in
+    /// `world`. The catalog prices it (its bill times `salvage_fraction`);
+    /// each placement's piece is claimed once per world, a set piece once
+    /// per world whatever its placement (`Conflict` after), within the
+    /// debris rate classes. A placement outside the world's chunk grid, of
+    /// the wrong class, or an unknown object is `Implausible`. Unverified
+    /// until Phase 3: the audit rows carry the world. Returns the grams.
+    async fn claim_debris(
+        &self,
+        req: RequestId,
+        s: &Session,
+        world: u64,
+        placement: Placement,
+        object: DebrisId,
+    ) -> Result<Vec<(MaterialId, u32)>, MetaError>;
 
     // vehicles, wrecks and the garage
 

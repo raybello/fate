@@ -82,6 +82,12 @@ pub struct PropChunk {
     pub kind: PartKind,
     /// Mass, kg.
     pub mass: f32,
+    /// Where the prop spawned (FATE-136), and this chunk's index in it.
+    pub placed: crate::debris::Placed,
+    /// The chunk's index in the prop.
+    pub piece: usize,
+    /// Its catalog object, `"<prop id>/<node>"`.
+    pub object: String,
 }
 
 /// A chunk broke (for the HUD and effects; nothing reads it back).
@@ -109,6 +115,7 @@ pub fn spawn_prop(
         .get(&def.model)
         .ok_or_else(|| format!("{}: model {} is not loaded", def.id, def.model))?;
     let mut out = Vec::with_capacity(def.chunks.len());
+    let placed = crate::debris::place(world, at.pos);
     for (k, c) in def.chunks.iter().enumerate() {
         let node = model
             .node(&c.node)
@@ -161,6 +168,9 @@ pub fn spawn_prop(
             break_impulse_ns: c.break_impulse_ns,
             kind: c.kind,
             mass: c.mass,
+            placed,
+            piece: k,
+            object: format!("{}/{}", def.id, c.node),
         });
         if let Some(s) = &def.salvage {
             world.entity_mut(e).insert(SalvageNode {
@@ -183,6 +193,8 @@ fn break_chunks(
     mut p: ResMut<Physics>,
     q: Query<(Entity, &PropChunk)>,
     mut broken: bevy_ecs::message::MessageWriter<ChunkBroken>,
+    store: Option<Res<crate::garage::store::StoreMode>>,
+    terrain: Option<Res<crate::terrain::Terrain>>,
 ) {
     let mut hits: Vec<(Entity, f32)> = Vec::new();
     for ev in &p.events {
@@ -211,6 +223,33 @@ fn break_chunks(
         let pos = p.world.body_state(c.body).pos;
         p.world.remove_body(c.body);
         commands.entity(e).despawn();
+        broken.write(ChunkBroken {
+            prop: c.prop.clone(),
+            pos,
+            impulse,
+        });
+        // Store mode: one pickup, the store's claim (FATE-136).
+        let placement = c.placed.piece(c.piece, fate_meta::DebrisClass::Prop);
+        if let Some(object) = store
+            .as_ref()
+            .is_some_and(|s| s.0)
+            .then(|| crate::debris::claimable(placement, &c.object))
+            .flatten()
+        {
+            crate::scavenge::spawn_contents_at(
+                &mut p.world,
+                &mut commands,
+                crate::scavenge::PickupContents::Debris {
+                    world: crate::debris::world_id(terrain.as_deref()),
+                    placement,
+                    object,
+                    preview: crate::debris::preview(object),
+                },
+                pos,
+                scav,
+            );
+            continue;
+        }
         for (k, (material, grams)) in rules.salvage(c.kind, c.mass).into_iter().enumerate() {
             let at = pos + Quat::from_rotation_y(k as f32 * 1.3) * Vec3::new(0.6, 0.0, 0.0);
             crate::scavenge::spawn_pickup_at(
@@ -222,11 +261,6 @@ fn break_chunks(
                 scav,
             );
         }
-        broken.write(ChunkBroken {
-            prop: c.prop.clone(),
-            pos,
-            impulse,
-        });
     }
 }
 

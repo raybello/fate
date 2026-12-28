@@ -50,6 +50,19 @@
         ("mat.copper_wire", 29000.0), ("mat.glass", 36000.0), ("mat.polymer", 28000.0),
         ("mat.rubber", 241000.0), ("mat.scrap_steel", 1181000.0),
     ],
+    // World objects (FATE-136 part 2): a prop chunk or a part off a vehicle
+    // the player does not own gives the same share of its bill, in the same
+    // rate classes, claimed once per placement per world. An object of at
+    // least debris_set_piece_kg is a set piece (the locomotive's bogies):
+    // claimed once per world whatever its placement, outside the grams a
+    // minute. 1600 kg is above every lighter object a minute's grams can
+    // hold (the box truck's 1500 kg bed) and below the crane's 1800 kg
+    // turntable, the lightest they cannot. A placement's chunk must be within
+    // debris_grid_half_chunks of the origin: the terrain is sampled at f32
+    // metres, which keep an eighth of a voxel out to 2^20 m (65536 chunks of
+    // 16 m). fate-game tests tie both to the data.
+    debris_set_piece_kg: 1600.0,
+    debris_grid_half_chunks: 65536,
     // Enemy kills (FATE-136), per minute, for sources named enemy.*: a full
     // spawn cap (data/enemies/hollow.ron spawn.max_active, 24) cleared in
     // 24 s, so 24 x 60 / 24 = 60, which with the 1.25 margin allows 75: a

@@ -972,7 +972,7 @@ fn an_own_part_is_salvaged_once() {
             .world
             .resource_mut::<inventory_store::SourceQueue>()
             .salvage
-            .push(part);
+            .push(inventory_store::DebrisClaim::Own(part));
     }
     s.step(3);
     let after = steel(&mut s);
@@ -994,9 +994,199 @@ fn an_own_part_is_salvaged_once() {
         .world
         .resource_mut::<inventory_store::SourceQueue>()
         .salvage
-        .push(part);
+        .push(inventory_store::DebrisClaim::Own(part));
     s.step(3);
     assert_eq!(steel(&mut s), after, "nothing more after the reload");
     assert_eq!(s.app.world.resource::<StoreCalls>().notices.len(), 1);
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
+
+/// The debris pickups on the ground: (world, placement, object).
+fn debris_pickups(app: &mut App) -> Vec<(u64, fate_meta::Placement, fate_meta::DebrisId)> {
+    use fate_game::scavenge::{Pickup, PickupContents};
+    let mut q = app.world.query::<&Pickup>();
+    let mut out: Vec<_> = q
+        .iter(&app.world)
+        .filter_map(|p| match &p.contents {
+            PickupContents::Debris {
+                world,
+                placement,
+                object,
+                ..
+            } => Some((*world, *placement, *object)),
+            _ => None,
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// The crash scene in store mode, on `storage`, until the first part of
+/// its vehicle (which the player does not own) has come off and lain its
+/// 20 s: the debris pickups it left.
+fn crash_debris(
+    storage: &Shared,
+    clock: Arc<ManualClock>,
+) -> (
+    Session,
+    Vec<(u64, fate_meta::Placement, fate_meta::DebrisId)>,
+) {
+    use fate_game::scenarios::{PickupTest, PickupTestKind, Scenario};
+    let mut scene = PickupTest(PickupTestKind::Crash);
+    let mut app = App::new();
+    scene.build(&mut app, 1);
+    let mut s = Session::open_in(storage, clock, app);
+    let life = (fate_game::damage::DamageRules::builtin().debris_life_s * 60.0) as u32;
+    let mut off = None;
+    for t in 0..2400 {
+        s.app
+            .world
+            .insert_resource(fate_core::CurrentInputs(scene.inputs(Tick(t))));
+        s.step(1);
+        let first = !debris_pickups(&mut s.app).is_empty();
+        if off.is_none()
+            && s.app
+                .world
+                .query::<&fate_game::damage::Debris>()
+                .iter(&s.app.world)
+                .next()
+                .is_some()
+        {
+            off = Some(t);
+        }
+        if first || off.is_some_and(|o| t > o + life + 2) {
+            break;
+        }
+    }
+    let found = debris_pickups(&mut s.app);
+    (s, found)
+}
+
+/// FATE-136 part 2, the dupe-scan cases: a part that comes off a vehicle
+/// the player does not own leaves a debris pickup naming its world,
+/// placement and catalog object. Claimed twice (a double pickup), and
+/// again after a reload, only the first gives anything; a forged placement
+/// is refused; a set piece claimed under a second placement is refused.
+#[test]
+fn a_world_object_is_claimed_once() {
+    let storage = Shared::default();
+    let clock = new_clock();
+    let (mut s, found) = crash_debris(&storage, clock.clone());
+    let &(world, placement, object) = found.first().expect("a debris pickup");
+    assert_eq!(placement.class, fate_meta::DebrisClass::VehiclePart);
+    let steel = |s: &mut Session| s.store_grams("mat.scrap_steel");
+    let before = steel(&mut s);
+    for _ in 0..2 {
+        s.app
+            .world
+            .resource_mut::<inventory_store::SourceQueue>()
+            .salvage
+            .push(inventory_store::DebrisClaim::World {
+                world,
+                placement,
+                object,
+            });
+    }
+    s.step(3);
+    let after = steel(&mut s);
+    let want = fate_game::debris::preview(object)
+        .into_iter()
+        .find(|m| m.0 == "mat.scrap_steel")
+        .map_or(0, |m| u64::from(m.1));
+    assert!(want > 0);
+    assert_eq!(
+        after - before,
+        want,
+        "the store gave the catalog's share once"
+    );
+    assert!(
+        s.app.world.resource::<StoreCalls>().notices.is_empty(),
+        "the second is dropped quietly: {:?}",
+        s.app.world.resource::<StoreCalls>().notices
+    );
+    // Forged: a made-up placement outside the grid, the wrong class.
+    let (rules, _, _) = meta_bridge::solo_parts();
+    let edge = rules.economy.debris_grid_half_chunks;
+    for p in [
+        fate_meta::Placement {
+            chunk: fate_meta::ChunkCoord {
+                x: edge,
+                y: 0,
+                z: 0,
+            },
+            ..placement
+        },
+        fate_meta::Placement {
+            class: fate_meta::DebrisClass::Prop,
+            ..placement
+        },
+    ] {
+        assert_eq!(fate_game::debris::claimable(p, "tire.street"), None);
+        let req = s.solo.next_req();
+        assert_eq!(
+            s.solo.call(Call::ClaimDebris {
+                req,
+                world,
+                placement: p,
+                object,
+            }),
+            Err(MetaError::Implausible),
+            "{p:?}"
+        );
+    }
+    // A set piece (the locomotive's bogie) under two placements.
+    let bogie = fate_meta::DebrisId::of("locomotive.bogie_f");
+    let at = |index| fate_meta::Placement { index, ..placement };
+    let req = s.solo.next_req();
+    assert!(
+        s.solo
+            .call(Call::ClaimDebris {
+                req,
+                world,
+                placement: at(40),
+                object: bogie,
+            })
+            .is_ok()
+    );
+    let req = s.solo.next_req();
+    assert_eq!(
+        s.solo.call(Call::ClaimDebris {
+            req,
+            world,
+            placement: at(41),
+            object: bogie,
+        }),
+        Err(MetaError::Conflict)
+    );
+    let after = steel(&mut s);
+    drop(s);
+    // Reload: the same scene breaks the same part at the same placement,
+    // and its claim is refused.
+    let (mut s, again) = crash_debris(&storage, clock);
+    assert_eq!(again, found, "the same placements after a reload");
+    let had = steel(&mut s);
+    assert!(had >= after);
+    s.app
+        .world
+        .resource_mut::<inventory_store::SourceQueue>()
+        .salvage
+        .push(inventory_store::DebrisClaim::World {
+            world,
+            placement,
+            object,
+        });
+    s.step(3);
+    assert_eq!(steel(&mut s), had, "nothing more after the reload");
+    let req = s.solo.next_req();
+    assert_eq!(
+        s.solo.call(Call::ClaimDebris {
+            req,
+            world,
+            placement: at(42),
+            object: bogie,
+        }),
+        Err(MetaError::Conflict),
+        "the set piece after the reload"
+    );
     assert_eq!(s.scan(), Vec::<String>::new());
 }

@@ -567,6 +567,9 @@ pub fn spawn_vehicle_in(
         effects: PartEffects::default(),
         lod_tier: 0,
     });
+    // Its placement, for debris claims (FATE-136).
+    let placed = crate::debris::place(world, at.pos);
+    world.entity_mut(v).insert(placed);
     Ok(v)
 }
 

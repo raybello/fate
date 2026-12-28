@@ -31,7 +31,7 @@ use bevy_ecs::message::MessageReader;
 use bevy_ecs::prelude::*;
 use fate_core::{App, Tick};
 use fate_meta::wire::{Call, Reply};
-use fate_meta::{MaterialId, RequestId, SoloRewardClaim, VehicleClass};
+use fate_meta::{DebrisId, MaterialId, Placement, RequestId, SoloRewardClaim, VehicleClass};
 
 use crate::craft::CraftQueue;
 use crate::garage::store::{Keys, Local, MetaCall, StoreGarage, StoreMode};
@@ -91,7 +91,20 @@ impl ClaimNote<'_> {
     /// store destroys the item and gives its bill's share back.
     pub fn queue_salvage_item(&mut self, item: u64) {
         if let Some(q) = self.queue.as_mut() {
-            q.salvage.push(item);
+            q.salvage.push(DebrisClaim::Own(item));
+        }
+    }
+
+    /// Queues a claim of a world object's debris (FATE-136 part 2): a prop
+    /// chunk or a part off a vehicle the player does not own, which the
+    /// store prices and claims once per placement.
+    pub fn queue_debris(&mut self, world: u64, placement: Placement, object: DebrisId) {
+        if let Some(q) = self.queue.as_mut() {
+            q.salvage.push(DebrisClaim::World {
+                world,
+                placement,
+                object,
+            });
         }
     }
 
@@ -125,12 +138,30 @@ pub struct SourceQueue {
     pub counts: BTreeMap<String, u16>,
     /// Scavenged nodes, oldest first.
     pub nodes: std::collections::VecDeque<Entity>,
-    /// Own parts to salvage (store item ids), oldest first (FATE-136).
-    pub salvage: Vec<u64>,
-    /// Salvages sent, by request: the item, for a retry.
-    pub salvaging: BTreeMap<RequestId, u64>,
+    /// Debris to claim (own parts and world objects), oldest first
+    /// (FATE-136).
+    pub salvage: Vec<DebrisClaim>,
+    /// Debris claims sent, by request, for a retry.
+    pub salvaging: BTreeMap<RequestId, DebrisClaim>,
     /// No salvage goes out before this tick (after a refusal for the rate).
     pub salvage_after: u32,
+}
+
+/// One debris claim (FATE-136): an own part's salvage, or a world object's
+/// debris.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum DebrisClaim {
+    /// A part off one of the player's garage vehicles: its store item.
+    Own(u64),
+    /// A prop chunk or a part off a vehicle the player does not own.
+    World {
+        /// The world or activity run ([`crate::debris::world_id`]).
+        world: u64,
+        /// Where the object was placed, and which piece.
+        placement: Placement,
+        /// Its catalog object.
+        object: DebrisId,
+    },
 }
 
 /// Claim windows in store ticks.
@@ -531,9 +562,21 @@ fn send_salvage(world: &mut World) {
     let mut sent = vec![];
     {
         let mut reqs = world.resource_mut::<MetaRequests>();
-        for item in items {
-            let id = reqs.push(tick, 0, |req| Call::SalvageItem { req, item });
-            sent.push((id, item));
+        for d in items {
+            let id = reqs.push(tick, 0, |req| match d {
+                DebrisClaim::Own(item) => Call::SalvageItem { req, item },
+                DebrisClaim::World {
+                    world,
+                    placement,
+                    object,
+                } => Call::ClaimDebris {
+                    req,
+                    world,
+                    placement,
+                    object,
+                },
+            });
+            sent.push((id, d));
         }
     }
     world.resource_mut::<SourceQueue>().salvaging.extend(sent);
@@ -588,7 +631,7 @@ fn store_replies(
     let keys = Keys::solo();
     let now = tick.map_or(0, |t| t.0);
     for r in replies.read() {
-        // An own-part salvage.
+        // A debris claim: an own part's or a world object's.
         if let Some(item) = sources.as_mut().and_then(|q| q.salvaging.remove(&r.id)) {
             calls.refresh = true;
             match &r.result {
@@ -602,12 +645,19 @@ fn store_replies(
                         }
                     }
                 }
+                // Only the rate refuses a claim the client checked (the
+                // catalog, the class and the grid are checked before it is
+                // queued): it waits and goes again.
                 Err(fate_meta::MetaError::Implausible) => {
                     if let Some(q) = sources.as_mut() {
                         q.salvage.push(item);
                         q.salvage_after = now + SALVAGE_RETRY_TICKS;
                     }
                 }
+                // A world object claimed before (a reload, a second pickup):
+                // nothing more, and nothing to show.
+                Err(fate_meta::MetaError::Conflict)
+                    if matches!(item, DebrisClaim::World { .. }) => {}
                 other => {
                     let why = match other {
                         Err(e) => e.to_string(),

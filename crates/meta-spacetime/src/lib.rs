@@ -599,6 +599,29 @@ impl MetaStore for SpacetimeStore {
         )
     }
 
+    async fn claim_debris(
+        &self,
+        req: RequestId,
+        s: &Session,
+        world: u64,
+        placement: Placement,
+        object: DebrisId,
+    ) -> R<Vec<(MaterialId, u32)>> {
+        expect!(
+            self.call(
+                s,
+                Call::ClaimDebris {
+                    req,
+                    world,
+                    placement,
+                    object
+                }
+            )
+            .await,
+            Materials
+        )
+    }
+
     async fn repair(&self, req: RequestId, s: &Session, item: ItemId) -> R<u16> {
         expect!(self.call(s, Call::Repair { req, item }).await, Condition)
     }

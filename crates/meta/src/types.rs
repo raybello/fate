@@ -623,3 +623,28 @@ pub struct ImportReceipt {
     /// materials).
     pub dropped: Vec<String>,
 }
+
+/// What kind of world object a piece of debris is (FATE-136).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum DebrisClass {
+    /// A chunk of a prop (`data/props`).
+    Prop,
+    /// A part off a vehicle the player does not own (`data/parts`).
+    VehiclePart,
+}
+
+/// Where a world object was placed (FATE-136): the chunk it spawned in, its
+/// spawn index in that chunk, the piece of it (a prop's chunk, a vehicle's
+/// part) and its class. A debris claim names one, and the store claims each
+/// placement's piece once per world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct Placement {
+    /// The chunk the object spawned in.
+    pub chunk: ChunkCoord,
+    /// The object's spawn index in that chunk.
+    pub index: u32,
+    /// The piece: a prop chunk's index, a vehicle part's assembly index.
+    pub piece: u16,
+    /// What it is; it must be the catalog object's class.
+    pub class: DebrisClass,
+}

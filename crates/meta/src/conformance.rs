@@ -64,6 +64,10 @@ pub mod keys {
     pub const UNBILLED_PANEL: &str = "test.unbilled_panel";
     /// One of each.
     pub const SRC_PANELS: &str = "test.source.panels";
+    /// A prop chunk's debris (FATE-136).
+    pub const DEBRIS_CHUNK: &str = "test.prop/chunk_0";
+    /// A set piece: a vehicle part claimable once per world.
+    pub const DEBRIS_SET_PIECE: &str = "test.locomotive.bogie";
     /// An armour panel with no starter pattern.
     pub const ARMOUR: &str = "test.armour";
     /// An Exotic armour panel.
@@ -248,6 +252,32 @@ pub fn catalog() -> Catalog {
             repair_bill: vec![],
         })
         .expect("distinct");
+    }
+    // FATE-136: world objects' debris.
+    for (key, class, bill, set_piece) in [
+        (
+            keys::DEBRIS_CHUNK,
+            DebrisClass::Prop,
+            vec![(mat("mat.scrap_steel"), 2_000), (mat("mat.polymer"), 100)],
+            false,
+        ),
+        (
+            keys::DEBRIS_SET_PIECE,
+            DebrisClass::VehiclePart,
+            vec![(mat("mat.scrap_steel"), 9_000)],
+            true,
+        ),
+    ] {
+        c.debris.insert(
+            DebrisId::of(key),
+            crate::rules::DebrisDef {
+                key: key.into(),
+                class,
+                mass_kg: 0.0,
+                bill,
+                set_piece,
+            },
+        );
     }
     c.lineages.insert(LineageId::of(keys::CONDUIT), true);
     c.lineages.insert(LineageId::of(keys::FORGE), false);
@@ -519,6 +549,7 @@ const CASES: &[(&str, Case)] = cases![
     dupe_concurrent_repeats_apply_once,
     repair_prices_from_the_material_bill,
     salvage_destroys_the_part_once,
+    debris_claims_once_per_placement,
     // Last: the whole store passes the dupe scan after everything above.
     dupe_scan_is_clean,
     assemble_select_release,
@@ -1348,6 +1379,115 @@ async fn salvage_destroys_the_part_once(c: &Ctx<'_>) -> Result<(), String> {
         &[MetaError::Locked],
         "salvage a part that is not fitted",
     )?;
+    Ok(())
+}
+
+/// FATE-136: a world object's debris is claimed once per placement and
+/// world (a set piece once per world, whatever its placement), and priced
+/// by the catalog; a forged placement (outside the chunk grid, the wrong
+/// class) or an unknown object is implausible.
+async fn debris_claims_once_per_placement(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("debris").await?;
+    let rules = c.h.rules();
+    let cat = catalog();
+    let world = c.h.run_nonce() ^ 0xdeb_0000;
+    let chunk = DebrisId::of(keys::DEBRIS_CHUNK);
+    let set_piece = DebrisId::of(keys::DEBRIS_SET_PIECE);
+    let at = |x: i32, index: u32, piece: u16, class: DebrisClass| Placement {
+        chunk: ChunkCoord { x, y: 0, z: -3 },
+        index,
+        piece,
+        class,
+    };
+    let here = at(2, 0, 0, DebrisClass::Prop);
+    let want: Vec<(MaterialId, u32)> = cat.debris[&chunk]
+        .bill
+        .iter()
+        .map(|&(m, g)| {
+            (
+                m,
+                crate::craft::salvage_grams(f64::from(g), rules.economy.salvage_fraction),
+            )
+        })
+        .collect();
+    let before = c.amount(&a, "mat.scrap_steel").await?;
+    let r = c.req();
+    let got =
+        c.s.claim_debris(r, &a, world, here, chunk)
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(got == want, "claimed {got:?}, the catalog gives {want:?}");
+    ensure!(
+        c.amount(&a, "mat.scrap_steel").await? - before == u64::from(want[0].1),
+        "the steel did not arrive"
+    );
+    // The same request replays; a new one for the same piece is refused.
+    let again =
+        c.s.claim_debris(r, &a, world, here, chunk)
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(again == got, "the replay differs");
+    expect_err(
+        c.s.claim_debris(c.req(), &a, world, here, chunk).await,
+        &[MetaError::Conflict],
+        "claim a placement twice",
+    )?;
+    // Another piece, another placement or another world is its own claim.
+    for (w, p) in [
+        (world, at(2, 0, 1, DebrisClass::Prop)),
+        (world, at(2, 1, 0, DebrisClass::Prop)),
+        (world + 1, here),
+    ] {
+        c.s.claim_debris(c.req(), &a, w, p, chunk)
+            .await
+            .map_err(|e| format!("{p:?} in {w}: {e}"))?;
+    }
+    // Forged: outside the grid, the wrong class, an unknown object.
+    let edge = rules.economy.debris_grid_half_chunks;
+    for (p, o, what) in [
+        (at(edge, 0, 0, DebrisClass::Prop), chunk, "outside the grid"),
+        (
+            at(-edge, 0, 0, DebrisClass::Prop),
+            chunk,
+            "outside the grid",
+        ),
+        (
+            at(3, 0, 0, DebrisClass::VehiclePart),
+            chunk,
+            "the wrong class",
+        ),
+        (
+            at(3, 0, 0, DebrisClass::Prop),
+            DebrisId::of("made.up"),
+            "unknown",
+        ),
+    ] {
+        expect_err(
+            c.s.claim_debris(c.req(), &a, world, p, o).await,
+            &[MetaError::Implausible],
+            what,
+        )?;
+    }
+    // A set piece: once per world, under any placement.
+    let bogie = at(5, 0, 0, DebrisClass::VehiclePart);
+    c.s.claim_debris(c.req(), &a, world, bogie, set_piece)
+        .await
+        .map_err(|e| format!("set piece: {e}"))?;
+    expect_err(
+        c.s.claim_debris(
+            c.req(),
+            &a,
+            world,
+            at(6, 4, 2, DebrisClass::VehiclePart),
+            set_piece,
+        )
+        .await,
+        &[MetaError::Conflict],
+        "a set piece under a second placement",
+    )?;
+    c.s.claim_debris(c.req(), &a, world + 1, bogie, set_piece)
+        .await
+        .map_err(|e| format!("set piece in another world: {e}"))?;
     Ok(())
 }
 

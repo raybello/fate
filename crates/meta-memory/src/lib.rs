@@ -648,6 +648,20 @@ impl MetaStore for MemoryStore {
         self.engine.salvage_item(&mut st.t, req, acc, item)
     }
 
+    async fn claim_debris(
+        &self,
+        req: RequestId,
+        s: &Session,
+        world: u64,
+        placement: Placement,
+        object: DebrisId,
+    ) -> R<Vec<(MaterialId, u32)>> {
+        let mut st = self.lock();
+        let acc = st.session(s)?;
+        self.engine
+            .claim_debris(&mut st.t, req, acc, world, placement, object)
+    }
+
     async fn repair(&self, req: RequestId, s: &Session, item: ItemId) -> R<u16> {
         let mut st = self.lock();
         let acc = st.session(s)?;
