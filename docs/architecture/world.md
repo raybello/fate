@@ -539,6 +539,41 @@ The `perf` CI job checks `[world] gen_chunk_ms` and `spawn_region_s`. The genera
 - Chunks that leave the wanted set stay cached. When more than 3,000 are resident, the least recently wanted are evicted (LRU).
 - Every change goes to the world's event stream, drained with `WorldData::drain_events`: `Loaded`, `Dirty` and `Evicted`.
 
+### Bodies outside the collider ring (FATE-139)
+
+Terrain colliders exist only around the focus bodies, so before FATE-139 a loose dynamic body
+anywhere else (a crate, broken-off debris, a salvage pickup, a parked vehicle that LOD does not
+manage) fell through the ground. Mission 2's pipe depot, 480 m from the player, found it.
+
+Now `terrain_pre` ends by holding them (`terrain::Held`): a dynamic body with no live LOD 0
+collider in its chunk column, at or below it, is put to sleep at the pose it had when first held, a
+world position, so the floating origin does not drift it. If anything wakes it while it is still
+unsupported (a vehicle's controller pushes its parts every tick), it goes back to that pose. Once a
+collider is live under it (the player came near, so residency and colliders followed), it is let
+go. Soil clumps are left out: they re-voxelise at their lifetime cap anyway.
+
+```mermaid
+flowchart LR
+  tick["terrain_pre: edits, residency, collider swaps"] --> check{"a live collider in the body's column, at or below it?"}
+  check -->|"no"| hold["held: asleep at its first pose (a world position)"]
+  check -->|"yes, and it was held"| go["let go: woken where it is"]
+  check -->|"yes"| free["simulated as usual"]
+  hold -->|"woken (a push)"| back["back to the held pose"]
+```
+
+`tests/hold_unsupported.rs` places a crate, a debris chunk and a parked pickup 500 m from the
+player. After 10 minutes (36,000 ticks):
+
+| Body | Height at the start | After 10 minutes | When the player arrives |
+| --- | --- | --- | --- |
+| Crate (0.6 m) | 4.550 m | 4.550 m | 4.550 m, resting |
+| Debris chunk (0.3 m) | 4.400 m | 4.400 m | 4.400 m, resting |
+| Parked pickup frame | 5.237 m | 5.237 m (within one tick's push, under 1 mm) | 5.164 m, settled on its springs |
+
+The hold is a step of `terrain_pre`, not a system of its own: adding a system to the fixed
+schedule reordered systems that have no order between them and changed `test_dig_drive`'s hashes,
+although no body was held there. As a step, every golden replay is unchanged.
+
 ### The cap: 3,000 chunks (decided in FATE-28)
 
 FATE-26 found that its placeholder terrain wanted 3,794 chunks, more than the cap. On the generated world the full rings want **2,665 to 2,829 chunks** (seeds 1 to 5, `cargo run --release -p fate-world --example residency_memory`), because LOD 1 and 2 columns mostly fit in one layer. So the cap stays at **3,000**, which holds the full rings with 6% to spare. When a rugged world wants more, the farthest chunks are dropped first.
