@@ -193,6 +193,12 @@ pub enum ObjectiveKind {
     /// Run a hold (`holds`): its time counts while its pump stations run,
     /// and its waves spawn on time (FATE-52).
     Hold(String),
+    /// Contribute to a settlement project through the store: claim the
+    /// reward's loot sources (key, count) with the scavenge claims, give
+    /// the project what it needs, and wait until the store reports it
+    /// done (FATE-52; see [`crate::project`]). Met at once while the store
+    /// mode is off.
+    Contribute(String, Vec<(String, u16)>),
 }
 
 /// One objective.
@@ -851,6 +857,9 @@ pub struct MissionRun {
     pub complete: bool,
     /// (tick, beat id) as each beat ended, for tests and the docs.
     pub log: Vec<(u32, String)>,
+    /// A `Contribute` objective's store calls (FATE-52), saved with the
+    /// mission.
+    pub project: crate::project::ProjectCalls,
 }
 
 impl MissionRun {
@@ -919,6 +928,7 @@ pub fn install(app: &mut App, def: &'static MissionDef, anchors: &Anchors) {
         respawns: 0,
         complete: false,
         log: Vec::new(),
+        project: Default::default(),
     });
     app.world.init_resource::<MissionEvents>();
     app.world.init_resource::<FieldToolkit>();
@@ -1826,6 +1836,12 @@ fn objective_met(world: &mut World, run: &mut MissionRun, o: &ObjectiveDef) -> b
             .get_resource::<crate::terrain::Terrain>()
             .is_some_and(|t| run.channels[id].done(&t.world)),
         ObjectiveKind::Hold(id) => hold_step(world, run, id),
+        ObjectiveKind::Contribute(project, reward) => {
+            let mut calls = std::mem::take(&mut run.project);
+            let met = crate::project::step(world, &mut calls, project, reward);
+            run.project = calls;
+            met
+        }
         ObjectiveKind::Haul(item, n, to, depot) => {
             let at = |a: &str| {
                 let area = &run.areas[a];
@@ -2400,6 +2416,12 @@ pub fn hud(world: &World, alpha: f32) -> Option<MissionHud> {
             let target = if carried > 0 { to } else { depot };
             waypoint = Some(run.areas[target].local(&origin));
         }
+        ObjectiveKind::Contribute(project, _) if crate::inventory_store::active(world) => {
+            line = format!(
+                "{line} ({})",
+                crate::project::hud_line(&run.project, project)
+            );
+        }
         ObjectiveKind::DigChannel(id) => {
             if let Some(t) = world.get_resource::<crate::terrain::Terrain>() {
                 let c = &run.channels[id];
@@ -2449,7 +2471,7 @@ pub fn hud(world: &World, alpha: f32) -> Option<MissionHud> {
                 waypoint = Some(t.pos);
             }
         }
-        ObjectiveKind::EquipPart(..) => {}
+        ObjectiveKind::EquipPart(..) | ObjectiveKind::Contribute(..) => {}
     }
     if let Some(verb) = &run.action.verb {
         let need = (run.def.rules.action_hold_s * fate_core::TICK_HZ as f32).max(1.0);
@@ -2572,6 +2594,7 @@ pub fn save_file(world: &World) -> SaveFile {
             checkpoint_area: area,
             loadout,
             complete: run.complete,
+            project: run.project.clone(),
         },
     );
     s
@@ -2619,6 +2642,7 @@ pub fn resume_in(world: &mut World, save: &SaveFile) -> bool {
     run.beat_started = false;
     run.complete = m.complete;
     run.checkpoint = Some((beat, m.checkpoint_area.clone()));
+    run.project = m.project.clone().resumed();
     for t in run.tags.values_mut() {
         t.loaded = false;
     }

@@ -115,6 +115,26 @@
             objectives: [
                 (kind: Hold("pump_hold"), text: "Switch both pumps on and hold them", hint: None),
             ],
+            done: [],
+        ),
+        // 4. The water works: the mission's reward (store-rolled, with the
+        // scavenge claims) goes into the camp's project, and its completion
+        // turns the water on (data/settlements/projects.ron). Without the
+        // store (until FATE-136 part 3b) it completes at once.
+        (
+            id: "water_works",
+            title: "Build the water works",
+            trigger: Previous,
+            events: [
+                Checkpoint("pump_yard"),
+            ],
+            objectives: [
+                (kind: Contribute("project.water_works", [
+                    ("mission.m2_running_water.steel", 1),
+                    ("mission.m2_running_water.wire", 1),
+                    ("mission.m2_running_water.polymer", 1),
+                ]), text: "Give the salvage to the water works", hint: Some("The camp builds it from what you brought back")),
+            ],
             done: [
                 Cutscene("m2_outro"),
                 GrantUtility(Water),

@@ -126,6 +126,21 @@ camp has no Smelter yet"), and so is an Uncommon recipe at the workbench. Once M
 water (bit 16), the smelter appears and Uncommon recipes at it are allowed. Rare recipes are still
 refused until a later utility unlocks them.
 
+## Projects
+
+A settlement project is built from contributed materials, and its completion unlocks utilities
+(`data/settlements/projects.ron`, loaded by the store, FATE-136). The store owns its progress:
+`contribute(project, mats)` takes materials from the account up to what the project still needs,
+and the call that completes it sets the project's utilities on the account. The camp has one so
+far, from Mission 2:
+
+| Project | Needs (units) | Unlocks |
+| --- | --- | --- |
+| `project.water_works` | 200 scrap steel, 80 copper wire, 40 polymer | Water, Smelter |
+
+A mission contributes through its `Contribute` objective (see
+[Mission 2: the water works](missions/m2-running-water.md#the-water-works)).
+
 ## Code and tests
 
 | Piece | Where |

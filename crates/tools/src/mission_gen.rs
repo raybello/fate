@@ -51,6 +51,13 @@ pub fn objective_kind(k: &ObjectiveKind) -> String {
         ObjectiveKind::DigChannel(c) => format!("DigChannel(`{c}`)"),
         ObjectiveKind::Haul(i, n, to, depot) => format!("Haul(`{i}`, {n}, `{to}`, from `{depot}`)"),
         ObjectiveKind::Hold(h) => format!("Hold(`{h}`)"),
+        ObjectiveKind::Contribute(p, r) => format!(
+            "Contribute(`{p}`, reward {})",
+            r.iter()
+                .map(|(s, n)| format!("`{s}` × {n}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
 }
 

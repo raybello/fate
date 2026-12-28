@@ -15,13 +15,19 @@ and `Hold` (the pump stations). It runs on the solo map after Mission 1 (`m2.run
       station. The gas station sits among the Dead Town's wrecks and buildings, where the haul
       would be a slalom through debris with a full bed. On the road, the run is one direction: camp,
       depot, pump yard.
-    - **Contribute, project progress and the mission loot arrive in the next PR (5b)**, through the
-      store bridge (FATE-136). Until then, completing the mission grants Water directly: the camp's
-      record gains it (`GrantUtility(Water)`), and the flags `water`, `smelter` and
-      `light_mounts` are set. 5b moves the grant to the Water works project's completion.
+    - **The contribution is a fourth beat, right after the hold**, wherever the player is: the
+      salvage goes into the camp's water works through the store, without a drive back to the seed.
+    - **The mission loot is the project's materials**, store-rolled: three loot sources, one per
+      material, because a table draws its entries with replacement. Until scavenged materials
+      reach the store in play (FATE-136 part 3b turns the store mode on), the reward covers the
+      whole project; cutting it back so the player tops it up is a data change.
+    - **Until the store mode is on, the contribution is skipped**: the objective is met at once and
+      the beat's `GrantUtility(Water)` and flags stand in, as in the first PR. With it on, the
+      beat waits for the store to report the project done, and the store unlocks Water and the
+      smelter on the account.
     - **Checkpoints are the save's mission checkpoints** (one at each stage's start). Mission 2
-      resumes at its last stage, as Mission 1 does; `project_progress` carries the contributions
-      in 5b.
+      resumes at its last stage, as Mission 1 does. The project's progress is the store's
+      (`project_progress`); the save keeps only the calls in flight, to resend them.
     - **From a tool machine, Possess recalls the alien to its pickup from anywhere** when nothing
       is in reach. The excavator ends its channel about 45 m from where the pickup was left, out of
       possession range.
@@ -57,6 +63,55 @@ where $L_\text{road}$ is the settlement road's length and $f_\text{ford}$ the fr
 the ford is (`ford_at`, 0.55). Worked example (seed 1): the autoplay's pickup leaves the camp
 478 m from the depot. At the autopilot's 14 m/s cruise that is about 34 s, then the crawl through
 the depot at 4 to 6 m/s, and 40 m on to the pump yard.
+
+## The water works
+
+The fourth beat gives the salvage to the camp's water works project
+(`data/settlements/projects.ron`: 200 scrap steel, 80 copper wire and 40 polymer, unlocking Water
+and the smelter). The store owns the project; the sim sends calls through the bridge (FATE-136) and
+reads the replies by request id (`crates/game/src/project.rs`):
+
+```mermaid
+stateDiagram-v2
+  [*] --> Claim: the beat starts (store mode on)
+  Claim --> Claim: the claim window is too short
+  Claim --> Contribute: Grant (the reward is in the store)
+  Contribute --> Done: Progress, done
+  Contribute --> Contribute: refused, again after 5 s
+  Done --> [*]: the outro, Water
+```
+
+The reward rides the scavenge claims (`inventory_store::claim_items`), so claim windows never
+overlap. The store accepts $n$ loot-source claims over a window of $T$ seconds only if
+
+$$
+n \le \frac{T}{60}\, r\, m
+\quad\Longrightarrow\quad
+T \ge \frac{60\, n}{r\, m},
+$$
+
+with $r$ = `solo_item_claims_per_min` and $m$ = `plausibility_margin` (`data/economy.ron`).
+Worked example: the three reward sources with $r = 6$ and $m = 1.25$ need
+$T \ge 60 \cdot 3 / 7.5 = 24$ s since the last claim. The hold alone is 90 s, so the claim
+goes on the beat's first tick unless a scavenge claim landed in the last 24 s.
+
+The project counts units of each material; the store holds grams, $g = u \cdot u_g$ with $u_g$
+the material's `unit_g`:
+
+| Material | Units | `unit_g` | Grams |
+| --- | --- | --- | --- |
+| Scrap steel | 200 | 1,000 | 200,000 |
+| Copper wire | 80 | 500 | 40,000 |
+| Polymer | 40 | 500 | 20,000 |
+
+```vegalite
+{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","title":"Water works: what goes in, kg","width":360,"height":110,"data":{"values":[{"m":"Scrap steel","kg":200},{"m":"Copper wire","kg":40},{"m":"Polymer","kg":20}]},"mark":{"type":"bar","color":"#4c78a8"},"encoding":{"y":{"field":"m","type":"nominal","title":null,"sort":"-x"},"x":{"field":"kg","type":"quantitative","title":"kg contributed"}}}
+```
+
+The HUD line reads, for example, *Give the salvage to the water works (scrap steel 200 / 200,
+copper wire 80 / 80, polymer 40 / 40)*. The save keeps the claim and the contribution that were
+sent; a resume resends them unchanged, and the store replays its answers rather than granting or
+taking twice (`crates/game/tests/water_works.rs`).
 
 ## The cutscenes
 

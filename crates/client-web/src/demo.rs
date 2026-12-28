@@ -2086,6 +2086,7 @@ impl Demo {
                     },
                     loadout: Vec::new(),
                     complete: false,
+                    project: Default::default(),
                 },
             );
             mission::resume(&mut self.app, &save);
