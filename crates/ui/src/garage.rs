@@ -1368,15 +1368,38 @@ fn detail(p: &Painter, t: &Theme, c: &PartCard, icons: Icons<'_>, screen: Rect) 
                         Stroke::new(t.px(1.0), Theme::fade(t.dim, 0.7)),
                     ));
                 }
+                // The perk glyph (FATE-112 batch 01) with the perk's
+                // initials under it; the initials alone until it loads.
+                let ink = if *rolled { t.text } else { t.dim };
                 let initial: String = name.chars().take(2).collect();
-                t.text(
-                    p,
-                    pr.center(),
-                    Align2::CENTER_CENTER,
-                    initial,
-                    t.small(),
-                    if *rolled { t.text } else { t.dim },
-                );
+                if let Some(tex) = icons("perk.generic") {
+                    p.image(
+                        tex,
+                        Rect::from_center_size(
+                            pr.center() - vec2(0.0, cell * 0.1),
+                            vec2(cell * 0.45, cell * 0.45),
+                        ),
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        ink,
+                    );
+                    t.text(
+                        p,
+                        pr.center() + vec2(0.0, cell * 0.26),
+                        Align2::CENTER_CENTER,
+                        initial,
+                        t.small(),
+                        ink,
+                    );
+                } else {
+                    t.text(
+                        p,
+                        pr.center(),
+                        Align2::CENTER_CENTER,
+                        initial,
+                        t.small(),
+                        ink,
+                    );
+                }
             }
         }
         let rolled: Vec<&str> = c

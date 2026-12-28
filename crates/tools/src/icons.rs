@@ -459,6 +459,39 @@ pub fn import(root: &Path, src: &Path) -> Result<ImportReport, String> {
     Ok(rep)
 }
 
+/// The image generators and the latest generation date a kind's prompt
+/// files name: a prompt that says "Generated with Codex image generation on
+/// <date>" (batch 01's last icons) is Codex, any other the image worker's
+/// Antigravity (rounds 1 to 5, 2026-12-26).
+fn provenance(prompts: &[String]) -> (String, String) {
+    let mut tools: Vec<&str> = Vec::new();
+    let mut date = String::from("2026-12-26");
+    for p in prompts {
+        let tool = if p.contains("Codex image generation") {
+            if let Some(d) = p
+                .split("Codex image generation on ")
+                .nth(1)
+                .and_then(|r| r.get(..10))
+                && d > date.as_str()
+            {
+                date = d.to_string();
+            }
+            "Codex"
+        } else {
+            "Antigravity"
+        };
+        if !tools.contains(&tool) {
+            tools.push(tool);
+        }
+    }
+    tools.sort_unstable();
+    if tools.is_empty() {
+        tools.push("Antigravity");
+    }
+    // Short enough for the credits screen's author column.
+    (tools.join(" + "), date)
+}
+
 /// Writes the generated icons' credit rows (FATE-134: row files beside the
 /// assets, see `fate_core::credits_files`): one
 /// `assets/icons/<kind>/<kind>.credit.md` per kind with delivered icons and
@@ -481,14 +514,24 @@ fn update_credits(root: &Path, file: &IconsFile) -> Result<(), String> {
             .filter(|i| root.join(asset_path(&i.id)).exists())
             .map(|i| i.id.split_once('.').map_or(i.id.as_str(), |(_, n)| n))
             .collect();
+        let prompts: Vec<String> = file
+            .of_kind(&k.kind)
+            .filter(|i| root.join(asset_path(&i.id)).exists())
+            .filter_map(|i| {
+                std::fs::read_to_string(root.join(asset_path(&i.id)).with_extension("prompt.md"))
+                    .ok()
+            })
+            .collect();
+        let (tools, date) = provenance(&prompts);
         let row = (!have.is_empty()).then(|| {
             format!(
-                "| `assets/icons/{}/*.png` | Fate UI icons: {} ({}) | generated (Antigravity) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/{}/*.prompt.md` | {} | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to {}×{} by `fate-tools icon-import`. |",
+                "| `assets/icons/{}/*.png` | Fate UI icons: {} ({}) | generated ({}) for Fate | LicenseRef-Fate-Generated | FATE-112 art batch-01; prompts in `assets/icons/{}/*.prompt.md` | {} | cleared | White glyph on black from the image worker, keyed to white plus alpha and resized to {}×{} by `fate-tools icon-import`. |",
                 k.kind,
                 k.title.to_lowercase(),
                 have.join(", "),
+                tools,
                 k.kind,
-                "2026-12-26",
+                date,
                 k.size.0,
                 k.size.1
             )
