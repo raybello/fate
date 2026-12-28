@@ -987,15 +987,25 @@ impl PhysicsWorld for RapierWorld {
         self.w.integration_parameters.max_ccd_substeps = usize::from(self.t.ccd_bodies > 0);
         if self.t.contact_event_colliders == 0 {
             for _ in 0..outer {
+                let p = fate_core::prof::span("physics ray springs");
                 let pushed = self.push_ray_springs();
+                drop(p);
+                let p = fate_core::prof::span("physics rapier step");
                 self.w.step_with_events(&(), &());
+                drop(p);
+                let p = fate_core::prof::span("physics ray springs");
                 self.pull_ray_springs(&pushed);
+                drop(p);
+                let _p = fate_core::prof::span("physics breaks");
                 self.check_breaks(events);
             }
         } else {
             let collector = ContactCollector::default();
             for _ in 0..outer {
+                let p = fate_core::prof::span("physics ray springs");
                 let pushed = self.push_ray_springs();
+                drop(p);
+                let _p = fate_core::prof::span("physics rapier step");
                 self.w.step_with_events(&(), &collector);
                 self.pull_ray_springs(&pushed);
                 self.check_breaks(events);
@@ -1118,3 +1128,4 @@ impl PhysicsWorld for RapierWorld {
         h.finish()
     }
 }
+
