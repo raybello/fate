@@ -86,7 +86,7 @@ pub const SIZE_STEPS: f32 = 16.0;
 /// ```text
 /// 0..6   x, y, z   i16 ×3   position from the chunk's corner, 1/64 m (±512 m)
 /// 6..9   sx, sy, sz u8 ×3   size, 1/16 m (to 15.9 m)
-/// 9      brush | op << 2 | brush_hi << 4   brush 0 sphere, 1 box, 2 capsule, 3 blade, 4 cone, 5 stroke
+/// 9      brush | op << 2 | brush_hi << 4   brush 0 sphere, 1 box, 2 capsule, 3 blade, 4 cone, 5 stroke, 6 island
 ///                           (bits 0-1 and 4-5; FATE-133); op 0 add, 1 remove, 2 smooth, 3 paint
 /// 10     material   u8
 /// 11..13 yaw        u16     [−π, π) in 65,536 steps
@@ -143,6 +143,7 @@ impl EditRecord {
             Brush::Blade { .. } => 3,
             Brush::Cone => 4,
             Brush::Stroke => 5,
+            Brush::Island => 6,
         };
         let op = match e.op {
             EditOp::Add => 0u8,
@@ -188,6 +189,7 @@ impl EditRecord {
             },
             4 => Brush::Cone,
             5 => Brush::Stroke,
+            6 => Brush::Island,
             _ => return Err(RecordError::Kind(b[9])),
         };
         let op = match (b[9] >> 2) & 3 {

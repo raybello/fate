@@ -35,6 +35,12 @@ pub enum Brush {
     /// the edit position `size.y` metres along local −z (forward). One stroke
     /// of a bucket or drill; a tool path is a run of strokes.
     Stroke,
+    /// A detached island's removal (FATE-133): clears the solid LOD 0 samples
+    /// connected to the sample at the edit position, within a box of
+    /// half-extents `size` around it, in each chunk that holds that sample.
+    /// Only the simulation makes these ([`crate::WorldData::detached_islands`]):
+    /// no tool or client may, and a server must refuse one from a client.
+    Island,
 }
 
 /// What an edit does to the field.
@@ -230,6 +236,21 @@ impl Edit {
         }
     }
 
+    /// The removal of the island piece holding the sample at `seed`, within
+    /// half-extents `half` of it ([`Brush::Island`]). The simulation's only.
+    pub(crate) fn island(seed: WorldPos, half: Vec3) -> Self {
+        Self {
+            brush: Brush::Island,
+            size: half,
+            pos: seed,
+            rot: Quat::IDENTITY,
+            material: Material::Air,
+            op: EditOp::Remove,
+            seq: 0,
+            strength: FULL_STRENGTH,
+        }
+    }
+
     /// This edit with tool `strength` (see [`Edit::strength`]).
     pub fn with_strength(mut self, strength: u8) -> Self {
         self.strength = strength;
@@ -259,6 +280,8 @@ impl Edit {
                 let z = q.z.clamp(-self.size.y, 0.0);
                 (q - Vec3::new(0.0, 0.0, z)).length() - self.size.x
             }
+            // Its box: the region the flood fill may reach.
+            Brush::Island => box_sdf(q, self.size),
         }
     }
 
@@ -272,6 +295,7 @@ impl Edit {
             Brush::Blade { w, h, d } => Vec3::new(w * 0.5, h, d).length(),
             Brush::Cone => (self.size.x * self.size.x + self.size.y * self.size.y).sqrt(),
             Brush::Stroke => self.size.x + self.size.y,
+            Brush::Island => return self.size,
         };
         Vec3::splat(r)
     }
@@ -292,6 +316,8 @@ impl Edit {
                 let r = self.size.x;
                 PI * r * r * (4.0 / 3.0 * r + self.size.y)
             }
+            // An upper bound: the box the island piece lies in.
+            Brush::Island => 8.0 * self.size.x * self.size.y * self.size.z,
         }
     }
 }
