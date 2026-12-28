@@ -846,3 +846,42 @@ impl JointConstraintHelper<Real> {
         }
     }
 }
+
+impl GenericJointConstraintBuilder {
+    /// The island solver slots this joint's constraints act on (multibody links resolve to
+    /// their rigid body's slot; fixed sides are `None`), for the substep solve-groups.
+    pub(crate) fn solver_slots(
+        &self,
+        multibodies: &MultibodyJointSet,
+        bodies: &RigidBodySet,
+    ) -> [Option<u32>; 2] {
+        let link_slot = |link: &MultibodyLinkId| -> Option<u32> {
+            let handle = multibodies
+                .get_multibody(link.multibody)?
+                .link(link.id)?
+                .rigid_body_handle();
+            Some(bodies.get(handle)?.ids.active_set_id)
+        };
+        let side = |l: &LinkOrBody| -> Option<u32> {
+            match l {
+                LinkOrBody::Link(link) => link_slot(link),
+                LinkOrBody::Body(slot) => Some(*slot),
+                LinkOrBody::Fixed => None,
+            }
+        };
+        match self {
+            GenericJointConstraintBuilder::External(b) => [side(&b.link1), side(&b.link2)],
+            GenericJointConstraintBuilder::Internal(b) => [link_slot(&b.link), None],
+            GenericJointConstraintBuilder::Empty => [None, None],
+        }
+    }
+
+    /// The index of this joint's first constraint in `generic_velocity_constraints`.
+    pub(crate) fn constraint_start(&self) -> Option<usize> {
+        match self {
+            GenericJointConstraintBuilder::External(b) => Some(b.constraint_id),
+            GenericJointConstraintBuilder::Internal(b) => Some(b.constraint_id),
+            GenericJointConstraintBuilder::Empty => None,
+        }
+    }
+}

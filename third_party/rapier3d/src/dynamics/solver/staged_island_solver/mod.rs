@@ -160,6 +160,30 @@ struct GroupJointRanges {
     overflow: Range<usize>,
 }
 
+/// The substep solve-group of each generic (multibody) element, so a scene with multibodies
+/// can still run several groups: each multibody, generic joint and generic contact is solved
+/// with the group that owns its bodies (a multibody's links always share one group, since the
+/// groups' union-find follows multibody links). Every tag is 0 with a single group.
+#[derive(Clone, Default)]
+struct GenericGroups {
+    /// Per `VelocitySolver::multibody_roots` entry.
+    roots: Vec<u16>,
+    /// Per `JointConstraintsSet::generic_velocity_constraints_builder` entry.
+    joint_builders: Vec<u16>,
+    /// Per `JointConstraintsSet::generic_velocity_constraints` entry.
+    joint_constraints: Vec<u16>,
+    /// Per `ContactConstraintsSet::generic_velocity_constraints` entry.
+    contacts: Vec<u16>,
+}
+
+impl GenericGroups {
+    /// Whether element `i` of `tags` belongs to group `g`. With one group, everything does.
+    #[inline]
+    fn has(tags: &[u16], i: usize, g: usize, num_groups: usize) -> bool {
+        num_groups == 1 || tags.get(i).is_some_and(|t| *t as usize == g)
+    }
+}
+
 /// State shared between solver workers. Safety: the raw pointers are dereferenced by multiple
 /// workers, sound only under [`run_worker`]'s stage/color discipline — slots reached only via
 /// claimed indices, same-color body writes disjoint, worker 0 alone mutates joints/bodies/multibodies.
@@ -183,6 +207,8 @@ struct SharedCtx<'a> {
     /// the island's own bodies (slot id = `island_bodies.len() + position`).
     /// Never written back.
     has_multibodies: bool,
+    /// The solve-group of each generic (multibody) element.
+    generic_groups: &'a GenericGroups,
     base_params: &'a IntegrationParameters,
     /// Raw manifold resolution: constraint generation reads manifolds through
     /// it, the impulse-writeback stage writes them back through it.
@@ -293,6 +319,8 @@ pub(crate) struct StagedIslandSolver {
     /// Per-group slices of the cached joint layout, copied into the per-step
     /// [`GroupLayout`]s whether the layout was rebuilt or reused.
     staged_group_joint_layout: Vec<GroupJointRanges>,
+    /// The solve-group of each generic (multibody) element, rebuilt every step.
+    generic_groups: GenericGroups,
     /// Set by the body-copy stage when any island body has gyroscopic forces
     /// enabled (3D); gates the per-substep gyroscopic pass.
     #[cfg(feature = "dim3")]
@@ -337,6 +365,7 @@ impl StagedIslandSolver {
             prev_staged_joint_indices: Vec::new(),
             prev_staged_group_bodies: Vec::new(),
             staged_group_joint_layout: Vec::new(),
+            generic_groups: GenericGroups::default(),
             #[cfg(feature = "dim3")]
             any_gyroscopic: AtomicBool::new(false),
             any_ccd_active: AtomicBool::new(false),

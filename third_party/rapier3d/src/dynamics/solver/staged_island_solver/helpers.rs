@@ -2,6 +2,7 @@
 //! [`VelocitySolver`]: generic (multibody) constraint init and the
 //! multibody-only halves of buffer init and position integration.
 
+use crate::alloc_prelude::*;
 use crate::dynamics::solver::SolverVel;
 use crate::dynamics::solver::VelocitySolver;
 use crate::dynamics::solver::contact_constraint::{
@@ -53,6 +54,11 @@ impl ContactConstraintsSet {
 impl VelocitySolver {
     /// Initializes the solver buffers and multibody solver state; the plain rigid-body
     /// initialization is excluded, the staged solver performs it in parallel in its first stage.
+    ///
+    /// `group_of_slot` gives an island slot's substep solve-group and that group's substep dt;
+    /// each multibody root's group goes to `root_groups` (parallel to `multibody_roots`) and its
+    /// per-step precompute uses its group's dt.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn init_solver_buffers_and_multibodies(
         &mut self,
         params: &IntegrationParameters,
@@ -60,7 +66,10 @@ impl VelocitySolver {
         num_awake_soft_mass_points: usize,
         bodies: &mut RigidBodySet,
         multibodies: &mut MultibodyJointSet,
+        group_of_slot: &dyn Fn(usize) -> (u16, crate::math::Real),
+        root_groups: &mut Vec<u16>,
     ) {
+        let _ = params;
         self.multibody_roots.clear();
         self.solver_bodies.clear();
 
@@ -84,7 +93,9 @@ impl VelocitySolver {
 
         // Assign solver ids to multibodies, and collect the relevant roots.
         let mut multibody_solver_id = 0;
-        for handle in island_bodies {
+        root_groups.clear();
+        let mut root_dts = Vec::new();
+        for (slot, handle) in island_bodies.iter().enumerate() {
             if let Some(link) = multibodies.rigid_body_link(*handle).copied() {
                 let multibody = multibodies
                     .get_multibody_mut_internal(link.multibody)
@@ -94,6 +105,9 @@ impl VelocitySolver {
                     multibody.solver_id = multibody_solver_id;
                     multibody_solver_id += multibody.ndofs() as u32;
                     self.multibody_roots.push(link);
+                    let (group, dt) = group_of_slot(slot);
+                    root_groups.push(group);
+                    root_dts.push(dt);
                 }
             }
         }
@@ -101,13 +115,13 @@ impl VelocitySolver {
         self.generic_solver_vels_increment = DVector::zeros(multibody_solver_id as usize);
         self.generic_solver_vels = DVector::zeros(multibody_solver_id as usize);
 
-        for link in &self.multibody_roots {
+        for (link, dt) in self.multibody_roots.iter().zip(root_dts) {
             let multibody = multibodies
                 .get_multibody_mut_internal(link.multibody)
                 .unwrap();
             multibody.update_velocities(bodies);
-            multibody.update_mass_matrix(params.dt, bodies);
-            multibody.update_acceleration(params.dt, bodies);
+            multibody.update_mass_matrix(dt, bodies);
+            multibody.update_acceleration(dt, bodies);
 
             let mut solver_vels_incr = self
                 .generic_solver_vels_increment
@@ -116,21 +130,28 @@ impl VelocitySolver {
                 .generic_solver_vels
                 .rows_mut(multibody.solver_id as usize, multibody.ndofs());
 
-            solver_vels_incr.axpy(params.dt, &multibody.accelerations, 0.0);
+            solver_vels_incr.axpy(dt, &multibody.accelerations, 0.0);
             solver_vels.copy_from(&multibody.velocities);
         }
     }
 
     /// The multibody part of `integrate_positions`, used by the staged solver
     /// (regular solver bodies are integrated in parallel by the workers).
+    ///
+    /// Only the roots for which `in_group(root index)` holds: the current substep solve-group's
+    /// (`params.dt` is that group's substep dt).
     pub(super) fn integrate_multibody_positions(
         &mut self,
         params: &IntegrationParameters,
         is_last_substep: bool,
         bodies: &mut RigidBodySet,
         multibodies: &mut MultibodyJointSet,
+        in_group: &dyn Fn(usize) -> bool,
     ) {
-        for link in &self.multibody_roots {
+        for (root_index, link) in self.multibody_roots.iter().enumerate() {
+            if !in_group(root_index) {
+                continue;
+            }
             let multibody = multibodies
                 .get_multibody_mut_internal(link.multibody)
                 .unwrap();

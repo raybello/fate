@@ -57,9 +57,10 @@ impl StagedIslandSolver {
         // Substep solve-groups: each group (contiguous constraint-closed awake-body range, keyed
         // by max `additional_solver_iterations`) runs `base + extra` substeps at smaller dt —
         // real substeps buy convergence on high mass ratios, unlike the flat PGS sweeps they
-        // replaced. Multibody scenes: one group at max extra (generic tables not group-major yet).
+        // replaced. Multibody scenes split too: each generic (multibody) element is tagged with
+        // the group that owns its bodies (`GenericGroups`) and solved in that group's loop.
         let island_bodies = islands.island(island_id).bodies();
-        let multi_group = islands.solve_groups.len() >= 2 && multibodies.iter().next().is_none();
+        let multi_group = islands.solve_groups.len() >= 2;
         let max_extra = islands
             .solve_groups
             .first()
@@ -112,8 +113,8 @@ impl StagedIslandSolver {
         }
         let num_solver_iterations = base_params.num_solver_iterations + max_extra;
 
-        // `params` keeps the FIRST group's substep dt (multibody precompute uses it; multibody
-        // scenes are always single-group). The worker loop re-derives each group's dt from
+        // `params` keeps the FIRST group's substep dt. The multibody precompute uses each
+        // multibody's own group dt, and the worker loop re-derives each group's dt from
         // `GroupLayout`.
         let mut params = *base_params;
         params.dt /= num_solver_iterations as Real;
@@ -155,13 +156,28 @@ impl StagedIslandSolver {
             g.soft_slots = sg.slots.clone();
         }
         let num_soft_slots = self.soft_constraints.slots.len();
-        self.velocity_solver.init_solver_buffers_and_multibodies(
-            &params,
-            island_bodies,
-            num_soft_slots,
-            bodies,
-            multibodies,
-        );
+        // Island slot -> substep solve-group (all 0 with one group).
+        let mut slot_group = alloc::vec![0u16; island_bodies.len()];
+        for (gi, g) in self.groups.iter().enumerate() {
+            slot_group[g.bodies.clone()].fill(gi as u16);
+        }
+        {
+            let groups = &self.groups;
+            let slot_group = &slot_group;
+            let group_of_slot = |slot: usize| -> (u16, Real) {
+                let g = slot_group.get(slot).copied().unwrap_or(0);
+                (g, groups[g as usize].dt)
+            };
+            self.velocity_solver.init_solver_buffers_and_multibodies(
+                &params,
+                island_bodies,
+                num_soft_slots,
+                bodies,
+                multibodies,
+                &group_of_slot,
+                &mut self.generic_groups.roots,
+            );
+        }
         if num_soft_slots > 0 {
             let groups = &self.groups;
             let vs = &mut self.velocity_solver;
@@ -286,6 +302,39 @@ impl StagedIslandSolver {
             joint_indices,
             contact_color_masks,
         );
+        // The generic (multibody) joints' groups: a joint's group is the highest group among
+        // its bodies' slots (they agree, as for contacts); each of its constraints inherits it.
+        {
+            let joints = &self.joint_constraints;
+            let tags = &mut self.generic_groups;
+            tags.joint_builders.clear();
+            tags.joint_constraints.clear();
+            tags.joint_constraints
+                .resize(joints.generic_velocity_constraints.len(), 0);
+            let mut starts: Vec<(usize, u16)> = Vec::new();
+            for builder in &joints.generic_velocity_constraints_builder {
+                let g = builder
+                    .solver_slots(multibodies, bodies)
+                    .iter()
+                    .flatten()
+                    .filter_map(|slot| slot_group.get(*slot as usize).copied())
+                    .max()
+                    .unwrap_or(0);
+                tags.joint_builders.push(g);
+                if let Some(start) = builder.constraint_start() {
+                    starts.push((start, g));
+                }
+            }
+            starts.sort_unstable_by_key(|(start, _)| *start);
+            for (k, (start, g)) in starts.iter().enumerate() {
+                let end = starts
+                    .get(k + 1)
+                    .map_or(tags.joint_constraints.len(), |(next, _)| *next);
+                if *start < end {
+                    tags.joint_constraints[*start..end].fill(*g);
+                }
+            }
+        }
         // Refill the per-step group layouts from the (freshly built or reused)
         // per-group joint layout slices.
         debug_assert_eq!(self.groups.len(), self.staged_group_joint_layout.len());
@@ -583,6 +632,19 @@ impl StagedIslandSolver {
         // Generic (multibody) contact constraints: serial init, solved by worker 0.
         let mut jacobian_id = 0;
         set.compute_generic_constraints(bodies, multibodies, graph, store, &mut jacobian_id);
+        // The generic contacts' groups (parallel to `generic_velocity_constraints`).
+        self.generic_groups.contacts.clear();
+        for r in graph.generic() {
+            let g = store
+                .get(*r)
+                .data
+                .solver_body_ids
+                .iter()
+                .filter_map(|id| slot_group.get(*id as usize).copied())
+                .max()
+                .unwrap_or(0);
+            self.generic_groups.contacts.push(g);
+        }
 
         #[cfg(feature = "dim3")]
         self.any_gyroscopic.store(false, Ordering::Relaxed);
@@ -628,6 +690,7 @@ impl StagedIslandSolver {
             joint_chunk_rows: &self.joint_chunk_rows,
             island_bodies,
             has_multibodies: !self.velocity_solver.multibody_roots.is_empty(),
+            generic_groups: &self.generic_groups,
             base_params,
             store,
             joints: impulse_joints.as_mut_ptr(),
