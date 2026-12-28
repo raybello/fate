@@ -363,6 +363,75 @@ fn repair_pays_the_store_bill_by_item_id() {
     assert_eq!(solo.scan(), Vec::<String>::new());
 }
 
+/// FATE-98: the garage card's bill (`store::repair_bill`) is exactly what
+/// the store charges, and a part the store refuses is `Locked` there too, so
+/// the card's "not repairable" list is the store's.
+#[test]
+fn the_card_bill_is_what_the_store_charges() {
+    let save = SaveFile::from_text(FATE98).expect("the pre-store save loads");
+    let keys = Keys::solo();
+    let mut solo = Solo::open(&Shared::default());
+    let mut imp = solo_import(keys, &save.garage, &save.inventory, CAP_G);
+    imp.items.push(fate_meta::ImportItem {
+        archetype: fate_meta::ArchetypeId::of("tire.street"),
+        rarity: fate_game::items::Rarity::Common,
+        perks: vec![],
+        condition: 450,
+    });
+    assert!(solo.store.import(&imp).expect("import").imported);
+    let (mut g, mut inv) = projection(&mut solo, keys);
+    let mut garage = StoreGarage {
+        garage: &mut g,
+        inventory: &mut inv,
+        cx: cx(),
+        store: &mut solo,
+        keys,
+        local: Default::default(),
+    };
+    let tyre = garage
+        .inventory()
+        .items
+        .iter()
+        .find(|i| i.archetype == "tire.street" && i.health < 1.0)
+        .cloned()
+        .expect("the worn tyre");
+    let bill = fate_game::garage::store::repair_bill(&tyre).expect("a tyre has a bill");
+    assert!(!bill.is_empty());
+    let before = garage.inventory().materials.clone();
+    garage.repair(tyre.instance_id).expect("repair");
+    let after = &garage.inventory().materials;
+    for (m, g) in &bill {
+        let was = before.get(m).copied().unwrap_or(0);
+        let now = after.get(m).copied().unwrap_or(0);
+        assert_eq!(was - now, *g, "{m}: the card said {g} g");
+    }
+    let charged: u32 = before
+        .iter()
+        .map(|(m, g)| g - after.get(m).copied().unwrap_or(0).min(*g))
+        .sum();
+    assert_eq!(
+        charged,
+        bill.iter().map(|(_, g)| g).sum::<u32>(),
+        "nothing else"
+    );
+    // The store refuses the van's engine; the card's rule says Locked.
+    let engine = garage
+        .garage()
+        .vehicles
+        .iter()
+        .flat_map(|v| v.loadout.fitted.values())
+        .find(|i| i.archetype == "engine.panel_van")
+        .cloned()
+        .expect("the van's engine");
+    let mut worn = engine.clone();
+    worn.health = 0.5;
+    assert_eq!(
+        fate_game::garage::store::repair_bill(&worn),
+        Err(MetaError::Locked)
+    );
+    assert!(garage.repair(engine.instance_id).is_err());
+}
+
 #[test]
 fn a_vehicle_keeps_its_charge_across_an_op_and_a_reload() {
     let mut save = SaveFile::from_text(FATE98).expect("the pre-store save loads");

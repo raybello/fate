@@ -154,6 +154,26 @@ fn anchors(base: &VehicleDef) -> BTreeMap<MountSlot, (String, bool)> {
     out
 }
 
+/// The store's bill for repairing `item` to full condition, as material
+/// keys and grams (FATE-98): [`fate_meta::craft::repair_bill`] on the
+/// embedded solo rules and catalog. The garage card shows it before
+/// [`StoreGarage::repair`] charges it, with the same lock
+/// ([`MetaError::Locked`] for an archetype the store cannot repair).
+pub fn repair_bill(item: &ItemInstance) -> Result<Vec<(String, u32)>, MetaError> {
+    let (rules, catalog, _) = crate::meta_bridge::solo_parts();
+    let def = catalog
+        .archetypes
+        .get(&ArchetypeId::of(&item.archetype))
+        .ok_or(MetaError::NotFound)?;
+    let keys = Keys::solo();
+    let bill =
+        fate_meta::craft::repair_bill(&catalog, &rules, def, item.rarity, per_mille(item.health))?;
+    Ok(bill
+        .into_iter()
+        .map(|(m, g)| (keys.material_key(m), g))
+        .collect())
+}
+
 fn per_mille(health: f32) -> u16 {
     (health.clamp(0.0, 1.0) * 1000.0).round() as u16
 }

@@ -159,6 +159,10 @@ struct Args {
     /// folder, then exit (FATE-98).
     #[arg(long, value_name = "DIR")]
     roster_capture: Option<PathBuf>,
+    /// Capture the roster's Repair (worn tyres, the bill, repaired) as
+    /// stills headless into this folder, then exit (FATE-98).
+    #[arg(long, value_name = "DIR")]
+    repair_capture: Option<PathBuf>,
     /// Capture the garage pad's GIF (the bay door opening as the pickup
     /// drives up) and stills headless into this folder, then exit (FATE-98).
     #[arg(long, value_name = "DIR")]
@@ -1065,6 +1069,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.roster_capture {
         return garage_capture::run_roster(dir);
+    }
+    if let Some(dir) = &args.repair_capture {
+        return garage_capture::run_repair(dir);
     }
     if let Some(dir) = &args.camp_capture {
         return camp_capture::run(dir);

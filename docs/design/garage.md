@@ -70,12 +70,19 @@ The code is `fate_game::garage` and every number is in `data/garage.ron`:
     - **The door is up-and-over, not a roll-up shutter.** A shutter sliding
       straight up would stand above the 3.4 m roof. The door turns 90° about a
       hinge at the top of the opening and lies flat under the roof.
-    - **Repair waits for FATE-45; break down is in the model (FATE-46).**
-      The sim marks a garage vehicle wrecked with each part's damage
-      (`roster::note_wrecks`, on `damage::WreckEvent`), and
-      `GarageOp::BreakDown` turns it into parts and scrap steel (see
-      [Wrecks](wrecks.md)). The garage screen's Break down button comes in
-      FATE-46's second PR; Repair stays disabled until FATE-45.
+    - **Repair is one action for the whole vehicle.** Plane lists repair
+      (FATE-45) among the garage screen's actions; a repair is per part.
+      The roster's Repair restores every damaged fitted part that can be
+      repaired, for one bill shown first (see [Repair](#repair)).
+      Break down is in the model (FATE-46): the sim marks a garage vehicle
+      wrecked with each part's damage (`roster::note_wrecks`, on
+      `damage::WreckEvent`), and `GarageOp::BreakDown` turns it into parts
+      and scrap steel (see [Wrecks](wrecks.md)).
+    - **Only parts with a recipe can be repaired, for now.** The store's
+      rule needs a material bill, today a recipe. FATE-136 part 4 extends
+      it to the FATE-31 bill (the part's kind × its mass), so engines and
+      frames can be repaired too. The card asks the same rule, so its "not
+      repairable" list shrinks then with no change here.
 
 ## The model
 
@@ -154,11 +161,12 @@ focus rule and state stripes.
 | Enter or Ⓐ | Open its parts (the parts screen, on the pad's vehicle) | Take it: `Select`, locked for the run |
 | E or Ⓧ | Rename (type, Enter saves, Esc cancels) | — |
 | F or Ⓨ | Assemble a new vehicle from a frame in the inventory | — |
+| R or ▶ | Repair: once shows the parts and the bill, again repairs | — |
 | Drag, right stick, wheel | Turn and zoom the turntable | The same |
 | Esc or Ⓑ | Close | Back |
 
-Break down and repair show on every vehicle, disabled: "coming with
-FATE-46" and "coming with FATE-45". In the pick, a wrecked vehicle shows
+Break down is on for a wreck, and Repair for a vehicle that can go (see
+[Repair](#repair)). In the pick, a wrecked vehicle shows
 "wrecked: can't go", and the scrap loaner appears at the end of the list
 only when no vehicle can go.
 
@@ -183,6 +191,65 @@ Mission 1 starts in its story pickup, and on `m1_complete` that pickup, as
 the player left it, becomes the first garage vehicle ("Utility pickup").
 The garage rides in the solo save, and a garage change saves like an
 inventory change.
+
+## Repair
+
+Repair (R or ▶) on a ready vehicle's card restores every damaged fitted
+part that can be repaired, for one bill. The first press lists the parts,
+the damaged parts that cannot be repaired, and the bill. The second press
+repairs; Esc cancels.
+
+| The card | R once: the parts and the bill | R again: repaired |
+| --- | --- | --- |
+| ![Repair on the card](../assets/img/fate-98/garage-repair.jpg) | ![The bill](../assets/img/fate-98/garage-repair-confirm.jpg) | ![Repaired](../assets/img/fate-98/garage-repaired.jpg) |
+
+*`fate-client-native --repair-capture docs/assets/img/fate-98` in
+`test.garage`: the pickup's tyres and engine worn to 45%.*
+
+Each part's bill is the store's repair formula
+(`fate_meta::craft::repair_cost`): the repair fraction $f$ of its share of
+a craft, times the missing condition, rounded up to whole grams. For a
+part at condition $c$ (0 to 1) whose recipe makes $n$ items from $g_m$
+grams of material $m$:
+
+$$
+\text{bill}_m = \sum_{\text{parts}} \left\lceil f \cdot (1 - c) \cdot \frac{g_m}{n} \right\rceil,
+\qquad f = 0.3 \ (\texttt{data/crafting.ron})
+$$
+
+**Worked example.** The street tyre recipe makes 4 tyres from 5000 g of
+rubber, 1500 g of scrap steel and 500 g of polymer. One tyre at 45% is
+missing 0.55:
+
+- rubber: $\lceil 0.3 \times 0.55 \times 5000 / 4 \rceil = \lceil 206.25 \rceil = 207$ g;
+- scrap steel: $\lceil 61.875 \rceil = 62$ g;
+- polymer: $\lceil 20.625 \rceil = 21$ g.
+
+Four of them cost 828 g of rubber, 248 g of scrap steel and 84 g of
+polymer, as in the capture above.
+
+The card shows why Repair is off: "nothing to repair", "not repairable"
+(every damaged part is locked) or "needs 600 g Rubber" (the inventory is
+short).
+
+```mermaid
+flowchart LR
+  card["card: damaged fitted parts"] --> rule{"repair_bill<br/>(the store's rule)"}
+  rule -->|bill| parts["parts to repair, summed bill"]
+  rule -->|Locked| locked["not repairable"]
+  parts --> press1["R: the bill"] --> press2["R again"]
+  press2 -->|store mode| store["StoreGarage::repair per part<br/>then load_condition (pad)"]
+  press2 -->|headless| bench["garage::repair_part per part<br/>then sync_to_garage"]
+```
+
+**One rule for the card and the store.** `fate_meta::craft::repair_bill`
+decides whether a part can be repaired and what it costs. The store's
+`repair` calls it, and so does the card, through
+`garage::store::repair_bill` on the embedded solo data. In store mode (both
+clients) each part goes through `StoreGarage::repair`, and then the pad's
+vehicle takes the record's condition (`garage::load_condition`). In a
+headless scene, with store mode off, the workbench's
+`garage::repair_part` repairs the pad's vehicle with the same formula.
 
 ## The garage pad
 
@@ -358,6 +425,15 @@ The UI flow, scripted through the real screens with no GPU
    comes out with its scrap finish.
 4. Focus swaps the pad and writes the last vehicle back. Rename goes
    through the op, and an empty name is refused.
+5. Repair (FATE-98): with an empty inventory the card says what it needs
+   and R does nothing. With the materials, R once shows the bill, R again
+   repairs the worn tyres and pays exactly the bill, and the engine stays
+   listed as not repairable.
+
+`cargo test -p fate-game --test garage_store
+the_card_bill_is_what_the_store_charges` checks that the card's bill is
+exactly what the store charges, and that a part the store refuses is
+`Locked` in the card's rule too.
 5. Assemble picks parts from the inventory and builds a sedan.
 
 `cargo test -p fate-game --test structure` covers the pad:

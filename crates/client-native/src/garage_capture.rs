@@ -255,6 +255,74 @@ pub fn run_roster(out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// `--repair-capture <dir>` (FATE-98): Repair on the roster in
+/// `test.garage`, headless. The pickup's tyres are worn to 45% and the
+/// inventory holds the bill. Writes `<dir>/garage-repair.png` (the card:
+/// Repair on, the engine not repairable), `garage-repair-confirm.png` (R
+/// once: the parts and the bill) and `garage-repaired.png` (R again).
+pub fn run_repair(out: &Path) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let mut cfg = RenderConfig::new(W, H);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::new(&mut r, "test.garage", 1).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    {
+        let w = &mut d.app.world;
+        let parts: Vec<bevy_ecs::entity::Entity> = {
+            let e = &w.resource::<fate_game::vehicle::Vehicles>().0[0];
+            e.assembly
+                .parts
+                .iter()
+                .zip(&e.parts)
+                .filter(|(p, _)| p.part_id.starts_with("tire.") || p.part_id.starts_with("engine."))
+                .map(|(_, pe)| *pe)
+                .collect()
+        };
+        for pe in parts {
+            if let Some(mut h) = w.get_mut::<fate_game::vehicle::PartHealth>(pe) {
+                h.current = h.max * 0.45;
+            }
+        }
+        // Enough of every material for the bill.
+        let mut inv = w.resource_mut::<fate_game::items::Inventory>();
+        for m in &fate_game::items::MaterialDefs::builtin().materials {
+            *inv.materials.entry(m.id.clone()).or_default() += 20_000;
+        }
+    }
+    let mut ui = GameUi::new(&mut r, None, Box::new(|_| {}), false);
+    ui.show_hud = false;
+    ui.open_screen("roster").map_err(anyhow::Error::msg)?;
+    let dt = 1.0 / f64::from(FPS);
+    let shots: [(u32, &str); 3] = [
+        (FPS * 2, "garage-repair.png"),
+        (FPS * 3, "garage-repair-confirm.png"),
+        (FPS * 5, "garage-repaired.png"),
+    ];
+    let presses = [FPS * 2 + 1, FPS * 3 + 1];
+    let mut held = false;
+    for k in 0..=FPS * 5 {
+        if held {
+            ui.key("R", false);
+            held = false;
+        }
+        if presses.contains(&k) {
+            ui.key("R", true);
+            held = true;
+        }
+        ui.begin(dt as f32, 0.0);
+        d.turn(0.3 * dt as f32, 0.0);
+        let mut f = d.frame(&mut r, dt / 3.0, "");
+        ui.end(&mut r, &mut f, &mut d);
+        let img = r.capture(f);
+        if let Some((_, name)) = shots.iter().find(|(at, _)| *at == k) {
+            crate::save_png(&out.join(name), &img)?;
+            println!("wrote {}", out.join(name).display());
+        }
+    }
+    Ok(())
+}
+
 /// `--pad-capture <dir>` (FATE-98): `test.garage.drive` headless. Writes
 /// `<dir>/garage-pad.gif`: the pickup drives up to the garage bay, the
 /// up-and-over door swings open about its hinge, and the pickup stops on

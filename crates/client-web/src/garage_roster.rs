@@ -10,15 +10,16 @@
 
 use bevy_ecs::prelude::*;
 use fate_game::garage::roster::{self, Context};
-use fate_game::garage::store::{Keys, MetaCall, StoreGarage, StoreMode};
+use fate_game::garage::store::{self, Keys, MetaCall, StoreGarage, StoreMode};
 use fate_game::garage::{
-    self, Choice, Garage, GarageError, GarageOp, GarageRules, GarageStore, Loadout, Receipt,
-    Selected, SoloGarage, VehicleState,
+    self, Choice, Garage, GarageError, GarageOp, GarageRules, GarageStore, GarageVehicle, Loadout,
+    Receipt, Selected, SoloGarage, VehicleState,
 };
-use fate_game::items::Inventory;
+use fate_game::items::{Inventory, ItemInstance, MaterialDefs};
 use fate_sim::vehicle::{PartKind, VehicleDef};
 use fate_ui::roster::{
-    BreakdownPreview, CardId, CardState, RosterEvent, RosterMode, RosterView, VehicleCard,
+    BreakdownPreview, CardId, CardState, RepairPreview, RosterEvent, RosterMode, RosterView,
+    VehicleCard,
 };
 
 /// The stats a card shows, by name in [`super::stats::rows`].
@@ -77,6 +78,101 @@ fn card(id: CardId, name: &str, state: CardState, l: &Loadout) -> VehicleCard {
         stats,
         mounts,
         breakdown: None,
+        repair: None,
+    }
+}
+
+/// Below this a part counts as damaged: full health after rounding to the
+/// store's per mille.
+const WHOLE: f32 = 0.9995;
+
+/// A fitted part's repair bill by the rule the repair goes through: the
+/// store's ([`store::repair_bill`]) in store mode, else the workbench's
+/// ([`fate_game::craft::repair_cost`]). `None` when it cannot be repaired.
+fn part_bill(through_store: bool, item: &ItemInstance) -> Option<Bill> {
+    if through_store {
+        store::repair_bill(item).ok()
+    } else {
+        fate_game::craft::repair_cost(&item.archetype, item.health).ok()
+    }
+}
+
+/// A bill: material key and grams.
+type Bill = Vec<(String, u32)>;
+
+/// The damaged fitted parts of `v` that can be repaired, with their mount
+/// anchors, and the summed bill.
+fn repairable(through_store: bool, v: &GarageVehicle) -> (Vec<(String, ItemInstance)>, Bill) {
+    let mut parts = Vec::new();
+    let mut bill: std::collections::BTreeMap<String, u32> = Default::default();
+    for (anchor, item) in v.loadout.fitted.iter().filter(|(_, i)| i.health < WHOLE) {
+        if let Some(cost) = part_bill(through_store, item) {
+            for (m, g) in cost {
+                *bill.entry(m).or_default() += g;
+            }
+            parts.push((anchor.clone(), item.clone()));
+        }
+    }
+    (parts, bill.into_iter().collect())
+}
+
+/// Identical lines as one, counted: four tyres at 45% read
+/// `Street tyres ×4`.
+fn grouped(lines: impl Iterator<Item = (String, f32)>) -> Vec<(String, f32)> {
+    let mut out: Vec<(String, f32, usize)> = Vec::new();
+    for (name, c) in lines {
+        match out
+            .iter_mut()
+            .find(|(n, k, _)| *n == name && (k - c).abs() < 0.005)
+        {
+            Some(e) => e.2 += 1,
+            None => out.push((name, c, 1)),
+        }
+    }
+    out.into_iter()
+        .map(|(n, c, k)| (if k > 1 { format!("{n} ×{k}") } else { n }, c))
+        .collect()
+}
+
+/// What repairing garage vehicle `v` takes, for its card (FATE-98): the
+/// parts, the ones the rule refuses, the bill and what the inventory is
+/// short of. Built from the same rule the repair uses, so when the store
+/// learns to repair more parts the locked list shrinks by itself.
+fn repair_preview(world: &World, v: &GarageVehicle) -> RepairPreview {
+    let through_store = world.get_resource::<StoreMode>().is_some_and(|m| m.0);
+    let mats = MaterialDefs::builtin();
+    let name = |k: &str| {
+        mats.get(k)
+            .map_or_else(|| k.to_string(), |d| d.name.clone())
+    };
+    let (parts, bill) = repairable(through_store, v);
+    let locked: Vec<String> = v
+        .loadout
+        .fitted
+        .values()
+        .filter(|i| i.health < WHOLE && part_bill(through_store, i).is_none())
+        .map(|i| fate_ui::garage::part_name(&i.archetype))
+        .collect();
+    let inv = world.get_resource::<Inventory>();
+    let short = bill
+        .iter()
+        .filter_map(|(m, g)| {
+            let have = inv.map_or(0, |i| i.grams(m));
+            (have < *g).then(|| (name(m), g - have))
+        })
+        .collect();
+    RepairPreview {
+        parts: grouped(
+            parts
+                .iter()
+                .map(|(_, i)| (fate_ui::garage::part_name(&i.archetype), i.health)),
+        ),
+        locked: grouped(locked.into_iter().map(|n| (n, 0.0)))
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect(),
+        bill: bill.iter().map(|(m, g)| (name(m), *g)).collect(),
+        short,
     }
 }
 
@@ -134,8 +230,10 @@ pub fn build(world: &World, mode: RosterMode, message: Option<String>) -> Roster
                 VehicleState::BrokenDown => CardState::BrokenDown,
             };
             let mut c = card(CardId::Owned(v.id), &v.name, state, &v.loadout);
-            if state == CardState::Wrecked {
-                c.breakdown = preview(g, v.id);
+            match state {
+                CardState::Wrecked => c.breakdown = preview(g, v.id),
+                CardState::Ready => c.repair = Some(repair_preview(world, v)),
+                _ => {}
             }
             c
         })
@@ -173,34 +271,51 @@ pub type Store<'a> = Option<&'a mut dyn MetaCall>;
 /// the solo store when `store` is given and [`StoreMode`] is on (the two
 /// are then the store's projection), else on the save's own copy.
 fn run(world: &mut World, store: Store<'_>, op: &GarageOp) -> Result<Receipt, GarageError> {
+    let through_store = world.get_resource::<StoreMode>().is_some_and(|m| m.0);
+    if let Some(store) = store.filter(|_| through_store) {
+        return through(world, store, |g| g.apply(op));
+    }
     world.init_resource::<Garage>();
     world.init_resource::<Inventory>();
-    let through_store = world.get_resource::<StoreMode>().is_some_and(|m| m.0);
+    world.resource_scope(|world, mut g: Mut<Garage>| {
+        let mut inv = world.resource_mut::<Inventory>();
+        SoloGarage {
+            garage: &mut g,
+            inventory: &mut inv,
+            cx: context(),
+        }
+        .apply(op)
+    })
+}
+
+fn context() -> Context<'static> {
+    Context {
+        rules: GarageRules::builtin(),
+        lib: garage::library(),
+        tier: SOLO_TIER,
+    }
+}
+
+/// Runs `f` on the world's [`Garage`] and [`Inventory`] through the solo
+/// store, as the store's projection (FATE-136).
+fn through<R>(
+    world: &mut World,
+    store: &mut dyn MetaCall,
+    f: impl FnOnce(&mut StoreGarage<'_>) -> R,
+) -> R {
+    world.init_resource::<Garage>();
+    world.init_resource::<Inventory>();
     let local = fate_game::inventory_store::local(world);
     world.resource_scope(|world, mut g: Mut<Garage>| {
         let mut inv = world.resource_mut::<Inventory>();
-        let cx = Context {
-            rules: GarageRules::builtin(),
-            lib: garage::library(),
-            tier: SOLO_TIER,
-        };
-        match store.filter(|_| through_store) {
-            Some(store) => StoreGarage {
-                garage: &mut g,
-                inventory: &mut inv,
-                cx,
-                store,
-                keys: Keys::solo(),
-                local,
-            }
-            .apply(op),
-            None => SoloGarage {
-                garage: &mut g,
-                inventory: &mut inv,
-                cx,
-            }
-            .apply(op),
-        }
+        f(&mut StoreGarage {
+            garage: &mut g,
+            inventory: &mut inv,
+            cx: context(),
+            store,
+            keys: Keys::solo(),
+            local,
+        })
     })
 }
 
@@ -327,6 +442,60 @@ pub fn apply(
                 ),
                 _ => format!("Broke down {name}"),
             })
+        }
+        RosterEvent::Repair(id) => {
+            let through_store = world.get_resource::<StoreMode>().is_some_and(|m| m.0);
+            // The pad's latest damage into the record first (the vehicle
+            // on the pad is the focused one).
+            garage::sync_to_garage(world, v);
+            let (name, parts, bill) = {
+                let rec = world
+                    .get_resource::<Garage>()
+                    .and_then(|g| g.get(*id))
+                    .ok_or("no such vehicle")?;
+                let (parts, bill) = repairable(through_store, rec);
+                (rec.name.clone(), parts, bill)
+            };
+            if parts.is_empty() {
+                return Err("nothing to repair".into());
+            }
+            match store.filter(|_| through_store) {
+                Some(store) => {
+                    through(world, store, |g| {
+                        parts
+                            .iter()
+                            .try_for_each(|(_, i)| g.repair(i.instance_id).map(drop))
+                    })
+                    .map_err(err)?;
+                    // The store's record is the truth: the pad follows it.
+                    garage::load_condition(world, v);
+                }
+                None => {
+                    for (anchor, _) in &parts {
+                        garage::repair_part(world, v, anchor).map_err(|e| e.to_string())?;
+                    }
+                    garage::sync_to_garage(world, v);
+                }
+            }
+            let mats = MaterialDefs::builtin();
+            let paid = RepairPreview {
+                bill: bill
+                    .iter()
+                    .map(|(m, g)| {
+                        (
+                            mats.get(m).map_or_else(|| m.clone(), |d| d.name.clone()),
+                            *g,
+                        )
+                    })
+                    .collect(),
+                ..Default::default()
+            };
+            let n = parts.len();
+            Ok(format!(
+                "Repaired {n} part{} on {name} for {}",
+                if n == 1 { "" } else { "s" },
+                paid.bill_line()
+            ))
         }
         RosterEvent::Turn(..) | RosterEvent::Zoom(_) | RosterEvent::Close => Ok(String::new()),
     }
@@ -469,6 +638,140 @@ mod tests {
 
     /// FATE-46: a wreck's card shows what breaking it down gives back, sits
     /// after the vehicles that can go, and breaks down on the second press.
+    /// Wears the pad vehicle's parts whose id starts with `prefix` to
+    /// `frac` of their health.
+    fn wear(w: &mut World, prefix: &str, frac: f32) {
+        let parts: Vec<Entity> = {
+            let e = &w.resource::<Vehicles>().0[0];
+            e.assembly
+                .parts
+                .iter()
+                .zip(&e.parts)
+                .filter(|(p, _)| p.part_id.starts_with(prefix))
+                .map(|(_, pe)| *pe)
+                .collect()
+        };
+        assert!(!parts.is_empty(), "no {prefix} parts");
+        for pe in parts {
+            let mut h = w.get_mut::<fate_game::vehicle::PartHealth>(pe).unwrap();
+            h.current = h.max * frac;
+        }
+    }
+
+    /// FATE-98: Repair on the roster card. With an empty inventory the card
+    /// says what it needs; with the materials, R once shows the bill and R
+    /// again repairs every repairable part (here at the workbench, the
+    /// headless path), pays the bill and leaves the rest listed as not
+    /// repairable.
+    #[test]
+    fn repair_shows_the_bill_then_repairs_on_the_second_press() {
+        let mut app = scene();
+        let w = &mut app.world;
+        wear(w, "tire.", 0.45);
+        wear(w, "engine.", 0.5);
+        let mut roster = RosterScreen::default();
+        let view = build(w, RosterMode::Manage, None);
+        // The focus event puts the pad's wear into its record.
+        for e in roster.handle(&ActionState::default(), &view) {
+            apply(w, 0, &e, None).unwrap();
+        }
+        let id = match roster.focused(&view).unwrap().id {
+            CardId::Owned(id) => id,
+            CardId::Loaner => panic!("the loaner"),
+        };
+        w.resource_mut::<Inventory>().materials.clear();
+        let view = build(w, RosterMode::Manage, None);
+        let r = roster
+            .focused(&view)
+            .unwrap()
+            .repair
+            .clone()
+            .expect("a preview");
+        assert!(!r.parts.is_empty(), "the tyres can be repaired");
+        assert!(
+            r.parts.iter().all(|(_, c)| (*c - 0.45).abs() < 1e-3),
+            "{r:?}"
+        );
+        let engine_locked = fate_game::craft::repair_cost(
+            &w.resource::<Garage>()
+                .get(id)
+                .unwrap()
+                .loadout
+                .fitted
+                .values()
+                .find(|i| i.archetype.starts_with("engine."))
+                .unwrap()
+                .archetype,
+            0.5,
+        )
+        .is_err();
+        assert_eq!(!r.locked.is_empty(), engine_locked, "{r:?}");
+        assert!(
+            r.blocked().is_some_and(|b| b.starts_with("needs ")),
+            "{:?}",
+            r.blocked()
+        );
+        // Nothing happens while it is short.
+        assert!(
+            roster
+                .handle(&press(Action::AbilitySurge), &view)
+                .is_empty()
+        );
+        assert_eq!(roster.confirm_repair, None);
+        // With the materials: once to see the bill, again to repair.
+        let bill: Vec<(String, u32)> = {
+            let rec = w.resource::<Garage>().get(id).unwrap();
+            super::repairable(false, rec).1
+        };
+        for (m, g) in &bill {
+            w.resource_mut::<Inventory>()
+                .materials
+                .insert(m.clone(), g + 100);
+        }
+        let view = build(w, RosterMode::Manage, None);
+        assert_eq!(
+            roster
+                .focused(&view)
+                .unwrap()
+                .repair
+                .as_ref()
+                .unwrap()
+                .blocked(),
+            None
+        );
+        assert!(
+            roster
+                .handle(&press(Action::AbilitySurge), &view)
+                .is_empty()
+        );
+        assert_eq!(roster.confirm_repair, Some(id));
+        let events = roster.handle(&press(Action::AbilitySurge), &view);
+        assert_eq!(events, vec![RosterEvent::Repair(id)]);
+        let msg = apply(w, 0, &events[0], None).unwrap();
+        assert!(msg.starts_with("Repaired "), "{msg}");
+        // Every bill line paid, the tyres whole on the pad and in the record.
+        for (m, _) in &bill {
+            assert_eq!(w.resource::<Inventory>().grams(m), 100, "{m}");
+        }
+        let rec = w.resource::<Garage>().get(id).unwrap();
+        for i in rec.loadout.fitted.values() {
+            if i.archetype.starts_with("tire.") {
+                assert!(i.health > 0.999, "{}: {}", i.archetype, i.health);
+            }
+        }
+        let view = build(w, RosterMode::Manage, None);
+        let r = roster.focused(&view).unwrap().repair.clone().unwrap();
+        assert!(r.parts.is_empty(), "{r:?}");
+        assert_eq!(
+            r.blocked().as_deref(),
+            Some(if engine_locked {
+                "not repairable"
+            } else {
+                "nothing to repair"
+            })
+        );
+    }
+
     #[test]
     fn a_wreck_previews_and_breaks_down_from_the_roster() {
         let mut app = scene();
