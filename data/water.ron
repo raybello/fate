@@ -1,0 +1,44 @@
+// Water (FATE-137): where it stands and how it looks. Render only: no sim
+// system reads it, so it moves no golden replay.
+//
+// Level. A river column cut into ground that stood at `ground` has its
+// water surface at `ground - freeboard_m`: one rule for the whole river, so
+// the surface is continuous from the 3 m channel over the 0.5 m ford
+// (worldgen.ron), which then holds 0.5 - freeboard_m of water. It covers
+// only the columns it clears by `min_depth_m`.
+//
+// Waves. A sum of sines with fractional Brownian motion (GPU Gems 1,
+// chapter 1): octave i has amplitude amplitude_m * persistence^i,
+// wavelength wavelength_m / lacunarity^i, and a direction turned
+// angle_step_rad further each octave (the first runs with a steady wind);
+// the pattern drifts downstream at flow_mps. The vertex shader displaces by the first vertex_octaves; the
+// fragment shader takes the normal from all of them.
+//
+// Look. Colour fades from shallow to deep over absorb_m of water; foam
+// shows where the water is shallower than foam_depth_m.
+(
+    version: 1,
+    min_depth_m: 0.05,
+    freeboard_m: 0.15,
+    types: [
+        (
+            kind: River,
+            waves: (
+                amplitude_m: 0.05,
+                wavelength_m: 7.0,
+                speed_mps: 1.1,
+                octaves: 6,
+                vertex_octaves: 3,
+                lacunarity: 1.85,
+                persistence: 0.62,
+                angle_step_rad: 1.31,
+                flow_mps: 0.9,
+            ),
+            shallow: (0.10, 0.30, 0.26),
+            deep: (0.02, 0.09, 0.11),
+            absorb_m: 1.6,
+            foam_depth_m: 0.15,
+            roughness: 0.06,
+        ),
+    ],
+)

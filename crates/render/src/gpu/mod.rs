@@ -100,10 +100,62 @@ pub(super) struct TerrainVertex {
     blend: [u8; 4],
 }
 
+/// A water surface vertex (FATE-137): position, water depth, downhill
+/// direction and kind ([`fate_world::water::WaterKind`] as a float).
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct WaterVertex {
+    pos: [f32; 3],
+    depth: f32,
+    flow: [f32; 2],
+    kind: f32,
+}
+
+/// One water kind's parameters as `water.wgsl` reads them.
+#[repr(C)]
+#[derive(Copy, Clone, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct WaterKindRaw {
+    wave0: [f32; 4],
+    wave1: [f32; 4],
+    look: [f32; 4],
+    shallow: [f32; 4],
+    deep: [f32; 4],
+}
+
+/// Every water kind, indexed by [`fate_world::water::WaterKind`].
+#[repr(C)]
+#[derive(Copy, Clone, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct WaterParamsRaw {
+    kinds: [WaterKindRaw; 4],
+}
+
+impl WaterParamsRaw {
+    fn from_params(p: &fate_world::water::WaterParams) -> Self {
+        let mut raw = Self::default();
+        for t in &p.types {
+            let w = t.waves;
+            raw.kinds[t.kind as usize] = WaterKindRaw {
+                wave0: [w.amplitude_m, w.wavelength_m, w.speed_mps, w.octaves as f32],
+                wave1: [
+                    w.vertex_octaves as f32,
+                    w.lacunarity,
+                    w.persistence,
+                    w.angle_step_rad,
+                ],
+                look: [w.flow_mps, t.absorb_m, t.foam_depth_m, t.roughness],
+                shallow: [t.shallow.0, t.shallow.1, t.shallow.2, 1.0],
+                deep: [t.deep.0, t.deep.1, t.deep.2, 1.0],
+            };
+        }
+        raw
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum MeshKind {
     Lit { double_sided: bool },
     Terrain,
+    Water,
 }
 
 struct GpuMesh {
@@ -261,6 +313,8 @@ pub struct Renderer {
     /// Texture bind groups by slot: 0 is white, n is texture n − 1.
     textures: Vec<wgpu::BindGroup>,
     terrain_bind: Option<wgpu::BindGroup>,
+    /// The water parameters (FATE-137).
+    water_bind: wgpu::BindGroup,
     /// Web: terrain layers still being built a band at a time (FATE-124).
     terrain_job: Option<TerrainJob>,
     terrain_params: wgpu::Buffer,
@@ -273,6 +327,7 @@ pub struct Renderer {
     post_effects: Vec<wgpu::RenderPipeline>,
     instances: Stream,
     terrain_instances: Stream,
+    water_instances: Stream,
     rects: Stream,
     particle_bufs: [Stream; 2],
     pools: [ParticlePool; 2],
@@ -511,6 +566,22 @@ impl Renderer {
             std::mem::size_of::<DecalRaw>() * MAX_DECALS as usize,
         );
         let light_bufs: Vec<wgpu::Buffer> = (0..4).map(|_| uniform("light", 64)).collect();
+        let water_buf = uniform("water", std::mem::size_of::<WaterParamsRaw>());
+        queue.write_buffer(
+            &water_buf,
+            0,
+            bytemuck::bytes_of(&WaterParamsRaw::from_params(
+                fate_world::water::WaterParams::builtin(),
+            )),
+        );
+        let water_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("water"),
+            layout: &layouts.water,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: water_buf.as_entire_binding(),
+            }],
+        });
         let light_binds = light_bufs
             .iter()
             .map(|b| {
@@ -581,6 +652,7 @@ impl Renderer {
         let mut r = Self {
             instances: Stream::new(&device, "instances", vertex),
             terrain_instances: Stream::new(&device, "terrain instances", vertex),
+            water_instances: Stream::new(&device, "water instances", vertex),
             rects: Stream::new(&device, "overlay", vertex),
             particle_bufs: [
                 Stream::new(&device, "particles additive", vertex),
@@ -620,6 +692,7 @@ impl Renderer {
             shadow_sampler,
             textures: Vec::new(),
             terrain_bind: None,
+            water_bind,
             terrain_job: None,
             terrain_params,
             meshes: Vec::new(),
@@ -1202,6 +1275,30 @@ impl Renderer {
             kind: MeshKind::Terrain,
             centre,
             radius,
+        })
+    }
+
+    /// Uploads a chunk's water surface (FATE-137), drawn with
+    /// [`crate::Frame::draw_water`].
+    pub fn upload_water_mesh(&mut self, m: &fate_world::water::WaterMesh) -> MeshId {
+        let verts: Vec<WaterVertex> = (0..m.positions.len())
+            .map(|i| WaterVertex {
+                pos: m.positions[i],
+                depth: m.depth[i],
+                flow: m.flow[i],
+                kind: f32::from(m.kind[i]),
+            })
+            .collect();
+        let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &m.indices);
+        let (centre, radius) = crate::culling::bounding_sphere(&m.positions);
+        self.insert_mesh(GpuMesh {
+            vertices,
+            indices,
+            index_count: m.indices.len() as u32,
+            kind: MeshKind::Water,
+            centre,
+            // The waves lift the surface a little above its mesh.
+            radius: radius + 1.0,
         })
     }
 

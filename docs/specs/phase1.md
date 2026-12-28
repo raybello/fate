@@ -105,7 +105,7 @@
 ??? warning "Differences from Plane: §7 procedural generation (FATE-28)"
     - **The module is `world::worldgen`**, not `world::gen`: `gen` is a reserved keyword in Rust 2024.
     - **The Dead Town's roads are generated, not stamped as edits.** The asphalt grid is part of the generator's output, a pure function of the seed. That keeps the edit log for changes made in play, so "a world is a seed plus its edits" still holds.
-    - **Rivers** are channels along the zero lines of a noise field, not traced downhill. One placed river crosses the settlement road at the ford. The renderer draws no water yet.
+    - **Rivers** are channels along the zero lines of a noise field, not traced downhill. One placed river crosses the settlement road at the ford. The renderer has drawn its water since FATE-137 ([Water](../architecture/water.md)).
     - **Prefabs** are boxes listed in `data/prefabs/*.ron`, with mass and break impulse per piece. Placement records are emitted (`Generator::placements_in`), but spawning the pieces as bodies comes with the salvage and mission items.
     - **Residency cap:** it stays at 3,000. On generated terrain the full rings want about 2,700 chunks, and about 400 MB resident at the cap is under half the 1 GB budget. See [world, Residency](../architecture/world.md#the-cap-3000-chunks-decided-in-fate-28).
     - **Tyre surface:** roads are `Material::Asphalt`, which `data/materials.ron` maps to the `Asphalt` tyre surface. When a wheel's ray hits a terrain collider, the tyre model (FATE-25) reads the voxel material just under the hit point, because a chunk collider covers many materials. `crates/game/tests/worldgen_road.rs` drives the check: the pickup's tyres report `Asphalt` on the town road and `Dirt` on grass.

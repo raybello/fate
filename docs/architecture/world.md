@@ -569,7 +569,7 @@ The **settlement site** is 1.2 km away on a seeded bearing, on a flat pad. A 7 m
 
 ![The ford: the dirt road crossing the placed river's mud channel on a rock bed](../assets/img/world/fate-28-world.ford-1.jpg)
 
-*`--scene world.ford --seed 1`. The renderer draws no water yet. The channel is 3 m deep, and the ford in the road is 0.5 m.*
+*`--scene world.ford --seed 1`, before FATE-137. The channel is 3 m deep, and the ford in the road is 0.5 m. [Water](water.md) now fills both.*
 
 ### Caves (FATE-133)
 

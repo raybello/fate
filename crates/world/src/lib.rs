@@ -38,6 +38,7 @@ pub mod source;
 pub mod surface_nets;
 pub mod tuning;
 pub mod voxel;
+pub mod water;
 pub mod world_data;
 pub mod worldgen;
 pub use edit::{Brush, Edit, EditOp};

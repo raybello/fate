@@ -214,6 +214,9 @@ pub struct Chunk {
     pub mat: Box<[u8; SAMPLE_COUNT]>,
     /// Bumped on every change, so meshes and colliders know they are stale.
     pub version: u32,
+    /// The water of this chunk's column, if this is the layer that keeps it
+    /// (FATE-137, [`crate::water`]). Render only; edits leave it.
+    pub water: Option<Box<crate::water::WaterGrid>>,
 }
 
 impl std::fmt::Debug for Chunk {
@@ -245,6 +248,7 @@ impl Chunk {
             sdf: boxed(i8::MAX),
             mat: boxed(Material::Air as u8),
             version: 0,
+            water: None,
         }
     }
 
