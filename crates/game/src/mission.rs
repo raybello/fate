@@ -184,6 +184,9 @@ pub enum ObjectiveKind {
     /// drop-off area (the third), in as many trips as it takes; a broken
     /// one is replaced at the depot (FATE-52).
     Haul(String, u32, String, String),
+    /// Run a hold (`holds`): its time counts while its pump stations run,
+    /// and its waves spawn on time (FATE-52).
+    Hold(String),
 }
 
 /// One objective.
@@ -226,6 +229,8 @@ pub enum SpawnKind {
     /// Cargo pickups in a row, `count` of a `data/cargo` item (FATE-52: the
     /// pipe sections at the depot).
     Pickups(String, u32),
+    /// An old pump station, switched off (FATE-52).
+    PumpStation,
 }
 
 /// A crate to spawn.
@@ -310,6 +315,9 @@ pub struct MissionDef {
     /// Channels to dig (FATE-52; `DigChannel`).
     #[serde(default)]
     pub channels: Vec<crate::channel::ChannelDef>,
+    /// Holds against Hollow waves (FATE-52; `Hold`).
+    #[serde(default)]
+    pub holds: Vec<crate::waves::HoldDef>,
 }
 
 impl MissionDef {
@@ -330,6 +338,10 @@ impl MissionDef {
         area(&m.start.area)?;
         for c in &m.channels {
             c.check().map_err(|e| format!("{}: {e}", m.id))?;
+        }
+        for h in &m.holds {
+            h.check().map_err(|e| format!("{}: {e}", m.id))?;
+            area(&h.area)?;
         }
         crate::content::vehicle(&m.start.vehicle).map_err(|e| format!("{}: {e}", m.id))?;
         for a in &m.areas {
@@ -390,6 +402,9 @@ impl MissionDef {
                             return Err(format!("{}: unknown cargo item {item:?}", m.id));
                         }
                     }
+                    ObjectiveKind::Hold(h) if !m.holds.iter().any(|x| &x.id == h) => {
+                        return Err(format!("{}: unknown hold {h:?}", m.id));
+                    }
                     ObjectiveKind::DigChannel(c) if !m.channels.iter().any(|x| &x.id == c) => {
                         return Err(format!("{}: unknown channel {c:?}", m.id));
                     }
@@ -449,6 +464,85 @@ pub struct Anchors {
 
 fn abs(p: WorldPos) -> Vec3 {
     p.chunk.as_vec3() * fate_core::CHUNK_SIZE + p.local
+}
+
+/// Whether every pump station `def` needs is running.
+fn hold_running(world: &World, run: &MissionRun, def: &crate::waves::HoldDef) -> bool {
+    def.needs_on.iter().all(|t| {
+        run.tags
+            .get(t)
+            .is_some_and(|x| crate::pump::is_on(world, x.entity))
+    })
+}
+
+/// One tick of hold `id`: counts its time while its stations run, spawns
+/// the waves that are due through the [`crate::waves::WaveHook`], and drops
+/// drones that are gone. Done once its time is up.
+fn hold_step(world: &mut World, run: &mut MissionRun, id: &str) -> bool {
+    use crate::waves::{HoldState, HollowSpawner, NoSpawner, WaveHook, WaveRequest};
+    let Some(def) = run.def.holds.iter().find(|h| h.id == id) else {
+        return true;
+    };
+    if world
+        .get_resource::<HoldState>()
+        .is_none_or(|s| s.hold != id)
+    {
+        world.insert_resource(HoldState {
+            hold: id.to_string(),
+            ..Default::default()
+        });
+    }
+    if !world.contains_resource::<WaveHook>() {
+        let hook: Box<dyn crate::waves::WaveSpawner> =
+            if world.contains_resource::<crate::ai::HollowFile>() {
+                Box::new(HollowSpawner)
+            } else {
+                Box::new(NoSpawner)
+            };
+        world.insert_resource(WaveHook(hook));
+    }
+    let dt = world.resource::<crate::physics::Physics>().cfg.dt;
+    let running = hold_running(world, run, def);
+    let origin = *world.resource::<WorldOrigin>();
+    let centre = run.areas[&def.area].local(&origin);
+    let tick = u64::from(world.resource::<Tick>().0);
+    let seed = world
+        .get_resource::<crate::terrain::Terrain>()
+        .map_or(0, |t| t.world.seed);
+    let mut st = world.resource::<HoldState>().clone();
+    if running {
+        st.elapsed_s += dt;
+    }
+    // The waves start with the clock: once every station runs.
+    while let Some(w) = def.waves.get(st.waves_spawned as usize)
+        && (running || st.elapsed_s > 0.0)
+        && w.at_s <= st.elapsed_s
+    {
+        let req = WaveRequest {
+            hold: id.to_string(),
+            wave: st.waves_spawned,
+            enemies: w.enemies.clone(),
+            centre,
+            radius_m: def.spawn_radius_m,
+            tick,
+            seed: crate::waves::wave_seed(seed, id, st.waves_spawned),
+        };
+        let spawned =
+            world.resource_scope(|world, mut hook: Mut<WaveHook>| hook.0.spawn(world, &req));
+        st.spawned += spawned.len() as u32;
+        st.alive.extend(spawned);
+        st.waves_spawned += 1;
+    }
+    let before = st.alive.len();
+    st.alive
+        .retain(|e| world.get::<crate::ai::Drone>(*e).is_some());
+    st.killed += (before - st.alive.len()) as u32;
+    let done = st.elapsed_s >= def.duration_s;
+    world.insert_resource(st);
+    if done {
+        world.resource_scope(|world, mut hook: Mut<WaveHook>| hook.0.clear(world, id));
+    }
+    done
 }
 
 /// How many `item`s the player's vehicle carries.
@@ -1473,6 +1567,15 @@ fn spawn(world: &mut World, run: &mut MissionRun, s: &SpawnDef) {
                 loaded: false,
             }
         }
+        SpawnKind::PumpStation => {
+            let e = crate::pump::spawn_in(world, Isometry { pos: at, rot });
+            Tagged {
+                entity: e,
+                body: None,
+                item: None,
+                loaded: false,
+            }
+        }
         SpawnKind::Pickups(item, count) => {
             let es = crate::haul::spawn_row(world, item, &Isometry { pos: at, rot }, 0, *count);
             let Some(&e) = es.first() else { return };
@@ -1669,6 +1772,7 @@ fn objective_met(world: &mut World, run: &mut MissionRun, o: &ObjectiveDef) -> b
         ObjectiveKind::DigChannel(id) => world
             .get_resource::<crate::terrain::Terrain>()
             .is_some_and(|t| run.channels[id].done(&t.world)),
+        ObjectiveKind::Hold(id) => hold_step(world, run, id),
         ObjectiveKind::Haul(item, n, to, depot) => {
             let at = |a: &str| {
                 let area = &run.areas[a];
@@ -2196,6 +2300,23 @@ pub fn hud(world: &World, alpha: f32) -> Option<MissionHud> {
         }
         ObjectiveKind::ReachArea(a) => waypoint = Some(run.areas[a].local(&origin)),
         ObjectiveKind::Deliver(_, a) => waypoint = Some(run.areas[a].local(&origin)),
+        ObjectiveKind::Hold(id) => {
+            if let (Some(def), Some(st)) = (
+                run.def.holds.iter().find(|h| &h.id == id),
+                world.get_resource::<crate::waves::HoldState>(),
+            ) {
+                line = format!(
+                    "{line} ({:.0} / {:.0} s, {} drones)",
+                    st.elapsed_s.min(def.duration_s),
+                    def.duration_s,
+                    st.alive.len()
+                );
+                if !hold_running(world, run, def) {
+                    hint = Some("Possess each pump station and switch it on (1)".to_string());
+                }
+                waypoint = Some(run.areas[&def.area].local(&origin));
+            }
+        }
         ObjectiveKind::Haul(item, n, to, depot) => {
             let carried = mission_vehicle_count(world, item);
             line = format!(

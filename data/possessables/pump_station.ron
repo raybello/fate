@@ -1,0 +1,12 @@
+// The old pump station (FATE-52, Mission 2): switch it on or off. A tool,
+// like the forklift: controlled until the alien jumps back (duration 0 = no
+// limit), with no cooldown, so Mission 2's two stations can be switched on
+// one after the other. The station keeps running after the alien leaves.
+(
+    version: 1,
+    id: "possess.pump_station",
+    kind: Machine,
+    verbs: [PumpOn, PumpOff],
+    duration_s: 0.0,
+    cooldown_s: 0.0,
+)

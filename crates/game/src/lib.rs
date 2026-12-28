@@ -26,6 +26,7 @@ pub mod origin;
 pub mod physics;
 pub mod possess;
 pub mod props;
+pub mod pump;
 pub mod save;
 pub mod scavenge;
 pub mod scenarios;
@@ -36,6 +37,7 @@ pub mod structure;
 pub mod terrain;
 pub mod tow;
 pub mod vehicle;
+pub mod waves;
 pub mod weapons;
 
 /// The crate's package name, used by tools and logs.
