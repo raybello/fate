@@ -12,6 +12,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+fate-meta.workspace = true
+fate-meta-memory.workspace = true
+xxhash-rust.workspace = true
 ron.workspace = true
 serde.workspace = true
 fate-core.workspace = true

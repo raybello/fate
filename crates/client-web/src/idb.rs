@@ -87,12 +87,20 @@ async fn open_db() -> Result<web_sys::IdbDatabase, JsValue> {
 impl IdbStore {
     /// Opens (creating on first use) the database and reads `slot`.
     pub async fn open(slot: &str) -> Result<Self, JsValue> {
+        Self::open_slots(&[slot]).await
+    }
+
+    /// Opens the database and reads every slot in `slots` (the solo store
+    /// keeps its snapshot and journal in two, FATE-136).
+    pub async fn open_slots(slots: &[&str]) -> Result<Self, JsValue> {
         let db = open_db().await?;
         let mut cache = MemoryStore::default();
-        let tx = db.transaction_with_str(STORE)?;
-        let req = tx.object_store(STORE)?.get(&JsValue::from_str(slot))?;
-        if let Some(text) = wait(&req).await?.as_string() {
-            cache.slots.insert(slot.to_string(), text);
+        for slot in slots {
+            let tx = db.transaction_with_str(STORE)?;
+            let req = tx.object_store(STORE)?.get(&JsValue::from_str(slot))?;
+            if let Some(text) = wait(&req).await?.as_string() {
+                cache.slots.insert(slot.to_string(), text);
+            }
         }
         Ok(Self { db, cache })
     }

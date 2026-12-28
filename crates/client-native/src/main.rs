@@ -426,6 +426,11 @@ impl Client {
                 Ok(false) => {}
                 Err(e) => eprintln!("fate-client-native: {} not loaded: {e}", file.display()),
             }
+            // The player's solo store (FATE-136): profile 0, beside the saves.
+            let meta = fate_client_web_solo_storage(&dir);
+            if let Err(e) = demo.attach_meta(meta, "profile-0") {
+                eprintln!("fate-client-native: solo store off: {e}");
+            }
             // The solo map keeps its terrain edits (FATE-47, FATE-52).
             let worlds = dir.join("worlds");
             match demo
@@ -777,7 +782,13 @@ impl ApplicationHandler for Client {
 
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
-            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::CloseRequested => {
+                // Fold the solo store's journal into its snapshot (FATE-136).
+                if let Some(r) = self.run.as_mut() {
+                    r.demo.compact_meta();
+                }
+                el.exit()
+            }
             WindowEvent::Resized(s) => {
                 if let Some(r) = self.run.as_mut() {
                     r.renderer.resize(s.width, s.height);
@@ -1099,6 +1110,17 @@ fn main() -> Result<()> {
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+/// The solo store's storage on desktop (FATE-136): two text slots in the
+/// save folder (`meta.<profile>.snapshot` and `.journal`).
+fn fate_client_web_solo_storage(
+    dir: &std::path::Path,
+) -> Box<dyn fate_meta_memory::persist::SoloStorage> {
+    Box::new(demo::solo_meta::SlotStorage::new(
+        Box::new(fate_game::save::FileStore::new(dir.to_path_buf())),
+        "profile-0",
+    ))
 }
 
 #[cfg(test)]

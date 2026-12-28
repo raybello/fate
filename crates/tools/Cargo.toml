@@ -26,6 +26,7 @@ fate-world.workspace = true
 fate-game.workspace = true
 fate-net.workspace = true
 fate-meta.workspace = true
+fate-meta-memory.workspace = true
 fate-meta-spacetime.workspace = true
 pollster.workspace = true
 serde.workspace = true

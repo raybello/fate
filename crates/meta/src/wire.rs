@@ -390,3 +390,104 @@ pub fn dispatch(
         }
     })
 }
+
+/// Runs a client's [`Call`] through a [`MetaStore`] and wraps the result as
+/// a [`Reply`] (FATE-136: the game's request bridge drains its requests with
+/// this). It covers the calls a game client makes for its own account, on
+/// the session `s`; server, world-log, queue, admin and dev calls are
+/// refused, since a client never sends those.
+pub async fn call_store(
+    store: &dyn crate::store::MetaStore,
+    s: &Session,
+    call: Call,
+) -> Result<Reply, MetaError> {
+    Ok(match call {
+        Call::Account => Reply::Account(store.account(s).await?),
+        Call::Inventory => Reply::Inventory(store.inventory(s).await?),
+        Call::Equip {
+            req,
+            vehicle,
+            slot,
+            item,
+        } => {
+            store.equip(req, s, vehicle, slot, item).await?;
+            Reply::Unit
+        }
+        Call::Unequip { req, vehicle, slot } => {
+            Reply::Unequipped(store.unequip(req, s, vehicle, slot).await?)
+        }
+        Call::SelectPerk {
+            req,
+            item,
+            column,
+            option,
+        } => {
+            store.select_perk(req, s, item, column, option).await?;
+            Reply::Unit
+        }
+        Call::ClaimSoloRewards { claim } => Reply::Grant(store.claim_solo_rewards(s, claim).await?),
+        Call::Craft { req } => Reply::Items(store.craft(s, req).await?),
+        Call::Refine { req, recipe } => Reply::Materials(store.refine(req, s, recipe).await?),
+        Call::Dismantle { req, item } => Reply::Dismantle(store.dismantle(req, s, item).await?),
+        Call::Tune { req, item, stat } => Reply::Level(store.tune(req, s, item, stat).await?),
+        Call::Repair { req, item } => Reply::Condition(store.repair(req, s, item).await?),
+        Call::Garage => Reply::Garage(store.garage(s).await?),
+        Call::RenameVehicle { req, vehicle, name } => {
+            store.rename_vehicle(req, s, vehicle, name).await?;
+            Reply::Unit
+        }
+        Call::RecordWreck {
+            req,
+            server: None,
+            vehicle,
+            damage,
+        } => {
+            store
+                .record_wreck(req, &WreckAuthority::Solo(*s), vehicle, damage)
+                .await?;
+            Reply::Unit
+        }
+        Call::Assemble {
+            req,
+            frame,
+            parts,
+            name,
+        } => Reply::Vehicle(store.assemble(req, s, frame, parts, name).await?),
+        Call::SelectVehicle { req, vehicle } => {
+            store.select_vehicle(req, s, vehicle).await?;
+            Reply::Unit
+        }
+        Call::ReleaseVehicle { req } => {
+            store.release_vehicle(req, s).await?;
+            Reply::Unit
+        }
+        Call::EquipChip { req, slot, item } => {
+            Reply::Unequipped(store.equip_chip(req, s, slot, item).await?)
+        }
+        Call::UnequipChip { req, slot } => {
+            Reply::Unequipped(store.unequip_chip(req, s, slot).await?)
+        }
+        Call::SelectLineage { req, lineage } => {
+            store.select_lineage(req, s, lineage).await?;
+            Reply::Unit
+        }
+        Call::BreakDown { req, vehicle } => {
+            Reply::Breakdown(store.break_down(req, s, vehicle).await?)
+        }
+        Call::Contribute { req, project, mats } => {
+            Reply::Progress(store.contribute(req, s, project, mats).await?)
+        }
+        Call::ProjectProgress { project } => {
+            Reply::Progress(store.project_progress(s, project).await?)
+        }
+        other => {
+            return Err(MetaError::Backend(format!(
+                "not a client call: {}",
+                format!("{other:?}")
+                    .split([' ', '{', '('])
+                    .next()
+                    .unwrap_or("?")
+            )));
+        }
+    })
+}

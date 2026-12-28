@@ -109,6 +109,54 @@ fn sha_bytes(hex: &str) -> [u8; 20] {
     out
 }
 
+/// The store a headless run drains its requests against (FATE-136): a fresh
+/// in-memory store per run, signed in as one profile, on a clock that
+/// follows the ticks (so the plausibility checks see sim time).
+pub struct HeadlessMeta {
+    store: fate_meta_memory::MemoryStore,
+    clock: std::sync::Arc<fate_meta_memory::ManualClock>,
+    session: fate_meta::Session,
+}
+
+/// The headless clock's start: 2026-12-26 00:00 UTC.
+const HEADLESS_START_MS: u64 = 1_798_243_200_000;
+
+impl HeadlessMeta {
+    /// A fresh store seeded with the run's seed.
+    pub fn new(seed: u64) -> Self {
+        use fate_meta::MetaStore as _;
+        let (rules, catalog, roller) = fate_game::meta_bridge::solo_parts();
+        let clock = std::sync::Arc::new(fate_meta_memory::ManualClock::new(HEADLESS_START_MS));
+        let store = fate_meta_memory::MemoryStore::new(fate_meta_memory::MemoryConfig {
+            rules,
+            catalog,
+            roller,
+            verifier: std::sync::Arc::new(fate_meta_memory::TestVerifier::default()),
+            clock: clock.clone(),
+            seed,
+            allow_sandbox: false,
+        });
+        let session = pollster::block_on(store.sign_in(fate_meta::Credential::Dev {
+            subject: "headless".into(),
+            display_name: "Headless".into(),
+        }))
+        .expect("a fresh store signs in");
+        Self {
+            store,
+            clock,
+            session,
+        }
+    }
+
+    /// Drains `app`'s requests after tick `done` (ticks completed).
+    pub fn drain(&mut self, app: &mut App, done: u32) {
+        let now = HEADLESS_START_MS + u64::from(done) * 1000 / u64::from(TICK_HZ);
+        let ahead = now.saturating_sub(fate_meta::rules::Clock::now_ms(&*self.clock));
+        self.clock.advance_ms(ahead);
+        fate_game::meta_bridge::drain_blocking(&mut app.world, &self.store, &self.session);
+    }
+}
+
 /// Runs a scenario headless.
 pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
     let (id, seed) = match &opts.replay {
@@ -156,6 +204,12 @@ pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
         })
     });
 
+    // A scene that talks to the store (FATE-136) is drained after every
+    // tick against a fresh in-memory store, so it replays exactly.
+    let mut meta = app
+        .world
+        .contains_resource::<fate_game::meta_bridge::MetaRequests>()
+        .then(|| HeadlessMeta::new(seed));
     let mut hashes = Vec::new();
     let mut step_ms = Vec::with_capacity(ticks as usize);
     let start = Instant::now();
@@ -179,6 +233,9 @@ pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
             rec.record_events(t, terrain.events_at(t));
         }
         step_ms.push(t0.elapsed().as_secs_f64() * 1e3);
+        if let Some(m) = meta.as_mut() {
+            m.drain(&mut app, t + 1);
+        }
         if (t + 1) % hash_every == 0 {
             hashes.push(HashLine {
                 tick: t + 1,
