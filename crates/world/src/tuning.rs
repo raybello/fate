@@ -46,6 +46,27 @@ pub struct BrushSizes {
     pub explosion_radius_m: f32,
 }
 
+/// Explosion craters (FATE-133).
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CraterRules {
+    /// Crater radius per cube root of blast energy, m per kJ^(1/3).
+    pub radius_per_cbrt_kj: f32,
+    /// Bowl depth as a fraction of the radius.
+    pub depth_ratio: f32,
+    /// Smallest crater radius, m.
+    pub min_radius_m: f32,
+    /// Largest crater radius, m.
+    pub max_radius_m: f32,
+    /// Rim mounds around a surface crater (0: no rim).
+    pub rim_count: u32,
+    /// Rim mound radius as a fraction of the crater radius.
+    pub rim_ratio: f32,
+    /// A blast deeper below the surface than this many crater radii opens
+    /// a closed cavity instead of a bowl.
+    pub cavity_depth_ratio: f32,
+}
+
 /// Soil clump rules.
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +103,8 @@ pub struct EditTuning {
     pub brushes: BrushSizes,
     /// Soil clumps.
     pub clumps: ClumpRules,
+    /// Explosion craters (FATE-133).
+    pub craters: CraterRules,
     /// Material hardness on the tool-strength scale (FATE-133): a Remove
     /// with [`crate::Edit::strength`] below a sample's hardness leaves it.
     /// Materials not listed have hardness 0.
@@ -104,6 +127,13 @@ impl EditTuning {
         }
         if t.clumps.max_count == 0 || t.clumps.volume_per_clump_m3 <= 0.0 {
             return Err("clumps need a positive count and volume".into());
+        }
+        let c = t.craters;
+        if c.radius_per_cbrt_kj <= 0.0 || c.min_radius_m <= 0.0 || c.max_radius_m < c.min_radius_m {
+            return Err("craters need a positive scale and min <= max radius".into());
+        }
+        if !(0.05..=1.0).contains(&c.depth_ratio) {
+            return Err("crater depth_ratio must be within 0.05..1".into());
         }
         if t.hardness
             .iter()

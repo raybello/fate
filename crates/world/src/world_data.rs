@@ -610,23 +610,36 @@ impl WorldData {
                         let Some((_, mat)) = best else { continue };
                         let corner =
                             (sample_index(*c, x, y, z) - anchor).as_vec3() * h - e.pos.local;
-                        if e.brush_distance(corner + Vec3::splat(0.5 * h)) > 0.87 * h {
+                        let centre = e.brush_distance(corner + Vec3::splat(0.5 * h));
+                        if centre > 0.87 * h {
                             continue;
                         }
-                        let mut n = 0u32;
-                        for sz in 0..YIELD_SUB {
-                            for sy in 0..YIELD_SUB {
-                                for sx in 0..YIELD_SUB {
-                                    let f = (Vec3::new(sx as f32, sy as f32, sz as f32) + 0.5)
-                                        / YIELD_SUB as f32;
-                                    if trilinear(&d, f) < 0.0
-                                        && e.brush_distance(corner + f * h) < 0.0
-                                    {
-                                        n += 1;
+                        // Every brush distance is exact (1-Lipschitz), and no
+                        // sub-sample is farther than 0.866·h from the cell's
+                        // centre: deeper inside than that, every sub-sample is
+                        // in the brush, and with all eight corners solid every
+                        // one is solid too (FATE-133: a 12 m crater spent
+                        // 6.5 ms here). The count is the same either way.
+                        let inside = centre < -0.87 * h;
+                        let n = if inside && d.iter().all(|v| *v < 0.0) {
+                            (YIELD_SUB * YIELD_SUB * YIELD_SUB) as u32
+                        } else {
+                            let mut n = 0u32;
+                            for sz in 0..YIELD_SUB {
+                                for sy in 0..YIELD_SUB {
+                                    for sx in 0..YIELD_SUB {
+                                        let f = (Vec3::new(sx as f32, sy as f32, sz as f32) + 0.5)
+                                            / YIELD_SUB as f32;
+                                        if trilinear(&d, f) < 0.0
+                                            && (inside || e.brush_distance(corner + f * h) < 0.0)
+                                        {
+                                            n += 1;
+                                        }
                                     }
                                 }
                             }
-                        }
+                            n
+                        };
                         if n > 0 {
                             *volume.entry(Material::from_id(mat)).or_default() +=
                                 n as f32 * sub_volume;

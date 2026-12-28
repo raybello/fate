@@ -253,6 +253,53 @@ The 16-byte edit record stores the new brushes in the spare high bits of byte 9 
     - **Strength and hardness share one byte scale (0 to 255)**, not a physical unit, so the record holds the strength exactly and the test is a plain comparison. A tool's strength comes from its data; real dig forces can map onto it later.
     - **A sample is kept or removed whole.** A tool cannot half-dig a rock sample; a stronger tool removes it.
 
+### Explosion craters (FATE-133)
+
+`fate_game::terrain::blast(world, pos, energy_kj)` turns a blast into terrain edits with `fate_world::edit::crater`. It also plays the explosion effect (`VfxKind::Explosion`, with intensity growing with the radius). The radius follows the cube root of the energy:
+
+$$
+r = \operatorname{clamp}\big(k\,E^{1/3},\ r_{\min},\ r_{\max}\big)
+$$
+
+On the surface, the bowl is a spherical cap of chord radius $r$ and depth $h = \text{depth\_ratio}\cdot r$: a sphere of radius
+
+$$
+R = \frac{r^2 + h^2}{2h}
+$$
+
+centred $R - h$ above the blast is removed, and `rim_count` mounds of radius `rim_ratio`·$r$ are added on the edge. A blast buried deeper than `cavity_depth_ratio`·$r$ removes a closed sphere of radius $r$ and leaves the surface alone. The depth is measured by stepping up from the blast to the first air, because the stored field only holds distances within a metre of the surface. The edits are the simulation's own, like settled clumps, so a replay makes them again. The soil they take out is thrown as clumps under the usual caps (12 per edit, 36 alive).
+
+!!! example "Worked example: 40 MJ"
+    $E$ = 40,000 kJ and $k$ = 0.093: $r = 0.093 \times 40000^{1/3} = 0.093 \times 34.2 = 3.18$ m. With depth_ratio 0.5, $h$ = 1.59 m and $R = (3.18^2 + 1.59^2) / (2 \times 1.59) = 3.98$ m, centred 2.39 m above the blast. One kilogram of TNT (4,184 kJ) makes a 1.5 m crater. `tests/craters.rs` checks the collider of a 4 m crater against the cap $y = 11 - \sqrt{25 - d^2}$ to within one voxel, between the rim mounds.
+
+**Worst case.** A big crater beside vehicles throws clumps and dirties many chunks at once. `examples/crater_bench.rs` stands eight pickups in a ring of radius 9 m and blasts the middle:
+
+```mermaid
+xychart-beta
+    title "Step time after a blast among eight pickups, ms (median of three runs)"
+    x-axis ["none", "6 m crater", "12 m crater"]
+    y-axis "ms" 0 --> 17
+    bar [2.07, 4.19, 7.11]
+    bar [2.27, 4.30, 7.80]
+    line [8, 8, 8]
+```
+
+*Bars: p99 and worst step over the 360 ticks after the blast. Line: the fleet30 budget (8 ms; the frame is 16.7 ms).*
+
+| Blast | Crater r | Step p50 | Step p99 | Worst step | Clumps alive (peak) |
+| --- | --- | --- | --- | --- | --- |
+| none | | 1.87 ms | 2.07 ms | 2.27 ms | 0 |
+| 6 m crater | 6.0 m | 2.02 ms | 4.19 ms | 4.30 ms | 12 |
+| 12 m crater (the largest) | 12.0 m | 4.79 ms | 7.11 ms | 7.80 ms | 12 |
+
+*Release, M1 Pro, medians of three runs.*
+
+Before this PR, the 12 m blast's tick reached 15 ms: measuring the soil a 15 m sphere removes took 6.5 ms on its own. `WorldData::removed_volumes` now counts a cell that lies wholly inside the brush (centre deeper than 0.87 voxel) without its 64 sub-samples, and skips the per-sub-sample brush test for one that is partly solid. It gives the same counts (the brush distances are exact), so the goldens do not move, and that pass now takes 3.4 ms.
+
+??? warning "Differences from Plane (FATE-133)"
+    - **Debris is the existing soil clumps**, at their caps, not a new debris kind. The FATE-31 salvage path already takes scavengeable volume from Remove edits made by players. Blast edits are the simulation's, so they yield clumps but no inventory.
+    - **The rim is a ring of mounds** (8 by default), not a continuous lip. It reads as a raised edge and costs 8 small Add edits.
+
 ### Colliders
 
 Every tick, before the physics step, `ColliderManager::update`:

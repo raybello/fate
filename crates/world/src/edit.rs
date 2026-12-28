@@ -78,6 +78,59 @@ pub struct Edit {
     pub strength: u8,
 }
 
+/// An explosion crater (FATE-133): the edits a blast of `energy_kj` makes at
+/// `pos`, `depth_m` below the nearest surface (0 or less on or above it).
+///
+/// The radius is `r = k·E^(1/3)` (`data/terrain_edits.ron` `craters`). On
+/// the surface the bowl is a spherical cap of chord radius `r` and depth
+/// `h = depth_ratio·r`: a sphere of radius `R = (r² + h²) / 2h` centred
+/// `R − h` above `pos`, removed, then a ring of rim mounds added. Deeper than
+/// `cavity_depth_ratio·r` it is a closed sphere cavity of radius `r`.
+pub fn crater(pos: WorldPos, energy_kj: f32, depth_m: f32) -> Crater {
+    let c = crate::tuning::EditTuning::builtin().craters;
+    let r = (c.radius_per_cbrt_kj * libm::cbrtf(energy_kj.max(0.0)))
+        .clamp(c.min_radius_m, c.max_radius_m);
+    let mut edits = Vec::new();
+    if depth_m > c.cavity_depth_ratio * r {
+        edits.push(Edit::sphere(pos, r, EditOp::Remove, Material::Air));
+        return Crater {
+            radius: r,
+            cavity: true,
+            edits,
+        };
+    }
+    let h = c.depth_ratio * r;
+    let big = (r * r + h * h) / (2.0 * h);
+    let centre = WorldPos::new(pos.chunk, pos.local + Vec3::new(0.0, big - h, 0.0));
+    edits.push(Edit::sphere(centre, big, EditOp::Remove, Material::Air));
+    let rim = c.rim_ratio * r;
+    for i in 0..c.rim_count {
+        // Evenly spaced, with libm's sin and cos (the FATE-50 rule).
+        let a = std::f32::consts::TAU * i as f32 / c.rim_count as f32;
+        let at = WorldPos::new(
+            pos.chunk,
+            pos.local + Vec3::new(libm::cosf(a) * r, 0.0, libm::sinf(a) * r),
+        );
+        edits.push(Edit::sphere(at, rim, EditOp::Add, Material::Dirt));
+    }
+    Crater {
+        radius: r,
+        cavity: false,
+        edits,
+    }
+}
+
+/// What [`crater`] makes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crater {
+    /// Crater radius, m.
+    pub radius: f32,
+    /// A closed cavity (an underground blast) rather than a bowl.
+    pub cavity: bool,
+    /// The edits, in order: the bowl or cavity, then the rim.
+    pub edits: Vec<Edit>,
+}
+
 /// The strength that ignores hardness: every material gives way.
 pub const FULL_STRENGTH: u8 = 255;
 

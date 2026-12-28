@@ -33,6 +33,21 @@
         // Explosion: a sphere Remove.
         explosion_radius_m: 2.0,
     ),
+    // Explosion craters (FATE-133): radius r = radius_per_cbrt_kj · E^(1/3)
+    // for a blast of E kJ (cube-root scaling), clamped. 0.093 makes 1 kg of
+    // TNT (4,184 kJ) a 1.5 m crater. The bowl is a spherical cap depth_ratio·r
+    // deep; rim_count mounds of radius rim_ratio·r ring a surface crater. A
+    // blast more than cavity_depth_ratio·r below the surface opens a closed
+    // cavity of radius r instead.
+    craters: (
+        radius_per_cbrt_kj: 0.093,
+        depth_ratio: 0.5,
+        min_radius_m: 0.5,
+        max_radius_m: 12.0,
+        rim_count: 8,
+        rim_ratio: 0.15,
+        cavity_depth_ratio: 1.0,
+    ),
     // Material hardness on the tool-strength scale, 0 to 254 (FATE-133): a
     // Remove whose strength is below a sample's hardness leaves that sample,
     // so a light tool scrapes soil off rock. Strength 255 (every edit before
