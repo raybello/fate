@@ -66,7 +66,7 @@ pub struct GameUi {
     time: f32,
     hud: hud::HudState,
     requests: Requests,
-    damage: Option<Damage>,
+    damage: Damage,
     /// The inventory and garage screen, while open (FATE-111).
     pub garage: Option<GarageScreen>,
     /// The garage roster, while open, and what it is for (FATE-98).
@@ -92,23 +92,27 @@ pub struct GameUi {
 struct Damage {
     /// The vehicle model (glb path) the map is of.
     model: String,
-    map: Silhouette,
-    texture: egui::TextureId,
+    /// The model's map, once its mask is in (`None` while it is on its way,
+    /// or for a model without one).
+    map: Option<Silhouette>,
+    /// Still waiting for the model's mask.
+    waiting: bool,
+    /// Registered with the first mask; every mask is 128 × 256, so the
+    /// texture is reused when the model changes.
+    texture: Option<egui::TextureId>,
     shown: Vec<(String, f32)>,
 }
 
 /// One vehicle's damage silhouette files, by its model: (glb path, regions
 /// mask png, colour table), as `tools/blender/topdown_all.sh` renders them.
+/// The masks are streamed (fetched the first time the vehicle is driven;
+/// `scripts/copy-streamed-assets.sh` ships them); the colour tables, about
+/// 1 KB of text each, are compiled in.
 macro_rules! silhouette {
     ($id:literal) => {
         (
             concat!("assets/vehicles/", $id, "/", $id, ".glb"),
-            include_bytes!(concat!(
-                "../../../assets/ui/vehicle_topdown_",
-                $id,
-                "_regions.png"
-            ))
-            .as_slice(),
+            concat!("assets/ui/vehicle_topdown_", $id, "_regions.png"),
             include_str!(concat!(
                 "../../../assets/ui/vehicle_topdown_",
                 $id,
@@ -119,8 +123,8 @@ macro_rules! silhouette {
 }
 
 /// Every vehicle the HUD draws a damage silhouette for: the art pickup, the
-/// ten fleet vehicles and the crane. Sorted; about 7 KB each.
-const SILHOUETTES: &[(&str, &[u8], &str)] = &[
+/// ten fleet vehicles and the crane. Sorted.
+const SILHOUETTES: &[(&str, &str, &str)] = &[
     silhouette!("ambulance"),
     silhouette!("armoured_car"),
     silhouette!("armoured_van"),
@@ -135,12 +139,30 @@ const SILHOUETTES: &[(&str, &[u8], &str)] = &[
     silhouette!("semi_tractor"),
 ];
 
-/// The silhouette for vehicle model `glb`, reduced 4× (128 × 256), or
-/// `None` for a model without one (the HUD then lists damaged parts only).
-fn silhouette_for(glb: &str) -> Option<Silhouette> {
-    let (_, png, ron) = SILHOUETTES.iter().find(|(m, _, _)| *m == glb)?;
-    let m = TextureData::from_png(png).ok()?;
-    Silhouette::new(&m.rgba, m.width, m.height, ron, 4).ok()
+/// Where a model's silhouette stands.
+enum Load {
+    /// Its mask is on its way (web).
+    Pending,
+    /// Reduced 4× (128 × 256).
+    Ready(Silhouette),
+    /// No silhouette for this model, or its mask failed to load: the HUD
+    /// then lists damaged parts only.
+    Missing,
+}
+
+/// The silhouette for vehicle model `glb`, requesting its mask on first use.
+fn silhouette_for(glb: &str) -> Load {
+    let Some((_, png, ron)) = SILHOUETTES.iter().find(|(m, _, _)| *m == glb) else {
+        return Load::Missing;
+    };
+    match super::assets::file(png) {
+        super::assets::Fetch::Pending => Load::Pending,
+        super::assets::Fetch::Failed => Load::Missing,
+        super::assets::Fetch::Ready(bytes) => TextureData::from_png(&bytes)
+            .ok()
+            .and_then(|m| Silhouette::new(&m.rgba, m.width, m.height, ron, 4).ok())
+            .map_or(Load::Missing, Load::Ready),
+    }
 }
 
 /// The model the HUD starts with, before a vehicle is known.
@@ -165,23 +187,14 @@ impl GameUi {
             theme.grain = Some(r.register_ui_image(&t));
         }
         // The damage silhouette starts as the pickup's; the HUD swaps it
-        // for the current vehicle's model.
-        let damage = silhouette_for(DEFAULT_SILHOUETTE).map(|s| {
-            let img = TextureData {
-                width: s.width,
-                height: s.height,
-                rgba: s.tint(&theme, &[]),
-                srgb: true,
-            };
-            let id = r.register_ui_image(&img);
-            icons.insert("vehicle.damage".to_string(), id);
-            Damage {
-                model: DEFAULT_SILHOUETTE.to_string(),
-                map: s,
-                texture: id,
-                shown: Vec::new(),
-            }
-        });
+        // for the current vehicle's model. Its mask loads on the first frame.
+        let damage = Damage {
+            model: DEFAULT_SILHOUETTE.to_string(),
+            map: None,
+            waiting: true,
+            texture: None,
+            shown: Vec::new(),
+        };
         r.set_preset(settings.graphics);
         Self {
             ctx,
@@ -556,33 +569,46 @@ impl GameUi {
                 ..Default::default()
             },
         );
-        // The current vehicle's silhouette: swap the map when the model
-        // changes (every mask is 128 × 256, so the texture is reused). A
-        // model without one hides the silhouette; the HUD lists damaged
-        // parts instead.
-        if let (Some(d), Some(model)) = (&mut self.damage, &self.hud.silhouette_model)
+        // The current vehicle's silhouette: when the model changes, hide it
+        // until the new mask is in. A model without one keeps it hidden; the
+        // HUD lists damaged parts instead.
+        let d = &mut self.damage;
+        if let Some(model) = &self.hud.silhouette_model
             && d.model != *model
         {
             d.model.clone_from(model);
-            match silhouette_for(model) {
-                Some(s) => {
-                    d.map = s;
-                    d.shown = vec![(String::new(), -1.0)];
-                    self.icons.insert("vehicle.damage".to_string(), d.texture);
-                }
-                None => {
-                    self.icons.remove("vehicle.damage");
+            d.map = None;
+            d.waiting = true;
+            self.icons.remove("vehicle.damage");
+        }
+        if d.waiting {
+            match silhouette_for(&d.model) {
+                Load::Pending => {}
+                Load::Missing => d.waiting = false,
+                Load::Ready(s) => {
+                    d.waiting = false;
+                    let img = TextureData {
+                        width: s.width,
+                        height: s.height,
+                        rgba: s.tint(&self.theme, &self.hud.part_nodes),
+                        srgb: true,
+                    };
+                    let id = match d.texture {
+                        Some(id) => {
+                            r.update_ui_image(id, &img);
+                            id
+                        }
+                        None => *d.texture.insert(r.register_ui_image(&img)),
+                    };
+                    self.icons.insert("vehicle.damage".to_string(), id);
+                    d.shown.clone_from(&self.hud.part_nodes);
+                    d.map = Some(s);
                 }
             }
         }
         // Repaint the damage silhouette when part health changed.
-        if let Some(Damage {
-            map: s,
-            texture: id,
-            shown,
-            ..
-        }) = &mut self.damage
-            && *shown != self.hud.part_nodes
+        if let (Some(s), Some(id)) = (&d.map, d.texture)
+            && d.shown != self.hud.part_nodes
         {
             let img = TextureData {
                 width: s.width,
@@ -590,8 +616,8 @@ impl GameUi {
                 rgba: s.tint(&self.theme, &self.hud.part_nodes),
                 srgb: true,
             };
-            r.update_ui_image(*id, &img);
-            shown.clone_from(&self.hud.part_nodes);
+            r.update_ui_image(id, &img);
+            d.shown.clone_from(&self.hud.part_nodes);
         }
         let raw = egui::RawInput {
             viewports,
@@ -832,19 +858,25 @@ pub mod icons;
 mod silhouette_tests {
     use super::*;
 
-    /// Every compiled-in damage silhouette loads, is the 128 × 256 map the
-    /// texture is sized for, and is of a model that exists.
+    /// Every damage silhouette loads (natively the mask is read from the
+    /// checkout at once), is the 128 × 256 map the texture is sized for,
+    /// and is of a model that exists.
     #[test]
     fn every_vehicle_silhouette_loads() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        for (glb, _, _) in SILHOUETTES {
+        let ready = |glb: &str| match silhouette_for(glb) {
+            Load::Ready(s) => Some(s),
+            Load::Pending | Load::Missing => None,
+        };
+        for (glb, png, _) in SILHOUETTES {
             assert!(root.join(glb).exists(), "{glb}");
-            let s = silhouette_for(glb).unwrap_or_else(|| panic!("{glb}: no silhouette"));
+            assert!(root.join(png).exists(), "{png}");
+            let s = ready(glb).unwrap_or_else(|| panic!("{glb}: no silhouette"));
             assert_eq!((s.width, s.height), (128, 256), "{glb}");
             assert!(s.nodes.len() > 1, "{glb}: one part");
         }
-        assert!(silhouette_for(DEFAULT_SILHOUETTE).is_some());
-        assert!(silhouette_for("assets/vehicles/nope/nope.glb").is_none());
+        assert!(ready(DEFAULT_SILHOUETTE).is_some());
+        assert!(ready("assets/vehicles/nope/nope.glb").is_none());
         // Sorted, so additions land on their own line.
         assert!(SILHOUETTES.windows(2).all(|w| w[0].0 < w[1].0));
     }
