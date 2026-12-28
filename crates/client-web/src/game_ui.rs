@@ -35,6 +35,9 @@ pub struct Requests {
     /// A playtest feedback note to save with a screenshot of this frame and
     /// the session's input log (FATE-116). This frame has no note box on it.
     pub feedback: Option<String>,
+    /// Switch to this scene (FATE-53): a title mission row, or the next
+    /// mission once one is finished. The client saves, then rebuilds.
+    pub scene: Option<String>,
 }
 
 /// The UI state.
@@ -83,6 +86,8 @@ pub struct GameUi {
     pending_feedback: Option<String>,
     /// "Saved to …" and when it was shown ([`Self::time`], s).
     feedback_toast: Option<(String, f32)>,
+    /// The playtest missions in story order, (label, scene id) (FATE-53).
+    missions: Vec<(String, String)>,
     /// For captures: focus this slot key, option and detail view once the
     /// garage screen has its view.
     pub garage_focus: Option<(String, Option<usize>, bool)>,
@@ -236,6 +241,7 @@ impl GameUi {
             feedback: None,
             pending_feedback: None,
             feedback_toast: None,
+            missions: Vec::new(),
         }
     }
 
@@ -284,6 +290,20 @@ impl GameUi {
                 modifiers: Default::default(),
             });
         }
+    }
+
+    /// The playtest missions, (label, scene id) in story order (FATE-53):
+    /// the title lists them under Continue, and finishing one continues
+    /// into the next.
+    pub fn set_missions(&mut self, rows: Vec<(String, String)>) {
+        self.data.missions = rows.iter().map(|(l, _)| l.clone()).collect();
+        self.missions = rows;
+    }
+
+    /// The mission after the scene `scene`, if it is one of the missions.
+    fn next_mission(&self, scene: &str) -> Option<String> {
+        let i = self.missions.iter().position(|(_, s)| s == scene)?;
+        self.missions.get(i + 1).map(|(_, s)| s.clone())
     }
 
     /// Opens the menu screen called `name` (`title`, `pause`, `graphics`,
@@ -406,8 +426,8 @@ impl GameUi {
     }
 
     /// A one-line notice, shown for a few seconds (the same toast as a
-    /// saved feedback note). Used by the web client (saves unavailable).
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    /// saved feedback note). Used by the web client (saves unavailable)
+    /// and on continuing into the next mission.
     pub fn notice(&mut self, msg: &str) {
         self.feedback_toast = Some((msg.to_string(), self.time));
     }
@@ -773,12 +793,30 @@ impl GameUi {
                 }
                 UiEvent::BeginRebind(_) => self.input.begin_capture(),
                 UiEvent::Quit => self.requests.quit = true,
+                UiEvent::PlayMission(i) => {
+                    if let Some((_, scene)) = self.missions.get(i)
+                        && scene != demo.scenario()
+                    {
+                        self.requests.scene = Some(scene.clone());
+                    }
+                }
+                // Continue on a finished mission's save starts the next one.
+                UiEvent::Play if demo.mission_complete() == Some(true) => {
+                    self.requests.scene = self.next_mission(demo.scenario());
+                }
                 UiEvent::Play
                 | UiEvent::Resume
                 | UiEvent::QuitToTitle
                 | UiEvent::Craft(_)
                 | UiEvent::Fit { .. } => {}
             }
+        }
+        // Finishing a mission continues into the next (FATE-53).
+        if demo.take_mission_finished()
+            && let Some(next) = self.next_mission(demo.scenario())
+        {
+            self.notice("Mission complete. Next mission loading…");
+            self.requests.scene = Some(next);
         }
         r.update_ui_textures(&out.textures_delta);
         // Applied: egui asserts (in debug builds) that a dropped delta was handled.
