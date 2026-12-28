@@ -23,7 +23,6 @@ use fate_sim::vehicle::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::physics::PhysicsStep;
 use crate::vehicle::{PartHealth, Vehicles};
 
 /// `data/stats.ron`, compiled in.
@@ -707,8 +706,12 @@ fn refresh(world: &mut World) {
 
 /// Keeps [`StatsOf`] on every vehicle current, after the physics step.
 pub fn install(app: &mut App) {
-    app.fixed
-        .add_systems(refresh.after(PhysicsStep).in_set(FixedUpdate));
+    app.fixed.add_systems(
+        refresh
+            .in_set(crate::physics::PostStep::Meta)
+            .after(crate::craft::deliver)
+            .in_set(FixedUpdate),
+    );
 }
 
 #[cfg(test)]

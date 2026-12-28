@@ -32,7 +32,7 @@ use fate_world::{Edit, EditOp, Material, WorldData};
 use serde::Deserialize;
 
 use crate::crane::{BUTTON_VERB_C, BUTTON_VERB_D};
-use crate::physics::{Physics, PhysicsStep};
+use crate::physics::Physics;
 use crate::possess::{BUTTON_VERB_A, BUTTON_VERB_B, Possessable, Possession};
 use crate::scavenge::BUTTON_INTERACT;
 use crate::terrain::{EditSource, Terrain};
@@ -509,8 +509,13 @@ pub fn excavator_control(
 
 /// Adds [`excavator_control`] to the fixed step, before the physics step.
 pub fn install(app: &mut App) {
-    app.fixed
-        .add_systems(excavator_control.in_set(FixedUpdate).before(PhysicsStep));
+    app.fixed.add_systems(
+        excavator_control
+            .in_set(FixedUpdate)
+            .in_set(crate::physics::PreStep::Machines)
+            .after(crate::possess::drive_machines)
+            .after(crate::crane::CraneSet),
+    );
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@ use super::pickup_tests::{PICKUP, fixed_box};
 use crate::ability_systems::{self, Alien, Aliens, BUTTON_PULSE, BUTTON_SUPER, BUTTON_SURGE};
 use crate::ai::{self, Drone, HollowFile};
 use crate::content;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::vehicle::{self, DriverInput, EngineStall, Vehicles};
 
 /// Where the Storm Host test's Skitters start: 15 m ahead.
@@ -222,9 +222,8 @@ impl Scenario for AbilityTest {
         app.fixed.add_systems(
             (
                 govern
-                    .after(vehicle::read_driver_input)
-                    .before(vehicle::apply_vehicle_controls),
-                record.after(PhysicsStep).after(ai::HollowStep),
+                    .in_set(crate::physics::PreStep::Script),
+                record.in_set(crate::physics::PostStep::Observe),
             )
                 .in_set(fate_core::FixedUpdate),
         );

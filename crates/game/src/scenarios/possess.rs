@@ -27,7 +27,7 @@ use fate_sim::{BodyHandle, Isometry, PhysicsWorld};
 use super::pickup_tests::fixed_box;
 use super::{PICKUP, Scenario};
 use crate::content;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::possess::{
     self, BUTTON_POSSESS, BUTTON_VERB_A, BUTTON_VERB_B, PossessionEvent, PossessionEvents,
 };
@@ -107,7 +107,7 @@ fn finish(app: &mut App, frames: Vec<BodyHandle>, crate_body: Option<BodyHandle>
     app.world.init_resource::<CurrentInputs>();
     app.world.resource_mut::<PossessionEvents>().keep = false;
     app.fixed
-        .add_systems(probe.after(PhysicsStep).in_set(FixedUpdate));
+        .add_systems(probe.in_set(crate::physics::PostStep::Observe).in_set(FixedUpdate));
 }
 
 fn frame(buttons: u32, throttle: f32) -> InputFrame {

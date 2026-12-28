@@ -10,9 +10,9 @@ use fate_core::audio::{self, AudioEvent, AudioEventKind};
 use fate_core::{App, FixedUpdate, Tick, Vec3};
 use fate_sim::{PhysicsEvent, PhysicsWorld};
 
-use crate::physics::{Physics, PhysicsStep};
+use crate::physics::Physics;
 use crate::possess::{Possession, PossessionEvent, PossessionEvents};
-use crate::scavenge::{ScavengeEvent, ScavengeEvents, ScavengePost};
+use crate::scavenge::{ScavengeEvent, ScavengeEvents};
 use crate::vehicle::Vehicles;
 
 /// Contacts weaker than this are not sent, N·s (the mixer's lightest tier
@@ -29,8 +29,7 @@ pub fn install(app: &mut App) {
     audio::install(app);
     app.world.init_resource::<Scavenging>();
     app.fixed.add_systems(
-        emit.after(PhysicsStep)
-            .after(ScavengePost)
+        emit.in_set(crate::physics::PostStep::Follow)
             .in_set(FixedUpdate),
     );
 }

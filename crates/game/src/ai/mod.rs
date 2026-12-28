@@ -36,7 +36,7 @@ use fate_sim::{
 };
 use serde::Deserialize;
 
-use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody, Tint};
+use crate::physics::{BodyShapes, Physics, SimBody, Tint};
 use crate::vehicle::{DriverInput, Vehicles};
 
 pub mod anim;
@@ -1411,9 +1411,7 @@ pub fn install(app: &mut App) {
         )
             .chain()
             .in_set(HollowStep)
-            .after(PhysicsStep)
-            .after(crate::vehicle::detach_broken_parts)
-            .after(crate::weapons::WeaponsStep)
+            .in_set(crate::physics::PostStep::Hollow)
             .in_set(FixedUpdate),
     );
 }

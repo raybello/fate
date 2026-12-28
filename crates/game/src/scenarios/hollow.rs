@@ -22,7 +22,7 @@ use crate::ai::{
     self, Drone, DroneHit, HollowBrain, HollowFile, HollowHits, HollowStats, NestState, Nests,
 };
 use crate::content;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::vehicle::{self, DriverInput, Vehicles};
 
 /// Where the chase tests' Skitters wait: 45 m right of the road, 260 m on.
@@ -319,7 +319,7 @@ impl Scenario for HollowTest {
                     .resource_mut::<Nests>()
                     .add(RESPAWN_NEST_AT, seed, 0.3);
                 app.fixed
-                    .add_systems(strike.before(PhysicsStep).in_set(fate_core::FixedUpdate));
+                    .add_systems(strike.in_set(crate::physics::PreStep::Script).in_set(fate_core::FixedUpdate));
             }
             HollowTestKind::Gunfight => {
                 ai::spawn_group(&mut app.world, skitter, 6, GUNFIGHT_AT, 4.0, seed);
@@ -328,7 +328,7 @@ impl Scenario for HollowTest {
                         aim_at_nearest
                             .after(crate::weapons::read_weapon_input)
                             .before(crate::weapons::fire_weapons),
-                        record_hits.after(ai::HollowStep),
+                        record_hits.in_set(crate::physics::PostStep::Observe),
                     )
                         .in_set(fate_core::FixedUpdate),
                 );
@@ -357,13 +357,17 @@ impl Scenario for HollowTest {
         app.world.insert_resource(Governor(self.0));
         app.fixed.add_systems(
             govern
-                .after(vehicle::read_driver_input)
-                .before(vehicle::apply_vehicle_controls)
+                .in_set(crate::physics::PreStep::Script)
                 .in_set(fate_core::FixedUpdate),
         );
         app.world.init_resource::<HollowProbe>();
         app.fixed
-            .add_systems(record.after(ai::HollowStep).in_set(fate_core::FixedUpdate));
+            .add_systems(
+                record
+                    .in_set(crate::physics::PostStep::Observe)
+                    .after(record_hits)
+                    .in_set(fate_core::FixedUpdate),
+            );
     }
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
         if self.0 == HollowTestKind::Gunfight {

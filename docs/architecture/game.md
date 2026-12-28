@@ -16,6 +16,38 @@ flowchart LR
   loss --> wreck{"wrecked?"}
 ```
 
+## System order in the fixed step (FATE-140)
+
+`FixedUpdate` runs in named stages, in a fixed order: `fate_game::physics::PreStep`, then `PhysicsStep`, then `PostStep`. `physics::configure_order` chains them, and `physics::install` calls it. A fixed-step system goes in the stage it belongs to, with `.in_set(PreStep::Vehicles)` for example. Two systems in the same stage that share data need a `.before` or `.after` between them.
+
+```mermaid
+flowchart LR
+  subgraph pre["PreStep"]
+    direction TB
+    p1["Spark"] --> p2["World<br/>scavenge, doors, cargo pick-up"] --> p3["Possess<br/>mission input, possession"] --> p4["Input<br/>LOD tiers, driver input"] --> p5["Override<br/>holds, ability casts"] --> p6["Script<br/>scenario governors"] --> p7["Vehicles<br/>controls, chassis forces"] --> p8["Machines<br/>possessed machines, crane, excavator, pumps"] --> p9["Terrain<br/>edits, collider streaming"]
+  end
+  step["PhysicsStep"]
+  subgraph post["PostStep"]
+    direction TB
+    q1["Sync"] --> q2["Terrain"] --> q3["Cargo"] --> q4["Impacts"] --> q5["Props"] --> q6["Scavenge"] --> q7["Meta<br/>craft, stats"] --> q8["Weapons<br/>then ability meters"] --> q9["Hollow"] --> q10["Mission"] --> q11["Follow<br/>LOD frames, sound"] --> q12["Observe<br/>scenario probes"]
+  end
+  pre --> step --> post
+```
+
+**Why.** The fixed schedule runs on bevy's single-threaded executor. Two systems with no edge between them run in whatever order the topological sort's ties break, and that depends on every other system installed. Adding one unrelated system to the fixed step once reordered `test.dig.drive`'s systems and moved its golden (FATE-97). Before FATE-140, the 77 registered scenarios had 270 such pairs, and 65 of them ran in opposite orders in different golden scenes.
+
+**The test.** `the_fixed_step_has_no_ambiguous_systems` (`crates/game/tests/schedule_order.rs`) builds every registered scenario, which covers every install function and each scene's own systems. It then asks bevy's ambiguity detection for pairs of systems that share data with no order between them. Any pair fails the test, with both names and the data they share. bevy_ecs's `debug` feature is on for fate-game's tests only, to get the names.
+
+**Worked example: adding a system.** A new `tow_hooks` system pulls a towed vehicle before the step.
+
+1. Put it in its stage: `tow_hooks.in_set(PreStep::Vehicles)`. It now runs after driver input and the holds, and before the machines and the step.
+2. Run `cargo test --release -p fate-game --test schedule_order`. If `apply_vehicle_controls` also writes `Physics`, the test names the pair, and you add `.after(vehicle::apply_vehicle_controls)` to say which goes first.
+3. No other system's order changes, so existing goldens hold unless the new system itself changes the physics.
+
+!!! note "Differences from Plane"
+    There is no Plane spec for this. FATE-140 is an engineering item from the FATE-97 review.
+    Fixing one order moved one golden, `test_m2_autoplay`, with the owner's approval. `mission_post` now runs after the Hollow, so the mission sees this tick's Hollow results. Before, `test.pumps` ran the Hollow first and `test.m2.autoplay` ran it last, so either order moved one of the two.
+
 ## Vehicles from part data (FATE-22)
 
 `fate_game::content` compiles every `data/parts/*.ron`, every

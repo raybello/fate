@@ -15,7 +15,7 @@ use fate_sim::{
 
 use super::Scenario;
 use crate::content;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::vehicle::{self, Vehicles};
 
 /// Ticks after which `test.assembly` counts as settled (4 s).
@@ -97,7 +97,7 @@ impl Scenario for TestAssembly {
         let _ = spawn(app, "vehicle.pickup_4x4", 1.0);
         app.world.init_resource::<AssemblyProbe>();
         app.fixed
-            .add_systems(probe.after(PhysicsStep).in_set(FixedUpdate));
+            .add_systems(probe.in_set(crate::physics::PostStep::Observe).in_set(FixedUpdate));
     }
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
         vec![InputFrame::default()]

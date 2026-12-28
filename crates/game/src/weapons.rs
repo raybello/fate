@@ -34,7 +34,7 @@ use fate_sim::{CollisionGroups, Isometry, PhysicsWorld, QueryFilter, groups};
 use serde::Deserialize;
 
 use crate::damage::VehicleWrecked;
-use crate::physics::{Physics, PhysicsStep};
+use crate::physics::Physics;
 use crate::vehicle::{DriverInput, PartHealth, VehicleEntry, Vehicles};
 
 /// `data/weapons/mg.ron`, embedded.
@@ -1450,7 +1450,7 @@ pub fn install(app: &mut App) {
         )
             .chain()
             .in_set(WeaponsStep)
-            .after(PhysicsStep)
+            .in_set(crate::physics::PostStep::Weapons)
             .in_set(fate_core::FixedUpdate),
     );
 }

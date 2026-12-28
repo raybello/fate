@@ -25,7 +25,7 @@ use fate_world::{Edit, Material, WorldData};
 
 use super::{PICKUP, Scenario};
 use crate::content;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::terrain::{self, EditSource, Terrain};
 use crate::vehicle::{self, DriverInput, Vehicles};
 
@@ -219,7 +219,7 @@ impl Scenario for DigDrive {
         });
         app.world.init_resource::<CurrentInputs>();
         app.fixed.add_systems(
-            (dig.before(terrain::TerrainPre), probe.after(PhysicsStep)).in_set(FixedUpdate),
+            (dig.in_set(crate::physics::PreStep::Terrain).before(terrain::TerrainPre), probe.in_set(crate::physics::PostStep::Observe)).in_set(FixedUpdate),
         );
     }
 

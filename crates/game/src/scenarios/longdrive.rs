@@ -24,7 +24,7 @@ use fate_sim::{
 
 use super::Scenario;
 use crate::origin::{self, Focus};
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 
 /// Road tile length, m (a whole number of chunks).
 pub const TILE_LEN: f32 = 512.0;
@@ -197,7 +197,7 @@ impl Scenario for LongDrive {
         app.world.insert_resource(car);
         app.world.init_resource::<CurrentInputs>();
         app.fixed
-            .add_systems(drive.in_set(FixedUpdate).before(PhysicsStep));
+            .add_systems(drive.in_set(FixedUpdate).in_set(crate::physics::PreStep::Script));
     }
     /// Idle for the first second while the suspension settles, then full throttle.
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {

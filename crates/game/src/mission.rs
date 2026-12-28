@@ -42,10 +42,10 @@ use crate::craft::{self, CraftQueue, Station};
 use crate::cutscene::{self, AreaFrame, Attach, Cue, Playing, Shot};
 use crate::garage::{self, FieldToolkit, Workbench};
 use crate::items::{Inventory, item_flags};
-use crate::physics::{Physics, PhysicsStep};
+use crate::physics::{Physics, PostStep, PreStep};
 use crate::possess::{self, BUTTON_POSSESS, Possessable, Possession};
 use crate::save::{MissionSave, SaveFile};
-use crate::scavenge::{BUTTON_INTERACT, SalvageNode, ScavengePost, ScavengeStats};
+use crate::scavenge::{BUTTON_INTERACT, SalvageNode, ScavengeStats};
 use crate::vehicle::{BUTTON_HANDBRAKE, PartHealth, Vehicles};
 
 /// Every mission file: (repo path, text). A test checks the list against the
@@ -930,16 +930,12 @@ pub fn install(app: &mut App, def: &'static MissionDef, anchors: &Anchors) {
         (
             mission_input
                 .in_set(MissionSet)
-                .before(possess::PossessSet)
-                .before(crate::vehicle::read_driver_input),
+                .in_set(PreStep::Possess)
+                .before(possess::PossessSet),
             hold_in_cutscene
-                .after(crate::vehicle::read_driver_input)
-                .before(crate::vehicle::apply_vehicle_controls),
-            mission_post
-                .in_set(MissionSet)
-                .after(ScavengePost)
-                .after(craft::deliver)
-                .after(PhysicsStep),
+                .in_set(PreStep::Override)
+                .before(possess::hold_parked),
+            mission_post.in_set(MissionSet).in_set(PostStep::Mission),
         )
             .in_set(FixedUpdate),
     );

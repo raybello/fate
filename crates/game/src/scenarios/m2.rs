@@ -342,7 +342,11 @@ impl Scenario for M2Autoplay {
     fn build(&mut self, app: &mut App, seed: u64) {
         build_m2(app, seed);
         app.world.insert_resource(self.slot.clone());
-        app.fixed.add_systems(m2_autopilot.in_set(FixedPostUpdate));
+        app.fixed.add_systems(
+            m2_autopilot
+                .in_set(FixedPostUpdate)
+                .before(crate::damage::DamagePost),
+        );
     }
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
         vec![self.slot.0.lock().expect("m2 pilot").next]

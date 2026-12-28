@@ -22,7 +22,7 @@ use super::Scenario;
 use super::pickup_tests::{HUMP, HUMP_AT, PICKUP, course_height, fixed_box, heightfield_road};
 use crate::cargo::{CargoQueue, LoadCargo};
 use crate::content;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::vehicle::{self, DriverInput, GroundSurfaces, Vehicles};
 
 /// The art bed's floor height in its own frame, m.
@@ -308,7 +308,7 @@ impl CargoTest {
                     .stow_parked_s = f32::INFINITY;
                 app.fixed.add_systems(
                     tilt_platform
-                        .before(PhysicsStep)
+                        .in_set(crate::physics::PreStep::Script)
                         .in_set(fate_core::FixedUpdate),
                 );
                 at = Isometry::from_pos(Vec3::new(0.0, 0.0, 0.0));
@@ -357,14 +357,14 @@ impl CargoTest {
         app.world.insert_resource(Kind(self.0));
         app.fixed.add_systems(
             govern
-                .after(vehicle::read_driver_input)
-                .before(vehicle::apply_vehicle_controls)
+                .in_set(crate::physics::PreStep::Script)
+                .after(tilt_platform)
                 .in_set(fate_core::FixedUpdate),
         );
         app.world.init_resource::<CargoProbe>();
         app.fixed.add_systems(
             record
-                .after(crate::cargo::update_cargo)
+                .in_set(crate::physics::PostStep::Observe)
                 .in_set(fate_core::FixedUpdate),
         );
     }

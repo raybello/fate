@@ -28,7 +28,7 @@ use fate_sim::{
     Isometry, JointDesc, JointHandle, JointKind, PhysicsEvent, PhysicsWorld, QueryFilter, groups,
 };
 
-use crate::physics::{BodyShapes, Physics, PhysicsStep, SimBody};
+use crate::physics::{BodyShapes, Physics, PostStep, PreStep, SimBody};
 use crate::vehicle::Vehicles;
 
 /// The cargo prefabs and tuning (`data/cargo`).
@@ -993,8 +993,11 @@ pub fn install(app: &mut App) {
     app.world.init_resource::<CargoBreaks>();
     app.fixed.add_systems(
         (
-            load_cargo.before(PhysicsStep),
-            (update_cargo, follow_beds).chain().after(PhysicsStep),
+            load_cargo
+                .in_set(PreStep::World)
+                .after(crate::scavenge::ScavengePre)
+                .after(crate::structure::drive_doors),
+            (update_cargo, follow_beds).chain().in_set(PostStep::Cargo),
         )
             .in_set(fate_core::FixedUpdate),
     );

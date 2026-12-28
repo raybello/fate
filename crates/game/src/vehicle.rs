@@ -25,7 +25,7 @@ use fate_sim::{
 };
 use std::collections::BTreeMap;
 
-use crate::physics::{self, BodyShapes, Physics, PhysicsStep, SimBody};
+use crate::physics::{self, BodyShapes, Physics, PostStep, PreStep, SimBody};
 
 /// A vehicle entity. Its assembly lives in [`Vehicles`].
 #[derive(Component, Clone, Debug, PartialEq, Eq)]
@@ -1670,12 +1670,11 @@ pub fn install(app: &mut App) {
     crate::power::install(app);
     app.fixed.add_systems(
         (
-            (read_driver_input, apply_vehicle_controls)
-                .chain()
-                .before(PhysicsStep),
+            read_driver_input.in_set(PreStep::Input),
+            apply_vehicle_controls.in_set(PreStep::Vehicles),
             (impact_boost, impact_breakage, detach_broken_parts)
                 .chain()
-                .after(PhysicsStep),
+                .in_set(PostStep::Impacts),
         )
             .in_set(fate_core::FixedUpdate),
     );

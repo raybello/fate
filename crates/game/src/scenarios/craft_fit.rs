@@ -24,7 +24,7 @@ use crate::content;
 use crate::craft::{self, CraftError, CraftQueue, Station};
 use crate::garage::{self, Workbench};
 use crate::items::Inventory;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::scavenge;
 use crate::stats::VehicleStats;
 use crate::vehicle::{self, DriverInput, PartHealth, Vehicles};
@@ -205,7 +205,7 @@ impl Scenario for CraftFit {
         app.world.init_resource::<CraftProbe>();
         app.world.init_resource::<CurrentInputs>();
         app.fixed
-            .add_systems(script.after(PhysicsStep).in_set(FixedUpdate));
+            .add_systems(script.in_set(crate::physics::PostStep::Observe).in_set(FixedUpdate));
     }
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
         vec![if (560..800).contains(&tick.0) {

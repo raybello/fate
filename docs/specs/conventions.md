@@ -49,6 +49,7 @@
     - Code under sim never iterates a HashMap or HashSet; use BTreeMap or IndexMap.
     - All randomness comes from a seeded `rand_pcg::Pcg64Mcg` derived from (world seed, stream id).
     - No fast-math or SIMD intrinsics in gameplay logic.
+    - Every fixed-step system that shares data with another has an explicit order: its `PreStep` or `PostStep` stage, plus a `.before` or `.after` inside a stage. The test `the_fixed_step_has_no_ambiguous_systems` enforces this (FATE-140, [system order](../architecture/game.md#system-order-in-the-fixed-step-fate-140)).
 - The ECS is `bevy_ecs` on its own, without the rest of Bevy. `FixedPreUpdate` reads input, `FixedUpdate` runs game rules then physics, and `FixedPostUpdate` handles damage and events. Render and audio systems run outside the fixed loop, at frame rate.
 
 ## Data files

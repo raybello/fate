@@ -8,7 +8,7 @@ use fate_core::{App, CurrentInputs, FixedUpdate, InputFrame, Tick};
 use fate_sim::bench::{self, Scene, SceneParams};
 
 use super::Scenario;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 
 /// The built scene's handles, for the drive system.
 #[derive(Resource)]
@@ -50,7 +50,7 @@ impl Scenario for BenchVehicles30 {
         app.world.insert_resource(Bench(scene.clone()));
         app.world.init_resource::<CurrentInputs>();
         app.fixed
-            .add_systems(drive.in_set(FixedUpdate).before(PhysicsStep));
+            .add_systems(drive.in_set(FixedUpdate).in_set(crate::physics::PreStep::Script));
         self.scene = Some(scene);
     }
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {

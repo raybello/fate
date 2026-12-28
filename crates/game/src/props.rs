@@ -17,7 +17,7 @@ use fate_sim::{
 };
 use serde::Deserialize;
 
-use crate::physics::{Physics, PhysicsStep};
+use crate::physics::Physics;
 use crate::scavenge::SalvageNode;
 
 /// A loose prop (`data/props/<id>.ron`).
@@ -256,8 +256,7 @@ pub fn install(app: &mut App) {
     app.fixed.add_systems(
         (break_chunks, follow_chunks, bound_messages)
             .chain()
-            .after(PhysicsStep)
-            .before(crate::scavenge::ScavengePost)
+            .in_set(crate::physics::PostStep::Props)
             .in_set(FixedUpdate),
     );
 }

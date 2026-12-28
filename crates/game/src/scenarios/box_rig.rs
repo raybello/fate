@@ -13,7 +13,7 @@ use super::{
     RIG_BRAKE_AT, RIG_SPEED, RIG_STOP_SPEED, RIG_WALL_AT, RigProbe, RigTest, RigTestKind, Scenario,
 };
 use crate::content;
-use crate::physics::{self, Physics, PhysicsStep};
+use crate::physics::{self, Physics};
 use crate::tow;
 use crate::vehicle::{self, DriverInput, Vehicles};
 
@@ -97,12 +97,11 @@ impl Scenario for BoxRigTest {
         app.world.insert_resource(BoxKind(self.0));
         app.fixed.add_systems(
             govern
-                .after(vehicle::read_driver_input)
-                .before(vehicle::apply_vehicle_controls)
+                .in_set(crate::physics::PreStep::Script)
                 .in_set(fate_core::FixedUpdate),
         );
         app.fixed
-            .add_systems(record.after(PhysicsStep).in_set(fate_core::FixedUpdate));
+            .add_systems(record.in_set(crate::physics::PostStep::Observe).in_set(fate_core::FixedUpdate));
     }
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
         RigTest(self.0).inputs(tick)
