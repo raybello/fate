@@ -137,3 +137,46 @@ fn damage_dealt_fills_the_meter() {
     let per = conduit().def().storm_host.meter_per_damage;
     assert!((meter - 120.0 * per).abs() < 1e-3, "meter {meter}");
 }
+
+#[test]
+fn abilities_follow_the_alien_across_a_vehicle_swap() {
+    use fate_game::ability_systems::BUTTON_SURGE;
+    use fate_game::vehicle::{DriverInput, Vehicles};
+    let (mut app, mut s) = build("test.abilities.dash");
+    // One dash in the first pickup (the scenario presses at tick 120).
+    for t in 0..125 {
+        app.world.insert_resource(CurrentInputs(s.inputs(Tick(t))));
+        app.step_ticks(1);
+    }
+    assert_eq!(app.world.resource::<AbilityLog>().casts.len(), 1);
+    // The alien moves to a second pickup.
+    let first = app.world.resource::<Vehicles>().0[0].entity;
+    let lib = fate_game::content::library().unwrap();
+    let def = fate_game::content::vehicle(scenarios::PICKUP).unwrap();
+    let second = fate_game::vehicle::spawn_vehicle(
+        &mut app,
+        &def,
+        &lib,
+        fate_sim::Isometry::from_pos(fate_core::Vec3::new(20.0, 0.02, 0.0)),
+    )
+    .unwrap();
+    app.world.entity_mut(first).remove::<DriverInput>();
+    app.world.entity_mut(second).insert(DriverInput(0));
+    let press = |b: u32| {
+        vec![fate_core::InputFrame {
+            buttons: b,
+            ..Default::default()
+        }]
+    };
+    // The second charge works in the new vehicle; the third is refused: the
+    // charges came with the alien.
+    for (t, b) in [(130, BUTTON_SURGE), (131, 0), (140, BUTTON_SURGE), (141, 0)] {
+        app.world.insert_resource(CurrentInputs(press(b)));
+        app.step_ticks(1);
+        let _ = t;
+    }
+    let log = app.world.resource::<AbilityLog>();
+    assert_eq!(log.casts.len(), 2, "{:?}", log.casts);
+    assert_eq!(log.refusals.len(), 1, "{:?}", log.refusals);
+    assert_eq!(log.refusals[0].3, Refusal::Cooldown);
+}
