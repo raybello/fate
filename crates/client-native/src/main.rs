@@ -469,7 +469,8 @@ impl Client {
             && self.args.record.is_none()
             && self.args.cutscene.is_none()
         {
-            attach_stores(&self.save_dir(), &mut demo);
+            let loaded = attach_stores(&self.save_dir(), &mut demo);
+            ui.set_can_continue(loaded);
         }
         // Sound (FATE-39): recorded offline with --record, live otherwise
         // (captures and benchmarks stay silent).
@@ -1007,7 +1008,8 @@ impl Client {
         }
         // The old scene's stores close before the new one opens them.
         drop(std::mem::replace(&mut r.demo, demo));
-        attach_stores(&dir, &mut r.demo);
+        let loaded = attach_stores(&dir, &mut r.demo);
+        r.ui.set_can_continue(loaded);
         if let Some(activity) = r.demo.pick_at_start() {
             r.ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });
         }
@@ -1207,14 +1209,22 @@ fn main() -> Result<()> {
 
 /// The solo store's storage on desktop (FATE-136): two text slots in the
 /// save folder (`meta.<profile>.snapshot` and `.journal`).
-/// Loads and saves `demo`'s slot, solo store and world in `dir`.
-fn attach_stores(dir: &std::path::Path, demo: &mut Demo) {
+/// Loads and saves `demo`'s slot, solo store and world in `dir`. Returns
+/// whether a save was loaded.
+fn attach_stores(dir: &std::path::Path, demo: &mut Demo) -> bool {
     let file = dir.join(format!("{}.ron", demo.save_slot()));
-    match demo.attach_save(Box::new(fate_game::save::FileStore::new(dir.to_path_buf()))) {
-        Ok(true) => println!("fate-client-native: loaded {}", file.display()),
-        Ok(false) => {}
-        Err(e) => eprintln!("fate-client-native: {} not loaded: {e}", file.display()),
-    }
+    let loaded =
+        match demo.attach_save(Box::new(fate_game::save::FileStore::new(dir.to_path_buf()))) {
+            Ok(true) => {
+                println!("fate-client-native: loaded {}", file.display());
+                true
+            }
+            Ok(false) => false,
+            Err(e) => {
+                eprintln!("fate-client-native: {} not loaded: {e}", file.display());
+                false
+            }
+        };
     // The player's solo store (FATE-136): profile 0, beside the saves.
     let meta = fate_client_web_solo_storage(dir);
     if let Err(e) = demo.attach_meta(meta, "profile-0") {
@@ -1227,6 +1237,7 @@ fn attach_stores(dir: &std::path::Path, demo: &mut Demo) {
         Ok(None) => {}
         Err(e) => eprintln!("fate-client-native: world saves off: {e}"),
     }
+    loaded
 }
 
 fn fate_client_web_solo_storage(

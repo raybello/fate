@@ -304,6 +304,13 @@ impl GameUi {
         }
     }
 
+    /// Whether the title's first row reads Continue (a save was loaded) or
+    /// New game (a new profile): QA finding 1 (FATE-53). Captures, which
+    /// never load a save, keep the default, Continue.
+    pub fn set_can_continue(&mut self, loaded: bool) {
+        self.data.can_continue = loaded;
+    }
+
     /// The playtest missions, (label, scene id) in story order (FATE-53):
     /// the title lists them under Continue, and finishing one continues
     /// into the next.
