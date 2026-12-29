@@ -75,6 +75,8 @@ flowchart LR
 - **Main and the weekly run always run everything**, so a documentation change that did break
   something (a doc test, a generated file) is still caught there.
 - The `Docs` workflow (`docs build`) runs on every PR as before.
+- A documentation-only PR's CI takes a few minutes: the `changes` job, the skipped jobs and the
+  docs build.
 
 ## Visual check
 
