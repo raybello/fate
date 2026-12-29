@@ -42,7 +42,7 @@ The representative values (`--hud demo`) at noon in the Dead Town, native at 160
 
 | Region | What | Conventions it uses |
 | --- | --- | --- |
-| Top-left | Radar; the objective tracker under it | Radar minimap top-left; north tick; blips by kind (enemy red, ally cyan, salvage orange, objective diamond); objective title with its current step underneath |
+| Top-left | Radar; the objective tracker under it | Radar minimap top-left; north tick; blips by kind (enemy red, ally cyan, salvage orange, objective diamond; the [map's](ui-map.md) site markers as their icons, FATE-146); objective title with its current step underneath |
 | Top-centre | Compass strip with waypoint and distance; boss or elite bar | Heading tape at the top edge; waypoint pin with metres; boss name above a wide bar with phase ticks |
 | Centre | Crosshair; hit numbers | Small neutral reticle; damage numbers rise and fade, crits larger |
 | Right edge | Pickup toasts | Short-lived "+ item" cards stacking on the right |

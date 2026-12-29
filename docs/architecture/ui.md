@@ -6,7 +6,7 @@
     - **No egui-wgpu.** egui-wgpu 0.38 targets wgpu 30 and Fate is on wgpu 31, so `fate-render` has its own egui painter (`crates/render/src/gpu/ui.rs`, about 300 lines). See [Drawing](#drawing).
     - **More HUD than §18 lists.** The lead's FATE-38 scope adds an original combat HUD in the genre's conventions: a radar, weapons, abilities, a boss bar, hit numbers and a kill feed. Combat values are representative until the combat items land. The look and the conventions per screen are in [UI and HUD design](../design/ui-hud.md).
     - **Extra actions.** Weapons 1/2/3, next and previous weapon, fire, two abilities and a super are bound and drawn. Gamepad `North` (Y) switches weapon on a tap and possesses on a hold.
-    - **Map** is bound (M; holding View) but there is no map screen yet.
+    - **The map screen** (FATE-146) opens with M or by holding View; see [below](#map-screen).
     - **The workbench** menu shows representative data. The inventory and the garage became one full screen in FATE-111 ([below](#inventory-and-garage-screen)).
     - **Credits** are read from the credits table at compile time (FATE-96's table), not from a separate file, so the screen cannot drift from the table. Since FATE-134 the build script assembles the table from `assets/CREDITS.base.md` and the `*.credit.md` row files into `OUT_DIR/CREDITS.md`. The author cell drops each author's parenthesised profile link, so every name fits; a test checks that no author is cut and that the crane's row names both authors. Desktop packages also ship the table as `CREDITS.md`.
     - **Settings** live in `fate_core::settings`, not in `fate-ui`, so docs-gen can read `data/settings.ron`. `fate_ui::settings` re-exports them.
@@ -220,6 +220,30 @@ On the web, the canvas carries `data-cpu-ms` and `data-gpu-ms`: the smoothed cos
 `--menu-screen pick`. While the rename box is open, keys type into it and
 only Enter and Esc reach the actions. See
 [Garage and vehicle selection](../design/garage.md#the-garage-screen).
+
+## Map screen
+
+FATE-146 added the full-screen map. The design, markers, controls and terrain chart are in [Map screen](../design/ui-map.md).
+
+```mermaid
+flowchart LR
+  gen["Generator::column<br/>(world seed)"] --> chart["map_view::Chart<br/>a few rows a frame"]
+  chart --> tex["768² UI image"]
+  world["game World<br/>CampSite, GaragePad, PowerState,<br/>MissionRun, PumpStation, Nests"] --> sites["map_view::sites<br/>(read only)"]
+  mission["mission::hud<br/>waypoint"] --> view["Demo::map_view<br/>MapView"]
+  sites --> view
+  focus["focus Transform<br/>position, heading"] --> view
+  tex --> view
+  view --> screen["fate_ui::map::MapScreen<br/>pan, zoom, legend"]
+  sites --> blips["Demo::site_blips<br/>BlipKind::Site"] --> radar["HUD radar"]
+```
+
+- **`fate_ui::map`.** This holds the screen: `MarkerKind`, `Marker`, `MapView`, and `MapScreen`, which tracks the centre and zoom and turns world points into screen points and back. Like the rest of `fate-ui`, it never reads the ECS. `marker()` draws one marker, and the radar uses it for `BlipKind::Site`.
+- **`map_view.rs`.** This is shared by both clients, like `demo.rs`. `sites(&World)` reads the markers with `try_query` and resources, and writes nothing. `Chart` draws the terrain from the generator, a time budget of rows each frame. Every position is in absolute world metres (the floating origin added back), so the map does not move when the origin shifts.
+- **`GameUi`.** `begin` asks for the map when Map is pressed and Inventory is not (M), or when Map is held long (View, which is both). `end` opens it centred on the vehicle, steps the chart, registers the finished image once per world seed, and draws the screen. While the map is open, the game gets a neutral input frame, as with the menus. `open_screen("map")` and `?menu=map` open it for captures.
+- **Goldens.** The map and the radar's site blips only read the world, so no sim golden moves. The `visual` references have no HUD, so they do not move either.
+
+Captures: `fate-client-native --map-capture <dir>`, and `node scripts/map-web.mjs <dir>` against a served dev build.
 
 ## Feedback note
 
