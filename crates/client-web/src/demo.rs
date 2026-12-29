@@ -1448,6 +1448,19 @@ impl Demo {
         out
     }
 
+    /// Whether the alien is in a machine rather than a vehicle: the host is
+    /// not its home vehicle and not in `Vehicles`.
+    fn in_machine(&self) -> bool {
+        let w = &self.app.world;
+        let Some(p) = w.get_resource::<fate_game::possess::Possession>() else {
+            return false;
+        };
+        p.host != p.home
+            && !w
+                .get_resource::<fate_game::vehicle::Vehicles>()
+                .is_some_and(|v| v.0.iter().any(|x| x.entity == p.host))
+    }
+
     /// The player's vehicle's index in `Vehicles` (see [`Self::vehicle`]).
     fn vehicle_index(&self) -> usize {
         let e = self.vehicle().map(|v| v.entity);
@@ -1577,6 +1590,13 @@ impl Demo {
                     .unwrap_or(0)
             })
         });
+        // In a machine (the excavator, a pump, the crane's yard machines) the
+        // weapon block is the machine's: none, so it hides (FATE-53 QA,
+        // finding 7). The home vehicle's mounts come back on the jump home.
+        if self.in_machine() {
+            h.weapons.clear();
+            h.active_weapon = 0;
+        }
         if let Some(v) = self.vehicle() {
             let tel = &v.drive_telemetry;
             h.rpm = tel.rpm;
