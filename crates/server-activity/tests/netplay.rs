@@ -3,10 +3,17 @@
 //! interpolate the other, drive and shoot, take the server's damage, and
 //! end with their own vehicle where the server has it. A player can come in
 //! after the start, or come back within the grace window, and play on from
-//! the world the server sends.
+//! the world the server sends; two vehicles can push each other with few
+//! corrections.
+//!
+//! The tests run in simulated time: each turn of a loop is one server tick
+//! and one client frame, 1/60 s, and the server's `TimeSync` and the
+//! clients' clocks read that time. Packets still cross a real loopback, so a
+//! busy machine only slows a test down: it cannot make the round trip
+//! seconds long, which wall time would.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use fate_core::{InputFrame, Quat};
@@ -27,10 +34,13 @@ const SCENE: &str = "test.lagcomp.strafe";
 const PLAY_TICKS: u32 = 600;
 
 /// The server's chassis of each player's vehicle, by completed tick.
-type Truth = Arc<Mutex<Vec<(u32, Vec<Chassis>)>>>;
+type Truth = Vec<(u32, Vec<Chassis>)>;
 
 /// Each vehicle's parts: (attached, health share).
 type Parts = Vec<Vec<(bool, f32)>>;
+
+/// One simulated tick, µs.
+const TICK_US: u64 = 16_667;
 
 fn parts_of(world: &bevy_ecs::world::World) -> Parts {
     world
@@ -84,83 +94,84 @@ struct Client {
     host: SimHost,
 }
 
-/// Where the server listens.
-#[derive(Clone)]
-struct Addr {
-    wt: u16,
-    ws: u16,
-    hash: [u8; 32],
-}
-
-fn connect(a: &Addr, name: &str) -> Client {
-    let link = NativeClient::connect(ClientOptions {
-        wt_url: Some(format!("https://127.0.0.1:{}{PLAY_PATH}", a.wt)),
-        cert_hashes: vec![a.hash],
-        ws_url: Some(format!("ws://127.0.0.1:{}{PLAY_WS_PATH}", a.ws)),
-        wt_timeout: WT_TIMEOUT,
-        join: NetPlay::join(name.as_bytes()),
-    })
-    .expect("connect");
-    Client {
-        link,
-        np: NetPlay::new(2, HOLD),
-        host: SimHost::new(SCENE, 1).expect("scene"),
-    }
-}
-
-/// The server on its own thread at 60 Hz until `stop`; it returns its input
-/// stats and the parts of every vehicle.
-struct Running {
-    addr: Addr,
+/// The server, stepped by the test in simulated time.
+struct Sim {
+    server: ActivityServer,
+    link: NetLink,
+    clock: Arc<AtomicU64>,
+    /// Simulated time now, µs.
+    now_us: u64,
     truth: Truth,
-    stop: Arc<AtomicBool>,
-    thread: std::thread::JoinHandle<(Vec<fate_server_activity::input_queue::InputStats>, Parts)>,
+    started: Instant,
 }
 
-fn serve(activity: &'static str) -> Running {
-    let local = "127.0.0.1:0".parse().unwrap();
-    let mut link = NetLink::listen(local, Some(local), None).expect("listen");
-    link.activity = activity.into();
-    link.seed = 1;
-    let addr = Addr {
-        wt: link.transport().wt_addr().port(),
-        ws: link.transport().ws_addr().unwrap().port(),
-        hash: link.transport().cert_hash(),
-    };
-    let truth: Truth = Arc::default();
-    let stop = Arc::new(AtomicBool::new(false));
-    let thread = {
-        let (truth, stop) = (truth.clone(), stop.clone());
-        std::thread::spawn(move || {
-            let mut server = ActivityServer::new(activity, 1).expect("activity");
-            let start = Instant::now();
-            let mut t = 0u32;
-            while !stop.load(Ordering::Relaxed) {
-                let due = start + Duration::from_secs_f64(f64::from(t) / 60.0);
-                if let Some(w) = due.checked_duration_since(Instant::now()) {
-                    std::thread::sleep(w);
-                }
-                server.tick(&mut link);
-                t += 1;
-                truth
-                    .lock()
-                    .unwrap()
-                    .push((server.next_tick(), chassis_of(server.host())));
-            }
-            (server.input_stats(), parts_of(&server.host().app.world))
-        })
-    };
-    Running {
-        addr,
-        truth,
-        stop,
-        thread,
+impl Sim {
+    fn new(activity: &str) -> Self {
+        let local = "127.0.0.1:0".parse().unwrap();
+        let mut link = NetLink::listen(local, Some(local), None).expect("listen");
+        link.activity = activity.into();
+        link.seed = 1;
+        let clock = Arc::new(AtomicU64::new(0));
+        link.clock = Some(clock.clone());
+        Self {
+            server: ActivityServer::new(activity, 1).expect("activity"),
+            link,
+            clock,
+            now_us: 0,
+            truth: Vec::new(),
+            started: Instant::now(),
+        }
     }
-}
 
-impl Running {
+    fn connect(&self, name: &str) -> Client {
+        let t = self.link.transport();
+        let link = NativeClient::connect(ClientOptions {
+            wt_url: Some(format!(
+                "https://127.0.0.1:{}{PLAY_PATH}",
+                t.wt_addr().port()
+            )),
+            cert_hashes: vec![t.cert_hash()],
+            ws_url: Some(format!(
+                "ws://127.0.0.1:{}{PLAY_WS_PATH}",
+                t.ws_addr().unwrap().port()
+            )),
+            wt_timeout: WT_TIMEOUT,
+            join: NetPlay::join(name.as_bytes()),
+        })
+        .expect("connect");
+        Client {
+            link,
+            np: NetPlay::new(2, HOLD),
+            host: SimHost::new(SCENE, 1).expect("scene"),
+        }
+    }
+
+    /// One server tick, then time moves on a tick.
+    fn step(&mut self) {
+        self.server.tick(&mut self.link);
+        self.truth
+            .push((self.server.next_tick(), chassis_of(self.server.host())));
+        self.now_us += TICK_US;
+        self.clock.store(self.now_us, Ordering::Relaxed);
+    }
+
     fn tick(&self) -> u32 {
-        self.truth.lock().unwrap().last().map_or(0, |x| x.0)
+        self.truth.last().map_or(0, |x| x.0)
+    }
+
+    /// Gives packets in flight a moment to land, and fails a run that
+    /// cannot get through at all.
+    fn breathe(&self, limit_s: u64) {
+        std::thread::sleep(Duration::from_millis(2));
+        assert!(
+            self.started.elapsed() < Duration::from_secs(limit_s),
+            "the match did not get through in {limit_s} s"
+        );
+    }
+
+    /// The server's part states now.
+    fn parts(&self) -> Parts {
+        parts_of(&self.server.host().app.world)
     }
 }
 
@@ -183,19 +194,7 @@ fn input_for(c: &Client, fire: bool) -> InputFrame {
             .get(fate_net::NetId(1))
             .and_then(|v| v.buffer.newest())
             .map(|s| s.pos);
-    let w = &c.host.app.world;
-    let root = c.np.own_entity().and_then(|own| {
-        w.resource::<Vehicles>()
-            .0
-            .iter()
-            .find(|v| v.entity == own)
-            .map(|v| v.assembly.root)
-    });
-    if let (Some(p), Some(root)) = (seen, root) {
-        let s = w
-            .resource::<fate_game::physics::Physics>()
-            .world
-            .body_state(root);
+    if let (Some(p), Some(s)) = (seen, own_body(c)) {
         let point = fate_core::Vec3::new(p[0] as f32, p[1] as f32 + 0.1, p[2] as f32);
         (f.aim_yaw, f.aim_pitch, f.aim_range) =
             AimConfig::builtin().encode_aim_input(s.pos, s.rot, point);
@@ -206,9 +205,26 @@ fn input_for(c: &Client, fire: bool) -> InputFrame {
     f
 }
 
-/// One frame of a client: what arrived, then predict and send.
-fn pump(c: &mut Client, start: Instant, dt: f32, input: InputFrame) {
-    let now_us = (Instant::now() - start).as_micros() as u64;
+/// The own vehicle's chassis body in the client's world.
+fn own_body(c: &Client) -> Option<fate_sim::BodyState> {
+    let w = &c.host.app.world;
+    let own = c.np.own_entity()?;
+    let root = w
+        .resource::<Vehicles>()
+        .0
+        .iter()
+        .find(|v| v.entity == own)?
+        .assembly
+        .root;
+    Some(
+        w.resource::<fate_game::physics::Physics>()
+            .world
+            .body_state(root),
+    )
+}
+
+/// What arrived for a client.
+fn poll(c: &mut Client, now_us: u64) {
     for i in c.link.poll() {
         match i {
             Incoming::Datagram(d) => c.np.on_datagram(&mut c.host.app, &d, now_us),
@@ -216,24 +232,22 @@ fn pump(c: &mut Client, start: Instant, dt: f32, input: InputFrame) {
             Incoming::Closed(why) => panic!("closed: {why}"),
         }
     }
-    for d in c.np.frame(&mut c.host.app, now_us, dt.max(1e-4), input) {
+}
+
+/// One frame of a client at the simulated time: what arrived, then predict
+/// and send.
+fn pump(c: &mut Client, now_us: u64, input: InputFrame) {
+    poll(c, now_us);
+    for d in c.np.frame(&mut c.host.app, now_us, 1.0 / 60.0, input) {
         c.link.send_datagram(&d);
     }
 }
 
-/// Lets the last reliable events land after the server stops.
-fn settle(clients: &mut [Client], start: Instant) {
-    let t0 = Instant::now();
-    while t0.elapsed() < Duration::from_millis(300) {
-        let now_us = (Instant::now() - start).as_micros() as u64;
+/// Lets the last reliable events land once the server has stopped.
+fn settle(clients: &mut [Client], now_us: u64) {
+    for _ in 0..60 {
         for c in clients.iter_mut() {
-            for i in c.link.poll() {
-                match i {
-                    Incoming::Datagram(d) => c.np.on_datagram(&mut c.host.app, &d, now_us),
-                    Incoming::Event(e) => c.np.on_event(&mut c.host.app, &e),
-                    Incoming::Closed(_) => {}
-                }
-            }
+            poll(c, now_us);
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -258,7 +272,6 @@ fn same_parts(clients: &[Client], server: &Parts) {
 /// Each client's own vehicle is where the server had it, at the newest
 /// tick both hold.
 fn agree(clients: &[Client], truth: &Truth, min_snapshots: u32) {
-    let truth = truth.lock().unwrap();
     for c in clients {
         let o = c.np.overlay().clone();
         let slot = usize::from(o.slot.expect("joined"));
@@ -283,38 +296,30 @@ fn agree(clients: &[Client], truth: &Truth, min_snapshots: u32) {
 
 #[test]
 fn two_clients_drive_and_shoot_and_agree_with_the_server() {
-    let srv = serve("activity.net_duel");
+    let mut sim = Sim::new("activity.net_duel");
     let mut clients: Vec<Client> = (0..2)
-        .map(|i| connect(&srv.addr, &format!("player-{i}")))
+        .map(|i| sim.connect(&format!("player-{i}")))
         .collect();
-    let start = Instant::now();
-    let mut last = start;
     let mut played_from = None;
     loop {
-        let now = Instant::now();
-        let dt = (now - last).as_secs_f32();
-        last = now;
+        sim.step();
         for c in clients.iter_mut() {
+            // Slot 0 stands and fires at the target where it draws it, for
+            // 340 ticks; slot 1 drives straight across its line of fire.
             let into_play = played_from.map_or(0, |p| c.host.app.tick().0.saturating_sub(p));
             let input = input_for(c, (60..400).contains(&into_play));
-            pump(c, start, dt, input);
+            pump(c, sim.now_us, input);
         }
-        let server_tick = srv.tick();
         if played_from.is_none() && clients.iter().all(|c| c.np.overlay().slot.is_some()) {
-            played_from = Some(server_tick);
+            played_from = Some(sim.tick());
         }
-        if played_from.is_some_and(|p| server_tick >= p + PLAY_TICKS) {
+        if played_from.is_some_and(|p| sim.tick() >= p + PLAY_TICKS) {
             break;
         }
-        assert!(
-            start.elapsed() < Duration::from_secs(40),
-            "the match did not finish"
-        );
-        std::thread::sleep(Duration::from_millis(4));
+        sim.breathe(120);
     }
-    srv.stop.store(true, Ordering::Relaxed);
-    let (stats, server_parts) = srv.thread.join().unwrap();
-    settle(&mut clients, start);
+    settle(&mut clients, sim.now_us);
+    let server_parts = sim.parts();
     let damaged: usize = server_parts[1].iter().filter(|p| p.1 < 1.0).count();
     eprintln!(
         "server: target has {damaged} damaged parts, {} off",
@@ -331,8 +336,8 @@ fn two_clients_drive_and_shoot_and_agree_with_the_server() {
         shooter.np.overlay().hits_confirmed
     );
     assert!(shooter.np.overlay().hits_confirmed > 0);
-    agree(&clients, &srv.truth, 250);
-    for s in &stats {
+    agree(&clients, &sim.truth, 250);
+    for s in &sim.server.input_stats() {
         eprintln!("server input stats: {s:?}");
     }
 }
@@ -343,26 +348,20 @@ fn two_clients_drive_and_shoot_and_agree_with_the_server() {
 /// inside the grace window, and plays on in the same slot.
 #[test]
 fn a_late_joiner_and_a_reconnect_play_on_from_the_servers_world() {
-    let srv = serve("activity.net_open");
-    let start = Instant::now();
-    let mut clients = vec![connect(&srv.addr, "host")];
-    let mut last = start;
+    let mut sim = Sim::new("activity.net_open");
+    let mut clients = vec![sim.connect("host")];
     let mut played_from = None;
-    // (server tick, what happens): the late join, the drop and the return.
-    let mut late_at = None;
+    let mut late_world = None;
     let mut dropped_at = None;
     let mut back_at = None;
-    let mut late_world = None;
     loop {
-        let now = Instant::now();
-        let dt = (now - last).as_secs_f32();
-        last = now;
+        sim.step();
         for c in clients.iter_mut() {
             let into_play = played_from.map_or(0, |p| c.host.app.tick().0.saturating_sub(p));
             let input = input_for(c, (60..240).contains(&into_play));
-            pump(c, start, dt, input);
+            pump(c, sim.now_us, input);
         }
-        let t = srv.tick();
+        let t = sim.tick();
         if played_from.is_none()
             && let Some(f) = clients[0].np.playing_from()
             && t >= f
@@ -370,13 +369,11 @@ fn a_late_joiner_and_a_reconnect_play_on_from_the_servers_world() {
             played_from = Some(f);
         }
         let Some(p) = played_from else {
-            assert!(start.elapsed() < Duration::from_secs(20), "never started");
-            std::thread::sleep(Duration::from_millis(4));
+            sim.breathe(60);
             continue;
         };
-        if late_at.is_none() && t >= p + 300 {
-            late_at = Some(t);
-            clients.push(connect(&srv.addr, "late"));
+        if clients.len() == 1 && dropped_at.is_none() && t >= p + 300 {
+            clients.push(sim.connect("late"));
         }
         if late_world.is_none()
             && let Some(w) = clients.get(1).and_then(|c| c.np.world_loaded())
@@ -392,26 +389,131 @@ fn a_late_joiner_and_a_reconnect_play_on_from_the_servers_world() {
         }
         if back_at.is_none() && dropped_at.is_some_and(|d| t >= d + 30) {
             back_at = Some(t);
-            clients.push(connect(&srv.addr, "late"));
+            clients.push(sim.connect("late"));
         }
         if back_at.is_some_and(|b| t >= b + 240) {
             break;
         }
-        assert!(
-            start.elapsed() < Duration::from_secs(60),
-            "the match did not get through"
-        );
-        std::thread::sleep(Duration::from_millis(4));
+        sim.breathe(120);
     }
     let back = clients[1].np.world_loaded().expect("the world on return");
     eprintln!("back in at tick {back}");
     assert_eq!(clients[1].np.overlay().slot, Some(1), "the same slot");
-    srv.stop.store(true, Ordering::Relaxed);
-    let (_, server_parts) = srv.thread.join().unwrap();
-    settle(&mut clients, start);
+    settle(&mut clients, sim.now_us);
+    let server_parts = sim.parts();
     let damaged = server_parts[1].iter().filter(|p| p.1 < 1.0).count();
     eprintln!("server: the empty vehicle has {damaged} damaged parts");
     assert!(damaged > 0, "no damage to carry over");
     same_parts(&clients, &server_parts);
-    agree(&clients, &srv.truth, 100);
+    agree(&clients, &sim.truth, 100);
+}
+
+/// Slot 1 steers into slot 0's vehicle, which stands, and keeps pushing
+/// it for 20 s: the touching case. Corrections are counted for the impact
+/// (its first 2.5 s) and for the push after it, per client.
+#[test]
+fn touching_vehicles_need_few_corrections() {
+    const TOUCH_TICKS: u32 = 1200;
+    const IMPACT_TICKS: u32 = 150;
+    let mut sim = Sim::new("activity.net_duel");
+    let mut clients: Vec<Client> = (0..2)
+        .map(|i| sim.connect(&format!("player-{i}")))
+        .collect();
+    let corrections = |clients: &[Client]| -> Vec<u32> {
+        clients.iter().map(|c| c.np.overlay().corrections).collect()
+    };
+    let mut touched_at: Option<u32> = None;
+    // Corrections so far at the touch and at the impact's end.
+    let mut at_touch = vec![0u32; 2];
+    let mut at_push = None;
+    let (mut touching, mut sampled) = (0u32, 0u32);
+    loop {
+        sim.step();
+        for c in clients.iter_mut() {
+            let input = match c.np.overlay().slot {
+                Some(1) => ram_input(c),
+                _ => InputFrame {
+                    brake: 255,
+                    buttons: fate_game::vehicle::BUTTON_HANDBRAKE,
+                    ..Default::default()
+                },
+            };
+            pump(c, sim.now_us, input);
+        }
+        let t = sim.tick();
+        let gap = sim
+            .truth
+            .last()
+            .filter(|(_, c)| c.len() > 1)
+            .map_or(f32::MAX, |(_, c)| c[0].distance(&c[1]));
+        if touched_at.is_none() && gap < 5.0 {
+            touched_at = Some(t);
+            at_touch = corrections(&clients);
+        }
+        if let Some(from) = touched_at {
+            if at_push.is_none() && t >= from + IMPACT_TICKS {
+                at_push = Some(corrections(&clients));
+            }
+            sampled += 1;
+            if gap < 5.0 {
+                touching += 1;
+            }
+            if t >= from + TOUCH_TICKS {
+                break;
+            }
+        }
+        sim.breathe(120);
+    }
+    let at_push = at_push.unwrap();
+    let share = f64::from(touching) / f64::from(sampled.max(1));
+    eprintln!(
+        "touching from tick {}, {:.0}% of the window",
+        touched_at.unwrap(),
+        100.0 * share
+    );
+    assert!(share > 0.9, "they came apart");
+    let push_minutes = f64::from(TOUCH_TICKS - IMPACT_TICKS) / 3600.0;
+    for (i, c) in clients.iter().enumerate() {
+        let o = c.np.overlay();
+        let impact = at_push[i] - at_touch[i];
+        let push = o.corrections - at_push[i];
+        let rate = f64::from(push) / push_minutes;
+        eprintln!(
+            "slot {:?}: {impact} corrections in the impact, {push} in the push after ({rate:.1} a minute); last {:.3} m",
+            o.slot, o.last_error_m
+        );
+        eprintln!("{}", o.lines());
+        assert_eq!(
+            o.near, 1,
+            "the other vehicle is posed at the predicted tick"
+        );
+        // With `contact_radius_m: 0` (the other vehicle only interpolated):
+        // 12 and 17 in the impact, then 0 and 96 a minute in the push.
+        assert!(
+            rate < 5.0,
+            "slot {:?}: {rate:.1} corrections a minute",
+            o.slot
+        );
+    }
+    agree(&clients, &sim.truth, 250);
+}
+
+/// Steers slot 1 at slot 0's vehicle where it draws it, on part throttle.
+fn ram_input(c: &Client) -> InputFrame {
+    let mut f = InputFrame {
+        throttle: 70,
+        ..Default::default()
+    };
+    let seen =
+        c.np.remote
+            .get(fate_net::NetId(0))
+            .and_then(|v| v.buffer.newest())
+            .map(|s| s.pos);
+    if let (Some(p), Some(s)) = (seen, own_body(c)) {
+        let to = fate_core::Vec3::new(p[0] as f32 - s.pos.x, 0.0, p[2] as f32 - s.pos.z)
+            .normalize_or_zero();
+        let right = s.rot * fate_core::Vec3::X;
+        f.steer = (to.dot(right) * 300.0).clamp(-127.0, 127.0) as i8;
+    }
+    f
 }
