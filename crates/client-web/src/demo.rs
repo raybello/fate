@@ -226,6 +226,15 @@ fn mount_base_mesh(half: fate_core::Vec3) -> MeshData {
 
 /// Gives every art vehicle (parts with a glb `visual`) a [`VehicleGroup`]
 /// drawn from the textured glb meshes instead of its render shapes.
+/// The first vehicle's root part, which the chase camera follows.
+fn vehicle_root(world: &World) -> Option<Entity> {
+    world
+        .get_resource::<fate_game::vehicle::Vehicles>()?
+        .0
+        .first()
+        .and_then(|v| v.parts.first().copied())
+}
+
 fn art_vehicles(r: &mut Renderer, app: &mut App) {
     use fate_game::vehicle::Vehicles;
     let mut models: std::collections::BTreeMap<String, Option<showcase::UploadedModel>> =
@@ -1170,6 +1179,13 @@ impl Demo {
         }
 
         art_vehicles(r, &mut app);
+        // The chase camera follows the vehicle's root part when the scene has
+        // a vehicle: the first dynamic body can be a crate or an opened door,
+        // and the aim framing's look-ahead runs along the focus body's
+        // heading, so a door's heading looked across the vehicle (FATE-143).
+        if let Some(root) = vehicle_root(&app.world) {
+            focus = Some(root);
+        }
 
         let chase_scene = view.chase;
         let t_mesh = clock_ms();
@@ -1745,6 +1761,9 @@ impl Demo {
     /// chase focus was configured by the scene.
     pub fn set_chase_focus(&mut self) {
         self.mode = CameraMode::Chase;
+        if self.focus.is_none() {
+            self.focus = vehicle_root(&self.app.world);
+        }
         if self.focus.is_none() {
             let mut q = self.app.world.query::<(Entity, &BodyShapes)>();
             if let Some((e, _)) = q
