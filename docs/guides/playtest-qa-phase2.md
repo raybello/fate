@@ -145,6 +145,17 @@ Each launch prints a bevy `WARN`, *hierarchy contains redundant edge(s)*, follow
 - The cave opening in `test.caves`, the drone gunfight, Storm Host and the EMP work on native.
 - The web client builds and runs the title and the test scenes in headless Chromium, apart from 1.
 
+## Workbench recheck (main 6fd0d76)
+
+The workbench (FATE-136, PR 177) merged after this pass, so it was rechecked on main at 6fd0d76.
+
+- `--workbench-capture` runs clean: the offer, the perk choice (Hardened), and "Made 1 × Uncommon Armour sheet (Hardened)".
+- In play, there are two ways to open it: tap Interact at a workbench prop (in the camp, Mission 1 and Mission 2), or press the Surge key on the garage's parts screen.
+- The pause menu has no Workbench row (Resume, Inventory, Garage, Settings, Quit to title). This is as designed, since the bench is a place in the world, but the guide should say how to reach it.
+- The guide's known issue "No workbench screen yet" (`docs/guides/playtest.md`) is now stale. It should be replaced with the two ways in. This is left for the gate-evidence pass, so that the open guide PR (#197) doesn't conflict.
+
+    ![The workbench on main: the offer, the perk choice and the made part](../assets/img/fate-53/qa/workbench-recheck-sheet.jpg)
+
 ## For Tiny
 
 The bigger items, by severity:
