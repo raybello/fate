@@ -231,15 +231,18 @@ missing 0.55:
 Four of them cost 828 g of rubber, 248 g of scrap steel and 84 g of
 polymer, as in the capture above.
 
-The card shows why Repair is off: "nothing to repair", "not repairable"
-(every damaged part is locked) or "needs 600 g Rubber" (the inventory is
-short).
+The card shows why Repair is off: "nothing to repair", "not repairable:
+no repair bill" (every damaged part is locked) or "needs 600 g Rubber" (the
+inventory is short). Each locked part's line says why, too: "no repair
+bill" (the part has no repair bill or recipe in its data, like the core
+chip and the rusted engine) or "not in the parts catalogue" (FATE-53
+playtest QA, finding 6).
 
 ```mermaid
 flowchart LR
   card["card: damaged fitted parts"] --> rule{"repair_bill<br/>(the store's rule)"}
   rule -->|bill| parts["parts to repair, summed bill"]
-  rule -->|Locked| locked["not repairable"]
+  rule -->|Locked| locked["not repairable: why"]
   parts --> press1["R: the bill"] --> press2["R again"]
   press2 -->|store mode| store["StoreGarage::repair per part<br/>then load_condition (pad)"]
   press2 -->|headless| bench["garage::repair_part per part<br/>then sync_to_garage"]
