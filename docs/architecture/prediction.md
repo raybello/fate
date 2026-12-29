@@ -117,6 +117,71 @@ rewinding that world rewinds only what the client predicts.
 | Saving the rewind state, every tick | 0.026 ms, 36.6 KB (4.7 MB for 128 ticks) | |
 | Load and re-run 20 ticks | **1.04 ms** | 3 ms (checked in CI) |
 
-Still to come with the client hookup: the debug overlay (a ghost of the
-server state, corrections per minute, an error graph), and the
-`OwnVehicleState` layout that carries a rewind state's vehicle part.
+## Joining a match (part 3)
+
+`fate_net::netplay::NetPlay` (fate-net feature `game`) ties the pieces to a client's game world.
+It takes bytes in and gives bytes out, so the native client (`NativeClient`) and the web client
+(the network worker) share it. On the server, `fate_server_activity::netlink::NetLink` is the
+activity server's `Link` over the same transport. How to run a match is in
+[Run an activity server](../guides/run-server.md#play-a-networked-match).
+
+```mermaid
+sequenceDiagram
+  participant C as Client (NetPlay + its own scene)
+  participant L as NetLink
+  participant S as ActivityServer
+  C->>L: Join {protocol 2, build hash, token}
+  L->>S: LinkEvent::Join
+  S-->>L: Reply::Accepted {slot}
+  L-->>C: JoinAccepted {slot, own vehicle id, activity, seed}
+  Note over C: build the activity's scene, fast-forward on hold inputs to the server's tick
+  L-->>C: MatchPhase {playing_from}
+  loop every tick
+    C->>L: Input (8 frames, aim point, view tick)
+    L-->>C: Snapshot (30 Hz), OwnVehicleState (15 Hz), TimeSync
+    Note over C: predict own vehicle, re-run on a correction, pose the others from interpolation
+  end
+```
+
+| Step | Where |
+| --- | --- |
+| The scene's ids match the server's: `NetIds` are given in spawn order on both | `NetPlay::on_event(JoinAccepted)` |
+| Before `playing_from` every input is the server's hold input, so the prediction holds too | `NetPlay::inputs` |
+| A ring of 128 rewind states, one per tick; a correction loads one, moves the vehicle to the server's chassis and re-runs | `NetPlay::reconcile` |
+| Remote vehicles are posed each tick from `RemoteVehicles` (FATE-58), every part body moved with the chassis | `NetPlay::pose_remotes` |
+| The overlay: slot, tick, RTT, corrections per minute, buffer depth, interpolation delay, snapshot bytes, link | `Overlay::lines` |
+
+### Results
+
+`crates/server-activity/tests/netplay.rs`: one `ActivityServer` on `NetLink`, two headless clients,
+WebTransport on 127.0.0.1, `activity.net_duel`. Slot 0 backs away firing over the yard, and slot
+1 drives a weave, for 600 ticks of play.
+
+| Slot | Own chassis vs the server's, same tick | Corrections | Snapshots | RTT |
+| --- | --- | --- | --- | --- |
+| 0 | 0.0000 m, 0.000° | 0 | 301 | 20 ms |
+| 1 | 0.0000 m, 0.000° | 0 | 301 | 17 ms |
+
+Two desktop clients and a browser in one `activity.net_trio` match on an M1 Pro, all over
+WebTransport, each with the debug overlay. Server ticks 1500 to 2100, aligned on the overlays'
+server tick:
+
+![Two desktop clients and a web client in one match](../assets/net/clients-trio.gif)
+
+| Client | RTT | Interpolation delay | Corrections | Frame rate |
+| --- | --- | --- | --- | --- |
+| Desktop, slot 1 | 23 to 30 ms | 2.00 intervals | 21 to 37 a minute, last about 5 cm | 75 to 96 fps |
+| Desktop, slot 2 | 23 to 28 ms | 2.00 intervals | 21 to 29 a minute, last about 5 cm | 74 to 84 fps |
+| Browser (WebGPU, cross-origin isolated), slot 0 | 16 ms | 2.00 intervals | 0 to 7 a minute | 60 fps |
+
+All three circle near each other (autodrive), so they touch. A client's world only poses the
+other vehicles from snapshots, so contacts come out a little different from the server's and are
+corrected. Two clients that keep apart (the loopback test, or a two-client duel on this Mac) need
+none.
+
+Not yet:
+- Damage on your own vehicle is not replicated into your scene (the server's hits arrive only as
+  corrections), so the test fires over its target.
+- Joining a match under way needs a world snapshot; today a client joins in the lobby or
+  countdown.
+- `OwnVehicleState` carries the chassis only, and a correction carries the part bodies with it.

@@ -262,7 +262,10 @@ impl MenuState {
                         .map(|(i, m)| row(m, RowKind::Event(UiEvent::PlayMission(i)))),
                 );
                 if let Some(addr) = &data.join_server {
-                    rows.push(row(format!("Join server · {addr}"), RowKind::Event(UiEvent::JoinServer)));
+                    rows.push(row(
+                        format!("Join server · {addr}"),
+                        RowKind::Event(UiEvent::JoinServer),
+                    ));
                 }
                 rows.push(row("Settings", RowKind::Go(Screen::Graphics)));
                 rows.push(row("Credits", RowKind::Go(Screen::Credits)));
@@ -437,7 +440,10 @@ impl MenuState {
             }
             RowKind::Back => out.extend(self.back()),
             RowKind::Event(e) => {
-                if matches!(e, UiEvent::Play | UiEvent::PlayMission(_) | UiEvent::JoinServer) {
+                if matches!(
+                    e,
+                    UiEvent::Play | UiEvent::PlayMission(_) | UiEvent::JoinServer
+                ) {
                     self.stack.clear();
                 }
                 if matches!(e, UiEvent::QuitToTitle) {
@@ -1088,7 +1094,10 @@ mod tests {
         };
         let m = MenuState::title();
         let (_, rows) = m.rows(&Settings::default(), &data);
-        let join = rows.iter().find(|r| r.label.starts_with("Join server")).expect("a join row");
+        let join = rows
+            .iter()
+            .find(|r| r.label.starts_with("Join server"))
+            .expect("a join row");
         assert_eq!(join.label, "Join server · 127.0.0.1:4433");
         assert!(matches!(join.kind, RowKind::Event(UiEvent::JoinServer)));
         let (_, rows) = m.rows(&Settings::default(), &MenuData::default());
