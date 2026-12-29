@@ -451,6 +451,11 @@ pub struct VfxEventTable {
     pub version: u32,
     /// (kind name, effect ids to start, size at intensity 0 and 1).
     pub events: Vec<VfxEventMap>,
+    /// Effects the client starts itself rather than from an event (a
+    /// weapon's tracer), prewarmed with the events' (FATE-131: the first
+    /// shot compiled the tracer's pipelines, 53 ms).
+    #[serde(default)]
+    pub prewarm: Vec<String>,
 }
 
 /// Extra effects for strong events (see [`VfxEventMap::heavy`]).
