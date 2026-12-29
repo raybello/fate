@@ -18,7 +18,8 @@ The techniques come from the public sources the Plane item names: NVIDIA's *GPU 
     - **No indirect draws and no compute.** The renderer runs at `downlevel_webgl2` limits, so the web's WebGL2 path has neither, and WebGPU has no multi-draw-indirect. Each terrain chunk's mesh job also builds that chunk's water. The water is culled on the CPU like terrain, with one `draw_indexed` per visible water chunk, about 20 at most. With the chunks already chosen on the CPU, an indirect path would add code and save nothing.
     - **The environment light is the analytic sky.** Fate has no cubemap: the reflection is `sky_color(reflect(v, n))`, the same sky the scene draws.
     - **Depth tint and foam come from the bed, not the depth buffer.** Each water vertex carries the depth to the bed under it, so no depth copy is needed. Today the depth buffer is multisampled and discarded, and WebGL2 cannot sample multisampled depth.
-    - **No refraction.** The water is blended over the scene behind it; refraction would need a copy of the scene colour.
+    - **No refraction.** The scene behind is tinted in place (multiplied by what gets through); refraction would need a copy of the scene colour.
+    - **Two passes, not one.** Tinting the bed per colour and adding the water's own light in one draw needs dual-source blending, which WebGL2 does not have. The water is drawn twice instead: about 35 extra draws in view at the ford (see Shading).
     - **The LOD is the terrain's.** Water follows its chunk's LOD (1, 2 or 4 m spacing), and per-pixel normals keep far chunks fine.
     - **Every dug cross-section of a channel fills, connected or not.** The water does not run from the pumps along the channel: each cross-section dug at least `min_dug_m` holds its share of its own depth. A bucket's pits along the channel each hold their own water, as the captures below show.
     - **Channels fill from the running mission.** The channels that hold water are the running mission's, once the camp has the Water utility. After Mission 2 the run stays Mission 2's until the next mission exists.
@@ -94,7 +95,7 @@ xychart-beta
 
 *`fate-client-native --m2-capture DIR`: the same camera before the dig, once the dig is done, and after the mission, with the pickup put back on the camp pad. Close up, the water is a shallow sheet in each pit with foam at its edge.*
 
-The channel's look (`kind: Channel` in `data/water.ron`) is murkier and calmer than the river's: smaller, shorter waves, a slower drift and greener colours.
+The channel's look (`kind: Channel` in `data/water.ron`) is murkier and calmer than the river's: smaller, shorter waves, a slower drift and greener colours. Its `transmit_1m` is (0.05, 0.09, 0.03), so 0.4 m of pit water lets through (0.30, 0.38, 0.25) of the bed: green-brown and murky, not clear (see Shading).
 
 ## Waves
 
@@ -141,17 +142,41 @@ xychart-beta
 
 ## Shading
 
-The fragment shader works in linear HDR, like the rest of the scene pass:
+The water is drawn in two passes over the same mesh, in linear HDR like the rest of the scene pass. With $C$ the scene behind:
+
+$$C' = C \cdot T_{\text{out}} + L_{\text{out}}$$
+
+`fs_tint` writes $T_{\text{out}}$ with a multiply blend (source factor zero, destination factor the source colour), then `fs_main` adds $L_{\text{out}}$ (one, one). WebGL2 has no dual-source blending, which would do both in one draw.
+
+**What gets through.** The bed seen through depth $d$ is multiplied, per colour, by
+
+$$T(d) = t_{1\text{m}}^{\,d}, \qquad T_{\text{out}} = \text{mix}\big(1,\ T(d)\,(1 - F_\text{flat})(1 - 0.6\,\phi),\ e\,(1 - f)\big)$$
+
+where $t_{1\text{m}}$ is `transmit_1m`, $F_\text{flat}$ the Fresnel term of the flat surface, $\phi$ the foam, $e$ the bank edge and $f$ the fog (the scene behind is already fogged). Red goes first, so shallow water tints the bed teal (the river) or green-brown (a channel).
+
+*Worked example, the ford.* The river's $t_{1\text{m}} = (0.20, 0.55, 0.50)$ and the ford holds 0.35 m, so $T = (0.20^{0.35}, 0.55^{0.35}, 0.50^{0.35}) = (0.57, 0.81, 0.78)$: the light gravel shows, tinted. In the 2.85 m channel beside it $T = (0.01, 0.18, 0.14)$ and the bed is all but gone. Over the ford's lip the depth runs from 0.35 m to 2.85 m across one sample, so the tint grades smoothly from one to the other rather than stepping at an opacity ramp.
+
+**What the water sends back**, the terms of $L_{\text{out}}$:
 
 - **Fresnel:** Schlick, with $F_0 = 0.02$ for water: $F = F_0 + (1 - F_0)(1 - \mathbf{n}\cdot\mathbf{v})^5$.
 - **Reflection:** the sky in the mirror direction, $\text{sky}(\operatorname{reflect}(-\mathbf{v}, \mathbf{n}))$, dimmed in shadow. This is the image-based light.
 - **Sun:** Cook-Torrance GGX (`ggx_specular`), with roughness 0.06 for the river.
-- **Body:** light scattered back out of the water, from shallow to deep over `absorb_m`: $\text{mix}(\text{shallow}, \text{deep}, 1 - e^{-d / d_a})$.
-- **Opacity:** $\max(\text{mix}(0.32, 0.96, 1 - e^{-d / d_a}), F)$, so the bed shows through the shallows and deep water is nearly opaque. The edge fades where the surface meets the bank.
-- **Foam:** where the water is shallower than `foam_depth_m`, broken up by noise drifting with the flow.
-- **Fog:** `apply_fog`, as for everything else.
+- **Body:** light scattered back out of the water, coloured from shallow to deep over `absorb_m`, $\text{mix}(\text{shallow}, \text{deep}, 1 - e^{-d / d_a})$, and as strong as the bed is hidden: times $(1 - F)(1 - \bar T)$, with $\bar T$ the mean of $T(d)$'s colours.
+- **Foam** $\phi$: where the water is shallower than `foam_depth_m`, in patches drifting with the flow (half strength), plus where the bed falls away steeply under shallow water: the ford's lip and the banks. Each water vertex carries the bed's slope (m per m, from the grid's bed heights); the lip term is $\text{smoothstep}(0.25, 0.8, s)\,(1 - \text{smoothstep}(0.05, 0.45, d))$, broken into streaks that run along the flow (noise stretched 7 times along it) and drift downstream. Foam is 0.6 opaque: it darkens the bed in `fs_tint` and adds white in `fs_main`.
+- **Edge and fog:** $L_{\text{out}}$ is times $e\,(1 - f)$, matching $T_{\text{out}}$'s fade.
 
-The water is drawn in the scene pass after the sky and before the particles, alpha blended, tested against depth but not writing it.
+The water is drawn in the scene pass after the sky and before the particles, tested against depth but not writing it. `RenderStats::water_draws` counts each chunk once; `draw_calls` counts both passes.
+
+### PR 3: before and after
+
+| | Before (PR 1's alpha blend) | After (the tint and foam) |
+| --- | --- | --- |
+| The ford | ![before](../assets/img/fate-137/pr3-water-close-before.jpg) | ![after](../assets/img/fate-137/pr3-water-close-after.jpg) |
+| The ford's lip, close | ![before](../assets/img/fate-137/pr3-water-lip-before.jpg) | ![after](../assets/img/fate-137/pr3-water-lip-after.jpg) |
+| A driver's eye height | ![before](../assets/img/fate-137/pr3-water-driver-before.jpg) | ![after](../assets/img/fate-137/pr3-water-driver-after.jpg) |
+| A Mission 2 pit | ![before](../assets/img/fate-137/pr3-pit-before.jpg) | ![after](../assets/img/fate-137/pr3-pit-after.jpg) |
+
+*`fate-client-native --water-capture DIR` (`water-close.png`, `water-lip.png`, `water-driver.png`) and `--m2-capture DIR` (`m2-channel-water.png`, cropped), each built at main and at this PR.*
 
 ## Parameters
 
@@ -162,7 +187,7 @@ The water is drawn in the scene pass after the sky and before the particles, alp
 - `cargo test -p fate-world water`:
   - the data file parses;
   - only the layer of the lowest bed keeps the grid;
-  - the mesh is flat, reaches past the waterline and runs edge to edge;
+  - the mesh is flat, reaches past the waterline and runs edge to edge, and carries the bed's slope (flat mid-channel, steep at the banks);
   - a dug channel fills to its share of the dug depth, only along its dug part;
   - an undug or shallow channel stays dry;
   - channel water merges where the river is dry.
