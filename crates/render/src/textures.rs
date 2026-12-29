@@ -131,6 +131,43 @@ pub fn linear_to_srgb(c: f32) -> u8 {
     (s * 255.0 + 0.5) as u8
 }
 
+/// [`srgb_to_linear`] for every byte (FATE-131: the mip builder's `powf`
+/// per channel per texel cost about 45 ms a megatexel natively).
+fn srgb_decode_table() -> &'static [f32; 256] {
+    static T: std::sync::OnceLock<[f32; 256]> = std::sync::OnceLock::new();
+    T.get_or_init(|| std::array::from_fn(|i| srgb_to_linear(i as u8)))
+}
+
+/// For each output byte `o` in 1..=255, the smallest linear value that
+/// [`linear_to_srgb`] maps to `o` or above: the function is non-decreasing,
+/// so each threshold is found by bisecting over the bit patterns of the
+/// floats in 0..=1, and a lookup then reproduces it exactly.
+fn srgb_encode_thresholds() -> &'static [f32; 255] {
+    static T: std::sync::OnceLock<[f32; 255]> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let o = (i + 1) as u8;
+            let (mut lo, mut hi) = (0u32, 1.0f32.to_bits());
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if linear_to_srgb(f32::from_bits(mid)) >= o {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            f32::from_bits(lo)
+        })
+    })
+}
+
+/// [`linear_to_srgb`] by lookup: the same byte for every input.
+#[inline]
+fn linear_to_srgb_fast(c: f32) -> u8 {
+    let c = c.clamp(0.0, 1.0);
+    srgb_encode_thresholds().partition_point(|t| *t <= c) as u8
+}
+
 /// The mip chain of a square power-of-two image, level 0 first, each level a
 /// 2 × 2 box filter of the one above (in linear space for sRGB data).
 pub fn mip_chain(t: &TextureData) -> Vec<Vec<u8>> {
@@ -159,6 +196,7 @@ pub fn mip_rows(
     dst: &mut Vec<u8>,
 ) {
     let nw = (w / 2).max(1);
+    let decode = srgb_decode_table();
     for y in rows {
         for x in 0..nw {
             for c in 0..4 {
@@ -168,14 +206,14 @@ pub fn mip_rows(
                     let sy = (y * 2 + dy).min(h - 1);
                     let v = src[((sy * w + sx) * 4 + c) as usize];
                     acc += if srgb && c < 3 {
-                        srgb_to_linear(v)
+                        decode[v as usize]
                     } else {
                         f32::from(v) / 255.0
                     };
                 }
                 acc *= 0.25;
                 dst.push(if srgb && c < 3 {
-                    linear_to_srgb(acc)
+                    linear_to_srgb_fast(acc)
                 } else {
                     (acc * 255.0 + 0.5) as u8
                 });
@@ -411,6 +449,32 @@ mod tests {
             for (a, w) in avg.iter().zip([want.0, want.1, want.2]) {
                 assert!((a - w).abs() < 0.08, "{m:?}: {avg:?} vs {want:?}");
             }
+        }
+    }
+
+    #[test]
+    fn the_srgb_tables_match_the_functions_exactly() {
+        for v in 0..=255u8 {
+            assert_eq!(
+                srgb_decode_table()[v as usize].to_bits(),
+                srgb_to_linear(v).to_bits()
+            );
+        }
+        // Every float the mip builder can produce (sums of four table
+        // values, over four), and a dense sweep of the unit interval.
+        let t = srgb_decode_table();
+        for a in 0..256 {
+            for b in (0..256).step_by(5) {
+                let c = (t[a] + t[b] + t[(a + b) / 2] + t[255 - a]) * 0.25;
+                assert_eq!(linear_to_srgb_fast(c), linear_to_srgb(c), "{c}");
+            }
+        }
+        for k in 0..=1_000_000u32 {
+            let c = k as f32 / 1_000_000.0;
+            assert_eq!(linear_to_srgb_fast(c), linear_to_srgb(c), "{c}");
+        }
+        for c in [-1.0f32, 0.0, 0.003_130_8, 1.0, 2.0] {
+            assert_eq!(linear_to_srgb_fast(c), linear_to_srgb(c), "{c}");
         }
     }
 

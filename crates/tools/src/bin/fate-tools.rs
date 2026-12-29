@@ -290,6 +290,7 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
     let mut pos = Vec::new();
     let mut extra = perf::Extra::default();
     let mut fleet30 = Vec::new();
+    let (mut cargo_pct, mut hollow_tick, mut hollow_nav) = (Vec::new(), Vec::new(), Vec::new());
     let (mut baseline, mut out) = (None, None);
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -314,17 +315,21 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
                     json_f64(&path, "collider_wait_realtime_ms_max").ok();
             }
             "--cargo-json" => {
+                // Repeatable: a ratio of two sub-millisecond p50s, checked on
+                // the median of the runs (FATE-131: one slow runner read 14.9 %).
                 let path = val("--cargo-json")?;
-                extra.cargo_overhead_pct = Some(json_f64(&path, "cargo_overhead_pct")?);
+                cargo_pct.push(json_f64(&path, "cargo_overhead_pct")?);
             }
             "--abilities-json" => {
                 let path = val("--abilities-json")?;
                 extra.abilities30_p99_ms = Some(json_f64(&path, "abilities30_p99_ms")?);
             }
             "--hollow-json" => {
+                // Repeatable, like --cargo-json: the drones' cost is the
+                // difference of two sub-millisecond means.
                 let path = val("--hollow-json")?;
-                extra.hollow24_tick_ms = Some(json_f64(&path, "hollow24_tick_ms")?);
-                extra.nav_tile_ms = Some(json_f64(&path, "nav_tile_ms")?);
+                hollow_tick.push(json_f64(&path, "hollow24_tick_ms")?);
+                hollow_nav.push(json_f64(&path, "nav_tile_ms")?);
             }
             "--garage-json" => {
                 let path = val("--garage-json")?;
@@ -374,6 +379,9 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
     }
     let report = perf::merge_runs(&runs)?;
     extra.fleet30_p99_ms = perf::median(&fleet30);
+    extra.cargo_overhead_pct = perf::median(&cargo_pct);
+    extra.hollow24_tick_ms = perf::median(&hollow_tick);
+    extra.nav_tile_ms = perf::median(&hollow_nav);
     extra.fleet30_runs = fleet30.len();
     let budgets = perf::Budgets::parse(
         &std::fs::read_to_string(budgets_path)

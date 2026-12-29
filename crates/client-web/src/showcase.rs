@@ -56,8 +56,24 @@ struct Prepared {
 
 /// Where a glb's preparation stands.
 enum Prep {
+    /// On the job pool (threaded builds).
     Running(fate_core::JobHandle<Option<Prepared>>),
+    /// Stepped within a budget each frame ([`pump`]), on the single-threaded
+    /// web build, where a job would run inline and stall the frame.
+    Slicing(Box<fate_render::GlbPrep>),
     Done(Option<std::sync::Arc<Prepared>>),
+}
+
+/// The single-threaded web build's per-frame time for preparing glbs, ms
+/// (FATE-131): a large model's textures took a whole frame of about a second.
+pub const GLB_SLICE_BUDGET_MS: f64 = 4.0;
+
+fn finished(prep: fate_render::GlbPrep) -> Prepared {
+    let (model, mips) = prep.finish();
+    Prepared {
+        model: std::sync::Arc::new(model),
+        mips,
+    }
 }
 
 thread_local! {
@@ -88,24 +104,30 @@ fn prepared(path: &str) -> Option<std::sync::Arc<Prepared>> {
             let super::assets::Fetch::Ready(bytes) = super::assets::file(path) else {
                 return None;
             };
-            let bytes = bytes.to_vec();
             let name = path.to_string();
-            let job = fate_core::JobPool::global().spawn(move || {
-                let _p = fate_core::prof::span("render glb prepare");
-                let model = GlbModel::parse(&bytes)
-                    .map_err(|e| eprintln!("{name}: {e}"))
-                    .ok()?;
-                let mips = model
-                    .textures
-                    .iter()
-                    .map(fate_render::textures::mip_chain)
-                    .collect();
-                Some(Prepared {
-                    model: std::sync::Arc::new(model),
-                    mips,
-                })
-            });
-            map.insert(path.to_string(), Prep::Running(job));
+            if fate_core::jobs::THREADED {
+                let bytes = bytes.to_vec();
+                let job = fate_core::JobPool::global().spawn(move || {
+                    let _p = fate_core::prof::span("render glb prepare");
+                    let mut prep = fate_render::GlbPrep::new(&bytes)
+                        .map_err(|e| eprintln!("{name}: {e}"))
+                        .ok()?;
+                    prep.step(&|| 0.0, f64::INFINITY)
+                        .map_err(|e| eprintln!("{name}: {e}"))
+                        .ok()?;
+                    Some(finished(prep))
+                });
+                map.insert(path.to_string(), Prep::Running(job));
+            } else {
+                let entry = match fate_render::GlbPrep::new(&bytes) {
+                    Ok(prep) => Prep::Slicing(Box::new(prep)),
+                    Err(e) => {
+                        tracing::warn!("{name}: {e}");
+                        Prep::Done(None)
+                    }
+                };
+                map.insert(path.to_string(), entry);
+            }
         }
         let entry = map.get_mut(path).expect("inserted");
         if matches!(entry, Prep::Running(_)) {
@@ -123,9 +145,46 @@ fn prepared(path: &str) -> Option<std::sync::Arc<Prepared>> {
                 return None;
             }
         }
+        // A capture waits for a sliced preparation too.
+        if matches!(entry, Prep::Slicing(_))
+            && WAIT_FOR_MODELS.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            let Prep::Slicing(mut prep) = std::mem::replace(entry, Prep::Done(None)) else {
+                unreachable!()
+            };
+            if prep.step(&|| 0.0, f64::INFINITY).is_ok() {
+                *entry = Prep::Done(Some(std::sync::Arc::new(finished(*prep))));
+            }
+        }
         match entry {
             Prep::Done(p) => p.clone(),
-            Prep::Running(_) => None,
+            Prep::Running(_) | Prep::Slicing(_) => None,
+        }
+    })
+}
+
+/// Steps the sliced glb preparations (the single-threaded web build) for at
+/// most `budget_ms` of `clock` (ms) this frame. Call once a frame.
+pub fn pump(clock: fn() -> f64, budget_ms: f64) {
+    PREPARED.with(|cell| {
+        let mut map = cell.borrow_mut();
+        let t0 = clock();
+        for entry in map.values_mut() {
+            let left = budget_ms - (clock() - t0);
+            if left <= 0.0 {
+                break;
+            }
+            if !matches!(entry, Prep::Slicing(_)) {
+                continue;
+            }
+            let Prep::Slicing(mut prep) = std::mem::replace(entry, Prep::Done(None)) else {
+                unreachable!()
+            };
+            match prep.step(&clock, left) {
+                Ok(true) => *entry = Prep::Done(Some(std::sync::Arc::new(finished(*prep)))),
+                Ok(false) => *entry = Prep::Slicing(prep),
+                Err(e) => tracing::warn!("glb: {e}"),
+            }
         }
     })
 }
@@ -135,7 +194,7 @@ pub fn preparing() -> usize {
     PREPARED.with(|cell| {
         cell.borrow()
             .values()
-            .filter(|p| matches!(p, Prep::Running(_)))
+            .filter(|p| matches!(p, Prep::Running(_) | Prep::Slicing(_)))
             .count()
     })
 }

@@ -390,7 +390,7 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
     );
     push(
         "sim.cargo_overhead_pct",
-        "10 crates in the bed over an empty bed, p50 step (test.cargo.offroad)",
+        "10 crates in the bed over an empty bed, p50 step (test.cargo.offroad, median of 3)",
         "%",
         extra.cargo_overhead_pct,
         "sim",
@@ -398,7 +398,7 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
     );
     push(
         "sim.hollow24_tick_ms",
-        "24 Hollow drones chasing a pickup, step-time cost (bench.hollow24)",
+        "24 Hollow drones chasing a pickup, step-time cost (bench.hollow24, median of 3)",
         "ms",
         extra.hollow24_tick_ms,
         "sim",

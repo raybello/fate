@@ -51,6 +51,9 @@ const url = opt("--url", "http://127.0.0.1:8080/");
 const fixedSeconds = opt("--seconds", null);
 const backend = opt("--backend", "webgpu");
 const pick = opt("--scenes", null)?.split(",");
+// With a `--features perf` build: aggregate the page's performance.measure
+// entries (the profiling spans) per name, and write them to <scene>.spans.json.
+const measures = args.includes("--measures");
 
 function defaultChrome() {
   const base = join(homedir(), "Library/Caches/ms-playwright");
@@ -92,6 +95,30 @@ for (const [name, scene, sceneSeconds] of SCENES) {
   // frames new since the last poll (`data-frames` counts them).
   const pairs = [];
   let seen = 0;
+  const spans = {};
+  const takeMeasures = async () => {
+    if (!measures) return;
+    const got = await page.evaluate(() => {
+      const out = {};
+      for (const e of performance.getEntriesByType("measure")) {
+        const m = e.name.match(/phase=([^\s]+(?: [^\s=]+)*)|name=([^\s]+)/);
+        const key = m ? (m[1] ?? m[2]) : e.name.slice(0, 60);
+        const o = (out[key] ??= { n: 0, total: 0, max: 0 });
+        o.n += 1;
+        o.total += e.duration;
+        o.max = Math.max(o.max, e.duration);
+      }
+      performance.clearMeasures();
+      performance.clearMarks();
+      return out;
+    });
+    for (const [k, v] of Object.entries(got)) {
+      const o = (spans[k] ??= { n: 0, total: 0, max: 0 });
+      o.n += v.n;
+      o.total += v.total;
+      o.max = Math.max(o.max, v.max);
+    }
+  };
   const poll = async () => {
     const [log, n] = await page.evaluate(() => {
       const c = document.querySelector("canvas");
@@ -101,6 +128,7 @@ for (const [name, scene, sceneSeconds] of SCENES) {
     const fresh = Math.min(all.length, n - seen);
     pairs.push(...all.slice(all.length - fresh));
     seen = n;
+    await takeMeasures();
   };
   const end = Date.now() + seconds * 1000;
   while (Date.now() < end) {
@@ -109,6 +137,10 @@ for (const [name, scene, sceneSeconds] of SCENES) {
   }
   const rows = pairs.map(([interval, cpu], frame) => JSON.stringify({ frame, tick: 0, cpu_ms: cpu, demo_ms: cpu, gpu_wait_ms: 0, gpu_ms: 0, interval_ms: interval, draws: 0, triangles: 0, spans: {} }));
   writeFileSync(join(out, `${name}.json`), rows.join("\n") + "\n");
+  if (measures) {
+    const top = Object.entries(spans).sort((a, b) => b[1].max - a[1].max).slice(0, 40);
+    writeFileSync(join(out, `${name}.spans.json`), JSON.stringify(Object.fromEntries(top), null, 1));
+  }
   index.push({ name, scene, frames: rows.length, load_ms: load, wall_s: (Date.now() - t0) / 1000, preset: "medium", backend: info.gpu && backend === "webgpu" ? "WebGPU" : "WebGL2", adapter: info.adapter || "headless Chromium", threads: info.threads, isolated: info.isolated });
   console.log(JSON.stringify(index.at(-1)));
   const errs = logs.filter((l) => /error|panic/i.test(l));
