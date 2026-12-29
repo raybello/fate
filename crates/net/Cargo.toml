@@ -11,7 +11,19 @@ publish.workspace = true
 [lints]
 workspace = true
 
+# The protocol (FATE-54) needs only core types. The adapter from the game's
+# replicated view (FATE-157) adds fate-game when it lands.
 [dependencies]
 fate-core.workspace = true
-fate-sim.workspace = true
-fate-game.workspace = true
+glam.workspace = true
+serde.workspace = true
+ron.workspace = true
+bincode.workspace = true
+thiserror.workspace = true
+xxhash-rust.workspace = true
+rand_pcg.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+gif.workspace = true

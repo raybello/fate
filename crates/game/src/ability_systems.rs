@@ -33,6 +33,7 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::*;
+use fate_core::presentation::Present;
 use fate_core::vfx::{VfxEvent, VfxKind};
 use fate_core::{App, CurrentInputs, Tick, Vec3};
 use fate_meta::chips::ChipTotals;
@@ -194,24 +195,21 @@ pub fn cast_abilities(
     mut aliens: ResMut<Aliens>,
     mut log: ResMut<AbilityLog>,
     hollow_hits: Option<ResMut<crate::ai::HollowHits>>,
-    vfx: Option<ResMut<Messages<VfxEvent>>>,
+    mut vfx: Present<VfxEvent>,
 ) {
     let Some(mut vehicles) = vehicles else { return };
     let now = tick.0 as u64;
     let mut hollow_hits = hollow_hits;
-    let mut vfx = vfx;
     let mut fx =
         |kind: VfxKind, pos: Vec3, normal: Vec3, intensity: f32, attach: Option<Entity>| {
-            if let Some(m) = vfx.as_mut() {
-                m.write(VfxEvent {
-                    kind,
-                    pos,
-                    normal,
-                    intensity,
-                    attach,
-                    tick: tick.0,
-                });
-            }
+            vfx.write(VfxEvent {
+                kind,
+                pos,
+                normal,
+                intensity,
+                attach,
+                tick: tick.0,
+            });
         };
     // Drones in entity order, for strikes and bursts.
     let mut drone_list: Vec<(Entity, Vec3)> = drones.iter().map(|(e, d)| (e, d.pos)).collect();

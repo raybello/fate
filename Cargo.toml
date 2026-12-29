@@ -38,6 +38,7 @@ fate-ui = { path = "crates/ui" }
 fate-meta = { path = "crates/meta" }
 fate-meta-memory = { path = "crates/meta-memory" }
 fate-meta-spacetime = { path = "crates/meta-spacetime" }
+fate-transport = { path = "crates/transport" }
 
 # Engine
 # `libm`: transcendental maths (sin, cos, atan2) from the libm crate on every
@@ -108,8 +109,17 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 criterion = "0.8"
+# Property tests (FATE-54 protocol round trips).
+proptest = { version = "1", default-features = false, features = ["std"] }
 clap = { version = "4.6", features = ["derive"] }
 cargo_metadata = "0.23"
+
+# Transport (FATE-55): WebTransport over QUIC on the server and desktop, and
+# the WebSocket fallback. Native only; the browser uses web-sys.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+wtransport = { version = "0.7", features = ["quinn"] }
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 # Web
 wasm-bindgen = "=0.2.131"
@@ -138,6 +148,27 @@ codegen-units = 1
 opt-level = "z"
 
 [profile.wasm-release.package.fate-meta-memory]
+opt-level = "z"
+
+# Parsers that run only while loading (FATE-159, wasm size headroom): shader
+# translation (naga, at pipeline creation), the glTF structure (gltf,
+# gltf-json) and the data formats (ron, serde_json). Size over speed for
+# them; none runs per frame. The image decoders and inflaters stay at
+# opt-level 3: "z" on them saved 2.7 KB gzip and made start-up slower.
+
+[profile.wasm-release.package.naga]
+opt-level = "z"
+
+[profile.wasm-release.package.gltf]
+opt-level = "z"
+
+[profile.wasm-release.package.gltf-json]
+opt-level = "z"
+
+[profile.wasm-release.package.ron]
+opt-level = "z"
+
+[profile.wasm-release.package.serde_json]
 opt-level = "z"
 
 # rapier3d 0.36.1, vendored with one patch (FATE-131 round 2b, ADR 0005

@@ -25,6 +25,8 @@ use fate_sim::{BodyKind, Isometry, Shape};
 
 #[path = "assets.rs"]
 pub mod assets;
+#[path = "cue_view.rs"]
+pub mod cue_view;
 #[path = "demo_audio.rs"]
 mod demo_audio;
 #[path = "game_ui.rs"]
@@ -425,6 +427,59 @@ pub enum CameraMode {
     Orbit,
 }
 
+impl CameraMode {
+    /// Every mode the camera key cycles through, in order.
+    pub const ALL: [CameraMode; 2] = [CameraMode::Chase, CameraMode::Orbit];
+}
+
+/// The chase camera with the aim framing of `data/aim.ron` (FATE-143).
+pub fn aim_chase_camera() -> ChaseCamera {
+    let cfg = fate_game::aim::AimConfig::builtin();
+    let mut c = ChaseCamera::default();
+    c.distance = cfg.chase_distance_m;
+    c.height = cfg.chase_height_m;
+    c.side = cfg.chase_side_m;
+    c.look_up = cfg.look_up_m;
+    c.look_ahead = cfg.look_ahead_m;
+    c
+}
+
+/// The orbit view's aim framing from `data/aim.ron` (FATE-158).
+pub fn aim_orbit_framing() -> fate_render::OrbitFraming {
+    let cfg = fate_game::aim::AimConfig::builtin();
+    fate_render::OrbitFraming {
+        look_up: cfg.orbit_look_up_m,
+        look_ahead: cfg.orbit_look_ahead_m,
+        clear: cfg.orbit_clear_m,
+        clear_radius: cfg.orbit_clear_radius_m,
+        min_distance: cfg.orbit_min_distance_m,
+        min_pitch: cfg.orbit_min_pitch_rad,
+        max_pitch: cfg.orbit_max_pitch_rad,
+        min_eye: cfg.orbit_min_eye_m,
+    }
+}
+
+/// The player's camera in `mode` following a vehicle at `pos`, `rot` (the
+/// camera key's views, with their aim framing), without the chase view's
+/// wall sweep: what [`Demo::frame`] draws in play on open ground.
+pub fn play_camera(
+    mode: CameraMode,
+    chase: &mut ChaseCamera,
+    orbit: &OrbitCamera,
+    pos: fate_core::Vec3,
+    rot: fate_core::Quat,
+    dt: f32,
+) -> Camera {
+    match mode {
+        CameraMode::Chase => chase.update(pos, rot, dt),
+        CameraMode::Orbit => OrbitCamera {
+            target: pos,
+            ..*orbit
+        }
+        .framed(&aim_orbit_framing()),
+    }
+}
+
 /// The garage screen's turntable (FATE-111): the camera circles the
 /// player's vehicle, turning slowly by itself when left alone.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -721,6 +776,10 @@ pub struct Demo {
     /// The scene's chase distance and height while a possessed host's
     /// camera (`data/chase_camera.ron`) replaces them; `None` otherwise.
     chase_scene: Option<(f32, f32)>,
+    /// The orbit view is the player's (switched to with the camera key):
+    /// it keeps the chase view's aim framing (FATE-158). Scenes and
+    /// captures that set the orbit themselves leave it off.
+    pub orbit_framed: bool,
     pub(crate) focus: Option<Entity>,
     /// Draw tread meshes (FATE-135); off, they are left out as before the
     /// tread nodes were drawn (for the tread capture's cost comparison).
@@ -793,6 +852,9 @@ pub struct Demo {
     tints: std::collections::BTreeMap<[u8; 3], MaterialId>,
     /// A unit cube with the rope and target-marker materials (FATE-125).
     crane_art: Option<(MeshId, MaterialId, MaterialId)>,
+    /// Objective cues in the world (FATE-158): the targets, the ground
+    /// rings and the dig path.
+    pub cues: cue_view::CueView,
     /// `fate-tools cutscene-preview`: a timeline scrubbed over the frozen
     /// scene (FATE-37).
     pub preview: Option<CutscenePreview>,
@@ -999,11 +1061,13 @@ impl Demo {
                 vfx_warm_max_ms: 0.0,
                 chase_collision: true,
                 chase_scene: None,
+                orbit_framed: false,
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
                 tints: Default::default(),
                 crane_art: None,
+                cues: Default::default(),
                 preview: None,
                 letterbox: 0.0,
                 cinema: Default::default(),
@@ -1058,11 +1122,13 @@ impl Demo {
                 vfx_warm_max_ms: 0.0,
                 chase_collision: true,
                 chase_scene: None,
+                orbit_framed: false,
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
                 tints: Default::default(),
                 crane_art: None,
+                cues: Default::default(),
                 preview: None,
                 letterbox: 0.0,
                 cinema: Default::default(),
@@ -1210,13 +1276,7 @@ impl Demo {
                 CameraMode::Orbit
             },
             chase: {
-                let aim_cfg = fate_game::aim::AimConfig::builtin();
-                let mut c = ChaseCamera::default();
-                c.distance = aim_cfg.chase_distance_m;
-                c.height = aim_cfg.chase_height_m;
-                c.side = aim_cfg.chase_side_m;
-                c.look_up = aim_cfg.look_up_m;
-                c.look_ahead = aim_cfg.look_ahead_m;
+                let mut c = aim_chase_camera();
                 if let Some(d) = view.chase_distance {
                     c.distance = d;
                 }
@@ -1268,11 +1328,13 @@ impl Demo {
             vfx_warm_max_ms: 0.0,
             chase_collision: true,
             chase_scene: None,
+            orbit_framed: false,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
             tints,
             crane_art: None,
+            cues: Default::default(),
             preview: None,
             letterbox: 0.0,
             cinema: Default::default(),
@@ -1366,11 +1428,13 @@ impl Demo {
             vfx_warm_max_ms: 0.0,
             chase_collision: true,
             chase_scene: None,
+            orbit_framed: false,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
             tints: Default::default(),
             crane_art: None,
+            cues: Default::default(),
             preview: None,
             letterbox: 0.0,
             cinema: Default::default(),
@@ -1896,6 +1960,7 @@ impl Demo {
         }
         self.site_blips(&mut h);
         self.mission_hud(&mut h);
+        self.cue_hud(&mut h);
         self.crane_hud(&mut h);
         // Active weapon reticle, enemy lock/nameplates and floating damage
         // numbers (FATE-143).
@@ -2776,7 +2841,79 @@ impl Demo {
             subtitle: m.subtitle,
             skip: m.letterbox.then_some(m.skip),
             skip_button: "E".into(),
-            hint: if m.letterbox { None } else { m.hint },
+            hint: if m.letterbox {
+                None
+            } else {
+                // The objective's own hint, else its cue's (FATE-158).
+                m.hint.or_else(|| {
+                    fate_game::objective_cues::hint_line(&self.cues.targets).map(String::from)
+                })
+            },
+        }
+    }
+
+    /// The objective cues' markers and edge arrows (FATE-158), projected
+    /// with the last drawn camera.
+    fn cue_hud(&self, h: &mut fate_ui::hud::HudState) {
+        use fate_game::objective_cues::{CueConfig, CueKind};
+        let (Some(cam), Some(player)) = (
+            self.aim_hud.last_cam,
+            self.focus
+                .and_then(|e| self.app.world.get::<Transform>(e))
+                .map(|t| t.pos),
+        ) else {
+            return;
+        };
+        let cfg = CueConfig::builtin();
+        let aspect = self.aim_hud.last_aspect.max(0.1);
+        let vp = cam.view_proj(aspect);
+        let my = cfg.arrow.margin_px / 1080.0;
+        let mx = my / aspect;
+        for t in &self.cues.targets {
+            let (marker, arrow) = (
+                cfg.shows(t.kind, CueKind::Marker),
+                cfg.shows(t.kind, CueKind::Arrow),
+            );
+            let dist = fate_core::Vec3::new(t.pos.x - player.x, 0.0, t.pos.z - player.z).length();
+            if !(marker || arrow) {
+                continue;
+            }
+            let at = t.pos + fate_core::Vec3::Y * cfg.marker.lift_m;
+            let c = vp * at.extend(1.0);
+            let ndc = if c.w.abs() > 1e-4 {
+                (c.x / c.w, c.y / c.w)
+            } else {
+                (0.0, 0.0)
+            };
+            let on = c.w > 0.0 && ndc.0.abs() <= 1.0 && ndc.1.abs() <= 1.0;
+            if on {
+                if !marker || dist < cfg.marker.hide_within_m {
+                    continue;
+                }
+                h.cue_markers.push(fate_ui::hud::CueMarker {
+                    at: (0.5 + 0.5 * ndc.0, 0.5 - 0.5 * ndc.1),
+                    off_screen: None,
+                    label: t.label.clone(),
+                    dist_m: dist,
+                    confirm: t.inside,
+                    size_px: cfg.marker.size_px,
+                });
+            } else if arrow {
+                // Towards the target on screen (flipped when it is behind).
+                let s = if c.w > 0.0 { 1.0 } else { -1.0 };
+                let (dx, dy) = (ndc.0 * s, -ndc.1 * s);
+                let len = (dx * dx + dy * dy).sqrt().max(1e-4);
+                let (dx, dy) = (dx / len, dy / len);
+                let k = ((0.5 - mx) / dx.abs().max(1e-4)).min((0.5 - my) / dy.abs().max(1e-4));
+                h.cue_markers.push(fate_ui::hud::CueMarker {
+                    at: (0.5 + dx * k, 0.5 + dy * k),
+                    off_screen: Some(dy.atan2(dx)),
+                    label: t.label.clone(),
+                    dist_m: dist,
+                    confirm: t.inside,
+                    size_px: cfg.arrow.size_px,
+                });
+            }
         }
     }
 
@@ -2832,12 +2969,30 @@ impl Demo {
         Ok(())
     }
 
-    /// Switches between chase and orbit.
+    /// Whether the aim ray rests on an enemy (the reticle's lock).
+    pub fn aim_locked(&self) -> bool {
+        matches!(
+            self.aim_hud.aim_target,
+            Some(fate_game::aim::AimTarget::Enemy(_))
+        )
+    }
+
+    /// Switches between chase and orbit. The orbit view the player switches
+    /// to keeps the aim framing (FATE-158) and starts behind the vehicle,
+    /// where the chase view was looking.
     pub fn toggle_camera(&mut self) {
         self.mode = match self.mode {
             CameraMode::Chase => CameraMode::Orbit,
             CameraMode::Orbit => CameraMode::Chase,
         };
+        if self.mode == CameraMode::Orbit && self.focus.is_some() {
+            self.orbit_framed = true;
+            if let Some(yaw) = self.chase.heading() {
+                // The chase heading faces (sin y, 0, −cos y); the orbit's eye
+                // sits along (sin yaw, 0, cos yaw) from its target.
+                self.orbit.yaw = -yaw;
+            }
+        }
     }
 
     /// The mission's name when it starts with the pick of one vehicle
@@ -2983,7 +3138,8 @@ impl Demo {
             t.frame(r);
         }
         if let Some(g) = self.game_terrain.as_mut() {
-            g.frame(r, &mut self.app);
+            let at = (self.mode == CameraMode::Orbit).then_some(self.orbit.target);
+            g.frame(r, &mut self.app, at);
         }
         drop(p);
         let p = phase("meshes");
@@ -3139,6 +3295,16 @@ impl Demo {
                         }
                         None
                     })
+            }
+            (CameraMode::Orbit, Some(t)) if self.orbit_framed => {
+                // The player's orbit view aims like the chase view: the
+                // reticle above the roofline, the horizon in view (FATE-158).
+                // Its pitch stays in the framing's range.
+                let f = aim_orbit_framing();
+                let (lo, hi) = f.pitch_range(self.orbit.distance.max(f.min_distance));
+                self.orbit.pitch = self.orbit.pitch.clamp(lo, hi);
+                self.orbit.target = t.pos;
+                self.orbit.framed(&f)
             }
             (_, f) => {
                 if let Some(t) = f {
@@ -3346,6 +3512,10 @@ impl Demo {
             }
         }
         self.draw_cranes(r, &mut f);
+        {
+            let _c = phase("objective_cues");
+            self.cues.draw(&self.app.world, r, &mut f, f64::from(dt));
+        }
         if let Some(t) = &self.terrain {
             t.draw(&mut f);
         }
@@ -3525,6 +3695,7 @@ fn phase(name: &'static str) -> fate_core::prof::Span {
         "terrain" => "client terrain",
         "meshes" => "client meshes",
         "camera" => "client camera",
+        "objective_cues" => "client objective_cues",
         _ => "client draw_list",
     })
 }

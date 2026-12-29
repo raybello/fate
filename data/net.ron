@@ -1,0 +1,80 @@
+// Wire protocol (FATE-54, spec 07b §1): rates, budgets and the quantisation
+// of every snapshot field. Read by fate-net (`NetConfig::builtin`); the
+// reference tables in docs/architecture/net-protocol.md are generated from
+// it by `fate-tools docs-gen`.
+//
+// Any change here changes the wire format: the build hash a client sends in
+// Join covers this file, so a mismatched client is kicked with
+// VersionMismatch. Values marked (tunable) are 07b proposals.
+(
+    // One datagram's payload, bytes, headroom under QUIC's path MTU.
+    datagram_bytes: 1200,
+    // Snapshots on even ticks: 30 Hz.
+    snapshot_every_ticks: 2,
+    // OwnVehicleState, the full part state of your own vehicle: 15 Hz.
+    own_state_every_ticks: 4,
+    // Sent snapshots the server keeps per client for delta baselines.
+    baseline_ring: 32,
+    // A client that has acked nothing for this long gets a full snapshot (1 s).
+    full_after_ticks: 60,
+    // Datagrams per snapshot: 1 normally, up to this many for a full one (tunable).
+    burst_datagrams: 3,
+    // Every input packet repeats the last this many InputFrames.
+    input_redundancy: 8,
+    // Entities farther than this from the client are not sent at all.
+    interest_m: 2000.0,
+
+    position: (
+        // Chunk-local fixed point: 16 bits per axis at 1 mm, over ±32.768 m
+        // around the reference chunk's origin.
+        bits: 16,
+        step_mm: 1,
+        // Beyond far_m the step is 4 mm (14 bits per axis, same range).
+        far_m: 150.0,
+        far_step_mm: 4,
+        // The reference chunk, i16 per axis, sent only when it changes.
+        chunk_bits: 16,
+    ),
+    // Smallest three: a 2-bit index plus three components.
+    rotation: (component_bits: 12),
+    // ±20 m/s per axis at 2 cm/s; the lowest code escapes to a full f32.
+    linear_velocity: (bits: 11, step: 0.02),
+    // ±12.8 rad/s per axis (tunable).
+    angular_velocity: (bits: 10, step: 0.025),
+    wheel: (
+        max_wheels: 10,
+        // Spin angle over one turn.
+        spin_bits: 8,
+        // Steer angle over ±steer_max_rad.
+        steer_bits: 8,
+        steer_max_rad: 0.8,
+        // Spring compression from rest, 0 to suspension_max_m (about 2 mm steps).
+        suspension_bits: 8,
+        suspension_max_m: 0.5,
+    ),
+    engine: (rpm_bits: 8, rpm_max: 8000.0, gear_bits: 4),
+    parts: (
+        // The detached-parts mask covers this many parts.
+        mask_bits: 32,
+        // Health per vital part, 0 to 1; full values go on reliable Damage.
+        max_vital: 8,
+        vital_health_bits: 4,
+    ),
+
+    // Record detail by distance from the client (sim LOD tiers, 07b §3).
+    // Your own vehicle is always "full". `within_m` is the outer edge.
+    detail: [
+        (name: "full", within_m: 150.0, velocity: true, wheels: true, engine: true, parts: true),
+        (name: "chassis", within_m: 600.0, velocity: true, wheels: false, engine: false, parts: false),
+        // Tier 3: position only, on every third snapshot (10 Hz; FATE-58).
+        (name: "pose", within_m: 1000000.0, velocity: false, wheels: false, engine: false, parts: false, every_snapshots: 3),
+    ],
+
+    // Priority accumulator (07b §1): every tick an entity adds
+    // weight × 1 / (1 + d / distance_m) × (1 + |v| / speed_ms).
+    priority: (
+        distance_m: 50.0,
+        speed_ms: 20.0,
+        weights: (vehicle: 1.0, drone: 0.8, projectile: 0.6, cargo: 0.4, debris: 0.3),
+    ),
+)

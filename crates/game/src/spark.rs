@@ -12,8 +12,11 @@
 //! The spark has no body: it is a point the clients draw and follow
 //! ([`SparkState::flying`]). All numbers are in `data/damage.ron`.
 
-use bevy_ecs::message::Messages;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
+
 use bevy_ecs::prelude::*;
+use fate_core::presentation;
 use fate_core::vfx::{VfxEvent, VfxKind};
 use fate_core::{App, CurrentInputs, FixedUpdate, Tick, Vec3};
 use fate_sim::PhysicsWorld;
@@ -58,9 +61,9 @@ pub struct Spark {
     pub needs_release: bool,
 }
 
-/// The player's spark, and how the last one ended.
-#[derive(Resource, Clone, Debug, Default, PartialEq)]
-pub struct SparkState {
+/// One player's spark, and how the last one ended.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlayerSpark {
     /// The spark in flight, if any.
     pub flying: Option<Spark>,
     /// The last spark: (its wreck, the tick it ended, how).
@@ -69,33 +72,66 @@ pub struct SparkState {
     pub escaped: Vec<Entity>,
 }
 
+/// Every player's spark, by slot. It dereferences to the spark of the player
+/// in slot 0, the only one in story missions and in the clients.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct SparkState(BTreeMap<usize, PlayerSpark>);
+
+impl Deref for SparkState {
+    type Target = PlayerSpark;
+    fn deref(&self) -> &PlayerSpark {
+        self.of(0)
+    }
+}
+
 impl SparkState {
+    /// The spark of the player in `slot`.
+    pub fn of(&self, slot: usize) -> &PlayerSpark {
+        static NONE: PlayerSpark = PlayerSpark {
+            flying: None,
+            ended: None,
+            escaped: Vec::new(),
+        };
+        self.0.get(&slot).unwrap_or(&NONE)
+    }
+
+    fn of_mut(&mut self, slot: usize) -> &mut PlayerSpark {
+        self.0.entry(slot).or_default()
+    }
+
     /// Whether the spark from `wreck` is still flying.
     pub fn flying_from(&self, wreck: Entity) -> bool {
-        self.flying.as_ref().is_some_and(|s| s.wreck == wreck)
+        self.0
+            .values()
+            .filter_map(|p| p.flying.as_ref())
+            .any(|s| s.wreck == wreck)
     }
 
     /// When the spark from `wreck` ended, if it has.
     pub fn ended_from(&self, wreck: Entity) -> Option<(u32, SparkEnd)> {
-        self.ended
-            .filter(|(w, _, _)| *w == wreck)
+        self.0
+            .values()
+            .filter_map(|p| p.ended)
+            .find(|(w, _, _)| *w == wreck)
             .map(|(_, t, how)| (t, how))
     }
 }
 
-/// Whether a spark is flying (possession stands down meanwhile).
-pub fn flying(world: &World) -> bool {
+/// Whether player `slot`'s spark is flying (its possession stands down
+/// meanwhile).
+pub fn flying(world: &World, slot: usize) -> bool {
     world
         .get_resource::<SparkState>()
-        .is_some_and(|s| s.flying.is_some())
+        .is_some_and(|s| s.of(slot).flying.is_some())
 }
 
-/// Ends the spark in flight, if any, with `how`.
-pub fn end(world: &mut World, how: SparkEnd) {
+/// Ends player `slot`'s spark, if it flies, with `how`.
+pub fn end(world: &mut World, slot: usize, how: SparkEnd) {
     let tick = world.resource::<Tick>().0;
-    let Some(mut st) = world.get_resource_mut::<SparkState>() else {
+    let Some(mut all) = world.get_resource_mut::<SparkState>() else {
         return;
     };
+    let st = all.of_mut(slot);
     if let Some(s) = st.flying.take() {
         let pos = s.pos;
         st.ended = Some((s.wreck, tick, how));
@@ -105,27 +141,28 @@ pub fn end(world: &mut World, how: SparkEnd) {
 
 fn vfx(world: &mut World, kind: VfxKind, pos: Vec3, normal: Vec3, intensity: f32) {
     let tick = world.resource::<Tick>().0;
-    if let Some(mut m) = world.get_resource_mut::<Messages<VfxEvent>>() {
-        m.write(VfxEvent {
+    presentation::send(
+        world,
+        VfxEvent {
             kind,
             pos,
             normal,
             intensity,
             attach: None,
             tick,
-        });
-    }
+        },
+    );
 }
 
-/// The player's newly wrecked vehicle: wrecked, still with the driver, and
+/// Player `slot`'s newly wrecked vehicle: wrecked, still with the driver, and
 /// not escaped from yet.
-fn new_wreck(world: &mut World) -> Option<(Entity, Vec3)> {
-    let escaped = world.resource::<SparkState>().escaped.clone();
+fn new_wreck(world: &mut World, slot: usize) -> Option<(Entity, Vec3)> {
+    let escaped = world.resource::<SparkState>().of(slot).escaped.clone();
     let e = world
-        .query_filtered::<(Entity, &Wrecked), With<DriverInput>>()
+        .query::<(Entity, &Wrecked, &DriverInput)>()
         .iter(world)
-        .filter(|(e, w)| !w.respawned && !escaped.contains(e))
-        .map(|(e, _)| e)
+        .filter(|(e, w, d)| d.0 == slot && !w.respawned && !escaped.contains(e))
+        .map(|(e, _, _)| e)
         .min()?;
     let root = world
         .get_resource::<Vehicles>()?
@@ -140,22 +177,42 @@ fn new_wreck(world: &mut World) -> Option<(Entity, Vec3)> {
         .then(|| (e, p.world.body_state(root).pos + Vec3::new(0.0, 1.5, 0.0)))
 }
 
-/// Starts, steers and ends the spark. Runs before the physics step.
+/// Starts, steers and ends every player's spark. Runs before the physics
+/// step.
 fn fly(world: &mut World) {
+    // Whoever flies, and whoever sits in a wreck.
+    let mut slots: BTreeSet<usize> = world
+        .query_filtered::<&DriverInput, With<Wrecked>>()
+        .iter(world)
+        .map(|d| d.0)
+        .collect();
+    let st = world.resource::<SparkState>();
+    slots.extend(
+        st.0.iter()
+            .filter(|(_, p)| p.flying.is_some())
+            .map(|(s, _)| *s),
+    );
+    for slot in slots {
+        fly_one(world, slot);
+    }
+}
+
+fn fly_one(world: &mut World, slot: usize) {
     let tick = world.resource::<Tick>().0;
     let rules = DamageRules::builtin();
     let dt = world.resource::<Physics>().cfg.dt;
     let input = world
         .get_resource::<CurrentInputs>()
-        .and_then(|i| i.0.first().copied())
+        .map(|i| i.slot(slot))
         .unwrap_or_default();
     let possess_held = input.buttons & BUTTON_POSSESS != 0;
-    if world.resource::<SparkState>().flying.is_none() {
-        let Some((wreck, pos)) = new_wreck(world) else {
+    if !flying(world, slot) {
+        let Some((wreck, pos)) = new_wreck(world, slot) else {
             return;
         };
         let until = tick + (rules.spark_max_s * fate_core::TICK_HZ as f32).round() as u32;
-        let mut st = world.resource_mut::<SparkState>();
+        let mut all = world.resource_mut::<SparkState>();
+        let st = all.of_mut(slot);
         st.escaped.push(wreck);
         st.flying = Some(Spark {
             wreck,
@@ -169,15 +226,15 @@ fn fly(world: &mut World) {
         });
         vfx(world, VfxKind::PossessSiphon, pos, Vec3::Y, 1.0);
     }
-    let Some(mut s) = world.resource::<SparkState>().flying.clone() else {
+    let Some(mut s) = world.resource::<SparkState>().of(slot).flying.clone() else {
         return;
     };
     if tick >= s.until {
-        end(world, SparkEnd::TimedOut);
+        end(world, slot, SparkEnd::TimedOut);
         return;
     }
     if input.buttons & BUTTON_INTERACT != 0 {
-        end(world, SparkEnd::GaveUp);
+        end(world, slot, SparkEnd::GaveUp);
         return;
     }
     // Steer: along the aim, as fast as the throttle says.
@@ -186,13 +243,14 @@ fn fly(world: &mut World) {
     s.vel = dir * speed;
     s.pos += s.vel * dt;
     // What it can possess: in range, not a wreck, nearest first.
+    let taken = crate::possess::taken(world, slot);
     let mut near: Vec<(f32, Entity)> = {
         let p = world.resource::<Physics>();
         world
             .iter_entities()
             .filter_map(|e| {
                 let poss = e.get::<Possessable>()?;
-                if e.contains::<Wrecked>() || e.id() == s.wreck {
+                if e.contains::<Wrecked>() || e.id() == s.wreck || taken.contains(&e.id()) {
                     return None;
                 }
                 if !p.world.body_exists(poss.body) {
@@ -214,15 +272,15 @@ fn fly(world: &mut World) {
     let target = s.highlights.first().copied();
     let pos = s.pos;
     let done = charging && s.hold_ticks >= PossessionRules::builtin().hold_ticks();
-    world.resource_mut::<SparkState>().flying = Some(s);
+    world.resource_mut::<SparkState>().of_mut(slot).flying = Some(s);
     if tick.is_multiple_of(10) {
         vfx(world, VfxKind::PossessSpark, pos, Vec3::Y, 0.4);
     }
     if done
         && let Some(t) = target
-        && crate::possess::take_over(world, t).is_some()
+        && crate::possess::take_over(world, slot, t).is_some()
     {
-        end(world, SparkEnd::Possessed(t));
+        end(world, slot, SparkEnd::Possessed(t));
     }
 }
 

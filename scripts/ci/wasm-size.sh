@@ -11,6 +11,9 @@ wasm=${1:?usage: wasm-size.sh <file.wasm>}
 
 raw=$(wc -c < "$wasm" | tr -d ' ')
 gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')
+# Brotli, for spec 07b's 8 MB core-wasm budget (FATE-65), when the runner has it.
+br=""
+command -v brotli >/dev/null 2>&1 && br=$(brotli -q 11 -c "$wasm" | wc -c | tr -d ' ')
 mb() { awk -v b="$1" 'BEGIN { printf "%.3f", b / 1048576 }'; }
 
 budget=""
@@ -30,6 +33,7 @@ if [ -f "$budgets_file" ]; then
 fi
 
 line="$(basename "$wasm"): $(mb "$raw") MB raw, $(mb "$gz") MB gzip"
+[ -n "$br" ] && line="$line, $(mb "$br") MB brotli"
 [ -n "$budget" ] && line="$line (budget $budget MB)"
 echo "$line"
 
@@ -37,9 +41,9 @@ if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   {
     echo "### wasm size"
     echo
-    echo "| File | Raw | gzip -9 | Budget |"
-    echo "| --- | --- | --- | --- |"
-    echo "| \`$(basename "$wasm")\` | $(mb "$raw") MB | $(mb "$gz") MB | ${budget:-none yet} |"
+    echo "| File | Raw | gzip -9 | brotli -q 11 | Budget |"
+    echo "| --- | --- | --- | --- | --- |"
+    echo "| \`$(basename "$wasm")\` | $(mb "$raw") MB | $(mb "$gz") MB | $([ -n "$br" ] && mb "$br" || echo "no brotli") | ${budget:-none yet} |"
   } >> "$GITHUB_STEP_SUMMARY"
 fi
 

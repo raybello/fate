@@ -37,7 +37,6 @@ use crate::content;
 use crate::craft::{CraftError, CraftRules, pay, repair_cost};
 use crate::items::{Inventory, ItemInstance, Rarity};
 use crate::physics::Physics;
-use crate::scavenge::Player;
 use crate::terrain::Terrain;
 use crate::vehicle::{DriverInput, PartHealth, Vehicle, Vehicles};
 
@@ -557,11 +556,7 @@ pub fn rebuild(
         crate::possess::make_possessable_vehicle_in(world, new_entity);
     }
     crate::possess::rehome(world, old_entity, new_entity);
-    if let Some(mut p) = world.get_resource_mut::<Player>()
-        && p.body == root
-    {
-        p.body = new_root;
-    }
+    crate::scavenge::rebuilt(world, root, new_root);
     if let Some(mut f) = world.get_resource_mut::<crate::origin::Focus>()
         && f.0 == root
     {

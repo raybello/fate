@@ -144,6 +144,81 @@ stream.
   `aligned`, `blocked`, `shortfall_m`, `barrel_dir`, and `muzzle_world` for the HUD's secondary
   barrel marker. Rounds always spawn along the barrel's actual direction.
 
+### Aim framing in every camera view (FATE-158)
+
+The camera key (C) cycles through
+`demo::CameraMode::ALL`: the **chase** view and the **orbit** view. Both
+keep the FATE-143 placement: the reticle at screen centre sits above the
+roofline with the horizon in view. The aim ray never depended on the view
+(it always excludes the own vehicle), so the fix is the orbit view's
+framing alone. Every number is in `data/aim.ron`, next to the chase
+view's.
+
+| View | Character | Framing | Data |
+| --- | --- | --- | --- |
+| Chase | behind and above, smoothed | look-at `look_up_m` up and `look_ahead_m` ahead of the vehicle | `chase_*`, `look_up_m`, `look_ahead_m` |
+| Orbit | circles the vehicle; drag turns it, scroll zooms | look-at `orbit_look_ahead_m` past the vehicle along the view's heading, raised until the line of sight clears the roof | `orbit_*` |
+
+The orbit view (`OrbitCamera::framed`) puts the eye $b = d\cos p$ behind
+and $h = d\sin p$ above the vehicle root for distance $d$ and pitch $p$.
+The line of sight to a look-at point $a$ ahead at height $L$ is at height
+$y(x) = h + (L - h)\,x/(b + a)$ a horizontal distance $x$ from the eye, and
+must clear $c$ = `orbit_clear_m` over the vehicle, $x = b \pm r$ with
+$r$ = `orbit_clear_radius_m`:
+
+$$
+L = \max\Big(\texttt{orbit\_look\_up\_m},\ \max_{x \in \{b - r,\, b + r\},\, x > 0} h + (c - h)\,\frac{b + a}{x}\Big)
+$$
+
+Worked example, the default orbit ($d = 12$ m, $p = 0.35$): $b = 11.28$,
+$h = 4.12$, $a = 14$, $c = 2.6$, $r = 3$. At $x = 8.28$:
+$4.12 - 1.52 \times 25.28 / 8.28 = -0.52$; at $x = 14.28$: $1.43$. So
+$L = 2.25$ (the floor), and the line of sight passes 3.29 m above the
+root over the vehicle's middle. Lower down the formula raises $L$ so the
+line still clears the roof, and the view tilts up. Below `orbit_min_eye_m`
+(2.9 m, the chase eye's height) no line of sight clears the roof with the
+horizon on screen, so `OrbitFraming::pitch_range` keeps the pitch at
+least $\arcsin(2.9/d)$ as well as inside `orbit_min_pitch_rad` ..
+`orbit_max_pitch_rad` (above 0.6 rad the vehicle leaves the frame), and
+the eye at least `orbit_min_distance_m` out. Switching to the orbit view
+starts it behind the vehicle, on the chase view's heading.
+
+At the default 12 m zoom, from the lowest allowed pitch ($\arcsin(2.9/12)$
+= 14°) to the highest (34°): the look-at height $L$ from the formula (the
+flat line, at its 2.25 m floor except at the lowest pitch) and the lowest
+the line of sight passes over the vehicle (the rising line), both in
+metres above the root. The rising line never drops under `orbit_clear_m`
+= 2.6:
+
+```mermaid
+xychart-beta
+    title "Orbit view at 12 m: look-at height and roof clearance, m"
+    x-axis "orbit pitch, degrees" [14.3, 17.2, 20.1, 22.9, 25.8, 28.6, 31.5, 34.4]
+    y-axis "m above the vehicle root" 0 --> 5
+    line [2.32, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25]
+    line [2.6, 2.81, 3.06, 3.31, 3.57, 3.82, 4.08, 4.33]
+```
+
+Scenes and captures that place the orbit camera themselves keep the old
+look-at-the-target view (`Demo::orbit_framed` is set only by the camera
+key), so no visual reference moves.
+`crates/client-web/tests/camera_aim.rs` checks every mode, across the
+orbit's yaw, pitch and zoom: the reticle lies outside the own vehicle's
+projected bounds, the centre ray misses the vehicle, the horizon and the
+vehicle are in frame, and the FATE-143 self-occlusion ray (through the
+pickup's bed and weapon at an enemy) hits the enemy from each view's eye.
+`fate-client-native --camera-aim-capture <dir>` renders each mode's
+before and after stills and a lock GIF:
+
+| Mode | Before | After |
+| --- | --- | --- |
+| Chase (unchanged) | ![Chase view before](../assets/img/fate-158/native-chase-before.png) | ![Chase view after](../assets/img/fate-158/native-chase-after.png) |
+| Orbit | ![Orbit view before: the reticle on the pickup](../assets/img/fate-158/native-orbit-before.png) | ![Orbit view after: the reticle above the roof](../assets/img/fate-158/native-orbit-after.png) |
+
+| Chase lock | Orbit lock |
+| --- | --- |
+| ![Chase view locking a Hollow drone](../assets/img/fate-158/native-chase-lock.gif) | ![Orbit view locking a Hollow drone](../assets/img/fate-158/native-orbit-lock.gif) |
+
 ## Hand-offs
 
 - **Render (FATE-49 render worker):** turn the `yoke` and `gun` nodes from

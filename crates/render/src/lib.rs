@@ -39,7 +39,7 @@ use fate_core::visual::LightingPreset;
 use fate_core::{Mat4, Vec3};
 
 pub use backend::{Backend, BackendPreference, RenderConfig, RenderError};
-pub use camera::{Camera, ChaseCamera, OrbitCamera};
+pub use camera::{Camera, ChaseCamera, OrbitCamera, OrbitFraming};
 pub use decals::{Decal, DecalId, DecalKind};
 pub use fate_core::visual::{GraphicsPreset, GraphicsTable, LightingTable, PresetId};
 pub use fate_world::MeshData;

@@ -16,20 +16,9 @@
   <canvas id="fate"></canvas>
   <div id="error"></div>
   <script type="module">
-    // Hosts that can't send COOP/COEP headers (GitHub Pages): a service
-    // worker adds them (coi-sw.js), after one reload (FATE-116).
-    if (!window.crossOriginIsolated && window.isSecureContext && "serviceWorker" in navigator) {
-      try {
-        await navigator.serviceWorker.register("./coi-sw.js");
-        if (!navigator.serviceWorker.controller && !sessionStorage.getItem("fate-coi-reload")) {
-          sessionStorage.setItem("fate-coi-reload", "1");
-          location.reload();
-          await new Promise(() => {});
-        }
-      } catch (e) {
-        console.warn("no cross-origin isolation:", e);
-      }
-    }
+    // Hosts that can't send COOP/COEP headers (GitHub Pages): coi.js
+    // registers a service worker that adds them, after one reload.
+    import "./coi.js";
     // A page may set default options (/play/ starts the playtest build).
     const defaults = document.documentElement.dataset.defaultQuery;
     if (defaults && !location.search) {

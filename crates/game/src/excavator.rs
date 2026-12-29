@@ -431,14 +431,14 @@ pub fn excavator_control(
     let r = ExcavatorRules::builtin();
     let dt = physics.cfg.dt;
     let origin = origin.map(|o| *o).unwrap_or_default();
-    let input = inputs
-        .as_ref()
-        .and_then(|i| i.0.first().copied())
-        .unwrap_or_default();
     for (e, mut x) in &mut q {
-        let ours = possession
+        let player = possession.as_ref().and_then(|p| p.in_machine(e));
+        let ours = player.is_some();
+        let input = inputs
             .as_ref()
-            .is_some_and(|p| p.host == e && p.host != p.home);
+            .zip(player)
+            .map(|(i, p)| i.slot(p.slot))
+            .unwrap_or_default();
         let held = |bit: u32| ours && input.buttons & bit != 0;
         let axis = |a: bool, b: bool| f32::from(u8::from(a)) - f32::from(u8::from(b));
         let (throttle, steer) = if ours {

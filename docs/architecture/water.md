@@ -232,8 +232,8 @@ xychart-beta
 | --- | --- | --- | --- | --- |
 | `world.water_mesh_ms` | perf job (`water_bench`) | 0.05 ms | 0.006 ms | yes |
 | `world.water_resident_chunks` | perf job (`water_bench`) | 300 | 222 | yes |
-| `gpu.water_draws` | visual job (`--water-gpu`, lavapipe) | 60 | 35 | yes |
-| `gpu.water_ratio_lavapipe` | visual job (`--water-gpu`, lavapipe) | 1.2 | — | no: lavapipe rasterises on the CPU, and water is within its noise |
+| `gpu.water_draws` | visual job (`--water-gpu --frames 10`, lavapipe) | 60 | 35 | yes |
+| `gpu.water_ratio_lavapipe` | visual job (`--water-gpu --frames 10`, lavapipe; 10 frames each way since FATE-159, a lavapipe frame takes about 8.5 s) | 1.2 | — | no: lavapipe rasterises on the CPU, and water is within its noise |
 | `gpu.water_ms_metal` | macOS job (`--water-gpu`, 1280 × 720) | 1.0 ms | 0.32 ms | yes, on main and nightly |
 
 `world.water_resident_chunks` counts the chunks with water that the residency manager keeps around the ford, so it bounds a frame's water draws without a GPU. `gpu.water_ms_metal` has room for the larger frame and the runner's virtual GPU. If it fails, main's macOS badge goes red, and the PR that caused it gets a fix. `--water-gpu` records `timing`: a runner without timestamp queries would read 0, so check it if the number looks too good.

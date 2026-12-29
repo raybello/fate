@@ -551,6 +551,16 @@ Used by:
 - FATE-31 steam from a holed radiator
 - FATE-49 overheat vent
 
+## Objective cues
+
+Fate's own effects, not ports: the ground ring round a place to park or go, and the path outline along a route to dig (FATE-158). Both are thin emissive boxes laid segment by segment on the terrain, instanced per glow level, in the theme's objective colour, turning to its confirm colour when the player is inside or a stretch is dug. Parameters come from `data/objective_cues.ron`; the design is in [Objective cues](../design/objective-cues.md), which has every cue.
+
+| Ground ring (Mission 1, the loading bay) | Path outline (Mission 2, the channel) |
+| --- | --- |
+| ![objective ring](../assets/img/fate-158/m1-park.gif) | ![objective path](../assets/img/fate-158/m2-dig-path.gif) |
+
+--8<-- "reference/generated/objective-cues-look.md"
+
 ## Game events
 
 What the client shows for each `VfxEvent` the game sends: the effects above that it starts, and their size. An event with no effect of its own (a combination, such as the EMP burst's shockwave and energy burst) is documented here, with its effects' GIFs above.

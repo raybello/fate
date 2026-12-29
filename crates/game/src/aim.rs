@@ -37,6 +37,22 @@ pub struct AimConfig {
     pub look_up_m: f32,
     /// Chase camera look-at distance ahead of the vehicle, m.
     pub look_ahead_m: f32,
+    /// Orbit view least look-at height above the vehicle root, m (FATE-158).
+    pub orbit_look_up_m: f32,
+    /// Orbit view look-at distance beyond the vehicle, m.
+    pub orbit_look_ahead_m: f32,
+    /// Height above the vehicle root the orbit view's line of sight clears, m.
+    pub orbit_clear_m: f32,
+    /// Half the vehicle length the orbit line of sight clears, m.
+    pub orbit_clear_radius_m: f32,
+    /// Least orbit eye distance from the vehicle, m.
+    pub orbit_min_distance_m: f32,
+    /// Lowest orbit pitch above the horizon, radians.
+    pub orbit_min_pitch_rad: f32,
+    /// Highest orbit pitch, radians.
+    pub orbit_max_pitch_rad: f32,
+    /// Least orbit eye height above the vehicle root, m.
+    pub orbit_min_eye_m: f32,
     /// Fixed vehicle-local reference eye the sim uses to reconstruct the aim
     /// point from `(aim_yaw, aim_pitch, aim_range)`.
     pub reference_eye_local: [f32; 3],
@@ -60,8 +76,11 @@ impl AimConfig {
                 AIM_FILE.0, cfg.version
             ));
         }
-        if cfg.aim_max_m <= 0.0 || cfg.chase_distance_m <= 0.0 {
+        if cfg.aim_max_m <= 0.0 || cfg.chase_distance_m <= 0.0 || cfg.orbit_min_distance_m <= 0.0 {
             return Err(format!("{}: distances must be positive", AIM_FILE.0));
+        }
+        if cfg.orbit_min_pitch_rad > cfg.orbit_max_pitch_rad {
+            return Err(format!("{}: orbit pitch range is empty", AIM_FILE.0));
         }
         Ok(cfg)
     }
