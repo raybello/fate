@@ -78,7 +78,7 @@ impl ActivityServer {
         rules: Box<dyn ActivityRules>,
         seed: u64,
     ) -> Result<Self, String> {
-        let host = SimHost::new(&def.scenario, seed)
+        let host = SimHost::headless(&def.scenario, seed)
             .ok_or_else(|| format!("{}: no scenario {:?}", def.id, def.scenario))?;
         let players = usize::from(host.players());
         if players > MAX_PLAYERS {
