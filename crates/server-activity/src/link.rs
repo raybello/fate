@@ -20,6 +20,12 @@ pub struct InputPacket {
     pub first_tick: u32,
     /// One frame per tick.
     pub frames: Vec<InputFrame>,
+    /// The server tick the client was drawing when it sent the newest frame
+    /// (its interpolation delay included), for lag-compensated hits
+    /// (FATE-59). `None`: no rewind.
+    pub view_tick: Option<u32>,
+    /// The link's measured round-trip time, ms, for the lag guard.
+    pub rtt_ms: Option<f32>,
 }
 
 /// What happened on a connection.
