@@ -47,6 +47,8 @@ else
   echo "note: wasm-opt not found; skipping (optional)"
 fi
 cp crates/client-web/web/index.html crates/client-web/web/coi-sw.js "$out/"
+# The network worker for joining a server (FATE-55, FATE-57).
+cp crates/transport/web/ring.js crates/transport/web/net-worker.js "$out/"
 scripts/copy-streamed-assets.sh "$out"
 scripts/copy-sim-models.sh "target/wasm32-unknown-unknown/$profile" "$out"
 
