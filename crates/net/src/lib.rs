@@ -26,6 +26,8 @@ pub mod entity;
 pub mod events;
 pub mod interp;
 pub mod messages;
+#[cfg(feature = "game")]
+pub mod netplay;
 pub mod predict;
 pub mod session;
 pub mod sim_link;

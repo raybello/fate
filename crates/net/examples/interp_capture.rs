@@ -113,6 +113,7 @@ fn main() {
         if now.is_multiple_of(16_000) {
             let a = client.write_input(
                 &Input {
+                    view_tick: None,
                     first_tick: 0,
                     frames: vec![Default::default()],
                 },

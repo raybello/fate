@@ -8,6 +8,10 @@ use serde::Deserialize;
 /// Every activity file, compiled in: (path, text).
 pub const ACTIVITIES: &[(&str, &str)] = &[
     (
+        "data/activities/net_duel.ron",
+        include_str!("../../../data/activities/net_duel.ron"),
+    ),
+    (
         "data/activities/quarry_rush.ron",
         include_str!("../../../data/activities/quarry_rush.ron"),
     ),
