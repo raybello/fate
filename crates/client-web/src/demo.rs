@@ -15,8 +15,7 @@ use fate_core::{
 use fate_game::items::Inventory;
 use fate_game::mission;
 use fate_game::physics::{BodyShapes, Tint};
-use fate_game::save::{SLOT0, SaveFile, SaveStore};
-use fate_game::scavenge::ScavengeStats;
+use fate_game::save::SaveStore;
 use fate_game::scenarios;
 use fate_render::{
     Camera, ChaseCamera, Frame, MaterialDesc, MaterialId, MeshData, MeshId, OrbitCamera,
@@ -32,6 +31,8 @@ pub mod game_ui;
 pub mod garage_roster;
 #[path = "garage_view.rs"]
 pub mod garage_view;
+#[path = "persist.rs"]
+pub mod persist;
 #[path = "showcase.rs"]
 pub mod showcase;
 #[path = "solo_meta.rs"]
@@ -454,6 +455,8 @@ pub struct Demo {
     /// tread nodes were drawn (for the tread capture's cost comparison).
     pub(crate) draw_treads: bool,
     scenario: String,
+    /// The save, the solo store and the world store (FATE-136).
+    persist: persist::ClientPersist,
     frame_ms: f64,
     /// The camera's forward on the last drawn frame: where the player aims
     /// the weapons (FATE-49).
@@ -480,13 +483,6 @@ pub struct Demo {
     pub vfx_warm_max_ms: f64,
     /// Draw the text overlay (off for captures).
     pub show_overlay: bool,
-    /// Where the inventory is saved, in scenes that have one (FATE-34).
-    save: Option<SaveLink>,
-    /// The player's world store, on the solo map (FATE-47, FATE-52): the
-    /// terrain's edits persist.
-    world_store: Option<Box<dyn fate_world::persist::WorldStore>>,
-    /// The world id the loaded save named.
-    save_world_id: Option<fate_world::persist::WorldId>,
     /// The garage screen's camera, while it is open.
     pub turntable: Option<Turntable>,
     /// Draw panel dents (FATE-31); off only for before/after captures.
@@ -505,8 +501,6 @@ pub struct Demo {
     venting: std::collections::BTreeSet<Entity>,
     /// Structures' glbs (FATE-98), loaded once each.
     structure_models: std::collections::BTreeMap<String, showcase::UploadedModel>,
-    /// The player's solo store, answering the sim's requests (FATE-136).
-    meta: Option<solo_meta::SoloMeta>,
     /// The mission completed during play since the client last asked
     /// ([`Demo::take_mission_finished`], FATE-53). A save that resumes a
     /// finished mission does not set it.
@@ -549,20 +543,6 @@ pub struct CutscenePreview {
     /// Advancing in real time.
     pub playing: bool,
 }
-
-/// A save store attached to a scene's inventory.
-struct SaveLink {
-    store: Box<dyn SaveStore>,
-    /// `ScavengeStats::generation` at the last save.
-    saved_gen: u64,
-    /// The mission checkpoint at the last save (FATE-37).
-    saved_checkpoint: Option<(usize, String)>,
-    /// Seconds since the last save.
-    since_s: f64,
-}
-
-/// Seconds between saves while the inventory keeps changing.
-const SAVE_EVERY_S: f64 = 1.0;
 
 /// Play mode (FATE-38): the player's input for the next tick.
 #[derive(Resource, Default)]
@@ -684,6 +664,7 @@ impl Demo {
                 focus: None,
                 draw_treads: true,
                 scenario: id.to_string(),
+                persist: persist::ClientPersist::new(id),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
                 terrain: None,
@@ -693,14 +674,10 @@ impl Demo {
                 vfx_view: None,
                 vfx: Default::default(),
                 show_overlay: true,
-                save: None,
-                world_store: None,
-                save_world_id: None,
                 turntable: None,
                 dents: true,
                 model_waiting: Default::default(),
                 structure_models: Default::default(),
-                meta: None,
                 mission_finished: false,
                 tracers: Vec::new(),
                 impact_fx: Default::default(),
@@ -744,6 +721,7 @@ impl Demo {
                 focus: None,
                 draw_treads: true,
                 scenario: id.to_string(),
+                persist: persist::ClientPersist::new(id),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
                 terrain: None,
@@ -753,14 +731,10 @@ impl Demo {
                 vfx_view: Some(view),
                 vfx: Default::default(),
                 show_overlay: true,
-                save: None,
-                world_store: None,
-                save_world_id: None,
                 turntable: None,
                 dents: true,
                 model_waiting: Default::default(),
                 structure_models: Default::default(),
-                meta: None,
                 mission_finished: false,
                 tracers: Vec::new(),
                 impact_fx: Default::default(),
@@ -938,6 +912,7 @@ impl Demo {
             focus: chase_scene.then_some(focus).flatten(),
             draw_treads: true,
             scenario: id.to_string(),
+            persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
             terrain: None,
@@ -947,14 +922,10 @@ impl Demo {
             vfx_view: None,
             vfx: Default::default(),
             show_overlay: true,
-            save: None,
-            world_store: None,
-            save_world_id: None,
             turntable: None,
             dents: true,
             model_waiting: Default::default(),
             structure_models: Default::default(),
-            meta: None,
             mission_finished: false,
             tracers: Vec::new(),
             impact_fx: Default::default(),
@@ -1037,6 +1008,7 @@ impl Demo {
             focus: None,
             draw_treads: true,
             scenario: id.to_string(),
+            persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
             terrain: Some(view),
@@ -1046,14 +1018,10 @@ impl Demo {
             vfx_view: None,
             vfx: Default::default(),
             show_overlay: true,
-            save: None,
-            world_store: None,
-            save_world_id: None,
             turntable: None,
             dents: true,
             model_waiting: Default::default(),
             structure_models: Default::default(),
-            meta: None,
             mission_finished: false,
             tracers: Vec::new(),
             impact_fx: Default::default(),
@@ -1977,8 +1945,8 @@ impl Demo {
     ) -> Result<String, String> {
         let v = self.vehicle_index();
         let store = self
-            .meta
-            .as_mut()
+            .persist
+            .meta()
             .map(|m| m as &mut dyn fate_game::garage::store::MetaCall);
         let msg = garage_roster::apply(&mut self.app.world, v, event, store)?;
         self.refresh_vehicles(r);
@@ -2204,253 +2172,41 @@ impl Demo {
         self.frame_ms
     }
 
-    /// The save slot this scene uses. Missions keep slot 0 (the player's
-    /// game); every other scene with an inventory has its own, so a test
-    /// scene never overwrites the mission or loads its save (playtest
-    /// finding 16).
+    /// The save slot this scene uses ([`persist::ClientPersist::save_slot`]).
     pub fn save_slot(&self) -> String {
-        if self.app.world.contains_resource::<mission::MissionRun>() {
-            SLOT0.to_string()
-        } else {
-            format!("scene.{}", self.scenario)
-        }
+        self.persist.save_slot(&self.app)
     }
 
-    /// Attaches a save store to the scene's inventory, if it has one
-    /// (`test.scavenge`): loads the scene's slot ([`Self::save_slot`]) into
-    /// it now, then saves whenever it changes, at most once a second.
-    /// Returns whether a save was loaded.
-    pub fn attach_save(&mut self, mut store: Box<dyn SaveStore>) -> Result<bool, String> {
-        if self.app.world.get_resource::<Inventory>().is_none() {
-            return Ok(false);
-        }
-        let loaded = store.load(&self.save_slot()).map_err(|e| e.to_string())?;
-        let found = loaded.is_some();
-        // A new profile has nothing to import into the solo store (FATE-136):
-        // the store's starter kit is its start.
-        if !found {
-            self.app
-                .world
-                .insert_resource(fate_game::garage::store::MetaImported(true));
-        }
-        if let Some(s) = &loaded {
-            self.save_world_id = s.world.clone();
-        }
-        if let Some(s) = loaded {
-            if self.app.world.contains_resource::<mission::MissionRun>() {
-                // Mission scenes resume at the saved checkpoint (FATE-37).
-                mission::resume(&mut self.app, &s);
-            } else {
-                *self.app.world.resource_mut::<Inventory>() = s.inventory;
-                // A scene with a garage loads its saved one (FATE-98).
-                if self
-                    .app
-                    .world
-                    .contains_resource::<fate_game::garage::Garage>()
-                    && s.garage != fate_game::garage::Garage::default()
-                {
-                    self.app.world.insert_resource(s.garage);
-                }
-                self.app
-                    .world
-                    .insert_resource(fate_game::garage::store::MetaImported(s.meta_imported));
-            }
-        }
-        self.save = Some(SaveLink {
-            store,
-            saved_gen: self.inventory_generation(),
-            saved_checkpoint: self.checkpoint(),
-            since_s: 0.0,
-        });
-        Ok(found)
+    /// [`persist::ClientPersist::attach_save`].
+    pub fn attach_save(&mut self, store: Box<dyn SaveStore>) -> Result<bool, String> {
+        self.persist.attach_save(&mut self.app, store)
     }
 
-    /// Attaches the player's solo store (FATE-136) for profile `profile`,
-    /// persisted in `storage`: from now on it answers the scene's store
-    /// requests after every frame. A scene without the request bridge gets
-    /// it (it does nothing until a system asks). The request ids are keyed
-    /// on this session, so they never repeat an earlier session's.
+    /// [`persist::ClientPersist::attach_meta`].
     pub fn attach_meta(
         &mut self,
         storage: Box<dyn fate_meta_memory::persist::SoloStorage>,
         profile: &str,
     ) -> Result<(), String> {
-        let meta = solo_meta::SoloMeta::open(storage, profile)?;
-        let nonce = fate_meta::rules::Clock::now_ms(&solo_meta::WallClock);
-        if !self
-            .app
-            .world
-            .contains_resource::<fate_game::meta_bridge::MetaRequests>()
-        {
-            fate_game::meta_bridge::install(&mut self.app);
-        }
-        if !self
-            .app
-            .world
-            .contains_resource::<fate_game::inventory_store::PendingClaim>()
-        {
-            fate_game::inventory_store::install(&mut self.app);
-        }
-        let mut reqs = self
-            .app
-            .world
-            .resource_mut::<fate_game::meta_bridge::MetaRequests>();
-        if reqs.is_empty() {
-            reqs.nonce = nonce;
-        }
-        self.meta = Some(meta);
-        // From here the inventory and the garage are the store's (FATE-136
-        // part 3b): headless scenes never get here, so they keep the local
-        // path.
-        self.app
-            .world
-            .insert_resource(fate_game::garage::store::StoreMode(true));
-        self.start_claims()?;
-        self.sync_meta()
+        self.persist.attach_meta(&mut self.app, storage, profile)
     }
 
-    /// Starts this session's claim windows after the store's last claim
-    /// (FATE-136 part 3a): the sim tick restarts at 0 each session.
-    fn start_claims(&mut self) -> Result<(), String> {
-        use fate_game::garage::store::MetaCall;
-        let Some(meta) = self.meta.as_mut() else {
-            return Ok(());
-        };
-        let fate_meta::wire::Reply::Account(a) = meta
-            .call(fate_meta::wire::Call::Account)
-            .map_err(|e| e.to_string())?
-        else {
-            return Err("account: unexpected reply".into());
-        };
-        let tick = self.app.world.get_resource::<Tick>().map_or(0, |t| t.0);
-        self.app
-            .world
-            .insert_resource(fate_game::inventory_store::ClaimClock::after(
-                a.last_claim_tick,
-                tick,
-            ));
-        Ok(())
-    }
-
-    /// With the garage going through the store (FATE-136,
-    /// [`fate_game::garage::store::StoreMode`]): imports the save's garage
-    /// and inventory into the store once, then loads the store's into the
-    /// world. Does nothing while the store mode is off.
-    fn sync_meta(&mut self) -> Result<(), String> {
-        use fate_game::garage::store::{self, Keys, MetaImported, StoreMode};
-        let w = &mut self.app.world;
-        let (Some(meta), true) = (
-            self.meta.as_mut(),
-            w.get_resource::<StoreMode>().is_some_and(|m| m.0),
-        ) else {
-            return Ok(());
-        };
-        w.init_resource::<fate_game::garage::Garage>();
-        w.init_resource::<Inventory>();
-        // Only a loaded save that predates the store is imported (no save:
-        // `attach_save` marks it done; no save store: nothing to import).
-        if w.get_resource::<MetaImported>().is_some_and(|m| !m.0) {
-            let cap_g = fate_game::items::ScavengeRules::builtin().material_cap_g;
-            let imp = store::solo_import(
-                Keys::solo(),
-                w.resource::<fate_game::garage::Garage>(),
-                w.resource::<Inventory>(),
-                cap_g,
-            );
-            let r = meta.import(&imp)?;
-            for d in &r.dropped {
-                tracing::warn!("save import left out {d}");
-            }
-            // The save's vehicles take their store ids, keeping their charge.
-            store::renumber(&mut w.resource_mut::<fate_game::garage::Garage>(), &r);
-            w.insert_resource(MetaImported(true));
-        }
-        fate_game::inventory_store::refresh_world(w, meta).map_err(|e| e.to_string())?;
-        // The mission's vehicle is the store's (the starter pickup in
-        // Mission 1).
-        fate_game::inventory_store::bind_player_vehicle(w);
-        Ok(())
-    }
-
-    /// Folds the solo store's journal into its snapshot (on quit). In store
-    /// mode the pending scavenge claim goes first, so nothing picked up is
-    /// lost (FATE-136 part 3a).
+    /// [`persist::ClientPersist::compact_meta`].
     pub fn compact_meta(&mut self) {
-        fate_game::inventory_store::flush_claim(&mut self.app.world);
-        if let Some(m) = self.meta.as_mut() {
-            m.drain(&mut self.app.world);
-            if let Err(e) = m.compact() {
-                tracing::warn!("solo store not compacted: {e}");
-            }
-        }
+        self.persist.compact_meta(&mut self.app)
     }
 
-    /// Attaches the player's world store on the solo map (mission scenes
-    /// with terrain): the terrain persists its edits from now on, in the
-    /// world the save names or a new one (FATE-47, FATE-52). Attach after
-    /// [`Demo::attach_save`] and before play. Returns the world id, or
-    /// `None` in scenes that keep no world.
+    /// [`persist::ClientPersist::attach_world_store`].
     pub fn attach_world_store(
         &mut self,
-        mut store: Box<dyn fate_world::persist::WorldStore>,
+        store: Box<dyn fate_world::persist::WorldStore>,
     ) -> Result<Option<fate_world::persist::WorldId>, String> {
-        if !self.app.world.contains_resource::<mission::MissionRun>()
-            || !self
-                .app
-                .world
-                .contains_resource::<fate_game::terrain::Terrain>()
-        {
-            return Ok(None);
-        }
-        let id = fate_game::terrain::attach_world_store(
-            &mut self.app,
-            &mut *store,
-            self.save_world_id.as_ref(),
-        )
-        .map_err(|e| e.to_string())?;
-        self.world_store = Some(store);
-        // The save names the world from now on.
-        if self.save_world_id.as_ref() != Some(&id) {
-            self.save_world_id = Some(id.clone());
-            self.save_now()?;
-        }
-        Ok(Some(id))
+        self.persist.attach_world_store(&mut self.app, store)
     }
 
-    /// Writes the inventory to the attached store now (on exit).
+    /// [`persist::ClientPersist::save_now`].
     pub fn save_now(&mut self) -> Result<(), String> {
-        if let Some(store) = self.world_store.as_mut() {
-            fate_game::terrain::save_world_now(&mut self.app, &mut **store)
-                .map_err(|e| e.to_string())?;
-        }
-        let gen_now = self.inventory_generation();
-        let Some(inv) = self.app.world.get_resource::<Inventory>().cloned() else {
-            return Ok(());
-        };
-        let file = if self.app.world.contains_resource::<mission::MissionRun>() {
-            mission::save_file(&self.app.world)
-        } else {
-            let mut f = SaveFile::new(inv);
-            if let Some(g) = self.app.world.get_resource::<fate_game::garage::Garage>() {
-                f.garage = g.clone();
-            }
-            f.meta_imported = self
-                .app
-                .world
-                .get_resource::<fate_game::garage::store::MetaImported>()
-                .is_some_and(|m| m.0);
-            f
-        };
-        let checkpoint = self.checkpoint();
-        let slot = self.save_slot();
-        let Some(link) = self.save.as_mut() else {
-            return Ok(());
-        };
-        link.store.store(&slot, &file).map_err(|e| e.to_string())?;
-        link.saved_gen = gen_now;
-        link.saved_checkpoint = checkpoint;
-        link.since_s = 0.0;
-        Ok(())
+        self.persist.save_now(&mut self.app)
     }
 
     /// Total grams in the scene's inventory, if it has one.
@@ -2459,53 +2215,6 @@ impl Demo {
             .world
             .get_resource::<Inventory>()
             .map(Inventory::total_grams)
-    }
-
-    fn inventory_generation(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let scavenged = self
-            .app
-            .world
-            .get_resource::<ScavengeStats>()
-            .map_or(0, |s| s.generation);
-        // A garage change (a rename, a swap, a pick) saves too (FATE-98).
-        let Some(g) = self.app.world.get_resource::<fate_game::garage::Garage>() else {
-            return scavenged;
-        };
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        format!("{g:?}").hash(&mut h);
-        scavenged ^ h.finish()
-    }
-
-    /// The mission's last checkpoint, in mission scenes.
-    fn checkpoint(&self) -> Option<(usize, String)> {
-        self.app
-            .world
-            .get_resource::<mission::MissionRun>()
-            .and_then(|r| r.checkpoint.clone())
-    }
-
-    fn autosave(&mut self, dt: f64) {
-        if let Some(store) = self.world_store.as_mut()
-            && let Err(e) = fate_game::terrain::save_world(&mut self.app, dt as f32, &mut **store)
-            && !matches!(e, fate_world::persist::StoreError::Unavailable(_))
-        {
-            tracing::warn!("saving the world failed: {e}");
-        }
-        let gen_now = self.inventory_generation();
-        let checkpoint = self.checkpoint();
-        let due = match self.save.as_mut() {
-            Some(link) => {
-                link.since_s += dt;
-                // A new mission checkpoint saves at once.
-                (gen_now != link.saved_gen && link.since_s >= SAVE_EVERY_S)
-                    || checkpoint != link.saved_checkpoint
-            }
-            None => false,
-        };
-        if due && let Err(e) = self.save_now() {
-            tracing::warn!("saving the inventory failed: {e}");
-        }
     }
 
     /// Advances real time by `dt` seconds (running whole sim ticks), then
@@ -2534,22 +2243,10 @@ impl Demo {
         }
         drop(p);
         let p = phase("save_meta");
-        self.autosave(dt);
+        self.persist.autosave(&mut self.app, dt);
         // The store answers this frame's requests; the replies arrive at the
         // start of the next tick (FATE-136).
-        if let Some(m) = self.meta.as_mut() {
-            m.drain(&mut self.app.world);
-            // The store's answers were read this frame: the inventory and
-            // garage follow the store (FATE-136 part 3a, store mode only).
-            let w = &mut self.app.world;
-            if fate_game::inventory_store::active(w)
-                && w.get_resource::<fate_game::inventory_store::StoreCalls>()
-                    .is_some_and(|c| c.refresh)
-                && let Err(e) = fate_game::inventory_store::refresh_world(w, m)
-            {
-                tracing::warn!("inventory not refreshed from the store: {e}");
-            }
-        }
+        self.persist.drain(&mut self.app);
         drop(p);
         let p = phase("props_vfx");
         // Sliced glb preparation (single-threaded web build, FATE-131).

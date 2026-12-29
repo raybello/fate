@@ -142,6 +142,15 @@ impl SoloMeta {
     /// Opens profile `profile`'s store from `storage` (restoring and
     /// replaying what it holds).
     pub fn open(storage: Box<dyn SoloStorage>, profile: &str) -> Result<Self, String> {
+        Self::open_with_clock(storage, profile, Arc::new(WallClock))
+    }
+
+    /// [`SoloMeta::open`] on `clock` (a test's manual clock).
+    pub fn open_with_clock(
+        storage: Box<dyn SoloStorage>,
+        profile: &str,
+        clock: Arc<dyn fate_meta::rules::Clock>,
+    ) -> Result<Self, String> {
         let (rules, catalog, roller) = fate_game::meta_bridge::solo_parts();
         let cfg = MemoryConfig {
             rules,
@@ -149,7 +158,7 @@ impl SoloMeta {
             roller,
             // Solo play trusts no server.
             verifier: Arc::new(TestVerifier::default()),
-            clock: Arc::new(WallClock),
+            clock: clock.clone(),
             // One seed per profile: its rolls replay from the journal.
             seed: xxhash_rust::xxh3::xxh3_64(profile.as_bytes()),
             allow_sandbox: false,
@@ -158,7 +167,7 @@ impl SoloMeta {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             store,
-            nonce: fate_meta::rules::Clock::now_ms(&WallClock),
+            nonce: clock.now_ms(),
             seq: 0,
         })
     }
