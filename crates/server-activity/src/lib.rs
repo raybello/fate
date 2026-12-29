@@ -6,13 +6,18 @@
 //! in-process one, until the protocol and transport crates land (FATE-54,
 //! FATE-55). See `docs/architecture/server-activity.md`.
 
+pub mod aim_watch;
 pub mod clock;
 pub mod input_queue;
+pub mod lifecycle;
 pub mod link;
 pub mod loopback;
+pub mod metrics;
+pub mod rules;
 pub mod server;
+pub mod session;
 
-pub use link::{InputPacket, Link, Snapshot};
+pub use link::{InputPacket, Link, LinkEvent, Snapshot};
 pub use server::{ActivityServer, MAX_PLAYERS};
 
 /// Package names of the internal crates this crate depends on, in

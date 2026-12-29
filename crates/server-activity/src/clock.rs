@@ -58,6 +58,17 @@ impl TickTimes {
         self.count
     }
 
+    /// Time spent in ticks, s.
+    pub fn total_s(&self) -> f64 {
+        self.total.as_secs_f64()
+    }
+
+    /// Ticks in the buckets below `ms`.
+    pub fn count_within_ms(&self, ms: f64) -> u64 {
+        let n = ((ms * 10.0).round() as usize).min(BUCKETS - 1);
+        self.buckets[..n].iter().map(|n| u64::from(*n)).sum()
+    }
+
     /// Ticks that took longer than 1/60 s.
     pub fn over_budget(&self) -> u64 {
         self.over
@@ -91,13 +102,17 @@ impl TickTimes {
     }
 }
 
-/// Runs `ticks` ticks at 60 Hz on the calling thread and returns how many
+/// Runs up to `ticks` ticks at 60 Hz on the calling thread, or until the match
+/// closes, and returns how many
 /// ticks of real time it gave up on because it fell more than [`MAX_BEHIND`]
 /// behind.
 pub fn run_realtime(server: &mut ActivityServer, link: &mut impl Link, ticks: u32) -> u32 {
     let mut due = Instant::now();
     let mut dropped = 0;
     for _ in 0..ticks {
+        if server.closed() {
+            break;
+        }
         let now = Instant::now();
         if now < due {
             std::thread::sleep(due - now);
