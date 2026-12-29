@@ -203,7 +203,352 @@ const NONE: u32 = u32::MAX;
 
 /// Meshes one chunk. Positions are metres relative to the chunk's minimum
 /// corner; place the mesh at the chunk origin.
+///
+/// Most of a chunk is all solid or all air (FATE-131: a dig remeshes four
+/// whole chunks), so each row of samples along x is first packed into a
+/// sign mask, bit x set where the sample is solid. A cell straddles the
+/// surface only where the four rows around it disagree, and an edge crosses
+/// it only where its two samples' bits differ, so only those cells and edges
+/// are visited, in the same order as a cell-by-cell walk: the mesh is the
+/// same, triangle for triangle.
 pub fn surface_nets(input: &MeshInput, opts: MeshOptions) -> MeshData {
+    let h = input.coord.voxel();
+    let dist = |i: usize| dequantise(input.sdf[i]);
+    let mut rows = vec![0u64; INPUT * INPUT];
+    for z in 0..INPUT {
+        for y in 0..INPUT {
+            let base = input_index(0, y, z);
+            let mut m = 0u64;
+            for (x, &q) in input.sdf[base..base + INPUT].iter().enumerate() {
+                if q < 0 {
+                    m |= 1 << x;
+                }
+            }
+            rows[y + INPUT * z] = m;
+        }
+    }
+    let row = |y: usize, z: usize| rows[y + INPUT * z];
+    let cells_x: u64 = (1u64 << CELLS) - 1;
+    let mut cell_vertex = vec![NONE; CELLS * CELLS * CELLS];
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut vmat: Vec<u8> = Vec::new();
+
+    for z in 0..CELLS {
+        for y in 0..CELLS {
+            let r = [row(y, z), row(y + 1, z), row(y, z + 1), row(y + 1, z + 1)];
+            let any = r[0] | r[1] | r[2] | r[3];
+            let all = r[0] & r[1] & r[2] & r[3];
+            // A cell at x uses samples x and x + 1 of each row: mixed when
+            // some are solid and some are not.
+            let mut mixed = (any | any >> 1) & !(all & all >> 1) & cells_x;
+            while mixed != 0 {
+                let x = mixed.trailing_zeros() as usize;
+                mixed &= mixed - 1;
+                let base = input_index(x, y, z);
+                let mut neg = 0u8;
+                for (k, c) in CORNERS.iter().enumerate() {
+                    if input.sdf[base + c[0] + INPUT * (c[1] + INPUT * c[2])] < 0 {
+                        neg |= 1 << k;
+                    }
+                }
+                if neg == 0 || neg == 0xff {
+                    continue;
+                }
+                let mut d = [0f32; 8];
+                for (k, c) in CORNERS.iter().enumerate() {
+                    d[k] = dist(base + c[0] + INPUT * (c[1] + INPUT * c[2]));
+                }
+                let (mut sum, mut count) = (Vec3::ZERO, 0.0f32);
+                for (a, b) in EDGES {
+                    if (neg >> a & 1) == (neg >> b & 1) {
+                        continue;
+                    }
+                    let t = d[a] / (d[a] - d[b]);
+                    let pa = Vec3::new(
+                        CORNERS[a][0] as f32,
+                        CORNERS[a][1] as f32,
+                        CORNERS[a][2] as f32,
+                    );
+                    let pb = Vec3::new(
+                        CORNERS[b][0] as f32,
+                        CORNERS[b][1] as f32,
+                        CORNERS[b][2] as f32,
+                    );
+                    sum += pa + (pb - pa) * t;
+                    count += 1.0;
+                }
+                let f = sum / count;
+                // Gradient of the trilinear interpolant at f.
+                let (fx, fy, fz) = (f.x, f.y, f.z);
+                let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
+                let gx = lerp(
+                    lerp(d[1] - d[0], d[3] - d[2], fy),
+                    lerp(d[5] - d[4], d[7] - d[6], fy),
+                    fz,
+                );
+                let gy = lerp(
+                    lerp(d[2] - d[0], d[3] - d[1], fx),
+                    lerp(d[6] - d[4], d[7] - d[5], fx),
+                    fz,
+                );
+                let gz = lerp(
+                    lerp(d[4] - d[0], d[5] - d[1], fx),
+                    lerp(d[6] - d[2], d[7] - d[3], fx),
+                    fy,
+                );
+                let n = Vec3::new(gx, gy, gz).try_normalize().unwrap_or(Vec3::Y);
+                // Material: the solid corner nearest the surface (the same
+                // rule as `WorldData::sample`), ties to the nearer corner.
+                let mut best = (i8::MIN, -1.0f32, 0u8);
+                for (k, c) in CORNERS.iter().enumerate() {
+                    if neg >> k & 1 == 0 {
+                        continue;
+                    }
+                    let i = base + c[0] + INPUT * (c[1] + INPUT * c[2]);
+                    let w = (if c[0] == 1 { fx } else { 1.0 - fx })
+                        * (if c[1] == 1 { fy } else { 1.0 - fy })
+                        * (if c[2] == 1 { fz } else { 1.0 - fz });
+                    let q = input.sdf[i];
+                    // Extrapolated samples past a missing neighbour can be
+                    // solid with no material; skip them.
+                    if input.mat[i] != Material::Air as u8
+                        && (q > best.0 || (q == best.0 && w > best.1))
+                    {
+                        best = (q, w, input.mat[i]);
+                    }
+                }
+                let best = if best.2 == Material::Air as u8 {
+                    Material::Dirt as u8
+                } else {
+                    best.2
+                };
+                cell_vertex[x + CELLS * (y + CELLS * z)] = positions.len() as u32;
+                positions.push(((Vec3::new(x as f32, y as f32, z as f32) + f) * h).to_array());
+                normals.push(n.to_array());
+                vmat.push(best);
+            }
+        }
+    }
+
+    // Quads for owned edges.
+    let mut tris: Vec<[u32; 3]> = Vec::new();
+    let cell = |c: [usize; 3]| cell_vertex[c[0] + CELLS * (c[1] + CELLS * c[2])];
+    for z in 0..INPUT - 1 {
+        for y in 0..INPUT - 1 {
+            // Edges from (x, y, z) that change sign, along x, y and z.
+            let here = row(y, z);
+            let edges = (here ^ here >> 1) | (here ^ row(y + 1, z)) | (here ^ row(y, z + 1));
+            let mut todo = edges & ((1u64 << (INPUT - 1)) - 1);
+            while todo != 0 {
+                let x = todo.trailing_zeros() as usize;
+                todo &= todo - 1;
+                let p = [x, y, z];
+                let inside = input.sdf[input_index(x, y, z)] < 0;
+                for axis in 0..3 {
+                    let (b, c) = ((axis + 1) % 3, (axis + 2) % 3);
+                    if p[axis] > CHUNK - 1 || p[b] == 0 || p[c] == 0 {
+                        continue;
+                    }
+                    let mut q = p;
+                    q[axis] += 1;
+                    if (input.sdf[input_index(q[0], q[1], q[2])] < 0) == inside {
+                        continue;
+                    }
+                    let shift = |db: usize, dc: usize| {
+                        let mut r = p;
+                        r[b] -= db;
+                        r[c] -= dc;
+                        cell(r)
+                    };
+                    let (v0, v1, v2, v3) = (shift(1, 1), shift(0, 1), shift(0, 0), shift(1, 0));
+                    if [v0, v1, v2, v3].contains(&NONE) {
+                        continue;
+                    }
+                    if inside {
+                        tris.push([v0, v1, v2]);
+                        tris.push([v0, v2, v3]);
+                    } else {
+                        tris.push([v0, v2, v1]);
+                        tris.push([v0, v3, v2]);
+                    }
+                }
+            }
+        }
+    }
+
+    if opts.skirts {
+        add_skirts(
+            &mut positions,
+            &mut normals,
+            &mut vmat,
+            &mut tris,
+            h,
+            input.missing,
+        );
+    }
+    split_materials(positions, normals, vmat, tris)
+}
+
+/// Closes the gaps to neighbours drawn at another LOD (or not loaded).
+///
+/// An open edge is a directed edge whose reverse no triangle uses. Each open
+/// edge lying on a face whose neighbour is `missing` is extended by a strip
+/// down to a copy of its vertices moved two cells into the ground (against the
+/// normal) and one cell outward across that face. The outward step matters:
+/// the coarser chunk's surface starts up to a cell inside its own face, so a
+/// vertical curtain alone would leave a gap seen from above.
+fn add_skirts(
+    positions: &mut Vec<[f32; 3]>,
+    normals: &mut Vec<[f32; 3]>,
+    vmat: &mut Vec<u8>,
+    tris: &mut Vec<[u32; 3]>,
+    h: f32,
+    missing: [bool; 6],
+) {
+    if !missing.contains(&true) {
+        return;
+    }
+    // Per vertex: a bit per face (2·axis + side) whose border cell it is in,
+    // limited to missing faces.
+    let faces = |p: [f32; 3]| {
+        let mut f = 0u8;
+        for k in 0..3 {
+            if p[k] < h && missing[2 * k] {
+                f |= 1 << (2 * k);
+            }
+            if p[k] >= CHUNK as f32 * h && missing[2 * k + 1] {
+                f |= 1 << (2 * k + 1);
+            }
+        }
+        f
+    };
+    let mut dropped = vec![NONE; positions.len()];
+    let mut lower =
+        |v: u32, positions: &mut Vec<[f32; 3]>, normals: &mut Vec<[f32; 3]>, vmat: &mut Vec<u8>| {
+            if dropped[v as usize] == NONE {
+                let p = Vec3::from(positions[v as usize]);
+                let n = Vec3::from(normals[v as usize]);
+                let f = faces(positions[v as usize]);
+                let mut out = Vec3::ZERO;
+                for k in 0..3 {
+                    if f >> (2 * k) & 1 == 1 {
+                        out[k] -= h;
+                    }
+                    if f >> (2 * k + 1) & 1 == 1 {
+                        out[k] += h;
+                    }
+                }
+                dropped[v as usize] = positions.len() as u32;
+                positions.push((p - n * (2.0 * h) + out).to_array());
+                normals.push(n.to_array());
+                vmat.push(vmat[v as usize]);
+            }
+            dropped[v as usize]
+        };
+    // Only triangles with two vertices on a missing face can have an open
+    // edge there, and any triangle sharing that edge has the same two
+    // vertices, so the edge set needs only them (FATE-131: hashing every
+    // edge was most of a dig's remesh, for chunks whose surface never
+    // reaches the missing face).
+    let on_face: Vec<u8> = positions.iter().map(|p| faces(*p)).collect();
+    let candidates: Vec<usize> = (0..tris.len())
+        .filter(|&i| {
+            tris[i]
+                .iter()
+                .filter(|&&v| on_face[v as usize] != 0)
+                .count()
+                >= 2
+        })
+        .collect();
+    let edges: HashSet<(u32, u32)> = candidates
+        .iter()
+        .flat_map(|&i| {
+            let t = tris[i];
+            [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])]
+        })
+        .collect();
+    for i in candidates {
+        let t = tris[i];
+        for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            if edges.contains(&(b, a)) || on_face[a as usize] & on_face[b as usize] == 0 {
+                continue;
+            }
+            let a2 = lower(a, positions, normals, vmat);
+            let b2 = lower(b, positions, normals, vmat);
+            // The triangle runs a→b; the skirt continues it past the edge
+            // with the same facing.
+            tris.push([b, a, a2]);
+            tris.push([b, a2, b2]);
+        }
+    }
+}
+
+/// Builds the final mesh: shared vertices for single-material triangles,
+/// private copies with blend weights for mixed ones.
+fn split_materials(
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    vmat: Vec<u8>,
+    tris: Vec<[u32; 3]>,
+) -> MeshData {
+    let mut m = MeshData {
+        uvs: positions
+            .iter()
+            .map(|p| [p[0] * 0.25, p[2] * 0.25])
+            .collect(),
+        blend: Some(vmat.iter().map(|&a| [a, a, 0, 0]).collect()),
+        material_ids: Some(vmat.clone()),
+        positions,
+        normals,
+        indices: Vec::with_capacity(tris.len() * 3),
+    };
+    for t in tris {
+        let ms = t.map(|v| vmat[v as usize]);
+        if ms[0] == ms[1] && ms[1] == ms[2] {
+            m.indices.extend_from_slice(&t);
+            continue;
+        }
+        // The pair: the most common material, then the next.
+        let a = if ms[0] == ms[1] || ms[0] == ms[2] {
+            ms[0]
+        } else if ms[1] == ms[2] {
+            ms[1]
+        } else {
+            ms[0].min(ms[1]).min(ms[2])
+        };
+        let b = ms.iter().copied().filter(|&x| x != a).min().unwrap_or(a);
+        for (k, &v) in t.iter().enumerate() {
+            let i = m.positions.len() as u32;
+            let w = if ms[k] == b { 255 } else { 0 };
+            m.positions.push(m.positions[v as usize]);
+            m.normals.push(m.normals[v as usize]);
+            m.uvs.push(m.uvs[v as usize]);
+            if let Some(ids) = m.material_ids.as_mut() {
+                ids.push(ms[k]);
+            }
+            if let Some(bl) = m.blend.as_mut() {
+                bl.push([a, b, w, 0]);
+            }
+            m.indices.push(i);
+        }
+    }
+    m
+}
+
+/// The material a vertex of `m` shows, for debug views: `a` or `b` of its
+/// blend entry, whichever weighs more.
+pub fn shown_material(m: &MeshData, v: usize) -> Material {
+    match m.blend.as_ref().map(|b| b[v]) {
+        Some([a, b, w, _]) => Material::from_id(if w >= 128 { b } else { a }),
+        None => Material::Air,
+    }
+}
+
+/// The mesher before FATE-131's row masks, cell by cell: the reference
+/// the masked [`surface_nets`] must match exactly.
+#[cfg(test)]
+fn surface_nets_reference(input: &MeshInput, opts: MeshOptions) -> MeshData {
     let h = input.coord.voxel();
     let dist: Vec<f32> = input.sdf.iter().map(|&q| dequantise(q)).collect();
     let mut cell_vertex = vec![NONE; CELLS * CELLS * CELLS];
@@ -341,7 +686,7 @@ pub fn surface_nets(input: &MeshInput, opts: MeshOptions) -> MeshData {
     }
 
     if opts.skirts {
-        add_skirts(
+        add_skirts_reference(
             &mut positions,
             &mut normals,
             &mut vmat,
@@ -353,7 +698,9 @@ pub fn surface_nets(input: &MeshInput, opts: MeshOptions) -> MeshData {
     split_materials(positions, normals, vmat, tris)
 }
 
-/// Closes the gaps to neighbours drawn at another LOD (or not loaded).
+/// [`add_skirts`] before FATE-131 hashed only the border triangles: the
+/// reference it must match.
+#[cfg(test)]
 ///
 /// An open edge is a directed edge whose reverse no triangle uses. Each open
 /// edge lying on a face whose neighbour is `missing` is extended by a strip
@@ -361,7 +708,7 @@ pub fn surface_nets(input: &MeshInput, opts: MeshOptions) -> MeshData {
 /// normal) and one cell outward across that face. The outward step matters:
 /// the coarser chunk's surface starts up to a cell inside its own face, so a
 /// vertical curtain alone would leave a gap seen from above.
-fn add_skirts(
+fn add_skirts_reference(
     positions: &mut Vec<[f32; 3]>,
     normals: &mut Vec<[f32; 3]>,
     vmat: &mut Vec<u8>,
@@ -429,67 +776,6 @@ fn add_skirts(
             tris.push([b, a, a2]);
             tris.push([b, a2, b2]);
         }
-    }
-}
-
-/// Builds the final mesh: shared vertices for single-material triangles,
-/// private copies with blend weights for mixed ones.
-fn split_materials(
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    vmat: Vec<u8>,
-    tris: Vec<[u32; 3]>,
-) -> MeshData {
-    let mut m = MeshData {
-        uvs: positions
-            .iter()
-            .map(|p| [p[0] * 0.25, p[2] * 0.25])
-            .collect(),
-        blend: Some(vmat.iter().map(|&a| [a, a, 0, 0]).collect()),
-        material_ids: Some(vmat.clone()),
-        positions,
-        normals,
-        indices: Vec::with_capacity(tris.len() * 3),
-    };
-    for t in tris {
-        let ms = t.map(|v| vmat[v as usize]);
-        if ms[0] == ms[1] && ms[1] == ms[2] {
-            m.indices.extend_from_slice(&t);
-            continue;
-        }
-        // The pair: the most common material, then the next.
-        let a = if ms[0] == ms[1] || ms[0] == ms[2] {
-            ms[0]
-        } else if ms[1] == ms[2] {
-            ms[1]
-        } else {
-            ms[0].min(ms[1]).min(ms[2])
-        };
-        let b = ms.iter().copied().filter(|&x| x != a).min().unwrap_or(a);
-        for (k, &v) in t.iter().enumerate() {
-            let i = m.positions.len() as u32;
-            let w = if ms[k] == b { 255 } else { 0 };
-            m.positions.push(m.positions[v as usize]);
-            m.normals.push(m.normals[v as usize]);
-            m.uvs.push(m.uvs[v as usize]);
-            if let Some(ids) = m.material_ids.as_mut() {
-                ids.push(ms[k]);
-            }
-            if let Some(bl) = m.blend.as_mut() {
-                bl.push([a, b, w, 0]);
-            }
-            m.indices.push(i);
-        }
-    }
-    m
-}
-
-/// The material a vertex of `m` shows, for debug views: `a` or `b` of its
-/// blend entry, whichever weighs more.
-pub fn shown_material(m: &MeshData, v: usize) -> Material {
-    match m.blend.as_ref().map(|b| b[v]) {
-        Some([a, b, w, _]) => Material::from_id(if w >= 128 { b } else { a }),
-        None => Material::Air,
     }
 }
 
@@ -774,5 +1060,56 @@ mod tests {
         );
         // A plane is linear, so extrapolation matches the real neighbours.
         assert_eq!(input.sdf, with.sdf);
+    }
+
+    #[test]
+    fn the_row_masked_mesher_matches_the_cell_by_cell_one() {
+        // Test terrain (hills), flat ground, a cave-like hollow and fresh
+        // digs, at LOD 0 and coarser, with skirts on and off.
+        let mut w = world(3);
+        let mut chunks = Vec::new();
+        for z in -2..2 {
+            for x in -2..2 {
+                for y in -1..2 {
+                    let c = ChunkCoord::new(x, y, z);
+                    w.load(c);
+                    chunks.push(c);
+                }
+            }
+        }
+        for k in 0..12 {
+            let p = WorldPos::new(
+                I64Vec3::ZERO,
+                fate_core::Vec3::new(
+                    k as f32 * 2.7 - 14.0,
+                    (k % 5) as f32 * 3.0 - 4.0,
+                    (k % 3) as f32 * 4.0 - 4.0,
+                ),
+            );
+            w.apply(&Edit::sphere(
+                p,
+                1.0 + (k % 3) as f32,
+                EditOp::Remove,
+                Material::Air,
+            ));
+        }
+        let mut checked = 0;
+        for c in &chunks {
+            let Some(input) = MeshInput::gather(&w, *c) else {
+                continue;
+            };
+            for skirts in [false, true] {
+                let opts = MeshOptions { skirts };
+                let (a, b) = (
+                    surface_nets(&input, opts),
+                    surface_nets_reference(&input, opts),
+                );
+                assert_eq!(a.positions, b.positions, "{c:?}");
+                assert_eq!(a.indices, b.indices, "{c:?}");
+                assert_eq!(a.normals, b.normals, "{c:?}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 40, "{checked}");
     }
 }
