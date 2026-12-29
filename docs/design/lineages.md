@@ -18,9 +18,17 @@ as ids but are not selectable until Phase 5 (FATE-77).
     - **The meter fills with damage dealt.** The objective and drifting
       sources (`meter_per_objective_s`, `meter_per_drift_s`) wait for the
       systems that report them; the data has them.
-    - **Every player is Conduit with no chips** until the account (FATE-42's
-      store) supplies the lineage and the four chips at login. Chip
-      resistance (Integrity) on damage taken comes with that wiring.
+    - **The alien takes the account's lineage and chips** (FATE-53). In
+      store mode the clients load the account's lineage and its four slots'
+      summed chip stats into the player's alien at attach and after every
+      store refresh, so a chip slotted in the garage applies at once
+      (`inventory_store::refresh_world`; test
+      `the_accounts_lineage_and_chips_reach_the_alien_in_play`). A new
+      account is Conduit with no chips, and so are headless scenes and the
+      golden replays. In play the totals set the Super rate (Resonance) and
+      the Pulse and Surge cooldowns. Integrity on damage taken, Sync on
+      steering and aim, and Overclock on weapon heat and reload have their
+      rules (`fate_meta::chips`) but no caller in the sim yet.
     - **The power cell is the drivetrain's charge** until FATE-97's charge
       system: `ability_systems::cell_of` and `set_charge` are the seam.
     - **The VFX reuse library effects**: the EMP is a shockwave and an

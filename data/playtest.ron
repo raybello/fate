@@ -11,4 +11,11 @@
     play: true,
     // Start at the title menu.
     title_menu: true,
+    // The title menu's mission rows, in story order (FATE-53). Finishing one
+    // continues into the next on the same solo map and save, and Continue
+    // on a finished mission's save starts the next one.
+    missions: [
+        (label: "Mission 1 · First Host", scene: "m1.first_host"),
+        (label: "Mission 2 · Running Water", scene: "m2.running_water"),
+    ],
 )

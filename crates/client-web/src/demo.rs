@@ -519,6 +519,10 @@ pub struct Demo {
     structure_models: std::collections::BTreeMap<String, showcase::UploadedModel>,
     /// The player's solo store, answering the sim's requests (FATE-136).
     meta: Option<solo_meta::SoloMeta>,
+    /// The mission completed during play since the client last asked
+    /// ([`Demo::take_mission_finished`], FATE-53). A save that resumes a
+    /// finished mission does not set it.
+    mission_finished: bool,
     /// Keep the chase camera out of walls (playtest finding 12); off only
     /// for before/after captures.
     pub chase_collision: bool,
@@ -709,6 +713,7 @@ impl Demo {
                 model_waiting: Default::default(),
                 structure_models: Default::default(),
                 meta: None,
+                mission_finished: false,
                 tracers: Vec::new(),
                 impact_fx: Default::default(),
                 frame_dt: 0.0,
@@ -768,6 +773,7 @@ impl Demo {
                 model_waiting: Default::default(),
                 structure_models: Default::default(),
                 meta: None,
+                mission_finished: false,
                 tracers: Vec::new(),
                 impact_fx: Default::default(),
                 frame_dt: 0.0,
@@ -961,6 +967,7 @@ impl Demo {
             model_waiting: Default::default(),
             structure_models: Default::default(),
             meta: None,
+            mission_finished: false,
             tracers: Vec::new(),
             impact_fx: Default::default(),
             frame_dt: 0.0,
@@ -1059,6 +1066,7 @@ impl Demo {
             model_waiting: Default::default(),
             structure_models: Default::default(),
             meta: None,
+            mission_finished: false,
             tracers: Vec::new(),
             impact_fx: Default::default(),
             frame_dt: 0.0,
@@ -1122,6 +1130,20 @@ impl Demo {
         if let Some(mut l) = self.app.world.get_resource_mut::<LiveInput>() {
             l.0 = f;
         }
+    }
+
+    /// In mission scenes, whether the mission is complete (after its outro).
+    pub fn mission_complete(&self) -> Option<bool> {
+        self.app
+            .world
+            .get_resource::<mission::MissionRun>()
+            .map(|r| r.complete)
+    }
+
+    /// Whether the mission completed during play since the last call (not
+    /// on resuming a finished save).
+    pub fn take_mission_finished(&mut self) -> bool {
+        std::mem::take(&mut self.mission_finished)
     }
 
     /// Whether the scenario runs on live input.
@@ -2533,7 +2555,13 @@ impl Demo {
                 }
             }
             None if self.paused => {}
-            None => self.app.run_frame(dt),
+            None => {
+                let before = self.mission_complete();
+                self.app.run_frame(dt);
+                if before == Some(false) && self.mission_complete() == Some(true) {
+                    self.mission_finished = true;
+                }
+            }
         }
         drop(p);
         let p = phase("save_meta");

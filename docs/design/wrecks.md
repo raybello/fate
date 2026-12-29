@@ -21,9 +21,9 @@ are in `data/damage.ron` (timing, the spark, vital parts, landings) and
     `data/damage.ron`; `Fixed` with `loaner_after_s` is kept as an option).
 
 ??? warning "Differences from Plane (spec 07a §5 and FATE-46)"
-    - **The power cell is the battery until FATE-97.** The vital parts are
-      the engine, transmission, core chip and battery; three destroyed
-      wreck the vehicle. Tyres were vital before FATE-46.
+    - **The power cell is the `Battery` part** (FATE-97). The vital parts
+      are the engine, transmission, core chip and power cell; three
+      destroyed wreck the vehicle. Tyres were vital before FATE-46.
     - **The frame takes landing damage.** With tyres no longer vital, a high
       drop would only flatten the tyres. The frame now takes the same
       landing share as the running gear (Tiny, FATE-46), so a drop of 20 m

@@ -47,6 +47,8 @@ pub struct MeshQueue {
     pub options: MeshOptions,
     pending: BTreeMap<ChunkCoord, bool>,
     in_flight: Vec<(ChunkCoord, bool, JobHandle<MeshResult>)>,
+    /// Dug channels holding water (FATE-137), added to each gathered chunk.
+    channels: Vec<crate::water::ChannelWater>,
 }
 
 impl MeshQueue {
@@ -58,7 +60,31 @@ impl MeshQueue {
             options: MeshOptions::default(),
             pending: BTreeMap::new(),
             in_flight: Vec::new(),
+            channels: Vec::new(),
         }
+    }
+
+    /// Sets the dug channels that hold water (FATE-137, render only). When
+    /// they change, every loaded chunk the old or new ones touch is
+    /// remeshed, as dirty.
+    pub fn set_channels(&mut self, world: &WorldData, channels: Vec<crate::water::ChannelWater>) {
+        if channels == self.channels {
+            return;
+        }
+        let touched: Vec<ChunkCoord> = world
+            .chunks()
+            .map(|(c, _)| *c)
+            .filter(|c| {
+                self.channels
+                    .iter()
+                    .chain(&channels)
+                    .any(|ch| ch.touches(*c))
+            })
+            .collect();
+        for c in touched {
+            self.request(c, true);
+        }
+        self.channels = channels;
     }
 
     /// Asks for chunk `c` to be meshed. `dirty` marks an edit, which jumps the
@@ -127,9 +153,13 @@ impl MeshQueue {
                 break;
             }
             self.pending.remove(&c);
-            let Some(input) = MeshInput::gather(world, c) else {
+            let Some(mut input) = MeshInput::gather(world, c) else {
                 continue;
             };
+            if !self.channels.is_empty() {
+                let over = crate::water::channel_grid(world, c, &self.channels);
+                input.water = crate::water::merge(input.water.take(), over);
+            }
             let opts = self.options;
             self.in_flight
                 .push((c, !clean, self.pool.spawn(move || run(input, opts))));
@@ -292,5 +322,50 @@ mod tests {
         let out = q.finish(&w, WorldPos::default());
         assert_eq!(out.len(), 17);
         assert!(out.iter().all(|r| r.coord != ChunkCoord::new(1, 0, 1)));
+    }
+
+    #[test]
+    fn channels_remesh_the_chunks_they_cross_with_water() {
+        use crate::water::tests::{ditch, plan};
+        let mut w = ditch(1.0, 30);
+        let ev = w.drain_events();
+        let mut q = MeshQueue::new(JobPool::global());
+        q.handle_events(&w, &ev);
+        let out = q.finish(&w, WorldPos::default());
+        assert!(out.iter().all(|r| r.water.is_none()));
+        // The camp gets water: the chunks along the channel remesh, dirty,
+        // and the one keeping the water has a surface.
+        q.set_channels(&w, vec![plan(30.0)]);
+        let n = q.pending();
+        assert!(n > 0 && n < out.len(), "{n} of {}", out.len());
+        let out = q.finish(&w, WorldPos::default());
+        let mut wet: Vec<ChunkCoord> = out
+            .iter()
+            .filter(|r| r.water.is_some())
+            .map(|r| r.coord)
+            .collect();
+        wet.sort();
+        // The ditch runs z 0 to 30 m; the chunk before shares its z = 0 edge.
+        assert_eq!(
+            wet,
+            [
+                ChunkCoord::new(0, 0, -1),
+                ChunkCoord::new(0, 0, 0),
+                ChunkCoord::new(0, 0, 1)
+            ]
+        );
+        let m = out.iter().find_map(|r| r.water.as_ref()).unwrap();
+        assert!(
+            m.kind
+                .iter()
+                .all(|&k| k == crate::water::WaterKind::Channel as u8)
+        );
+        // The same channels again change nothing.
+        q.set_channels(&w, vec![plan(30.0)]);
+        assert!(q.is_idle());
+        // Taking them away dries the chunks.
+        q.set_channels(&w, Vec::new());
+        let out = q.finish(&w, WorldPos::default());
+        assert!(!out.is_empty() && out.iter().all(|r| r.water.is_none()));
     }
 }

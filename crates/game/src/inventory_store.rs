@@ -830,7 +830,7 @@ pub fn refresh_world(
     if let Some(mut c) = world.get_resource_mut::<StoreCalls>() {
         c.refresh = false;
     }
-    let (loaner, patterns) = world.resource_scope(|world, mut g: Mut<Garage>| {
+    let (loaner, patterns, alien) = world.resource_scope(|world, mut g: Mut<Garage>| {
         let mut inv = world.resource_mut::<Inventory>();
         StoreGarage {
             garage: &mut g,
@@ -847,7 +847,29 @@ pub fn refresh_world(
         .refresh_with_patterns()
     })?;
     world.insert_resource(patterns);
+    set_player_alien(world, alien);
     Ok(loaner)
+}
+
+/// The solo player's [`crate::vehicle::DriverInput`] number, the key of its
+/// alien in [`crate::ability_systems::Aliens`].
+const PLAYER: usize = 0;
+
+/// The player's alien takes the account's lineage and chip totals
+/// (FATE-53), keeping its cooldowns, charges and meter. Runs at attach and
+/// after every store refresh, so a chip slotted in the garage applies at
+/// once. A lineage change starts its ability state afresh.
+fn set_player_alien(world: &mut World, alien: crate::garage::store::AccountAlien) {
+    use crate::ability_systems::{Alien, Aliens};
+    let mut aliens = world.get_resource_or_insert_with(Aliens::default);
+    let a = aliens.0.entry(PLAYER).or_insert_with(Alien::conduit);
+    if a.lineage != alien.lineage {
+        *a = Alien {
+            lineage: alien.lineage,
+            ..Alien::conduit()
+        };
+    }
+    a.totals = alien.totals;
 }
 
 /// In store mode, makes the mission's player vehicle the store's drivable

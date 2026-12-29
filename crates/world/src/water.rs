@@ -13,15 +13,23 @@
 //! keeps the grid. That layer always holds a surface, so it is always
 //! meshed, and the water is drawn once.
 //!
-//! **Edits.** The level is the generator's. Digging a bank or the bed
-//! changes the ground but not the level, and the grid covers only the
-//! columns the generator gave water.
+//! **Edits.** A river's level is the generator's. Digging a bank or the
+//! bed changes the ground but not the level, and the river's grid covers
+//! only the columns the generator gave water.
+//!
+//! **Channels** (Mission 2, [`ChannelWater`]). A dug channel holds water
+//! once its source runs: the mesh queue adds it to the grid of each chunk
+//! it crosses when it gathers that chunk ([`channel_grid`]), from the
+//! terrain as edited, so it follows the digging and a reloaded save.
 
 use std::sync::OnceLock;
 
 use serde::Deserialize;
 
+use fate_core::{Vec2, Vec3, WorldPos};
+
 use crate::voxel::{CHUNK, ChunkCoord, SAMPLES};
+use crate::world_data::{WorldData, sample_index};
 
 /// Water sample spacing, in chunk samples: 1 m at LOD 0, 2 m at LOD 1.
 pub const WATER_STEP: usize = 2;
@@ -37,6 +45,8 @@ pub const WATER_RON: &str = include_str!("../../../data/water.ron");
 pub enum WaterKind {
     /// A river, its ford included (the ford is just its shallow part).
     River = 0,
+    /// A dug channel with its source running (Mission 2's water channel).
+    Channel = 1,
 }
 
 /// The wave sum (GPU Gems 1, chapter 1).
@@ -90,22 +100,41 @@ pub struct WaterParams {
     pub min_depth_m: f32,
     /// The surface stands this far below the uncut ground, m.
     pub freeboard_m: f32,
+    /// Channel water ([`ChannelWater`]).
+    pub channel: ChannelFill,
     /// Every kind, one entry each.
     pub types: Vec<WaterType>,
+}
+
+/// How a dug channel fills (`data/water.ron` `channel`).
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+pub struct ChannelFill {
+    /// The surface stands this share of the dug depth above the bed, 0 to 1.
+    pub fill: f32,
+    /// A cross-section holds water once its centre is dug this deep, m.
+    pub min_dug_m: f32,
+    /// Columns this far past the channel's half width can hold water too
+    /// (the bucket cuts wider than the plan), m.
+    pub bank_m: f32,
 }
 
 impl WaterParams {
     /// Parses `data/water.ron` text.
     pub fn parse(text: &str) -> Result<Self, String> {
         let p: Self = ron::from_str(text).map_err(|e| e.to_string())?;
-        // Every kind needs an entry (one kind today; Mission 2's channels add
-        // another).
-        let kinds = [WaterKind::River];
+        // Every kind needs an entry.
+        let kinds = [WaterKind::River, WaterKind::Channel];
         if let Some(k) = kinds
             .iter()
             .find(|k| !p.types.iter().any(|t| t.kind == **k))
         {
             return Err(format!("water.ron: no {k:?} entry"));
+        }
+        let c = p.channel;
+        if !(0.0..=1.0).contains(&c.fill) || c.min_dug_m <= 0.0 || c.bank_m < 0.0 {
+            return Err(
+                "water.ron: channel needs fill in 0..=1, min_dug_m > 0, bank_m >= 0".into(),
+            );
         }
         Ok(p)
     }
@@ -204,6 +233,183 @@ impl WaterGrid {
     }
 }
 
+/// A dug channel whose source runs (FATE-137, Mission 2): render only.
+///
+/// Its water stands flat across the channel, at [`ChannelFill::fill`] of
+/// the depth dug at the centre line above the centre's bed, and follows
+/// the centre line between samples. A cross-section dug less than
+/// [`ChannelFill::min_dug_m`] stays dry.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelWater {
+    /// The centre line, absolute m, each sample on the untouched ground.
+    pub samples: Vec<Vec3>,
+    /// Half the planned width, m.
+    pub half_width_m: f32,
+    /// The planned depth, m: the bed is looked for down to this and a metre
+    /// more below the untouched ground.
+    pub depth_m: f32,
+}
+
+impl ChannelWater {
+    /// How far from the centre line a column can hold water, m.
+    fn reach(&self) -> f32 {
+        self.half_width_m + WaterParams::builtin().channel.bank_m
+    }
+
+    /// Whether chunk `c`'s columns (with one water sample of margin) come
+    /// within reach of the centre line.
+    pub fn touches(&self, c: ChunkCoord) -> bool {
+        let lo = c.min_lod0().as_vec3() * fate_core::CHUNK_SIZE;
+        let pad = self.reach() + WATER_STEP as f32 * c.voxel();
+        let (min, max) = (
+            Vec2::new(lo.x, lo.z) - pad,
+            Vec2::new(lo.x, lo.z) + c.size() + pad,
+        );
+        self.samples.windows(2).any(|w| {
+            let (a, b) = (Vec2::new(w[0].x, w[0].z), Vec2::new(w[1].x, w[1].z));
+            a.min(b).cmple(max).all() && a.max(b).cmpge(min).all()
+        })
+    }
+}
+
+/// Bisection steps for a bed: about 1 mm over the 2.5 m searched.
+const BED_STEPS: u32 = 12;
+
+/// The ground under column `(x, z)` between `lo` (ground) and `hi` (air),
+/// from the terrain as edited, or `None` if `lo` is not ground there (dug
+/// deeper than searched, or not loaded, which reads as air).
+fn bed_at(world: &WorldData, x: f32, z: f32, mut lo: f32, mut hi: f32) -> Option<f32> {
+    let air = |y: f32| {
+        world
+            .sample(WorldPos::new(
+                fate_core::math::I64Vec3::ZERO,
+                Vec3::new(x, y, z),
+            ))
+            .0
+            > 0.0
+    };
+    if air(lo) {
+        return None;
+    }
+    if !air(hi) {
+        return Some(hi);
+    }
+    for _ in 0..BED_STEPS {
+        let mid = 0.5 * (lo + hi);
+        if air(mid) {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    Some(0.5 * (lo + hi))
+}
+
+/// The water `channels` give chunk `c`, from the terrain as edited in
+/// `world`: `None` unless `c` is the layer that keeps it (as for a river,
+/// see the module docs) and some column has water.
+pub fn channel_grid(
+    world: &WorldData,
+    c: ChunkCoord,
+    channels: &[ChannelWater],
+) -> Option<Box<WaterGrid>> {
+    let near: Vec<&ChannelWater> = channels
+        .iter()
+        .filter(|ch| ch.samples.len() >= 2 && ch.touches(c))
+        .collect();
+    if near.is_empty() {
+        return None;
+    }
+    let p = WaterParams::builtin();
+    let fill = p.channel;
+    // Each channel's centre beds, found as they are needed.
+    let mut centre: Vec<Vec<Option<Option<f32>>>> =
+        near.iter().map(|ch| vec![None; ch.samples.len()]).collect();
+    let mut centre_bed = |n: usize, i: usize| -> Option<f32> {
+        *centre[n][i].get_or_insert_with(|| {
+            let ch = near[n];
+            let s = ch.samples[i];
+            bed_at(world, s.x, s.z, s.y - ch.depth_m - 1.0, s.y + 0.5)
+        })
+    };
+    let h = c.voxel();
+    WaterGrid::build(c, |i, k| {
+        let g = sample_index(c, i, 0, k);
+        let at = Vec2::new(g.x as f32 * h, g.z as f32 * h);
+        // The nearest point of any channel's centre line.
+        let mut best: Option<(f32, usize, usize, f32)> = None;
+        for (n, ch) in near.iter().enumerate() {
+            for (j, w) in ch.samples.windows(2).enumerate() {
+                let (a, b) = (Vec2::new(w[0].x, w[0].z), Vec2::new(w[1].x, w[1].z));
+                let ab = b - a;
+                let t = ((at - a).dot(ab) / ab.length_squared().max(1e-6)).clamp(0.0, 1.0);
+                let d = at.distance(a + ab * t);
+                if best.is_none_or(|(bd, ..)| d < bd) {
+                    best = Some((d, n, j, t));
+                }
+            }
+        }
+        let Some((d, n, j, t)) = best else {
+            return (0.0, None, [0.0; 2]);
+        };
+        let ch = near[n];
+        let (sa, sb) = (ch.samples[j], ch.samples[j + 1]);
+        let ground = sa.y + (sb.y - sa.y) * t;
+        let pad = WATER_STEP as f32 * h;
+        if d > ch.reach() + pad {
+            // Far from every channel: dry, its bed never read.
+            return (ground, None, [0.0; 2]);
+        }
+        let bed = bed_at(world, at.x, at.y, ground - ch.depth_m - 1.0, ground + 0.5);
+        let level_of = |bed_c: Option<f32>, s: Vec3| {
+            let bed_c = bed_c?;
+            let dug = s.y - bed_c;
+            (dug >= fill.min_dug_m).then_some(bed_c + fill.fill * dug)
+        };
+        let la = level_of(centre_bed(n, j), sa);
+        let lb = level_of(centre_bed(n, j + 1), sb);
+        // A dug sample next to an undug one (a bucket's pit) fills its own
+        // half of the segment.
+        let (la, lb) = match (la, lb) {
+            (Some(a), Some(b)) => (Some(a), Some(b)),
+            (Some(a), None) if t <= 0.5 => (Some(a), Some(a)),
+            (None, Some(b)) if t >= 0.5 => (Some(b), Some(b)),
+            _ => (None, None),
+        };
+        let (Some(bed), Some(la), Some(lb)) = (bed, la, lb) else {
+            return (bed.unwrap_or(ground), None, [0.0; 2]);
+        };
+        let level = la + (lb - la) * t;
+        // Downhill along the centre line, as the river's flow.
+        let ab = Vec2::new(sb.x - sa.x, sb.z - sa.z);
+        let len = ab.length().max(1e-6);
+        let flow = ab / len * ((la - lb) / len);
+        let water = (d <= ch.reach() && level - bed >= p.min_depth_m).then_some(ColumnWater {
+            level,
+            kind: WaterKind::Channel,
+        });
+        (bed, water, flow.to_array())
+    })
+}
+
+/// `over`'s water added to `base`'s where `base` is dry.
+pub fn merge(base: Option<Box<WaterGrid>>, over: Option<Box<WaterGrid>>) -> Option<Box<WaterGrid>> {
+    match (base, over) {
+        (Some(mut b), Some(o)) => {
+            for n in 0..WATER_N * WATER_N {
+                if b.level_mm[n] == NO_WATER && o.level_mm[n] != NO_WATER {
+                    b.level_mm[n] = o.level_mm[n];
+                    b.bed_mm[n] = o.bed_mm[n];
+                    b.kind[n] = o.kind[n];
+                    b.flow[n] = o.flow[n];
+                }
+            }
+            Some(b)
+        }
+        (b, o) => b.or(o),
+    }
+}
+
 /// The water surface of one chunk, relative to its minimum corner.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WaterMesh {
@@ -291,7 +497,7 @@ pub fn mesh(grid: &WaterGrid, c: ChunkCoord) -> Option<WaterMesh> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -356,5 +562,125 @@ mod tests {
         assert!(m.depth.iter().any(|&d| (d - 1.25).abs() < 1e-3));
         assert!(m.depth.iter().any(|&d| d < 0.0));
         assert_eq!(m.indices.len() % 3, 0);
+    }
+
+    /// A flat world 2 m high with a ditch dug along z at x = 8, `dug` m deep
+    /// for z in 0..=`len`.
+    pub(crate) fn ditch(dug: f32, len: i32) -> WorldData {
+        use crate::source::LayeredFlatSource;
+        use crate::{Edit, EditOp, Material};
+        let mut w = WorldData::new(
+            3,
+            Box::new(LayeredFlatSource {
+                height: 2.0,
+                top: Material::Dirt,
+                top_depth: 0.5,
+                below: Material::Rock,
+            }),
+        );
+        for x in -1..=1 {
+            for y in -1..=0 {
+                for z in -1..=2 {
+                    w.load(ChunkCoord::new(x, y, z));
+                }
+            }
+        }
+        for k in 0..=len * 2 {
+            if dug <= 0.0 {
+                break;
+            }
+            let z = k as f32 * 0.5;
+            let mut e = Edit::sphere(
+                WorldPos::new(fate_core::math::I64Vec3::ZERO, Vec3::new(8.0, 2.0, z)),
+                1.0,
+                EditOp::Remove,
+                Material::Air,
+            );
+            e.brush = crate::Brush::Box;
+            e.size = Vec3::new(0.6, dug, 0.5);
+            w.apply(&e);
+        }
+        w
+    }
+
+    pub(crate) fn plan(len: f32) -> ChannelWater {
+        ChannelWater {
+            samples: (0..=len as i32)
+                .map(|z| Vec3::new(8.0, 2.0, z as f32))
+                .collect(),
+            half_width_m: 0.6,
+            depth_m: 1.0,
+        }
+    }
+
+    #[test]
+    fn a_dug_channel_fills_to_its_share_of_the_dug_depth() {
+        let w = ditch(1.0, 30);
+        let c = ChunkCoord::new(0, 0, 0);
+        let g = channel_grid(&w, c, &[plan(30.0)]).expect("water");
+        let fill = WaterParams::builtin().channel.fill;
+        // Bed at 1 m (2 m ground, dug 1 m): the surface at 1 + fill.
+        let want = mm(1.0 + fill * 1.0);
+        let wet: Vec<usize> = (0..WATER_N * WATER_N)
+            .filter(|&n| g.level_mm[n] != NO_WATER)
+            .collect();
+        assert!(!wet.is_empty());
+        for &n in &wet {
+            assert!(
+                (g.level_mm[n] - want).abs() <= 20,
+                "{} vs {want}",
+                g.level_mm[n]
+            );
+            assert_eq!(g.kind[n], WaterKind::Channel as u8);
+            // Only the ditch's columns, x = 8 m within its half width.
+            let x = (n % WATER_N) as f32 * WATER_STEP as f32 * c.voxel();
+            assert!((x - 8.0).abs() <= 1.0, "{x}");
+        }
+        // Flat: no flow.
+        assert!(wet.iter().all(|&n| g.flow[n] == [0, 0]));
+        // The chunk below and the chunks off the channel keep nothing.
+        assert!(channel_grid(&w, ChunkCoord::new(0, -1, 0), &[plan(30.0)]).is_none());
+        assert!(channel_grid(&w, ChunkCoord::new(-1, 0, 0), &[plan(30.0)]).is_none());
+    }
+
+    #[test]
+    fn an_undug_or_shallow_channel_stays_dry() {
+        let c = ChunkCoord::new(0, 0, 0);
+        // Not dug.
+        let w = ditch(0.0, 0);
+        assert!(channel_grid(&w, c, &[plan(30.0)]).is_none());
+        // Dug 0.2 m, under min_dug_m.
+        let w = ditch(0.2, 30);
+        assert!(WaterParams::builtin().channel.min_dug_m > 0.2);
+        assert!(channel_grid(&w, c, &[plan(30.0)]).is_none());
+        // Dug only the first 6 m: water only there.
+        let w = ditch(1.0, 6);
+        let g = channel_grid(&w, c, &[plan(30.0)]).expect("water");
+        for (n, &l) in g.level_mm.iter().enumerate() {
+            if l != NO_WATER {
+                let z = (n / WATER_N) as f32 * WATER_STEP as f32 * c.voxel();
+                assert!(z <= 7.0, "{z}");
+            }
+        }
+    }
+
+    #[test]
+    fn channel_water_merges_where_the_river_is_dry() {
+        let c = ChunkCoord::at_lod(0, -1, 0, 0);
+        let river = channel(c);
+        let mut over = channel(c).unwrap();
+        over.level_mm = [NO_WATER; WATER_N * WATER_N];
+        over.level_mm[0] = 123;
+        over.kind[0] = WaterKind::Channel as u8;
+        over.level_mm[5 + WATER_N] = 456;
+        let m = merge(river.clone(), Some(over)).unwrap();
+        assert_eq!(m.level_mm[0], 123);
+        assert_eq!(m.kind[0], WaterKind::Channel as u8);
+        // The river's own wet sample stays the river's.
+        assert_eq!(
+            m.level_mm[5 + WATER_N],
+            river.as_ref().unwrap().level_mm[5 + WATER_N]
+        );
+        assert!(merge(None, None).is_none());
     }
 }

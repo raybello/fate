@@ -499,6 +499,44 @@ pub struct StoreGarage<'a> {
     pub local: Local,
 }
 
+/// The account's alien as the store keeps it (FATE-53): the chosen lineage
+/// (Conduit until one is chosen) and the four slots' chips, summed and
+/// capped as [`fate_meta::chips::CoreChipFile::sum`] does.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccountAlien {
+    /// Lineage id (`lineage.conduit`).
+    pub lineage: String,
+    /// The slotted chips' summed stats.
+    pub totals: fate_meta::chips::ChipTotals,
+}
+
+impl AccountAlien {
+    /// From the store's account and inventory replies. A lineage this
+    /// build has no file for stays Conduit; a slotted chip missing from the
+    /// inventory adds nothing.
+    pub fn of(account: &AccountView, inv: &fate_meta::Inventory) -> Self {
+        let lineage = account
+            .lineage
+            .and_then(|id| {
+                crate::abilities::registry()
+                    .iter()
+                    .find(|l| fate_meta::LineageId::of(&l.def().id) == id)
+                    .map(|l| l.def().id.clone())
+            })
+            .unwrap_or_else(|| "lineage.conduit".into());
+        let chips = account.chips.iter().filter_map(|(_, item)| {
+            inv.items
+                .iter()
+                .find(|i| i.id == *item)
+                .map(|i| i.chip_stats.as_slice())
+        });
+        Self {
+            lineage,
+            totals: crate::abilities::chips().sum(chips),
+        }
+    }
+}
+
 impl StoreGarage<'_> {
     /// Rebuilds the garage and inventory from the store. Returns the
     /// loaner's id while it is offered.
@@ -507,10 +545,11 @@ impl StoreGarage<'_> {
     }
 
     /// [`StoreGarage::refresh`], also returning the account's patterns and
-    /// utilities, for the workbench (FATE-136).
+    /// utilities, for the workbench (FATE-136), and its alien: the lineage
+    /// and the slotted chips' summed stats (FATE-53).
     pub fn refresh_with_patterns(
         &mut self,
-    ) -> Result<(Option<u64>, crate::craft::StorePatterns), GarageError> {
+    ) -> Result<(Option<u64>, crate::craft::StorePatterns, AccountAlien), GarageError> {
         let Reply::Account(account) = self.store.call(Call::Account).map_err(store_err)? else {
             return Err(GarageError::Store("account: unexpected reply".into()));
         };
@@ -537,6 +576,7 @@ impl StoreGarage<'_> {
                 patterns: inv.patterns.clone(),
                 utilities: account.utilities,
             },
+            AccountAlien::of(&account, &inv),
         ))
     }
 

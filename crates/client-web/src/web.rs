@@ -53,6 +53,8 @@ struct Loop {
     save: SaveState,
     /// When the store started opening, ms since navigation.
     save_wait_from: f64,
+    /// Saved and reloading into another scene (FATE-53): the scene stops.
+    switching: bool,
 }
 
 /// Where the save store is.
@@ -176,6 +178,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(activity) = demo.pick_at_start() {
         ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });
     }
+    if opts.playtest {
+        ui.set_missions(crate::Playtest::builtin().mission_rows());
+    }
     if let Some(m) = &opts.menu {
         ui.open_screen(m).map_err(err)?;
     }
@@ -211,6 +216,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             SaveState::Ready
         },
         save_wait_from: now(),
+        switching: false,
     }));
     listen(&window, &document, &canvas, &state)?;
     if let Some(slot) = save_slot {
@@ -362,7 +368,8 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         s.ui.notice(SAVES_OFF);
         let _ = canvas.set_attribute("data-save", "unavailable");
     }
-    s.demo.paused = (s.demo.playing() && s.ui.menu.is_open()) || s.save == SaveState::Pending;
+    s.demo.paused =
+        (s.demo.playing() && s.ui.menu.is_open()) || s.save == SaveState::Pending || s.switching;
     let mut f = s.demo.frame(&mut s.renderer, dt, &s.status);
     let req = s.ui.end(&mut s.renderer, &mut f, &mut s.demo);
     // The lock needs a click to take (see `mousedown`); a menu gives it back.
@@ -373,6 +380,19 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         d.exit_pointer_lock();
     }
     s.renderer.end_frame(f);
+    if let Some(scene) = &req.scene
+        && !s.switching
+    {
+        // FATE-53: the next mission, or a title mission row. The scene
+        // saves now; the page reloads into the new scene once IndexedDB
+        // has had time to write it.
+        if let Err(e) = s.demo.save_now() {
+            tracing::warn!("not saved before {scene}: {e}");
+        }
+        s.demo.compact_meta();
+        s.switching = true;
+        reload_into(win, scene);
+    }
     if let Some(note) = &req.feedback {
         // F8 (FATE-116): the page can't write a folder, so the note, the
         // screenshot and the session's inputs download as three files.
@@ -699,4 +719,34 @@ fn listen(
         s.locked = locked;
     })?;
     Ok(())
+}
+
+/// How long a scene switch waits for IndexedDB to write the save before the
+/// page reloads, ms (FATE-53).
+const SWITCH_WAIT_MS: i32 = 1500;
+
+/// Reloads the page into `scene` after [`SWITCH_WAIT_MS`], keeping the other
+/// URL options and skipping the title (`menu=none`).
+fn reload_into(win: &web_sys::Window, scene: &str) {
+    let search = win.location().search().unwrap_or_default();
+    let mut pairs: Vec<String> = search
+        .trim_start_matches('?')
+        .split('&')
+        .filter(|kv| !kv.is_empty())
+        .filter(|kv| !matches!(kv.split('=').next(), Some("scene" | "menu")))
+        .map(str::to_string)
+        .collect();
+    pairs.push(format!("scene={scene}"));
+    pairs.push("menu=none".into());
+    let url = format!("?{}", pairs.join("&"));
+    let w = win.clone();
+    let go = Closure::once_into_js(move || {
+        let _ = w.location().set_search(&url);
+    });
+    if win
+        .set_timeout_with_callback_and_timeout_and_arguments_0(go.unchecked_ref(), SWITCH_WAIT_MS)
+        .is_err()
+    {
+        tracing::warn!("scene switch not scheduled");
+    }
 }

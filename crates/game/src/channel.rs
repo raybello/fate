@@ -9,6 +9,10 @@
 //! air and the point a metre under that is still ground (so unloaded
 //! terrain, which reads as air, never counts). The channel's progress is
 //! the share of samples dug, and the objective completes at `done_frac`.
+//!
+//! Once the camp has the Water utility, the running mission's channels
+//! hold water ([`water_channels`], FATE-137): render only, read by the
+//! client's terrain view.
 
 use fate_core::{Vec3, WorldOrigin, WorldPos};
 use fate_world::WorldData;
@@ -131,6 +135,41 @@ impl Channel {
             .find(|&i| !self.dug(world, i))
             .map(|i| origin.to_local(self.samples[i]))
     }
+}
+
+/// The channels holding water (FATE-137): the running mission's channels,
+/// once the camp has the Water utility; none before. Render only: the
+/// client's terrain view passes them to its mesh queue, and no system
+/// reads them.
+pub fn water_channels(
+    world: &fate_core::bevy_ecs::world::World,
+) -> Vec<fate_world::water::ChannelWater> {
+    use crate::settlement::{Settlements, Utility};
+    let watered = world
+        .get_resource::<Settlements>()
+        .is_some_and(|s| s.camp().has(Utility::Water));
+    let Some(run) = world.get_resource::<crate::mission::MissionRun>() else {
+        return Vec::new();
+    };
+    if !watered {
+        return Vec::new();
+    }
+    run.def
+        .channels
+        .iter()
+        .filter_map(|def| {
+            let ch = run.channels.get(&def.id)?;
+            Some(fate_world::water::ChannelWater {
+                samples: ch
+                    .samples
+                    .iter()
+                    .map(|p| p.chunk.as_vec3() * fate_core::CHUNK_SIZE + p.local)
+                    .collect(),
+                half_width_m: def.width_m * 0.5,
+                depth_m: def.depth_m,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]
