@@ -142,27 +142,13 @@ opt-level = "z"
 [profile.wasm-release.package.fate-meta-memory]
 opt-level = "z"
 
-# Code that runs only while loading (FATE-159, wasm size headroom): shader
-# translation (naga, at pipeline creation), texture and model decoding (png,
-# zune-jpeg, gltf, the inflaters) and the data formats (ron, serde_json).
-# Size over speed for them; none runs per frame.
+# Parsers that run only while loading (FATE-159, wasm size headroom): shader
+# translation (naga, at pipeline creation), the glTF structure (gltf,
+# gltf-json) and the data formats (ron, serde_json). Size over speed for
+# them; none runs per frame. The image decoders and inflaters stay at
+# opt-level 3: "z" on them saved 2.7 KB gzip and made start-up slower.
 
 [profile.wasm-release.package.naga]
-opt-level = "z"
-
-[profile.wasm-release.package.png]
-opt-level = "z"
-
-[profile.wasm-release.package.fdeflate]
-opt-level = "z"
-
-[profile.wasm-release.package.miniz_oxide]
-opt-level = "z"
-
-[profile.wasm-release.package.zune-jpeg]
-opt-level = "z"
-
-[profile.wasm-release.package.zune-core]
 opt-level = "z"
 
 [profile.wasm-release.package.gltf]
