@@ -242,10 +242,35 @@ fn meta_bundle(root: &Path) {
     std::fs::write(&out, bytes).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
 }
 
+/// Embed structures in filename order so both clients and the server see the same catalog.
+fn structures(root: &Path) {
+    let dir = root.join("data/structures");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .expect("read data/structures")
+        .map(|entry| entry.expect("structure directory entry").path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "ron"))
+        .collect();
+    files.sort();
+    let mut entries = String::new();
+    for file in files {
+        let name = file
+            .file_name()
+            .unwrap()
+            .to_str()
+            .expect("UTF-8 structure filename");
+        let key = format!("data/structures/{name}");
+        entries.push_str(&format!("({key:?}, include_str!({file:?})),\n"));
+    }
+    let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("structures.rs");
+    std::fs::write(out, format!("&[{entries}]")).expect("write structure catalog");
+}
+
 fn main() {
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     scenarios(&manifest);
     let root = manifest.join("../..");
+    structures(&root);
     meta_bundle(&root);
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("sim");
     // Vehicles, the structures' props (FATE-98) and the weapons (FATE-49).

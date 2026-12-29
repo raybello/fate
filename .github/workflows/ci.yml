@@ -158,9 +158,11 @@ jobs:
       - name: Doc tests
         if: ${{ !cancelled() && matrix.shard == '2/3' }}
         run: cargo --config 'profile.dev.package."*".opt-level=2' test --workspace --doc
-      - name: Fleet and semi-trailer acceptance (release; FATE-109)
+      - name: Vehicle acceptance (release)
         if: ${{ !cancelled() && matrix.shard == '3/3' }}
-        run: cargo test --release -p fate-game --test fleet --test rig --test props --test box_rig
+        run: |
+          cargo test --release -p fate-game --test fleet --test rig --test props --test box_rig
+          cargo test --release -p fate-game --test power -- the_range_estimate_is_within_15_percent --exact
 
   test:
     # The required check: branch protection asks for "test (ubuntu-latest)".

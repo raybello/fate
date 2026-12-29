@@ -42,7 +42,7 @@ others.
 | `changes` | GitHub | Classifies a pull request's files; everything below skips on a documentation-only PR ([below](#documentation-only-pull-requests-fate-144)) |
 | `lint` | RBPC when in `RBPC_JOBS`, else the Macs when in `MAC_JOBS` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, clippy on the wasm32 client, `fate-tools docs-gen --check`, `asset-check --all` and `credits-check` |
 | `spacetime` | GitHub | The SpacetimeDB module (`backend/spacetime`) and the `fate-meta-spacetime` adapter against a local standalone server, pinned to v2.19.0 (FATE-43) |
-| `test shard 1/3` to `3/3` | RBPC or the Macs by the key `test-shard`, else GitHub | The workspace tests in three shards (`cargo nextest run --partition count:i/3`), dependencies optimised (`opt-level=2`) in CI only. Shard 2 also runs the doc tests, which nextest skips; shard 3 the release fleet acceptance (FATE-142) |
+| `test shard 1/3` to `3/3` | RBPC or the Macs by the key `test-shard`, else GitHub | The workspace tests in three shards (`cargo nextest run --partition count:i/3`), dependencies optimised (`opt-level=2`) in CI only. Shard 2 also runs the doc tests, which nextest skips; shard 3 release vehicle acceptance, including the full range-estimate drive to depletion (FATE-147) |
 | `test (ubuntu-latest)` | GitHub | The required check: passes when every shard passed |
 | `wasm` | RBPC when in `RBPC_JOBS`, else the Macs when in `MAC_JOBS` | `fate-client-web` for `wasm32-unknown-unknown` (`wasm-release`), the wasm32 cross-platform tests in Node, `wasm-bindgen`, the packaged playtest page and the gzip size report; uploads `dist/web` as `fate-client-web` (7 days), a runnable page (`scripts/devserve.py --dir <dir>`). Then the wasm-threads group (ADR 0003): the four threads and SIMD spike variants on the pinned nightly with `-Z build-std`, built under the runner's temp dir so the cache stays small, uploaded as `fate-threads-spike`; the `wasm-threads` check, which is not required |
 | `linux-release` | GitHub | One release build of `fate-client-native`, the servers and `fate-tools`, then: `native (ubuntu-latest)` (that build); `golden` (`scripts/ci/golden.sh` replays `tests/golden/*.fatereplay`, and Mission 1's autoplay in release; a mismatch needs owner review); `visual` (one headless frame per key scene on lavapipe against `tests/visual/`, artefact `visual`, 14 days; [Visual check](#visual-check)); `physics-bench` (`scripts/ci/physics-bench.sh`: `bench.vehicles30` natively and on wasm32, artefact `physics-bench`, 30 days; [Physics benchmark](../specs/physics-benchmark.md)); `perf` (`scripts/ci/perf.sh` against `perf-budgets.toml`, with the wasm build the `wasm` job uploads, waited for by `scripts/ci/wait-artifact.sh`; stores `perf-result`, 90 days) |
@@ -92,6 +92,8 @@ flowchart LR
 - **Main and the weekly run always run everything**, so a documentation change that did break
   something (a doc test, a generated file) is still caught there.
 - The `Docs` workflow (`docs build`) runs on every PR as before.
+
+The weekly Soak workflow also runs the five-minute empty-cell endurance check and ten release-only vehicle, terrain and Mission 2 regression binaries. The PR test shards cover the short empty-cell check and the full range-estimate drive.
 
 ## Runners: GitHub-hosted, RBPC and the Macs (FATE-145)
 

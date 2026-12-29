@@ -62,6 +62,7 @@ fn crash_breaks_the_hood_and_a_fender_and_the_frame_survives() {
     let (mut app, mut s) = build(PickupTestKind::Crash);
     let n = s.default_ticks();
     step(&mut app, &mut s, 0, n);
+    assert_crash_dents(&mut app);
     let frame = health(&app, PartKind::Frame)[0];
     let engine = health(&app, PartKind::Engine)[0];
     eprintln!(
@@ -124,13 +125,9 @@ fn crash_breaks_the_hood_and_a_fender_and_the_frame_survives() {
 /// FATE-122: the 80 km/h crash leaves its dents on the panels' skin, within
 /// 2 cm of the render surface (they were recorded at the contact point, up
 /// to about a metre off), and a panel that breaks off keeps its dents.
-#[test]
-fn crash_dents_sit_on_the_panel_skin_and_ride_on_debris() {
+fn assert_crash_dents(app: &mut App) {
     use fate_game::damage::{DentMap, project_to_surface};
     use fate_game::vehicle::PartSlot;
-    let (mut app, mut s) = build(PickupTestKind::Crash);
-    let n = s.default_ticks();
-    step(&mut app, &mut s, 0, n);
     let mut q = app
         .world
         .query::<(bevy_ecs::entity::Entity, &DentMap, &PartSlot)>();

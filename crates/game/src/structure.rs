@@ -22,16 +22,7 @@ use crate::physics::Physics;
 use crate::scavenge::Player;
 
 /// Every structure file, compiled in.
-pub static STRUCTURES: &[(&str, &str)] = &[
-    (
-        "data/structures/garage_bay.ron",
-        include_str!("../../../data/structures/garage_bay.ron"),
-    ),
-    (
-        "data/structures/parts_shelf.ron",
-        include_str!("../../../data/structures/parts_shelf.ron"),
-    ),
-];
+pub static STRUCTURES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/structures.rs"));
 
 /// A door: a node of the structure's glb that turns about its origin.
 #[derive(Clone, Debug, PartialEq, Deserialize)]

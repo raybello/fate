@@ -87,8 +87,7 @@ fn pos(app: &App) -> Vec3 {
         .pos
 }
 
-#[test]
-fn an_empty_cell_keeps_18_km_h_for_five_minutes() {
+fn empty_cell_speed(seconds: usize) {
     let mut app = scene();
     garage::set_charge(&mut app.world, 0, 0.002);
     // Drain the last of it and get rolling.
@@ -97,7 +96,7 @@ fn an_empty_cell_keeps_18_km_h_for_five_minutes() {
     }
     assert!(tel(&app).empty, "not empty yet: {:?}", tel(&app));
     let (mut slowest, mut fastest) = (f32::MAX, 0.0f32);
-    for t in 0..5 * 60 * 60 {
+    for t in 0..seconds * 60 {
         step(&mut app, throttle(1.0));
         let v = speed_kmh(&app);
         slowest = slowest.min(v);
@@ -106,12 +105,23 @@ fn an_empty_cell_keeps_18_km_h_for_five_minutes() {
         }
     }
     eprintln!(
-        "empty: {slowest:.1} to {fastest:.1} km/h over 5 min, at {:.0} m",
+        "empty: {slowest:.1} to {fastest:.1} km/h over {seconds} s, at {:.0} m",
         -pos(&app).z
     );
     assert!(slowest >= 18.0, "slowed to {slowest} km/h");
     // The governor: no faster than empty_top_kmh (22) and a little.
     assert!(fastest <= 23.0, "{fastest} km/h empty");
+}
+
+#[test]
+fn an_empty_cell_keeps_18_km_h() {
+    empty_cell_speed(65);
+}
+
+#[test]
+#[ignore = "five-minute endurance acceptance runs in the weekly soak"]
+fn an_empty_cell_keeps_18_km_h_for_five_minutes() {
+    empty_cell_speed(300);
 }
 
 #[test]
@@ -181,6 +191,7 @@ fn a_grid_point_charges_at_50_kw() {
 }
 
 #[test]
+#[cfg_attr(debug_assertions, ignore = "full drive runs in PR release acceptance")]
 fn the_range_estimate_is_within_15_percent() {
     let mut app = scene();
     // Two minutes of steady driving: the averaging window (the last minute)
