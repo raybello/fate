@@ -1,10 +1,27 @@
 #!/usr/bin/env bash
-# The perf check (FATE-20, FATE-131; one step of CI's linux-release job since
-# FATE-145): the benchmark runs and `fate-tools perf-check` against
-# perf-budgets.toml. Expects target/release/{fate-sim-run,fate-tools} built,
-# dist/web holding the wasm build, mkdocs and node on PATH, and GH_TOKEN for
-# main's baseline. Writes its JSON results to the workspace root.
+# The perf check (FATE-20, FATE-131; CI's perf job): the benchmark runs and
+# `fate-tools perf-check` against perf-budgets.toml. Expects
+# target/release/{fate-sim-run,fate-tools} built, dist/web holding the wasm
+# build, mkdocs and node on PATH, and GH_TOKEN for main's baseline. Writes
+# its JSON results to the workspace root.
+#
+# The benchmark examples run from target/release/examples when the release
+# tools job built them (FATE-159: CI's perf job downloads them, so it spends
+# its time measuring, not compiling); otherwise, as locally, cargo run builds
+# each one first. Either way it is the same build of the same package.
 set -euo pipefail
+
+# example <package> <name> [args...]: run a release example.
+example() {
+  local pkg=$1 name=$2
+  shift 2
+  if [ -x "target/release/examples/$name" ]; then
+    echo "+ target/release/examples/$name $*"
+    "target/release/examples/$name" "$@"
+  else
+    cargo run --release -p "$pkg" --example "$name" -- "$@"
+  fi
+}
 
 # Baseline from main's last successful run (optional).
 run=$(gh run list -R "$GITHUB_REPOSITORY" -w CI -b main -s success -L 1 --json databaseId -q '.[0].databaseId' || true)
@@ -35,26 +52,26 @@ mkdir -p mesh-out
 node --no-warnings crates/tools/scripts/run_wasi.mjs "$wasm" mesh-out -- --out /out/mesh-wasm.json
 
 # Terrain edit benchmark (collider work, dig spike, real-time job wait).
-cargo run --release -p fate-game --example dig_bench -- --out "$GITHUB_WORKSPACE/dig.json" --realtime
+example fate-game dig_bench --out "$GITHUB_WORKSPACE/dig.json" --realtime
 
 # Cargo overhead benchmark (10 crates against an empty bed): three runs,
 # checked on the median (FATE-131), a ratio one slow runner can move.
 for i in 1 2 3; do
-  cargo run --release -p fate-game --example cargo_bench -- --out "$GITHUB_WORKSPACE/cargo-$i.json"
+  example fate-game cargo_bench --out "$GITHUB_WORKSPACE/cargo-$i.json"
 done
 
 # Ability systems budget (30 players; FATE-51).
-cargo run --release -p fate-game --example ability_bench -- --out "$GITHUB_WORKSPACE/abilities.json"
+example fate-game ability_bench --out "$GITHUB_WORKSPACE/abilities.json"
 
 # Hollow drone budgets (24 drones, nav tile; FATE-50): three runs, median.
 for i in 1 2 3; do
-  cargo run --release -p fate-game --example hollow_bench -- --out "$GITHUB_WORKSPACE/hollow-$i.json"
+  example fate-game hollow_bench --out "$GITHUB_WORKSPACE/hollow-$i.json"
 done
 
 # Fleet step cost and bench.fleet30 (FATE-109): five runs of the full 1,800
 # ticks (the lanes touch from about tick 840; FATE-131), budget on the
 # median p99.
-cargo run --release -p fate-game --example fleet_cost -- --out "$GITHUB_WORKSPACE/fleet.json"
+example fate-game fleet_cost --out "$GITHUB_WORKSPACE/fleet.json"
 target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30.json
 for i in 2 3 4 5; do
   target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30-$i.json
@@ -62,15 +79,15 @@ done
 cat fleet30.json fleet30-*.json
 
 # Projectile benchmark (500 rounds in flight; FATE-49).
-cargo run --release -p fate-game --example projectile_bench -- --out "$GITHUB_WORKSPACE/projectiles.json"
+example fate-game projectile_bench --out "$GITHUB_WORKSPACE/projectiles.json"
 
 # Garage screen budgets (20 vehicles, 500 items; FATE-98).
-cargo run --release -p fate-client-web --example garage_open_bench -- --out "$GITHUB_WORKSPACE/garage.json"
+example fate-client-web garage_open_bench --out "$GITHUB_WORKSPACE/garage.json"
 # Water benchmark (mesh time per chunk, water chunks; FATE-137).
-cargo run --release -p fate-world --example water_bench -- --out "$GITHUB_WORKSPACE/water.json"
+example fate-world water_bench --out "$GITHUB_WORKSPACE/water.json"
 
 # World generation benchmark.
-cargo run --release -p fate-world --example worldgen_bench -- --out "$GITHUB_WORKSPACE/gen.json"
+example fate-world worldgen_bench --out "$GITHUB_WORKSPACE/gen.json"
 
 # The reference snippets are generated, not committed (FATE-134), then the
 # docs build is timed.

@@ -143,7 +143,8 @@ struct Args {
     #[arg(long)]
     no_water: bool,
     /// Frames to run before the screenshot (default 240), or before exiting
-    /// with a frame-time summary when no screenshot is asked for.
+    /// with a frame-time summary when no screenshot is asked for. With
+    /// `--water-gpu`, the timed frames each way (default 60).
     #[arg(long)]
     frames: Option<u32>,
     /// Window size in logical pixels, `WIDTHxHEIGHT`.
@@ -1144,7 +1145,7 @@ fn main() -> Result<()> {
             .split_once('x')
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .context("--size must be WIDTHxHEIGHT")?;
-        return water_capture::gpu(p, size);
+        return water_capture::gpu(p, size, args.frames.unwrap_or(60));
     }
     if let Some(dir) = &args.water_capture {
         return water_capture::run(dir);
