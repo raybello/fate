@@ -321,6 +321,40 @@ struct InstanceRaw {
     emissive: [f32; 4],
 }
 
+/// A tread's motion and look for [`Frame::draw_tread`] (FATE-135): a belt
+/// of grooves that runs around the tread mesh's loop. The loop itself (its
+/// axis, run length and end radius) comes from the mesh's bounds.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Tread {
+    /// How far the track has run forward, m: the grooves move by it.
+    pub scroll_m: f32,
+    /// Groove spacing along the belt, m (rounded so a whole number fit).
+    pub pitch_m: f32,
+    /// How much a groove darkens the surface, 0..1.
+    pub groove: f32,
+    /// How far the tread's texture gives way to plain worn-steel links,
+    /// 0..1, so baked tread lines do not fight the moving grooves.
+    pub flatten: f32,
+    /// The links' worn-steel grey (linear albedo).
+    pub plate: f32,
+    /// The loop's axis in the mesh's space: `Some(0)` x, `Some(2)` z, or
+    /// `None` for the longer of the two.
+    pub axis: Option<u8>,
+}
+
+/// Per-instance data for tread meshes (FATE-135): the lit instance, then
+/// (scroll, pitch, groove, flatten), (axis, half run, end radius, link
+/// grey) and
+/// the loop's centre in the mesh's space. Only tread draws carry it.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct TreadInstanceRaw {
+    base: InstanceRaw,
+    tread: [f32; 4],
+    shape: [f32; 4],
+    centre: [f32; 4],
+}
+
 /// Per-instance data for terrain chunks: model matrix and debug tint.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -348,6 +382,8 @@ pub struct Frame {
     camera: Camera,
     /// (mesh, texture slot, instance).
     draws: Vec<(MeshId, u32, InstanceRaw)>,
+    /// Tread meshes (FATE-135): (mesh, texture slot, instance, tread).
+    treads: Vec<(MeshId, u32, InstanceRaw, Tread)>,
     terrain: Vec<(MeshId, TerrainInstanceRaw)>,
     /// Water surfaces (FATE-137), placed like terrain chunks.
     water: Vec<(MeshId, TerrainInstanceRaw)>,
@@ -369,6 +405,7 @@ impl Frame {
         Self {
             camera,
             draws: Vec::new(),
+            treads: Vec::new(),
             terrain: Vec::new(),
             water: Vec::new(),
             groups: Vec::new(),
@@ -406,6 +443,20 @@ impl Frame {
     pub fn draw(&mut self, mesh: MeshId, material: MaterialId, transform: Mat4) {
         let (tex, i) = self.instance(material, transform);
         self.draws.push((mesh, tex, i));
+    }
+
+    /// Draws a tread mesh (FATE-135) with `material` at `transform`: lit as
+    /// [`Self::draw`], with a belt of grooves moving around its loop by
+    /// `tread`. It casts its shadow like any other mesh.
+    pub fn draw_tread(
+        &mut self,
+        mesh: MeshId,
+        material: MaterialId,
+        transform: Mat4,
+        tread: Tread,
+    ) {
+        let (tex, i) = self.instance(material, transform);
+        self.treads.push((mesh, tex, i, tread));
     }
 
     /// Draws `mesh` once per transform. Draws of the same mesh and texture

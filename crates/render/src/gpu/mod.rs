@@ -165,6 +165,9 @@ struct GpuMesh {
     kind: MeshKind,
     centre: Vec3,
     radius: f32,
+    /// Object-space bounds (lit meshes; a tread's loop comes from them).
+    min: Vec3,
+    max: Vec3,
 }
 
 /// A grow-only GPU buffer for per-frame data.
@@ -326,6 +329,8 @@ pub struct Renderer {
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
     post_effects: Vec<wgpu::RenderPipeline>,
     instances: Stream,
+    /// Tread instances (FATE-135), apart from the lit stream.
+    tread_instances: Stream,
     terrain_instances: Stream,
     water_instances: Stream,
     rects: Stream,
@@ -651,6 +656,7 @@ impl Renderer {
         let vfx_uniforms = Stream::new(&device, "vfx uniforms", wgpu::BufferUsages::UNIFORM);
         let mut r = Self {
             instances: Stream::new(&device, "instances", vertex),
+            tread_instances: Stream::new(&device, "tread instances", vertex),
             terrain_instances: Stream::new(&device, "terrain instances", vertex),
             water_instances: Stream::new(&device, "water instances", vertex),
             rects: Stream::new(&device, "overlay", vertex),
@@ -1230,6 +1236,10 @@ impl Renderer {
             .collect();
         let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &m.indices);
         let (centre, radius) = crate::culling::bounding_sphere(&m.positions);
+        let (min, max) = m.positions.iter().fold(
+            (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+            |(lo, hi), p| (lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))),
+        );
         self.insert_mesh(GpuMesh {
             vertices,
             indices,
@@ -1237,6 +1247,8 @@ impl Renderer {
             kind: MeshKind::Lit { double_sided },
             centre,
             radius,
+            min,
+            max,
         })
     }
 
@@ -1275,6 +1287,8 @@ impl Renderer {
             kind: MeshKind::Terrain,
             centre,
             radius,
+            min: Vec3::ZERO,
+            max: Vec3::ZERO,
         })
     }
 
@@ -1299,6 +1313,8 @@ impl Renderer {
             centre,
             // The waves lift the surface a little above its mesh.
             radius: radius + 1.0,
+            min: Vec3::ZERO,
+            max: Vec3::ZERO,
         })
     }
 

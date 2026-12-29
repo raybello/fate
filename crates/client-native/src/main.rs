@@ -57,6 +57,7 @@ mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
 mod terrain_capture;
+mod tread_capture;
 mod vfx_capture;
 mod visual_smoke;
 mod water_capture;
@@ -194,6 +195,11 @@ struct Args {
     /// (FATE-133).
     #[arg(long, value_name = "DIR")]
     terrain_capture: Option<PathBuf>,
+    /// Capture the excavator's treads running as it drives and turns on the
+    /// spot (GIFs and a still) headless into this folder, then exit
+    /// (FATE-135).
+    #[arg(long, value_name = "DIR")]
+    tread_capture: Option<PathBuf>,
     /// Play Mission 2 headless and capture its docs media (GIF and stills)
     /// into this folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
@@ -1102,6 +1108,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.terrain_capture {
         return terrain_capture::run(dir);
+    }
+    if let Some(dir) = &args.tread_capture {
+        return tread_capture::run(dir);
     }
     if let Some(dir) = &args.perf_capture {
         return perf_capture::run(dir, args.perf_scenes.as_deref(), &args.preset);

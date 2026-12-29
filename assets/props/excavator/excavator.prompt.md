@@ -47,3 +47,15 @@ axes and scaled so their pivots are 5.2 m and 2.7 m apart, and the bucket so its
 from its pivot. Each part has its pivot at its node origin, an `ANCHOR_*` empty at each joint and one
 `COL_*` box. The pivots, axes and limits are in `docs/design/excavator.md`. The glb is posed at rest
 (boom at 20°, stroke open).
+
+## Scripted repair (FATE-135)
+
+The split tracks were slivers, not belts. `tools/blender/repair_treads.py` rebuilt `track_l` and `track_r` as closed stadium belts fitted to their bounds:
+
+- 6 cm thick and 0.89 m wide;
+- UVs along the loop;
+- a generated worn-steel texture.
+
+It also deleted the slivers left in the undercarriage mesh (949 of 2,311 triangles). No new generation was involved:
+
+    Blender -b --factory-startup --python tools/blender/repair_treads.py -- excavator.glb excavator.glb track_l track_r

@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use super::{DEPTH, LDR, SHADOW, TerrainVertex, Vertex, WaterVertex};
 use crate::particles::ParticleRaw;
-use crate::{InstanceRaw, RectRaw, TerrainInstanceRaw};
+use crate::{InstanceRaw, RectRaw, TerrainInstanceRaw, TreadInstanceRaw};
 
 pub(super) const COMMON: &str = include_str!("../shaders/common.wgsl");
 pub(super) const FULLSCREEN: &str = include_str!("../shaders/fullscreen.wgsl");
@@ -170,6 +170,9 @@ pub(super) struct Pipelines {
     pub formats: Formats,
     pub lit: wgpu::RenderPipeline,
     pub lit_double: wgpu::RenderPipeline,
+    /// Tread meshes (FATE-135): the lit shader's tread entry points, with
+    /// the wider tread instance.
+    pub lit_tread: wgpu::RenderPipeline,
     pub terrain: wgpu::RenderPipeline,
     pub sky: wgpu::RenderPipeline,
     /// Water surfaces, alpha blended after the sky (FATE-137).
@@ -192,6 +195,11 @@ const VERTEX_ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
 const INSTANCE_ATTRS: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
     8 => Float32x4, 9 => Float32x4, 10 => Float32x4
+];
+const TREAD_INSTANCE_ATTRS: [wgpu::VertexAttribute; 10] = wgpu::vertex_attr_array![
+    4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4,
+    8 => Float32x4, 9 => Float32x4, 10 => Float32x4,
+    11 => Float32x4, 12 => Float32x4, 13 => Float32x4
 ];
 const TERRAIN_ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
     0 => Float32x3, 1 => Float32x3, 2 => Unorm8x4
@@ -338,6 +346,14 @@ impl Pipelines {
             vb(std::mem::size_of::<Vertex>(), vert, &VERTEX_ATTRS),
             vb(std::mem::size_of::<InstanceRaw>(), inst, &INSTANCE_ATTRS),
         ];
+        let tread_buffers = [
+            vb(std::mem::size_of::<Vertex>(), vert, &VERTEX_ATTRS),
+            vb(
+                std::mem::size_of::<TreadInstanceRaw>(),
+                inst,
+                &TREAD_INSTANCE_ATTRS,
+            ),
+        ];
         let terrain_buffers = [
             vb(std::mem::size_of::<TerrainVertex>(), vert, &TERRAIN_ATTRS),
             vb(
@@ -403,6 +419,14 @@ impl Pipelines {
                 None,
                 opaque,
             ),
+        );
+        let lit_tread = build(
+            device,
+            Desc {
+                vs: "vs_tread",
+                fs: Some("fs_tread"),
+                ..scene("lit tread", &lit_l, &lit_m, &tread_buffers, None, opaque)
+            },
         );
         let terrain = build(
             device,
@@ -537,6 +561,7 @@ impl Pipelines {
             formats,
             lit,
             lit_double,
+            lit_tread,
             terrain,
             sky,
             water,

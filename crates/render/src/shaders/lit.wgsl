@@ -53,6 +53,10 @@ struct VsOut {
 
 @vertex
 fn vs_main(v: Vertex, i: Instance) -> VsOut {
+    return lit_vs(v, i);
+}
+
+fn lit_vs(v: Vertex, i: Instance) -> VsOut {
     let model = mat4x4<f32>(i.m0, i.m1, i.m2, i.m3);
     var world = model * vec4<f32>(v.pos, 1.0);
     // Rigid transforms only, so the upper 3x3 is fine for normals.
@@ -107,8 +111,11 @@ fn vs_main(v: Vertex, i: Instance) -> VsOut {
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let tex = textureSample(base_tex, base_samp, in.uv);
-    var albedo = in.albedo.rgb * tex.rgb;
+    return lit_fs(in, front, textureSample(base_tex, base_samp, in.uv).rgb);
+}
+
+fn lit_fs(in: VsOut, front: bool, tex: vec3<f32>) -> vec4<f32> {
+    var albedo = in.albedo.rgb * tex;
     let cell = in.params.z;
     if cell > 0.0 {
         let c = floor(in.world.x / cell) + floor(in.world.z / cell);
@@ -126,4 +133,103 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     s = apply_decals(in.world, n, s);
     let color = shade(s, n, in.world, in.emissive);
     return vec4<f32>(color, 1.0);
+}
+
+// Treads (FATE-135): a belt of grooves running around a tread mesh's loop.
+// The loop is a stadium in the plane of the mesh's long axis and +Y: two
+// straight runs of half-length L joined by half circles of radius r about
+// `centre`. A point's place along it, s, runs forward along the bottom run,
+// up the front arc, back along the top and down the rear arc; the grooves
+// sit where fract((s + scroll) / pitch) is small, so as `scroll` grows (the
+// track runs forward, toward −axis) they move to lower s: rearward along
+// the bottom, which stays still against the ground, and forward along the
+// top.
+
+struct TreadInstance {
+    @location(4) m0: vec4<f32>,
+    @location(5) m1: vec4<f32>,
+    @location(6) m2: vec4<f32>,
+    @location(7) m3: vec4<f32>,
+    @location(8) albedo: vec4<f32>,
+    @location(9) params: vec4<f32>,
+    @location(10) emissive: vec4<f32>,
+    // scroll (m), pitch (m), groove depth, flatten.
+    @location(11) tread: vec4<f32>,
+    // axis (0 = x, 2 = z), half run L, end radius r, the links' grey.
+    @location(12) shape: vec4<f32>,
+    // The loop's centre in the mesh's space.
+    @location(13) centre: vec4<f32>,
+};
+
+struct TreadOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) albedo: vec4<f32>,
+    @location(3) params: vec4<f32>,
+    @location(4) uv: vec2<f32>,
+    @location(5) emissive: vec3<f32>,
+    @location(6) fade: f32,
+    // (along the axis, up) from the loop's centre, mesh space.
+    @location(7) loop_pos: vec2<f32>,
+    @location(8) tread: vec4<f32>,
+    @location(9) shape: vec4<f32>,
+};
+
+@vertex
+fn vs_tread(v: Vertex, t: TreadInstance) -> TreadOut {
+    let o = lit_vs(v, Instance(t.m0, t.m1, t.m2, t.m3, t.albedo, t.params, t.emissive));
+    let q = v.pos - t.centre.xyz;
+    let along = select(q.z, q.x, t.shape.x < 1.0);
+    return TreadOut(
+        o.clip, o.world, o.normal, o.albedo, o.params, o.uv, o.emissive, o.fade,
+        vec2<f32>(along, q.y), t.tread, t.shape,
+    );
+}
+
+/// The place along the loop of a point `p` (along, up) from its centre.
+fn tread_s(p: vec2<f32>, half_run: f32, r: f32) -> f32 {
+    let a = p.x;
+    let y = p.y;
+    if abs(a) <= half_run {
+        // The bottom run goes forward (−axis) first, then the top comes back.
+        if y < 0.0 {
+            return half_run - a;
+        }
+        return 3.0 * half_run + PI * r + a;
+    }
+    if a < -half_run {
+        // The front arc, from the bottom (−π/2) up to the top (+π/2).
+        let th = atan2(y, -half_run - a);
+        return 2.0 * half_run + r * (th + 0.5 * PI);
+    }
+    // The rear arc, from the top down to the bottom.
+    let th = atan2(-y, a - half_run);
+    return 4.0 * half_run + PI * r + r * (th + 0.5 * PI);
+}
+
+@fragment
+fn fs_tread(in: TreadOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let half_run = in.shape.y;
+    let r = in.shape.z;
+    let perimeter = 4.0 * half_run + 2.0 * PI * r;
+    // A whole number of grooves around the loop, so the belt has no seam.
+    let pitch = perimeter / max(round(perimeter / max(in.tread.y, 1e-3)), 1.0);
+    let s = tread_s(in.loop_pos, half_run, r);
+    let phase = fract((s + in.tread.x) / pitch);
+    // A groove across 30 % of each pitch, its edges softened by a pixel's
+    // worth of s, and faded out where a pitch is under two pixels.
+    let px = max(fwidth(s) / pitch, 1e-4);
+    let groove = smoothstep(0.0, px + 0.04, phase) * (1.0 - smoothstep(0.3 - px - 0.04, 0.3, phase));
+    let visible = clamp(1.0 / (2.0 * px) - 0.5, 0.0, 1.0);
+    // The texture's own detail smoothed away towards the links' worn
+    // steel (`flatten`), so its baked lines do not fight the moving
+    // grooves, which then darken the links.
+    // A tread mesh whose `u` runs along the loop over its perimeter
+    // (tools/blender/repair_treads.py) slides its texture with the belt.
+    let sharp = textureSample(base_tex, base_samp, in.uv + vec2<f32>(in.tread.x / perimeter, 0.0)).rgb;
+    let steel = vec3<f32>(in.shape.w) / max(in.albedo.rgb, vec3<f32>(1e-3));
+    let tex = mix(sharp, steel, in.tread.w) * (1.0 - in.tread.z * groove * visible);
+    let lit = VsOut(in.clip, in.world, in.normal, in.albedo, in.params, in.uv, in.emissive, in.fade);
+    return lit_fs(lit, front, tex);
 }

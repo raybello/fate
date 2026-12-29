@@ -11,6 +11,11 @@
 //! excavator's right. The autopilot lowers the boom and slews the arm into
 //! it. The hydraulic stall stops the arm at the pickup instead of pushing:
 //! [`ExcavatorProbe::peak_pickup_mps`] is the pickup's peak speed.
+//!
+//! **`test.excavator.drive`** (FATE-135): the excavator drives forward,
+//! turns on the spot one way and then the other, and backs up, so the
+//! treads' belts can be seen running with the track speeds
+//! ([`EXCAVATOR_DRIVE`]).
 
 use std::sync::{Arc, Mutex};
 
@@ -47,6 +52,33 @@ pub enum ExcavatorTestKind {
     Dig,
     /// Slew the arm into the parked pickup.
     Swing,
+    /// Drive, turn on the spot both ways and back up (FATE-135).
+    Drive,
+}
+
+/// `test.excavator.drive`'s schedule (FATE-135): from each tick on,
+/// (throttle, steer).
+pub const EXCAVATOR_DRIVE: [(u32, f32, f32); 5] = [
+    (60, 1.0, 0.0),
+    (240, 0.0, 1.0),
+    (420, 0.0, -1.0),
+    (600, -1.0, 0.0),
+    (720, 0.0, 0.0),
+];
+
+/// The schedule's input at `tick`.
+fn drive_input(tick: u32) -> InputFrame {
+    let (_, throttle, steer) = EXCAVATOR_DRIVE
+        .iter()
+        .rev()
+        .find(|(from, ..)| tick >= *from)
+        .copied()
+        .unwrap_or((0, 0.0, 0.0));
+    InputFrame {
+        throttle: InputFrame::axis(throttle),
+        steer: InputFrame::axis(steer),
+        ..Default::default()
+    }
 }
 
 /// What a run recorded.
@@ -74,6 +106,7 @@ enum Phase {
     Raise,
     Advance(Vec3),
     Slew,
+    Drive,
     Idle,
 }
 
@@ -155,6 +188,7 @@ fn pilot(world: &mut World) {
         Phase::Possess if ours => match ap.kind {
             ExcavatorTestKind::Dig => (Phase::Lower, press(0)),
             ExcavatorTestKind::Swing => (Phase::Slew, press(0)),
+            ExcavatorTestKind::Drive => (Phase::Drive, press(0)),
         },
         Phase::Possess => (
             Phase::Possess,
@@ -193,6 +227,7 @@ fn pilot(world: &mut World) {
         // Swing: lower the boom to the pickup's height, then slew into it.
         Phase::Slew if x.boom > SLEW_BOOM => (Phase::Slew, press(BUTTON_VERB_B)),
         Phase::Slew => (Phase::Slew, press(BUTTON_VERB_D)),
+        Phase::Drive => (Phase::Drive, drive_input(tick)),
         Phase::Idle => (Phase::Idle, press(0)),
     };
     ap.phase = phase;
@@ -224,6 +259,7 @@ impl Scenario for ExcavatorTest {
         match self.kind {
             ExcavatorTestKind::Dig => "test.excavator",
             ExcavatorTestKind::Swing => "test.excavator.swing",
+            ExcavatorTestKind::Drive => "test.excavator.drive",
         }
     }
     fn view(&self) -> super::SceneView {
@@ -241,12 +277,16 @@ impl Scenario for ExcavatorTest {
             ExcavatorTestKind::Swing => {
                 "the excavator slews its arm into a parked pickup; the hydraulic stall stops it (FATE-52)"
             }
+            ExcavatorTestKind::Drive => {
+                "the excavator drives, turns on the spot both ways and backs up: running treads (FATE-135)"
+            }
         }
     }
     fn default_ticks(&self) -> u32 {
         match self.kind {
             ExcavatorTestKind::Dig => 10_800,
             ExcavatorTestKind::Swing => 900,
+            ExcavatorTestKind::Drive => 780,
         }
     }
     fn build(&mut self, app: &mut App, seed: u64) {
@@ -267,7 +307,7 @@ impl Scenario for ExcavatorTest {
         vehicle::install(app);
         let def = crate::content::vehicle(PICKUP).expect("embedded vehicle");
         let at = match self.kind {
-            ExcavatorTestKind::Dig => {
+            ExcavatorTestKind::Dig | ExcavatorTestKind::Drive => {
                 Isometry::from_pos(Vec3::new(-7.0, EXCAVATOR_GROUND + 0.02, 5.0))
             }
             ExcavatorTestKind::Swing => Isometry {
@@ -327,5 +367,6 @@ pub(super) fn scenarios() -> Vec<super::Factory> {
     vec![
         || Box::new(ExcavatorTest::new(ExcavatorTestKind::Dig)),
         || Box::new(ExcavatorTest::new(ExcavatorTestKind::Swing)),
+        || Box::new(ExcavatorTest::new(ExcavatorTestKind::Drive)),
     ]
 }
