@@ -70,6 +70,9 @@ pub struct Snapshot {
     pub hits: Vec<NetHit>,
     /// Vehicles wrecked since the last snapshot.
     pub wrecked: Vec<NetId>,
+    /// The whole world (`fate_game::rewind::capture_world`) when a player has
+    /// joined since the match started.
+    pub world: Option<Arc<Vec<u8>>>,
 }
 
 /// A round that hit a vehicle part.

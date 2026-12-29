@@ -12,6 +12,10 @@ pub const ACTIVITIES: &[(&str, &str)] = &[
         include_str!("../../../data/activities/net_duel.ron"),
     ),
     (
+        "data/activities/net_open.ron",
+        include_str!("../../../data/activities/net_open.ron"),
+    ),
+    (
         "data/activities/net_trio.ron",
         include_str!("../../../data/activities/net_trio.ron"),
     ),
@@ -69,6 +73,11 @@ pub struct ActivityDef {
     pub score: ScoreDef,
     /// Aim-snap logging.
     pub aim_snap: AimSnapDef,
+    /// New players may join after the match has started (FATE-57): they get
+    /// the world as it is and play from there. Off, only reconnects come in
+    /// once it runs.
+    #[serde(default)]
+    pub late_join: bool,
 }
 
 impl ActivityDef {
@@ -119,6 +128,7 @@ impl ActivityDef {
                 deg_per_s: 720.0,
                 window_ticks: 12,
             },
+            late_join: false,
         }
     }
 }

@@ -61,6 +61,10 @@ pub struct ActivityServer {
     hits: MessageCursor<fate_game::weapons::HitEvent>,
     pending_hits: Vec<(Entity, Entity, usize, f32)>,
     pending_wrecks: Vec<Entity>,
+    late_join: bool,
+    /// A player came in after the match started: the next snapshot carries
+    /// the world for them (FATE-57).
+    world_wanted: bool,
     events: Vec<LinkEvent>,
     recorder: Recorder,
     hashes: Vec<HashLine>,
@@ -115,6 +119,8 @@ impl ActivityServer {
             hits: MessageCursor::default(),
             pending_hits: Vec::new(),
             pending_wrecks: Vec::new(),
+            late_join: def.late_join,
+            world_wanted: false,
             events: Vec::new(),
             recorder,
             hashes: Vec::new(),
@@ -246,6 +252,8 @@ impl ActivityServer {
                 replicas: replicas(world),
                 hits,
                 wrecked,
+                world: std::mem::take(&mut self.world_wanted)
+                    .then(|| Arc::new(fate_game::rewind::capture_world(world))),
             }));
         }
         if done.is_multiple_of(HASH_EVERY) {
@@ -266,9 +274,15 @@ impl ActivityServer {
         for e in std::mem::take(&mut self.events) {
             match e {
                 LinkEvent::Join { conn, token } => {
-                    let open = self.phase().open();
+                    let phase = self.phase();
+                    let open = phase.open() || (self.late_join && phase.playing());
                     match self.sessions.join(conn, token, t, open) {
                         Ok((joined, replaced)) => {
+                            // In after the start (late, or back within the
+                            // grace window): they need the world as it is.
+                            if phase.playing() {
+                                self.world_wanted = true;
+                            }
                             self.queues[joined.slot].clear();
                             self.aims.reset(joined.slot);
                             self.lag.reset(joined.slot);

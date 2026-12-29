@@ -16,6 +16,8 @@
         wreck: 1.0,
         to_win: None,
     ),
+    // Players may join after the match starts (FATE-57).
+    late_join: true,
     aim_snap: (
         deg_per_s: 720.0,
         window_ticks: 12,

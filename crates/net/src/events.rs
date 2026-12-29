@@ -157,6 +157,18 @@ pub enum Event {
         /// The first tick they no longer do, once known.
         playing_until: Option<u32>,
     },
+    /// S2C: one piece of the world as it is, for a player who joined after
+    /// the match started (FATE-57). The pieces, in order, make one capture.
+    WorldState {
+        /// The tick it was taken at.
+        tick: u32,
+        /// Which piece.
+        part: u16,
+        /// How many.
+        parts: u16,
+        /// The piece's bytes.
+        bytes: Vec<u8>,
+    },
 }
 
 fn bincode_cfg() -> impl bincode::config::Config {

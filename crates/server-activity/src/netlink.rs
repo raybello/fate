@@ -38,7 +38,12 @@ struct Conn {
     /// Accepted, waiting for a snapshot to name its vehicle.
     pending: Option<crate::session::Joined>,
     phase_sent: Option<(u32, Option<u32>)>,
+    /// Joined after the match started, and still waiting for the world.
+    needs_world: bool,
 }
+
+/// The largest piece of a world capture in one reliable event.
+const WORLD_PIECE: usize = 48 * 1024;
 
 /// The server's end of the network.
 pub struct NetLink {
@@ -175,6 +180,7 @@ impl Link for NetLink {
                             slot: None,
                             pending: None,
                             phase_sent: None,
+                            needs_world: false,
                         },
                     );
                 }
@@ -271,6 +277,37 @@ impl Link for NetLink {
         for (id, j) in pending {
             if let Some(r) = snap.replicas.iter().find(|r| driver(r) == Some(j.slot)) {
                 self.accept(id, j, NetId(r.id.0));
+                if snap.phase.playing()
+                    && let Some(c) = self.conns.get_mut(&id)
+                {
+                    c.needs_world = true;
+                }
+            }
+        }
+        // The world for those who joined after the start (FATE-57), in pieces.
+        if let Some(w) = &snap.world {
+            let pieces: Vec<&[u8]> = w.chunks(WORLD_PIECE).collect();
+            let late: Vec<u64> = self
+                .conns
+                .iter()
+                .filter(|(_, c)| c.needs_world)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in late {
+                for (i, p) in pieces.iter().enumerate() {
+                    self.server.send_reliable(
+                        id,
+                        &Event::WorldState {
+                            tick: snap.tick,
+                            part: i as u16,
+                            parts: pieces.len() as u16,
+                            bytes: p.to_vec(),
+                        },
+                    );
+                }
+                if let Some(c) = self.conns.get_mut(&id) {
+                    c.needs_world = false;
+                }
             }
         }
         // Damage (FATE-57): what changed on any vehicle's parts since the
