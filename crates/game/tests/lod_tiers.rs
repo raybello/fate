@@ -4,7 +4,7 @@
 //! hysteresis holds; a tier 2 chassis behaves; the player's host body is the
 //! reference when it possesses a machine.
 //!
-//! Release-only: `cargo test --release -p fate-game --test lod_tiers`.
+//! Release-only but for the several-player case: `cargo test --release -p fate-game --test lod_tiers`.
 
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::RunSystemOnce;
@@ -353,6 +353,33 @@ fn a_tier_2_chassis_holds_on_its_handbrake_and_coasts_like_the_full_vehicle() {
         chassis <= full + 0.01,
         "tier 2 slid {chassis} m, full {full} m"
     );
+}
+
+/// Runs in debug too, so every PR checks it: only 61 ticks.
+#[test]
+fn the_nearest_of_several_players_sets_the_tier() {
+    let (mut app, first, parked) = scene(true, Isometry::from_pos(Vec3::new(0.0, 0.02, 0.0)));
+    let lib = fate_game::content::library().expect("parts");
+    let def = fate_game::content::vehicle(PICKUP).expect("pickup");
+    let at = Isometry::from_pos(Vec3::new(40.0, 0.02, 0.0));
+    let second = vehicle::spawn_vehicle(&mut app, &def, &lib, at).expect("assemble");
+    app.world.entity_mut(second).insert(DriverInput(1));
+    // Past the dwell, so a vehicle may move down at once.
+    app.step_ticks(61);
+
+    move_to(&mut app, first, 700.0);
+    lod::decide_tiers(&mut app.world);
+    assert_eq!(tier(&app, parked), 1, "the second player is 40 m away");
+    assert_eq!((tier(&app, first), tier(&app, second)), (0, 0));
+
+    move_to(&mut app, second, 720.0);
+    lod::decide_tiers(&mut app.world);
+    assert_eq!(tier(&app, parked), 3, "both players are 700 m away");
+    assert_eq!((tier(&app, first), tier(&app, second)), (0, 0));
+
+    move_to(&mut app, second, 300.0);
+    lod::decide_tiers(&mut app.world);
+    assert_eq!(tier(&app, parked), 2, "the second player is 300 m away");
 }
 
 #[test]

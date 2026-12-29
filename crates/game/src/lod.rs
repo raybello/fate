@@ -1,6 +1,6 @@
-//! LOD tiers in single player (spec Phase 1 §20).
+//! LOD tiers (spec Phase 1 §20), by distance to the nearest player.
 //!
-//! - **Tier 0**: the vehicle the player is in. Full simulation.
+//! - **Tier 0**: a vehicle a player is in. Full simulation.
 //! - **Tier 1**: other vehicles within `near_m` (150 m). Full simulation:
 //!   every part body, joint, tyre and the drivetrain, exactly as tier 0.
 //! - **Tier 2**: out to `chassis_m` (600 m). One chassis body on ray wheels:
@@ -44,7 +44,7 @@ pub const LOD: (&str, &str) = ("data/lod.ron", include_str!("../../../data/lod.r
 pub struct LodRules {
     /// Format version (1).
     pub version: u32,
-    /// Tier 1 within this of the player, m.
+    /// Tier 1 within this of the nearest player, m.
     pub near_m: f32,
     /// Tier 2 within this, tier 3 beyond, m.
     pub chassis_m: f32,
@@ -85,7 +85,7 @@ impl LodRules {
         R.get_or_init(|| Self::parse(LOD.1).expect("data/lod.ron"))
     }
 
-    /// The tier a vehicle at tier `now`, `d` metres from the player, moves
+    /// The tier a vehicle at tier `now`, `d` metres from the nearest player, moves
     /// to: one boundary at a time, with the hysteresis, until it settles
     /// (a teleport can cross both).
     pub fn next_tier(&self, now: u8, d: f32) -> u8 {
@@ -156,7 +156,7 @@ pub struct LodState {
     pub by_vehicle: BTreeMap<Entity, (u8, u32, LodRest)>,
 }
 
-/// Where the player is.
+/// Where a player is.
 struct PlayerAt {
     /// What it inhabits: a vehicle, or a machine.
     host: Entity,
@@ -166,34 +166,40 @@ struct PlayerAt {
     home: Option<(Entity, Vec3)>,
 }
 
-/// Where the player is: its host's body position, and the vehicle it calls
-/// home with that vehicle's frame position.
-fn player(world: &World) -> Option<PlayerAt> {
-    let vs = world.get_resource::<Vehicles>()?;
+/// Where the players are. With possession, the one player: its host's body
+/// position, and the vehicle it calls home with that vehicle's frame
+/// position. Without it, everyone driving a vehicle, in [`Vehicles`] order.
+fn players(world: &World) -> Vec<PlayerAt> {
+    let Some(vs) = world.get_resource::<Vehicles>() else {
+        return Vec::new();
+    };
     let p = &world.resource::<Physics>().world;
     let frame_of = |e: Entity| vs.0.iter().find(|v| v.entity == e).map(|v| v.assembly.root);
     if let Some(pos) = world.get_resource::<crate::possess::Possession>() {
         let host_body = world
             .get::<crate::possess::Possessable>(pos.host)
             .map(|m| m.body)
-            .or_else(|| frame_of(pos.host))?;
-        let home = frame_of(pos.home).map(|b| (pos.home, p.body_state(b).pos));
-        return Some(PlayerAt {
-            host: pos.host,
-            at: p.body_state(host_body).pos,
-            home,
-        });
+            .or_else(|| frame_of(pos.host));
+        return host_body
+            .map(|b| PlayerAt {
+                host: pos.host,
+                at: p.body_state(b).pos,
+                home: frame_of(pos.home).map(|b| (pos.home, p.body_state(b).pos)),
+            })
+            .into_iter()
+            .collect();
     }
-    // No possession: the vehicle a player drives.
-    let v =
-        vs.0.iter()
-            .find(|v| world.get::<vehicle::DriverInput>(v.entity).is_some())?;
-    let at = p.body_state(v.assembly.root).pos;
-    Some(PlayerAt {
-        host: v.entity,
-        at,
-        home: Some((v.entity, at)),
-    })
+    vs.0.iter()
+        .filter(|v| world.get::<vehicle::DriverInput>(v.entity).is_some())
+        .map(|v| {
+            let at = p.body_state(v.assembly.root).pos;
+            PlayerAt {
+                host: v.entity,
+                at,
+                home: Some((v.entity, at)),
+            }
+        })
+        .collect()
 }
 
 /// The highest tier a vehicle may take whatever its distance: 1 while it
@@ -237,9 +243,10 @@ fn ground_below(world: &RapierWorld, at: Vec3, probe: f32) -> bool {
 /// Decides every vehicle's tier for this tick and switches those that
 /// change, before the vehicle systems run.
 pub fn decide_tiers(world: &mut World) {
-    let Some(PlayerAt { host, at, home }) = player(world) else {
+    let players = players(world);
+    if players.is_empty() {
         return;
-    };
+    }
     let rules = world.resource::<LodRules>().clone();
     let tick = world.resource::<Tick>().0;
     let n = world.resource::<Vehicles>().0.len();
@@ -264,14 +271,19 @@ pub fn decide_tiers(world: &mut World) {
             continue;
         }
         let frame = p.body_state(root).pos;
-        let mut want = if entity == host {
+        let mut want = if players.iter().any(|q| q.host == entity) {
             0
         } else {
-            let mut t = rules.next_tier(now, frame.distance(at)).min(cap);
-            if let Some((h, hp)) = home
-                && h == entity
-                && hp.distance(at) < rules.home_keep_m
-            {
+            let nearest = players
+                .iter()
+                .map(|q| frame.distance(q.at))
+                .fold(f32::INFINITY, f32::min);
+            let mut t = rules.next_tier(now, nearest).min(cap);
+            let kept_home = players.iter().any(|q| {
+                q.home
+                    .is_some_and(|(h, hp)| h == entity && hp.distance(q.at) < rules.home_keep_m)
+            });
+            if kept_home {
                 t = t.min(1);
             }
             t
