@@ -100,6 +100,8 @@ impl UrlOptions {
                 "flash" => o.flash = v != "0",
                 "play" => o.play = v != "0",
                 "hud" if !v.is_empty() => o.hud = v.to_ascii_lowercase(),
+                // `menu=none`: no menu (a playtest build skipping its title).
+                "menu" if v.eq_ignore_ascii_case("none") => o.menu = None,
                 "menu" if !v.is_empty() => o.menu = Some(v.to_ascii_lowercase()),
                 "playtest" => o.playtest = v != "0",
                 "saves" => o.saves_off = v.eq_ignore_ascii_case("off"),
@@ -192,6 +194,17 @@ mod tests {
             fate_game::scenarios::registry()
                 .iter()
                 .any(|(id, _, _)| *id == t.scene)
+        );
+        // FATE-53: a mission switch reloads into the next scene, past the
+        // title.
+        let m = UrlOptions::parse("?playtest=1&scene=m2.running_water&menu=none");
+        assert_eq!(m.scene, "m2.running_water");
+        assert_eq!(m.menu, None);
+        assert!(m.play);
+        let rows = Playtest::builtin().mission_rows();
+        assert_eq!(
+            rows.iter().map(|(_, s)| s.as_str()).collect::<Vec<_>>(),
+            ["m1.first_host", "m2.running_water"]
         );
         let s = UrlOptions::parse("?playtest=1&scene=smoke.drop");
         assert_eq!(s.scene, "smoke.drop");
