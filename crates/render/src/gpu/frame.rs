@@ -204,6 +204,31 @@ impl Renderer {
             self.queue
                 .write_buffer(&self.dent_buf, 0, bytemuck::cast_slice(&d));
         }
+        // Ensure dense dent meshes exist for any dented part drawn near.
+        for (gid, root, parts, tags, _) in &f.groups {
+            let Some(g) = self.groups.get(gid.0 as usize) else {
+                continue;
+            };
+            if lod::use_merged(
+                cam.eye,
+                root.w_axis.truncate(),
+                eff.lod_distance,
+                parts.len(),
+                g.parts.len(),
+            ) {
+                continue;
+            }
+            let need: Vec<usize> = tags
+                .iter()
+                .enumerate()
+                .filter_map(|(k, &tag)| {
+                    (tag > 0.0 && g.dense.get(k).copied().flatten().is_none()).then_some(k)
+                })
+                .collect();
+            for k in need {
+                self.ensure_part_dent_mesh(*gid, k);
+            }
+        }
         // Expand part groups into draws (per part when near, merged when far).
         let mut draws: Vec<(MeshId, u32, bool, InstanceRaw)> = Vec::with_capacity(f.draws.len());
         let mut merged_groups = 0;
@@ -239,8 +264,8 @@ impl Renderer {
                     raw.params[3] = tag;
                     raw.emissive[3] = *fade;
                     // A dented part draws its denser copy.
-                    let mesh = match g.dense.get(k) {
-                        Some(d) if tag > 0.0 => *d,
+                    let mesh = match g.dense.get(k).copied().flatten() {
+                        Some(d) if tag > 0.0 => d,
                         _ => *mesh,
                     };
                     draws.push((mesh, tex, false, raw));

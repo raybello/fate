@@ -58,6 +58,8 @@ struct Prepared {
 enum Prep {
     /// On the job pool (threaded builds).
     Running(fate_core::JobHandle<Option<Prepared>>),
+    /// Raw glb bytes waiting for the frame budget before parsing (single-threaded web).
+    Pending(Vec<u8>),
     /// Stepped within a budget each frame ([`pump`]), on the single-threaded
     /// web build, where a job would run inline and stall the frame.
     Slicing(Box<fate_render::GlbPrep>),
@@ -119,14 +121,7 @@ fn prepared(path: &str) -> Option<std::sync::Arc<Prepared>> {
                 });
                 map.insert(path.to_string(), Prep::Running(job));
             } else {
-                let entry = match fate_render::GlbPrep::new(&bytes) {
-                    Ok(prep) => Prep::Slicing(Box::new(prep)),
-                    Err(e) => {
-                        tracing::warn!("{name}: {e}");
-                        Prep::Done(None)
-                    }
-                };
-                map.insert(path.to_string(), entry);
+                map.insert(path.to_string(), Prep::Pending(bytes.to_vec()));
             }
         }
         let entry = map.get_mut(path).expect("inserted");
@@ -145,20 +140,25 @@ fn prepared(path: &str) -> Option<std::sync::Arc<Prepared>> {
                 return None;
             }
         }
-        // A capture waits for a sliced preparation too.
-        if matches!(entry, Prep::Slicing(_))
+        // A capture waits for a pending or sliced preparation too.
+        if matches!(entry, Prep::Pending(_) | Prep::Slicing(_))
             && WAIT_FOR_MODELS.load(std::sync::atomic::Ordering::Relaxed)
         {
-            let Prep::Slicing(mut prep) = std::mem::replace(entry, Prep::Done(None)) else {
-                unreachable!()
+            let prev = std::mem::replace(entry, Prep::Done(None));
+            let prep = match prev {
+                Prep::Pending(bytes) => fate_render::GlbPrep::new(&bytes).ok(),
+                Prep::Slicing(prep) => Some(*prep),
+                _ => unreachable!(),
             };
-            if prep.step(&|| 0.0, f64::INFINITY).is_ok() {
-                *entry = Prep::Done(Some(std::sync::Arc::new(finished(*prep))));
+            if let Some(mut prep) = prep
+                && prep.step(&|| 0.0, f64::INFINITY).is_ok()
+            {
+                *entry = Prep::Done(Some(std::sync::Arc::new(finished(prep))));
             }
         }
         match entry {
             Prep::Done(p) => p.clone(),
-            Prep::Running(_) | Prep::Slicing(_) => None,
+            Prep::Running(_) | Prep::Pending(_) | Prep::Slicing(_) => None,
         }
     })
 }
@@ -166,10 +166,29 @@ fn prepared(path: &str) -> Option<std::sync::Arc<Prepared>> {
 /// Steps the sliced glb preparations (the single-threaded web build) for at
 /// most `budget_ms` of `clock` (ms) this frame. Call once a frame.
 pub fn pump(clock: fn() -> f64, budget_ms: f64) {
+    if budget_ms <= 0.0 {
+        return;
+    }
     PREPARED.with(|cell| {
         let mut map = cell.borrow_mut();
         let t0 = clock();
-        for entry in map.values_mut() {
+        for (name, entry) in map.iter_mut() {
+            let left = budget_ms - (clock() - t0);
+            if left <= 0.0 {
+                break;
+            }
+            if matches!(entry, Prep::Pending(_)) {
+                let Prep::Pending(bytes) = std::mem::replace(entry, Prep::Done(None)) else {
+                    unreachable!()
+                };
+                match fate_render::GlbPrep::new(&bytes) {
+                    Ok(prep) => *entry = Prep::Slicing(Box::new(prep)),
+                    Err(e) => {
+                        tracing::warn!("{name}: {e}");
+                        continue;
+                    }
+                }
+            }
             let left = budget_ms - (clock() - t0);
             if left <= 0.0 {
                 break;
@@ -194,7 +213,7 @@ pub fn preparing() -> usize {
     PREPARED.with(|cell| {
         cell.borrow()
             .values()
-            .filter(|p| matches!(p, Prep::Running(_) | Prep::Slicing(_)))
+            .filter(|p| matches!(p, Prep::Running(_) | Prep::Pending(_) | Prep::Slicing(_)))
             .count()
     })
 }
@@ -206,6 +225,14 @@ impl UploadedModel {
     /// again on a later frame.
     pub fn load(r: &mut Renderer, path: &str) -> Option<Self> {
         let p = prepared(path)?;
+        #[cfg(target_arch = "wasm32")]
+        let draws = if WAIT_FOR_MODELS.load(std::sync::atomic::Ordering::Relaxed) {
+            r.upload_glb_prepared(&p.model, &p.mips)
+        } else {
+            let budget = super::stream_budget(GLB_SLICE_BUDGET_MS);
+            r.upload_glb_budgeted(path, &p.model, &p.mips, super::clock_ms, budget)?
+        };
+        #[cfg(not(target_arch = "wasm32"))]
         let draws = r.upload_glb_prepared(&p.model, &p.mips);
         Some(Self {
             model: p.model.clone(),
