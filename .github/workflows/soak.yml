@@ -35,7 +35,13 @@ env:
 jobs:
   soak:
     name: soak
-    runs-on: ubuntu-latest
+    # Runner (FATE-145): GitHub's ubuntu-latest, or the owner's self-hosted
+    # runner on RBPC when the repository variable USE_RBPC is "true" (the
+    # kill switch), soak is named in RBPC_JOBS, and the run is of this
+    # repository's own code. A fork's pull request has head.repo.full_name
+    # set to the fork, so it always stays on GitHub. docs/guides/ci.md,
+    # "Runners".
+    runs-on: ${{ vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',soak,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rbpc"]') || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

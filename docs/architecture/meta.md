@@ -566,6 +566,18 @@ inventory to the store:
 | Loot sources earned (a mission reward, `inventory_store::claim_items`) | none | rides the next claim with the pending grams, once the window allows an item claim; the claim sent is returned, for a replay after a restart |
 | Cargo, the cell's charge | stay in the save | none |
 
+**The save after the import** (FATE-136). Once `meta_imported` is set, the
+save's text leaves out the inventory and the garage: the store holds them.
+`SaveFile::to_text` writes only what the store does not hold: `cargo` (the
+cargo items), `local_materials` (materials the store does not know) and
+`charges` (each garage vehicle's cell charge, by store id). `from_text`
+turns those back into an inventory of the cargo and the local materials,
+plus one placeholder per vehicle carrying its charge, and the store's
+projection completes them on attach. A save from before the import is
+written whole, as before, so it still imports once.
+`an_imported_save_carries_no_inventory_or_garage` (`garage_store.rs`)
+checks both sides.
+
 **The refresh.** After a drain whose answers the sim has read
 (`StoreCalls::refresh`), the client rebuilds the inventory and garage from
 the store (`refresh_world`). It adds the pending grams, local cargo and each

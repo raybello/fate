@@ -18,7 +18,10 @@ pub const SLOT0: &str = "slot0";
 pub struct SaveFile {
     /// Format version (1).
     pub version: u32,
-    /// The inventory.
+    /// The inventory. Once the store holds it ([`SaveFile::meta_imported`])
+    /// the text leaves it out, and keeps only [`SaveFile::cargo`] and
+    /// [`SaveFile::local_materials`].
+    #[serde(default, skip_serializing_if = "is_default")]
     pub inventory: Inventory,
     /// Profile unlock flags (FATE-37): `camp`, `workbench`, `possession`,
     /// `m1_complete`.
@@ -28,8 +31,10 @@ pub struct SaveFile {
     #[serde(default)]
     pub missions: BTreeMap<String, MissionSave>,
     /// The garage (FATE-98): owned vehicles and the run lock. Files without
-    /// it load with an empty garage.
-    #[serde(default)]
+    /// it load with an empty garage. Once the store holds it the text leaves
+    /// it out, and keeps only each vehicle's cell charge
+    /// ([`SaveFile::charges`]).
+    #[serde(default, skip_serializing_if = "is_default")]
     pub garage: crate::garage::Garage,
     /// Settlements by id (FATE-52): the camp's utilities. Files without it
     /// load with none.
@@ -44,6 +49,20 @@ pub struct SaveFile {
     /// without it have not been imported.
     #[serde(default)]
     pub meta_imported: bool,
+    /// Since the import (FATE-136): the cargo items, which the store does
+    /// not hold.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cargo: Vec<crate::items::ItemInstance>,
+    /// Since the import: materials the store does not know.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub local_materials: BTreeMap<String, u32>,
+    /// Since the import: each garage vehicle's cell charge, by store id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub charges: BTreeMap<u64, f32>,
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
 }
 
 /// One mission's progress: where it resumes.
@@ -75,12 +94,78 @@ impl SaveFile {
             settlements: BTreeMap::new(),
             world: None,
             meta_imported: false,
+            cargo: Vec::new(),
+            local_materials: BTreeMap::new(),
+            charges: BTreeMap::new(),
         }
+    }
+
+    /// The save as written once the store holds the inventory and garage
+    /// (FATE-136): without them, keeping only what the store does not hold
+    /// (the cargo, materials it does not know, each vehicle's charge).
+    /// Unchanged before the import.
+    pub fn slimmed(&self) -> Self {
+        if !self.meta_imported {
+            return self.clone();
+        }
+        let keys = crate::garage::store::Keys::solo();
+        let mut s = self.clone();
+        s.cargo.extend(
+            self.inventory
+                .items
+                .iter()
+                .filter(|i| i.flags & crate::items::item_flags::CARGO != 0)
+                .cloned(),
+        );
+        s.local_materials.extend(
+            self.inventory
+                .materials
+                .iter()
+                .filter(|(k, g)| **g > 0 && !keys.knows_material(k))
+                .map(|(k, g)| (k.clone(), *g)),
+        );
+        s.charges
+            .extend(self.garage.vehicles.iter().map(|v| (v.id, v.charge)));
+        s.inventory = Inventory::default();
+        s.garage = crate::garage::Garage::default();
+        s
+    }
+
+    /// The inventory and garage a load starts from, after the import: the
+    /// cargo and local materials, and a placeholder for each vehicle with
+    /// its charge, which the store's projection completes on attach.
+    fn widened(mut self) -> Self {
+        if !self.meta_imported {
+            return self;
+        }
+        let cargo = std::mem::take(&mut self.cargo);
+        let materials = std::mem::take(&mut self.local_materials);
+        let charges = std::mem::take(&mut self.charges);
+        if self.inventory == Inventory::default() {
+            self.inventory.next_instance = cargo.iter().map(|i| i.instance_id).max().unwrap_or(0);
+            self.inventory.items = cargo;
+            self.inventory.materials = materials;
+        }
+        if self.garage == crate::garage::Garage::default() {
+            self.garage.vehicles = charges
+                .iter()
+                .map(|(&id, &charge)| crate::garage::GarageVehicle {
+                    id,
+                    name: String::new(),
+                    state: Default::default(),
+                    loadout: Default::default(),
+                    wreck_damage: BTreeMap::new(),
+                    charge,
+                })
+                .collect();
+            self.garage.next_id = charges.keys().max().map_or(1, |m| m + 1);
+        }
+        self
     }
 
     /// RON text, pretty-printed so a save can be read and diffed.
     pub fn to_text(&self) -> Result<String, SaveError> {
-        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+        ron::ser::to_string_pretty(&self.slimmed(), ron::ser::PrettyConfig::default())
             .map_err(|e| SaveError::Format(e.to_string()))
     }
 
@@ -93,7 +178,7 @@ impl SaveFile {
                 s.version
             )));
         }
-        Ok(s)
+        Ok(s.widened())
     }
 }
 
