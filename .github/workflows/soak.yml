@@ -53,8 +53,6 @@ jobs:
       - name: System libraries (libudev for gilrs gamepads)
         if: runner.environment != 'self-hosted'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
-      - name: Empty-cell endurance
-        run: cargo test --release -p fate-game --test power -- an_empty_cell_keeps_18_km_h_for_five_minutes --ignored --exact
       - name: Economy soak (release)
         env:
           FATE_SOAK_MINUTES: ${{ inputs.minutes || '60' }}
@@ -71,6 +69,9 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           grep -q "test soak_full ... ok" soak.log
+      - name: Empty-cell endurance
+        if: ${{ !cancelled() }}
+        run: cargo test --release -p fate-game --test power -- an_empty_cell_keeps_18_km_h_for_five_minutes --ignored --exact
       - name: Release-only scenario regressions
         if: ${{ !cancelled() }}
         run: >-

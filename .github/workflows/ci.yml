@@ -153,8 +153,8 @@ jobs:
           tool: cargo-nextest
       - name: cargo nextest (shard ${{ matrix.shard }})
         run: >-
-          cargo --config 'profile.dev.package."*".opt-level=2'
-          nextest run --workspace --no-fail-fast --partition count:${{ matrix.shard }}
+          cargo nextest run --config 'profile.dev.package."*".opt-level=2'
+          --workspace --no-fail-fast --partition count:${{ matrix.shard }}
       - name: Doc tests
         if: ${{ !cancelled() && matrix.shard == '2/3' }}
         run: cargo --config 'profile.dev.package."*".opt-level=2' test --workspace --doc
