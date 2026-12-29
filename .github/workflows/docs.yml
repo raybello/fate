@@ -18,7 +18,11 @@ env:
 jobs:
   build:
     name: docs build
-    runs-on: ubuntu-latest
+    # Runner (FATE-145): as in ci.yml, GitHub's ubuntu-latest, or the
+    # self-hosted RBPC runner when USE_RBPC is "true", "docs" is named in
+    # RBPC_JOBS, and the run is of this repository's own code (a fork's pull
+    # request always stays on GitHub). docs/guides/ci.md, "Runners".
+    runs-on: ${{ vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',docs,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rbpc"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,7 +36,10 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: docs
+          # RBPC keeps its own target/ (as lint and wasm do in ci.yml).
+          restore: ${{ runner.environment != 'self-hosted' }}
       - name: System libraries (libudev for gilrs gamepads)
+        if: runner.environment != 'self-hosted'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
       - name: Generate the reference snippets (fate-tools docs-gen)
         run: cargo run -p fate-tools -- docs-gen
