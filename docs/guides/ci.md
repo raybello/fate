@@ -9,57 +9,75 @@ older run, and a newer push to `main` cancels the `main` run in progress
 
 ## Jobs
 
-FATE-145 folded the run into fewer, bigger jobs: eight heavy ones (lint, three test shards, wasm,
-linux-release, spacetime, native windows), the `changes` job, and tiny jobs that keep each
-required check's name.
+FATE-159 split the release checks into parallel jobs and hands the routable jobs to the
+owner's self-hosted runners whenever they have a free runner. Before it, FATE-145 had folded
+the run into fewer, bigger jobs, and one of them, `linux-release`, ran native, golden, visual,
+physics-bench and perf one after another: 41 minutes, the run's critical path.
 
 ```mermaid
 flowchart LR
-  trigger["push to main, pull request,<br/>weekly run"] --> changes["changes<br/>(FATE-144)"]
+  trigger["push to main, pull request,<br/>weekly run"] --> changes["changes<br/>(FATE-144) + dispatcher<br/>(FATE-159)"]
   changes --> lint["lint<br/>fmt, clippy, docs-gen --check,<br/>assets, credits"]
   changes --> st["spacetime"]
-  changes --> shards["test shard 1/3, 2/3, 3/3<br/>(doc tests in 2/3,<br/>release acceptance in 3/3)"]
-  changes --> wasm["wasm<br/>client-web, wasm32 tests,<br/>package, size report<br/>+ wasm-threads group"]
-  changes --> lr["linux-release<br/>one release build, then<br/>native, golden, visual,<br/>physics-bench, perf"]
+  changes --> shards["test shard 1/4 … 4/4<br/>(doc tests in 2/4,<br/>release acceptance in 4/4)"]
+  changes --> wasm["wasm<br/>client-web, wasm32 tests,<br/>package, size report"]
+  changes --> wt["wasm-threads (optional)"]
+  changes --> pb["physics-bench"]
+  changes --> nu["native (ubuntu-latest)<br/>client + servers, release"]
+  changes --> rt["release tools<br/>fate-tools, fate-sim-run,<br/>perf examples, release"]
   changes --> win["native (windows-latest)"]
-  wasm -. "fate-client-web artefact" .-> lr
   shards --> test["test (ubuntu-latest)"]
-  wasm --> wt["wasm-threads (optional)"]
-  lr --> nu["native (ubuntu-latest)"]
-  lr --> golden["golden"]
-  lr --> visual["visual"]
-  lr --> pb["physics-bench"]
-  lr --> perf["perf"]
+  nu -- "release-native" --> visual["visual"]
+  rt -- "release-tools" --> visual
+  rt -- "release-tools" --> golden["golden"]
+  rt -- "release-tools" --> perf["perf"]
+  wasm -- "fate-client-web" --> perf
 ```
 
-Each group inside a bigger job reports as its own check through a tiny job that keeps the old name. The tiny job reads the group's outcome from a job output, and fails if the
-group failed, was skipped or was cancelled. A group runs when the builds it needs succeeded,
-whatever the other groups did, and never fails its job, so one broken check does not hide the
-others.
+The two release builds upload their binaries as a tar (an artefact loses the executable bit),
+kept for a day. `golden`, `visual` and `perf` download them and only run; `visual` needs no Rust
+toolchain at all. Each package is built on its own, as before, so every binary has the same
+features as before. A check whose build failed still runs (`!cancelled()`) and fails at the
+download, so a failed build never lets a required check pass as skipped.
 
 | Job | Runners | What it does |
 | --- | --- | --- |
-| `changes` | GitHub | Classifies a pull request's files; everything below skips on a documentation-only PR ([below](#documentation-only-pull-requests-fate-144)) |
-| `lint` | RBPC when in `RBPC_JOBS`, else the Macs when in `MAC_JOBS` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, clippy on the wasm32 client, `fate-tools docs-gen --check`, `asset-check --all` and `credits-check` |
-| `spacetime` | GitHub | The SpacetimeDB module (`backend/spacetime`) and the `fate-meta-spacetime` adapter against a local standalone server, pinned to v2.19.0 (FATE-43) |
-| `test shard 1/3` to `3/3` | RBPC or the Macs by the key `test-shard`, else GitHub | The workspace tests in three shards (`cargo nextest run --partition count:i/3`), dependencies optimised (`opt-level=2`) in CI only. Shard 2 also runs the doc tests, which nextest skips; shard 3 release vehicle acceptance, including the full range-estimate drive to depletion (FATE-147) |
+| `changes` | GitHub | Classifies a pull request's files; everything below skips on a documentation-only PR ([below](#documentation-only-pull-requests-fate-144)). Then the dispatcher picks each routable job's runner ([Runners](#runners-github-hosted-rbpc-and-the-macs)) |
+| `lint` | dispatcher, key `lint` | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, clippy on the wasm32 client, `fate-tools docs-gen --check`, `asset-check --all` and `credits-check` |
+| `test shard 1/4` to `4/4` | dispatcher, key `shard` (`shard-1` … `shard-4`) | The workspace tests in four shards (`cargo nextest run --partition count:i/4`), dependencies optimised (`opt-level=2`) in CI only. Shard 2 also runs the doc tests, which nextest skips; shard 4 the release vehicle acceptance, including the full range-estimate drive to depletion (FATE-147) |
 | `test (ubuntu-latest)` | GitHub | The required check: passes when every shard passed |
-| `wasm` | RBPC when in `RBPC_JOBS`, else the Macs when in `MAC_JOBS` | `fate-client-web` for `wasm32-unknown-unknown` (`wasm-release`), the wasm32 cross-platform tests in Node, `wasm-bindgen`, the packaged playtest page and the gzip size report; uploads `dist/web` as `fate-client-web` (7 days), a runnable page (`scripts/devserve.py --dir <dir>`). Then the wasm-threads group (ADR 0003): the four threads and SIMD spike variants on the pinned nightly with `-Z build-std`, built under the runner's temp dir so the cache stays small, uploaded as `fate-threads-spike`; the `wasm-threads` check, which is not required |
-| `linux-release` | GitHub | One release build of `fate-client-native`, the servers and `fate-tools`, then: `native (ubuntu-latest)` (that build); `golden` (`scripts/ci/golden.sh` replays `tests/golden/*.fatereplay`, and Mission 1's autoplay in release; a mismatch needs owner review); `visual` (one headless frame per key scene on lavapipe against `tests/visual/`, artefact `visual`, 14 days; [Visual check](#visual-check)); `physics-bench` (`scripts/ci/physics-bench.sh`: `bench.vehicles30` natively and on wasm32, artefact `physics-bench`, 30 days; [Physics benchmark](../specs/physics-benchmark.md)); `perf` (`scripts/ci/perf.sh` against `perf-budgets.toml`, with the wasm build the `wasm` job uploads, waited for by `scripts/ci/wait-artifact.sh`; stores `perf-result`, 90 days) |
+| `wasm` | dispatcher, key `wasm` (listed nowhere today) | `fate-client-web` for `wasm32-unknown-unknown` (`wasm-release`), the wasm32 cross-platform tests in Node, `wasm-bindgen`, the packaged playtest page and the gzip size report; uploads `dist/web` as `fate-client-web` (7 days), a runnable page (`scripts/devserve.py --dir <dir>`) |
+| `wasm-threads` | dispatcher, key `wasm-threads` | Optional (ADR 0003), not a required check: the four threads and SIMD spike variants on the pinned nightly with `-Z build-std`, built under the runner's temp dir so the cache stays small, uploaded as `fate-threads-spike`. Its own job since FATE-159 (it was a group of `wasm`, and perf waited for it) |
+| `physics-bench` | dispatcher, key `physics-bench` | `scripts/ci/physics-bench.sh`: `bench.vehicles30` natively and on wasm32, against the hashes recorded on macOS arm64, artefact `physics-bench`, 30 days ([Physics benchmark](../specs/physics-benchmark.md)). Needs no other build, so it starts at once |
+| `native (ubuntu-latest)` | GitHub | The release build of `fate-client-native`, `fate-server-activity` and `fate-server-world`; uploads them as `release-native` |
+| `release tools` | GitHub | The release build of `fate-tools` and `fate-sim-run`, and of the perf benchmarks' examples; uploads them as `release-tools` |
+| `golden` | GitHub | `scripts/ci/golden.sh` replays `tests/golden/*.fatereplay` with the downloaded `fate-sim-run`, then Mission 1's autoplay in release; a mismatch needs owner review |
+| `visual` | GitHub | One headless frame per key scene on lavapipe against `tests/visual/`, and the water's GPU cost at the ford (FATE-137), artefact `visual`, 14 days ([Visual check](#visual-check)) |
+| `perf` | GitHub (calibrated) | `scripts/ci/perf.sh` against `perf-budgets.toml`, with the downloaded binaries and the wasm job's build (it `needs` the wasm job; FATE-145 polled for the artefact); stores `perf-result`, 90 days |
+| `spacetime` | GitHub | The SpacetimeDB module (`backend/spacetime`) and the `fate-meta-spacetime` adapter against a local standalone server, pinned to v2.19.0 (FATE-43) |
 | `native (windows-latest)` | GitHub (Windows) | Release build of `fate-client-native`, `fate-server-activity` and `fate-server-world`. macOS is in `macos.yml`, below |
-| `native (ubuntu-latest)`, `golden`, `visual`, `perf`, `physics-bench`, `wasm-threads` | GitHub | The checks of the groups above: a few seconds each |
 
-**Before and after (a full PR run):**
+The required check names are unchanged: `lint`, `test (ubuntu-latest)`, `wasm`,
+`native (ubuntu-latest)`, `native (windows-latest)`, `golden`, `perf`, `spacetime` and `visual`.
+The tiny FATE-145 jobs that only reported a group's outcome are gone: each check is its job again.
 
-| | Before FATE-145 | After |
-| --- | --- | --- |
-| Jobs | 15: lint, 4 test shards and their check, wasm, wasm-threads, 2 native, spacetime, physics-bench, golden, visual, perf | 8 heavy (lint, 3 test shards, wasm, linux-release, spacetime, native windows), `changes`, and 7 tiny checks of a few seconds |
-| Job time, warm (summed) | about 100 min | less: the release build and four runner set-ups are no longer repeated (measured in the FATE-145 PR) |
-| Longest job, warm | perf, 12 to 16 min after wasm's 3.5 | linux-release (measured in the FATE-145 PR) |
+**Where the 42 minutes went (main at `7539326`, run 52519348816, all on GitHub but lint):**
 
-GitHub's free plan runs about 20 jobs at once. A run used to need 15 runners for most of its time,
-so barely one run had room. Now it holds 8 GitHub runners at most, 6 with lint and wasm on RBPC, and
-the tiny jobs only briefly, so two or three PR runs fit at once.
+| Step of `linux-release` | Minutes |
+| --- | --- |
+| Set-up (checkout, Rust, apt, Python, Node) | 1.2 |
+| native: client and servers | 3.3 |
+| fate-tools | 3.2 |
+| golden and Mission 1's autoplay | 2.6 |
+| visual: the six scenes | 1.0 |
+| visual: water GPU at the ford, 124 lavapipe frames of about 8.5 s | **17.7** |
+| physics-bench | 1.8 |
+| perf (about half of it compiling the benchmark examples) | 10.3 |
+| **Total** | **41.1** |
+
+The water measurement now times 10 frames each way instead of 60 (`--water-gpu … --frames 10`;
+macOS keeps the default 60 on Metal, where a frame takes milliseconds). Its budget,
+`gpu.water_ratio_lavapipe` = 1.2, is unchanged; the measured ratio was 1.001.
 
 ### Documentation-only pull requests (FATE-144)
 
@@ -76,15 +94,15 @@ A PR that changed only documentation skips the expensive jobs:
 ```mermaid
 flowchart LR
   pr["pull request"] --> changes["changes<br/>scripts/ci/changes.sh"]
-  changes -->|"documentation only"| skip["lint, test shards, wasm, linux-release,<br/>native (windows-latest):<br/>skipped (reported as success)<br/>the group checks and test (ubuntu-latest): pass"]
+  changes -->|"documentation only"| skip["every build, test and bench job:<br/>skipped (reported as success)<br/>test (ubuntu-latest): passes"]
   changes -->|"code"| all["every job runs"]
   main["push to main, weekly run"] --> all
 ```
 
 - **Branch protection is unchanged.** A job skipped by its `if` reports as a success, so the
-  required checks pass. The checks that are groups of a bigger job (`native (ubuntu-latest)`,
-  `golden`, `visual`, `perf`) pass on a documentation-only PR. A skipped matrix job
-  reports under its unexpanded name (`test shard ${{ matrix.shard }}`), so only the test shards,
+  required checks pass, `golden`, `visual` and `perf` included (their `if` asks for code
+  changes as well as `!cancelled()`). A skipped matrix job
+  reports under its unexpanded name (`test shard ${{ matrix.shard }}/4`), so only the test shards,
   whose names nothing requires, are a matrix.
 - **A broken classification never skips anything.** A failed file lookup, or an empty list,
   counts as code. If the `changes` job itself fails, the required `test (ubuntu-latest)` fails
@@ -95,88 +113,121 @@ flowchart LR
 
 The weekly Soak workflow also runs the five-minute empty-cell endurance check and ten release-only vehicle, terrain and Mission 2 regression binaries. The PR test shards cover the short empty-cell check and the full range-estimate drive.
 
-## Runners: GitHub-hosted, RBPC and the Macs (FATE-145)
+## Runners: GitHub-hosted, RBPC and the Macs
 
 Every job runs on GitHub's hosted runners (`ubuntu-latest`, `windows-latest`, `macos-latest`)
 except the **routable** ones, which can go to one of the owner's two self-hosted pools:
 
-| Pool | Runners | Labels | Turned on by | Jobs it may take |
-| --- | --- | --- | --- | --- |
-| RBPC | `rbpc-wsl-1` on the owner's Windows PC (Linux in WSL, 12 threads, one job at a time) | `self-hosted, linux, x64, rbpc` | `USE_RBPC = "true"` | the keys in `RBPC_JOBS` |
-| Mac | `macmini-1`, `macmini-2` (the Mac mini) and `macpro-1` (the owner's Mac) | `self-hosted, macOS, ARM64, fate-mac` | `USE_MAC = "true"` | the keys in `MAC_JOBS` |
-| GitHub | hosted | `ubuntu-latest`, `windows-latest`, `macos-latest` | always | everything else |
+| Pool | Runners | Labels | Turned on by | Jobs it may take | Slots |
+| --- | --- | --- | --- | --- | --- |
+| RBPC | `rbpc-wsl-1`, `rbpc-wsl-2` on the owner's Windows PC (Linux in WSL, 12 threads shared) | `self-hosted, linux, x64, rbpc` | `USE_RBPC = "true"` | the keys in `RBPC_JOBS` | `RBPC_SLOTS` (2) |
+| Mac | `macmini-1`, `macmini-2` (the Mac mini) and `macpro-1` (the owner's Mac) | `self-hosted, macOS, ARM64, fate-mac` | `USE_MAC = "true"` | the keys in `MAC_JOBS` | `MAC_SLOTS` (3) |
+| GitHub | hosted | `ubuntu-latest`, `windows-latest`, `macos-latest` | always | everything else | about 20 jobs at once |
 
-### The order rule
+### The dispatcher (FATE-159)
 
-For each routable job, `runs-on` picks, in order:
+Until FATE-159 each routable job's `runs-on` named a pool whenever its key was listed, so with
+five workers pushing at once every PR's lint and shards queued behind the same few self-hosted
+runners while GitHub's sat idle (a `wasm` job on a busy RBPC took 47 minutes, and perf timed out
+waiting for its artefact). Now the `changes` job runs `scripts/ci/route.py` first, and each
+routable job takes its runner from the dispatcher's output:
 
-1. **RBPC**, when `USE_RBPC` is `"true"` and the job's key is in `RBPC_JOBS`;
-2. otherwise **the Mac pool**, when `USE_MAC` is `"true"` and the key is in `MAC_JOBS`;
-3. otherwise **GitHub's hosted runner**.
+1. **Load.** It reads, from the Actions API, every queued or running job in every workflow of the
+   repository (CI, Docs, macOS, Soak, the playtests), and counts those whose labels name a pool
+   (`rbpc` or `fate-mac`). A pool's free slots are its runner count minus that load. A runner
+   that is offline keeps its jobs queued, so it counts as busy and the next runs go to GitHub.
+2. **Hand-out.** It walks the jobs in a fixed priority order, `lint, shard-1, shard-2, shard-3,
+   wasm-threads, physics-bench, shard-4, wasm`, and gives each to the first pool (RBPC, then
+   the Macs) whose list has the job's key and that still has a free slot; otherwise the job goes
+   to its GitHub runner.
+3. **Output.** A JSON object, job to `runs-on`, which the jobs read with
+   `fromJSON(needs.changes.outputs.runners)[…]`, and a table in the run summary ("Runners
+   (FATE-159 dispatcher)") saying where each job went and why.
 
 ```mermaid
 flowchart TD
   job["routable job (key k)"] --> same{"this repository's own code?<br/>(push, schedule, manual,<br/>or a same-repo PR)"}
   same -- "no: a fork's PR" --> hosted["GitHub-hosted"]
-  same -- yes --> rbpc{"USE_RBPC == true<br/>and k in RBPC_JOBS?"}
+  same -- yes --> rbpc{"USE_RBPC == true, k in RBPC_JOBS<br/>and an RBPC slot free now?"}
   rbpc -- yes --> pc["RBPC<br/>self-hosted, linux, x64, rbpc"]
-  rbpc -- no --> mac{"USE_MAC == true<br/>and k in MAC_JOBS?"}
+  rbpc -- no --> mac{"USE_MAC == true, k in MAC_JOBS<br/>and a Mac slot free now?"}
   mac -- yes --> macs["Mac pool<br/>self-hosted, macOS, ARM64, fate-mac"]
   mac -- no --> hosted
 ```
 
-The job keys the expressions check (the names to put in the variables):
+**Why a dispatcher, not one label for everything.** A label is a queue: a job sent to it waits
+for that pool however long the pool is busy, and GitHub cannot move it to a hosted runner. A
+static split by variable (some shards always on the Macs) has the same problem whenever two PRs
+overlap, which with five workers is most of the time. The dispatcher looks before it sends, so a
+pool gets only the jobs it can start now, and the rest start on GitHub at once. Its costs:
+
+- **It reads the load once, at the start of the run.** Two runs that start within seconds of
+  each other can both see the same free slot, and one job then waits for the other (minutes,
+  not the old pile-up). A job queued for a self-hosted pool also counts while it is queued, so
+  the error does not grow.
+- **It needs the Actions API.** If the load cannot be read, every job goes to GitHub with a
+  warning in the log: a broken dispatcher costs speed, never a stuck run.
+- **About 5 seconds** in the `changes` job (two run listings and one job listing per active run).
+
+The job keys (the names to put in the variables):
 
 | Key | Job | Workflow | Hosted fallback |
 | --- | --- | --- | --- |
 | `lint` | `lint` | `ci.yml` | `ubuntu-latest` |
-| `test-shard` | `test shard 1/3`, `2/3`, `3/3` (one key for all three; shard 2 runs the doc tests) | `ci.yml` | `ubuntu-latest` |
-| `wasm` | `wasm` (and its wasm-threads group) | `ci.yml` | `ubuntu-latest` |
-| `docs` | `docs build` | `docs.yml` | `ubuntu-latest` |
-| `native-macos` | `native (macos-latest)` (Mac pool only) | `macos.yml` | `macos-latest` |
-| `soak` | `soak` (RBPC only) | `soak.yml` | `ubuntu-latest` |
+| `shard` | `test shard 1/4` … `4/4` (dispatched one by one as `shard-1` … `shard-4`; shard 2 runs the doc tests, shard 4 the release acceptance) | `ci.yml` | `ubuntu-latest` |
+| `wasm-threads` | `wasm-threads` (optional) | `ci.yml` | `ubuntu-latest` |
+| `physics-bench` | `physics-bench` | `ci.yml` | `ubuntu-latest` |
+| `wasm` | `wasm` | `ci.yml` | `ubuntu-latest` |
+| `docs` | `docs build`, on a pull request only (dispatched by `docs route`) | `docs.yml` | `ubuntu-latest` |
+| `native-macos` | `native (macos-latest)` (Mac pool only, static `runs-on`) | `macos.yml` | `macos-latest` |
+| `soak` | `soak` (RBPC only, static `runs-on`) | `soak.yml` | `ubuntu-latest` |
 
-| Variable | Suggested value | Effect |
+Before FATE-159 the shards' key was `test-shard`; the new key is `shard`, so the variables could
+change before the FATE-159 workflow was on `main` without moving the old workflow's shards.
+
+| Variable | Value (set in FATE-159) | Effect |
 | --- | --- | --- |
 | `USE_RBPC` | `"true"` | RBPC takes the jobs in `RBPC_JOBS`; anything else is its kill switch |
-| `RBPC_JOBS` | `"lint,wasm,soak"` (comma-separated, no spaces; was `"lint,wasm,soak,docs"` before the Macs) | The keys that may go to RBPC |
+| `RBPC_JOBS` | `"lint,soak,shard"` (comma-separated, no spaces; was `"lint,soak"`) | The keys that may go to RBPC |
+| `RBPC_SLOTS` | `"2"` (new) | RBPC's runner count, for the dispatcher |
 | `USE_MAC` | `"true"` | The Mac pool takes the jobs in `MAC_JOBS`; anything else is its kill switch |
-| `MAC_JOBS` | `"test-shard,lint,docs,native-macos"` (comma-separated, no spaces) | The keys that may go to the Macs; `lint` here is the fallback for when RBPC is switched off |
+| `MAC_JOBS` | `"native-macos,shard,wasm-threads,physics-bench"` (was `"native-macos"`); add `docs` once FATE-159 is on `main` | The keys that may go to the Macs |
+| `MAC_SLOTS` | `"3"` (new) | The Macs' runner count, for the dispatcher |
 
-A key in both lists goes to RBPC (rule 1). A routed job's `runs-on`, `lint` here:
+A key in both lists tries RBPC first. A routed job's `runs-on`, `lint` here:
 
 ```yaml
 runs-on: ${{ (github.event_name != 'pull_request'
               || github.event.pull_request.head.repo.full_name == github.repository)
-  && (vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',lint,')
-        && fromJSON('["self-hosted","linux","x64","rbpc"]')
-      || vars.USE_MAC == 'true' && contains(format(',{0},', vars.MAC_JOBS), ',lint,')
-        && fromJSON('["self-hosted","macOS","ARM64","fate-mac"]'))
+  && fromJSON(needs.changes.outputs.runners).lint
   || 'ubuntu-latest' }}
 ```
 
-`format(',{0},', …)` wraps the list in commas, so `,lint,` matches the key exactly and not, say,
-`lint-x`. An unset variable is an empty list, which matches nothing.
-
 - **Fork pull requests always stay on GitHub's runners.** The repository is public, and anyone
   can open a pull request from a fork. For a fork, `github.event.pull_request.head.repo.full_name`
-  is the fork (`someone/fate`), not `raybello/fate`, so the whole choice is false and the job runs
-  on the hosted fallback. Code from outside never runs on the owner's machines. Pushes to main,
-  the weekly run, manual runs, and pull requests from branches of this repository can use either
-  pool.
+  is the fork (`someone/fate`), not `raybello/fate`: the dispatcher's `SAME_REPO` is false, so
+  it hands out nothing, and every routed `runs-on` checks the same condition again before it
+  reads the dispatcher's answer. Code from outside never runs on the owner's machines. Pushes to
+  main, the weekly run, manual runs, and pull requests from branches of this repository can use
+  either pool.
 - **The kill switches.** When a machine is off or busy, set its `USE_*` variable to `false`
   (Settings, Secrets and variables, Actions, Variables): `USE_RBPC` for the PC, `USE_MAC` for the
-  Macs. From the next run that pool's jobs go back to GitHub's runners (a key in both lists falls
-  through to the Macs when only RBPC is switched off). Runs already queued for a pool wait for it:
-  cancel and re-run them. To move one job back, take its key out of the list.
-- **What stays on GitHub.** `linux-release` (native ubuntu, golden, visual, physics-bench, perf),
-  `spacetime`, `native (windows-latest)` and the small checks are not routable. The golden hashes,
-  the visual references (lavapipe) and the perf budgets were recorded on GitHub's Linux runners,
-  so they stay there to stay comparable; perf would also wobble with the machines' other work.
-- **Docs.** `docs build` (`docs.yml`) is the key `docs`. On a pull request it is the only Docs job;
-  on `main` it also builds the playtest wasm and uploads the Pages artefact, and `docs deploy`
-  stays on GitHub (Pages deploys from a hosted runner).
-- **Packages on RBPC.** The runner has the system packages installed (build-essential, libudev,
+  Macs. From the next run that pool's jobs go back to GitHub's runners. With both `false`,
+  everything runs on hosted runners, as before the self-hosted runners existed. Runs already
+  queued for a pool wait for it: cancel and re-run them. To move one job back, take its key out
+  of the list.
+- **What stays on GitHub.** The two release builds, `golden`, `visual`, `perf`, `spacetime`,
+  `native (windows-latest)` and the small checks are not routable. The visual references
+  (lavapipe) and the perf budgets were recorded on GitHub's Linux runners, and perf is scaled by
+  the calibration kernel to GitHub's reference runner, so they stay there to stay comparable;
+  perf would also wobble with the machines' other work. golden could run on RBPC if its hashes
+  match there (the shards on RBPC run the cross-platform hash tests); that is a follow-up.
+- **Docs.** `docs build` (`docs.yml`) is the key `docs`, dispatched by its own `docs route` job,
+  on pull requests only. On `main` it also builds the playtest wasm and uploads the Pages
+  artefact, and `actions/upload-pages-artifact` runs `gtar` on macOS, which the Macs do not have
+  (the `main` docs builds failed on `macpro-1`): so on `main` it always runs on GitHub, as
+  `docs deploy` does.
+- **Packages on RBPC.** The runners have the system packages installed (build-essential, libudev,
   ALSA, Mesa's Vulkan drivers, cmake, clang, lld, binaryen, Node, rustup), so the apt steps are
   skipped there (`runner.environment == 'self-hosted'`).
 - **The Macs.** They have the toolchain pre-installed: rustup with Rust 1.100.1 and the wasm32
@@ -185,7 +236,7 @@ runs-on: ${{ (github.event_name != 'pull_request'
     - `setup-rust` first adds `~/.cargo/bin`, `/opt/homebrew/bin` and `/usr/local/bin` to `PATH`
       (a runner service may start without them), then its `rustup toolchain install` finds 1.100.1
       already there;
-    - the `wasm` and `docs build` jobs use the pre-installed `wasm-bindgen` when its version is
+    - the `wasm`, `wasm-threads` and `docs build` jobs use the pre-installed `wasm-bindgen` when its version is
       the one in `Cargo.lock`, and install it only otherwise;
     - `docs build` skips `actions/setup-python` and installs `docs/requirements.txt` into a
       virtual environment of the system `python3` under the job's temp directory;
@@ -200,7 +251,8 @@ runs-on: ${{ (github.event_name != 'pull_request'
   the workspace (its default), build outputs stay in the workspace's `target/`, and temporary
   builds (the wasm-threads variants, the docs virtual environment) go under the runner's temp
   directory, which each job empties. Two Mac runners on one machine have separate work
-  directories, so separate `target/`s; a runner's `.env` file can set `CARGO_BUILD_JOBS` to share
+  directories, so separate `target/`s, and `install-tool` puts each runner's tools in its own
+  tool cache; a runner's `.env` file can set `CARGO_BUILD_JOBS` to share
   the cores with other work.
 
 ### Self-hosted safety
@@ -274,14 +326,19 @@ for a few seconds; a heavy job holds one for minutes.
 | PR 180: lint, wasm, soak to RBPC | 14 (13) | 14 (13) | 16 (14) | lint, wasm |
 | PR 173 (FATE-144): `changes` job | 15 (13) | 5 (1) | 17 (14) | lint, wasm |
 | PR 183 (FATE-145 part 2): bigger jobs | 15 (7) | 9 (1) | 17 (8) | lint, wasm |
-| This change, `docs` in `RBPC_JOBS` | 14 (6) | 8 (0) | 16 (7) | lint, wasm, docs build |
+| PR 185: `docs` in `RBPC_JOBS` | 14 (6) | 8 (0) | 16 (7) | lint, wasm, docs build |
+| FATE-159, pools free | 14 (11) | 3 (1) | 15 (12) | lint and shard 1 on RBPC; shards 2, 3 and wasm-threads on the Macs |
+| FATE-159, pools busy | 19 (16) | 3 (1) | 20 (17) | nothing new: the dispatcher sends it all to GitHub |
 
 Heavy means it holds a runner for minutes: the build, test and bench jobs, `docs build`, and
 macOS on `main`. The rest (`changes`, the `test (ubuntu-latest)` check, the part 2 group checks,
 `docs deploy`, and on a docs-only PR the native jobs with their steps skipped) take a runner for
-seconds. After this change a code PR run holds 6 hosted runners for minutes: the three test
-shards, `linux-release`, `spacetime` and `native (windows-latest)`. A `main` run holds the same 6
-plus macOS, and a superseded `main` run stops holding them.
+seconds. FATE-145 traded parallelism for runners: 6 hosted runners for minutes, but a 42-minute
+critical path. FATE-159 goes the other way, because the five self-hosted runners now take up to 5
+heavy jobs of every run they have room for: with free pools a code PR holds 11 hosted runners
+(shard 4, wasm, physics-bench, the two release builds, golden, visual, perf, spacetime, native
+windows and docs build), each for less time, and when the pools are busy it holds up to 16 rather
+than wait. The docs-only row counts `changes`, `docs route` and `docs build`.
 
 ## Visual check
 
@@ -329,7 +386,7 @@ A cell with $d > 0.12$ has changed, and a frame fails when more than 0.40 % of i
 - every night at 04:00 UTC,
 - on demand: `gh workflow run macos.yml -R raybello/fate`.
 
-With `native-macos` in `MAC_JOBS` it runs on the self-hosted Mac pool instead of `macos-latest` ([Runners](#runners-github-hosted-rbpc-and-the-macs-fate-145)). It does not run on pull requests. GitHub's macOS runners are scarce: in December 2026 the macOS job often sat queued long after every other job had finished (about 5 minutes), once for 15 minutes before it was cancelled, and it needed restarts on most PRs. It was the main delay on every merge. Workers develop on Macs and build and test there before opening a PR, so pull requests keep macOS coverage.
+With `native-macos` in `MAC_JOBS` it runs on the self-hosted Mac pool instead of `macos-latest` ([Runners](#runners-github-hosted-rbpc-and-the-macs)). It does not run on pull requests. GitHub's macOS runners are scarce: in December 2026 the macOS job often sat queued long after every other job had finished (about 5 minutes), once for 15 minutes before it was cancelled, and it needed restarts on most PRs. It was the main delay on every merge. Workers develop on Macs and build and test there before opening a PR, so pull requests keep macOS coverage.
 
 ```mermaid
 flowchart LR
@@ -367,30 +424,33 @@ toolchain by editing `rust-toolchain.toml` only.
 `Swatinem/rust-cache@v2` caches `~/.cargo` and the dependencies in
 `target/`. Only runs on `main` save a cache; pull requests restore from it.
 GitHub keeps at most 10 GB of caches per repository and evicts the oldest
-past that, so FATE-141 kept the total near 7 GB. Since FATE-145 each
-distinct build has one cache: the Linux release build of client, servers
-and tools happens once, in `linux-release`, under one key. Self-hosted RBPC
+past that, so FATE-141 kept the total near 7 GB. Each distinct build has
+one cache: since FATE-159 the Linux release builds are `release-native`
+(client and servers) and `release-tools` (tools and the perf examples), and
+golden and perf keep small caches of what they still compile (Mission 1's
+autoplay test; the mesh bench and its wasm32-wasip1 build). Self-hosted
 runners never run `rust-cache` (see [Self-hosted safety](#self-hosted-safety)) and keep their own `target/`. `setup-rust`
 takes these inputs:
 
 | Input | Default | Used by |
 | --- | --- | --- |
-| `cache-key` | none | One cache per job (the job id is added): `lint`, `wasm`, `spacetime`, and the macOS and playtest builds |
-| `shared-key` | none | One cache for several jobs: `test` for the three test shards (shard 1 saves), `linux-release` for the Linux release build, `release-client` for the Windows build |
+| `cache-key` | none | One cache per job (the job id is added): `lint`, `wasm`, `wasm-threads` (registry only), `physics-bench`, `spacetime`, and the macOS and playtest builds |
+| `shared-key` | none | One cache for a build: `test` for the four test shards (shard 1 saves), `release-native` and `release-tools` for the Linux release builds, `golden`, `perf`, `release-client` for the Windows build |
 | `save` | `"true"` | `"false"` never saves; the playtest packages save nothing |
 | `restore` | `"true"` | `"false"` skips the cache: the weekly scheduled run (Sundays at 05:00 UTC, so a clean build is still proven) and the self-hosted runners |
 | `cache-targets` | `"true"` | `"false"` keeps the cargo registry only |
 
-The wasm-threads group builds its nightly `-Z build-std` variants (about
+The `wasm-threads` job builds its nightly `-Z build-std` variants (about
 1.7 GB) under the runner's temp directory (`BENCH_TARGET_ROOT`), outside
 the cached `target/`.
 
 ```mermaid
 flowchart LR
-  test["test (shards share; 1/3 saves)"]
-  lr["linux-release (one Linux release build)"]
+  test["test (shards share; 1/4 saves)"]
+  lr["release-native, release-tools (the Linux release builds)"]
+  gp["golden, perf (what they still compile)"]
   win["native (windows-latest): release-client"]
-  own["own caches: lint, wasm, spacetime, macOS"]
+  own["own caches: lint, wasm, wasm-threads, physics-bench, spacetime, macOS"]
   none["save nothing: playtest packages; self-hosted runners"]
 ```
 
