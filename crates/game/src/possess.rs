@@ -297,6 +297,9 @@ pub mod forklift {
 /// Who the alien inhabits.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct Possession {
+    /// The player slot whose input controls it (an index into
+    /// [`CurrentInputs`]).
+    pub slot: usize,
     /// The vehicle it drives when not in a machine.
     pub home: Entity,
     /// What it inhabits now (the home vehicle or a machine).
@@ -364,7 +367,10 @@ pub struct PossessSet;
 /// [`crate::vehicle::install`].
 pub fn install(app: &mut App, home: Entity) {
     fate_core::vfx::install(app);
+    // The slot already driving the vehicle, or the first.
+    let slot = app.world.get::<DriverInput>(home).map_or(0, |d| d.0);
     app.world.insert_resource(Possession {
+        slot,
         home,
         host: home,
         target: None,
@@ -621,27 +627,26 @@ fn vfx(
     }
 }
 
-/// Moves the driver to vehicle `to` and parks `from`.
-fn hand_over(world: &mut World, from: Entity, to: Entity) {
+/// Moves player `slot` to vehicle `to` and parks `from`.
+fn hand_over(world: &mut World, slot: usize, from: Entity, to: Entity) {
     if let Ok(mut e) = world.get_entity_mut(from) {
         e.remove::<DriverInput>();
         e.insert(Parked);
     }
     if let Ok(mut e) = world.get_entity_mut(to) {
         e.remove::<Parked>();
-        e.insert(DriverInput(0));
+        e.insert(DriverInput(slot));
     }
 }
 
 fn possess(world: &mut World) {
     let tick = world.resource::<Tick>().0;
     let rules = PossessionRules::builtin();
+    let mut st = world.resource::<Possession>().clone();
     let held = world
         .get_resource::<CurrentInputs>()
-        .and_then(|i| i.0.first().copied())
-        .is_some_and(|f| f.buttons & BUTTON_POSSESS != 0);
+        .is_some_and(|i| i.slot(st.slot).buttons & BUTTON_POSSESS != 0);
     let mut events = Vec::new();
-    let mut st = world.resource::<Possession>().clone();
 
     // A machine possession running out sends control home.
     if let Some(until) = st.machine_until
@@ -658,7 +663,7 @@ fn possess(world: &mut World) {
         let home = st.home;
         if let Ok(mut e) = world.get_entity_mut(home) {
             e.remove::<Parked>();
-            e.insert(DriverInput(0));
+            e.insert(DriverInput(st.slot));
         }
         events.push(PossessionEvent::Released { entity: machine });
     }
@@ -775,7 +780,7 @@ fn possess(world: &mut World) {
                         // From a machine, control goes straight to the new
                         // vehicle; the old home stays parked.
                         let old_home = st.home;
-                        hand_over(world, old_home, t);
+                        hand_over(world, st.slot, old_home, t);
                         let from_machine = st.host != st.home;
                         st.machine_until = None;
                         if from_machine {
@@ -868,7 +873,7 @@ pub fn take_over(world: &mut World, t: Entity) -> Option<PossessKind> {
         }
         PossessKind::Vehicle => {
             let old_home = st.home;
-            hand_over(world, old_home, t);
+            hand_over(world, st.slot, old_home, t);
             st.machine_until = None;
             st.home = t;
             st.host = t;
@@ -968,10 +973,7 @@ pub fn drive_machines(
     mut machines: Query<(Entity, &mut Machine)>,
 ) {
     let dt = physics.cfg.dt;
-    let input = inputs
-        .as_ref()
-        .and_then(|i| i.0.first().copied())
-        .unwrap_or_default();
+    let input = inputs.as_ref().map(|i| i.slot(st.slot)).unwrap_or_default();
     for (e, mut m) in &mut machines {
         let ours = st.host == e && st.host != st.home;
         let a = ours && input.buttons & BUTTON_VERB_A != 0;
