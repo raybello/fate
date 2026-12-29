@@ -140,7 +140,7 @@ fn lit_fs(in: VsOut, front: bool, tex: vec3<f32>) -> vec4<f32> {
 // straight runs of half-length L joined by half circles of radius r about
 // `centre`. A point's place along it, s, runs forward along the bottom run,
 // up the front arc, back along the top and down the rear arc; the grooves
-// sit where fract((s + scroll) / pitch) is small, so as `scroll` grows (the
+// (each pitch one track shoe) sit at fract((s + scroll) / pitch), so as `scroll` grows (the
 // track runs forward, toward −axis) they move to lower s: rearward along
 // the bottom, which stays still against the ground, and forward along the
 // top.
@@ -217,11 +217,18 @@ fn fs_tread(in: TreadOut, @builtin(front_facing) front: bool) -> @location(0) ve
     let pitch = perimeter / max(round(perimeter / max(in.tread.y, 1e-3)), 1.0);
     let s = tread_s(in.loop_pos, half_run, r);
     let phase = fract((s + in.tread.x) / pitch);
-    // A groove across 30 % of each pitch, its edges softened by a pixel's
-    // worth of s, and faded out where a pitch is under two pixels.
+    // Each pitch is one track shoe: a dark joint gap at the shoe's ends, a
+    // light grouser ridge across its middle and its shadow behind it, the
+    // edges softened by a pixel's worth of s, and the pattern faded out
+    // where a pitch is under two pixels.
     let px = max(fwidth(s) / pitch, 1e-4);
-    let groove = smoothstep(0.0, px + 0.04, phase) * (1.0 - smoothstep(0.3 - px - 0.04, 0.3, phase));
+    let e = px + 0.02;
+    let joint = 1.0 - smoothstep(0.0, 0.06 + e, phase) + smoothstep(0.96 - e, 1.0, phase);
+    let ridge = smoothstep(0.40 - e, 0.44, phase) * (1.0 - smoothstep(0.54, 0.58 + e, phase));
+    let shadow = smoothstep(0.56 - e, 0.60, phase) * (1.0 - smoothstep(0.66, 0.70 + e, phase));
     let visible = clamp(1.0 / (2.0 * px) - 0.5, 0.0, 1.0);
+    let g = in.tread.z * visible;
+    let shoe = 1.0 - g * (0.85 * joint + 0.45 * shadow) + g * 0.55 * ridge;
     // The texture's own detail smoothed away towards the links' worn
     // steel (`flatten`), so its baked lines do not fight the moving
     // grooves, which then darken the links.
@@ -229,7 +236,7 @@ fn fs_tread(in: TreadOut, @builtin(front_facing) front: bool) -> @location(0) ve
     // (tools/blender/repair_treads.py) slides its texture with the belt.
     let sharp = textureSample(base_tex, base_samp, in.uv + vec2<f32>(in.tread.x / perimeter, 0.0)).rgb;
     let steel = vec3<f32>(in.shape.w) / max(in.albedo.rgb, vec3<f32>(1e-3));
-    let tex = mix(sharp, steel, in.tread.w) * (1.0 - in.tread.z * groove * visible);
+    let tex = mix(sharp, steel, in.tread.w) * shoe;
     let lit = VsOut(in.clip, in.world, in.normal, in.albedo, in.params, in.uv, in.emissive, in.fade);
     return lit_fs(lit, front, tex);
 }

@@ -64,10 +64,11 @@
         bucket: (half: (0.66, 0.52, 0.70), centre: (0.00, 0.42, -0.62)),
     ),
     // The treads (FATE-135, drawing only): the glb nodes that are treads,
-    // left then right, each drawn as a belt of grooves running around its
+    // left then right, each drawn as a belt of track shoes running around its
     // loop at its track's speed. The loop (axis, run length, end radius)
-    // comes from each tread mesh's bounds. Grooves every `pitch_m` along
-    // the belt, darkening it by `groove`, and the belt's texture slides
+    // comes from each tread mesh's bounds. A shoe every `pitch_m` along the
+    // belt (a joint gap, a grouser ridge and its shadow, at strength
+    // `groove`), and the belt's texture slides
     // along with them: its `u` runs around the loop
     // (tools/blender/repair_treads.py built these belts). `flatten` is how
     // far a tread's texture gives way to plain links of `plate` grey
@@ -75,8 +76,8 @@
     // these belts have none.
     treads: (
         nodes: ["track_l", "track_r"],
-        pitch_m: 0.22,
-        groove: 0.6,
+        pitch_m: 0.2,
+        groove: 0.8,
         flatten: 0.0,
         plate: 0.32,
     ),

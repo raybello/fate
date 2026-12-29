@@ -84,9 +84,9 @@ pub fn run(out: &Path) -> Result<()> {
         let _ = step(&mut d, &mut r);
     }
     d.mode = CameraMode::Orbit;
-    d.orbit.yaw = 1.45;
-    d.orbit.pitch = 0.08;
-    d.orbit.distance = 3.6;
+    d.orbit.yaw = 1.3;
+    d.orbit.pitch = 0.42;
+    d.orbit.distance = 4.2;
     let mut close = gif_writer(&out.join("tread-close.gif"))?;
     let mut still = None;
     while tick(&d) < 420 {
