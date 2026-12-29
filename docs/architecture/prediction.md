@@ -86,3 +86,37 @@ on time and the simulation is deterministic. The few ticks without an input
 fall at the very start, where the repeated input is identical. A knock the
 client cannot know about shows for one round trip plus up to 67 ms (the
 15 Hz state), then is corrected and smoothed away.
+
+## The game side (part 2)
+
+`fate_game::rewind` saves and loads a whole simulation exactly:
+
+- the physics world's snapshot (`PhysicsWorld::snapshot`), which holds the
+  bodies, the joints with their multibody coordinates, the contacts, and the
+  solver caches;
+- each vehicle's state outside physics: tyres, drivetrain, suspension
+  telemetry, wheel torque, and the impact-boost count;
+- the tick.
+
+`SimHost::save_rewind` and `SimHost::load_rewind` wrap it. The client's
+`SimHost` is the prediction world of ADR 0013: its own vehicle, the terrain,
+and kinematic stand-ins for the vehicles it draws from snapshots. So
+rewinding that world rewinds only what the client predicts.
+
+| Check | Result |
+| --- | --- |
+| Save at tick 60, 240 or 500 of `test.longdrive`, run 20 ticks, load, re-run them (`crates/game/tests/rewind.rs`) | the same state hash on every tick, bit for bit |
+| Client and server on the same inputs for 600 ticks, the server's taken from fate-net `Input` packets over `sim_link` at 100 ms ± 20 ms with 2 % loss (`crates/server-activity/tests/prediction_determinism.rs`) | the same state hash after 600 ticks; no input arrived late |
+
+`cargo run --release -p fate-game --example resim_bench`, M-series Mac
+(07b's reference is an Apple M1):
+
+| Cost | Measured | Budget |
+| --- | --- | --- |
+| A tick of `test.longdrive` | 0.045 ms | |
+| Saving the rewind state, every tick | 0.026 ms, 36.6 KB (4.7 MB for 128 ticks) | |
+| Load and re-run 20 ticks | **1.04 ms** | 3 ms (checked in CI) |
+
+Still to come with the client hookup: the debug overlay (a ghost of the
+server state, corrections per minute, an error graph), and the
+`OwnVehicleState` layout that carries a rewind state's vehicle part.
