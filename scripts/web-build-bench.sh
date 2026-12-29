@@ -51,11 +51,13 @@ for v in "${variants[@]}"; do
   esac
   echo "== $v (opt-level $opt, $tc, ${flags%% -C link-arg*})"
   # One target dir per variant: RUSTFLAGS and toolchains differ, and sharing
-  # one would rebuild everything on every switch.
+  # one would rebuild everything on every switch. Under BENCH_TARGET_ROOT
+  # (default target/): CI puts them in the runner's temp dir, so the nightly
+  # build-std output (about 1.7 GB) never enters the cached target/ (FATE-145).
   CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$flags" CARGO_PROFILE_WASM_RELEASE_OPT_LEVEL="$opt" \
-    cargo "$tc" build "${common[@]}" "${feats[@]}" --target-dir "target/bench-$v-o$opt" 2>&1 \
+    cargo "$tc" build "${common[@]}" "${feats[@]}" --target-dir "${BENCH_TARGET_ROOT:-target}/bench-$v-o$opt" 2>&1 \
     | grep -v -e 'lints.cargo' -e 'cargo-lints' -e 'generated 1 warning' -e '^$' || true
-  wasm="target/bench-$v-o$opt/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm"
+  wasm="${BENCH_TARGET_ROOT:-target}/bench-$v-o$opt/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm"
   [ -f "$wasm" ] || { echo "build of $v failed" >&2; exit 1; }
   rm -rf "$out/bench/$v"
   wasm-bindgen --target web --no-typescript --out-dir "$out/bench/$v" "$wasm"

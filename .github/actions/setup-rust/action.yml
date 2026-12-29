@@ -1,5 +1,5 @@
 name: Set up Rust
-description: Install the exact toolchain pinned in rust-toolchain.toml and restore the cargo cache.
+description: Install the exact toolchain pinned in rust-toolchain.toml and restore the cargo cache (hosted runners only).
 inputs:
   cache-key:
     description: Extra key for Swatinem/rust-cache, so jobs with different outputs keep separate caches (the job id is added to it).
@@ -33,6 +33,18 @@ inputs:
 runs:
   using: composite
   steps:
+    # A self-hosted Mac runner (FATE-145, the fate-mac pool) runs as a
+    # launchd service whose PATH may not have rustup's or Homebrew's bin
+    # directories; add the ones that exist. The toolchain is pre-installed
+    # there, so the install below only confirms it.
+    - name: Tool paths (self-hosted macOS)
+      if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+      shell: bash
+      run: |
+        for d in "$HOME/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
+          [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
+        done
+        echo "Added to PATH: $HOME/.cargo/bin /opt/homebrew/bin /usr/local/bin (those present)"
     - name: Install pinned toolchain
       shell: bash
       run: |
@@ -43,8 +55,14 @@ runs:
         rustup override set "$channel"
         rustc --version
         cargo --version
+    # Never on a self-hosted runner (FATE-145, "Self-hosted safety" in
+    # docs/guides/ci.md): rust-cache's post step on a saving job deletes
+    # every file that was in ~/.cargo/bin when the job started (cache-bin)
+    # and wipes ~/.cargo/registry, and there those are the machine's real
+    # toolchain. A self-hosted runner keeps its own ~/.cargo and target/,
+    # so the cache adds nothing. This holds whatever the caller passes.
     - uses: Swatinem/rust-cache@v2
-      if: inputs.restore != 'false'
+      if: inputs.restore != 'false' && runner.environment != 'self-hosted'
       with:
         key: ${{ inputs.cache-key }}
         shared-key: ${{ inputs.shared-key }}
