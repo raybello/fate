@@ -247,6 +247,26 @@ stay identical to FATE-49 while the ballistic solver eliminates the 54.5 cm drop
 }
 ```
 
+### Convergence and ballistic charts
+
+| Convergence error by range (before vs after) | Ballistic trajectories (cannon & rocket, 150 m) |
+| --- | --- |
+| ![Convergence error by range](../assets/img/fate-143/chart-convergence-error.png) | ![Ballistic trajectories](../assets/img/fate-143/chart-ballistic-trajectories.png) |
+
+### Aiming, convergence, and turret follow captures
+
+| Aiming past own vehicle (native) | Swapping weapon reticles (native) |
+| --- | --- |
+| ![Aiming past vehicle](../assets/img/fate-143/native-aim-past-vehicle.gif) | ![Weapon reticle swap](../assets/img/fate-143/native-weapon-swap.gif) |
+
+| Turret slew & barrel marker (native) | Converged tracers at 30 m & 150 m (native) |
+| --- | --- |
+| ![Turret slew](../assets/img/fate-143/native-turret-slew.gif) | ![Converged tracers](../assets/img/fate-143/native-convergence.gif) |
+
+| Ballistic arc test (native) | Web convergence (WebGPU) |
+| --- | --- |
+| ![Ballistic arc](../assets/img/fate-143/native-ballistic-arc.gif) | ![Web convergence](../assets/img/fate-143/web-convergence.gif) |
+
 ## Tests
 
 - `cargo test -p fate-game --lib weapons`: archetype rates and damage over a

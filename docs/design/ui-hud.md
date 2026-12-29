@@ -218,8 +218,6 @@ Play mode on the web (`?scene=smoke.pickup_art&play=1`): live values, the real i
 
 ![Play mode on the web](../assets/img/ui/web-play.jpg)
 
-## Cost
-
 ## HUD conventions (FATE-143)
 
 Vehicle combat HUD elements follow established genre conventions for immediate readability while
@@ -241,5 +239,19 @@ proportions:
   horizontally so rapid fire never stacks into a pile; white for normal hits and larger heat
   colour for crits, fading in under a second.
 - **Player vehicle bar**: stays low on screen out of the way of the reticle and nameplates.
+
+| Before (driving height, native) | After (driving height, native) |
+| --- | --- |
+| ![Native before](../assets/img/fate-143/native-before-framing.png) | ![Native after](../assets/img/fate-143/native-after-framing.png) |
+
+| Before (driving height, WebGPU) | After (driving height, WebGPU) |
+| --- | --- |
+| ![Web before](../assets/img/fate-143/web-before-framing.png) | ![Web after](../assets/img/fate-143/web-after-framing.png) |
+
+| Hollow drone lock & nameplate (native) | Hollow drone lock & nameplate (WebGPU) |
+| --- | --- |
+| ![Native enemy lock](../assets/img/fate-143/native-enemy-lock.gif) | ![Web enemy lock](../assets/img/fate-143/web-enemy-lock.gif) |
+
+## Cost
 
 0.17 ms median and 0.47 ms p95 of CPU per frame for input, HUD, menus and tessellation (native, 1600 × 900, full demo HUD). The budget is 1 ms.
