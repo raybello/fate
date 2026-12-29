@@ -50,6 +50,13 @@ cargo_overhead_pct = 10.0
 # boosted vehicle: 10.5 ms raw on an M1 Pro (median of three). The budget is
 # the frame budget, 16.7 ms.
 bench_fleet30_p99_ms = 16.7
+# Loading every part with its models, and assembling the 25-body primitive
+# pickup (FATE-22): medians of 21, from
+# `cargo run --release -p fate-game --example fleet_cost -- --assembly-out`.
+# 27 ms and 0.10 ms on an M1 at load 30. Not scaled by the calibration, so
+# they leave room for a slow runner.
+load_parts_ms = 200.0
+assemble_pickup_ms = 1.0
 # Hollow drones (07a §11, FATE-50), from
 # `cargo run --release -p fate-game --example hollow_bench`: the mean
 # step-time cost of 24 drones chasing a pickup (bench.hollow24 against the
