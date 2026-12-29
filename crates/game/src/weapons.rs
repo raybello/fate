@@ -108,6 +108,56 @@ pub struct SharedStats {
     pub spread_min_deg: f32,
 }
 
+/// How a weapon's rounds travel and converge (FATE-143).
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub enum ProjectileModel {
+    /// Instant ray from the muzzle resolved on the tick it fires.
+    Hitscan,
+    /// Fast, straight round with zero gravity.
+    Ray {
+        /// Muzzle speed, m/s.
+        speed: f32,
+    },
+    /// Ballistic round with gravity, optional drag, and optional rocket thrust.
+    Ballistic {
+        /// Launch speed, m/s.
+        speed: f32,
+        /// Gravity multiplier (`1.0` = 9.81 m/s²).
+        gravity_scale: f32,
+        /// Linear drag coefficient, 1/s (0 = none).
+        #[serde(default)]
+        drag: f32,
+        /// Forward thrust acceleration while `age < burn_s`, m/s² (0 = none).
+        #[serde(default)]
+        thrust: f32,
+        /// Rocket burn duration, s (0 = none).
+        #[serde(default)]
+        burn_s: f32,
+    },
+}
+
+impl Default for ProjectileModel {
+    fn default() -> Self {
+        Self::Ballistic {
+            speed: 900.0,
+            gravity_scale: 1.0,
+            drag: 0.0,
+            thrust: 0.0,
+            burn_s: 0.0,
+        }
+    }
+}
+
+impl ProjectileModel {
+    /// Launch speed, m/s (`f32::INFINITY` for hitscan).
+    pub fn speed(&self) -> f32 {
+        match *self {
+            Self::Hitscan => f32::INFINITY,
+            Self::Ray { speed } | Self::Ballistic { speed, .. } => speed,
+        }
+    }
+}
+
 /// An archetype's base stats.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -118,6 +168,12 @@ pub struct Archetype {
     pub rpm: f32,
     /// Damage per round.
     pub damage: f32,
+    /// Reticle id in `data/reticles.ron` (FATE-143).
+    #[serde(default)]
+    pub reticle: String,
+    /// Projectile flight model (FATE-143).
+    #[serde(default)]
+    pub projectile: ProjectileModel,
 }
 
 /// `data/weapons/mg.ron`.
@@ -374,6 +430,10 @@ pub struct WeaponProfile {
     pub magazine: u32,
     /// Reload, s.
     pub reload_s: f32,
+    /// Reticle id in `data/reticles.ron` (FATE-143).
+    pub reticle: String,
+    /// Projectile flight model (FATE-143).
+    pub projectile: ProjectileModel,
     /// The perks' conditional effects.
     pub hooks: Vec<PerkHook>,
 }
@@ -474,6 +534,12 @@ pub fn resolve(
             }
         }
     }
+    let projectile = a.projectile;
+    let reticle = if a.reticle.is_empty() {
+        "mg_balanced".to_string()
+    } else {
+        a.reticle.clone()
+    };
     Ok(WeaponProfile {
         archetype: archetype.into(),
         rpm: stats[0].max(1.0),
@@ -482,6 +548,8 @@ pub fn resolve(
         range: stats[3].clamp(0.0, 100.0),
         magazine: stats[4].round().max(1.0) as u32,
         reload_s: stats[5].max(0.0),
+        reticle,
+        projectile,
         hooks: defs
             .iter()
             .filter_map(|p| cfg.weapons.perk_hooks.get(&p.id).copied())
@@ -524,6 +592,16 @@ pub struct Mount {
     pub fired: u32,
     /// Time since the last round, s (the cooling delay counts it).
     pub idle_s: f32,
+    /// Whether the barrel is aligned with the current firing solution (FATE-143).
+    pub aligned: bool,
+    /// Whether the firing solution was clamped by mount limits (FATE-143).
+    pub blocked: bool,
+    /// Ballistic shortfall in metres when the target is out of range (FATE-143).
+    pub shortfall_m: f32,
+    /// Barrel's actual world forward direction on the last tick (FATE-143).
+    pub barrel_dir: Vec3,
+    /// Barrel's actual world muzzle position on the last tick (FATE-143).
+    pub muzzle_world: Vec3,
 }
 
 impl Mount {
@@ -623,6 +701,9 @@ pub struct WeaponControl {
     pub next: bool,
     /// World aim direction (unit); zero keeps the turret where it is.
     pub aim: Vec3,
+    /// Aim point range from the vehicle's deterministic reference eye, m
+    /// (`None` = direction-only legacy behaviour, FATE-143).
+    pub aim_range_m: Option<f32>,
 }
 
 /// A vehicle's team (FATE-49: Convoy-Born counts team mates as allies).
@@ -646,6 +727,10 @@ pub struct Projectile {
     pub travelled: f32,
     /// Drawn as a tracer.
     pub tracer: bool,
+    /// Flight model (FATE-143).
+    pub model: ProjectileModel,
+    /// Seconds since launch, for rocket burn time (FATE-143).
+    pub age: f32,
 }
 
 /// Rounds in flight.
@@ -975,6 +1060,11 @@ fn arm_vehicles(
                 cooldown: 0.0,
                 fired: 0,
                 idle_s: 0.0,
+                aligned: true,
+                blocked: false,
+                shortfall_m: 0.0,
+                barrel_dir: Vec3::NEG_Z,
+                muzzle_world: Vec3::ZERO,
             });
         }
         armaments.0.insert(v.entity, arm);
@@ -1034,6 +1124,7 @@ pub fn read_weapon_input(
             fire: f.buttons & BUTTON_FIRE != 0,
             next: f.buttons & BUTTON_WEAPON_NEXT != 0 && prev & BUTTON_WEAPON_NEXT == 0,
             aim: aim_dir(f.aim_yaw, f.aim_pitch),
+            aim_range_m: f.aim_range_m(),
         };
     }
 }
@@ -1047,19 +1138,17 @@ pub fn fire_weapons(
     vehicles: Option<Res<Vehicles>>,
     mut armaments: ResMut<Armaments>,
     mut projectiles: ResMut<Projectiles>,
-    controls: Query<&WeaponControl>,
+    controls: Query<(&WeaponControl, Option<&DriverInput>)>,
+    aliens: Option<Res<crate::ability_systems::Aliens>>,
+    enemy_hitboxes: Query<(Entity, &Hitbox, Option<&crate::ai::Drone>)>,
     mut vfx: MessageWriter<VfxEvent>,
     mut audio: MessageWriter<AudioEvent>,
     mut rng: Local<u64>,
-    chips: (
-        Option<Res<crate::ability_systems::Aliens>>,
-        Query<&crate::vehicle::DriverInput>,
-    ),
 ) {
     let Some(vehicles) = vehicles else { return };
     let s = &cfg.weapons.shared;
-    let (aliens, drivers) = chips;
     let dt = p.cfg.dt;
+    let aim_cfg = crate::aim::AimConfig::builtin();
     for v in &vehicles.0 {
         let Some(arm) = armaments.0.get_mut(&v.entity) else {
             continue;
@@ -1067,17 +1156,53 @@ pub fn fire_weapons(
         if arm.mounts.is_empty() || !p.world.body_exists(v.assembly.root) {
             continue;
         }
-        let c = controls.get(v.entity).copied().unwrap_or_default();
-        let overclock = drivers
+        let (c, driver) = controls
             .get(v.entity)
-            .ok()
-            .and_then(|d| crate::ability_systems::chips_of(aliens.as_deref(), d.0))
+            .map(|(c, d)| (*c, d.map(|x| x.0)))
+            .unwrap_or_default();
+        let overclock = driver
+            .and_then(|d| crate::ability_systems::chips_of(aliens.as_deref(), d))
             .map(|t| crate::abilities::chips().overclock_mult(&t));
         if c.next {
             arm.active = (arm.active + 1) % arm.mounts.len();
         }
         let active = arm.active.min(arm.mounts.len() - 1);
         let frame = p.world.body_state(v.assembly.root);
+        // Reconstruct the deterministic aim point from (aim_dir, aim_range_m)
+        // when aim_range > 0; range 0 stays direction-only for legacy replays.
+        let mut aim_point = c.aim_range_m.and_then(|range| {
+            let dir = c.aim.try_normalize()?;
+            let eye = aim_cfg.reference_eye(frame.pos, frame.rot);
+            Some(eye + dir * range)
+        });
+        // Sync core-chip aim-assist cone (FATE-143 addendum): when the alien
+        // has Sync > 0 and an aim point is active, snap deterministically to
+        // the nearest point on a visible enemy within the cone.
+        if let (Some(pt), Some(player_idx), Some(aliens_res)) =
+            (aim_point, driver, aliens.as_deref())
+            && let Some(alien) = aliens_res.0.get(&player_idx)
+        {
+            let cone = crate::ability_systems::sync_aim_cone_rad(&alien.totals);
+            if cone > 0.0
+                && let Some(dir) = c.aim.try_normalize()
+            {
+                let eye = aim_cfg.reference_eye(frame.pos, frame.rot);
+                let living = enemy_hitboxes
+                    .iter()
+                    .filter(|(_, _, d)| d.is_none_or(|dr| dr.hp > 0.0))
+                    .map(|(e, h, _)| (e, h));
+                if let Some((snapped, _)) = crate::aim::apply_sync_aim_assist(
+                    &p,
+                    eye,
+                    dir,
+                    aim_cfg.aim_max_m.max(pt.distance(eye)),
+                    cone,
+                    living,
+                ) {
+                    aim_point = Some(snapped);
+                }
+            }
+        }
         for (k, m) in arm.mounts.iter_mut().enumerate() {
             let part = &v.assembly.parts[m.part];
             if !part.attached || !p.world.body_exists(part.body) {
@@ -1085,15 +1210,30 @@ pub fn fire_weapons(
             }
             let body = p.world.body_state(part.body);
             let lim = cfg.weapons.mounts[&m.size];
-            // Slew towards the aim, mount-local.
-            if c.aim.length_squared() > 0.5 {
-                let local = body.rot.inverse() * c.aim;
+            // Compute the converged firing solution from this mount's muzzle
+            // when an aim point is present, else use the direction directly.
+            let mut desired_dir = c.aim;
+            let mut shortfall_m = 0.0f32;
+            if let Some(pt) = aim_point {
+                let cur_turret = body.rot * Quat::from_rotation_y(-m.yaw);
+                let cur_barrel = cur_turret * Quat::from_rotation_x(m.pitch);
+                let cur_muzzle = body.pos + cur_turret * m.pivot + cur_barrel * m.muzzle;
+                let sol =
+                    crate::aim::solve_firing_solution(cur_muzzle, pt, m.profile.projectile, dt);
+                desired_dir = sol.dir;
+                shortfall_m = sol.shortfall_m;
+            }
+            // Slew towards the converged solution, mount-local.
+            let mut blocked = false;
+            if desired_dir.length_squared() > 0.5 {
+                let local = body.rot.inverse() * desired_dir;
                 let want_yaw = libm::atan2f(local.x, -local.z);
-                let want_pitch =
-                    libm::atan2f(local.y, (local.x * local.x + local.z * local.z).sqrt()).clamp(
-                        lim.pitch_min_deg.to_radians(),
-                        lim.pitch_max_deg.to_radians(),
-                    );
+                let raw_pitch =
+                    libm::atan2f(local.y, (local.x * local.x + local.z * local.z).sqrt());
+                let pitch_min = lim.pitch_min_deg.to_radians();
+                let pitch_max = lim.pitch_max_deg.to_radians();
+                let want_pitch = raw_pitch.clamp(pitch_min, pitch_max);
+                blocked = (raw_pitch - want_pitch).abs() > 1e-4;
                 let step = lim.yaw_deg_s.to_radians() * dt;
                 let mut dy = want_yaw - m.yaw;
                 while dy > std::f32::consts::PI {
@@ -1105,14 +1245,21 @@ pub fn fire_weapons(
                 m.yaw += dy.clamp(-step, step);
                 m.pitch += (want_pitch - m.pitch).clamp(-step, step);
             }
-            let shots = m.step_overclocked(s, c.fire && k == active, dt, overclock);
-            if shots == 0 {
-                continue;
-            }
             let turret = body.rot * Quat::from_rotation_y(-m.yaw);
             let barrel = turret * Quat::from_rotation_x(m.pitch);
             let muzzle = body.pos + turret * m.pivot + barrel * m.muzzle;
             let fwd = barrel * Vec3::NEG_Z;
+            m.barrel_dir = fwd;
+            m.muzzle_world = muzzle;
+            m.blocked = blocked;
+            m.shortfall_m = shortfall_m;
+            m.aligned = desired_dir.length_squared() <= 0.5
+                || fwd.dot(desired_dir.normalize_or_zero()) >= 0.9998; // ~1.1 deg
+
+            let shots = m.step_overclocked(s, c.fire && k == active, dt, overclock);
+            if shots == 0 {
+                continue;
+            }
             let spread = m.profile.spread_rad(s);
             let mut momentum = 1.0;
             for h in &m.profile.hooks {
@@ -1134,17 +1281,26 @@ pub fn fire_weapons(
                 let (ang, r) = (u * std::f32::consts::TAU, w.sqrt() * spread);
                 let side = barrel * Vec3::X;
                 let up = barrel * Vec3::Y;
+                // Rounds always leave along the barrel's actual direction.
                 let dir = (fwd + (side * libm::cosf(ang) + up * libm::sinf(ang)) * libm::tanf(r))
                     .normalize();
                 let n = m.fired - shots + i + 1;
+                let vel = match m.profile.projectile {
+                    ProjectileModel::Hitscan => dir,
+                    ProjectileModel::Ray { speed } | ProjectileModel::Ballistic { speed, .. } => {
+                        dir * speed + frame.lin_vel
+                    }
+                };
                 projectiles.0.push(Projectile {
                     pos: muzzle,
-                    vel: dir * s.muzzle_mps + frame.lin_vel,
+                    vel,
                     shooter: v.entity,
                     damage: m.profile.damage * momentum,
                     falloff: m.profile.falloff_m(s),
                     travelled: 0.0,
                     tracer: n % s.tracer_every == 0,
+                    model: m.profile.projectile,
+                    age: 0.0,
                 });
             }
             vfx.write(VfxEvent {
@@ -1185,7 +1341,6 @@ pub fn fly_projectiles(
     let Some(vehicles) = vehicles else { return };
     let s = &cfg.weapons.shared;
     let dt = p.cfg.dt;
-    let g = Vec3::new(0.0, -9.81 * s.gravity_g, 0.0);
     let lib = crate::garage::library();
     if projectiles.0.is_empty() {
         return;
@@ -1251,8 +1406,33 @@ pub fn fly_projectiles(
     let mut crossing: Vec<(usize, HitClass)> = Vec::new();
     for mut pr in std::mem::take(&mut projectiles.0) {
         let a = pr.pos;
-        let vel = pr.vel + g * dt;
-        let b = a + (pr.vel + vel) * 0.5 * dt;
+        let (vel, b, hitscan) = match pr.model {
+            ProjectileModel::Hitscan => {
+                let dir = pr.vel.normalize_or_zero();
+                (pr.vel, a + dir * s.max_range_m, true)
+            }
+            ProjectileModel::Ray { .. } => (pr.vel, a + pr.vel * dt, false),
+            ProjectileModel::Ballistic {
+                gravity_scale,
+                drag,
+                thrust,
+                burn_s,
+                ..
+            } => {
+                let mut acc = Vec3::new(0.0, -9.81 * gravity_scale, 0.0);
+                if drag > 0.0 {
+                    acc -= pr.vel * drag;
+                }
+                if thrust > 0.0 && pr.age < burn_s {
+                    let spd = pr.vel.length();
+                    if spd > 1e-4 {
+                        acc += (pr.vel / spd) * thrust;
+                    }
+                }
+                let vel = pr.vel + acc * dt;
+                (vel, a + (pr.vel + vel) * 0.5 * dt, false)
+            }
+        };
         let seg = b - a;
         let len = seg.length();
         // The part the segment hits, nearest first, the armour shielding
@@ -1369,11 +1549,14 @@ pub fn fly_projectiles(
             });
             continue;
         }
-        pr.pos = b;
-        pr.vel = vel;
-        pr.travelled += len;
-        if pr.travelled < s.max_range_m {
-            keep.push(pr);
+        if !hitscan {
+            pr.pos = b;
+            pr.vel = vel;
+            pr.travelled += len;
+            pr.age += dt;
+            if pr.travelled < s.max_range_m {
+                keep.push(pr);
+            }
         }
     }
     projectiles.0 = keep;
@@ -1520,6 +1703,11 @@ mod tests {
             cooldown: 0.0,
             fired: 0,
             idle_s: 0.0,
+            aligned: true,
+            blocked: false,
+            shortfall_m: 0.0,
+            barrel_dir: Vec3::NEG_Z,
+            muzzle_world: Vec3::ZERO,
         }
     }
 

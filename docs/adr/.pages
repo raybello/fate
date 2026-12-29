@@ -12,4 +12,5 @@ nav:
   - 0005 Impact solver boost: 0005-impact-solver-boost.md
   - 0010 SpacetimeDB hosting: 0010-spacetimedb-hosting.md
   - 0010 Vendor question: 0010-vendor-question.md
+  - 0011 Aim point in InputFrame: 0011-aim-point.md
   - ...

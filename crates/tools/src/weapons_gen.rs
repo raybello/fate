@@ -6,7 +6,9 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use fate_game::weapons::{ModOp, Mount, PerkHook, WeaponProfile, WeaponsConfig, resolve};
+use fate_game::weapons::{
+    ModOp, Mount, PerkHook, ProjectileModel, WeaponProfile, WeaponsConfig, resolve,
+};
 use fate_sim::vehicle::PartLibrary;
 
 use crate::docs_gen::{BANNER, DocsGenError, GENERATED_DIR, GeneratedFile};
@@ -61,20 +63,44 @@ fn hook_text(h: &PerkHook) -> String {
     }
 }
 
+fn model_text(m: ProjectileModel) -> String {
+    match m {
+        ProjectileModel::Hitscan => "Hitscan".into(),
+        ProjectileModel::Ray { speed } => format!("Ray ({speed:.0} m/s)"),
+        ProjectileModel::Ballistic {
+            speed,
+            gravity_scale,
+            drag,
+            thrust,
+            burn_s,
+        } => {
+            if thrust > 0.0 && burn_s > 0.0 {
+                format!(
+                    "Ballistic ({speed:.0} m/s, {gravity_scale:.1} g, thrust {thrust:.0} m/s² for {burn_s:.1} s)"
+                )
+            } else if drag > 0.0 {
+                format!("Ballistic ({speed:.0} m/s, {gravity_scale:.1} g, drag {drag:.3})")
+            } else {
+                format!("Ballistic ({speed:.0} m/s, {gravity_scale:.1} g)")
+            }
+        }
+    }
+}
+
 fn render_archetypes(cfg: &WeaponsConfig, lib: &PartLibrary) -> GeneratedFile {
     let w = &cfg.weapons;
     let s = &w.shared;
     let mut t = String::from(BANNER);
     t.push_str("<!-- Source: data/weapons/mg.ron, data/parts/weapon_*.ron -->\n\n");
-    t.push_str("| Archetype | Name | rpm | Damage | Burst DPS | Interval (ms) | Magazine empties in (s) | Rounds to overheat | Sustained DPS |\n");
-    t.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    t.push_str("| Archetype | Name | rpm | Damage | Burst DPS | Interval (ms) | Magazine empties in (s) | Rounds to overheat | Sustained DPS | Reticle | Projectile |\n");
+    t.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for (id, a) in &w.archetypes {
         let Ok(p) = resolve(cfg, id, &[]) else {
             continue;
         };
         let _ = writeln!(
             t,
-            "| `{id}` | {} | {:.0} | {:.0} | {:.0} | {:.1} | {:.1} | {} | {:.0} |",
+            "| `{id}` | {} | {:.0} | {:.0} | {:.0} | {:.1} | {:.1} | {} | {:.0} | `{}` | {} |",
             a.name,
             p.rpm,
             p.damage,
@@ -83,6 +109,8 @@ fn render_archetypes(cfg: &WeaponsConfig, lib: &PartLibrary) -> GeneratedFile {
             p.magazine as f32 * p.interval_s(),
             rounds_to_overheat(cfg),
             sustained_dps(cfg, &p),
+            p.reticle,
+            model_text(p.projectile),
         );
     }
     t.push_str("\n| Shared stat | Value |\n| --- | --- |\n");
@@ -311,6 +339,11 @@ pub fn heat_series(cfg: &WeaponsConfig, feather: bool, seconds: f32) -> Vec<(f32
         cooldown: 0.0,
         fired: 0,
         idle_s: 0.0,
+        aligned: true,
+        blocked: false,
+        shortfall_m: 0.0,
+        barrel_dir: Default::default(),
+        muzzle_world: Default::default(),
     };
     let dt = 1.0 / 60.0;
     let ticks = (seconds / dt) as u32;
@@ -381,7 +414,73 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         render_perks(&cfg),
         render_chart(&cfg),
         render_heat_chart(&cfg),
+        render_reticles(root, &cfg)?,
     ])
+}
+
+#[derive(serde::Deserialize)]
+struct ReticlesDocFile {
+    reticles: std::collections::BTreeMap<String, ReticleDocEntry>,
+}
+
+#[derive(serde::Deserialize)]
+struct ReticleDocEntry {
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    base: Option<String>,
+    #[serde(default)]
+    color_accent: Option<String>,
+    #[serde(default)]
+    spin_deg_s: f32,
+}
+
+fn render_reticles(root: &Path, cfg: &WeaponsConfig) -> Result<GeneratedFile, DocsGenError> {
+    let rel = "data/reticles.ron";
+    let src = read(root, rel)?;
+    let rf: ReticlesDocFile = ron::from_str(&src).map_err(|e| DocsGenError::Data {
+        path: root.join(rel),
+        message: e.to_string(),
+    })?;
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/reticles.ron, data/weapons/mg.ron -->\n\n");
+    t.push_str("| Reticle id | Name | Base | Notes | Weapons |\n");
+    t.push_str("| --- | --- | --- | --- | --- |\n");
+    for (id, r) in &rf.reticles {
+        let weapons: Vec<String> = cfg
+            .weapons
+            .archetypes
+            .iter()
+            .filter(|(_, a)| a.reticle == *id)
+            .map(|(wid, _)| format!("`{wid}`"))
+            .collect();
+        let weapons_col = if weapons.is_empty() {
+            "—".to_string()
+        } else {
+            weapons.join(", ")
+        };
+        let base_col = r
+            .base
+            .as_deref()
+            .map_or("—".to_string(), |b| format!("`{b}`"));
+        let mut notes = r.description.clone();
+        if let Some(c) = &r.color_accent {
+            let _ = write!(notes, " Accent `{c}`.");
+        }
+        if r.spin_deg_s > 0.0 {
+            let _ = write!(notes, " Spin {:.0}°/s.", r.spin_deg_s);
+        }
+        let _ = writeln!(
+            t,
+            "| `{id}` | {} | {} | {} | {} |",
+            r.name, base_col, notes, weapons_col
+        );
+    }
+    Ok(GeneratedFile {
+        path: format!("{GENERATED_DIR}/reticles.md"),
+        contents: t,
+    })
 }
 
 #[cfg(test)]

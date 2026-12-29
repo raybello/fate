@@ -218,6 +218,51 @@ Play mode on the web (`?scene=smoke.pickup_art&play=1`): live values, the real i
 
 ![Play mode on the web](../assets/img/ui/web-play.jpg)
 
+## HUD conventions (FATE-143)
+
+Vehicle combat HUD elements follow established genre conventions for immediate readability while
+keeping Fate's own original angular, chamfered alien-tech shapes, palette, Inter typography, and
+proportions:
+
+- **Camera and reticle framing (`data/aim.ron`)**: the chase camera sits low behind the vehicle so
+  the vehicle fills the lower-centre third and the screen-centre reticle sits clearly above the
+  cab roofline on the horizon ahead.
+- **Per-weapon vector reticles (`data/reticles.ron`)**: crisp egui vector primitives per weapon
+  class (plus derived exotic reticles via `base` inheritance), reacting to spread bloom, heat,
+  reload progress, overheat lock, mount limits, slewing barrel offset, and enemy lock (danger red
+  with a thin chamfered lock bracket).
+- **World-space enemy nameplates**: compact, constant screen size above locked or recently
+  damaged non-boss enemies — chamfered tier/elite badge on the left, name beside it, thin
+  danger-red health bar underneath (lost health dimmed), lingering 1.5 s and playing an
+  empty-and-fade animation on kill. Bosses stay on the top-centre boss bar.
+- **Floating damage numbers**: anchored to the hit point, drifting up and fanning out
+  horizontally so rapid fire never stacks into a pile; white for normal hits and larger heat
+  colour for crits, fading in under a second.
+- **Player vehicle bar**: stays low on screen out of the way of the reticle and nameplates.
+
+| Before (driving height, native) | After (driving height, native) |
+| --- | --- |
+| ![Native before](../assets/img/fate-143/native-before-framing.png) | ![Native after](../assets/img/fate-143/native-after-framing.png) |
+
+| Before (driving height, WebGPU) | After (driving height, WebGPU) |
+| --- | --- |
+| ![Web before](../assets/img/fate-143/web-before-framing.png) | ![Web after](../assets/img/fate-143/web-after-framing.png) |
+
+| Hollow drone lock & nameplate (native) | Hollow drone lock & nameplate (WebGPU) |
+| --- | --- |
+| ![Native enemy lock](../assets/img/fate-143/native-enemy-lock.gif) | ![Web enemy lock](../assets/img/fate-143/web-enemy-lock.gif) |
+
+### 1:1 Readability crops (1920 × 1080, no downscaling)
+
+| State | Native (sky) | Native (ground) | WebGPU (sky) | WebGPU (ground) |
+| --- | --- | --- | --- | --- |
+| Idle | ![idle sky](../assets/img/fate-143/native-crop-idle-sky.png) | ![idle ground](../assets/img/fate-143/native-crop-idle-ground.png) | ![web idle sky](../assets/img/fate-143/web-crop-idle-sky.png) | ![web idle ground](../assets/img/fate-143/web-crop-idle-ground.png) |
+| Enemy lock | ![lock sky](../assets/img/fate-143/native-crop-lock-sky.png) | ![lock ground](../assets/img/fate-143/native-crop-lock-ground.png) | ![web lock sky](../assets/img/fate-143/web-crop-lock-sky.png) | ![web lock ground](../assets/img/fate-143/web-crop-lock-ground.png) |
+| Reloading | ![reload sky](../assets/img/fate-143/native-crop-reload-sky.png) | ![reload ground](../assets/img/fate-143/native-crop-reload-ground.png) | ![web reload sky](../assets/img/fate-143/web-crop-reload-sky.png) | ![web reload ground](../assets/img/fate-143/web-crop-reload-ground.png) |
+| Overheat lock | ![overheat sky](../assets/img/fate-143/native-crop-overheat-sky.png) | ![overheat ground](../assets/img/fate-143/native-crop-overheat-ground.png) | ![web overheat sky](../assets/img/fate-143/web-crop-overheat-sky.png) | ![web overheat ground](../assets/img/fate-143/web-crop-overheat-ground.png) |
+| Ballistic OOR | ![oor sky](../assets/img/fate-143/native-crop-oor-sky.png) | ![oor ground](../assets/img/fate-143/native-crop-oor-ground.png) | ![web oor sky](../assets/img/fate-143/web-crop-oor-sky.png) | ![web oor ground](../assets/img/fate-143/web-crop-oor-ground.png) |
+| Nameplate + hits | ![np sky](../assets/img/fate-143/native-crop-nameplate-sky.png) | ![np ground](../assets/img/fate-143/native-crop-nameplate-ground.png) | ![web np sky](../assets/img/fate-143/web-crop-nameplate-sky.png) | ![web np ground](../assets/img/fate-143/web-crop-nameplate-ground.png) |
+
 ## Cost
 
 0.17 ms median and 0.47 ms p95 of CPU per frame for input, HUD, menus and tessellation (native, 1600 × 900, full demo HUD). The budget is 1 ms.

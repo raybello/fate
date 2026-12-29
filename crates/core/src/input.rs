@@ -4,6 +4,12 @@
 use bevy_ecs::resource::Resource;
 use serde::{Deserialize, Serialize};
 
+/// One step of [`InputFrame::aim_range`], metres (FATE-143).
+pub const AIM_RANGE_STEP_M: f32 = 0.05;
+
+/// Current [`InputLog`] format version (2 adds `aim_range`, FATE-143).
+pub const INPUT_LOG_VERSION: u32 = 2;
+
 /// One player's input for one tick (spec 06a §6). Quantised so replays and
 /// packets stay small: axes are `i8` in −127..=127.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -20,6 +26,11 @@ pub struct InputFrame {
     pub aim_yaw: i16,
     /// Aim pitch in units of 2π/65536 rad.
     pub aim_pitch: i16,
+    /// Aim point range from the vehicle's reference eye, in units of 0.05 m
+    /// (FATE-143). `0` means direction-only (legacy behaviour), so existing
+    /// replays and goldens replay unchanged.
+    #[serde(default)]
+    pub aim_range: u16,
 }
 
 impl InputFrame {
@@ -38,6 +49,21 @@ impl InputFrame {
     /// Quantises a −1..=1 axis to `i8`, clamping out-of-range values.
     pub fn axis(v: f32) -> i8 {
         (v.clamp(-1.0, 1.0) * 127.0).round() as i8
+    }
+    /// Aim range in metres, or `None` when 0 (direction-only).
+    pub fn aim_range_m(&self) -> Option<f32> {
+        (self.aim_range > 0).then(|| f32::from(self.aim_range) * AIM_RANGE_STEP_M)
+    }
+    /// Quantises an aim distance in metres to `u16` units of [`AIM_RANGE_STEP_M`].
+    /// Non-positive values encode as `0` (direction-only); positive values clamp
+    /// to at least `1` (0.05 m) and at most `u16::MAX` (3,276.75 m).
+    pub fn encode_aim_range(meters: f32) -> u16 {
+        if !meters.is_finite() || meters <= 0.0 {
+            return 0;
+        }
+        (meters / AIM_RANGE_STEP_M)
+            .round()
+            .clamp(1.0, f32::from(u16::MAX)) as u16
     }
 }
 
@@ -71,7 +97,7 @@ impl InputLog {
     /// A log for `scenario` with `seed`.
     pub fn new(scenario: &str, seed: u64) -> Self {
         Self {
-            version: 1,
+            version: INPUT_LOG_VERSION,
             scenario: scenario.to_string(),
             seed,
             ..Default::default()
@@ -102,10 +128,10 @@ impl InputLog {
             .expect("input log serialises")
     }
 
-    /// Parses RON.
+    /// Parses RON (versions 1 and 2; v1 frames default `aim_range` to 0).
     pub fn from_ron(s: &str) -> Result<Self, String> {
         let l: InputLog = ron::from_str(s).map_err(|e| e.to_string())?;
-        if l.version != 1 {
+        if !(1..=INPUT_LOG_VERSION).contains(&l.version) {
             return Err(format!("unsupported input log version {}", l.version));
         }
         Ok(l)
@@ -146,5 +172,38 @@ mod tests {
         assert_eq!(f.steer, -64);
         assert_eq!(InputFrame::axis(7.0), 127);
         assert!((f.brake_f32() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn v1_input_log_decodes_with_zero_aim_range() {
+        let v1 = r#"(
+            version: 1,
+            scenario: "smoke.pickup_art",
+            seed: 7,
+            ticks: 10,
+            changes: [
+                (0, (throttle: 127, brake: 0, steer: 0, buttons: 0, aim_yaw: 100, aim_pitch: -50)),
+            ],
+            hashes: [(60, 42)],
+        )"#;
+        let l = InputLog::from_ron(v1).expect("v1 decodes");
+        assert_eq!(l.version, 1);
+        let f = l.frame_at(5);
+        assert_eq!(f.aim_yaw, 100);
+        assert_eq!(f.aim_pitch, -50);
+        assert_eq!(f.aim_range, 0);
+        assert_eq!(f.aim_range_m(), None);
+    }
+
+    #[test]
+    fn aim_range_quantises_at_5cm_steps() {
+        assert_eq!(InputFrame::encode_aim_range(0.0), 0);
+        assert_eq!(InputFrame::encode_aim_range(-5.0), 0);
+        let r = InputFrame::encode_aim_range(125.0);
+        let f = InputFrame {
+            aim_range: r,
+            ..Default::default()
+        };
+        assert!((f.aim_range_m().unwrap() - 125.0).abs() < 1e-4);
     }
 }

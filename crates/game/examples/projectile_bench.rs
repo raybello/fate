@@ -89,6 +89,8 @@ fn run() -> f64 {
                     falloff: (120.0, 250.0),
                     travelled: 0.0,
                     tracer: false,
+                    model: fate_game::weapons::ProjectileModel::default(),
+                    age: 0.0,
                 });
             }
         }

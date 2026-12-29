@@ -172,6 +172,101 @@ test checks they agree.
 
 ![Rapid, Balanced and Heavy turning on their yoke and gun hinges](../assets/img/fate-49/mg_moving_parts.gif)
 
+## Convergence and ballistic solution (FATE-143)
+
+Because the chase camera is offset from every weapon mount, the client casts a self-excluding aim
+ray from the camera eye through the screen-centre reticle to find the world **aim point**
+$\mathbf{a}$, then encodes $\mathbf{a}$ relative to the vehicle's deterministic reference eye
+(`data/aim.ron`) into `InputFrame::aim_range` (ADR 0011). Each mount solves its own converged
+firing solution from its muzzle $\mathbf{m}$ to $\mathbf{a}$ and slews its turret toward that
+solution; rounds always leave along the barrel's actual direction.
+
+```mermaid
+flowchart LR
+    Cam["Chase camera eye"] -->|"Self-excluding aim ray"| Aim["Aim point (a)"]
+    Ref["Vehicle reference eye"] -.->|"Encoded (yaw, pitch, range)"| Aim
+    Muzzle["Offset mount muzzle (m)"] -->|"Converged firing solution"| Aim
+```
+
+### Ballistic launch angle
+
+For a ballistic round of launch speed $v$ and effective gravity $g = 9.81 \cdot s_g$ targeting
+horizontal distance $x = \|\Delta_{xz}\|$ and vertical offset $y = \Delta_y$ (with zero drag and
+thrust), the low-arc launch angle $\theta$ satisfies:
+
+$$
+\tan\theta = \frac{v^2 - \sqrt{v^4 - g(gx^2 + 2yv^2)}}{gx}
+$$
+
+When the discriminant is negative (target out of range), the solver uses the $45^\circ$
+maximum-range angle and reports the shortfall on the reticle's drop ladder. Rockets with thrust
+and burn time (or rounds with linear drag) refine $\theta$ with 14 fixed iterations of deterministic
+bisection using the exact same `dt = 1/60 s` integrator (`libm` only).
+
+**Worked example (MG at 900 m/s, $g = 9.81\text{ m/s}^2$, $y = 0$):**
+
+| Range $x$ | Uncompensated drop $\tfrac{1}{2}g(x/v)^2$ | Compensated pitch $\theta$ |
+| --- | --- | --- |
+| 50 m | 0.015 m (1.5 cm) | $0.017^\circ$ |
+| 150 m | 0.136 m (13.6 cm) | $0.052^\circ$ |
+| 300 m | 0.545 m (54.5 cm) | $0.104^\circ$ |
+
+Because the MG archetypes use `Ballistic(speed: 900.0, gravity_scale: 1.0)`, their flight physics
+stay identical to FATE-49 while the ballistic solver eliminates the 54.5 cm drop at 300 m.
+
+### Rocket and cannon trajectories (150 m target at $y = 0.5\text{ m}$)
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Converged low-arc trajectories to a 150 m target",
+  "width": 520,
+  "height": 200,
+  "data": {
+    "values": [
+      {"x": 0, "y": 0.0, "weapon": "Cannon (120 m/s, 1 g)"},
+      {"x": 30, "y": 1.63, "weapon": "Cannon (120 m/s, 1 g)"},
+      {"x": 60, "y": 2.65, "weapon": "Cannon (120 m/s, 1 g)"},
+      {"x": 90, "y": 3.04, "weapon": "Cannon (120 m/s, 1 g)"},
+      {"x": 120, "y": 2.82, "weapon": "Cannon (120 m/s, 1 g)"},
+      {"x": 150, "y": 0.50, "weapon": "Cannon (120 m/s, 1 g)"},
+      {"x": 0, "y": 0.0, "weapon": "Rocket (45 m/s + 35 m/s² for 1.5 s, 0.6 g)"},
+      {"x": 30, "y": 1.48, "weapon": "Rocket (45 m/s + 35 m/s² for 1.5 s, 0.6 g)"},
+      {"x": 60, "y": 2.41, "weapon": "Rocket (45 m/s + 35 m/s² for 1.5 s, 0.6 g)"},
+      {"x": 90, "y": 2.68, "weapon": "Rocket (45 m/s + 35 m/s² for 1.5 s, 0.6 g)"},
+      {"x": 120, "y": 2.12, "weapon": "Rocket (45 m/s + 35 m/s² for 1.5 s, 0.6 g)"},
+      {"x": 150, "y": 0.50, "weapon": "Rocket (45 m/s + 35 m/s² for 1.5 s, 0.6 g)"}
+    ]
+  },
+  "mark": {"type": "line", "point": true},
+  "encoding": {
+    "x": {"field": "x", "type": "quantitative", "title": "Range, m"},
+    "y": {"field": "y", "type": "quantitative", "title": "Height above muzzle, m"},
+    "color": {"field": "weapon", "type": "nominal", "title": null}
+  }
+}
+```
+
+### Convergence and ballistic charts
+
+| Convergence error by range (before vs after) | Ballistic trajectories (cannon & rocket, 150 m) |
+| --- | --- |
+| ![Convergence error by range](../assets/img/fate-143/chart-convergence-error.png) | ![Ballistic trajectories](../assets/img/fate-143/chart-ballistic-trajectories.png) |
+
+### Aiming, convergence, and turret follow captures
+
+| Aiming past own vehicle (native) | Swapping weapon reticles (native) |
+| --- | --- |
+| ![Aiming past vehicle](../assets/img/fate-143/native-aim-past-vehicle.gif) | ![Weapon reticle swap](../assets/img/fate-143/native-weapon-swap.gif) |
+
+| Turret slew & barrel marker (native) | Converged tracers at 30 m & 150 m (native) |
+| --- | --- |
+| ![Turret slew](../assets/img/fate-143/native-turret-slew.gif) | ![Converged tracers](../assets/img/fate-143/native-convergence.gif) |
+
+| Ballistic arc test (native) | Web convergence (WebGPU) |
+| --- | --- |
+| ![Ballistic arc](../assets/img/fate-143/native-ballistic-arc.gif) | ![Web convergence](../assets/img/fate-143/web-convergence.gif) |
+
 ## Tests
 
 - `cargo test -p fate-game --lib weapons`: archetype rates and damage over a

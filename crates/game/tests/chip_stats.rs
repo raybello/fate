@@ -202,6 +202,11 @@ fn overclock_speeds_the_reload_by_0_3_percent_per_point() {
             cooldown: 0.0,
             fired: 0,
             idle_s: 0.0,
+            aligned: true,
+            blocked: false,
+            shortfall_m: 0.0,
+            barrel_dir: fate_core::Vec3::NEG_Z,
+            muzzle_world: fate_core::Vec3::ZERO,
         };
         let mut n = 0u32;
         while m.reload_left > 0.0 {

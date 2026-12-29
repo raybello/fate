@@ -59,6 +59,9 @@ pub struct GameUi {
     pub show_hud: bool,
     /// Use the representative HUD values (screenshots, `?hud=demo`).
     pub demo_hud: bool,
+    /// Optional reticle/nameplate preview state (for 1:1 readability captures,
+    /// `?hud=reticle_<state>[_sky|_ground]`).
+    pub reticle_preview: Option<String>,
     icons: BTreeMap<String, egui::TextureId>,
     /// UI images still on their way (FATE-119, `icons::STREAMED`).
     streamed: Vec<(&'static str, &'static str)>,
@@ -225,6 +228,7 @@ impl GameUi {
             },
             show_hud: true,
             demo_hud: false,
+            reticle_preview: None,
             icons,
             streamed: icons::STREAMED.to_vec(),
             events: Vec::new(),
@@ -566,6 +570,9 @@ impl GameUi {
         } else {
             demo.hud()
         };
+        if let Some(tag) = self.reticle_preview.as_deref() {
+            apply_reticle_preview(&mut self.hud, tag);
+        }
         // On a garage pad (FATE-98): a tap of Interact opens the roster.
         let at_pad = !self.demo_hud && self.playing() && demo.at_garage_pad();
         if at_pad && self.input.actions().tapped.contains(&Action::Interact) {
@@ -964,6 +971,68 @@ impl GameUi {
                     false
                 }
             });
+    }
+}
+
+/// Applies a deterministic reticle/nameplate preview state for 1:1 readability
+/// captures (`?hud=reticle_<state>[_sky|_ground]`).
+fn apply_reticle_preview(hud: &mut hud::HudState, tag: &str) {
+    let base = tag
+        .strip_prefix("reticle_")
+        .unwrap_or(tag)
+        .trim_end_matches("_sky")
+        .trim_end_matches("_ground");
+    hud.reticle = fate_ui::reticle::ReticleState {
+        id: "mg_balanced".into(),
+        aligned: true,
+        ..Default::default()
+    };
+    hud.nameplates.clear();
+    hud.hits.clear();
+    match base {
+        "idle" => {}
+        "lock" => {
+            hud.reticle.locked = true;
+            hud.reticle.spread_rad = 0.008;
+        }
+        "reload" => {
+            hud.reticle.reload = Some(0.62);
+        }
+        "overheat" => {
+            hud.reticle.overheat_lock = true;
+            hud.reticle.heat = 1.0;
+        }
+        "oor" => {
+            hud.reticle.id = "rocket".into();
+            hud.reticle.shortfall_frac = Some(0.75);
+        }
+        "nameplate" => {
+            hud.reticle.locked = true;
+            hud.nameplates.push(hud::EnemyNameplate {
+                at: (0.5, 0.45),
+                name: "HOLLOW SCOUT".into(),
+                tier: 2,
+                elite: false,
+                frac: 0.64,
+                alpha: 1.0,
+                killed: false,
+            });
+            hud.hits.push(hud::HitNumber {
+                at: (0.48, 0.51),
+                value: 24,
+                crit: false,
+                age: 0.14,
+                drift_x: -0.012,
+            });
+            hud.hits.push(hud::HitNumber {
+                at: (0.525, 0.49),
+                value: 48,
+                crit: true,
+                age: 0.18,
+                drift_x: 0.014,
+            });
+        }
+        _ => {}
     }
 }
 
