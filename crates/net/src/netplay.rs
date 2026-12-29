@@ -29,14 +29,20 @@ use crate::config::NetConfig;
 use crate::entity::NetId;
 use crate::events::{Event, build_hash};
 use crate::interp::{InterpConfig, RemoteVehicles};
-use crate::messages::{Input, OwnVehicleState, Ping, PROTOCOL_VERSION};
-use crate::predict::{Chassis, ClockSync, PredictionConfig, PredictionRing, Slot, Smoother, TICK_US};
+use crate::messages::{Input, OwnVehicleState, PROTOCOL_VERSION, Ping};
+use crate::predict::{
+    Chassis, ClockSync, PredictionConfig, PredictionRing, Slot, Smoother, TICK_US,
+};
 use crate::session::{ClientConn, ClientIncoming};
 
 /// An absolute position in metres as chunk and offset.
 fn world_pos(p: [f64; 3]) -> WorldPos {
     let c = f64::from(fate_core::CHUNK_SIZE);
-    let chunk = glam::I64Vec3::new((p[0] / c).floor() as i64, (p[1] / c).floor() as i64, (p[2] / c).floor() as i64);
+    let chunk = glam::I64Vec3::new(
+        (p[0] / c).floor() as i64,
+        (p[1] / c).floor() as i64,
+        (p[2] / c).floor() as i64,
+    );
     let local = Vec3::new(
         (p[0] - chunk.x as f64 * c) as f32,
         (p[1] - chunk.y as f64 * c) as f32,
@@ -194,7 +200,11 @@ impl NetPlay {
     /// A reliable event from the server.
     pub fn on_event(&mut self, app: &mut App, e: &Event) {
         match e {
-            Event::JoinAccepted { player_id, own_net_id, .. } => {
+            Event::JoinAccepted {
+                player_id,
+                own_net_id,
+                ..
+            } => {
                 self.slot = Some(usize::from(*player_id));
                 self.own = Some(*own_net_id);
                 self.overlay.slot = Some(*player_id);
@@ -203,7 +213,10 @@ impl NetPlay {
                     self.ids = ids.iter().map(|(id, e, _)| (NetId(id.0), e)).collect();
                 }
             }
-            Event::MatchPhase { playing_from, playing_until } => {
+            Event::MatchPhase {
+                playing_from,
+                playing_until,
+            } => {
                 self.playing_from = Some(*playing_from);
                 self.playing_until = *playing_until;
             }
@@ -216,7 +229,8 @@ impl NetPlay {
     pub fn on_datagram(&mut self, app: &mut App, bytes: &[u8], now_us: u64) {
         match self.conn.receive(bytes, &self.cfg) {
             Ok(ClientIncoming::Snapshot { tick, complete }) => {
-                self.remote.on_records(tick, self.conn.fresh(), self.own, &self.cfg);
+                self.remote
+                    .on_records(tick, self.conn.fresh(), self.own, &self.cfg);
                 if complete {
                     if let Some(v) = self.conn.view(tick) {
                         self.remote.on_view(tick, v, now_us);
@@ -275,9 +289,17 @@ impl NetPlay {
     /// datagrams to send (inputs, pings).
     pub fn frame(&mut self, app: &mut App, now_us: u64, dt: f32, live: InputFrame) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
-        if self.last_ping_us.is_none_or(|l| now_us.saturating_sub(l) >= 250_000) {
+        if self
+            .last_ping_us
+            .is_none_or(|l| now_us.saturating_sub(l) >= 250_000)
+        {
             self.last_ping_us = Some(now_us);
-            out.push(self.conn.write_ping(&Ping { client_time_us: now_us as u32 }, &self.cfg));
+            out.push(self.conn.write_ping(
+                &Ping {
+                    client_time_us: now_us as u32,
+                },
+                &self.cfg,
+            ));
         }
         let Some(target) = self.clock.target_tick(now_us) else {
             return out;
@@ -289,7 +311,8 @@ impl NetPlay {
             // Join: fast-forward on hold inputs to the clock's tick.
             self.tick_f = target;
             while f64::from(app.tick().0) < target.floor() {
-                app.world.insert_resource(fate_core::CurrentInputs(vec![self.hold; self.players]));
+                app.world
+                    .insert_resource(fate_core::CurrentInputs(vec![self.hold; self.players]));
                 app.step_ticks(1);
             }
             self.synced = true;
@@ -304,8 +327,13 @@ impl NetPlay {
         }
         // Remote vehicles as drawn now.
         let mut poses: Vec<(NetId, crate::interp::RemotePose)> = Vec::new();
-        self.remote.update(now_us, dt, |_, _| None, |id, p| poses.push((id, *p)));
-        let view_tick = self.remote.clock.render_tick(now_us).map(|t| t.max(0.0) as u32);
+        self.remote
+            .update(now_us, dt, |_, _| None, |id, p| poses.push((id, *p)));
+        let view_tick = self
+            .remote
+            .clock
+            .render_tick(now_us)
+            .map(|t| t.max(0.0) as u32);
         while f64::from(app.tick().0) <= self.tick_f.floor() {
             let t = app.tick().0;
             let input = if self.playing(t) { live } else { self.hold };
@@ -334,15 +362,29 @@ impl NetPlay {
         self.overlay.corrections_per_min = self.corrections_at.len() as u32;
         self.overlay.interp_delay = self.remote.clock.delay_intervals();
         self.overlay.remotes = poses.len();
-        let depth: usize = poses.iter().filter_map(|(id, _)| self.remote.get(*id)).map(|v| v.buffer.len()).sum();
-        self.overlay.buffer_depth = if poses.is_empty() { 0.0 } else { depth as f32 / poses.len() as f32 };
+        let depth: usize = poses
+            .iter()
+            .filter_map(|(id, _)| self.remote.get(*id))
+            .map(|v| v.buffer.len())
+            .sum();
+        self.overlay.buffer_depth = if poses.is_empty() {
+            0.0
+        } else {
+            depth as f32 / poses.len() as f32
+        };
         out
     }
 
-    fn vehicle_bodies(app: &App, e: Entity) -> Option<(fate_sim::BodyHandle, Vec<fate_sim::BodyHandle>)> {
+    fn vehicle_bodies(
+        app: &App,
+        e: Entity,
+    ) -> Option<(fate_sim::BodyHandle, Vec<fate_sim::BodyHandle>)> {
         let vs = app.world.get_resource::<Vehicles>()?;
         let v = vs.0.iter().find(|v| v.entity == e)?;
-        Some((v.assembly.root, v.assembly.parts.iter().map(|p| p.body).collect()))
+        Some((
+            v.assembly.root,
+            v.assembly.parts.iter().map(|p| p.body).collect(),
+        ))
     }
 
     fn own_chassis(&self, app: &App) -> Option<Chassis> {
@@ -353,9 +395,14 @@ impl NetPlay {
             return None;
         }
         let s = p.world.body_state(root);
-        let origin = app.world.get_resource::<WorldOrigin>().copied().unwrap_or_default();
+        let origin = app
+            .world
+            .get_resource::<WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
         let w = origin.to_world(s.pos);
-        let a = |k: usize| w.chunk[k] as f64 * f64::from(fate_core::CHUNK_SIZE) + f64::from(w.local[k]);
+        let a =
+            |k: usize| w.chunk[k] as f64 * f64::from(fate_core::CHUNK_SIZE) + f64::from(w.local[k]);
         Some(Chassis {
             pos: [a(0), a(1), a(2)],
             rot: s.rot,
@@ -366,8 +413,12 @@ impl NetPlay {
     /// Moves a whole vehicle so its root takes `target` (positions,
     /// rotation and velocities, sim-local), carrying every part body along.
     fn move_vehicle(app: &mut App, e: Entity, target: &BodyState) {
-        let Some((root, bodies)) = Self::vehicle_bodies(app, e) else { return };
-        let Some(mut p) = app.world.get_resource_mut::<Physics>() else { return };
+        let Some((root, bodies)) = Self::vehicle_bodies(app, e) else {
+            return;
+        };
+        let Some(mut p) = app.world.get_resource_mut::<Physics>() else {
+            return;
+        };
         if !p.world.body_exists(root) {
             return;
         }
@@ -387,11 +438,21 @@ impl NetPlay {
             };
             p.world.set_body_state(b, &n);
         }
-        p.world.set_body_state(root, &BodyState { sleeping: false, ..*target });
+        p.world.set_body_state(
+            root,
+            &BodyState {
+                sleeping: false,
+                ..*target
+            },
+        );
     }
 
     fn pose_remotes(&self, app: &mut App, poses: &[(NetId, crate::interp::RemotePose)]) {
-        let origin = app.world.get_resource::<WorldOrigin>().copied().unwrap_or_default();
+        let origin = app
+            .world
+            .get_resource::<WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
         for (id, pose) in poses {
             let Some(&e) = self.ids.get(id) else { continue };
             if Some(*id) == self.own {
@@ -425,11 +486,18 @@ impl NetPlay {
         let s = own.tick;
         let now = app.tick().0;
         let server_world = WorldPos::new(
-            glam::I64Vec3::new(i64::from(own.chunk[0]), i64::from(own.chunk[1]), i64::from(own.chunk[2])),
+            glam::I64Vec3::new(
+                i64::from(own.chunk[0]),
+                i64::from(own.chunk[1]),
+                i64::from(own.chunk[2]),
+            ),
             Vec3::from_array(b.local),
         );
         let server = {
-            let a = |k: usize| server_world.chunk[k] as f64 * f64::from(fate_core::CHUNK_SIZE) + f64::from(server_world.local[k]);
+            let a = |k: usize| {
+                server_world.chunk[k] as f64 * f64::from(fate_core::CHUNK_SIZE)
+                    + f64::from(server_world.local[k])
+            };
             Chassis {
                 pos: [a(0), a(1), a(2)],
                 rot: Quat::from_array(b.rot),
@@ -447,7 +515,11 @@ impl NetPlay {
         let before = self.own_chassis(app).unwrap_or_default();
         let state = slot.state.clone();
         rewind::load(&mut app.world, &state);
-        let origin = app.world.get_resource::<WorldOrigin>().copied().unwrap_or_default();
+        let origin = app
+            .world
+            .get_resource::<WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
         Self::move_vehicle(
             app,
             e,

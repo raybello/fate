@@ -195,7 +195,12 @@ fn run(cli: &Cli) -> Result<()> {
 }
 
 /// Hosts real players over the network until the match closes (FATE-57).
-fn listen(cli: &Cli, server: &mut ActivityServer, addr: std::net::SocketAddr, ticks: u32) -> Result<()> {
+fn listen(
+    cli: &Cli,
+    server: &mut ActivityServer,
+    addr: std::net::SocketAddr,
+    ticks: u32,
+) -> Result<()> {
     use fate_server_activity::netlink::NetLink;
     let identity = match (&cli.cert, &cli.key) {
         (Some(c), Some(k)) => Some(fate_transport::native::load_identity(c, k)?),
@@ -213,6 +218,10 @@ fn listen(cli: &Cli, server: &mut ActivityServer, addr: std::net::SocketAddr, ti
         fate_transport::native::hash_hex(&t.cert_hash())
     );
     let dropped = clock::run_realtime(server, &mut link, ticks);
-    eprintln!("match over: {:?}, {} ticks dropped", server.phase(), dropped);
+    eprintln!(
+        "match over: {:?}, {} ticks dropped",
+        server.phase(),
+        dropped
+    );
     Ok(())
 }

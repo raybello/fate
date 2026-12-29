@@ -140,22 +140,23 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             let (host, port) = addr.rsplit_once(':').ok_or_else(|| err("join=host:port"))?;
             let port: u16 = port.parse().map_err(|_| err("join port"))?;
             let ws = opts.join_ws.unwrap_or(port + 1);
-            let link = fate_transport::web::WorkerTransport::start(&fate_transport::web::WebOptions {
-                worker_url: "./net-worker.js".into(),
-                wt_url: Some(format!("https://{host}:{port}/play")),
-                cert_hashes: opts
-                    .join_hash
-                    .as_deref()
-                    .and_then(fate_transport::cert::parse_hash)
-                    .into_iter()
-                    .collect(),
-                ws_url: Some(format!("ws://{host}:{ws}/play-ws")),
-                wt_timeout_ms: 3000,
-                no_webtransport: false,
-                join: fate_net::netplay::NetPlay::join(opts.join_token.as_bytes()),
-            })?;
-            let players = fate_game::scenarios::make(&opts.scene)
-                .map_or(1, |s| usize::from(s.players()));
+            let link =
+                fate_transport::web::WorkerTransport::start(&fate_transport::web::WebOptions {
+                    worker_url: "./net-worker.js".into(),
+                    wt_url: Some(format!("https://{host}:{port}/play")),
+                    cert_hashes: opts
+                        .join_hash
+                        .as_deref()
+                        .and_then(fate_transport::cert::parse_hash)
+                        .into_iter()
+                        .collect(),
+                    ws_url: Some(format!("ws://{host}:{ws}/play-ws")),
+                    wt_timeout_ms: 3000,
+                    no_webtransport: false,
+                    join: fate_net::netplay::NetPlay::join(opts.join_token.as_bytes()),
+                })?;
+            let players =
+                fate_game::scenarios::make(&opts.scene).map_or(1, |s| usize::from(s.players()));
             let session = crate::demo::NetSession::new(players, Box::new(link));
             Demo::networked(&mut renderer, &opts.scene, opts.seed, session).map_err(err)?
         }
