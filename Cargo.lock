@@ -1818,6 +1818,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fate-replay"
+version = "0.1.0"
+dependencies = [
+ "bincode",
+ "fate-core",
+ "fate-game",
+ "fate-world",
+ "serde",
+ "thiserror 2.0.24",
+ "zstd",
+]
+
+[[package]]
 name = "fate-server-activity"
 version = "0.1.0"
 dependencies = [
@@ -1863,7 +1876,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "bevy_ecs",
- "bincode",
  "cargo_metadata",
  "clap",
  "fate-core",
@@ -1872,6 +1884,7 @@ dependencies = [
  "fate-meta-memory",
  "fate-meta-spacetime",
  "fate-net",
+ "fate-replay",
  "fate-sim",
  "fate-world",
  "glam 0.33.12",
@@ -1883,7 +1896,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "toml",
- "zstd",
 ]
 
 [[package]]

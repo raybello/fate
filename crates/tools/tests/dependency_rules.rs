@@ -25,6 +25,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-world",
         "fate-game",
         "fate-net",
+        "fate-replay",
         "fate-meta",
         "fate-meta-memory",
         "fate-meta-spacetime",
@@ -47,6 +48,9 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
                 "fate-meta",
             ][..],
         ),
+        // The replay format, for servers and tools. The clients leave it out,
+        // which keeps zstd's C code out of the wasm build.
+        ("fate-replay", &["fate-core", "fate-world", "fate-game"][..]),
         ("fate-render", &["fate-core", "fate-world"][..]),
         ("fate-audio", &["fate-core"][..]),
         ("fate-ui", &["fate-core"][..]),

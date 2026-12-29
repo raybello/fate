@@ -15,7 +15,6 @@ pub mod credits_check;
 pub mod docs_gen;
 pub mod icons;
 pub mod perf;
-pub mod replay;
 pub mod runner;
 pub mod visual;
 
@@ -25,6 +24,8 @@ include!(concat!(env!("OUT_DIR"), "/generators.rs"));
 /// The physics glue and scenarios live in `fate-game` so the clients can
 /// draw the same scenes; they are re-exported here for the runner.
 pub use fate_game::{physics, scenarios};
+/// The replay codec, in its own crate so the servers can write replays too.
+pub use fate_replay as replay;
 
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
@@ -36,6 +37,7 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_world::CRATE_NAME,
     fate_game::CRATE_NAME,
     fate_net::CRATE_NAME,
+    fate_replay::CRATE_NAME,
     fate_meta::CRATE_NAME,
     fate_meta_spacetime::CRATE_NAME,
 ];

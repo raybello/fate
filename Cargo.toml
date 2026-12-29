@@ -30,6 +30,7 @@ fate-core = { path = "crates/core" }
 fate-sim = { path = "crates/sim" }
 fate-world = { path = "crates/world" }
 fate-net = { path = "crates/net" }
+fate-replay = { path = "crates/replay" }
 fate-game = { path = "crates/game" }
 fate-render = { path = "crates/render" }
 fate-audio = { path = "crates/audio" }

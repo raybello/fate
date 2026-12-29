@@ -13,6 +13,7 @@ stable toolchain. Every package is named `fate-<crate>` and lives in
 | `fate-world` | lib | Chunked terrain, streaming, floating origin |
 | `fate-game` | lib | Game rules: vehicles, parts, damage, perks, loot, missions |
 | `fate-net` | lib | Protocol, snapshots, input replication |
+| `fate-replay` | lib | The [`.fatereplay` format](../specs/replay-format.md), for servers and tools |
 | `fate-render` | lib | wgpu renderer (WebGPU, WebGL2, Vulkan, Metal, DX12) |
 | `fate-audio` | lib | Audio engine |
 | `fate-ui` | lib | In-game UI and HUD |
@@ -34,6 +35,8 @@ The core chain is `core ← sim ← world ← game`: a crate may depend only on
 crates to its left.
 
 - `net` depends on `core`, `sim` and `game`.
+- `replay` depends on `core`, `world` and `game`. Servers and `tools` use it; the
+  clients do not, which keeps its zstd out of the wasm build.
 - `render` depends on `core` and on mesh data from `world`.
 - `ui` and `audio` depend on `core`.
 - `meta` depends on nothing internal, and each `meta-*` adapter only on
@@ -54,6 +57,9 @@ graph RL
   net --> game
   net --> sim
   net --> core
+  replay --> game
+  replay --> world
+  replay --> core
   render --> world
   render --> core
   audio --> core
@@ -63,9 +69,9 @@ graph RL
   game -.-> meta
   client-web --> render & audio & ui & net & game
   client-native --> render & audio & ui & net & game
-  server-activity --> net & game
-  server-world --> net & game
-  tools --> net & game
+  server-activity --> net & replay & game
+  server-world --> net & replay & game
+  tools --> net & replay & game
 ```
 
 `crates/tools/tests/dependency_rules.rs` enforces these rules with

@@ -1,7 +1,7 @@
 # Replay format (`.fatereplay`, versions 1 and 2)
 
 !!! info "Source"
-    Spec 06a §6, implemented in FATE-16 as `fate_tools::replay`.
+    Spec 06a §6, implemented in FATE-16, in the `fate-replay` crate since FATE-157 (also `fate_tools::replay`).
     `InputFrame` lives in `fate_core::input`, so clients and `net` share it.
 
 ??? warning "Differences from Plane"
