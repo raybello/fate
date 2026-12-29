@@ -25,7 +25,7 @@ pose, their velocities or their part health. The code is `crates/game/src/lod.rs
 
 | Tier | Who | Simulated | Kept aside |
 | --- | --- | --- | --- |
-| 0 | The vehicle the player is in | Everything | — |
+| 0 | A vehicle a player is in | Everything | — |
 | 1 | Within 150 m | Everything, exactly as tier 0 (the same state hashes) | — |
 | 2 | 150–600 m | One chassis body carrying the whole vehicle on ray-spring corners, with the tyre model's forces, the drivetrain on virtual wheels, and drag | The other part bodies are disabled and follow the frame; their joints are taken out |
 | 3 | Beyond 600 m | Nothing: the pose only | Every body disabled; the frame's velocities kept |
@@ -143,9 +143,10 @@ bodies rather than removing them, so there is no broadphase rebuild to spread ov
 
 ## Multiplayer later
 
-The tier of a vehicle depends on one distance, today from the single player's host body. With
-several players the server decides: the distance becomes the minimum over every player's host body,
-and the server runs the switches. The data has no single-player assumption to undo:
+The tier of a vehicle depends on one distance: to the nearest player (FATE-157). In a scene
+without possession, every vehicle with a driver is a player's, so each of those is tier 0 and the
+rest take the minimum over all of them. With possession there is still one player, its host body;
+possession per player comes with the rest of FATE-157. The data has no single-player assumption to undo:
 
 - `LodState` is per vehicle;
 - `LodRest` is relative to the frame;
@@ -164,4 +165,5 @@ Clients only see disabled bodies and the tier in `VehicleEntry::lod_tier`.
 | `a_vehicle_on_a_boundary_does_not_switch` | Held at 150 ± 5 m for 600 ticks, it switches at most once |
 | `a_tier_2_chassis_holds_on_its_handbrake_and_coasts_like_the_full_vehicle` | Coasting from 13.6 m/s for 5 s within 0.5 m of the full vehicle (67.21 m against 66.97 m), and parked on its handbrake on 15° within 1 cm of it over 10 s (both under 0.5 mm) |
 | `a_tier_2_chassis_parked_without_brakes_stays_put` | Within 1 cm of the full vehicle over 10 s |
+| `the_nearest_of_several_players_sets_the_tier` | With two players, a parked pickup stays at tier 1 while either is near, and both players' vehicles stay at tier 0; runs in debug, on every PR |
 | `a_possessed_machine_is_the_reference_and_home_stays_near` | Distances from a possessed machine set the tiers; the home vehicle comes back to tier 1 within 150 m of the player |
