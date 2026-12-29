@@ -1396,7 +1396,9 @@ impl Demo {
             ],
             // The current vehicle's weapon mounts (FATE-109), filled in below.
             weapons: Vec::new(),
-            objective: Some(("First Host".into(), "Drive to the gas station".into())),
+            // Only a mission has an objective (set below); test scenes show
+            // none (QA finding, FATE-53).
+            objective: None,
             ..Default::default()
         };
         if let Some(e) = self.focus
