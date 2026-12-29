@@ -52,6 +52,7 @@ mod excavator_capture;
 mod garage_capture;
 mod hollow_capture;
 mod m2_capture;
+mod map_capture;
 mod mission_capture;
 mod perf_capture;
 mod pipes_capture;
@@ -191,6 +192,10 @@ struct Args {
     /// folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
     camp_capture: Option<PathBuf>,
+    /// Capture the map screen (GIF and stills) headless into this folder,
+    /// then exit (FATE-146).
+    #[arg(long, value_name = "DIR")]
+    map_capture: Option<PathBuf>,
     /// Capture the excavator digging (GIF and stills) headless into this
     /// folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
@@ -1133,6 +1138,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.camp_capture {
         return camp_capture::run(dir);
+    }
+    if let Some(dir) = &args.map_capture {
+        return map_capture::run(dir);
     }
     if let Some(dir) = &args.excavator_capture {
         return excavator_capture::run(dir);

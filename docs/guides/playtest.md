@@ -161,7 +161,6 @@ Each note saves:
 ## Known issues
 
 - **Craters and blown-through bridges can't be made in the missions yet.** The terrain supports them ([Explosion craters](../architecture/world.md#explosion-craters-fate-133), [Detached islands and bridges](../architecture/world.md#detached-islands-and-bridges-fate-133)), but nothing in Mission 1 or 2 sets off a blast, and the map has no bridges. `?scene=test.tunnel.drive` shows a scripted blast.
-- **There is no map screen yet** (M, or holding View, does nothing). The grey disc top-left is the radar, not a minimap: it shows your heading and, in a mission, the waypoint. It gets markers with the map screen (FATE-146, in progress).
 - **Most of the world is still greybox.** The gas station is plain white boxes, and most of the map is flat grass with grey roads. The art comes later; for now, judge the systems, not the look.
 - **Mission 1 has a long empty drive.** From the ford to the settlement site there are about 80 s of dirt road with nothing to do (the Phase 2 QA pass, finding 10). Say in a note whether it drags.
 - Builds are unsigned: see the first-launch steps above.

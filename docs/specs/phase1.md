@@ -407,7 +407,7 @@ Implemented in FATE-37: see [Mission and cutscene format](mission-format.md) for
 ??? warning "Differences from Plane: §18 input, HUD and menus (FATE-38)"
     - **egui-wgpu** isn't used: it targets wgpu 30, so `fate-render` has its own egui painter for wgpu 31.
     - **The HUD adds a combat layer** by the lead's FATE-38 scope: a radar, weapons, abilities and super, a boss bar, hit numbers and a feed. Its values are representative until the combat items land. See [UI and HUD design](../design/ui-hud.md).
-    - **Tap and hold.** Gamepad Y switches weapon on a tap and possesses on a hold. View opens the inventory on a tap and is the map on a hold (there is no map screen yet).
+    - **Tap and hold.** Gamepad Y switches weapon on a tap and possesses on a hold. View opens the inventory on a tap and is the map on a hold (the map screen came with FATE-146).
     - **The damage silhouette** is the vehicle rendered from above, with per-part regions, not a drawn outline.
     - **Inventory, workbench and garage** show representative data until FATE-33 and FATE-34 merge.
     - **Settings** live in `fate_core::settings`, so the tools can generate the [controls tables](../guides/controls.md).
