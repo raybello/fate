@@ -218,12 +218,23 @@ def inner_costs(scenes):
         worst = defaultdict(float)
         for r in st:
             for k, v in r["spans"].items():
-                if k.startswith(("sys ", "client ", "schedule ", "worker ")) or k in ("check_conditions", "system_commands", "render encode+submit"):
+                if k.startswith(("sys ", "client ", "schedule ", "worker ", "gpu ")) or k in ("check_conditions", "system_commands", "render encode+submit"):
                     continue
                 tot[k] += v
                 worst[k] = max(worst[k], v)
         for k in tot:
             out[(s["name"], k)] = (tot[k] / max(1, len(st)), worst[k])
+    return out
+
+
+def gpu_passes(scenes):
+    out = {}
+    for s, rows in scenes:
+        st = steady(rows)
+        keys = sorted({k for r in st for k in r["spans"] if k.startswith("gpu ")})
+        for k in keys:
+            v = [r["spans"].get(k, 0.0) for r in st]
+            out[(s["name"], k[4:])] = (sum(v) / max(1, len(v)), pct(v, 99))
     return out
 
 
@@ -329,6 +340,11 @@ def main():
         for k, v in sorted(mean.items(), key=lambda kv: -kv[1])[:10]:
             rows.append([f"`{k}`", f"{v:.3f}", f"{spike.get(k, 0):.3f}" if n else "–"])
         md.append(f"**{scene}** ({n} frames over budget)\n\n" + table(["What", "Mean ms", "Mean ms in spikes"], rows) + "\n")
+    gpu = gpu_passes(after)
+    if gpu:
+        md.append("## GPU passes\n\nEach pass's GPU time (timestamp queries): the mean over steady frames and the p99, ms.\n\n")
+        rows = [[s, f"`{k}`", f"{m:.2f}", f"{p:.2f}"] for (s, k), (m, p) in sorted(gpu.items(), key=lambda kv: (kv[0][0], -kv[1][0]))]
+        md.append(table(["Scene", "Pass", "Mean ms", "p99 ms"], rows) + "\n")
     groups = spike_sources(after)
     md.append("## Spike sources\n\nEvery steady frame above 16.7 ms, grouped by its largest cost.\n\n")
     rows = []

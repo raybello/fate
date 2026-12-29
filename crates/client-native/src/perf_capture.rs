@@ -208,6 +208,10 @@ fn capture(
         let st = r.stats();
         let mut spans = std::mem::take(&mut *ACC.lock().expect("acc"));
         spans.insert("render encode+submit".into(), ms(t1, t2));
+        // Each GPU pass's time (timestamp queries), as `gpu <pass>`.
+        for (label, pass_ms) in &st.gpu_ms {
+            spans.insert(format!("gpu {label}"), f64::from(*pass_ms));
+        }
         let row = Row {
             frame: k,
             tick: d.app.world.resource::<fate_core::Tick>().0,
