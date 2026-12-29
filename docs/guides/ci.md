@@ -2,7 +2,8 @@
 
 CI is GitHub Actions, in `.github/workflows/ci.yml`. It runs on every pull
 request and on every push to `main`. A newer push to a PR cancels that PR's
-older run. The macOS build and tests are in their own workflow,
+older run, and a newer push to `main` cancels the `main` run in progress
+([Cancelled runs](#cancelled-runs-on-main)). The macOS build and tests are in their own workflow,
 `.github/workflows/macos.yml`, which does **not** run on pull requests (see
 [macOS](#macos)).
 
@@ -104,7 +105,7 @@ whole runs:
 | Variable | Value | Effect |
 | --- | --- | --- |
 | `USE_RBPC` | `"true"` | RBPC takes the jobs in `RBPC_JOBS`; anything else is the kill switch |
-| `RBPC_JOBS` | `"lint,wasm,soak"` to start (comma-separated, no spaces) | The jobs that may go to RBPC: `lint` and `wasm` in CI, and `soak` in `soak.yml` |
+| `RBPC_JOBS` | `"lint,wasm,soak,docs"` (comma-separated, no spaces) | The jobs that may go to RBPC: `lint` and `wasm` in CI, `soak` in `soak.yml`, and `docs` (the `docs build` job) in `docs.yml` |
 
 A routed job's `runs-on`, `lint` here:
 
@@ -129,6 +130,9 @@ runs-on: ${{ vars.USE_RBPC == 'true'
   shards, `spacetime` and the small checks. The one runner would queue them across every PR, and
   `perf`'s budgets would wobble with the PC's other work. `native (windows-latest)` stays on
   `windows-latest`: there is no Windows runner for Fate.
+- **Docs.** `docs build` (`docs.yml`) follows the same rule under the name `docs`. On a pull
+  request it is the only Docs job; on `main` it also builds the playtest wasm and uploads the
+  Pages artefact, and `docs deploy` stays on GitHub (Pages deploys from a hosted runner).
 - **Packages.** The runner has the system packages installed (build-essential, libudev, ALSA,
   Mesa's Vulkan drivers, cmake, clang, lld, binaryen, Node, rustup), so the apt steps are skipped
   there (`runner.environment == 'self-hosted'`). It keeps its own `target/` between runs, so the
@@ -137,6 +141,56 @@ runs-on: ${{ vars.USE_RBPC == 'true'
   the workspace (its default), build outputs stay in the workspace's `target/`, and temporary
   builds (the wasm-threads variants) go under the runner's temp directory, which each job
   empties.
+
+## Cancelled runs on main
+
+A newer push to `main` cancels the CI run in progress on `main`, as a newer push to a pull
+request already did for that pull request. Only the newest `main` run says anything about `main`,
+and a `main` run holds as many hosted runners as a PR run while PRs wait for them. The weekly
+scheduled run and manual runs are never cancelled: their concurrency group is their own run id,
+so no push shares it.
+
+```yaml
+concurrency:
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push')
+    && (github.event.pull_request.number || github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
+```
+
+Before this, a group already held one running and one pending run: each merge replaced the pending
+one, and the newest waited for the older run to finish. On 2026-12-29 the `main` run of `87f39ce`
+ran from 04:02 to 05:31 (its jobs queued up to 51 minutes behind PR runs, 106 hosted
+runner-minutes) while five newer merges arrived; four of them were replaced while pending and the
+newest started only at 05:20. Now the newest merge's run starts at once and the older run's
+runners go back to the pool.
+
+- **A cancelled `main` run is normal**: it means a newer merge's run is on its way. To check a
+  commit, read the newest `main` run, or the PR run that merged it.
+- **Caches** are saved by `main` runs, so a cancelled one saves nothing; the next one that finishes
+  does. The weekly run builds from nothing anyway.
+- The `Docs` workflow keeps its old rule on `main` (it does not cancel a `main` run in progress),
+  so a Pages deploy is never stopped half way.
+
+### Hosted jobs per run
+
+GitHub-hosted jobs (Linux and Windows) in a code PR run (CI and Docs) and a `main` run (CI, Docs
+and macOS), counted from the workflows and checked against the runs. A tiny check takes a runner
+for a few seconds; a heavy job holds one for minutes.
+
+| | Code PR run: hosted (heavy) | Docs-only PR: hosted (heavy) | `main` run: hosted (heavy) | On RBPC |
+| --- | --- | --- | --- | --- |
+| Before PR 180 | 16 (15) | 16 (15) | 18 (16) | none |
+| PR 180: lint, wasm, soak to RBPC | 14 (13) | 14 (13) | 16 (14) | lint, wasm |
+| PR 173 (FATE-144): `changes` job | 15 (13) | 5 (1) | 17 (14) | lint, wasm |
+| PR 183 (FATE-145 part 2): bigger jobs | 15 (7) | 9 (1) | 17 (8) | lint, wasm |
+| This change, `docs` in `RBPC_JOBS` | 14 (6) | 8 (0) | 16 (7) | lint, wasm, docs build |
+
+Heavy means it holds a runner for minutes: the build, test and bench jobs, `docs build`, and
+macOS on `main`. The rest (`changes`, the `test (ubuntu-latest)` check, the part 2 group checks,
+`docs deploy`, and on a docs-only PR the native jobs with their steps skipped) take a runner for
+seconds. After this change a code PR run holds 6 hosted runners for minutes: the three test
+shards, `linux-release`, `spacetime` and `native (windows-latest)`. A `main` run holds the same 6
+plus macOS, and a superseded `main` run stops holding them.
 
 ## Visual check
 

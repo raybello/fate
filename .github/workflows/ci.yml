@@ -9,9 +9,14 @@ on:
   schedule:
     - cron: "0 5 * * 0"
 
+# A newer push cancels the run in progress, on a pull request and on main
+# (FATE-145): only the newest main run matters, and each main run holds most
+# of the hosted runners while pull requests wait. The weekly and manual runs
+# get a group of their own (the run id), so a push never cancels them or
+# replaces them while they are pending. docs/guides/ci.md, "Cancelled runs".
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' || github.event_name == 'push') && (github.event.pull_request.number || github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 permissions:
   contents: read
