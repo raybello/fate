@@ -421,7 +421,8 @@ Traits and Echoes are out of scope until Phase 5. Their two Trait slots are stub
 
     - **The chip slots are on the account** (`equip_chip`, `unequip_chip`, `select_lineage`), so a vehicle swap keeps them, and **the ability state travels with the alien**, not the vehicle.
     - **Chips drop; nothing crafts them.** **Each chip has a primary and a secondary stat** (owner decision), taking 50 % and 30 % of its points.
-    - **In play every alien is Conduit with no chips** for now: the store keeps the account's lineage and chips (`chips_and_lineage_follow_the_account`), but the clients don't load them into the alien yet. The sim applies chip totals to cooldowns, the Super rate and resistance when an alien has them.
+    - **The alien takes the account's lineage and chips in play** (store mode, at attach and after every refresh; `the_accounts_lineage_and_chips_reach_the_alien_in_play`). A new account, headless scenes and the golden replays are Conduit with no chips.
+    - **Every chip stat acts only when the alien has chips**, on the vehicle it drives: Integrity on weapon and drone hits (not crash or contact damage), Sync on the steering rate, Overclock on heat dissipation and reload (`crates/game/tests/chip_stats.rs`). **Sync's aim-assist cone takes effect with FATE-143**: there is no aim assist yet, and Sync has no turret slew-rate rule.
     - **Storm Host and the EMP act on the Hollow drones only** (and the EMP stalls engines); hitting other players waits for PvP.
     - **The meter fills with damage dealt**; the objective and drifting sources wait for the systems that report them.
     - **Dash charges recharge one after another**, 12 s each.
