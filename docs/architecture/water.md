@@ -15,7 +15,7 @@ The techniques come from the public sources the Plane item names: NVIDIA's *GPU 
 *`fate-client-native --water-capture docs/assets/img/fate-137`.*
 
 ??? warning "Differences from Plane (FATE-137)"
-    - **No indirect draws and no compute.** The renderer runs at `downlevel_webgl2` limits, so the web's WebGL2 path has neither, and WebGPU has no multi-draw-indirect. Each terrain chunk's mesh job also builds that chunk's water. The water is culled on the CPU like terrain, with one `draw_indexed` per visible water chunk, about 20 at most. With the chunks already chosen on the CPU, an indirect path would add code and save nothing.
+    - **No indirect draws and no compute.** The renderer runs at `downlevel_webgl2` limits, so the web's WebGL2 path has neither, and WebGPU has no multi-draw-indirect. Each terrain chunk's mesh job also builds that chunk's water. The water is culled on the CPU like terrain, with one `draw_indexed` per visible water chunk: 35 in the ford view, out of the 222 resident chunks around it that hold water. With the chunks already chosen on the CPU, an indirect path would add code and save nothing.
     - **The environment light is the analytic sky.** Fate has no cubemap: the reflection is `sky_color(reflect(v, n))`, the same sky the scene draws.
     - **Depth tint and foam come from the bed, not the depth buffer.** Each water vertex carries the depth to the bed under it, so no depth copy is needed. Today the depth buffer is multisampled and discarded, and WebGL2 cannot sample multisampled depth.
     - **No refraction.** The water is blended over the scene behind it; refraction would need a copy of the scene colour.
@@ -112,6 +112,66 @@ The fragment shader works in linear HDR, like the rest of the scene pass:
 - **Fog:** `apply_fog`, as for everything else.
 
 The water is drawn in the scene pass after the sky and before the particles, alpha blended, tested against depth but not writing it.
+
+## Performance
+
+Water costs about 0.3 ms of GPU time where it fills much of the view, and nothing measurable elsewhere. Its CPU work is the mesh, 0.006 ms per chunk on the mesh job's worker, and its draws.
+
+**GPU.** `fate-client-native --water-gpu` renders the ford view with and without water on one build, alternating every frame so load on a shared machine falls on both alike. At 1280 × 720 on an M-series Mac it reads 0.17 to 0.50 ms over three runs, median 0.32 ms, of a 5.1 to 5.8 ms frame. Two savings keep it down:
+
+- The octave loop stops at the first octave shorter than two pixels, since every later octave is shorter still and would fade to nothing.
+- The flow map takes a single sample near either end of its cross-fade. The phase depends on time only, so every pixel takes the same branch.
+
+**Frame time against main.** These are medians over runs of the FATE-131 profilers, before (main at 6ec1f76, the last commit without water) and after, on an M-series Mac shared with three other builds. Load on that machine moves frame times more than water does, so the runs interleave before and after, and the table says which window each comes from.
+
+Native, m1 and m2, five pairs back to back in the quietest window of the day (load average 4 to 13 on 10 cores), ms:
+
+| Scene | p50 before | p50 after | p99 before | p99 after | Frames over 16.7 ms, before | after | GPU p50 before | after |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| m1 | 6.37 | 6.15 | 12.62 | 12.69 | 17 | 14 | 6.23 | 6.05 |
+| m2 | 5.49 | 5.99 | 11.46 | 11.91 | 15 | 15 | 5.46 | 5.95 |
+
+m2 costs 0.5 ms more at p50, all of it GPU: its drive keeps the river in view. Every other scene is unchanged within the noise.
+
+Web, WebGPU, median of three runs each, ms (the page's main-thread time; a missed vsync is an interval over 25 ms):
+
+| Scene | p50 before | p50 after | p99 before | p99 after | Missed vsyncs before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| m1 | 2.7 | 2.7 | 18.7 | 18.3 | 50 | 44 |
+| m2 | 2.5 | 2.5 | 17.2 | 17.1 | 49 | 53 |
+| camp | 2.7 | 3.1 | 27.0 | 27.4 | 77 | 59 |
+| fleet | 8.6 | 8.4 | 97.9 | 96.7 | 85 | 89 |
+| drones | 1.4 | 1.4 | 5.5 | 5.4 | 4 | 4 |
+| dig | 1.9 | 2.1 | 14.1 | 14.0 | 4 | 5 |
+| ford | 1.0 | 1.2 | 9.1 | 9.3 | 5 | 4 |
+
+Web, WebGL2: camp in five pairs and m2 in three, back to back. The load average was 10 to 35, so both sides are slow. After is no slower than before:
+
+| Scene | p50 before | p50 after | p99 before | p99 after |
+| --- | --- | --- | --- | --- |
+| camp | 15.7 | 7.4 | 46.9 | 47.5 |
+| m2 | 17.7 | 10.9 | 38.0 | 31.4 |
+| ford (three runs each, load 15 to 30) | 2.3 | 2.5 | 19.2 | 17.5 |
+
+```mermaid
+xychart-beta
+    title "Native p50 frame time, quietest window, ms (before, after)"
+    x-axis ["m1 before", "m1 after", "m2 before", "m2 after"]
+    y-axis "ms" 0 --> 8
+    bar [6.37, 6.15, 5.49, 5.99]
+```
+
+**Budgets** (`perf-budgets.toml`):
+
+| Budget | Where | Value | Measured | Enforced |
+| --- | --- | --- | --- | --- |
+| `world.water_mesh_ms` | perf job (`water_bench`) | 0.05 ms | 0.006 ms | yes |
+| `world.water_resident_chunks` | perf job (`water_bench`) | 300 | 222 | yes |
+| `gpu.water_draws` | visual job (`--water-gpu`, lavapipe) | 60 | 35 | yes |
+| `gpu.water_ratio_lavapipe` | visual job (`--water-gpu`, lavapipe) | 1.2 | — | no: lavapipe rasterises on the CPU, and water is within its noise |
+| `gpu.water_ms_metal` | macOS job (`--water-gpu`, 1280 × 720) | 1.0 ms | 0.32 ms | yes, on main and nightly |
+
+`world.water_resident_chunks` counts the chunks with water that the residency manager keeps around the ford, so it bounds a frame's water draws without a GPU. `gpu.water_ms_metal` has room for the larger frame and the runner's virtual GPU. If it fails, main's macOS badge goes red, and the PR that caused it gets a fix. `--water-gpu` records `timing`: a runner without timestamp queries would read 0, so check it if the number looks too good.
 
 ## Parameters
 

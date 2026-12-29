@@ -70,6 +70,11 @@ fn waves(p: vec2<f32>, k: WaterKind, n: u32, t: f32, footprint: f32) -> vec3<f32
     let base = WIND;
     var out = vec3<f32>(0.0);
     for (var i = 0u; i < n; i = i + 1u) {
+        // Each octave is shorter than the last: once one is below two
+        // pixels, so is every one after it, and they all fade to nothing.
+        if lambda < 2.0 * footprint {
+            break;
+        }
         let th = base + f32(i) * k.wave1.w;
         let d = vec2<f32>(cos(th), sin(th));
         let kk = 6.2831853 / lambda;
@@ -96,9 +101,17 @@ fn flowing(p: vec2<f32>, dir: vec2<f32>, k: WaterKind, n: u32, t: f32, footprint
     let ph0 = fract(t / FLOW_PERIOD);
     let ph1 = fract(t / FLOW_PERIOD + 0.5);
     let drift = dir * k.look.x * FLOW_PERIOD;
+    let w = abs(1.0 - 2.0 * ph0);
+    // The phases depend on time only, so every pixel takes the same branch:
+    // near either end of the cross-fade only one sample counts.
+    if w < 0.02 {
+        return waves(p - drift * ph0, k, n, t, footprint);
+    }
+    if w > 0.98 {
+        return waves(p - drift * ph1, k, n, t, footprint);
+    }
     let a = waves(p - drift * ph0, k, n, t, footprint);
     let b = waves(p - drift * ph1, k, n, t, footprint);
-    let w = abs(1.0 - 2.0 * ph0);
     return mix(a, b, w);
 }
 

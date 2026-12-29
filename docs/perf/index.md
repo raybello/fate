@@ -66,3 +66,4 @@ The reference scenes:
 | drones | `test.hollow.gunfight` | 30 s |
 | dig | `test.dig.drive` | 30 s |
 | craters | `test.dig.drive` with a 400 kJ crater 12 m ahead every 2 s (native) | 30 s |
+| ford | `world.ford`: the river and its ford, water across much of the view (FATE-137) | 30 s |

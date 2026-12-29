@@ -83,9 +83,10 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 /// `--water-gpu <json>` (FATE-137): the ford view at `size` (`--size`; the
 /// visual job passes the visual check's 480 × 270, the macOS job 1280 × 720),
-/// timed with and without water on the same build. Writes
+/// timed with and without water on the same build, alternating every frame
+/// so drift and load on a shared machine fall on both alike. Writes
 /// `water_gpu_ms` (the GPU frame time with water minus without, medians of
-/// 40 frames each), both medians, their ratio, the water draws per frame
+/// 60 frames each), both medians, their ratio, the water draws per frame
 /// and whether the adapter has timestamp queries. The CI visual job runs it
 /// on lavapipe, where a frame takes about a second, so it stays short.
 pub fn gpu(out: &Path, size: (u32, u32)) -> Result<()> {
@@ -101,22 +102,25 @@ pub fn gpu(out: &Path, size: (u32, u32)) -> Result<()> {
     for _ in 0..120 {
         let _ = d.frame(&mut r, fate_core::DT_F64, "");
     }
-    let run = |water: bool, r: &mut Renderer, d: &mut Demo| {
+    let (mut on, mut off, mut draws) = (Vec::new(), Vec::new(), Vec::new());
+    for k in 0..124 {
+        let water = k % 2 == 0;
         DRAW_WATER.store(water, Ordering::Relaxed);
-        let (mut gpu, mut draws) = (Vec::new(), Vec::new());
-        for k in 0..45 {
-            let f = d.frame(r, fate_core::DT_F64, "");
-            let _ = r.capture(f);
-            if k >= 5 {
-                gpu.push(f64::from(r.stats().gpu_total_ms().unwrap_or(0.0)));
-                draws.push(f64::from(r.stats().water_draws));
-            }
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        let _ = r.capture(f);
+        if k < 4 {
+            continue;
         }
-        (median(gpu), median(draws))
-    };
-    let (with, draws) = run(true, &mut r, &mut d);
-    let (without, _) = run(false, &mut r, &mut d);
+        let gpu = f64::from(r.stats().gpu_total_ms().unwrap_or(0.0));
+        if water {
+            on.push(gpu);
+            draws.push(f64::from(r.stats().water_draws));
+        } else {
+            off.push(gpu);
+        }
+    }
     DRAW_WATER.store(true, Ordering::Relaxed);
+    let (with, without, draws) = (median(on), median(off), median(draws));
     let json = format!(
         "{{\"water_gpu_ms\": {:.4}, \"water_gpu_ratio\": {:.4}, \"gpu_ms_with_water\": {with:.4}, \"gpu_ms_without_water\": {without:.4}, \"water_draws\": {draws}, \"timing\": {}, \"backend\": \"{}\"}}",
         (with - without).max(0.0),
