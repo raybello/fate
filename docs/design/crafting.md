@@ -41,9 +41,12 @@ repair costs the same grams offline and online.
       resonant crystal. Per-family tier materials can come later.
     - **Crafted Commons carry no stock perk yet.** A dropped Common carries
       its perk file's stock perk.
-    - **The workbench screen** (pattern list, perk pickers, cost preview,
-      dismantle confirm) is UI work for the render worker. It calls these
-      store methods.
+    - **Dismantling is not on the workbench screen.** It stays on the
+      garage roster's breakdown and the store garage (FATE-98). The
+      workbench crafts, tunes and repairs.
+    - **One perk per column, all distinct.** The store accepts any unlocked
+      perk in any column. The screen offers each column the pattern's perks
+      that its perk file puts in that column, and never the same perk twice.
 
 ## Stations
 
@@ -154,9 +157,87 @@ flowchart LR
 
 `the_pattern_session_scavenges_unlocks_crafts_tunes_and_repairs`
 (`crates/game/tests/inventory_store.rs`) plays that session in store mode.
-Every step goes through the store, and the dupe scan is clean. The client's
-workbench screen does not list recipes yet. Crafting runs from mission
-objectives and from this API.
+Every step goes through the store, and the dupe scan is clean.
+
+## The workbench screen
+
+FATE-136. The player crafts at the camp workbench. Interact opens the
+screen within `workbench_radius_m` of it. The garage screen's Inventory tab
+also opens it (AbilitySurge, R or D-pad right) wherever parts can be worked
+on. `fate_ui::workbench` draws it from a plain `WorkbenchView`.
+`crates/client-web/src/workbench_view.rs` builds that view from the game and
+the store, for both clients, and carries out the screen's events.
+
+![The workbench: the Uncommon armour sheet's pattern offer, its perk and cost](../assets/img/fate-136/workbench-offer.png)
+
+**Craft tab.** The list is grouped by kind (Parts, Weapons, Materials). It
+keeps what cannot be made yet, greyed, with the reason:
+
+| Row | Comes from | Locked when | Reason shown |
+| --- | --- | --- | --- |
+| Common recipe, refinement | `craft::recipes` (only what the store can make, in store mode) | the camp lacks the recipe's station | Needs the Smelter |
+| Pattern offer | `craft::pattern_offers` | never: it is only offered at the account's stations | — |
+| A pattern's next rarity | an unlocked pattern, the first rarity above its offers | its station is missing (`craft_gate`) | Needs the Fabricator |
+| A locked pattern | `StorePatterns`, at Uncommon | fewer than `pattern_dismantles` (3) dismantled | Needs a pattern: dismantle 1 more copy |
+| Any row | its cost against the inventory | a material falls short | Not enough materials |
+
+The detail panel shows the result at its rarity and station, its stats (the
+part's numbers), the change to the vehicle's stats against the fitted part
+of its kind (`garage_view::craft_preview`, the garage's preview), and the
+cost as have and need per material, with the shortfall in the danger
+colour. A pattern craft has one perk picker per column, with each perk's
+effect from its perk file (`Hardened: Durability ×1.15`). The Craft button
+opens a confirm box. Its Craft sends exactly one store call.
+
+**Parts tab.** The spare parts (held, not fitted), with their condition,
+tuning level and cap, and the costs of the next tune and of a repair to
+full. Tune (Interact) and Repair (AbilitySurge) ask on the first press and
+go through `StoreGarage::tune` and `StoreGarage::repair` on the second.
+
+**Results.** The message line shows "Crafting 1 × Uncommon Armour sheet
+(Hardened): ready in 8 s", then "Made …" when the items are delivered. A
+refusal shows in the danger colour, in plain words: before the call
+("Can't craft: Not enough Aluminium (have 0 g, need 4.0 kg)"), or from the
+store's answer ("The store refused the craft: you do not have enough
+materials").
+
+**Input.** Keyboard, mouse and gamepad. The prompts come from the player's
+bindings (`workbench::Prompts`): the first key bound to each action, or the
+first pad button while the pad is in use. Rebinding Accept to Space shows
+"Space Craft". The mouse clicks rows, tabs, the perk arrows and every
+button.
+
+```mermaid
+flowchart TD
+  A[At the camp workbench: Interact] --> W
+  G[Garage screen, Inventory tab: R / D-pad right] --> W
+  W[Workbench, Craft tab] -->|up/down, click| S[Select a row]
+  S --> L{Locked or short?}
+  L -->|yes| R[Greyed: the reason, Craft disabled]
+  L -->|no| P[Pick a perk per column]
+  P --> C[Craft: confirm box]
+  C -->|Back| S
+  C -->|Accept| K[One store craft with the chosen perks]
+  K -->|store refuses| X[Message: the refusal in plain words]
+  K -->|items delivered| M[Message: Made 1 × Uncommon Armour sheet]
+  W -->|ShiftUp| T[Parts tab]
+  T --> U[Tune: press twice] --> SG[StoreGarage::tune]
+  T --> V[Repair: press twice] --> SR[StoreGarage::repair]
+```
+
+The tests: `offers_and_locks_follow_the_account` (no Smelter, then with it;
+nothing held, then enough), `confirming_sends_one_store_craft_with_the_chosen_perk`
+and `a_refusal_shows_its_reason` (`workbench_view.rs`), and the screen's own
+tests in `crates/ui/src/workbench.rs`. `fate-client-native
+--workbench-capture <dir>` records a full craft natively;
+
+![Native: the pattern offer chosen, its perk changed from Composite to Hardened, the confirm box, the craft through the store, "Made 1 × Uncommon Armour sheet (Hardened)", then the Parts tab with the new sheet](../assets/img/fate-136/workbench-craft.gif)
+
+
+`scripts/workbench-web.mjs` records the same on the web
+(`?scene=test.craft.fit&account=workbench&menu=workbench`):
+
+![Web: the same craft in the browser client, ending on "Made 1 × Uncommon Armour sheet (Hardened)"](../assets/img/fate-136/workbench-web.gif)
 
 ## Refining
 

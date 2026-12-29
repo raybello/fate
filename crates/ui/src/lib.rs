@@ -22,6 +22,7 @@ pub mod roster;
 pub mod settings;
 pub mod silhouette;
 pub mod theme;
+pub mod workbench;
 
 /// The crate's package name, used by tools and logs.
 pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
