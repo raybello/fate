@@ -62,6 +62,6 @@ It also deleted the slivers, shards and edge flaps left in the undercarriage mes
 - six road wheels, an idler, a 13-tooth drive sprocket and two top rollers, each its own node with its pivot on its axle (`wheel_track_l_0`…`5`, `idler_l`, `sprocket_l`, `roller_l_0`…`1`, and the same on the right);
 - a generated wheel-face texture.
 
-The excavator is 24,161 drawn triangles after the repair. No new generation was involved:
+The excavator is 24,289 drawn triangles after the repair. No new generation was involved:
 
     Blender -b --factory-startup --python tools/blender/repair_treads.py -- excavator.glb excavator.glb track_l track_r
