@@ -20,6 +20,8 @@ pub enum UiEvent {
     Play,
     /// Start mission row `n` from the title ([`MenuData::missions`], FATE-53).
     PlayMission(usize),
+    /// Join the activity server at [`MenuData::join_server`] (FATE-57).
+    JoinServer,
     /// Close the pause menu.
     Resume,
     /// Back to the title screen.
@@ -125,6 +127,8 @@ pub struct MenuData {
     pub can_continue: bool,
     /// The title's mission rows, under Continue (playtest builds, FATE-53).
     pub missions: Vec<String>,
+    /// An activity server to join from the title (FATE-57), as shown.
+    pub join_server: Option<String>,
     /// The title's wordmark (`assets/ui/logo_fate.png`), once registered.
     pub logo: Option<egui::TextureId>,
     /// The title's backdrop (`assets/ui/title_bg.png`), once registered.
@@ -257,6 +261,9 @@ impl MenuState {
                         .enumerate()
                         .map(|(i, m)| row(m, RowKind::Event(UiEvent::PlayMission(i)))),
                 );
+                if let Some(addr) = &data.join_server {
+                    rows.push(row(format!("Join server · {addr}"), RowKind::Event(UiEvent::JoinServer)));
+                }
                 rows.push(row("Settings", RowKind::Go(Screen::Graphics)));
                 rows.push(row("Credits", RowKind::Go(Screen::Credits)));
                 rows.push(row("Quit", RowKind::Event(UiEvent::Quit)));
@@ -430,7 +437,7 @@ impl MenuState {
             }
             RowKind::Back => out.extend(self.back()),
             RowKind::Event(e) => {
-                if matches!(e, UiEvent::Play | UiEvent::PlayMission(_)) {
+                if matches!(e, UiEvent::Play | UiEvent::PlayMission(_) | UiEvent::JoinServer) {
                     self.stack.clear();
                 }
                 if matches!(e, UiEvent::QuitToTitle) {
@@ -969,6 +976,7 @@ pub fn demo_data() -> MenuData {
         ],
         can_continue: true,
         missions: Vec::new(),
+        join_server: None,
         logo: None,
         backdrop: None,
     }
@@ -1070,6 +1078,21 @@ mod tests {
         m.activate(rows[2].kind.clone(), &mut Settings::default(), &mut out);
         assert_eq!(out, vec![UiEvent::PlayMission(1)]);
         assert!(!m.is_open());
+    }
+
+    #[test]
+    fn the_title_offers_a_server_to_join() {
+        let data = MenuData {
+            join_server: Some("127.0.0.1:4433".into()),
+            ..MenuData::default()
+        };
+        let m = MenuState::title();
+        let (_, rows) = m.rows(&Settings::default(), &data);
+        let join = rows.iter().find(|r| r.label.starts_with("Join server")).expect("a join row");
+        assert_eq!(join.label, "Join server · 127.0.0.1:4433");
+        assert!(matches!(join.kind, RowKind::Event(UiEvent::JoinServer)));
+        let (_, rows) = m.rows(&Settings::default(), &MenuData::default());
+        assert!(rows.iter().all(|r| !r.label.starts_with("Join server")));
     }
 
     #[test]

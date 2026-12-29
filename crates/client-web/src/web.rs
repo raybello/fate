@@ -133,8 +133,34 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     // The sim's models the scene declares stream in first (FATE-132).
     let fetched = crate::sim_models::fetch(&crate::sim_models::for_scene(&opts.scene)).await;
     let t_models = now();
-    let mut demo =
-        Demo::with_mode(&mut renderer, &opts.scene, opts.seed, opts.play).map_err(err)?;
+    let mut demo = match &opts.join {
+        Some(addr) => {
+            // A networked match (FATE-57): the network worker owns the
+            // WebTransport session (or the WebSocket fallback).
+            let (host, port) = addr.rsplit_once(':').ok_or_else(|| err("join=host:port"))?;
+            let port: u16 = port.parse().map_err(|_| err("join port"))?;
+            let ws = opts.join_ws.unwrap_or(port + 1);
+            let link = fate_transport::web::WorkerTransport::start(&fate_transport::web::WebOptions {
+                worker_url: "./net-worker.js".into(),
+                wt_url: Some(format!("https://{host}:{port}/play")),
+                cert_hashes: opts
+                    .join_hash
+                    .as_deref()
+                    .and_then(fate_transport::cert::parse_hash)
+                    .into_iter()
+                    .collect(),
+                ws_url: Some(format!("ws://{host}:{ws}/play-ws")),
+                wt_timeout_ms: 3000,
+                no_webtransport: false,
+                join: fate_net::netplay::NetPlay::join(opts.join_token.as_bytes()),
+            })?;
+            let players = fate_game::scenarios::make(&opts.scene)
+                .map_or(1, |s| usize::from(s.players()));
+            let session = crate::demo::NetSession::new(players, Box::new(link));
+            Demo::networked(&mut renderer, &opts.scene, opts.seed, session).map_err(err)?
+        }
+        None => Demo::with_mode(&mut renderer, &opts.scene, opts.seed, opts.play).map_err(err)?,
+    };
     let t_scene = now();
     if let Some(s) = demo.showcase.as_mut() {
         s.flash_on = opts.flash;
