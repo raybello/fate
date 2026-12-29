@@ -25,8 +25,8 @@ sequenceDiagram
 ## The report
 
 `fate_meta::MatchResultReport`, signed by the activity server with its
-`server_key` (ed25519 over `blake3` of the context string and the bincode of
-the report, `signing::report_match_result`):
+`server_key`: ed25519 over the context string and the bincode of the report
+(`signing::report_match_result`), as every trusted call is signed.
 
 | Field | What |
 | --- | --- |
@@ -165,10 +165,11 @@ like the queue, because a solo store never takes a server's report.
       `part_damage`), not in a separate `wrecks: [WreckEvent]` list. A
       report says what happened to each player's own vehicle, which is all
       the store keeps.
-    - **The signature is the store's usual one:** ed25519 over `blake3` of
-      a context string and the bincode of the report, which contains the
-      match id. Plane writes `blake3(match_id ‖ payload)`, which is the same
-      thing in another order.
+    - **The signature is the store's usual one:** ed25519 over a context
+      string and the bincode of the report, which contains the match id, with
+      no blake3 step. Plane writes ed25519 over `blake3(match_id ‖ payload)`.
+      ed25519 hashes its message itself (SHA-512), so the pre-hash adds
+      nothing, and every other trusted call is signed this way.
     - **The match stays seated after the report** until `close_match`, so
       FATE-60's orchestrator keeps one place where seats and vehicles are
       freed.
