@@ -147,6 +147,9 @@ pub struct GarageView {
     pub can_equip: bool,
     /// Why not, when `can_equip` is false.
     pub equip_hint: String,
+    /// The prompt for opening the workbench, from the player's AbilitySurge
+    /// bindings ("R / D-pad →"). The client fills it in.
+    pub workbench_key: String,
     /// The inventory grid.
     pub cells: Vec<InventoryCell>,
     /// A one-line message (the last swap's result).
@@ -511,7 +514,10 @@ impl GarageScreen {
                 "Enter / Ⓐ parts   E / Ⓧ inspect   drag or right stick turn   wheel or triggers zoom   Shift / RB inventory   Esc / Ⓑ close".into()
             }
             (Tab::Inventory, _, _) if view.can_equip => {
-                "F / Ⓨ filter slot   C / L3 filter rarity   E / Ⓧ inspect   R / ▶ workbench   Shift / RB vehicle   Esc / Ⓑ close".into()
+                format!(
+                    "F / Ⓨ filter slot   C / L3 filter rarity   E / Ⓧ inspect   {} workbench   Shift / RB vehicle   Esc / Ⓑ close",
+                    view.workbench_key
+                )
             }
             (Tab::Inventory, _, _) => {
                 "F / Ⓨ filter slot   C / L3 filter rarity   E / Ⓧ inspect   Shift / RB vehicle   Esc / Ⓑ close".into()
@@ -1781,6 +1787,7 @@ pub fn demo_view() -> GarageView {
         .collect(),
         can_equip: true,
         equip_hint: "Equip at a garage or workbench".into(),
+        workbench_key: crate::workbench::surge_prompt(&crate::settings::Settings::default()),
         cells: vec![
             InventoryCell {
                 name: "All-terrain tyres".into(),
@@ -1923,6 +1930,15 @@ mod tests {
         );
         v.can_equip = false;
         assert!(s.handle(&press(Action::AbilitySurge), &v).is_empty());
+    }
+
+    #[test]
+    fn the_workbench_prompt_names_the_surge_bindings() {
+        use crate::settings::{Input, Settings};
+        let mut settings = Settings::default();
+        assert_eq!(crate::workbench::surge_prompt(&settings), "R / D-pad →");
+        settings.rebind(Action::AbilitySurge, Input::Key("G".into()));
+        assert_eq!(crate::workbench::surge_prompt(&settings), "G / D-pad →");
     }
 
     #[test]

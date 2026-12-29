@@ -666,6 +666,8 @@ pub fn build(
         equip_hint: "Equip at a garage or workbench".into(),
         cells,
         message,
+        // Filled in by GameUi from the player's bindings.
+        workbench_key: String::new(),
     })
 }
 

@@ -105,7 +105,9 @@ The settlement's crystal seed is overheating and needs water ([Mission 2](../des
 
 ### Across both missions
 
-**Crafting.** In play, crafting is Mission 1's field toolkit (the all-terrain tyres, crafted from what you scavenged and fitted in place) and the garage's Repair, which bills materials the same way ([Crafting](../design/crafting.md)). Check the materials go down by the recipe's cost once, and that a restart keeps both the part and the lower count. The rest of the loop (dismantle three copies to learn a pattern, then craft with a chosen perk; Uncommon recipes after Mission 2) runs in the store and its tests, but has no screen yet: see Known issues.
+**Crafting.** In play, crafting is Mission 1's field toolkit (the all-terrain tyres, crafted from what you scavenged and fitted in place) and the garage's Repair, which bills materials the same way ([Crafting](../design/crafting.md)). Check the materials go down by the recipe's cost once, and that a restart keeps both the part and the lower count. The rest of the loop (dismantle three copies to learn a pattern, then craft with a chosen perk; Uncommon recipes after Mission 2) is on the workbench screen.
+
+**The workbench.** To open it, press E (or Ⓧ) at the camp's workbench, or press R (or D-pad →) on the garage's inventory tab. The pause menu has no Workbench row. Check that a craft with a chosen perk takes the materials once, and that the part keeps its perk after a restart.
 
 **The garage.** Drive onto the camp's garage pad (the workshop bay with the up-and-over door) and the HUD offers the garage ([Garage](../design/garage.md)).
 
@@ -159,7 +161,6 @@ Each note saves:
 ## Known issues
 
 - **Craters and blown-through bridges can't be made in the missions yet.** The terrain supports them ([Explosion craters](../architecture/world.md#explosion-craters-fate-133), [Detached islands and bridges](../architecture/world.md#detached-islands-and-bridges-fate-133)), but nothing in Mission 1 or 2 sets off a blast, and the map has no bridges. `?scene=test.tunnel.drive` shows a scripted blast.
-- **No workbench screen yet.** Dismantling, patterns and crafting with a chosen perk work in the store (`fate-meta`) and its tests, but the client has no screen for them: the pause menu has no Workbench row, and `?menu=workbench` shows sample recipes.
 - **There is no map screen yet** (M, or holding View, does nothing). The grey disc top-left is the radar, not a minimap: it shows your heading and, in a mission, the waypoint. It gets markers with the map screen (FATE-146, in progress).
 - **Most of the world is still greybox.** The gas station is plain white boxes, and most of the map is flat grass with grey roads. The art comes later; for now, judge the systems, not the look.
 - **Mission 1 has a long empty drive.** From the ford to the settlement site there are about 80 s of dirt road with nothing to do (the Phase 2 QA pass, finding 10). Say in a note whether it drags.

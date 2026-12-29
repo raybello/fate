@@ -714,6 +714,10 @@ impl GameUi {
                     ..Default::default()
                 })
         });
+        let garage_view = garage_view.map(|mut v| {
+            v.workbench_key = fate_ui::workbench::surge_prompt(&self.settings);
+            v
+        });
         if let (Some(g), Some(view), Some((key, option, detail))) = (
             self.garage.as_mut(),
             garage_view.as_ref(),
