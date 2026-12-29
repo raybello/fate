@@ -166,40 +166,44 @@ struct PlayerAt {
     home: Option<(Entity, Vec3)>,
 }
 
-/// Where the players are. With possession, the one player: its host's body
-/// position, and the vehicle it calls home with that vehicle's frame
-/// position. Without it, everyone driving a vehicle, in [`Vehicles`] order.
+/// Where the players are. A player with possession is at its host's body, and
+/// has a home vehicle. Then everyone else driving a vehicle, in [`Vehicles`]
+/// order.
 fn players(world: &World) -> Vec<PlayerAt> {
     let Some(vs) = world.get_resource::<Vehicles>() else {
         return Vec::new();
     };
     let p = &world.resource::<Physics>().world;
     let frame_of = |e: Entity| vs.0.iter().find(|v| v.entity == e).map(|v| v.assembly.root);
-    if let Some(pos) = world.get_resource::<crate::possess::Possession>() {
-        let host_body = world
+    let possession = world.get_resource::<crate::possess::Possession>();
+    let inhabiting = possession.into_iter().flat_map(|p| p.players());
+    let inhabiting = inhabiting.filter_map(|pos| {
+        let b = world
             .get::<crate::possess::Possessable>(pos.host)
             .map(|m| m.body)
-            .or_else(|| frame_of(pos.host));
-        return host_body
-            .map(|b| PlayerAt {
-                host: pos.host,
-                at: p.body_state(b).pos,
-                home: frame_of(pos.home).map(|b| (pos.home, p.body_state(b).pos)),
-            })
-            .into_iter()
-            .collect();
-    }
-    vs.0.iter()
-        .filter(|v| world.get::<vehicle::DriverInput>(v.entity).is_some())
-        .map(|v| {
-            let at = p.body_state(v.assembly.root).pos;
-            PlayerAt {
-                host: v.entity,
-                at,
-                home: Some((v.entity, at)),
-            }
+            .or_else(|| frame_of(pos.host))?;
+        Some(PlayerAt {
+            host: pos.host,
+            at: p.body_state(b).pos,
+            home: frame_of(pos.home).map(|b| (pos.home, p.body_state(b).pos)),
         })
-        .collect()
+    });
+    let driving =
+        vs.0.iter()
+            .filter(|v| {
+                world
+                    .get::<vehicle::DriverInput>(v.entity)
+                    .is_some_and(|d| possession.is_none_or(|p| p.of(d.0).is_none()))
+            })
+            .map(|v| {
+                let at = p.body_state(v.assembly.root).pos;
+                PlayerAt {
+                    host: v.entity,
+                    at,
+                    home: Some((v.entity, at)),
+                }
+            });
+    inhabiting.chain(driving).collect()
 }
 
 /// The highest tier a vehicle may take whatever its distance: 1 while it

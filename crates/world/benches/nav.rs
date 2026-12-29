@@ -16,6 +16,10 @@
 //! 1,000 nearest-point and ray queries. `nav_path_ms` is the median route,
 //! `nav_path_max_ms` the slowest (each the median of 5 runs).
 //!
+//! Swarms on the same ground: 24 and 200 agents chase a target that drives
+//! around a 60 m square at 12 m/s for 1,200 ticks. `nav_crowd200_ms` is the
+//! mean `Crowd::update`, the median of 3 runs.
+//!
 //! Last, a digger that never stops: 600 ticks with a 1.5 m bite every 4th,
 //! moving 6 m/s over the hills, tiles streaming around it. `nav_dig_max_ms`
 //! is the longest `NavTiles::tick`: what the sim's thread pays. Natively the
@@ -26,7 +30,8 @@ use std::time::Instant;
 
 use fate_core::{Vec3, WorldPos};
 use fate_world::nav::{
-    self, NavMesh, NavQuery, NavTiles, TileCoord, TileInput, raycast, straight_path,
+    self, AgentParams, Crowd, Goal, NavMesh, NavQuery, NavTiles, TileCoord, TileInput, raycast,
+    straight_path,
 };
 use fate_world::source::TestTerrain;
 use fate_world::voxel::I64Vec3;
@@ -143,8 +148,9 @@ fn queries() -> String {
     });
     ms.sort_by(f64::total_cmp);
     visited.sort();
+    let swarm = swarm(&m, t);
     format!(
-        "\"nav_path_ms\": {:.4}, \"nav_path_max_ms\": {:.4}, \"nearest_us\": {near_us:.3}, \"raycast_us\": {ray_us:.3}, \"visited\": {}, \"mesh_polys\": {polys}",
+        "{swarm}, \"nav_path_ms\": {:.4}, \"nav_path_max_ms\": {:.4}, \"nearest_us\": {near_us:.3}, \"raycast_us\": {ray_us:.3}, \"visited\": {}, \"mesh_polys\": {polys}",
         ms[100], ms[199], visited[100]
     )
 }
@@ -193,6 +199,66 @@ fn digging() -> String {
     let (max, mid, tiles, longest) = runs[1];
     format!(
         "\"nav_dig_max_ms\": {max:.4}, \"dig_median_ms\": {mid:.4}, \"dig_tiles\": {tiles}, \"dig_pending_max\": {longest}"
+    )
+}
+
+/// The swarm part of the report, as JSON fields.
+fn swarm(m: &NavMesh, t: TestTerrain) -> String {
+    let target = |k: usize| {
+        // 12 m/s around a 60 m square.
+        let d = k as f32 * 0.2;
+        let (side, s) = ((d / 60.0) as i32 % 4, d % 60.0 - 30.0);
+        let (x, z) = match side {
+            0 => (s, -30.0),
+            1 => (30.0, s),
+            2 => (-s, 30.0),
+            _ => (-30.0, -s),
+        };
+        Vec3::new(x, t.height(x, z), z)
+    };
+    // Mean and 99th percentile tick of `n` agents, the median of 3 runs.
+    let run = |n: u32| {
+        let mut runs: Vec<(f64, f64)> = (0..3)
+            .map(|_| {
+                let mut c = Crowd::new(nav::config().crowd);
+                let mut id = 0;
+                for k in 0.. {
+                    if id == n {
+                        break;
+                    }
+                    let (x, z) = ((k % 40) as f32 * 2.5 - 50.0, (k / 40) as f32 * 2.5 - 80.0);
+                    let p = Vec3::new(x, t.height(x, z), z);
+                    let skitter = AgentParams {
+                        radius_m: 0.6,
+                        speed_mps: 14.0,
+                        accel_mps2: 20.0,
+                    };
+                    id += u32::from(c.add(m, id, p, skitter));
+                }
+                let mut ms: Vec<f64> = (0..1200)
+                    .map(|k| {
+                        for i in 0..n {
+                            if let Some(a) = c.get_mut(i) {
+                                a.goal = Goal::Go(target(k));
+                            }
+                        }
+                        let s = Instant::now();
+                        c.update(m, 1.0 / 60.0);
+                        s.elapsed().as_secs_f64() * 1e3
+                    })
+                    .collect();
+                let mean = ms.iter().sum::<f64>() / ms.len() as f64;
+                ms.sort_by(f64::total_cmp);
+                (mean, ms[ms.len() * 99 / 100])
+            })
+            .collect();
+        runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+        runs[1]
+    };
+    let (a, b) = (run(24), run(200));
+    format!(
+        "\"nav_crowd24_ms\": {:.4}, \"nav_crowd24_p99_ms\": {:.4}, \"nav_crowd200_ms\": {:.4}, \"nav_crowd200_tick_p99_ms\": {:.4}",
+        a.0, a.1, b.0, b.1
     )
 }
 

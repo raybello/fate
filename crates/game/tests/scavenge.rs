@@ -184,3 +184,53 @@ fn fallen_cargo_is_collected_as_an_item_after_its_delay() {
     assert_eq!(inv.items[0].flags, item_flags::CARGO);
     assert!(app.world.get::<Pickup>(e).is_none());
 }
+
+#[test]
+fn a_second_player_scavenges_into_their_own_inventory() {
+    use fate_core::Vec3;
+    use fate_game::physics::Physics;
+    use fate_game::scavenge::{BUTTON_INTERACT, MoreScavengers, Scavenger, drop_pickup};
+    use fate_sim::{BodyDesc, BodyKind, PhysicsWorld};
+    let mut s = scenarios::make("test.scavenge").expect("registered");
+    let mut app = App::new();
+    s.build(&mut app, 1);
+    // The second player stands by the far wreck, 25 m from the first.
+    let (x, z) = scenarios::WRECK_AT[1];
+    let ground = {
+        let first = app.world.resource::<fate_game::scavenge::Player>().body;
+        let p = app.world.resource::<Physics>();
+        p.world.body_state(first).pos.y
+    };
+    let at = Vec3::new(x + 1.0, ground, z);
+    let body = app
+        .world
+        .resource_mut::<Physics>()
+        .world
+        .add_body(&BodyDesc {
+            kind: BodyKind::Fixed,
+            pos: at,
+            ..Default::default()
+        });
+    let mut more = MoreScavengers::default();
+    more.0.insert(1, Scavenger::new(body));
+    app.world.insert_resource(more);
+    drop_pickup(&mut app, "mat.rubber", 2000, at);
+    let mut interact = s.inputs(Tick(300))[0];
+    let parked = interact;
+    interact.buttons |= BUTTON_INTERACT;
+    for _ in 0..180 {
+        app.world
+            .insert_resource(CurrentInputs(vec![parked, interact]));
+        app.step_ticks(1);
+    }
+    let second = &app.world.resource::<MoreScavengers>().0[&1];
+    assert_eq!(second.stats.scavenged, 1);
+    assert_eq!(second.stats.pickups_collected, 1);
+    assert!(second.inventory.grams("mat.rubber") >= 2000);
+    assert_eq!(
+        *app.world.resource::<Inventory>(),
+        Inventory::default(),
+        "nothing went to the first player"
+    );
+    assert_eq!(app.world.resource::<ScavengeStats>().scavenged, 0);
+}

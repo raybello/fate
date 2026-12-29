@@ -26,6 +26,7 @@ use std::collections::BTreeMap;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter, Messages};
 use bevy_ecs::prelude::*;
 use fate_core::audio::{AudioEvent, AudioEventKind};
+use fate_core::presentation::Present;
 use fate_core::vfx::{VfxEvent, VfxKind};
 use fate_core::{App, CurrentInputs, Quat, Tick, Vec3};
 use fate_sim::Shape;
@@ -1146,8 +1147,8 @@ pub fn fire_weapons(
     controls: Query<(&WeaponControl, Option<&DriverInput>)>,
     aliens: Option<Res<crate::ability_systems::Aliens>>,
     enemy_hitboxes: Query<(Entity, &Hitbox, Option<&crate::ai::Drone>)>,
-    mut vfx: MessageWriter<VfxEvent>,
-    mut audio: MessageWriter<AudioEvent>,
+    mut vfx: Present<VfxEvent>,
+    mut audio: Present<AudioEvent>,
     mut rng: Local<u64>,
     rewind: Option<Res<crate::lag_comp::LagRewind>>,
 ) {
@@ -1339,7 +1340,7 @@ pub fn fly_projectiles(
     boxes: Res<Hitboxes>,
     mut projectiles: ResMut<Projectiles>,
     mut hits: MessageWriter<HitEvent>,
-    mut vfx: MessageWriter<VfxEvent>,
+    mut vfx: Present<VfxEvent>,
     mut last: ResMut<LastHits>,
     health: Query<&PartHealth>,
     hitboxes: Query<(Entity, &Hitbox)>,

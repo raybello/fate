@@ -51,18 +51,19 @@ wasm=$(find target/wasm32-wasip1/release -name 'mesh-*.wasm' | head -1)
 mkdir -p mesh-out
 node --no-warnings crates/tools/scripts/run_wasi.mjs "$wasm" mesh-out -- --out /out/mesh-wasm.json
 
-# Navmesh tile build, path queries and rebuilds under digging (FATE-126), native and wasm, against its own budgets.
+# Navmesh tile build, path queries, rebuilds under digging and crowds (FATE-126), native and wasm, against its own budgets.
 cargo bench -p fate-world --bench nav -- --out "$GITHUB_WORKSPACE/nav-native.json"
 cargo bench --no-run -p fate-world --bench nav --target wasm32-wasip1
 wasm=$(find target/wasm32-wasip1/release -name 'nav-*.wasm' | head -1)
 node --no-warnings crates/tools/scripts/run_wasi.mjs "$wasm" mesh-out -- --out /out/nav-wasm.json
 target/release/fate-tools budget-check nav-native.json perf-budgets.toml \
   world.nav_build_ms world.nav_build_max_ms world.nav_path_ms world.nav_path_max_ms \
-  world.nav_dig_max_ms
+  world.nav_dig_max_ms world.nav_crowd24_ms world.nav_crowd200_ms
 target/release/fate-tools budget-check mesh-out/nav-wasm.json perf-budgets.toml \
   world.nav_build_wasm_ms=nav_build_ms world.nav_build_max_wasm_ms=nav_build_max_ms \
   world.nav_path_wasm_ms=nav_path_ms world.nav_path_max_wasm_ms=nav_path_max_ms \
-  world.nav_dig_max_wasm_ms=nav_dig_max_ms
+  world.nav_dig_max_wasm_ms=nav_dig_max_ms world.nav_crowd24_wasm_ms=nav_crowd24_ms \
+  world.nav_crowd200_wasm_ms=nav_crowd200_ms
 
 # Terrain edit benchmark (collider work, dig spike, real-time job wait).
 example fate-game dig_bench --out "$GITHUB_WORKSPACE/dig.json" --realtime
@@ -84,7 +85,8 @@ done
 # Fleet step cost and bench.fleet30 (FATE-109): five runs of the full 1,800
 # ticks (the lanes touch from about tick 840; FATE-131), budget on the
 # median p99.
-example fate-game fleet_cost --out "$GITHUB_WORKSPACE/fleet.json"
+example fate-game fleet_cost --out "$GITHUB_WORKSPACE/fleet.json" \
+  --assembly-out "$GITHUB_WORKSPACE/assembly.json"
 target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30.json
 for i in 2 3 4 5; do
   target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30-$i.json
@@ -115,6 +117,10 @@ target/release/fate-tools budget-check lagcomp.json perf-budgets.toml net.lagcom
 # Prediction: a 20-tick re-run after a rewind (FATE-57).
 cargo run --release -p fate-game --example resim_bench -- --out "$GITHUB_WORKSPACE/resim.json"
 target/release/fate-tools budget-check resim.json perf-budgets.toml net.resim20_ms || net_status=$?
+
+# Loading parts and assembling a vehicle (fleet_cost, above).
+target/release/fate-tools budget-check assembly.json perf-budgets.toml \
+  sim.load_parts_ms sim.assemble_pickup_ms || net_status=$?
 
 # World generation benchmark.
 example fate-world worldgen_bench --out "$GITHUB_WORKSPACE/gen.json"

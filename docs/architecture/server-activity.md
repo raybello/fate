@@ -8,7 +8,9 @@
     [Run an activity server](../guides/run-server.md).
 
 `fate-server-activity` hosts one activity instance. The server alone decides what happens; players
-only send inputs. It links no render, audio or ui crate.
+only send inputs. It links no render, audio or ui crate. Its world is `SimHost::headless`,
+which drops effects, sounds and audio cues where they are made ([boundary](servers.md)); the state
+hashes are the same.
 
 ## One tick
 
@@ -85,6 +87,8 @@ nothing. FATE-62 and FATE-63 add their own rules.
 | The grace ends | The slot is given up; the vehicle stays where it is, parked |
 | Somebody new joins | Accepted in the lobby and countdown, refused once the match runs |
 | Every slot has been given up | The match closes |
+
+Players from the queue present a [join token](matchmaking.md#join-tokens), which `door` checks.
 
 ## Where things were 200 ms ago
 

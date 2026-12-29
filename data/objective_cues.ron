@@ -1,0 +1,87 @@
+// Objective cues (FATE-158): what the player sees in the world and on the
+// HUD for the objective in hand. The client reads the mission's state and
+// draws these; nothing here changes the sim. docs/design/objective-cues.md
+// shows each one. Every number is tunable.
+//
+// Colours are keys of data/ui_theme.ron: the theme's objective colour, and
+// the one a cue turns to when the player has done its part (inside the
+// ring, a stretch dug).
+(
+    version: 1,
+    objective_color: "resonance",
+    confirm_color: "good",
+    // How far above the objective colour's linear value the cues glow, so
+    // they read at night (bloom) as well as in daylight.
+    glow: 2.4,
+    // Ground ring around a place to park or go. It is drawn in segments,
+    // each set on the terrain, and breathes between the low and full glow,
+    // with a second ring sweeping outwards from it. Inside the ring it turns
+    // to the confirm colour and stops pulsing.
+    ring: (
+        segments: 48,
+        width_m: 0.35,
+        lift_m: 0.06,
+        // A low glowing wall stands on the ring so it reads from range at
+        // driving height, where a flat band is foreshortened to a line.
+        wall_m: 0.45,
+        wall_glow: 0.5,
+        // Small spots (the loading bay is 2 m) are drawn at least this big,
+        // so the ring shows round the vehicle rather than under it.
+        min_radius_m: 3.5,
+        pulse_s: 1.4,
+        pulse_low: 0.35,
+        sweep_grow: 0.18,
+        sweep_width_m: 0.18,
+        confirm_glow: 0.4,
+        // Re-sample the terrain under the ring this often (it can be dug).
+        resample_s: 1.0,
+        // A ring the player reached stays lit in the confirm colour this
+        // long after its objective completes (most complete on arrival).
+        confirm_hold_s: 1.2,
+    ),
+    // Path outline along a route the player works (Mission 2's channel):
+    // dashes on the ground from start to finish that flow towards the
+    // finish; a stretch dug to depth turns to the confirm colour at the
+    // trench floor. A beacon stands where to start (the first stretch not
+    // dug).
+    path: (
+        dash_m: 1.0,
+        gap_m: 0.6,
+        width_m: 0.45,
+        edge_m: 0.9,
+        lift_m: 0.06,
+        flow_mps: 1.6,
+        dug_glow: 0.3,
+        beacon_height_m: 7.0,
+        beacon_width_m: 0.25,
+    ),
+    // World marker over the target with its name and distance, and an arrow
+    // at the screen's edge pointing to it while it is off-screen.
+    marker: (
+        size_px: 16.0,
+        lift_m: 2.5,
+        hide_within_m: 6.0,
+    ),
+    arrow: (
+        size_px: 20.0,
+        margin_px: 56.0,
+    ),
+    // A place whose radius is at most this is a parking spot (Park); a
+    // bigger one is an area to reach (GoTo).
+    park_max_radius_m: 8.0,
+    // The camp's stations get a cue when the player is this close and no
+    // objective is in hand.
+    station_range_m: 30.0,
+    // Which cues each kind of target shows, and the HUD hint line it adds
+    // when the objective has none of its own.
+    kinds: [
+        (kind: Park,     cues: [Ring, Marker, Arrow, Hint], hint: Some("Park inside the ring")),
+        (kind: GoTo,     cues: [Ring, Marker, Arrow],       hint: None),
+        (kind: Waypoint, cues: [Marker, Arrow],             hint: None),
+        (kind: Dig,      cues: [Path, Marker, Arrow, Hint], hint: Some("Follow the lit path: start at the beacon")),
+        (kind: Interact, cues: [Marker, Arrow],             hint: None),
+        (kind: Collect,  cues: [Ring, Marker, Arrow, Hint], hint: Some("Stop inside the ring and hold E")),
+        (kind: Defend,   cues: [Ring, Marker, Arrow],       hint: None),
+        (kind: Station,  cues: [Ring, Marker],              hint: None),
+    ],
+)

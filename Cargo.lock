@@ -1958,8 +1958,10 @@ dependencies = [
  "anyhow",
  "bevy_ecs",
  "clap",
+ "ed25519-dalek",
  "fate-core",
  "fate-game",
+ "fate-meta",
  "fate-net",
  "fate-replay",
  "fate-sim",
@@ -1968,6 +1970,7 @@ dependencies = [
  "glam 0.33.12",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
  "tracing",
  "tracing-subscriber",
  "xxhash-rust",
@@ -2029,6 +2032,8 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "toml",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

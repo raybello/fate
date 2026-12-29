@@ -83,6 +83,33 @@ pub struct ThemeFile {
 /// `data/ui_theme.ron`, compiled in.
 pub const THEME_RON: &str = include_str!("../../../data/ui_theme.ron");
 
+impl ThemeFile {
+    /// The embedded theme file.
+    pub fn builtin() -> &'static Self {
+        static F: std::sync::OnceLock<ThemeFile> = std::sync::OnceLock::new();
+        F.get_or_init(|| ron::from_str(THEME_RON).expect("data/ui_theme.ron is valid"))
+    }
+
+    /// A palette colour by its key in the file (`"resonance"`, `"good"`,
+    /// ...), as `#rrggbb`: how other data files name the theme's colours
+    /// (FATE-158's objective cues).
+    pub fn color_of(&self, key: &str) -> Option<&str> {
+        Some(match key {
+            "panel" => &self.panel,
+            "rule" => &self.rule,
+            "text" => &self.text,
+            "text_dim" => &self.text_dim,
+            "text_dim_scene" => &self.text_dim_scene,
+            "resonance" => &self.resonance,
+            "resonance_alt" => &self.resonance_alt,
+            "heat" => &self.heat,
+            "danger" => &self.danger,
+            "good" => &self.good,
+            _ => return None,
+        })
+    }
+}
+
 /// Parses `#rrggbb`.
 pub fn hex(s: &str) -> Color32 {
     let c = |i: usize| {

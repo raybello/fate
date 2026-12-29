@@ -25,6 +25,8 @@ use fate_sim::{BodyKind, Isometry, Shape};
 
 #[path = "assets.rs"]
 pub mod assets;
+#[path = "cue_view.rs"]
+pub mod cue_view;
 #[path = "demo_audio.rs"]
 mod demo_audio;
 #[path = "game_ui.rs"]
@@ -850,6 +852,9 @@ pub struct Demo {
     tints: std::collections::BTreeMap<[u8; 3], MaterialId>,
     /// A unit cube with the rope and target-marker materials (FATE-125).
     crane_art: Option<(MeshId, MaterialId, MaterialId)>,
+    /// Objective cues in the world (FATE-158): the targets, the ground
+    /// rings and the dig path.
+    pub cues: cue_view::CueView,
     /// `fate-tools cutscene-preview`: a timeline scrubbed over the frozen
     /// scene (FATE-37).
     pub preview: Option<CutscenePreview>,
@@ -1143,6 +1148,7 @@ impl Demo {
                 audio: None,
                 tints: Default::default(),
                 crane_art: None,
+                cues: Default::default(),
                 preview: None,
                 letterbox: 0.0,
                 cinema: Default::default(),
@@ -1204,6 +1210,7 @@ impl Demo {
                 audio: None,
                 tints: Default::default(),
                 crane_art: None,
+                cues: Default::default(),
                 preview: None,
                 letterbox: 0.0,
                 cinema: Default::default(),
@@ -1413,6 +1420,7 @@ impl Demo {
             audio: None,
             tints,
             crane_art: None,
+            cues: Default::default(),
             preview: None,
             letterbox: 0.0,
             cinema: Default::default(),
@@ -1513,6 +1521,7 @@ impl Demo {
             audio: None,
             tints: Default::default(),
             crane_art: None,
+            cues: Default::default(),
             preview: None,
             letterbox: 0.0,
             cinema: Default::default(),
@@ -2083,6 +2092,7 @@ impl Demo {
         }
         self.site_blips(&mut h);
         self.mission_hud(&mut h);
+        self.cue_hud(&mut h);
         self.crane_hud(&mut h);
         // Active weapon reticle, enemy lock/nameplates and floating damage
         // numbers (FATE-143).
@@ -2963,7 +2973,79 @@ impl Demo {
             subtitle: m.subtitle,
             skip: m.letterbox.then_some(m.skip),
             skip_button: "E".into(),
-            hint: if m.letterbox { None } else { m.hint },
+            hint: if m.letterbox {
+                None
+            } else {
+                // The objective's own hint, else its cue's (FATE-158).
+                m.hint.or_else(|| {
+                    fate_game::objective_cues::hint_line(&self.cues.targets).map(String::from)
+                })
+            },
+        }
+    }
+
+    /// The objective cues' markers and edge arrows (FATE-158), projected
+    /// with the last drawn camera.
+    fn cue_hud(&self, h: &mut fate_ui::hud::HudState) {
+        use fate_game::objective_cues::{CueConfig, CueKind};
+        let (Some(cam), Some(player)) = (
+            self.aim_hud.last_cam,
+            self.focus
+                .and_then(|e| self.app.world.get::<Transform>(e))
+                .map(|t| t.pos),
+        ) else {
+            return;
+        };
+        let cfg = CueConfig::builtin();
+        let aspect = self.aim_hud.last_aspect.max(0.1);
+        let vp = cam.view_proj(aspect);
+        let my = cfg.arrow.margin_px / 1080.0;
+        let mx = my / aspect;
+        for t in &self.cues.targets {
+            let (marker, arrow) = (
+                cfg.shows(t.kind, CueKind::Marker),
+                cfg.shows(t.kind, CueKind::Arrow),
+            );
+            let dist = fate_core::Vec3::new(t.pos.x - player.x, 0.0, t.pos.z - player.z).length();
+            if !(marker || arrow) {
+                continue;
+            }
+            let at = t.pos + fate_core::Vec3::Y * cfg.marker.lift_m;
+            let c = vp * at.extend(1.0);
+            let ndc = if c.w.abs() > 1e-4 {
+                (c.x / c.w, c.y / c.w)
+            } else {
+                (0.0, 0.0)
+            };
+            let on = c.w > 0.0 && ndc.0.abs() <= 1.0 && ndc.1.abs() <= 1.0;
+            if on {
+                if !marker || dist < cfg.marker.hide_within_m {
+                    continue;
+                }
+                h.cue_markers.push(fate_ui::hud::CueMarker {
+                    at: (0.5 + 0.5 * ndc.0, 0.5 - 0.5 * ndc.1),
+                    off_screen: None,
+                    label: t.label.clone(),
+                    dist_m: dist,
+                    confirm: t.inside,
+                    size_px: cfg.marker.size_px,
+                });
+            } else if arrow {
+                // Towards the target on screen (flipped when it is behind).
+                let s = if c.w > 0.0 { 1.0 } else { -1.0 };
+                let (dx, dy) = (ndc.0 * s, -ndc.1 * s);
+                let len = (dx * dx + dy * dy).sqrt().max(1e-4);
+                let (dx, dy) = (dx / len, dy / len);
+                let k = ((0.5 - mx) / dx.abs().max(1e-4)).min((0.5 - my) / dy.abs().max(1e-4));
+                h.cue_markers.push(fate_ui::hud::CueMarker {
+                    at: (0.5 + dx * k, 0.5 + dy * k),
+                    off_screen: Some(dy.atan2(dx)),
+                    label: t.label.clone(),
+                    dist_m: dist,
+                    confirm: t.inside,
+                    size_px: cfg.arrow.size_px,
+                });
+            }
         }
     }
 
@@ -3567,6 +3649,10 @@ impl Demo {
             }
         }
         self.draw_cranes(r, &mut f);
+        {
+            let _c = phase("objective_cues");
+            self.cues.draw(&self.app.world, r, &mut f, f64::from(dt));
+        }
         if let Some(t) = &self.terrain {
             t.draw(&mut f);
         }
@@ -3747,6 +3833,7 @@ fn phase(name: &'static str) -> fate_core::prof::Span {
         "terrain" => "client terrain",
         "meshes" => "client meshes",
         "camera" => "client camera",
+        "objective_cues" => "client objective_cues",
         _ => "client draw_list",
     })
 }

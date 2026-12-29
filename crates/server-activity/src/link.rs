@@ -6,7 +6,7 @@ use fate_core::InputFrame;
 use fate_game::replicate::{NetChanges, Replica};
 
 use crate::lifecycle::Phase;
-use crate::session::{Joined, Refusal, Token};
+use crate::session::{Joined, Pass, Refusal};
 
 /// One connection. The transport numbers them and never reuses a number.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -31,12 +31,13 @@ pub struct InputPacket {
 /// What happened on a connection.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkEvent {
-    /// A client asks to play. The transport has already checked its token.
+    /// A client asks to play. The transport has checked its join token with
+    /// [`crate::door::Door`].
     Join {
         /// The new connection.
         conn: ConnId,
         /// Who it is.
-        token: Token,
+        pass: Pass,
     },
     /// The connection closed or timed out.
     Lost(ConnId),

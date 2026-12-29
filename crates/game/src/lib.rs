@@ -28,6 +28,7 @@ pub mod lod;
 pub mod loot;
 pub mod meta_bridge;
 pub mod mission;
+pub mod objective_cues;
 pub mod origin;
 pub mod physics;
 pub mod possess;

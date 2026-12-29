@@ -3,10 +3,14 @@
 //! crate onto the bed. Since the FATE-37 playtest the forklift is a tool: no
 //! time limit and no cooldown (the pump and turret keep theirs).
 
-use fate_core::{App, CurrentInputs, InputFrame, Tick};
-use fate_game::possess::{BUTTON_POSSESS, PossessKind, Possession, PossessionEvent};
+use bevy_ecs::entity::Entity;
+use fate_core::{App, CurrentInputs, InputFrame, Tick, Vec3};
+use fate_game::possess::{
+    self, BUTTON_POSSESS, PossessKind, Possession, PossessionEvent, PossessionEvents,
+};
 use fate_game::scenarios::{self, PossessProbe};
-use fate_game::vehicle::{DriverInput, Vehicles};
+use fate_game::vehicle::{self, DriverInput, Vehicles};
+use fate_sim::Isometry;
 
 fn run(id: &str, ticks: u32) -> App {
     let mut s = scenarios::make(id).expect("registered");
@@ -222,4 +226,84 @@ fn targeting_costs_under_a_tenth_of_a_millisecond() {
     if !cfg!(debug_assertions) {
         assert!(ms <= 0.1, "{ms} ms");
     }
+}
+
+/// `test.possess` with a second player in a pickup at `at` (slot 1), and
+/// another abandoned pickup 5 m right of and 8 m ahead of it if `spare`.
+/// Returns the app and the vehicles in spawn order.
+fn two_players(at: Vec3, spare: bool) -> (App, Vec<Entity>) {
+    let mut app = App::new();
+    let mut s = scenarios::make("test.possess").expect("registered");
+    s.build(&mut app, 1);
+    let mut spawn = |pos| {
+        let def = fate_game::content::vehicle(scenarios::PICKUP).expect("pickup");
+        let lib = fate_game::garage::library();
+        let e = vehicle::spawn_vehicle(&mut app, &def, lib, Isometry::from_pos(pos));
+        let e = e.expect("assemble the pickup");
+        possess::make_possessable_vehicle(&mut app, e);
+        e
+    };
+    let home = spawn(at);
+    if spare {
+        spawn(at + Vec3::new(5.0, 0.0, -8.0));
+    }
+    app.world.entity_mut(home).insert(DriverInput(1));
+    possess::install(&mut app, home);
+    let vs = app.world.resource::<Vehicles>();
+    let all = vs.0.iter().map(|v| v.entity).collect();
+    (app, all)
+}
+
+#[test]
+fn two_players_possess_on_their_own() {
+    let (mut app, v) = two_players(Vec3::new(40.0, 0.02, 0.0), true);
+    let hold = |on: bool| InputFrame {
+        buttons: if on { BUTTON_POSSESS } else { 0 },
+        ..Default::default()
+    };
+    let homes = |app: &App| {
+        let p = app.world.resource::<Possession>();
+        [0, 1].map(|s| p.of(s).expect("a player").home)
+    };
+    let mut heard = Vec::new();
+    for t in 0..200 {
+        let inputs = vec![hold((30..95).contains(&t)), hold((120..185).contains(&t))];
+        app.world.insert_resource(CurrentInputs(inputs));
+        app.step_ticks(1);
+        let ev = app.world.resource::<PossessionEvents>();
+        heard.extend(ev.events.iter().map(|e| (t, 0, e.clone())));
+        heard.extend(ev.more.iter().map(|(s, e)| (t, *s, e.clone())));
+        if t == 110 {
+            assert_eq!(homes(&app), [v[1], v[2]], "only the first has jumped");
+        }
+    }
+    assert_eq!(homes(&app), [v[1], v[3]]);
+    let kind = PossessKind::Vehicle;
+    let jump = |entity| PossessionEvent::Possessed { entity, kind };
+    assert_eq!(heard, [(89, 0, jump(v[1])), (179, 1, jump(v[3]))]);
+    let driver = |e| app.world.get::<DriverInput>(e).map(|d| d.0);
+    assert_eq!(
+        v.iter().map(|e| driver(*e)).collect::<Vec<_>>(),
+        [None, Some(0), None, Some(1)]
+    );
+}
+
+#[test]
+fn a_vehicle_goes_to_one_player_only() {
+    // Both can reach the abandoned pickup at (5, -8), and hold together.
+    let (mut app, v) = two_players(Vec3::new(11.0, 0.02, -8.0), false);
+    let hold = InputFrame {
+        buttons: BUTTON_POSSESS,
+        ..Default::default()
+    };
+    // The hold is 60 ticks. Much later the second player would have moved on
+    // to the pickup the first one left.
+    for _ in 0..70 {
+        app.world.insert_resource(CurrentInputs(vec![hold; 2]));
+        app.step_ticks(1);
+    }
+    let p = app.world.resource::<Possession>();
+    let homes = [0, 1].map(|s| p.of(s).expect("a player").home);
+    assert_eq!(homes, [v[1], v[2]], "the first slot wins a tie");
+    assert_eq!(app.world.get::<DriverInput>(v[1]), Some(&DriverInput(0)));
 }

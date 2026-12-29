@@ -25,6 +25,7 @@ nav:
   - Clients: clients.md
   - Servers: servers.md
   - Activity server: server-activity.md
+  - Matchmaking: matchmaking.md
   - Persistence: persistence.md
   - meta (persistence interface): meta.md
   - Loot rolls: loot.md

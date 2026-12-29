@@ -6,11 +6,11 @@
 //! Continuous sounds (engines, tyres, wind) are not events: the client reads
 //! them from the vehicles every frame.
 
-use bevy_ecs::message::{Message, Messages};
+use bevy_ecs::message::Message;
 use bevy_ecs::prelude::*;
 use glam::Vec3;
 
-use crate::{App, TickStart};
+use crate::{App, presentation};
 
 /// What to play.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -52,24 +52,13 @@ pub struct AudioEvent {
 /// Unread events kept when no client drains them (headless runs), at most.
 pub const MAX_UNREAD: usize = 1024;
 
-fn bound_unread(mut m: ResMut<Messages<AudioEvent>>) {
-    if m.len() > MAX_UNREAD {
-        m.update();
-    }
-}
-
-/// Registers the message. The client drains `Messages<AudioEvent>` each frame.
+/// Registers the message, unless the app is
+/// [`Headless`](presentation::Headless). The client drains `Messages<AudioEvent>` each frame.
 pub fn install(app: &mut App) {
-    if app.world.contains_resource::<Messages<AudioEvent>>() {
-        return;
-    }
-    app.world.init_resource::<Messages<AudioEvent>>();
-    app.fixed.add_systems(bound_unread.in_set(TickStart));
+    presentation::install::<AudioEvent>(app, MAX_UNREAD);
 }
 
 /// Writes `ev` if the app has the message registered.
 pub fn send(world: &mut World, ev: AudioEvent) {
-    if let Some(mut m) = world.get_resource_mut::<Messages<AudioEvent>>() {
-        m.write(ev);
-    }
+    presentation::send(world, ev);
 }
