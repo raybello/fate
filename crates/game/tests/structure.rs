@@ -12,8 +12,10 @@ use fate_sim::{Isometry, PhysicsWorld};
 #[test]
 fn every_structure_parses_and_its_model_and_hulls_load() {
     let lib = garage::library();
+    let mut ids = std::collections::BTreeSet::new();
     for (path, text) in structure::STRUCTURES {
         let d = StructureDef::parse(text, path).expect("parses");
+        assert!(ids.insert(d.id.clone()), "{path}: duplicate ID {}", d.id);
         let m = lib
             .models
             .get(&d.model)
@@ -182,5 +184,8 @@ fn every_structure_file_is_compiled_in() {
         .iter()
         .map(|(p, _)| (*p).to_string())
         .collect();
-    assert_eq!(listed, on_disk, "add new files to structure::STRUCTURES");
+    assert_eq!(
+        listed, on_disk,
+        "embedded structure catalog must match data/structures"
+    );
 }

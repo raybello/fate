@@ -69,3 +69,13 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           grep -q "test soak_full ... ok" soak.log
+      - name: Empty-cell endurance
+        if: ${{ !cancelled() }}
+        run: cargo test --release -p fate-game --test power -- an_empty_cell_keeps_18_km_h_for_five_minutes --ignored --exact
+      - name: Release-only scenario regressions
+        if: ${{ !cancelled() }}
+        run: >-
+          cargo test --release --no-fail-fast -p fate-game
+          --test auto_shift --test direction_change --test hold_unsupported
+          --test lock_spin --test lod_tiers --test m2_autoplay --test pipes
+          --test solver_groups --test terrain_stream --test tyre_load
