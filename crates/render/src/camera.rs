@@ -113,7 +113,12 @@ pub struct ChaseCamera {
     pub look_ahead: f32,
     /// Smoothing rate per second; higher follows more tightly.
     pub stiffness: f32,
-    eye: Option<Vec3>,
+    /// Smoothed position the eye hangs off (the body's position, lagged).
+    anchor: Option<Vec3>,
+    /// Smoothed heading (yaw about +Y, 0 = facing −Z) that both the eye and
+    /// the look-ahead target are placed along, so a turn or spin swings the
+    /// whole view around the body and never slides the body off to a side.
+    yaw: Option<f32>,
     target: Vec3,
     /// The boom's length after collision (FATE-37 playtest finding 12):
     /// cut short at once when something comes between the camera and the
@@ -135,7 +140,8 @@ impl Default for ChaseCamera {
             look_up: 2.25,
             look_ahead: 14.0,
             stiffness: 4.0,
-            eye: None,
+            anchor: None,
+            yaw: None,
             target: Vec3::ZERO,
             boom: None,
         }
@@ -163,17 +169,35 @@ impl ChaseCamera {
         dt: f32,
         sweep: impl Fn(Vec3, Vec3, f32) -> Option<f32>,
     ) -> Camera {
-        let mut fwd = rot * Vec3::NEG_Z;
-        fwd.y = 0.0;
-        let fwd = fwd.try_normalize().unwrap_or(Vec3::NEG_Z);
-        let right = fwd.cross(Vec3::Y);
-        let want = pos - fwd * self.distance + right * self.side + Vec3::Y * self.height;
-        let k = 1.0 - (-self.stiffness * dt.max(0.0)).exp();
-        let eye = match self.eye {
-            Some(e) => e.lerp(want, k),
-            None => want,
+        let body_fwd = rot * Vec3::NEG_Z;
+        let body_yaw = if body_fwd.x.abs() + body_fwd.z.abs() > 1e-6 {
+            body_fwd.x.atan2(-body_fwd.z)
+        } else {
+            self.yaw.unwrap_or(0.0)
         };
-        self.eye = Some(eye);
+        let k = 1.0 - (-self.stiffness * dt.max(0.0)).exp();
+        // The heading and the anchor are smoothed at the same rate, and both
+        // the eye and the look-ahead target hang off the smoothed heading:
+        // the eye alone lagging behind a target that swung with the body at
+        // once pushed the body to the screen edge after a turn (FATE-143).
+        let yaw = match self.yaw {
+            Some(y) => {
+                let d = (body_yaw - y + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI;
+                (y + d * k + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+                    - std::f32::consts::PI
+            }
+            None => body_yaw,
+        };
+        self.yaw = Some(yaw);
+        let fwd = Vec3::new(yaw.sin(), 0.0, -yaw.cos());
+        let right = fwd.cross(Vec3::Y);
+        let anchor = match self.anchor {
+            Some(a) => a.lerp(pos, k),
+            None => pos,
+        };
+        self.anchor = Some(anchor);
+        let eye = anchor - fwd * self.distance + right * self.side + Vec3::Y * self.height;
         // Aim framing (FATE-143): look above the roofline and ahead along the
         // travel direction so the reticle sits clear of the player's vehicle.
         self.target = pos + fwd * self.look_ahead + right * self.side + Vec3::Y * self.look_up;
@@ -251,5 +275,44 @@ mod tests {
         let c = ch.update(Vec3::ZERO, Quat::IDENTITY, 0.0);
         assert!(c.eye.z > 0.0, "behind a −Z-facing body means +Z");
         assert!(c.eye.y > 0.0);
+    }
+
+    #[test]
+    fn chase_frames_the_body_lower_centre_at_rest() {
+        let mut ch = ChaseCamera::default();
+        for _ in 0..120 {
+            ch.update(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0);
+        }
+        let c = ch.update(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0);
+        let vp = c.view_proj(16.0 / 9.0);
+        let centre = vp.project_point3(Vec3::Y * 0.8);
+        assert!(centre.x.abs() < 0.15 && centre.y < 0.0, "{centre}");
+        // The screen-centre reticle sits above a 2 m roof.
+        let roof = vp.project_point3(Vec3::Y * 2.0);
+        assert!(roof.y < 0.0, "{roof}");
+    }
+
+    #[test]
+    fn chase_keeps_the_body_in_the_middle_third_through_a_spin() {
+        let mut ch = ChaseCamera::default();
+        let dt = 1.0 / 60.0;
+        for _ in 0..120 {
+            ch.update(Vec3::ZERO, Quat::IDENTITY, dt);
+        }
+        // The body spins 180 degrees at once and the camera swings round it.
+        let spun = Quat::from_rotation_y(std::f32::consts::PI);
+        for i in 0..240 {
+            let c = ch.update(Vec3::ZERO, spun, dt);
+            let p = c.view_proj(16.0 / 9.0).project_point3(Vec3::Y * 0.8);
+            assert!(
+                p.z > 0.0 && p.z < 1.0,
+                "frame {i}: body off screen, depth {}",
+                p.z
+            );
+            assert!(p.x.abs() < 1.0 / 3.0, "frame {i}: body at x {}", p.x);
+        }
+        // Settled: behind the spun body, which faces +Z.
+        let c = ch.update(Vec3::ZERO, spun, dt);
+        assert!(c.eye.z < 0.0, "{}", c.eye);
     }
 }
