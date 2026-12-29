@@ -34,6 +34,7 @@ pub mod project;
 pub mod props;
 pub mod pump;
 pub mod replicate;
+pub mod rewind;
 pub mod save;
 pub mod scavenge;
 pub mod scenarios;
