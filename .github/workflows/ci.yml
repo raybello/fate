@@ -424,6 +424,8 @@ jobs:
         run: tools/dev/spacetime.sh up
       - name: Conformance suite, privacy and budgets against SpacetimeDB
         run: tools/dev/spacetime.sh test
+      - name: The backend restarts with a session intact (FATE-53)
+        run: tools/dev/spacetime.sh restart-test
       - name: Client bindings match the module
         run: |
           tools/dev/spacetime.sh bindings
@@ -436,7 +438,9 @@ jobs:
           cargo build --release --target wasm32-unknown-unknown
       - name: Server log
         if: always()
-        run: tail -n 200 "$SPACETIME_STATE/server.log" || true
+        run: |
+          tail -n 200 "$SPACETIME_STATE/server.log" || true
+          tail -n 100 "$SPACETIME_STATE/persist.log" || true
 
   native-windows:
     name: native (windows-latest)

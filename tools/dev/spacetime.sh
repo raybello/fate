@@ -6,6 +6,13 @@
 #   tools/dev/spacetime.sh test     run the fate-meta-spacetime tests against it
 #   tools/dev/spacetime.sh bindings regenerate crates/meta-spacetime/src/module_bindings
 #   tools/dev/spacetime.sh down     stop the server
+#   tools/dev/spacetime.sh restart-test
+#                                   the backend restart test (FATE-53): a second,
+#                                   persistent server (on disk, port $PERSIST_PORT) with the
+#                                   production build, a scripted session, the server stopped and
+#                                   started again, and the session checked; needs `up` first
+#   tools/dev/spacetime.sh persist-up [--publish] | persist-down
+#                                   start or stop that persistent server
 #   tools/dev/spacetime.sh publish <server> <database>
 #                                   the ONLY way to publish anywhere else: always the
 #                                   production build (no dev calls, no fixtures)
@@ -26,6 +33,9 @@ PORT=${SPACETIME_PORT:-3010}
 DB=${FATE_SPACETIME_DB:-fate-meta-test}
 PROD_DB=${FATE_SPACETIME_PROD_DB:-fate-meta-prod}
 DUPE_DB=${FATE_SPACETIME_DUPE_DB:-fate-meta-dupe}
+PERSIST_PORT=${SPACETIME_PERSIST_PORT:-3011}
+PERSIST_URL="http://127.0.0.1:$PERSIST_PORT"
+RESTART_DB=${FATE_SPACETIME_RESTART_DB:-fate-meta-restart}
 URL="http://127.0.0.1:$PORT"
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 WASM="$ROOT/backend/spacetime/target/wasm32-unknown-unknown/release/fate_spacetime_module.wasm"
@@ -93,8 +103,52 @@ up() {
   echo "SpacetimeDB $VERSION at $URL: $DB and $DUPE_DB (dev build), $PROD_DB (production build)"
 }
 
+# The persistent server: the same keys as `up`, its data on disk under
+# $STATE/persist, so a restart keeps the databases.
+persist_up() {
+  fetch
+  [ -f "$STATE/jwt-priv.pem" ] || { echo "run tools/dev/spacetime.sh up first" >&2; exit 1; }
+  mkdir -p "$STATE/persist"
+  if ! curl -fs "$PERSIST_URL/v1/ping" >/dev/null 2>&1; then
+    "$HOME_DIR/spacetimedb-standalone" start --non-interactive \
+      --listen-addr "127.0.0.1:$PERSIST_PORT" --data-dir "$STATE/persist" \
+      --jwt-pub-key-path "$STATE/jwt-pub.pem" --jwt-priv-key-path "$STATE/jwt-priv.pem" \
+      >>"$STATE/persist.log" 2>&1 &
+    echo $! >"$STATE/persist.pid"
+    for _ in $(seq 1 60); do curl -fs "$PERSIST_URL/v1/ping" >/dev/null 2>&1 && break; sleep 0.5; done
+  fi
+  if [ "${1:-}" = --publish ]; then
+    cli server add --url "$PERSIST_URL" fatepersist --no-fingerprint >/dev/null 2>&1 || true
+    # The production build: the game's content (the dev build runs the
+    # conformance fixtures).
+    [ -f "$PROD_WASM" ] || build prod
+    cli publish -s fatepersist -b "$PROD_WASM" "$RESTART_DB" -y --delete-data=always
+  fi
+}
+
+persist_down() {
+  if [ -f "$STATE/persist.pid" ]; then
+    pid=$(cat "$STATE/persist.pid")
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || break; sleep 0.25; done
+    rm -f "$STATE/persist.pid"
+  fi
+}
+
 case "${1:-}" in
   up) up ;;
+  persist-up) persist_up "${2:-}" ;;
+  persist-down) persist_down ;;
+  restart-test)
+    persist_down
+    rm -rf "$STATE/persist"
+    persist_up --publish
+    status=0
+    FATE_SPACETIME_RESTART_URL=$PERSIST_URL FATE_SPACETIME_RESTART_DB=$RESTART_DB \
+      FATE_SPACETIME_OWNER_TOKEN=$(owner_token) FATE_SPACETIME_SCRIPT="$ROOT/tools/dev/spacetime.sh" \
+      cargo test -p fate-meta-spacetime --test restart -- --nocapture || status=$?
+    persist_down
+    exit $status ;;
   test)
     FATE_SPACETIME_URL=$URL FATE_SPACETIME_DB=$DB FATE_SPACETIME_PROD_DB=$PROD_DB FATE_SPACETIME_DUPE_DB=$DUPE_DB \
       FATE_SPACETIME_OWNER_TOKEN=$(owner_token) \
