@@ -33,6 +33,7 @@ pub mod power;
 pub mod project;
 pub mod props;
 pub mod pump;
+pub mod replicate;
 pub mod save;
 pub mod scavenge;
 pub mod scenarios;
