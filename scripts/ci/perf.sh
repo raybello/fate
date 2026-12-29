@@ -88,7 +88,7 @@ example fate-world water_bench --out "$GITHUB_WORKSPACE/water.json"
 
 # Wire protocol benchmark (30-player snapshots; FATE-54), checked by
 # budget-check against [net]; a breach fails the step after perf-check runs.
-cargo run --release -p fate-net --example net_bench -- --out "$GITHUB_WORKSPACE/net.json"
+example fate-net net_bench --out "$GITHUB_WORKSPACE/net.json"
 net_status=0
 target/release/fate-tools budget-check net.json perf-budgets.toml \
   net.encode30_us net.decode30_us net.full30_datagrams net.snapshot30_bytes net.input_frame_bytes \

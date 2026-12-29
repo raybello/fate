@@ -184,12 +184,13 @@ jobs:
             --example ability_bench --example hollow_bench --example fleet_cost --example projectile_bench
           cargo build --release -p fate-client-web --example garage_open_bench
           cargo build --release -p fate-world --example water_bench --example worldgen_bench
+          cargo build --release -p fate-net --example net_bench
       - name: Pack the binaries
         run: |
           tar -cf release-tools.tar -C target/release fate-tools fate-sim-run \
             examples/dig_bench examples/cargo_bench examples/ability_bench examples/hollow_bench \
             examples/fleet_cost examples/projectile_bench examples/garage_open_bench \
-            examples/water_bench examples/worldgen_bench
+            examples/water_bench examples/worldgen_bench examples/net_bench
       - uses: actions/upload-artifact@v4
         with:
           name: release-tools
