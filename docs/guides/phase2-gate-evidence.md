@@ -98,5 +98,5 @@ The smallest tests that would close the gaps above. None is built in this PR; Ti
 
 ## Open issues found along the way
 
-- **Craters and blown-through bridges can't be made in play.** `fate_game::terrain::blast` is called only from tests (`crates/game/tests/blast.rs`, `bridge.rs`), and the world generator places no bridges. The terrain side is tested ([Explosion craters](../architecture/world.md#explosion-craters-fate-133)); the playtest can show caves and the excavator's channel only.
+- **Craters and blown-through bridges can't be made in the missions.** Outside the tests (`crates/game/tests/blast.rs`, `bridge.rs`), `fate_game::terrain::blast` is called only by the scripted scene `test.tunnel.drive` (#147), and the world generator places no bridges. The terrain side is tested ([Explosion craters](../architecture/world.md#explosion-craters-fate-133)). In the missions the playtest can show caves and the excavator's channel.
 - **No workbench screen.** The client ignores `UiEvent::Craft`, and the pause menu has no Workbench row. Dismantling and crafting with a perk are proven only headlessly (row 2).
