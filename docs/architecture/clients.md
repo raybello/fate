@@ -561,6 +561,17 @@ CPU per frame on the main thread, the frame interval was 16.7 ms throughout):
 Mission 1 was measured on the first cut, which also had the image decoders at "z" (a superset
 of the shipped change); the fleet on both.
 
+**The font check.** `crates/ui/tests/font_coverage.rs` fails if either face lacks a
+character from the floor (printable ASCII, Latin-1, Latin Extended-A, and ° µ × ÷ ± · • – — … −
+and the arrows, for what players type: the F8 note and vehicle names), from any string literal
+in `data/**/*.ron`, or from any string literal in fate-ui, fate-client-web, fate-client-native
+or fate-game. It found one gap that predates the subset: the note's and the rename field's
+caret was U+258F, which Inter never had, so no caret showed. Both are now a thin bar.
+
+| Before | After |
+| --- | --- |
+| ![The note with no caret](../assets/img/fate-159/note-caret-before.png) | ![The note with a bar caret](../assets/img/fate-159/note-caret-after.png) |
+
 ??? warning "Differences from Plane (FATE-159 task 2)"
     - **No wasm-opt.** `wasm-opt -Oz` (binaryen 134) on the same build saves only 68 KB gzip
       (it shrinks the raw module 4 %, but the result compresses worse), and `-O3` 56 KB. It

@@ -142,4 +142,21 @@ mod tests {
         out.textures_delta.clear();
         assert!(!out.shapes.is_empty());
     }
+
+    /// The caret is a bar drawn while the blink is on (FATE-159: it was a
+    /// character Inter does not have).
+    #[test]
+    fn the_caret_blinks_as_a_bar() {
+        let ctx = egui::Context::default();
+        crate::theme::install(&ctx, &Theme::default());
+        let mut count = |time: f32| {
+            let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
+                draw_note(ctx, &Theme::default(), "Note", time);
+            });
+            out.textures_delta.clear();
+            out.shapes.len()
+        };
+        let (on, off) = (count(0.1), count(0.6));
+        assert_eq!(on, off + 1, "caret on {on} shapes, off {off}");
+    }
 }
