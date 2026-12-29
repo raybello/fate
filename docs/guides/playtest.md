@@ -68,6 +68,7 @@ The essentials, from the defaults in [`data/settings.ron`](https://github.com/ra
 | Fire; abilities Pulse, Surge; Super | Left mouse; Q, R; X | D-pad ↑; D-pad ←, →; R3 |
 | Next weapon | Mouse wheel | Ⓨ (tap) |
 | Inventory and garage | I or Tab | View (tap) |
+| Map: pan, zoom, C centres ([Map screen](../design/ui-map.md)) | M; drag or WASD, wheel | View (hold); left stick, right stick |
 | Pause | Esc | Menu |
 | **Feedback note** | **F8** | — |
 
