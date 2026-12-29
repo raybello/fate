@@ -700,6 +700,32 @@ fn touching<W: PhysicsWorld + ?Sized>(
 
 /// Drives every drone one tick: hits, spawns, senses, brains, moves,
 /// attacks, rams and deaths, in drone-id order.
+/// Drops the nav tiles over terrain whose collider swapped this tick, and
+/// the flow fields that crossed them (FATE-133): a crater, a dig or a
+/// fallen bridge changes the ground the Skitters walk. The tiles rebuild
+/// from the new colliders when next needed.
+fn nav_dirty(
+    terrain: Option<Res<crate::terrain::Terrain>>,
+    origin: Option<Res<fate_core::WorldOrigin>>,
+    mut hw: ResMut<HollowWorld>,
+) {
+    let Some(t) = terrain else {
+        return;
+    };
+    if t.swapped.is_empty() {
+        return;
+    }
+    let origin = origin.map(|o| *o).unwrap_or_default();
+    let HollowWorld { grid, fields, .. } = &mut *hw;
+    for c in &t.swapped {
+        let min = origin.to_local(fate_core::WorldPos::new(c.xyz(), Vec3::ZERO));
+        let max = min + Vec3::splat(fate_core::CHUNK_SIZE);
+        grid.invalidate(min, max);
+        let (lo, hi) = grid.cells_of(min, max);
+        fields.retain(|_, (_, f)| !f.overlaps(lo, hi));
+    }
+}
+
 #[allow(clippy::too_many_arguments)] // Bevy system: one parameter per resource.
 fn hollow_tick(
     mut commands: Commands,
@@ -1404,6 +1430,7 @@ pub fn install(app: &mut App) {
     app.fixed.add_systems(
         (
             take_target_hits,
+            nav_dirty,
             hollow_tick,
             sync_hitboxes,
             drone_hits_vehicles,

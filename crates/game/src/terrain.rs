@@ -127,6 +127,10 @@ pub struct Terrain {
     /// ([`WorldData::mined_yield`]); `scavenge` moves it into the inventory
     /// (FATE-34). Clump re-voxelising never counts.
     pub mined: Vec<(Material, f32)>,
+    /// The LOD 0 chunks whose collider swapped this tick (FATE-133): what
+    /// reads the ground through colliders, as the Hollow nav grid does,
+    /// drops what it built over them.
+    pub swapped: Vec<ChunkCoord>,
 }
 
 impl Terrain {
@@ -147,6 +151,7 @@ impl Terrain {
             keep_events: false,
             events: Vec::new(),
             mined: Vec::new(),
+            swapped: Vec::new(),
         }
     }
 
@@ -596,6 +601,8 @@ fn terrain_pre(
     if !swapped.is_empty() {
         wake_on(&swapped, origin, t, world);
     }
+    t.swapped.clear();
+    t.swapped.extend_from_slice(&swapped);
     let ev = t.world.drain_events();
     if t.keep_events {
         t.events.extend(ev);

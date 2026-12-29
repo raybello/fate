@@ -208,6 +208,40 @@ flowchart LR
   rest --> clumps
 ```
 
+### Terrain deformation at a glance (FATE-133)
+
+FATE-133 made the terrain fully deformable, in six parts:
+
+| Part | What | Where |
+| --- | --- | --- |
+| 1 | Cone and stroke brushes, material hardness against tool strength, the record's new brush bits and strength byte | [Brushes](#brushes), [the edit record](world-persistence.md#the-edit-record) |
+| 2 | Urgent collider swaps: chunks an edit touches under a wheel swap in the edit's own tick, with interim heightfields | [Urgent swaps](#urgent-swaps-fate-133) |
+| 3 | Explosion craters: cube-root radius, a spherical-cap bowl with a rim, buried cavities | [Explosion craters](#explosion-craters-fate-133) |
+| 4 | Detached islands: ground cut loose is found, removed with island records and dropped as debris | [Detached islands and bridges](#detached-islands-and-bridges-fate-133) |
+| 5 | Caves and tunnels in generator version 2; older worlds keep their ground | [Caves](#caves-fate-133) |
+| 6 | Cave layers only near the player and outside the cap; nav tiles dropped on collider swaps; craters and islands through a save | [Caves](#caves-fate-133), [nav grid](ai.md#nav-grid-and-flow-fields), [persistence tests](world-persistence.md#tests) |
+
+```mermaid
+flowchart LR
+  T["tool, blast, script"] --> E["edits<br/>(brushes, craters)"]
+  E --> W["WorldData::apply"]
+  W --> I["detached islands<br/>→ island records + debris"]
+  W --> C["colliders<br/>(urgent near wheels)"]
+  C --> N["nav tiles dropped"]
+  W --> S["save: 16-byte records<br/>per chunk"]
+  G["generator v2<br/>caves"] --> W
+```
+
+**A tunnel through a hill, and a crater** (`test.tunnel.drive`). A script digs a tunnel through an 8 m dirt hill in 2 m segments. Each segment is a box with a flat floor on the ground (3.2 m wide) and a stroke along its top for an arched roof (3.8 m at the crown). Then the pickup drives through, and a 20 MJ blast leaves a crater beside the exit. `tests/tunnel_drive.rs` is the acceptance test. The pickup comes out the far side, no wheel centre goes into the ground, the frame never drops below the floor, and no wheel stands on a stale collider.
+
+| Digging the tunnel | Driving through | The crater |
+| --- | --- | --- |
+| ![The tunnel dug segment by segment into the hill](../assets/img/world/fate-133-tunnel-dig.gif) | ![The pickup driving into the tunnel](../assets/img/world/fate-133-tunnel-drive.gif) | ![A 20 MJ blast beside the exit throws soil clumps and leaves a crater](../assets/img/world/fate-133-crater.gif) |
+
+![Looking down the finished tunnel: flat floor, arched roof, daylight at the far end](../assets/img/world/fate-133-tunnel.jpg)
+
+*`fate-client-native --terrain-capture <dir>`, Metal, re-encoded at 560 px with a 96-colour palette.*
+
 ### Brushes
 
 | Brush | Edit | Size |
@@ -596,26 +630,26 @@ A worm is where both noise fields $a$ and $b$ are near zero at once: two thin sh
 
 **Cost.** The three noise fields are sampled on a 1 m lattice (every other LOD 0 sample) and interpolated between. That is an eighth of the noise calls. The lattice sits on even global samples, so neighbouring chunks agree on their shared faces. Caves are carved in **LOD 0 chunks only**: a 2 to 4 m tunnel does not show in 1 m or 2 m voxels, and the far rings stay as they were.
 
-**Loaded layers.** Residency loads only the chunk layers that may hold the surface (`surface_layers`). Where caves can be, the LOD 0 band reaches down another `floor_m`, so a tunnel never runs into a chunk that is never loaded. That is the main cost of caves:
+**Loaded layers.** Residency loads only the chunk layers that may hold the surface (`ChunkSource::surface_layers`). Under a cave column, a tunnel would run out of the lowest loaded chunk into one that is never loaded, so `deep_layers` adds the layers down to `floor_m`. Residency asks for them only for LOD 0 columns within `sync_m` (96 m) of the player, where the player can dig and drive into a cave, and they load **on top of the cap**: the far rings stay exactly as they would be without caves (part 6, after Tiny's review of part 5).
 
 ```mermaid
 xychart-beta
-    title "Seed 1, a cave district: version 1 against version 2"
-    x-axis ["gen median (ms)", "gen p95 (ms)", "LOD 0 chunks / 100", "chunks wanted / 1,000"]
-    y-axis "value" 0 --> 4
-    bar [0.53, 1.00, 4.47, 3.42]
-    bar [0.95, 1.27, 5.92, 3.80]
+    title "Chunks wanted in a cave district (seed 1)"
+    x-axis ["version 1", "caves, part 5: deeper everywhere", "caves, part 6: deeper within 96 m"]
+    y-axis "chunks" 0 --> 4000
+    bar [3416, 3802, 3508]
+    line [3000, 3000, 3000]
 ```
 
-*Left bars of each pair: version 1; right: version 2. `cargo run --release -p fate-world --example cave_stats -- <seed>`, M1 Pro.*
+*The line is the cap. In part 5, the 386 extra chunks counted towards it and pushed the farthest LOD 2 chunks out. In part 6, the 92 cave chunks under the player come on top of the cap, and the 3,000 surface chunks are version 1's. `cargo run --release -p fate-world --example cave_stats -- <seed>` with the cap lifted; M1 Pro.*
 
-| Seed | Columns with caves | Loaded deeper | Cave band that is air | Gen median, v1 → v2 | Gen p95, v1 → v2 | Chunks wanted in a cave district, v1 → v2 | Nearest entrance |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | 22.6 % | 18.2 % | 3.8 % | 0.53 → 0.95 ms | 1.00 → 1.27 ms | 3,416 → 3,802 (+11 %) | 501 m |
-| 2 | 24.8 % | 20.8 % | 3.8 % | 0.58 → 0.96 ms | 0.91 → 1.24 ms | 3,391 → 3,807 (+12 %) | 480 m |
-| 3 | 25.7 % | 20.6 % | 3.2 % | 0.59 → 0.93 ms | 0.94 → 1.25 ms | 3,497 → 3,779 (+8 %) | 936 m |
+| Seed | Columns with caves | Cave band that is air | Gen median, v1 → v2 | Gen p95, v1 → v2 | Chunks wanted: v1, part 5, part 6 | Nearest entrance |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 22.6 % | 3.8 % | 0.52 → 0.95 ms | 0.98 → 1.25 ms | 3,416, 3,802 (+386), 3,508 (+92) | 501 m |
+| 2 | 24.8 % | 3.8 % | 0.58 → 0.96 ms | 0.91 → 1.24 ms | 3,391, 3,807 (+416), 3,495 (+104) | 480 m |
+| 3 | 25.7 % | 3.2 % | 0.60 → 0.93 ms | 0.95 → 1.24 ms | 3,497, 3,779 (+282), 3,601 (+104) | 936 m |
 
-*Generation is per LOD 0 chunk of a 256 m square in the nearest full-strength cave district (budget 2 ms). "Chunks wanted" is the residency manager's full set at the game's rings there; the cap (3,000) keeps the resident count where it was, so in a cave district the outermost LOD 2 chunks go first. Spawn, the road and the settlement are unchanged.*
+*Generation is per LOD 0 chunk (surface and cave layers) of a 256 m square in the nearest full-strength cave district, against a 2 ms budget. "Chunks wanted" is residency's full set at the game's rings, centred there. At most about 110 cave chunks load (the LOD 0 columns within 96 m), about 8 MB of samples. They are mostly solid, so few of them mesh. `tests/caves.rs` checks two things. Every extra chunk is an LOD 0 cave layer within `sync_m`. At the game's cap, every chunk version 1 wants is still wanted.*
 
 **Digging.** Caves leave a dig's cost where it was. Over a tunnel 5 m down at seed 1 (medians of 9):
 
@@ -648,7 +682,7 @@ flowchart LR
 
 ??? warning "Differences from Plane (FATE-133)"
     - **Caves are LOD 0 only.** Plane did not say. A tunnel is narrower than a far voxel, so it pops in at the LOD 0 ring (256 m), and an opening shows from there.
-    - **Caves add depth to the loaded band** in cave districts (about a fifth of land) rather than loading deeper everywhere. Under the 3,000 cap, the farthest LOD 2 chunks give way first there.
+    - **Cave layers load only within 96 m of the player, on top of the cap.** Plane did not say. Beyond 96 m a tunnel can run below the loaded chunks, so looking into an opening from farther away can show a gap at its floor. Memory matters more than that, especially on the web (Tiny, part 5 review).
     - **Old worlds keep their ground.** Plane asked for version gating. A version 1 world never gets caves, even in chunks it never touched, so its saved edits always land where they were made.
 
 ### Parameters
@@ -668,14 +702,14 @@ The `perf` CI job checks `[world] gen_chunk_ms` and `spawn_region_s`. The genera
 
 ## Residency
 
-`Residency::update(world, focus)` keeps the chunks around the focus loaded. The wanted set is a quadtree over chunk columns: start from LOD 2 columns (64 m) within 1,024 m, split a column into four LOD 1 children while its nearest point is within 512 m, and those into LOD 0 children within 256 m. Distance is horizontal. The result tiles the ground with no gaps or overlaps (unit test). Each column loads only the layers that `ChunkSource::surface_layers` says can hold the surface.
+`Residency::update(world, focus)` keeps the chunks around the focus loaded. The wanted set is a quadtree over chunk columns: start from LOD 2 columns (64 m) within 1,024 m, split a column into four LOD 1 children while its nearest point is within 512 m, and those into LOD 0 children within 256 m. Distance is horizontal. The result tiles the ground with no gaps or overlaps (unit test). Each column loads only the layers that `ChunkSource::surface_layers` says can hold the surface. LOD 0 columns within `sync_m` also load the cave layers under them (`ChunkSource::deep_layers`, [Caves](#caves-fate-133)), outside the cap.
 
 ![Residency wanted set around the origin: LOD 0 inside 256 m, LOD 1 to 512 m, LOD 2 beyond](../assets/img/world/fate-26-residency.svg)
 
 - **The synchronous ring** (FATE-124): every wanted chunk whose column is within `sync_m` (96 m) of the focus loads on every call, whatever the budget. That ring covers everything physics reads: the collider radius (48 m), its free margin (8 m), the neighbour chunks the collider meshes need (32 m) and the refresh distance (4 m), 92 m in all. So the simulation never depends on how fast the rest loads. `tests/terrain_stream.rs` drives flat out with every chunk loaded and with nothing beyond the ring, and gets the same hashes. A probe moving at 140 km/h always has a live collider under it.
 - **The rest** loads nearest first, at most `loads_per_update` (64) per call, and within `far_budget` ms when one is set (the web client uses 4 ms on its own clock). These chunks only feed rendering. `update_sync` loads the ring alone; scenes prime with it, so the first frame does not wait for the 1 km set. FATE-27 and FATE-28 move generation onto the job pool through `WorldData::build` and `insert`.
 - The wanted set is recomputed only when the focus has moved more than 4 m since the last time, or the cap is exceeded. While loads are pending, the same list is worked through. Re-scanning the 1 km set every update while a budgeted loader caught up had cost the web client most of each frame.
-- Chunks that leave the wanted set stay cached. When more than 3,000 are resident, the least recently wanted are evicted (LRU).
+- Chunks that leave the wanted set stay cached. When more than 3,000 are resident, plus the cave layers wanted under the focus (`Residency::limit`), the least recently wanted are evicted (LRU).
 - Every change goes to the world's event stream, drained with `WorldData::drain_events`: `Loaded`, `Dirty` and `Evicted`.
 
 ### Bodies outside the collider ring (FATE-139)

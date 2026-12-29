@@ -107,7 +107,7 @@ fn cave_chunk_hashes_are_golden() {
     while g.cave_strength(x as f32 * 16.0 + 8.0, 8.0) < 1.0 {
         x += 1;
     }
-    let (lo, _) = g.surface_layers(x, 0, 0);
+    let (lo, _) = g.deep_layers(x, 0, 0);
     let v1 = g.clone().with_gen_version(1);
     let mut h = fate_core::hash::StateHasher::new();
     let mut carved = 0;

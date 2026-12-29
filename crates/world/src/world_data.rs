@@ -28,6 +28,14 @@ pub trait ChunkSource: Send + Sync {
     /// residency manager loads only these layers.
     fn surface_layers(&self, x: i64, z: i64, lod: u8) -> (i64, i64);
 
+    /// [`Self::surface_layers`] plus the layers below that may hold caves
+    /// (FATE-133). Residency loads these only near the focus, within its
+    /// `sync_m`, where the player can dig and drive into them; farther out
+    /// only the surface layers load, so caves never push the far rings out.
+    fn deep_layers(&self, x: i64, z: i64, lod: u8) -> (i64, i64) {
+        self.surface_layers(x, z, lod)
+    }
+
     /// Makes the terrain of generator version `v` from now on (FATE-133): a
     /// saved world keeps the ground it was made with. Sources with a single
     /// version ignore it.

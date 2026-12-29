@@ -90,7 +90,12 @@ fn every_scenario_frames_itself_as_the_client_did() {
     assert!(all.len() >= 60, "{}", all.len());
     // Scenarios added after FATE-134 set their own view; only those that
     // existed then are pinned to the old table.
-    let newer = ["test.abilities.", "bench.abilities", "test.caves"];
+    let newer = [
+        "test.abilities.",
+        "bench.abilities",
+        "test.caves",
+        "test.tunnel.drive",
+    ];
     for (id, _, make) in all {
         if newer.iter().any(|p| id.starts_with(p)) {
             continue;

@@ -69,6 +69,25 @@ walkable and the step between them is at most `max_step_m`. A wall's top is
 walkable, but nothing can step up to it. `NavGrid::invalidate(min, max)`
 drops the tiles under an edit.
 
+**Terrain changes (FATE-133).** Tiles are built from rays against the
+terrain colliders, so they follow the colliders, not the voxels. Every tick,
+`terrain_pre` records the LOD 0 chunks whose collider swapped
+(`Terrain::swapped`). Then `nav_dirty`, the first Hollow system after the
+physics step, drops the nav tiles over each of them, and every flow field
+whose window crosses one. A dig, a crater or a fallen bridge is therefore
+walked as it is from the next field build on, and a tile is never built
+from a collider that is about to change. `tests/nav_dirty.rs` blasts a 40 MJ
+crater beside a nav tile and a flow field. Both are dropped two ticks
+later, and the rebuilt tile reads the crater floor, more than a metre down.
+
+```mermaid
+flowchart LR
+  E["dig, crater, island drop"] --> C["collider swap<br/>(terrain_pre, PreStep)"]
+  C --> S["Terrain::swapped"]
+  S --> N["nav_dirty (PostStep::Hollow)<br/>drop tiles + crossing flow fields"]
+  N --> H["hollow_tick<br/>ensure() rebuilds tiles from the new colliders"]
+```
+
 A `FlowField` holds the distances to the target's cell over a square window
 of ±`reach_m`. It runs Dijkstra with integer costs (10 per straight step, 14
 per diagonal), and a diagonal is allowed only when both straight steps
