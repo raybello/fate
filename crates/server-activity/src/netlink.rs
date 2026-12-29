@@ -20,11 +20,11 @@ use std::sync::Arc;
 
 use fate_core::WorldPos;
 use fate_game::replicate::{Detail, Replica};
+use fate_net::NetConfig;
 use fate_net::entity::{EntityKind, EntityState, NetEntity, NetId, WheelState};
 use fate_net::events::{Event, KickReason, check_join};
 use fate_net::messages::{BodyState, OwnVehicleState, TimeSync};
 use fate_net::session::{Observer, ServerConn, ServerIncoming};
-use fate_net::NetConfig;
 use fate_transport::Incoming;
 use fate_transport::native::{Server, ServerEvent, ServerOptions};
 
@@ -56,7 +56,11 @@ pub struct NetLink {
 
 impl NetLink {
     /// Listens for WebTransport on `wt` and the WebSocket fallback on `ws`.
-    pub fn listen(wt: SocketAddr, ws: Option<SocketAddr>, identity: Option<fate_transport::native::Identity>) -> std::io::Result<Self> {
+    pub fn listen(
+        wt: SocketAddr,
+        ws: Option<SocketAddr>,
+        identity: Option<fate_transport::native::Identity>,
+    ) -> std::io::Result<Self> {
         let server = Server::start(ServerOptions {
             wt_addr: wt,
             ws_addr: ws,
@@ -167,24 +171,30 @@ impl Link for NetLink {
                         },
                     );
                 }
-                ServerEvent::Incoming(id, Incoming::Event(join @ Event::Join { .. })) => match check_join(&join, &self.cfg) {
-                    Ok(()) => {
-                        let Event::Join { token, .. } = &join else { unreachable!() };
-                        let t = xxhash_rust::xxh3::xxh3_64(token);
-                        out.push(LinkEvent::Join {
-                            conn: ConnId(id),
-                            token: Token(t),
-                        });
+                ServerEvent::Incoming(id, Incoming::Event(join @ Event::Join { .. })) => {
+                    match check_join(&join, &self.cfg) {
+                        Ok(()) => {
+                            let Event::Join { token, .. } = &join else {
+                                unreachable!()
+                            };
+                            let t = xxhash_rust::xxh3::xxh3_64(token);
+                            out.push(LinkEvent::Join {
+                                conn: ConnId(id),
+                                token: Token(t),
+                            });
+                        }
+                        Err(kick) => {
+                            self.server.send_reliable(id, &kick);
+                            self.server.kick(id, "version mismatch");
+                        }
                     }
-                    Err(kick) => {
-                        self.server.send_reliable(id, &kick);
-                        self.server.kick(id, "version mismatch");
-                    }
-                },
+                }
                 ServerEvent::Incoming(_, Incoming::Event(_)) => {}
                 ServerEvent::Incoming(id, Incoming::Datagram(d)) => {
                     let rtt = self.server.stats(id).map(|s| s.rtt_ms);
-                    let Some(c) = self.conns.get_mut(&id) else { continue };
+                    let Some(c) = self.conns.get_mut(&id) else {
+                        continue;
+                    };
                     match c.net.receive(&d, &self.cfg) {
                         Ok(ServerIncoming::Input(m)) => {
                             if c.slot.is_some() {
@@ -232,7 +242,8 @@ impl Link for NetLink {
                     Refusal::Full => KickReason::Full,
                     other => KickReason::Other(format!("{other:?}")),
                 };
-                self.server.send_reliable(conn.0, &Event::Kick { reason: why });
+                self.server
+                    .send_reliable(conn.0, &Event::Kick { reason: why });
                 self.server.kick(conn.0, "refused");
                 self.conns.remove(&conn.0);
             }
@@ -242,8 +253,11 @@ impl Link for NetLink {
     fn send(&mut self, snap: &Arc<Snapshot>) {
         self.tick = snap.tick;
         // Accept the joins waiting for their vehicle's id.
-        let pending: Vec<(u64, crate::session::Joined)> =
-            self.conns.iter().filter_map(|(id, c)| c.pending.map(|j| (*id, j))).collect();
+        let pending: Vec<(u64, crate::session::Joined)> = self
+            .conns
+            .iter()
+            .filter_map(|(id, c)| c.pending.map(|j| (*id, j)))
+            .collect();
         for (id, j) in pending {
             if let Some(r) = snap.replicas.iter().find(|r| driver(r) == Some(j.slot)) {
                 self.accept(id, j, NetId(r.id.0));
@@ -257,11 +271,17 @@ impl Link for NetLink {
         let span = playing_span(snap.phase);
         let ids: Vec<u64> = self.conns.keys().copied().collect();
         for id in ids {
-            let Some(c) = self.conns.get_mut(&id) else { continue };
+            let Some(c) = self.conns.get_mut(&id) else {
+                continue;
+            };
             let Some(slot) = c.slot else { continue };
             let own = snap.replicas.iter().position(|r| driver(r) == Some(slot));
             if let Some((from, until)) = span {
-                let from = if from == 0 { c.phase_sent.map_or(0, |p| p.0) } else { from };
+                let from = if from == 0 {
+                    c.phase_sent.map_or(0, |p| p.0)
+                } else {
+                    from
+                };
                 if c.phase_sent != Some((from, until)) {
                     c.phase_sent = Some((from, until));
                     self.server.send_reliable(
@@ -282,7 +302,8 @@ impl Link for NetLink {
                 None => Observer::default(),
             };
             self.out.clear();
-            c.net.write_snapshot(snap.tick, &world, &obs, &self.cfg, &mut self.out);
+            c.net
+                .write_snapshot(snap.tick, &world, &obs, &self.cfg, &mut self.out);
             for d in &self.out {
                 self.server.send_datagram(id, d);
             }
@@ -294,7 +315,11 @@ impl Link for NetLink {
                 let own = OwnVehicleState {
                     tick: snap.tick,
                     id: NetId(r.id.0),
-                    chunk: [m.pos.chunk.x as i16, m.pos.chunk.y as i16, m.pos.chunk.z as i16],
+                    chunk: [
+                        m.pos.chunk.x as i16,
+                        m.pos.chunk.y as i16,
+                        m.pos.chunk.z as i16,
+                    ],
                     bodies: vec![BodyState {
                         local: m.pos.local.to_array(),
                         rot: m.rot.to_array(),
