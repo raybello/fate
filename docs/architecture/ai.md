@@ -7,6 +7,7 @@ are in [Enemies](../design/enemies.md). This page covers how the code works.
 | --- | --- |
 | `ai` | `HollowFile` (`data/enemies/hollow.ron`), the `Drone` component, `HollowBrain`, the resources and messages, `spawn_drone`, `spawn_group` and the tick system |
 | `ai::nav` | `NavGrid` (tiles of ground cells) and `FlowField` (Dijkstra distances) |
+| `ai::swarm` | Skitters on the [navmesh](navigation.md#the-hollow-on-the-navmesh), behind `nav.navmesh` (off) |
 | `ai::steer` | Seek, the intercept (`lead`), the acceleration limit and Wasp velocity obstacles |
 | `ai::spawn` | The spawn rules, as pure functions: `plan_nest`, `point_allowed`, `room`, `refilled`, `roll_nest` |
 | `ai::anim` | How the models' moving parts move (rotor spin, arm bank, leg gait), for the clients: `part_rotation`, `facing`, `node_poses` |
@@ -21,7 +22,8 @@ the physics step and the vehicle damage systems. In order, it:
 2. applies `HollowHits` (weapons and abilities: damage, disable, alert);
 3. runs senses and brains, in drone-id order. Nest-mates of a drone that
    alerted this tick are alerted after the loop;
-4. builds or reuses a flow field for every vehicle a Skitter chases;
+4. builds or reuses a flow field for every vehicle a Skitter chases (with
+   `nav.navmesh` on, streams navmesh tiles instead);
 5. moves each drone: picks a goal, steers, limits acceleration, snaps to
    the ground or the hover height, and sets its kinematic body's next pose;
 6. resolves attacks (a `DroneAttack` message) and rams;
@@ -59,6 +61,9 @@ The ray is level, at the frame's height: from a Skitter's own height it
 would pass under the body, through the ground clearance.
 
 ## Nav grid and flow fields
+
+This is what Skitters walk today. The [navmesh](navigation.md) replaces it
+once `nav.navmesh` is on.
 
 The grid has square cells of `cell_m` (2 m), grouped into tiles of 16 × 16
 cells (32 m, one terrain chunk). `NavGrid::ensure` builds missing tiles

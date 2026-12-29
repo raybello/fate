@@ -8,7 +8,7 @@ Enemy swarms walk on a **navmesh**: convex polygons laid over the ground, built 
 | Path queries | `nav::NavMesh`, `nav::NavQuery` | [Below](#path-queries) |
 | Dynamic tiles | `nav::NavTiles` | [Below](#dynamic-tiles) |
 | Crowd | `nav::Crowd` | [Below](#crowd) |
-| The Hollow on the navmesh | `fate_game::ai` | Last PR, behind a flag. Until then they use the [flow-field grid](ai.md#nav-grid-and-flow-fields) |
+| The Hollow on the navmesh | `fate_game::ai::swarm` | [Below](#the-hollow-on-the-navmesh), behind a flag that is off. Until it is on they use the [flow-field grid](ai.md#nav-grid-and-flow-fields) |
 
 ![The navmesh following a tunnel as it is dug](../assets/img/world/fate-126-navmesh-dig.gif)
 
@@ -156,6 +156,45 @@ where \(t\) is the time to the first collision, at most the horizon \(h\), and \
 
 An agent that shares its goal with many others stops where the crowd around the goal lets it, up to a few metres short.
 
+## The Hollow on the navmesh
+
+`nav.navmesh` in `data/enemies/hollow.ron` moves the Skitters from the flow-field grid to the navmesh. It is **off** until the owner approves the golden replays it moves. Brains, senses, attacks and spawns are the same either way; Wasps fly and do not use it.
+
+![60 Skitters walking around pits to a parked pickup](../assets/img/world/fate-126-navmesh-swarm.gif)
+
+*`fate-client-native --nav-capture <dir>`: 60 Skitters on the Mission 2 map, with five pits dug in their way.*
+
+```mermaid
+flowchart LR
+  T["terrain_pre<br/>Terrain::changed"] -->|chunk events| N["NavTiles<br/>around chased players"]
+  B["hollow_tick: brains"] -->|"chase, return: a point<br/>pace, close in: a velocity"| S["ai::swarm"]
+  N --> S
+  S -->|Goal| C["Crowd::update"]
+  C -->|position, velocity| D["Drone and its body"]
+```
+
+- **Tiles** stream only around players with a Skitter within `give_up_m`, so a world with no fight builds nothing. If no worker has started on a tile by the tick it is due, the sim builds it itself, so a pool busy streaming terrain cannot stall a tick.
+- **Goals.** A Skitter chases its intercept point when the way there is clear, else the vehicle. Pacing beside a vehicle, it gives the crowd a velocity instead.
+- **Off the mesh** (beyond the 80 m of tiles, on ground too steep, or before its tile is built) a Skitter moves straight, as without the navmesh, and joins the crowd when it is back on it.
+- **Scenes without voxel terrain** (the flat test tracks) build their tiles from rays onto the ground colliders.
+- **Floating origin.** When it shifts, the mesh, the crowd and the drones shift with it.
+- **Web.** The navmesh adds 0.089 MB gzipped (0.234 MB raw) to the web client, flag on or off.
+
+### Golden replays it moves
+
+With the flag on, 19 of the 22 replays still match. Hashes are taken every 60 ticks, so the first difference is somewhere in the 60 ticks up to the one listed.
+
+| Replay | First hash that differs |
+| --- | --- |
+| `test_abilities_storm_host` | tick 60 |
+| `test_hollow_gunfight` | tick 60 |
+| `test_hollow_nest` | tick 420 |
+
+### Known limits
+
+- Buildings and other colliders that are not voxels are not in the mesh on voxel terrain. The grid reads them, because it casts rays.
+- A route may not leave the streamed tiles, so a wall that can only be passed more than 80 m from the player stops the pack.
+
 ## Settings
 
 `data/nav.ron`, compiled in. There is one agent size: the Skitter, the only ground drone.
@@ -231,6 +270,14 @@ A crowd chasing one target that runs at 12 m/s around a 60 m square costs this m
 | --- | --- | --- | --- |
 | 24 agents | 0.07 / 0.11 ms | 0.12 / 0.16 ms | 0.3 / 0.5 ms |
 | 200 agents | 1.12 / 1.22 ms | 1.53 / 1.68 ms | 4.0 / 5.0 ms |
+
+200 Skitters on the Mission 2 map, starting 50 to 78 m around the pickup, add this much to a tick (`cargo run --release -p fate-game --example swarm_bench`; each tick's fastest of three runs):
+
+| 200 Skitters, whole AI | Navmesh | Flow-field grid | CI budget |
+| --- | --- | --- | --- |
+| Pickup parked | 1.74 ms | 0.47 ms | |
+| Pickup driving in a circle | 1.69 ms | 0.51 ms | 6.0 ms |
+| Within 12 m of the parked pickup at the end | 200 of 200 | 175 of 200 | |
 
 CI's `perf` step runs the bench natively and as wasm32-wasip1 under Node, and checks both against `[world] nav_*` in `perf-budgets.toml`.
 

@@ -56,6 +56,11 @@ bench_fleet30_p99_ms = 16.7
 # same drive without them), and the median time to build one nav-grid tile
 # (one terrain chunk). Not scaled by the calibration.
 hollow24_tick_ms = 0.5
+# 200 Skitters on the navmesh chasing a driving pickup across the Mission 2
+# map (FATE-126), the mean they add to a tick, from
+# `cargo run --release -p fate-game --example swarm_bench`: 1.69 ms on an
+# M-series Mac. Proposed; Phase 3 planning sets the server's AI budget.
+hollow200_tick_ms = 6.0
 nav_tile_ms = 2.0
 # The alien's ability systems (07a §12, FATE-51): p99 time per tick of the
 # casting, EMP, dash, Storm Host strikes and meters for 30 players among 24
