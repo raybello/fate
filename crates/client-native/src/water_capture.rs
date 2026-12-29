@@ -101,10 +101,11 @@ fn median(mut v: Vec<f64>) -> f64 {
 /// timed with and without water on the same build, alternating every frame
 /// so drift and load on a shared machine fall on both alike. Writes
 /// `water_gpu_ms` (the GPU frame time with water minus without, medians of
-/// 60 frames each), both medians, their ratio, the water draws per frame
-/// and whether the adapter has timestamp queries. The CI visual job runs it
-/// on lavapipe, where a frame takes about a second, so it stays short.
-pub fn gpu(out: &Path, size: (u32, u32)) -> Result<()> {
+/// `frames` frames each; `--frames`, 60 by default), both medians, their
+/// ratio, the water draws per frame and whether the adapter has timestamp
+/// queries. The CI visual job runs it on lavapipe, where a frame takes about
+/// 8.5 s, with 10 frames each way (FATE-159: 60 took 17.7 minutes).
+pub fn gpu(out: &Path, size: (u32, u32), frames: u32) -> Result<()> {
     use crate::demo::terrain_view::DRAW_WATER;
     use std::sync::atomic::Ordering;
     let (w, h) = size;
@@ -118,7 +119,8 @@ pub fn gpu(out: &Path, size: (u32, u32)) -> Result<()> {
         let _ = d.frame(&mut r, fate_core::DT_F64, "");
     }
     let (mut on, mut off, mut draws) = (Vec::new(), Vec::new(), Vec::new());
-    for k in 0..124 {
+    let frames = frames.max(1);
+    for k in 0..4 + 2 * frames {
         let water = k % 2 == 0;
         DRAW_WATER.store(water, Ordering::Relaxed);
         let f = d.frame(&mut r, fate_core::DT_F64, "");
