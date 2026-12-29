@@ -40,10 +40,11 @@ struct Loop {
     locked: bool,
     /// Smoothed main-thread time of our frame callback, ms.
     cpu_ms: f64,
-    /// Per frame, newest last: the interval since the previous frame and
-    /// our callback's main-thread time, ms; at most `FRAME_LOG` frames
-    /// (FATE-37: the frame-interval chart of the VFX prewarm).
-    frame_log: std::collections::VecDeque<(f32, f32)>,
+    /// Per frame, newest last: formatted `interval/cpu` ms pairs, at most
+    /// `FRAME_LOG` frames (FATE-37: the frame-interval chart of the VFX prewarm).
+    frame_log: std::collections::VecDeque<String>,
+    /// Reusable buffer for joining `frame_log` into `data-frame-log`.
+    frame_log_buf: String,
     /// Frames drawn.
     frames: u64,
     /// Sound (FATE-39).
@@ -219,6 +220,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         locked: false,
         cpu_ms: 0.0,
         frame_log: std::collections::VecDeque::new(),
+        frame_log_buf: String::new(),
         frames: 0,
         audio,
         save: if save_slot.is_some() {
@@ -342,6 +344,7 @@ fn now_since_nav(win: &web_sys::Window) -> f64 {
 /// One frame: input, the demo, the UI, present.
 fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loop, now_ms: f64) {
     let t0 = win.performance().map_or(0.0, |p| p.now());
+    crate::demo::begin_frame_budget(t0);
     let dt = s.last.map_or(fate_core::DT_F64, |t| (now_ms - t) / 1e3);
     s.last = Some(now_ms);
     let dpr = win.device_pixel_ratio();
@@ -417,24 +420,32 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     // browser schedules it (a background window runs at a few fps).
     // FATE-124: the terrain textures' detail, built a band per frame after
     // the first one; `data-terrain-detail-ms` says when it was all in.
+    // Nothing runs after `end_frame`, so detail can use headroom up to 11.5 ms
+    // (leaving > 5 ms for browser/compositor work) instead of waiting for all
+    // pre-render streaming to finish.
+    let detail_elapsed = win.performance().map_or(0.0, |p| p.now()) - t0;
+    let detail_budget = (11.5 - detail_elapsed).clamp(0.0, 2.5);
     let detail_done = s
         .renderer
-        .pump_terrain_detail(crate::demo::clock_ms, crate::demo::WEB_TEXTURE_BUDGET_MS);
+        .pump_terrain_detail(crate::demo::clock_ms, detail_budget);
     let spent = win.performance().map_or(0.0, |p| p.now()) - t0;
     // For load and hitch reports: `data-frame-log` lists the last frames as
     // `interval/cpu` pairs in ms, refreshed every 60 frames.
     if s.frame_log.len() == FRAME_LOG {
         s.frame_log.pop_front();
     }
-    s.frame_log.push_back(((dt * 1e3) as f32, spent as f32));
+    s.frame_log
+        .push_back(format!("{:.1}/{:.1}", (dt * 1e3) as f32, spent as f32));
     s.frames += 1;
     if s.frames.is_multiple_of(60) {
-        let log: Vec<String> = s
-            .frame_log
-            .iter()
-            .map(|(i, c)| format!("{i:.1}/{c:.1}"))
-            .collect();
-        let _ = canvas.set_attribute("data-frame-log", &log.join(","));
+        s.frame_log_buf.clear();
+        for (idx, entry) in s.frame_log.iter().enumerate() {
+            if idx > 0 {
+                s.frame_log_buf.push(',');
+            }
+            s.frame_log_buf.push_str(entry);
+        }
+        let _ = canvas.set_attribute("data-frame-log", &s.frame_log_buf);
         // FATE-131: frames so far, so a profiler polling the log can stitch
         // a run longer than the log.
         let _ = canvas.set_attribute("data-frames", &s.frames.to_string());

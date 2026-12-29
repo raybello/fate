@@ -15,6 +15,7 @@ The work goes in rounds, each profiled before and after:
 | 2b | Vendored rapier3d with per-group substeps in multibody scenes: an impact boost costs only the boosted vehicle; the fleet budget is 16.7 ms | [Round 2](round-2.md) |
 | 3a | glb preparation stepped and sliced on the single-threaded web build; exact sRGB tables for 3 to 4 times faster mips | [Round 3](round-3.md) |
 | 3d | Digging's on-screen remeshes: row-masked surface nets and border-only skirts (a dig's remesh 1.76 → 0.24 ms), terrain textures by sRGB lookup | [Round 3](round-3.md#3d-diggings-on-screen-remeshes-item-4) |
+| 4 | Neon pass: shared wall-clock frame streaming deadline, residency budget accounting, lazy dent subdivision, sliced GLB GPU upload — every web scene ≤ 12.2 ms p99 | [Round 4](round-4.md) |
 
 ## The profiler
 

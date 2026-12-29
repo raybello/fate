@@ -10,6 +10,8 @@
 #   --dev     use the faster `release` profile instead of wasm-release
 #   env OUT=dir           output directory (default dist/web)
 #   env WASM_BINDGEN=path wasm-bindgen CLI to use (default: the one on PATH)
+#   env FEATURES=list     extra cargo features (`perf`: the profiling build
+#                         that scripts/perf-web.mjs --measures reads; never ship it)
 #
 # Serve the result with scripts/devserve.py, which sends the COOP/COEP
 # headers that cross-origin isolation (and wasm threads, FATE-18) need.
@@ -30,7 +32,7 @@ if [ "$have" != "$want" ]; then
   exit 1
 fi
 
-cargo build -p fate-client-web --target wasm32-unknown-unknown --profile "$profile"
+cargo build -p fate-client-web --target wasm32-unknown-unknown --profile "$profile" ${FEATURES:+--features "$FEATURES"}
 mkdir -p "$out"
 WASM_BINDGEN="$wb" scripts/wasm-bindgen.sh \
   "target/wasm32-unknown-unknown/$profile/fate_client_web.wasm" "$out"

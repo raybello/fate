@@ -152,8 +152,6 @@ struct VehicleGroup {
     group: PartGroupId,
     /// Per primitive: the part entity, its body-local offset, mesh, material.
     members: Vec<(Entity, Mat4, MeshId, MaterialId)>,
-    /// Per member: the mesh to draw while its part is dented.
-    dense: Vec<MeshId>,
     /// How far its colour is still the loading primer (FATE-119): 1 when
     /// its glb arrives after the vehicle was shown, easing to 0.
     fade: f32,
@@ -401,7 +399,6 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
         let group = r.register_part_group(&refs);
         app.world.entity_mut(vehicle).insert(VehicleGroup {
             group,
-            dense: r.part_group_dent_meshes(group),
             fade: 0.0,
             members,
             frame,
@@ -643,6 +640,49 @@ pub const WEB_MESH_BUDGET_MS: f64 = 4.0;
 /// See [`WEB_LOAD_BUDGET_MS`].
 #[cfg(target_arch = "wasm32")]
 pub const WEB_TEXTURE_BUDGET_MS: f64 = 4.0;
+
+/// Wall-clock deadline from frame start for all web streaming work (far
+/// chunk loads, glb preparation/upload, chunk meshing, terrain texture
+/// detail), ms (FATE-131): leaves headroom for render encode/submit and
+/// browser compositing so steady frames stay within the 16.7 ms budget.
+#[cfg(target_arch = "wasm32")]
+pub const WEB_FRAME_STREAM_DEADLINE_MS: f64 = 9.0;
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static FRAME_DEADLINE_MS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    static STREAM_STARVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Records the start of a frame for the shared web streaming deadline.
+#[cfg(target_arch = "wasm32")]
+pub fn begin_frame_budget(t0: f64) {
+    FRAME_DEADLINE_MS.with(|c| c.set(t0 + WEB_FRAME_STREAM_DEADLINE_MS));
+}
+
+/// Remaining streaming budget in this frame, capped at `cap_ms` (ms).
+/// Returns `0.0` once the frame's wall-clock deadline has passed, except
+/// after 15 consecutive starved frames where a 0.5 ms slice is allowed so
+/// slow devices still make forward progress.
+#[cfg(target_arch = "wasm32")]
+pub fn stream_budget(cap_ms: f64) -> f64 {
+    let left = FRAME_DEADLINE_MS.with(|c| c.get()) - clock_ms();
+    if left > 0.0 {
+        STREAM_STARVED.with(|s| s.set(0));
+        left.min(cap_ms)
+    } else {
+        STREAM_STARVED.with(|s| {
+            let n = s.get() + 1;
+            if n >= 15 {
+                s.set(0);
+                0.5_f64.min(cap_ms)
+            } else {
+                s.set(n);
+                0.0
+            }
+        })
+    }
+}
 
 /// Play mode: every tick's input and the state hash every 60 ticks, for
 /// `fate-sim-run --inputs`.
@@ -2556,6 +2596,16 @@ impl Demo {
             }
             None if self.paused => {}
             None => {
+                // Far chunk loads share the frame's streaming deadline (FATE-131).
+                #[cfg(target_arch = "wasm32")]
+                if let Some(mut t) = self
+                    .app
+                    .world
+                    .get_resource_mut::<fate_game::terrain::Terrain>()
+                    && let Some((_, ms)) = t.residency.config.far_budget.as_mut()
+                {
+                    *ms = stream_budget(2.5) as f32;
+                }
                 let before = self.mission_complete();
                 self.app.run_frame(dt);
                 if before == Some(false) && self.mission_complete() == Some(true) {
@@ -2572,6 +2622,9 @@ impl Demo {
         drop(p);
         let p = phase("props_vfx");
         // Sliced glb preparation (single-threaded web build, FATE-131).
+        #[cfg(target_arch = "wasm32")]
+        showcase::pump(clock_ms, stream_budget(2.5));
+        #[cfg(not(target_arch = "wasm32"))]
         showcase::pump(clock_ms, showcase::GLB_SLICE_BUDGET_MS);
         self.draw_structures(r);
         self.draw_drones(r);
@@ -2948,9 +3001,10 @@ impl Demo {
                 for (k, (((_, _, mesh, mat), pose), tag)) in
                     g.members.iter().zip(&poses).zip(&tags).enumerate()
                 {
-                    let mesh = match g.dense.get(k) {
-                        Some(d) if *tag > 0.0 => *d,
-                        _ => *mesh,
+                    let mesh = if *tag > 0.0 {
+                        r.ensure_part_dent_mesh(g.group, k)
+                    } else {
+                        *mesh
                     };
                     f.draw_dented(mesh, *mat, *pose, *tag);
                 }
