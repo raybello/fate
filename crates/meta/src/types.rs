@@ -415,6 +415,49 @@ pub struct MatchResultReport {
     pub players: Vec<PlayerResult>,
 }
 
+/// A match report and its signature (FATE-61): what an activity server
+/// spools and sends, and what `fate-tools admin replay-report` resends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SignedReport {
+    /// The activity server's signature over `signing::report_match_result`.
+    pub auth: ServerAuth,
+    /// The report.
+    pub report: MatchResultReport,
+}
+
+/// The first bytes of a spooled report, then the format version.
+const REPORT_MAGIC: &[u8; 8] = b"FATEMRR\0";
+const REPORT_VERSION: u8 = 1;
+
+impl SignedReport {
+    /// The spool file's bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = REPORT_MAGIC.to_vec();
+        b.push(REPORT_VERSION);
+        b.extend(crate::wire::encode(self));
+        b
+    }
+
+    /// Reads a spool file's bytes.
+    pub fn from_bytes(b: &[u8]) -> Result<Self, String> {
+        let body = b
+            .strip_prefix(REPORT_MAGIC)
+            .ok_or("not a spooled match report")?;
+        match body.split_first() {
+            Some((&REPORT_VERSION, rest)) => crate::wire::decode(rest).map_err(|e| e.to_string()),
+            Some((v, _)) => Err(format!(
+                "match report version {v}, this build reads {REPORT_VERSION}"
+            )),
+            None => Err("an empty match report".into()),
+        }
+    }
+
+    /// Its spool file in `dir`.
+    pub fn path_in(&self, dir: &std::path::Path) -> std::path::PathBuf {
+        dir.join(format!("{}.bin", self.report.match_id))
+    }
+}
+
 /// One player's stored result (07a `match_result`), the results screen's
 /// data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

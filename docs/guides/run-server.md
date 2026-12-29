@@ -28,6 +28,9 @@ cargo run --release -p fate-tools --bin fate-sim-run -- --replay yard.fatereplay
 | `--unpaced` | Run as fast as possible |
 | `--record FILE` | Write a replay, and its hashes beside it |
 | `--match-id N`, `--orchestrator-key HEX`, `--players N` | Set by the [orchestrator](../architecture/matchmaking.md): the match, the key its join tokens are signed with, and how many players are coming |
+| `--server-id N`, `--key FILE` | This server's registered `server_key` id and secret key (64 hex digits in the file), which sign the match report ([Match results](../architecture/match-results.md)) |
+| `--meta-url URL`, `--meta-db DB` | The meta store the report goes to. Without them the report is only spooled |
+| `--spool DIR` | Where undelivered reports wait (default `/var/lib/fate/reports`, `data/match_reports.ron`) |
 | `--metrics ADDR` | Serve `http://ADDR/metrics` |
 
 The report is one JSON object on stdout. Logs go to stderr; `RUST_LOG=warn` keeps only warnings,
