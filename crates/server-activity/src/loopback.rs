@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use fate_core::rng::{self, Rng as _};
-use fate_core::{InputFrame, Tick};
+use fate_core::{App, InputFrame, Tick};
 use fate_game::scenarios::{self, Scenario};
 
 use crate::link::{InputPacket, Link, Snapshot};
@@ -41,8 +41,12 @@ impl BotLink {
     /// `bots` bots playing `scenario`'s script, losing a share `loss` (0 to
     /// 1) of their packets. `None` if there is no such scenario.
     pub fn new(scenario: &str, bots: usize, loss: f32, seed: u64) -> Option<Self> {
+        // A script may depend on the seed, which it gets when its scene is
+        // built. The scene itself is not needed.
+        let mut script = scenarios::make(scenario)?;
+        script.build(&mut App::new(), seed);
         Some(Self {
-            script: scenarios::make(scenario)?,
+            script,
             bots,
             sent: Vec::new(),
             loss,
