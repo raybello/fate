@@ -1937,7 +1937,7 @@ impl Demo {
         &mut self,
         f: impl FnOnce(&mut World, &mut dyn fate_game::garage::store::MetaCall) -> R,
     ) -> Option<R> {
-        let m = self.meta.as_mut()?;
+        let m = self.persist.meta()?;
         Some(f(&mut self.app.world, m))
     }
 
@@ -1979,7 +1979,7 @@ impl Demo {
         ] {
             *inv.materials.entry(m.into()).or_default() += g;
         }
-        let mut save = SaveFile::new(inv);
+        let mut save = fate_game::save::SaveFile::new(inv);
         save.meta_imported = false;
         let mut saves = MemoryStore::default();
         saves
@@ -2055,8 +2055,8 @@ impl Demo {
     ) -> fate_ui::workbench::WorkbenchView {
         let v = self.vehicle_index();
         let store = self
-            .meta
-            .as_mut()
+            .persist
+            .meta()
             .map(|m| m as &mut dyn fate_game::garage::store::MetaCall);
         state.view(&mut self.app.world, v, store)
     }
@@ -2068,8 +2068,8 @@ impl Demo {
         event: &fate_ui::workbench::WorkbenchEvent,
     ) {
         let store = self
-            .meta
-            .as_mut()
+            .persist
+            .meta()
             .map(|m| m as &mut dyn fate_game::garage::store::MetaCall);
         state.apply(&mut self.app.world, event, store);
     }
