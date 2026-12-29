@@ -1,0 +1,24 @@
+// Aiming, chase camera framing, enemy lock and Sync aim-assist parameters
+// (FATE-143). Every number is tunable here rather than hardcoded.
+(
+    version: 1,
+    // Chase camera aim framing: eye sits behind and slightly right so the
+    // vehicle occupies the lower-centre third and the screen-centre reticle
+    // sits clear above the cab roofline on the horizon ahead.
+    chase_distance_m: 8.5,
+    chase_height_m: 2.9,
+    chase_side_m: 0.6,
+    look_up_m: 2.25,
+    look_ahead_m: 14.0,
+    // Fixed vehicle-local reference eye the sim uses to reconstruct the aim
+    // point from (aim_yaw, aim_pitch, aim_range) without reading the camera.
+    reference_eye_local: (0.0, 2.5, 0.0),
+    // Default max range of the client's aim ray when nothing is hit, m.
+    aim_max_m: 400.0,
+    // Seconds an enemy nameplate lingers after lock is lost or last hit.
+    lock_linger_s: 1.5,
+    // Seconds a killed enemy's nameplate plays its empty-and-fade animation.
+    kill_fade_s: 0.6,
+    // Seconds a floating damage number lives before fading out.
+    hit_fade_s: 0.85,
+)

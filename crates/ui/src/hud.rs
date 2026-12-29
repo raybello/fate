@@ -110,6 +110,27 @@ pub struct BossBar {
     pub elite: bool,
 }
 
+/// A world-space nameplate above a locked or recently damaged enemy (FATE-143).
+/// Compact, constant screen size regardless of distance, kept apart from the
+/// top-centre boss bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnemyNameplate {
+    /// Screen position of the nameplate anchor (above the enemy), 0..1.
+    pub at: (f32, f32),
+    /// Display name.
+    pub name: String,
+    /// Health fraction 0..1.
+    pub frac: f32,
+    /// Threat tier / level badge number.
+    pub tier: u8,
+    /// Elite marker.
+    pub elite: bool,
+    /// Opacity 0..1 (fades out after linger or kill).
+    pub alpha: f32,
+    /// True while playing the empty-and-fade kill animation.
+    pub killed: bool,
+}
+
 /// A floating hit number.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HitNumber {
@@ -121,6 +142,9 @@ pub struct HitNumber {
     pub crit: bool,
     /// Seconds since the hit.
     pub age: f32,
+    /// Horizontal drift offset (normalised screen units) so rapid-fire
+    /// numbers fan out instead of stacking.
+    pub drift_x: f32,
 }
 
 /// A line in the event feed or a pickup toast.
@@ -216,6 +240,10 @@ pub struct HudState {
     pub active_weapon: usize,
     /// Boss or elite.
     pub boss: Option<BossBar>,
+    /// Active weapon reticle and lock/convergence feedback (FATE-143).
+    pub reticle: crate::reticle::ReticleState,
+    /// World-space nameplates for locked or recently damaged enemies (FATE-143).
+    pub nameplates: Vec<EnemyNameplate>,
     /// Hit numbers.
     pub hits: Vec<HitNumber>,
     /// Kill feed and event log, newest last.
@@ -288,7 +316,7 @@ pub fn draw(ctx: &egui::Context, s: &HudState, t: &Theme, icons: Icons<'_>) {
     if let Some(b) = &s.boss {
         boss(&p, t, b, icons, screen);
     }
-    crosshair(&p, t, s, screen);
+    crosshair(&p, t, s, icons, screen);
     let cluster_top = cluster(&p, t, s, icons, screen);
     feed(&p, t, s, pos2(screen.left() + m, cluster_top - t.px(12.0)));
     health(&p, t, s, icons, screen);
@@ -555,24 +583,94 @@ fn boss(p: &Painter, t: &Theme, b: &BossBar, icons: Icons<'_>, screen: Rect) {
     }
 }
 
-fn crosshair(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
-    let c = screen.center();
-    let g = t.px(7.0);
-    let l = t.px(6.0);
-    let st = Stroke::new(t.px(1.5), Theme::fade(t.text, 0.85));
-    for (dx, dy) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0)] {
-        let a = c + vec2(dx * g, dy * g);
-        p.line_segment([a, a + vec2(dx * l, dy * l)], st);
+fn enemy_nameplate(p: &Painter, t: &Theme, np: &EnemyNameplate, screen: Rect) {
+    let a = np.alpha.clamp(0.0, 1.0);
+    if a <= 0.01 {
+        return;
     }
-    p.circle_filled(c, t.px(1.5), t.text);
+    let anchor = pos2(
+        screen.left() + np.at.0 * screen.width(),
+        screen.top() + np.at.1 * screen.height(),
+    );
+    let badge_s = t.px(16.0);
+    let bar_w = t.px(116.0);
+    let bar_h = t.px(4.5);
+    let total_w = badge_s + t.px(5.0) + bar_w;
+    let left = (anchor.x - total_w * 0.5).clamp(
+        screen.left() + t.px(8.0),
+        screen.right() - total_w - t.px(8.0),
+    );
+    let top =
+        (anchor.y - t.px(24.0)).clamp(screen.top() + t.px(92.0), screen.bottom() - t.px(48.0));
+
+    // Chamfered threat/tier badge on the left (original Fate angular tile).
+    let badge_r = Rect::from_min_size(pos2(left, top), vec2(badge_s, badge_s));
+    let badge_col = if np.elite { t.heat } else { t.danger };
+    p.add(egui::Shape::convex_polygon(
+        t.chamfer_points(badge_r, t.px(3.5)),
+        Theme::fade(t.panel, 0.85 * a),
+        Stroke::new(t.px(1.2), Theme::fade(badge_col, a)),
+    ));
+    let badge_txt = if np.elite {
+        "!".to_string()
+    } else {
+        np.tier.to_string()
+    };
+    t.text(
+        p,
+        badge_r.center(),
+        Align2::CENTER_CENTER,
+        badge_txt,
+        t.small(),
+        Theme::fade(badge_col, a),
+    );
+
+    // Enemy name in small crisp text next to the badge.
+    let text_x = badge_r.right() + t.px(5.0);
+    t.text(
+        p,
+        pos2(text_x, top + t.px(1.0)),
+        Align2::LEFT_TOP,
+        &np.name,
+        t.small(),
+        Theme::fade(t.text, a),
+    );
+
+    // Thin danger-red health bar underneath, lost part dimmed.
+    let bar_r = Rect::from_min_size(pos2(text_x, top + t.px(14.0)), vec2(bar_w, bar_h));
+    p.rect_filled(bar_r, 0.0, Theme::fade(t.panel, 0.75 * a));
+    let fill = if np.killed {
+        0.0
+    } else {
+        np.frac.clamp(0.0, 1.0)
+    };
+    if fill > 0.0 {
+        let fill_r = Rect::from_min_size(bar_r.min, vec2(bar_r.width() * fill, bar_r.height()));
+        p.rect_filled(fill_r, 0.0, Theme::fade(t.danger, a));
+    }
+    p.rect_stroke(
+        bar_r,
+        0.0,
+        Stroke::new(t.px(0.8), Theme::fade(t.dim, 0.45 * a)),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn crosshair(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rect) {
+    crate::reticle::draw_reticle(p, t, icons, screen, &s.reticle);
+    for np in &s.nameplates {
+        enemy_nameplate(p, t, np, screen);
+    }
     for h in &s.hits {
-        let k = (1.0 - h.age / 0.9).clamp(0.0, 1.0);
+        let k = (1.0 - h.age / 0.85).clamp(0.0, 1.0);
         if k <= 0.0 {
             continue;
         }
+        let drift_y = h.age * t.px(44.0);
+        let drift_x = h.drift_x * screen.width() * (0.35 + h.age);
         let at = pos2(
-            screen.left() + h.at.0 * screen.width(),
-            screen.top() + h.at.1 * screen.height() - h.age * t.px(40.0),
+            screen.left() + h.at.0 * screen.width() + drift_x,
+            screen.top() + h.at.1 * screen.height() - drift_y,
         );
         let colour = if h.crit { t.heat } else { t.text };
         let font = if h.crit { t.title() } else { t.label_font() };
@@ -1330,18 +1428,22 @@ pub fn demo_state(t: f32) -> HudState {
             segments: 4,
             elite: false,
         }),
+        reticle: crate::reticle::ReticleState::default(),
+        nameplates: Vec::new(),
         hits: vec![
             HitNumber {
                 at: (0.53, 0.46),
                 value: 48,
                 crit: false,
                 age: 0.2,
+                drift_x: -0.012,
             },
             HitNumber {
                 at: (0.55, 0.43),
                 value: 131,
                 crit: true,
                 age: 0.35,
+                drift_x: 0.014,
             },
         ],
         feed: vec![

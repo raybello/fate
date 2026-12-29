@@ -8,6 +8,7 @@
 pub mod abilities;
 pub mod ability_systems;
 pub mod ai;
+pub mod aim;
 pub mod cargo;
 pub mod channel;
 pub mod content;

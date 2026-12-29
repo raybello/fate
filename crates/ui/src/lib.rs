@@ -18,6 +18,7 @@ pub mod garage;
 pub mod hud;
 pub mod input;
 pub mod menu;
+pub mod reticle;
 pub mod roster;
 pub mod settings;
 pub mod silhouette;

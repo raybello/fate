@@ -104,8 +104,13 @@ pub struct ChaseCamera {
     pub distance: f32,
     /// Height above the target in metres.
     pub height: f32,
-    /// Offset to the body's right in metres, for a three-quarter view.
+    /// Offset to the body's right in metres, for a slight shoulder view.
     pub side: f32,
+    /// Look-at height above the body in metres (aim framing: keeps the
+    /// screen-centre reticle clear above the vehicle's roofline, FATE-143).
+    pub look_up: f32,
+    /// Look-at distance ahead of the body along its forward axis, metres.
+    pub look_ahead: f32,
     /// Smoothing rate per second; higher follows more tightly.
     pub stiffness: f32,
     eye: Option<Vec3>,
@@ -124,9 +129,11 @@ pub const CHASE_RELEASE_PER_S: f32 = 2.5;
 impl Default for ChaseCamera {
     fn default() -> Self {
         Self {
-            distance: 9.0,
-            height: 3.5,
-            side: 3.0,
+            distance: 8.5,
+            height: 2.9,
+            side: 0.6,
+            look_up: 2.25,
+            look_ahead: 14.0,
             stiffness: 4.0,
             eye: None,
             target: Vec3::ZERO,
@@ -167,13 +174,18 @@ impl ChaseCamera {
             None => want,
         };
         self.eye = Some(eye);
-        self.target = pos + Vec3::Y * 0.8;
-        let boom = eye - self.target;
+        // Aim framing (FATE-143): look above the roofline and ahead along the
+        // travel direction so the reticle sits clear of the player's vehicle.
+        self.target = pos + fwd * self.look_ahead + right * self.side + Vec3::Y * self.look_up;
+        // Sweep occlusion from the vehicle's cab pivot toward the eye so walls
+        // pull the boom in around the vehicle without hitting the target ahead.
+        let pivot = pos + Vec3::Y * 1.2;
+        let boom = eye - pivot;
         let len = boom.length();
         let Some(dir) = boom.try_normalize() else {
             return Camera::look_at(eye, self.target);
         };
-        let allowed = sweep(self.target, dir, len)
+        let allowed = sweep(pivot, dir, len)
             .map_or(len, |hit| hit.max(CHASE_MIN_BOOM_M))
             .min(len);
         let k = 1.0 - (-CHASE_RELEASE_PER_S * dt.max(0.0)).exp();
@@ -182,7 +194,7 @@ impl ChaseCamera {
             _ => allowed,
         };
         self.boom = Some(shown);
-        Camera::look_at(self.target + dir * shown, self.target)
+        Camera::look_at(pivot + dir * shown, self.target)
     }
 }
 
@@ -210,26 +222,27 @@ mod tests {
     #[test]
     fn chase_pulls_in_at_once_and_lets_out_smoothly() {
         let mut ch = ChaseCamera::default();
+        let pivot = Vec3::Y * 1.2;
         let free = ch.update(Vec3::ZERO, Quat::IDENTITY, 0.0);
-        let full = (free.eye - free.target).length();
-        // A wall 3 m behind the target.
+        let full = (free.eye - pivot).length();
+        // A wall 3 m behind the vehicle pivot.
         let c = ch.update_occluded(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0, |_, _, l| {
             (l > 3.0).then_some(3.0)
         });
-        assert!(((c.eye - c.target).length() - 3.0).abs() < 1e-4);
+        assert!(((c.eye - pivot).length() - 3.0).abs() < 1e-4);
         // Clear again: one frame later it is only a little way out.
-        let c = ch.update(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0);
-        let out = (c.eye - c.target).length();
+        let c = ch.update_occluded(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0, |_, _, _| None);
+        let out = (c.eye - pivot).length();
         assert!(out > 3.0 && out < 3.3, "{out}");
         // And all the way out after a few seconds.
         for _ in 0..600 {
             ch.update(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0);
         }
         let c = ch.update(Vec3::ZERO, Quat::IDENTITY, 1.0 / 60.0);
-        assert!(((c.eye - c.target).length() - full).abs() < 1e-2);
-        // Never shorter than the minimum, even against a wall at the target.
+        assert!(((c.eye - pivot).length() - full).abs() < 1e-2);
+        // Never shorter than the minimum, even against a wall at the pivot.
         let c = ch.update_occluded(Vec3::ZERO, Quat::IDENTITY, 0.0, |_, _, _| Some(0.0));
-        assert!(((c.eye - c.target).length() - CHASE_MIN_BOOM_M).abs() < 1e-4);
+        assert!(((c.eye - pivot).length() - CHASE_MIN_BOOM_M).abs() < 1e-4);
     }
 
     #[test]

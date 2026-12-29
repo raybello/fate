@@ -1,0 +1,124 @@
+// Per-weapon vector reticles (FATE-143). Drawn by egui as crisp vector
+// primitives at any resolution, using Fate's angular alien-tech proportions.
+// Derived exotic reticles name a `base` and override colour, scale, spin or
+// add extra primitives. Run `cargo run -p fate-tools -- docs-gen` after edits.
+(
+    version: 1,
+    reticles: {
+        "mg_rapid": (
+            name: "MG Rapid",
+            description: "Fast-cycling spread ring with compact 3-point ticks.",
+            spread_ring_scale: 1.25,
+            primitives: [
+                Circle(radius: 11.0, width: 1.2, filled: false, dynamic: true),
+                Line(from: (-14.0, 0.0), to: (-7.0, 0.0), width: 1.6, dynamic: true),
+                Line(from: (7.0, 0.0), to: (14.0, 0.0), width: 1.6, dynamic: true),
+                Line(from: (0.0, 7.0), to: (0.0, 14.0), width: 1.6, dynamic: true),
+                Dot(at: (0.0, 0.0), radius: 1.6),
+            ],
+        ),
+        "mg_balanced": (
+            name: "MG Balanced",
+            description: "Four-point chamfered frame with balanced spread arcs.",
+            spread_ring_scale: 1.0,
+            primitives: [
+                Arc(radius: 10.0, start_deg: -35.0, end_deg: 35.0, width: 1.5, dynamic: true),
+                Arc(radius: 10.0, start_deg: 145.0, end_deg: 215.0, width: 1.5, dynamic: true),
+                Line(from: (-15.0, 0.0), to: (-9.0, 0.0), width: 1.6, dynamic: true),
+                Line(from: (9.0, 0.0), to: (15.0, 0.0), width: 1.6, dynamic: true),
+                Line(from: (0.0, -13.0), to: (0.0, -8.0), width: 1.4, dynamic: true),
+                Line(from: (0.0, 8.0), to: (0.0, 13.0), width: 1.4, dynamic: true),
+                Dot(at: (0.0, 0.0), radius: 1.6),
+            ],
+        ),
+        "mg_heavy": (
+            name: "MG Heavy",
+            description: "Tight precision ring with heavy horizontal stabiliser bars.",
+            spread_ring_scale: 0.85,
+            primitives: [
+                Circle(radius: 8.5, width: 1.4, filled: false, dynamic: true),
+                Line(from: (-18.0, 0.0), to: (-9.0, 0.0), width: 2.0, dynamic: true),
+                Line(from: (9.0, 0.0), to: (18.0, 0.0), width: 2.0, dynamic: true),
+                Line(from: (0.0, 8.0), to: (0.0, 13.0), width: 1.6, dynamic: true),
+                Dot(at: (0.0, 0.0), radius: 1.8),
+            ],
+        ),
+        "automatic": (
+            name: "Automatic",
+            description: "Compact chamfered diamond brackets for rapid automatic fire.",
+            spread_ring_scale: 1.1,
+            primitives: [
+                Chevron(at: (0.0, -9.0), size: 5.0, angle_deg: 0.0, width: 1.5, dynamic: true),
+                Chevron(at: (0.0, 9.0), size: 5.0, angle_deg: 180.0, width: 1.5, dynamic: true),
+                Line(from: (-12.0, 0.0), to: (-6.0, 0.0), width: 1.5, dynamic: true),
+                Line(from: (6.0, 0.0), to: (12.0, 0.0), width: 1.5, dynamic: true),
+                Dot(at: (0.0, 0.0), radius: 1.5),
+            ],
+        ),
+        "lmg": (
+            name: "LMG",
+            description: "Wide suppression brackets with upper and lower stability arcs.",
+            spread_ring_scale: 1.35,
+            primitives: [
+                Arc(radius: 14.0, start_deg: -55.0, end_deg: 55.0, width: 1.6, dynamic: true),
+                Arc(radius: 14.0, start_deg: 125.0, end_deg: 235.0, width: 1.6, dynamic: true),
+                Line(from: (-22.0, 0.0), to: (-13.0, 0.0), width: 1.8, dynamic: true),
+                Line(from: (13.0, 0.0), to: (22.0, 0.0), width: 1.8, dynamic: true),
+                Line(from: (-22.0, -4.0), to: (-22.0, 4.0), width: 1.5, dynamic: true),
+                Line(from: (22.0, -4.0), to: (22.0, 4.0), width: 1.5, dynamic: true),
+                Dot(at: (0.0, 0.0), radius: 1.6),
+            ],
+        ),
+        "rocket": (
+            name: "Rocket",
+            description: "Outer launch ring with ballistic drop ladder for arc and shortfall.",
+            spread_ring_scale: 1.0,
+            primitives: [
+                Circle(radius: 13.0, width: 1.6, filled: false, dynamic: false),
+                Line(from: (-19.0, 0.0), to: (-13.0, 0.0), width: 1.6, dynamic: false),
+                Line(from: (13.0, 0.0), to: (19.0, 0.0), width: 1.6, dynamic: false),
+                Line(from: (0.0, -18.0), to: (0.0, -13.0), width: 1.6, dynamic: false),
+                Dot(at: (0.0, 0.0), radius: 1.8),
+                TickLadder(start_y: 10.0, step_y: 8.0, widths: [12.0, 9.0, 6.0, 4.0], width: 1.4),
+            ],
+        ),
+        "cannon": (
+            name: "Cannon",
+            description: "Wide chamfered artillery brackets with horizontal range ticks.",
+            spread_ring_scale: 0.9,
+            primitives: [
+                Line(from: (-24.0, -8.0), to: (-18.0, -12.0), width: 1.8, dynamic: true),
+                Line(from: (-24.0, -8.0), to: (-24.0, 8.0), width: 1.8, dynamic: true),
+                Line(from: (-24.0, 8.0), to: (-18.0, 12.0), width: 1.8, dynamic: true),
+                Line(from: (24.0, -8.0), to: (18.0, -12.0), width: 1.8, dynamic: true),
+                Line(from: (24.0, -8.0), to: (24.0, 8.0), width: 1.8, dynamic: true),
+                Line(from: (24.0, 8.0), to: (18.0, 12.0), width: 1.8, dynamic: true),
+                Chevron(at: (0.0, 0.0), size: 6.0, angle_deg: 0.0, width: 1.6, dynamic: false),
+                TickLadder(start_y: 12.0, step_y: 9.0, widths: [16.0, 11.0, 7.0], width: 1.4),
+            ],
+        ),
+        "possess": (
+            name: "Possess",
+            description: "Resonance possession reticle (keeps the possess icon).",
+            spread_ring_scale: 1.0,
+            icon: Some("hud.possess_target"),
+            primitives: [
+                Circle(radius: 12.0, width: 1.5, filled: false, dynamic: false),
+                Dot(at: (0.0, 0.0), radius: 1.5),
+            ],
+        ),
+        "exotic_resonance_lance": (
+            name: "Resonance Lance (Exotic)",
+            description: "Example derived exotic reticle: mg_heavy base with violet resonance accent and spinning inner ring.",
+            base: Some("mg_heavy"),
+            color_accent: Some("#9b6bff"),
+            spin_deg_s: 36.0,
+            scale: 1.08,
+            primitives: [
+                Arc(radius: 14.5, start_deg: 20.0, end_deg: 70.0, width: 1.4, dynamic: false),
+                Arc(radius: 14.5, start_deg: 200.0, end_deg: 250.0, width: 1.4, dynamic: false),
+                Chevron(at: (0.0, -14.5), size: 4.5, angle_deg: 0.0, width: 1.4, dynamic: false),
+            ],
+        ),
+    },
+)

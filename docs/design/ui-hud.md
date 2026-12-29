@@ -220,4 +220,26 @@ Play mode on the web (`?scene=smoke.pickup_art&play=1`): live values, the real i
 
 ## Cost
 
+## HUD conventions (FATE-143)
+
+Vehicle combat HUD elements follow established genre conventions for immediate readability while
+keeping Fate's own original angular, chamfered alien-tech shapes, palette, Inter typography, and
+proportions:
+
+- **Camera and reticle framing (`data/aim.ron`)**: the chase camera sits low behind the vehicle so
+  the vehicle fills the lower-centre third and the screen-centre reticle sits clearly above the
+  cab roofline on the horizon ahead.
+- **Per-weapon vector reticles (`data/reticles.ron`)**: crisp egui vector primitives per weapon
+  class (plus derived exotic reticles via `base` inheritance), reacting to spread bloom, heat,
+  reload progress, overheat lock, mount limits, slewing barrel offset, and enemy lock (danger red
+  with a thin chamfered lock bracket).
+- **World-space enemy nameplates**: compact, constant screen size above locked or recently
+  damaged non-boss enemies — chamfered tier/elite badge on the left, name beside it, thin
+  danger-red health bar underneath (lost health dimmed), lingering 1.5 s and playing an
+  empty-and-fade animation on kill. Bosses stay on the top-centre boss bar.
+- **Floating damage numbers**: anchored to the hit point, drifting up and fanning out
+  horizontally so rapid fire never stacks into a pile; white for normal hits and larger heat
+  colour for crits, fading in under a second.
+- **Player vehicle bar**: stays low on screen out of the way of the reticle and nameplates.
+
 0.17 ms median and 0.47 ms p95 of CPU per frame for input, HUD, menus and tessellation (native, 1600 × 900, full demo HUD). The budget is 1 ms.
