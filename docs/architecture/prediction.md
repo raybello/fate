@@ -146,6 +146,7 @@ sequenceDiagram
 | Step | Where |
 | --- | --- |
 | The scene's ids match the server's: `NetIds` are given in spawn order on both | `NetPlay::on_event(JoinAccepted)` |
+| Snapshots before `JoinAccepted` only set up the session: until then the own vehicle cannot be told from the others | `NetPlay::on_datagram` |
 | Before `playing_from` every input is the server's hold input, so the prediction holds too | `NetPlay::inputs` |
 | A ring of 128 rewind states, one per tick; a correction loads one, moves the vehicle to the server's chassis and re-runs | `NetPlay::reconcile` |
 | Remote vehicles are posed each tick from `RemoteVehicles` (FATE-58), every part body moved with the chassis | `NetPlay::pose_remotes` |
@@ -155,12 +156,18 @@ sequenceDiagram
 
 `crates/server-activity/tests/netplay.rs`: one `ActivityServer` on `NetLink`, two headless clients,
 WebTransport on 127.0.0.1, `activity.net_duel`. Slot 0 backs away firing over the yard, and slot
-1 drives a weave, for 600 ticks of play.
+1 drives a weave, for 600 ticks of play. The test runs in simulated time: each turn of its loop is
+one server tick and one client frame, and the server's `TimeSync` reads the same clock
+(`NetLink::clock`), so a busy machine slows the test down without stretching the round trip
+(in wall time a stalled CI runner measured 590 ms and more, and the test failed).
 
 | Slot | Own chassis vs the server's, same tick | Corrections | Snapshots | RTT |
 | --- | --- | --- | --- | --- |
-| 0 | 0.0000 m, 0.000° | 0 | 301 | 20 ms |
+| 0 | 0.0000 m, 0.000° | 0 | 301 | 17 ms |
 | 1 | 0.0000 m, 0.000° | 0 | 301 | 17 ms |
+
+With a 600 ms freeze of the test every 100 ticks the RTT stays 20 to 29 ms and the results are
+the same.
 
 Two desktop clients and a browser in one `activity.net_trio` match on an M1 Pro, all over
 WebTransport, each with the debug overlay. Server ticks 1500 to 2100, aligned on the overlays'
