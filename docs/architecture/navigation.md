@@ -46,7 +46,7 @@ flowchart LR
 | --- | --- | --- |
 | **Floors** (`nav::field`) | A cell's column is the mean of its four corner columns. Solid to air is a floor, at the interpolated zero | Recast rasterises triangles into spans. The SDF already is a voxelisation, so heights are exact and no mesh is needed |
 | **Filters** | A floor is walkable if its slope and headroom allow it; two cells connect if the step is at most `max_climb_m` and there is room to pass | The same rules, without the ledge filter, which corrects for span rounding |
-| **Erosion** | Clears floors closer to a wall or drop than the agent radius, by a two-pass chamfer distance | `rcErodeWalkableArea` |
+| **Erosion** | Clears floors closer to a wall or drop than the agent radius, by a two-pass chamfer distance | `rcErodeWalkableArea`, which starts only from straight neighbours and so passes corners closer |
 | **Regions** (`nav::regions`) | Row by row, a run of cells joins the region above only if each touches nothing else | `rcBuildRegionsMonotone`. No holes and no overlaps, so contours need no hole merging. Small regions are dropped, never merged |
 | **Contours** (`nav::contour`) | Walks each region's outline and keeps the corners where the region across changes, then the wall corners that stray over `edge_error_m` | `rcBuildContours`. Corner heights are the mean of the floors that meet there, not the highest |
 | **Polygons** (`nav::poly`) | Cuts ears shortest first, merges across the longest shared edge while the result is convex with at most 6 vertices, then links shared edges | `rcBuildPolyMesh`. Extra vertices on tile sides stay |
@@ -63,7 +63,7 @@ $$ \frac{\partial_y d}{\lVert \nabla d \rVert} \ge n_{\min}, \qquad n_{\min} = 0
 
 ### Erosion
 
-Distances count 2 per straight step and 3 per diagonal, starting at 0 in every cell that touches a wall or a drop. Floors under \(\lceil 2r / c \rceil\) are cleared, for radius \(r\) and cell \(c\). With \(r = 0.6\) m and \(c = 0.5\) m that is \(\lceil 2.4 \rceil = 3\): two rings of cells go, so polygons stay 1.0 m from the wall. The rounding is always away from it.
+Distances count 2 per straight step and 3 per diagonal, starting at 0 in every cell that touches a wall or a drop, corners included. Floors under \(\lceil 2r / c \rceil\) are cleared, for radius \(r\) and cell \(c\). With \(r = 0.6\) m and \(c = 0.5\) m that is \(\lceil 2.4 \rceil = 3\): two rings of cells go, so the mesh starts 1.0 m from the wall. Simplifying a wall may move it by up to `edge_error_m` = 0.4 m, which leaves the agent's 0.6 m clear everywhere along an edge.
 
 ## Settings
 
@@ -76,7 +76,7 @@ Distances count 2 per straight step and 3 per diagonal, starting at 0 in every c
 | `max_climb_m` | 0.5 | Step between neighbouring cells |
 | `min_normal_y` | 0.766 | cos 40°, as the flow-field grid |
 | `min_area_m2` | 4 | Smaller closed patches are dropped |
-| `edge_error_m` | 0.65 | How far a simplified wall may stray |
+| `edge_error_m` | 0.4 | How far a simplified wall may stray |
 | `detail_step_m`, `detail_error_m` | 1.0, 0.15 | Detail sampling |
 
 ![Polygons around a crater](../assets/img/world/fate-126-navmesh-crater.jpg)
@@ -98,8 +98,8 @@ The build up to the polygons is integer maths, apart from the slope and wall-err
  "description": "Time to build one navmesh tile, measured and budget",
  "width": "container", "height": 180,
  "data": {"values": [
-  {"run": "native, median", "ms": 0.47, "kind": "measured"}, {"run": "native, median", "ms": 1.5, "kind": "CI budget"},
-  {"run": "native, slowest", "ms": 0.69, "kind": "measured"}, {"run": "native, slowest", "ms": 3.0, "kind": "CI budget"},
+  {"run": "native, median", "ms": 0.48, "kind": "measured"}, {"run": "native, median", "ms": 1.5, "kind": "CI budget"},
+  {"run": "native, slowest", "ms": 0.72, "kind": "measured"}, {"run": "native, slowest", "ms": 3.0, "kind": "CI budget"},
   {"run": "wasm, median", "ms": 0.58, "kind": "measured"}, {"run": "wasm, median", "ms": 2.0, "kind": "CI budget"},
   {"run": "wasm, slowest", "ms": 0.97, "kind": "measured"}, {"run": "wasm, slowest", "ms": 4.0, "kind": "CI budget"}]},
  "mark": {"type": "bar", "tooltip": true},

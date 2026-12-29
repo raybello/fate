@@ -79,8 +79,8 @@ mesh_lod0_wasm_ms = 2.5
 # Building one navmesh tile, a chunk column, on one core (FATE-126), from
 # `cargo bench -p fate-world --bench nav`, natively and as wasm32-wasip1
 # under Node: the median and the slowest of 89 tiles (cratered hills and
-# caves). Checked by `fate-tools budget-check`. On an M-series Mac: 0.47 and
-# 0.69 ms native, 0.58 and 0.97 ms wasm; CI's x86 runners are slower.
+# caves). Checked by `fate-tools budget-check`. On an M-series Mac: 0.48 and
+# 0.72 ms native, 0.58 and 0.97 ms wasm; CI's x86 runners are slower.
 nav_build_ms = 1.5
 nav_build_max_ms = 3.0
 nav_build_wasm_ms = 2.0

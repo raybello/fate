@@ -93,24 +93,34 @@ fn slopes_over_40_degrees_are_walls() {
 }
 
 #[test]
-fn a_block_is_walked_around_with_room_for_the_agent() {
-    // A 4 m block, 3 m high, in the middle.
-    let t = synthetic(|x, y, z| {
-        let b = (x - 8.0).abs().max((z - 8.0).abs()) - 2.0;
-        y.min(b.max(y - 3.0))
-    });
+fn blocks_are_walked_around_with_room_for_the_agent() {
     let r = nav::config().agent_radius_m;
-    for p in &t.polys {
-        for &i in p.verts() {
-            let v = t.vert(i);
-            if v.y < 17.0 {
-                let d = (v.x - 8.0).abs().max((v.z - 8.0).abs()) - 2.0;
-                assert!(d >= r - 0.05, "{v:?} is {d} m from the block");
+    // 3 m high blocks of several sizes, inside the tile and on its sides.
+    for half in [0.5, 1.0, 1.4, 2.0, 3.1] {
+        for (cx, cz) in [(8.0, 8.0), (7.8, 8.3), (0.0, 8.0), (16.0, 5.2), (6.0, 0.0)] {
+            let t = synthetic(|x, y, z| {
+                let b = (x - cx).abs().max((z - cz).abs()) - half;
+                y.min(b.max(y - 3.0))
+            });
+            assert!(t.area_m2() > 150.0, "{}", t.area_m2());
+            for p in &t.polys {
+                let v = p.verts();
+                for k in 0..v.len() {
+                    let (a, b) = (t.vert(v[k]), t.vert(v[(k + 1) % v.len()]));
+                    // All along the edge: simplifying must not cut corners.
+                    for s in 0..=16 {
+                        let q = a.lerp(b, s as f32 / 16.0);
+                        let (x, z) = ((q.x - cx).abs() - half, (q.z - cz).abs() - half);
+                        let d = Vec3::new(x.max(0.0), 0.0, z.max(0.0)).length();
+                        assert!(
+                            q.y > 17.0 || d >= r - 0.01,
+                            "half {half} at ({cx}, {cz}): {q:?} is {d} m away"
+                        );
+                    }
+                }
             }
         }
     }
-    let a = t.area_m2();
-    assert!((190.0..240.0).contains(&a), "{a}");
 }
 
 #[test]

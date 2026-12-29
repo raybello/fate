@@ -263,9 +263,20 @@ impl Field {
         for z in 0..self.w {
             for x in 0..self.w {
                 for i in self.cell(x, z) {
+                    // All eight neighbours count: seeding from the four
+                    // straight ones leaves corners a ring too close.
                     let open = self.spans[i].walk
-                        && (0..4)
-                            .all(|d| self.next(x, z, i, d).is_some_and(|n| self.spans[n].walk));
+                        && (0..4).all(|d| {
+                            let Some(n) = self.next(x, z, i, d) else {
+                                return false;
+                            };
+                            let (dx, dz) = DIRS[d];
+                            let (nx, nz) = ((x as i32 + dx) as usize, (z as i32 + dz) as usize);
+                            self.spans[n].walk
+                                && self
+                                    .next(nx, nz, n, (d + 1) & 3)
+                                    .is_some_and(|m| self.spans[m].walk)
+                        });
                     if !open {
                         dist[i] = 0;
                     }

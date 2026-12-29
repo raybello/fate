@@ -136,19 +136,29 @@ fn worldgen_chunk_hashes_are_golden() {
 }
 
 /// Golden hash of navmesh tiles (FATE-126): the four tiles in the middle of
-/// [`region`], which its dig and pile touch. Changes with the navmesh build
+/// [`region`], with three steep shafts dug so that there are walls to trace. Changes with the navmesh build
 /// or `data/nav.ron`.
-const NAV_HASH: u64 = 0xd667_705d_9769_5b65;
+const NAV_HASH: u64 = 0xed91_b81e_0327_a5ea;
 
 #[test]
 fn navmesh_tiles_are_golden() {
     use fate_world::nav::{self, TileCoord, TileInput};
-    let w = region();
+    let mut w = region();
+    for (x, z) in [(7.3, -5.1), (-6.2, 3.7), (1.4, 9.6)] {
+        for y in -3..3 {
+            let p = WorldPos::new(I64Vec3::ZERO, Vec3::new(x, y as f32 * 1.5, z));
+            w.apply(&Edit::sphere(p, 2.3, EditOp::Remove, Material::Air));
+        }
+    }
     let mut h = fate_core::hash::StateHasher::new();
+    let mut polys = 0;
     for (x, z) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] {
         let i = TileInput::gather(&w, TileCoord::new(x, z), nav::config()).expect("loaded");
-        h.u64(nav::build_tile(&i, nav::config()).hash());
+        let t = nav::build_tile(&i, nav::config());
+        polys += t.polys.len();
+        h.u64(t.hash());
     }
+    assert!(polys > 12, "{polys} polygons: too plain to test much");
     let got = h.finish();
     assert_eq!(got, NAV_HASH, "got {got:#018x}");
 }
