@@ -167,6 +167,9 @@ pub enum GarageEvent {
     Turn(f32, f32),
     /// Zoom: positive is closer.
     Zoom(f32),
+    /// Open the workbench (FATE-136): craft, tune and repair, from the
+    /// inventory tab where parts can be worked on.
+    Workbench,
     /// Leave the screen.
     Close,
 }
@@ -404,6 +407,10 @@ impl GarageScreen {
             self.detail = true;
             return;
         }
+        if p(Action::AbilitySurge) && view.can_equip {
+            out.push(GarageEvent::Workbench);
+            return;
+        }
         if p(Action::MenuAccept) && n == 0 {
             return;
         }
@@ -502,6 +509,9 @@ impl GarageScreen {
             }
             (Tab::Vehicle, _, false) => {
                 "Enter / Ⓐ parts   E / Ⓧ inspect   drag or right stick turn   wheel or triggers zoom   Shift / RB inventory   Esc / Ⓑ close".into()
+            }
+            (Tab::Inventory, _, _) if view.can_equip => {
+                "F / Ⓨ filter slot   C / L3 filter rarity   E / Ⓧ inspect   R / ▶ workbench   Shift / RB vehicle   Esc / Ⓑ close".into()
             }
             (Tab::Inventory, _, _) => {
                 "F / Ⓨ filter slot   C / L3 filter rarity   E / Ⓧ inspect   Shift / RB vehicle   Esc / Ⓑ close".into()
@@ -1897,6 +1907,22 @@ mod tests {
         g.handle(&press(Action::MenuAccept), &v);
         assert_eq!(g.option, Some(0));
         assert!(g.handle(&press(Action::MenuAccept), &v).is_empty());
+    }
+
+    #[test]
+    fn the_inventory_opens_the_workbench_where_parts_can_be_worked_on() {
+        let mut v = demo_view();
+        let mut s = GarageScreen {
+            tab: Tab::Inventory,
+            ..Default::default()
+        };
+        v.can_equip = true;
+        assert_eq!(
+            s.handle(&press(Action::AbilitySurge), &v),
+            vec![GarageEvent::Workbench]
+        );
+        v.can_equip = false;
+        assert!(s.handle(&press(Action::AbilitySurge), &v).is_empty());
     }
 
     #[test]

@@ -769,7 +769,11 @@ impl GameUi {
                 });
             }
             if let (Some((w, _)), Some(view)) = (self.workbench.as_mut(), workbench_view.as_ref()) {
-                workbench_events = w.draw(ctx, &actions, view, &self.theme);
+                let icons = &self.icons;
+                let keys = fate_ui::workbench::Prompts::new(&self.settings, self.input.using_pad);
+                workbench_events = w.draw(ctx, &actions, view, &self.theme, &keys, &|id| {
+                    icons.get(id).copied()
+                });
             }
         });
         let workbench_click = !workbench_events.is_empty();
@@ -817,9 +821,12 @@ impl GameUi {
             }
         }
         // Turning and zooming the turntable are drags, not clicks.
-        let garage_click = garage_events
-            .iter()
-            .any(|e| matches!(e, GarageEvent::Equip { .. } | GarageEvent::Close));
+        let garage_click = garage_events.iter().any(|e| {
+            matches!(
+                e,
+                GarageEvent::Equip { .. } | GarageEvent::Close | GarageEvent::Workbench
+            )
+        });
         for e in garage_events {
             match e {
                 GarageEvent::Equip { slot, card } => {
@@ -831,6 +838,7 @@ impl GameUi {
                 GarageEvent::Turn(y, p) => demo.turn(y, p),
                 GarageEvent::Zoom(z) => demo.zoom(z),
                 GarageEvent::Close => self.garage = None,
+                GarageEvent::Workbench => self.open_workbench(),
             }
         }
         // The pause menu's Inventory and Garage rows open the full screen.

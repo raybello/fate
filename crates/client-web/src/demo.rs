@@ -1978,11 +1978,12 @@ impl Demo {
         &mut self,
         state: &mut workbench_view::WorkbenchState,
     ) -> fate_ui::workbench::WorkbenchView {
+        let v = self.vehicle_index();
         let store = self
             .meta
             .as_mut()
             .map(|m| m as &mut dyn fate_game::garage::store::MetaCall);
-        state.view(&mut self.app.world, store)
+        state.view(&mut self.app.world, v, store)
     }
 
     /// Carries out a workbench screen event through the store (FATE-136).
