@@ -47,6 +47,9 @@ pub struct NetLink {
     conns: BTreeMap<u64, Conn>,
     tick: u32,
     started: std::time::Instant,
+    /// A test clock, µs: when set, the server's time in `TimeSync` comes
+    /// from it rather than the wall, so a test can run in simulated time.
+    pub clock: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     out: Vec<Vec<u8>>,
     /// The activity's config id, for `JoinAccepted`.
     pub activity: String,
@@ -72,6 +75,7 @@ impl NetLink {
             conns: BTreeMap::new(),
             tick: 0,
             started: std::time::Instant::now(),
+            clock: None,
             out: Vec::new(),
             activity: String::new(),
             seed: 0,
@@ -212,7 +216,10 @@ impl Link for NetLink {
                         Ok(ServerIncoming::Ping(p)) => {
                             let ts = TimeSync {
                                 server_tick: self.tick,
-                                server_time_us: self.started.elapsed().as_micros() as u64,
+                                server_time_us: self.clock.as_ref().map_or_else(
+                                    || self.started.elapsed().as_micros() as u64,
+                                    |c| c.load(std::sync::atomic::Ordering::Relaxed),
+                                ),
                                 echo_client_time_us: p.client_time_us,
                             };
                             let b = c.net.write_time_sync(&ts, &self.cfg);

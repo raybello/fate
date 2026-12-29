@@ -208,6 +208,8 @@ impl NetPlay {
                 self.slot = Some(usize::from(*player_id));
                 self.own = Some(*own_net_id);
                 self.overlay.slot = Some(*player_id);
+                // Never drawn as somebody else's.
+                self.remote.forget(*own_net_id);
                 NetIds::update(&mut app.world);
                 if let Some(ids) = app.world.get_resource::<NetIds>() {
                     self.ids = ids.iter().map(|(id, e, _)| (NetId(id.0), e)).collect();
@@ -228,6 +230,9 @@ impl NetPlay {
     /// A datagram from the server, arrived at local `now_us`.
     pub fn on_datagram(&mut self, app: &mut App, bytes: &[u8], now_us: u64) {
         match self.conn.receive(bytes, &self.cfg) {
+            // Before JoinAccepted there is no telling the own vehicle from the
+            // others: the snapshot only sets up the session (acks, baseline).
+            Ok(ClientIncoming::Snapshot { .. }) if self.own.is_none() => {}
             Ok(ClientIncoming::Snapshot { tick, complete }) => {
                 self.remote
                     .on_records(tick, self.conn.fresh(), self.own, &self.cfg);
@@ -552,5 +557,58 @@ impl NetPlay {
                 rot: (before.rot * after.rot.inverse()).normalize(),
             }
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::{EntityKind, EntityState, NetEntity};
+    use crate::session::{Observer, ServerConn};
+
+    /// A snapshot that arrives before JoinAccepted does not make the own
+    /// vehicle a remote one.
+    #[test]
+    fn a_snapshot_before_the_join_draws_no_own_vehicle() {
+        let cfg = NetConfig::builtin();
+        let mut host = fate_game::sim_host::SimHost::new("test.lagcomp.strafe", 1).expect("scene");
+        let mut np = NetPlay::new(2, InputFrame::default());
+        let mut server = ServerConn::new(&cfg);
+        let world: Vec<NetEntity> = (0..2)
+            .map(|i| {
+                let s = EntityState {
+                    id: NetId(i),
+                    kind: EntityKind::Vehicle,
+                    ..Default::default()
+                };
+                NetEntity::quantise(&s, &cfg)
+            })
+            .collect();
+        let mut send = |np: &mut NetPlay, host: &mut fate_game::sim_host::SimHost, tick: u32| {
+            let mut out = Vec::new();
+            server.write_snapshot(tick, &world, &Observer::default(), &cfg, &mut out);
+            for d in &out {
+                np.on_datagram(&mut host.app, d, u64::from(tick) * 16_667);
+            }
+        };
+        send(&mut np, &mut host, 2);
+        assert_eq!(np.remote.len(), 0, "nothing before the join");
+        np.on_event(
+            &mut host.app,
+            &Event::JoinAccepted {
+                player_id: 0,
+                own_net_id: NetId(0),
+                tick: 2,
+                world_seed: 1,
+                activity_cfg: String::new(),
+            },
+        );
+        send(&mut np, &mut host, 4);
+        assert_eq!(np.remote.len(), 1);
+        assert!(
+            np.remote.get(NetId(0)).is_none(),
+            "the own vehicle is no remote"
+        );
+        assert!(np.remote.get(NetId(1)).is_some());
     }
 }
