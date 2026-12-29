@@ -232,7 +232,10 @@ The component that keeps a live vehicle's last definition is
 home)` starts it with the player in vehicle `home`. `make_possessable_vehicle`,
 `spawn_forklift` and `spawn_machine_stub` (the pump and the turret) add
 targets. A possessable with `effects: false` (the crane) is entered without
-the possession effects. Three systems run in the fixed step:
+the possession effects. `Possession::slot` is the player whose input counts
+(FATE-157): it comes from the home vehicle's `DriverInput`, and each vehicle
+the alien takes gets the same slot. There is still one possessing player per
+world. Three systems run in the fixed step:
 
 - `possess`, before the driver input is read: targeting, hold-to-jump, the
   machine timer and the hand-over of `DriverInput`;

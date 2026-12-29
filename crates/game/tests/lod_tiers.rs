@@ -379,6 +379,7 @@ fn a_possessed_machine_is_the_reference_and_home_stays_near() {
         })
         .id();
     app.world.insert_resource(fate_game::possess::Possession {
+        slot: 0,
         home,
         host: machine,
         target: None,
