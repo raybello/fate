@@ -85,6 +85,21 @@ view never shows a wall's inside, and lets back out smoothly.
 
 ![Collision off (inside the canopy, a pillar across the view) and on](../assets/img/fate-37-playtest/camera.jpg)
 
+**Possessed machines (FATE-53 playtest QA, finding 2).** Machines built like
+world geometry (the excavator's five parts, the forklift's forks, the pump
+stations) are in the `TERRAIN` group too, so the sweep from a possessed
+machine hit the machine itself and pulled the boom to $b_{\min}$, inside it.
+The sweep now steps past the host's own bodies (a vehicle's parts, or the
+machine's `Possessable` body and the excavator's part bodies) in 0.25 m
+steps, at most 48, and counts only the first other hit. Machines and big
+vehicles also take their own distance and height from
+[`data/chase_camera.ron`](https://github.com/raybello/fate/blob/main/data/chase_camera.ron),
+looked up by possessable id (as a mission sets it), then by vehicle id. The
+excavator is 12 m back and 5 m up; a host that is not listed keeps the
+scene's camera, which comes back when the alien returns.
+
+![Mission 2 at 25 s: before (inside the excavator), after at 25 s and 40 s](../assets/img/fate-53/qa/excavator-camera-fixed.jpg)
+
 **Weapon mounts and hidden parts (13).** The cube in the pickup's bed was
 the empty heavy weapon mount's placeholder box (not the core chip), painted
 from the demo palette and, after a garage swap respawned the vehicle, in

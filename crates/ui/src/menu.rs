@@ -1073,6 +1073,21 @@ mod tests {
     }
 
     #[test]
+    fn a_new_profile_reads_new_game_and_still_plays() {
+        // QA finding 1 (FATE-53): with no save the first row is New game.
+        let data = MenuData {
+            can_continue: false,
+            ..MenuData::default()
+        };
+        let mut m = MenuState::title();
+        let (_, rows) = m.rows(&Settings::default(), &data);
+        assert_eq!(rows[0].label, "New game");
+        let mut out = Vec::new();
+        m.activate(rows[0].kind.clone(), &mut Settings::default(), &mut out);
+        assert_eq!(out, vec![UiEvent::Play]);
+    }
+
+    #[test]
     fn presets_sliders_and_rebinds_emit_settings() {
         let mut m = MenuState::closed();
         let mut s = Settings::default();

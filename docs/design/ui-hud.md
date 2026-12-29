@@ -57,7 +57,10 @@ The representative values (`--hud demo`) at noon in the Dead Town, native at 160
 ### Weapon block (FATE-49)
 
 The bottom-left block shows only the mounts the vehicle has, labelled as in
-its file (`HOOD L`, `BED H`). The active weapon (Weapon next cycles it) takes
+its file (`HOOD L`, `BED H`). While the alien is in a machine (the
+excavator, a pump, the forklift) the block is the machine's, and machines
+have no mounts, so it hides; the home vehicle's mounts come back on the
+jump home (FATE-53 playtest QA, finding 7). The active weapon (Weapon next cycles it) takes
 the large slot; the rest follow in mount order. A slot with a gun shows its
 live state from `fate_game::weapons::Armaments`:
 
@@ -158,7 +161,7 @@ Everything works with a mouse, a keyboard or a gamepad alone.
 
 | Screen | Conventions it uses |
 | --- | --- |
-| Title | The Fate wordmark (`logo_fate`, cyan fracture kept) over the generated backdrop of the ruined town (`title_bg`), its dark left third under the vertical list (Continue, Settings, Credits, Quit). Playtest builds add a row per mission from `data/playtest.ron` under Continue (Mission 1, Mission 2; FATE-53), and Continue stays the focused default |
+| Title | The Fate wordmark (`logo_fate`, cyan fracture kept) over the generated backdrop of the ruined town (`title_bg`), its dark left third under the vertical list (Continue, Settings, Credits, Quit). The first row reads New game when no save was loaded (a new profile). Playtest builds add a row per mission from `data/playtest.ron` under Continue (Mission 1, Mission 2; FATE-53), and Continue stays the focused default |
 | Pause | Dims the game; Resume first; quick routes to the [inventory and garage screen](ui-inventory.md) |
 | Settings | Tabs as the first rows (Graphics, Audio, Controls); sliders adjust with ← →; rebinding asks "press a key"; Esc cancels |
 | Workbench | Recipe rows with have/need counts; missing inputs flagged |
@@ -197,7 +200,7 @@ From `data/ui_theme.ron` (generated):
 | Titles | 22 pt |
 | Big numbers | 44 pt |
 
-**Panels.** `#0A0F16` at 78 %, a 1 pt cyan rule at 40 %, 6 pt chamfers, and the grain at 7 %. Free-floating text has a soft shadow so it reads over bright sky.
+**Panels.** `#0A0F16` at 78 %, a 1 pt cyan rule at 40 %, 6 pt chamfers, and the grain at 7 %. Free-floating text has a soft shadow so it reads over bright sky. The garage and roster side columns over the 3D view are `#0A0F16` at 90 % (`scene_panel_alpha`), and the roster's labels and headings there use `text_dim_scene`: the UI blends in linear light, so over a white sky that is 5.0:1, above WCAG's 4.5:1 (the old 72 % with `text_dim` measured 1.7:1; playtest QA finding 3). Disabled actions stay dim.
 
 **Rarity.** Common, Uncommon, Rare, Legendary and Exotic run from grey through green, blue and violet to amber, as players expect.
 
