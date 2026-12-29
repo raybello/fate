@@ -2,7 +2,7 @@
 //! frame schedule.
 
 use bevy_ecs::prelude::*;
-use bevy_ecs::schedule::ScheduleLabel;
+use bevy_ecs::schedule::{LogLevel, ScheduleBuildSettings, ScheduleLabel};
 
 use crate::time::{FixedStep, Tick};
 use crate::transform::{PrevTransform, Transform};
@@ -79,6 +79,17 @@ impl App {
         world.insert_resource(FrameTime::default());
 
         let mut fixed = Schedule::new(FixedMain);
+        // Install functions put a group of systems in `FixedUpdate` and each
+        // member in a stage that is already in it (`PreStep::Terrain`,
+        // `Weapons`, ...). Bevy logs every such redundant hierarchy edge as a
+        // warning at the first run, about 30 lines that hid real errors in
+        // the clients' terminals (FATE-53 playtest QA, finding 13). The
+        // nesting is harmless and the order is pinned by the ambiguity check
+        // (`crates/game/tests/schedule_order.rs`), so the edges are not logged.
+        fixed.set_build_settings(ScheduleBuildSettings {
+            hierarchy_detection: LogLevel::Ignore,
+            ..ScheduleBuildSettings::default()
+        });
         fixed.configure_sets((TickStart, FixedPreUpdate, FixedUpdate, FixedPostUpdate).chain());
         fixed.add_systems(copy_prev_transforms.in_set(TickStart));
 
@@ -136,6 +147,18 @@ mod tests {
 
     #[derive(Resource, Default)]
     struct Log(Vec<&'static str>);
+
+    /// FATE-53 playtest QA, finding 13: redundant set nesting is not logged,
+    /// and every other build setting keeps bevy's default.
+    #[test]
+    fn the_fixed_schedule_does_not_log_redundant_set_edges() {
+        let app = App::new();
+        let s = app.fixed.get_build_settings();
+        assert_eq!(s.hierarchy_detection, LogLevel::Ignore);
+        let d = ScheduleBuildSettings::default();
+        assert_eq!(s.ambiguity_detection, d.ambiguity_detection);
+        assert_eq!(s.auto_insert_apply_deferred, d.auto_insert_apply_deferred);
+    }
 
     fn integrate(mut q: Query<(&mut Transform, &Velocity)>) {
         for (mut t, v) in &mut q {
