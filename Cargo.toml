@@ -150,6 +150,27 @@ opt-level = "z"
 [profile.wasm-release.package.fate-meta-memory]
 opt-level = "z"
 
+# Parsers that run only while loading (FATE-159, wasm size headroom): shader
+# translation (naga, at pipeline creation), the glTF structure (gltf,
+# gltf-json) and the data formats (ron, serde_json). Size over speed for
+# them; none runs per frame. The image decoders and inflaters stay at
+# opt-level 3: "z" on them saved 2.7 KB gzip and made start-up slower.
+
+[profile.wasm-release.package.naga]
+opt-level = "z"
+
+[profile.wasm-release.package.gltf]
+opt-level = "z"
+
+[profile.wasm-release.package.gltf-json]
+opt-level = "z"
+
+[profile.wasm-release.package.ron]
+opt-level = "z"
+
+[profile.wasm-release.package.serde_json]
+opt-level = "z"
+
 # rapier3d 0.36.1, vendored with one patch (FATE-131 round 2b, ADR 0005
 # amendment): in scenes with multibody joints, each substep solve-group runs
 # its own substep count, as it already does without them, so an impact boost
