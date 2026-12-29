@@ -619,7 +619,7 @@ fate-client-native [--scene smoke.pickup1] [--seed 1] [--backend auto|gl]
 - **Size.** The canvas follows its CSS size times `devicePixelRatio`. The overlay shows `ISOLATED YES` when `crossOriginIsolated` is true.
 - **Frame cost.** `data-cpu-ms` and `data-gpu-ms` on the canvas give the smoothed cost of a frame, even when the browser throttles the window.
 - **Page and builds.**
-    - `crates/client-web/web/index.html` is the page. On a host that can't send COOP/COEP headers, it registers `coi-sw.js`, a service worker that adds them, and reloads once.
+    - `crates/client-web/web/index.html` is the page. It imports `coi.js` first. On a host that can't send COOP/COEP headers (GitHub Pages), that registers `coi-sw.js`, a service worker that adds them, waits until the worker is active and reloads once. On a host that sends them it does nothing. `?coi=0` skips the worker, to try the non-isolated path on the hosted build. Hosting: [ADR 0014](../adr/0014-web-hosting.md).
     - `scripts/web-build.sh` builds `dist/web`.
     - `scripts/web-play-package.sh` packs the hosted playtest build that Pages serves at `/play/`.
 

@@ -66,7 +66,8 @@
     detail: [
         (name: "full", within_m: 150.0, velocity: true, wheels: true, engine: true, parts: true),
         (name: "chassis", within_m: 600.0, velocity: true, wheels: false, engine: false, parts: false),
-        (name: "pose", within_m: 1000000.0, velocity: false, wheels: false, engine: false, parts: false),
+        // Tier 3: position only, on every third snapshot (10 Hz; FATE-58).
+        (name: "pose", within_m: 1000000.0, velocity: false, wheels: false, engine: false, parts: false, every_snapshots: 3),
     ],
 
     // Priority accumulator (07b §1): every tick an entity adds

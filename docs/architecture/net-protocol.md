@@ -105,6 +105,17 @@ Its nearest chunk origin is chunk 1, so the near lane sends
 $14\,802 - 16\,000 = -1\,198$. The far lane sends
 $\operatorname{round}(-1\,198 / 4) = -300$, which decodes to 14.800 m.
 
+!!! warning "Differences from Plane (07b §1)"
+    - **Rotation: smallest three with 12-bit components, 38 bits, not 10-bit
+      (32 bits).** With 10 bits the worst-case error is 0.24°, which fails
+      07b's own criterion of 0.1° or less. 12 bits give 0.06° (accepted by
+      Tiny, 2026-12-29).
+    - **Far positions are 14 bits per axis at 4 mm**, the same ±32 m reach as
+      the 16-bit 1 mm lane, rather than 16 bits at 4 mm.
+    - **`InputFrame` goes out losslessly**, not as 07b's compact frame with
+      12-bit aim angles. The server must simulate exactly what the client
+      predicted. It still averages 6.9 bytes a frame.
+
 Rotation sends the three smallest quaternion components. The largest is
 made positive and rebuilt as $\sqrt{1 - a^2 - b^2 - c^2}$. Each component
 lies in $\pm 1/\sqrt{2}$, so 12 bits give a step of $1.73 \times 10^{-4}$

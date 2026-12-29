@@ -77,3 +77,19 @@ The engine sits behind `PredictedSim`: `save`, `load`, `apply_server`,
 - Determinism: client and server run the same crates with Rapier's
   `enhanced-determinism`. The 600-tick client-versus-server test in part 2
   expects bit-identical own-vehicle states.
+
+## Amendment (part 2, 2026-12-29)
+
+The prediction world is the client's own `SimHost`, not a second world
+beside it. The client does not simulate the vehicles it draws from
+snapshots; they are kinematic stand-ins. So its world already holds only
+its own vehicle, the terrain and those stand-ins, and rewinding it rewinds
+only what it predicts. A whole-world rewind uses the existing
+`PhysicsWorld::snapshot` and `restore`, plus each vehicle's state outside
+physics (`fate_game::rewind`).
+
+Measured on an M-series Mac with `test.longdrive`:
+- a rewind state is 36.6 KB and takes 0.026 ms to save;
+- loading one and re-running 20 ticks takes 1.04 ms, against the 3 ms budget.
+
+The re-run is bit-identical to the first run (`crates/game/tests/rewind.rs`).

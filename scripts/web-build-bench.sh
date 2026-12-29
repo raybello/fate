@@ -66,5 +66,6 @@ for v in "${variants[@]}"; do
   printf '   %s (opt %s): %s KB raw, %s KB gzip\n' "$v" "$opt" "$(( $(wc -c <"$out/bench/$v/fate_client_web_bg.wasm") / 1024 ))" \
     "$(( $(gzip -9 -c "$out/bench/$v/fate_client_web_bg.wasm" | wc -c) / 1024 ))"
 done
-cp crates/client-web/web/threads.html crates/client-web/web/bench-worker.js "$out/"
+cp crates/client-web/web/threads.html crates/client-web/web/bench-worker.js \
+  crates/client-web/web/coi.js crates/client-web/web/coi-sw.js "$out/"
 echo "built $out/threads.html"

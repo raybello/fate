@@ -1901,6 +1901,7 @@ version = "0.1.0"
 dependencies = [
  "bincode",
  "fate-core",
+ "gif",
  "glam 0.33.12",
  "proptest",
  "rand_pcg",

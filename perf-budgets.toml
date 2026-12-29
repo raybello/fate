@@ -153,6 +153,16 @@ decode30_us = 50
 full30_datagrams = 3
 snapshot30_bytes = 1200
 input_frame_bytes = 7.5
+# Remote vehicles (07b §5, FATE-58), from `cargo run --release -p fate-net
+# --example interp_bench`: interpolating and wobbling 29 remote vehicles with
+# two loose parts each, per frame, median ms (FATE-58: 0.5 ms or less;
+# 0.006 ms on an M-series Mac).
+interp29_ms = 0.5
+# Prediction (07b §4, FATE-57), from `cargo run --release -p fate-game
+# --example resim_bench`: loading a rewind state and re-running 20 ticks of
+# test.longdrive, median ms (07b: 3 ms or less on a mid-range laptop;
+# 1.04 ms on an M-series Mac).
+resim20_ms = 3.0
 
 [ui]
 # The garage screen (FATE-98 acceptance), from `cargo run --release -p
