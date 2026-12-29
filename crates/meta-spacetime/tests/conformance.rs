@@ -17,6 +17,8 @@ struct Stdb {
     activity: ServerKey,
     world: ServerKey,
     nonce: u64,
+    /// The dev identity provider, served on a local port (FATE-99).
+    issuer: Arc<fate_auth::DevIssuer>,
 }
 
 fn server() -> Option<(String, String)> {
@@ -58,17 +60,30 @@ fn harness(url: &str, db: &str) -> Stdb {
             .expect("register the world server");
     });
     let rules = MetaRules::load(&MetaRules::repo_data_dir()).expect("data/meta.ron loads");
+    // A dev provider on a free port, which the local SpacetimeDB fetches the
+    // keys from, allowed by the publisher (FATE-99).
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    let issuer = Arc::new(fate_auth::DevIssuer::ephemeral(&url).expect("dev issuer"));
+    let serving = issuer.clone();
+    std::thread::spawn(move || fate_auth::serve(listener, serving));
+    pollster::block_on(store.allow_issuer(&url, true)).expect("allow the dev issuer");
     Stdb {
         store,
         rules,
         activity,
         world,
         nonce,
+        issuer,
     }
 }
 
 #[async_trait]
 impl Harness for Stdb {
+    fn oidc(&self, subject: &str) -> Option<Credential> {
+        let t = self.issuer.mint(subject, None, 600).expect("mint");
+        Some(Credential::Token(t))
+    }
     fn store(&self) -> Arc<dyn MetaStore> {
         self.store.clone()
     }

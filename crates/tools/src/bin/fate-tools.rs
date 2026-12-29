@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan) --url <server> --db <database> --token <token>";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | allow-issuer --issuer <url> [--refuse]) --url <server> --db <database> --token <token>";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -797,6 +797,7 @@ fn admin(args: Vec<String>) -> Result<ExitCode> {
     let (mut url, mut db, mut token) =
         (None, None, std::env::var("FATE_SPACETIME_OWNER_TOKEN").ok());
     let (mut account, mut since, mut request) = (None, 0u64, None);
+    let (mut issuer, mut refuse) = (None::<String>, false);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--url" => url = it.next(),
@@ -806,6 +807,8 @@ fn admin(args: Vec<String>) -> Result<ExitCode> {
                 account = Some(it.next().context("--account needs an id")?.parse::<u64>()?)
             }
             "--since" => since = it.next().context("--since needs ms")?.parse()?,
+            "--issuer" => issuer = it.next(),
+            "--refuse" => refuse = true,
             "--request-id" => {
                 request = Some(
                     it.next()
@@ -840,6 +843,11 @@ fn admin(args: Vec<String>) -> Result<ExitCode> {
         }
     };
     match cmd.as_str() {
+        "allow-issuer" => {
+            let issuer = issuer.context("--issuer is required")?;
+            pollster::block_on(store.allow_issuer(&issuer, !refuse)).map_err(anyhow::Error::msg)?;
+            println!("{} {issuer}", if refuse { "refused" } else { "allowed" });
+        }
         "audit" => {
             let rows =
                 pollster::block_on(store.audit(account, since)).map_err(anyhow::Error::msg)?;

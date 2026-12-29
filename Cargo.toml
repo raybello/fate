@@ -38,6 +38,7 @@ fate-ui = { path = "crates/ui" }
 fate-meta = { path = "crates/meta" }
 fate-meta-memory = { path = "crates/meta-memory" }
 fate-meta-spacetime = { path = "crates/meta-spacetime" }
+fate-auth = { path = "crates/auth" }
 fate-transport = { path = "crates/transport" }
 
 # Engine
@@ -74,6 +75,7 @@ ron = { version = "0.12", features = ["integer128"] }
 # cpal needs the ALSA headers there.
 cpal = "0.18"
 serde_json = "1"
+ring = "0.17"
 toml = "1"
 bincode = { version = "2", features = ["serde"] }
 zstd = "0.14"
