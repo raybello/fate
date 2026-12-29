@@ -10,6 +10,7 @@ nav:
   - Playtest: playtest.md
   - "Playtest report: Phase 1": playtest-report-phase1.md
   - Phase 1 gate evidence: phase1-gate-evidence.md
+  - Phase 2 gate evidence: phase2-gate-evidence.md
   - Headless runner: headless-runner.md
   - CI: ci.md
   - Dev backend (SpacetimeDB): dev-backend.md
