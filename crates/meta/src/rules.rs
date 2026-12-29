@@ -101,11 +101,6 @@ pub struct EconomyFile {
     pub min_wall_clock_ratio: f32,
     /// Units per minute, by vehicle class, then material.
     pub max_yield_per_min: Vec<(String, Vec<(String, f32)>)>,
-    /// Units per minute from scavenging salvage, by material, whatever the
-    /// vehicle (the player scavenges on foot too). A claim's allowance for a
-    /// material is its class yield plus this (FATE-136).
-    #[serde(default)]
-    pub scavenge_yield_per_min: Vec<(String, f32)>,
     /// Loot-source claims per minute of play.
     pub solo_item_claims_per_min: f32,
     /// Loot-source claims per minute for sources whose key starts with a

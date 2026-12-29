@@ -193,9 +193,9 @@ fn break_chunks(
     mut p: ResMut<Physics>,
     q: Query<(Entity, &PropChunk)>,
     mut broken: bevy_ecs::message::MessageWriter<ChunkBroken>,
-    store: Option<Res<crate::garage::store::StoreMode>>,
-    terrain: Option<Res<crate::terrain::Terrain>>,
+    mut debris: crate::debris::DebrisCtx,
 ) {
+    let store_on = debris.store_on();
     let mut hits: Vec<(Entity, f32)> = Vec::new();
     for ev in &p.events {
         let PhysicsEvent::Contact { a, b, impulse, .. } = ev else {
@@ -230,17 +230,17 @@ fn break_chunks(
         });
         // Store mode: one pickup, the store's claim (FATE-136).
         let placement = c.placed.piece(c.piece, fate_meta::DebrisClass::Prop);
-        if let Some(object) = store
-            .as_ref()
-            .is_some_and(|s| s.0)
-            .then(|| crate::debris::claimable(placement, &c.object))
-            .flatten()
-        {
+        if store_on {
+            let Some(object) = crate::debris::claimable(placement, &c.object) else {
+                // No store price: nothing (FATE-136).
+                debris.unpriced(&c.object);
+                continue;
+            };
             crate::scavenge::spawn_contents_at(
                 &mut p.world,
                 &mut commands,
                 crate::scavenge::PickupContents::Debris {
-                    world: crate::debris::world_id(terrain.as_deref()),
+                    world: debris.world(c.placed),
                     placement,
                     object,
                     preview: crate::debris::preview(object),
@@ -286,6 +286,7 @@ fn bound_messages(mut m: ResMut<bevy_ecs::message::Messages<ChunkBroken>>) {
 pub fn install(app: &mut App) {
     app.world
         .init_resource::<bevy_ecs::message::Messages<ChunkBroken>>();
+    app.world.init_resource::<crate::debris::Unpriced>();
     app.fixed.add_systems(
         (break_chunks, follow_chunks, bound_messages)
             .chain()

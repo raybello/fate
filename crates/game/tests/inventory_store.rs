@@ -16,6 +16,7 @@ use fate_meta::wire::{Call, Reply};
 use fate_meta::{MetaAdmin, MetaError, RequestId};
 use fate_meta_memory::persist::{MemoryStorage, SoloStorage, SoloStore};
 use fate_meta_memory::{ManualClock, MemoryConfig, TestVerifier};
+use fate_sim::PhysicsWorld;
 
 /// Wall-clock milliseconds per tick, a little over 1/60 s.
 const TICK_MS: u64 = 17;
@@ -119,8 +120,8 @@ impl Session {
         }
     }
 
-    /// A pickup the way scavenging credits it: into the inventory, and
-    /// noted for the next claim.
+    /// Material the way the sim credits it (mining, the starter class's
+    /// scrap steel): into the inventory, and noted for the next claim.
     fn pick_up(&mut self, material: &str, grams: u32) {
         let tick = self.app.world.resource::<Tick>().0;
         self.app
@@ -131,6 +132,95 @@ impl Session {
             .world
             .resource_mut::<PendingClaim>()
             .add(material, grams, tick);
+    }
+
+    /// Mined in the excavator: the alien is in one (so the claims are in
+    /// its class), and the material is credited and noted.
+    fn mine(&mut self, material: &str, grams: u32) {
+        if !self
+            .app
+            .world
+            .contains_resource::<fate_game::possess::Possession>()
+        {
+            let host = self
+                .app
+                .world
+                .spawn(fate_game::possess::Possessable {
+                    def: "possess.excavator".into(),
+                    body: fate_sim::BodyHandle(0),
+                    radius: 1.0,
+                })
+                .id();
+            self.app
+                .world
+                .insert_resource(fate_game::possess::Possession {
+                    home: host,
+                    host,
+                    target: None,
+                    hold_ticks: 0,
+                    machine_until: None,
+                    machine_ready_tick: 0,
+                    needs_release: false,
+                    transition: None,
+                });
+        }
+        self.pick_up(material, grams);
+    }
+
+    /// Brings at least `wants` grams of each material into the store the
+    /// way play does since FATE-136 part 2: debris claims for parts off
+    /// vehicles the player does not own, one placement each.
+    fn claim_debris_for(&mut self, wants: &[(&str, u32)]) {
+        let (_, catalog, _) = meta_bridge::solo_parts();
+        let start: Vec<u64> = wants.iter().map(|w| self.store_grams(w.0)).collect();
+        let mut objects: Vec<&fate_meta::rules::DebrisDef> = catalog
+            .debris
+            .values()
+            .filter(|d| d.class == fate_meta::DebrisClass::VehiclePart && !d.set_piece)
+            .collect();
+        objects.sort_by(|a, b| a.key.cmp(&b.key));
+        let mut index = 0;
+        loop {
+            let short: Vec<&str> = wants
+                .iter()
+                .zip(&start)
+                .filter(|((m, g), s0)| self.store_grams(m) < *s0 + u64::from(*g))
+                .map(|((m, _), _)| *m)
+                .collect();
+            if short.is_empty() {
+                return;
+            }
+            let d = objects
+                .iter()
+                .filter(|d| {
+                    let p = fate_game::debris::preview(fate_meta::DebrisId::of(&d.key));
+                    p.iter().any(|(m, _)| m == short[0])
+                })
+                .max_by_key(|d| {
+                    fate_game::debris::preview(fate_meta::DebrisId::of(&d.key))
+                        .iter()
+                        .find(|(m, _)| m == short[0])
+                        .map_or(0, |x| x.1)
+                })
+                .expect("an object that gives it");
+            self.app
+                .world
+                .resource_mut::<inventory_store::SourceQueue>()
+                .salvage
+                .push(inventory_store::DebrisClaim::World {
+                    world: 0xdeb,
+                    placement: fate_meta::Placement {
+                        chunk: fate_meta::ChunkCoord { x: 0, y: 0, z: 0 },
+                        index,
+                        piece: 0,
+                        class: fate_meta::DebrisClass::VehiclePart,
+                    },
+                    object: fate_meta::DebrisId::of(&d.key),
+                });
+            index += 1;
+            assert!(index < 30, "debris claims for {wants:?}");
+            self.step(3);
+        }
     }
 
     fn grams(&self, material: &str) -> u32 {
@@ -183,11 +273,15 @@ fn a_craft_right_after_a_pickup_succeeds() {
     let mut s = Session::open(&storage, new_clock());
     s.app.world.resource_mut::<ScavengeEvents>().keep = true;
     s.step(120);
-    // The starter kit has scrap steel but no rubber or polymer: the street
-    // tyres need what was just picked up, and not claimed yet.
-    s.pick_up("mat.rubber", 5000);
-    s.pick_up("mat.polymer", 500);
-    assert_eq!(s.store_grams("mat.rubber"), 0);
+    // The starter kit has scrap steel but no rubber or polymer: they come
+    // from debris claims (parts off a vehicle the player does not own).
+    s.claim_debris_for(&[("mat.rubber", 5000), ("mat.polymer", 500)]);
+    let (rubber, steel) = (
+        s.store_grams("mat.rubber"),
+        s.store_grams("mat.scrap_steel"),
+    );
+    // Scrap steel just earned and not claimed yet goes first.
+    s.pick_up("mat.scrap_steel", 1500);
     let r = craft::recipe("recipe.tire.street.common").expect("the street tyre recipe");
     craft::start_craft_in(&mut s.app.world, r, Station::Workbench).expect("craft starts");
     // Nothing is waiting to be claimed: the craft sent it first.
@@ -196,7 +290,8 @@ fn a_craft_right_after_a_pickup_succeeds() {
     assert!(s.app.world.resource::<StoreCalls>().notices.is_empty());
     assert_eq!(s.refused(), vec![]);
     // The store spent them: the claim landed before the craft.
-    assert_eq!(s.store_grams("mat.rubber"), 0);
+    assert_eq!(s.store_grams("mat.rubber"), rubber - 5000);
+    assert_eq!(s.store_grams("mat.scrap_steel"), steel);
     // The tyres are made, but stay out of the inventory until delivery.
     let tyres = |s: &Session| {
         s.app
@@ -231,34 +326,37 @@ fn pickups_are_claimed_and_still_there_after_a_restart() {
     let storage = Shared::default();
     let clock = new_clock();
     let mut s = Session::open(&storage, clock.clone());
+    // The starter kit's 50 kg.
+    let kit = s.store_grams("mat.scrap_steel");
     s.step(60);
-    s.pick_up("mat.rubber", 3000);
-    s.pick_up("mat.cloth", 1000);
+    s.pick_up("mat.scrap_steel", 3000);
     // Shown at once, claimed within the claim period.
-    assert_eq!(s.grams("mat.rubber"), 3000);
+    assert_eq!(s.grams("mat.scrap_steel") as u64, kit + 3000);
     s.step(CLAIM_EVERY_TICKS + 1);
-    assert_eq!(s.store_grams("mat.rubber"), 3000);
-    assert_eq!(s.store_grams("mat.cloth"), 1000);
-    assert_eq!(s.grams("mat.rubber"), 3000, "the refresh shows the store's");
-    // Picked up, not claimed yet, at quit: the next session's first claim
+    assert_eq!(s.store_grams("mat.scrap_steel"), kit + 3000);
+    assert_eq!(
+        s.grams("mat.scrap_steel") as u64,
+        kit + 3000,
+        "the refresh shows the store's"
+    );
+    // Earned, not claimed yet, at quit: the next session's first claim
     // must not overlap this one's, though its sim tick starts at 0 again.
     // A claim is checked against the time since the last one: two seconds
-    // allow eight units of rubber.
+    // in the starter pickup allow five units of scrap steel.
     s.step(120);
-    s.pick_up("mat.rubber", 1000);
+    s.pick_up("mat.scrap_steel", 1000);
     inventory_store::flush_claim(&mut s.app.world);
     s.step(2);
-    assert_eq!(s.store_grams("mat.rubber"), 4000);
+    assert_eq!(s.store_grams("mat.scrap_steel"), kit + 4000);
     drop(s);
     let mut s = Session::open(&storage, clock);
-    assert_eq!(s.grams("mat.rubber"), 4000);
-    assert_eq!(s.grams("mat.cloth"), 1000);
+    assert_eq!(s.grams("mat.scrap_steel") as u64, kit + 4000);
     s.app.world.resource_mut::<ScavengeEvents>().keep = true;
     s.step(120);
-    s.pick_up("mat.rubber", 2000);
+    s.pick_up("mat.scrap_steel", 2000);
     s.step(CLAIM_EVERY_TICKS + 1);
     assert_eq!(s.refused(), vec![]);
-    assert_eq!(s.store_grams("mat.rubber"), 6000);
+    assert_eq!(s.store_grams("mat.scrap_steel"), kit + 6000);
     assert_eq!(s.scan(), Vec::<String>::new());
 }
 
@@ -268,29 +366,30 @@ fn a_burst_too_big_for_its_window_waits_and_is_claimed_later() {
     let mut s = Session::open(&storage, new_clock());
     s.app.world.resource_mut::<ScavengeEvents>().keep = true;
     s.step(60);
-    // 300 kg of rubber in a second: far over 192 units a minute for one
-    // second. The claim carries what its window allows (4 units), and the
-    // rest waits: nothing is refused or lost.
-    s.pick_up("mat.rubber", 300_000);
+    // 300 kg of iron ore mined in a second: far over 180 units a minute for
+    // one second. The claim carries what its window allows (one second:
+    // 180 / 60 x 1.25 = 3.75 units, 3,750 g), and the rest
+    // waits: nothing is refused or lost.
+    s.mine("mat.iron_ore", 300_000);
     inventory_store::flush_claim(&mut s.app.world);
     // Drained after this tick; the reply is read on the next.
     s.step(2);
     assert_eq!(s.refused(), vec![]);
-    assert_eq!(s.store_grams("mat.rubber"), 4000);
-    assert_eq!(s.grams("mat.rubber"), 300_000, "still shown");
+    assert_eq!(s.store_grams("mat.iron_ore"), 3750);
+    assert_eq!(s.grams("mat.iron_ore"), 300_000, "still shown");
     assert_eq!(
         s.app
             .world
             .resource::<PendingClaim>()
             .grams
-            .get("mat.rubber"),
-        Some(&296_000)
+            .get("mat.iron_ore"),
+        Some(&296_250)
     );
     // The rest goes with the following claims, as their windows allow.
     s.step(100 * 60);
     assert_eq!(s.refused(), vec![]);
-    assert_eq!(s.store_grams("mat.rubber"), 300_000);
-    assert_eq!(s.grams("mat.rubber"), 300_000);
+    assert_eq!(s.store_grams("mat.iron_ore"), 300_000);
+    assert_eq!(s.grams("mat.iron_ore"), 300_000);
     assert!(s.app.world.resource::<PendingClaim>().grams.is_empty());
     assert_eq!(s.scan(), Vec::<String>::new());
 }
@@ -300,11 +399,11 @@ fn the_daily_cap_is_final() {
     let storage = Shared::default();
     let mut s = Session::open(&storage, new_clock());
     s.app.world.resource_mut::<ScavengeEvents>().keep = true;
-    // Eight minutes of play make 5,100 Common units plausible, 100 over the
-    // day's 5,000 (data/economy.ron).
+    // Eight minutes in the excavator make 5,100 Common units plausible, 100
+    // over the day's 5,000 (data/economy.ron).
     s.step(8 * 60 * 60);
-    s.pick_up("mat.scrap_steel", 4_000_000);
-    s.pick_up("mat.rubber", 1_100_000);
+    s.mine("mat.dirt", 4_000_000);
+    s.mine("mat.sand", 1_100_000);
     inventory_store::flush_claim(&mut s.app.world);
     s.step(2);
     let refused: u32 = s.refused().iter().map(|r| r.1).sum();
@@ -314,9 +413,8 @@ fn the_daily_cap_is_final() {
         s.refused()
     );
     assert_eq!(refused, 100_000, "100 units over the cap, refused for good");
-    let got = s.store_grams("mat.scrap_steel") + s.store_grams("mat.rubber");
-    // The starter kit's 50 kg of scrap steel are not a solo claim.
-    assert_eq!(got, 50_000 + 5_000_000);
+    let got = s.store_grams("mat.dirt") + s.store_grams("mat.sand");
+    assert_eq!(got, 5_000_000);
     assert!(s.app.world.resource::<PendingClaim>().grams.is_empty());
     s.step(CLAIM_EVERY_TICKS + 2);
     assert_eq!(
@@ -333,8 +431,7 @@ fn a_crafted_item_survives_a_restart() {
     let clock = new_clock();
     let mut s = Session::open(&storage, clock.clone());
     s.step(120);
-    s.pick_up("mat.rubber", 6000);
-    s.pick_up("mat.polymer", 500);
+    s.claim_debris_for(&[("mat.rubber", 6000), ("mat.polymer", 500)]);
     let r = craft::recipe("recipe.tire.all_terrain.common").expect("recipe");
     craft::start_craft_in(&mut s.app.world, r, Station::Workbench).expect("craft");
     s.step(r.ticks() + 2);
@@ -400,21 +497,26 @@ fn a_mission_reward_rides_the_claims_and_replays() {
     // One item claim needs 60 / (6 x 1.25) = 8 s since the last claim.
     assert!(inventory_store::claim_items(&mut s.app.world, &[(source, 1)]).is_none());
     s.step(8 * 60);
-    s.pick_up("mat.rubber", 1000);
+    let kit = s.store_grams("mat.scrap_steel");
+    s.pick_up("mat.scrap_steel", 1000);
     let (id, claim) =
         inventory_store::claim_items(&mut s.app.world, &[(source, 1)]).expect("claimed");
     assert_eq!(claim.request_id, id);
     assert_eq!(claim.materials.len(), 1, "the pending grams ride along");
     assert!(s.app.world.resource::<PendingClaim>().grams.is_empty());
     s.step(2);
-    assert_eq!(s.store_grams("mat.rubber"), 1000);
+    assert_eq!(s.store_grams("mat.scrap_steel"), kit + 1000);
     // Resending the same claim (after a restart) replays the grant.
     let first = s.solo.call(Call::ClaimSoloRewards {
         claim: claim.clone(),
     });
     let again = s.solo.call(Call::ClaimSoloRewards { claim });
     assert_eq!(first.unwrap(), again.unwrap());
-    assert_eq!(s.store_grams("mat.rubber"), 1000, "not granted twice");
+    assert_eq!(
+        s.store_grams("mat.scrap_steel"),
+        kit + 1000,
+        "not granted twice"
+    );
     assert_eq!(s.scan(), Vec::<String>::new());
 }
 
@@ -460,11 +562,10 @@ fn mission_1_drives_the_starter_pickup_and_fits_through_the_store() {
         assert_eq!(row.condition, 450);
         assert_eq!(item.archetype, "tire.street");
     }
-    // Craft the all-terrain set (the pickup's materials are claimed first),
-    // then fit it.
+    // Craft the all-terrain set (its rubber and polymer from debris
+    // claims), then fit it.
     s.step(180);
-    s.pick_up("mat.rubber", 6000);
-    s.pick_up("mat.polymer", 500);
+    s.claim_debris_for(&[("mat.rubber", 6000), ("mat.polymer", 500)]);
     let r = craft::recipe("recipe.tire.all_terrain.common").expect("recipe");
     craft::start_craft_in(&mut s.app.world, r, Station::Workbench).expect("craft");
     s.step(r.ticks() + 2);
@@ -528,9 +629,9 @@ fn a_wave_drops_land_within_seconds_of_the_kills() {
     let storage = Shared::default();
     let mut s = Session::open(&storage, new_clock());
     s.step(120);
-    // A claim has just gone out (a pickup), so the window starts now: the
-    // worst case for a wave.
-    s.pick_up("mat.rubber", 1000);
+    // A claim has just gone out, so the window starts now: the worst case
+    // for a wave.
+    s.pick_up("mat.scrap_steel", 1000);
     inventory_store::flush_claim(&mut s.app.world);
     s.step(2);
     let before = store_stuff(&mut s);
@@ -776,8 +877,7 @@ fn dismantle_goes_through_the_store() {
     let storage = Shared::default();
     let mut s = Session::open(&storage, new_clock());
     s.step(120);
-    s.pick_up("mat.rubber", 6000);
-    s.pick_up("mat.polymer", 500);
+    s.claim_debris_for(&[("mat.rubber", 6000), ("mat.polymer", 500)]);
     let r = craft::recipe("recipe.tire.all_terrain.common").expect("recipe");
     craft::start_craft_in(&mut s.app.world, r, Station::Workbench).expect("craft");
     s.step(r.ticks() + 2);
@@ -1021,16 +1121,24 @@ fn debris_pickups(app: &mut App) -> Vec<(u64, fate_meta::Placement, fate_meta::D
     out
 }
 
-/// The crash scene in store mode, on `storage`, until the first part of
-/// its vehicle (which the player does not own) has come off and lain its
-/// 20 s: the debris pickups it left.
-fn crash_debris(
-    storage: &Shared,
-    clock: Arc<ManualClock>,
-) -> (
+/// What [`crash_debris_placed`] gives: the session and its debris pickups.
+type Crashed = (
     Session,
     Vec<(u64, fate_meta::Placement, fate_meta::DebrisId)>,
-) {
+);
+
+/// Makes a vehicle's placement from its position, after the first tick.
+type PlaceFn = fn(&mut bevy_ecs::world::World, fate_core::Vec3) -> fate_game::debris::Placed;
+
+/// The crash scene in store mode, on `storage`, until the first part of
+/// its vehicle (which the player does not own) has come off and lain its
+/// 20 s: the debris pickups it left. `placed` replaces the vehicle's
+/// placement after the first tick (a run-time spawn, say, or a forged one).
+fn crash_debris_placed(
+    storage: &Shared,
+    clock: Arc<ManualClock>,
+    placed: Option<PlaceFn>,
+) -> Crashed {
     use fate_game::scenarios::{PickupTest, PickupTestKind, Scenario};
     let mut scene = PickupTest(PickupTestKind::Crash);
     let mut app = App::new();
@@ -1043,6 +1151,21 @@ fn crash_debris(
             .world
             .insert_resource(fate_core::CurrentInputs(scene.inputs(Tick(t))));
         s.step(1);
+        if t == 0
+            && let Some(f) = placed
+        {
+            let v = &s.app.world.resource::<fate_game::vehicle::Vehicles>().0[0];
+            let (e, root) = (v.entity, v.assembly.root);
+            let pos = s
+                .app
+                .world
+                .resource::<fate_game::physics::Physics>()
+                .world
+                .body_state(root)
+                .pos;
+            let p = f(&mut s.app.world, pos);
+            s.app.world.entity_mut(e).insert(p);
+        }
         let first = !debris_pickups(&mut s.app).is_empty();
         if off.is_none()
             && s.app
@@ -1060,6 +1183,102 @@ fn crash_debris(
     }
     let found = debris_pickups(&mut s.app);
     (s, found)
+}
+
+/// [`crash_debris_placed`] with the scene's own placements: every part the
+/// crash breaks has a store price.
+fn crash_debris(storage: &Shared, clock: Arc<ManualClock>) -> Crashed {
+    let (s, found) = crash_debris_placed(storage, clock, None);
+    assert_eq!(
+        s.app.world.resource::<fate_game::debris::Unpriced>().0,
+        0,
+        "every part the crash breaks has a store price"
+    );
+    (s, found)
+}
+
+/// FATE-136: a run-time spawn's placements are its session's. An enemy
+/// whose part was claimed in session 1, and a new enemy in session 2 at
+/// the same spawn index: both claims are granted, once each.
+#[test]
+fn a_run_time_spawn_is_claimed_once_per_session() {
+    let storage = Shared::default();
+    let clock = new_clock();
+    let live: PlaceFn = fate_game::debris::place;
+    let (mut s, first) = crash_debris_placed(&storage, clock.clone(), Some(live));
+    let &(world1, placement, object) = first.first().expect("a debris pickup");
+    let want = fate_game::debris::preview(object)
+        .into_iter()
+        .find(|m| m.0 == "mat.scrap_steel")
+        .map_or(0, |m| u64::from(m.1));
+    assert!(want > 0);
+    let claim = |s: &mut Session, world| {
+        s.app
+            .world
+            .resource_mut::<inventory_store::SourceQueue>()
+            .salvage
+            .push(inventory_store::DebrisClaim::World {
+                world,
+                placement,
+                object,
+            });
+        s.step(3);
+    };
+    let before = s.store_grams("mat.scrap_steel");
+    claim(&mut s, world1);
+    claim(&mut s, world1);
+    assert_eq!(
+        s.store_grams("mat.scrap_steel") - before,
+        want,
+        "session 1: once"
+    );
+    drop(s);
+    clock.advance_ms(60_000);
+    let (mut s, second) = crash_debris_placed(&storage, clock, Some(live));
+    let &(world2, placement2, object2) = second.first().expect("a debris pickup");
+    assert_eq!(
+        (placement2, object2),
+        (placement, object),
+        "the same spawn index"
+    );
+    assert_ne!(world2, world1, "in the session's own placement space");
+    let before = s.store_grams("mat.scrap_steel");
+    claim(&mut s, world2);
+    claim(&mut s, world2);
+    // Session 1's claim again, from session 2: still claimed.
+    claim(&mut s, world1);
+    assert_eq!(
+        s.store_grams("mat.scrap_steel") - before,
+        want,
+        "session 2: once"
+    );
+    assert_eq!(s.scan(), Vec::<String>::new());
+}
+
+/// FATE-136: in store mode, debris the store cannot price grants nothing:
+/// a vehicle placed outside the world's grid sheds its part, and no pickup
+/// of any kind appears; it is counted (and logged).
+#[test]
+fn unpriced_debris_grants_nothing() {
+    let storage = Shared::default();
+    let far: PlaceFn = |_, _| fate_game::debris::Placed {
+        chunk: fate_meta::ChunkCoord {
+            x: i32::MAX,
+            y: 0,
+            z: 0,
+        },
+        index: 0,
+        live: false,
+    };
+    let (mut s, found) = crash_debris_placed(&storage, new_clock(), Some(far));
+    assert!(found.is_empty());
+    let mut q = s.app.world.query::<&fate_game::scavenge::Pickup>();
+    assert_eq!(
+        q.iter(&s.app.world).count(),
+        0,
+        "no material pickups either"
+    );
+    assert!(s.app.world.resource::<fate_game::debris::Unpriced>().0 >= 1);
 }
 
 /// FATE-136 part 2, the dupe-scan cases: a part that comes off a vehicle
