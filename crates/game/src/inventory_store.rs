@@ -830,7 +830,7 @@ pub fn refresh_world(
     if let Some(mut c) = world.get_resource_mut::<StoreCalls>() {
         c.refresh = false;
     }
-    world.resource_scope(|world, mut g: Mut<Garage>| {
+    let (loaner, patterns) = world.resource_scope(|world, mut g: Mut<Garage>| {
         let mut inv = world.resource_mut::<Inventory>();
         StoreGarage {
             garage: &mut g,
@@ -844,8 +844,10 @@ pub fn refresh_world(
             keys: Keys::solo(),
             local,
         }
-        .refresh()
-    })
+        .refresh_with_patterns()
+    })?;
+    world.insert_resource(patterns);
+    Ok(loaner)
 }
 
 /// In store mode, makes the mission's player vehicle the store's drivable

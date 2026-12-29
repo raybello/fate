@@ -125,6 +125,11 @@ impl Keys {
             .unwrap_or_else(|| format!("material#{}", id.0))
     }
 
+    /// The data key of perk `id`, if known.
+    pub fn perk_key(&self, id: PerkId) -> Option<String> {
+        self.perks.get(&id).cloned()
+    }
+
     fn is_weapon(&self, archetype: &str) -> bool {
         self.weapons.contains(&ArchetypeId::of(archetype))
     }
@@ -498,6 +503,14 @@ impl StoreGarage<'_> {
     /// Rebuilds the garage and inventory from the store. Returns the
     /// loaner's id while it is offered.
     pub fn refresh(&mut self) -> Result<Option<u64>, GarageError> {
+        self.refresh_with_patterns().map(|r| r.0)
+    }
+
+    /// [`StoreGarage::refresh`], also returning the account's patterns and
+    /// utilities, for the workbench (FATE-136).
+    pub fn refresh_with_patterns(
+        &mut self,
+    ) -> Result<(Option<u64>, crate::craft::StorePatterns), GarageError> {
         let Reply::Account(account) = self.store.call(Call::Account).map_err(store_err)? else {
             return Err(GarageError::Store("account: unexpected reply".into()));
         };
@@ -518,7 +531,13 @@ impl StoreGarage<'_> {
         )?;
         *self.garage = p.garage;
         *self.inventory = p.inventory;
-        Ok(p.loaner)
+        Ok((
+            p.loaner,
+            crate::craft::StorePatterns {
+                patterns: inv.patterns.clone(),
+                utilities: account.utilities,
+            },
+        ))
     }
 
     /// Repairs item `item` (fitted or not) to full condition, paying the
@@ -551,6 +570,34 @@ impl StoreGarage<'_> {
         };
         self.refresh()?;
         Ok(r)
+    }
+
+    /// Tunes item `item`'s stat `stat` (a `data/meta.ron` `tunable_stats`
+    /// name, `"grip"`) one level in the store (FATE-136), paying its
+    /// tier material, and refreshes. Returns the new level.
+    pub fn tune(&mut self, item: u64, stat: &str) -> Result<u8, GarageError> {
+        let (rules, _, _) = crate::meta_bridge::solo_parts();
+        let k = rules
+            .file
+            .tunable_stats
+            .iter()
+            .position(|s| s == stat)
+            .ok_or_else(|| GarageError::Store(format!("no tunable stat {stat}")))?;
+        let req = self.store.next_req();
+        let level = match self
+            .store
+            .call(Call::Tune {
+                req,
+                item,
+                stat: fate_meta::StatId(k as u8),
+            })
+            .map_err(store_err)?
+        {
+            Reply::Level(l) => l,
+            _ => return Err(GarageError::Store("tune: unexpected reply".into())),
+        };
+        self.refresh()?;
+        Ok(level)
     }
 
     fn call(&mut self, call: Call) -> Result<Reply, GarageError> {
