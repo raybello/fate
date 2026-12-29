@@ -252,6 +252,17 @@ proportions:
 | --- | --- |
 | ![Native enemy lock](../assets/img/fate-143/native-enemy-lock.gif) | ![Web enemy lock](../assets/img/fate-143/web-enemy-lock.gif) |
 
+### 1:1 Readability crops (1920 × 1080, no downscaling)
+
+| State | Native (sky) | Native (ground) | WebGPU (sky) | WebGPU (ground) |
+| --- | --- | --- | --- | --- |
+| Idle | ![idle sky](../assets/img/fate-143/native-crop-idle-sky.png) | ![idle ground](../assets/img/fate-143/native-crop-idle-ground.png) | ![web idle sky](../assets/img/fate-143/web-crop-idle-sky.png) | ![web idle ground](../assets/img/fate-143/web-crop-idle-ground.png) |
+| Enemy lock | ![lock sky](../assets/img/fate-143/native-crop-lock-sky.png) | ![lock ground](../assets/img/fate-143/native-crop-lock-ground.png) | ![web lock sky](../assets/img/fate-143/web-crop-lock-sky.png) | ![web lock ground](../assets/img/fate-143/web-crop-lock-ground.png) |
+| Reloading | ![reload sky](../assets/img/fate-143/native-crop-reload-sky.png) | ![reload ground](../assets/img/fate-143/native-crop-reload-ground.png) | ![web reload sky](../assets/img/fate-143/web-crop-reload-sky.png) | ![web reload ground](../assets/img/fate-143/web-crop-reload-ground.png) |
+| Overheat lock | ![overheat sky](../assets/img/fate-143/native-crop-overheat-sky.png) | ![overheat ground](../assets/img/fate-143/native-crop-overheat-ground.png) | ![web overheat sky](../assets/img/fate-143/web-crop-overheat-sky.png) | ![web overheat ground](../assets/img/fate-143/web-crop-overheat-ground.png) |
+| Ballistic OOR | ![oor sky](../assets/img/fate-143/native-crop-oor-sky.png) | ![oor ground](../assets/img/fate-143/native-crop-oor-ground.png) | ![web oor sky](../assets/img/fate-143/web-crop-oor-sky.png) | ![web oor ground](../assets/img/fate-143/web-crop-oor-ground.png) |
+| Nameplate + hits | ![np sky](../assets/img/fate-143/native-crop-nameplate-sky.png) | ![np ground](../assets/img/fate-143/native-crop-nameplate-ground.png) | ![web np sky](../assets/img/fate-143/web-crop-nameplate-sky.png) | ![web np ground](../assets/img/fate-143/web-crop-nameplate-ground.png) |
+
 ## Cost
 
 0.17 ms median and 0.47 ms p95 of CPU per frame for input, HUD, menus and tessellation (native, 1600 × 900, full demo HUD). The budget is 1 ms.

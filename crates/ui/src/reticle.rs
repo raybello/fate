@@ -316,7 +316,29 @@ struct DrawParams {
     bloom_pt: f32,
     rot_rad: f32,
     color: Color32,
+    outline: Color32,
+    out_pad: f32,
     shortfall_frac: Option<f32>,
+}
+
+fn draw_outlined_line(
+    p: &Painter,
+    a: Pos2,
+    b: Pos2,
+    fg_w: f32,
+    fg: Color32,
+    out_pad: f32,
+    out: Color32,
+) {
+    let d = b - a;
+    let len = d.length();
+    let ext = if len > 1e-3 {
+        d / len * (out_pad * 0.35)
+    } else {
+        vec2(0.0, 0.0)
+    };
+    p.line_segment([a - ext, b + ext], Stroke::new(fg_w + out_pad, out));
+    p.line_segment([a, b], Stroke::new(fg_w, fg));
 }
 
 fn draw_primitives(
@@ -344,9 +366,15 @@ fn draw_primitives(
                 width,
                 dynamic,
             } => {
-                p.line_segment(
-                    [to_pos(*from, *dynamic), to_pos(*to, *dynamic)],
-                    Stroke::new(t.px(*width), dp.color),
+                let w = t.px(*width).max(1.5);
+                draw_outlined_line(
+                    p,
+                    to_pos(*from, *dynamic),
+                    to_pos(*to, *dynamic),
+                    w,
+                    dp.color,
+                    dp.out_pad,
+                    dp.outline,
                 );
             }
             ReticlePrimitive::Arc {
@@ -357,14 +385,11 @@ fn draw_primitives(
                 dynamic,
             } => {
                 let r = t.px((*radius + if *dynamic { dp.bloom_pt } else { 0.0 }) * dp.scale);
-                draw_arc(
-                    p,
-                    center,
-                    r,
-                    start_deg.to_radians() + dp.rot_rad,
-                    end_deg.to_radians() + dp.rot_rad,
-                    Stroke::new(t.px(*width), dp.color),
-                );
+                let w = t.px(*width).max(1.5);
+                let s = start_deg.to_radians() + dp.rot_rad;
+                let e = end_deg.to_radians() + dp.rot_rad;
+                draw_arc(p, center, r, s, e, Stroke::new(w + dp.out_pad, dp.outline));
+                draw_arc(p, center, r, s, e, Stroke::new(w, dp.color));
             }
             ReticlePrimitive::Circle {
                 radius,
@@ -374,9 +399,12 @@ fn draw_primitives(
             } => {
                 let r = t.px((*radius + if *dynamic { dp.bloom_pt } else { 0.0 }) * dp.scale);
                 if *filled {
+                    p.circle_filled(center, r + dp.out_pad * 0.5, dp.outline);
                     p.circle_filled(center, r, dp.color);
                 } else {
-                    p.circle_stroke(center, r, Stroke::new(t.px(*width), dp.color));
+                    let w = t.px(*width).max(1.5);
+                    p.circle_stroke(center, r, Stroke::new(w + dp.out_pad, dp.outline));
+                    p.circle_stroke(center, r, Stroke::new(w, dp.color));
                 }
             }
             ReticlePrimitive::Chevron {
@@ -394,13 +422,21 @@ fn draw_primitives(
                 let right_ang = a - 2.356_194_5;
                 let l = apex + vec2(left_ang.sin() * s, -left_ang.cos() * s);
                 let r = apex + vec2(right_ang.sin() * s, -right_ang.cos() * s);
+                let w = t.px(*width).max(1.5);
                 p.add(egui::Shape::line(
                     vec![l, apex, r],
-                    Stroke::new(t.px(*width), dp.color),
+                    Stroke::new(w + dp.out_pad, dp.outline),
+                ));
+                p.add(egui::Shape::line(
+                    vec![l, apex, r],
+                    Stroke::new(w, dp.color),
                 ));
             }
             ReticlePrimitive::Dot { at, radius } => {
-                p.circle_filled(to_pos(*at, false), t.px(*radius * dp.scale), dp.color);
+                let pos = to_pos(*at, false);
+                let r = t.px(*radius * dp.scale).max(1.6);
+                p.circle_filled(pos, r + dp.out_pad * 0.5, dp.outline);
+                p.circle_filled(pos, r, dp.color);
             }
             ReticlePrimitive::TickLadder {
                 start_y,
@@ -408,11 +444,19 @@ fn draw_primitives(
                 widths,
                 width,
             } => {
-                let st = Stroke::new(t.px(*width), dp.color);
-                for (i, w) in widths.iter().enumerate() {
+                let w = t.px(*width).max(1.5);
+                for (i, tw) in widths.iter().enumerate() {
                     let y = start_y + step_y * i as f32;
-                    let half = w * 0.5;
-                    p.line_segment([to_pos((-half, y), false), to_pos((half, y), false)], st);
+                    let half = tw * 0.5;
+                    draw_outlined_line(
+                        p,
+                        to_pos((-half, y), false),
+                        to_pos((half, y), false),
+                        w,
+                        dp.color,
+                        dp.out_pad,
+                        dp.outline,
+                    );
                 }
                 if let Some(frac) = dp.shortfall_frac
                     && !widths.is_empty()
@@ -420,14 +464,25 @@ fn draw_primitives(
                     let max_y = start_y + step_y * (widths.len().saturating_sub(1) as f32);
                     let y = start_y + (max_y - start_y) * frac.clamp(0.0, 1.0);
                     let m = to_pos((0.0, y), false);
-                    let r = t.px(4.5 * dp.scale);
-                    p.line_segment(
-                        [m + vec2(-r, -r * 0.6), m + vec2(r, r * 0.6)],
-                        Stroke::new(t.px(1.6), t.heat),
+                    let r = t.px(5.5 * dp.scale).max(4.5);
+                    let xw = t.px(2.0).max(1.8);
+                    draw_outlined_line(
+                        p,
+                        m + vec2(-r, -r * 0.65),
+                        m + vec2(r, r * 0.65),
+                        xw,
+                        t.danger,
+                        dp.out_pad,
+                        dp.outline,
                     );
-                    p.line_segment(
-                        [m + vec2(-r, r * 0.6), m + vec2(r, -r * 0.6)],
-                        Stroke::new(t.px(1.6), t.heat),
+                    draw_outlined_line(
+                        p,
+                        m + vec2(-r, r * 0.65),
+                        m + vec2(r, -r * 0.65),
+                        xw,
+                        t.danger,
+                        dp.out_pad,
+                        dp.outline,
                     );
                 }
             }
@@ -446,13 +501,18 @@ pub fn draw_reticle(p: &Painter, t: &Theme, icons: Icons<'_>, screen: Rect, stat
         .or_else(|_| catalogue.resolve("mg_balanced"))
         .expect("mg_balanced reticle exists");
 
+    // Dark outline from theme panel (#0A0F16) guarantees >= 4.5:1 contrast
+    // against bright sky, pale ground, and dark terrain alike.
+    let outline = Theme::fade(t.panel, 0.90);
+    let out_pad = t.px(2.4).max(2.0);
+
     // Base colour reacts to lock, overheat lock, heat and exotic accent.
     let base_color = if state.overheat_lock {
-        Theme::fade(t.dim, 0.75)
+        t.heat
     } else if state.locked {
         t.danger
     } else {
-        let base = resolved.accent.unwrap_or(Theme::fade(t.text, 0.88));
+        let base = resolved.accent.unwrap_or(t.text);
         if state.heat > 0.15 {
             lerp_color(base, t.heat, ((state.heat - 0.15) / 0.85).clamp(0.0, 1.0))
         } else {
@@ -471,6 +531,12 @@ pub fn draw_reticle(p: &Painter, t: &Theme, icons: Icons<'_>, screen: Rect, stat
         let r = Rect::from_center_size(center, vec2(s, s));
         p.image(
             tex,
+            r.translate(vec2(1.0, 1.0)),
+            Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+            outline,
+        );
+        p.image(
+            tex,
             r,
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
             base_color,
@@ -487,6 +553,8 @@ pub fn draw_reticle(p: &Painter, t: &Theme, icons: Icons<'_>, screen: Rect, stat
             bloom_pt,
             rot_rad: 0.0,
             color: base_color,
+            outline,
+            out_pad,
             shortfall_frac: state.shortfall_frac,
         },
     );
@@ -500,54 +568,81 @@ pub fn draw_reticle(p: &Painter, t: &Theme, icons: Icons<'_>, screen: Rect, stat
             bloom_pt,
             rot_rad: resolved.spin_rad_s * state.time_s,
             color: base_color,
+            outline,
+            out_pad,
             shortfall_frac: state.shortfall_frac,
         },
     );
 
-    // Enemy lock: thin chamfered alien-tech bracket around centre in danger red.
+    // Enemy lock: unmistakable danger-red bracket ring + chamfered corner
+    // brackets, dark-outlined for crisp contrast over bright sky and ground.
     if state.locked {
-        let r = t.px(20.0 + bloom_pt * 0.4);
-        let ch = t.px(5.0);
-        let st = Stroke::new(t.px(1.5), Theme::fade(t.danger, 0.9));
+        let ring_r = t.px(19.0 + bloom_pt * 0.4);
+        let rw = t.px(1.5).max(1.4);
+        p.circle_stroke(center, ring_r, Stroke::new(rw + out_pad, outline));
+        p.circle_stroke(center, ring_r, Stroke::new(rw, Theme::fade(t.danger, 0.92)));
+
+        let r = t.px(23.0 + bloom_pt * 0.4);
+        let ch = t.px(7.0);
+        let bw = t.px(2.2).max(2.0);
         for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
             let corner = center + vec2(sx * r, sy * r);
+            let pts = vec![
+                corner + vec2(-sx * ch, 0.0),
+                corner + vec2(-sx * ch * 0.35, -sy * ch * 0.35),
+                corner + vec2(0.0, -sy * ch),
+            ];
             p.add(egui::Shape::line(
-                vec![
-                    corner + vec2(-sx * ch, 0.0),
-                    corner + vec2(-sx * ch * 0.35, -sy * ch * 0.35),
-                    corner + vec2(0.0, -sy * ch),
-                ],
-                st,
+                pts.clone(),
+                Stroke::new(bw + out_pad, outline),
             ));
+            p.add(egui::Shape::line(pts, Stroke::new(bw, t.danger)));
         }
     }
 
-    // Reloading: cyan progress arc filling around the reticle.
+    // Reloading: dark backing track + outlined cyan progress arc around reticle.
     if let Some(prog) = state.reload {
-        let r = t.px(17.0);
+        let r = t.px(19.0);
+        let aw = t.px(2.4).max(2.0);
+        p.circle_stroke(
+            center,
+            r,
+            Stroke::new(aw + out_pad, Theme::fade(t.panel, 0.72)),
+        );
         let start = -std::f32::consts::FRAC_PI_2;
         let end = start + std::f32::consts::TAU * prog.clamp(0.0, 1.0);
-        draw_arc(p, center, r, start, end, Stroke::new(t.px(2.0), t.cyan));
+        draw_arc(p, center, r, start, end, Stroke::new(aw + out_pad, outline));
+        draw_arc(p, center, r, start, end, Stroke::new(aw, t.cyan));
     }
 
-    // Overheat lock or mount limit blocked indicator.
+    // Overheat lock or mount limit blocked indicator (outlined X).
     if state.overheat_lock || state.blocked {
         let c = if state.overheat_lock {
             t.danger
         } else {
             t.heat
         };
-        let d = t.px(6.0);
-        let off = vec2(t.px(15.0), t.px(-15.0));
+        let d = t.px(7.5).max(6.0);
+        let off = vec2(t.px(17.0), t.px(-17.0));
         let m = center + off;
-        let st = Stroke::new(t.px(1.6), c);
-        p.line_segment(
-            [m + vec2(-d * 0.5, -d * 0.5), m + vec2(d * 0.5, d * 0.5)],
-            st,
+        let xw = t.px(2.2).max(1.8);
+        draw_outlined_line(
+            p,
+            m + vec2(-d * 0.5, -d * 0.5),
+            m + vec2(d * 0.5, d * 0.5),
+            xw,
+            c,
+            out_pad,
+            outline,
         );
-        p.line_segment(
-            [m + vec2(-d * 0.5, d * 0.5), m + vec2(d * 0.5, -d * 0.5)],
-            st,
+        draw_outlined_line(
+            p,
+            m + vec2(-d * 0.5, d * 0.5),
+            m + vec2(d * 0.5, -d * 0.5),
+            xw,
+            c,
+            out_pad,
+            outline,
         );
     }
 
@@ -559,21 +654,58 @@ pub fn draw_reticle(p: &Painter, t: &Theme, icons: Icons<'_>, screen: Rect, stat
             screen.left() + bx * screen.width(),
             screen.top() + by * screen.height(),
         );
-        let d = t.px(4.5);
-        let st = Stroke::new(t.px(1.4), Theme::fade(t.cyan, 0.85));
+        let d = t.px(5.0).max(4.5);
+        let dw = t.px(1.8).max(1.5);
         let diamond = vec![
             bpos + vec2(0.0, -d),
             bpos + vec2(d, 0.0),
             bpos + vec2(0.0, d),
             bpos + vec2(-d, 0.0),
         ];
-        p.add(egui::Shape::closed_line(diamond, st));
+        p.add(egui::Shape::closed_line(
+            diamond.clone(),
+            Stroke::new(dw + out_pad, outline),
+        ));
+        p.add(egui::Shape::closed_line(diamond, Stroke::new(dw, t.cyan)));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rel_luminance(c: Color32) -> f32 {
+        let lin = |v: u8| {
+            let s = v as f32 / 255.0;
+            if s <= 0.03928 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    }
+
+    fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+        let (la, lb) = (rel_luminance(a), rel_luminance(b));
+        let (hi, lo) = if la > lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn reticle_contrast_meets_wcag_aa_over_sky_ground_and_dark_terrain() {
+        let t = Theme::default();
+        let bright_sky = Color32::from_rgb(0xD8, 0xE2, 0xEC);
+        let pale_ground = Color32::from_rgb(0xC8, 0xD0, 0xD8);
+        let dark_terrain = Color32::from_rgb(0x1A, 0x20, 0x28);
+        // Dark outline holds >= 4.5:1 against bright sky and pale ground.
+        assert!(contrast_ratio(t.panel, bright_sky) >= 4.5);
+        assert!(contrast_ratio(t.panel, pale_ground) >= 4.5);
+        // Bright foreground holds >= 4.5:1 against dark outline and dark terrain.
+        assert!(contrast_ratio(t.text, t.panel) >= 4.5);
+        assert!(contrast_ratio(t.text, dark_terrain) >= 4.5);
+        assert!(contrast_ratio(t.danger, t.panel) >= 4.5);
+    }
 
     #[test]
     fn builtin_reticles_parse_and_resolve_all_required_ids() {

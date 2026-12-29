@@ -30,12 +30,35 @@ use crate::demo::game_ui::GameUi;
 const W: u32 = 1280;
 const H: u32 = 720;
 
-fn new_renderer() -> Result<Renderer> {
-    let mut cfg = RenderConfig::new(W, H);
+fn new_renderer_sized(w: u32, h: u32) -> Result<Renderer> {
+    let mut cfg = RenderConfig::new(w, h);
     cfg.vsync = false;
     let mut r = pollster::block_on(Renderer::headless(cfg))?;
     r.lighting = fate_render::Lighting::preset("noon").unwrap_or_default();
     Ok(r)
+}
+
+fn new_renderer() -> Result<Renderer> {
+    new_renderer_sized(W, H)
+}
+
+/// Exact 1:1 pixel crop with zero downscaling.
+fn crop_1to1(img: &fate_render::Image, x: u32, y: u32, w: u32, h: u32) -> fate_render::Image {
+    let x0 = x.min(img.width.saturating_sub(1));
+    let y0 = y.min(img.height.saturating_sub(1));
+    let cw = w.min(img.width - x0);
+    let ch = h.min(img.height - y0);
+    let mut rgba = vec![0u8; (cw * ch * 4) as usize];
+    for row in 0..ch {
+        let src = (((y0 + row) * img.width + x0) * 4) as usize;
+        let dst = (row * cw * 4) as usize;
+        rgba[dst..dst + (cw * 4) as usize].copy_from_slice(&img.rgba[src..src + (cw * 4) as usize]);
+    }
+    fate_render::Image {
+        width: cw,
+        height: ch,
+        rgba,
+    }
 }
 
 fn new_ui(r: &mut Renderer) -> GameUi {
@@ -326,6 +349,47 @@ pub fn run(out: &Path) -> Result<()> {
         }
         drop(g_lock);
         println!("wrote {}", out.join("native-enemy-lock.gif").display());
+    }
+
+    // 4. Exact 1:1 crops at 1920 x 1080 (no downscaling) of every reticle state
+    // and of the nameplate + damage numbers, over both sky and ground.
+    {
+        let mut r1080 = new_renderer_sized(1920, 1080)?;
+        let mut ui1080 = new_ui(&mut r1080);
+        let mut d = Demo::new(&mut r1080, "test.hollow.gunfight", 1).map_err(anyhow::Error::msg)?;
+        d.show_overlay = false;
+        d.set_chase_focus();
+        for _ in 0..10 {
+            let _ = render_with_hud(&mut r1080, &mut ui1080, &mut d, dt);
+        }
+        let states = ["idle", "lock", "reload", "overheat", "oor", "nameplate"];
+        for (bg, look_up, look_ahead) in [("sky", 8.0f32, 14.0f32), ("ground", 0.0f32, 12.0f32)] {
+            d.chase.look_up = look_up;
+            d.chase.look_ahead = look_ahead;
+            for _ in 0..45 {
+                let _ = render_with_hud(&mut r1080, &mut ui1080, &mut d, dt);
+            }
+            for st in states {
+                ui1080.reticle_preview = Some(format!("reticle_{st}_{bg}"));
+                let img = render_with_hud(&mut r1080, &mut ui1080, &mut d, dt);
+                let (cw, ch) = if st == "nameplate" {
+                    (320, 220)
+                } else {
+                    (200, 200)
+                };
+                let cx = (1920 - cw) / 2;
+                let cy = if st == "nameplate" {
+                    1080 / 2 - 130
+                } else {
+                    (1080 - ch) / 2
+                };
+                let crop = crop_1to1(&img, cx, cy, cw, ch);
+                let path = out.join(format!("native-crop-{st}-{bg}.png"));
+                crate::save_png(&path, &crop)?;
+                println!("wrote {}", path.display());
+            }
+        }
+        ui1080.reticle_preview = None;
     }
 
     Ok(())

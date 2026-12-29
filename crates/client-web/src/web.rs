@@ -186,6 +186,17 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     ui.pixels_per_point = dpr as f32;
     ui.show_hud = opts.hud != "off";
     ui.demo_hud = opts.hud == "demo";
+    if opts.hud.starts_with("reticle_") {
+        ui.reticle_preview = Some(opts.hud.clone());
+        demo.set_chase_focus();
+        if opts.hud.ends_with("_sky") {
+            demo.chase.look_up = 8.0;
+            demo.chase.look_ahead = 14.0;
+        } else if opts.hud.ends_with("_ground") {
+            demo.chase.look_up = 0.0;
+            demo.chase.look_ahead = 12.0;
+        }
+    }
     demo.show_overlay = !ui.show_hud;
     if let Some(activity) = demo.pick_at_start() {
         ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });

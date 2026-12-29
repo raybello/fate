@@ -583,6 +583,38 @@ fn boss(p: &Painter, t: &Theme, b: &BossBar, icons: Icons<'_>, screen: Rect) {
     }
 }
 
+fn outlined_text(
+    p: &Painter,
+    t: &Theme,
+    at: Pos2,
+    text: &str,
+    font: egui::FontId,
+    colour: Color32,
+) {
+    let alpha = colour.a() as f32 / 255.0;
+    let outline = Theme::fade(t.panel, 0.92 * alpha);
+    let r = t.px(1.3).max(1.1);
+    for (dx, dy) in [
+        (-r, 0.0),
+        (r, 0.0),
+        (0.0, -r),
+        (0.0, r),
+        (-r * 0.75, -r * 0.75),
+        (r * 0.75, -r * 0.75),
+        (-r * 0.75, r * 0.75),
+        (r * 0.75, r * 0.75),
+    ] {
+        p.text(
+            at + vec2(dx, dy),
+            Align2::CENTER_CENTER,
+            text,
+            font.clone(),
+            outline,
+        );
+    }
+    p.text(at, Align2::CENTER_CENTER, text, font, colour);
+}
+
 fn enemy_nameplate(p: &Painter, t: &Theme, np: &EnemyNameplate, screen: Rect) {
     let a = np.alpha.clamp(0.0, 1.0);
     if a <= 0.01 {
@@ -592,53 +624,76 @@ fn enemy_nameplate(p: &Painter, t: &Theme, np: &EnemyNameplate, screen: Rect) {
         screen.left() + np.at.0 * screen.width(),
         screen.top() + np.at.1 * screen.height(),
     );
-    let badge_s = t.px(16.0);
-    let bar_w = t.px(116.0);
-    let bar_h = t.px(4.5);
-    let total_w = badge_s + t.px(5.0) + bar_w;
-    let left = (anchor.x - total_w * 0.5).clamp(
+    // Legible minimum sizes at 1080p (and scaled down gracefully):
+    // badge ~14-16 px, name >= 12 px, bar >= 3 px tall, with dark backing plate.
+    let badge_s = t.px(18.0).max(14.0);
+    let name_px = t.px(13.0).max(12.0);
+    let bar_w = t.px(128.0).max(112.0);
+    let bar_h = t.px(5.0).max(3.5);
+    let gap = t.px(6.0).max(4.5);
+    let pad_x = t.px(6.0).max(5.0);
+    let pad_y = t.px(4.5).max(3.5);
+    let inner_w = badge_s + gap + bar_w;
+    let inner_h = (name_px + t.px(3.5).max(2.5) + bar_h).max(badge_s);
+    let plate_w = inner_w + pad_x * 2.0;
+    let plate_h = inner_h + pad_y * 2.0;
+
+    let left = (anchor.x - plate_w * 0.5).clamp(
         screen.left() + t.px(8.0),
-        screen.right() - total_w - t.px(8.0),
+        screen.right() - plate_w - t.px(8.0),
     );
-    let top =
-        (anchor.y - t.px(24.0)).clamp(screen.top() + t.px(92.0), screen.bottom() - t.px(48.0));
+    let top = (anchor.y - plate_h - t.px(10.0)).clamp(
+        screen.top() + t.px(92.0),
+        screen.bottom() - plate_h - t.px(48.0),
+    );
+    let badge_col = if np.elite { t.heat } else { t.danger };
+
+    // Chamfered dark backing plate behind the entire nameplate for >= 10:1
+    // contrast over bright sky, pale ground, and dark terrain.
+    let plate_r = Rect::from_min_size(pos2(left, top), vec2(plate_w, plate_h));
+    p.add(egui::Shape::convex_polygon(
+        t.chamfer_points(plate_r, t.px(4.5).max(3.5)),
+        Theme::fade(t.panel, 0.88 * a),
+        Stroke::new(t.px(1.0).max(1.0), Theme::fade(badge_col, 0.65 * a)),
+    ));
 
     // Chamfered threat/tier badge on the left (original Fate angular tile).
-    let badge_r = Rect::from_min_size(pos2(left, top), vec2(badge_s, badge_s));
-    let badge_col = if np.elite { t.heat } else { t.danger };
+    let badge_r = Rect::from_min_size(
+        pos2(left + pad_x, top + (plate_h - badge_s) * 0.5),
+        vec2(badge_s, badge_s),
+    );
     p.add(egui::Shape::convex_polygon(
-        t.chamfer_points(badge_r, t.px(3.5)),
-        Theme::fade(t.panel, 0.85 * a),
-        Stroke::new(t.px(1.2), Theme::fade(badge_col, a)),
+        t.chamfer_points(badge_r, t.px(3.5).max(2.5)),
+        Theme::fade(badge_col, 0.22 * a),
+        Stroke::new(t.px(1.3).max(1.1), Theme::fade(badge_col, a)),
     ));
     let badge_txt = if np.elite {
         "!".to_string()
     } else {
         np.tier.to_string()
     };
-    t.text(
-        p,
+    p.text(
         badge_r.center(),
         Align2::CENTER_CENTER,
         badge_txt,
-        t.small(),
-        Theme::fade(badge_col, a),
-    );
-
-    // Enemy name in small crisp text next to the badge.
-    let text_x = badge_r.right() + t.px(5.0);
-    t.text(
-        p,
-        pos2(text_x, top + t.px(1.0)),
-        Align2::LEFT_TOP,
-        &np.name,
-        t.small(),
+        egui::FontId::proportional(t.px(11.5).max(10.5)),
         Theme::fade(t.text, a),
     );
 
-    // Thin danger-red health bar underneath, lost part dimmed.
-    let bar_r = Rect::from_min_size(pos2(text_x, top + t.px(14.0)), vec2(bar_w, bar_h));
-    p.rect_filled(bar_r, 0.0, Theme::fade(t.panel, 0.75 * a));
+    // Enemy name in crisp >= 12 px text next to the badge.
+    let text_x = badge_r.right() + gap;
+    p.text(
+        pos2(text_x, top + pad_y),
+        Align2::LEFT_TOP,
+        &np.name,
+        egui::FontId::proportional(name_px),
+        Theme::fade(t.text, a),
+    );
+
+    // Danger-red health bar underneath (>= 3 px tall), lost part dimmed.
+    let bar_y = top + pad_y + name_px + t.px(3.0).max(2.5);
+    let bar_r = Rect::from_min_size(pos2(text_x, bar_y), vec2(bar_w, bar_h));
+    p.rect_filled(bar_r, 0.0, Theme::fade(t.dim, 0.28 * a));
     let fill = if np.killed {
         0.0
     } else {
@@ -651,7 +706,7 @@ fn enemy_nameplate(p: &Painter, t: &Theme, np: &EnemyNameplate, screen: Rect) {
     p.rect_stroke(
         bar_r,
         0.0,
-        Stroke::new(t.px(0.8), Theme::fade(t.dim, 0.45 * a)),
+        Stroke::new(t.px(0.9).max(0.8), Theme::fade(t.dim, 0.55 * a)),
         egui::StrokeKind::Inside,
     );
 }
@@ -673,15 +728,12 @@ fn crosshair(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, screen: Rec
             screen.top() + h.at.1 * screen.height() - drift_y,
         );
         let colour = if h.crit { t.heat } else { t.text };
-        let font = if h.crit { t.title() } else { t.label_font() };
-        t.text(
-            p,
-            at,
-            Align2::CENTER_CENTER,
-            h.value.to_string(),
-            font,
-            Theme::fade(colour, k),
-        );
+        let font = egui::FontId::proportional(if h.crit {
+            t.px(21.0).max(18.0)
+        } else {
+            t.px(15.0).max(13.5)
+        });
+        outlined_text(p, t, at, &h.value.to_string(), font, Theme::fade(colour, k));
     }
 }
 
