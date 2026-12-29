@@ -35,8 +35,8 @@ at a weapon mount like any part, through the garage (FATE-98).
       weapons only when met before the hull. A shielded part hit while an
       armour panel lies on the round's path through it gives the hit to the
       panel. A destroyed part (0 health, still attached) lets rounds through.
-    - **The power cell is the battery until FATE-97.** The cell does not
-      exist yet; `Battery` is shielded in its place.
+    - **The power cell is the `Battery` part** (FATE-97), and it is shielded
+      like the engine and the core chip.
     - **Construction machines have no mounts, from the garage's list.**
       `data/garage.ron` already names the construction machines (FATE-98),
       and the garage refuses weapons on them; a test checks that none has a
