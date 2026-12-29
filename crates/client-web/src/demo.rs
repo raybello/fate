@@ -47,6 +47,14 @@ pub mod vfx_view;
 #[derive(Component)]
 struct Visual(Vec<(MeshId, MaterialId, Mat4)>);
 
+/// Which of a body's [`Visual`] meshes are treads (FATE-135): per mesh, the
+/// track it follows (0 left, 1 right), and how far each track has run, m.
+#[derive(Component)]
+struct Treads {
+    track: Vec<Option<usize>>,
+    scroll_m: [f32; 2],
+}
+
 /// The plasma dart's length at its preset scale, m: a tracer's stretch is
 /// the path covered in a tick over this (FATE-49).
 const TRACER_LIBRARY_LEN_M: f32 = 1.2;
@@ -442,6 +450,9 @@ pub struct Demo {
     pub mode: CameraMode,
     chase: ChaseCamera,
     pub(crate) focus: Option<Entity>,
+    /// Draw tread meshes (FATE-135); off, they are left out as before the
+    /// tread nodes were drawn (for the tread capture's cost comparison).
+    pub(crate) draw_treads: bool,
     scenario: String,
     frame_ms: f64,
     /// The camera's forward on the last drawn frame: where the player aims
@@ -667,6 +678,7 @@ impl Demo {
                 mode: CameraMode::Orbit,
                 chase: ChaseCamera::default(),
                 focus: None,
+                draw_treads: true,
                 scenario: id.to_string(),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
@@ -725,6 +737,7 @@ impl Demo {
                 mode: CameraMode::Orbit,
                 chase: ChaseCamera::default(),
                 focus: None,
+                draw_treads: true,
                 scenario: id.to_string(),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
@@ -917,6 +930,7 @@ impl Demo {
                 c
             },
             focus: chase_scene.then_some(focus).flatten(),
+            draw_treads: true,
             scenario: id.to_string(),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1014,6 +1028,7 @@ impl Demo {
             mode: CameraMode::Orbit,
             chase: ChaseCamera::default(),
             focus: None,
+            draw_treads: true,
             scenario: id.to_string(),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
@@ -1803,14 +1818,41 @@ impl Demo {
                 continue;
             };
             let local = iso_mat(&m.local);
-            let parts = draws
+            let mut parts: Vec<(MeshId, MaterialId, Mat4)> = draws
                 .iter()
                 .map(|(mesh, mat)| (*mesh, *mat, local))
                 .collect();
-            self.app
+            let mut track: Vec<Option<usize>> = vec![None; parts.len()];
+            // The excavator's treads (FATE-135): its tread nodes are its
+            // node's children in the glb, drawn with it at their pose
+            // relative to it, and marked as treads.
+            let tracked = self
+                .app
                 .world
-                .entity_mut(e)
-                .insert((Visual(parts), StructureDrawn));
+                .get::<fate_game::excavator::Excavator>(e)
+                .is_some();
+            if tracked && let Some(own) = model.model.nodes.get(&m.node) {
+                let look = &fate_game::excavator::ExcavatorRules::builtin().treads;
+                for (i, n) in look.nodes.iter().enumerate() {
+                    let (Some(node), Some(d)) = (model.model.nodes.get(n), model.draws.get(n))
+                    else {
+                        continue;
+                    };
+                    let rel = local * own.world.inverse() * node.world;
+                    for (mesh, mat) in d {
+                        parts.push((*mesh, *mat, rel));
+                        track.push(Some(i));
+                    }
+                }
+            }
+            let mut ent = self.app.world.entity_mut(e);
+            ent.insert((Visual(parts), StructureDrawn));
+            if track.iter().any(Option::is_some) {
+                ent.insert(Treads {
+                    track,
+                    scroll_m: [0.0; 2],
+                });
+            }
         }
     }
 
@@ -2693,21 +2735,50 @@ impl Demo {
             self.impact_fx.update(self.frame_dt);
             f.impact_frame(&self.impact_fx);
         }
+        // Each tread runs on at its track's speed (FATE-135).
+        let dt = self.frame_dt;
+        let mut tq = self
+            .app
+            .world
+            .query::<(&mut Treads, &fate_game::excavator::Excavator)>();
+        for (mut tr, x) in tq.iter_mut(&mut self.app.world) {
+            for (s, v) in tr.scroll_m.iter_mut().zip(x.tracks) {
+                *s += v * dt;
+            }
+        }
+        let look = &fate_game::excavator::ExcavatorRules::builtin().treads;
         let mut q = self.app.world.query_filtered::<(
             &Transform,
             &PrevTransform,
             &Visual,
+            Option<&Treads>,
             Has<HiddenWhileAttached>,
             Has<fate_game::vehicle::PartOf>,
         ), Without<GroupMember>>();
-        for (cur, prev, vis, hidden, attached) in q.iter(&self.app.world) {
+        for (cur, prev, vis, treads, hidden, attached) in q.iter(&self.app.world) {
             if hidden && attached {
                 continue;
             }
             let t = interp(&prev.0, cur, alpha);
             let body = Mat4::from_rotation_translation(t.rot, t.pos);
-            for (mesh, mat, local) in &vis.0 {
-                f.draw(*mesh, *mat, body * *local);
+            for (k, (mesh, mat, local)) in vis.0.iter().enumerate() {
+                match treads.and_then(|tr| tr.track.get(k).copied().flatten().map(|i| (tr, i))) {
+                    Some(_) if !self.draw_treads => {}
+                    Some((tr, i)) => f.draw_tread(
+                        *mesh,
+                        *mat,
+                        body * *local,
+                        fate_render::Tread {
+                            scroll_m: tr.scroll_m[i.min(1)],
+                            pitch_m: look.pitch_m,
+                            groove: look.groove,
+                            flatten: look.flatten,
+                            plate: look.plate,
+                            axis: look.axis,
+                        },
+                    ),
+                    None => f.draw(*mesh, *mat, body * *local),
+                }
             }
         }
         // Each weapon part's turret angles (FATE-49), for its yoke and gun.

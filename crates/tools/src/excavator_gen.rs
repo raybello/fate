@@ -81,6 +81,29 @@ fn tuning(r: &ExcavatorRules) -> String {
     s
 }
 
+/// The treads' look (FATE-135).
+fn treads(r: &ExcavatorRules) -> String {
+    let t = &r.treads;
+    let mut s = String::from(BANNER);
+    s.push_str("<!-- Source: data/excavator.ron `treads` -->\n\n| Setting | Value |\n| --- | --- |\n");
+    for (k, v) in [
+        ("Tread nodes (left, right)", t.nodes.join(", ")),
+        ("Groove pitch (rounded to fit the loop)", format!("{} m", t.pitch_m)),
+        ("Groove darkening", format!("{}", t.groove)),
+        ("Texture flattened to plain links", format!("{}", t.flatten)),
+        ("Link grey (linear)", format!("{}", t.plate)),
+        (
+            "Loop axis",
+            t.axis.map_or("the mesh's longer axis".into(), |a| {
+                if a == 0 { "x".into() } else { "z".into() }
+            }),
+        ),
+    ] {
+        let _ = writeln!(s, "| {k} | {v} |");
+    }
+    s
+}
+
 /// The teeth (forward, up) relative to the ground under the centre, every
 /// tenth of a stroke at `boom_deg`.
 pub fn teeth_path(r: &ExcavatorRules, boom_deg: f32) -> Vec<(f32, f32)> {
@@ -209,6 +232,10 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         GeneratedFile {
             path: format!("{GENERATED_DIR}/excavator-tuning.md"),
             contents: tuning(&r),
+        },
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/excavator-treads.md"),
+            contents: treads(&r),
         },
         GeneratedFile {
             path: format!("{GENERATED_DIR}/excavator-stroke.md"),

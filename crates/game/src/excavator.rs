@@ -79,6 +79,31 @@ impl Hulls {
     }
 }
 
+/// How a machine's treads look as they run (FATE-135): drawn by the
+/// client as a belt of grooves around each tread mesh's loop, which the
+/// renderer takes from the mesh's bounds, so a new tracked machine needs
+/// only this.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TreadLook {
+    /// The glb nodes that are treads, left then right (they follow the
+    /// left and right track speeds).
+    pub nodes: Vec<String>,
+    /// Groove spacing along the belt, m.
+    pub pitch_m: f32,
+    /// How much a groove darkens the tread, 0..1.
+    pub groove: f32,
+    /// How far the tread's texture gives way to plain worn-steel links,
+    /// 0..1.
+    pub flatten: f32,
+    /// The links' worn-steel grey (linear albedo).
+    pub plate: f32,
+    /// The loop's axis in the mesh's space (0 = x, 2 = z) when it is not
+    /// the longer of the two.
+    #[serde(default)]
+    pub axis: Option<u8>,
+}
+
 /// Excavator tuning (`data/excavator.ron`).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -127,6 +152,8 @@ pub struct ExcavatorRules {
     pub bucket_m: f32,
     /// Collision boxes.
     pub hulls: Hulls,
+    /// The treads' look (FATE-135; drawing only).
+    pub treads: TreadLook,
 }
 
 impl ExcavatorRules {

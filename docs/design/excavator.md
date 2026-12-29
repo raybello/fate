@@ -18,9 +18,8 @@ them up in a later PR; `test.excavator` and `test.excavator.swing` exercise them
     - **The rig never pushes a vehicle.** A kinematic body pushes with unlimited force, so every
       part is swept along its motion each tick and the rig stalls instead of moving into a vehicle,
       cargo or debris (the hydraulic stall).
-    - **The tread does not scroll yet.** The tracks are split nodes (`track_l`, `track_r`) and the
-      sim records each track's speed, but the renderer's materials have no UV offset to scroll the
-      tread texture. That is a follow-up for the render worker.
+    - **The treads run** (FATE-135, [Treads](#treads-fate-135)): each is a belt of grooves moving
+      around its loop at its track's speed.
 
 ## The rig
 
@@ -48,6 +47,76 @@ axes, with the wider end at the pivot, and scaled so their pivots are exactly th
 apart. The script measures `ring_height_m`, the track gauge and length, and each part's collision
 box, which go in `data/excavator.ron`; a test checks the glb's pivots, teeth and `COL_*` boxes
 against the data.
+
+## Treads (FATE-135)
+
+Each track is a closed belt that runs with its track's speed: forward and back together when the
+excavator drives, opposite ways when it turns on the spot. The belt's grooves are drawn by the lit
+shader's tread path (`Frame::draw_tread`, [render.md](../architecture/render.md#treads-fate-135)), and its
+texture slides with them.
+
+| Before (the glb as FATE-52 made it) | After |
+| --- | --- |
+| ![The old tracks: slivers of the undercarriage mesh around the rollers](../assets/img/fate-135/tread-before.jpg) | ![The repaired tracks: a closed steel belt with moving grooves](../assets/img/fate-135/tread-after.jpg) |
+
+![The excavator drives forward, turns on the spot both ways and backs up; the treads run with the tracks](../assets/img/fate-135/excavator-treads.gif)
+
+![Close on the left tread while it drives and turns](../assets/img/fate-135/tread-close.gif)
+
+*`fate-client-native --tread-capture <dir>` on `test.excavator.drive`, Metal.*
+
+**The belts.** The tracks were split from the undercarriage by distance from the centre line, which
+left `track_l` and `track_r` shells of slivers, and the slivers that stayed in the undercarriage
+mesh were what Mission 2 showed. `tools/blender/repair_treads.py` repairs the glb offline:
+
+- it deletes the undercarriage's faces within 20 cm inside or 15 cm outside each track's loop
+  outline (949 of 2,311 triangles; the rollers and frame sit well inside);
+- it replaces each track node's mesh with a closed stadium band fitted to the node's bounds,
+  6 cm thick and as wide as the mean of the two (0.89 m), with a plain worn-steel texture;
+- it gives the band UVs whose `u` runs along the loop over its perimeter, the shader's loop
+  coordinate below.
+
+The nodes, pivots, `ANCHOR_` empties and `COL_` boxes are unchanged.
+
+**The loop.** In the tread mesh's own space, with forward along −axis, the loop is a stadium in the
+plane of the axis and +Y: end radius \(r\) is half the mesh's height, and the straight runs have
+half-length \(L\), half the mesh's length less \(r\). The renderer takes both from the mesh's bounds,
+so a new tracked machine needs only its tread node names in data. A point's place along the loop
+\(s\) runs forward along the bottom first:
+
+$$
+s = \begin{cases}
+L - a & \text{bottom run } (|a| \le L,\ y < 0) \\
+2L + r\,(\theta + \tfrac{\pi}{2}) & \text{front arc, } \theta = \operatorname{atan2}(y,\ -L - a) \\
+3L + \pi r + a & \text{top run } (|a| \le L,\ y \ge 0) \\
+4L + \pi r + r\,(\theta + \tfrac{\pi}{2}) & \text{rear arc, } \theta = \operatorname{atan2}(-y,\ a - L)
+\end{cases}
+\qquad P = 4L + 2\pi r
+$$
+
+The grooves sit where \(\operatorname{fract}((s + d)/p') < 0.3\), with \(d\) the distance the track has run and
+\(p' = P / \operatorname{round}(P/p)\) the data's pitch rounded so a whole number fits around the
+loop. The texture is sampled at \(u + d/P\). As \(d\) grows, both move to lower \(s\): rearward
+along the bottom, which stays still against the ground, and forward along the top.
+
+!!! example "Worked example: the left track"
+    The repaired `track_l` is 4.17 m long and 0.876 m high, so \(r = 0.438\) m,
+    \(L = 2.085 - 0.438 = 1.647\) m and \(P = 4 \times 1.647 + 2\pi \times 0.438 = 9.34\) m. The data's pitch of
+    0.22 m rounds to \(p' = 9.34 / 42 = 0.222\) m. Driving at `drive_mps` (1.6 m/s), 7.2 grooves a
+    second pass under the frame and the texture slides 0.17 of its width a second. Turning on the
+    spot at `turn_rad_s` (0.45 rad/s), the tracks run at \(\pm 0.45 \times 2.79 / 2 = \pm 0.63\) m/s, opposite ways.
+
+--8<-- "reference/generated/excavator-treads.md"
+
+??? warning "Differences from Plane (FATE-135)"
+    - **A procedural belt, not a plain UV offset.** Plane asked for a UV offset in the materials.
+      The excavator's generated meshes have atlas UVs, scattered charts with no strip along a
+      tread, so an offset alone would smear the texture. The belt's own UVs now run along the loop
+      and slide by \(d/P\), and the grooves are drawn from the loop coordinate.
+    - **The asset was repaired offline.** The broken tread is fixed in the glb by a script, not
+      replaced at load, so the game ships no runtime mesh code and no slivers.
+    - **Treads have their own pipeline and instance stream.** Only tread draws carry the extra
+      three vec4s. Every other lit instance is as it was.
 
 ## Controls
 

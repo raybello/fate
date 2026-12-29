@@ -15,7 +15,7 @@ use super::{Globals, MeshKind, Renderer, Stream};
 use crate::cascades;
 use crate::culling::Frustum;
 use crate::particles::FeedMode;
-use crate::{Frame, InstanceRaw, MeshId, TerrainInstanceRaw, lod};
+use crate::{Frame, InstanceRaw, MeshId, TerrainInstanceRaw, TreadInstanceRaw, lod};
 
 /// A run of instances sharing mesh and texture.
 #[derive(Copy, Clone, Debug)]
@@ -67,6 +67,25 @@ fn batch<T: Copy>(
 
 fn inst_model(i: &InstanceRaw) -> Mat4 {
     Mat4::from_cols_array_2d(&i.model)
+}
+
+/// A tread draw's instance (FATE-135): the loop is a stadium in the plane
+/// of the mesh's longer horizontal axis (or `t.axis`) and +Y, from its
+/// bounds: end radius half the height, straight runs the rest of the
+/// length.
+fn tread_instance(base: InstanceRaw, t: &crate::Tread, min: Vec3, max: Vec3) -> TreadInstanceRaw {
+    let size = max - min;
+    let axis = t.axis.unwrap_or(if size.x > size.z { 0 } else { 2 });
+    let length = if axis == 0 { size.x } else { size.z };
+    let r = 0.5 * size.y;
+    let half_run = (0.5 * length - r).max(0.0);
+    let c = 0.5 * (min + max);
+    TreadInstanceRaw {
+        base,
+        tread: [t.scroll_m, t.pitch_m, t.groove, t.flatten],
+        shape: [f32::from(axis), half_run, r, t.plate],
+        centre: [c.x, c.y, c.z, 0.0],
+    }
 }
 
 fn terrain_model(i: &TerrainInstanceRaw) -> Mat4 {
@@ -235,6 +254,20 @@ impl Renderer {
             }
         }
         draws.sort_by_key(|d| (d.2, d.1, d.0));
+        // Treads (FATE-135): their own instances for the main pass, the
+        // loop from each mesh's bounds; in the shadow passes they are
+        // ordinary lit meshes.
+        let mut treads: Vec<(MeshId, u32, bool, TreadInstanceRaw)> = Vec::new();
+        let mut shadow_draws = draws.clone();
+        for (mesh, tex, raw, t) in &f.treads {
+            let Some(Some(gm)) = self.meshes.get(mesh.0 as usize) else {
+                continue;
+            };
+            treads.push((*mesh, *tex, false, tread_instance(*raw, t, gm.min, gm.max)));
+            shadow_draws.push((*mesh, *tex, false, *raw));
+        }
+        treads.sort_by_key(|d| (d.1, d.0));
+        shadow_draws.sort_by_key(|d| (d.2, d.1, d.0));
         let mut terrain: Vec<(MeshId, u32, bool, TerrainInstanceRaw)> =
             f.terrain.iter().map(|(m, r)| (*m, 0, false, *r)).collect();
         terrain.sort_by_key(|d| d.0);
@@ -244,6 +277,14 @@ impl Renderer {
         let mut inst: Vec<InstanceRaw> = Vec::new();
         let mut tinst: Vec<TerrainInstanceRaw> = Vec::new();
         let (main_b, culled) = batch(&draws, inst_model, &self.meshes, &main_frustum, &mut inst);
+        let mut trinst: Vec<TreadInstanceRaw> = Vec::new();
+        let (main_tr, tr_culled) = batch(
+            &treads,
+            |t: &TreadInstanceRaw| inst_model(&t.base),
+            &self.meshes,
+            &main_frustum,
+            &mut trinst,
+        );
         let (main_t, tculled) = batch(
             &terrain,
             terrain_model,
@@ -266,12 +307,14 @@ impl Renderer {
         let mut shadow_b = Vec::new();
         for c in casc.iter().take(n_casc as usize) {
             let fr = Frustum::from_view_proj(c.view_proj);
-            let (b, _) = batch(&draws, inst_model, &self.meshes, &fr, &mut inst);
+            let (b, _) = batch(&shadow_draws, inst_model, &self.meshes, &fr, &mut inst);
             let (t, _) = batch(&terrain, terrain_model, &self.meshes, &fr, &mut tinst);
             shadow_b.push((b, t));
         }
         self.instances
             .write(&self.device, &self.queue, bytemuck::cast_slice(&inst));
+        self.tread_instances
+            .write(&self.device, &self.queue, bytemuck::cast_slice(&trinst));
         self.terrain_instances
             .write(&self.device, &self.queue, bytemuck::cast_slice(&tinst));
         self.water_instances
@@ -502,6 +545,27 @@ impl Renderer {
                 pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
                 draw_calls += 1;
                 triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+            }
+            // Treads (FATE-135), with their own pipeline and instances.
+            if !main_tr.is_empty() {
+                pass.set_pipeline(&self.pipes.lit_tread);
+                pass.set_bind_group(2, &self.dent_bind, &[]);
+                pass.set_vertex_buffer(1, self.tread_instances.buf.slice(..));
+                for bt in &main_tr {
+                    let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) else {
+                        continue;
+                    };
+                    let tb = self
+                        .textures
+                        .get(bt.tex as usize)
+                        .unwrap_or(&self.textures[0]);
+                    pass.set_bind_group(1, tb, &[]);
+                    pass.set_vertex_buffer(0, gm.vertices.slice(..));
+                    pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                    draw_calls += 1;
+                    triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                }
             }
             pass.set_pipeline(&self.pipes.sky);
             pass.draw(0..3, 0..1);
@@ -746,8 +810,9 @@ impl Renderer {
             shadow_draw_calls: shadow_calls,
             triangles,
             instances: (main_b.iter().map(|b| b.count).sum::<u32>()
+                + main_tr.iter().map(|b| b.count).sum::<u32>()
                 + main_t.iter().map(|b| b.count).sum::<u32>()),
-            culled: culled + tculled,
+            culled: culled + tr_culled + tculled,
             merged_groups,
             particles: live as u32,
             decals: n_decals as u32,

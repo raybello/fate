@@ -668,6 +668,57 @@ draw undented.
     - **The docs media use hand-set dents** on a parked pickup. In the
       80 km/h crash scenes the struck panels break off and fly out of frame.
 
+## Treads (FATE-135)
+
+`Frame::draw_tread(mesh, material, transform, Tread)` draws a tread mesh as a belt of grooves
+moving around its loop. `Tread` holds:
+
+- `scroll_m`: the distance the track has run;
+- `pitch_m` and `groove`: the groove spacing and how much a groove darkens;
+- `flatten` and `plate`: how far the texture gives way to plain links, and their grey;
+- an optional `axis`.
+
+Tread draws go through their own pipeline, `lit_tread`. It uses the lit shader's `vs_tread` and
+`fs_tread` entry points, which share the lit vertex and fragment code (dents, decals, shading).
+Its instance stream adds three vec4s to the lit instance:
+
+- (scroll, pitch, groove, flatten);
+- (axis, half run, end radius, link grey);
+- the loop's centre.
+
+Every other lit instance stays at seven vec4s. In the shadow passes a tread is an ordinary lit
+mesh.
+
+```mermaid
+flowchart LR
+  D["Frame::draw_tread"] --> E["end of frame: mesh bounds →<br/>axis, half run L, end radius r, centre"]
+  E --> M["main pass: lit_tread pipeline<br/>tread instance stream"]
+  E --> S["shadow passes: plain lit instance"]
+  M --> F["fs_tread: loop coordinate s,<br/>grooves at fract((s + d)/p'),<br/>texture at u + d/P"]
+```
+
+The loop is derived from the mesh's object-space bounds at frame build: the longer horizontal
+axis, an end radius of half the height, and straight runs for the rest. `fs_tread` works out each
+fragment's place along the loop and darkens a groove across 30 % of each pitch. The edges are
+softened by a pixel's worth of \(s\), and the grooves fade out where a pitch is under two pixels. The
+texture is sampled at \(u + d/P\), so a belt whose `u` runs around the loop
+(`tools/blender/repair_treads.py`) slides with the grooves. The formula and a worked example are in
+[the excavator's design](../design/excavator.md#treads-fate-135).
+
+**Cost.** Two treads add two instanced draws, 1,920 triangles in all. Close on the excavator's
+treads while it turns (`--tread-capture`, Metal, M1 Pro, median of three alternating 60-frame
+blocks, each run's figure the median of its blocks):
+
+| Run | Scene pass, treads drawn | Scene pass, treads left out (as on main) |
+| --- | --- | --- |
+| 1 | 0.806 ms | 0.841 ms |
+| 2 | 0.811 ms | 0.847 ms |
+| 3 | 0.808 ms | 0.848 ms |
+| **Median** | **0.808 ms** | **0.847 ms** |
+
+*Drawing the treads is 0.04 ms cheaper: the opaque belts hide the undercarriage and ground behind
+them, which saves more fragment work than the tread shader adds.*
+
 ## Particles
 
 `emit_particles` writes a burst into a ring pool, one pool per blend mode
