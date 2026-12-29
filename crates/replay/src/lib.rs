@@ -36,6 +36,17 @@ use fate_core::InputFrame;
 use fate_game::terrain::TerrainEvent;
 use serde::{Deserialize, Serialize};
 
+/// The crate's package name, used by tools and logs.
+pub const CRATE_NAME: &str = env!("CARGO_PKG_NAME");
+
+/// Package names of the internal crates this crate depends on, in
+/// dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
+pub const INTERNAL_DEPS: &[&str] = &[
+    fate_core::CRATE_NAME,
+    fate_world::CRATE_NAME,
+    fate_game::CRATE_NAME,
+];
+
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"FATEREPL";
 /// Newest format version: 3 adds `InputFrame::aim_range` (FATE-143);

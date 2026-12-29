@@ -1,0 +1,21 @@
+[package]
+name = "fate-replay"
+description = "The .fatereplay format: recorded player inputs and state hashes."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fate-core.workspace = true
+fate-world.workspace = true
+fate-game.workspace = true
+bincode.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+zstd.workspace = true
