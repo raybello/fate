@@ -230,6 +230,10 @@ nothing held, then enough), `confirming_sends_one_store_craft_with_the_chosen_pe
 and `a_refusal_shows_its_reason` (`workbench_view.rs`), and the screen's own
 tests in `crates/ui/src/workbench.rs`. `fate-client-native
 --workbench-capture <dir>` records a full craft natively;
+
+![Native: the pattern offer chosen, its perk changed from Composite to Hardened, the confirm box, the craft through the store, "Made 1 × Uncommon Armour sheet (Hardened)", then the Parts tab with the new sheet](../assets/img/fate-136/workbench-craft.gif)
+
+
 `scripts/workbench-web.mjs` records the same on the web.
 
 ## Refining
