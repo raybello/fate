@@ -42,6 +42,9 @@ pub struct Requests {
     /// Switch to this scene (FATE-53): a title mission row, or the next
     /// mission once one is finished. The client saves, then rebuilds.
     pub scene: Option<String>,
+    /// Join this activity server (`host:port`, FATE-57): the title's Join
+    /// server row.
+    pub join: Option<String>,
 }
 
 /// The UI state.
@@ -872,6 +875,7 @@ impl GameUi {
                 }
                 UiEvent::BeginRebind(_) => self.input.begin_capture(),
                 UiEvent::Quit => self.requests.quit = true,
+                UiEvent::JoinServer => self.requests.join = self.data.join_server.clone(),
                 UiEvent::PlayMission(i) => {
                     if let Some((_, scene)) = self.missions.get(i)
                         && scene != demo.scenario()
