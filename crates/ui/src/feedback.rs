@@ -38,13 +38,8 @@ pub fn draw_note(ctx: &egui::Context, t: &Theme, text: &str, time: f32) {
         Stroke::new(t.px(1.0), Theme::fade(t.rule, 0.8)),
         egui::StrokeKind::Inside,
     );
-    let caret = if (time * 2.0) as i64 % 2 == 0 {
-        "▏"
-    } else {
-        " "
-    };
     let galley = p.layout(
-        format!("{text}{caret}"),
+        text.to_string(),
         t.body(),
         t.text,
         field.width() - t.px(16.0),
@@ -52,11 +47,21 @@ pub fn draw_note(ctx: &egui::Context, t: &Theme, text: &str, time: f32) {
     // Keep the end of a long note in view.
     let over = (galley.size().y - (field.height() - t.px(16.0))).max(0.0);
     let clip = p.with_clip_rect(field.shrink(t.px(2.0)));
-    clip.galley(
-        field.min + vec2(t.px(8.0), t.px(8.0) - over),
-        galley,
-        t.text,
-    );
+    let origin = field.min + vec2(t.px(8.0), t.px(8.0) - over);
+    // The caret, a thin bar after the last character (FATE-159: it was the
+    // character U+258F, which Inter does not have, so it drew as a
+    // missing-glyph box).
+    let end = galley
+        .pos_from_cursor(galley.end())
+        .translate(origin.to_vec2());
+    clip.galley(origin, galley, t.text);
+    if (time * 2.0) as i64 % 2 == 0 {
+        clip.rect_filled(
+            Rect::from_min_size(end.min, vec2(t.px(1.5), end.height())),
+            0.0,
+            t.text,
+        );
+    }
     t.text(
         &p,
         pos2(r.right() - pad, r.bottom() - pad),

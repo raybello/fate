@@ -560,20 +560,32 @@ impl RosterScreen {
                 0.0,
                 col,
             );
-            let name = if focused && let Some(n) = &self.renaming {
-                format!("{n}▏")
+            let renaming = if focused {
+                self.renaming.as_ref()
             } else {
-                c.name.clone()
+                None
             };
+            let name = renaming.cloned().unwrap_or_else(|| c.name.clone());
             let pad = t.px(14.0);
-            t.text(
+            let colour = if c.can_go() { t.text } else { t.dim };
+            let at = t.text(
                 p,
                 r.min + vec2(pad, t.px(8.0)),
                 Align2::LEFT_TOP,
                 name,
                 t.body(),
-                if c.can_go() { t.text } else { t.dim },
+                colour,
             );
+            // The rename caret, a thin bar after the name (FATE-159: it was
+            // the character U+258F, which Inter does not have, so it drew as
+            // a missing-glyph box).
+            if renaming.is_some() {
+                p.rect_filled(
+                    Rect::from_min_size(pos2(at.right(), at.top()), vec2(t.px(1.5), at.height())),
+                    0.0,
+                    colour,
+                );
+            }
             t.text(
                 p,
                 r.min + vec2(pad, t.px(30.0)),

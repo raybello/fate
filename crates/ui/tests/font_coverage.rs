@@ -172,23 +172,13 @@ fn files(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
 
 /// Every non-ASCII character in the literals of `files`, with the first
 /// file it was seen in.
-///
-/// Characters the unmodified Inter 4.1 never had are left out, so the test
-/// checks what the subset could have dropped: U+258F (left one-eighth
-/// block, the caret in `fate_ui::feedback`) is drawn as egui's missing-glyph
-/// box today, before and after the subset.
-const NOT_IN_INTER: &[char] = &['\u{258F}'];
-
 fn shown_chars(paths: &[PathBuf]) -> BTreeMap<char, String> {
     let root = root();
     let mut seen = BTreeMap::new();
     for p in paths {
         let src = std::fs::read_to_string(p).unwrap_or_default();
         for lit in literals(&src) {
-            for c in lit
-                .chars()
-                .filter(|c| !c.is_ascii() && !c.is_control() && !NOT_IN_INTER.contains(c))
-            {
+            for c in lit.chars().filter(|c| !c.is_ascii() && !c.is_control()) {
                 seen.entry(c)
                     .or_insert_with(|| p.strip_prefix(&root).unwrap_or(p).display().to_string());
             }
