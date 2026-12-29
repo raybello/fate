@@ -194,12 +194,12 @@ impl WaveSpawner for HollowSpawner {
             let mut q = world.query_filtered::<Entity, With<crate::vehicle::DriverInput>>();
             let mut hosts: Vec<Entity> = q.iter(world).collect();
             // A possessed machine is where the player is, too (FATE-36).
-            if let Some(h) = world
-                .get_resource::<crate::possess::Possession>()
-                .map(|p| p.host)
-                && !hosts.contains(&h)
-            {
-                hosts.push(h);
+            if let Some(p) = world.get_resource::<crate::possess::Possession>() {
+                for h in p.players().map(|p| p.host) {
+                    if !hosts.contains(&h) {
+                        hosts.push(h);
+                    }
+                }
             }
             let driven: Vec<(Entity, Option<Vec3>)> = hosts
                 .into_iter()

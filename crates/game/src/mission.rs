@@ -26,12 +26,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
-use bevy_ecs::message::{Message, Messages};
+use bevy_ecs::message::Message;
 use bevy_ecs::prelude::*;
+use fate_core::presentation;
 use fate_core::vfx::{VfxEvent, VfxKind};
 use fate_core::{
-    App, CurrentInputs, FixedUpdate, InputFrame, Quat, Tick, TickStart, Vec2, Vec3, WorldOrigin,
-    WorldPos,
+    App, CurrentInputs, FixedUpdate, InputFrame, Quat, Tick, Vec2, Vec3, WorldOrigin, WorldPos,
 };
 use fate_sim::vehicle::{VehicleDef, iso_inv, iso_mul};
 use fate_sim::{Isometry, PhysicsWorld};
@@ -892,12 +892,6 @@ pub struct MissionSet;
 
 const MAX_UNREAD: usize = 1024;
 
-fn bound_audio(mut m: ResMut<Messages<AudioCue>>) {
-    if m.len() > MAX_UNREAD {
-        m.update();
-    }
-}
-
 /// Starts `def` with its areas placed off `anchors`. Call after the vehicle,
 /// scavenging, crafting and possession are installed and the player's
 /// vehicle is spawned.
@@ -932,10 +926,7 @@ pub fn install(app: &mut App, def: &'static MissionDef, anchors: &Anchors) {
     });
     app.world.init_resource::<MissionEvents>();
     app.world.init_resource::<FieldToolkit>();
-    if !app.world.contains_resource::<Messages<AudioCue>>() {
-        app.world.init_resource::<Messages<AudioCue>>();
-        app.fixed.add_systems(bound_audio.in_set(TickStart));
-    }
+    presentation::install::<AudioCue>(app, MAX_UNREAD);
     app.fixed.add_systems(
         (
             mission_input
@@ -1215,13 +1206,14 @@ fn emit(world: &mut World, e: MissionEvent) {
 
 fn audio(world: &mut World, cue: &str, pos: Option<Vec3>) {
     let tick = world.resource::<Tick>().0;
-    if let Some(mut m) = world.get_resource_mut::<Messages<AudioCue>>() {
-        m.write(AudioCue {
+    presentation::send(
+        world,
+        AudioCue {
             cue: cue.to_string(),
             pos,
             tick,
-        });
-    }
+        },
+    );
     // FATE-39's mixer has a generic stinger on the music bus: the music cues
     // (`<mission>.music.*`) play it until audio maps the named cues.
     if cue.contains(".music.") {
@@ -1239,16 +1231,17 @@ fn audio(world: &mut World, cue: &str, pos: Option<Vec3>) {
 
 fn vfx(world: &mut World, kind: VfxKind, pos: Vec3, intensity: f32, attach: Option<Entity>) {
     let tick = world.resource::<Tick>().0;
-    if let Some(mut m) = world.get_resource_mut::<Messages<VfxEvent>>() {
-        m.write(VfxEvent {
+    presentation::send(
+        world,
+        VfxEvent {
             kind,
             pos,
             normal: Vec3::Y,
             intensity,
             attach,
             tick,
-        });
-    }
+        },
+    );
 }
 
 /// How many of `arch` are mounted on the player's vehicle.
@@ -2107,7 +2100,8 @@ fn check_wreck(world: &mut World, run: &mut MissionRun) {
     }
     // A Fixed-mode rebuild ends a spark still flying (FATE-46).
     if damage_wreck && spark.0 {
-        crate::spark::end(world, crate::spark::SparkEnd::Replaced);
+        let slot = possess::first_slot(world);
+        crate::spark::end(world, slot, crate::spark::SparkEnd::Replaced);
     }
     run.flipped_ticks = 0;
     run.stuck_ticks = 0;

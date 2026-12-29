@@ -1,17 +1,16 @@
 //! Visual-effect events (FATE-105): what game code tells the client to show.
 //!
 //! Data only. Sim and game systems write [`VfxEvent`]s with a
-//! `MessageWriter<VfxEvent>` in `FixedPostUpdate`; the client drains them each
+//! [`presentation::Present`]`<VfxEvent>` in `FixedPostUpdate`; the client drains them each
 //! frame and maps each [`VfxKind`] to a ported library effect through
 //! `data/vfx_events.ron`. Nothing in the fixed step reads them, so they never
 //! touch the state hash or golden replays.
 
 use bevy_ecs::entity::Entity;
-use bevy_ecs::message::{Message, Messages};
-use bevy_ecs::prelude::*;
+use bevy_ecs::message::Message;
 use glam::Vec3;
 
-use crate::{App, TickStart};
+use crate::{App, presentation};
 
 /// What happened.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -114,23 +113,16 @@ pub struct VfxEvent {
 /// Unread events kept when no client drains them (headless runs), at most.
 pub const MAX_UNREAD: usize = 4096;
 
-fn bound_unread(mut m: ResMut<Messages<VfxEvent>>) {
-    if m.len() > MAX_UNREAD {
-        m.update();
-    }
-}
-
-/// Registers the message. The client drains `Messages<VfxEvent>` each frame.
+/// Registers the message, unless the app is
+/// [`Headless`](presentation::Headless). The client drains `Messages<VfxEvent>` each frame.
 pub fn install(app: &mut App) {
-    if app.world.contains_resource::<Messages<VfxEvent>>() {
-        return;
-    }
-    app.world.init_resource::<Messages<VfxEvent>>();
-    app.fixed.add_systems(bound_unread.in_set(TickStart));
+    presentation::install::<VfxEvent>(app, MAX_UNREAD);
 }
 
 #[cfg(test)]
 mod tests {
+    use bevy_ecs::message::Messages;
+
     use super::*;
 
     fn write(app: &mut App, n: usize) {
