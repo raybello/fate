@@ -240,6 +240,11 @@ flowchart LR
   runner puts a tail spike in about one run in ten, up to 55% over that run's
   p50; the median drops one or two. The p99 still measures the hitches the
   budget is for, which a p50 would not. The extra runs cost about 20 s.
+- **The cargo ratio and the drones' cost are medians of three runs** (FATE-131): the cargo
+  overhead is a ratio of two p50s of about 0.26 ms, and the drones' cost a difference of two
+  sub-millisecond means, so one slow runner moved them by several points (the cargo ratio read
+  14.9 % once, against 4.7 to 6.7 % on the runs around it). `perf-check` takes `--cargo-json` and
+  `--hollow-json` more than once and checks the median.
 - **`bench.fleet30` runs its full 1,800 ticks** (FATE-131 round 2a). Until
   then it ran 600, which end before the lanes touch (about tick 840). From
   there an impact boost on any vehicle makes the whole step about three times

@@ -385,11 +385,20 @@ jobs:
       - name: Terrain edit benchmark (collider work, dig spike, real-time job wait)
         run: cargo run --release -p fate-game --example dig_bench -- --out "$GITHUB_WORKSPACE/dig.json" --realtime
       - name: Cargo overhead benchmark (10 crates against an empty bed)
-        run: cargo run --release -p fate-game --example cargo_bench -- --out "$GITHUB_WORKSPACE/cargo.json"
+        # Three runs, checked on the median (FATE-131): a ratio of two
+        # sub-millisecond p50s, which one slow runner can move by 10 points.
+        run: |
+          for i in 1 2 3; do
+            cargo run --release -p fate-game --example cargo_bench -- --out "$GITHUB_WORKSPACE/cargo-$i.json"
+          done
       - name: Ability systems budget (30 players; FATE-51)
         run: cargo run --release -p fate-game --example ability_bench -- --out "$GITHUB_WORKSPACE/abilities.json"
       - name: Hollow drone budgets (24 drones, nav tile; FATE-50)
-        run: cargo run --release -p fate-game --example hollow_bench -- --out "$GITHUB_WORKSPACE/hollow.json"
+        # Three runs, checked on the median, like the cargo ratio.
+        run: |
+          for i in 1 2 3; do
+            cargo run --release -p fate-game --example hollow_bench -- --out "$GITHUB_WORKSPACE/hollow-$i.json"
+          done
       - name: Fleet step cost and bench.fleet30 (FATE-109)
         run: |
           cargo run --release -p fate-game --example fleet_cost -- --out "$GITHUB_WORKSPACE/fleet.json"
@@ -424,8 +433,8 @@ jobs:
             --mesh-wasm-json mesh-out/mesh-wasm.json \
             --dig-json dig.json \
             --gen-json gen.json \
-            --cargo-json cargo.json \
-            --hollow-json hollow.json \
+            --cargo-json cargo-1.json --cargo-json cargo-2.json --cargo-json cargo-3.json \
+            --hollow-json hollow-1.json --hollow-json hollow-2.json --hollow-json hollow-3.json \
             --abilities-json abilities.json \
             --fleet30-json fleet30.json --fleet30-json fleet30-2.json --fleet30-json fleet30-3.json \
             --fleet30-json fleet30-4.json --fleet30-json fleet30-5.json \
@@ -447,7 +456,8 @@ jobs:
             report-4.json
             report-5.json
             fleet.json
-            hollow.json
+            hollow-*.json
+            cargo-*.json
             abilities.json
             fleet30.json
             fleet30-2.json
