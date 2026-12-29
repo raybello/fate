@@ -161,6 +161,9 @@ pub enum CraftError {
     Incompatible(String),
     /// Nothing to repair.
     Undamaged,
+    /// The perks asked for are not one per column from the pattern's
+    /// unlocked perks.
+    Perks(String),
 }
 
 impl std::fmt::Display for CraftError {
@@ -179,6 +182,7 @@ impl std::fmt::Display for CraftError {
             Self::Unknown(s) => write!(f, "unknown {s}"),
             Self::Incompatible(s) => write!(f, "incompatible: {s}"),
             Self::Undamaged => write!(f, "nothing to repair"),
+            Self::Perks(s) => write!(f, "perks: {s}"),
         }
     }
 }
@@ -309,6 +313,158 @@ pub struct StoreJob {
     pub request: fate_meta::RequestId,
     /// The items the store made, once it answered.
     pub items: Option<Vec<u64>>,
+    /// The rarity crafted, when not the recipe's (a pattern craft).
+    pub rarity: Option<fate_meta::Rarity>,
+}
+
+/// The store's patterns for the account and the utilities it has, from the
+/// last refresh (store mode, FATE-136): what the workbench may offer
+/// beyond the Common recipes.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct StorePatterns {
+    /// The account's patterns.
+    pub patterns: Vec<fate_meta::PatternView>,
+    /// The account's utilities (`Utility::bit` flags).
+    pub utilities: u32,
+}
+
+/// A craft the workbench can offer from an unlocked pattern (store mode):
+/// the archetype at a rarity the account's utilities allow, its cost and
+/// the perks it may choose.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PatternOffer {
+    /// The archetype's key (`"tire.street"`).
+    pub archetype: String,
+    /// The rarity it is crafted at.
+    pub rarity: fate_meta::Rarity,
+    /// The Common recipe behind it (its time and count).
+    pub recipe: String,
+    /// The store's cost, grams by material key.
+    pub inputs: Vec<(String, u32)>,
+    /// Perks to choose: one per column.
+    pub columns: u8,
+    /// The pattern's unlocked perks, by key.
+    pub perks: Vec<String>,
+}
+
+/// What the workbench can craft from the account's unlocked patterns, above
+/// Common (store mode; nothing otherwise). Each comes at every rarity the
+/// account's utilities unlock (`craft_gate`), when the pattern has a perk
+/// for every column.
+pub fn pattern_offers(world: &World) -> Vec<PatternOffer> {
+    if !crate::inventory_store::active(world) {
+        return vec![];
+    }
+    let Some(sp) = world.get_resource::<StorePatterns>() else {
+        return vec![];
+    };
+    let (rules, catalog, _) = crate::meta_bridge::solo_parts();
+    let keys = crate::garage::store::Keys::solo();
+    let mut out = vec![];
+    for p in sp.patterns.iter().filter(|p| p.unlocked) {
+        let Some(def) = catalog.archetypes.get(&p.archetype) else {
+            continue;
+        };
+        let Some(common) = recipes()
+            .iter()
+            .find(|r| r.output == def.key && r.rarity == fate_meta::Rarity::Common)
+        else {
+            continue;
+        };
+        let perks: Vec<String> = p
+            .unlocked_perks
+            .iter()
+            .filter_map(|id| keys.perk_key(*id))
+            .collect();
+        for (&rarity, &utility) in &rules.craft_gate {
+            if rarity == fate_meta::Rarity::Common || sp.utilities & utility.bit() == 0 {
+                continue;
+            }
+            let columns = rules.perk_columns.get(&rarity).copied().unwrap_or(0);
+            if usize::from(columns) > perks.len() {
+                continue;
+            }
+            out.push(PatternOffer {
+                archetype: def.key.clone(),
+                rarity,
+                recipe: common.id.clone(),
+                inputs: rules
+                    .craft_cost(&catalog, def, rarity)
+                    .into_iter()
+                    .map(|(m, g)| (keys.material_key(m), g))
+                    .collect(),
+                columns,
+                perks: perks.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// Starts a pattern craft through the store (store mode, FATE-136):
+/// `archetype` at `rarity` with `perks`, one per column from the pattern's
+/// unlocked perks. The store checks the pattern, the utilities and the
+/// perks and debits the materials; the items arrive with the job's
+/// delivery tick, as for a recipe. Returns the delivery tick.
+pub fn start_pattern_craft_in(
+    world: &mut World,
+    archetype: &str,
+    rarity: fate_meta::Rarity,
+    perks: &[&str],
+) -> Result<u32, CraftError> {
+    let offer = pattern_offers(world)
+        .into_iter()
+        .find(|o| o.archetype == archetype && o.rarity == rarity)
+        .ok_or(CraftError::NeedsPattern)?;
+    let mut seen = std::collections::BTreeSet::new();
+    if perks.len() != usize::from(offer.columns)
+        || perks
+            .iter()
+            .any(|p| !offer.perks.iter().any(|q| q == p) || !seen.insert(*p))
+    {
+        return Err(CraftError::Perks(format!(
+            "{} distinct of {:?}",
+            offer.columns, offer.perks
+        )));
+    }
+    let m = missing(world.resource::<Inventory>(), &offer.inputs);
+    if !m.is_empty() {
+        return Err(CraftError::Missing(m));
+    }
+    let r = recipe(&offer.recipe).ok_or_else(|| CraftError::Unknown(offer.recipe.clone()))?;
+    let tick = world.get_resource::<Tick>().map_or(0, |t| t.0);
+    world.init_resource::<CraftQueue>();
+    crate::inventory_store::flush_claim(world);
+    let perk_choices: Vec<(u8, fate_meta::PerkId)> = perks
+        .iter()
+        .enumerate()
+        .map(|(c, p)| (c as u8, fate_meta::PerkId::of(p)))
+        .collect();
+    let request = world
+        .resource_mut::<crate::meta_bridge::MetaRequests>()
+        .push(tick, 0, |request_id| fate_meta::wire::Call::Craft {
+            req: fate_meta::CraftRequest {
+                request_id,
+                archetype: fate_meta::ArchetypeId::of(archetype),
+                rarity,
+                perk_choices,
+            },
+        });
+    let mut inv = world.resource_mut::<Inventory>();
+    for (m, g) in &offer.inputs {
+        inv.take_material(m, *g);
+    }
+    let done = tick + r.ticks();
+    world.resource_mut::<CraftQueue>().jobs.push(CraftJob {
+        recipe: r.id.clone(),
+        done_tick: done,
+        store: Some(StoreJob {
+            request,
+            items: None,
+            rarity: Some(rarity),
+        }),
+    });
+    Ok(done)
 }
 
 /// Crafts waiting for their time. [`start_craft`] spends the materials up
@@ -407,6 +563,7 @@ pub fn start_craft_in(
         store: Some(StoreJob {
             request,
             items: None,
+            rarity: None,
         }),
     });
     Ok(done)
@@ -424,13 +581,14 @@ pub fn deliver(tick: Res<Tick>, mut queue: ResMut<CraftQueue>, mut inv: ResMut<I
         let Some(r) = recipe(&job.recipe) else {
             continue;
         };
-        if let Some(ids) = job.store.and_then(|s| s.items) {
-            // The store's items, under their store ids.
+        if let Some((ids, rarity)) = job.store.and_then(|s| Some((s.items?, s.rarity))) {
+            // The store's items, under their store ids (the refresh after
+            // its answer brings their perks).
             for id in ids {
                 inv.items.push(ItemInstance {
                     instance_id: id,
                     archetype: r.output.clone(),
-                    rarity: r.rarity,
+                    rarity: rarity.unwrap_or(r.rarity),
                     perks: Vec::new(),
                     health: 1.0,
                     flags: item_flags::CRAFTED,

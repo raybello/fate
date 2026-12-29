@@ -1409,3 +1409,225 @@ fn a_world_object_is_claimed_once() {
     );
     assert_eq!(s.scan(), Vec::<String>::new());
 }
+
+/// Runs `f` on a [`fate_game::garage::store::StoreGarage`] over the session.
+fn with_store_garage<R>(
+    s: &mut Session,
+    f: impl FnOnce(&mut fate_game::garage::store::StoreGarage) -> R,
+) -> R {
+    let local = inventory_store::local(&s.app.world);
+    let solo = &mut s.solo;
+    s.app.world.resource_scope(
+        |w, mut g: bevy_ecs::world::Mut<fate_game::garage::Garage>| {
+            let mut inv = w.resource_mut::<Inventory>();
+            let mut sg = fate_game::garage::store::StoreGarage {
+                garage: &mut g,
+                inventory: &mut inv,
+                cx: fate_game::garage::roster::Context {
+                    rules: fate_game::garage::GarageRules::builtin(),
+                    lib: fate_game::garage::library(),
+                    tier: 0,
+                },
+                store: solo,
+                keys: fate_game::garage::store::Keys::solo(),
+                local,
+            };
+            f(&mut sg)
+        },
+    )
+}
+
+/// The store's items, as the store sees them.
+fn store_items(s: &mut Session) -> Vec<fate_meta::ItemView> {
+    let Reply::Inventory(inv) = s.solo.call(Call::Inventory).unwrap() else {
+        panic!("inventory")
+    };
+    inv.items
+}
+
+/// FATE-136, the Phase 2 gate's pattern session, scripted the way a player
+/// plays it in store mode: scavenge wrecks; kill Hollow drones until three
+/// Uncommon copies of one craftable part drop; dismantle the three, which
+/// unlocks its pattern and its copies' perks; finish the Water Works (the
+/// Smelter); mine bauxite and refine aluminium; craft the part at Uncommon
+/// with a chosen perk through the store; tune it; repair a worn starter
+/// tyre. Every step is the store's, and the dupe scan is clean.
+#[test]
+fn the_pattern_session_scavenges_unlocks_crafts_tunes_and_repairs() {
+    use fate_meta::{ArchetypeId, Rarity, Utility};
+    let (_, catalog, _) = meta_bridge::solo_parts();
+    let keys = fate_game::garage::store::Keys::solo();
+    // 1. Scavenge the scene's two wrecks.
+    let mut scenario = fate_game::scenarios::make("test.scavenge").expect("registered");
+    let mut app = App::new();
+    scenario.build(&mut app, 1);
+    craft::install(&mut app);
+    let storage = Shared::default();
+    let mut s = Session::open_in(&storage, new_clock(), app);
+    let rubber = s.store_grams("mat.rubber");
+    for t in 0..scenario.default_ticks() {
+        s.app
+            .world
+            .insert_resource(fate_core::CurrentInputs(scenario.inputs(Tick(t))));
+        s.step(1);
+    }
+    s.step(60);
+    assert!(s.store_grams("mat.rubber") > rubber, "the wrecks' rubber");
+    // 2. Kill drones until three Uncommon copies of one craftable part.
+    let craftable = |a: ArchetypeId| {
+        catalog.archetypes.get(&a).is_some_and(|d| {
+            craft::recipes()
+                .iter()
+                .any(|r| r.output == d.key && r.rarity == Rarity::Common)
+        })
+    };
+    let mut copies: Vec<fate_meta::ItemView> = vec![];
+    for wave in 0.. {
+        assert!(wave < 80, "no three Uncommon copies in {wave} waves");
+        kill(&mut s, 24);
+        let mut ticks = 0;
+        while !s
+            .app
+            .world
+            .resource::<fate_game::ai::HollowLedger>()
+            .kills
+            .is_empty()
+            || !s
+                .app
+                .world
+                .resource::<inventory_store::SourceQueue>()
+                .counts
+                .is_empty()
+        {
+            s.step(30);
+            ticks += 30;
+            assert!(ticks < 60 * 60);
+        }
+        s.step(2);
+        let mut by: std::collections::BTreeMap<ArchetypeId, Vec<fate_meta::ItemView>> =
+            Default::default();
+        for i in store_items(&mut s) {
+            if i.rarity == Rarity::Uncommon && i.equipped_on.is_none() && craftable(i.archetype) {
+                by.entry(i.archetype).or_default().push(i);
+            }
+        }
+        if let Some(v) = by.into_values().find(|v| v.len() >= 3) {
+            copies = v;
+            break;
+        }
+    }
+    let archetype = copies[0].archetype;
+    let key = catalog.archetypes[&archetype].key.clone();
+    eprintln!("three Uncommon {key}");
+    // 3. Dismantle the three copies: the pattern unlocks, with their perks.
+    for c in &copies[..3] {
+        with_store_garage(&mut s, |g| g.dismantle(c.id)).expect("dismantle");
+    }
+    inventory_store::refresh_world(&mut s.app.world, &mut s.solo).expect("refresh");
+    let pattern = s
+        .app
+        .world
+        .resource::<craft::StorePatterns>()
+        .patterns
+        .iter()
+        .find(|p| p.archetype == archetype)
+        .cloned()
+        .expect("a pattern");
+    assert!(pattern.unlocked, "three dismantles unlock it");
+    assert!(!pattern.unlocked_perks.is_empty(), "with the copies' perks");
+    // No Smelter yet: nothing above Common to offer.
+    assert!(craft::pattern_offers(&s.app.world).is_empty());
+    // 4. The Water Works: Mission 2's rewards, contributed; the Smelter.
+    let mut calls = fate_game::project::ProjectCalls::default();
+    let reward: Vec<(String, u16)> = ["steel", "polymer", "wire"]
+        .iter()
+        .map(|m| (format!("mission.m2_running_water.{m}"), 1))
+        .collect();
+    let mut ticks = 0;
+    while !fate_game::project::step(&mut s.app.world, &mut calls, "project.water_works", &reward) {
+        s.step(1);
+        ticks += 1;
+        assert!(ticks < 120 * 60, "the Water Works is not done");
+    }
+    inventory_store::refresh_world(&mut s.app.world, &mut s.solo).expect("refresh");
+    let utilities = s.app.world.resource::<craft::StorePatterns>().utilities;
+    assert_ne!(utilities & Utility::Smelter.bit(), 0, "the Smelter");
+    // 5. Aluminium: mine bauxite in the excavator, refine six at the Smelter.
+    s.step(10 * 60);
+    s.mine("mat.bauxite", 24_000);
+    inventory_store::flush_claim(&mut s.app.world);
+    s.step(2);
+    assert_eq!(s.store_grams("mat.bauxite"), 24_000);
+    let refine = craft::recipe("refine.aluminium").expect("refine.aluminium");
+    // Dismantling Uncommon copies gave some back already.
+    let aluminium = s.store_grams("mat.aluminium");
+    for _ in 0..6 {
+        craft::start_craft_in(&mut s.app.world, refine, Station::Smelter).expect("refine");
+        s.step(refine.ticks() + 2);
+    }
+    assert_eq!(s.store_grams("mat.aluminium"), aluminium + 6_000);
+    // 6. The Uncommon craft, with a chosen perk.
+    let offer = craft::pattern_offers(&s.app.world)
+        .into_iter()
+        .find(|o| o.archetype == key && o.rarity == Rarity::Uncommon)
+        .expect("an Uncommon offer");
+    assert_eq!(offer.columns, 1);
+    let wants: Vec<(&str, u32)> = offer
+        .inputs
+        .iter()
+        .filter(|(m, _)| m != "mat.aluminium")
+        .map(|(m, g)| (m.as_str(), *g))
+        .collect();
+    s.claim_debris_for(&wants);
+    let perk = offer.perks.last().expect("a perk").clone();
+    let before: std::collections::BTreeSet<u64> =
+        store_items(&mut s).iter().map(|i| i.id).collect();
+    let done = craft::start_pattern_craft_in(&mut s.app.world, &key, Rarity::Uncommon, &[&perk])
+        .expect("the pattern craft starts");
+    let wait = done - s.app.world.resource::<Tick>().0;
+    s.step(wait + 2);
+    let made: Vec<fate_meta::ItemView> = store_items(&mut s)
+        .into_iter()
+        .filter(|i| !before.contains(&i.id))
+        .collect();
+    assert!(!made.is_empty(), "the store made the items");
+    for i in &made {
+        assert_eq!((i.archetype, i.rarity), (archetype, Rarity::Uncommon));
+        let chosen: Vec<String> = i
+            .perks
+            .iter()
+            .filter_map(|c| keys.perk_key(c.options[usize::from(c.selected)]))
+            .collect();
+        assert_eq!(chosen, vec![perk.clone()], "the chosen perk");
+    }
+    assert!(
+        s.app
+            .world
+            .resource::<Inventory>()
+            .items
+            .iter()
+            .any(|i| i.instance_id == made[0].id && i.rarity == Rarity::Uncommon),
+        "delivered at Uncommon"
+    );
+    // A perk the pattern lacks, or two for one column, is refused.
+    assert!(matches!(
+        craft::start_pattern_craft_in(&mut s.app.world, &key, Rarity::Uncommon, &["perk.none"]),
+        Err(craft::CraftError::Perks(_))
+    ));
+    // 7. Tune it one level (two units of aluminium).
+    let level = with_store_garage(&mut s, |g| g.tune(made[0].id, "grip")).expect("tune");
+    assert_eq!(level, 1);
+    assert_eq!(
+        s.store_grams("mat.aluminium"),
+        aluminium,
+        "four for the craft, two for the tune"
+    );
+    // 8. Repair a worn starter tyre.
+    let worn = store_items(&mut s)
+        .into_iter()
+        .find(|i| i.condition < 1000)
+        .expect("a worn starter tyre");
+    let c = with_store_garage(&mut s, |g| g.repair(worn.id)).expect("repair");
+    assert_eq!(c, 1000);
+    assert_eq!(s.scan(), Vec::<String>::new());
+}

@@ -120,6 +120,44 @@ item's tier material. The tier's cap is 0, 2, 5 or 10.
 - A crafted item takes one perk per random column, chosen from
   `unlocked_perks`. It never has two options in a column; only drops can.
 
+**At the workbench (FATE-136).** In store mode the game reads the account's
+patterns and utilities from the store after every refresh
+(`craft::StorePatterns`). Each unlocked pattern with a Common recipe is
+offered (`craft::pattern_offers`) at every rarity whose station the account
+has (`craft_gate`: the Smelter for Uncommon). The offer carries the store's
+cost and the pattern's perks. `craft::start_pattern_craft_in` sends the
+store's `craft` with one chosen perk per column. The store checks the
+pattern, the station and the perks, and debits the materials. The items
+arrive at the recipe's delivery tick, at the crafted rarity.
+
+*Worked example: Uncommon armour sheet.* The Common recipe is 12 kg of
+scrap steel and 0.5 kg of copper wire. At Uncommon, $f = 1.5$, plus 4 units
+of aluminium at 1 kg each:
+
+$$
+18\ \text{kg steel} + 0.75\ \text{kg copper wire} + 4\ \text{kg aluminium}
+$$
+
+with one perk from the pattern's `unlocked_perks`. Tuning it to level 1
+then costs $1 \times 2$ units of aluminium.
+
+```mermaid
+flowchart LR
+  A[scavenge wrecks] --> B[kill drones: 3 Uncommon copies]
+  B --> C[dismantle 3: pattern + perks]
+  C --> D[Water Works: Smelter]
+  D --> E[mine bauxite, refine aluminium]
+  E --> F[craft Uncommon, chosen perk]
+  F --> G[tune]
+  G --> H[repair a worn tyre]
+```
+
+`the_pattern_session_scavenges_unlocks_crafts_tunes_and_repairs`
+(`crates/game/tests/inventory_store.rs`) plays that session in store mode.
+Every step goes through the store, and the dupe scan is clean. The client's
+workbench screen does not list recipes yet. Crafting runs from mission
+objectives and from this API.
+
 ## Refining
 
 Refining recipes turn ore into the tier materials (plan 01b's chains). They
