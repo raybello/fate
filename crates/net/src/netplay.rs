@@ -84,13 +84,15 @@ pub struct Overlay {
     pub damage_events: u32,
     /// Wrecks the server reported.
     pub wrecks: u32,
+    /// Nearby vehicles posed at each predicted tick.
+    pub near: usize,
 }
 
 impl Overlay {
     /// The overlay as text lines.
     pub fn lines(&self) -> String {
         format!(
-            "net: slot {} | tick {} (server {:.0}) | RTT {:.0} ms\ncorrections {} ({}/min, last {:.3} m)\nremotes {} | buffer {:.1} | delay {:.2} intervals\nsnapshot {} B | {} received\nhits {} | damage {} | wrecks {}",
+            "net: slot {} | tick {} (server {:.0}) | RTT {:.0} ms\ncorrections {} ({}/min, last {:.3} m)\nnear {}\nremotes {} | buffer {:.1} | delay {:.2} intervals\nsnapshot {} B | {} received\nhits {} | damage {} | wrecks {}",
             self.slot.map_or("-".to_string(), |s| s.to_string()),
             self.tick,
             self.server_tick,
@@ -98,6 +100,7 @@ impl Overlay {
             self.corrections,
             self.corrections_per_min,
             self.last_error_m,
+            self.near,
             self.remotes,
             self.buffer_depth,
             self.interp_delay,
@@ -137,6 +140,7 @@ pub struct NetPlay {
     pending_own: Option<OwnVehicleState>,
     kicked: Option<String>,
     join_tick: Option<u32>,
+    near: std::collections::BTreeSet<NetId>,
     world_pieces: Vec<Option<Vec<u8>>>,
     world_loaded: Option<u32>,
 }
@@ -172,6 +176,7 @@ impl NetPlay {
             pending_own: None,
             kicked: None,
             join_tick: None,
+            near: Default::default(),
             world_pieces: Vec::new(),
             world_loaded: None,
         }
@@ -379,9 +384,13 @@ impl NetPlay {
     }
 
     fn inputs(&self, tick: u32, live: InputFrame) -> Vec<InputFrame> {
+        if !self.playing(tick) {
+            return vec![self.hold; self.players];
+        }
+        // In play the others' inputs are unknown: they coast, rather than
+        // brake against whatever pushes them.
         let mut v = vec![self.hold; self.players];
         if let Some(s) = self.slot
-            && self.playing(tick)
             && s < v.len()
         {
             v[s] = live;
@@ -392,6 +401,7 @@ impl NetPlay {
     /// Steps one predicted tick, saving the state before it.
     fn step(&mut self, app: &mut App, input: InputFrame) {
         let t = app.tick().0;
+        self.pose_near(app, t);
         let state = rewind::save(&app.world);
         let chassis = self.own_chassis(app).unwrap_or_default();
         self.ring.put(Slot {
@@ -456,6 +466,7 @@ impl NetPlay {
             .clock
             .render_tick(now_us)
             .map(|t| t.max(0.0) as u32);
+        self.update_near(app);
         while f64::from(app.tick().0) <= self.tick_f.floor() {
             let t = app.tick().0;
             let input = if self.playing(t) { live } else { self.hold };
@@ -484,6 +495,7 @@ impl NetPlay {
         self.overlay.corrections_per_min = self.corrections_at.len() as u32;
         self.overlay.interp_delay = self.remote.clock.delay_intervals();
         self.overlay.remotes = poses.len();
+        self.overlay.near = self.near.len();
         let depth: usize = poses
             .iter()
             .filter_map(|(id, _)| self.remote.get(*id))
@@ -569,6 +581,59 @@ impl NetPlay {
         );
     }
 
+    /// Which other vehicles are near enough to touch the own one.
+    fn update_near(&mut self, app: &App) {
+        let Some(own) = self.own_chassis(app) else {
+            self.near.clear();
+            return;
+        };
+        let (r, release) = (self.pcfg.contact_radius_m, self.pcfg.contact_release);
+        for (id, _) in self.ids.clone() {
+            if Some(id) == self.own {
+                continue;
+            }
+            let Some(s) = self.remote.get(id).and_then(|v| v.buffer.newest()) else {
+                continue;
+            };
+            let d = Chassis {
+                pos: s.pos,
+                ..Default::default()
+            }
+            .distance(&own);
+            if d < r {
+                self.near.insert(id);
+            } else if d > r * release {
+                self.near.remove(&id);
+            }
+        }
+    }
+
+    /// Poses the nearby vehicles where the server has them at tick `t`.
+    fn pose_near(&self, app: &mut App, t: u32) {
+        let origin = app
+            .world
+            .get_resource::<WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
+        for id in &self.near {
+            let Some(&e) = self.ids.get(id) else { continue };
+            let Some(p) = self.remote.pose_at(*id, f64::from(t)) else {
+                continue;
+            };
+            Self::move_vehicle(
+                app,
+                e,
+                &BodyState {
+                    pos: origin.to_local(world_pos(p.pos)),
+                    rot: p.rot,
+                    lin_vel: p.vel,
+                    ang_vel: p.ang,
+                    sleeping: false,
+                },
+            );
+        }
+    }
+
     fn pose_remotes(&self, app: &mut App, poses: &[(NetId, crate::interp::RemotePose)]) {
         let origin = app
             .world
@@ -577,7 +642,7 @@ impl NetPlay {
             .unwrap_or_default();
         for (id, pose) in poses {
             let Some(&e) = self.ids.get(id) else { continue };
-            if Some(*id) == self.own {
+            if Some(*id) == self.own || self.near.contains(id) {
                 continue;
             }
             let local = origin.to_local(world_pos(pose.pos));
@@ -653,7 +718,17 @@ impl NetPlay {
                 sleeping: false,
             },
         );
-        for t in s..now {
+        let err = self.replay(app, s, now, &before);
+        self.overlay.corrections += 1;
+        self.overlay.last_error_m = err;
+        self.corrections_at.push(self.last_ping_us.unwrap_or(0));
+    }
+
+    /// Steps again from `from` (its state loaded) to `now` on the inputs the
+    /// ring holds, and smooths the drawn own vehicle from `before`; returns
+    /// how far it moved, m.
+    fn replay(&mut self, app: &mut App, from: u32, now: u32, before: &Chassis) -> f32 {
+        for t in from..now {
             let input = self.ring.get(t).map_or(self.hold, |x| x.input);
             self.step(app, input);
         }
@@ -663,17 +738,17 @@ impl NetPlay {
             (before.pos[1] - after.pos[1]) as f32,
             (before.pos[2] - after.pos[2]) as f32,
         );
-        self.overlay.corrections += 1;
-        self.overlay.last_error_m = err.length();
-        self.corrections_at.push(self.last_ping_us.unwrap_or(0));
-        self.smoother = if err.length() > self.pcfg.snap_m {
+        // On top of what is still being smoothed away.
+        let pos = self.smoother.pos + err;
+        self.smoother = if pos.length() > self.pcfg.snap_m {
             Smoother::default()
         } else {
             Smoother {
-                pos: err,
-                rot: (before.rot * after.rot.inverse()).normalize(),
+                pos,
+                rot: (self.smoother.rot * before.rot * after.rot.inverse()).normalize(),
             }
         };
+        err.length()
     }
 }
 
