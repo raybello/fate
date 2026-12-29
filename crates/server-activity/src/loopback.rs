@@ -12,7 +12,7 @@ use fate_core::{App, InputFrame, Tick};
 use fate_game::scenarios::{self, Scenario};
 
 use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot};
-use crate::session::Token;
+use crate::session::Pass;
 
 /// Frames per packet (07b §1).
 pub const REDUNDANCY: usize = 8;
@@ -76,7 +76,7 @@ impl Link for BotLink {
             // Everyone joins at once, and gets the slot of their number.
             out.extend((0..self.bots as u64).map(|n| LinkEvent::Join {
                 conn: ConnId(n),
-                token: Token(n),
+                pass: Pass::local(n),
             }));
         }
         let newest = self.tick + LEAD;

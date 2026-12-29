@@ -8,6 +8,7 @@
 
 pub mod aim_watch;
 pub mod clock;
+pub mod door;
 pub mod input_queue;
 pub mod lifecycle;
 pub mod link;
@@ -28,6 +29,7 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_game::CRATE_NAME,
     fate_net::CRATE_NAME,
     fate_replay::CRATE_NAME,
+    fate_meta::CRATE_NAME,
 ];
 
 /// The version line `--version` prints.

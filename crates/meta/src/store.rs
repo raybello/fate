@@ -7,6 +7,7 @@ use futures_core::Stream;
 
 use crate::error::MetaError;
 use crate::ids::*;
+use crate::matchmaking::*;
 use crate::types::*;
 
 /// A boxed, sendable stream (the shape `futures::stream::BoxStream` has).
@@ -301,6 +302,42 @@ pub trait MetaStore: Send + Sync {
     ) -> Result<QueueTicket, MetaError>;
     /// Leaves the queue.
     async fn dequeue(&self, req: RequestId, s: &Session) -> Result<(), MetaError>;
+    /// Where the player is between queueing and playing.
+    async fn ticket(&self, s: &Session) -> Result<TicketStatus, MetaError>;
+    /// Every activity somebody waits for (orchestrator only).
+    async fn queue_depths(&self, auth: &ServerAuth) -> Result<Vec<QueueDepth>, MetaError>;
+    /// Moves the `most` players who have waited longest for `activity` into
+    /// a new match, drafted into `teams` (0 for none). `NotFound` when
+    /// nobody waits (orchestrator only).
+    async fn claim_match(
+        &self,
+        req: RequestId,
+        auth: &ServerAuth,
+        activity: ActivityId,
+        most: u32,
+        teams: u8,
+    ) -> Result<MatchClaim, MetaError>;
+    /// A claimed match's server is up at `addr`: hands every player their
+    /// join token (orchestrator only).
+    async fn register_instance(
+        &self,
+        auth: &ServerAuth,
+        match_id: u64,
+        addr: String,
+        tokens: Vec<(AccountId, Vec<u8>)>,
+    ) -> Result<(), MetaError>;
+    /// This orchestrator's matches that are not closed, for one that starts
+    /// again after a crash.
+    async fn open_matches(&self, auth: &ServerAuth) -> Result<Vec<(u64, MatchState)>, MetaError>;
+    /// Ends a match and frees its players' vehicles. With `requeue`, for a
+    /// server that never started, the players go back to where they were in
+    /// the queue instead (orchestrator only).
+    async fn close_match(
+        &self,
+        auth: &ServerAuth,
+        match_id: u64,
+        requeue: bool,
+    ) -> Result<(), MetaError>;
 }
 
 /// The admin tools (07a §6, FATE-48): `fate-tools admin audit`, `revert`
