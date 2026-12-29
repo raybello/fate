@@ -98,3 +98,39 @@ sequenceDiagram
       replicated view (FATE-157) reports metres.
     - The tier-2 record is chassis only (pose and velocities), as Tiny asked;
       wheels and parts go only within 150 m.
+
+## Transport (FATE-55)
+
+WebTransport over QUIC (wtransport on the server and desktop) on `/play`,
+with a WebSocket fallback on `/play-ws` after 3 s. See
+[transport](../architecture/transport.md) for the channels, link stats and
+loopback numbers, and [dev certificates](../guides/dev-certs.md) for the
+pinned dev certificate.
+
+!!! warning "Differences from Plane (07b §2)"
+    - **The WebSocket listener is plain `ws://`**, not WSS. TLS ends at the
+      proxy in front of the server in production (FATE-65), and browsers
+      accept `ws://localhost` in dev.
+    - **QUIC starts at a 1,280-byte UDP payload** rather than quinn's 1,200,
+      so a full 1,200-byte fate-net datagram fits from the first packet.
+    - **The browser's network worker is JavaScript** (`net-worker.js`)
+      calling the WebTransport API directly, not web-sys's bindings, which
+      need `--cfg web_sys_unstable_apis` for the whole wasm build. The wasm
+      side reads and writes the worker's SharedArrayBuffer rings.
+    - The browser test covers headless Chrome by script and Safari 26.6 by
+      hand. Firefox is still to check.
+## Prediction (FATE-57)
+
+The client predicts its own vehicle and corrects it from the server: see
+[prediction](../architecture/prediction.md) and
+[ADR 0013](../adr/0013-prediction-world.md). The numbers are in
+`data/prediction.ron`, which is not part of the wire format.
+
+!!! warning "Differences from Plane (07b §4)"
+    - **A snapshot only detects a misprediction; `OwnVehicleState` corrects
+      it.** The reset needs the exact state, which arrives at 15 Hz, so a
+      snapshot that disagrees marks the prediction, and the next own state
+      at or after that tick corrects it.
+    - **The clock lead adds a jitter margin** of two RTT deviations to 07b's
+      RTT/2 plus a tick, and the clock jumps on joining and when more than
+      30 ticks off, rather than only slewing.

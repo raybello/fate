@@ -65,7 +65,9 @@ pub struct BuildStats {
 pub struct InputQueue {
     slots: Vec<Option<(u32, InputFrame)>>,
     last: InputFrame,
-    /// Ticks for which no input had arrived (the last one was repeated).
+    started: bool,
+    /// Ticks, after the first input arrived, for which none had (the last
+    /// one was repeated).
     pub missing: u32,
 }
 
@@ -74,6 +76,7 @@ impl Default for InputQueue {
         Self {
             slots: vec![None; 128],
             last: InputFrame::default(),
+            started: false,
             missing: 0,
         }
     }
@@ -82,6 +85,7 @@ impl Default for InputQueue {
 impl InputQueue {
     /// Stores the frames of one input packet (duplicates are harmless).
     pub fn push(&mut self, m: &Input) {
+        self.started |= !m.frames.is_empty();
         for (i, f) in m.frames.iter().enumerate() {
             let t = m.first_tick.wrapping_add(i as u32);
             let n = self.slots.len();
@@ -99,7 +103,7 @@ impl InputQueue {
                 f
             }
             _ => {
-                self.missing += 1;
+                self.missing += u32::from(self.started);
                 self.last
             }
         }
