@@ -23,11 +23,15 @@ Its outputs are committed:
 git clone https://github.com/00vchannel/00GameDevs-VFX-Library /tmp/vfx-lib
 cd /tmp/vfx-lib && npm install --no-save three@0.187.0
 node <repo>/tools/vfx-port/dump.mjs smoke-puff smoke-column steam-jet energy-burst \
-  fire-explosion shockwave dust-devil astral-gate energy-vortex soul-siphon
+  fire-explosion shockwave dust-devil astral-gate energy-vortex soul-siphon \
+  crimson-slash-hit
 node <repo>/tools/vfx-port/dump_meteor.mjs     # also writes the meteor scene graph
 node <repo>/tools/vfx-port/dump_impact.mjs
 cd <repo>/tools/vfx-port
 cargo run --release -- /tmp/fate-vfx-src/dump ../.. <id>...
+# crimson-slash-hit is dumped with Fate's colours and linear output
+# (`options` in dump.mjs); its atlas and timeline are hand-ported in
+# crates/render/src/vfx/crimson.rs.
 cargo run --release -- post /tmp/fate-vfx-src/dump/impact-frame.json ../..
 ```
 
@@ -36,7 +40,8 @@ and run `fate-tools docs-gen`. Delete the clone afterwards.
 
 The catalogue's library-preview images (`docs/assets/vfx/<id>-library.png`)
 are the library's own rendering at the still's time and camera.
-`library-preview.html` does this for plasma-bolt (FATE-49): copy it into the
+`library-preview.html` does this for plasma-bolt (FATE-49) and
+crimson-slash-hit (FATE-130): copy it into the
 clone, serve the clone (`python3 -m http.server 8765 --bind 127.0.0.1`), open
 `http://127.0.0.1:8765/library-preview.html?id=plasma-bolt` in a browser and
 save the canvas (`canvas.toDataURL()`).

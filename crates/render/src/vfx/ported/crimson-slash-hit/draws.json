@@ -1,0 +1,1604 @@
+{
+  "draws": [
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uAtlas": {
+          "h": 128,
+          "texture": "65e75b96-700c-49fb-91bd-daa549cf82fb",
+          "w": 256
+        },
+        "uCancelFade": 1,
+        "uColorCrimson": {
+          "color": [
+            0.19461783043107173,
+            0.04518620437910499,
+            1
+          ]
+        },
+        "uColorGold": {
+          "color": [
+            0.033104766565152086,
+            0.8069522576650873,
+            1
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.0016697924075626464,
+            0.0011919504643199998,
+            0.009205129893366646
+          ]
+        },
+        "uColorSmoke": {
+          "color": [
+            0.10203663260015938,
+            0.18780100619040097,
+            0.2209544973425248
+          ]
+        },
+        "uEncodeSrgb": 0,
+        "uProg2": {
+          "vec2": [
+            0,
+            0
+          ]
+        },
+        "uScale0": {
+          "vec3": [
+            1,
+            1,
+            1
+          ]
+        },
+        "uScale1": {
+          "vec3": [
+            0.88,
+            0.94,
+            0.94
+          ]
+        },
+        "uTime": 0,
+        "uVis2": {
+          "vec2": [
+            0,
+            1
+          ]
+        }
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 0,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 2,
+          "location": 2,
+          "name": "uv"
+        },
+        {
+          "components": 4,
+          "location": 3,
+          "name": "aMeta"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        0.898794046299167,
+        -0.4341049489228471,
+        -0.06100947187005594,
+        0,
+        0.4383711467890774,
+        0.8900470444250976,
+        0.1250879545478997,
+        0,
+        -6.938893903907228e-18,
+        -0.13917310096006544,
+        0.9902680687415704,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "batchBackAtmosphere",
+      "render_order": 8,
+      "side": 2,
+      "textures": [
+        "uAtlas"
+      ],
+      "transparent": true,
+      "uniform_block_size": 320,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "normalMatrix",
+          "offset": 64,
+          "size": 48,
+          "type": "mat3"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 112,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uCancelFade",
+          "offset": 176,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uColorCrimson",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorGold",
+          "offset": 208,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 224,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorSmoke",
+          "offset": 240,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uEncodeSrgb",
+          "offset": 252,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uProg2",
+          "offset": 256,
+          "size": 8,
+          "type": "vec2"
+        },
+        {
+          "array": null,
+          "name": "uScale0",
+          "offset": 272,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uScale1",
+          "offset": 288,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 300,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uVis2",
+          "offset": 304,
+          "size": 8,
+          "type": "vec2"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uAtlas": {
+          "h": 128,
+          "texture": "65e75b96-700c-49fb-91bd-daa549cf82fb",
+          "w": 256
+        },
+        "uBrush": 1,
+        "uCancelFade": 1,
+        "uColorCore": {
+          "color": [
+            0.8646346673191213,
+            0.9729733160731122,
+            1
+          ]
+        },
+        "uColorCrimson": {
+          "color": [
+            0.19461783043107173,
+            0.04518620437910499,
+            1
+          ]
+        },
+        "uColorGold": {
+          "color": [
+            0.033104766565152086,
+            0.8069522576650873,
+            1
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.0016697924075626464,
+            0.0011919504643199998,
+            0.009205129893366646
+          ]
+        },
+        "uEncodeSrgb": 0,
+        "uIntensity": 1.12,
+        "uProg3": {
+          "vec3": [
+            0,
+            0,
+            0
+          ]
+        },
+        "uScale0": {
+          "vec3": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "uScale1": {
+          "vec3": [
+            0.72,
+            0.72,
+            0.72
+          ]
+        },
+        "uScale2": {
+          "vec3": [
+            0.74,
+            0.74,
+            0.74
+          ]
+        },
+        "uSub1Rot": {
+          "mat3": [
+            1,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        "uTime": 0,
+        "uUseSub1Rot": 0,
+        "uVis3": {
+          "vec3": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 1,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        },
+        {
+          "components": 4,
+          "location": 2,
+          "name": "aMeta"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        0.898794046299167,
+        -0.4341049489228471,
+        -0.06100947187005594,
+        0,
+        0.4383711467890774,
+        0.8900470444250976,
+        0.1250879545478997,
+        0,
+        -6.938893903907228e-18,
+        -0.13917310096006544,
+        0.9902680687415704,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "batchMidSplashInk",
+      "render_order": 16,
+      "side": 2,
+      "textures": [
+        "uAtlas"
+      ],
+      "transparent": true,
+      "uniform_block_size": 368,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uBrush",
+          "offset": 128,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uCancelFade",
+          "offset": 132,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCrimson",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorGold",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uEncodeSrgb",
+          "offset": 204,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uIntensity",
+          "offset": 208,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uProg3",
+          "offset": 224,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uScale0",
+          "offset": 240,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uScale1",
+          "offset": 256,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uScale2",
+          "offset": 272,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uSub1Rot",
+          "offset": 288,
+          "size": 48,
+          "type": "mat3"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 336,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uUseSub1Rot",
+          "offset": 340,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uVis3",
+          "offset": 352,
+          "size": 12,
+          "type": "vec3"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uAtlas": {
+          "h": 128,
+          "texture": "65e75b96-700c-49fb-91bd-daa549cf82fb",
+          "w": 256
+        },
+        "uBrush": 1,
+        "uCancelFade": 1,
+        "uColorCore": {
+          "color": [
+            0.8646346673191213,
+            0.9729733160731122,
+            1
+          ]
+        },
+        "uColorCrimson": {
+          "color": [
+            0.19461783043107173,
+            0.04518620437910499,
+            1
+          ]
+        },
+        "uColorGold": {
+          "color": [
+            0.033104766565152086,
+            0.8069522576650873,
+            1
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.0016697924075626464,
+            0.0011919504643199998,
+            0.009205129893366646
+          ]
+        },
+        "uEncodeSrgb": 0,
+        "uIntensity": 1.12,
+        "uProg3": {
+          "vec3": [
+            0,
+            0,
+            0
+          ]
+        },
+        "uScale0": {
+          "vec3": [
+            0.92,
+            1.04,
+            1.04
+          ]
+        },
+        "uScale1": {
+          "vec3": [
+            0.94,
+            1.06,
+            1.06
+          ]
+        },
+        "uScale2": {
+          "vec3": [
+            0.88,
+            1,
+            1
+          ]
+        },
+        "uSub1Rot": {
+          "mat3": [
+            0.29656789517557725,
+            0.9518903232107736,
+            0.077151125259563,
+            -0.8635849098217162,
+            0.23280688859376103,
+            0.44723825434717707,
+            0.40776045305957015,
+            -0.19926305528366545,
+            0.8910811678627671
+          ]
+        },
+        "uTime": 0,
+        "uUseSub1Rot": 1,
+        "uVis3": {
+          "vec3": [
+            1,
+            1,
+            1
+          ]
+        }
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 2,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        },
+        {
+          "components": 4,
+          "location": 2,
+          "name": "aMeta"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        0.898794046299167,
+        -0.4341049489228471,
+        -0.06100947187005594,
+        0,
+        0.4383711467890774,
+        0.8900470444250976,
+        0.1250879545478997,
+        0,
+        -6.938893903907228e-18,
+        -0.13917310096006544,
+        0.9902680687415704,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "batchHeroCutCrackle",
+      "render_order": 24,
+      "side": 2,
+      "textures": [
+        "uAtlas"
+      ],
+      "transparent": true,
+      "uniform_block_size": 368,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uBrush",
+          "offset": 128,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uCancelFade",
+          "offset": 132,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCrimson",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorGold",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uEncodeSrgb",
+          "offset": 204,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uIntensity",
+          "offset": 208,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uProg3",
+          "offset": 224,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uScale0",
+          "offset": 240,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uScale1",
+          "offset": 256,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uScale2",
+          "offset": 272,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uSub1Rot",
+          "offset": 288,
+          "size": 48,
+          "type": "mat3"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 336,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uUseSub1Rot",
+          "offset": 340,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uVis3",
+          "offset": 352,
+          "size": 12,
+          "type": "vec3"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uCancelFade": 1,
+        "uColorCore": {
+          "color": [
+            0.8646346673191213,
+            0.9729733160731122,
+            1
+          ]
+        },
+        "uColorCrimson": {
+          "color": [
+            0.19461783043107173,
+            0.04518620437910499,
+            1
+          ]
+        },
+        "uColorGold": {
+          "color": [
+            0.033104766565152086,
+            0.8069522576650873,
+            1
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.0016697924075626464,
+            0.0011919504643199998,
+            0.009205129893366646
+          ]
+        },
+        "uEncodeSrgb": 0,
+        "uIntensity": 1.12,
+        "uProg2": {
+          "vec2": [
+            0,
+            0
+          ]
+        },
+        "uScale0": {
+          "vec3": [
+            0.94,
+            0.94,
+            0.94
+          ]
+        },
+        "uScale1": {
+          "vec3": [
+            0.94,
+            0.94,
+            0.94
+          ]
+        },
+        "uVis2": {
+          "vec2": [
+            1,
+            1
+          ]
+        }
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 3,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 3,
+          "location": 1,
+          "name": "normal"
+        },
+        {
+          "components": 2,
+          "location": 2,
+          "name": "uv"
+        },
+        {
+          "components": 4,
+          "location": 3,
+          "name": "aMeta"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        0.898794046299167,
+        -0.4341049489228471,
+        -0.06100947187005594,
+        0,
+        0.4383711467890774,
+        0.8900470444250976,
+        0.1250879545478997,
+        0,
+        -6.938893903907228e-18,
+        -0.13917310096006544,
+        0.9902680687415704,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "batchFrontCoreSpikes",
+      "render_order": 29,
+      "side": 0,
+      "textures": [],
+      "transparent": true,
+      "uniform_block_size": 320,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "normalMatrix",
+          "offset": 64,
+          "size": 48,
+          "type": "mat3"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 112,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uCancelFade",
+          "offset": 176,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCrimson",
+          "offset": 208,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorGold",
+          "offset": 224,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 240,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uEncodeSrgb",
+          "offset": 252,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uIntensity",
+          "offset": 256,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uProg2",
+          "offset": 264,
+          "size": 8,
+          "type": "vec2"
+        },
+        {
+          "array": null,
+          "name": "uScale0",
+          "offset": 272,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uScale1",
+          "offset": 288,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uVis2",
+          "offset": 304,
+          "size": 8,
+          "type": "vec2"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uArcScale": 0.7,
+        "uArcSpin": {
+          "vec3": [
+            0.1,
+            2.35,
+            -1.7
+          ]
+        },
+        "uAtlas": {
+          "h": 128,
+          "texture": "65e75b96-700c-49fb-91bd-daa549cf82fb",
+          "w": 256
+        },
+        "uBrush": 1,
+        "uCancelFade": 1,
+        "uColorCore": {
+          "color": [
+            0.8646346673191213,
+            0.9729733160731122,
+            1
+          ]
+        },
+        "uColorCrimson": {
+          "color": [
+            0.19461783043107173,
+            0.04518620437910499,
+            1
+          ]
+        },
+        "uColorGold": {
+          "color": [
+            0.033104766565152086,
+            0.8069522576650873,
+            1
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.0016697924075626464,
+            0.0011919504643199998,
+            0.009205129893366646
+          ]
+        },
+        "uEncodeSrgb": 0,
+        "uIntensity": 1.12,
+        "uProgress": 0,
+        "uTilt0": {
+          "mat3": [
+            0.9167314344385284,
+            -0.2786717606600033,
+            -0.2862612913457423,
+            0.334633095676832,
+            0.9270378311978212,
+            0.169179049547455,
+            0.21822962308086932,
+            -0.2508842548640586,
+            0.943097514720131
+          ]
+        },
+        "uTilt1": {
+          "mat3": [
+            0.617701367514,
+            -0.08553548472070377,
+            0.7817472106921319,
+            -0.40469844675200967,
+            0.817761124588143,
+            0.40925042493422825,
+            -0.674287911628145,
+            -0.5691664290573802,
+            0.4705160871492334
+          ]
+        },
+        "uTilt2": {
+          "mat3": [
+            0.5728835058256851,
+            -0.33852295390622245,
+            -0.746462791056244,
+            -0.14019416258516465,
+            0.85683206663166,
+            -0.4961697354421801,
+            0.8075581004051142,
+            0.3888971834178337,
+            0.4434060161970733
+          ]
+        },
+        "uTime": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 4,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        },
+        {
+          "components": 4,
+          "location": 2,
+          "name": "aMeta"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "batchRotatingArcs",
+      "render_order": 21,
+      "side": 2,
+      "textures": [
+        "uAtlas"
+      ],
+      "transparent": true,
+      "uniform_block_size": 416,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uArcScale",
+          "offset": 128,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uArcSpin",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uBrush",
+          "offset": 156,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uCancelFade",
+          "offset": 160,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCrimson",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorGold",
+          "offset": 208,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 224,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uEncodeSrgb",
+          "offset": 236,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uIntensity",
+          "offset": 240,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uProgress",
+          "offset": 244,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uTilt0",
+          "offset": 256,
+          "size": 48,
+          "type": "mat3"
+        },
+        {
+          "array": null,
+          "name": "uTilt1",
+          "offset": 304,
+          "size": 48,
+          "type": "mat3"
+        },
+        {
+          "array": null,
+          "name": "uTilt2",
+          "offset": 352,
+          "size": 48,
+          "type": "mat3"
+        },
+        {
+          "array": null,
+          "name": "uTime",
+          "offset": 400,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uAfterHit": 0,
+        "uCancelFade": 1,
+        "uColorCore": {
+          "color": [
+            0.8646346673191213,
+            0.9729733160731122,
+            1
+          ]
+        },
+        "uColorCrimson": {
+          "color": [
+            0.19461783043107173,
+            0.04518620437910499,
+            1
+          ]
+        },
+        "uColorGold": {
+          "color": [
+            0.033104766565152086,
+            0.8069522576650873,
+            1
+          ]
+        },
+        "uColorInk": {
+          "color": [
+            0.0016697924075626464,
+            0.0011919504643199998,
+            0.009205129893366646
+          ]
+        },
+        "uCutRotMat": {
+          "mat3": [
+            0.898794046299167,
+            -0.4341049489228471,
+            -0.06100947187005593,
+            0.4383711467890774,
+            0.8900470444250977,
+            0.1250879545478997,
+            0,
+            -0.13917310096006544,
+            0.9902680687415704
+          ]
+        },
+        "uDensity": 1,
+        "uEncodeSrgb": 0,
+        "uIntensity": 1.12,
+        "uLayerVis": {
+          "vec4": [
+            1,
+            1,
+            1,
+            1
+          ]
+        },
+        "uRadScale": 1,
+        "uSparkEnergy": 1
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 5,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        },
+        {
+          "components": 4,
+          "location": 2,
+          "name": "aP0"
+        },
+        {
+          "components": 4,
+          "location": 3,
+          "name": "aP1"
+        },
+        {
+          "components": 4,
+          "location": 4,
+          "name": "aP2"
+        },
+        {
+          "components": 4,
+          "location": 5,
+          "name": "aP3"
+        },
+        {
+          "components": 4,
+          "location": 6,
+          "name": "aP4"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        1
+      ],
+      "name": "batchGpuParticles",
+      "render_order": 27,
+      "side": 0,
+      "textures": [],
+      "transparent": true,
+      "uniform_block_size": 304,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uAfterHit",
+          "offset": 128,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uCancelFade",
+          "offset": 132,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uColorCore",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorCrimson",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorGold",
+          "offset": 176,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorInk",
+          "offset": 192,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uCutRotMat",
+          "offset": 208,
+          "size": 48,
+          "type": "mat3"
+        },
+        {
+          "array": null,
+          "name": "uDensity",
+          "offset": 256,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uEncodeSrgb",
+          "offset": 260,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uIntensity",
+          "offset": 264,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uLayerVis",
+          "offset": 272,
+          "size": 16,
+          "type": "vec4"
+        },
+        {
+          "array": null,
+          "name": "uRadScale",
+          "offset": 288,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uSparkEnergy",
+          "offset": 292,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    },
+    {
+      "blend_dst": 205,
+      "blend_src": 204,
+      "blending": 1,
+      "defaults": {
+        "uCancelFade": 1,
+        "uColorCrimson": {
+          "color": [
+            0.19461783043107173,
+            0.04518620437910499,
+            1
+          ]
+        },
+        "uColorGold": {
+          "color": [
+            0.033104766565152086,
+            0.8069522576650873,
+            1
+          ]
+        },
+        "uEncodeSrgb": 0,
+        "uIntensity": 1.12,
+        "uProgress": 0
+      },
+      "defines": {},
+      "depth_test": true,
+      "depth_write": false,
+      "draw": 6,
+      "inputs": [
+        {
+          "components": 3,
+          "location": 0,
+          "name": "position"
+        },
+        {
+          "components": 2,
+          "location": 1,
+          "name": "uv"
+        }
+      ],
+      "instance_count": null,
+      "matrix": [
+        0.86,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0.86,
+        0,
+        0,
+        0.02,
+        0,
+        1
+      ],
+      "name": "batchGroundBounce",
+      "render_order": 4,
+      "side": 2,
+      "textures": [],
+      "transparent": true,
+      "uniform_block_size": 192,
+      "uniforms": [
+        {
+          "array": null,
+          "name": "modelViewMatrix",
+          "offset": 0,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "projectionMatrix",
+          "offset": 64,
+          "size": 64,
+          "type": "mat4"
+        },
+        {
+          "array": null,
+          "name": "uCancelFade",
+          "offset": 128,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uColorCrimson",
+          "offset": 144,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uColorGold",
+          "offset": 160,
+          "size": 12,
+          "type": "vec3"
+        },
+        {
+          "array": null,
+          "name": "uEncodeSrgb",
+          "offset": 172,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uIntensity",
+          "offset": 176,
+          "size": 4,
+          "type": "float"
+        },
+        {
+          "array": null,
+          "name": "uProgress",
+          "offset": 180,
+          "size": 4,
+          "type": "float"
+        }
+      ]
+    }
+  ],
+  "id": "crimson-slash-hit"
+}

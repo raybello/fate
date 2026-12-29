@@ -80,9 +80,15 @@ impl VfxView {
     }
 
     /// Spawns `id` for a cycle: a projectile starts at the left and flies
-    /// across the view (FATE-49); everything else stands at the origin.
+    /// across the view (FATE-49); a hit on a drone (crimson-slash-hit,
+    /// FATE-130) floats at the camera's target, as in the air; everything
+    /// else stands at the origin.
     fn spawn_shown(manager: &mut VfxManager, id: &str) -> Option<fate_render::vfx::VfxHandle> {
         let p = preset(id)?;
+        if p.source.id == fate_render::vfx::crimson::ID {
+            let at = Vec3::new(0.0, 1.3 * p.scale, 0.0);
+            return manager.spawn(id, Mat4::from_translation(at), 1.0);
+        }
         if p.source.kind != 0 {
             return manager.spawn(id, Mat4::IDENTITY, 1.0);
         }

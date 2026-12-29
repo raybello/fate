@@ -128,7 +128,9 @@ fn translate(stage: naga::ShaderStage, src: &str, defines: &[(String, String)]) 
 }
 
 fn port_draw(vs: &str, fs: &str, defines: &[(String, String)]) -> Result<Ported, String> {
-    let srgb_encoded_output = fs.contains("colorspace_fragment");
+    // crimson-slash-hit's `finalizeOutColor` writes linear colour when its
+    // `uEncodeSrgb` is 0 (dumped with `outputColorSpace: 'linear'`).
+    let srgb_encoded_output = fs.contains("colorspace_fragment") || fs.contains("finalizeOutColor");
     let inc = Regex::new(r"#include\s*<\w+>").unwrap();
     let tex2d = Regex::new(r"\btexture2D\s*\(").unwrap();
     let vs = tex2d.replace_all(&inc.replace_all(&strip_precision(vs), ""), "texture(").to_string();

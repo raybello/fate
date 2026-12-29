@@ -38,9 +38,11 @@
         (kind: "CrystalSeed",   effects: ["energy-vortex"],              size: (0.4, 0.7)),
         // Conduit's abilities (FATE-51 part 2): the EMP burst, the
         // Magnetic dash, each Storm Host strike, and the aura while it runs.
+        // A strike is the one single-target ability hit, so it carries the
+        // resonance slash (crimson-slash-hit, FATE-130).
         (kind: "EmpBurst",      effects: ["shockwave", "energy-burst"],  size: (0.8, 1.2)),
         (kind: "Dash",          effects: ["energy-vortex"],              size: (0.4, 0.6)),
-        (kind: "StormStrike",   effects: ["energy-burst", "impact-frame"], size: (0.35, 0.7)),
+        (kind: "StormStrike",   effects: ["crimson-slash-hit", "impact-frame"], size: (0.7, 1.0)),
         (kind: "StormHostAura", effects: ["energy-vortex"],              size: (0.8, 1.1)),
     ],
     // Effects the client starts itself, not from an event, prewarmed with the

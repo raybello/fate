@@ -6,8 +6,9 @@
     (MIT), the library the owner chose. The effects that ship: smoke-puff,
     smoke-column, steam-jet, energy-burst, fire-explosion, shockwave,
     dust-devil, astral-gate, energy-vortex, soul-siphon, meteor-strike,
-    impact-frame, astral-convergence and ground-fog (FATE-37), and
-    plasma-bolt (FATE-49, the tracer). Each is recoloured to Fate's alien-tech palette and has a
+    impact-frame, astral-convergence and ground-fog (FATE-37),
+    plasma-bolt (FATE-49, the tracer) and crimson-slash-hit (FATE-130, the
+    Storm Host strike). Each is recoloured to Fate's alien-tech palette and has a
     catalogue entry: [VFX catalogue](../reference/vfx.md).
 
 ??? warning "Differences from Plane (FATE-105, page 09)"
@@ -53,6 +54,10 @@
       reserved for a later melee or alien ability hit. Bullet hits are
       energy-burst sparks, with impact-frame on heavy hits; see
       [weapons](#weapons-fate-49).
+    - **crimson-slash-hit is the Storm Host strike** (FATE-130). Page 09 has
+      no other row for it. Conduit has no melee or ram ability, so it went to
+      the one single-target ability hit; see
+      [the Storm Host strike](#the-storm-host-strike-fate-130).
 
 ## How a ported effect runs
 
@@ -1044,6 +1049,104 @@ Two more library effects are ported the same way for Mission 1 (FATE-37), throug
 
 The mission's `VfxKind` rows in `data/vfx_events.ron` switch to them when FATE-37 merges.
 
+## The Storm Host strike (FATE-130)
+
+Each Storm Host strike on a drone (`StormStrike`) shows `crimson-slash-hit`
+with the impact flash, in place of FATE-51's energy-burst stand-in. Conduit's
+other abilities do not hit one target: the EMP is an area, the dash a
+velocity change. The library authors it as a red and gold anime slash; Fate
+dumps it with the resonance colours, so the library derives its core, ink
+and smoke from them.
+
+| Library option | Library | Fate |
+| --- | --- | --- |
+| `colorCrimson` | `#d8161a` | `#7a3cff` (resonance violet) |
+| `colorGold` | `#ffb426` | `#33e8ff` (resonance cyan) |
+| `outputColorSpace` | `auto` (sRGB) | `linear` (Fate's HDR target, then bloom and ACES) |
+| `originHeight` | 1.55 (a character's chest) | 0 (the hit point) |
+| Scale | 1 unit = 1 m | 0.4 m per unit, × 0.7 to 1.0 by the strike's damage |
+
+```mermaid
+flowchart LR
+  ev["StormStrike<br/>(drone position,<br/>damage / 35)"] --> mgr[VfxManager]
+  mgr --> life["LegacyEffect<br/>0.9 s burst"]
+  life --> tl["crimson::Timeline<br/>(ported evaluate)"]
+  tl -->|"visible, uVis*, uProg*,<br/>uScale*, uArcSpin"| draws["6 draws<br/>(WGSL from the library)"]
+  atlas["crimson::atlas<br/>256 × 128 noise"] --> draws
+  mgr --> post["impact-frame<br/>(post pass)"]
+```
+
+The library's runtime is 3,819 lines. The draws (16 layers batched into 7
+draws) come from `tools/vfx-port` like every other effect, and two parts of
+its JavaScript are ported to Rust by hand in `fate_render::vfx::crimson`:
+
+- **The atlas** (`getSharedRelinkHitAtlas`): four tileable value-noise
+  fields in RGBA. The port matches the library byte for byte (a test checks
+  three texels).
+- **The timeline** (`evaluate`): each layer runs for its own window
+  \(D_\ell\) after the hit and has a progress
+  \(p_\ell = \operatorname{clamp}(t / D_\ell, 0, 1)\). Its scale eases out:
+
+$$
+s_\ell(p) = a_\ell + b_\ell\,\bigl(1 - (1 - p)^{k_\ell}\bigr)
+$$
+
+!!! example "Worked example: the pressure ripple at 0.1 s"
+    The ripple has \(D = 0.21\) s, \(a = 0.5\), \(b = 1.06\), \(k = 2.4\).
+    At \(t = 0.1\) s, \(p = 0.476\), \((1 - p)^{2.4} = 0.524^{2.4} = 0.212\),
+    so \(s = 0.5 + 1.06 \times 0.788 = 1.335\): the ring has grown to 1.34
+    times its base radius. The library's own value is 1.3354; a unit test
+    checks this and four other layers against it.
+
+```vegalite
+{
+ "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+ "width": "container",
+ "height": 260,
+ "title": "crimson-slash-hit layer windows (s after the hit)",
+ "data": {"values": [
+  {"layer": "white-hot core", "draw": "front core and spikes", "from": 0, "to": 0.095},
+  {"layer": "star spikes", "draw": "front core and spikes", "from": 0, "to": 0.175},
+  {"layer": "cross needle", "draw": "hero cut and crackle", "from": 0, "to": 0.165},
+  {"layer": "fracture crackle", "draw": "hero cut and crackle", "from": 0, "to": 0.28},
+  {"layer": "cut fissure", "draw": "hero cut and crackle", "from": 0, "to": 0.42},
+  {"layer": "pressure ripple", "draw": "splash and ink", "from": 0, "to": 0.21},
+  {"layer": "splash ribbons", "draw": "splash and ink", "from": 0, "to": 0.46},
+  {"layer": "ink splatter", "draw": "splash and ink", "from": 0, "to": 0.5},
+  {"layer": "shock sickles", "draw": "rotating arcs", "from": 0, "to": 0.56},
+  {"layer": "energy wash", "draw": "back atmosphere", "from": 0, "to": 0.38},
+  {"layer": "shock smoke", "draw": "back atmosphere", "from": 0.008, "to": 0.76},
+  {"layer": "rays, sparks, shards, embers", "draw": "GPU particles", "from": 0, "to": 0.9}
+ ]},
+ "mark": "bar",
+ "encoding": {
+  "y": {"field": "layer", "type": "nominal", "sort": null, "title": null},
+  "x": {"field": "from", "type": "quantitative", "title": "seconds after the hit", "scale": {"domain": [0, 0.9]}},
+  "x2": {"field": "to"},
+  "color": {"field": "draw", "type": "nominal", "title": "draw"}
+ }
+}
+```
+
+A draw is skipped while none of its layers runs, as in the library.
+
+??? warning "Differences from Plane and the library (FATE-130)"
+    - **Dropped from the runtime:** the hit schedule and hitboxes
+      (`getHitSchedule`, `getActiveHitboxes`, `testSphereHit`; the game owns
+      hits), its pool (`createCrimsonSlashHitPool`; the manager pools),
+      `cancel`, `seek`, the `onHit` and `onComplete` callbacks, its own
+      selective-glow `render` (Fate's bloom does this), and its prewarm
+      (Fate's prewarm builds it). Its colour, hue and saturation options are
+      applied when it is dumped, not at run time.
+    - **Dropped layer:** the floor light bounce (`batchGroundBounce`,
+      `hide_draws` in the preset). Drones fly, so there is no floor under
+      the hit. The other 15 layers read at the chase camera's distance.
+    - **Fixed shape:** the cut length (4.4), impact radius (1.55), cut angle
+      (−26°) and pitch (8°) stay at the library's defaults; the size scales
+      the whole effect.
+    - **Colour:** violet and cyan, not crimson and gold (owner's alien-tech
+      look); the name stays the library's.
+
 ## First-use prewarm
 
 The Phase 1 web playtest found that the first meteor-strike in Mission 1
@@ -1121,6 +1224,33 @@ the budget bounds.
       longer than the last one predicted.
     - **The textures became baked assets**, so a change to `meteor.rs`'s
       painters needs `FATE_BLESS=1` (the test says so).
+
+### The Storm Host strike's first use (FATE-130)
+
+crimson-slash-hit is in the event table, so the prewarm parses it and
+compiles its six pipelines on the job pool from the first frames, like every
+other effect. `fate-client-native --features perf --perf-capture <dir>
+--perf-scenes storm` plays `test.abilities.storm_host` (Storm Host cast at
+0.5 s on four Skitters; the first strike lands on frame 30), M1, Metal,
+1920 × 1080, Medium:
+
+| Run | First strike's frame | Scene median | Scene's worst other frame |
+| --- | --- | --- | --- |
+| Warm Metal shader cache (any launch after the first) | 10.4 ms (8.8 ms of it encode and submit) | 3.2 ms | 10.2 ms |
+| Cold Metal shader cache (first launch of a new binary) | 3,389.7 ms | 3.1 ms | 8.7 ms |
+
+```vegalite
+{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","width":"container","height":200,"title":"test.abilities.storm_host: main-thread ms per frame (first strike at frame 30)","data":{"values":[{"frame":20,"run":"warm","ms":1.16},{"frame":21,"run":"warm","ms":1.06},{"frame":22,"run":"warm","ms":1.03},{"frame":23,"run":"warm","ms":0.91},{"frame":24,"run":"warm","ms":0.94},{"frame":25,"run":"warm","ms":0.78},{"frame":26,"run":"warm","ms":0.81},{"frame":27,"run":"warm","ms":0.74},{"frame":28,"run":"warm","ms":0.76},{"frame":29,"run":"warm","ms":0.77},{"frame":30,"run":"warm","ms":10.41},{"frame":31,"run":"warm","ms":0.97},{"frame":32,"run":"warm","ms":0.88},{"frame":33,"run":"warm","ms":1.11},{"frame":34,"run":"warm","ms":0.91},{"frame":35,"run":"warm","ms":1.1},{"frame":36,"run":"warm","ms":0.97},{"frame":37,"run":"warm","ms":0.93},{"frame":38,"run":"warm","ms":1.04},{"frame":39,"run":"warm","ms":0.98},{"frame":40,"run":"warm","ms":1.22},{"frame":41,"run":"warm","ms":1.07},{"frame":42,"run":"warm","ms":1.14},{"frame":43,"run":"warm","ms":1.1},{"frame":44,"run":"warm","ms":1.27},{"frame":45,"run":"warm","ms":1.23},{"frame":46,"run":"warm","ms":1.4},{"frame":47,"run":"warm","ms":1.38},{"frame":48,"run":"warm","ms":1.69},{"frame":49,"run":"warm","ms":1.57},{"frame":50,"run":"warm","ms":1.59},{"frame":51,"run":"warm","ms":1.86},{"frame":52,"run":"warm","ms":1.95},{"frame":53,"run":"warm","ms":1.76},{"frame":54,"run":"warm","ms":2.2},{"frame":55,"run":"warm","ms":2.12},{"frame":56,"run":"warm","ms":2.15},{"frame":57,"run":"warm","ms":2.1},{"frame":58,"run":"warm","ms":2.1},{"frame":59,"run":"warm","ms":2.11},{"frame":60,"run":"warm","ms":2.33},{"frame":20,"run":"cold","ms":1.27},{"frame":21,"run":"cold","ms":1.1},{"frame":22,"run":"cold","ms":1.13},{"frame":23,"run":"cold","ms":1.05},{"frame":24,"run":"cold","ms":1.18},{"frame":25,"run":"cold","ms":1.11},{"frame":26,"run":"cold","ms":1.12},{"frame":27,"run":"cold","ms":1.02},{"frame":28,"run":"cold","ms":1.1},{"frame":29,"run":"cold","ms":0.98},{"frame":30,"run":"cold","ms":3389.7},{"frame":31,"run":"cold","ms":1.13},{"frame":32,"run":"cold","ms":1.0},{"frame":33,"run":"cold","ms":0.97},{"frame":34,"run":"cold","ms":0.89},{"frame":35,"run":"cold","ms":0.89},{"frame":36,"run":"cold","ms":0.92},{"frame":37,"run":"cold","ms":0.88},{"frame":38,"run":"cold","ms":0.94},{"frame":39,"run":"cold","ms":0.94},{"frame":40,"run":"cold","ms":0.94},{"frame":41,"run":"cold","ms":0.99},{"frame":42,"run":"cold","ms":1.1},{"frame":43,"run":"cold","ms":1.21},{"frame":44,"run":"cold","ms":1.3},{"frame":45,"run":"cold","ms":1.26},{"frame":46,"run":"cold","ms":1.37},{"frame":47,"run":"cold","ms":1.37},{"frame":48,"run":"cold","ms":1.72},{"frame":49,"run":"cold","ms":1.7},{"frame":50,"run":"cold","ms":1.97},{"frame":51,"run":"cold","ms":1.92},{"frame":52,"run":"cold","ms":1.9},{"frame":53,"run":"cold","ms":2.14},{"frame":54,"run":"cold","ms":2.13},{"frame":55,"run":"cold","ms":2.15},{"frame":56,"run":"cold","ms":2.11},{"frame":57,"run":"cold","ms":2.07},{"frame":58,"run":"cold","ms":2.59},{"frame":59,"run":"cold","ms":2.07},{"frame":60,"run":"cold","ms":1.98}]},"mark":{"type":"line","point":true},"encoding":{"x":{"field":"frame","type":"quantitative"},"y":{"field":"ms","type":"quantitative","scale":{"type":"log"},"title":"ms (log)"},"color":{"field":"run","type":"nominal","title":"Metal shader cache"}}}
+```
+
+Warm, the first strike's frame is about the scene's ordinary worst frame
+(10.4 ms against 10.2 ms), well inside 16.7 ms. Cold, Metal compiles every effect's shaders from scratch: 17.8 s of
+job-thread time for every effect in the event table, about 3.4 s of wall
+time on eight threads. A strike in that window waits for its job. The test casts at
+0.5 s with a full meter; in play the Super meter fills from 1,000 points of
+damage and objectives, so the first real strike comes long after the
+prewarm is done. Metal keeps the compiled shaders per executable, so only
+the first launch after an install or update is cold.
 
 ## Budgets
 

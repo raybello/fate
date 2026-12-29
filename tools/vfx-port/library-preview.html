@@ -4,7 +4,7 @@
 <body><script type="module">
 import * as THREE from 'three';
 const id = new URLSearchParams(location.search).get('id') || 'plasma-bolt';
-const files = {'plasma-bolt':'projectiles/plasma-bolt'};
+const files = {'plasma-bolt':'projectiles/plasma-bolt', 'crimson-slash-hit':'explosions/crimson-slash-hit'};
 const mod = await import('./effects/' + files[id] + '.js');
 const W = 960, H = 540;
 const renderer = new THREE.WebGLRenderer({antialias: true, preserveDrawingBuffer: true});
@@ -20,14 +20,27 @@ const cam = new THREE.PerspectiveCamera(60, W / H, 0.05, 200);
 const target = new THREE.Vector3(0, 0.65, 0);
 const back = new THREE.Vector3(0, 0, 1).applyAxisAngle(new THREE.Vector3(1, 0, 0), -0.22).applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.55);
 cam.position.copy(target).addScaledVector(back, 3.75); cam.lookAt(target);
-// The effect as authored, at 0.5 m per library unit, where Fate's still has it:
-// launched from (-2.6, 1.2, 0) m along +X at 2 m/s, 1.45 s in.
-const fx = mod.default({});
-fx.group.scale.setScalar(0.5);
+const fx = mod.default(id === 'crimson-slash-hit' ? {originHeight: 0} : {});
+let still;
+if (id === 'crimson-slash-hit') {
+  // FATE-130: as authored (crimson and gold), at 0.4 m per library unit,
+  // where Fate's still has it: floating at (0, 0.52, 0) m, 0.31 s in. Its
+  // own camera framing (FATE-130 catalogue): target (0, 0.52, 0), 3.0 m.
+  fx.group.scale.setScalar(0.4);
+  fx.group.position.set(0, 0.52, 0);
+  target.set(0, 0.52, 0);
+  cam.position.copy(target).addScaledVector(back, 3.0); cam.lookAt(target);
+  still = 0.31;
+} else {
+  // The effect as authored, at 0.5 m per library unit, where Fate's still has it:
+  // launched from (-2.6, 1.2, 0) m along +X at 2 m/s, 1.45 s in.
+  fx.group.scale.setScalar(0.5);
+  fx.setDirection(new THREE.Vector3(1, 0, 0), 0);
+  fx.group.position.set(-2.6 + 2.0 * 1.45, 1.2, 0);
+  still = 1.45;
+}
 scene.add(fx.group);
-fx.setDirection(new THREE.Vector3(1, 0, 0), 0);
-fx.group.position.set(-2.6 + 2.0 * 1.45, 1.2, 0);
-const steps = Math.round(1.45 * 60);
+const steps = Math.round(still * 60);
 for (let i = 0; i < steps; i++) fx.update(1 / 60);
 renderer.render(scene, cam);
 document.title = 'ready';

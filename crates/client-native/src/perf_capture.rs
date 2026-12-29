@@ -16,7 +16,9 @@
 //!
 //! The scenes: Mission 1 and Mission 2 (their autoplays, start to finish),
 //! the camp, the 30-vehicle fleet, a drone fight, the dig drive, and the
-//! dig drive with a crater blasted every two seconds (`perf.craters`).
+//! dig drive with a crater blasted every two seconds (`perf.craters`), and
+//! Storm Host striking four Skitters (`storm`: the first use of each
+//! strike's effects, FATE-130).
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
@@ -46,6 +48,7 @@ pub const SCENES: &[(&str, &str, Option<u32>)] = &[
     ("drones", "test.hollow.gunfight", Some(1800)),
     ("dig", "test.dig.drive", Some(1800)),
     ("craters", "test.dig.drive", Some(1800)),
+    ("storm", "test.abilities.storm_host", Some(600)),
 ];
 
 /// The longest a mission autoplay runs.

@@ -28,7 +28,7 @@
     features: [
         "FATE-31 sparks from metal-on-metal and rock impacts",
         "FATE-49 bullet sparks",
-        "FATE-51 the EMP burst (EmpBurst) and each Storm Host strike (StormStrike)",
+        "FATE-51 the EMP burst (EmpBurst)",
     ],
     gpu_budget_ms: 0.5,
 )
