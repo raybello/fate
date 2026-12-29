@@ -171,7 +171,11 @@ mod tests {
 
     #[test]
     fn bad_numbers_are_refused() {
-        let good = ACTIVITIES[0].1;
+        let good = ACTIVITIES
+            .iter()
+            .find(|(path, _)| path.ends_with("yard_skirmish.ron"))
+            .expect("the yard skirmish")
+            .1;
         assert!(ActivityDef::parse(good).is_ok());
         for (from, to) in [
             ("min_players: 2", "min_players: 0"),
