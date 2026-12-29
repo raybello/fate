@@ -1,0 +1,39 @@
+// Remote vehicle interpolation and local part wobble (FATE-58, spec 07b
+// §5). Read by fate-net (`InterpConfig::builtin`). Display only: nothing
+// here touches simulated state or the wire. Values marked (tunable) are 07b
+// proposals or first guesses.
+(
+    // Snapshots kept per remote entity.
+    buffer_len: 32,
+    // The drawn time trails the newest snapshot by this many snapshot
+    // intervals (2.5 at 30 Hz is about 83 ms), adapting between min and
+    // max to the p95 arrival jitter over the last jitter_window_s plus one
+    // interval.
+    target_delay_intervals: 2.5,
+    min_delay_intervals: 2.0,
+    max_delay_intervals: 4.0,
+    jitter_window_s: 2.0,
+    // The delay moves towards its target at most this fast (intervals per
+    // second), so the drawn time never jumps.
+    delay_slew_per_s: 0.5,
+    // With no newer snapshot, extrapolate for this long, then hold.
+    extrapolate_ms: 150.0,
+    // Suspension wobble per corner: a spring-damper on the chassis'
+    // pitch and roll, driven by its acceleration (tunable).
+    wobble: (
+        frequency_hz: 1.6,
+        damping_ratio: 0.35,
+        // Body lean per m/s² of acceleration, rad.
+        lean_per_ms2: 0.006,
+        max_lean_rad: 0.08,
+    ),
+    // Loose parts (a panel on a damaged hinge, an antenna): a verlet
+    // pendulum swung by the chassis' acceleration (tunable).
+    loose: (
+        gravity: 9.81,
+        damping: 0.6,
+        max_swing_rad: 1.2,
+    ),
+    // Cosmetic debris after PartDetached.
+    debris_lifetime_s: 8.0,
+)

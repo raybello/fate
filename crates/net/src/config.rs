@@ -91,6 +91,13 @@ pub struct DetailLevel {
     pub engine: bool,
     /// Detached-parts mask and vital-part health (vehicles).
     pub parts: bool,
+    /// Sent on one snapshot in this many (tier 3's low rate, FATE-58).
+    #[serde(default = "one")]
+    pub every_snapshots: u32,
+}
+
+fn one() -> u32 {
+    1
 }
 
 /// Priority weight per entity class.
