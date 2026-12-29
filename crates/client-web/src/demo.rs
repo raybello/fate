@@ -226,6 +226,10 @@ fn mount_base_mesh(half: fate_core::Vec3) -> MeshData {
 
 /// Gives every art vehicle (parts with a glb `visual`) a [`VehicleGroup`]
 /// drawn from the textured glb meshes instead of its render shapes.
+/// The chase look-at height above the body in scenes with their own chase
+/// view (the framing before FATE-143's aim look-ahead), m.
+const SHOWCASE_LOOK_UP_M: f32 = 0.8;
+
 /// The first vehicle's root part, which the chase camera follows.
 fn vehicle_root(world: &World) -> Option<Entity> {
     world
@@ -1241,6 +1245,17 @@ impl Demo {
                 }
                 if let Some(s) = view.chase_side {
                     c.side = s;
+                }
+                // A scene that places its own chase view (`SceneView::chase_at`,
+                // the test and showcase scenes) looks at the body, as before
+                // the aim framing: the look-ahead from a tall three-quarter
+                // eye cuts the vehicle off at the frame's bottom (FATE-143).
+                if view.chase_distance.is_some()
+                    || view.chase_height.is_some()
+                    || view.chase_side.is_some()
+                {
+                    c.look_ahead = 0.0;
+                    c.look_up = SHOWCASE_LOOK_UP_M;
                 }
                 c
             },

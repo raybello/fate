@@ -200,7 +200,9 @@ impl ChaseCamera {
         let eye = anchor - fwd * self.distance + right * self.side + Vec3::Y * self.height;
         // Aim framing (FATE-143): look above the roofline and ahead along the
         // travel direction so the reticle sits clear of the player's vehicle.
-        self.target = pos + fwd * self.look_ahead + right * self.side + Vec3::Y * self.look_up;
+        // The side offset moves only the eye: a scene's three-quarter view
+        // (several metres to the side) would otherwise look past the body.
+        self.target = pos + fwd * self.look_ahead + Vec3::Y * self.look_up;
         // Sweep occlusion from the vehicle's cab pivot toward the eye so walls
         // pull the boom in around the vehicle without hitting the target ahead.
         let pivot = pos + Vec3::Y * 1.2;
@@ -314,5 +316,17 @@ mod tests {
         // Settled: behind the spun body, which faces +Z.
         let c = ch.update(Vec3::ZERO, spun, dt);
         assert!(c.eye.z < 0.0, "{}", c.eye);
+    }
+
+    #[test]
+    fn chase_keeps_a_three_quarter_view_on_the_body() {
+        // A scene's own wide side offset (the showcase views use about 4.3 m).
+        let mut ch = ChaseCamera {
+            side: 4.3,
+            ..ChaseCamera::default()
+        };
+        let c = ch.update(Vec3::ZERO, Quat::IDENTITY, 0.0);
+        let p = c.view_proj(16.0 / 9.0).project_point3(Vec3::Y * 0.8);
+        assert!(p.z > 0.0 && p.z < 1.0 && p.x.abs() < 1.0 / 3.0, "{p}");
     }
 }
