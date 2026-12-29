@@ -130,6 +130,11 @@ impl Keys {
         self.perks.get(&id).cloned()
     }
 
+    /// Whether the store knows material `key`.
+    pub fn knows_material(&self, key: &str) -> bool {
+        self.materials.contains_key(&MaterialId::of(key))
+    }
+
     fn is_weapon(&self, archetype: &str) -> bool {
         self.weapons.contains(&ArchetypeId::of(archetype))
     }
