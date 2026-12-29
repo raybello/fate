@@ -18,6 +18,8 @@ use fate_world::{
     ChunkCoord, ChunkEvent, Edit, EditOp, Material, Residency, ResidencyConfig, WorldData,
 };
 
+// Native only: the web client never shows it, and it costs 38 KB gzipped.
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "nav_view.rs"]
 mod nav_view;
 
@@ -477,6 +479,7 @@ pub struct GameTerrainView {
     /// in Mission 1, where it hid the roads).
     pub tint_colliders: bool,
     /// The navmesh overlay (FATE-126), when shown.
+    #[cfg(not(target_arch = "wasm32"))]
     nav: Option<nav_view::NavView>,
 }
 
@@ -514,6 +517,7 @@ impl GameTerrainView {
         Some(Self {
             meshes,
             tint_colliders: true,
+            #[cfg(not(target_arch = "wasm32"))]
             nav: SHOW_NAV
                 .load(std::sync::atomic::Ordering::Relaxed)
                 .then(|| nav_view::NavView::new(r)),
@@ -535,6 +539,9 @@ impl GameTerrainView {
             .set_channels(&t.world, fate_game::channel::water_channels(&app.world));
         self.meshes
             .update(r, &t.world, &events, origin.to_world(Vec3::ZERO));
+        #[cfg(target_arch = "wasm32")]
+        let _ = focus;
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(n) = self.nav.as_mut() {
             let player = || {
                 use fate_sim::PhysicsWorld;
@@ -568,6 +575,7 @@ impl GameTerrainView {
         self.meshes.draw(f, chunks.iter(), origin, |c| {
             self.tint_colliders && live.contains(&c)
         });
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(n) = &self.nav {
             n.draw(f, origin);
         }
