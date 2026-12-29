@@ -1376,6 +1376,11 @@ mod tests {
             m.effects.iter().any(|e| e.id == tracer.source.id),
             "the tracer is not prewarmed"
         );
+        // The Storm Host strike (FATE-130) comes from its event row.
+        assert!(
+            m.effects.iter().any(|e| e.id == crimson::ID),
+            "crimson-slash-hit is not prewarmed"
+        );
     }
 
     #[test]
