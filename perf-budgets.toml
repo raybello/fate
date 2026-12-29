@@ -143,6 +143,11 @@ input_frame_bytes = 7.5
 # two loose parts each, per frame, median ms (FATE-58: 0.5 ms or less;
 # 0.006 ms on an M-series Mac).
 interp29_ms = 0.5
+# Lag compensation (07b §6, FATE-59), from `cargo run --release -p
+# fate-server-activity --example lagcomp_bench`: recording the 200 ms hit-box
+# history for the 36 vehicles of server.yard30, per tick, median ms
+# (FATE-59: 0.2 ms or less; 0.02 ms on an M-series Mac).
+lagcomp_history_ms = 0.2
 
 [ui]
 # The garage screen (FATE-98 acceptance), from `cargo run --release -p

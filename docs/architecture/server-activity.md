@@ -94,8 +94,8 @@ LOD tier 0 or 1. It holds the current tick and the 12 before it:
 $$12 \text{ ticks} \times \tfrac{1}{60} \text{ s} = 200 \text{ ms}$$
 
 A request further back than that gets the oldest frame. Each frame knows the floating origin it was
-taken in, so a pose is still right after the origin moves. Nothing reads the history yet; FATE-59
-will. It is outside the state hash.
+taken in, so a pose is still right after the origin moves. Lag-compensated hits read it
+([lag compensation](lag-compensation.md), FATE-59). It is outside the state hash.
 
 ## Aim snaps
 

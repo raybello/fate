@@ -109,6 +109,9 @@ target/release/fate-tools budget-check net.json perf-budgets.toml \
 # Remote vehicle interpolation and wobble, 29 vehicles a frame (FATE-58).
 cargo run --release -p fate-net --example interp_bench -- --out "$GITHUB_WORKSPACE/interp.json"
 target/release/fate-tools budget-check interp.json perf-budgets.toml net.interp29_ms || net_status=$?
+# Lag compensation: the hit-box history's cost per tick (FATE-59).
+cargo run --release -p fate-server-activity --example lagcomp_bench -- --out "$GITHUB_WORKSPACE/lagcomp.json"
+target/release/fate-tools budget-check lagcomp.json perf-budgets.toml net.lagcomp_history_ms=history_record_ms || net_status=$?
 
 # World generation benchmark.
 example fate-world worldgen_bench --out "$GITHUB_WORKSPACE/gen.json"

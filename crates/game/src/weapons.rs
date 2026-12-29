@@ -731,6 +731,11 @@ pub struct Projectile {
     pub model: ProjectileModel,
     /// Seconds since launch, for rocket burn time (FATE-143).
     pub age: f32,
+    /// Lag compensation (FATE-59, servers only): the tick of
+    /// [`crate::lag_comp::LagHistory`] this flight segment is judged
+    /// against, the shooter's view time plus the ticks flown. `None`: the
+    /// vehicles as they are now.
+    pub rewind: Option<u32>,
 }
 
 /// Rounds in flight.
@@ -1144,6 +1149,7 @@ pub fn fire_weapons(
     mut vfx: MessageWriter<VfxEvent>,
     mut audio: MessageWriter<AudioEvent>,
     mut rng: Local<u64>,
+    rewind: Option<Res<crate::lag_comp::LagRewind>>,
 ) {
     let Some(vehicles) = vehicles else { return };
     let s = &cfg.weapons.shared;
@@ -1301,6 +1307,7 @@ pub fn fire_weapons(
                     tracer: n % s.tracer_every == 0,
                     model: m.profile.projectile,
                     age: 0.0,
+                    rewind: rewind.as_ref().and_then(|r| r.0.get(&v.entity).copied()),
                 });
             }
             vfx.write(VfxEvent {
@@ -1337,6 +1344,8 @@ pub fn fly_projectiles(
     health: Query<&PartHealth>,
     hitboxes: Query<(Entity, &Hitbox)>,
     mut target_hits: MessageWriter<TargetHit>,
+    history: Option<Res<crate::lag_comp::LagHistory>>,
+    origin: Option<Res<fate_core::WorldOrigin>>,
 ) {
     let Some(vehicles) = vehicles else { return };
     let s = &cfg.weapons.shared;
@@ -1345,15 +1354,9 @@ pub fn fly_projectiles(
     if projectiles.0.is_empty() {
         return;
     }
+    let now_origin = origin.as_deref().copied().unwrap_or_default();
     // Once a tick: each vehicle's bounding sphere for the broad phase and
     // its live, intact parts with their world boxes and hit classes.
-    struct Target {
-        vi: usize,
-        entity: Entity,
-        centre: Vec3,
-        radius: f32,
-        parts: Vec<(usize, Vec3, Quat, Obb, HitClass)>,
-    }
     let targets: Vec<Target> = vehicles
         .0
         .iter()
@@ -1392,6 +1395,28 @@ pub fn fly_projectiles(
             })
         })
         .collect();
+    // Lag compensation (FATE-59): the same targets as they were at each
+    // history tick a round in flight is judged against. Built only on a
+    // server with a history, and only for the ticks needed.
+    let now_tick = tick.0;
+    let mut rewound: BTreeMap<u32, Vec<Target>> = BTreeMap::new();
+    if let Some(h) = history.as_deref() {
+        for pr in &projectiles.0 {
+            let Some(t) = pr.rewind.filter(|t| *t < now_tick) else {
+                continue;
+            };
+            if rewound.contains_key(&t) {
+                continue;
+            }
+            if let Some(frame) = h.at(t) {
+                let built = targets
+                    .iter()
+                    .map(|tg| rewind_target(tg, &vehicles.0[tg.vi], frame, now_origin))
+                    .collect();
+                rewound.insert(t, built);
+            }
+        }
+    }
     // Other targets (drones), in entity order so every run agrees.
     let mut others: Vec<(Entity, Hitbox)> = hitboxes.iter().map(|(e, h)| (e, *h)).collect();
     others.sort_unstable_by_key(|(e, _)| *e);
@@ -1438,7 +1463,8 @@ pub fn fly_projectiles(
         // The part the segment hits, nearest first, the armour shielding
         // what is behind it.
         let mut best: Option<(f32, usize, usize)> = None;
-        for tg in &targets {
+        let judged = pr.rewind.and_then(|t| rewound.get(&t)).unwrap_or(&targets);
+        for tg in judged {
             if tg.entity == pr.shooter {
                 continue;
             }
@@ -1554,12 +1580,61 @@ pub fn fly_projectiles(
             pr.vel = vel;
             pr.travelled += len;
             pr.age += dt;
+            // The next segment is judged a tick later in the shooter's view,
+            // until that catches up with now.
+            pr.rewind = pr.rewind.map(|t| t + 1).filter(|t| *t < now_tick);
             if pr.travelled < s.max_range_m {
                 keep.push(pr);
             }
         }
     }
     projectiles.0 = keep;
+}
+
+/// A vehicle as rounds see it: a bounding sphere for the broad phase, and its
+/// live, intact parts with their world boxes and hit classes.
+struct Target {
+    vi: usize,
+    entity: Entity,
+    centre: Vec3,
+    radius: f32,
+    parts: Vec<(usize, Vec3, Quat, Obb, HitClass)>,
+}
+
+/// `now` (a target as it is) as it was in a history `frame`: the same parts
+/// and boxes at their recorded poses. A vehicle the frame did not record
+/// (spawned since, or below tier 1 then) is judged as it is now; a part
+/// recorded as off is left out.
+fn rewind_target(
+    now: &Target,
+    v: &VehicleEntry,
+    frame: &crate::lag_comp::HistoryFrame,
+    origin: fate_core::WorldOrigin,
+) -> Target {
+    let Some(root) = frame.part(v.entity, 0, origin) else {
+        return Target {
+            vi: now.vi,
+            entity: now.entity,
+            centre: now.centre,
+            radius: now.radius,
+            parts: now.parts.clone(),
+        };
+    };
+    let parts = now
+        .parts
+        .iter()
+        .filter_map(|&(pi, _, _, obb, class)| {
+            let pose = frame.part(v.entity, pi, origin)?;
+            Some((pi, pose.pos, pose.rot, obb, class))
+        })
+        .collect();
+    Target {
+        vi: now.vi,
+        entity: now.entity,
+        centre: root.pos,
+        radius: now.radius,
+        parts,
+    }
 }
 
 /// The share of incoming damage `target` resists from its weapons' perks.
