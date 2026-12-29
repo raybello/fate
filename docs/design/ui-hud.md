@@ -158,7 +158,7 @@ Everything works with a mouse, a keyboard or a gamepad alone.
 
 | Screen | Conventions it uses |
 | --- | --- |
-| Title | The Fate wordmark (`logo_fate`, cyan fracture kept) over the generated backdrop of the ruined town (`title_bg`), its dark left third under the vertical list (Continue, Settings, Credits, Quit). Playtest builds add a row per mission from `data/playtest.ron` under Continue (Mission 1, Mission 2; FATE-53), and Continue stays the focused default |
+| Title | The Fate wordmark (`logo_fate`, cyan fracture kept) over the generated backdrop of the ruined town (`title_bg`), its dark left third under the vertical list (Continue, Settings, Credits, Quit). The first row reads New game when no save was loaded (a new profile). Playtest builds add a row per mission from `data/playtest.ron` under Continue (Mission 1, Mission 2; FATE-53), and Continue stays the focused default |
 | Pause | Dims the game; Resume first; quick routes to the [inventory and garage screen](ui-inventory.md) |
 | Settings | Tabs as the first rows (Graphics, Audio, Controls); sliders adjust with ← →; rebinding asks "press a key"; Esc cancels |
 | Workbench | Recipe rows with have/need counts; missing inputs flagged |
