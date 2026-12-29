@@ -312,19 +312,27 @@ pub fn drive_doors(
 /// Whether `pos` is on a garage pad: within its reach of the front centre
 /// of a garage structure (FATE-98).
 pub fn on_garage_pad(world: &mut World, pos: Vec3) -> bool {
-    let pads: Vec<(BodyHandle, f32)> = world
-        .query::<&GaragePad>()
-        .iter(world)
-        .map(|p| (p.body, p.reach_m))
-        .collect();
-    let physics = world.resource::<Physics>();
-    pads.iter().any(|(b, reach)| {
-        let s = physics.world.body_state(*b);
-        // The front faces -Z; the pad starts a few metres out from it.
-        let front = s.pos + s.rot * Vec3::new(0.0, 0.0, -4.0);
-        let v = pos - front;
+    garage_pads(world).iter().any(|(front, reach)| {
+        let v = pos - *front;
         Vec3::new(v.x, 0.0, v.z).length() <= *reach
     })
+}
+
+/// Every garage pad: the front centre of its garage (local) and its reach,
+/// m (FATE-98; the objective cues ring it, FATE-158).
+pub fn garage_pads(world: &World) -> Vec<(Vec3, f32)> {
+    let pads: Vec<(BodyHandle, f32)> = world
+        .iter_entities()
+        .filter_map(|e| e.get::<GaragePad>().map(|p| (p.body, p.reach_m)))
+        .collect();
+    let physics = world.resource::<Physics>();
+    pads.iter()
+        .map(|(b, reach)| {
+            let s = physics.world.body_state(*b);
+            // The front faces -Z; the pad starts a few metres out from it.
+            (s.pos + s.rot * Vec3::new(0.0, 0.0, -4.0), *reach)
+        })
+        .collect()
 }
 
 /// Adds [`drive_doors`] to the fixed step, before the physics step.

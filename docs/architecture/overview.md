@@ -37,6 +37,8 @@ crates to its left.
 - `net` depends on `core`, `sim` and `game`.
 - `replay` depends on `core`, `world` and `game`. Servers and `tools` use it; the
   clients do not, which keeps its zstd out of the wasm build.
+- `transport` depends on `core` and `net`: sockets for the protocol, used by
+  clients and servers (FATE-55).
 - `render` depends on `core` and on mesh data from `world`.
 - `ui` and `audio` depend on `core`.
 - `meta` depends on nothing internal, and each `meta-*` adapter only on

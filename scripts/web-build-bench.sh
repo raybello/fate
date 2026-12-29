@@ -54,8 +54,10 @@ for v in "${variants[@]}"; do
   # one would rebuild everything on every switch. Under BENCH_TARGET_ROOT
   # (default target/): CI puts them in the runner's temp dir, so the nightly
   # build-std output (about 1.7 GB) never enters the cached target/ (FATE-145).
+  # ${feats[@]+...}: macOS's bash 3.2 calls an empty array unbound under
+  # set -u (the self-hosted Macs run this since FATE-159).
   CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$flags" CARGO_PROFILE_WASM_RELEASE_OPT_LEVEL="$opt" \
-    cargo "$tc" build "${common[@]}" "${feats[@]}" --target-dir "${BENCH_TARGET_ROOT:-target}/bench-$v-o$opt" 2>&1 \
+    cargo "$tc" build "${common[@]}" ${feats[@]+"${feats[@]}"} --target-dir "${BENCH_TARGET_ROOT:-target}/bench-$v-o$opt" 2>&1 \
     | grep -v -e 'lints.cargo' -e 'cargo-lints' -e 'generated 1 warning' -e '^$' || true
   wasm="${BENCH_TARGET_ROOT:-target}/bench-$v-o$opt/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm"
   [ -f "$wasm" ] || { echo "build of $v failed" >&2; exit 1; }
@@ -64,5 +66,6 @@ for v in "${variants[@]}"; do
   printf '   %s (opt %s): %s KB raw, %s KB gzip\n' "$v" "$opt" "$(( $(wc -c <"$out/bench/$v/fate_client_web_bg.wasm") / 1024 ))" \
     "$(( $(gzip -9 -c "$out/bench/$v/fate_client_web_bg.wasm" | wc -c) / 1024 ))"
 done
-cp crates/client-web/web/threads.html crates/client-web/web/bench-worker.js "$out/"
+cp crates/client-web/web/threads.html crates/client-web/web/bench-worker.js \
+  crates/client-web/web/coi.js crates/client-web/web/coi-sw.js "$out/"
 echo "built $out/threads.html"

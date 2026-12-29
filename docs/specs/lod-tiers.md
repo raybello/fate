@@ -145,8 +145,8 @@ bodies rather than removing them, so there is no broadphase rebuild to spread ov
 
 The tier of a vehicle depends on one distance: to the nearest player (FATE-157). In a scene
 without possession, every vehicle with a driver is a player's, so each of those is tier 0 and the
-rest take the minimum over all of them. With possession there is still one player, its host body;
-possession per player comes with the rest of FATE-157. The data has no single-player assumption to undo:
+rest take the minimum over all of them. A player with possession is at its host's body, whether that
+is a vehicle or a machine. The data has no single-player assumption to undo:
 
 - `LodState` is per vehicle;
 - `LodRest` is relative to the frame;

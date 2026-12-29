@@ -15,7 +15,10 @@
 //! plausibility guard, then the 5 t cap. Events for the HUD (progress bar,
 //! loot lines) collect in [`ScavengeEvents`].
 
+use std::collections::BTreeMap;
+
 use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use fate_core::{
     App, CurrentInputs, FixedUpdate, PrevTransform, Quat, Tick, Transform, Vec3, WorldOrigin,
 };
@@ -136,7 +139,8 @@ impl Pickup {
     }
 }
 
-/// The body whose position scavenges and collects: the player's vehicle.
+/// The body whose position scavenges and collects: the first player's
+/// vehicle. Others are in [`MoreScavengers`].
 #[derive(Resource, Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Player {
     /// The chassis body.
@@ -256,6 +260,7 @@ pub fn install(app: &mut App, inventory: Inventory) {
     app.world.init_resource::<ScavengeState>();
     app.world.init_resource::<ScavengeEvents>();
     app.world.init_resource::<ScavengeStats>();
+    app.world.init_resource::<MoreScavengers>();
     app.world.init_resource::<DeadPickups>();
     app.world.init_resource::<WorldOrigin>();
     app.fixed.add_systems(
@@ -275,6 +280,7 @@ fn scavenge_pre(
     mut dead: ResMut<DeadPickups>,
     mut physics: ResMut<Physics>,
     mut events: ResMut<ScavengeEvents>,
+    mut more: ResMut<MoreScavengers>,
 ) {
     for b in std::mem::take(&mut dead.0) {
         physics.world.remove_body(b);
@@ -282,202 +288,160 @@ fn scavenge_pre(
     if !events.keep {
         events.events.clear();
     }
+    for p in more.0.values_mut() {
+        p.events.clear();
+    }
 }
 
-/// Credits `grams` of `id`, recording the event and any refusal.
-#[allow(clippy::too_many_arguments)]
-fn give(
-    inv: &mut Inventory,
-    guard: &mut YieldGuard,
-    stats: &mut ScavengeStats,
-    events: &mut ScavengeEvents,
-    id: &str,
-    grams: u32,
+/// The scavenging of a player beyond the first (co-op, activities). The
+/// first player's is in the resources [`Player`], [`ScavengeState`],
+/// [`Inventory`], [`YieldGuard`] and [`ScavengeEvents`], which the save, the
+/// workbench, the garage and the client also use.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scavenger {
+    /// The chassis body.
+    pub body: BodyHandle,
+    /// What this player has collected.
+    pub inventory: Inventory,
+    /// This player's yield guard.
+    pub guard: YieldGuard,
+    /// The scavenge in progress.
+    pub state: ScavengeState,
+    /// This tick's events.
+    pub events: Vec<ScavengeEvent>,
+    /// This player's counters.
+    pub stats: ScavengeStats,
+}
+
+impl Scavenger {
+    /// A player in the vehicle with chassis `body`, with nothing yet.
+    pub fn new(body: BodyHandle) -> Self {
+        Self {
+            body,
+            inventory: Inventory::default(),
+            guard: YieldGuard::default(),
+            state: ScavengeState::default(),
+            events: Vec::new(),
+            stats: ScavengeStats::default(),
+        }
+    }
+}
+
+/// Every player beyond the first, by slot.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct MoreScavengers(pub BTreeMap<usize, Scavenger>);
+
+/// Player `slot` changed vehicle: its scavenging follows chassis `body`.
+pub fn follow(world: &mut World, slot: usize, body: BodyHandle) {
+    if slot == crate::possess::first_slot(world) {
+        if let Some(mut p) = world.get_resource_mut::<Player>() {
+            p.body = body;
+        }
+    } else if let Some(mut m) = world.get_resource_mut::<MoreScavengers>()
+        && let Some(p) = m.0.get_mut(&slot)
+    {
+        p.body = body;
+    }
+}
+
+/// A vehicle was rebuilt with a new chassis: whoever scavenged from `old`
+/// does so from `new`.
+pub fn rebuilt(world: &mut World, old: BodyHandle, new: BodyHandle) {
+    if let Some(mut p) = world.get_resource_mut::<Player>()
+        && p.body == old
+    {
+        p.body = new;
+    }
+    if let Some(mut m) = world.get_resource_mut::<MoreScavengers>() {
+        for p in m.0.values_mut().filter(|p| p.body == old) {
+            p.body = new;
+        }
+    }
+}
+
+/// The first player's scavenging.
+#[derive(SystemParam)]
+struct First<'w> {
+    player: Option<Res<'w, Player>>,
+    possession: Option<Res<'w, crate::possess::Possession>>,
+    inv: ResMut<'w, Inventory>,
+    guard: ResMut<'w, YieldGuard>,
+    state: ResMut<'w, ScavengeState>,
+    events: ResMut<'w, ScavengeEvents>,
+    stats: ResMut<'w, ScavengeStats>,
+    claim: crate::inventory_store::ClaimNote<'w>,
+}
+
+/// Where one player's yields go.
+struct Purse<'a, 'w> {
     tick: u32,
-    rules: &ScavengeRules,
-) -> u32 {
-    let (added, why) = credit(inv, guard, id, grams, tick, rules);
-    if added > 0 {
-        stats.generation += 1;
-    }
-    if why != Clamp::None {
-        stats.refused_g += u64::from(grams - added);
-        events.events.push(ScavengeEvent::Refused {
-            material: id.to_string(),
-            grams: grams - added,
-            why,
-        });
-    }
-    added
+    rules: &'static ScavengeRules,
+    inv: &'a mut Inventory,
+    guard: &'a mut YieldGuard,
+    events: &'a mut Vec<ScavengeEvent>,
+    stats: &'a mut ScavengeStats,
+    /// The store's claims, which belong to the first player.
+    claim: Option<&'a mut crate::inventory_store::ClaimNote<'w>>,
 }
 
-#[allow(clippy::too_many_arguments)]
-fn scavenge_post(
-    tick: Res<Tick>,
-    inputs: Option<Res<CurrentInputs>>,
-    player: Option<Res<Player>>,
-    terrain: Option<ResMut<Terrain>>,
-    physics: ResMut<Physics>,
-    mut inv: ResMut<Inventory>,
-    mut guard: ResMut<YieldGuard>,
-    mut state: ResMut<ScavengeState>,
-    mut events: ResMut<ScavengeEvents>,
-    mut stats: ResMut<ScavengeStats>,
-    mut claim: crate::inventory_store::ClaimNote,
-    mut dead: ResMut<DeadPickups>,
-    mut nodes: Query<(Entity, &mut SalvageNode)>,
-    mut pickups: Query<(Entity, &mut Pickup)>,
-    mut commands: Commands,
-) {
-    let rules = ScavengeRules::builtin();
-    let defs = MaterialDefs::builtin();
-    let t = tick.0;
-    let (inv, guard, events, stats) = (&mut *inv, &mut *guard, &mut *events, &mut *stats);
-
-    // Mining: what this tick's Remove edits dug out.
-    if let Some(mut terrain) = terrain {
-        for (voxel, kg) in std::mem::take(&mut terrain.mined) {
-            let Some(def) = defs.for_voxel(voxel) else {
-                continue;
-            };
-            let grams = (f64::from(kg) * 1000.0).floor().min(f64::from(u32::MAX)) as u32;
-            let added = give(inv, guard, stats, events, &def.id, grams, t, rules);
-            claim.note(&def.id, added, t);
-            if added > 0 {
-                stats.mined_g += u64::from(added);
-                events.events.push(ScavengeEvent::Mined {
-                    material: def.id.clone(),
-                    grams: added,
-                });
-            }
+impl Purse<'_, '_> {
+    /// Credits `grams` of `id`, recording the event and any refusal.
+    fn give(&mut self, id: &str, grams: u32) -> u32 {
+        let (added, why) = credit(self.inv, self.guard, id, grams, self.tick, self.rules);
+        if added > 0 {
+            self.stats.generation += 1;
         }
-    }
-
-    let Some(player) = player else {
-        return;
-    };
-    if !physics.world.body_exists(player.body) {
-        return;
-    }
-    let at = physics.world.body_state(player.body).pos;
-    let held = inputs
-        .as_ref()
-        .and_then(|i| i.0.first())
-        .is_some_and(|f| f.buttons & BUTTON_INTERACT != 0);
-
-    // Scavenging: the nearest node with charges left, in range.
-    let reach = rules.scavenge_range_m;
-    let target = nodes
-        .iter()
-        .filter(|(_, n)| n.left() > 0)
-        .map(|(e, n)| {
-            let d = Vec3::new(at.x - n.pos.x, 0.0, at.z - n.pos.z).length() - n.reach;
-            (e, d)
-        })
-        .filter(|(_, d)| *d <= reach)
-        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
-        .map(|(e, _)| e);
-    if !held {
-        state.needs_release = false;
-    }
-    if !held || state.needs_release || target != state.target {
-        if let Some(prev) = state.target
-            && state.held_ticks > 0
-        {
-            events.events.push(ScavengeEvent::Cancelled { node: prev });
-        }
-        state.held_ticks = 0;
-        state.target = if held && !state.needs_release {
-            target
-        } else {
-            None
-        };
-    }
-    if let Some(node_e) = state.target {
-        state.held_ticks += 1;
-        let need = rules.hold_ticks();
-        events.events.push(ScavengeEvent::Progress {
-            node: node_e,
-            fraction: (state.held_ticks as f32 / need as f32).min(1.0),
-        });
-        // In store mode the store rolls the loot (FATE-136 part 4b): the
-        // scavenge is queued for a claim, and its loot (and on the last
-        // charge, its debris, as material) shows when the store answers.
-        if state.held_ticks >= need
-            && claim.store_rolls()
-            && let Ok((_, mut node)) = nodes.get_mut(node_e)
-            && node.left() > 0
-        {
-            node.used += 1;
-            stats.scavenged += 1;
-            let last = node.left() == 0;
-            claim.queue_salvage(node_e, &node.table, last);
-            state.held_ticks = 0;
-            state.target = None;
-            state.needs_release = true;
-        } else if state.held_ticks >= need
-            && let Ok((_, mut node)) = nodes.get_mut(node_e)
-            && node.left() > 0
-        {
-            // No store: the store's table, rolled here with the node's seed
-            // (the last charge's roll carries its debris, as material).
-            let last = node.left() == 1;
-            let mut got = Vec::new();
-            for (id, grams) in loot::roll(&node.table, node.seed, node.used, last) {
-                let added = give(inv, guard, stats, events, &id, grams, t, rules);
-                claim.note(&id, added, t);
-                if added > 0 {
-                    got.push((id, added));
-                }
-            }
-            node.used += 1;
-            stats.scavenged += 1;
-            events.events.push(ScavengeEvent::Looted {
-                node: node_e,
-                rolls: got,
+        if why != Clamp::None {
+            self.stats.refused_g += u64::from(grams - added);
+            self.events.push(ScavengeEvent::Refused {
+                material: id.to_string(),
+                grams: grams - added,
+                why,
             });
-            state.held_ticks = 0;
-            state.target = None;
-            state.needs_release = true;
         }
+        if let Some(c) = &mut self.claim {
+            c.note(id, added, self.tick);
+        }
+        added
     }
 
-    // Pickups in reach.
-    let r2 = rules.pickup_radius_m * rules.pickup_radius_m;
-    let mut ready: Vec<(Entity, PickupContents, BodyHandle)> = Vec::new();
-    for (e, mut p) in &mut pickups {
-        p.age_ticks += 1;
-        if p.age_ticks < p.delay_ticks || !physics.world.body_exists(p.body) {
-            continue;
-        }
-        let pos = physics.world.body_state(p.body).pos;
-        if (pos - at).length_squared() <= r2 {
-            ready.push((e, p.contents.clone(), p.body));
-        }
+    /// Whether this player can collect `c`. Salvage and debris are priced by
+    /// the store, so only the first player can.
+    fn takes(&self, c: &PickupContents) -> bool {
+        self.claim.is_some()
+            || matches!(
+                c,
+                PickupContents::Material { .. } | PickupContents::Cargo { .. }
+            )
     }
-    ready.sort_by_key(|r| r.0);
-    for (e, contents, body) in ready {
+
+    fn collect(&mut self, contents: PickupContents) {
         match contents {
             PickupContents::Material { id, grams } => {
-                let added = give(inv, guard, stats, events, &id, grams, t, rules);
-                claim.note(&id, added, t);
-                events.events.push(ScavengeEvent::Collected {
+                let added = self.give(&id, grams);
+                self.events.push(ScavengeEvent::Collected {
                     material: id,
                     grams: added,
                 });
             }
             PickupContents::Salvage { item, .. } => {
                 // The store salvages it; the materials show with its answer.
-                claim.queue_salvage_item(item);
+                if let Some(c) = &mut self.claim {
+                    c.queue_salvage_item(item);
+                }
             }
             PickupContents::Debris {
                 world,
                 placement,
                 object,
                 ..
-            } => claim.queue_debris(world, placement, object),
+            } => {
+                if let Some(c) = &mut self.claim {
+                    c.queue_debris(world, placement, object);
+                }
+            }
             PickupContents::Cargo { item_id } => {
-                let instance_id = inv.add_item(ItemInstance {
+                let instance_id = self.inv.add_item(ItemInstance {
                     instance_id: 0,
                     archetype: item_id.clone(),
                     rarity: Rarity::Common,
@@ -485,14 +449,215 @@ fn scavenge_post(
                     health: 1.0,
                     flags: item_flags::CARGO,
                 });
-                stats.generation += 1;
-                events.events.push(ScavengeEvent::CollectedItem {
+                self.stats.generation += 1;
+                self.events.push(ScavengeEvent::CollectedItem {
                     item_id,
                     instance_id,
                 });
             }
         }
-        stats.pickups_collected += 1;
+        self.stats.pickups_collected += 1;
+    }
+}
+
+/// One player this tick.
+struct Turn<'a, 'w> {
+    at: Vec3,
+    /// Interact is held.
+    held: bool,
+    state: &'a mut ScavengeState,
+    purse: Purse<'a, 'w>,
+}
+
+impl Turn<'_, '_> {
+    /// Scavenging: the nearest node with charges left, in range.
+    fn scavenge(&mut self, nodes: &mut Query<(Entity, &mut SalvageNode)>) {
+        let (at, held) = (self.at, self.held);
+        let (state, purse) = (&mut *self.state, &mut self.purse);
+        let reach = purse.rules.scavenge_range_m;
+        let target = nodes
+            .iter()
+            .filter(|(_, n)| n.left() > 0)
+            .map(|(e, n)| {
+                let d = Vec3::new(at.x - n.pos.x, 0.0, at.z - n.pos.z).length() - n.reach;
+                (e, d)
+            })
+            .filter(|(_, d)| *d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+            .map(|(e, _)| e);
+        if !held {
+            state.needs_release = false;
+        }
+        if !held || state.needs_release || target != state.target {
+            if let Some(prev) = state.target
+                && state.held_ticks > 0
+            {
+                purse.events.push(ScavengeEvent::Cancelled { node: prev });
+            }
+            state.held_ticks = 0;
+            state.target = if held && !state.needs_release {
+                target
+            } else {
+                None
+            };
+        }
+        let Some(node_e) = state.target else { return };
+        state.held_ticks += 1;
+        let need = purse.rules.hold_ticks();
+        purse.events.push(ScavengeEvent::Progress {
+            node: node_e,
+            fraction: (state.held_ticks as f32 / need as f32).min(1.0),
+        });
+        if state.held_ticks < need {
+            return;
+        }
+        let Ok((_, mut node)) = nodes.get_mut(node_e) else {
+            return;
+        };
+        if node.left() == 0 {
+            return;
+        }
+        let last = node.left() == 1;
+        if let Some(claim) = purse.claim.as_mut().filter(|c| c.store_rolls()) {
+            // In store mode the store rolls the loot (FATE-136 part 4b): the
+            // scavenge is queued for a claim, and its loot (and on the last
+            // charge, its debris, as material) shows when the store answers.
+            claim.queue_salvage(node_e, &node.table, last);
+        } else {
+            // No store: the store's table, rolled here with the node's seed
+            // (the last charge's roll carries its debris, as material).
+            let mut got = Vec::new();
+            for (id, grams) in loot::roll(&node.table, node.seed, node.used, last) {
+                let added = purse.give(&id, grams);
+                if added > 0 {
+                    got.push((id, added));
+                }
+            }
+            purse.events.push(ScavengeEvent::Looted {
+                node: node_e,
+                rolls: got,
+            });
+        }
+        node.used += 1;
+        purse.stats.scavenged += 1;
+        state.held_ticks = 0;
+        state.target = None;
+        state.needs_release = true;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scavenge_post(
+    tick: Res<Tick>,
+    inputs: Option<Res<CurrentInputs>>,
+    terrain: Option<ResMut<Terrain>>,
+    physics: ResMut<Physics>,
+    mut first: First,
+    mut more: ResMut<MoreScavengers>,
+    mut dead: ResMut<DeadPickups>,
+    mut nodes: Query<(Entity, &mut SalvageNode)>,
+    mut pickups: Query<(Entity, &mut Pickup)>,
+    mut commands: Commands,
+) {
+    let rules = ScavengeRules::builtin();
+    let defs = MaterialDefs::builtin();
+    let first_slot = first.possession.as_ref().map_or(0, |p| p.slot);
+    let mut purse = Purse {
+        tick: tick.0,
+        rules,
+        inv: &mut first.inv,
+        guard: &mut first.guard,
+        events: &mut first.events.events,
+        stats: &mut first.stats,
+        claim: Some(&mut first.claim),
+    };
+
+    // Mining: what this tick's Remove edits dug out. The terrain does not
+    // say who dug, so it is the first player's.
+    if let Some(mut terrain) = terrain {
+        for (voxel, kg) in std::mem::take(&mut terrain.mined) {
+            let Some(def) = defs.for_voxel(voxel) else {
+                continue;
+            };
+            let grams = (f64::from(kg) * 1000.0).floor().min(f64::from(u32::MAX)) as u32;
+            let added = purse.give(&def.id, grams);
+            if added > 0 {
+                purse.stats.mined_g += u64::from(added);
+                purse.events.push(ScavengeEvent::Mined {
+                    material: def.id.clone(),
+                    grams: added,
+                });
+            }
+        }
+    }
+
+    let held = |slot: usize| {
+        inputs
+            .as_ref()
+            .is_some_and(|i| i.slot(slot).buttons & BUTTON_INTERACT != 0)
+    };
+    let at = |b: BodyHandle| {
+        physics
+            .world
+            .body_exists(b)
+            .then(|| physics.world.body_state(b).pos)
+    };
+    let mut turns = Vec::new();
+    if let Some(at) = first.player.as_ref().and_then(|p| at(p.body)) {
+        turns.push(Turn {
+            at,
+            held: held(first_slot),
+            state: &mut first.state,
+            purse,
+        });
+    }
+    for (&slot, s) in &mut more.0 {
+        let Some(at) = at(s.body) else { continue };
+        turns.push(Turn {
+            at,
+            held: held(slot),
+            state: &mut s.state,
+            purse: Purse {
+                tick: tick.0,
+                rules,
+                inv: &mut s.inventory,
+                guard: &mut s.guard,
+                events: &mut s.events,
+                stats: &mut s.stats,
+                claim: None,
+            },
+        });
+    }
+    if turns.is_empty() {
+        return;
+    }
+    for t in &mut turns {
+        t.scavenge(&mut nodes);
+    }
+
+    // Pickups in reach go to the nearest player who can take them.
+    let r2 = rules.pickup_radius_m * rules.pickup_radius_m;
+    let mut ready: Vec<(Entity, usize, PickupContents, BodyHandle)> = Vec::new();
+    for (e, mut p) in &mut pickups {
+        p.age_ticks += 1;
+        if p.age_ticks < p.delay_ticks {
+            continue;
+        }
+        let Some(pos) = at(p.body) else { continue };
+        let nearest = turns
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.purse.takes(&p.contents))
+            .map(|(i, t)| (i, (pos - t.at).length_squared()))
+            .filter(|(_, d2)| *d2 <= r2)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((who, _)) = nearest {
+            ready.push((e, who, p.contents.clone(), p.body));
+        }
+    }
+    ready.sort_by_key(|r| r.0);
+    for (e, who, contents, body) in ready {
+        turns[who].purse.collect(contents);
         commands.entity(e).despawn();
         dead.0.push(body);
     }

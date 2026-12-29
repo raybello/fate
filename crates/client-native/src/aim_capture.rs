@@ -394,3 +394,137 @@ pub fn run(out: &Path) -> Result<()> {
 
     Ok(())
 }
+
+/// The nearest living Hollow drone to the player's vehicle, and the
+/// vehicle's pose.
+fn nearest_drone(d: &Demo) -> Option<(Vec3, Vec3, Quat)> {
+    let p = d.app.world.get_resource::<fate_game::physics::Physics>()?;
+    let v = d
+        .app
+        .world
+        .get_resource::<fate_game::vehicle::Vehicles>()?
+        .0
+        .first()?;
+    if !p.world.body_exists(v.assembly.root) {
+        return None;
+    }
+    let st = p.world.body_state(v.assembly.root);
+    let tp = fate_game::aim::enemy_views(&d.app.world)
+        .into_iter()
+        .filter(|e| e.hp > 0.0)
+        .min_by(|a, b| {
+            a.pos
+                .distance_squared(st.pos)
+                .total_cmp(&b.pos.distance_squared(st.pos))
+        })?
+        .pos;
+    Some((tp, st.pos, st.rot))
+}
+
+/// `--camera-aim-capture <dir>` (FATE-158): for every camera mode the
+/// camera key cycles through, a driving-height still before and after the
+/// mode's aim framing (`native-<mode>-before.png`, `-after.png`) and a GIF
+/// of the mode locking onto a Hollow drone and firing
+/// (`native-<mode>-lock.gif`). The chase view's framing is unchanged since
+/// FATE-143, so its before and after are the same frame.
+pub fn run_modes(out: &Path) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    let dt = fate_core::DT_F64;
+    let mut r = new_renderer()?;
+    let mut ui = new_ui(&mut r);
+    for mode in crate::demo::CameraMode::ALL {
+        let name = format!("{mode:?}").to_lowercase();
+        let mut d = Demo::new(&mut r, "test.hollow.gunfight", 1).map_err(anyhow::Error::msg)?;
+        d.show_overlay = false;
+        d.set_chase_focus();
+        for _ in 0..30 {
+            let _ = render_with_hud(&mut r, &mut ui, &mut d, dt);
+        }
+        if mode == crate::demo::CameraMode::Orbit {
+            // Before: the orbit view as it was, looking at the vehicle.
+            d.toggle_camera();
+            d.orbit_framed = false;
+            for _ in 0..30 {
+                let _ = render_with_hud(&mut r, &mut ui, &mut d, dt);
+            }
+        }
+        let before = render_with_hud(&mut r, &mut ui, &mut d, dt);
+        d.orbit_framed = d.mode == crate::demo::CameraMode::Orbit;
+        for _ in 0..30 {
+            let _ = render_with_hud(&mut r, &mut ui, &mut d, dt);
+        }
+        let after = render_with_hud(&mut r, &mut ui, &mut d, dt);
+        for (tag, img) in [("before", &before), ("after", &after)] {
+            let path = out.join(format!("native-{name}-{tag}.png"));
+            crate::save_png(&path, img)?;
+            println!("wrote {}", path.display());
+        }
+        // Let the drones come in front, then aim at the nearest one the way
+        // the player would in this view and fire.
+        for _ in 0..90 {
+            let _ = render_with_hud(&mut r, &mut ui, &mut d, dt);
+        }
+        let mut gif = GifOut::new(&out.join(format!("native-{name}-lock.gif")), 5)?;
+        let mut locked = 0;
+        for k in 0..120 {
+            if let Some((tp, pos, rot)) = nearest_drone(&d) {
+                let rel = tp - pos;
+                match mode {
+                    crate::demo::CameraMode::Chase => {
+                        // Steering the reticle as FATE-143's capture does.
+                        let fwd = Vec3::new((rot * Vec3::NEG_Z).x, 0.0, (rot * Vec3::NEG_Z).z)
+                            .try_normalize()
+                            .unwrap_or(Vec3::NEG_Z);
+                        let right = fwd.cross(Vec3::Y);
+                        d.chase.look_ahead = rel.dot(fwd).max(4.0);
+                        d.chase.side = rel.dot(right).clamp(-4.0, 4.0);
+                        d.chase.look_up = (rel.y + 0.5).clamp(0.4, 4.0);
+                    }
+                    crate::demo::CameraMode::Orbit => {
+                        // Turn the orbit towards the drone and pick the pitch
+                        // that puts the reticle on it (the player's drag).
+                        d.orbit.yaw = (-rel.x).atan2(-rel.z);
+                        let f = crate::demo::aim_orbit_framing();
+                        let miss = |pitch: f32| {
+                            let mut chase = d.chase;
+                            let orbit = fate_render::OrbitCamera { pitch, ..d.orbit };
+                            let c =
+                                crate::demo::play_camera(mode, &mut chase, &orbit, pos, rot, 0.0);
+                            let dir = (c.target - c.eye).normalize_or_zero();
+                            let v = tp - c.eye;
+                            (v - dir * v.dot(dir)).length()
+                        };
+                        d.orbit.pitch = (0..=60)
+                            .map(|i| f.min_pitch + (f.max_pitch - f.min_pitch) * i as f32 / 60.0)
+                            .min_by(|a, b| miss(*a).total_cmp(&miss(*b)))
+                            .unwrap_or(d.orbit.pitch);
+                    }
+                }
+                let cfg = fate_game::aim::AimConfig::builtin();
+                let (yaw, pitch, range) = cfg.encode_aim_input(pos, rot, tp + Vec3::Y * 0.5);
+                let f = InputFrame {
+                    brake: 255,
+                    buttons: BUTTON_FIRE,
+                    aim_yaw: yaw,
+                    aim_pitch: pitch,
+                    aim_range: range,
+                    ..Default::default()
+                };
+                d.app.world.insert_resource(CurrentInputs(vec![f]));
+            }
+            let img = render_with_hud(&mut r, &mut ui, &mut d, dt);
+            if d.aim_locked() {
+                locked += 1;
+            }
+            if k % 2 == 0 {
+                gif.push(&img)?;
+            }
+        }
+        drop(gif);
+        println!(
+            "wrote {} (locked {locked} of 120 frames)",
+            out.join(format!("native-{name}-lock.gif")).display()
+        );
+    }
+    Ok(())
+}

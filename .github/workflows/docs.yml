@@ -16,14 +16,44 @@ env:
   NO_MKDOCS_2_WARNING: "1"
 
 jobs:
+  route:
+    # The dispatcher (FATE-159, scripts/ci/route.py, as in ci.yml) for the
+    # key "docs": a free RBPC runner when USE_RBPC is "true" and "docs" is in
+    # RBPC_JOBS, else a free Mac when USE_MAC is "true" and "docs" is in
+    # MAC_JOBS, else ubuntu-latest. Only for a pull request from this
+    # repository: a fork's pull request stays on GitHub, and so does main,
+    # whose build makes the Pages artefact (actions/upload-pages-artifact
+    # runs gtar on macOS, which the Macs do not have; FATE-159).
+    name: docs route
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      runners: ${{ steps.route.outputs.runners }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+      - id: route
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SAME_REPO: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+          JOBS: docs
+          USE_RBPC: ${{ vars.USE_RBPC }}
+          RBPC_JOBS: ${{ vars.RBPC_JOBS }}
+          RBPC_SLOTS: ${{ vars.RBPC_SLOTS }}
+          USE_MAC: ${{ vars.USE_MAC }}
+          MAC_JOBS: ${{ vars.MAC_JOBS }}
+          MAC_SLOTS: ${{ vars.MAC_SLOTS }}
+        run: python3 -I scripts/ci/route.py
+
   build:
     name: docs build
-    # Runner (FATE-145): as in ci.yml, under the key "docs": the RBPC
-    # runner when USE_RBPC is "true" and "docs" is in RBPC_JOBS, otherwise
-    # the Mac pool when USE_MAC is "true" and "docs" is in MAC_JOBS,
-    # otherwise ubuntu-latest; only for this repository's own code (a fork's
-    # pull request always stays on GitHub). docs/guides/ci.md, "Runners".
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',docs,') && fromJSON('["self-hosted","linux","x64","rbpc"]') || vars.USE_MAC == 'true' && contains(format(',{0},', vars.MAC_JOBS), ',docs,') && fromJSON('["self-hosted","macOS","ARM64","fate-mac"]')) || 'ubuntu-latest' }}
+    needs: route
+    # The pull request check is the same guard again, so a fork or main can
+    # never land on a self-hosted runner whatever the dispatcher says.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && fromJSON(needs.route.outputs.runners).docs || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       # The reference snippets and the golden table are generated, not
@@ -116,7 +146,39 @@ jobs:
     concurrency:
       group: docs-deploy
       cancel-in-progress: false
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  live-isolation:
+    # The deployed /play/ is cross-origin isolated (FATE-65, ADR 0014):
+    # headless Chrome opens the live page, which GitHub Pages serves without
+    # COOP/COEP, and checks that coi.js and coi-sw.js isolate it and the
+    # client draws its first frame (SwiftShader: the runner has no GPU).
+    # Pages can take a minute to serve a new deploy everywhere, so it tries
+    # three times.
+    name: live isolation (headless Chrome)
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - name: playwright-core
+        run: npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.59.1
+      - name: The live /play/ is isolated
+        env:
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
+          CHROME: /usr/bin/google-chrome
+          SITE: ${{ needs.deploy.outputs.page_url }}
+        run: |
+          echo "### Live cross-origin isolation (FATE-65)" >> "$GITHUB_STEP_SUMMARY"
+          for i in 1 2 3; do
+            node scripts/web-coi.mjs --url "${SITE:-https://raybello.github.io/fate/}" --cases play && exit 0
+            sleep 30
+          done
+          exit 1

@@ -14,6 +14,7 @@ nav:
   - World persistence: world-persistence.md
   - game: game.md
   - "AI: the Hollow": ai.md
+  - Navigation (navmesh): navigation.md
   - net: net.md
   - render: render.md
   - Water: water.md

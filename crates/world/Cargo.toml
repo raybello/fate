@@ -29,3 +29,7 @@ wasm-bindgen-test.workspace = true
 [[bench]]
 name = "mesh"
 harness = false
+
+[[bench]]
+name = "nav"
+harness = false

@@ -226,13 +226,28 @@ The component that keeps a live vehicle's last definition is
 `garage::Assembled` (it was `Loadout` before FATE-98). See
 [Garage and vehicle selection](../design/garage.md).
 
+## Where the vehicle code is
+
+`fate_game::vehicle` keeps its public names. Its code is split by job
+(FATE-157):
+
+| File | Holds |
+| --- | --- |
+| `vehicle.rs` | components, resources, controller input and `install` |
+| `vehicle/assemble.rs` | spawning a vehicle from its definition, and despawning it |
+| `vehicle/drive.rs` | controls, drivetrain, brakes, suspension and tyre forces |
+| `vehicle/impacts.rs` | the impact solver boost, breakage and parts coming off |
+
 ## Possession (FATE-36)
 
 `fate_game::possess` gives the alien its core ability. `possess::install(app,
 home)` starts it with the player in vehicle `home`. `make_possessable_vehicle`,
 `spawn_forklift` and `spawn_machine_stub` (the pump and the turret) add
 targets. A possessable with `effects: false` (the crane) is entered without
-the possession effects. Three systems run in the fixed step:
+the possession effects. `Possession::slot` is the player whose input counts
+(FATE-157): it comes from the home vehicle's `DriverInput`, and each vehicle
+the alien takes gets the same slot. More players are covered in
+[Several players](#several-players-fate-157). Three systems run in the fixed step:
 
 - `possess`, before the driver input is read: targeting, hold-to-jump, the
   machine timer and the hand-over of `DriverInput`;
@@ -246,6 +261,33 @@ The buttons are `BUTTON_POSSESS` (bit 6), `BUTTON_VERB_A` (7) and
 Weapon 2 actions. Missions read `PossessionEvents`. The rules, the targeting
 formula, the state diagram and the differences from Plane are in
 [Possession](../specs/possession.md).
+
+## Several players (FATE-157)
+
+A world can hold several players, told apart by their input slot. The first
+player is the one the story, the save and the client follow. The existing
+resources still mean that player, so single-player code did not have to change.
+
+| State | First player | Every player | Adding one |
+| --- | --- | --- | --- |
+| Possession | `Possession` dereferences to it | `Possession::players`, `of(slot)` | `possess::install(app, home)` again |
+| Spark | `SparkState` dereferences to slot 0 | `SparkState::of(slot)` | By itself, when a player's vehicle is wrecked |
+| Scavenging, inventory, yield guard | `Player`, `ScavengeState`, `Inventory`, `YieldGuard` | plus `MoreScavengers`, by slot | Insert a `Scavenger` |
+
+Players act in order: the first, then by slot. That settles ties the same way in
+every run:
+
+- Nobody can possess a vehicle or machine another player drives, inhabits or
+  calls home. If two finish a hold on the same tick, the first in order gets it.
+- A pickup goes to the nearest player in reach.
+- Only its own player steers or ends a spark, and the loaner goes to them.
+
+!!! note "Still for the first player only"
+    - **Mined material.** The terrain does not record who dug.
+    - **Store claims**, and the salvage and debris pickups the store prices.
+      Other players roll loot locally; granting it is FATE-60.
+    - **Terrain streaming** centres on the first player's vehicle.
+    - **Missions**, by design.
 
 ## Mobile crane (FATE-125)
 

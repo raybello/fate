@@ -21,10 +21,12 @@
 //!   `PossessSiphon` while charging, `PossessSpark` on the jump and
 //!   `PossessGate` at the new host.
 
+use std::collections::BTreeSet;
+use std::ops::{Deref, DerefMut};
 use std::sync::OnceLock;
 
-use bevy_ecs::message::Messages;
 use bevy_ecs::prelude::*;
+use fate_core::presentation;
 use fate_core::vfx::{VfxEvent, VfxKind};
 use fate_core::{App, CurrentInputs, FixedUpdate, PrevTransform, Quat, Tick, Transform, Vec3};
 use fate_sim::{
@@ -34,7 +36,6 @@ use fate_sim::{
 use serde::Deserialize;
 
 use crate::physics::{BodyShapes, Physics, PreStep, SimBody};
-use crate::scavenge::Player;
 use crate::terrain::Terrain;
 use crate::vehicle::{DriverInput, VehicleController, Vehicles};
 
@@ -294,9 +295,12 @@ pub mod forklift {
     pub const FORK_RANGE: (f32, f32) = (0.06, 2.4);
 }
 
-/// Who the alien inhabits.
-#[derive(Resource, Clone, Debug, PartialEq)]
-pub struct Possession {
+/// Who one player's alien inhabits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerPossession {
+    /// The player slot whose input controls it (an index into
+    /// [`CurrentInputs`]).
+    pub slot: usize,
     /// The vehicle it drives when not in a machine.
     pub home: Entity,
     /// What it inhabits now (the home vehicle or a machine).
@@ -313,6 +317,112 @@ pub struct Possession {
     pub needs_release: bool,
     /// The last transfer: (host position before it, tick), for the camera.
     pub transition: Option<(Vec3, u32)>,
+}
+
+impl PlayerPossession {
+    /// Player `slot` in its vehicle `home`.
+    pub fn new(slot: usize, home: Entity) -> Self {
+        Self {
+            slot,
+            home,
+            host: home,
+            target: None,
+            hold_ticks: 0,
+            machine_until: None,
+            machine_ready_tick: 0,
+            needs_release: false,
+            transition: None,
+        }
+    }
+}
+
+/// Who each player's alien inhabits.
+///
+/// It dereferences to the first player's, which is the only one in story
+/// missions and in the clients. Code that must serve everybody uses
+/// [`Possession::players`].
+#[derive(Resource, Clone, Debug, PartialEq)]
+pub struct Possession {
+    first: PlayerPossession,
+    /// Further players, by slot.
+    more: Vec<PlayerPossession>,
+}
+
+impl From<PlayerPossession> for Possession {
+    fn from(first: PlayerPossession) -> Self {
+        Self {
+            first,
+            more: Vec::new(),
+        }
+    }
+}
+
+impl Deref for Possession {
+    type Target = PlayerPossession;
+    fn deref(&self) -> &PlayerPossession {
+        &self.first
+    }
+}
+
+impl DerefMut for Possession {
+    fn deref_mut(&mut self) -> &mut PlayerPossession {
+        &mut self.first
+    }
+}
+
+impl Possession {
+    /// Every player: the first, then the others by slot.
+    pub fn players(&self) -> impl Iterator<Item = &PlayerPossession> {
+        std::iter::once(&self.first).chain(&self.more)
+    }
+
+    /// Every player, to change.
+    pub fn players_mut(&mut self) -> impl Iterator<Item = &mut PlayerPossession> {
+        std::iter::once(&mut self.first).chain(&mut self.more)
+    }
+
+    /// The player in `slot`.
+    pub fn of(&self, slot: usize) -> Option<&PlayerPossession> {
+        self.players().find(|p| p.slot == slot)
+    }
+
+    /// The player inside machine `e` (not a home vehicle).
+    pub fn in_machine(&self, e: Entity) -> Option<&PlayerPossession> {
+        self.players().find(|p| p.host == e && p.host != p.home)
+    }
+
+    /// Adds a player, or replaces the one in the same slot.
+    pub fn set(&mut self, player: PlayerPossession) {
+        if let Some(p) = self.players_mut().find(|p| p.slot == player.slot) {
+            *p = player;
+            return;
+        }
+        self.more.push(player);
+        self.more.sort_by_key(|p| p.slot);
+    }
+}
+
+/// The slot of the first player: the one the story, the save and the client
+/// follow. 0 without possession.
+pub fn first_slot(world: &World) -> usize {
+    world.get_resource::<Possession>().map_or(0, |p| p.slot)
+}
+
+/// What player `slot` cannot take because another player has it: their home
+/// vehicles, their hosts and the vehicles they drive.
+pub(crate) fn taken(world: &mut World, slot: usize) -> BTreeSet<Entity> {
+    let mut out: BTreeSet<Entity> = world
+        .query::<(Entity, &DriverInput)>()
+        .iter(world)
+        .filter(|(_, d)| d.0 != slot)
+        .map(|(e, _)| e)
+        .collect();
+    if let Some(p) = world.get_resource::<Possession>() {
+        for q in p.players().filter(|q| q.slot != slot) {
+            out.extend([q.home, q.host]);
+        }
+    }
+    out
 }
 
 /// Why a transfer was refused.
@@ -349,10 +459,23 @@ pub enum PossessionEvent {
 /// Possession events. Cleared every tick unless `keep` is set.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct PossessionEvents {
-    /// Events, oldest first.
+    /// The first player's events, oldest first.
     pub events: Vec<PossessionEvent>,
+    /// The other players', with their slots.
+    pub more: Vec<(usize, PossessionEvent)>,
     /// Keep them across ticks (a client or mission drains them).
     pub keep: bool,
+}
+
+/// Adds player `slot`'s events.
+fn tell(world: &mut World, slot: usize, events: Vec<PossessionEvent>) {
+    let first = slot == first_slot(world);
+    let mut ev = world.resource_mut::<PossessionEvents>();
+    if first {
+        ev.events.extend(events);
+    } else {
+        ev.more.extend(events.into_iter().map(|e| (slot, e)));
+    }
 }
 
 /// The possession systems.
@@ -361,19 +484,17 @@ pub struct PossessSet;
 
 /// Starts possession with the player in vehicle `home` (an entity in
 /// [`Vehicles`] with [`DriverInput`]), and schedules the systems. Call after
-/// [`crate::vehicle::install`].
+/// [`crate::vehicle::install`], and again for each further player.
 pub fn install(app: &mut App, home: Entity) {
     fate_core::vfx::install(app);
-    app.world.insert_resource(Possession {
-        home,
-        host: home,
-        target: None,
-        hold_ticks: 0,
-        machine_until: None,
-        machine_ready_tick: 0,
-        needs_release: false,
-        transition: None,
-    });
+    // The slot already driving the vehicle, or the first.
+    let slot = app.world.get::<DriverInput>(home).map_or(0, |d| d.0);
+    let player = PlayerPossession::new(slot, home);
+    if let Some(mut p) = app.world.get_resource_mut::<Possession>() {
+        p.set(player);
+        return;
+    }
+    app.world.insert_resource(Possession::from(player));
     app.world.init_resource::<PossessionEvents>();
     app.fixed.add_systems(
         (
@@ -609,39 +730,66 @@ fn vfx(
     attach: Option<Entity>,
 ) {
     let tick = world.resource::<Tick>().0;
-    if let Some(mut m) = world.get_resource_mut::<Messages<VfxEvent>>() {
-        m.write(VfxEvent {
+    presentation::send(
+        world,
+        VfxEvent {
             kind,
             pos,
             normal,
             intensity,
             attach,
             tick,
-        });
-    }
+        },
+    );
 }
 
-/// Moves the driver to vehicle `to` and parks `from`.
-fn hand_over(world: &mut World, from: Entity, to: Entity) {
+/// Moves player `slot` to vehicle `to` and parks `from`.
+fn hand_over(world: &mut World, slot: usize, from: Entity, to: Entity) {
     if let Ok(mut e) = world.get_entity_mut(from) {
         e.remove::<DriverInput>();
         e.insert(Parked);
     }
     if let Ok(mut e) = world.get_entity_mut(to) {
         e.remove::<Parked>();
-        e.insert(DriverInput(0));
+        e.insert(DriverInput(slot));
     }
 }
 
+/// Every player's possession, the first player first.
 fn possess(world: &mut World) {
+    let players: Vec<PlayerPossession> =
+        world.resource::<Possession>().players().cloned().collect();
+    {
+        let mut ev = world.resource_mut::<PossessionEvents>();
+        if !ev.keep {
+            ev.more.clear();
+        }
+    }
+    let first = players[0].slot;
+    for mut st in players {
+        let slot = st.slot;
+        let events = possess_one(world, &mut st);
+        world.resource_mut::<Possession>().set(st);
+        let Some(events) = events else { continue };
+        if slot == first {
+            let mut ev = world.resource_mut::<PossessionEvents>();
+            if !ev.keep {
+                ev.events.clear();
+            }
+        }
+        tell(world, slot, events);
+    }
+}
+
+/// One player's possession for this tick. Returns its events, or `None` if
+/// its host is gone.
+fn possess_one(world: &mut World, st: &mut PlayerPossession) -> Option<Vec<PossessionEvent>> {
     let tick = world.resource::<Tick>().0;
     let rules = PossessionRules::builtin();
     let held = world
         .get_resource::<CurrentInputs>()
-        .and_then(|i| i.0.first().copied())
-        .is_some_and(|f| f.buttons & BUTTON_POSSESS != 0);
+        .is_some_and(|i| i.slot(st.slot).buttons & BUTTON_POSSESS != 0);
     let mut events = Vec::new();
-    let mut st = world.resource::<Possession>().clone();
 
     // A machine possession running out sends control home.
     if let Some(until) = st.machine_until
@@ -658,35 +806,27 @@ fn possess(world: &mut World) {
         let home = st.home;
         if let Ok(mut e) = world.get_entity_mut(home) {
             e.remove::<Parked>();
-            e.insert(DriverInput(0));
+            e.insert(DriverInput(st.slot));
         }
         events.push(PossessionEvent::Released { entity: machine });
     }
 
     // While the alien flies as a spark (FATE-46) the spark does the
     // targeting and the transfer ([`crate::spark`]).
-    if crate::spark::flying(world) {
+    if crate::spark::flying(world, st.slot) {
         st.hold_ticks = 0;
         st.target = None;
-        *world.resource_mut::<Possession>() = st;
-        let mut ev = world.resource_mut::<PossessionEvents>();
-        if !ev.keep {
-            ev.events.clear();
-        }
-        ev.events.extend(events);
-        return;
+        return Some(events);
     }
-    let Some((_, at, fwd)) = host_pose(world, st.host) else {
-        *world.resource_mut::<Possession>() = st;
-        return;
-    };
+    let (_, at, fwd) = host_pose(world, st.host)?;
+    let taken = taken(world, st.slot);
     let mut q = world.query::<(Entity, &Possessable)>();
     let candidates: Vec<(Entity, Vec3, f32, BodyHandle)> = q
         .iter(world)
         .map(|(e, p)| (e, p.body, p.radius))
         .collect::<Vec<_>>()
         .into_iter()
-        .filter(|(_, b, _)| world.resource::<Physics>().world.body_exists(*b))
+        .filter(|(e, b, _)| !taken.contains(e) && world.resource::<Physics>().world.body_exists(*b))
         .map(|(e, b, r)| (e, world.resource::<Physics>().world.body_state(b).pos, r, b))
         .collect();
     let mut target = best_target(
@@ -775,7 +915,7 @@ fn possess(world: &mut World) {
                         // From a machine, control goes straight to the new
                         // vehicle; the old home stays parked.
                         let old_home = st.home;
-                        hand_over(world, old_home, t);
+                        hand_over(world, st.slot, old_home, t);
                         let from_machine = st.host != st.home;
                         st.machine_until = None;
                         if from_machine {
@@ -790,7 +930,7 @@ fn possess(world: &mut World) {
                         }
                         st.home = t;
                         st.host = t;
-                        retarget_player(world, t);
+                        retarget_player(world, st.slot, t);
                     }
                     PossessKind::Machine => {
                         let home = st.home;
@@ -816,30 +956,30 @@ fn possess(world: &mut World) {
             }
         }
     }
-    *world.resource_mut::<Possession>() = st;
-    let mut ev = world.resource_mut::<PossessionEvents>();
-    if !ev.keep {
-        ev.events.clear();
-    }
-    ev.events.extend(events);
+    Some(events)
 }
 
-/// Puts the alien in `t` at once, as a completed Possess hold does (FATE-46:
+/// Puts player `slot`'s alien in `t` at once, as a completed Possess hold does (FATE-46:
 /// the spark's transfer): a vehicle becomes home and host; a machine
 /// becomes host for its duration, with the home vehicle parked. Returns the
-/// kind, or `None` if it was refused (machines cooling down) or there is no
-/// [`Possession`] (then only a vehicle's driver input moves).
-pub fn take_over(world: &mut World, t: Entity) -> Option<PossessKind> {
+/// kind, or `None` if it was refused (machines cooling down) or the player
+/// has no [`Possession`] (then only a vehicle's driver input moves).
+pub fn take_over(world: &mut World, slot: usize, t: Entity) -> Option<PossessKind> {
     let tick = world.resource::<Tick>().0;
     let kind = world
         .get::<Possessable>(t)
         .and_then(|p| def(&p.def))
         .map_or(PossessKind::Vehicle, |d| d.kind);
-    let Some(mut st) = world.get_resource::<Possession>().cloned() else {
+    let player = world
+        .get_resource::<Possession>()
+        .and_then(|p| p.of(slot).cloned());
+    let Some(mut st) = player else {
         if kind == PossessKind::Vehicle {
             let from: Vec<Entity> = world
-                .query_filtered::<Entity, With<DriverInput>>()
+                .query::<(Entity, &DriverInput)>()
                 .iter(world)
+                .filter(|(_, d)| d.0 == slot)
+                .map(|(e, _)| e)
                 .collect();
             for f in from {
                 world.entity_mut(f).remove::<DriverInput>();
@@ -847,8 +987,8 @@ pub fn take_over(world: &mut World, t: Entity) -> Option<PossessKind> {
             world
                 .entity_mut(t)
                 .remove::<Parked>()
-                .insert(DriverInput(0));
-            retarget_player(world, t);
+                .insert(DriverInput(slot));
+            retarget_player(world, slot, t);
             return Some(kind);
         }
         return None;
@@ -860,19 +1000,16 @@ pub fn take_over(world: &mut World, t: Entity) -> Option<PossessKind> {
                 entity: t,
                 why: Refusal::Cooldown,
             });
-            world
-                .resource_mut::<PossessionEvents>()
-                .events
-                .extend(events);
+            tell(world, slot, events);
             return None;
         }
         PossessKind::Vehicle => {
             let old_home = st.home;
-            hand_over(world, old_home, t);
+            hand_over(world, st.slot, old_home, t);
             st.machine_until = None;
             st.home = t;
             st.host = t;
-            retarget_player(world, t);
+            retarget_player(world, slot, t);
         }
         PossessKind::Machine => {
             let home = st.home;
@@ -893,11 +1030,8 @@ pub fn take_over(world: &mut World, t: Entity) -> Option<PossessKind> {
     st.needs_release = true;
     events.push(PossessionEvent::Possessed { entity: t, kind });
     let home = st.home;
-    *world.resource_mut::<Possession>() = st;
-    world
-        .resource_mut::<PossessionEvents>()
-        .events
-        .extend(events);
+    world.resource_mut::<Possession>().set(st);
+    tell(world, slot, events);
     // A derelict generator's one top-up (FATE-97), from a spark too.
     crate::power::on_possessed(world, t, home);
     Some(kind)
@@ -909,19 +1043,21 @@ pub fn rehome(world: &mut World, old: Entity, new: Entity) {
     if world.get::<Possessable>(old).is_some() || world.get_entity(old).is_err() {
         make_possessable_vehicle_in(world, new);
     }
-    if let Some(mut p) = world.get_resource_mut::<Possession>() {
-        if p.home == old {
-            p.home = new;
-        }
-        if p.host == old {
-            p.host = new;
+    if let Some(mut possession) = world.get_resource_mut::<Possession>() {
+        for p in possession.players_mut() {
+            if p.home == old {
+                p.home = new;
+            }
+            if p.host == old {
+                p.host = new;
+            }
         }
     }
 }
 
-/// After a vehicle transfer: scavenging follows the new frame, and the
+/// After a vehicle transfer by player `slot`: scavenging follows the new frame, and the
 /// terrain colliders follow the new vehicle as well as the old one.
-fn retarget_player(world: &mut World, vehicle: Entity) {
+fn retarget_player(world: &mut World, slot: usize, vehicle: Entity) {
     let Some((root, wheels)) = world
         .get_resource::<Vehicles>()
         .and_then(|v| v.0.iter().find(|x| x.entity == vehicle))
@@ -934,15 +1070,15 @@ fn retarget_player(world: &mut World, vehicle: Entity) {
     else {
         return;
     };
-    if let Some(mut p) = world.get_resource_mut::<Player>() {
-        p.body = root;
-    }
+    crate::scavenge::follow(world, slot, root);
+    let first = slot == first_slot(world);
     if let Some(mut t) = world.get_resource_mut::<Terrain>() {
         if !t.focus.iter().any(|(b, _)| *b == root) {
-            t.focus.insert(0, (root, false));
+            // The first focus centres residency: the first player's frame.
+            let at = if first { 0 } else { t.focus.len() };
+            t.focus.insert(at, (root, false));
             t.focus.extend(wheels.iter().map(|w| (*w, true)));
-        } else if let Some(i) = t.focus.iter().position(|(b, _)| *b == root) {
-            // The first focus centres residency: move the player's frame there.
+        } else if first && let Some(i) = t.focus.iter().position(|(b, _)| *b == root) {
             let f = t.focus.remove(i);
             t.focus.insert(0, f);
         }
@@ -968,12 +1104,14 @@ pub fn drive_machines(
     mut machines: Query<(Entity, &mut Machine)>,
 ) {
     let dt = physics.cfg.dt;
-    let input = inputs
-        .as_ref()
-        .and_then(|i| i.0.first().copied())
-        .unwrap_or_default();
     for (e, mut m) in &mut machines {
-        let ours = st.host == e && st.host != st.home;
+        let player = st.in_machine(e);
+        let ours = player.is_some();
+        let input = inputs
+            .as_ref()
+            .zip(player)
+            .map(|(i, p)| i.slot(p.slot))
+            .unwrap_or_default();
         let a = ours && input.buttons & BUTTON_VERB_A != 0;
         let b = ours && input.buttons & BUTTON_VERB_B != 0;
         match &mut *m {

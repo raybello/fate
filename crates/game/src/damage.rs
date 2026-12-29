@@ -30,6 +30,7 @@ use std::sync::OnceLock;
 use bevy_ecs::message::{Message, MessageReader, MessageWriter, Messages};
 use bevy_ecs::prelude::*;
 use fate_core::audio::{self, AudioEvent, AudioEventKind};
+use fate_core::presentation::Present;
 use fate_core::vfx::{self, VfxEvent, VfxKind};
 use fate_core::{App, FixedPostUpdate, Tick, Vec3};
 use fate_sim::vehicle::{PartKind, PartLibrary};
@@ -567,8 +568,8 @@ fn apply_damage(
     mut bodies: Query<(&mut SimBody, &mut BodyShapes)>,
     mut damaged: MessageWriter<PartDamaged>,
     mut broken: MessageWriter<PartBroken>,
-    mut vfx_out: MessageWriter<VfxEvent>,
-    mut audio_out: MessageWriter<AudioEvent>,
+    mut vfx_out: Present<VfxEvent>,
+    mut audio_out: Present<AudioEvent>,
     mut weapon_hits: MessageReader<crate::weapons::HitEvent>,
     chips: (
         Option<Res<crate::ability_systems::Aliens>>,
@@ -807,7 +808,7 @@ fn part_effects(
     vehicles: Option<ResMut<Vehicles>>,
     mut q: Query<(&PartHealth, Option<&mut LoopFx>)>,
     mut commands: Commands,
-    mut vfx_out: MessageWriter<VfxEvent>,
+    mut vfx_out: Present<VfxEvent>,
 ) {
     let Some(mut vehicles) = vehicles else { return };
     for entry in vehicles.0.iter_mut() {
@@ -901,8 +902,8 @@ fn check_wrecks(
     wrecked: Query<(), With<Wrecked>>,
     mut out: MessageWriter<VehicleWrecked>,
     mut wreck_out: MessageWriter<WreckEvent>,
-    mut vfx_out: MessageWriter<VfxEvent>,
-    mut audio_out: MessageWriter<AudioEvent>,
+    mut vfx_out: Present<VfxEvent>,
+    mut audio_out: Present<AudioEvent>,
 ) {
     let Some(vehicles) = vehicles else { return };
     for entry in &vehicles.0 {
@@ -990,7 +991,7 @@ fn age_debris(
     vehicles: Option<Res<Vehicles>>,
     mut q: Query<(Entity, &DebrisOf, &SimBody, &PartSlot, Option<&mut Debris>)>,
     mut broken: MessageWriter<PartBroken>,
-    mut vfx_out: MessageWriter<VfxEvent>,
+    mut vfx_out: Present<VfxEvent>,
     owned: Query<(&crate::garage::Fitted, &crate::garage::GarageId)>,
     placed: Query<&crate::debris::Placed>,
     mut dctx: crate::debris::DebrisCtx,
@@ -1161,7 +1162,7 @@ fn respawn_wrecked(world: &mut World) {
                     continue;
                 }
                 if flying {
-                    crate::spark::end(world, crate::spark::SparkEnd::Replaced);
+                    crate::spark::end(world, driver.0, crate::spark::SparkEnd::Replaced);
                 }
             }
         }
@@ -1185,12 +1186,14 @@ fn respawn_wrecked(world: &mut World) {
         world.entity_mut(fresh).insert(driver);
         // The player's home vehicle is the new one (missions find the
         // player through it), and so is the host if they were driving.
-        if let Some(mut pos) = world.get_resource_mut::<crate::possess::Possession>() {
-            if pos.home == wreck {
-                pos.home = fresh;
-            }
-            if pos.host == wreck {
-                pos.host = fresh;
+        if let Some(mut possession) = world.get_resource_mut::<crate::possess::Possession>() {
+            for pos in possession.players_mut() {
+                if pos.home == wreck {
+                    pos.home = fresh;
+                }
+                if pos.host == wreck {
+                    pos.host = fresh;
+                }
             }
         }
         // The scavenging player follows the new chassis.
@@ -1200,10 +1203,8 @@ fn respawn_wrecked(world: &mut World) {
             .iter()
             .find(|v| v.entity == fresh)
             .map(|v| v.assembly.root);
-        if let (Some(root), Some(mut pl)) =
-            (root, world.get_resource_mut::<crate::scavenge::Player>())
-        {
-            pl.body = root;
+        if let Some(root) = root {
+            crate::scavenge::follow(world, driver.0, root);
         }
     }
 }

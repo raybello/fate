@@ -133,6 +133,27 @@ pub struct EnemyNameplate {
     pub killed: bool,
 }
 
+/// An objective cue on the HUD (FATE-158): a marker over the target with
+/// its name and distance, or, while it is off-screen, an arrow at the
+/// screen's edge pointing to it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CueMarker {
+    /// Screen position of the marker, 0..1 (on screen), or of the arrow at
+    /// the edge (off screen).
+    pub at: (f32, f32),
+    /// Off-screen: the arrow's direction on screen, radians (0 points
+    /// right, positive turns down).
+    pub off_screen: Option<f32>,
+    /// The target's name.
+    pub label: String,
+    /// Distance, m.
+    pub dist_m: f32,
+    /// The player has done its part (inside the ring): the confirm colour.
+    pub confirm: bool,
+    /// Glyph size, px at 1080p.
+    pub size_px: f32,
+}
+
 /// A floating hit number.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HitNumber {
@@ -256,6 +277,8 @@ pub struct HudState {
     pub prompt: Option<Prompt>,
     /// Scavenge progress 0..1 while scavenging.
     pub scavenge: Option<f32>,
+    /// Objective cue markers and edge arrows (FATE-158).
+    pub cue_markers: Vec<CueMarker>,
 }
 
 /// Looks up an icon texture by id.
@@ -318,6 +341,7 @@ pub fn draw(ctx: &egui::Context, s: &HudState, t: &Theme, icons: Icons<'_>) {
     if let Some(b) = &s.boss {
         boss(&p, t, b, icons, screen);
     }
+    cue_markers(&p, t, s, screen);
     crosshair(&p, t, s, icons, screen);
     let cluster_top = cluster(&p, t, s, icons, screen);
     feed(&p, t, s, pos2(screen.left() + m, cluster_top - t.px(12.0)));
@@ -350,6 +374,75 @@ pub fn draw(ctx: &egui::Context, s: &HudState, t: &Theme, icons: Icons<'_>) {
         );
     }
     toasts(&p, t, s, screen);
+}
+
+/// The objective cue markers (FATE-158): on screen, a diamond over the
+/// target with its name and distance; off screen, an arrow at the edge
+/// pointing to it with the distance.
+fn cue_markers(p: &Painter, t: &Theme, s: &HudState, screen: Rect) {
+    for m in &s.cue_markers {
+        let c = pos2(
+            screen.left() + m.at.0 * screen.width(),
+            screen.top() + m.at.1 * screen.height(),
+        );
+        let col = if m.confirm { t.good } else { t.cyan };
+        let r = t.px(m.size_px) * 0.5;
+        let dist = format!("{:.0} m", m.dist_m);
+        match m.off_screen {
+            None => {
+                // A diamond with a drop line to the target.
+                let pts = vec![
+                    pos2(c.x, c.y - r),
+                    pos2(c.x + r, c.y),
+                    pos2(c.x, c.y + r),
+                    pos2(c.x - r, c.y),
+                ];
+                p.add(egui::Shape::convex_polygon(
+                    pts.clone(),
+                    Theme::fade(t.panel, 0.6),
+                    Stroke::NONE,
+                ));
+                p.add(egui::Shape::closed_line(pts, Stroke::new(t.px(2.0), col)));
+                p.circle_filled(c, r * 0.3, col);
+                p.line_segment(
+                    [pos2(c.x, c.y + r), pos2(c.x, c.y + r * 2.2)],
+                    Stroke::new(t.px(1.5), Theme::fade(col, 0.7)),
+                );
+                t.text(
+                    p,
+                    pos2(c.x, c.y - r - t.px(14.0)),
+                    Align2::CENTER_CENTER,
+                    &m.label,
+                    t.small(),
+                    col,
+                );
+                t.text(
+                    p,
+                    pos2(c.x, c.y + r * 2.2 + t.px(10.0)),
+                    Align2::CENTER_CENTER,
+                    dist,
+                    t.small(),
+                    t.text,
+                );
+            }
+            Some(a) => {
+                // An arrow pointing off the edge, with the distance inside.
+                let d = vec2(a.cos(), a.sin());
+                let n = vec2(-d.y, d.x);
+                let tip = c + d * r * 1.4;
+                let pts = vec![tip, c - d * r * 0.6 + n * r, c - d * r * 0.6 - n * r];
+                p.add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
+                t.text(
+                    p,
+                    c - d * r * 1.9,
+                    Align2::CENTER_CENTER,
+                    dist,
+                    t.small(),
+                    t.text,
+                );
+            }
+        }
+    }
 }
 
 fn radar(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, c: Pos2) {
@@ -1535,6 +1628,24 @@ pub fn demo_state(t: f32) -> HudState {
             press: false,
         }),
         scavenge: None,
+        cue_markers: vec![
+            CueMarker {
+                at: (0.62, 0.46),
+                off_screen: None,
+                label: "Loading bay".into(),
+                dist_m: 42.0,
+                confirm: false,
+                size_px: 16.0,
+            },
+            CueMarker {
+                at: (0.97, 0.55),
+                off_screen: Some(0.1),
+                label: "Depot".into(),
+                dist_m: 180.0,
+                confirm: false,
+                size_px: 20.0,
+            },
+        ],
     }
 }
 

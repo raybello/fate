@@ -179,3 +179,46 @@ fn giving_up_brings_the_loaner_at_once() {
     assert_eq!(st.ended_from(e).map(|x| x.1), Some(SparkEnd::GaveUp));
     assert_eq!(loaners(&app), 1);
 }
+
+#[test]
+fn a_second_players_spark_is_their_own() {
+    let (mut app, first, _) = scene();
+    let def = fate_game::content::vehicle("vehicle.pickup_4x4_art").unwrap();
+    let at = Isometry::from_pos(Vec3::new(0.0, 0.05, 30.0));
+    let second = vehicle::spawn_vehicle(&mut app, &def, garage::library(), at).unwrap();
+    app.world.entity_mut(second).insert(DriverInput(1));
+    possess::install(&mut app, second);
+    wreck(&mut app, second);
+    let step = |app: &mut App, n: u32, inputs: [InputFrame; 2]| {
+        for _ in 0..n {
+            app.world.insert_resource(CurrentInputs(inputs.to_vec()));
+            app.step_ticks(1);
+        }
+    };
+    let idle = InputFrame::default();
+    let fwd = InputFrame {
+        throttle: InputFrame::axis(1.0),
+        ..Default::default()
+    };
+    let give_up = InputFrame {
+        buttons: BUTTON_INTERACT,
+        ..Default::default()
+    };
+    let spark = |app: &App| app.world.resource::<SparkState>().of(1).flying.clone();
+    step(&mut app, 1, [idle, idle]);
+    assert!(app.world.resource::<SparkState>().of(0).flying.is_none());
+    let start = spark(&app).expect("a spark").pos;
+    // The first player can neither steer it nor end it.
+    step(&mut app, 30, [give_up, idle]);
+    assert_eq!(spark(&app).expect("still flying").pos, start);
+    step(&mut app, 60, [idle, fwd]);
+    let moved = spark(&app).expect("still flying").pos - start;
+    assert!((moved.length() - 12.0).abs() < 0.3, "moved {moved}");
+    // It gives up, and its loaner comes to it.
+    step(&mut app, 2, [idle, give_up]);
+    let loaner = app.world.resource::<Vehicles>().0.last().unwrap().entity;
+    assert!(loaner != first && loaner != second);
+    assert_eq!(app.world.get::<DriverInput>(loaner), Some(&DriverInput(1)));
+    let p = app.world.resource::<possess::Possession>();
+    assert_eq!([0, 1].map(|s| p.of(s).unwrap().home), [first, loaner]);
+}
