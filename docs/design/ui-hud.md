@@ -57,7 +57,10 @@ The representative values (`--hud demo`) at noon in the Dead Town, native at 160
 ### Weapon block (FATE-49)
 
 The bottom-left block shows only the mounts the vehicle has, labelled as in
-its file (`HOOD L`, `BED H`). The active weapon (Weapon next cycles it) takes
+its file (`HOOD L`, `BED H`). While the alien is in a machine (the
+excavator, a pump, the forklift) the block is the machine's, and machines
+have no mounts, so it hides; the home vehicle's mounts come back on the
+jump home (FATE-53 playtest QA, finding 7). The active weapon (Weapon next cycles it) takes
 the large slot; the rest follow in mount order. A slot with a gun shows its
 live state from `fate_game::weapons::Armaments`:
 
