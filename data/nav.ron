@@ -1,0 +1,24 @@
+// The navmesh (FATE-126, docs/architecture/navigation.md): how voxel terrain
+// becomes walkable polygons. One agent size: the Skitter, the only ground
+// drone. Cells are the terrain's voxels (0.5 m) and heights are stored in
+// 1/16 m steps; the rest is tunable.
+(
+    version: 1,
+    // The agent: polygons keep this far from walls and drops, m.
+    agent_radius_m: 0.6,
+    // Headroom a floor needs, m.
+    agent_height_m: 1.2,
+    // The tallest step between two neighbouring cells, m.
+    max_climb_m: 0.5,
+    // A floor is walkable when its normal's up component is at least this
+    // (cos 40 degrees, as the flow-field grid).
+    min_normal_y: 0.766,
+    // Patches smaller than this that reach no tile edge are dropped, m2.
+    min_area_m2: 4.0,
+    // How far a simplified wall may stray from the real one, m.
+    edge_error_m: 0.65,
+    // The detail mesh samples the ground this often, and adds a vertex
+    // where it is off by more than this, m.
+    detail_step_m: 1.0,
+    detail_error_m: 0.15,
+)

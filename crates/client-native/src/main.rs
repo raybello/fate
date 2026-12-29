@@ -55,6 +55,7 @@ mod hollow_capture;
 mod m2_capture;
 mod map_capture;
 mod mission_capture;
+mod nav_capture;
 mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
@@ -142,6 +143,14 @@ struct Args {
     /// frame-time comparisons.
     #[arg(long)]
     no_water: bool,
+    /// Draw the navmesh over the terrain (FATE-126): polygon edges in cyan,
+    /// walls and drops in orange.
+    #[arg(long)]
+    nav: bool,
+    /// Capture the navmesh overlay (GIF and stills) headless into this
+    /// folder, then exit (FATE-126).
+    #[arg(long, value_name = "DIR")]
+    nav_capture: Option<PathBuf>,
     /// Frames to run before the screenshot (default 240), or before exiting
     /// with a frame-time summary when no screenshot is asked for.
     #[arg(long)]
@@ -1113,6 +1122,9 @@ fn main() -> Result<()> {
     if args.no_water {
         crate::demo::terrain_view::DRAW_WATER.store(false, std::sync::atomic::Ordering::Relaxed);
     }
+    if args.nav {
+        crate::demo::terrain_view::SHOW_NAV.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if args.playtest {
         let p = playtest::Playtest::builtin();
         args.scene = p.scene();
@@ -1160,6 +1172,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.excavator_capture {
         return excavator_capture::run(dir);
+    }
+    if let Some(dir) = &args.nav_capture {
+        return nav_capture::run(dir);
     }
     if let Some(dir) = &args.terrain_capture {
         return terrain_capture::run(dir);

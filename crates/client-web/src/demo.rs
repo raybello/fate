@@ -2991,7 +2991,8 @@ impl Demo {
             t.frame(r);
         }
         if let Some(g) = self.game_terrain.as_mut() {
-            g.frame(r, &mut self.app);
+            let at = (self.mode == CameraMode::Orbit).then_some(self.orbit.target);
+            g.frame(r, &mut self.app, at);
         }
         drop(p);
         let p = phase("meshes");

@@ -18,6 +18,9 @@ use fate_world::{
     ChunkCoord, ChunkEvent, Edit, EditOp, Material, Residency, ResidencyConfig, WorldData,
 };
 
+#[path = "nav_view.rs"]
+mod nav_view;
+
 /// Wall clock in ms where one exists (native); edit latency is not timed on
 /// the web.
 fn now_ms() -> Option<f64> {
@@ -44,6 +47,10 @@ type PendingEdit = (Vec<(ChunkCoord, u32)>, Option<f64>, u64);
 /// Whether chunks draw their water (FATE-137). Off only for before-and-after
 /// captures and frame-time comparisons (`fate-client-native --no-water`).
 pub static DRAW_WATER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether game scenes draw the navmesh overlay (FATE-126,
+/// `fate-client-native --nav`).
+pub static SHOW_NAV: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 struct Shown {
     version: u32,
@@ -469,6 +476,8 @@ pub struct GameTerrainView {
     /// Tint chunks with a live collider (a debug view for the dig tests; off
     /// in Mission 1, where it hid the roads).
     pub tint_colliders: bool,
+    /// The navmesh overlay (FATE-126), when shown.
+    nav: Option<nav_view::NavView>,
 }
 
 impl GameTerrainView {
@@ -505,11 +514,15 @@ impl GameTerrainView {
         Some(Self {
             meshes,
             tint_colliders: true,
+            nav: SHOW_NAV
+                .load(std::sync::atomic::Ordering::Relaxed)
+                .then(|| nav_view::NavView::new(r)),
         })
     }
 
-    /// Remeshes what changed since the last frame.
-    pub fn frame(&mut self, r: &mut Renderer, app: &mut fate_core::App) {
+    /// Remeshes what changed since the last frame. The navmesh
+    /// overlay shows the tiles around `focus`, or around the player.
+    pub fn frame(&mut self, r: &mut Renderer, app: &mut fate_core::App, focus: Option<Vec3>) {
         let Some(mut t) = app.world.get_resource_mut::<fate_game::terrain::Terrain>() else {
             return;
         };
@@ -522,6 +535,16 @@ impl GameTerrainView {
             .set_channels(&t.world, fate_game::channel::water_channels(&app.world));
         self.meshes
             .update(r, &t.world, &events, origin.to_world(Vec3::ZERO));
+        if let Some(n) = self.nav.as_mut() {
+            let player = || {
+                use fate_sim::PhysicsWorld;
+                let (body, _) = t.focus.first()?;
+                let p = app.world.get_resource::<fate_game::physics::Physics>()?;
+                Some(p.world.body_state(*body).pos)
+            };
+            let at = focus.or_else(player).unwrap_or(Vec3::ZERO);
+            n.update(r, &t.world, &events, origin.to_world(at).chunk);
+        }
     }
 
     /// Draws the loaded LOD 0 chunks, tinting those with a live collider.
@@ -545,6 +568,9 @@ impl GameTerrainView {
         self.meshes.draw(f, chunks.iter(), origin, |c| {
             self.tint_colliders && live.contains(&c)
         });
+        if let Some(n) = &self.nav {
+            n.draw(f, origin);
+        }
     }
 
     /// A status line for the overlay.

@@ -134,3 +134,21 @@ fn worldgen_chunk_hashes_are_golden() {
         .collect();
     assert_eq!(got, WORLDGEN_HASHES, "got {got:#018x?}");
 }
+
+/// Golden hash of navmesh tiles (FATE-126): the four tiles in the middle of
+/// [`region`], which its dig and pile touch. Changes with the navmesh build
+/// or `data/nav.ron`.
+const NAV_HASH: u64 = 0xd667_705d_9769_5b65;
+
+#[test]
+fn navmesh_tiles_are_golden() {
+    use fate_world::nav::{self, TileCoord, TileInput};
+    let w = region();
+    let mut h = fate_core::hash::StateHasher::new();
+    for (x, z) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] {
+        let i = TileInput::gather(&w, TileCoord::new(x, z), nav::config()).expect("loaded");
+        h.u64(nav::build_tile(&i, nav::config()).hash());
+    }
+    let got = h.finish();
+    assert_eq!(got, NAV_HASH, "got {got:#018x}");
+}
