@@ -42,6 +42,13 @@ impl InputQueue {
         }
     }
 
+    /// Forgets the queued inputs and the last one, and keeps the counters:
+    /// somebody new is on the slot, or its player came back.
+    pub fn clear(&mut self) {
+        self.pending.clear();
+        self.last = None;
+    }
+
     /// The input for `tick`: the player's own, or their last one again if it
     /// has not arrived, or no input before their first.
     pub fn take(&mut self, tick: u32) -> InputFrame {
