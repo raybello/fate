@@ -121,7 +121,7 @@ The settlement's crystal seed is overheating and needs water ([Mission 2](../des
 
 **Wrecks, the spark and the loaner.** A wrecked vehicle is gone for good ([Wrecks](../design/wrecks.md)). When yours is wrecked, the alien escapes as a spark for up to 15 s: fly it with the throttle and the camera, and hold F on a highlighted machine or vehicle within 40 m to take it over, or hold E to give up. Once the spark ends the scrap loaner arrives at the last checkpoint or the camp. Then break the wreck down at the garage. A hard crash into a building at speed does it; `?scene=test.wreck.wall` wrecks a pickup in a few seconds.
 
-**The ground.** The excavator's channel is terrain deformation you can drive into; it is kept with the map, so check it is still there after a restart. The generated caves open to the sky here and there off the road ([Caves](../architecture/world.md#caves-fate-133)); `?scene=test.caves` parks you at one.
+**The ground.** The excavator's channel is terrain deformation you can drive into; it is kept with the map, so check it is still there after a restart. The generated caves open to the sky here and there off the road ([Caves](../architecture/world.md#caves-fate-133)); `?scene=test.caves` parks you at one. `?scene=test.tunnel.drive` digs a tunnel through a hill, drives the pickup through it and sets off a blast by the exit, leaving a crater.
 
 ![A cave opening](../assets/img/world/fate-133-caves-1.jpg)
 
@@ -158,7 +158,7 @@ Each note saves:
 
 ## Known issues
 
-- **Craters and blown-through bridges can't be made in play yet.** The terrain supports them ([Explosion craters](../architecture/world.md#explosion-craters-fate-133), [Detached islands and bridges](../architecture/world.md#detached-islands-and-bridges-fate-133)), but nothing in the missions sets off a blast; the tests do. `?scene=terrain.crater` shows a crater as a still terrain view.
+- **Craters and blown-through bridges can't be made in the missions yet.** The terrain supports them ([Explosion craters](../architecture/world.md#explosion-craters-fate-133), [Detached islands and bridges](../architecture/world.md#detached-islands-and-bridges-fate-133)), but nothing in Mission 1 or 2 sets off a blast, and the map has no bridges. `?scene=test.tunnel.drive` shows a scripted blast.
 - **No workbench screen yet.** Dismantling, patterns and crafting with a chosen perk work in the store (`fate-meta`) and its tests, but the client has no screen for them: the pause menu has no Workbench row, and `?menu=workbench` shows sample recipes.
 - There is no map screen yet (M, or holding View, does nothing).
 - Builds are unsigned: see the first-launch steps above.
