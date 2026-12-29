@@ -6,6 +6,8 @@
 //! - [`entity`]: entity records, physical and quantised.
 //! - [`messages`]: the datagram header, Input, Ping, TimeSync and
 //!   OwnVehicleState.
+//! - [`predict`]: client prediction and reconciliation of your own
+//!   vehicle, the tick clock and visual smoothing (FATE-57).
 //! - [`snapshot`]: snapshot parts, delta-encoded against a baseline.
 //! - [`session`]: both ends of a connection, bytes in and bytes out, with
 //!   the baseline rings and the priority accumulator.
@@ -21,6 +23,7 @@ pub mod config;
 pub mod entity;
 pub mod events;
 pub mod messages;
+pub mod predict;
 pub mod session;
 pub mod sim_link;
 pub mod snapshot;

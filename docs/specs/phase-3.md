@@ -119,3 +119,18 @@ pinned dev certificate.
       side reads and writes the worker's SharedArrayBuffer rings.
     - The browser test covers headless Chrome by script and Safari 26.6 by
       hand. Firefox is still to check.
+## Prediction (FATE-57)
+
+The client predicts its own vehicle and corrects it from the server: see
+[prediction](../architecture/prediction.md) and
+[ADR 0013](../adr/0013-prediction-world.md). The numbers are in
+`data/prediction.ron`, which is not part of the wire format.
+
+!!! warning "Differences from Plane (07b §4)"
+    - **A snapshot only detects a misprediction; `OwnVehicleState` corrects
+      it.** The reset needs the exact state, which arrives at 15 Hz, so a
+      snapshot that disagrees marks the prediction, and the next own state
+      at or after that tick corrects it.
+    - **The clock lead adds a jitter margin** of two RTT deviations to 07b's
+      RTT/2 plus a tick, and the clock jumps on joining and when more than
+      30 ticks off, rather than only slewing.
