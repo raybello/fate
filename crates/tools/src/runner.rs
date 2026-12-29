@@ -3,11 +3,10 @@
 
 use std::time::Instant;
 
-use fate_core::hash::StateHasher;
-use fate_core::{App, CurrentInputs, InputFrame, TICK_HZ, Tick};
+use fate_core::{App, InputFrame, TICK_HZ};
+use fate_game::sim_host::SimHost;
 use serde::Serialize;
 
-use crate::physics;
 use crate::replay::{HashLine, Header, Recorder, Replay};
 use crate::scenarios;
 
@@ -73,14 +72,6 @@ pub struct RunOutput {
     pub recording: Option<Replay>,
     /// Hash after the last tick.
     pub final_hash: u64,
-}
-
-/// The state hash recorded in `.hashes` files: xxh3-64 over the completed
-/// tick count and the physics world's own state hash.
-pub fn tick_hash(app: &App) -> u64 {
-    let mut h = StateHasher::new();
-    h.u32(app.tick().0).u64(physics::state_hash(app));
-    h.finish()
 }
 
 /// The commit this binary is reporting for: `GITHUB_SHA`, else `git
@@ -173,7 +164,7 @@ pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
         }
         None => (opts.scenario.clone().unwrap_or_default(), opts.seed),
     };
-    let mut scenario = scenarios::make(&id).ok_or_else(|| RunError::UnknownScenario(id.clone()))?;
+    let scenario = scenarios::make(&id).ok_or_else(|| RunError::UnknownScenario(id.clone()))?;
     if let Some(r) = &opts.replay
         && r.header.player_count != scenario.players()
     {
@@ -190,8 +181,7 @@ pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
     });
     let hash_every = opts.hash_every.max(1);
 
-    let mut app = App::new();
-    scenario.build(&mut app, seed);
+    let mut host = SimHost::from_scenario(scenario, seed);
     let swaps = opts.replay.as_ref().map(Replay::swaps).unwrap_or_default();
     let mut recorder = opts.record.then(|| {
         Recorder::new(Header {
@@ -200,13 +190,14 @@ pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
             scenario: id.clone(),
             tick_rate: TICK_HZ as u16,
             start_tick: 0,
-            player_count: scenario.players(),
+            player_count: host.players(),
         })
     });
 
     // A scene that talks to the store (FATE-136) is drained after every
     // tick against a fresh in-memory store, so it replays exactly.
-    let mut meta = app
+    let mut meta = host
+        .app
         .world
         .contains_resource::<fate_game::meta_bridge::MetaRequests>()
         .then(|| HeadlessMeta::new(seed));
@@ -216,30 +207,29 @@ pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
     for t in 0..ticks {
         let inputs: Vec<InputFrame> = match &opts.replay {
             Some(r) => r.inputs_at(t),
-            None => scenario.inputs(Tick(t)),
+            None => host.scripted_inputs(),
         };
         if let Some(rec) = recorder.as_mut() {
             rec.record(t, &inputs);
         }
         if let Some(r) = &opts.replay {
-            fate_game::terrain::feed_replay(&mut app, &swaps, &r.events_at(t));
+            fate_game::terrain::feed_replay(&mut host.app, &swaps, &r.events_at(t));
         }
-        app.world.insert_resource(CurrentInputs(inputs));
         let t0 = Instant::now();
-        app.step_ticks(1);
+        host.step(inputs);
         if let Some(rec) = recorder.as_mut()
-            && let Some(terrain) = app.world.get_resource::<fate_game::terrain::Terrain>()
+            && let Some(terrain) = host.app.world.get_resource::<fate_game::terrain::Terrain>()
         {
             rec.record_events(t, terrain.events_at(t));
         }
         step_ms.push(t0.elapsed().as_secs_f64() * 1e3);
         if let Some(m) = meta.as_mut() {
-            m.drain(&mut app, t + 1);
+            m.drain(&mut host.app, t + 1);
         }
         if (t + 1) % hash_every == 0 {
             hashes.push(HashLine {
                 tick: t + 1,
-                hash: tick_hash(&app),
+                hash: host.hash(),
             });
         }
     }
@@ -253,7 +243,7 @@ pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
         step_ms,
         wall_s,
         recording: recorder.map(Recorder::finish),
-        final_hash: tick_hash(&app),
+        final_hash: host.hash(),
     })
 }
 
@@ -386,6 +376,8 @@ impl Report {
 
 #[cfg(test)]
 mod tests {
+    use fate_core::{CurrentInputs, Tick};
+
     use super::*;
 
     fn opts(id: &str, ticks: u32) -> RunOptions {
