@@ -134,3 +134,10 @@ The client predicts its own vehicle and corrects it from the server: see
     - **The clock lead adds a jitter margin** of two RTT deviations to 07b's
       RTT/2 plus a tick, and the clock jumps on joining and when more than
       30 ticks off, rather than only slewing.
+
+## Interpolation (FATE-58)
+
+Remote vehicles are drawn 2 to 4 snapshot intervals in the past, along
+Hermite curves, with a local body lean and loose-part swing: see
+[interpolation](../architecture/interpolation.md). Tier-3 records (beyond
+600 m) go on one snapshot in three (`every_snapshots: 3` in `data/net.ron`).
