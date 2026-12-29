@@ -66,6 +66,8 @@ cargo run --release -p fate-game --example projectile_bench -- --out "$GITHUB_WO
 
 # Garage screen budgets (20 vehicles, 500 items; FATE-98).
 cargo run --release -p fate-client-web --example garage_open_bench -- --out "$GITHUB_WORKSPACE/garage.json"
+# Water benchmark (mesh time per chunk, water chunks; FATE-137).
+cargo run --release -p fate-world --example water_bench -- --out "$GITHUB_WORKSPACE/water.json"
 
 # World generation benchmark.
 cargo run --release -p fate-world --example worldgen_bench -- --out "$GITHUB_WORKSPACE/gen.json"
@@ -91,6 +93,7 @@ target/release/fate-tools perf-check report.json report-2.json report-3.json rep
   --fleet30-json fleet30-4.json --fleet30-json fleet30-5.json \
   --projectiles-json projectiles.json \
   --garage-json garage.json \
+  --water-json water.json \
   --calib-json calib.json \
   --baseline baseline/perf-result.json \
   --out perf-result.json

@@ -280,6 +280,12 @@ pub struct Extra {
     pub garage_open_ms: Option<f64>,
     /// A frame with that garage screen open, ms (the same bench).
     pub garage_frame_ms: Option<f64>,
+    /// Median time to build one chunk's water mesh, ms (FATE-137; `cargo
+    /// run --release -p fate-world --example water_bench`).
+    pub water_mesh_ms: Option<f64>,
+    /// Chunks holding water around the ford (the same bench): an upper
+    /// bound on a frame's water draws.
+    pub water_resident_chunks: Option<f64>,
 }
 
 /// Collects every metric that has both a measurement and a budget.
@@ -431,6 +437,22 @@ pub fn collect(report: &RunReport, extra: Extra, b: &Budgets) -> Result<PerfResu
         extra.fleet30_p99_ms,
         "sim",
         "bench_fleet30_p99_ms",
+    );
+    push(
+        "world.water_mesh_ms",
+        "water mesh of one chunk, median (water_bench)",
+        "ms",
+        extra.water_mesh_ms,
+        "world",
+        "water_mesh_ms",
+    );
+    push(
+        "world.water_resident_chunks",
+        "chunks holding water around the ford (upper bound on water draws)",
+        "chunks",
+        extra.water_resident_chunks,
+        "world",
+        "water_resident_chunks",
     );
     push(
         "ui.garage_open_ms",
@@ -687,6 +709,29 @@ mod tests {
         )
         .unwrap();
         assert!(check(&r, &b, None).failed);
+    }
+
+    #[test]
+    fn the_water_budgets_parse_and_the_gpu_one_only_reports() {
+        let b = Budgets::parse(BUDGETS).unwrap();
+        assert_eq!(b.get("world", "water_mesh_ms"), Some(0.05));
+        assert_eq!(b.get("world", "water_resident_chunks"), Some(300.0));
+        // Measured on lavapipe in the visual job: not enforced until a stable
+        // median exists (FATE-137).
+        assert_eq!(b.budget("gpu", "water_ms_metal"), Some((1.0, true)));
+        assert_eq!(b.budget("gpu", "water_ratio_lavapipe"), Some((1.2, false)));
+        assert_eq!(b.budget("gpu", "water_draws"), Some((60.0, true)));
+        let extra = Extra {
+            water_mesh_ms: Some(0.006),
+            water_resident_chunks: Some(222.0),
+            calib_ms: Some(113.6),
+            ..Default::default()
+        };
+        let r = collect(&report("bench.vehicles30", 6.0, 20.0), extra, &b).unwrap();
+        let get = |id: &str| r.metrics.iter().find(|m| m.id == id).unwrap().clone();
+        assert_eq!(get("world.water_mesh_ms").value, 0.006);
+        assert_eq!(get("world.water_resident_chunks").value, 222.0);
+        assert!(!check(&r, &b, None).failed);
     }
 
     #[test]
