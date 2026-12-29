@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# The perf check (FATE-20, FATE-131; one step of CI's linux-release job since
+# FATE-145): the benchmark runs and `fate-tools perf-check` against
+# perf-budgets.toml. Expects target/release/{fate-sim-run,fate-tools} built,
+# dist/web holding the wasm build, mkdocs and node on PATH, and GH_TOKEN for
+# main's baseline. Writes its JSON results to the workspace root.
+set -euo pipefail
+
+# Baseline from main's last successful run (optional).
+run=$(gh run list -R "$GITHUB_REPOSITORY" -w CI -b main -s success -L 1 --json databaseId -q '.[0].databaseId' || true)
+if [ -n "${run:-}" ]; then
+  gh run download "$run" -R "$GITHUB_REPOSITORY" -n perf-result -D baseline || echo "no perf-result artefact in run $run"
+fi
+
+# Runner speed (calibration kernel; the sim budgets are scaled to the
+# reference runner).
+target/release/fate-tools calibrate --out calib.json
+
+# The benchmark scenario: five runs, the budget is on the median p99.
+s=bench.vehicles30
+echo "scenario: $s"
+target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report.json
+for i in 2 3 4 5; do
+  target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report-$i.json
+done
+cat report.json report-*.json
+
+# Mesh benchmark, native and wasm32 under Node WASI. cargo bench runs in the
+# package directory, so give an absolute path.
+cargo bench -p fate-world --bench mesh -- --out "$GITHUB_WORKSPACE/mesh-native.json"
+rustup target add wasm32-wasip1
+cargo bench --no-run -p fate-world --bench mesh --target wasm32-wasip1
+wasm=$(find target/wasm32-wasip1/release -name 'mesh-*.wasm' | head -1)
+mkdir -p mesh-out
+node --no-warnings crates/tools/scripts/run_wasi.mjs "$wasm" mesh-out -- --out /out/mesh-wasm.json
+
+# Terrain edit benchmark (collider work, dig spike, real-time job wait).
+cargo run --release -p fate-game --example dig_bench -- --out "$GITHUB_WORKSPACE/dig.json" --realtime
+
+# Cargo overhead benchmark (10 crates against an empty bed): three runs,
+# checked on the median (FATE-131), a ratio one slow runner can move.
+for i in 1 2 3; do
+  cargo run --release -p fate-game --example cargo_bench -- --out "$GITHUB_WORKSPACE/cargo-$i.json"
+done
+
+# Ability systems budget (30 players; FATE-51).
+cargo run --release -p fate-game --example ability_bench -- --out "$GITHUB_WORKSPACE/abilities.json"
+
+# Hollow drone budgets (24 drones, nav tile; FATE-50): three runs, median.
+for i in 1 2 3; do
+  cargo run --release -p fate-game --example hollow_bench -- --out "$GITHUB_WORKSPACE/hollow-$i.json"
+done
+
+# Fleet step cost and bench.fleet30 (FATE-109): five runs of the full 1,800
+# ticks (the lanes touch from about tick 840; FATE-131), budget on the
+# median p99.
+cargo run --release -p fate-game --example fleet_cost -- --out "$GITHUB_WORKSPACE/fleet.json"
+target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30.json
+for i in 2 3 4 5; do
+  target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30-$i.json
+done
+cat fleet30.json fleet30-*.json
+
+# Projectile benchmark (500 rounds in flight; FATE-49).
+cargo run --release -p fate-game --example projectile_bench -- --out "$GITHUB_WORKSPACE/projectiles.json"
+
+# Garage screen budgets (20 vehicles, 500 items; FATE-98).
+cargo run --release -p fate-client-web --example garage_open_bench -- --out "$GITHUB_WORKSPACE/garage.json"
+
+# World generation benchmark.
+cargo run --release -p fate-world --example worldgen_bench -- --out "$GITHUB_WORKSPACE/gen.json"
+
+# The reference snippets are generated, not committed (FATE-134), then the
+# docs build is timed.
+target/release/fate-tools docs-gen
+start=$(date +%s.%N)
+mkdocs build --strict -q
+docs_s=$(echo "$(date +%s.%N) - $start" | bc)
+
+target/release/fate-tools perf-check report.json report-2.json report-3.json report-4.json report-5.json perf-budgets.toml \
+  --wasm dist/web/fate_client_web_bg.wasm \
+  --docs-build-s "$docs_s" \
+  --mesh-json mesh-native.json \
+  --mesh-wasm-json mesh-out/mesh-wasm.json \
+  --dig-json dig.json \
+  --gen-json gen.json \
+  --cargo-json cargo-1.json --cargo-json cargo-2.json --cargo-json cargo-3.json \
+  --hollow-json hollow-1.json --hollow-json hollow-2.json --hollow-json hollow-3.json \
+  --abilities-json abilities.json \
+  --fleet30-json fleet30.json --fleet30-json fleet30-2.json --fleet30-json fleet30-3.json \
+  --fleet30-json fleet30-4.json --fleet30-json fleet30-5.json \
+  --projectiles-json projectiles.json \
+  --garage-json garage.json \
+  --calib-json calib.json \
+  --baseline baseline/perf-result.json \
+  --out perf-result.json
