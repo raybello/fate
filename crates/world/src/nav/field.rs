@@ -136,6 +136,21 @@ impl TileInput {
         Some(t)
     }
 
+    /// Hash of everything the build reads.
+    pub fn hash(&self) -> u64 {
+        let mut h = fate_core::hash::StateHasher::new();
+        h.bytes(&self.base.to_le_bytes());
+        let mut b = [0u8; 1024];
+        for part in self.sdf.chunks(b.len()) {
+            for (d, s) in b.iter_mut().zip(part) {
+                *d = *s as u8;
+            }
+            h.bytes(&b[..part.len()]);
+        }
+        // 0 means "no ground".
+        h.finish().max(1)
+    }
+
     fn column(&self, x: usize, z: usize) -> &[i8] {
         let i = self.high * (x + self.side * z);
         &self.sdf[i..i + self.high]

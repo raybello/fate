@@ -8,7 +8,8 @@
 //! ```
 //!
 //! [`NavMesh`] links tiles together, and [`NavQuery`], [`straight_path`] and
-//! [`raycast`] answer path queries on it, as Detour does.
+//! [`raycast`] answer path queries on it, as Detour does. [`NavTiles`] keeps
+//! the tiles around the players current as the terrain changes.
 //!
 //! The concepts and the structure of the contour, triangulation and merge
 //! steps follow Recast (recastnavigation, © 2009 Mikko Mononen, zlib
@@ -28,6 +29,7 @@ mod mesh;
 mod poly;
 mod query;
 mod regions;
+mod stream;
 
 use std::sync::OnceLock;
 
@@ -38,6 +40,7 @@ use serde::Deserialize;
 pub use field::TileInput;
 pub use mesh::{NavMesh, PolyRef, Portal};
 pub use query::{NavPoint, NavQuery, Path, RayHit, raycast, straight_path};
+pub use stream::{NavTiles, StreamConfig};
 
 use crate::voxel::{CHUNK, VOXEL};
 
@@ -73,6 +76,8 @@ pub struct NavConfig {
     pub detail_step_m: f32,
     /// Largest height error the detail mesh leaves at a sample, m.
     pub detail_error_m: f32,
+    /// How tiles stream around the players.
+    pub stream: StreamConfig,
 }
 
 impl NavConfig {

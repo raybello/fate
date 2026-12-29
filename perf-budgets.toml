@@ -93,6 +93,12 @@ nav_path_ms = 0.08
 nav_path_max_ms = 1.0
 nav_path_wasm_ms = 0.15
 nav_path_max_wasm_ms = 1.5
+# The longest `NavTiles::tick` over 600 ticks of nonstop digging at 6 m/s
+# (same bench, median of three runs): what tile rebuilds cost the sim's
+# thread. Native builds run on workers (0.33 ms on an M-series Mac); in
+# single-threaded wasm they run inside the tick (0.77 ms).
+nav_dig_max_ms = 1.5
+nav_dig_max_wasm_ms = 3.0
 # Terrain edits in play (06b §8, FATE-29), from
 # `cargo run --release -p fate-game --example dig_bench`: the most collider
 # work in one tick of test.dig.drive, and how much digging raises the p99

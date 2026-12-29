@@ -22,4 +22,14 @@
     // where it is off by more than this, m.
     detail_step_m: 1.0,
     detail_error_m: 0.15,
+    // Tiles follow the players: kept within `radius_m` (inside residency's
+    // 96 m ring of full-detail ground), dropped `margin_m` farther out. One
+    // build starts per tick and joins the mesh `latency_ticks` later, always
+    // the same number, so results never depend on how fast workers are.
+    stream: (
+        radius_m: 80.0,
+        margin_m: 24.0,
+        per_tick: 1,
+        latency_ticks: 4,
+    ),
 )

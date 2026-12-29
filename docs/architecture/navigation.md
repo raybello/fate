@@ -6,7 +6,8 @@ Enemy swarms walk on a **navmesh**: convex polygons laid over the ground, built 
 | --- | --- | --- |
 | Tiled build from the terrain | `fate_world::nav` | [Below](#the-build) |
 | Path queries | `nav::NavMesh`, `nav::NavQuery` | [Below](#path-queries) |
-| Dynamic tiles, crowd | | Next PRs of FATE-126 |
+| Dynamic tiles | `nav::NavTiles` | [Below](#dynamic-tiles) |
+| Crowd | | Next PR of FATE-126 |
 | The Hollow on the navmesh | `fate_game::ai` | Last PR, behind a flag. Until then they use the [flow-field grid](ai.md#nav-grid-and-flow-fields) |
 
 ![The navmesh following a tunnel as it is dug](../assets/img/world/fate-126-navmesh-dig.gif)
@@ -94,6 +95,36 @@ flowchart LR
 
 Positions are metres from the chunk given to `NavMesh::set_origin`, the sim's floating origin. Moving it changes no tile.
 
+## Dynamic tiles
+
+`NavTiles` keeps the tiles around the players current while the ground changes. Its owner passes it the world's `ChunkEvent`s and calls `tick` once per sim tick.
+
+```mermaid
+sequenceDiagram
+  participant W as WorldData
+  participant N as NavTiles (sim thread)
+  participant J as job pool
+  W->>N: ChunkEvent: loaded, dirty or evicted
+  Note over N: queue the 3 × 3 tiles that read the chunk
+  N->>N: tick T: copy the nearest changed tile's samples, hash them
+  alt same hash as its last build
+    N->>N: skip it
+  else changed
+    N->>J: build
+    J-->>N: done, whenever
+    N->>N: tick T + 4: swap the tile in, relink its neighbours
+  end
+```
+
+- **Fixed latency.** A tile joins the mesh exactly `latency_ticks` after its samples were taken, and `tick` waits for it if it must. The mesh on any tick therefore depends only on the terrain, not on how fast the workers are.
+- **Only what changed.** A chunk event names a whole chunk, but most digs move no sample that a neighbour reads. The hash check drops those, so a hole in the middle of a tile rebuilds one tile and a hole on its side rebuilds two (`tests/nav_stream.rs`).
+- **Time slicing.** At most `per_tick` builds start per tick (one), and at most twice that many are checked. Changed tiles come before new ones, and near before far. An edit that lands during a build queues the tile again, so steady digging merges into fewer builds.
+- **Following.** Tiles within `radius_m` (80 m) of any player are kept. Those in the next `margin_m` stay if they were already there, so standing on a boundary does not rebuild anything.
+- **Stale paths.** `tick` returns the tiles that changed. References into them are refused from then on, so an agent notices and asks for a new path.
+- **Threads.** In the single-threaded web build the job pool runs a build inside the tick that starts it. The result still joins on the same tick as everywhere else.
+
+`prime` builds everything at once, for scene starts.
+
 ## Settings
 
 `data/nav.ron`, compiled in. There is one agent size: the Skitter, the only ground drone.
@@ -107,6 +138,8 @@ Positions are metres from the chunk given to `NavMesh::set_origin`, the sim's fl
 | `min_area_m2` | 4 | Smaller closed patches are dropped |
 | `edge_error_m` | 0.4 | How far a simplified wall may stray |
 | `detail_step_m`, `detail_error_m` | 1.0, 0.15 | Detail sampling |
+| `stream.radius_m`, `margin_m` | 80, 24 | Tiles kept around a player |
+| `stream.per_tick`, `latency_ticks` | 1, 4 | Builds started per tick, ticks until used |
 
 ![Polygons around a crater](../assets/img/world/fate-126-navmesh-crater.jpg)
 
@@ -116,7 +149,7 @@ Positions are metres from the chunk given to `NavMesh::set_origin`, the sim's fl
 
 The build up to the polygons is integer maths, apart from the slope and wall-error tests; those and the detail mesh use only `+ − × ÷`, `sqrt` and `ceil`. Loops are bounded, ties break on indices, and there are no hash maps. `tests/cross_platform.rs` holds golden hashes of four tiles and of the paths across them, checked natively and in wasm.
 
-`TileInput` owns its samples, so a tile can be built on a worker and committed later at a fixed tick.
+`TileInput` owns its samples, so tiles build on workers and are swapped in on a fixed tick ([above](#dynamic-tiles)).
 
 ## Cost
 
@@ -147,6 +180,13 @@ The same bench asks for 200 routes of 100 to 200 m across 256 × 256 m of hills 
 | Route, slowest | 0.22 ms | 0.31 ms | 1.0 / 1.5 ms |
 | `nearest` | 0.14 µs | 0.21 µs | |
 | `raycast`, 20 m | 0.36 µs | 0.64 µs | |
+
+Digging without a pause costs the sim's thread this much per tick, tile swaps and sample copies included (600 ticks, a 1.5 m bite every 4th, moving at 6 m/s, 310 tiles built):
+
+| `NavTiles::tick` | Native (builds on workers) | wasm (builds in the tick) | CI budget |
+| --- | --- | --- | --- |
+| Median | 0.24 ms | 0.51 ms | |
+| Longest | 0.33 ms | 0.77 ms | 1.5 / 3.0 ms |
 
 CI's `perf` step runs the bench natively and as wasm32-wasip1 under Node, and checks both against `[world] nav_*` in `perf-budgets.toml`.
 

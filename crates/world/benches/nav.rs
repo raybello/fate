@@ -15,11 +15,19 @@
 //! routes of about 100 to 200 m, each the search plus the string pulling, and
 //! 1,000 nearest-point and ray queries. `nav_path_ms` is the median route,
 //! `nav_path_max_ms` the slowest (each the median of 5 runs).
+//!
+//! Last, a digger that never stops: 600 ticks with a 1.5 m bite every 4th,
+//! moving 6 m/s over the hills, tiles streaming around it. `nav_dig_max_ms`
+//! is the longest `NavTiles::tick`: what the sim's thread pays. Natively the
+//! builds run on workers; in single-threaded wasm they run inside the tick.
+//! `dig_pending_max` is the most tiles queued or building at once.
 
 use std::time::Instant;
 
 use fate_core::{Vec3, WorldPos};
-use fate_world::nav::{self, NavMesh, NavQuery, TileCoord, TileInput, raycast, straight_path};
+use fate_world::nav::{
+    self, NavMesh, NavQuery, NavTiles, TileCoord, TileInput, raycast, straight_path,
+};
 use fate_world::source::TestTerrain;
 use fate_world::voxel::I64Vec3;
 use fate_world::worldgen::Generator;
@@ -141,6 +149,53 @@ fn queries() -> String {
     )
 }
 
+/// The digging part of the report, as JSON fields.
+fn digging() -> String {
+    let t = TestTerrain::new(1);
+    let mut w = WorldData::new(1, Box::new(t));
+    load(&mut w, -10..10, -8..8);
+    w.drain_events();
+    let spot = |x: f32| {
+        let z = (x * 0.7).rem_euclid(12.0);
+        WorldPos::new(I64Vec3::ZERO, Vec3::new(x, t.height(x, z), z))
+    };
+    // The slowest tick of each run; the median run is reported.
+    let mut runs: Vec<(f64, f64, usize, usize)> = (0..3)
+        .map(|run| {
+            let mut n = NavTiles::new(*nav::config());
+            n.prime(&w, &[spot(-30.0)]);
+            let (mut ms, mut tiles, mut longest) = (Vec::new(), 0, 0);
+            for k in 0..600 {
+                let x = -30.0 + k as f32 * 0.1;
+                if k % 4 == 0 {
+                    let mut p = spot(x);
+                    p.local.y -= run as f32;
+                    w.apply(&Edit::sphere(p, 1.5, EditOp::Remove, Material::Air));
+                }
+                let events = w.drain_events();
+                // Let the workers finish, as a real tick's 16.7 ms does. Spin:
+                // after a sleep the core is cold, and that is what is timed.
+                let idle = Instant::now();
+                while idle.elapsed().as_micros() < 1000 {
+                    std::hint::spin_loop();
+                }
+                let s = Instant::now();
+                n.changed(&events);
+                tiles += n.tick(&w, &[spot(x)]).len();
+                ms.push(s.elapsed().as_secs_f64() * 1e3);
+                longest = longest.max(n.pending());
+            }
+            ms.sort_by(f64::total_cmp);
+            (ms[599], ms[300], tiles, longest)
+        })
+        .collect();
+    runs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (max, mid, tiles, longest) = runs[1];
+    format!(
+        "\"nav_dig_max_ms\": {max:.4}, \"dig_median_ms\": {mid:.4}, \"dig_tiles\": {tiles}, \"dig_pending_max\": {longest}"
+    )
+}
+
 fn main() {
     let out = std::env::args().skip_while(|a| a != "--out").nth(1);
     let hills = TestTerrain::new(1);
@@ -174,13 +229,14 @@ fn main() {
     ms.extend(caves);
     ms.sort_by(f64::total_cmp);
     let json = format!(
-        "{{\"tiles\": {}, \"nav_build_ms\": {:.4}, \"nav_build_max_ms\": {:.4}, \"hills_ms\": {hills_ms:.4}, \"caves_ms\": {caves_ms:.4}, \"polys_hills\": {}, \"polys_caves\": {}, {}, \"platform\": \"{}-{}\"}}",
+        "{{\"tiles\": {}, \"nav_build_ms\": {:.4}, \"nav_build_max_ms\": {:.4}, \"hills_ms\": {hills_ms:.4}, \"caves_ms\": {caves_ms:.4}, \"polys_hills\": {}, \"polys_caves\": {}, {}, {}, \"platform\": \"{}-{}\"}}",
         ms.len(),
         mid(&ms),
         ms[ms.len() - 1],
         polys[polys.len() / 2],
         cave_polys[cave_polys.len() / 2],
         queries(),
+        digging(),
         std::env::consts::OS,
         std::env::consts::ARCH
     );
