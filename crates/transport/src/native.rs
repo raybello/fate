@@ -27,9 +27,9 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+pub use wtransport::Identity;
 use wtransport::endpoint::IncomingSession;
 use wtransport::tls::Sha256Digest;
-pub use wtransport::Identity;
 use wtransport::{ClientConfig, Connection, Endpoint, ServerConfig};
 
 pub use crate::cert::{hash_hex, parse_hash};

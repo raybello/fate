@@ -1365,47 +1365,46 @@ fn fate_client_web_solo_storage(
     ))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn version_line_names_the_package() {
-        assert!(version_line().starts_with("fate-client-native "));
-    }
-
-    #[test]
-    fn defaults_show_the_pickup() {
-        let a = Args::parse_from(["fate-client-native"]);
-        assert_eq!(a.scene, "smoke.pickup1");
-        assert_eq!(a.backend, "auto");
-    }
-}
-
 /// Connects to an activity server, waits for its `JoinAccepted`, and builds
 /// the match's scene as the server did (FATE-57 part 3).
 fn join_server(renderer: &mut Renderer, args: &Args, addr: &str) -> Result<Demo> {
     use fate_transport::Transport;
-    use fate_transport::native::{ClientOptions, NativeClient, PLAY_PATH, PLAY_WS_PATH, WT_TIMEOUT, parse_hash};
+    use fate_transport::native::{
+        ClientOptions, NativeClient, PLAY_PATH, PLAY_WS_PATH, WT_TIMEOUT, parse_hash,
+    };
     let (host, port) = addr.rsplit_once(':').context("--join takes host:port")?;
     let port: u16 = port.parse().context("--join port")?;
     let ws = args.join_ws.unwrap_or(port + 1);
     let mut link = NativeClient::connect(ClientOptions {
         wt_url: Some(format!("https://{host}:{port}{PLAY_PATH}")),
-        cert_hashes: args.join_hash.as_deref().and_then(parse_hash).into_iter().collect(),
+        cert_hashes: args
+            .join_hash
+            .as_deref()
+            .and_then(parse_hash)
+            .into_iter()
+            .collect(),
         ws_url: Some(format!("ws://{host}:{ws}{PLAY_WS_PATH}")),
         wt_timeout: WT_TIMEOUT,
         join: fate_net::netplay::NetPlay::join(args.join_token.as_bytes()),
     })
     .map_err(|e| anyhow::anyhow!("joining {addr}: {e}"))?;
-    eprintln!("connected to {addr} over {:?} in {:?}", link.kind(), link.connect_time());
+    eprintln!(
+        "connected to {addr} over {:?} in {:?}",
+        link.kind(),
+        link.connect_time()
+    );
     // Everything up to and including JoinAccepted, replayed into the scene.
     let start = Instant::now();
     let mut early = Vec::new();
     let (activity, seed) = loop {
         let mut found = None;
         for i in link.poll() {
-            if let fate_transport::Incoming::Event(fate_net::events::Event::JoinAccepted { activity_cfg, world_seed, .. }) = &i {
+            if let fate_transport::Incoming::Event(fate_net::events::Event::JoinAccepted {
+                activity_cfg,
+                world_seed,
+                ..
+            }) = &i
+            {
                 found = Some((activity_cfg.clone(), *world_seed));
             }
             if let fate_transport::Incoming::Event(fate_net::events::Event::Kick { reason }) = &i {
@@ -1416,7 +1415,10 @@ fn join_server(renderer: &mut Renderer, args: &Args, addr: &str) -> Result<Demo>
         if let Some(f) = found {
             break f;
         }
-        anyhow::ensure!(start.elapsed() < Duration::from_secs(10), "no JoinAccepted from {addr} in 10 s");
+        anyhow::ensure!(
+            start.elapsed() < Duration::from_secs(10),
+            "no JoinAccepted from {addr} in 10 s"
+        );
         std::thread::sleep(Duration::from_millis(5));
     };
     let scene = fate_game::activity::find(&activity)
@@ -1438,4 +1440,21 @@ fn join_server(renderer: &mut Renderer, args: &Args, addr: &str) -> Result<Demo>
         }
     }
     Ok(demo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_line_names_the_package() {
+        assert!(version_line().starts_with("fate-client-native "));
+    }
+
+    #[test]
+    fn defaults_show_the_pickup() {
+        let a = Args::parse_from(["fate-client-native"]);
+        assert_eq!(a.scene, "smoke.pickup1");
+        assert_eq!(a.backend, "auto");
+    }
 }
