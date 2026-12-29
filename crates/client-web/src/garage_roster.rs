@@ -90,10 +90,19 @@ const WHOLE: f32 = 0.9995;
 /// store's ([`store::repair_bill`]) in store mode, else the workbench's
 /// ([`fate_game::craft::repair_cost`]). `None` when it cannot be repaired.
 fn part_bill(through_store: bool, item: &ItemInstance) -> Option<Bill> {
+    part_bill_or_why(through_store, item).ok()
+}
+
+/// [`part_bill`], or why the part has none, for the card (FATE-53 QA): it
+/// has no repair bill or recipe in the data, or it is not in the catalogue.
+fn part_bill_or_why(through_store: bool, item: &ItemInstance) -> Result<Bill, &'static str> {
     if through_store {
-        store::repair_bill(item).ok()
+        store::repair_bill(item).map_err(|e| match e {
+            fate_meta::MetaError::NotFound => "not in the parts catalogue",
+            _ => "no repair bill",
+        })
     } else {
-        fate_game::craft::repair_cost(&item.archetype, item.health).ok()
+        fate_game::craft::repair_cost(&item.archetype, item.health).map_err(|_| "no repair bill")
     }
 }
 
@@ -146,12 +155,15 @@ fn repair_preview(world: &World, v: &GarageVehicle) -> RepairPreview {
             .map_or_else(|| k.to_string(), |d| d.name.clone())
     };
     let (parts, bill) = repairable(through_store, v);
-    let locked: Vec<String> = v
+    let locked: Vec<(String, &str)> = v
         .loadout
         .fitted
         .values()
-        .filter(|i| i.health < WHOLE && part_bill(through_store, i).is_none())
-        .map(|i| fate_ui::garage::part_name(&i.archetype))
+        .filter(|i| i.health < WHOLE)
+        .filter_map(|i| {
+            let why = part_bill_or_why(through_store, i).err()?;
+            Some((fate_ui::garage::part_name(&i.archetype), why))
+        })
         .collect();
     let inv = world.get_resource::<Inventory>();
     let short = bill
@@ -167,10 +179,22 @@ fn repair_preview(world: &World, v: &GarageVehicle) -> RepairPreview {
                 .iter()
                 .map(|(_, i)| (fate_ui::garage::part_name(&i.archetype), i.health)),
         ),
-        locked: grouped(locked.into_iter().map(|n| (n, 0.0)))
-            .into_iter()
-            .map(|(n, _)| n)
-            .collect(),
+        // Identical parts with the same reason as one line, counted.
+        locked: {
+            let mut out: Vec<(String, &str, usize)> = Vec::new();
+            for (n, w) in locked {
+                match out.iter_mut().find(|(m, v, _)| *m == n && *v == w) {
+                    Some(e) => e.2 += 1,
+                    None => out.push((n, w, 1)),
+                }
+            }
+            out.into_iter()
+                .map(|(n, w, k)| {
+                    let n = if k > 1 { format!("{n} ×{k}") } else { n };
+                    (n, w.to_string())
+                })
+                .collect()
+        },
         bill: bill.iter().map(|(m, g)| (name(m), *g)).collect(),
         short,
     }
@@ -801,6 +825,8 @@ mod tests {
         )
         .is_err();
         assert_eq!(!r.locked.is_empty(), engine_locked, "{r:?}");
+        // Each locked part says why (FATE-53 QA).
+        assert!(r.locked.iter().all(|(_, why)| !why.is_empty()), "{r:?}");
         assert!(
             r.blocked().is_some_and(|b| b.starts_with("needs ")),
             "{:?}",
@@ -860,7 +886,7 @@ mod tests {
         assert_eq!(
             r.blocked().as_deref(),
             Some(if engine_locked {
-                "not repairable"
+                "not repairable: no repair bill"
             } else {
                 "nothing to repair"
             })

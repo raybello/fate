@@ -102,8 +102,9 @@ pub struct VehicleCard {
 pub struct RepairPreview {
     /// The damaged parts a repair restores: name and condition now (0 to 1).
     pub parts: Vec<(String, f32)>,
-    /// Damaged parts that cannot be repaired, by name.
-    pub locked: Vec<String>,
+    /// Damaged parts that cannot be repaired: name, and why (`no repair
+    /// bill`), shown in place of a bare "not repairable" (FATE-53 QA).
+    pub locked: Vec<(String, String)>,
     /// The bill for all of them: material name and grams.
     pub bill: Vec<(String, u32)>,
     /// What the inventory is short of: material name and grams.
@@ -111,14 +112,13 @@ pub struct RepairPreview {
 }
 
 impl RepairPreview {
-    /// Why Repair is off (`nothing to repair`, `not repairable`,
-    /// `needs 1.2 kg Rubber`), or `None` when it can go ahead.
+    /// Why Repair is off (`nothing to repair`, `not repairable: no repair
+    /// bill`, `needs 1.2 kg Rubber`), or `None` when it can go ahead.
     pub fn blocked(&self) -> Option<String> {
         if self.parts.is_empty() {
-            return Some(if self.locked.is_empty() {
-                "nothing to repair".into()
-            } else {
-                "not repairable".into()
+            return Some(match self.locked.first() {
+                None => "nothing to repair".into(),
+                Some((_, why)) => format!("not repairable: {why}"),
             });
         }
         self.short
@@ -758,7 +758,7 @@ impl RosterScreen {
                 );
                 y += t.px(20.0);
             }
-            for name in &r.locked {
+            for (name, why) in &r.locked {
                 t.text(
                     p,
                     pos2(left, y),
@@ -771,7 +771,7 @@ impl RosterScreen {
                     p,
                     pos2(left + w, y),
                     Align2::RIGHT_TOP,
-                    "not repairable",
+                    format!("not repairable: {why}"),
                     t.small(),
                     t.dim_scene,
                 );
@@ -894,7 +894,7 @@ pub fn demo_view() -> RosterView {
                 breakdown: None,
                 repair: Some(RepairPreview {
                     parts: vec![("Street tyres".into(), 0.45)],
-                    locked: vec!["Engine".into()],
+                    locked: vec![("Engine".into(), "no repair bill".into())],
                     bill: vec![("Rubber".into(), 1210)],
                     short: vec![],
                 }),
@@ -1034,7 +1034,7 @@ mod tests {
         let mut v = demo_view();
         let worn = RepairPreview {
             parts: vec![("Street tyres".into(), 0.45)],
-            locked: vec!["Engine".into()],
+            locked: vec![("Engine".into(), "no repair bill".into())],
             bill: vec![("Rubber".into(), 1200)],
             short: vec![],
         };
@@ -1067,7 +1067,10 @@ mod tests {
             bill: vec![],
             ..worn.clone()
         };
-        assert_eq!(locked_only.blocked().as_deref(), Some("not repairable"));
+        assert_eq!(
+            locked_only.blocked().as_deref(),
+            Some("not repairable: no repair bill")
+        );
         assert_eq!(
             RepairPreview::default().blocked().as_deref(),
             Some("nothing to repair")
