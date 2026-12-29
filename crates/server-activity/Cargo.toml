@@ -24,3 +24,7 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# The simulation thread's own CPU time, which other processes do not inflate.
+rustix.workspace = true

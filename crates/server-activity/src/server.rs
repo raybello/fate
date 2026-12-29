@@ -1,7 +1,6 @@
 //! The authoritative tick.
 
 use std::sync::Arc;
-use std::time::Instant;
 
 use bevy_ecs::message::{MessageCursor, Messages};
 use bevy_ecs::prelude::{Entity, World};
@@ -11,12 +10,12 @@ use fate_game::damage::VehicleWrecked;
 use fate_game::lag_comp::LagHistory;
 use fate_game::replicate::{NetIds, replicas};
 use fate_game::sim_host::SimHost;
-use fate_game::vehicle::{BUTTON_HANDBRAKE, DriverInput};
+use fate_game::vehicle::{BUTTON_HANDBRAKE, DriverInput, Vehicles};
 use fate_game::weapons::{KILL_CREDIT_TICKS, LastHits, Team};
 use fate_replay::{HashLine, Header, Recorder, Replay};
 
 use crate::aim_watch::AimWatch;
-use crate::clock::TickTimes;
+use crate::clock::{TickTimer, TickTimes};
 use crate::input_queue::{InputQueue, InputStats};
 use crate::lifecycle::{Census, Lifecycle, Phase, ticks};
 use crate::link::{Link, LinkEvent, Reply, Snapshot};
@@ -166,7 +165,7 @@ impl ActivityServer {
     /// player's input for this tick, log it, score it, and send a snapshot
     /// on even ticks. Does nothing once closed.
     pub fn tick(&mut self, link: &mut impl Link) {
-        let start = Instant::now();
+        let timer = TickTimer::start();
         let t = self.next_tick();
         self.take_in(t, link);
         self.move_on(t);
@@ -207,7 +206,16 @@ impl ActivityServer {
                 hash: self.host.hash(),
             });
         }
-        self.times.record(start.elapsed());
+        let mut cost = timer.stop();
+        cost.boosted = self
+            .host
+            .app
+            .world
+            .get_resource::<Vehicles>()
+            .map_or(0, |v| {
+                v.0.iter().filter(|v| v.boost_left > 0).count() as u32
+            });
+        self.times.record(cost);
         if done.is_multiple_of(METRICS_EVERY) {
             self.publish(link);
         }

@@ -14,6 +14,7 @@ nav:
   - Phase 2 gate evidence: phase2-gate-evidence.md
   - Headless runner: headless-runner.md
   - Run an activity server: run-server.md
+  - Load testing: load-testing.md
   - CI: ci.md
   - Dev backend (SpacetimeDB): dev-backend.md
   - Admin tools: admin-tools.md

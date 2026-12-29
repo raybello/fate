@@ -101,6 +101,7 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 # Randomness and errors
 rand_pcg = "0.10"
+rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
 rand_core = "0.10"
 thiserror = "2"
 anyhow = "1"
@@ -177,5 +178,7 @@ opt-level = "z"
 # costs only the boosted vehicle. To drop it: remove this entry and
 # third_party/rapier3d once a rapier3d release does the same, then run
 # scripts/ci/golden.sh (see third_party/rapier3d/VENDORED.md).
+# A second patch (FATE-66) solves serial joints four at a time, with the same
+# results.
 [patch.crates-io]
 rapier3d = { path = "third_party/rapier3d" }

@@ -45,6 +45,9 @@ struct Cli {
     /// Run as fast as possible instead of at 60 Hz.
     #[arg(long)]
     unpaced: bool,
+    /// Write every tick's wall and CPU time in ms and its boosted vehicles.
+    #[arg(long, value_name = "FILE")]
+    tick_log: Option<PathBuf>,
     /// Write the match as a replay, with its hashes next to it as `.hashes`.
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
@@ -114,6 +117,9 @@ fn run(cli: &Cli) -> Result<()> {
         eprintln!("metrics at http://{at}/metrics");
         server.publish_to(shared);
     }
+    if cli.tick_log.is_some() {
+        server.times.keep_log();
+    }
     let players = server.players();
     let bots = cli.bots.unwrap_or(players).min(players);
     let mut link = BotLink::new(&def.scenario, bots, cli.loss_pct / 100.0, cli.seed)
@@ -168,6 +174,18 @@ fn run(cli: &Cli) -> Result<()> {
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
+    if let Some(path) = &cli.tick_log {
+        let lines: String = server
+            .times
+            .log()
+            .iter()
+            .map(|c| {
+                let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+                format!("{:.4},{:.4},{}\n", ms(c.wall), ms(c.cpu), c.boosted)
+            })
+            .collect();
+        std::fs::write(path, lines).with_context(|| format!("writing {}", path.display()))?;
+    }
     if let Some(path) = &cli.record {
         let (replay, hashes) = server.finish();
         std::fs::write(path, replay.to_bytes()?)

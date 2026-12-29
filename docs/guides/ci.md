@@ -407,6 +407,8 @@ The Jolt fallback engine (ADR 0002) has its own workflow, `.github/workflows/jol
 
 The economy soak (FATE-53) has its own workflow, `.github/workflows/soak.yml`. It plays an hour of store-mode game time in release (see [Economy safety: the soak](../design/economy-safety.md#the-soak-fate-53)) on Sundays at 06:00 UTC and on demand (`gh workflow run soak.yml -R raybello/fate -f minutes=60 -f seed=53`), and writes the soak's report to the run summary. A seeded 2-minute soak (`soak_2_minutes`) runs in the normal test shards.
 
+The 30-player server load test (FATE-66) is `.github/workflows/load.yml`: every night at 04:30 UTC and on demand, always on `ubuntu-latest`. It fails when the server needs over 10% more CPU per tick than the last good night's build, which it runs on the same runner. See [Load testing](load-testing.md).
+
 A further workflow, `.github/workflows/docs.yml`, builds the site with
 `mkdocs build --strict` on every PR and push (`docs build`; any warning,
 including a broken link, fails it). On push to `main` it then
