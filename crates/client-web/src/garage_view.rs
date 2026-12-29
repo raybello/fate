@@ -368,6 +368,57 @@ fn with_parts(def: &VehicleDef, anchors: &[String], archetype: &str) -> VehicleD
     d
 }
 
+/// A part's icon id (the workbench, FATE-136).
+pub fn part_icon(part_id: &str) -> String {
+    let kind = garage::library()
+        .part(part_id)
+        .map_or(PartKind::Frame, |p| p.kind);
+    icon_for(kind, part_id)
+}
+
+/// A part's exact numbers as `(name, value)`, as its detail view shows them
+/// (the workbench, FATE-136).
+pub fn part_stats(part_id: &str) -> Vec<(String, String)> {
+    part_numbers(part_id)
+        .1
+        .into_iter()
+        .map(|b| (b.name, b.value))
+        .collect()
+}
+
+/// Whether `part_id` is a weapon (the workbench groups it so).
+pub fn weapon(part_id: &str) -> bool {
+    is_weapon(part_id)
+}
+
+/// What fitting `count` of a part not made yet would change on vehicle `v`
+/// (the workbench, FATE-136): the fitted part it is compared with, and the
+/// vehicle's stat changes. `None` without a vehicle, or when the vehicle
+/// has nothing of its kind fitted.
+pub fn craft_preview(
+    world: &mut World,
+    v: usize,
+    archetype: &str,
+    count: u32,
+) -> Option<(String, Vec<(String, f32)>)> {
+    let entity = world.get_resource::<Vehicles>()?.0.get(v)?.entity;
+    let def = stats::loadout_of(world, entity)?;
+    let lib = garage::library();
+    let parts = garage::fitted_parts(world, v);
+    let sd = SLOTS.iter().find(|s| s.fits(archetype))?;
+    let fitted = slot_parts(sd, &parts)
+        .first()
+        .map(|p| part_name(&p.part_id))?;
+    let anchors = anchors_for(sd, &parts, archetype, Rarity::Common, count as usize);
+    let base = stats::preview(&def, lib).ok()?;
+    let with = stats::preview(&with_parts(&def, &anchors, archetype), lib).ok()?;
+    let d = stats::delta_rows(&stats::compare(&base, &with))
+        .into_iter()
+        .map(|(n, d)| (n.to_string(), d))
+        .collect();
+    Some((fitted, d))
+}
+
 /// Stat deltas already worked out: [`stats::preview`] assembles a vehicle in
 /// a scratch world, too slow for every option on every frame. Keyed by the
 /// current loadout and the candidate (part and mounts); cleared when the

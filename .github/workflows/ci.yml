@@ -24,7 +24,13 @@ env:
 jobs:
   lint:
     name: lint
-    runs-on: ubuntu-latest
+    # Runner (FATE-145): GitHub's ubuntu-latest, or the owner's self-hosted
+    # runner on RBPC when the repository variable USE_RBPC is "true" (the
+    # kill switch), this job is named in RBPC_JOBS, and the run is of this
+    # repository's own code. A fork's pull request has head.repo.full_name
+    # set to the fork, so it always stays on GitHub. docs/guides/ci.md,
+    # "Runners".
+    runs-on: ${{ vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',lint,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rbpc"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
@@ -105,7 +111,13 @@ jobs:
 
   wasm:
     name: wasm
-    runs-on: ubuntu-latest
+    # Runner (FATE-145): GitHub's ubuntu-latest, or the owner's self-hosted
+    # runner on RBPC when the repository variable USE_RBPC is "true" (the
+    # kill switch), this job is named in RBPC_JOBS, and the run is of this
+    # repository's own code. A fork's pull request has head.repo.full_name
+    # set to the fork, so it always stays on GitHub. docs/guides/ci.md,
+    # "Runners".
+    runs-on: ${{ vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',wasm,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rbpc"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
