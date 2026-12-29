@@ -197,7 +197,7 @@ From `data/ui_theme.ron` (generated):
 | Titles | 22 pt |
 | Big numbers | 44 pt |
 
-**Panels.** `#0A0F16` at 78 %, a 1 pt cyan rule at 40 %, 6 pt chamfers, and the grain at 7 %. Free-floating text has a soft shadow so it reads over bright sky.
+**Panels.** `#0A0F16` at 78 %, a 1 pt cyan rule at 40 %, 6 pt chamfers, and the grain at 7 %. Free-floating text has a soft shadow so it reads over bright sky. The garage and roster side columns over the 3D view are `#0A0F16` at 90 % (`scene_panel_alpha`), and the roster's labels and headings there use `text_dim_scene`: the UI blends in linear light, so over a white sky that is 5.0:1, above WCAG's 4.5:1 (the old 72 % with `text_dim` measured 1.7:1; playtest QA finding 3). Disabled actions stay dim.
 
 **Rarity.** Common, Uncommon, Rare, Legendary and Exotic run from grey through green, blue and violet to amber, as players expect.
 

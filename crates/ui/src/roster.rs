@@ -380,7 +380,7 @@ impl RosterScreen {
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("fate-roster"));
         let p = ctx.layer_painter(layer);
         // Darken the sides, keep the vehicle in the middle clear.
-        let edge = Theme::fade(crate::theme::hex(&t.file.panel), 0.72);
+        let edge = Theme::fade(crate::theme::hex(&t.file.panel), t.file.scene_panel_alpha);
         let side = screen.width() * 0.30;
         p.rect_filled(
             Rect::from_min_max(screen.min, pos2(screen.left() + side, screen.bottom())),
@@ -437,7 +437,7 @@ impl RosterScreen {
             Align2::LEFT_BOTTOM,
             hint,
             t.small(),
-            t.dim,
+            t.dim_scene,
         );
         if let Some(msg) = &view.message {
             t.text(
@@ -576,7 +576,7 @@ impl RosterScreen {
                 Align2::LEFT_TOP,
                 &c.class,
                 t.small(),
-                t.dim,
+                t.dim_scene,
             );
             let label = t.text(
                 p,
@@ -639,7 +639,14 @@ impl RosterScreen {
         y += t.px(30.0);
         // Condition, then the stats.
         let row = |p: &Painter, y: f32, label: &str, frac: f32, value: String, col: Color32| {
-            t.text(p, pos2(left, y), Align2::LEFT_TOP, label, t.small(), t.dim);
+            t.text(
+                p,
+                pos2(left, y),
+                Align2::LEFT_TOP,
+                label,
+                t.small(),
+                t.dim_scene,
+            );
             t.text(
                 p,
                 pos2(left + w, y),
@@ -666,7 +673,7 @@ impl RosterScreen {
         }
         if !c.mounts.is_empty() {
             y += t.px(6.0);
-            t.label(p, pos2(left, y), "WEAPON MOUNTS", t.dim);
+            t.label(p, pos2(left, y), "WEAPON MOUNTS", t.dim_scene);
             y += t.px(22.0);
             for (label, weapon) in &c.mounts {
                 t.text(p, pos2(left, y), Align2::LEFT_TOP, label, t.small(), t.text);
@@ -676,7 +683,11 @@ impl RosterScreen {
                     Align2::RIGHT_TOP,
                     weapon.as_deref().unwrap_or("empty"),
                     t.small(),
-                    if weapon.is_some() { t.text } else { t.dim },
+                    if weapon.is_some() {
+                        t.text
+                    } else {
+                        t.dim_scene
+                    },
                 );
                 y += t.px(20.0);
             }
@@ -684,7 +695,7 @@ impl RosterScreen {
         // A wreck: what breaking it down gives back (FATE-46).
         if let Some(b) = &c.breakdown {
             y += t.px(6.0);
-            t.label(p, pos2(left, y), "BREAK DOWN GIVES", t.dim);
+            t.label(p, pos2(left, y), "BREAK DOWN GIVES", t.dim_scene);
             y += t.px(22.0);
             const SHOWN: usize = 6;
             for (name, now, after) in b.parts.iter().take(SHOWN) {
@@ -706,7 +717,7 @@ impl RosterScreen {
                     Align2::LEFT_TOP,
                     format!("and {} more parts", b.parts.len() - SHOWN),
                     t.small(),
-                    t.dim,
+                    t.dim_scene,
                 );
                 y += t.px(20.0);
             }
@@ -733,7 +744,7 @@ impl RosterScreen {
             && self.confirm_repair == Some(id)
         {
             y += t.px(6.0);
-            t.label(p, pos2(left, y), "REPAIR", t.dim);
+            t.label(p, pos2(left, y), "REPAIR", t.dim_scene);
             y += t.px(22.0);
             for (name, now) in &r.parts {
                 t.text(p, pos2(left, y), Align2::LEFT_TOP, name, t.small(), t.text);
@@ -748,14 +759,21 @@ impl RosterScreen {
                 y += t.px(20.0);
             }
             for name in &r.locked {
-                t.text(p, pos2(left, y), Align2::LEFT_TOP, name, t.small(), t.dim);
+                t.text(
+                    p,
+                    pos2(left, y),
+                    Align2::LEFT_TOP,
+                    name,
+                    t.small(),
+                    t.dim_scene,
+                );
                 t.text(
                     p,
                     pos2(left + w, y),
                     Align2::RIGHT_TOP,
                     "not repairable",
                     t.small(),
-                    t.dim,
+                    t.dim_scene,
                 );
                 y += t.px(20.0);
             }
@@ -771,7 +789,7 @@ impl RosterScreen {
         }
         // Actions.
         y += t.px(14.0);
-        t.label(p, pos2(left, y), "ACTIONS", t.dim);
+        t.label(p, pos2(left, y), "ACTIONS", t.dim_scene);
         y += t.px(24.0);
         let mut action = |label: &str, key: &str, on: bool, note: Option<&str>| {
             let col = if on { t.text } else { Theme::fade(t.dim, 0.7) };

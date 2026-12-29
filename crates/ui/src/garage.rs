@@ -447,7 +447,7 @@ impl GarageScreen {
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("fate-garage"));
         let p = ctx.layer_painter(layer);
         // Darken the edges, keep the vehicle in the middle clear.
-        let edge = Theme::fade(crate::theme::hex(&t.file.panel), 0.72);
+        let edge = Theme::fade(crate::theme::hex(&t.file.panel), t.file.scene_panel_alpha);
         let side = screen.width() * 0.30;
         p.rect_filled(
             Rect::from_min_max(screen.min, pos2(screen.left() + side, screen.bottom())),
