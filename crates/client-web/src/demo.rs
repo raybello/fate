@@ -425,6 +425,59 @@ pub enum CameraMode {
     Orbit,
 }
 
+impl CameraMode {
+    /// Every mode the camera key cycles through, in order.
+    pub const ALL: [CameraMode; 2] = [CameraMode::Chase, CameraMode::Orbit];
+}
+
+/// The chase camera with the aim framing of `data/aim.ron` (FATE-143).
+pub fn aim_chase_camera() -> ChaseCamera {
+    let cfg = fate_game::aim::AimConfig::builtin();
+    let mut c = ChaseCamera::default();
+    c.distance = cfg.chase_distance_m;
+    c.height = cfg.chase_height_m;
+    c.side = cfg.chase_side_m;
+    c.look_up = cfg.look_up_m;
+    c.look_ahead = cfg.look_ahead_m;
+    c
+}
+
+/// The orbit view's aim framing from `data/aim.ron` (FATE-158).
+pub fn aim_orbit_framing() -> fate_render::OrbitFraming {
+    let cfg = fate_game::aim::AimConfig::builtin();
+    fate_render::OrbitFraming {
+        look_up: cfg.orbit_look_up_m,
+        look_ahead: cfg.orbit_look_ahead_m,
+        clear: cfg.orbit_clear_m,
+        clear_radius: cfg.orbit_clear_radius_m,
+        min_distance: cfg.orbit_min_distance_m,
+        min_pitch: cfg.orbit_min_pitch_rad,
+        max_pitch: cfg.orbit_max_pitch_rad,
+        min_eye: cfg.orbit_min_eye_m,
+    }
+}
+
+/// The player's camera in `mode` following a vehicle at `pos`, `rot` (the
+/// camera key's views, with their aim framing), without the chase view's
+/// wall sweep: what [`Demo::frame`] draws in play on open ground.
+pub fn play_camera(
+    mode: CameraMode,
+    chase: &mut ChaseCamera,
+    orbit: &OrbitCamera,
+    pos: fate_core::Vec3,
+    rot: fate_core::Quat,
+    dt: f32,
+) -> Camera {
+    match mode {
+        CameraMode::Chase => chase.update(pos, rot, dt),
+        CameraMode::Orbit => OrbitCamera {
+            target: pos,
+            ..*orbit
+        }
+        .framed(&aim_orbit_framing()),
+    }
+}
+
 /// The garage screen's turntable (FATE-111): the camera circles the
 /// player's vehicle, turning slowly by itself when left alone.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -721,6 +774,10 @@ pub struct Demo {
     /// The scene's chase distance and height while a possessed host's
     /// camera (`data/chase_camera.ron`) replaces them; `None` otherwise.
     chase_scene: Option<(f32, f32)>,
+    /// The orbit view is the player's (switched to with the camera key):
+    /// it keeps the chase view's aim framing (FATE-158). Scenes and
+    /// captures that set the orbit themselves leave it off.
+    pub orbit_framed: bool,
     pub(crate) focus: Option<Entity>,
     /// Draw tread meshes (FATE-135); off, they are left out as before the
     /// tread nodes were drawn (for the tread capture's cost comparison).
@@ -999,6 +1056,7 @@ impl Demo {
                 vfx_warm_max_ms: 0.0,
                 chase_collision: true,
                 chase_scene: None,
+                orbit_framed: false,
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -1058,6 +1116,7 @@ impl Demo {
                 vfx_warm_max_ms: 0.0,
                 chase_collision: true,
                 chase_scene: None,
+                orbit_framed: false,
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -1210,13 +1269,7 @@ impl Demo {
                 CameraMode::Orbit
             },
             chase: {
-                let aim_cfg = fate_game::aim::AimConfig::builtin();
-                let mut c = ChaseCamera::default();
-                c.distance = aim_cfg.chase_distance_m;
-                c.height = aim_cfg.chase_height_m;
-                c.side = aim_cfg.chase_side_m;
-                c.look_up = aim_cfg.look_up_m;
-                c.look_ahead = aim_cfg.look_ahead_m;
+                let mut c = aim_chase_camera();
                 if let Some(d) = view.chase_distance {
                     c.distance = d;
                 }
@@ -1268,6 +1321,7 @@ impl Demo {
             vfx_warm_max_ms: 0.0,
             chase_collision: true,
             chase_scene: None,
+            orbit_framed: false,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -1366,6 +1420,7 @@ impl Demo {
             vfx_warm_max_ms: 0.0,
             chase_collision: true,
             chase_scene: None,
+            orbit_framed: false,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -2832,12 +2887,30 @@ impl Demo {
         Ok(())
     }
 
-    /// Switches between chase and orbit.
+    /// Whether the aim ray rests on an enemy (the reticle's lock).
+    pub fn aim_locked(&self) -> bool {
+        matches!(
+            self.aim_hud.aim_target,
+            Some(fate_game::aim::AimTarget::Enemy(_))
+        )
+    }
+
+    /// Switches between chase and orbit. The orbit view the player switches
+    /// to keeps the aim framing (FATE-158) and starts behind the vehicle,
+    /// where the chase view was looking.
     pub fn toggle_camera(&mut self) {
         self.mode = match self.mode {
             CameraMode::Chase => CameraMode::Orbit,
             CameraMode::Orbit => CameraMode::Chase,
         };
+        if self.mode == CameraMode::Orbit && self.focus.is_some() {
+            self.orbit_framed = true;
+            if let Some(yaw) = self.chase.heading() {
+                // The chase heading faces (sin y, 0, −cos y); the orbit's eye
+                // sits along (sin yaw, 0, cos yaw) from its target.
+                self.orbit.yaw = -yaw;
+            }
+        }
     }
 
     /// The mission's name when it starts with the pick of one vehicle
@@ -3139,6 +3212,16 @@ impl Demo {
                         }
                         None
                     })
+            }
+            (CameraMode::Orbit, Some(t)) if self.orbit_framed => {
+                // The player's orbit view aims like the chase view: the
+                // reticle above the roofline, the horizon in view (FATE-158).
+                // Its pitch stays in the framing's range.
+                let f = aim_orbit_framing();
+                let (lo, hi) = f.pitch_range(self.orbit.distance.max(f.min_distance));
+                self.orbit.pitch = self.orbit.pitch.clamp(lo, hi);
+                self.orbit.target = t.pos;
+                self.orbit.framed(&f)
             }
             (_, f) => {
                 if let Some(t) = f {
