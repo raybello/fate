@@ -34,6 +34,8 @@ pub enum BlipKind {
     Enemy,
     /// A salvage node or pickup.
     Salvage,
+    /// A map site (FATE-146): the map screen's marker, drawn small.
+    Site(crate::map::MarkerKind),
 }
 
 /// One radar contact, relative to the player in metres (x right, z
@@ -423,6 +425,7 @@ fn radar(p: &Painter, t: &Theme, s: &HudState, icons: Icons<'_>, c: Pos2) {
                     t.heat,
                 );
             }
+            BlipKind::Site(kind) => crate::map::marker(p, t, icons, kind, q, t.px(18.0), 0.0),
         }
     }
     // The player: a chevron pointing up.

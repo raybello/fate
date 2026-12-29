@@ -31,6 +31,8 @@ pub mod game_ui;
 pub mod garage_roster;
 #[path = "garage_view.rs"]
 pub mod garage_view;
+#[path = "map_view.rs"]
+pub mod map_view;
 #[path = "persist.rs"]
 pub mod persist;
 #[path = "showcase.rs"]
@@ -1784,6 +1786,58 @@ impl Demo {
         v.dot(cur.rot * fate_core::Vec3::NEG_Z)
     }
 
+    /// The seed of this scene's generated world, for the map's terrain
+    /// chart (FATE-146): scenes on the solo map (with a camp site) only.
+    pub fn map_seed(&self) -> Option<u64> {
+        let w = &self.app.world;
+        w.get_resource::<fate_game::settlement::CampSite>()?;
+        w.get_resource::<fate_game::terrain::Terrain>()
+            .map(|t| t.world.seed)
+    }
+
+    /// What the map screen shows (FATE-146), in absolute metres: the
+    /// objective, the sites, and the player's vehicle with its heading.
+    /// Read only. No terrain: the client charts it ([`map_view::Chart`]).
+    pub fn map_view(&self) -> fate_ui::map::MapView {
+        use fate_ui::map::{MapView, Marker, MarkerKind};
+        let origin = self
+            .app
+            .world
+            .get_resource::<fate_core::WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
+        let to_abs = |v: fate_core::Vec3| v + origin.0.as_vec3() * fate_core::CHUNK_SIZE;
+        let mut markers = Vec::new();
+        let mut objective = None;
+        let alpha = self.app.world.resource::<FrameTime>().alpha;
+        if let Some(m) = mission::hud(&self.app.world, alpha) {
+            objective = m.objective.clone().map(|o| (m.name.clone(), o));
+            if let Some(at) = m.waypoint {
+                let p = to_abs(at);
+                markers.push(Marker {
+                    kind: MarkerKind::Objective,
+                    x: p.x,
+                    z: p.z,
+                });
+            }
+        }
+        markers.extend(map_view::sites(&self.app.world));
+        let player = self
+            .focus
+            .and_then(|e| self.app.world.get::<Transform>(e))
+            .map(|t| {
+                let f = t.rot * fate_core::Vec3::NEG_Z;
+                let p = to_abs(t.pos);
+                (p.x, p.z, f.x.atan2(-f.z))
+            });
+        MapView {
+            markers,
+            player,
+            objective,
+            ..Default::default()
+        }
+    }
+
     /// The HUD for this frame (FATE-38): vehicle readouts and part health
     /// from the game; Phase 2 systems (weapons, abilities, enemies) show
     /// empty slots until they exist.
@@ -1971,6 +2025,7 @@ impl Demo {
             h.parts = parts;
             h.integrity = if max > 0.0 { sum / max } else { 1.0 };
         }
+        self.site_blips(&mut h);
         self.mission_hud(&mut h);
         self.crane_hud(&mut h);
         // Active weapon reticle, enemy lock/nameplates and floating damage
@@ -2073,6 +2128,31 @@ impl Demo {
             }
         }
         h
+    }
+
+    /// The map's sites on the radar (FATE-146): the same markers, drawn
+    /// small, for those within its range. Before the objective, so it
+    /// draws on top.
+    fn site_blips(&self, h: &mut fate_ui::hud::HudState) {
+        let w = &self.app.world;
+        let Some(t) = self.focus.and_then(|e| w.get::<Transform>(e)) else {
+            return;
+        };
+        let origin = w
+            .get_resource::<fate_core::WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
+        let me = t.pos + origin.0.as_vec3() * fate_core::CHUNK_SIZE;
+        for m in map_view::sites(w) {
+            let (dx, dz) = (m.x - me.x, m.z - me.z);
+            if dx * dx + dz * dz <= h.radar_range * h.radar_range {
+                h.blips.push(fate_ui::hud::Blip {
+                    dx,
+                    dz,
+                    kind: fate_ui::hud::BlipKind::Site(m.kind),
+                });
+            }
+        }
     }
 
     /// The crane's magnet prompt (FATE-125) while the player drives one:

@@ -17,6 +17,7 @@ pub mod feedback;
 pub mod garage;
 pub mod hud;
 pub mod input;
+pub mod map;
 pub mod menu;
 pub mod reticle;
 pub mod roster;

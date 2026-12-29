@@ -21,6 +21,7 @@ nav:
   - Missions: missions
   - UI and HUD: ui-hud.md
   - Inventory and garage: ui-inventory.md
+  - Map screen: ui-map.md
   - Garage and vehicle selection: garage.md
   - Settlements: settlements.md
   - "Light weapons: machine guns": weapons.md

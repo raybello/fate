@@ -97,6 +97,20 @@ pub struct GameUi {
     /// For captures: focus this slot key, option and detail view once the
     /// garage screen has its view.
     pub garage_focus: Option<(String, Option<usize>, bool)>,
+    /// The map screen, while open (FATE-146).
+    pub map: Option<fate_ui::map::MapScreen>,
+    /// The map was asked for this frame; it opens in [`Self::end`], where
+    /// the demo is, centred on the vehicle.
+    map_pending: bool,
+    /// The map just closed: it does not reopen until Map is let go (a held
+    /// M or View would fire its hold again).
+    map_block: bool,
+    /// The terrain chart of the scene's world, drawn a few rows a frame.
+    chart: Option<super::map_view::Chart>,
+    /// The chart's image, once it is finished: (seed, texture).
+    chart_tex: Option<(u64, egui::TextureId)>,
+    /// The last frame's time, s.
+    dt: f32,
 }
 
 /// The damage silhouette, its texture and the health it shows.
@@ -250,6 +264,12 @@ impl GameUi {
             pending_feedback: None,
             feedback_toast: None,
             missions: Vec::new(),
+            map: None,
+            map_pending: false,
+            map_block: false,
+            chart: None,
+            chart_tex: None,
+            dt: 0.0,
         }
     }
 
@@ -361,6 +381,12 @@ impl GameUi {
                 });
                 return Ok(());
             }
+            // FATE-146: the map, centred on the vehicle.
+            "map" => {
+                self.menu = MenuState::closed();
+                self.map_pending = true;
+                return Ok(());
+            }
             // FATE-136: the workbench is its own full screen.
             "workbench" => {
                 self.open_workbench();
@@ -392,6 +418,8 @@ impl GameUi {
     /// note open).
     pub fn playing(&self) -> bool {
         !self.menu.is_open()
+            && self.map.is_none()
+            && !self.map_pending
             && self.garage.is_none()
             && self.roster.is_none()
             && self.workbench.is_none()
@@ -473,6 +501,7 @@ impl GameUi {
     /// menus, and returns the player's input for the demo (if playing).
     pub fn begin(&mut self, dt: f32, forward_mps: f32) -> Option<InputFrame> {
         self.time += dt;
+        self.dt = dt;
         self.input.update(&self.settings, dt);
         if let Some(captured) = self.input.take_captured() {
             if captured == fate_ui::settings::Input::Key("Escape".into()) {
@@ -490,7 +519,12 @@ impl GameUi {
             self.input.release_all();
             return Some(InputFrame::default());
         }
-        if self.garage.is_some() {
+        if !a.down(Action::Map) {
+            self.map_block = false;
+        }
+        if self.map.is_some() || self.map_pending {
+            // The map handles its own keys (FATE-146).
+        } else if self.garage.is_some() {
             // The Inventory key closes the screen again.
             if a.tapped.contains(&Action::Inventory) {
                 self.garage = None;
@@ -501,6 +535,9 @@ impl GameUi {
             } else if a.tapped.contains(&Action::Inventory) {
                 // A tap: View is Inventory on a tap and Map on a hold.
                 self.open_garage(GarageTab::Vehicle);
+            } else if !self.map_block && self.roster.is_none() && fate_ui::map::opens(&a) {
+                // M opens the map at once; View only on a hold (FATE-146).
+                self.map_pending = true;
             }
         }
         if !self.playing() {
@@ -745,6 +782,9 @@ impl GameUi {
             g.option = option;
             g.detail = detail;
         }
+        let map_view = self.map_frame(r, demo);
+        let mut map_events = Vec::new();
+        let (pad, dt, time) = (self.input.using_pad, self.dt, self.time);
         let actions = self.input.actions().clone();
         let ctx = self.ctx.clone();
         // A cutscene hides the HUD behind its letterbox (FATE-37).
@@ -797,7 +837,18 @@ impl GameUi {
                     icons.get(id).copied()
                 });
             }
+            if let (Some(m), Some(view)) = (self.map.as_mut(), map_view.as_ref()) {
+                let icons = &self.icons;
+                map_events = m.draw(ctx, &actions, pad, dt, time, view, &self.theme, &|id| {
+                    icons.get(id).copied()
+                });
+            }
         });
+        if map_events.contains(&fate_ui::map::MapEvent::Close) {
+            self.map = None;
+            self.map_block = true;
+            demo.ui_click();
+        }
         let workbench_click = !workbench_events.is_empty();
         for e in workbench_events {
             match e {
@@ -950,6 +1001,77 @@ pub fn drive_frame(d: &DriveIntent) -> InputFrame {
 }
 
 impl GameUi {
+    /// The terrain chart is finished and registered (FATE-146; for
+    /// captures).
+    pub fn map_charted(&self) -> bool {
+        self.chart
+            .as_ref()
+            .is_some_and(|c| c.done() && self.chart_tex.is_some_and(|(s, _)| s == c.seed))
+    }
+
+    /// The open map's frame on the last frame's screen, in points (for
+    /// captures that point at markers).
+    pub fn map_frame_rect(&self) -> egui::Rect {
+        fate_ui::map::frame_rect(self.ctx.content_rect(), &self.theme)
+    }
+
+    /// The map's frame (FATE-146): charts a few more terrain rows (more
+    /// while the map is open), registers the chart once finished, opens a
+    /// requested map, and returns what an open map shows.
+    fn map_frame(&mut self, r: &mut Renderer, demo: &Demo) -> Option<fate_ui::map::MapView> {
+        use super::map_view::Chart;
+        let open = self.map.is_some() || self.map_pending;
+        match demo.map_seed() {
+            Some(seed) => {
+                if self.chart.as_ref().is_none_or(|c| c.seed != seed) {
+                    self.chart = Some(Chart::new(seed));
+                }
+                let c = self.chart.as_mut().expect("chart");
+                if !c.done() {
+                    c.step(if open { 8.0 } else { 1.5 }, &super::clock_ms);
+                }
+                if c.done() && self.chart_tex.is_none_or(|(s, _)| s != seed) {
+                    let img = TextureData {
+                        width: c.px() as u32,
+                        height: c.px() as u32,
+                        rgba: c.rgba(),
+                        srgb: true,
+                    };
+                    let id = match self.chart_tex {
+                        Some((_, id)) => {
+                            r.update_ui_image(id, &img);
+                            id
+                        }
+                        None => r.register_ui_image(&img),
+                    };
+                    self.chart_tex = Some((seed, id));
+                }
+            }
+            None => self.chart = None,
+        }
+        if !open {
+            return None;
+        }
+        let mut v = demo.map_view();
+        if let Some(c) = &self.chart {
+            match self.chart_tex {
+                Some((seed, texture)) if seed == c.seed && c.done() => {
+                    v.terrain = Some(fate_ui::map::MapTerrain {
+                        texture,
+                        min: c.min,
+                        size_m: c.size_m,
+                    });
+                }
+                _ => v.charting = Some(c.progress()),
+            }
+        }
+        if std::mem::take(&mut self.map_pending) {
+            self.menu = MenuState::closed();
+            self.map = Some(fate_ui::map::MapScreen::open(&v));
+        }
+        Some(v)
+    }
+
     /// Registers the streamed UI images that have arrived (FATE-119). The
     /// title shows its plain background until the backdrop is in.
     fn load_streamed(&mut self, r: &mut Renderer) {
