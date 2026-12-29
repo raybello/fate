@@ -38,6 +38,7 @@ fate-ui = { path = "crates/ui" }
 fate-meta = { path = "crates/meta" }
 fate-meta-memory = { path = "crates/meta-memory" }
 fate-meta-spacetime = { path = "crates/meta-spacetime" }
+fate-transport = { path = "crates/transport" }
 
 # Engine
 # `libm`: transcendental maths (sin, cos, atan2) from the libm crate on every
@@ -112,6 +113,13 @@ criterion = "0.8"
 proptest = { version = "1", default-features = false, features = ["std"] }
 clap = { version = "4.6", features = ["derive"] }
 cargo_metadata = "0.23"
+
+# Transport (FATE-55): WebTransport over QUIC on the server and desktop, and
+# the WebSocket fallback. Native only; the browser uses web-sys.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
+wtransport = { version = "0.7", features = ["quinn"] }
+tokio-tungstenite = "0.30"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 # Web
 wasm-bindgen = "=0.2.131"

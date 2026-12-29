@@ -98,3 +98,21 @@ sequenceDiagram
       replicated view (FATE-157) reports metres.
     - The tier-2 record is chassis only (pose and velocities), as Tiny asked;
       wheels and parts go only within 150 m.
+
+## Transport (FATE-55)
+
+WebTransport over QUIC (wtransport on the server and desktop) on `/play`,
+with a WebSocket fallback on `/play-ws` after 3 s. See
+[transport](../architecture/transport.md) for the channels, link stats and
+loopback numbers, and [dev certificates](../guides/dev-certs.md) for the
+pinned dev certificate.
+
+!!! warning "Differences from Plane (07b §2)"
+    - **The WebSocket listener is plain `ws://`**, not WSS. TLS ends at the
+      proxy in front of the server in production (FATE-65), and browsers
+      accept `ws://localhost` in dev.
+    - **QUIC starts at a 1,280-byte UDP payload** rather than quinn's 1,200,
+      so a full 1,200-byte fate-net datagram fits from the first packet.
+    - The browser client (web-sys on a worker, the Playwright test) comes in
+      a second PR. This one has the server, the desktop client, the
+      simulated pair, the loopback harness and the dev server.

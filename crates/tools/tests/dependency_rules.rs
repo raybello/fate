@@ -18,6 +18,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-ui",
         "fate-meta",
         "fate-meta-memory",
+        "fate-transport",
     ];
     const SERVER: &[&str] = &[
         "fate-core",
@@ -29,6 +30,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-meta",
         "fate-meta-memory",
         "fate-meta-spacetime",
+        "fate-transport",
     ];
     BTreeMap::from([
         ("fate-core", &[][..]),
@@ -59,6 +61,8 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         ("fate-meta", &[][..]),
         ("fate-meta-memory", &["fate-meta"][..]),
         ("fate-meta-spacetime", &["fate-meta"][..]),
+        // Transport (FATE-55): sockets for the fate-net protocol.
+        ("fate-transport", &["fate-core", "fate-net"][..]),
         ("fate-client-web", CLIENT),
         ("fate-client-native", CLIENT),
         ("fate-server-activity", SERVER),
