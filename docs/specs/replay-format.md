@@ -1,4 +1,4 @@
-# Replay format (`.fatereplay`, versions 1 and 2)
+# Replay format (`.fatereplay`, versions 1 to 4)
 
 !!! info "Source"
     Spec 06a §6, implemented in FATE-16, in the `fate-replay` crate since FATE-157 (also `fate_tools::replay`).
@@ -91,6 +91,45 @@ packet-beta
   48-51: "event count"
   52-63: "events…"
 ```
+
+## Version 3: aim range (FATE-143)
+
+Version 3 writes each `InputFrame` with its `aim_range` (a `u16` after
+`aim_pitch`). It is written only when some frame has a non-zero range, so
+older recordings keep versions 1 and 2.
+
+## Version 4: the match log (FATE-64)
+
+An activity server's match replay is written as version 4. Its layout is
+version 3 (frames with `aim_range`, then the event section, which may be
+empty) followed by:
+
+| Offset | Field | Encoding |
+| --- | --- | --- |
+| after the events | match log length *L* | u32 LE |
+| then | the match log, *L* bytes | bincode 2, standard config |
+
+**`MatchLog`:**
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `match_id` | `u64` | The match (0 for a recording made outside matchmaking) |
+| `activity` | `String` | The activity's id |
+| `config_hash` | `u64` | `state_hash` of the activity's settings, so `replay verify` notes a changed activity file |
+| `sessions` | `Vec<SessionEvent>` | `tick`, `slot`, `account`, `kind` (`Join`, `Lost`: the slot is held, `Left`: the grace ran out) |
+| `checkpoints` | `Vec<Checkpoint>` | every 60 ticks: `tick`, the state `hash` (`SimHost::hash`), and `objects`: (net id, hash) for each replicated object |
+
+An object's hash (`fate_game::replicate::replica_hashes`) covers everything
+a snapshot carries for it: motion bits, and for a vehicle its driver, LOD
+tier, wheels, parts, rpm and gear. Net ids are handed out as the server
+snapshots (every `SNAPSHOT_EVERY` = 2 ticks), so a re-simulation that does
+the same gets the same ids. `fate-tools replay verify` compares the
+checkpoints, and at the first one that differs it names the objects whose
+hashes changed.
+
+Only match replays are version 4. Every other recording keeps its version
+and its bytes, and readers accept versions 1 to 4. See
+[ADR 0015](../adr/0015-match-replays.md).
 
 ## Playback rules
 

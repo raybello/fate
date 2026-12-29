@@ -15,6 +15,7 @@ pub mod credits_check;
 pub mod docs_gen;
 pub mod icons;
 pub mod perf;
+pub mod replay_check;
 pub mod runner;
 pub mod visual;
 
