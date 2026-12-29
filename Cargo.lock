@@ -2020,10 +2020,13 @@ dependencies = [
  "fate-core",
  "fate-net",
  "futures-util",
+ "js-sys",
  "serde_json",
  "thiserror 2.0.24",
  "tokio",
  "tokio-tungstenite 0.30.0",
+ "wasm-bindgen",
+ "web-sys",
  "wtransport",
 ]
 

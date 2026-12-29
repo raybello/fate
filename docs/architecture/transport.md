@@ -20,7 +20,7 @@ pub trait Transport {
 | `native::Server` | activity server, dev server | wtransport (quinn, TLS 1.3) on `/play`, tokio-tungstenite on `/play-ws`; one small tokio runtime |
 | `native::NativeClient` | desktop client, bots, tests | WebTransport first, then the WebSocket after 3 s |
 | `sim::SimTransport` | tests, headless runner | a pair over `fate_net::sim_link`: latency, jitter, loss |
-| Browser client | web client | FATE-55 part 2: web-sys WebTransport on a worker, SharedArrayBuffer ring |
+| `web::WorkerTransport` | web client (wasm) | a module worker (`web/net-worker.js`) owns WebTransport or the WebSocket; two SharedArrayBuffer rings carry the bytes |
 
 ## Channels
 
@@ -125,3 +125,53 @@ WebTransport: 149 snapshots, 30 entities held, ping 16.1 ms, transport rtt 1.0 m
 
 The ping includes the server's tick wait, up to 16.7 ms, because the
 answer goes out on the next tick.
+
+## In the browser
+
+```mermaid
+flowchart LR
+  subgraph main["main thread (wasm)"]
+    game["game loop"] -->|"send_datagram, send_reliable"| outR[("outbound ring")]
+    inR[("inbound ring")] -->|"poll: every record that arrived"| game
+  end
+  subgraph worker["net-worker.js (module worker)"]
+    pump["pump: Atomics.waitAsync on the outbound head"] --> wt["WebTransport<br/>datagrams + control stream"]
+    wt --> push["push records"]
+    ws["WebSocket fallback"] --> push
+    pump --> ws
+  end
+  outR --> pump
+  push --> inR
+```
+
+- The rings (`ring.rs` and its twin `web/ring.js`) are single-producer,
+  single-consumer byte rings in a SharedArrayBuffer. A record is a u32 word,
+  `kind << 24 | length`, then the payload padded to 4 bytes. Kinds: 0 is a
+  datagram, 1 the bytes of an event, 2 a status message (JSON: connected,
+  fallback, closed, rtt). The writer stores the new head with
+  `Atomics.store` and wakes the reader with `Atomics.notify`. A full ring
+  drops the record and counts it.
+- The worker uses the browser's WebTransport API directly. web-sys's
+  bindings would need `--cfg web_sys_unstable_apis` for the whole wasm
+  build. Datagram writers come from `datagrams.createWritable()` where the
+  browser has it (Safari 26 has only that), or else `datagrams.writable`.
+- SharedArrayBuffer needs a cross-origin isolated page (COOP and COEP),
+  which the game page is (07b §11). `WorkerTransport::start` refuses to run
+  on a page that is not.
+
+### Browser results
+
+`scripts/transport-web.mjs` drives the wasm probe (`examples/web_probe.rs`,
+`web/probe.html`) against `fate-dev-server`. The workflow `web-transport.yml`
+runs it in headless Chrome on changes to the protocol or the transport.
+
+| Browser | Case | Transport | Connect | Snapshots in about 2 s | Entities held |
+| --- | --- | --- | --- | --- | --- |
+| Chromium (headless shell), macOS | pinned hash | WebTransport | 26 ms | 65 | 30 |
+| | WebTransport hidden | WebSocket | 5 ms | 60 | 30 |
+| | QUIC never answers | WebSocket | 3,009 ms | 61 | 30 |
+| Safari 26.6.2, macOS, by hand | pinned hash | WebTransport | 41 ms | 249 (over 8 s) | 30 |
+| Firefox | | | | not installed here: still to check | |
+
+Safari runs WebTransport with `serverCertificateHashes`, but it reports no
+`getStats` RTT, so the client takes the RTT from its own pings there.

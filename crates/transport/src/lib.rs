@@ -2,6 +2,7 @@
 //! reliable events between a client and an activity server.
 //!
 //! - [`Transport`]: what a game loop talks to, whatever the link.
+//! - [`cert`]: certificate hashes as dev clients pin them.
 //! - [`frame`]: the control-stream and WebSocket framing.
 //! - [`stats`]: RTT, loss and jitter for the HUD.
 //! - [`sim`]: an in-process pair over `fate_net::sim_link`, for tests and
@@ -9,15 +10,21 @@
 //! - [`native`] (not on wasm): the WebTransport server and client on
 //!   wtransport, with the WebSocket fallback, and the dev server's loop.
 //!
-//! The browser's WebTransport client (web-sys, on a worker) is FATE-55 part 2.
+//! - [`ring`]: the shared-memory ring between the browser's network worker
+//!   and the game.
+//! - [`web`] (wasm only): the browser transport over that worker.
 
 use fate_net::events::Event;
 
+pub mod cert;
 pub mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;
+pub mod ring;
 pub mod sim;
 pub mod stats;
+#[cfg(target_arch = "wasm32")]
+pub mod web;
 
 pub use stats::{LinkStats, TransportKind};
 

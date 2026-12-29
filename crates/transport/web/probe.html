@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- The transport probe (FATE-55): the wasm client joins a fate-dev-server
+     through the network worker and writes what it sees as data attributes
+     on <body>, which scripts/transport-web.mjs reads. Query: wt, hash, ws,
+     and nowt=1 to hide WebTransport and force the fallback. Serve it with
+     COOP/COEP (scripts/devserve.py) so SharedArrayBuffer exists. -->
+<html>
+<head><meta charset="utf-8"><title>fate transport probe</title></head>
+<body>
+<pre id="out">starting…</pre>
+<script type="module">
+  import init from "./web_probe.js";
+  init();
+</script>
+</body>
+</html>

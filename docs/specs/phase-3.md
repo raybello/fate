@@ -113,6 +113,9 @@ pinned dev certificate.
       accept `ws://localhost` in dev.
     - **QUIC starts at a 1,280-byte UDP payload** rather than quinn's 1,200,
       so a full 1,200-byte fate-net datagram fits from the first packet.
-    - The browser client (web-sys on a worker, the Playwright test) comes in
-      a second PR. This one has the server, the desktop client, the
-      simulated pair, the loopback harness and the dev server.
+    - **The browser's network worker is JavaScript** (`net-worker.js`)
+      calling the WebTransport API directly, not web-sys's bindings, which
+      need `--cfg web_sys_unstable_apis` for the whole wasm build. The wasm
+      side reads and writes the worker's SharedArrayBuffer rings.
+    - The browser test covers headless Chrome by script and Safari 26.6 by
+      hand. Firefox is still to check.

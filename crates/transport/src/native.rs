@@ -31,6 +31,7 @@ use wtransport::endpoint::IncomingSession;
 use wtransport::tls::Sha256Digest;
 use wtransport::{ClientConfig, Connection, Endpoint, Identity, ServerConfig};
 
+pub use crate::cert::{hash_hex, parse_hash};
 use crate::frame::{ControlDecoder, WsPayload, write_control, ws_datagram, ws_event, ws_parse};
 use crate::stats::{LinkStats, StatsTracker, TransportKind};
 use crate::{Incoming, Transport};
@@ -106,28 +107,6 @@ pub fn load_identity(cert: &std::path::Path, key: &std::path::Path) -> std::io::
     let rt = tokio::runtime::Builder::new_current_thread().build()?;
     rt.block_on(Identity::load_pemfiles(cert, key))
         .map_err(|e| std::io::Error::other(e.to_string()))
-}
-
-/// Hex of a certificate hash, colon-separated (as Chrome's
-/// `serverCertificateHashes` docs and `openssl x509 -fingerprint` print it).
-pub fn hash_hex(h: &[u8; 32]) -> String {
-    h.iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<Vec<_>>()
-        .join(":")
-}
-
-/// Parses [`hash_hex`] output (colons optional).
-pub fn parse_hash(s: &str) -> Option<[u8; 32]> {
-    let hex: String = s.chars().filter(|c| *c != ':').collect();
-    if hex.len() != 64 {
-        return None;
-    }
-    let mut out = [0u8; 32];
-    for (i, b) in out.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(out)
 }
 
 /// Where the server listens.
@@ -709,20 +688,5 @@ impl Transport for NativeClient {
 
     fn stats(&self) -> LinkStats {
         self.stats.lock().expect("stats").stats
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hashes_print_and_parse() {
-        let h = [0xAB; 32];
-        let s = hash_hex(&h);
-        assert_eq!(s.len(), 32 * 3 - 1);
-        assert_eq!(parse_hash(&s), Some(h));
-        assert_eq!(parse_hash(&s.replace(':', "")), Some(h));
-        assert_eq!(parse_hash("12"), None);
     }
 }
