@@ -85,6 +85,10 @@ pub struct WaterType {
     pub deep: (f32, f32, f32),
     /// Depth over which shallow fades to deep, m.
     pub absorb_m: f32,
+    /// How much of each colour (linear RGB) gets through 1 m of this water.
+    /// The bed seen through depth `d` is multiplied by `transmit_1m ^ d`:
+    /// red goes first, so shallow water tints the bed (FATE-137 PR 3).
+    pub transmit_1m: (f32, f32, f32),
     /// Foam shows where the water is shallower than this, m.
     pub foam_depth_m: f32,
     /// GGX roughness of the surface.
@@ -422,6 +426,10 @@ pub struct WaterMesh {
     pub flow: Vec<[f32; 2]>,
     /// [`WaterKind`] as `u8`.
     pub kind: Vec<u8>,
+    /// How steeply the bed falls away under each vertex, m per m. Foam
+    /// gathers where it is steep and the water shallow: the edges of the
+    /// ford and the banks.
+    pub slope: Vec<f32>,
     /// Triangles.
     pub indices: Vec<u32>,
 }
@@ -473,11 +481,17 @@ pub fn mesh(grid: &WaterGrid, c: ChunkCoord) -> Option<WaterMesh> {
             return vid[idx];
         }
         let l = level[idx];
+        let bed = |ii: usize, kk: usize| grid.bed_mm[kk * n + ii] as f32 / 1000.0;
+        let (il, ir) = (i.saturating_sub(1), (i + 1).min(n - 1));
+        let (kl, kr) = (k.saturating_sub(1), (k + 1).min(n - 1));
+        let sx = (bed(ir, k) - bed(il, k)) / (h * (ir - il) as f32);
+        let sz = (bed(i, kr) - bed(i, kl)) / (h * (kr - kl) as f32);
         vid[idx] = m.positions.len() as u32;
         m.positions.push([i as f32 * h, l - y0, k as f32 * h]);
         m.depth.push(l - grid.bed_mm[idx] as f32 / 1000.0);
         m.flow.push(grid.flow[idx].map(|f| f as f32 / FLOW_SCALE));
         m.kind.push(kind[idx]);
+        m.slope.push((sx * sx + sz * sz).sqrt());
         vid[idx]
     };
     for k in 0..n - 1 {
@@ -562,6 +576,10 @@ pub(crate) mod tests {
         assert!(m.depth.iter().any(|&d| (d - 1.25).abs() < 1e-3));
         assert!(m.depth.iter().any(|&d| d < 0.0));
         assert_eq!(m.indices.len() % 3, 0);
+        // The bed is flat mid-channel and falls away steeply at the banks.
+        assert_eq!(m.slope.len(), m.positions.len());
+        assert!(m.slope.iter().any(|&s| s < 1e-3));
+        assert!(m.slope.iter().any(|&s| s > 0.5));
     }
 
     /// A flat world 2 m high with a ditch dug along z at x = 8, `dug` m deep

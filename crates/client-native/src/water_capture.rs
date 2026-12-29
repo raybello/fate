@@ -1,7 +1,9 @@
 //! `--water-capture <dir>` (FATE-137): the river at the ford, headless.
 //! Writes `<dir>/water-ford.gif`: a close orbit over the ford and the river
 //! beside it, the waves running downstream; 3 s at 10 fps, 480 × 270. Also
-//! `water-close.png`, its first frame at 960 × 540.
+//! `water-close.png`, its first frame at 960 × 540, and two stills at
+//! 960 × 540 (PR 3): `water-lip.png`, close over the ford's edge, and
+//! `water-driver.png`, the river from about a driver's eye height.
 
 use std::path::Path;
 
@@ -70,6 +72,19 @@ pub fn run(out: &Path) -> Result<()> {
         enc.write_frame(&frame)?;
     }
     drop(enc);
+    for (name, distance, pitch) in [
+        ("water-lip.png", 11.0, 0.55),
+        ("water-driver.png", 9.0, 0.1),
+    ] {
+        d.orbit.distance = distance;
+        d.orbit.pitch = pitch;
+        // A few frames so the shadows follow the camera.
+        for _ in 0..4 {
+            let _ = d.frame(&mut r, dt, "");
+        }
+        let f = d.frame(&mut r, dt, "");
+        crate::save_png(&out.join(name), &r.capture(f))?;
+    }
     println!("wrote {}", out.join(name).display());
     Ok(())
 }
