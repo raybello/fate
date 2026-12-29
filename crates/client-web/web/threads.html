@@ -36,6 +36,8 @@
   <svg id="chart" viewBox="0 0 900 260" width="100%" role="img" aria-label="Meshing time per build"></svg>
   <div id="log"></div>
   <script type="module">
+    // Isolated by the host's headers, or by coi-sw.js where it sends none.
+    import "./coi.js";
     const isolated = self.crossOriginIsolated === true;
     const optS = location.pathname.includes("/o-s/");
     document.getElementById("opt").innerHTML = optS

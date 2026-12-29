@@ -46,7 +46,7 @@ if command -v wasm-opt >/dev/null 2>&1; then
 else
   echo "note: wasm-opt not found; skipping (optional)"
 fi
-cp crates/client-web/web/index.html crates/client-web/web/coi-sw.js "$out/"
+cp crates/client-web/web/index.html crates/client-web/web/coi.js crates/client-web/web/coi-sw.js "$out/"
 scripts/copy-streamed-assets.sh "$out"
 scripts/copy-sim-models.sh "target/wasm32-unknown-unknown/$profile" "$out"
 

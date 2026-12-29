@@ -219,6 +219,17 @@ impl ServerConn {
             };
             let b = find(base, e.id);
             let p = e.prepare(cfg, detail, b);
+            // A low-rate level (tier 3) sends a known entity on one snapshot
+            // in `every`, staggered by id; its priority keeps growing.
+            let every = cfg.detail[usize::from(detail)].every_snapshots.max(1);
+            if every > 1
+                && b.is_some()
+                && !forced
+                && !(tick / cfg.snapshot_every_ticks.max(1) + e.id.0).is_multiple_of(every)
+            {
+                self.prio_next.push((e.id, acc));
+                continue;
+            }
             if b == Some(&p) {
                 // Nothing to send: the client holds it already.
                 self.prio_next.push((e.id, 0.0));
@@ -501,6 +512,7 @@ pub struct ClientConn {
     ack: AckTracker,
     views: Vec<HeldView>,
     ring: usize,
+    fresh: Vec<NetEntity>,
 }
 
 impl ClientConn {
@@ -509,6 +521,7 @@ impl ClientConn {
         Self {
             ack: AckTracker::default(),
             views: Vec::new(),
+            fresh: Vec::new(),
             // Hold a little more than the server's ring, so its baseline is
             // always here.
             ring: cfg.baseline_ring + 4,
@@ -586,9 +599,11 @@ impl ClientConn {
                 if held.parts != snap.parts {
                     return Err(DecodeError::Invalid("part count changed"));
                 }
+                self.fresh.clear();
                 if held.got & (1 << snap.part) == 0 {
                     snap.apply(&mut held.view);
                     held.got |= 1 << snap.part;
+                    self.fresh.extend_from_slice(&snap.entities);
                 }
                 ClientIncoming::Snapshot {
                     tick: snap.tick,
@@ -615,6 +630,13 @@ impl ClientConn {
             .filter(|v| v.got.count_ones() == u32::from(v.parts))
             .max_by_key(|v| v.tick)
             .map(|v| (v.tick, &v.view))
+    }
+
+    /// The records the last snapshot part carried (empty for a duplicate).
+    /// These are as new as its tick; a view also holds records copied from
+    /// an older baseline, so interpolation samples only these (FATE-58).
+    pub fn fresh(&self) -> &[NetEntity] {
+        &self.fresh
     }
 
     /// The view at `tick`, whole or not.

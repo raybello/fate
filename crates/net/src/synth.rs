@@ -11,7 +11,12 @@ use crate::session::Observer;
 
 /// Vehicle `i` of a synthetic match at `tick`, in physical units.
 pub fn vehicle_state(i: u32, tick: u32) -> EntityState {
-    let t = tick as f32 / 60.0;
+    vehicle_state_at(i, tick as f64 / 60.0)
+}
+
+/// Vehicle `i` at time `secs` (fractional ticks too), for ground truth.
+pub fn vehicle_state_at(i: u32, secs: f64) -> EntityState {
+    let t = secs as f32;
     let fi = i as f32;
     // Circle centres on a spiral inside 50 m; circles of 6 to 10 m.
     let ca = fi * 2.399_963; // golden angle

@@ -4,6 +4,8 @@
 //! - [`ack`]: seq/ack bookkeeping for the 9-byte datagram header.
 //! - [`config`]: rates, budgets and quantisation from `data/net.ron`.
 //! - [`entity`]: entity records, physical and quantised.
+//! - [`interp`]: remote vehicle interpolation and local part wobble
+//!   (FATE-58).
 //! - [`messages`]: the datagram header, Input, Ping, TimeSync and
 //!   OwnVehicleState.
 //! - [`predict`]: client prediction and reconciliation of your own
@@ -22,6 +24,7 @@ pub mod bits;
 pub mod config;
 pub mod entity;
 pub mod events;
+pub mod interp;
 pub mod messages;
 pub mod predict;
 pub mod session;
