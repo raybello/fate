@@ -66,7 +66,9 @@ jobs:
           {
             echo "### Changes (FATE-144)"
             if [ "$code" = true ]; then echo "Code changed (or not a PR): every job runs."; else echo "Documentation only: the build, test and bench jobs are skipped."; fi
-            [ -f files.txt ] && { echo; echo '```'; head -50 files.txt; echo '```'; }
+            # An if, not [ -f ] &&: on a push there is no files.txt, and a
+            # false test as the block's last command would fail the step.
+            if [ -f files.txt ]; then echo; echo '```'; head -50 files.txt; echo '```'; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Runners (FATE-145). Every job runs on GitHub's hosted runners, except
