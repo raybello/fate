@@ -107,6 +107,8 @@ A red macOS run on `main` is a broken build: fix it before merging anything else
 
 The Jolt fallback engine (ADR 0002) has its own workflow, `.github/workflows/jolt.yml`. It runs on Mondays at 06:00 UTC and on demand (`gh workflow run jolt.yml -R raybello/fate`), not on PRs. Its `physics-bench-jolt` job builds the `jolt` feature (Jolt 5.7 from C++), runs clippy and the Jolt conformance and bench-scene tests, then runs `bench.vehicles30` on Jolt against `crates/sim/benches/vehicles30-jolt.hashes`, and uploads the `physics-bench-jolt` artefact.
 
+The economy soak (FATE-53) has its own workflow, `.github/workflows/soak.yml`. It plays an hour of store-mode game time in release (see [Economy safety: the soak](../design/economy-safety.md#the-soak-fate-53)) on Sundays at 06:00 UTC and on demand (`gh workflow run soak.yml -R raybello/fate -f minutes=60 -f seed=53`), and writes the soak's report to the run summary. A seeded 2-minute soak (`soak_2_minutes`) runs in the normal test shards.
+
 A further workflow, `.github/workflows/docs.yml`, builds the site with
 `mkdocs build --strict` on every PR and push (`docs build`; any warning,
 including a broken link, fails it). On push to `main` it then

@@ -18,15 +18,17 @@ The code is `fate_game::garage` and every number is in `data/garage.ron`:
     shelf, made with GenCraft and TRELLIS.2).
 
 ??? warning "Differences from Plane (spec 07a §9 and FATE-98)"
-    - **The garage lives in the solo save until FATE-43.** Plane puts it in
-      the SpacetimeDB `vehicle` table and the `my_garage` view, and FATE-43
-      is not on main yet. `Garage` is plain serialisable data in
-      `SaveFile::garage`. Every change goes through one `GarageOp` (`equip`,
-      `unequip`, `rename_vehicle`, plus `assemble`, `select` and `release`),
-      and the `GarageStore` trait is the seam. `SoloGarage` implements it
-      today, and a fate-meta adapter replaces it without the callers
-      changing. "Enforced by the reducer" is tested on `roster::apply`, which
-      the reducer will call, with no UI in the way.
+    - **The garage is the store's** (FATE-43, FATE-136). Every change goes
+      through one `GarageOp` (`equip`, `unequip`, `rename_vehicle`, plus
+      `assemble`, `select` and `release`) behind the `GarageStore` trait. In
+      store mode (both clients) `StoreGarage` sends each op to fate-meta
+      (the SpacetimeDB `vehicle` table and `my_garage` view, or the
+      in-process solo store), and the client's `Garage` is a projection of
+      the store's rows. A save from before the store imports once,
+      crash-safely. `SoloGarage` (the save's `SaveFile::garage`) remains for
+      headless scenes and the golden replays, which run with the store off.
+      "Enforced by the reducer" is tested on `roster::apply`, which both
+      paths call, with no UI in the way.
     - **"Frame rating" is defined here.** Plane says total mass stays within
       the frame rating but gives no number. The rating is
       `frame_rating` (1.25) times the mass of the vehicle file's stock
@@ -62,11 +64,13 @@ The code is `fate_game::garage` and every number is in `data/garage.ron`:
       (false). When it completes, that pickup becomes the first garage
       vehicle, so Mission 2 and later can ask for the pick. Until FATE-60's
       matchmaking, the solo mission start is the only activity.
-    - **The garage pad stands in `test.garage` for now, not yet at the Mission 1
-      camp.** Placing the bay at the camp adds fixed colliders to the
-      `m1.first_host` scene, which may change its golden hash, and that needs
-      the owner's approval. `structure::spawn` places it wherever a scene or a
-      mission spawn asks for it.
+    - **The garage bay stands at the camp once Mission 1 is done** (FATE-52),
+      beyond the camp's `garage_pad` slot (`data/settlements/camp.ron`), with
+      the pylon and later the smelter
+      (`after_mission_1_the_camp_places_its_bay_pylon_and_with_water_its_smelter`).
+      `test.garage` and `test.garage.drive` still stand it alone for the
+      captures. `structure::spawn` places it wherever a scene or a mission
+      spawn asks for it.
     - **The door is up-and-over, not a roll-up shutter.** A shutter sliding
       straight up would stand above the 3.4 m roof. The door turns 90° about a
       hinge at the top of the opening and lies flat under the roof.
@@ -78,11 +82,10 @@ The code is `fate_game::garage` and every number is in `data/garage.ron`:
       wrecked with each part's damage (`roster::note_wrecks`, on
       `damage::WreckEvent`), and `GarageOp::BreakDown` turns it into parts
       and scrap steel (see [Wrecks](wrecks.md)).
-    - **Only parts with a recipe can be repaired, for now.** The store's
-      rule needs a material bill, today a recipe. FATE-136 part 4 extends
-      it to the FATE-31 bill (the part's kind × its mass), so engines and
-      frames can be repaired too. The card asks the same rule, so its "not
-      repairable" list shrinks then with no change here.
+    - **Every part with a material bill can be repaired** (FATE-136 part 4).
+      A part with no recipe is priced from FATE-31's bill for its kind and
+      mass, so engines and frames are repaired too. The card asks the same
+      rule as the store.
 
 ## The model
 

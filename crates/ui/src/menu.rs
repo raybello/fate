@@ -18,6 +18,8 @@ use crate::theme::Theme;
 pub enum UiEvent {
     /// Start or continue the game from the title.
     Play,
+    /// Start mission row `n` from the title ([`MenuData::missions`], FATE-53).
+    PlayMission(usize),
     /// Close the pause menu.
     Resume,
     /// Back to the title screen.
@@ -121,6 +123,8 @@ pub struct MenuData {
     pub credits: Vec<(String, String, String)>,
     /// A save exists (the title shows Continue).
     pub can_continue: bool,
+    /// The title's mission rows, under Continue (playtest builds, FATE-53).
+    pub missions: Vec<String>,
     /// The title's wordmark (`assets/ui/logo_fate.png`), once registered.
     pub logo: Option<egui::TextureId>,
     /// The title's backdrop (`assets/ui/title_bg.png`), once registered.
@@ -237,22 +241,27 @@ impl MenuState {
 
     fn rows(&self, s: &Settings, data: &MenuData) -> (String, Vec<Row>) {
         match self.screen().unwrap_or(Screen::Title) {
-            Screen::Title => (
-                String::new(),
-                vec![
-                    row(
-                        if data.can_continue {
-                            "Continue"
-                        } else {
-                            "New game"
-                        },
-                        RowKind::Event(UiEvent::Play),
-                    ),
-                    row("Settings", RowKind::Go(Screen::Graphics)),
-                    row("Credits", RowKind::Go(Screen::Credits)),
-                    row("Quit", RowKind::Event(UiEvent::Quit)),
-                ],
-            ),
+            Screen::Title => {
+                // Continue stays first, the focused default.
+                let mut rows = vec![row(
+                    if data.can_continue {
+                        "Continue"
+                    } else {
+                        "New game"
+                    },
+                    RowKind::Event(UiEvent::Play),
+                )];
+                rows.extend(
+                    data.missions
+                        .iter()
+                        .enumerate()
+                        .map(|(i, m)| row(m, RowKind::Event(UiEvent::PlayMission(i)))),
+                );
+                rows.push(row("Settings", RowKind::Go(Screen::Graphics)));
+                rows.push(row("Credits", RowKind::Go(Screen::Credits)));
+                rows.push(row("Quit", RowKind::Event(UiEvent::Quit)));
+                (String::new(), rows)
+            }
             Screen::Pause => (
                 "Paused".into(),
                 vec![
@@ -421,7 +430,7 @@ impl MenuState {
             }
             RowKind::Back => out.extend(self.back()),
             RowKind::Event(e) => {
-                if matches!(e, UiEvent::Play) {
+                if matches!(e, UiEvent::Play | UiEvent::PlayMission(_)) {
                     self.stack.clear();
                 }
                 if matches!(e, UiEvent::QuitToTitle) {
@@ -959,6 +968,7 @@ pub fn demo_data() -> MenuData {
             ),
         ],
         can_continue: true,
+        missions: Vec::new(),
         logo: None,
         backdrop: None,
     }
@@ -1028,6 +1038,37 @@ mod tests {
         m.focus = 0;
         let ev = frame(&mut m, &press(Action::MenuAccept), &mut s);
         assert_eq!(ev, vec![UiEvent::Play]);
+        assert!(!m.is_open());
+    }
+
+    #[test]
+    fn mission_rows_sit_under_continue_and_start_their_mission() {
+        let data = MenuData {
+            can_continue: true,
+            missions: vec!["Mission 1".into(), "Mission 2".into()],
+            ..MenuData::default()
+        };
+        let m = MenuState::title();
+        let (_, rows) = m.rows(&Settings::default(), &data);
+        let labels: Vec<&str> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Continue",
+                "Mission 1",
+                "Mission 2",
+                "Settings",
+                "Credits",
+                "Quit"
+            ]
+        );
+        // Continue is the default focus; row 2 starts Mission 2 and closes
+        // the title.
+        assert_eq!(m.focus, 0);
+        let mut m = m;
+        let mut out = Vec::new();
+        m.activate(rows[2].kind.clone(), &mut Settings::default(), &mut out);
+        assert_eq!(out, vec![UiEvent::PlayMission(1)]);
         assert!(!m.is_open());
     }
 

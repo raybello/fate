@@ -56,6 +56,6 @@ The split tracks were slivers, not belts. `tools/blender/repair_treads.py` rebui
 - UVs along the loop;
 - a generated worn-steel texture.
 
-It also deleted the slivers left in the undercarriage mesh (949 of 2,311 triangles). No new generation was involved:
+It also deleted the slivers, shards and edge flaps left in the undercarriage mesh (1,012 of 2,311 triangles). No new generation was involved:
 
     Blender -b --factory-startup --python tools/blender/repair_treads.py -- excavator.glb excavator.glb track_l track_r

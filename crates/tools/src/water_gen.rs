@@ -16,6 +16,12 @@ fn render(p: &WaterParams) -> String {
         "The surface stands {} m below the uncut ground, and a column has water where it is at least {} m deep.\n",
         p.freeboard_m, p.min_depth_m
     );
+    let c = p.channel;
+    let _ = writeln!(
+        s,
+        "A dug channel holds water once the camp has the Water utility: its surface stands at {} of the depth dug at the centre line above the centre's bed, once the centre is dug at least {} m, and columns up to {} m past the planned half width can hold water.\n",
+        c.fill, c.min_dug_m, c.bank_m
+    );
     s.push_str(
         "| Kind | First octave (amplitude, wavelength) | Octaves (vertex / fragment) | Lacunarity | Persistence | Phase speed | Drift | Absorption | Foam below | Roughness |\n",
     );

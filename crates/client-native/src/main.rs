@@ -338,6 +338,8 @@ struct Running {
     grabbed: bool,
     /// The live audio stream (kept alive while running).
     _live_audio: Option<audio_out::Live>,
+    /// The mixer the scene plays into, for the next scene (FATE-53).
+    mixer: Option<std::sync::Arc<std::sync::Mutex<fate_audio::Mixer>>>,
     /// `--record`: audio and video being captured.
     recorder: Option<audio_out::Recorder>,
 }
@@ -399,6 +401,9 @@ impl Client {
             self.args.menu,
         );
         ui.pixels_per_point = window.scale_factor() as f32;
+        if self.args.playtest {
+            ui.set_missions(playtest::Playtest::builtin().mission_rows());
+        }
         ui.show_hud = self.args.hud != "off";
         // The HUD replaces the debug overlay unless asked for (--hud off).
         demo.show_overlay = !ui.show_hud;
@@ -459,42 +464,22 @@ impl Client {
             && self.args.record.is_none()
             && self.args.cutscene.is_none()
         {
-            let dir = self.save_dir();
-            let file = dir.join(format!("{}.ron", demo.save_slot()));
-            match demo.attach_save(Box::new(fate_game::save::FileStore::new(dir.clone()))) {
-                Ok(true) => println!("fate-client-native: loaded {}", file.display()),
-                Ok(false) => {}
-                Err(e) => eprintln!("fate-client-native: {} not loaded: {e}", file.display()),
-            }
-            // The player's solo store (FATE-136): profile 0, beside the saves.
-            let meta = fate_client_web_solo_storage(&dir);
-            if let Err(e) = demo.attach_meta(meta, "profile-0") {
-                eprintln!("fate-client-native: solo store off: {e}");
-            }
-            // The solo map keeps its terrain edits (FATE-47, FATE-52).
-            let worlds = dir.join("worlds");
-            match demo
-                .attach_world_store(Box::new(fate_world::persist::FileWorldStore::new(&worlds)))
-            {
-                Ok(Some(id)) => {
-                    println!("fate-client-native: world {} in {}", id.0, worlds.display())
-                }
-                Ok(None) => {}
-                Err(e) => eprintln!("fate-client-native: world saves off: {e}"),
-            }
+            attach_stores(&self.save_dir(), &mut demo);
         }
         // Sound (FATE-39): recorded offline with --record, live otherwise
         // (captures and benchmarks stay silent).
-        let (mut live_audio, mut recorder) = (None, None);
+        let (mut live_audio, mut recorder, mut mixer_kept) = (None, None, None);
         if let Some(stem) = &self.args.record {
             let rec = audio_out::Recorder::new(stem);
             demo.attach_audio(rec.mixer.clone());
+            mixer_kept = Some(rec.mixer.clone());
             recorder = Some(rec);
         } else if self.args.screenshot.is_none()
             && !self.args.stats
             && let Some((live, mixer)) = audio_out::live()
         {
-            demo.attach_audio(mixer);
+            demo.attach_audio(mixer.clone());
+            mixer_kept = Some(mixer);
             live_audio = Some(live);
         }
         println!(
@@ -522,6 +507,7 @@ impl Client {
             gilrs,
             grabbed: false,
             _live_audio: live_audio,
+            mixer: mixer_kept,
             recorder,
         });
         Ok(())
@@ -603,6 +589,11 @@ impl Client {
         }
         if req.quit {
             el.exit();
+        }
+        if let Some(scene) = &req.scene {
+            // FATE-53: the next mission, or a title mission row.
+            r.renderer.end_frame(frame);
+            return self.switch_scene(scene);
         }
         let limit = self.args.frames.unwrap_or(240);
         if let Some(rec) = r.recorder.as_mut() {
@@ -989,6 +980,36 @@ fn user_data_dir() -> PathBuf {
 
 impl Client {
     /// Where settings, the inventory save and feedback go.
+    /// Saves the current scene and starts `scene` in its place, with the
+    /// same save folder and sound (FATE-53: the next mission, or a title
+    /// mission row).
+    fn switch_scene(&mut self, scene: &str) -> Result<()> {
+        let dir = self.save_dir();
+        let seed = self.args.seed;
+        let Some(r) = self.run.as_mut() else {
+            return Ok(());
+        };
+        if let Err(e) = r.demo.save_now() {
+            eprintln!("fate-client-native: not saved before {scene}: {e}");
+        }
+        r.demo.compact_meta();
+        let play = r.demo.playing();
+        let mut demo =
+            Demo::with_mode(&mut r.renderer, scene, seed, play).map_err(anyhow::Error::msg)?;
+        demo.show_overlay = !r.ui.show_hud;
+        if let Some(m) = &r.mixer {
+            demo.attach_audio(m.clone());
+        }
+        // The old scene's stores close before the new one opens them.
+        drop(std::mem::replace(&mut r.demo, demo));
+        attach_stores(&dir, &mut r.demo);
+        if let Some(activity) = r.demo.pick_at_start() {
+            r.ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });
+        }
+        println!("fate-client-native: playing {scene}");
+        Ok(())
+    }
+
     fn save_dir(&self) -> PathBuf {
         match (&self.args.save_dir, self.args.playtest) {
             (Some(d), _) => d.clone(),
@@ -1178,6 +1199,28 @@ fn main() -> Result<()> {
 
 /// The solo store's storage on desktop (FATE-136): two text slots in the
 /// save folder (`meta.<profile>.snapshot` and `.journal`).
+/// Loads and saves `demo`'s slot, solo store and world in `dir`.
+fn attach_stores(dir: &std::path::Path, demo: &mut Demo) {
+    let file = dir.join(format!("{}.ron", demo.save_slot()));
+    match demo.attach_save(Box::new(fate_game::save::FileStore::new(dir.to_path_buf()))) {
+        Ok(true) => println!("fate-client-native: loaded {}", file.display()),
+        Ok(false) => {}
+        Err(e) => eprintln!("fate-client-native: {} not loaded: {e}", file.display()),
+    }
+    // The player's solo store (FATE-136): profile 0, beside the saves.
+    let meta = fate_client_web_solo_storage(dir);
+    if let Err(e) = demo.attach_meta(meta, "profile-0") {
+        eprintln!("fate-client-native: solo store off: {e}");
+    }
+    // The solo map keeps its terrain edits (FATE-47, FATE-52).
+    let worlds = dir.join("worlds");
+    match demo.attach_world_store(Box::new(fate_world::persist::FileWorldStore::new(&worlds))) {
+        Ok(Some(id)) => println!("fate-client-native: world {} in {}", id.0, worlds.display()),
+        Ok(None) => {}
+        Err(e) => eprintln!("fate-client-native: world saves off: {e}"),
+    }
+}
+
 fn fate_client_web_solo_storage(
     dir: &std::path::Path,
 ) -> Box<dyn fate_meta_memory::persist::SoloStorage> {
