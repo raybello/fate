@@ -380,6 +380,15 @@ pub struct FiringSolution {
     pub shortfall_m: f32,
 }
 
+#[derive(Copy, Clone)]
+struct Ballistic2d {
+    speed: f32,
+    g: f32,
+    drag: f32,
+    thrust: f32,
+    burn_s: f32,
+}
+
 /// Simulates a 2D ballistic trajectory `(x, y)` launched at pitch `theta`
 /// (rad) with fixed step `dt`, returning the height `y` when it crosses
 /// horizontal distance `target_x`, or `None` if it falls below `min_y` or
@@ -389,22 +398,18 @@ fn simulate_ballistic_2d(
     theta: f32,
     target_x: f32,
     target_y: f32,
-    speed: f32,
-    g: f32,
-    drag: f32,
-    thrust: f32,
-    burn_s: f32,
+    b: Ballistic2d,
     dt: f32,
 ) -> (Option<f32>, f32) {
     let mut px = 0.0f32;
     let mut py = 0.0f32;
-    let mut vx = speed * libm::cosf(theta);
-    let mut vy = speed * libm::sinf(theta);
+    let mut vx = b.speed * libm::cosf(theta);
+    let mut vy = b.speed * libm::sinf(theta);
     let mut age = 0.0f32;
     let mut max_x = 0.0f32;
     let max_steps = 1200; // 20 s at 60 Hz
     for _ in 0..max_steps {
-        let (ax, ay) = ballistic_accel(vx, vy, g, drag, thrust, burn_s, age);
+        let (ax, ay) = ballistic_accel(vx, vy, b.g, b.drag, b.thrust, b.burn_s, age);
         let nvx = vx + ax * dt;
         let nvy = vy + ay * dt;
         let nx = px + (vx + nvx) * 0.5 * dt;
@@ -530,9 +535,15 @@ pub fn solve_firing_solution(
 
     // Numeric fixed-iteration bisection for drag / rocket thrust, using the
     // same fixed step `dt` as `fly_projectiles`.
+    let b = Ballistic2d {
+        speed,
+        g,
+        drag,
+        thrust,
+        burn_s,
+    };
     let hi_angle = std::f32::consts::FRAC_PI_4;
-    let (hi_y, hi_max_x) =
-        simulate_ballistic_2d(hi_angle, x, y, speed, g, drag, thrust, burn_s, dt);
+    let (hi_y, hi_max_x) = simulate_ballistic_2d(hi_angle, x, y, b, dt);
     if hi_y.is_none_or(|hy| hy < y) {
         let dir = (h_dir * libm::cosf(hi_angle) + Vec3::Y * libm::sinf(hi_angle)).normalize();
         return FiringSolution {
@@ -545,7 +556,7 @@ pub fn solve_firing_solution(
     let mut hi = hi_angle;
     for _ in 0..14 {
         let mid = 0.5 * (lo + hi);
-        let (my, _) = simulate_ballistic_2d(mid, x, y, speed, g, drag, thrust, burn_s, dt);
+        let (my, _) = simulate_ballistic_2d(mid, x, y, b, dt);
         if my.is_some_and(|hy| hy >= y) {
             hi = mid;
         } else {

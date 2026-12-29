@@ -45,6 +45,7 @@ mod playtest;
 use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo};
 
+mod aim_capture;
 mod audio_out;
 mod camp_capture;
 mod dent_capture;
@@ -234,6 +235,9 @@ struct Args {
     /// HUD weapon block) headless into this folder, then exit (FATE-49).
     #[arg(long, value_name = "DIR")]
     weapons_capture: Option<PathBuf>,
+    /// Capture FATE-143 aiming stills and GIFs headless into this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    aim_capture: Option<PathBuf>,
     /// Capture the Hollow drones' orbit GIF and stills headless into this
     /// folder, then exit (FATE-50 part 2).
     #[arg(long, value_name = "DIR")]
@@ -1166,6 +1170,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.pumps_capture {
         return pumps_capture::run(dir);
+    }
+    if let Some(dir) = &args.aim_capture {
+        return aim_capture::run(dir);
     }
     if let Some(dir) = &args.hollow_capture {
         return hollow_capture::run(dir);

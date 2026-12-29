@@ -311,25 +311,29 @@ fn draw_arc(p: &Painter, center: Pos2, radius: f32, start_rad: f32, end_rad: f32
     p.add(egui::Shape::line(pts, stroke));
 }
 
-fn draw_primitives(
-    p: &Painter,
-    t: &Theme,
-    center: Pos2,
-    prims: &[ReticlePrimitive],
+struct DrawParams {
     scale: f32,
     bloom_pt: f32,
     rot_rad: f32,
     color: Color32,
     shortfall_frac: Option<f32>,
+}
+
+fn draw_primitives(
+    p: &Painter,
+    t: &Theme,
+    center: Pos2,
+    prims: &[ReticlePrimitive],
+    dp: &DrawParams,
 ) {
     let to_pos = |pt: (f32, f32), dynamic: bool| {
         let pt = if dynamic {
-            expand_point(pt, bloom_pt)
+            expand_point(pt, dp.bloom_pt)
         } else {
             pt
         };
-        let pt = rotate(pt, rot_rad);
-        center + vec2(t.px(pt.0 * scale), t.px(pt.1 * scale))
+        let pt = rotate(pt, dp.rot_rad);
+        center + vec2(t.px(pt.0 * dp.scale), t.px(pt.1 * dp.scale))
     };
 
     for prim in prims {
@@ -342,7 +346,7 @@ fn draw_primitives(
             } => {
                 p.line_segment(
                     [to_pos(*from, *dynamic), to_pos(*to, *dynamic)],
-                    Stroke::new(t.px(*width), color),
+                    Stroke::new(t.px(*width), dp.color),
                 );
             }
             ReticlePrimitive::Arc {
@@ -352,14 +356,14 @@ fn draw_primitives(
                 width,
                 dynamic,
             } => {
-                let r = t.px((*radius + if *dynamic { bloom_pt } else { 0.0 }) * scale);
+                let r = t.px((*radius + if *dynamic { dp.bloom_pt } else { 0.0 }) * dp.scale);
                 draw_arc(
                     p,
                     center,
                     r,
-                    start_deg.to_radians() + rot_rad,
-                    end_deg.to_radians() + rot_rad,
-                    Stroke::new(t.px(*width), color),
+                    start_deg.to_radians() + dp.rot_rad,
+                    end_deg.to_radians() + dp.rot_rad,
+                    Stroke::new(t.px(*width), dp.color),
                 );
             }
             ReticlePrimitive::Circle {
@@ -368,11 +372,11 @@ fn draw_primitives(
                 filled,
                 dynamic,
             } => {
-                let r = t.px((*radius + if *dynamic { bloom_pt } else { 0.0 }) * scale);
+                let r = t.px((*radius + if *dynamic { dp.bloom_pt } else { 0.0 }) * dp.scale);
                 if *filled {
-                    p.circle_filled(center, r, color);
+                    p.circle_filled(center, r, dp.color);
                 } else {
-                    p.circle_stroke(center, r, Stroke::new(t.px(*width), color));
+                    p.circle_stroke(center, r, Stroke::new(t.px(*width), dp.color));
                 }
             }
             ReticlePrimitive::Chevron {
@@ -383,8 +387,8 @@ fn draw_primitives(
                 dynamic,
             } => {
                 let apex = to_pos(*at, *dynamic);
-                let a = angle_deg.to_radians() + rot_rad;
-                let s = t.px(*size * scale);
+                let a = angle_deg.to_radians() + dp.rot_rad;
+                let s = t.px(*size * dp.scale);
                 // 0 deg points up (-Y); wings trail back at ±135 deg.
                 let left_ang = a + 2.356_194_5;
                 let right_ang = a - 2.356_194_5;
@@ -392,11 +396,11 @@ fn draw_primitives(
                 let r = apex + vec2(right_ang.sin() * s, -right_ang.cos() * s);
                 p.add(egui::Shape::line(
                     vec![l, apex, r],
-                    Stroke::new(t.px(*width), color),
+                    Stroke::new(t.px(*width), dp.color),
                 ));
             }
             ReticlePrimitive::Dot { at, radius } => {
-                p.circle_filled(to_pos(*at, false), t.px(*radius * scale), color);
+                p.circle_filled(to_pos(*at, false), t.px(*radius * dp.scale), dp.color);
             }
             ReticlePrimitive::TickLadder {
                 start_y,
@@ -404,19 +408,19 @@ fn draw_primitives(
                 widths,
                 width,
             } => {
-                let st = Stroke::new(t.px(*width), color);
+                let st = Stroke::new(t.px(*width), dp.color);
                 for (i, w) in widths.iter().enumerate() {
                     let y = start_y + step_y * i as f32;
                     let half = w * 0.5;
                     p.line_segment([to_pos((-half, y), false), to_pos((half, y), false)], st);
                 }
-                if let Some(frac) = shortfall_frac
+                if let Some(frac) = dp.shortfall_frac
                     && !widths.is_empty()
                 {
                     let max_y = start_y + step_y * (widths.len().saturating_sub(1) as f32);
                     let y = start_y + (max_y - start_y) * frac.clamp(0.0, 1.0);
                     let m = to_pos((0.0, y), false);
-                    let r = t.px(4.5 * scale);
+                    let r = t.px(4.5 * dp.scale);
                     p.line_segment(
                         [m + vec2(-r, -r * 0.6), m + vec2(r, r * 0.6)],
                         Stroke::new(t.px(1.6), t.heat),
@@ -478,22 +482,26 @@ pub fn draw_reticle(p: &Painter, t: &Theme, icons: Icons<'_>, screen: Rect, stat
         t,
         center,
         &resolved.base_primitives,
-        resolved.scale,
-        bloom_pt,
-        0.0,
-        base_color,
-        state.shortfall_frac,
+        &DrawParams {
+            scale: resolved.scale,
+            bloom_pt,
+            rot_rad: 0.0,
+            color: base_color,
+            shortfall_frac: state.shortfall_frac,
+        },
     );
     draw_primitives(
         p,
         t,
         center,
         &resolved.own_primitives,
-        resolved.scale,
-        bloom_pt,
-        resolved.spin_rad_s * state.time_s,
-        base_color,
-        state.shortfall_frac,
+        &DrawParams {
+            scale: resolved.scale,
+            bloom_pt,
+            rot_rad: resolved.spin_rad_s * state.time_s,
+            color: base_color,
+            shortfall_frac: state.shortfall_frac,
+        },
     );
 
     // Enemy lock: thin chamfered alien-tech bracket around centre in danger red.

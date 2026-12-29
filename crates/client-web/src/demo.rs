@@ -708,7 +708,8 @@ pub struct Demo {
     pub orbit: OrbitCamera,
     /// Current camera mode.
     pub mode: CameraMode,
-    chase: ChaseCamera,
+    /// Chase camera controller (exposed for headless aiming captures, FATE-143).
+    pub chase: ChaseCamera,
     /// The scene's chase distance and height while a possessed host's
     /// camera (`data/chase_camera.ron`) replaces them; `None` otherwise.
     chase_scene: Option<(f32, f32)>,
@@ -1210,14 +1211,12 @@ impl Demo {
             },
             chase: {
                 let aim_cfg = fate_game::aim::AimConfig::builtin();
-                let mut c = ChaseCamera {
-                    distance: aim_cfg.chase_distance_m,
-                    height: aim_cfg.chase_height_m,
-                    side: aim_cfg.chase_side_m,
-                    look_up: aim_cfg.look_up_m,
-                    look_ahead: aim_cfg.look_ahead_m,
-                    ..ChaseCamera::default()
-                };
+                let mut c = ChaseCamera::default();
+                c.distance = aim_cfg.chase_distance_m;
+                c.height = aim_cfg.chase_height_m;
+                c.side = aim_cfg.chase_side_m;
+                c.look_up = aim_cfg.look_up_m;
+                c.look_ahead = aim_cfg.look_ahead_m;
                 if let Some(d) = view.chase_distance {
                     c.distance = d;
                 }
@@ -1418,10 +1417,9 @@ impl Demo {
             && self.aim_hud.aim_target.is_some()
             && let Some(v) = self.vehicle()
             && let Some(p) = self.app.world.get_resource::<fate_game::physics::Physics>()
-            && p.world.body_exists(v.assembly.root)
+            && fate_sim::PhysicsWorld::body_exists(&p.world, v.assembly.root)
         {
-            use fate_sim::PhysicsWorld as _;
-            let st = p.world.body_state(v.assembly.root);
+            let st = fate_sim::PhysicsWorld::body_state(&p.world, v.assembly.root);
             let cfg = fate_game::aim::AimConfig::builtin();
             (f.aim_yaw, f.aim_pitch, f.aim_range) =
                 cfg.encode_aim_input(st.pos, st.rot, self.aim_hud.aim_point);
@@ -1741,6 +1739,21 @@ impl Demo {
             .get_resource::<fate_game::vehicle::Vehicles>()
             .and_then(|vs| vs.0.iter().position(|v| Some(v.entity) == e))
             .unwrap_or(0)
+    }
+
+    /// Switches to chase camera mode, attaching to the player's vehicle if no
+    /// chase focus was configured by the scene.
+    pub fn set_chase_focus(&mut self) {
+        self.mode = CameraMode::Chase;
+        if self.focus.is_none() {
+            let mut q = self.app.world.query::<(Entity, &BodyShapes)>();
+            if let Some((e, _)) = q
+                .iter(&self.app.world)
+                .find(|(_, b)| b.kind == BodyKind::Dynamic)
+            {
+                self.focus = Some(e);
+            }
+        }
     }
 
     /// The focus body's velocity along its forward axis (−Z), m/s.
@@ -3612,6 +3625,11 @@ mod weapon_hud_tests {
             cooldown: 0.0,
             fired: 36,
             idle_s: 0.0,
+            aligned: true,
+            blocked: false,
+            shortfall_m: 0.0,
+            barrel_dir: fate_core::Vec3::NEG_Z,
+            muzzle_world: fate_core::Vec3::ZERO,
         }
     }
 
