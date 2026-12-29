@@ -49,6 +49,8 @@ pub const SCENES: &[(&str, &str, Option<u32>)] = &[
     ("dig", "test.dig.drive", Some(1800)),
     ("craters", "test.dig.drive", Some(1800)),
     ("storm", "test.abilities.storm_host", Some(600)),
+    // The river and its ford, water across much of the view (FATE-137).
+    ("ford", "world.ford", Some(1800)),
 ];
 
 /// The longest a mission autoplay runs.

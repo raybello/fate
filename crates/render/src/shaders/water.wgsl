@@ -1,9 +1,14 @@
 // Fate water (FATE-137): a sum of sines with fractional Brownian motion
 // (GPU Gems 1, chapter 1, "Effective Water Simulation from Physical
 // Models"), shaded with Cook-Torrance GGX for the sun, the analytic sky as
-// the reflected environment, Schlick Fresnel (F0 0.02), colour absorbed
-// with depth and foam in the shallows. Depth comes from the bed height each
-// vertex carries, not the depth buffer. `common.wgsl` is prepended.
+// the reflected environment, Schlick Fresnel (F0 0.02), the bed tinted by
+// what gets through the water and foam at the shallows and the ford's
+// edges. Depth comes from the bed height each vertex carries, not the depth
+// buffer. `common.wgsl` is prepended.
+//
+// Two passes over the same mesh (WebGL2 has no dual-source blending):
+// `fs_tint` multiplies the scene behind by the transmittance, then
+// `fs_main` adds the light the water sends back.
 
 struct WaterKind {
     // amplitude m, wavelength m, phase speed m/s, octaves.
@@ -14,6 +19,8 @@ struct WaterKind {
     look: vec4<f32>,
     shallow: vec4<f32>,
     deep: vec4<f32>,
+    // What gets through 1 m of water, per colour.
+    transmit: vec4<f32>,
 };
 
 struct WaterParams {
@@ -29,6 +36,8 @@ struct Vertex {
     // Downhill along the surface.
     @location(2) flow: vec2<f32>,
     @location(3) kind: f32,
+    // How steeply the bed falls away, m per m.
+    @location(9) slope: f32,
 };
 
 struct Instance {
@@ -45,6 +54,7 @@ struct VsOut {
     @location(1) depth: f32,
     @location(2) flow: vec2<f32>,
     @location(3) @interpolate(flat) kind: u32,
+    @location(4) slope: f32,
 };
 
 // The flow's direction, leaning on a tiny constant drift so it stays
@@ -70,6 +80,11 @@ fn waves(p: vec2<f32>, k: WaterKind, n: u32, t: f32, footprint: f32) -> vec3<f32
     let base = WIND;
     var out = vec3<f32>(0.0);
     for (var i = 0u; i < n; i = i + 1u) {
+        // Each octave is shorter than the last: once one is below two
+        // pixels, so is every one after it, and they all fade to nothing.
+        if lambda < 2.0 * footprint {
+            break;
+        }
         let th = base + f32(i) * k.wave1.w;
         let d = vec2<f32>(cos(th), sin(th));
         let kk = 6.2831853 / lambda;
@@ -96,9 +111,17 @@ fn flowing(p: vec2<f32>, dir: vec2<f32>, k: WaterKind, n: u32, t: f32, footprint
     let ph0 = fract(t / FLOW_PERIOD);
     let ph1 = fract(t / FLOW_PERIOD + 0.5);
     let drift = dir * k.look.x * FLOW_PERIOD;
+    let w = abs(1.0 - 2.0 * ph0);
+    // The phases depend on time only, so every pixel takes the same branch:
+    // near either end of the cross-fade only one sample counts.
+    if w < 0.02 {
+        return waves(p - drift * ph0, k, n, t, footprint);
+    }
+    if w > 0.98 {
+        return waves(p - drift * ph1, k, n, t, footprint);
+    }
     let a = waves(p - drift * ph0, k, n, t, footprint);
     let b = waves(p - drift * ph1, k, n, t, footprint);
-    let w = abs(1.0 - 2.0 * ph0);
     return mix(a, b, w);
 }
 
@@ -123,15 +146,77 @@ fn vs_main(v: Vertex, i: Instance) -> VsOut {
     out.depth = v.depth;
     out.flow = v.flow;
     out.kind = kind;
+    out.slope = v.slope;
     return out;
 }
 
+// What both passes share: what gets through, the foam, the bank edge and
+// the fog, for a pixel of water.
+struct WaterPixel {
+    // transmit^depth per colour: the bed behind, tinted.
+    through: vec3<f32>,
+    foam: f32,
+    edge: f32,
+    fog: f32,
+};
+
+// Foam where the water is shallow, and where the bed falls away steeply
+// under shallow water (the ford's lip, the banks), broken into streaks that
+// run along the flow and drift downstream.
+fn foam_at(in: VsOut, k: WaterKind, dir: vec2<f32>, t: f32) -> f32 {
+    let depth = in.depth;
+    let shallow = 1.0 - smoothstep(0.0, k.look.z, depth);
+    let lip = smoothstep(0.25, 0.8, in.slope) * (1.0 - smoothstep(0.05, 0.45, depth));
+    let across = vec2<f32>(-dir.y, dir.x);
+    let q = vec2<f32>(dot(in.world.xz, dir) * 0.45 - t * 0.6, dot(in.world.xz, across) * 3.2);
+    let streak = smoothstep(0.58, 0.85, noise2(q) * 0.65 + noise2(q * 2.3 + 11.0) * 0.35);
+    let breakup = smoothstep(0.55, 0.85, noise2(in.world.xz * 1.6 - dir * t * 0.7));
+    return clamp(0.5 * shallow * breakup + lip * streak, 0.0, 1.0) * step(0.0, depth);
+}
+
+fn surface(in: VsOut, k: WaterKind, dir: vec2<f32>, t: f32) -> WaterPixel {
+    var s: WaterPixel;
+    let d = max(in.depth, 0.0);
+    s.through = pow(max(k.transmit.rgb, vec3<f32>(1e-3)), vec3<f32>(d));
+    s.foam = foam_at(in, k, dir, t);
+    // The surface fades out where it meets the bank.
+    s.edge = smoothstep(-0.02, 0.06, in.depth);
+    s.fog = fog_amount(in.world);
+    return s;
+}
+
+// How much a fully foamed pixel is foam (the rest is still water).
+const FOAM: f32 = 0.6;
+
+fn schlick(ndv: f32) -> f32 {
+    return 0.02 + 0.98 * pow(1.0 - max(ndv, 1e-4), 5.0);
+}
+
+// Pass 1: the scene behind times what gets through. Light reflected at the
+// surface (Fresnel, from the flat surface; the waves only move the
+// highlights) and foam does not get through. Faded towards 1 by the fog,
+// which the scene behind already carries.
+@fragment
+fn fs_tint(in: VsOut) -> @location(0) vec4<f32> {
+    let k = wp.kinds[in.kind];
+    let t = g.eye.w;
+    let s = surface(in, k, flow_dir(in.flow), t);
+    let v = normalize(g.eye.xyz - in.world);
+    let f = schlick(abs(v.y));
+    var through = s.through * (1.0 - f) * (1.0 - FOAM * s.foam);
+    through = mix(vec3<f32>(1.0), through, s.edge * (1.0 - s.fog));
+    return vec4<f32>(through, 1.0);
+}
+
+// Pass 2, added: light scattered back out of the water body (what did not
+// get through), the sky reflected, the sun's highlight and the foam.
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let k = wp.kinds[in.kind];
     let t = g.eye.w;
     let dir = flow_dir(in.flow);
     let depth = in.depth;
+    let s = surface(in, k, dir, t);
     // The normal from every octave, per pixel, so a coarse far chunk still
     // shades finely.
     let footprint = length(fwidth(in.world.xz));
@@ -139,28 +224,20 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let n = normalize(vec3<f32>(-w.y, 1.0, -w.z));
     let v = normalize(g.eye.xyz - in.world);
     let l = g.sun_dir.xyz;
-    let ndv = max(dot(n, v), 1e-4);
-    let fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
+    let fresnel = schlick(dot(n, v));
     let sh = shadow_factor(in.world, n);
     // The sky in the mirror direction: the environment light.
     let reflected = sky_color(reflect(-v, n)) * (0.35 + 0.65 * sh);
     let sun = ggx_specular(n, v, l, k.look.w, vec3<f32>(0.02)) * g.sun_color.rgb
         * max(dot(n, l), 0.0) * sh;
-    // Light scattered back out of the water body, coloured by depth.
+    // Scattered light, coloured from shallow to deep, as strong as the bed
+    // is hidden.
     let absorbed = 1.0 - exp(-max(depth, 0.0) / max(k.look.y, 0.01));
     let body = mix(k.shallow.rgb, k.deep.rgb, absorbed);
     let sky_mid = mix(g.horizon.rgb, g.zenith.rgb, 0.5);
     let lit = g.sun_color.rgb * max(l.y, 0.0) * (0.3 + 0.7 * sh) / PI + sky_mid * 0.6;
-    var color = body * lit * (1.0 - fresnel) + reflected * fresnel + sun;
-    // Foam in the shallows, broken up and drifting with the flow.
-    let shallow = 1.0 - smoothstep(0.0, k.look.z, depth);
-    let breakup = smoothstep(0.55, 0.85, noise2(in.world.xz * 1.6 - dir * t * 0.7));
-    let foam = shallow * breakup * step(0.0, depth);
-    color = mix(color, vec3<f32>(0.85) * lit, foam * 0.6);
-    // Clear over the shallows, opaque where deep; the edge fades where the
-    // surface meets the bank.
-    let opacity = max(mix(0.32, 0.96, absorbed), fresnel);
-    let edge = smoothstep(-0.02, 0.06, depth);
-    let alpha = clamp(opacity + foam * 0.5, 0.0, 1.0) * edge;
-    return vec4<f32>(apply_fog(color, in.world), alpha);
+    let hidden = 1.0 - dot(s.through, vec3<f32>(1.0 / 3.0));
+    var color = body * lit * (1.0 - fresnel) * hidden + reflected * fresnel + sun;
+    color = color * (1.0 - FOAM * s.foam) + vec3<f32>(0.8) * lit * FOAM * s.foam;
+    return vec4<f32>(color * s.edge * (1.0 - s.fog), 0.0);
 }

@@ -45,6 +45,22 @@ fn render(p: &WaterParams) -> String {
             t.roughness
         );
     }
+    s.push_str(
+        "\nWhat of the bed gets through the water (red, green, blue), `transmit_1m` raised to the depth:\n\n| Kind | 0.1 m | 0.35 m (the ford) | 1 m | 2.85 m (the river) |\n| --- | --- | --- | --- | --- |\n",
+    );
+    for t in &p.types {
+        let (r, g, b) = t.transmit_1m;
+        let at = |d: f32| format!("{:.2}, {:.2}, {:.2}", r.powf(d), g.powf(d), b.powf(d));
+        let _ = writeln!(
+            s,
+            "| {:?} | {} | {} | {} | {} |",
+            t.kind,
+            at(0.1),
+            at(0.35),
+            at(1.0),
+            at(2.85)
+        );
+    }
     s.push_str("\nEach kind's octaves, as the fragment shader sums them:\n\n");
     s.push_str("| Kind | Octave | Amplitude (m) | Wavelength (m) | Direction from the flow |\n| --- | --- | --- | --- | --- |\n");
     for t in &p.types {

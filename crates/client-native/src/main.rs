@@ -132,6 +132,10 @@ struct Args {
     /// this folder, then exit (FATE-137).
     #[arg(long, value_name = "DIR")]
     water_capture: Option<PathBuf>,
+    /// Time the water at the ford with and without it, and write the
+    /// numbers to this JSON file, then exit (FATE-137).
+    #[arg(long, value_name = "JSON")]
+    water_gpu: Option<PathBuf>,
     /// Draw no water (FATE-137), for before-and-after captures and
     /// frame-time comparisons.
     #[arg(long)]
@@ -1122,6 +1126,14 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.roster_capture {
         return garage_capture::run_roster(dir);
+    }
+    if let Some(p) = &args.water_gpu {
+        let size = args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        return water_capture::gpu(p, size);
     }
     if let Some(dir) = &args.water_capture {
         return water_capture::run(dir);

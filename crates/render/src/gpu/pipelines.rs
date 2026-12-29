@@ -177,6 +177,9 @@ pub(super) struct Pipelines {
     pub sky: wgpu::RenderPipeline,
     /// Water surfaces, alpha blended after the sky (FATE-137).
     pub water: wgpu::RenderPipeline,
+    /// Water's first pass: the scene behind multiplied by what gets through
+    /// the water (FATE-137 PR 3).
+    pub water_tint: wgpu::RenderPipeline,
     pub particles_add: wgpu::RenderPipeline,
     pub particles_alpha: wgpu::RenderPipeline,
     pub shadow_lit: wgpu::RenderPipeline,
@@ -207,8 +210,8 @@ const TERRAIN_ATTRS: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![
 const TERRAIN_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     3 => Float32x4, 4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4
 ];
-const WATER_ATTRS: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
-    0 => Float32x3, 1 => Float32, 2 => Float32x2, 3 => Float32
+const WATER_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
+    0 => Float32x3, 1 => Float32, 2 => Float32x2, 3 => Float32, 9 => Float32
 ];
 const WATER_INSTANCE_ATTRS: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
     4 => Float32x4, 5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4
@@ -450,12 +453,52 @@ impl Pipelines {
                 (false, wgpu::CompareFunction::LessEqual, no_bias),
             ),
         );
-        // Seen from above or below, tested against depth but not writing it,
-        // blended over what is behind.
+        // Water in two passes, seen from above or below, tested against depth
+        // but not writing it. First the scene behind is multiplied by what
+        // gets through the water, per colour (WebGL2 has no dual-source
+        // blending to do it in one); then the light the water sends back
+        // (scattered, reflected, foam) is added.
+        let water_tint = build(
+            device,
+            Desc {
+                fs: Some("fs_tint"),
+                blend: Some(wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::Zero,
+                        dst_factor: wgpu::BlendFactor::Src,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::Zero,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                }),
+                ..scene(
+                    "water tint",
+                    &water_l,
+                    &water_m,
+                    &water_buffers,
+                    None,
+                    (false, wgpu::CompareFunction::Less, no_bias),
+                )
+            },
+        );
         let water = build(
             device,
             Desc {
-                blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                blend: Some(wgpu::BlendState {
+                    color: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::One,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                    alpha: wgpu::BlendComponent {
+                        src_factor: wgpu::BlendFactor::Zero,
+                        dst_factor: wgpu::BlendFactor::One,
+                        operation: wgpu::BlendOperation::Add,
+                    },
+                }),
                 ..scene(
                     "water",
                     &water_l,
@@ -565,6 +608,7 @@ impl Pipelines {
             terrain,
             sky,
             water,
+            water_tint,
             particles_add,
             particles_alpha,
             shadow_lit,

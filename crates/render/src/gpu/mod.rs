@@ -109,6 +109,8 @@ pub(super) struct WaterVertex {
     depth: f32,
     flow: [f32; 2],
     kind: f32,
+    /// How steeply the bed falls away, m per m (foam at the ford's edges).
+    slope: f32,
 }
 
 /// One water kind's parameters as `water.wgsl` reads them.
@@ -120,6 +122,8 @@ struct WaterKindRaw {
     look: [f32; 4],
     shallow: [f32; 4],
     deep: [f32; 4],
+    /// What gets through 1 m of water, per colour.
+    transmit: [f32; 4],
 }
 
 /// Every water kind, indexed by [`fate_world::water::WaterKind`].
@@ -145,6 +149,7 @@ impl WaterParamsRaw {
                 look: [w.flow_mps, t.absorb_m, t.foam_depth_m, t.roughness],
                 shallow: [t.shallow.0, t.shallow.1, t.shallow.2, 1.0],
                 deep: [t.deep.0, t.deep.1, t.deep.2, 1.0],
+                transmit: [t.transmit_1m.0, t.transmit_1m.1, t.transmit_1m.2, 1.0],
             };
         }
         raw
@@ -1301,6 +1306,7 @@ impl Renderer {
                 depth: m.depth[i],
                 flow: m.flow[i],
                 kind: f32::from(m.kind[i]),
+                slope: m.slope.get(i).copied().unwrap_or(0.0),
             })
             .collect();
         let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &m.indices);

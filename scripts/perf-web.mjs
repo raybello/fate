@@ -39,6 +39,8 @@ const SCENES = [
   ["fleet", "bench.fleet30", 30],
   ["drones", "test.hollow.gunfight", 30],
   ["dig", "test.dig.drive", 30],
+  // The river and its ford, water across much of the view (FATE-137).
+  ["ford", "world.ford", 30],
 ];
 
 const args = process.argv.slice(2);
