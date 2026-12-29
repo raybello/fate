@@ -53,12 +53,14 @@ The meteor-strike scene graph and test fixture (`graph.json`,
 ## WebGPU validation
 
 naga accepts some WGSL that Chrome's compiler rejects: derivatives
-(`fwidth`, `dpdx`, `dpdy`) in control flow that depends on a varying. WebGPU
+(`fwidth`, `dpdx`, `dpdy`, and the implicit ones in `textureSample`,
+`textureSampleBias` and `textureSampleCompare`) in control flow that depends
+on a varying. WebGPU
 treats them as undefined there, as some GPUs do. `src/uniform.rs` handles it:
 
-- `PATCHES` rewrite the library's GLSL to take such a derivative at the top
-  of `main`, with the same value (dust-devil's column, impact-frame), before
-  translation;
+- `PATCHES` rewrite the library's GLSL to take such a derivative, or texture
+  sample, at the top of `main`, with the same value (dust-devil's column,
+  impact-frame, crimson-slash-hit's draws 0 to 2), before translation;
 - `check` fails the port when a translated fragment shader still reaches a
   derivative from divergent flow. Add a patch for that effect; never turn the
   check off with a `diagnostic` directive.
@@ -72,5 +74,8 @@ cd /tmp/fate-wgsl && python3 -m http.server 8766 --bind 127.0.0.1
 ```
 
 `cargo test` checks every committed fragment shader with `uniform::check`.
+The workspace runs the same check in CI, through
+`crates/render/tests/vfx_shaders.rs`. That test includes `src/uniform.rs`
+and also checks every shader against WebGL2's downlevel binding limits.
 `FATE_UNIFORM_BAD=<file>:<file> cargo test known_bad` checks that given
 shaders fail (the two that WebGPU rejected before the fix do).
