@@ -73,12 +73,18 @@
     // (tools/blender/repair_treads.py built these belts). `flatten` is how
     // far a tread's texture gives way to plain links of `plate` grey
     // (linear albedo), for a tread texture with baked lines of its own;
-    // these belts have none.
+    // these belts have none. `wheels`, per tread, are the running gear nodes
+    // that turn with it (FATE-135 follow-up; repair_treads.py built them):
+    // each spins about its axle by the track's distance over its radius.
     treads: (
         nodes: ["track_l", "track_r"],
         pitch_m: 0.2,
         groove: 0.8,
         flatten: 0.0,
         plate: 0.32,
+        wheels: [
+            ["wheel_track_l_0", "wheel_track_l_1", "wheel_track_l_2", "wheel_track_l_3", "wheel_track_l_4", "wheel_track_l_5", "idler_l", "sprocket_l", "roller_l_0", "roller_l_1"],
+            ["wheel_track_r_0", "wheel_track_r_1", "wheel_track_r_2", "wheel_track_r_3", "wheel_track_r_4", "wheel_track_r_5", "idler_r", "sprocket_r", "roller_r_0", "roller_r_1"],
+        ],
     ),
 )

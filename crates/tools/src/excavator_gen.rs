@@ -88,6 +88,15 @@ fn treads(r: &ExcavatorRules) -> String {
     s.push_str("<!-- Source: data/excavator.ron `treads` -->\n\n| Setting | Value |\n| --- | --- |\n");
     for (k, v) in [
         ("Tread nodes (left, right)", t.nodes.join(", ")),
+        (
+            "Wheel nodes turning with each tread",
+            t.wheels
+                .iter()
+                .zip(&t.nodes)
+                .map(|(w, n)| format!("{n}: {}", w.join(", ")))
+                .collect::<Vec<_>>()
+                .join("; "),
+        ),
         ("Groove pitch (rounded to fit the loop)", format!("{} m", t.pitch_m)),
         ("Groove darkening", format!("{}", t.groove)),
         ("Texture flattened to plain links", format!("{}", t.flatten)),

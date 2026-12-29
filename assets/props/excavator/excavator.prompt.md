@@ -56,6 +56,12 @@ The split tracks were slivers, not belts. `tools/blender/repair_treads.py` rebui
 - UVs along the loop;
 - a generated worn-steel texture.
 
-It also deleted the slivers, shards and edge flaps left in the undercarriage mesh (1,012 of 2,311 triangles). No new generation was involved:
+It also deleted the slivers, shards and edge flaps left in the undercarriage mesh, and, in the follow-up, everything else of the undercarriage inside each loop (1,302 of 2,311 triangles in all). The follow-up also built the running gear inside each loop, sized from it:
+
+- a track frame (a side plate and roller brackets, joined into the undercarriage mesh);
+- six road wheels, an idler, a 13-tooth drive sprocket and two top rollers, each its own node with its pivot on its axle (`wheel_track_l_0`…`5`, `idler_l`, `sprocket_l`, `roller_l_0`…`1`, and the same on the right);
+- a generated wheel-face texture.
+
+The excavator is 24,161 drawn triangles after the repair. No new generation was involved:
 
     Blender -b --factory-startup --python tools/blender/repair_treads.py -- excavator.glb excavator.glb track_l track_r

@@ -28,12 +28,33 @@ empty and COL_ box is left as it was.
 
 The split also left slivers of the old tread in the tread nodes' parent mesh
 (the undercarriage frame), and the parent is what the game draws. Its faces
-whose centre lies within SLIVER_BAND of a tread's loop outline, across the
-tread's width, are deleted; the rollers and frame sit well inside the loop.
-Farther in, to SHARD_DEPTH_M, only shards go: thin faces whose longest edge
-is over SHARD_ASPECT times their shortest. The same thin flaps also stick out
-of the frame blocks' edges anywhere on the parent farther than RING_KEEP_M
-from its origin (the slew ring, whose segments are thin too, is kept).
+whose centre lies inside a tread's loop outline or within SLIVER_OUT_M
+outside it, across the tread's width, are deleted: the old tread's slivers
+and the generated model's own rollers and frame blocks there, which the
+running gear below replaces. Thin flaps (faces whose longest edge is over
+SHARD_ASPECT times their shortest) also stick out of the frame blocks' edges
+anywhere on the parent farther than RING_KEEP_M from its origin; they go
+too (the slew ring, whose segments are thin too, is kept).
+
+Inside each loop goes the running gear (FATE-135 follow-up), sized from the
+loop: end radius R, half run H and the belt's inner radius Ri = R - THICKNESS_M.
+
+- A track frame: a side plate's chamfered profile, extruded across the
+  middle of the belt, between the idler and the sprocket and between the
+  road wheels and the top rollers. It does not move, so it is joined into
+  the parent mesh.
+- ROAD_WHEELS road wheels along the bottom run, an idler at the front, a
+  toothed drive sprocket at the rear (a tooth every TOOTH_PITCH_M, the
+  shoes' pitch in data/excavator.ron, around its pitch circle) and
+  TOP_ROLLERS top rollers. Each is its own node, a child of the parent, with
+  its origin on its axle (the tread's x axis): `wheel_<tread>_<k>` from the
+  rear, `idler_<side>`, `sprocket_<side>`, `roller_<side>_<k>` from the
+  rear, where <side> is the tread's name after its last `_`. Each wheel's
+  rim touches the belt's inner face, so the client's spin, angle = track
+  distance / the wheel's largest radius, rolls it with the shoes.
+
+Their caps share a generated wheel face (rim, lightening holes, hub and
+bolts), so a turning wheel reads as one.
 """
 import math
 import os
@@ -41,21 +62,46 @@ import sys
 
 import bpy
 import numpy as np
-from mathutils import Vector
+from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import _common as c  # noqa: E402
 
 THICKNESS_M = 0.06
-# Faces of the parent within this of a loop's outline, inside then outside, m.
-SLIVER_BAND = (0.2, 0.15)
-# Deeper inside the loop, faces this thin are shards of the old tread too.
-SHARD_DEPTH_M = 0.45
+# Faces of the parent inside a loop's outline or within this outside it, m.
+SLIVER_OUT_M = 0.15
+# Faces this thin are the old tread's flaps.
 SHARD_ASPECT = 6.0
 RING_KEEP_M = 0.85
 STRAIGHT_SEGMENTS = 40
 ARC_SEGMENTS = 20
 TEXTURE = (512, 64)
+# The running gear, as fractions of the belt's inner radius Ri unless noted.
+ROAD_WHEELS = 6
+ROAD_WHEEL_R = 0.37
+TOP_ROLLERS = 2
+TOP_ROLLER_R = 0.19
+# The idler and the sprocket's tooth tips sit this far inside, and past,
+# the belt's inner face (the tips engage the shoes), m.
+IDLER_GAP_M = 0.005
+SPROCKET_TIP_M = 0.03
+SPROCKET_ROOT = 0.74
+# The shoes' pitch in data/excavator.ron (treads.pitch_m), m.
+TOOTH_PITCH_M = 0.2
+# Widths, as fractions of the belt's width.
+FRAME_W = 0.5
+ROAD_WHEEL_W = 0.72
+IDLER_W = 0.55
+SPROCKET_W = 0.4
+TOP_ROLLER_W = 0.34
+# The frame plate's bottom and top over Ri (it sits between the road wheels'
+# tops and the top rollers' bottoms).
+FRAME_Z = (-0.2, 0.58)
+CLEAR_M = 0.02
+WHEEL_SEGMENTS = 24
+IDLER_SEGMENTS = 32
+ROLLER_SEGMENTS = 16
+WHEEL_FACE = 128
 
 
 def loop_points(half_run, r):
@@ -168,7 +214,8 @@ def outline_distance(y, z, half_run, r):
 
 
 def strip_slivers(parent, treads):
-    """Deletes `parent`'s faces near any tread's loop outline."""
+    """Deletes `parent`'s faces near or inside any tread's loop outline,
+    across its width, and its thin flaps elsewhere."""
     import bmesh
     bm = bmesh.new()
     bm.from_mesh(parent.data)
@@ -190,7 +237,7 @@ def strip_slivers(parent, treads):
             if abs(p.x - centre.x) > 0.5 * size.x + 0.05:
                 continue
             d = outline_distance(p.y - centre.y, p.z - centre.z, half_run, r)
-            if -SLIVER_BAND[0] <= d <= SLIVER_BAND[1] or (thin and -SHARD_DEPTH_M <= d < 0.0):
+            if d <= SLIVER_OUT_M:
                 doomed.append(f)
                 break
     n = len(doomed)
@@ -199,6 +246,202 @@ def strip_slivers(parent, treads):
     bm.free()
     parent.data.update()
     return n
+
+
+def wheel_face_texture():
+    """A road wheel's face, deterministic, in the cap's planar UVs (the
+    centre at 0.5, 0.5, the rim at the edge): a dark tyre-steel rim, a disc
+    with five lightening holes, a raised hub and its bolts."""
+    n = WHEEL_FACE
+    yy, xx = np.mgrid[0:n, 0:n]
+    x = (xx + 0.5) / n * 2.0 - 1.0
+    y = (yy + 0.5) / n * 2.0 - 1.0
+    rr = np.hypot(x, y)
+    th = np.arctan2(y, x)
+    rng = np.random.default_rng(1351)
+    g = 0.34 + 0.03 * rng.standard_normal((n, n))
+    g = np.where(rr > 0.86, 0.16, g)
+    g = np.where((rr > 0.80) & (rr <= 0.86), 0.24, g)
+    for k in range(5):
+        a = 2.0 * math.pi * k / 5
+        hx, hy = 0.52 * math.cos(a), 0.52 * math.sin(a)
+        g = np.where(np.hypot(x - hx, y - hy) < 0.15, 0.06, g)
+    g = np.where(rr < 0.30, 0.46, g)
+    g = np.where((rr >= 0.30) & (rr < 0.34), 0.20, g)
+    for k in range(6):
+        a = 2.0 * math.pi * k / 6 + 0.3
+        g = np.where(np.hypot(x - 0.2 * math.cos(a), y - 0.2 * math.sin(a)) < 0.04, 0.12, g)
+    g = np.clip(g, 0.0, 1.0)
+    rgb = np.stack([g * 1.02, g, g * 0.96], axis=-1)
+    rgba = np.concatenate([np.clip(rgb, 0.0, 1.0), np.ones((n, n, 1))], axis=-1)
+    img = bpy.data.images.new("wheel_face", n, n)
+    img.pixels = rgba.astype(np.float32).ravel()
+    img.file_format = "JPEG"
+    img.pack()
+    del th
+    return img
+
+
+def plain_material(name, rgb, roughness, metallic, image=None):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    bsdf = m.node_tree.nodes["Principled BSDF"]
+    bsdf.inputs["Base Color"].default_value = (rgb[0], rgb[1], rgb[2], 1.0)
+    if image is not None:
+        tex = m.node_tree.nodes.new("ShaderNodeTexImage")
+        tex.image = image
+        m.node_tree.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = roughness
+    bsdf.inputs["Metallic"].default_value = metallic
+    return m
+
+
+def prism_mesh(name, outline, half_w, uv_radius):
+    """`outline` (y, z) points, counter-clockwise and star-shaped about the
+    origin, extruded from x = -half_w to half_w: the sides, and both caps
+    fanned from the centre. The caps' UVs are planar, (y, z) / uv_radius
+    about the centre; the sides' run along the outline."""
+    n = len(outline)
+    verts = [(x, y, z) for x in (-half_w, half_w) for y, z in outline]
+    verts += [(-half_w, 0.0, 0.0), (half_w, 0.0, 0.0)]
+    c0, c1 = 2 * n, 2 * n + 1
+    faces, uvs = [], []
+    lengths = [0.0]
+    for k in range(n):
+        (ay, az), (by, bz) = outline[k], outline[(k + 1) % n]
+        lengths.append(lengths[-1] + math.hypot(by - ay, bz - az))
+    total = lengths[-1]
+    for k in range(n):
+        j = (k + 1) % n
+        faces.append((k, j, n + j, n + k))
+        u0, u1 = lengths[k] / total, lengths[k + 1] / total
+        uvs.append(((u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)))
+    def cap_uv(i):
+        y, z = outline[i % n]
+        return (0.5 + 0.5 * y / uv_radius, 0.5 + 0.5 * z / uv_radius)
+    for k in range(n):
+        j = (k + 1) % n
+        # -x cap faces -x, +x cap faces +x.
+        faces.append((c0, j, k))
+        uvs.append(((0.5, 0.5), cap_uv(j), cap_uv(k)))
+        faces.append((c1, n + k, n + j))
+        uvs.append(((0.5, 0.5), cap_uv(k), cap_uv(j)))
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(verts, [], faces)
+    mesh.update()
+    layer = mesh.uv_layers.new(name="UVMap")
+    for poly, uv in zip(mesh.polygons, uvs):
+        for li, t in zip(poly.loop_indices, uv):
+            layer.data[li].uv = t
+    for poly in mesh.polygons:
+        poly.use_smooth = False
+    return mesh
+
+
+def disc(r, segments):
+    return [(r * math.cos(2.0 * math.pi * k / segments), r * math.sin(2.0 * math.pi * k / segments))
+            for k in range(segments)]
+
+
+def toothed(tip, root, teeth):
+    """A sprocket's outline: per tooth, root, flank up, tip, flank down."""
+    pts = []
+    for k in range(teeth):
+        a = 2.0 * math.pi * k / teeth
+        step = 2.0 * math.pi / teeth
+        for f, r in ((0.0, root), (0.22, root), (0.36, tip), (0.64, tip), (0.78, root)):
+            pts.append((r * math.cos(a + f * step), r * math.sin(a + f * step)))
+    return pts
+
+
+def running_gear(obj, lo, hi, width, mats):
+    """The frame (one mesh in the tread's space, to join into the parent)
+    and the wheel nodes for one tread; returns the frame's objects (the
+    plate and the top rollers' brackets) and a list of (node, largest
+    radius, triangles)."""
+    parent = obj.parent
+    side = obj.name.rsplit("_", 1)[-1]
+    size = hi - lo
+    centre = (lo + hi) * 0.5
+    r = 0.5 * size.z
+    half_run = max(0.5 * size.y - r, 0.0)
+    ri = r - THICKNESS_M
+    to_parent = parent.matrix_world.inverted() @ obj.matrix_world
+    made = []
+
+    def node(name, outline, w, mat, y, z):
+        rad = max(math.hypot(a, b) for a, b in outline)
+        mesh = prism_mesh(name, outline, 0.5 * w * width, rad)
+        mesh.materials.append(mat)
+        o = bpy.data.objects.new(name, mesh)
+        bpy.context.scene.collection.objects.link(o)
+        o.parent = parent
+        o.matrix_parent_inverse.identity()
+        o.matrix_basis = to_parent @ Matrix.Translation(Vector((centre.x, centre.y + y, centre.z + z)))
+        made.append((o, rad, c.tri_count(o)))
+
+    # Road wheels, rear to front, clear of the sprocket and the idler.
+    rw = ROAD_WHEEL_R * ri
+    wz = -ri + rw + IDLER_GAP_M
+    reach = ri + rw + CLEAR_M
+    span = half_run - math.sqrt(max(reach * reach - wz * wz, 0.0))
+    for k in range(ROAD_WHEELS):
+        y = -span + 2.0 * span * k / max(ROAD_WHEELS - 1, 1)
+        node("wheel_%s_%d" % (obj.name, k), disc(rw, WHEEL_SEGMENTS), ROAD_WHEEL_W, mats["wheel"], y, wz)
+    # The idler at the front, the sprocket at the rear.
+    node("idler_%s" % side, disc(ri - IDLER_GAP_M, IDLER_SEGMENTS), IDLER_W, mats["wheel"], half_run, 0.0)
+    tip = ri + SPROCKET_TIP_M
+    teeth = max(round(2.0 * math.pi * tip / TOOTH_PITCH_M), 6)
+    node("sprocket_%s" % side, toothed(tip, SPROCKET_ROOT * ri, teeth), SPROCKET_W, mats["wheel"],
+         -half_run, 0.0)
+    # Top rollers, rear to front, over the frame.
+    tr = TOP_ROLLER_R * ri
+    tz = ri - tr - IDLER_GAP_M
+    for k in range(TOP_ROLLERS):
+        y = (-0.35 + 0.7 * k / max(TOP_ROLLERS - 1, 1)) * half_run
+        node("roller_%s_%d" % (side, k), disc(tr, ROLLER_SEGMENTS), TOP_ROLLER_W, mats["wheel"], y, tz)
+
+    # The frame: a side plate, chamfered below, from the sprocket to the
+    # idler, between the road wheels' tops and the rollers' bottoms.
+    end = half_run - ri - CLEAR_M
+    zb = max(FRAME_Z[0] * ri, wz + rw + CLEAR_M)
+    zt = min(FRAME_Z[1] * ri, tz - tr - CLEAR_M)
+    ch = 0.5 * (zt - zb)
+    outline = [(-end, zb + ch), (-end + ch, zb), (end - ch, zb), (end, zb + ch), (end, zt), (-end, zt)]
+    mesh = prism_mesh("track_frame_" + side, outline, 0.5 * FRAME_W * width, max(end, zt))
+    mesh.materials.append(mats["frame"])
+    frame = bpy.data.objects.new("track_frame_" + side, mesh)
+    bpy.context.scene.collection.objects.link(frame)
+    frame.matrix_world = obj.matrix_world @ Matrix.Translation(centre)
+    statics = [frame]
+    # Each top roller's bracket: a post either side of it, from the plate's
+    # top up to its axle.
+    fw = 0.5 * FRAME_W * width
+    rw_half = 0.5 * TOP_ROLLER_W * width
+    post_w = 0.5 * (fw - rw_half - CLEAR_M)
+    for o, _, _ in made:
+        if not o.name.startswith("roller_"):
+            continue
+        local = to_parent.inverted() @ o.matrix_basis.translation - centre
+        for sx in (-1.0, 1.0):
+            outline = [(-0.6 * tr, zt), (0.6 * tr, zt), (0.6 * tr, tz), (-0.6 * tr, tz)]
+            # About the post's own middle, so the cap fan is star-shaped.
+            zm = 0.5 * (zt + tz)
+            outline = [(y, z - zm) for y, z in outline]
+            post = bpy.data.objects.new("bracket", prism_mesh("bracket", outline, post_w, tr))
+            post.data.materials.append(mats["frame"])
+            bpy.context.scene.collection.objects.link(post)
+            x = sx * (rw_half + CLEAR_M + post_w)
+            post.matrix_world = obj.matrix_world @ Matrix.Translation(centre + Vector((x, local.y, zm)))
+            statics.append(post)
+    return statics, made, (r, half_run, ri, teeth)
+
+
+def join_into(parent, objs):
+    with bpy.context.temp_override(active_object=parent, object=parent,
+                                   selected_objects=[parent] + objs,
+                                   selected_editable_objects=[parent] + objs):
+        bpy.ops.object.join()
 
 
 def main():
@@ -231,6 +474,24 @@ def main():
         mesh.name = name
         print("BELT %s: %d tris, perimeter %.3f m, end radius %.3f m, half run %.3f m, width %.3f m"
               % (name, c.tri_count(obj), perimeter, r, half_run, width))
+    mats = {
+        "wheel": plain_material("running_gear_steel", (0.3, 0.3, 0.3), 0.7, 0.6, wheel_face_texture()),
+        "frame": plain_material("track_frame_paint", (0.38, 0.27, 0.05), 0.75, 0.2),
+    }
+    frames = {}
+    for name in nodes:
+        obj, lo, hi = bounds[name]
+        statics, made, (r, half_run, ri, teeth) = running_gear(obj, lo, hi, width, mats)
+        frames.setdefault(obj.parent, []).extend(statics)
+        bpy.context.view_layer.update()
+        print("FRAME %s: %d tris with its roller brackets; belt inner radius %.3f m, %d sprocket teeth"
+              % (statics[0].name, sum(c.tri_count(o) for o in statics), ri, teeth))
+        for o, rad, t in made:
+            p = o.matrix_world.translation
+            print("WHEEL %s: radius %.3f m, %d tris, axle (%.3f, %.3f, %.3f)" % (o.name, rad, t, p.x, p.y, p.z))
+    for parent, objs in frames.items():
+        join_into(parent, objs)
+        print("PARENT %s: %d tris with the frames" % (parent.name, c.tri_count(parent)))
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.export_scene.gltf(
         filepath=dst, export_format="GLB", export_yup=True, export_apply=False,
