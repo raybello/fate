@@ -43,6 +43,10 @@ pub struct ThemeFile {
     pub panel: String,
     /// Panel fill alpha.
     pub panel_alpha: f32,
+    /// Alpha of the panel fill behind the garage and roster side columns,
+    /// over the 3D view: high enough that secondary text keeps 4.5:1
+    /// contrast over a white sky (FATE-53 playtest QA, finding 3).
+    pub scene_panel_alpha: f32,
     /// Rule colour.
     pub rule: String,
     /// Rule alpha.
@@ -51,6 +55,9 @@ pub struct ThemeFile {
     pub text: String,
     /// Secondary text.
     pub text_dim: String,
+    /// Secondary text, labels and headings on the garage and roster columns
+    /// over the 3D view (`scene_panel_alpha`): 4.5:1 over a white sky.
+    pub text_dim_scene: String,
     /// Resonance (cyan).
     pub resonance: String,
     /// Resonance (violet).
@@ -101,6 +108,8 @@ pub struct Theme {
     pub text: Color32,
     /// Dim text.
     pub dim: Color32,
+    /// [`ThemeFile::text_dim_scene`].
+    pub dim_scene: Color32,
     /// Cyan.
     pub cyan: Color32,
     /// Violet.
@@ -134,6 +143,7 @@ impl Theme {
             rule: a(hex(&file.rule), file.rule_alpha),
             text: hex(&file.text),
             dim: hex(&file.text_dim),
+            dim_scene: hex(&file.text_dim_scene),
             cyan: hex(&file.resonance),
             violet: hex(&file.resonance_alt),
             heat: hex(&file.heat),
@@ -389,5 +399,36 @@ mod tests {
         assert_eq!(t.file.rarity.len(), 5);
         let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 40.0));
         assert_eq!(t.chamfer_points(r, 6.0).len(), 6);
+    }
+
+    /// WCAG relative luminance of an sRGB colour (0..1 channels).
+    fn luminance(c: [f32; 3]) -> f32 {
+        let lin = |v: f32| {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+    }
+
+    fn rgb(c: Color32) -> [f32; 3] {
+        [c.r(), c.g(), c.b()].map(|v| f32::from(v) / 255.0)
+    }
+
+    /// FATE-53 playtest QA, finding 3: the roster column's labels and
+    /// headings (`text_dim_scene`) keep WCAG's 4.5:1 over the column's
+    /// backing on a white sky, the worst case. The UI blends in linear
+    /// light, so the backing's luminance is the blend of the panel's and
+    /// white's (1.0).
+    #[test]
+    fn secondary_text_keeps_4_5_to_1_over_a_white_sky() {
+        let t = Theme::new(1.0);
+        let a = t.file.scene_panel_alpha;
+        let bg = a * luminance(rgb(hex(&t.file.panel))) + (1.0 - a);
+        let fg = luminance(rgb(t.dim_scene));
+        let ratio = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+        assert!(ratio >= 4.5, "text_dim over the column: {ratio:.2}:1");
     }
 }

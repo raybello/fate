@@ -16,10 +16,17 @@
     label_tracking: 1.6,
     panel: "#0A0F16",
     panel_alpha: 0.78,
+    // The garage and roster side columns over the 3D view (playtest QA
+    // finding 3). The UI blends in linear light, so over a white sky the
+    // backing at 0.90 has luminance 0.10, and the roster's labels and
+    // headings use text_dim_scene for 5.0:1 (text_dim there was 1.7:1 at
+    // the old 0.72).
+    scene_panel_alpha: 0.90,
     rule: "#3FE6FF",
     rule_alpha: 0.40,
     text: "#E8F1F5",
     text_dim: "#8FA3B0",
+    text_dim_scene: "#D2DEE5",
     resonance: "#3FE6FF",
     resonance_alt: "#9B6BFF",
     heat: "#FF7A2E",
