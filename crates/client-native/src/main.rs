@@ -48,6 +48,7 @@ use demo::{CameraMode, Demo};
 mod aim_capture;
 mod audio_out;
 mod camp_capture;
+mod cue_capture;
 mod dent_capture;
 mod excavator_capture;
 mod garage_capture;
@@ -257,6 +258,10 @@ struct Args {
     /// headless into this folder, then exit.
     #[arg(long, value_name = "DIR")]
     camera_aim_capture: Option<PathBuf>,
+    /// Capture FATE-158's objective cue stills, GIFs and cost headless into
+    /// this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    cue_capture: Option<PathBuf>,
     /// Capture the Hollow drones' orbit GIF and stills headless into this
     /// folder, then exit (FATE-50 part 2).
     #[arg(long, value_name = "DIR")]
@@ -1204,6 +1209,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.camera_aim_capture {
         return aim_capture::run_modes(dir);
+    }
+    if let Some(dir) = &args.cue_capture {
+        return cue_capture::run(dir);
     }
     if let Some(dir) = &args.hollow_capture {
         return hollow_capture::run(dir);

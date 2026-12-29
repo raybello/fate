@@ -281,6 +281,18 @@ pub fn render(root: &Path, presets: &[VfxPreset]) -> GeneratedFile {
         }
         out.push('\n');
     }
+    // Fate's own effects (FATE-158): the objective cues' ring and path,
+    // drawn as emissive geometry rather than ported particles.
+    out.push_str(
+        "## Objective cues\n\nFate's own effects, not ports: the ground ring round a place to park or go, and the \
+         path outline along a route to dig (FATE-158). Both are thin emissive boxes laid segment by segment on the \
+         terrain, instanced per glow level, in the theme's objective colour, turning to its confirm colour when \
+         the player is inside or a stretch is dug. Parameters come from `data/objective_cues.ron`; the design is in \
+         [Objective cues](../design/objective-cues.md), which has every cue.\n\n\
+         | Ground ring (Mission 1, the loading bay) | Path outline (Mission 2, the channel) |\n| --- | --- |\n\
+         | ![objective ring](../assets/img/fate-158/m1-park.gif) | ![objective path](../assets/img/fate-158/m2-dig-path.gif) |\n\n\
+         --8<-- \"reference/generated/objective-cues-look.md\"\n\n",
+    );
     // Every game effect in one place (FATE-51): which of the effects above
     // each game event starts, from `data/vfx_events.ron`.
     out.push_str(
