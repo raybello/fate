@@ -107,6 +107,9 @@ net_status=0
 target/release/fate-tools budget-check net.json perf-budgets.toml \
   net.encode30_us net.decode30_us net.full30_datagrams net.snapshot30_bytes net.input_frame_bytes \
   || net_status=$?
+# Remote vehicle interpolation and wobble, 29 vehicles a frame (FATE-58).
+cargo run --release -p fate-net --example interp_bench -- --out "$GITHUB_WORKSPACE/interp.json"
+target/release/fate-tools budget-check interp.json perf-budgets.toml net.interp29_ms || net_status=$?
 
 # World generation benchmark.
 example fate-world worldgen_bench --out "$GITHUB_WORKSPACE/gen.json"
