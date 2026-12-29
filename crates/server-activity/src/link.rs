@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use fate_core::InputFrame;
-use fate_game::replicate::{NetChanges, Replica};
+use fate_game::replicate::{NetChanges, NetId, Replica};
 
 use crate::lifecycle::Phase;
 use crate::session::{Joined, Refusal, Token};
@@ -65,6 +65,24 @@ pub struct Snapshot {
     pub changes: NetChanges,
     /// Every replicated object, in id order.
     pub replicas: Vec<Replica>,
+    /// Rounds that hit a vehicle since the last snapshot, for each
+    /// shooter's hit marker (FATE-57).
+    pub hits: Vec<NetHit>,
+    /// Vehicles wrecked since the last snapshot.
+    pub wrecked: Vec<NetId>,
+}
+
+/// A round that hit a vehicle part.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct NetHit {
+    /// The vehicle that fired.
+    pub shooter: NetId,
+    /// The vehicle hit.
+    pub target: NetId,
+    /// The part hit, in assembly order.
+    pub part: usize,
+    /// Damage dealt.
+    pub damage: f32,
 }
 
 /// Bytes moved since the start.

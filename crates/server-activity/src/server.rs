@@ -57,6 +57,10 @@ pub struct ActivityServer {
     lag: LagComp,
     aim_snaps: u64,
     wrecks: MessageCursor<VehicleWrecked>,
+    net_wrecks: MessageCursor<VehicleWrecked>,
+    hits: MessageCursor<fate_game::weapons::HitEvent>,
+    pending_hits: Vec<(Entity, Entity, usize, f32)>,
+    pending_wrecks: Vec<Entity>,
     events: Vec<LinkEvent>,
     recorder: Recorder,
     hashes: Vec<HashLine>,
@@ -107,6 +111,10 @@ impl ActivityServer {
             lag: LagComp::new(players),
             aim_snaps: 0,
             wrecks: MessageCursor::default(),
+            net_wrecks: MessageCursor::default(),
+            hits: MessageCursor::default(),
+            pending_hits: Vec::new(),
+            pending_wrecks: Vec::new(),
             events: Vec::new(),
             recorder,
             hashes: Vec::new(),
@@ -196,13 +204,48 @@ impl ActivityServer {
         if playing {
             self.rules.on_tick(t, world);
         }
+        // Hits and wrecks for the players' worlds (FATE-57).
+        if let Some(m) = world.get_resource::<Messages<fate_game::weapons::HitEvent>>() {
+            for h in self.hits.read(m) {
+                self.pending_hits
+                    .push((h.shooter, h.target_vehicle, h.part, h.damage));
+            }
+        }
+        if let Some(m) = world.get_resource::<Messages<VehicleWrecked>>() {
+            for w in self.net_wrecks.read(m) {
+                self.pending_wrecks.push(w.vehicle);
+            }
+        }
         if done.is_multiple_of(SNAPSHOT_EVERY) {
             let changes = NetIds::update(world);
+            let (hits, wrecked) = {
+                let ids = world.resource::<NetIds>();
+                let hits = self
+                    .pending_hits
+                    .drain(..)
+                    .filter_map(|(s, t, part, damage)| {
+                        Some(crate::link::NetHit {
+                            shooter: ids.id(s)?,
+                            target: ids.id(t)?,
+                            part,
+                            damage,
+                        })
+                    })
+                    .collect();
+                let wrecked = self
+                    .pending_wrecks
+                    .drain(..)
+                    .filter_map(|e| ids.id(e))
+                    .collect();
+                (hits, wrecked)
+            };
             link.send(&Arc::new(Snapshot {
                 tick: done,
                 phase: self.lifecycle.phase(),
                 changes,
                 replicas: replicas(world),
+                hits,
+                wrecked,
             }));
         }
         if done.is_multiple_of(HASH_EVERY) {
