@@ -97,6 +97,7 @@ fn every_scenario_frames_itself_as_the_client_did() {
     let newer = [
         "test.abilities.",
         "bench.abilities",
+        "server.",
         "test.caves",
         "test.tunnel.drive",
     ];

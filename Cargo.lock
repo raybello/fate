@@ -1950,10 +1950,15 @@ dependencies = [
 name = "fate-server-activity"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "clap",
  "fate-core",
  "fate-game",
  "fate-net",
+ "fate-replay",
  "fate-world",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

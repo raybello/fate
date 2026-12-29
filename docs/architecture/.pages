@@ -24,6 +24,7 @@ nav:
   - audio: audio.md
   - Clients: clients.md
   - Servers: servers.md
+  - Activity server: server-activity.md
   - Persistence: persistence.md
   - meta (persistence interface): meta.md
   - Loot rolls: loot.md
