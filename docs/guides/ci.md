@@ -44,6 +44,48 @@ The jobs run in parallel. A green run looks like this:
 | `wasm-threads` | ubuntu | Optional, not required (ADR 0003). Installs the pinned `nightly-2026-08-21` with `rust-src`, runs `scripts/web-build-bench.sh` (the four threads/SIMD spike variants, the threaded ones with `-Z build-std`), checks the threaded module carries the wasm-bindgen-rayon pool, and uploads `dist/web` as `fate-threads-spike` (7 days) |
 | `perf` | ubuntu, after `wasm` | Runs the benchmark scenario for 600 ticks, runs the terrain meshing benchmark natively and as wasm32-wasip1 under Node (FATE-27) and the terrain edit benchmark (collider work and dig spike, FATE-29), times `mkdocs build --strict`, takes the wasm from the `wasm` artefact, and runs `fate-tools perf-check` against `perf-budgets.toml`. Posts the table to the run summary and stores `perf-result` (90 days) |
 
+## Runners: GitHub-hosted and RBPC (FATE-145)
+
+Every job runs on GitHub's hosted runners except the ones named in the repository variable
+**`RBPC_JOBS`**. Those run on the owner's self-hosted runner, `rbpc-wsl-1`: Linux in WSL on their
+Windows PC, labels `self-hosted, linux, x64, rbpc`, 12 threads. They only go there when
+**`USE_RBPC`** is `"true"` and the run is of this repository's own code. There is one such runner,
+so it takes one job at a time across every PR. That is why only a few chosen jobs go there, not
+whole runs:
+
+| Variable | Value | Effect |
+| --- | --- | --- |
+| `USE_RBPC` | `"true"` | RBPC takes the jobs in `RBPC_JOBS`; anything else sends everything to GitHub (the kill switch) |
+| `RBPC_JOBS` | `"lint,wasm,soak"` to start (comma-separated, no spaces) | The jobs that may run there: `lint` and `wasm` in `ci.yml`, `soak` in `soak.yml` |
+
+A routed job's `runs-on`, `lint` here:
+
+```yaml
+runs-on: ${{ vars.USE_RBPC == 'true'
+  && contains(format(',{0},', vars.RBPC_JOBS), ',lint,')
+  && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
+  && fromJSON('["self-hosted","linux","x64","rbpc"]') || 'ubuntu-latest' }}
+```
+
+- **Fork pull requests always stay on GitHub's runners.** The repository is public, and anyone
+  can open a pull request from a fork. For a fork, `github.event.pull_request.head.repo.full_name`
+  is the fork (`someone/fate`), not `raybello/fate`, so the condition is false and the job runs on
+  `ubuntu-latest`. Code from outside never runs on the owner's machine. Pushes to main, the weekly
+  runs, manual runs, and pull requests from branches of this repository can use RBPC.
+- **The kill switch.** When the PC is off or busy, set `USE_RBPC` to `false` (Settings, Secrets and
+  variables, Actions, Variables). From the next run everything goes back to GitHub's runners. Runs
+  already queued for RBPC wait for it: cancel and re-run them. To move one job back, take its
+  name out of `RBPC_JOBS`.
+- **What stays on GitHub.** The test shards, the native builds, golden, visual, physics-bench,
+  perf and spacetime. The one runner would queue them across every PR, and `perf`'s budgets would
+  wobble with the PC's other work.
+- **The runner.** It has the system packages installed (build-essential, libudev, ALSA, Mesa's
+  Vulkan drivers, cmake, clang, lld, binaryen, Node, rustup), and its user may run `sudo apt-get`
+  without a password, so the jobs' apt steps work unchanged. `actions/checkout` cleans the
+  workspace between jobs (its default), and the jobs write only inside it and the runner's temp
+  directory.
+
 ## Visual check
 
 The sim tests and the goldens hash physics state, not pictures. When every aligned wheel drew a whole vehicle (FATE-37, the stacked pickups on the hosted playtest), all of them stayed green. The `visual` job looks at rendered frames:
