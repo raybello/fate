@@ -74,7 +74,7 @@ jobs:
           fi
       - name: Install wasm-bindgen CLI
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.wb.outputs.installed != 'true'
-        uses: taiki-e/install-action@v2
+        uses: ./.github/actions/install-tool
         with:
           tool: wasm-bindgen@${{ steps.wb.outputs.version }}
       - name: Build the playtest web client into site/play

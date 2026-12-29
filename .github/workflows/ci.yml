@@ -148,7 +148,7 @@ jobs:
       - name: System libraries (libudev for gilrs gamepads)
         if: runner.os == 'Linux' && runner.environment != 'self-hosted'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
-      - uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/install-tool
         with:
           tool: cargo-nextest
       - name: cargo nextest (shard ${{ matrix.shard }})
@@ -216,7 +216,7 @@ jobs:
           fi
       - name: Install wasm-bindgen CLI
         if: steps.wb.outputs.installed != 'true'
-        uses: taiki-e/install-action@v2
+        uses: ./.github/actions/install-tool
         with:
           tool: wasm-bindgen@${{ steps.wb.outputs.version }}
       - name: fate-core cross-platform tests in Node (wasm32)

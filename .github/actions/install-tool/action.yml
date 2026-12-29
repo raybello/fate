@@ -1,0 +1,47 @@
+name: Install a cargo tool
+description: >-
+  taiki-e/install-action, but on a self-hosted runner the tool goes into the
+  runner's own tool cache, never into ~/.cargo/bin (FATE-145, "Self-hosted
+  safety" in docs/guides/ci.md).
+inputs:
+  tool:
+    description: The taiki-e/install-action tool spec, e.g. cargo-nextest or wasm-bindgen@0.2.131.
+    required: true
+runs:
+  using: composite
+  steps:
+    # Hosted: exactly as before, into ~/.cargo/bin of a throwaway machine.
+    - if: runner.environment != 'self-hosted'
+      uses: taiki-e/install-action@v2
+      with:
+        tool: ${{ inputs.tool }}
+    # Self-hosted: ~/.cargo/bin is the machine's real toolchain (on macpro-1
+    # it is the owner's own), and install-action would overwrite a binary
+    # of the same name there. Run it with HOME set to a directory under the
+    # runner's tool cache (kept between jobs, separate per runner): it then
+    # installs into $HOME/.install-action/bin there (its fallback when
+    # cargo is not under $HOME/.cargo/bin), and a cargo-install fallback
+    # gets its own CARGO_HOME. RUSTUP_HOME stays the real one, read-only use.
+    - name: Private tool directory (self-hosted)
+      id: dir
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      run: |
+        d="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/fate-cargo-tools"
+        mkdir -p "$d/.install-action/bin"
+        echo "dir=$d" >> "$GITHUB_OUTPUT"
+        echo "rustup_home=${RUSTUP_HOME:-$HOME/.rustup}" >> "$GITHUB_OUTPUT"
+        echo "$d/.install-action/bin" >> "$GITHUB_PATH"
+        echo "Installing ${{ inputs.tool }} into $d/.install-action/bin (not ~/.cargo/bin)"
+    - if: runner.environment == 'self-hosted'
+      uses: taiki-e/install-action@v2
+      env:
+        HOME: ${{ steps.dir.outputs.dir }}
+        CARGO_HOME: ${{ steps.dir.outputs.dir }}/.cargo
+        RUSTUP_HOME: ${{ steps.dir.outputs.rustup_home }}
+      with:
+        tool: ${{ inputs.tool }}
+    - name: Installed tools (self-hosted)
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      run: ls -l "${{ steps.dir.outputs.dir }}/.install-action/bin"

@@ -187,10 +187,12 @@ runs-on: ${{ (github.event_name != 'pull_request'
       the one in `Cargo.lock`, and install it only otherwise;
     - `docs build` skips `actions/setup-python` and installs `docs/requirements.txt` into a
       virtual environment of the system `python3` under the job's temp directory;
-    - `cargo-nextest` for the test shards is installed by `taiki-e/install-action` (a prebuilt
-      binary for `aarch64-apple-darwin`).
+    - `cargo-nextest` for the test shards is installed by `.github/actions/install-tool` (a
+      prebuilt binary for `aarch64-apple-darwin`, under the runner's tool cache, not
+      `~/.cargo/bin`).
 - **Caches.** Self-hosted runners (both pools) keep their own `target/` between runs, so the
-  GitHub cache is skipped on them (`restore: false`), and they never save one. Hosted caches are
+  GitHub cache is never used on them: `setup-rust` skips `Swatinem/rust-cache` there itself (see
+  [Self-hosted safety](#self-hosted-safety)), and the callers also pass `restore: false`. Hosted caches are
   per OS anyway: `Swatinem/rust-cache` keys on `rustc -vV`, which names the host triple.
 - **A clean workspace.** Self-hosted runners keep files between jobs. `actions/checkout` cleans
   the workspace (its default), build outputs stay in the workspace's `target/`, and temporary
@@ -198,6 +200,36 @@ runs-on: ${{ (github.event_name != 'pull_request'
   directory, which each job empties. Two Mac runners on one machine have separate work
   directories, so separate `target/`s; a runner's `.env` file can set `CARGO_BUILD_JOBS` to share
   the cores with other work.
+
+### Self-hosted safety
+
+!!! danger "A self-hosted runner's `~/.cargo` and `~/.rustup` are the machine's real toolchain"
+    On RBPC they are the PC's toolchain; on `macpro-1`, which runs as the owner's own user,
+    they are the owner's own `rustup`, shared with their work. No CI step may delete or
+    overwrite anything in `~/.cargo/bin`, `~/.cargo/registry` or `~/.rustup` there.
+
+**The cause (2026-12-29, 06:09 UTC).** `Swatinem/rust-cache@v2` defaults to `cache-bin: true`.
+In its post step on a job that saves (a push to `main`), it runs `cleanBin`, which deletes every
+regular file that was in `~/.cargo/bin` when the job started (`rustup`, `cargo`, `wasm-bindgen`
+and the rest), and `cleanRegistry`, which wipes `~/.cargo/registry`. On a hosted runner that is
+a throwaway machine; on RBPC it broke both PC runners. Tiny turned the routing off
+(`USE_MAC=false`, `RBPC_JOBS=none`) until the fix below was on `main`.
+
+**The rule.**
+
+| Step | Hosted runner | Self-hosted runner |
+| --- | --- | --- |
+| `Swatinem/rust-cache` (in `setup-rust`) | as before | **never runs**, whatever the caller passes (`if: runner.environment != 'self-hosted'` inside the action) |
+| `taiki-e/install-action` | as before, through `.github/actions/install-tool` | through `.github/actions/install-tool`, with `HOME` set to `<tool cache>/fate-cargo-tools`: the tool lands in its `.install-action/bin`, put first on `PATH`; `~/.cargo/bin` is untouched |
+| `rustup toolchain install`, `rustup target add` | as before | allowed: they only add toolchains and targets, `--no-self-update` |
+| `actions/cache`, `actions/setup-python`, apt | as before | not run (hosted-only jobs or `runner.environment` guards) |
+
+- Never call `taiki-e/install-action` directly in a workflow, never `cargo install` into the
+  default root, and never add another cache action (or `actions-rs/*`) to a routable job without
+  a `runner.environment != 'self-hosted'` guard.
+- A self-hosted runner keeps its own `~/.cargo` and `target/` between jobs, so skipping the
+  cache costs nothing there.
+- Tiny re-enables the routing (`USE_MAC`, `RBPC_JOBS`) once this is on `main`.
 
 ## Cancelled runs on main
 
@@ -336,7 +368,7 @@ GitHub keeps at most 10 GB of caches per repository and evicts the oldest
 past that, so FATE-141 kept the total near 7 GB. Since FATE-145 each
 distinct build has one cache: the Linux release build of client, servers
 and tools happens once, in `linux-release`, under one key. Self-hosted RBPC
-runners skip the GitHub cache and keep their own `target/`. `setup-rust`
+runners never run `rust-cache` (see [Self-hosted safety](#self-hosted-safety)) and keep their own `target/`. `setup-rust`
 takes these inputs:
 
 | Input | Default | Used by |
