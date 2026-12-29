@@ -1,0 +1,63 @@
+name: Soak
+
+# The FATE-53 gate's economy soak: a bot plays an hour of store-mode game
+# time (Missions 1 and 2, then seeded loops of every claim, craft, repair,
+# wreck and restart, with the cheat-sim claims mixed in) against a persisted
+# solo store, and the dupe scan must be clean, every cheat claim refused and
+# the totals the audit's. A seeded 2-minute soak runs in the normal test run
+# (ci.yml); this runs the full one weekly and on demand:
+#
+#   gh workflow run soak.yml -R raybello/fate -f minutes=60 -f seed=53
+on:
+  schedule:
+    # Sundays 06:00 UTC, after the weekly clean CI run.
+    - cron: "0 6 * * 0"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: Game minutes to soak
+        default: "60"
+      seed:
+        description: The soak's seed
+        default: "53"
+
+concurrency:
+  group: soak-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  soak:
+    name: soak
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          shared-key: release
+          save: "false"
+      - name: System libraries (libudev for gilrs gamepads)
+        run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
+      - name: Economy soak (release)
+        env:
+          FATE_SOAK_MINUTES: ${{ inputs.minutes || '60' }}
+          FATE_SOAK_SEED: ${{ inputs.seed || '53' }}
+        run: |
+          # The summary is written even when the soak fails; the last line
+          # fails the step then.
+          set +o pipefail
+          cargo test --release -p fate-game --test soak -- --ignored --nocapture 2>&1 | tee soak.log
+          {
+            echo "## Economy soak: ${FATE_SOAK_MINUTES} game minutes, seed ${FATE_SOAK_SEED}"
+            echo '```'
+            sed -n '/^soak: /,/^}/p' soak.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -q "test soak_full ... ok" soak.log

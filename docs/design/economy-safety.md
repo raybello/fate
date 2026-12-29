@@ -19,7 +19,18 @@ memory store and SpacetimeDB enforce it the same way. The numbers are in
     - **Revert writes compensating rows** for a request's material deltas
       and destroys the items it created. A request that destroyed an item
       (a dismantle, a breakdown) cannot be reverted. Neither can one whose
-      materials have since been spent. Both are `Conflict`.
+      materials have since been spent, nor (FATE-53) one whose created
+      item has since been destroyed, fitted or moved: taking back the rest
+      would leave the player what the item became. All are `Conflict`, and
+      a refused revert writes nothing.
+    - **The 1-hour soak is game time, not wall time** (FATE-53). The bot
+      plays 60 minutes of 60 Hz ticks headless, as fast as they go (about
+      13 s in release), with the store's clock advanced 17 ms a tick so
+      the wall-clock check sees real time. The loops run the store-mode
+      client systems on a bare scene; Missions 1 and 2 run on their full
+      scenes. A solo client cannot sign a wreck as a server: the solo
+      store refuses server calls outright, so the forged wreck is refused
+      there, before its signature is checked.
     - **The admin tools are publisher-only calls** on the module
       (`register_server`'s rule), and `MetaAdmin` on the memory store.
 
@@ -108,3 +119,108 @@ On 1M audit rows the scan takes about 3 s (debug build), against a 60 s
 budget.
 
 The tools are in [the admin tools guide](../guides/admin-tools.md).
+
+## The soak (FATE-53)
+
+The Phase 2 gate asks for three things under economy safety: the cheat-sim
+claims are rejected, the dupe scan is clean after a 1-hour bot soak, and
+revert works. `crates/game/tests/soak.rs` is the soak. A bot plays
+store-mode sessions through the real bridge (`meta_bridge`,
+`inventory_store`) against a persisted solo `MemoryStore` (snapshot plus
+journal), with a seeded stream deciding what it does next.
+
+```mermaid
+flowchart LR
+  m["Missions 1 and 2<br/>(scripted, full soak)"] --> tour
+  tour["every act once,<br/>then every cheat once"] --> loop
+  loop{"seeded pick"} -->|"20"| mine["mine scrap steel"]
+  loop -->|"12"| scav["scavenge wrecks<br/>and gas stations"]
+  loop -->|"12"| kill["drone kills"]
+  loop -->|"12"| deb["debris claims<br/>(double pickups too)"]
+  loop -->|"4 / 3 / 2"| craft["craft, dismantle,<br/>repair"]
+  loop -->|"1"| wreck["wreck, own-part salvage,<br/>break down, loaner"]
+  loop -->|"6"| restart["restart: crash or clean quit,<br/>snapshot or journal"]
+  loop -->|"10"| cheat["a cheat claim"]
+  mine & scav & kill & deb & craft & wreck & restart & cheat --> loop
+  loop -->|"60 game min"| end_["dupe scan clean<br/>every cheat refused<br/>totals = audit"]
+```
+
+Every restart checks that the reopened store holds exactly what the old
+one did (materials, item ids, garage), that the world shows the store's
+materials, and that the dupe scan is clean. At the end, after a last
+restart, the soak checks:
+
+- the dupe scan is clean;
+- every cheat claim was refused: an error, or (a verbatim replay) the first
+  answer again, and in both cases no audit row written and no balance or
+  account change;
+- the totals are the audit's: each material stack is the sum of its rows,
+  and the live items are exactly those with one net creating row;
+- every act and every cheat kind ran at least once.
+
+### The cheat claims
+
+Each is sent straight to the store, as a modified client would, past the
+checks the real client makes.
+
+| Cheat | What it sends | Refused with |
+| --- | --- | --- |
+| `ForgedClass` | 500 g of iron ore claimed in the pickup, which cannot mine it | `Implausible` |
+| `ForgedPlacement` | a world object at a chunk outside the world's grid | `Implausible` |
+| `ForgedDebrisClass` | a vehicle part under a prop's placement | `Implausible` |
+| `ForgedWreck` | a wreck "signed" by an unregistered server | the solo store refuses server calls |
+| `Replayed` | a claim the client sent, sent again as it was | the first answer, nothing written |
+| `ReplayedTampered` | a claim's request id reused with doubled grams | `Conflict` |
+| `ReplayedDebris` | a claimed world object under a new request id | `Conflict` |
+| `OverRateGrams` | 4,000,000,000 g of scrap steel in one window | `Implausible` |
+| `OverRateKills` | 60,000 drone kills in one window | `Implausible` |
+| `Rewound` | a claim starting 10 s before the last one ended | `Implausible` |
+
+The over-rate claims fail the plausibility rule for a source on its own
+rate. A claim of $n$ kills over $T$ seconds is refused when
+
+$$
+n > \frac{T}{60} \cdot r \cdot 1.25
+$$
+
+**Worked example.** The enemy rate is $r = 60$ a minute. A window of
+$T = 45$ s allows $\frac{45}{60} \cdot 60 \cdot 1.25 = 56.25$, so 56 kills;
+60,000 kills would need $T = 48{,}000$ s, more than 13 hours of window.
+
+```mermaid
+xychart-beta
+  title "Kills a window allows (enemy rate 60/min, margin 1.25)"
+  x-axis "window (s)" [15, 30, 45, 60, 90, 120]
+  y-axis "kills" 0 --> 160
+  bar [18, 37, 56, 75, 112, 150]
+```
+
+### Result of the hour
+
+`FATE_SOAK_MINUTES=60 FATE_SOAK_SEED=53`, release, on an M-series Mac
+(2026-12-28). CI's weekly `soak` run writes the same report to its summary.
+
+| | |
+| --- | --- |
+| Game time | 216,887 ticks (60.2 min) in 13.2 s wall |
+| Sessions | 35 (Missions 1 and 2, then 30 restarts: 9 crashes from the journal, 6 crashes from a snapshot, 6 clean quits from the journal, 9 clean quits from a snapshot) |
+| Client claims | 180 solo reward claims, 185 debris claims |
+| Acts | 99 mining, 40 scavenging, 54 kill batches, 47 debris runs, 14 crafts, 12 dismantles, 9 repairs, 1 wreck and loaner |
+| Cheat claims | 35 sent, 35 refused |
+| Audit | 1,172 rows; 6 material stacks and 141 items, all matching the audit |
+| Dupe scan | clean, at every restart and at the end |
+
+### Revert over claims
+
+`crates/game/tests/revert_claims.rs` reverts claims the client sent through
+the bridge:
+
+| Case | Checks |
+| --- | --- |
+| `reverting_a_scavenge_claim_restores_the_balance` | a wreck scavenge's materials and items are taken back; a second revert answers the same rows and writes none; a reopened profile keeps the revert |
+| `reverting_a_debris_claim_restores_the_balance` | the same for a world object's debris; the placement stays claimed, so a revert cannot be farmed |
+| `a_revert_needing_a_destroyed_item_back_is_refused` | a kill claim's part, dismantled since: the revert is `Conflict` and writes nothing |
+
+An admin revert is not a client call, so the solo journal does not record
+it: the store folds it into a snapshot (`SoloStore::compact`). On a server,
+`fate-tools admin revert` writes it in the module's transaction.

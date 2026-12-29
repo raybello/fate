@@ -2533,6 +2533,20 @@ impl Engine {
                 return Err(MetaError::Conflict);
             }
         }
+        // Every item the request created must still be there, its owner's
+        // and loose, to be taken back: one dismantled (or traded, or fitted)
+        // since cannot be, and reverting the rest would keep what it became
+        // (FATE-53).
+        for r in &rows {
+            if r.kind == AuditKind::ItemCreated
+                && let Some(id) = r.item
+                && !db
+                    .item(id)
+                    .is_some_and(|it| it.owner == r.owner && it.equipped.is_none())
+            {
+                return Err(MetaError::Conflict);
+            }
+        }
         let mut tx = Self::tx(db, key, 0, None, "revert");
         for ((owner, m), d) in mats {
             add_mat(db, &mut tx, owner, m, -d);
