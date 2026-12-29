@@ -405,17 +405,10 @@ fn a_possessed_machine_is_the_reference_and_home_stays_near() {
             radius: 1.0,
         })
         .id();
-    app.world.insert_resource(fate_game::possess::Possession {
-        slot: 0,
-        home,
-        host: machine,
-        target: None,
-        hold_ticks: 0,
-        machine_until: None,
-        machine_ready_tick: 0,
-        needs_release: false,
-        transition: None,
-    });
+    let mut player = fate_game::possess::PlayerPossession::new(0, home);
+    player.host = machine;
+    app.world
+        .insert_resource(fate_game::possess::Possession::from(player));
     // A vehicle settles for the dwell (1 s) before it may move down.
     app.step_ticks(1);
     assert_eq!(tier(&app, home), 1, "not before the dwell");

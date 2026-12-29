@@ -5,6 +5,7 @@
 
 use bevy_ecs::prelude::World;
 use fate_core::hash::StateHasher;
+use fate_core::presentation::Headless;
 use fate_core::{App, CurrentInputs, InputFrame, Tick};
 use fate_sim::PhysicsWorld;
 
@@ -39,9 +40,20 @@ impl SimHost {
         Some(Self::from_scenario(scenarios::make(id)?, seed))
     }
 
-    /// Builds `scenario` with `seed`.
-    pub fn from_scenario(mut scenario: Box<dyn Scenario>, seed: u64) -> Self {
+    /// [`Self::new`] for a server: effects, sounds and audio cues are left out
+    /// ([`Headless`]). The state hashes are the same.
+    pub fn headless(id: &str, seed: u64) -> Option<Self> {
         let mut app = App::new();
+        app.world.insert_resource(Headless);
+        Some(Self::build(app, scenarios::make(id)?, seed))
+    }
+
+    /// Builds `scenario` with `seed`.
+    pub fn from_scenario(scenario: Box<dyn Scenario>, seed: u64) -> Self {
+        Self::build(App::new(), scenario, seed)
+    }
+
+    fn build(mut app: App, mut scenario: Box<dyn Scenario>, seed: u64) -> Self {
         scenario.build(&mut app, seed);
         Self { app, scenario }
     }

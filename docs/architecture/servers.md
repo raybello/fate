@@ -25,3 +25,22 @@ flowchart LR
   app --> hash["tick_hash"]
   cli["client input recorder"] --> hash
 ```
+
+## No presentation on a server
+
+The simulation writes three kinds of message only for a client to show:
+`VfxEvent`, `AudioEvent` and `AudioCue`. All go through
+`fate_core::presentation`. `SimHost::headless` inserts the `Headless` resource
+before it builds the scene, and then none of them is registered or stored.
+
+```mermaid
+flowchart LR
+  sys["damage, weapons, possession,<br/>abilities, missions, terrain"] --> p["Present::write<br/>presentation::send"]
+  p -->|client| m["Messages, drained<br/>by effects and the mixer"]
+  p -->|"Headless"| x["dropped"]
+```
+
+Nothing in the fixed step reads them, so the state hash is the same either way.
+`crates/game/tests/presentation.rs` compares it on every tick of five scenes.
+Cutscene state is not one of these: a cutscene holds the player's vehicle, so it
+is part of the simulation.
