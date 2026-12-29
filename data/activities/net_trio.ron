@@ -1,0 +1,23 @@
+// Three players on open asphalt (FATE-57): two desktop clients and a browser
+// in one match, for the client hookup's evidence and dev play. The match
+// starts once all three are in. Every number is tunable.
+(
+    version: 1,
+    id: "activity.net_trio",
+    name: "Net trio",
+    scenario: "test.net.trio",
+    min_players: 3,
+    join_wait_s: 120.0,
+    countdown_s: 2.0,
+    duration_s: None,
+    results_s: 5.0,
+    reconnect_s: 30.0,
+    score: (
+        wreck: 1.0,
+        to_win: None,
+    ),
+    aim_snap: (
+        deg_per_s: 720.0,
+        window_ticks: 12,
+    ),
+)

@@ -72,7 +72,10 @@ fn two_clients_drive_and_shoot_and_agree_with_the_server() {
                 }
                 server.tick(&mut link);
                 t += 1;
-                truth.lock().unwrap().push((server.next_tick(), chassis_of(server.host())));
+                truth
+                    .lock()
+                    .unwrap()
+                    .push((server.next_tick(), chassis_of(server.host())));
             }
             server.input_stats()
         })
@@ -87,7 +90,11 @@ fn two_clients_drive_and_shoot_and_agree_with_the_server() {
                 join: NetPlay::join(format!("player-{i}").as_bytes()),
             })
             .expect("connect");
-            (c, NetPlay::new(2, HOLD), SimHost::new(SCENE, 1).expect("scene"))
+            (
+                c,
+                NetPlay::new(2, HOLD),
+                SimHost::new(SCENE, 1).expect("scene"),
+            )
         })
         .collect();
     let start = Instant::now();
@@ -135,7 +142,10 @@ fn two_clients_drive_and_shoot_and_agree_with_the_server() {
         if played_from.is_some_and(|p| server_tick >= p + PLAY_TICKS) {
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(40), "the match did not finish");
+        assert!(
+            start.elapsed() < Duration::from_secs(40),
+            "the match did not finish"
+        );
         std::thread::sleep(Duration::from_millis(4));
     }
     stop.store(true, Ordering::Relaxed);

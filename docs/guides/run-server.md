@@ -59,6 +59,7 @@ The page is updated once a second. It has no login, so keep it on a private addr
 With `--listen` the server hosts real clients (FATE-57): WebTransport on the address, the
 WebSocket fallback on the next port. `activity.net_duel` is the smallest real match: two
 players on the lag-compensation test ground, a 1 s countdown once both are in.
+`activity.net_trio` (three pickups, `test.net.trio`) fits two desktop clients and a browser.
 
 ```sh
 tools/dev/certs.sh   # a dev certificate, valid 14 days (see the dev certificates guide)

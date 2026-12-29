@@ -899,8 +899,10 @@ link {:?} | {} KB in | loss {:.1} %",
             s.loss * 100.0
         );
         if let Some(c) = &self.closed {
-            t.push_str(&format!("
-closed: {c}"));
+            t.push_str(&format!(
+                "
+closed: {c}"
+            ));
         }
         t
     }
@@ -1078,7 +1080,12 @@ impl Demo {
     /// A networked match (FATE-57 part 3): scenario `id` with `seed`, as the
     /// server built it, stepped by `net`'s prediction from the player's live
     /// input.
-    pub fn networked(r: &mut Renderer, id: &str, seed: u64, net: NetSession) -> Result<Self, String> {
+    pub fn networked(
+        r: &mut Renderer,
+        id: &str,
+        seed: u64,
+        net: NetSession,
+    ) -> Result<Self, String> {
         Self::build(r, id, seed, true, Some(net))
     }
 
@@ -1633,7 +1640,9 @@ impl Demo {
         let now_us = ((clock_ms() - net.start_ms) * 1000.0).max(0.0) as u64;
         for i in net.link.poll() {
             match i {
-                fate_transport::Incoming::Datagram(d) => net.play.on_datagram(&mut self.app, &d, now_us),
+                fate_transport::Incoming::Datagram(d) => {
+                    net.play.on_datagram(&mut self.app, &d, now_us)
+                }
                 fate_transport::Incoming::Event(e) => net.play.on_event(&mut self.app, &e),
                 fate_transport::Incoming::Closed(why) => net.closed = Some(why),
             }

@@ -12,6 +12,10 @@ pub const ACTIVITIES: &[(&str, &str)] = &[
         include_str!("../../../data/activities/net_duel.ron"),
     ),
     (
+        "data/activities/net_trio.ron",
+        include_str!("../../../data/activities/net_trio.ron"),
+    ),
+    (
         "data/activities/yard_skirmish.ron",
         include_str!("../../../data/activities/yard_skirmish.ron"),
     ),
