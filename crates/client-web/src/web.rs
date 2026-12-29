@@ -151,6 +151,17 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     // a saved checkpoint resumes before play (FATE-37). `data-save` says
     // whether a save was found.
     let save_slot = demo.inventory_grams().is_some().then(|| demo.save_slot());
+    // `?account=workbench` (FATE-136, the workbench capture): the scripted
+    // account in a store in memory, so no IndexedDB. The row of its pattern
+    // offer goes on the canvas for the script.
+    let save_slot = match opts.account.as_deref() {
+        Some("workbench") => {
+            let row = demo.seed_workbench_account().map_err(err)?;
+            let _ = canvas.set_attribute("data-workbench-offer", &row.to_string());
+            None
+        }
+        _ => save_slot,
+    };
 
     let storage = window.local_storage().ok().flatten();
     let saved = storage

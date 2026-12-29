@@ -1,15 +1,16 @@
 //! `--workbench-capture <dir>` (FATE-136): the workbench screen headless,
 //! a full craft through the solo store. Writes:
 //!
-//! - `<dir>/workbench-craft.gif`: the screen opening on the Craft tab, the Uncommon armour sheet's pattern
-//!   offer chosen, its perk changed, the craft confirmed and made, then the
+//! - `<dir>/workbench-craft.gif`: the screen opening on the Craft tab, the
+//!   Uncommon armour sheet's pattern offer chosen, its perk changed, the craft confirmed and made, then the
 //!   Parts tab and a tune of the new sheet; 800 × 450 at 8 fps, rendered at
 //!   1600 × 900 and halved;
 //! - `workbench-offer.png`, `workbench-confirm.png`, `workbench-made.png`
 //!   and `workbench-tuned.png`: stills of those moments.
 //!
 //! The scene is `test.craft.fit` (the pickup at the camp workbench) with a
-//! solo store in memory. The account's state comes the way a player's
+//! solo store in memory. The account ([`Demo::seed_workbench_account`],
+//! shared with the web's `?account=workbench`) comes the way a player's
 //! does: a pre-store save with three Uncommon armour sheets and materials
 //! is imported once; the three are dismantled through the store, which
 //! unlocks the pattern with their perks; and the Water Works is contributed
@@ -18,113 +19,15 @@
 
 use std::path::Path;
 
-use anyhow::{Context, Result, anyhow};
-use fate_game::garage::store::{Keys, StoreGarage};
-use fate_game::items::{Inventory, ItemInstance, PerkRoll, Rarity};
-use fate_game::save::{MemoryStore, SaveFile, SaveStore};
-use fate_meta::wire::Call;
+use anyhow::{Context, Result};
 use fate_render::{RenderConfig, Renderer};
 
 use crate::demo::Demo;
 use crate::demo::game_ui::GameUi;
-use crate::demo::solo_meta::SlotStorage;
 
 const W: u32 = 1600;
 const H: u32 = 900;
 const FPS: u32 = 8;
-
-const PERKS: [&str; 3] = [
-    "perk.panel.hardened",
-    "perk.panel.light_alloy",
-    "perk.panel.composite",
-];
-
-/// The account's state: the import, three dismantles, the Water Works.
-fn set_up(d: &mut Demo) -> Result<()> {
-    let mut inv = d.app.world.resource::<Inventory>().clone();
-    for p in PERKS {
-        inv.add_item(ItemInstance {
-            instance_id: 0,
-            archetype: "panel.armour_sheet".into(),
-            rarity: Rarity::Uncommon,
-            perks: vec![PerkRoll {
-                column: 0,
-                perk_id: p.into(),
-            }],
-            health: 1.0,
-            flags: 0,
-        });
-    }
-    for (m, g) in [
-        ("mat.scrap_steel", 260_000),
-        ("mat.copper_wire", 46_000),
-        ("mat.polymer", 25_000),
-        ("mat.aluminium", 10_000),
-    ] {
-        *inv.materials.entry(m.into()).or_default() += g;
-    }
-    let mut save = SaveFile::new(inv);
-    save.meta_imported = false;
-    let mut saves = MemoryStore::default();
-    saves
-        .store(&d.save_slot(), &save)
-        .map_err(|e| anyhow!("{e}"))?;
-    d.attach_save(Box::new(saves)).map_err(anyhow::Error::msg)?;
-    d.attach_meta(
-        Box::new(SlotStorage::new(
-            Box::new(MemoryStore::default()),
-            "profile-0",
-        )),
-        "profile-0",
-    )
-    .map_err(anyhow::Error::msg)?;
-    d.with_meta(|w, m| -> Result<()> {
-        let sheets: Vec<u64> = w
-            .resource::<Inventory>()
-            .items
-            .iter()
-            .filter(|i| i.archetype == "panel.armour_sheet" && i.rarity == Rarity::Uncommon)
-            .map(|i| i.instance_id)
-            .collect();
-        anyhow::ensure!(sheets.len() >= 3, "imported {} sheets", sheets.len());
-        let local = fate_game::inventory_store::local(w);
-        w.resource_scope(
-            |w, mut g: bevy_ecs::world::Mut<fate_game::garage::Garage>| {
-                let mut inv = w.resource_mut::<Inventory>();
-                let mut sg = StoreGarage {
-                    garage: &mut g,
-                    inventory: &mut inv,
-                    cx: fate_game::garage::roster::Context {
-                        rules: fate_game::garage::GarageRules::builtin(),
-                        lib: fate_game::garage::library(),
-                        tier: 0,
-                    },
-                    store: m,
-                    keys: Keys::solo(),
-                    local,
-                };
-                for id in &sheets[..3] {
-                    sg.dismantle(*id).map_err(|e| anyhow!("dismantle: {e}"))?;
-                }
-                Ok::<(), anyhow::Error>(())
-            },
-        )?;
-        let (_, catalog, _) = fate_game::meta_bridge::solo_parts();
-        let project = fate_meta::ProjectId::of("project.water_works");
-        let mats: Vec<(fate_meta::MaterialId, u32)> = catalog.projects[&project]
-            .needs
-            .iter()
-            .map(|(m, g)| (*m, *g as u32))
-            .collect();
-        let req = m.next_req();
-        m.call(Call::Contribute { req, project, mats })
-            .map_err(|e| anyhow!("contribute: {e}"))?;
-        fate_game::inventory_store::refresh_world(w, m).map_err(|e| anyhow!("{e}"))?;
-        Ok(())
-    })
-    .ok_or_else(|| anyhow!("no solo store"))??;
-    Ok(())
-}
 
 pub fn run(out: &Path) -> Result<()> {
     std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
@@ -134,18 +37,9 @@ pub fn run(out: &Path) -> Result<()> {
     let mut d = Demo::new(&mut r, "test.craft.fit", 1).map_err(anyhow::Error::msg)?;
     d.show_overlay = false;
     // The scene's own script (craft, fit, drive, repair) runs first,
-    // before the store is attached.
-    d.app.step_ticks(900);
-    set_up(&mut d)?;
-    // Which row is the armour sheet's Uncommon offer.
-    let row = {
-        let mut st = crate::demo::workbench_view::WorkbenchState::default();
-        let v = d.workbench_view(&mut st);
-        v.crafts
-            .iter()
-            .position(|c| c.pattern && c.name.contains("Armour") && c.rarity == "Uncommon")
-            .ok_or_else(|| anyhow!("no Uncommon armour sheet offer: {:?}", v.crafts))?
-    };
+    // before the store is attached; the row is the armour sheet's Uncommon
+    // offer.
+    let row = d.seed_workbench_account().map_err(anyhow::Error::msg)?;
     let mut ui = GameUi::new(&mut r, None, Box::new(|_| {}), false);
     ui.show_hud = true;
 
