@@ -1,10 +1,9 @@
 # Activity server
 
-!!! abstract "Status: playable by bots, no network yet (FATE-56)"
-    The server runs a whole match, from lobby to close, for 30 bot players in its own process. It
-    keeps a dropped player's slot, scores wrecks, serves `/metrics` and writes a replay. The wire
-    protocol (FATE-54), the transport (FATE-55), signed join tokens (FATE-60) and hits judged from
-    the history (FATE-59) are still to come. To run it, see
+!!! abstract "Status: playable over the network"
+    The server runs a whole match, from lobby to close, for bots in its own process or for real clients
+    who join with [signed tokens](matchmaking.md#join-tokens). It keeps a dropped player's slot,
+    scores wrecks, judges hits from the history, serves `/metrics` and writes a replay. To run it, see
     [Run an activity server](../guides/run-server.md).
 
 `fate-server-activity` hosts one activity instance. The server alone decides what happens; players
@@ -40,6 +39,8 @@ flowchart TB
 | `input_queue` | One player's inputs by tick: repeats the last when one is missing, drops late ones, refuses those over 128 ticks ahead, clamps the axes |
 | `link` | The `Link` trait: what the transport has to provide |
 | `loopback` | Bots in the same process, with seeded packet loss |
+| `netlink` | Real clients: the [protocol](net-protocol.md) over the [transport](transport.md). Checks joins, sends each player their own snapshots, and closes every connection when the match does |
+| `door` | Checks [join tokens](matchmaking.md#join-tokens) |
 | `clock` | 60 Hz pacing, and the tick-time histogram |
 
 The simulation has its own thread. `Link` calls must not block it.
@@ -158,8 +159,8 @@ These are single runs, so they do not show what the new work costs.
       no leave events, so removing it would make the replay differ from the match.
     - **An empty or waiting server still steps the physics.** The target of 1% CPU for an empty
       instance (07b §12) is not met yet.
-    - **There is no registration, match report or replay upload.** They need the meta server
-      (FATE-60).
+    - **The orchestrator registers the server**, which itself never talks to the meta store. There is no
+      match report or replay upload yet (FATE-61).
     - **LOD tiers are decided every tick**, not every 30 ticks. The game already did so, and the
       1-second dwell and 10 m hysteresis stop them flickering.
     - **Part bodies are disabled and kept**, not taken from a pool, below tier 1. See

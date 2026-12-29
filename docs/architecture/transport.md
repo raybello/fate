@@ -42,6 +42,9 @@ flowchart LR
 - The WebSocket listener speaks plain `ws://`. In production TLS ends at the
   proxy in front of the server (FATE-65). Browsers accept `ws://localhost`
   from a secure page.
+- A server that drops a client first waits, for at most 0.5 s, until the client
+  has every event sent before it. Otherwise the `Kick` that says why could be
+  lost with the connection.
 - QUIC starts at 1,280 bytes of UDP payload, not quinn's 1,200, so a full
   1,200-byte fate-net datagram (plus about 35 bytes of QUIC and WebTransport
   framing) goes from the first packet. Path MTU discovery raises it from

@@ -208,6 +208,7 @@ impl ActivityServer {
             link.send(&Arc::new(Snapshot {
                 tick: done,
                 phase: self.lifecycle.phase(),
+                playing: self.lifecycle.playing(),
                 changes,
                 replicas: replicas(world),
             }));
@@ -233,6 +234,10 @@ impl ActivityServer {
                     let open = self.phase().open();
                     match self.sessions.join(conn, pass, t, open) {
                         Ok((joined, replaced)) => {
+                            // Not when they come back: that could go on.
+                            if !joined.rejoined {
+                                self.lifecycle.joined(t);
+                            }
                             self.queues[joined.slot].clear();
                             self.aims.reset(joined.slot);
                             self.lag.reset(joined.slot);

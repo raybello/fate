@@ -4,8 +4,10 @@ FATE-60 (07b §7). A player queues with one vehicle; the orchestrator picks the 
 starts an [activity server](server-activity.md) for them and hands each a signed join token.
 
 !!! abstract "Status"
-    The queue, the orchestrator and the token check work. No player can use a token yet: the activity
-    server is not on the transport (FATE-55) yet, and the client has no queue screen.
+    A queued player gets a server, joins it with the token over WebTransport, plays, and has the
+    vehicle back when the match closes. A test does all of it with two headless clients. The client
+    has no queue screen yet, so players join by address (see
+    [Play a networked match](../guides/run-server.md#play-a-networked-match)).
 
 ```mermaid
 sequenceDiagram
@@ -19,12 +21,15 @@ sequenceDiagram
   end
   O->>M: claim_match(activity, slots, teams)
   M-->>O: match id, players, teams
-  O->>S: start --match-id --players --orchestrator-key
-  S-->>O: answers on its port
+  O->>S: start --listen --match-id --players --orchestrator-key
+  S-->>O: answers on its WebSocket port
   O->>M: register_instance(address, one token per player)
   M-->>C: my_ticket: address and token
-  C->>S: connect with the token (not wired yet)
+  C->>S: Join with the token, over WebTransport
   S->>S: check the signature, match and expiry
+  S-->>C: JoinAccepted, or Kick and why
+  Note over S: once everyone is in, the countdown
+  S-->>C: MatchPhase: the first tick of play
   S-->>O: exits when the match is over
   O->>M: close_match: vehicles are free again
 ```
@@ -41,6 +46,16 @@ who have waited longest go first, up to the number of slots.
 
 The server knows how many are coming (`--players`). It starts its countdown as soon as they are all
 there, and that many are enough even below `min_players`.
+
+A client needs a moment before the start: it learns its slot from `JoinAccepted`, then catches up with
+the server's tick while every vehicle still holds. So with known players, a match starts no sooner than
+30 ticks (0.5 s) after the last new player joined at tick $t$, even when the activity's countdown $c$
+is shorter or almost over:
+
+$$t_\text{start} = \max(t_\text{countdown} + c,\ t + 30)$$
+
+For example, a player who joins 1 tick before the end of a countdown moves the start back by 29 ticks.
+Coming back to a slot does not move it, so nobody can hold a match up.
 
 | `data/matchmaking.ron` | Value | Meaning |
 | --- | --- | --- |
@@ -103,6 +118,11 @@ line and checks tokens without asking the store (`fate_server_activity::door`).
 | The same token after their slot was given up | Refused: expired |
 | A token that expired before they ever joined | Refused: expired |
 | A token for another match, a changed one, or another key's | Refused before the match sees it |
+| A second token on the same connection | Ignored |
+
+Every refusal of a token reaches the client as `Kick(BadToken)`; the server's log says which it was. A
+full match is `Kick(Full)`. A connection waits up to 0.5 s for the client to have the reason before it
+closes.
 
 ## Running one
 
@@ -113,7 +133,13 @@ fate-tools admin register-server --server-id 3 --role orchestrator --key orchest
 fate-tools orchestrator --server-id 3 --key orchestrator.key --host 203.0.113.7 --url $URL --db $DB
 ```
 
-`--host` is the address players reach this machine at. The orchestrator runs
+`--host` is the address players reach this machine at. Give the servers its TLS certificate with
+`--cert cert.pem --cert-key key.pem`. Without one, each server makes its own, which no client trusts. For
+development, `tools/dev/certs.sh` makes a pair and prints the hash that clients pin.
+
+Each server listens for WebTransport on a free UDP port $p$ and for the WebSocket fallback on TCP port
+$p + 1$. The ticket holds `host:p`. Open both ranges in the firewall. Its metrics are on
+`127.0.0.1:p` over TCP, which only this machine can reach. The orchestrator runs
 `fate-server-activity` from its own folder, or the one given with `--server-bin`. It keeps one core
 free, so a machine with 8 cores runs up to 7 servers. Never commit a key.
 

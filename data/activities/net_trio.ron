@@ -7,11 +7,13 @@
     name: "Net trio",
     scenario: "test.net.trio",
     min_players: 3,
+    teams: 0,
     join_wait_s: 120.0,
     countdown_s: 2.0,
     duration_s: None,
     results_s: 5.0,
-    reconnect_s: 30.0,
+    // Short: a client cannot rejoin a match under way yet.
+    reconnect_s: 5.0,
     score: (
         wreck: 1.0,
         to_win: None,

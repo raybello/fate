@@ -1,5 +1,5 @@
-//! The activity server binary. For now its players are bots in its own
-//! process (FATE-56); the network arrives with FATE-54 and FATE-55.
+//! The activity server binary. Its players are bots in its own process
+//! (FATE-56), or real clients with `--listen` (FATE-57).
 //!
 //! ```text
 //! fate-server-activity --activity server.yard30 --ticks 3600             # paced at 60 Hz
@@ -61,7 +61,8 @@ struct Cli {
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
     /// Host real players (FATE-57): WebTransport on this address, the
-    /// WebSocket fallback on the next port. No bots.
+    /// WebSocket fallback on the next port. No bots. Only players with a join
+    /// token for --match-id get in; without that flag, anyone does.
     #[arg(long, value_name = "ADDR")]
     listen: Option<std::net::SocketAddr>,
     /// TLS certificate for --listen (PEM; tools/dev/certs.sh makes a dev
@@ -144,13 +145,12 @@ fn run(cli: &Cli) -> Result<()> {
     if let Some(n) = cli.players {
         server.expect_players(n);
     }
-    if let (Some(id), Some(key)) = (cli.match_id, &cli.orchestrator_key) {
-        // The transport takes the door once the server is on it (FATE-55);
-        // until then this only refuses a bad key before the match is
-        // announced.
-        Door::new(id, key, def.teams > 0).context("--orchestrator-key")?;
-        tracing::info!(match_id = id, "waiting for players with join tokens");
-    }
+    let door = match (cli.match_id, &cli.orchestrator_key) {
+        (Some(id), Some(key)) => {
+            Some(Door::new(id, key, def.teams > 0).context("--orchestrator-key")?)
+        }
+        _ => None,
+    };
     if let Some(addr) = cli.metrics {
         let shared = metrics::Shared::default();
         let at = metrics::serve(addr, shared.clone())
@@ -159,7 +159,8 @@ fn run(cli: &Cli) -> Result<()> {
         server.publish_to(shared);
     }
     if let Some(addr) = cli.listen {
-        return listen(cli, &mut server, addr, ticks);
+        listen(cli, &mut server, addr, door, ticks)?;
+        return record(cli, server);
     }
     let players = server.players();
     let bots = match (cli.bots, cli.match_id) {
@@ -219,6 +220,11 @@ fn run(cli: &Cli) -> Result<()> {
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
+    record(cli, server)
+}
+
+/// Writes the match to `--record`, if given.
+fn record(cli: &Cli, server: ActivityServer) -> Result<()> {
     if let Some(path) = &cli.record {
         let (replay, hashes) = server.finish();
         std::fs::write(path, replay.to_bytes()?)
@@ -236,6 +242,7 @@ fn listen(
     cli: &Cli,
     server: &mut ActivityServer,
     addr: std::net::SocketAddr,
+    door: Option<Door>,
     ticks: u32,
 ) -> Result<()> {
     use fate_server_activity::netlink::NetLink;
@@ -243,10 +250,21 @@ fn listen(
         (Some(c), Some(k)) => Some(fate_transport::native::load_identity(c, k)?),
         _ => None,
     };
-    let ws = std::net::SocketAddr::new(addr.ip(), addr.port() + 1);
+    // Any free port for both when the port is 0.
+    let ws_port = match addr.port() {
+        0 => 0,
+        p => p
+            .checked_add(1)
+            .context("--listen needs a port below 65535")?,
+    };
+    let ws = std::net::SocketAddr::new(addr.ip(), ws_port);
     let mut link = NetLink::listen(addr, Some(ws), identity).context("listening")?;
     link.activity = cli.activity.clone();
     link.seed = cli.seed;
+    match door {
+        Some(d) => link.set_door(d),
+        None => tracing::warn!("no --match-id: anyone who reaches this address can play"),
+    }
     let t = link.transport();
     eprintln!(
         "listening: WebTransport https://{}/play, WebSocket ws://{}/play-ws, certificate SHA-256 {}",
@@ -260,5 +278,6 @@ fn listen(
         server.phase(),
         dropped
     );
+    link.close("match over");
     Ok(())
 }

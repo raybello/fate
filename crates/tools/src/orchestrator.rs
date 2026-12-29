@@ -6,7 +6,7 @@
 //! state the meta store needs: one that starts again closes what it left
 //! open ([`Orchestrator::recover`]).
 
-use std::net::{SocketAddr, TcpStream, UdpSocket};
+use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -333,6 +333,27 @@ pub struct ThisMachine {
     pub binary: PathBuf,
     /// The host name or address clients reach this machine at.
     pub host: String,
+    /// The servers' TLS certificate and its key, PEM. Each server makes its
+    /// own self-signed one when not given, which no client trusts.
+    pub tls: Option<(PathBuf, PathBuf)>,
+}
+
+/// A port that is free now for QUIC, with the next one free for the WebSocket
+/// fallback. The server's own bind decides.
+fn free_port() -> std::io::Result<u16> {
+    let mut last = std::io::Error::other("no free pair of ports");
+    for _ in 0..50 {
+        let udp = UdpSocket::bind("0.0.0.0:0")?;
+        let port = udp.local_addr()?.port();
+        let Some(next) = port.checked_add(1) else {
+            continue;
+        };
+        match TcpListener::bind(("0.0.0.0", next)) {
+            Ok(_) => return Ok(port),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 impl Machine for ThisMachine {
@@ -346,15 +367,20 @@ impl Machine for ThisMachine {
     }
 
     fn start(&mut self, launch: &Launch) -> std::io::Result<Process> {
-        // A port that is free for QUIC now. The server's own bind decides.
-        let port = UdpSocket::bind("0.0.0.0:0")?.local_addr()?.port();
+        let port = free_port()?;
         let key: String = launch.key.iter().map(|b| format!("{b:02x}")).collect();
         let metrics = SocketAddr::from(([127, 0, 0, 1], port));
-        let child = Command::new(&self.binary)
+        let mut cmd = Command::new(&self.binary);
+        if let Some((cert, key)) = &self.tls {
+            cmd.arg("--cert").arg(cert).arg("--key").arg(key);
+        }
+        let child = cmd
             .args(["--activity", &launch.activity])
             .args(["--match-id", &launch.match_id.to_string()])
             .args(["--players", &launch.players.to_string()])
             .args(["--orchestrator-key", &key])
+            .args(["--listen", &format!("0.0.0.0:{port}")])
+            // The same number over TCP, which QUIC leaves free.
             .args(["--metrics", &metrics.to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -362,7 +388,7 @@ impl Machine for ThisMachine {
         Ok(Process {
             child,
             addr: format!("{}:{port}", self.host),
-            metrics,
+            fallback: SocketAddr::from(([127, 0, 0, 1], port + 1)),
         })
     }
 }
@@ -371,7 +397,8 @@ impl Machine for ThisMachine {
 pub struct Process {
     child: Child,
     addr: String,
-    metrics: SocketAddr,
+    /// The WebSocket listener, which starts last.
+    fallback: SocketAddr,
 }
 
 impl Server for Process {
@@ -379,7 +406,7 @@ impl Server for Process {
         self.addr.clone()
     }
     fn is_up(&mut self) -> bool {
-        TcpStream::connect_timeout(&self.metrics, Duration::from_millis(200)).is_ok()
+        TcpStream::connect_timeout(&self.fallback, Duration::from_millis(200)).is_ok()
     }
     fn has_exited(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))

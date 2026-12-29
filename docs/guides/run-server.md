@@ -99,6 +99,11 @@ snapshot 46 B · 301 received
 link WebTransport · 162 KB in · loss 0.0 %
 ```
 
+These clients join with any text as their token, because the server has no `--match-id`. It warns about
+that when it starts: anyone who reaches the address can play. A server the
+[orchestrator](../architecture/matchmaking.md) starts lets in only players with a signed token for its
+match.
+
 Joining works in the lobby and the countdown, not in a match under way: the client catches up
 by stepping its scene on hold inputs to the server's tick, which needs the match not to have
 moved yet. Hits on your own vehicle are not replicated into your world yet, so damage the

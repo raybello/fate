@@ -44,6 +44,9 @@ pub const PLAY_WS_PATH: &str = "/play-ws";
 /// How long a client gives WebTransport before it tries the fallback.
 pub const WT_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// How long a close waits for the peer to have the last events.
+const CLOSE_WAIT: Duration = Duration::from_millis(500);
+
 /// A connection's id on the server.
 pub type ConnId = u64;
 
@@ -378,6 +381,9 @@ async fn run_wt(
                     }
                 }
                 Some(Out::Close(r)) => {
+                    // Closing drops what is still on its way, such as the
+                    // event that says why.
+                    let _ = tokio::time::timeout(CLOSE_WAIT, send.finish()).await;
                     conn.close(0u32.into(), r.as_bytes());
                     return r;
                 }
