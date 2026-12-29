@@ -111,9 +111,9 @@
         // is rebuilt while the target moves.
         reach_m: 96.0,
         rebuild_s: 0.25,
-        // Skitters walk the navmesh (data/nav.ron, FATE-126) instead of the
-        // grid. Off until the owner approves the goldens it moves.
-        navmesh: false,
+        // Skitters walk the navmesh (data/nav.ron, FATE-126); false puts them
+        // back on the grid. Turned on by the owner on 2026-12-29.
+        navmesh: true,
     ),
     // Wasps steer by velocity obstacles: this many headings, this horizon.
     // Skitters crowding inside the gap push apart at up to `push_mps`.

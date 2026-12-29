@@ -8,7 +8,7 @@ Enemy swarms walk on a **navmesh**: convex polygons laid over the ground, built 
 | Path queries | `nav::NavMesh`, `nav::NavQuery` | [Below](#path-queries) |
 | Dynamic tiles | `nav::NavTiles` | [Below](#dynamic-tiles) |
 | Crowd | `nav::Crowd` | [Below](#crowd) |
-| The Hollow on the navmesh | `fate_game::ai::swarm` | [Below](#the-hollow-on-the-navmesh), behind a flag that is off. Until it is on they use the [flow-field grid](ai.md#nav-grid-and-flow-fields) |
+| The Hollow on the navmesh | `fate_game::ai::swarm` | [Below](#the-hollow-on-the-navmesh), on since 2026-12-29. A flag puts them back on the [flow-field grid](ai.md#nav-grid-and-flow-fields) |
 
 ![The navmesh following a tunnel as it is dug](../assets/img/world/fate-126-navmesh-dig.gif)
 
@@ -158,7 +158,7 @@ An agent that shares its goal with many others stops where the crowd around the 
 
 ## The Hollow on the navmesh
 
-`nav.navmesh` in `data/enemies/hollow.ron` moves the Skitters from the flow-field grid to the navmesh. It is **off** until the owner approves the golden replays it moves. Brains, senses, attacks and spawns are the same either way; Wasps fly and do not use it.
+`nav.navmesh` in `data/enemies/hollow.ron` moves the Skitters from the flow-field grid to the navmesh. It is **on**: the owner approved it, with the golden replays it moves, on 2026-12-29. Brains, senses, attacks and spawns are the same either way; Wasps fly and do not use it.
 
 ![60 Skitters walking around pits to a parked pickup](../assets/img/world/fate-126-navmesh-swarm.gif)
 
@@ -180,9 +180,9 @@ flowchart LR
 - **Floating origin.** When it shifts, the mesh, the crowd and the drones shift with it.
 - **Web.** The navmesh adds 0.089 MB gzipped (0.234 MB raw) to the web client, flag on or off.
 
-### Golden replays it moves
+### Golden replays it moved
 
-With the flag on, 19 of the 22 replays still match. Hashes are taken every 60 ticks, so the first difference is somewhere in the 60 ticks up to the one listed.
+Turning it on moved 3 of the 22 replays, re-recorded with it. Hashes are taken every 60 ticks, so the first difference is somewhere in the 60 ticks up to the one listed.
 
 | Replay | First hash that differs |
 | --- | --- |
