@@ -670,11 +670,11 @@ draw undented.
 
 ## Treads (FATE-135)
 
-`Frame::draw_tread(mesh, material, transform, Tread)` draws a tread mesh as a belt of grooves
+`Frame::draw_tread(mesh, material, transform, Tread)` draws a tread mesh as a belt of track shoes
 moving around its loop. `Tread` holds:
 
 - `scroll_m`: the distance the track has run;
-- `pitch_m` and `groove`: the groove spacing and how much a groove darkens;
+- `pitch_m` and `groove`: the shoe spacing and how strongly the shoes' joints and grouser ridges show;
 - `flatten` and `plate`: how far the texture gives way to plain links, and their grey;
 - an optional `axis`.
 
@@ -694,15 +694,16 @@ flowchart LR
   D["Frame::draw_tread"] --> E["end of frame: mesh bounds →<br/>axis, half run L, end radius r, centre"]
   E --> M["main pass: lit_tread pipeline<br/>tread instance stream"]
   E --> S["shadow passes: plain lit instance"]
-  M --> F["fs_tread: loop coordinate s,<br/>grooves at fract((s + d)/p'),<br/>texture at u + d/P"]
+  M --> F["fs_tread: loop coordinate s,<br/>a shoe per pitch at fract((s + d)/p'),<br/>texture at u + d/P"]
 ```
 
 The loop is derived from the mesh's object-space bounds at frame build: the longer horizontal
 axis, an end radius of half the height, and straight runs for the rest. `fs_tread` works out each
-fragment's place along the loop and darkens a groove across 30 % of each pitch. The edges are
-softened by a pixel's worth of \(s\), and the grooves fade out where a pitch is under two pixels. The
-texture is sampled at \(u + d/P\), so a belt whose `u` runs around the loop
-(`tools/blender/repair_treads.py`) slides with the grooves. The formula and a worked example are in
+fragment's place along the loop and draws one track shoe per pitch: a dark joint gap, a light
+grouser ridge and its shadow, with their edges softened by a pixel's worth of \(s\). The pattern fades
+out where a pitch is under two pixels. The texture is sampled at \(u + d/P\), so a belt whose `u`
+runs around the loop (`tools/blender/repair_treads.py`) slides with the shoes. The formula and a
+worked example are in
 [the excavator's design](../design/excavator.md#treads-fate-135).
 
 **Cost.** Two treads add two instanced draws, 1,920 triangles in all. Close on the excavator's

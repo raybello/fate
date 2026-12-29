@@ -51,7 +51,7 @@ against the data.
 ## Treads (FATE-135)
 
 Each track is a closed belt that runs with its track's speed: forward and back together when the
-excavator drives, opposite ways when it turns on the spot. The belt's grooves are drawn by the lit
+excavator drives, opposite ways when it turns on the spot. The belt's track shoes are drawn by the lit
 shader's tread path (`Frame::draw_tread`, [render.md](../architecture/render.md#treads-fate-135)), and its
 texture slides with them.
 
@@ -70,7 +70,8 @@ left `track_l` and `track_r` shells of slivers, and the slivers that stayed in t
 mesh were what Mission 2 showed. `tools/blender/repair_treads.py` repairs the glb offline:
 
 - it deletes the undercarriage's faces within 20 cm inside or 15 cm outside each track's loop
-  outline (949 of 2,311 triangles; the rollers and frame sit well inside);
+  outline, the thin shards up to 45 cm inside it, and the thin flaps sticking out of the frame
+  blocks' edges (1,012 of 2,311 triangles in all; the rollers, frame and slew ring stay);
 - it replaces each track node's mesh with a closed stadium band fitted to the node's bounds,
   6 cm thick and as wide as the mean of the two (0.89 m), with a plain worn-steel texture;
 - it gives the band UVs whose `u` runs along the loop over its perimeter, the shader's loop
@@ -94,7 +95,8 @@ L - a & \text{bottom run } (|a| \le L,\ y < 0) \\
 \qquad P = 4L + 2\pi r
 $$
 
-The grooves sit where \(\operatorname{fract}((s + d)/p') < 0.3\), with \(d\) the distance the track has run and
+Each pitch \(p'\) is one track shoe: a dark joint gap at its ends, a light grouser ridge across its
+middle and the ridge's shadow behind it, at phase \(\operatorname{fract}((s + d)/p')\), with \(d\) the distance the track has run and
 \(p' = P / \operatorname{round}(P/p)\) the data's pitch rounded so a whole number fits around the
 loop. The texture is sampled at \(u + d/P\). As \(d\) grows, both move to lower \(s\): rearward
 along the bottom, which stays still against the ground, and forward along the top.
@@ -102,7 +104,7 @@ along the bottom, which stays still against the ground, and forward along the to
 !!! example "Worked example: the left track"
     The repaired `track_l` is 4.17 m long and 0.876 m high, so \(r = 0.438\) m,
     \(L = 2.085 - 0.438 = 1.647\) m and \(P = 4 \times 1.647 + 2\pi \times 0.438 = 9.34\) m. The data's pitch of
-    0.22 m rounds to \(p' = 9.34 / 42 = 0.222\) m. Driving at `drive_mps` (1.6 m/s), 7.2 grooves a
+    0.2 m rounds to \(p' = 9.34 / 47 = 0.199\) m. Driving at `drive_mps` (1.6 m/s), 8.0 shoes a
     second pass under the frame and the texture slides 0.17 of its width a second. Turning on the
     spot at `turn_rad_s` (0.45 rad/s), the tracks run at \(\pm 0.45 \times 2.79 / 2 = \pm 0.63\) m/s, opposite ways.
 

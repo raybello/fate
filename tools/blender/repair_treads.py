@@ -30,6 +30,10 @@ The split also left slivers of the old tread in the tread nodes' parent mesh
 (the undercarriage frame), and the parent is what the game draws. Its faces
 whose centre lies within SLIVER_BAND of a tread's loop outline, across the
 tread's width, are deleted; the rollers and frame sit well inside the loop.
+Farther in, to SHARD_DEPTH_M, only shards go: thin faces whose longest edge
+is over SHARD_ASPECT times their shortest. The same thin flaps also stick out
+of the frame blocks' edges anywhere on the parent farther than RING_KEEP_M
+from its origin (the slew ring, whose segments are thin too, is kept).
 """
 import math
 import os
@@ -45,6 +49,10 @@ import _common as c  # noqa: E402
 THICKNESS_M = 0.06
 # Faces of the parent within this of a loop's outline, inside then outside, m.
 SLIVER_BAND = (0.2, 0.15)
+# Deeper inside the loop, faces this thin are shards of the old tread too.
+SHARD_DEPTH_M = 0.45
+SHARD_ASPECT = 6.0
+RING_KEEP_M = 0.85
 STRAIGHT_SEGMENTS = 40
 ARC_SEGMENTS = 20
 TEXTURE = (512, 64)
@@ -76,14 +84,18 @@ def loop_points(half_run, r):
 
 
 def steel_texture(name):
-    """A worn-steel texture, deterministic: grey with fine streaks and rust."""
+    """A worn-steel texture, deterministic: grey with fine grain and rust
+    spots, and darker strips along both edges where the link chains run.
+    The shoes themselves (joints and grouser ridges) are drawn by the lit
+    shader at data's pitch."""
     w, h = TEXTURE
     rng = np.random.default_rng(135)
-    base = 0.30 + 0.05 * rng.standard_normal((h, w))
-    streak = 0.04 * np.sin(np.linspace(0.0, 60.0 * math.pi, w))[None, :]
-    grey = np.clip(base + streak, 0.0, 1.0)
-    rust = np.clip(rng.standard_normal((h, w)) * 0.5 - 0.6, 0.0, 1.0)
-    rgb = np.stack([grey + 0.25 * rust, grey + 0.08 * rust, grey - 0.05 * rust], axis=-1)
+    grain = 0.30 + 0.035 * rng.standard_normal((h, w))
+    rust = np.clip(rng.standard_normal((h, w)) * 0.5 - 0.8, 0.0, 1.0)
+    v = (np.arange(h) + 0.5) / h
+    edge = 1.0 - 0.35 * (np.clip(1.0 - np.minimum(v, 1.0 - v) / 0.12, 0.0, 1.0))[:, None]
+    grey = np.clip(grain * edge, 0.0, 1.0)
+    rgb = np.stack([grey + 0.20 * rust, grey + 0.06 * rust, grey - 0.04 * rust], axis=-1)
     rgba = np.concatenate([np.clip(rgb, 0.0, 1.0), np.ones((h, w, 1))], axis=-1)
     img = bpy.data.images.new(name, w, h)
     img.pixels = rgba.astype(np.float32).ravel()
@@ -163,6 +175,12 @@ def strip_slivers(parent, treads):
     doomed = []
     for f in bm.faces:
         cw = parent.matrix_world @ f.calc_center_median()
+        local = f.calc_center_median()
+        edges = [e.calc_length() for e in f.edges]
+        thin = max(edges) > SHARD_ASPECT * max(min(edges), 1e-5)
+        if thin and math.hypot(local.x, local.y) > RING_KEEP_M:
+            doomed.append(f)
+            continue
         for obj, lo, hi in treads:
             p = obj.matrix_world.inverted() @ cw
             centre = (lo + hi) * 0.5
@@ -172,7 +190,7 @@ def strip_slivers(parent, treads):
             if abs(p.x - centre.x) > 0.5 * size.x + 0.05:
                 continue
             d = outline_distance(p.y - centre.y, p.z - centre.z, half_run, r)
-            if -SLIVER_BAND[0] <= d <= SLIVER_BAND[1]:
+            if -SLIVER_BAND[0] <= d <= SLIVER_BAND[1] or (thin and -SHARD_DEPTH_M <= d < 0.0):
                 doomed.append(f)
                 break
     n = len(doomed)
