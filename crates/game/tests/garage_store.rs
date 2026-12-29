@@ -645,3 +645,89 @@ fn a_save_from_mid_mission_1_keeps_the_starter_pickup() {
     assert_eq!(r.dropped.len(), 1, "{:?}", r.dropped);
     assert_eq!(solo.scan(), Vec::<String>::new());
 }
+
+/// FATE-136: once the store holds the inventory and garage, the save
+/// writes neither. A pre-store save still imports once (above); after the
+/// import the text carries only what the store does not hold: the cargo,
+/// materials the store does not know, and each vehicle's charge. Reloaded,
+/// those come back, and the store's projection completes the rest.
+#[test]
+fn an_imported_save_carries_no_inventory_or_garage() {
+    use fate_game::items::{ItemInstance, Rarity};
+    // Before the import the text is the whole save, as it was.
+    let old = SaveFile::from_text(FATE98).expect("the pre-store save loads");
+    assert!(!old.meta_imported);
+    let text = old.to_text().expect("text");
+    assert!(text.contains("inventory:") && text.contains("garage:"));
+    let (_, mut solo, keys, _) = imported();
+    let (mut g, mut inv) = projection(&mut solo, keys);
+    assert!(!inv.items.is_empty() && !g.vehicles.is_empty());
+    // A cargo crate in the bed and a half-charged cell: local state.
+    inv.items.push(ItemInstance {
+        instance_id: 9_000,
+        archetype: "cargo.crate_small".into(),
+        rarity: Rarity::Common,
+        perks: vec![],
+        health: 1.0,
+        flags: item_flags::CARGO,
+    });
+    inv.materials.insert("mat.not_in_the_store".into(), 500);
+    let car = g.vehicles[0].id;
+    g.vehicles[0].charge = 0.5;
+    let mut save = SaveFile::new(inv.clone());
+    save.garage = g.clone();
+    save.meta_imported = true;
+    let text = save.to_text().expect("text");
+    assert!(!text.contains("inventory:"), "no inventory:\n{text}");
+    assert!(!text.contains("garage:"), "no garage:\n{text}");
+    for i in inv
+        .items
+        .iter()
+        .filter(|i| i.flags & item_flags::CARGO == 0)
+    {
+        assert!(
+            !text.contains(&i.archetype),
+            "{} is the store's",
+            i.archetype
+        );
+    }
+    assert!(!text.contains("mat.scrap_steel"), "the store's materials");
+    // Reloaded: the cargo, the unknown material and the charge.
+    let back = SaveFile::from_text(&text).expect("loads");
+    assert!(back.meta_imported);
+    assert_eq!(
+        back.inventory
+            .items
+            .iter()
+            .map(|i| i.archetype.as_str())
+            .collect::<Vec<_>>(),
+        vec!["cargo.crate_small"]
+    );
+    assert_eq!(back.inventory.grams("mat.not_in_the_store"), 500);
+    assert_eq!(back.garage.get(car).map(|v| v.charge), Some(0.5));
+    // The projection on top keeps them, with the store's vehicles and items.
+    let (mut g2, mut inv2) = (back.garage.clone(), back.inventory.clone());
+    StoreGarage {
+        garage: &mut g2,
+        inventory: &mut inv2,
+        cx: cx(),
+        store: &mut solo,
+        keys,
+        local: Default::default(),
+    }
+    .refresh()
+    .expect("refresh");
+    assert_eq!(g2.get(car).map(|v| v.charge), Some(0.5));
+    assert_eq!(g2.vehicles.len(), g.vehicles.len());
+    assert!(
+        inv2.items
+            .iter()
+            .any(|i| i.archetype == "cargo.crate_small")
+    );
+    assert_eq!(inv2.grams("mat.not_in_the_store"), 500);
+    assert_eq!(
+        inv2.items.len(),
+        inv.items.len(),
+        "the store's items back with the cargo"
+    );
+}
