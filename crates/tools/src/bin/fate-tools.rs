@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan) --url <server> --db <database> --token <token>";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan) --url <server> --db <database> --token <token>";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -48,6 +48,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("mission-capture") => return mission_capture(it.collect()),
         Some("icon-import") => return icon_import(it.collect()),
         Some("visual-check") => return visual_check(it.collect()),
+        Some("budget-check") => return budget_check(it.collect()),
         Some("balance") => return balance(it.collect()),
         Some("admin") => return admin(it.collect()),
         Some("--version") => {
@@ -126,6 +127,67 @@ fn json_f64(path: &str, key: &str) -> Result<f64> {
     v[key]
         .as_f64()
         .with_context(|| format!("{path} has no {key}"))
+}
+
+/// `fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...`
+/// (FATE-137): checks numbers a job measured outside the perf job (the
+/// visual job's water GPU time on lavapipe) against `perf-budgets.toml`, with
+/// the same tolerance and `enforce` rule as `perf-check`. `field` is the JSON
+/// key, by default the budget's key. Writes a table to the job summary;
+/// fails only on an enforced budget exceeded beyond the tolerance.
+fn budget_check(args: Vec<String>) -> Result<ExitCode> {
+    let mut it = args.into_iter();
+    let json = it.next().context("budget-check needs the JSON file")?;
+    let toml = it.next().context("budget-check needs perf-budgets.toml")?;
+    let keys: Vec<String> = it.collect();
+    if keys.is_empty() {
+        bail!("budget-check needs at least one section.key\n{USAGE}");
+    }
+    let b = perf::Budgets::parse(
+        &std::fs::read_to_string(&toml).with_context(|| format!("reading {toml}"))?,
+    )
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut table =
+        String::from("| Budget | Measured | Budget | Status |\n| --- | --- | --- | --- |\n");
+    let mut failed = false;
+    for k in &keys {
+        let (path, field) = k
+            .split_once('=')
+            .unwrap_or((k, k.rsplit('.').next().unwrap_or(k)));
+        let (section, key) = path
+            .split_once('.')
+            .with_context(|| format!("{path}: not section.key"))?;
+        let (budget, enforce) = b
+            .budget(section, key)
+            .with_context(|| format!("no [{section}] {key} in {toml}"))?;
+        let v = json_f64(&json, field)?;
+        let over = v > budget * (1.0 + b.fail_over_pct / 100.0);
+        let status = match (over, enforce) {
+            (false, _) => "ok",
+            (true, true) => {
+                failed = true;
+                "FAIL"
+            }
+            (true, false) => "over (not enforced)",
+        };
+        table.push_str(&format!(
+            "| `{section}.{key}` | {v:.3} | {budget} | {status} |\n"
+        ));
+    }
+    print!("{table}");
+    if let Ok(p) = std::env::var("GITHUB_STEP_SUMMARY") {
+        use std::io::Write as _;
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(p)?;
+        writeln!(f, "{table}")?;
+    }
+    Ok(if failed {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    })
 }
 
 /// `mesh_lod0_ms` from a `fate-world` mesh benchmark JSON file.
@@ -330,6 +392,11 @@ fn perf_check(args: Vec<String>) -> Result<ExitCode> {
                 let path = val("--hollow-json")?;
                 hollow_tick.push(json_f64(&path, "hollow24_tick_ms")?);
                 hollow_nav.push(json_f64(&path, "nav_tile_ms")?);
+            }
+            "--water-json" => {
+                let path = val("--water-json")?;
+                extra.water_mesh_ms = Some(json_f64(&path, "water_mesh_ms")?);
+                extra.water_resident_chunks = Some(json_f64(&path, "water_draws")?);
             }
             "--garage-json" => {
                 let path = val("--garage-json")?;

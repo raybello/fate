@@ -68,3 +68,14 @@ The reference scenes:
 | drones | `test.hollow.gunfight` | 30 s |
 | dig | `test.dig.drive` | 30 s |
 | craters | `test.dig.drive` with a 400 kJ crater 12 m ahead every 2 s (native) | 30 s |
+| ford | `world.ford`: the river and its ford, water across much of the view (FATE-137) | 30 s |
+
+## Phase 2 gate results
+
+!!! info "Pending: after the last Phase 2 PRs merge"
+    The FATE-53 gate's final table goes here: every reference scene (m1, m2, camp, fleet, drones,
+    dig, craters, storm, ford) natively and on the web, from main once the last Phase 2 PRs have
+    merged and a main CI run is fully green. Each scene is the median of three alternated runs on a
+    quiet machine (the self-hosted CI runner on the same Mac paused), and reports p50, p99 against
+    16.7 ms, frames over 16.7 ms and missed vsyncs, with a chart of p99 by scene and round. Until
+    then, [Round 4](round-4.md) has the latest results.

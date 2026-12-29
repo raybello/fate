@@ -15,10 +15,11 @@ The techniques come from the public sources the Plane item names: NVIDIA's *GPU 
 *`fate-client-native --water-capture docs/assets/img/fate-137`.*
 
 ??? warning "Differences from Plane (FATE-137)"
-    - **No indirect draws and no compute.** The renderer runs at `downlevel_webgl2` limits, so the web's WebGL2 path has neither, and WebGPU has no multi-draw-indirect. Each terrain chunk's mesh job also builds that chunk's water. The water is culled on the CPU like terrain, with one `draw_indexed` per visible water chunk, about 20 at most. With the chunks already chosen on the CPU, an indirect path would add code and save nothing.
+    - **No indirect draws and no compute.** The renderer runs at `downlevel_webgl2` limits, so the web's WebGL2 path has neither, and WebGPU has no multi-draw-indirect. Each terrain chunk's mesh job also builds that chunk's water. The water is culled on the CPU like terrain, with one `draw_indexed` per visible water chunk: 35 in the ford view, out of the 222 resident chunks around it that hold water. With the chunks already chosen on the CPU, an indirect path would add code and save nothing.
     - **The environment light is the analytic sky.** Fate has no cubemap: the reflection is `sky_color(reflect(v, n))`, the same sky the scene draws.
     - **Depth tint and foam come from the bed, not the depth buffer.** Each water vertex carries the depth to the bed under it, so no depth copy is needed. Today the depth buffer is multisampled and discarded, and WebGL2 cannot sample multisampled depth.
-    - **No refraction.** The water is blended over the scene behind it; refraction would need a copy of the scene colour.
+    - **No refraction.** The scene behind is tinted in place (multiplied by what gets through); refraction would need a copy of the scene colour.
+    - **Two passes, not one.** Tinting the bed per colour and adding the water's own light in one draw needs dual-source blending, which WebGL2 does not have. The water is drawn twice instead: about 35 extra draws in view at the ford (see Shading).
     - **The LOD is the terrain's.** Water follows its chunk's LOD (1, 2 or 4 m spacing), and per-pixel normals keep far chunks fine.
     - **Every dug cross-section of a channel fills, connected or not.** The water does not run from the pumps along the channel: each cross-section dug at least `min_dug_m` holds its share of its own depth. A bucket's pits along the channel each hold their own water, as the captures below show.
     - **Channels fill from the running mission.** The channels that hold water are the running mission's, once the camp has the Water utility. After Mission 2 the run stays Mission 2's until the next mission exists.
@@ -94,7 +95,7 @@ xychart-beta
 
 *`fate-client-native --m2-capture DIR`: the same camera before the dig, once the dig is done, and after the mission, with the pickup put back on the camp pad. Close up, the water is a shallow sheet in each pit with foam at its edge.*
 
-The channel's look (`kind: Channel` in `data/water.ron`) is murkier and calmer than the river's: smaller, shorter waves, a slower drift and greener colours.
+The channel's look (`kind: Channel` in `data/water.ron`) is murkier and calmer than the river's: smaller, shorter waves, a slower drift and greener colours. Its `transmit_1m` is (0.05, 0.09, 0.03), so 0.4 m of pit water lets through (0.30, 0.38, 0.25) of the bed: green-brown and murky, not clear (see Shading).
 
 ## Waves
 
@@ -141,17 +142,101 @@ xychart-beta
 
 ## Shading
 
-The fragment shader works in linear HDR, like the rest of the scene pass:
+The water is drawn in two passes over the same mesh, in linear HDR like the rest of the scene pass. With $C$ the scene behind:
+
+$$C' = C \cdot T_{\text{out}} + L_{\text{out}}$$
+
+`fs_tint` writes $T_{\text{out}}$ with a multiply blend (source factor zero, destination factor the source colour), then `fs_main` adds $L_{\text{out}}$ (one, one). WebGL2 has no dual-source blending, which would do both in one draw.
+
+**What gets through.** The bed seen through depth $d$ is multiplied, per colour, by
+
+$$T(d) = t_{1\text{m}}^{\,d}, \qquad T_{\text{out}} = \text{mix}\big(1,\ T(d)\,(1 - F_\text{flat})(1 - 0.6\,\phi),\ e\,(1 - f)\big)$$
+
+where $t_{1\text{m}}$ is `transmit_1m`, $F_\text{flat}$ the Fresnel term of the flat surface, $\phi$ the foam, $e$ the bank edge and $f$ the fog (the scene behind is already fogged). Red goes first, so shallow water tints the bed teal (the river) or green-brown (a channel).
+
+*Worked example, the ford.* The river's $t_{1\text{m}} = (0.20, 0.55, 0.50)$ and the ford holds 0.35 m, so $T = (0.20^{0.35}, 0.55^{0.35}, 0.50^{0.35}) = (0.57, 0.81, 0.78)$: the light gravel shows, tinted. In the 2.85 m channel beside it $T = (0.01, 0.18, 0.14)$ and the bed is all but gone. Over the ford's lip the depth runs from 0.35 m to 2.85 m across one sample, so the tint grades smoothly from one to the other rather than stepping at an opacity ramp.
+
+**What the water sends back**, the terms of $L_{\text{out}}$:
 
 - **Fresnel:** Schlick, with $F_0 = 0.02$ for water: $F = F_0 + (1 - F_0)(1 - \mathbf{n}\cdot\mathbf{v})^5$.
 - **Reflection:** the sky in the mirror direction, $\text{sky}(\operatorname{reflect}(-\mathbf{v}, \mathbf{n}))$, dimmed in shadow. This is the image-based light.
 - **Sun:** Cook-Torrance GGX (`ggx_specular`), with roughness 0.06 for the river.
-- **Body:** light scattered back out of the water, from shallow to deep over `absorb_m`: $\text{mix}(\text{shallow}, \text{deep}, 1 - e^{-d / d_a})$.
-- **Opacity:** $\max(\text{mix}(0.32, 0.96, 1 - e^{-d / d_a}), F)$, so the bed shows through the shallows and deep water is nearly opaque. The edge fades where the surface meets the bank.
-- **Foam:** where the water is shallower than `foam_depth_m`, broken up by noise drifting with the flow.
-- **Fog:** `apply_fog`, as for everything else.
+- **Body:** light scattered back out of the water, coloured from shallow to deep over `absorb_m`, $\text{mix}(\text{shallow}, \text{deep}, 1 - e^{-d / d_a})$, and as strong as the bed is hidden: times $(1 - F)(1 - \bar T)$, with $\bar T$ the mean of $T(d)$'s colours.
+- **Foam** $\phi$: where the water is shallower than `foam_depth_m`, in patches drifting with the flow (half strength), plus where the bed falls away steeply under shallow water: the ford's lip and the banks. Each water vertex carries the bed's slope (m per m, from the grid's bed heights); the lip term is $\text{smoothstep}(0.25, 0.8, s)\,(1 - \text{smoothstep}(0.05, 0.45, d))$, broken into streaks that run along the flow (noise stretched 7 times along it) and drift downstream. Foam is 0.6 opaque: it darkens the bed in `fs_tint` and adds white in `fs_main`.
+- **Edge and fog:** $L_{\text{out}}$ is times $e\,(1 - f)$, matching $T_{\text{out}}$'s fade.
 
-The water is drawn in the scene pass after the sky and before the particles, alpha blended, tested against depth but not writing it.
+The water is drawn in the scene pass after the sky and before the particles, tested against depth but not writing it. `RenderStats::water_draws` counts each chunk once; `draw_calls` counts both passes.
+
+### PR 3: before and after
+
+| | Before (PR 1's alpha blend) | After (the tint and foam) |
+| --- | --- | --- |
+| The ford | ![before](../assets/img/fate-137/pr3-water-close-before.jpg) | ![after](../assets/img/fate-137/pr3-water-close-after.jpg) |
+| The ford's lip, close | ![before](../assets/img/fate-137/pr3-water-lip-before.jpg) | ![after](../assets/img/fate-137/pr3-water-lip-after.jpg) |
+| A driver's eye height | ![before](../assets/img/fate-137/pr3-water-driver-before.jpg) | ![after](../assets/img/fate-137/pr3-water-driver-after.jpg) |
+| A Mission 2 pit | ![before](../assets/img/fate-137/pr3-pit-before.jpg) | ![after](../assets/img/fate-137/pr3-pit-after.jpg) |
+
+*`fate-client-native --water-capture DIR` (`water-close.png`, `water-lip.png`, `water-driver.png`) and `--m2-capture DIR` (`m2-channel-water.png`, cropped), each built at main and at this PR.*
+
+## Performance
+
+Water costs about 0.3 ms of GPU time where it fills much of the view, and nothing measurable elsewhere. Its CPU work is the mesh, 0.006 ms per chunk on the mesh job's worker, and its draws.
+
+**GPU.** `fate-client-native --water-gpu` renders the ford view with and without water on one build, alternating every frame so load on a shared machine falls on both alike. At 1280 × 720 on an M-series Mac it reads 0.17 to 0.50 ms over three runs, median 0.32 ms, of a 5.1 to 5.8 ms frame. Two savings keep it down:
+
+- The octave loop stops at the first octave shorter than two pixels, since every later octave is shorter still and would fade to nothing.
+- The flow map takes a single sample near either end of its cross-fade. The phase depends on time only, so every pixel takes the same branch.
+
+**Frame time against main.** These are medians over runs of the FATE-131 profilers, before (main at 6ec1f76, the last commit without water) and after, on an M-series Mac shared with three other builds. Load on that machine moves frame times more than water does, so the runs interleave before and after, and the table says which window each comes from.
+
+Native, m1 and m2, five pairs back to back in the quietest window of the day (load average 4 to 13 on 10 cores), ms:
+
+| Scene | p50 before | p50 after | p99 before | p99 after | Frames over 16.7 ms, before | after | GPU p50 before | after |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| m1 | 6.37 | 6.15 | 12.62 | 12.69 | 17 | 14 | 6.23 | 6.05 |
+| m2 | 5.49 | 5.99 | 11.46 | 11.91 | 15 | 15 | 5.46 | 5.95 |
+
+m2 costs 0.5 ms more at p50, all of it GPU: its drive keeps the river in view. Every other scene is unchanged within the noise.
+
+Web, WebGPU, median of three runs each, ms (the page's main-thread time; a missed vsync is an interval over 25 ms):
+
+| Scene | p50 before | p50 after | p99 before | p99 after | Missed vsyncs before | after |
+| --- | --- | --- | --- | --- | --- | --- |
+| m1 | 2.7 | 2.7 | 18.7 | 18.3 | 50 | 44 |
+| m2 | 2.5 | 2.5 | 17.2 | 17.1 | 49 | 53 |
+| camp | 2.7 | 3.1 | 27.0 | 27.4 | 77 | 59 |
+| fleet | 8.6 | 8.4 | 97.9 | 96.7 | 85 | 89 |
+| drones | 1.4 | 1.4 | 5.5 | 5.4 | 4 | 4 |
+| dig | 1.9 | 2.1 | 14.1 | 14.0 | 4 | 5 |
+| ford | 1.0 | 1.2 | 9.1 | 9.3 | 5 | 4 |
+
+Web, WebGL2: camp in five pairs and m2 in three, back to back. The load average was 10 to 35, so both sides are slow. After is no slower than before:
+
+| Scene | p50 before | p50 after | p99 before | p99 after |
+| --- | --- | --- | --- | --- |
+| camp | 15.7 | 7.4 | 46.9 | 47.5 |
+| m2 | 17.7 | 10.9 | 38.0 | 31.4 |
+| ford (three runs each, load 15 to 30) | 2.3 | 2.5 | 19.2 | 17.5 |
+
+```mermaid
+xychart-beta
+    title "Native p50 frame time, quietest window, ms (before, after)"
+    x-axis ["m1 before", "m1 after", "m2 before", "m2 after"]
+    y-axis "ms" 0 --> 8
+    bar [6.37, 6.15, 5.49, 5.99]
+```
+
+**Budgets** (`perf-budgets.toml`):
+
+| Budget | Where | Value | Measured | Enforced |
+| --- | --- | --- | --- | --- |
+| `world.water_mesh_ms` | perf job (`water_bench`) | 0.05 ms | 0.006 ms | yes |
+| `world.water_resident_chunks` | perf job (`water_bench`) | 300 | 222 | yes |
+| `gpu.water_draws` | visual job (`--water-gpu`, lavapipe) | 60 | 35 | yes |
+| `gpu.water_ratio_lavapipe` | visual job (`--water-gpu`, lavapipe) | 1.2 | — | no: lavapipe rasterises on the CPU, and water is within its noise |
+| `gpu.water_ms_metal` | macOS job (`--water-gpu`, 1280 × 720) | 1.0 ms | 0.32 ms | yes, on main and nightly |
+
+`world.water_resident_chunks` counts the chunks with water that the residency manager keeps around the ford, so it bounds a frame's water draws without a GPU. `gpu.water_ms_metal` has room for the larger frame and the runner's virtual GPU. If it fails, main's macOS badge goes red, and the PR that caused it gets a fix. `--water-gpu` records `timing`: a runner without timestamp queries would read 0, so check it if the number looks too good.
 
 ## Parameters
 
@@ -162,7 +247,7 @@ The water is drawn in the scene pass after the sky and before the particles, alp
 - `cargo test -p fate-world water`:
   - the data file parses;
   - only the layer of the lowest bed keeps the grid;
-  - the mesh is flat, reaches past the waterline and runs edge to edge;
+  - the mesh is flat, reaches past the waterline and runs edge to edge, and carries the bed's slope (flat mid-channel, steep at the banks);
   - a dug channel fills to its share of the dug depth, only along its dug part;
   - an undug or shallow channel stays dry;
   - channel water merges where the river is dry.

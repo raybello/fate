@@ -596,18 +596,24 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             draw_calls += 1;
             // Water over everything opaque and the sky, under particles.
+            // Two passes: what gets through (multiplied), then what the water
+            // sends back (added). `water_draws` counts the chunks, once.
             if !main_w.is_empty() {
-                pass.set_pipeline(&self.pipes.water);
                 pass.set_bind_group(1, &self.water_bind, &[]);
                 pass.set_vertex_buffer(1, self.water_instances.buf.slice(..));
-                for bt in &main_w {
-                    if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
-                        pass.set_vertex_buffer(0, gm.vertices.slice(..));
-                        pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
-                        draw_calls += 1;
-                        water_draws += 1;
-                        triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                for (tint, pipe) in [(true, &self.pipes.water_tint), (false, &self.pipes.water)] {
+                    pass.set_pipeline(pipe);
+                    for bt in &main_w {
+                        if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
+                            pass.set_vertex_buffer(0, gm.vertices.slice(..));
+                            pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
+                            pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                            draw_calls += 1;
+                            if tint {
+                                water_draws += 1;
+                                triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                            }
+                        }
                     }
                 }
             }
