@@ -25,7 +25,7 @@ const H: u32 = 900;
 const FPS: u32 = 8;
 
 /// Halves an RGBA image with a 2 × 2 box filter.
-fn halve(img: &Image) -> Vec<u8> {
+pub(crate) fn halve(img: &Image) -> Vec<u8> {
     let (w, h) = (img.width / 2, img.height / 2);
     let mut out = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
@@ -44,7 +44,7 @@ fn halve(img: &Image) -> Vec<u8> {
 
 /// The rectangle `(x, y, w, h)` where `a` and `b` differ, in a `w`-wide
 /// RGBA image; `None` if they are the same.
-fn changed(a: &[u8], b: &[u8], w: u32) -> Option<(u32, u32, u32, u32)> {
+pub(crate) fn changed(a: &[u8], b: &[u8], w: u32) -> Option<(u32, u32, u32, u32)> {
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
     for (i, (pa, pb)) in a
         .as_chunks::<4>()

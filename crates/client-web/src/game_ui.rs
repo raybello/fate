@@ -19,6 +19,7 @@ use fate_ui::roster::{RosterEvent, RosterMode, RosterScreen};
 use fate_ui::settings::{Action, Settings};
 use fate_ui::silhouette::Silhouette;
 use fate_ui::theme::Theme;
+use fate_ui::workbench::{WorkbenchEvent, WorkbenchScreen};
 
 use super::Demo;
 
@@ -73,6 +74,8 @@ pub struct GameUi {
     pub roster: Option<(RosterScreen, RosterMode)>,
     /// The last roster action's result.
     roster_message: Option<String>,
+    /// The workbench screen, while open (FATE-136), and its state.
+    pub workbench: Option<(WorkbenchScreen, crate::demo::workbench_view::WorkbenchState)>,
     /// The last equip's result, shown on the garage screen.
     garage_message: Option<String>,
     /// Show the representative garage view instead of the game's (docs).
@@ -230,6 +233,7 @@ impl GameUi {
             garage: None,
             roster: None,
             roster_message: None,
+            workbench: None,
             garage_message: None,
             garage_focus: None,
             garage_demo: false,
@@ -247,6 +251,14 @@ impl GameUi {
             ..Default::default()
         });
         self.garage_message = None;
+    }
+
+    /// Opens the workbench screen (FATE-136).
+    pub fn open_workbench(&mut self) {
+        self.menu = MenuState::closed();
+        self.garage = None;
+        self.roster = None;
+        self.workbench = Some(Default::default());
     }
 
     /// Opens the garage roster (FATE-98) for `mode`.
@@ -318,7 +330,11 @@ impl GameUi {
                 });
                 return Ok(());
             }
-            "workbench" => Screen::Workbench,
+            // FATE-136: the workbench is its own full screen.
+            "workbench" => {
+                self.open_workbench();
+                return Ok(());
+            }
             "credits" => Screen::Credits,
             other => return Err(format!("unknown menu screen {other:?}")),
         };
@@ -332,7 +348,11 @@ impl GameUi {
 
     /// Opens the pause menu if playing (the web loses pointer lock on Esc).
     pub fn pause(&mut self) {
-        if !self.menu.is_open() && self.garage.is_none() && self.roster.is_none() {
+        if !self.menu.is_open()
+            && self.garage.is_none()
+            && self.roster.is_none()
+            && self.workbench.is_none()
+        {
             self.menu.open(Screen::Pause);
         }
     }
@@ -343,6 +363,7 @@ impl GameUi {
         !self.menu.is_open()
             && self.garage.is_none()
             && self.roster.is_none()
+            && self.workbench.is_none()
             && self.feedback.is_none()
     }
 
@@ -523,6 +544,11 @@ impl GameUi {
         if at_pad && self.input.actions().tapped.contains(&Action::Interact) {
             self.open_roster(RosterMode::Manage);
         }
+        // At a workbench (FATE-136): a tap of Interact opens it.
+        let at_bench = !self.demo_hud && !at_pad && self.playing() && demo.at_workbench();
+        if at_bench && self.input.actions().tapped.contains(&Action::Interact) {
+            self.open_workbench();
+        }
         if !self.demo_hud {
             // The possession prompt while the Possess action is held.
             let a = self.input.actions();
@@ -543,6 +569,21 @@ impl GameUi {
                     cooldown,
                     cooldown_frac,
                     press: false,
+                });
+            }
+            if at_bench && self.hud.prompt.is_none() {
+                self.hud.prompt = Some(hud::Prompt {
+                    verb: "Workbench".into(),
+                    target: "Craft, tune and repair".into(),
+                    button: if self.input.using_pad {
+                        "X".into()
+                    } else {
+                        "E".into()
+                    },
+                    progress: 0.0,
+                    cooldown: 0.0,
+                    cooldown_frac: 0.0,
+                    press: true,
                 });
             }
             if at_pad && self.hud.prompt.is_none() {
@@ -636,6 +677,11 @@ impl GameUi {
             .as_ref()
             .map(|(_, mode)| demo.roster_view(mode.clone(), self.roster_message.clone()));
         let mut roster_events = Vec::new();
+        let workbench_view = self
+            .workbench
+            .as_mut()
+            .map(|(_, state)| demo.workbench_view(state));
+        let mut workbench_events = Vec::new();
         let garage_demo = self.garage_demo;
         let garage_view = self.garage.is_some().then(|| {
             garage_demo
@@ -702,7 +748,21 @@ impl GameUi {
                     icons.get(id).copied()
                 });
             }
+            if let (Some((w, _)), Some(view)) = (self.workbench.as_mut(), workbench_view.as_ref()) {
+                workbench_events = w.draw(ctx, &actions, view, &self.theme);
+            }
         });
+        let workbench_click = !workbench_events.is_empty();
+        for e in workbench_events {
+            match e {
+                WorkbenchEvent::Close => self.workbench = None,
+                other => {
+                    if let Some((_, state)) = self.workbench.as_mut() {
+                        demo.workbench_event(state, &other);
+                    }
+                }
+            }
+        }
         let roster_click = roster_events.iter().any(|e| {
             !matches!(
                 e,
@@ -759,7 +819,7 @@ impl GameUi {
             Some(Screen::Garage) => self.open_garage(GarageTab::Vehicle),
             _ => {}
         }
-        if !menu_events.is_empty() || garage_click || roster_click {
+        if !menu_events.is_empty() || garage_click || roster_click || workbench_click {
             // A click for every menu or garage action (FATE-39).
             demo.ui_click();
         }

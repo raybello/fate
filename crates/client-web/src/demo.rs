@@ -42,6 +42,8 @@ pub mod stats;
 pub mod terrain_view;
 #[path = "vfx_view.rs"]
 pub mod vfx_view;
+#[path = "workbench_view.rs"]
+pub mod workbench_view;
 
 /// The meshes that draw one tracked body, each with its body-local offset.
 #[derive(Component)]
@@ -1916,6 +1918,62 @@ impl Demo {
                 .map(|(i, mesh, mat)| (*mesh, *mat, poses[*i].1))
                 .collect();
         }
+    }
+
+    /// Whether the player is within reach of a workbench (FATE-136): the
+    /// workbench screen opens from here.
+    pub fn at_workbench(&mut self) -> bool {
+        let Some(root) = self.vehicle().map(|v| v.assembly.root) else {
+            return false;
+        };
+        let pos = {
+            use fate_sim::PhysicsWorld as _;
+            self.app
+                .world
+                .resource::<fate_game::physics::Physics>()
+                .world
+                .body_state(root)
+                .pos
+        };
+        let reach = fate_game::craft::CraftRules::builtin().workbench_radius_m;
+        let mut q = self.app.world.query::<&fate_game::garage::Workbench>();
+        q.iter(&self.app.world)
+            .any(|w| (w.pos - pos).length_squared() <= reach * reach)
+    }
+
+    /// Runs `f` on the world and the solo store, when one is attached
+    /// (captures and tests set up an account's state through it).
+    pub fn with_meta<R>(
+        &mut self,
+        f: impl FnOnce(&mut World, &mut dyn fate_game::garage::store::MetaCall) -> R,
+    ) -> Option<R> {
+        let m = self.meta.as_mut()?;
+        Some(f(&mut self.app.world, m))
+    }
+
+    /// The workbench screen's view (FATE-136).
+    pub fn workbench_view(
+        &mut self,
+        state: &mut workbench_view::WorkbenchState,
+    ) -> fate_ui::workbench::WorkbenchView {
+        let store = self
+            .meta
+            .as_mut()
+            .map(|m| m as &mut dyn fate_game::garage::store::MetaCall);
+        state.view(&mut self.app.world, store)
+    }
+
+    /// Carries out a workbench screen event through the store (FATE-136).
+    pub fn workbench_event(
+        &mut self,
+        state: &mut workbench_view::WorkbenchState,
+        event: &fate_ui::workbench::WorkbenchEvent,
+    ) {
+        let store = self
+            .meta
+            .as_mut()
+            .map(|m| m as &mut dyn fate_game::garage::store::MetaCall);
+        state.apply(&mut self.app.world, event, store);
     }
 
     /// Whether the player's vehicle is on a garage pad (FATE-98): the

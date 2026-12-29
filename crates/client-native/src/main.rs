@@ -61,6 +61,7 @@ mod tread_capture;
 mod vfx_capture;
 mod visual_smoke;
 mod water_capture;
+mod workbench_capture;
 
 // Package names of the internal crates this crate depends on, in
 // dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
@@ -178,6 +179,10 @@ struct Args {
     /// drives up) and stills headless into this folder, then exit (FATE-98).
     #[arg(long, value_name = "DIR")]
     pad_capture: Option<PathBuf>,
+    /// Capture a full craft at the workbench screen (GIF and stills)
+    /// headless into this folder, then exit (FATE-136).
+    #[arg(long, value_name = "DIR")]
+    workbench_capture: Option<PathBuf>,
     /// Render one frame of each key scene headless into this folder for the
     /// CI visual check, then exit (FATE-37 follow-up).
     #[arg(long, value_name = "DIR")]
@@ -1087,6 +1092,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.pad_capture {
         return garage_capture::run_pad(dir);
+    }
+    if let Some(dir) = &args.workbench_capture {
+        return workbench_capture::run(dir);
     }
     if let Some(dir) = &args.visual_smoke {
         return visual_smoke::run(dir);
