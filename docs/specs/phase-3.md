@@ -28,6 +28,29 @@ wasm at 4.65 MB brotli against 8 MB.
       Safari does not support `credentialless`, and every asset is
       same-origin anyway.
 
+## Account sign-in (FATE-99)
+
+Players start anonymous: a SpacetimeDB identity and its token. Then they set
+a display name, and can link an identity provider to recover the account
+on another device. [Accounts and sign-in](../architecture/auth.md) has the
+calls and tables, and [ADR 0016](../adr/0016-sign-in.md) the design.
+
+!!! warning "Differences from Plane (FATE-99, 07b §13)"
+    - **There is no `fate-auth` verifier service.** SpacetimeDB checks
+      OIDC id_tokens itself and passes the issuer and subject to the
+      module, so `link` happens in the module. `fate-auth` is only the dev
+      provider.
+    - **The link's proof is a 16-byte secret the client makes**, sent first
+      over the anonymous connection, then with the provider's id_token. It
+      replaces Plane's `link_oidc(issuer, subject, proof)` signed by a
+      server key.
+    - **`Credential::Token` carries both** the anonymous token and an
+      id_token. `Credential::Oidc { issuer, subject }` is only the memory
+      store's stand-in for a checked token. Plane has
+      `Credential::Anonymous(token)` and `Oidc { issuer, subject }`.
+    - **The provider is proposed (Auth0 passwordless email), not chosen**:
+      it waits for the owner to approve an account.
+
 ## Netcode architecture (FATE-54 to FATE-59)
 
 ```mermaid

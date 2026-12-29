@@ -174,6 +174,50 @@ pub struct Vehicle {
     pub wreck_damage: Vec<PartDamage>,
 }
 
+/// Identities beyond an account's first: an identity provider's, once
+/// linked (FATE-99). Its id_token signs in to the same account anywhere.
+#[table(accessor = account_identity)]
+pub struct AccountIdentity {
+    #[primary_key]
+    pub identity: Identity,
+    #[index(btree)]
+    pub account: u64,
+}
+
+/// An identity provider's account linked to ours (07a `account_link`):
+/// `key` is `issuer` and `subject` joined by a newline, unique.
+#[table(accessor = account_link)]
+pub struct AccountLink {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[unique]
+    pub key: String,
+    #[index(btree)]
+    pub account: u64,
+    pub issuer: String,
+    pub subject: String,
+}
+
+/// A pending link: the client's secret (hex), its account and when it
+/// stops working. Private: nobody can read another's secret.
+#[table(accessor = link_secret)]
+pub struct LinkSecret {
+    #[primary_key]
+    pub secret: String,
+    pub account: u64,
+    pub until_ms: u64,
+}
+
+/// Identity providers whose tokens may link or sign in to accounts. Only
+/// the publisher sets them (`allow_issuer`); SpacetimeDB's own anonymous
+/// tokens are never on the list.
+#[table(accessor = oidc_issuer)]
+pub struct OidcIssuer {
+    #[primary_key]
+    pub issuer: String,
+}
+
 #[table(accessor = activity_pity)]
 pub struct ActivityPity {
     #[primary_key]
@@ -300,7 +344,7 @@ pub struct AuditLog {
 // ---------------------------------------------------------------- views
 
 fn me(ctx: &ViewContext) -> Option<u64> {
-    ctx.db.account().identity().find(ctx.sender()).map(|a| a.id)
+    my_account(ctx).map(|a| a.id)
 }
 
 /// Whether this is a dev build, for the publish script's check.
@@ -320,7 +364,11 @@ fn build_info(ctx: &AnonymousViewContext) -> Option<BuildInfo> {
 
 #[view(accessor = my_account, public)]
 fn my_account(ctx: &ViewContext) -> Option<Account> {
-    ctx.db.account().identity().find(ctx.sender())
+    let me = ctx.sender();
+    ctx.db.account().identity().find(me).or_else(|| {
+        let a = ctx.db.account_identity().identity().find(me)?.account;
+        ctx.db.account().id().find(a)
+    })
 }
 
 #[view(accessor = my_items, public)]
@@ -887,6 +935,46 @@ impl Db for TxDb<'_> {
         v
     }
 
+    fn link_secret(&self, secret: &[u8; 16]) -> Option<(AccountId, u64)> {
+        self.tx
+            .db
+            .link_secret()
+            .secret()
+            .find(hex(secret))
+            .map(|l| (l.account, l.until_ms))
+    }
+
+    fn set_link_secret(&mut self, secret: [u8; 16], link: Option<(AccountId, u64)>) {
+        let db = &self.tx.db;
+        db.link_secret().secret().delete(hex(&secret));
+        if let Some((account, until_ms)) = link {
+            db.link_secret().insert(LinkSecret {
+                secret: hex(&secret),
+                account,
+                until_ms,
+            });
+        }
+    }
+
+    fn account_link(&self, issuer: &str, subject: &str) -> Option<AccountId> {
+        self.tx
+            .db
+            .account_link()
+            .key()
+            .find(format!("{issuer}\n{subject}"))
+            .map(|l| l.account)
+    }
+
+    fn put_account_link(&mut self, issuer: &str, subject: &str, account: AccountId) {
+        self.tx.db.account_link().insert(AccountLink {
+            id: 0,
+            key: format!("{issuer}\n{subject}"),
+            account,
+            issuer: issuer.into(),
+            subject: subject.into(),
+        });
+    }
+
     fn pity(&self, owner: AccountId, activity: ActivityId) -> u16 {
         self.tx
             .db
@@ -1305,6 +1393,25 @@ pub fn init(ctx: &ReducerContext) {
     });
 }
 
+/// Allows or refuses an identity provider's tokens for linking and signing
+/// in (FATE-99, ADR 0016). Only the publisher may call it.
+#[reducer]
+pub fn allow_issuer(ctx: &ReducerContext, issuer: String, allowed: bool) -> Result<(), String> {
+    let owner = ctx.db.config().id().find(0).ok_or("not initialised")?.owner;
+    if ctx.sender() != owner {
+        return Err("Unauthorized".into());
+    }
+    ctx.db.oidc_issuer().issuer().delete(issuer.clone());
+    if allowed {
+        ctx.db.oidc_issuer().insert(OidcIssuer { issuer });
+    }
+    Ok(())
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
 /// Registers or revokes a trusted server's ed25519 key (`fate-tools admin
 /// register-server`). Only the publisher may call it, in every build: a
 /// key lets a server grant loot, so nobody else can add one.
@@ -1333,7 +1440,17 @@ pub fn register_server(
     Ok(())
 }
 
-fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Reply, MetaError> {
+/// The caller's identity provider account, when its token is from an
+/// allowed issuer (FATE-99): (issuer, subject).
+type Oidc = Option<(String, String)>;
+
+fn run(
+    tx: &TxContext,
+    sender: Identity,
+    oidc: Oidc,
+    now_us: i64,
+    call: Call,
+) -> Result<Reply, MetaError> {
     let cfg = tx
         .db
         .config()
@@ -1362,7 +1479,14 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
         verifier: Arc::new(keys),
         seed: cfg.seed,
     };
-    let me = tx.db.account().identity().find(sender).map(|a| a.id);
+    let me = tx
+        .db
+        .account()
+        .identity()
+        .find(sender)
+        .map(|a| a.id)
+        .or_else(|| tx.db.account_identity().identity().find(sender).map(|i| i.account));
+    let oidc = oidc.filter(|(iss, _)| tx.db.oidc_issuer().issuer().find(iss.clone()).is_some());
     match call {
         Call::SignIn { display_name } => {
             if let Some(id) = me {
@@ -1389,6 +1513,11 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
             let id = engine.create_account(&mut db, display_name, false)?;
             if id != peek {
                 return Err(MetaError::Backend("account id race".into()));
+            }
+            // A first sign-in with an identity provider: the account is
+            // linked from the start, so `FinishLink` cannot move it later.
+            if let Some((iss, sub)) = &oidc {
+                db.put_account_link(iss, sub, id);
             }
             Ok(Reply::Account(engine.account(&db, id)?))
         }
@@ -1464,6 +1593,24 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
             db.set_material(account, material, n + 1);
             Ok(Reply::Unit)
         }
+        Call::FinishLink { secret } => {
+            let Some((iss, sub)) = &oidc else {
+                return Err(MetaError::Unauthorized);
+            };
+            let acc = engine.finish_link(&mut db, secret, iss, sub)?;
+            match me {
+                None => {
+                    tx.db.account_identity().insert(AccountIdentity {
+                        identity: sender,
+                        account: acc,
+                    });
+                }
+                Some(m) if m == acc => {}
+                // This identity has an account of its own already.
+                Some(_) => return Err(MetaError::Conflict),
+            }
+            Ok(Reply::Account(engine.account(&db, acc)?))
+        }
         call => wire::dispatch(&engine, &mut db, me, call),
     }
 }
@@ -1476,9 +1623,16 @@ pub fn meta_call(ctx: &mut ProcedureContext, call: Vec<u8>) -> Vec<u8> {
     let out: Result<Reply, MetaError> = match wire::decode::<Call>(&call) {
         Err(e) => Err(e),
         Ok(call) => ctx.try_with_tx(|tx| {
+            // SpacetimeDB checked the token when the connection opened
+            // (FATE-99).
+            let oidc = tx
+                .sender_auth()
+                .jwt()
+                .map(|j| (j.issuer().to_string(), j.subject().to_string()));
             run(
                 tx,
                 sender,
+                oidc,
                 tx.timestamp.to_micros_since_unix_epoch(),
                 call.clone(),
             )
