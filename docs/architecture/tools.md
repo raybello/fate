@@ -51,7 +51,7 @@ manifests.
 | --- | --- |
 | `scenarios` | Re-export of `fate_game::scenarios` (moved in FATE-17 so the clients can draw them): `Scenario` trait and registry (`smoke.drop`, `smoke.pickup1`, `bench.vehicles30`) |
 | `physics` | Re-export of `fate_game::physics`. Minimal ECS glue: `Physics` resource and `PhysicsStep` set in `FixedUpdate` (replaced by `sim::ecs` in FATE-22) |
-| `runner` | Run loop, tick hash, timing and `Report` |
+| `runner` | Replays, recording, store draining, timing and `Report` around `fate_game::sim_host::SimHost`, which builds the scene, steps it and hashes it |
 | `replay` | `.fatereplay` v1 codec, `Recorder`, `.hashes` parsing and diffing |
 
 See the [headless runner guide](../guides/headless-runner.md) and the

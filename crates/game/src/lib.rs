@@ -37,6 +37,7 @@ pub mod save;
 pub mod scavenge;
 pub mod scenarios;
 pub mod settlement;
+pub mod sim_host;
 pub mod sound;
 pub mod spark;
 pub mod stats;

@@ -926,22 +926,14 @@ fn live_inputs(
     inputs.0 = vec![live.0];
 }
 
-/// Records the runner's state hash (`fate_tools::runner::tick_hash`) every
+/// Records the runner's state hash (`fate_game::sim_host::tick_hash`) every
 /// 60 ticks, at the end of the tick.
 fn record_hashes(world: &mut World) {
     let tick = world.resource::<Tick>().0 + 1;
     if !tick.is_multiple_of(60) {
         return;
     }
-    let physics = world
-        .get_resource::<fate_game::physics::Physics>()
-        .map_or(0, |p| {
-            use fate_sim::PhysicsWorld as _;
-            p.world.state_hash()
-        });
-    let mut h = fate_core::hash::StateHasher::new();
-    h.u32(tick).u64(physics);
-    let hash = h.finish();
+    let hash = fate_game::sim_host::tick_hash(world, tick);
     world
         .resource_mut::<InputRecorder>()
         .0
