@@ -305,7 +305,7 @@ pub fn prompt(s: &Settings, a: Action, pad: bool) -> String {
 }
 
 /// The prompt for AbilitySurge on both devices, "R / D-pad →": the garage's
-/// key for opening the workbench.
+/// key for opening the workbench, and the roster's Repair.
 pub fn surge_prompt(s: &Settings) -> String {
     format!(
         "{} / {}",

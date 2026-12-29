@@ -164,7 +164,7 @@ focus rule and state stripes.
 | Enter or Ⓐ | Open its parts (the parts screen, on the pad's vehicle) | Take it: `Select`, locked for the run |
 | E or Ⓧ | Rename (type, Enter saves, Esc cancels) | — |
 | F or Ⓨ | Assemble a new vehicle from a frame in the inventory | — |
-| R or ▶ | Repair: once shows the parts and the bill, again repairs | — |
+| R or D-pad → | Repair: once shows the parts and the bill, again repairs | — |
 | Drag, right stick, wheel | Turn and zoom the turntable | The same |
 | Esc or Ⓑ | Close | Back |
 
@@ -197,7 +197,7 @@ inventory change.
 
 ## Repair
 
-Repair (R or ▶) on a ready vehicle's card restores every damaged fitted
+Repair (R or D-pad →) on a ready vehicle's card restores every damaged fitted
 part that can be repaired, for one bill. The first press lists the parts,
 the damaged parts that cannot be repaired, and the bill. The second press
 repairs; Esc cancels.

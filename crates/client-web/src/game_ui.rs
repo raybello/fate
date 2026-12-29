@@ -702,7 +702,11 @@ impl GameUi {
         let roster_view = self
             .roster
             .as_ref()
-            .map(|(_, mode)| demo.roster_view(mode.clone(), self.roster_message.clone()));
+            .map(|(_, mode)| demo.roster_view(mode.clone(), self.roster_message.clone()))
+            .map(|mut v| {
+                v.repair_key = fate_ui::workbench::surge_prompt(&self.settings);
+                v
+            });
         let mut roster_events = Vec::new();
         let workbench_view = self
             .workbench
