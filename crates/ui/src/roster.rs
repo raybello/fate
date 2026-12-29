@@ -190,6 +190,9 @@ pub struct RosterView {
     pub can_assemble: bool,
     /// A one-line message (the last action's result).
     pub message: Option<String>,
+    /// The prompt for Repair, from the player's AbilitySurge bindings
+    /// ("R / D-pad →"). The client fills it in.
+    pub repair_key: String,
 }
 
 /// What the screen asks the client to do.
@@ -470,10 +473,11 @@ impl RosterScreen {
                     return "Enter / Ⓐ break it down   Esc / Ⓑ keep it".into();
                 }
                 if self.confirm_repair.is_some() {
-                    return "R / ▶ repair it   Esc / Ⓑ cancel".into();
+                    return format!("{} repair it   Esc / Ⓑ cancel", view.repair_key);
                 }
                 format!(
-                    "↑↓ / D-pad choose   Enter / Ⓐ parts (break down a wreck)   E / Ⓧ rename   R / ▶ repair{assemble}   drag turn   Esc / Ⓑ close"
+                    "↑↓ / D-pad choose   Enter / Ⓐ parts (break down a wreck)   E / Ⓧ rename   {} repair{assemble}   drag turn   Esc / Ⓑ close",
+                    view.repair_key
                 )
             }
             RosterMode::Pick { .. } => {
@@ -826,7 +830,12 @@ impl RosterScreen {
                 } else {
                     blocked.clone()
                 };
-                action("Repair", "R / ▶", blocked.is_none(), note.as_deref());
+                action(
+                    "Repair",
+                    &view.repair_key,
+                    blocked.is_none(),
+                    note.as_deref(),
+                );
             }
             RosterMode::Pick { .. } => {
                 let note = match c.state {
@@ -863,6 +872,7 @@ pub fn demo_view() -> RosterView {
         ]
     };
     RosterView {
+        repair_key: crate::workbench::surge_prompt(&crate::settings::Settings::default()),
         mode: RosterMode::Manage,
         cards: vec![
             VehicleCard {
@@ -1008,7 +1018,27 @@ mod tests {
         assert_eq!(r.confirm_breakdown, None);
     }
 
-    /// FATE-98: Repair (R / ▶) on a ready vehicle shows the bill on the
+    /// The Repair prompt comes from the player's AbilitySurge bindings, in
+    /// the hint line and its confirm.
+    #[test]
+    fn the_repair_prompt_names_the_surge_bindings() {
+        use crate::settings::{Input, Settings};
+        let mut v = demo_view();
+        let mut r = RosterScreen::default();
+        assert!(r.hint(&v).contains("R / D-pad → repair"), "{}", r.hint(&v));
+        let mut settings = Settings::default();
+        settings.rebind(Action::AbilitySurge, Input::Key("G".into()));
+        v.repair_key = crate::workbench::surge_prompt(&settings);
+        assert!(r.hint(&v).contains("G / D-pad → repair"), "{}", r.hint(&v));
+        r.confirm_repair = Some(1);
+        assert!(
+            r.hint(&v).starts_with("G / D-pad → repair it"),
+            "{}",
+            r.hint(&v)
+        );
+    }
+
+    /// FATE-98: Repair (R / D-pad →) on a ready vehicle shows the bill on the
     /// first press and asks for the repair on the second; Esc cancels; a
     /// card it cannot repair says why and does nothing.
     #[test]

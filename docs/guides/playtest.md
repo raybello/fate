@@ -71,7 +71,7 @@ The essentials, from the defaults in [`data/settings.ron`](https://github.com/ra
 | Pause | Esc | Menu |
 | **Feedback note** | **F8** | — |
 
-In the garage roster, **R** (or ▶) repairs and Enter or Ⓐ twice breaks a wreck down; the full list is on [Controls](controls.md#inventory-and-garage-screen).
+In the garage roster, **R** (or D-pad →) repairs and Enter or Ⓐ twice breaks a wreck down; the full list is on [Controls](controls.md#inventory-and-garage-screen).
 
 ## What to try
 

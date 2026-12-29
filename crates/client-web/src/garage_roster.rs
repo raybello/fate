@@ -338,6 +338,8 @@ pub fn build(world: &World, mode: RosterMode, message: Option<String>) -> Roster
         held: (g.held(), rules.capacity(SOLO_TIER)),
         can_assemble,
         message,
+        // Filled in by GameUi from the player's bindings.
+        repair_key: String::new(),
     }
 }
 
