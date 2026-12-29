@@ -20,7 +20,7 @@ The techniques come from the public sources the Plane item names: NVIDIA's *GPU 
     - **Depth tint and foam come from the bed, not the depth buffer.** Each water vertex carries the depth to the bed under it, so no depth copy is needed. Today the depth buffer is multisampled and discarded, and WebGL2 cannot sample multisampled depth.
     - **No refraction.** The water is blended over the scene behind it; refraction would need a copy of the scene colour.
     - **The LOD is the terrain's.** Water follows its chunk's LOD (1, 2 or 4 m spacing), and per-pixel normals keep far chunks fine.
-    - **Every dug cross-section of a channel fills, connected or not.** The water does not run from the pumps along the channel: each cross-section dug at least `min_dug_m` holds its share of its own depth. Mission 2's channel is dug in one line from the camp, so in play this matches.
+    - **Every dug cross-section of a channel fills, connected or not.** The water does not run from the pumps along the channel: each cross-section dug at least `min_dug_m` holds its share of its own depth. A bucket's pits along the channel each hold their own water, as the captures below show.
     - **Channels fill from the running mission.** The channels that hold water are the running mission's, once the camp has the Water utility. After Mission 2 the run stays Mission 2's until the next mission exists.
     - **One level for the whole river, so the ford holds 0.35 m.** The surface stands 0.15 m below the uncut ground everywhere. It is continuous from the 3 m channel over the ford, whose 0.5 m cut then holds 0.35 m of water. A separate ford level stood 0.75 m above the river beside it, and the surface stepped at the join.
 
@@ -72,7 +72,7 @@ $$
 y_\text{water} = y_c + f\,D, \qquad \text{water where } D \ge D_\text{min} \text{ and } y_\text{water} - y_\text{bed} \ge d_\text{min}
 $$
 
-Here $f$ = `channel.fill`, $D_\text{min}$ = `channel.min_dug_m` and $d_\text{min}$ = `min_depth_m`, all in `data/water.ron`. The surface is interpolated along the centre line between its 1 m samples. Columns up to `channel.bank_m` past the planned half width can hold water too, where the bucket cut wider. The flow is downhill along the centre line, so the waves drift towards the lower end.
+Here $f$ = `channel.fill`, $D_\text{min}$ = `channel.min_dug_m` and $d_\text{min}$ = `min_depth_m`, all in `data/water.ron`. The surface is interpolated along the centre line between its 1 m samples. A dug sample next to an undug one, at the end of a bucket's pit, fills its own half of the segment. Columns up to `channel.bank_m` past the planned half width can hold water too, where the bucket cut wider. The flow is downhill along the centre line, so the waves drift towards the lower end.
 
 **Worked example.** The channel is planned 1 m deep and 1.2 m wide. Where the excavator dug the centre 1.1 m below ground at $y_g = 52.0$ m, the bed is at $y_c = 50.9$ m. With $f = 0.6$, the surface stands at $50.9 + 0.6 \times 1.1 = 51.56$ m: 0.66 m of water, 0.44 m below the rim. On the side slope, where the bed is at 51.4 m, the water is 0.16 m deep. Past the edge, where the bed is above 51.51 m, it is under $d_\text{min} = 0.05$ m deep, so those columns are dry. A stretch dug only 0.25 m, under $D_\text{min} = 0.3$ m, stays dry.
 
@@ -85,6 +85,14 @@ xychart-beta
 ```
 
 *No water until the centre is dug 0.3 m, then 0.6 of the depth.*
+
+| Before Mission 2 | Dug, dry | After: the camp has Water |
+| --- | --- | --- |
+| ![The ground by the camp before the dig](../assets/img/fate-137/m2-channel-before.jpg) | ![The channel dug as a line of bucket pits, dry](../assets/img/fate-137/m2-channel-dug.jpg) | ![The same pits holding water](../assets/img/fate-137/m2-channel-water.jpg) |
+
+![One pit close up, dry and with water](../assets/img/fate-137/m2-channel-pit.jpg)
+
+*`fate-client-native --m2-capture DIR`: the same camera before the dig, once the dig is done, and after the mission, with the pickup put back on the camp pad. Close up, the water is a shallow sheet in each pit with foam at its edge.*
 
 The channel's look (`kind: Channel` in `data/water.ron`) is murkier and calmer than the river's: smaller, shorter waves, a slower drift and greener colours.
 

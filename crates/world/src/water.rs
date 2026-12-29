@@ -368,6 +368,14 @@ pub fn channel_grid(
         };
         let la = level_of(centre_bed(n, j), sa);
         let lb = level_of(centre_bed(n, j + 1), sb);
+        // A dug sample next to an undug one (a bucket's pit) fills its own
+        // half of the segment.
+        let (la, lb) = match (la, lb) {
+            (Some(a), Some(b)) => (Some(a), Some(b)),
+            (Some(a), None) if t <= 0.5 => (Some(a), Some(a)),
+            (None, Some(b)) if t >= 0.5 => (Some(b), Some(b)),
+            _ => (None, None),
+        };
         let (Some(bed), Some(la), Some(lb)) = (bed, la, lb) else {
             return (bed.unwrap_or(ground), None, [0.0; 2]);
         };
