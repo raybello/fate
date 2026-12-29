@@ -1,0 +1,27 @@
+// Chase camera per possessed host (FATE-53 playtest QA, finding 2). A host
+// is looked up by its possessable id (`data/possessables/`, as a mission
+// sets it), then by its vehicle id (`data/vehicles/`). Hosts not listed keep
+// the scene's camera (`SceneView`, default 9 m back and 3.5 m up). The
+// camera's sweep against walls also skips the host's own bodies, so a
+// machine built like world geometry (the excavator, the forklift, the
+// pumps) never pulls it in.
+(
+    version: 1,
+    hosts: {
+        // Machines.
+        "possess.excavator": (distance: 12.0, height: 5.0),
+        "possess.crane": (distance: 14.0, height: 6.0),
+        "possess.pump": (distance: 7.0, height: 3.0),
+        "possess.pump_station": (distance: 9.0, height: 4.0),
+        // Fleet vehicles longer or taller than the pickup.
+        "vehicle.city_bus": (distance: 15.0, height: 5.5),
+        "vehicle.bus_chassis": (distance: 15.0, height: 5.5),
+        "vehicle.semi_tractor": (distance: 14.0, height: 5.0),
+        "vehicle.box_truck": (distance: 12.0, height: 4.5),
+        "vehicle.cab_truck": (distance: 11.0, height: 4.5),
+        "vehicle.ambulance": (distance: 11.0, height: 4.5),
+        "vehicle.armoured_van": (distance: 11.0, height: 4.5),
+        "vehicle.crane_k51": (distance: 14.0, height: 6.0),
+        "vehicle.locomotive": (distance: 18.0, height: 6.0),
+    },
+)
