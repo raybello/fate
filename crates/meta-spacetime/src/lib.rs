@@ -205,6 +205,13 @@ impl SpacetimeStore {
         }
     }
 
+    /// The token a `Credential::Dev` subject signed in with, to sign in
+    /// as the same identity from another connection (after a server
+    /// restart, say) with `Credential::Token`.
+    pub fn token_of(&self, subject: &str) -> Option<String> {
+        self.subjects.lock().expect("lock").get(subject).cloned()
+    }
+
     /// Registers a trusted server's public key. The module accepts this only
     /// from its publisher (see [`Self::with_service_token`]).
     pub async fn register_server(&self, key: &ServerKey) -> R<()> {

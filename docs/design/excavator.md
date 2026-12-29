@@ -61,7 +61,11 @@ texture slides with them.
 
 ![The excavator drives forward, turns on the spot both ways and backs up; the treads run with the tracks](../assets/img/fate-135/excavator-treads.gif)
 
-![Close on the left tread while it drives and turns](../assets/img/fate-135/tread-close.gif)
+![Close on the left tread while it drives and turns; the road wheels, idler, sprocket and top rollers turn with the shoes](../assets/img/fate-135/tread-close.gif)
+
+| Through the loop, before the track frame | With the track frame and its running gear |
+| --- | --- |
+| ![The loop was hollow: the sand and the frame blocks showed through, and slivers at the top](../assets/img/fate-135/tread-frame-before.jpg) | ![A track frame, six road wheels, an idler, a toothed sprocket and two top rollers inside the loop](../assets/img/fate-135/tread-frame-after.jpg) |
 
 *`fate-client-native --tread-capture <dir>` on `test.excavator.drive`, Metal.*
 
@@ -69,15 +73,75 @@ texture slides with them.
 left `track_l` and `track_r` shells of slivers, and the slivers that stayed in the undercarriage
 mesh were what Mission 2 showed. `tools/blender/repair_treads.py` repairs the glb offline:
 
-- it deletes the undercarriage's faces within 20 cm inside or 15 cm outside each track's loop
-  outline, the thin shards up to 45 cm inside it, and the thin flaps sticking out of the frame
-  blocks' edges (1,012 of 2,311 triangles in all; the rollers, frame and slew ring stay);
+- it deletes the undercarriage's faces inside each track's loop outline or within 15 cm outside
+  it, across the track's width (the old tread's slivers, and the generated model's own rollers and
+  frame blocks there, which the running gear below replaces), and the thin flaps sticking out of
+  the frame blocks' edges (1,302 of 2,311 triangles in all; the slew ring and the centre frame
+  stay);
 - it replaces each track node's mesh with a closed stadium band fitted to the node's bounds,
   6 cm thick and as wide as the mean of the two (0.89 m), with a plain worn-steel texture;
 - it gives the band UVs whose `u` runs along the loop over its perimeter, the shader's loop
   coordinate below.
 
 The nodes, pivots, `ANCHOR_` empties and `COL_` boxes are unchanged.
+
+**The running gear.** The same script fills each loop, sized from it: the end radius \(r\), the half
+run \(L\) and the belt's inner radius \(r_i = r - 0.06\) m.
+
+- A **track frame**: a side plate with chamfered lower corners, half the belt's width, running
+  from the sprocket to the idler between the road wheels and the top rollers, with a bracket
+  either side of each roller. It does not move, so it is joined into the undercarriage mesh.
+- Six **road wheels** (\(0.37\,r_i\)) along the bottom run, an **idler** at the front and a toothed
+  drive **sprocket** at the rear (both about \(r_i\); the sprocket's tips reach 3 cm into the
+  belt, one tooth per 0.2 m shoe pitch around them), and two **top rollers** (\(0.19\,r_i\)).
+  Each rim touches the belt's inner face.
+
+Each wheel is its own node, a child of `excavator`, with its origin on its axle:
+
+```mermaid
+graph TD
+  X["excavator<br/>(undercarriage + track frames)"] --> TL["track_l (belt)"]
+  X --> TR["track_r (belt)"]
+  X --> WL["wheel_track_l_0 … 5"]
+  X --> IL["idler_l"]
+  X --> SL["sprocket_l"]
+  X --> RL["roller_l_0, 1"]
+  X --> WR["wheel_track_r_0 … 5, idler_r, sprocket_r, roller_r_0, 1"]
+  X --> H["house → boom → stick → bucket"]
+```
+
+| Moving part | Pivot (Blender, m) | Axis | Limits | Radius |
+| --- | --- | --- | --- | --- |
+| `wheel_track_l_0` … `_5` | (−1.354, −1.174 … 1.151, 0.212) | x (the axle) | none, turns with `track_l` | 0.140 m |
+| `idler_l` | (−1.354, 1.636, 0.445) | x | none | 0.373 m |
+| `sprocket_l` | (−1.354, −1.659, 0.445) | x | none | 0.408 m (tips) |
+| `roller_l_0`, `_1` | (−1.354, −0.588 and 0.565, 0.746) | x | none | 0.072 m |
+| `wheel_track_r_0` … `_5` | (1.436, −1.170 … 1.170, 0.206) | x | none, turns with `track_r` | 0.141 m |
+| `idler_r`, `sprocket_r`, `roller_r_0`, `_1` | x = 1.436, as on the left | x | none | 0.376, 0.411, 0.072 m |
+
+The client turns each about its x axis by the distance its track has run, \(d\), over its largest
+radius about that axis, read from the mesh:
+
+$$
+\varphi = -\frac{d}{\rho}
+$$
+
+The sign is negative because forward is −z in the glb's space: a wheel rolling forward turns its
+top toward −z. The data lists the nodes per tread (`treads.wheels` in `data/excavator.ron`). This
+is drawing only, so the sim and the goldens are unchanged.
+
+!!! example "Worked example: driving at `drive_mps`"
+    At 1.6 m/s a road wheel (\(\rho = 0.140\) m) turns at \(1.6 / 0.140 = 11.4\) rad/s, 1.8 turns a
+    second. The sprocket (\(\rho = 0.408\) m) turns at 3.9 rad/s, 0.62 turns a second: its 13
+    teeth pass 8.1 a second, against the 8.0 shoes a second passing under the frame. Turning on the
+    spot at ±0.63 m/s, the left and right wheels turn at ±4.5 rad/s, opposite ways.
+
+| Part (left) | \(\rho\), m | rad/s at 1.6 m/s | Turns a second |
+| --- | --- | --- | --- |
+| Road wheel | 0.140 | 11.4 | 1.82 |
+| Top roller | 0.072 | 22.2 | 3.54 |
+| Idler | 0.373 | 4.3 | 0.68 |
+| Sprocket | 0.408 | 3.9 | 0.62 |
 
 **The loop.** In the tread mesh's own space, with forward along −axis, the loop is a stadium in the
 plane of the axis and +Y: end radius \(r\) is half the mesh's height, and the straight runs have
@@ -119,6 +183,10 @@ along the bottom, which stays still against the ground, and forward along the to
       replaced at load, so the game ships no runtime mesh code and no slivers.
     - **Treads have their own pipeline and instance stream.** Only tread draws carry the extra
       three vec4s. Every other lit instance is as it was.
+    - **A track frame and running gear were added.** Plane asked only for the tread's motion. Each
+      loop was hollow, so the repair script also builds a track frame and turning wheels (above).
+      Like the belts, they are scripted geometry in the generated model's glb, not a new
+      generation.
 
 ## Controls
 

@@ -1,7 +1,10 @@
 //! `--water-capture <dir>` (FATE-137): the river at the ford, headless.
+//! `--water-gpu <json>`: what the water costs there (see [`gpu`]).
 //! Writes `<dir>/water-ford.gif`: a close orbit over the ford and the river
 //! beside it, the waves running downstream; 3 s at 10 fps, 480 × 270. Also
-//! `water-close.png`, its first frame at 960 × 540.
+//! `water-close.png`, its first frame at 960 × 540, and two stills at
+//! 960 × 540 (PR 3): `water-lip.png`, close over the ford's edge, and
+//! `water-driver.png`, the river from about a driver's eye height.
 
 use std::path::Path;
 
@@ -70,6 +73,77 @@ pub fn run(out: &Path) -> Result<()> {
         enc.write_frame(&frame)?;
     }
     drop(enc);
+    for (name, distance, pitch) in [
+        ("water-lip.png", 11.0, 0.55),
+        ("water-driver.png", 9.0, 0.1),
+    ] {
+        d.orbit.distance = distance;
+        d.orbit.pitch = pitch;
+        // A few frames so the shadows follow the camera.
+        for _ in 0..4 {
+            let _ = d.frame(&mut r, dt, "");
+        }
+        let f = d.frame(&mut r, dt, "");
+        crate::save_png(&out.join(name), &r.capture(f))?;
+    }
     println!("wrote {}", out.join(name).display());
+    Ok(())
+}
+
+/// Median of `v`.
+fn median(mut v: Vec<f64>) -> f64 {
+    v.sort_by(f64::total_cmp);
+    v[v.len() / 2]
+}
+
+/// `--water-gpu <json>` (FATE-137): the ford view at `size` (`--size`; the
+/// visual job passes the visual check's 480 × 270, the macOS job 1280 × 720),
+/// timed with and without water on the same build, alternating every frame
+/// so drift and load on a shared machine fall on both alike. Writes
+/// `water_gpu_ms` (the GPU frame time with water minus without, medians of
+/// 60 frames each), both medians, their ratio, the water draws per frame
+/// and whether the adapter has timestamp queries. The CI visual job runs it
+/// on lavapipe, where a frame takes about a second, so it stays short.
+pub fn gpu(out: &Path, size: (u32, u32)) -> Result<()> {
+    use crate::demo::terrain_view::DRAW_WATER;
+    use std::sync::atomic::Ordering;
+    let (w, h) = size;
+    let mut cfg = RenderConfig::new(w, h);
+    cfg.vsync = false;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let mut d = Demo::new(&mut r, "world.ford", 1).map_err(anyhow::Error::msg)?;
+    d.show_overlay = false;
+    // As the visual check: long enough for the ford's chunks to mesh.
+    for _ in 0..120 {
+        let _ = d.frame(&mut r, fate_core::DT_F64, "");
+    }
+    let (mut on, mut off, mut draws) = (Vec::new(), Vec::new(), Vec::new());
+    for k in 0..124 {
+        let water = k % 2 == 0;
+        DRAW_WATER.store(water, Ordering::Relaxed);
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        let _ = r.capture(f);
+        if k < 4 {
+            continue;
+        }
+        let gpu = f64::from(r.stats().gpu_total_ms().unwrap_or(0.0));
+        if water {
+            on.push(gpu);
+            draws.push(f64::from(r.stats().water_draws));
+        } else {
+            off.push(gpu);
+        }
+    }
+    DRAW_WATER.store(true, Ordering::Relaxed);
+    let (with, without, draws) = (median(on), median(off), median(draws));
+    let json = format!(
+        "{{\"water_gpu_ms\": {:.4}, \"water_gpu_ratio\": {:.4}, \"gpu_ms_with_water\": {with:.4}, \"gpu_ms_without_water\": {without:.4}, \"water_draws\": {draws}, \"timing\": {}, \"backend\": \"{}\"}}",
+        (with - without).max(0.0),
+        if without > 0.0 { with / without } else { 0.0 },
+        r.gpu_timing(),
+        r.backend().name()
+    );
+    println!("{json}");
+    std::fs::write(out, json + "\n")?;
     Ok(())
 }

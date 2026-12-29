@@ -1774,8 +1774,13 @@ name = "fate-meta-spacetime"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "bevy_ecs",
  "ed25519-dalek",
+ "fate-core",
+ "fate-game",
  "fate-meta",
+ "fate-sim",
+ "fate-world",
  "futures-channel",
  "pollster",
  "spacetimedb-sdk",

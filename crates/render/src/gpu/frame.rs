@@ -204,6 +204,31 @@ impl Renderer {
             self.queue
                 .write_buffer(&self.dent_buf, 0, bytemuck::cast_slice(&d));
         }
+        // Ensure dense dent meshes exist for any dented part drawn near.
+        for (gid, root, parts, tags, _) in &f.groups {
+            let Some(g) = self.groups.get(gid.0 as usize) else {
+                continue;
+            };
+            if lod::use_merged(
+                cam.eye,
+                root.w_axis.truncate(),
+                eff.lod_distance,
+                parts.len(),
+                g.parts.len(),
+            ) {
+                continue;
+            }
+            let need: Vec<usize> = tags
+                .iter()
+                .enumerate()
+                .filter_map(|(k, &tag)| {
+                    (tag > 0.0 && g.dense.get(k).copied().flatten().is_none()).then_some(k)
+                })
+                .collect();
+            for k in need {
+                self.ensure_part_dent_mesh(*gid, k);
+            }
+        }
         // Expand part groups into draws (per part when near, merged when far).
         let mut draws: Vec<(MeshId, u32, bool, InstanceRaw)> = Vec::with_capacity(f.draws.len());
         let mut merged_groups = 0;
@@ -239,8 +264,8 @@ impl Renderer {
                     raw.params[3] = tag;
                     raw.emissive[3] = *fade;
                     // A dented part draws its denser copy.
-                    let mesh = match g.dense.get(k) {
-                        Some(d) if tag > 0.0 => *d,
+                    let mesh = match g.dense.get(k).copied().flatten() {
+                        Some(d) if tag > 0.0 => d,
                         _ => *mesh,
                     };
                     draws.push((mesh, tex, false, raw));
@@ -571,18 +596,24 @@ impl Renderer {
             pass.draw(0..3, 0..1);
             draw_calls += 1;
             // Water over everything opaque and the sky, under particles.
+            // Two passes: what gets through (multiplied), then what the water
+            // sends back (added). `water_draws` counts the chunks, once.
             if !main_w.is_empty() {
-                pass.set_pipeline(&self.pipes.water);
                 pass.set_bind_group(1, &self.water_bind, &[]);
                 pass.set_vertex_buffer(1, self.water_instances.buf.slice(..));
-                for bt in &main_w {
-                    if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
-                        pass.set_vertex_buffer(0, gm.vertices.slice(..));
-                        pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
-                        draw_calls += 1;
-                        water_draws += 1;
-                        triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                for (tint, pipe) in [(true, &self.pipes.water_tint), (false, &self.pipes.water)] {
+                    pass.set_pipeline(pipe);
+                    for bt in &main_w {
+                        if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
+                            pass.set_vertex_buffer(0, gm.vertices.slice(..));
+                            pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
+                            pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                            draw_calls += 1;
+                            if tint {
+                                water_draws += 1;
+                                triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                            }
+                        }
                     }
                 }
             }

@@ -187,17 +187,21 @@ impl ChunkMeshes {
                 }
             }
         }
-        // The single-threaded web build meshes inline, so it meshes for a
-        // time budget per frame rather than a fixed count (FATE-124).
+        // The single-threaded web build meshes inline, so it meshes within
+        // the frame's shared streaming deadline (FATE-124, FATE-131).
         #[cfg(target_arch = "wasm32")]
         {
+            let budget = crate::demo::stream_budget(3.5);
+            if budget <= 0.0 {
+                return;
+            }
             let t0 = crate::demo::clock_ms();
             loop {
                 let started = self.queue.pump(world, focus);
                 for res in self.queue.poll() {
                     self.upload(r, &res);
                 }
-                if started == 0 || crate::demo::clock_ms() - t0 >= crate::demo::WEB_MESH_BUDGET_MS {
+                if started == 0 || crate::demo::clock_ms() - t0 >= budget {
                     break;
                 }
             }

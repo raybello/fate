@@ -19,8 +19,12 @@
 // above the centre's bed. A cross-section dug less than `min_dug_m` stays
 // dry; columns up to `bank_m` past the planned half width can hold water.
 //
-// Look. Colour fades from shallow to deep over absorb_m of water; foam
-// shows where the water is shallower than foam_depth_m.
+// Look. The bed shows through the water, multiplied by transmit_1m per
+// metre of depth (red goes first, so shallow water tints it); light
+// scattered out of the water fades from shallow to deep over absorb_m.
+// Foam shows where the water is shallower than foam_depth_m, and where the
+// bed falls away steeply under shallow water (the ford's edges), in streaks
+// along the flow.
 (
     version: 1,
     min_depth_m: 0.05,
@@ -47,6 +51,7 @@
             shallow: (0.10, 0.30, 0.26),
             deep: (0.02, 0.09, 0.11),
             absorb_m: 1.6,
+            transmit_1m: (0.20, 0.55, 0.50),
             foam_depth_m: 0.15,
             roughness: 0.06,
         ),
@@ -63,9 +68,10 @@
                 angle_step_rad: 1.31,
                 flow_mps: 0.4,
             ),
-            shallow: (0.10, 0.16, 0.10),
-            deep: (0.05, 0.08, 0.06),
+            shallow: (0.12, 0.17, 0.07),
+            deep: (0.05, 0.08, 0.03),
             absorb_m: 0.35,
+            transmit_1m: (0.05, 0.09, 0.03),
             foam_depth_m: 0.08,
             roughness: 0.08,
         ),

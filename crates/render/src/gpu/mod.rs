@@ -109,6 +109,8 @@ pub(super) struct WaterVertex {
     depth: f32,
     flow: [f32; 2],
     kind: f32,
+    /// How steeply the bed falls away, m per m (foam at the ford's edges).
+    slope: f32,
 }
 
 /// One water kind's parameters as `water.wgsl` reads them.
@@ -120,6 +122,8 @@ struct WaterKindRaw {
     look: [f32; 4],
     shallow: [f32; 4],
     deep: [f32; 4],
+    /// What gets through 1 m of water, per colour.
+    transmit: [f32; 4],
 }
 
 /// Every water kind, indexed by [`fate_world::water::WaterKind`].
@@ -145,6 +149,7 @@ impl WaterParamsRaw {
                 look: [w.flow_mps, t.absorb_m, t.foam_depth_m, t.roughness],
                 shallow: [t.shallow.0, t.shallow.1, t.shallow.2, 1.0],
                 deep: [t.deep.0, t.deep.1, t.deep.2, 1.0],
+                transmit: [t.transmit_1m.0, t.transmit_1m.1, t.transmit_1m.2, 1.0],
             };
         }
         raw
@@ -273,13 +278,36 @@ struct ShadowMaps {
 
 struct PartGroup {
     parts: Vec<(MeshId, MaterialId)>,
-    /// Per part: its denser copy for dents ([`crate::dent`]), drawn while
-    /// the part is dented; the part's own mesh when it needed no splitting.
-    dense: Vec<MeshId>,
+    /// CPU meshes kept for lazy dent subdivision (`None` once built or freed).
+    part_meshes: Vec<Option<MeshData>>,
+    /// Per part: its denser copy for dents ([`crate::dent`]), built on first
+    /// dent so vehicle registration never stalls the frame (FATE-131).
+    dense: Vec<Option<MeshId>>,
     /// Merged meshes and their texture slots.
     merged: Vec<(MeshId, u32)>,
     roughness: f32,
     metallic: f32,
+}
+
+/// In-progress incremental GPU upload of a prepared glb (FATE-131): uploads
+/// textures and meshes across frames within a time budget on the single-thread
+/// web build, so a large model never stalls one frame.
+struct GlbUpload {
+    tex: Vec<TextureId>,
+    mats: Option<(Vec<MaterialId>, MaterialId)>,
+    draws: std::collections::BTreeMap<String, Vec<(MeshId, MaterialId)>>,
+    node_index: usize,
+}
+
+impl GlbUpload {
+    fn new() -> Self {
+        Self {
+            tex: Vec::new(),
+            mats: None,
+            draws: std::collections::BTreeMap::new(),
+            node_index: 0,
+        }
+    }
 }
 
 /// The renderer: a surface (or none, headless), a device and the Phase 1
@@ -327,6 +355,8 @@ pub struct Renderer {
     /// Dent meshes by the mesh they were split from, with how many part
     /// groups use each: vehicles drawn from the same model share them.
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
+    /// In-progress sliced glb uploads by asset key (FATE-131).
+    glb_uploads: std::collections::BTreeMap<String, GlbUpload>,
     post_effects: Vec<wgpu::RenderPipeline>,
     instances: Stream,
     /// Tread instances (FATE-135), apart from the lit stream.
@@ -705,6 +735,7 @@ impl Renderer {
             materials: Vec::new(),
             groups: Vec::new(),
             dense_of: Default::default(),
+            glb_uploads: Default::default(),
             post_effects: Vec::new(),
             timer,
             vfx: Vec::new(),
@@ -1301,6 +1332,7 @@ impl Renderer {
                 depth: m.depth[i],
                 flow: m.flow[i],
                 kind: f32::from(m.kind[i]),
+                slope: m.slope.get(i).copied().unwrap_or(0.0),
             })
             .collect();
         let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &m.indices);
@@ -1362,40 +1394,86 @@ impl Renderer {
         model: &crate::GlbModel,
         mips: &[Vec<Vec<u8>>],
     ) -> std::collections::BTreeMap<String, Vec<(MeshId, MaterialId)>> {
+        let mut up = GlbUpload::new();
+        self.step_glb_upload(&mut up, model, mips, || 0.0, f64::INFINITY);
+        up.draws
+    }
+
+    /// Incrementally uploads a prepared glb keyed by `key` for up to
+    /// `budget_ms` on `clock` (FATE-131). Returns `Some(draws)` once all
+    /// textures, materials and meshes are uploaded; `None` while work
+    /// remains (leaving the model in primer grey until ready).
+    pub fn upload_glb_budgeted(
+        &mut self,
+        key: &str,
+        model: &crate::GlbModel,
+        mips: &[Vec<Vec<u8>>],
+        clock: fn() -> f64,
+        budget_ms: f64,
+    ) -> Option<std::collections::BTreeMap<String, Vec<(MeshId, MaterialId)>>> {
+        if budget_ms <= 0.0 {
+            return None;
+        }
+        let mut up = self.glb_uploads.remove(key).unwrap_or_else(GlbUpload::new);
+        if self.step_glb_upload(&mut up, model, mips, clock, budget_ms) {
+            Some(up.draws)
+        } else {
+            self.glb_uploads.insert(key.to_string(), up);
+            None
+        }
+    }
+
+    fn step_glb_upload(
+        &mut self,
+        up: &mut GlbUpload,
+        model: &crate::GlbModel,
+        mips: &[Vec<Vec<u8>>],
+        clock: fn() -> f64,
+        budget_ms: f64,
+    ) -> bool {
         let _span = fate_core::prof::span("render upload glb");
-        let tex: Vec<TextureId> = model
-            .textures
-            .iter()
-            .zip(mips)
-            .map(|(t, m)| self.upload_texture_mips(t, m))
-            .collect();
-        let mats: Vec<MaterialId> = model
-            .materials
-            .iter()
-            .map(|m| {
-                let mut d = m.desc;
-                d.texture = m.texture.and_then(|i| tex.get(i).copied());
-                self.upload_material(&d)
-            })
-            .collect();
-        let fallback = self.upload_material(&MaterialDesc::default());
-        model
-            .nodes
-            .iter()
-            .map(|(name, node)| {
-                let draws = node
-                    .primitives
-                    .iter()
-                    .map(|(mesh, mat)| {
-                        (
-                            self.upload_mesh_double_sided(mesh),
-                            mat.and_then(|i| mats.get(i).copied()).unwrap_or(fallback),
-                        )
-                    })
-                    .collect();
-                (name.clone(), draws)
-            })
-            .collect()
+        let t0 = clock();
+        while up.tex.len() < model.textures.len() {
+            let i = up.tex.len();
+            let id = self.upload_texture_mips(&model.textures[i], &mips[i]);
+            up.tex.push(id);
+            if clock() - t0 >= budget_ms {
+                return false;
+            }
+        }
+        if up.mats.is_none() {
+            let mats: Vec<MaterialId> = model
+                .materials
+                .iter()
+                .map(|m| {
+                    let mut d = m.desc;
+                    d.texture = m.texture.and_then(|i| up.tex.get(i).copied());
+                    self.upload_material(&d)
+                })
+                .collect();
+            let fallback = self.upload_material(&MaterialDesc::default());
+            up.mats = Some((mats, fallback));
+        }
+        let (mats, fallback) = up.mats.as_ref().expect("mats");
+        let total = model.nodes.len();
+        for (name, node) in model.nodes.iter().skip(up.node_index) {
+            let draws = node
+                .primitives
+                .iter()
+                .map(|(mesh, mat)| {
+                    (
+                        self.upload_mesh_double_sided(mesh),
+                        mat.and_then(|i| mats.get(i).copied()).unwrap_or(*fallback),
+                    )
+                })
+                .collect();
+            up.draws.insert(name.clone(), draws);
+            up.node_index += 1;
+            if up.node_index < total && clock() - t0 >= budget_ms {
+                return false;
+            }
+        }
+        true
     }
 
     /// Registers a vehicle's parts for instanced drawing and distance LOD.
@@ -1435,39 +1513,64 @@ impl Renderer {
             .iter()
             .map(|m| (self.upload_lit(&m.mesh, Some(&m.colors), true), m.texture))
             .collect();
-        let table = GraphicsTable::builtin();
-        let dense = parts
+        let n_parts = parts.len();
+        let part_meshes = parts
             .iter()
-            .map(|(id, mesh, ..)| {
-                if let Some((d, users)) = self.dense_of.get_mut(id) {
-                    *users += 1;
-                    return *d;
-                }
-                let d = crate::dent::subdivide(mesh, table.dent_edge_m, table.dent_mesh_max_tris);
-                let d = if d.indices.len() == mesh.indices.len() {
-                    *id
-                } else {
-                    let double_sided = matches!(
-                        self.meshes.get(id.0 as usize),
-                        Some(Some(GpuMesh {
-                            kind: MeshKind::Lit { double_sided: true },
-                            ..
-                        }))
-                    );
-                    self.upload_lit(&d, None, double_sided)
-                };
-                self.dense_of.insert(*id, (d, 1));
-                d
-            })
+            .map(|(_, mesh, ..)| Some((*mesh).clone()))
             .collect();
         self.groups.push(PartGroup {
             parts: parts.iter().map(|p| (p.0, p.2)).collect(),
-            dense,
+            part_meshes,
+            dense: vec![None; n_parts],
             merged,
             roughness: rough / n,
             metallic: metal / n,
         });
         PartGroupId(self.groups.len() as u32 - 1)
+    }
+
+    /// Ensures part `part` of `id` has its subdivided dent mesh built and
+    /// uploaded, returning it. Called lazily on first dent so vehicle
+    /// registration does not stall the frame (FATE-131).
+    pub fn ensure_part_dent_mesh(&mut self, id: PartGroupId, part: usize) -> MeshId {
+        let Some(g) = self.groups.get_mut(id.0 as usize) else {
+            return MeshId(0);
+        };
+        if let Some(Some(d)) = g.dense.get(part) {
+            return *d;
+        }
+        let Some(&(mesh_id, _)) = g.parts.get(part) else {
+            return MeshId(0);
+        };
+        if let Some((d, users)) = self.dense_of.get_mut(&mesh_id) {
+            let d = *d;
+            *users += 1;
+            g.dense[part] = Some(d);
+            g.part_meshes[part] = None;
+            return d;
+        }
+        let Some(mesh) = g.part_meshes.get_mut(part).and_then(Option::take) else {
+            return mesh_id;
+        };
+        let table = GraphicsTable::builtin();
+        let d = crate::dent::subdivide(&mesh, table.dent_edge_m, table.dent_mesh_max_tris);
+        let d = if d.indices.len() == mesh.indices.len() {
+            mesh_id
+        } else {
+            let double_sided = matches!(
+                self.meshes.get(mesh_id.0 as usize),
+                Some(Some(GpuMesh {
+                    kind: MeshKind::Lit { double_sided: true },
+                    ..
+                }))
+            );
+            self.upload_lit(&d, None, double_sided)
+        };
+        self.dense_of.insert(mesh_id, (d, 1));
+        if let Some(g) = self.groups.get_mut(id.0 as usize) {
+            g.dense[part] = Some(d);
+        }
+        d
     }
 
     /// Frees a part group's merged meshes (its vehicle was rebuilt, for
@@ -1478,11 +1581,15 @@ impl Renderer {
         };
         let merged = std::mem::take(&mut g.merged);
         let own: Vec<MeshId> = g.parts.drain(..).map(|p| p.0).collect();
-        g.dense.clear();
+        let dense = std::mem::take(&mut g.dense);
+        g.part_meshes.clear();
         for (mesh, _) in merged {
             self.remove_mesh(mesh);
         }
-        for id in own {
+        for (id, d) in own.into_iter().zip(dense) {
+            if d.is_none() {
+                continue;
+            }
             let Some((d, users)) = self.dense_of.get_mut(&id) else {
                 continue;
             };
@@ -1499,11 +1606,11 @@ impl Renderer {
 
     /// Each part's mesh to draw while it is dented (see [`crate::dent`]),
     /// in [`Renderer::register_part_group`] order.
-    pub fn part_group_dent_meshes(&self, id: PartGroupId) -> Vec<MeshId> {
-        self.groups
-            .get(id.0 as usize)
-            .map(|g| g.dense.clone())
-            .unwrap_or_default()
+    pub fn part_group_dent_meshes(&mut self, id: PartGroupId) -> Vec<MeshId> {
+        let len = self.groups.get(id.0 as usize).map_or(0, |g| g.parts.len());
+        (0..len)
+            .map(|k| self.ensure_part_dent_mesh(id, k))
+            .collect()
     }
 
     /// Registers a post-process effect from WGSL that defines

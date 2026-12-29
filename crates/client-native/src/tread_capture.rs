@@ -5,6 +5,8 @@
 //!   spot both ways and backing up, its treads running with the tracks;
 //! - `tread-close.gif`: close on the left tread while it drives and turns;
 //! - `tread-close.png`: a 1280 × 720 still of it;
+//! - `tread-side.png`: a 1280 × 720 still side on and low through the left
+//!   loop at tick 300, for the track frame and its running gear;
 //! - `tread-cost.json`: the scene pass's GPU time with the treads drawn and
 //!   left out (as before FATE-135), close on them while it turns: the
 //!   median of three alternating 60-frame blocks each.
@@ -21,6 +23,10 @@ use crate::demo::{CameraMode, Demo};
 
 const W: u32 = 1280;
 const H: u32 = 720;
+/// The side-on still's camera (`tread-side.png`).
+const SIDE_YAW: f32 = 1.45;
+const SIDE_PITCH: f32 = 0.06;
+const SIDE_DISTANCE: f32 = 5.5;
 
 fn gif_writer(path: &Path) -> Result<gif::Encoder<std::io::BufWriter<std::fs::File>>> {
     let file = std::fs::File::create(path)?;
@@ -110,6 +116,15 @@ pub fn run(out: &Path) -> Result<()> {
         let _ = d.frame(&mut r, dt, "");
     }
     d.mode = CameraMode::Orbit;
+    // Side on, low, through the left loop: the track frame and its wheels.
+    d.orbit.yaw = SIDE_YAW;
+    d.orbit.pitch = SIDE_PITCH;
+    d.orbit.distance = SIDE_DISTANCE;
+    for _ in 0..2 {
+        let _ = step(&mut d, &mut r);
+    }
+    let img = step(&mut d, &mut r);
+    crate::save_png(&out.join("tread-side.png"), &img)?;
     d.orbit.yaw = 1.45;
     d.orbit.pitch = 0.08;
     d.orbit.distance = 3.6;

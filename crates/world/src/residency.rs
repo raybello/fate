@@ -269,6 +269,7 @@ impl Residency {
         focus: WorldPos,
         far: bool,
     ) -> ResidencyStats {
+        let t0 = self.config.far_budget.map(|(clock, _)| clock());
         // The wanted set is recomputed only when the focus has moved more
         // than REFRESH_M since the last time, or the cap is exceeded. While
         // loads are pending the same list is worked through: recomputing
@@ -361,7 +362,6 @@ impl Residency {
             }
         }
         // Then the rest, nearest first, within the count and time budgets.
-        let t0 = self.config.far_budget.map(|(clock, _)| clock());
         let mut far_loads = 0;
         for c in &self.wanted {
             if world.is_loaded(*c) {

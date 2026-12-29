@@ -102,8 +102,9 @@ pub struct VehicleCard {
 pub struct RepairPreview {
     /// The damaged parts a repair restores: name and condition now (0 to 1).
     pub parts: Vec<(String, f32)>,
-    /// Damaged parts that cannot be repaired, by name.
-    pub locked: Vec<String>,
+    /// Damaged parts that cannot be repaired: name, and why (`no repair
+    /// bill`), shown in place of a bare "not repairable" (FATE-53 QA).
+    pub locked: Vec<(String, String)>,
     /// The bill for all of them: material name and grams.
     pub bill: Vec<(String, u32)>,
     /// What the inventory is short of: material name and grams.
@@ -111,14 +112,13 @@ pub struct RepairPreview {
 }
 
 impl RepairPreview {
-    /// Why Repair is off (`nothing to repair`, `not repairable`,
-    /// `needs 1.2 kg Rubber`), or `None` when it can go ahead.
+    /// Why Repair is off (`nothing to repair`, `not repairable: no repair
+    /// bill`, `needs 1.2 kg Rubber`), or `None` when it can go ahead.
     pub fn blocked(&self) -> Option<String> {
         if self.parts.is_empty() {
-            return Some(if self.locked.is_empty() {
-                "nothing to repair".into()
-            } else {
-                "not repairable".into()
+            return Some(match self.locked.first() {
+                None => "nothing to repair".into(),
+                Some((_, why)) => format!("not repairable: {why}"),
             });
         }
         self.short
@@ -190,6 +190,9 @@ pub struct RosterView {
     pub can_assemble: bool,
     /// A one-line message (the last action's result).
     pub message: Option<String>,
+    /// The prompt for Repair, from the player's AbilitySurge bindings
+    /// ("R / D-pad →"). The client fills it in.
+    pub repair_key: String,
 }
 
 /// What the screen asks the client to do.
@@ -380,7 +383,7 @@ impl RosterScreen {
         let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("fate-roster"));
         let p = ctx.layer_painter(layer);
         // Darken the sides, keep the vehicle in the middle clear.
-        let edge = Theme::fade(crate::theme::hex(&t.file.panel), 0.72);
+        let edge = Theme::fade(crate::theme::hex(&t.file.panel), t.file.scene_panel_alpha);
         let side = screen.width() * 0.30;
         p.rect_filled(
             Rect::from_min_max(screen.min, pos2(screen.left() + side, screen.bottom())),
@@ -437,7 +440,7 @@ impl RosterScreen {
             Align2::LEFT_BOTTOM,
             hint,
             t.small(),
-            t.dim,
+            t.dim_scene,
         );
         if let Some(msg) = &view.message {
             t.text(
@@ -470,10 +473,11 @@ impl RosterScreen {
                     return "Enter / Ⓐ break it down   Esc / Ⓑ keep it".into();
                 }
                 if self.confirm_repair.is_some() {
-                    return "R / ▶ repair it   Esc / Ⓑ cancel".into();
+                    return format!("{} repair it   Esc / Ⓑ cancel", view.repair_key);
                 }
                 format!(
-                    "↑↓ / D-pad choose   Enter / Ⓐ parts (break down a wreck)   E / Ⓧ rename   R / ▶ repair{assemble}   drag turn   Esc / Ⓑ close"
+                    "↑↓ / D-pad choose   Enter / Ⓐ parts (break down a wreck)   E / Ⓧ rename   {} repair{assemble}   drag turn   Esc / Ⓑ close",
+                    view.repair_key
                 )
             }
             RosterMode::Pick { .. } => {
@@ -576,7 +580,7 @@ impl RosterScreen {
                 Align2::LEFT_TOP,
                 &c.class,
                 t.small(),
-                t.dim,
+                t.dim_scene,
             );
             let label = t.text(
                 p,
@@ -639,7 +643,14 @@ impl RosterScreen {
         y += t.px(30.0);
         // Condition, then the stats.
         let row = |p: &Painter, y: f32, label: &str, frac: f32, value: String, col: Color32| {
-            t.text(p, pos2(left, y), Align2::LEFT_TOP, label, t.small(), t.dim);
+            t.text(
+                p,
+                pos2(left, y),
+                Align2::LEFT_TOP,
+                label,
+                t.small(),
+                t.dim_scene,
+            );
             t.text(
                 p,
                 pos2(left + w, y),
@@ -666,7 +677,7 @@ impl RosterScreen {
         }
         if !c.mounts.is_empty() {
             y += t.px(6.0);
-            t.label(p, pos2(left, y), "WEAPON MOUNTS", t.dim);
+            t.label(p, pos2(left, y), "WEAPON MOUNTS", t.dim_scene);
             y += t.px(22.0);
             for (label, weapon) in &c.mounts {
                 t.text(p, pos2(left, y), Align2::LEFT_TOP, label, t.small(), t.text);
@@ -676,7 +687,11 @@ impl RosterScreen {
                     Align2::RIGHT_TOP,
                     weapon.as_deref().unwrap_or("empty"),
                     t.small(),
-                    if weapon.is_some() { t.text } else { t.dim },
+                    if weapon.is_some() {
+                        t.text
+                    } else {
+                        t.dim_scene
+                    },
                 );
                 y += t.px(20.0);
             }
@@ -684,7 +699,7 @@ impl RosterScreen {
         // A wreck: what breaking it down gives back (FATE-46).
         if let Some(b) = &c.breakdown {
             y += t.px(6.0);
-            t.label(p, pos2(left, y), "BREAK DOWN GIVES", t.dim);
+            t.label(p, pos2(left, y), "BREAK DOWN GIVES", t.dim_scene);
             y += t.px(22.0);
             const SHOWN: usize = 6;
             for (name, now, after) in b.parts.iter().take(SHOWN) {
@@ -706,7 +721,7 @@ impl RosterScreen {
                     Align2::LEFT_TOP,
                     format!("and {} more parts", b.parts.len() - SHOWN),
                     t.small(),
-                    t.dim,
+                    t.dim_scene,
                 );
                 y += t.px(20.0);
             }
@@ -733,7 +748,7 @@ impl RosterScreen {
             && self.confirm_repair == Some(id)
         {
             y += t.px(6.0);
-            t.label(p, pos2(left, y), "REPAIR", t.dim);
+            t.label(p, pos2(left, y), "REPAIR", t.dim_scene);
             y += t.px(22.0);
             for (name, now) in &r.parts {
                 t.text(p, pos2(left, y), Align2::LEFT_TOP, name, t.small(), t.text);
@@ -747,15 +762,22 @@ impl RosterScreen {
                 );
                 y += t.px(20.0);
             }
-            for name in &r.locked {
-                t.text(p, pos2(left, y), Align2::LEFT_TOP, name, t.small(), t.dim);
+            for (name, why) in &r.locked {
+                t.text(
+                    p,
+                    pos2(left, y),
+                    Align2::LEFT_TOP,
+                    name,
+                    t.small(),
+                    t.dim_scene,
+                );
                 t.text(
                     p,
                     pos2(left + w, y),
                     Align2::RIGHT_TOP,
-                    "not repairable",
+                    format!("not repairable: {why}"),
                     t.small(),
-                    t.dim,
+                    t.dim_scene,
                 );
                 y += t.px(20.0);
             }
@@ -771,7 +793,7 @@ impl RosterScreen {
         }
         // Actions.
         y += t.px(14.0);
-        t.label(p, pos2(left, y), "ACTIONS", t.dim);
+        t.label(p, pos2(left, y), "ACTIONS", t.dim_scene);
         y += t.px(24.0);
         let mut action = |label: &str, key: &str, on: bool, note: Option<&str>| {
             let col = if on { t.text } else { Theme::fade(t.dim, 0.7) };
@@ -826,7 +848,12 @@ impl RosterScreen {
                 } else {
                     blocked.clone()
                 };
-                action("Repair", "R / ▶", blocked.is_none(), note.as_deref());
+                action(
+                    "Repair",
+                    &view.repair_key,
+                    blocked.is_none(),
+                    note.as_deref(),
+                );
             }
             RosterMode::Pick { .. } => {
                 let note = match c.state {
@@ -863,6 +890,7 @@ pub fn demo_view() -> RosterView {
         ]
     };
     RosterView {
+        repair_key: crate::workbench::surge_prompt(&crate::settings::Settings::default()),
         mode: RosterMode::Manage,
         cards: vec![
             VehicleCard {
@@ -876,7 +904,7 @@ pub fn demo_view() -> RosterView {
                 breakdown: None,
                 repair: Some(RepairPreview {
                     parts: vec![("Street tyres".into(), 0.45)],
-                    locked: vec!["Engine".into()],
+                    locked: vec![("Engine".into(), "no repair bill".into())],
                     bill: vec![("Rubber".into(), 1210)],
                     short: vec![],
                 }),
@@ -1008,7 +1036,27 @@ mod tests {
         assert_eq!(r.confirm_breakdown, None);
     }
 
-    /// FATE-98: Repair (R / ▶) on a ready vehicle shows the bill on the
+    /// The Repair prompt comes from the player's AbilitySurge bindings, in
+    /// the hint line and its confirm.
+    #[test]
+    fn the_repair_prompt_names_the_surge_bindings() {
+        use crate::settings::{Input, Settings};
+        let mut v = demo_view();
+        let mut r = RosterScreen::default();
+        assert!(r.hint(&v).contains("R / D-pad → repair"), "{}", r.hint(&v));
+        let mut settings = Settings::default();
+        settings.rebind(Action::AbilitySurge, Input::Key("G".into()));
+        v.repair_key = crate::workbench::surge_prompt(&settings);
+        assert!(r.hint(&v).contains("G / D-pad → repair"), "{}", r.hint(&v));
+        r.confirm_repair = Some(1);
+        assert!(
+            r.hint(&v).starts_with("G / D-pad → repair it"),
+            "{}",
+            r.hint(&v)
+        );
+    }
+
+    /// FATE-98: Repair (R / D-pad →) on a ready vehicle shows the bill on the
     /// first press and asks for the repair on the second; Esc cancels; a
     /// card it cannot repair says why and does nothing.
     #[test]
@@ -1016,7 +1064,7 @@ mod tests {
         let mut v = demo_view();
         let worn = RepairPreview {
             parts: vec![("Street tyres".into(), 0.45)],
-            locked: vec!["Engine".into()],
+            locked: vec![("Engine".into(), "no repair bill".into())],
             bill: vec![("Rubber".into(), 1200)],
             short: vec![],
         };
@@ -1049,7 +1097,10 @@ mod tests {
             bill: vec![],
             ..worn.clone()
         };
-        assert_eq!(locked_only.blocked().as_deref(), Some("not repairable"));
+        assert_eq!(
+            locked_only.blocked().as_deref(),
+            Some("not repairable: no repair bill")
+        );
         assert_eq!(
             RepairPreview::default().blocked().as_deref(),
             Some("nothing to repair")

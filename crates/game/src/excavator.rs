@@ -102,6 +102,11 @@ pub struct TreadLook {
     /// the longer of the two.
     #[serde(default)]
     pub axis: Option<u8>,
+    /// Per tread, the glb nodes that turn with it (road wheels, idler,
+    /// sprocket, top rollers), each about its own x axis at its origin, by
+    /// the track's distance over the node's largest radius about that axis.
+    #[serde(default)]
+    pub wheels: Vec<Vec<String>>,
 }
 
 /// Excavator tuning (`data/excavator.ron`).

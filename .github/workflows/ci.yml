@@ -66,7 +66,9 @@ jobs:
           {
             echo "### Changes (FATE-144)"
             if [ "$code" = true ]; then echo "Code changed (or not a PR): every job runs."; else echo "Documentation only: the build, test and bench jobs are skipped."; fi
-            [ -f files.txt ] && { echo; echo '```'; head -50 files.txt; echo '```'; }
+            # An if, not [ -f ] &&: on a push there is no files.txt, and a
+            # false test as the block's last command would fail the step.
+            if [ -f files.txt ]; then echo; echo '```'; head -50 files.txt; echo '```'; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Runners (FATE-145). Every job runs on GitHub's hosted runners, except
@@ -351,6 +353,10 @@ jobs:
         run: |
           target/release/fate-client-native --visual-smoke visual-frames
           target/release/fate-tools visual-check visual-frames --diffs visual-diffs
+          # FATE-137: water GPU time and draws at the ford.
+          target/release/fate-client-native --water-gpu visual-frames/water-gpu.json --size 480x270
+          target/release/fate-tools budget-check visual-frames/water-gpu.json perf-budgets.toml \
+            gpu.water_ratio_lavapipe=water_gpu_ratio gpu.water_draws
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && steps.visual.outcome != 'skipped' }}
         with:
@@ -426,6 +432,8 @@ jobs:
         run: tools/dev/spacetime.sh up
       - name: Conformance suite, privacy and budgets against SpacetimeDB
         run: tools/dev/spacetime.sh test
+      - name: The backend restarts with a session intact (FATE-53)
+        run: tools/dev/spacetime.sh restart-test
       - name: Client bindings match the module
         run: |
           tools/dev/spacetime.sh bindings
@@ -438,7 +446,9 @@ jobs:
           cargo build --release --target wasm32-unknown-unknown
       - name: Server log
         if: always()
-        run: tail -n 200 "$SPACETIME_STATE/server.log" || true
+        run: |
+          tail -n 200 "$SPACETIME_STATE/server.log" || true
+          tail -n 100 "$SPACETIME_STATE/persist.log" || true
 
   native-windows:
     name: native (windows-latest)

@@ -242,6 +242,13 @@ impl GameUi {
         }
     }
 
+    /// Whether the title's first row reads Continue (a save was loaded) or
+    /// New game (a new profile): QA finding 1 (FATE-53). Captures, which
+    /// never load a save, keep the default, Continue.
+    pub fn set_can_continue(&mut self, loaded: bool) {
+        self.data.can_continue = loaded;
+    }
+
     /// The playtest missions, (label, scene id) in story order (FATE-53):
     /// the title lists them under Continue, and finishing one continues
     /// into the next.
@@ -633,7 +640,11 @@ impl GameUi {
         let roster_view = self
             .roster
             .as_ref()
-            .map(|(_, mode)| demo.roster_view(mode.clone(), self.roster_message.clone()));
+            .map(|(_, mode)| demo.roster_view(mode.clone(), self.roster_message.clone()))
+            .map(|mut v| {
+                v.repair_key = fate_ui::workbench::surge_prompt(&self.settings);
+                v
+            });
         let mut roster_events = Vec::new();
         let workbench_view = self
             .workbench
@@ -651,6 +662,10 @@ impl GameUi {
                     equip_hint: "No vehicle".into(),
                     ..Default::default()
                 })
+        });
+        let garage_view = garage_view.map(|mut v| {
+            v.workbench_key = fate_ui::workbench::surge_prompt(&self.settings);
+            v
         });
         if let (Some(g), Some(view), Some((key, option, detail))) = (
             self.garage.as_mut(),

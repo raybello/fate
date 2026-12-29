@@ -54,10 +54,22 @@ struct Visual(Vec<(MeshId, MaterialId, Mat4)>);
 
 /// Which of a body's [`Visual`] meshes are treads (FATE-135): per mesh, the
 /// track it follows (0 left, 1 right), and how far each track has run, m.
+/// `wheel`, per mesh, is the track a running-gear wheel turns with and its
+/// radius, m: it spins about its node's x axis by the distance over that.
 #[derive(Component)]
 struct Treads {
     track: Vec<Option<usize>>,
+    wheel: Vec<Option<(usize, f32)>>,
     scroll_m: [f32; 2],
+}
+
+/// A wheel node's largest radius about its x axis (its axle), m.
+fn wheel_radius(node: &fate_render::glb::GlbNode) -> f32 {
+    node.primitives
+        .iter()
+        .flat_map(|(m, _)| m.positions.iter())
+        .map(|p| p[1].hypot(p[2]))
+        .fold(0.0, f32::max)
 }
 
 /// The plasma dart's length at its preset scale, m: a tracer's stretch is
@@ -142,8 +154,6 @@ struct VehicleGroup {
     group: PartGroupId,
     /// Per primitive: the part entity, its body-local offset, mesh, material.
     members: Vec<(Entity, Mat4, MeshId, MaterialId)>,
-    /// Per member: the mesh to draw while its part is dented.
-    dense: Vec<MeshId>,
     /// How far its colour is still the loading primer (FATE-119): 1 when
     /// its glb arrives after the vehicle was shown, easing to 0.
     fade: f32,
@@ -391,7 +401,6 @@ fn art_vehicles(r: &mut Renderer, app: &mut App) {
         let group = r.register_part_group(&refs);
         app.world.entity_mut(vehicle).insert(VehicleGroup {
             group,
-            dense: r.part_group_dent_meshes(group),
             fade: 0.0,
             members,
             frame,
@@ -439,6 +448,39 @@ impl Default for Turntable {
 /// sweeps, a little more than the near plane needs (playtest finding 12).
 const CHASE_CLEARANCE_M: f32 = 0.3;
 
+/// The chase sweep's step past a host collider it starts in or meets, m,
+/// and the most steps it takes (a machine's parts are a few metres across).
+const HOST_SWEEP_STEP_M: f32 = 0.25;
+const HOST_SWEEP_STEPS: usize = 48;
+
+/// A possessed host's chase camera (`data/chase_camera.ron`, FATE-53 QA).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostCamera {
+    /// Distance behind the target, m.
+    distance: f32,
+    /// Height above the target, m.
+    height: f32,
+}
+
+/// `data/chase_camera.ron`: the chase camera per possessed host.
+#[derive(Debug, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HostCameras {
+    #[allow(dead_code)]
+    version: u32,
+    /// By possessable id, then by vehicle id.
+    hosts: std::collections::BTreeMap<String, HostCamera>,
+}
+
+fn host_cameras() -> &'static HostCameras {
+    static C: std::sync::OnceLock<HostCameras> = std::sync::OnceLock::new();
+    C.get_or_init(|| {
+        ron::from_str(include_str!("../../../data/chase_camera.ron"))
+            .expect("data/chase_camera.ron is valid")
+    })
+}
+
 /// Seconds of no input before the turntable turns by itself, and its rate.
 const TURNTABLE_IDLE_S: f32 = 2.0;
 const TURNTABLE_RAD_S: f32 = 0.3;
@@ -454,6 +496,9 @@ pub struct Demo {
     /// Current camera mode.
     pub mode: CameraMode,
     chase: ChaseCamera,
+    /// The scene's chase distance and height while a possessed host's
+    /// camera (`data/chase_camera.ron`) replaces them; `None` otherwise.
+    chase_scene: Option<(f32, f32)>,
     pub(crate) focus: Option<Entity>,
     /// Draw tread meshes (FATE-135); off, they are left out as before the
     /// tread nodes were drawn (for the tread capture's cost comparison).
@@ -598,6 +643,49 @@ pub const WEB_MESH_BUDGET_MS: f64 = 4.0;
 #[cfg(target_arch = "wasm32")]
 pub const WEB_TEXTURE_BUDGET_MS: f64 = 4.0;
 
+/// Wall-clock deadline from frame start for all web streaming work (far
+/// chunk loads, glb preparation/upload, chunk meshing, terrain texture
+/// detail), ms (FATE-131): leaves headroom for render encode/submit and
+/// browser compositing so steady frames stay within the 16.7 ms budget.
+#[cfg(target_arch = "wasm32")]
+pub const WEB_FRAME_STREAM_DEADLINE_MS: f64 = 9.0;
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static FRAME_DEADLINE_MS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    static STREAM_STARVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Records the start of a frame for the shared web streaming deadline.
+#[cfg(target_arch = "wasm32")]
+pub fn begin_frame_budget(t0: f64) {
+    FRAME_DEADLINE_MS.with(|c| c.set(t0 + WEB_FRAME_STREAM_DEADLINE_MS));
+}
+
+/// Remaining streaming budget in this frame, capped at `cap_ms` (ms).
+/// Returns `0.0` once the frame's wall-clock deadline has passed, except
+/// after 15 consecutive starved frames where a 0.5 ms slice is allowed so
+/// slow devices still make forward progress.
+#[cfg(target_arch = "wasm32")]
+pub fn stream_budget(cap_ms: f64) -> f64 {
+    let left = FRAME_DEADLINE_MS.with(|c| c.get()) - clock_ms();
+    if left > 0.0 {
+        STREAM_STARVED.with(|s| s.set(0));
+        left.min(cap_ms)
+    } else {
+        STREAM_STARVED.with(|s| {
+            let n = s.get() + 1;
+            if n >= 15 {
+                s.set(0);
+                0.5_f64.min(cap_ms)
+            } else {
+                s.set(n);
+                0.0
+            }
+        })
+    }
+}
+
 /// Play mode: every tick's input and the state hash every 60 ticks, for
 /// `fate-sim-run --inputs`.
 #[derive(Resource)]
@@ -692,6 +780,7 @@ impl Demo {
                 vfx_warm_done_ms: None,
                 vfx_warm_max_ms: 0.0,
                 chase_collision: true,
+                chase_scene: None,
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -749,6 +838,7 @@ impl Demo {
                 vfx_warm_done_ms: None,
                 vfx_warm_max_ms: 0.0,
                 chase_collision: true,
+                chase_scene: None,
                 garage_cache: Default::default(),
                 art_groups: Vec::new(),
                 audio: None,
@@ -940,6 +1030,7 @@ impl Demo {
             vfx_warm_done_ms: None,
             vfx_warm_max_ms: 0.0,
             chase_collision: true,
+            chase_scene: None,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -1036,6 +1127,7 @@ impl Demo {
             vfx_warm_done_ms: None,
             vfx_warm_max_ms: 0.0,
             chase_collision: true,
+            chase_scene: None,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -1190,6 +1282,82 @@ impl Demo {
         }
     }
 
+    /// The possessed host's id for `data/chase_camera.ron`: its
+    /// possessable id, else its vehicle id.
+    fn host_camera(&self) -> Option<HostCamera> {
+        let w = &self.app.world;
+        let host = w.get_resource::<fate_game::possess::Possession>()?.host;
+        let table = &host_cameras().hosts;
+        let by_def = w
+            .get::<fate_game::possess::Possessable>(host)
+            .and_then(|p| table.get(&p.def));
+        let by_vehicle = || {
+            w.get_resource::<fate_game::vehicle::Vehicles>()
+                .and_then(|v| v.0.iter().find(|x| x.entity == host))
+                .and_then(|x| table.get(&x.assembly.id))
+        };
+        by_def.or_else(by_vehicle).copied()
+    }
+
+    /// Sets the chase camera's distance and height for the possessed host,
+    /// or puts the scene's back when the host has none.
+    fn apply_host_camera(&mut self) {
+        match self.host_camera() {
+            Some(c) => {
+                if self.chase_scene.is_none() {
+                    self.chase_scene = Some((self.chase.distance, self.chase.height));
+                }
+                self.chase.distance = c.distance;
+                self.chase.height = c.height;
+            }
+            None => {
+                if let Some((d, h)) = self.chase_scene.take() {
+                    self.chase.distance = d;
+                    self.chase.height = h;
+                }
+            }
+        }
+    }
+
+    /// The possessed host's own bodies, which the chase sweep skips: a
+    /// vehicle's parts, or a machine's body (all five of the excavator's).
+    fn host_bodies(&self) -> Vec<fate_sim::BodyHandle> {
+        let w = &self.app.world;
+        let Some(host) = w
+            .get_resource::<fate_game::possess::Possession>()
+            .map(|p| p.host)
+        else {
+            return Vec::new();
+        };
+        if let Some(v) = w
+            .get_resource::<fate_game::vehicle::Vehicles>()
+            .and_then(|v| v.0.iter().find(|x| x.entity == host))
+        {
+            return v.assembly.parts.iter().map(|p| p.body).collect();
+        }
+        let mut out: Vec<fate_sim::BodyHandle> = w
+            .get::<fate_game::possess::Possessable>(host)
+            .map(|p| vec![p.body])
+            .unwrap_or_default();
+        if let Some(x) = w.get::<fate_game::excavator::Excavator>(host) {
+            out.extend(x.bodies);
+        }
+        out
+    }
+
+    /// Whether the alien is in a machine rather than a vehicle: the host is
+    /// not its home vehicle and not in `Vehicles`.
+    fn in_machine(&self) -> bool {
+        let w = &self.app.world;
+        let Some(p) = w.get_resource::<fate_game::possess::Possession>() else {
+            return false;
+        };
+        p.host != p.home
+            && !w
+                .get_resource::<fate_game::vehicle::Vehicles>()
+                .is_some_and(|v| v.0.iter().any(|x| x.entity == p.host))
+    }
+
     /// The player's vehicle's index in `Vehicles` (see [`Self::vehicle`]).
     fn vehicle_index(&self) -> usize {
         let e = self.vehicle().map(|v| v.entity);
@@ -1241,7 +1409,9 @@ impl Demo {
             ],
             // The current vehicle's weapon mounts (FATE-109), filled in below.
             weapons: Vec::new(),
-            objective: Some(("First Host".into(), "Drive to the gas station".into())),
+            // Only a mission has an objective (set below); test scenes show
+            // none (QA finding, FATE-53).
+            objective: None,
             ..Default::default()
         };
         if let Some(e) = self.focus
@@ -1317,6 +1487,13 @@ impl Demo {
                     .unwrap_or(0)
             })
         });
+        // In a machine (the excavator, a pump, the crane's yard machines) the
+        // weapon block is the machine's: none, so it hides (FATE-53 QA,
+        // finding 7). The home vehicle's mounts come back on the jump home.
+        if self.in_machine() {
+            h.weapons.clear();
+            h.active_weapon = 0;
+        }
         if let Some(v) = self.vehicle() {
             let tel = &v.drive_telemetry;
             h.rpm = tel.rpm;
@@ -1692,6 +1869,7 @@ impl Demo {
                 .map(|(mesh, mat)| (*mesh, *mat, local))
                 .collect();
             let mut track: Vec<Option<usize>> = vec![None; parts.len()];
+            let mut wheel: Vec<Option<(usize, f32)>> = vec![None; parts.len()];
             // The excavator's treads (FATE-135): its tread nodes are its
             // node's children in the glb, drawn with it at their pose
             // relative to it, and marked as treads.
@@ -1711,6 +1889,23 @@ impl Demo {
                     for (mesh, mat) in d {
                         parts.push((*mesh, *mat, rel));
                         track.push(Some(i));
+                        wheel.push(None);
+                    }
+                }
+                // The running gear turns with its tread (FATE-135).
+                for (i, names) in look.wheels.iter().enumerate() {
+                    for n in names {
+                        let (Some(node), Some(d)) = (model.model.nodes.get(n), model.draws.get(n))
+                        else {
+                            continue;
+                        };
+                        let rel = local * own.world.inverse() * node.world;
+                        let radius = wheel_radius(node);
+                        for (mesh, mat) in d {
+                            parts.push((*mesh, *mat, rel));
+                            track.push(None);
+                            wheel.push((radius > 0.0).then_some((i, radius)));
+                        }
                     }
                 }
             }
@@ -1719,6 +1914,7 @@ impl Demo {
             if track.iter().any(Option::is_some) {
                 ent.insert(Treads {
                     track,
+                    wheel,
                     scroll_m: [0.0; 2],
                 });
             }
@@ -2277,6 +2473,16 @@ impl Demo {
             }
             None if self.paused => {}
             None => {
+                // Far chunk loads share the frame's streaming deadline (FATE-131).
+                #[cfg(target_arch = "wasm32")]
+                if let Some(mut t) = self
+                    .app
+                    .world
+                    .get_resource_mut::<fate_game::terrain::Terrain>()
+                    && let Some((_, ms)) = t.residency.config.far_budget.as_mut()
+                {
+                    *ms = stream_budget(2.5) as f32;
+                }
                 let before = self.mission_complete();
                 self.app.run_frame(dt);
                 if before == Some(false) && self.mission_complete() == Some(true) {
@@ -2293,6 +2499,9 @@ impl Demo {
         drop(p);
         let p = phase("props_vfx");
         // Sliced glb preparation (single-threaded web build, FATE-131).
+        #[cfg(target_arch = "wasm32")]
+        showcase::pump(clock_ms, stream_budget(2.5));
+        #[cfg(not(target_arch = "wasm32"))]
         showcase::pump(clock_ms, showcase::GLB_SLICE_BUDGET_MS);
         self.draw_structures(r);
         self.draw_drones(r);
@@ -2427,6 +2636,10 @@ impl Demo {
             }
             _ => None,
         };
+        // A possessed machine or a big vehicle has its own chase camera,
+        // and the sweep skips its own bodies (FATE-53 QA, finding 2).
+        self.apply_host_camera();
+        let host_bodies = self.host_bodies();
         let mut cam: Camera = match (self.mode, focus) {
             _ if turntable.is_some() => turntable.expect("checked"),
             (CameraMode::Chase, Some(t)) => {
@@ -2452,10 +2665,28 @@ impl Demo {
                         if !on {
                             return None;
                         }
-                        physics?
-                            .world
-                            .shape_cast(&ball, from, fate_core::Quat::IDENTITY, dir, len, filter)
-                            .map(|h| h.toi)
+                        let world = &physics?.world;
+                        // Step past the host's own colliders: a machine built
+                        // like world geometry is in the TERRAIN group.
+                        let mut start = 0.0;
+                        for _ in 0..HOST_SWEEP_STEPS {
+                            let hit = world.shape_cast(
+                                &ball,
+                                from + dir * start,
+                                fate_core::Quat::IDENTITY,
+                                dir,
+                                len - start,
+                                filter,
+                            )?;
+                            if !host_bodies.contains(&hit.body) {
+                                return Some(start + hit.toi);
+                            }
+                            start += hit.toi + HOST_SWEEP_STEP_M;
+                            if start >= len {
+                                return None;
+                            }
+                        }
+                        None
                     })
             }
             (_, f) => {
@@ -2547,7 +2778,22 @@ impl Demo {
                             axis: look.axis,
                         },
                     ),
-                    None => f.draw(*mesh, *mat, body * *local),
+                    None => match treads.and_then(|tr| {
+                        tr.wheel
+                            .get(k)
+                            .copied()
+                            .flatten()
+                            .map(|(i, rad)| (tr, i, rad))
+                    }) {
+                        // Rolling forward: the wheel's top moves forward (-z),
+                        // a negative turn about +x.
+                        Some((tr, i, rad)) => f.draw(
+                            *mesh,
+                            *mat,
+                            body * *local * Mat4::from_rotation_x(-tr.scroll_m[i.min(1)] / rad),
+                        ),
+                        None => f.draw(*mesh, *mat, body * *local),
+                    },
                 }
             }
         }
@@ -2632,9 +2878,10 @@ impl Demo {
                 for (k, (((_, _, mesh, mat), pose), tag)) in
                     g.members.iter().zip(&poses).zip(&tags).enumerate()
                 {
-                    let mesh = match g.dense.get(k) {
-                        Some(d) if *tag > 0.0 => *d,
-                        _ => *mesh,
+                    let mesh = if *tag > 0.0 {
+                        r.ensure_part_dent_mesh(g.group, k)
+                    } else {
+                        *mesh
                     };
                     f.draw_dented(mesh, *mat, *pose, *tag);
                 }
@@ -2939,5 +3186,38 @@ mod weapon_hud_tests {
         assert!(up.y > 0.4, "{up:?}");
         assert!((g.transform_point3(pivot) - pivot).length() < 1e-5);
         assert!((yoke.transform_vector3(fate_core::Vec3::Y) - fate_core::Vec3::Y).length() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod host_camera_tests {
+    use super::*;
+
+    /// Every host in `data/chase_camera.ron` is a real possessable or
+    /// vehicle id, with a positive distance and height (FATE-53 QA).
+    #[test]
+    fn host_cameras_name_real_hosts() {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data");
+        let ids = |dir: &str| -> Vec<String> {
+            std::fs::read_dir(format!("{root}/{dir}"))
+                .expect("data dir")
+                .filter_map(|e| std::fs::read_to_string(e.ok()?.path()).ok())
+                .filter_map(|t| {
+                    let at = t.find("id: \"")? + 5;
+                    Some(t[at..at + t[at..].find('"')?].to_string())
+                })
+                .collect()
+        };
+        let possessables = ids("possessables");
+        let vehicles = ids("vehicles");
+        let table = &host_cameras().hosts;
+        assert!(table.contains_key("possess.excavator"));
+        for (id, c) in table {
+            assert!(
+                possessables.contains(id) || vehicles.contains(id),
+                "{id} is not in data/possessables or data/vehicles"
+            );
+            assert!(c.distance > 0.0 && c.height > 0.0, "{id}: {c:?}");
+        }
     }
 }
