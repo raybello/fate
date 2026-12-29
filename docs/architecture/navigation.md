@@ -7,7 +7,7 @@ Enemy swarms walk on a **navmesh**: convex polygons laid over the ground, built 
 | Tiled build from the terrain | `fate_world::nav` | [Below](#the-build) |
 | Path queries | `nav::NavMesh`, `nav::NavQuery` | [Below](#path-queries) |
 | Dynamic tiles | `nav::NavTiles` | [Below](#dynamic-tiles) |
-| Crowd | | Next PR of FATE-126 |
+| Crowd | `nav::Crowd` | [Below](#crowd) |
 | The Hollow on the navmesh | `fate_game::ai` | Last PR, behind a flag. Until then they use the [flow-field grid](ai.md#nav-grid-and-flow-fields) |
 
 ![The navmesh following a tunnel as it is dug](../assets/img/world/fate-126-navmesh-dig.gif)
@@ -86,7 +86,7 @@ flowchart LR
 *`cargo run --release -p fate-world --example nav_path_svg`. The search looked at 104 polygons.*
 
 - **Search.** A* enters each polygon at the middle of the first portal that reaches it. The estimate is the straight distance × 0.999. If the goal is out of reach, or the node limit runs out, the path leads to the reached polygon nearest the goal and `complete` is false. Equal costs are settled by node number, so the answer is the same on every machine.
-- **String pulling.** The funnel algorithm: walk the corridor's portals, narrowing a left and a right side from the last corner, and turn where one crosses the other. The result is the shortest line *inside the corridor*, which can bend at a tile side when a slightly different corridor would be straighter. The crowd's corridor optimisation (a later PR) smooths those out.
+- **String pulling.** The funnel algorithm: walk the corridor's portals, narrowing a left and a right side from the last corner, and turn where one crosses the other. The result is the shortest line *inside the corridor*, which can bend at a tile side when a slightly different corridor would be straighter. The [crowd](#crowd) smooths those out.
 - **Ray.** Follows a straight line from polygon to polygon and stops at the first wall. It is how an agent asks "can I go straight there?".
 - **No off-mesh links.** Ramps up to 40° are ordinary polygons, so nothing needs one yet.
 
@@ -125,6 +125,37 @@ sequenceDiagram
 
 `prime` builds everything at once, for scene starts.
 
+## Crowd
+
+`nav::Crowd` walks many agents at once, after Detour's `dtCrowd`. The owner gives each agent a `Goal` (a point, a velocity or nothing) and calls `update` once per sim tick.
+
+![Two groups of 30 changing sides through a gap](../assets/img/world/fate-126-swarm.svg)
+
+*`cargo run --release -p fate-world --example nav_swarm_svg`: two groups of 30 change sides through a 6 m gap and past five pits.*
+
+```mermaid
+flowchart LR
+  r["recover<br/>stale polygons"] --> p["plan<br/>8 searches a tick,<br/>first come first served"]
+  p --> s["steer<br/>next corner,<br/>push from the crowd"]
+  s --> a["avoid<br/>29 candidate velocities,<br/>lowest cost wins"]
+  a --> m["advance<br/>part overlaps,<br/>slide along the mesh"]
+```
+
+- **Corridor.** Each agent keeps the polygons between it and its goal, and updates the front as it crosses them, so it searches again only when the goal has moved `repath_m`, the path went stale or was partial, or it was shoved out of its corridor and the way back is a detour. Every `optimise_ticks` it tries a ray to the corner after next and cuts the corridor short if that is clear.
+- **Avoidance.** An agent looks at its nearest `neighbours` within 7 m. Candidates are the wanted velocity, nine headings within 90° of its way at three speeds, and a stop; never backwards, or oncoming traffic would herd it along. Two walkers each take half of a dodge, and one standing still takes none.
+- **Contact.** Three rounds push overlapping agents apart, then each slides along the mesh, so nobody leaves it.
+
+A candidate \(v\) costs
+
+$$ w_{want} \frac{\lVert v - v_{want} \rVert}{s} + w_{keep} \frac{\lVert v - v_{now} \rVert}{v_{max}} + w_{hit} \left( \frac{1}{0.1 + t} - \frac{1}{0.1 + h} \right) $$
+
+where \(t\) is the time to the first collision, at most the horizon \(h\), and \(s\) is the wanted speed, at least a fifth of \(v_{max}\).
+
+!!! example "Worked example"
+    A Skitter (\(v_{max} = 14\) m/s, \(h = 0.8\) s) runs at full speed at something it will hit in 0.3 s. Carrying on costs \(0.35 \times (1/0.4 - 1/0.9) = 0.49\). Turning 22.5° is a change of \(2 \sin 11.25° = 0.39\) of its speed, and costs \(2.0 \times 0.39 + 0.6 \times 0.39 = 1.01\) even if it clears the obstacle, so it carries on. At 0.15 s carrying on costs \(0.35 \times (1/0.25 - 1/0.9) = 1.01\), and from there it turns.
+
+An agent that shares its goal with many others stops where the crowd around the goal lets it, up to a few metres short.
+
 ## Settings
 
 `data/nav.ron`, compiled in. There is one agent size: the Skitter, the only ground drone.
@@ -140,6 +171,12 @@ sequenceDiagram
 | `detail_step_m`, `detail_error_m` | 1.0, 0.15 | Detail sampling |
 | `stream.radius_m`, `margin_m` | 80, 24 | Tiles kept around a player |
 | `stream.per_tick`, `latency_ticks` | 1, 4 | Builds started per tick, ticks until used |
+| `crowd.paths_per_tick`, `path_nodes` | 8, 1024 | Searches per tick, polygons each may look at |
+| `crowd.repath_m`, `repath_ticks` | 2, 15 | Goal movement that needs a new path, ticks between an agent's searches |
+| `crowd.optimise_ticks` | 10 | Ticks between tries at a shorter corridor |
+| `crowd.neighbours`, `horizon_s` | 6, 0.8 | Whom to avoid, how far ahead |
+| `crowd.w_want`, `w_keep`, `w_hit` | 2.0, 0.6, 0.35 | Avoidance costs |
+| `crowd.gap_m`, `push_mps` | 0.6, 4 | Space agents keep, the most it pushes |
 
 ![Polygons around a crater](../assets/img/world/fate-126-navmesh-crater.jpg)
 
@@ -147,7 +184,7 @@ sequenceDiagram
 
 ## Determinism
 
-The build up to the polygons is integer maths, apart from the slope and wall-error tests; those and the detail mesh use only `+ − × ÷`, `sqrt` and `ceil`. Loops are bounded, ties break on indices, and there are no hash maps. `tests/cross_platform.rs` holds golden hashes of four tiles and of the paths across them, checked natively and in wasm.
+The build up to the polygons is integer maths, apart from the slope and wall-error tests; those and the detail mesh use only `+ − × ÷`, `sqrt` and `ceil`. Loops are bounded, ties break on indices, and there are no hash maps. `tests/cross_platform.rs` holds golden hashes of four tiles, of the paths across them and of 240 ticks of a crowd on them, checked natively and in wasm.
 
 `TileInput` owns its samples, so tiles build on workers and are swapped in on a fixed tick ([above](#dynamic-tiles)).
 
@@ -187,6 +224,13 @@ Digging without a pause costs the sim's thread this much per tick, tile swaps an
 | --- | --- | --- | --- |
 | Median | 0.24 ms | 0.51 ms | |
 | Longest | 0.33 ms | 0.77 ms | 1.5 / 3.0 ms |
+
+A crowd chasing one target that runs at 12 m/s around a 60 m square costs this much per tick (1,200 ticks, one core):
+
+| `Crowd::update` | Native, mean / p99 | wasm, mean / p99 | CI budget, mean (native / wasm) |
+| --- | --- | --- | --- |
+| 24 agents | 0.07 / 0.11 ms | 0.12 / 0.16 ms | 0.3 / 0.5 ms |
+| 200 agents | 1.12 / 1.22 ms | 1.53 / 1.68 ms | 4.0 / 5.0 ms |
 
 CI's `perf` step runs the bench natively and as wasm32-wasip1 under Node, and checks both against `[world] nav_*` in `perf-budgets.toml`.
 

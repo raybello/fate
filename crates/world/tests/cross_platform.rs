@@ -179,16 +179,22 @@ fn navmesh_tiles_are_golden() {
 /// string pulling are float maths the sim will rely on.
 const NAV_PATH_HASH: u64 = 0xa136_f507_f477_9094;
 
-#[test]
-fn navmesh_paths_are_golden() {
-    use fate_world::nav::{NavMesh, NavQuery, TileCoord, straight_path};
+fn shaft_mesh() -> fate_world::nav::NavMesh {
     let w = shafts();
-    let mut m = NavMesh::new();
+    let mut m = fate_world::nav::NavMesh::new();
     for z in -2..2 {
         for x in -2..2 {
-            m.insert(nav_tile(&w, TileCoord::new(x, z)).into());
+            let c = fate_world::nav::TileCoord::new(x, z);
+            m.insert(nav_tile(&w, c).into());
         }
     }
+    m
+}
+
+#[test]
+fn navmesh_paths_are_golden() {
+    use fate_world::nav::{NavQuery, straight_path};
+    let m = shaft_mesh();
     let mut h = fate_core::hash::StateHasher::new();
     let mut q = NavQuery::new();
     let (mut out, mut bends) = (Vec::new(), 0);
@@ -212,4 +218,54 @@ fn navmesh_paths_are_golden() {
     assert!(bends > 5, "{bends} bends: too plain to test much");
     let got = h.finish();
     assert_eq!(got, NAV_PATH_HASH, "got {got:#018x}");
+}
+
+/// Golden hash of a crowd crossing the same shafts (FATE-126).
+const NAV_CROWD_HASH: u64 = 0xd61d_16d7_25f5_467b;
+
+#[test]
+fn navmesh_crowds_are_golden() {
+    use fate_world::nav::{self, AgentParams, Crowd, Goal};
+    let m = shaft_mesh();
+    let mut c = Crowd::new(nav::config().crowd);
+    let skitter = AgentParams {
+        radius_m: 0.6,
+        speed_mps: 14.0,
+        accel_mps2: 20.0,
+    };
+    // Two groups change sides.
+    for i in 0..40u32 {
+        let side = if i < 20 { 1.0 } else { -1.0 };
+        let at = Vec3::new(
+            side * (18.0 + (i % 4) as f32 * 2.0),
+            0.0,
+            (i % 20 / 4) as f32 * 2.0 - 4.0,
+        );
+        let ground = |p| Some(m.nearest(p, Vec3::new(2.0, 30.0, 2.0))?.pos);
+        let to = Vec3::new(-at.x, at.y, at.z);
+        if let (Some(at), Some(to)) = (ground(at), ground(to))
+            && c.add(&m, i, at, skitter)
+        {
+            c.get_mut(i).expect("added").goal = Goal::Go(to);
+        }
+    }
+    assert!(c.agents().count() > 30, "{} agents", c.agents().count());
+    let mut h = fate_core::hash::StateHasher::new();
+    for _ in 0..240 {
+        c.update(&m, 1.0 / 60.0);
+        for (_, a) in c.agents() {
+            for v in [a.at.pos, a.vel] {
+                h.u64(v.x.to_bits() as u64)
+                    .u64(v.y.to_bits() as u64)
+                    .u64(v.z.to_bits() as u64);
+            }
+        }
+    }
+    let crossed = c
+        .agents()
+        .filter(|(i, a)| (*i < 20) == (a.at.pos.x < -5.0))
+        .count();
+    assert!(crossed > 25, "{crossed} crossed: too stuck to test much");
+    let got = h.finish();
+    assert_eq!(got, NAV_CROWD_HASH, "got {got:#018x}");
 }
