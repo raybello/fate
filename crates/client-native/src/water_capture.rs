@@ -81,29 +81,33 @@ fn median(mut v: Vec<f64>) -> f64 {
     v[v.len() / 2]
 }
 
-/// `--water-gpu <json>` (FATE-137): the ford view at 960 × 540, timed with
-/// and without water on the same build. Writes `water_gpu_ms` (the GPU
-/// frame time with water minus without, medians of 120 frames each),
-/// both medians, the water draws per frame and whether the adapter has
-/// timestamp queries. The CI visual job runs it on lavapipe.
-pub fn gpu(out: &Path) -> Result<()> {
+/// `--water-gpu <json>` (FATE-137): the ford view at `size` (`--size`; the
+/// visual job passes the visual check's 480 × 270, the macOS job 1280 × 720),
+/// timed with and without water on the same build. Writes
+/// `water_gpu_ms` (the GPU frame time with water minus without, medians of
+/// 40 frames each), both medians, their ratio, the water draws per frame
+/// and whether the adapter has timestamp queries. The CI visual job runs it
+/// on lavapipe, where a frame takes about a second, so it stays short.
+pub fn gpu(out: &Path, size: (u32, u32)) -> Result<()> {
     use crate::demo::terrain_view::DRAW_WATER;
     use std::sync::atomic::Ordering;
-    let mut cfg = RenderConfig::new(W, H);
+    let (w, h) = size;
+    let mut cfg = RenderConfig::new(w, h);
     cfg.vsync = false;
     let mut r = pollster::block_on(Renderer::headless(cfg))?;
     let mut d = Demo::new(&mut r, "world.ford", 1).map_err(anyhow::Error::msg)?;
     d.show_overlay = false;
-    for _ in 0..240 {
+    // As the visual check: long enough for the ford's chunks to mesh.
+    for _ in 0..120 {
         let _ = d.frame(&mut r, fate_core::DT_F64, "");
     }
     let run = |water: bool, r: &mut Renderer, d: &mut Demo| {
         DRAW_WATER.store(water, Ordering::Relaxed);
         let (mut gpu, mut draws) = (Vec::new(), Vec::new());
-        for k in 0..150 {
+        for k in 0..45 {
             let f = d.frame(r, fate_core::DT_F64, "");
             let _ = r.capture(f);
-            if k >= 30 {
+            if k >= 5 {
                 gpu.push(f64::from(r.stats().gpu_total_ms().unwrap_or(0.0)));
                 draws.push(f64::from(r.stats().water_draws));
             }
@@ -114,8 +118,9 @@ pub fn gpu(out: &Path) -> Result<()> {
     let (without, _) = run(false, &mut r, &mut d);
     DRAW_WATER.store(true, Ordering::Relaxed);
     let json = format!(
-        "{{\"water_gpu_ms\": {:.4}, \"gpu_ms_with_water\": {with:.4}, \"gpu_ms_without_water\": {without:.4}, \"water_draws\": {draws}, \"timing\": {}, \"backend\": \"{}\"}}",
+        "{{\"water_gpu_ms\": {:.4}, \"water_gpu_ratio\": {:.4}, \"gpu_ms_with_water\": {with:.4}, \"gpu_ms_without_water\": {without:.4}, \"water_draws\": {draws}, \"timing\": {}, \"backend\": \"{}\"}}",
         (with - without).max(0.0),
+        if without > 0.0 { with / without } else { 0.0 },
         r.gpu_timing(),
         r.backend().name()
     );

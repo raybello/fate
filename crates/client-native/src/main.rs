@@ -1120,7 +1120,12 @@ fn main() -> Result<()> {
         return garage_capture::run_roster(dir);
     }
     if let Some(p) = &args.water_gpu {
-        return water_capture::gpu(p);
+        let size = args
+            .size
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+            .context("--size must be WIDTHxHEIGHT")?;
+        return water_capture::gpu(p, size);
     }
     if let Some(dir) = &args.water_capture {
         return water_capture::run(dir);

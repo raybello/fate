@@ -43,6 +43,13 @@ jobs:
         run: |
           set -o pipefail
           cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world 2>&1 | tee build.log
+      - name: Water GPU budget (Metal; FATE-137)
+        id: water
+        run: |
+          set -o pipefail
+          target/release/fate-client-native --water-gpu water-gpu.json --size 1280x720
+          cargo run --release -q -p fate-tools --bin fate-tools -- budget-check water-gpu.json perf-budgets.toml \
+            gpu.water_ms_metal=water_gpu_ms 2>&1 | tee water.log
       - name: cargo test --workspace
         id: test
         run: |
@@ -65,6 +72,7 @@ jobs:
             echo "| Trigger | \`${{ github.event_name }}\` |"
             echo "| Commit | \`${GITHUB_SHA::12}\` |"
             echo "| Build | ${{ steps.build.outcome }} |"
+            echo "| Water GPU budget | ${{ steps.water.outcome }} |"
             echo "| Tests | ${{ steps.test.outcome }} |"
             if [ -f test.log ]; then
               echo

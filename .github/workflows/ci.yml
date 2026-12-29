@@ -349,9 +349,9 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
         run: |
-          target/release/fate-client-native --water-gpu visual-frames/water-gpu.json
+          target/release/fate-client-native --water-gpu visual-frames/water-gpu.json --size 480x270
           target/release/fate-tools budget-check visual-frames/water-gpu.json perf-budgets.toml \
-            gpu.water_ms=water_gpu_ms gpu.water_draws
+            gpu.water_ratio_lavapipe=water_gpu_ratio gpu.water_draws
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -718,7 +718,8 @@ mod tests {
         assert_eq!(b.get("world", "water_resident_chunks"), Some(300.0));
         // Measured on lavapipe in the visual job: not enforced until a stable
         // median exists (FATE-137).
-        assert_eq!(b.budget("gpu", "water_ms"), Some((3.0, false)));
+        assert_eq!(b.budget("gpu", "water_ms_metal"), Some((1.0, true)));
+        assert_eq!(b.budget("gpu", "water_ratio_lavapipe"), Some((1.2, false)));
         assert_eq!(b.budget("gpu", "water_draws"), Some((60.0, true)));
         let extra = Extra {
             water_mesh_ms: Some(0.006),
