@@ -706,6 +706,10 @@ runs around the loop (`tools/blender/repair_treads.py`) slides with the shoes. T
 worked example are in
 [the excavator's design](../design/excavator.md#treads-fate-135).
 
+The running gear inside each loop (road wheels, idler, sprocket and top rollers, data's
+`treads.wheels`) are plain lit draws. The client turns each about its node's x axis by
+\(-d/\rho\), with \(\rho\) its mesh's largest radius about that axis, so they keep pace with the shoes.
+
 **Cost.** Two treads add two instanced draws, 1,920 triangles in all. Close on the excavator's
 treads while it turns (`--tread-capture`, Metal, M1 Pro, median of three alternating 60-frame
 blocks, each run's figure the median of its blocks):

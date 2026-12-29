@@ -52,10 +52,22 @@ struct Visual(Vec<(MeshId, MaterialId, Mat4)>);
 
 /// Which of a body's [`Visual`] meshes are treads (FATE-135): per mesh, the
 /// track it follows (0 left, 1 right), and how far each track has run, m.
+/// `wheel`, per mesh, is the track a running-gear wheel turns with and its
+/// radius, m: it spins about its node's x axis by the distance over that.
 #[derive(Component)]
 struct Treads {
     track: Vec<Option<usize>>,
+    wheel: Vec<Option<(usize, f32)>>,
     scroll_m: [f32; 2],
+}
+
+/// A wheel node's largest radius about its x axis (its axle), m.
+fn wheel_radius(node: &fate_render::glb::GlbNode) -> f32 {
+    node.primitives
+        .iter()
+        .flat_map(|(m, _)| m.positions.iter())
+        .map(|p| p[1].hypot(p[2]))
+        .fold(0.0, f32::max)
 }
 
 /// The plasma dart's length at its preset scale, m: a tracer's stretch is
@@ -1815,6 +1827,7 @@ impl Demo {
                 .map(|(mesh, mat)| (*mesh, *mat, local))
                 .collect();
             let mut track: Vec<Option<usize>> = vec![None; parts.len()];
+            let mut wheel: Vec<Option<(usize, f32)>> = vec![None; parts.len()];
             // The excavator's treads (FATE-135): its tread nodes are its
             // node's children in the glb, drawn with it at their pose
             // relative to it, and marked as treads.
@@ -1834,6 +1847,23 @@ impl Demo {
                     for (mesh, mat) in d {
                         parts.push((*mesh, *mat, rel));
                         track.push(Some(i));
+                        wheel.push(None);
+                    }
+                }
+                // The running gear turns with its tread (FATE-135).
+                for (i, names) in look.wheels.iter().enumerate() {
+                    for n in names {
+                        let (Some(node), Some(d)) = (model.model.nodes.get(n), model.draws.get(n))
+                        else {
+                            continue;
+                        };
+                        let rel = local * own.world.inverse() * node.world;
+                        let radius = wheel_radius(node);
+                        for (mesh, mat) in d {
+                            parts.push((*mesh, *mat, rel));
+                            track.push(None);
+                            wheel.push((radius > 0.0).then_some((i, radius)));
+                        }
                     }
                 }
             }
@@ -1842,6 +1872,7 @@ impl Demo {
             if track.iter().any(Option::is_some) {
                 ent.insert(Treads {
                     track,
+                    wheel,
                     scroll_m: [0.0; 2],
                 });
             }
@@ -2670,7 +2701,22 @@ impl Demo {
                             axis: look.axis,
                         },
                     ),
-                    None => f.draw(*mesh, *mat, body * *local),
+                    None => match treads.and_then(|tr| {
+                        tr.wheel
+                            .get(k)
+                            .copied()
+                            .flatten()
+                            .map(|(i, rad)| (tr, i, rad))
+                    }) {
+                        // Rolling forward: the wheel's top moves forward (-z),
+                        // a negative turn about +x.
+                        Some((tr, i, rad)) => f.draw(
+                            *mesh,
+                            *mat,
+                            body * *local * Mat4::from_rotation_x(-tr.scroll_m[i.min(1)] / rad),
+                        ),
+                        None => f.draw(*mesh, *mat, body * *local),
+                    },
                 }
             }
         }

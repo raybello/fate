@@ -121,3 +121,36 @@ fn the_model_matches_the_rig_data() {
         assert!(m.node(t).is_some(), "{t}");
     }
 }
+
+/// The running gear (FATE-135 follow-up): every wheel node data names is in
+/// the glb, a child of the undercarriage, its own mesh turning about its
+/// origin (its axle: the mesh's bounds are centred on it), and level with
+/// its tread's x so it sits inside the loop.
+#[test]
+fn the_running_gear_turns_about_its_axles_inside_the_loops() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let r = fate_game::excavator::ExcavatorRules::builtin();
+    let bytes = std::fs::read(root.join(&r.model)).expect("excavator glb");
+    let m = fate_sim::vehicle::Model::from_glb(&bytes, &r.model).expect("parse");
+    assert_eq!(r.treads.wheels.len(), r.treads.nodes.len());
+    for (tread, wheels) in r.treads.nodes.iter().zip(&r.treads.wheels) {
+        let t = m.node(tread).expect("tread node");
+        assert!(wheels.len() >= 9, "{tread}: {} wheels", wheels.len());
+        for name in wheels {
+            let n = m.node(name).unwrap_or_else(|| panic!("node {name}"));
+            assert_eq!(n.parent.as_deref(), Some("excavator"), "{name}");
+            let (lo, hi) = n.bounds().unwrap_or_else(|| panic!("{name} has no mesh"));
+            let centre = (lo + hi) * 0.5;
+            assert!(
+                centre.length() < 0.01,
+                "{name}: centre {centre} off its axle"
+            );
+            assert!(
+                (n.world.pos.x - t.world.pos.x).abs() < 0.01,
+                "{name} at x {} vs {tread} at {}",
+                n.world.pos.x,
+                t.world.pos.x
+            );
+        }
+    }
+}
