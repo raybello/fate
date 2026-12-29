@@ -134,3 +134,82 @@ fn worldgen_chunk_hashes_are_golden() {
         .collect();
     assert_eq!(got, WORLDGEN_HASHES, "got {got:#018x?}");
 }
+
+/// Golden hash of navmesh tiles (FATE-126): the four tiles in the middle of
+/// [`region`], with three steep shafts dug so that there are walls to trace. Changes with the navmesh build
+/// or `data/nav.ron`.
+const NAV_HASH: u64 = 0xed91_b81e_0327_a5ea;
+
+/// [`region`] with three steep shafts.
+fn shafts() -> WorldData {
+    let mut w = region();
+    for (x, z) in [(7.3, -5.1), (-6.2, 3.7), (1.4, 9.6)] {
+        for y in -3..3 {
+            let p = WorldPos::new(I64Vec3::ZERO, Vec3::new(x, y as f32 * 1.5, z));
+            w.apply(&Edit::sphere(p, 2.3, EditOp::Remove, Material::Air));
+        }
+    }
+    w
+}
+
+fn nav_tile(w: &WorldData, c: fate_world::nav::TileCoord) -> fate_world::nav::NavTile {
+    use fate_world::nav::{TileInput, build_tile, config};
+    build_tile(
+        &TileInput::gather(w, c, config()).expect("loaded"),
+        config(),
+    )
+}
+
+#[test]
+fn navmesh_tiles_are_golden() {
+    let w = shafts();
+    let mut h = fate_core::hash::StateHasher::new();
+    let mut polys = 0;
+    for (x, z) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] {
+        let t = nav_tile(&w, fate_world::nav::TileCoord::new(x, z));
+        polys += t.polys.len();
+        h.u64(t.hash());
+    }
+    assert!(polys > 12, "{polys} polygons: too plain to test much");
+    let got = h.finish();
+    assert_eq!(got, NAV_HASH, "got {got:#018x}");
+}
+
+/// Golden hash of paths over the same shafts (FATE-126): the search and the
+/// string pulling are float maths the sim will rely on.
+const NAV_PATH_HASH: u64 = 0xa136_f507_f477_9094;
+
+#[test]
+fn navmesh_paths_are_golden() {
+    use fate_world::nav::{NavMesh, NavQuery, TileCoord, straight_path};
+    let w = shafts();
+    let mut m = NavMesh::new();
+    for z in -2..2 {
+        for x in -2..2 {
+            m.insert(nav_tile(&w, TileCoord::new(x, z)).into());
+        }
+    }
+    let mut h = fate_core::hash::StateHasher::new();
+    let mut q = NavQuery::new();
+    let (mut out, mut bends) = (Vec::new(), 0);
+    for k in 0..24 {
+        let at = |a: i32, b: i32| {
+            let f = |a: i32| ((k * a) % 53) as f32 - 26.0;
+            m.nearest(Vec3::new(f(a), 0.0, f(b)), Vec3::new(4.0, 30.0, 4.0))
+        };
+        let (Some(a), Some(b)) = (at(17, 29), at(41, 7)) else {
+            continue;
+        };
+        let p = q.find_path(&m, a, b, 1024).expect("fresh");
+        straight_path(&m, a.pos, b.pos, &p.polys, 32, &mut out);
+        bends += out.len().saturating_sub(1);
+        for c in &out {
+            h.u64(c.pos.x.to_bits() as u64)
+                .u64(c.pos.y.to_bits() as u64)
+                .u64(c.pos.z.to_bits() as u64);
+        }
+    }
+    assert!(bends > 5, "{bends} bends: too plain to test much");
+    let got = h.finish();
+    assert_eq!(got, NAV_PATH_HASH, "got {got:#018x}");
+}

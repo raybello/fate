@@ -51,6 +51,19 @@ wasm=$(find target/wasm32-wasip1/release -name 'mesh-*.wasm' | head -1)
 mkdir -p mesh-out
 node --no-warnings crates/tools/scripts/run_wasi.mjs "$wasm" mesh-out -- --out /out/mesh-wasm.json
 
+# Navmesh tile build, path queries and rebuilds under digging (FATE-126), native and wasm, against its own budgets.
+cargo bench -p fate-world --bench nav -- --out "$GITHUB_WORKSPACE/nav-native.json"
+cargo bench --no-run -p fate-world --bench nav --target wasm32-wasip1
+wasm=$(find target/wasm32-wasip1/release -name 'nav-*.wasm' | head -1)
+node --no-warnings crates/tools/scripts/run_wasi.mjs "$wasm" mesh-out -- --out /out/nav-wasm.json
+target/release/fate-tools budget-check nav-native.json perf-budgets.toml \
+  world.nav_build_ms world.nav_build_max_ms world.nav_path_ms world.nav_path_max_ms \
+  world.nav_dig_max_ms
+target/release/fate-tools budget-check mesh-out/nav-wasm.json perf-budgets.toml \
+  world.nav_build_wasm_ms=nav_build_ms world.nav_build_max_wasm_ms=nav_build_max_ms \
+  world.nav_path_wasm_ms=nav_path_ms world.nav_path_max_wasm_ms=nav_path_max_ms \
+  world.nav_dig_max_wasm_ms=nav_dig_max_ms
+
 # Terrain edit benchmark (collider work, dig spike, real-time job wait).
 example fate-game dig_bench --out "$GITHUB_WORKSPACE/dig.json" --realtime
 
