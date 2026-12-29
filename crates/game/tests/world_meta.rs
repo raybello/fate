@@ -1,0 +1,112 @@
+//! FATE-53: the player's world saves through fate-meta
+//! (`world_meta::MetaWorldStore`). A crater blasted in Mission 1's world is
+//! in the store's edit log, and a fresh client attached to the same world
+//! reads it back. The SpacetimeDB backend restart test
+//! (`crates/meta-spacetime/tests/restart.rs`) runs the same adapter against
+//! a restarted server.
+
+use std::sync::Arc;
+
+use fate_core::App;
+use fate_game::meta_bridge;
+use fate_game::world_meta::MetaWorldStore;
+use fate_meta::{Credential, MetaStore};
+use fate_meta_memory::{ManualClock, MemoryConfig, MemoryStore, TestVerifier};
+use fate_sim::PhysicsWorld;
+
+fn store() -> MemoryStore {
+    let (rules, catalog, roller) = meta_bridge::solo_parts();
+    MemoryStore::new(MemoryConfig {
+        rules,
+        catalog,
+        roller,
+        verifier: Arc::new(TestVerifier::default()),
+        clock: Arc::new(ManualClock::new(1_798_416_000_000)),
+        seed: 7,
+        allow_sandbox: false,
+    })
+}
+
+fn mission() -> App {
+    let mut app = App::new();
+    fate_game::scenarios::make("m1.first_host")
+        .expect("registered")
+        .build(&mut app, 1);
+    app
+}
+
+/// The ground's density and material at `at`, its chunk loaded.
+fn ground(app: &mut App, at: fate_core::origin::WorldPos) -> (f32, String) {
+    let mut t = app.world.resource_mut::<fate_game::terrain::Terrain>();
+    t.world.load(fate_world::voxel::ChunkCoord::new(
+        at.chunk.x, at.chunk.y, at.chunk.z,
+    ));
+    let (d, m) = t.world.sample(at);
+    (d, format!("{m:?}"))
+}
+
+#[test]
+fn a_crater_is_kept_in_the_store_and_read_back() {
+    let meta = store();
+    let s = pollster::block_on(meta.sign_in(Credential::Dev {
+        subject: "world-meta".into(),
+        display_name: "World".into(),
+    }))
+    .expect("sign in");
+    let mut app = mission();
+    let id = {
+        let mut ws = MetaWorldStore::new(&meta, s, 1);
+        fate_game::terrain::attach_world_store(&mut app, &mut ws, None).expect("a world")
+    };
+    // A crater six metres ahead of the pickup.
+    let v = fate_game::mission::player_vehicle(&app.world).expect("the pickup");
+    let root = app.world.resource::<fate_game::vehicle::Vehicles>().0[v]
+        .assembly
+        .root;
+    let pos = app
+        .world
+        .resource::<fate_game::physics::Physics>()
+        .world
+        .body_state(root)
+        .pos
+        + fate_core::Vec3::new(0.0, -0.5, 6.0);
+    let at = app
+        .world
+        .get_resource::<fate_core::origin::WorldOrigin>()
+        .copied()
+        .unwrap_or_default()
+        .to_world(pos);
+    let before = ground(&mut app, at);
+    fate_game::terrain::blast(&mut app.world, pos, 400.0).expect("a crater");
+    app.step_ticks(2);
+    let crater = ground(&mut app, at);
+    assert_ne!(crater, before, "the blast moved the ground");
+    {
+        let mut ws = MetaWorldStore::new(&meta, s, 1);
+        fate_game::terrain::save_world_now(&mut app, &mut ws).expect("saved");
+    }
+    // The store holds the edits.
+    let w: fate_meta::WorldId = id.0.parse().expect("a store world id");
+    let chunks =
+        pollster::block_on(meta.chunks(&fate_meta::WorldAuth::Member(s), w)).expect("chunks");
+    assert!(!chunks.is_empty(), "edits in the store");
+    // A fresh client on the same world reads the crater back.
+    let mut fresh = mission();
+    {
+        let mut ws = MetaWorldStore::new(&meta, s, 1);
+        let again =
+            fate_game::terrain::attach_world_store(&mut fresh, &mut ws, Some(&id)).expect("attach");
+        assert_eq!(again, id);
+    }
+    assert_eq!(ground(&mut fresh, at), crater, "the crater came back");
+    // A world that is not the store's is a new one, not an error.
+    let mut other = mission();
+    let mut ws = MetaWorldStore::new(&meta, s, 2);
+    let made = fate_game::terrain::attach_world_store(
+        &mut other,
+        &mut ws,
+        Some(&fate_world::persist::WorldId("not-a-world".into())),
+    )
+    .expect("a new world");
+    assert_ne!(made, id);
+}

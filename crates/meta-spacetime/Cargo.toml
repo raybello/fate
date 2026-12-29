@@ -23,3 +23,9 @@ spacetimedb-sdk.workspace = true
 [dev-dependencies]
 fate-meta = { workspace = true, features = ["conformance"] }
 pollster.workspace = true
+# The backend restart test (FATE-53) plays a session through the game.
+fate-core.workspace = true
+fate-game.workspace = true
+fate-sim.workspace = true
+fate-world.workspace = true
+bevy_ecs.workspace = true

@@ -166,3 +166,55 @@ v2.19.0 on an M-series Mac:
 | The conformance suite, 29 cases | 5 s | 1.5 s |
 
 Running it locally is covered in [the dev backend guide](../guides/dev-backend.md).
+
+### A backend restart (FATE-53)
+
+The gate's persistence row asks that a player's progress survive the
+backend restarting. `crates/meta-spacetime/tests/restart.rs` checks it,
+run by `tools/dev/spacetime.sh restart-test` in the `spacetime` CI job.
+
+The script starts a second server, on disk this time (`$STATE/persist`,
+port 3011, the same keys as `up`), and publishes the **production** build to
+it. The dev build runs the conformance fixtures, and the session needs the
+game's content. The test then plays a scripted store session through the
+game's bridge (`meta_bridge::drain_blocking`, `inventory_store`), the code
+the clients run:
+
+1. three wreck scavenges, claimed and rolled by the store;
+2. street tyres crafted from their rubber and polymer;
+3. the starter pickup renamed;
+4. the Water Works completed from Mission 2's rewards (its utilities);
+5. a crater, saved through the backend's world calls.
+
+It stops the server process and starts it again on the same data. It signs
+in as the same identity from a new connection (`Credential::Token`, the
+token `SpacetimeStore::token_of` kept) and attaches a fresh client. Then it
+checks the items, materials, garage, project and utilities against what it
+recorded, reads the crater back from the world's edit log, and runs the
+dupe scan, which must be clean.
+
+Play runs at real time, because the store checks each claim against wall
+time and the production build has no dev clock. The test takes about a
+minute.
+
+```mermaid
+sequenceDiagram
+    participant T as test (fate_game bridge)
+    participant S as SpacetimeDB (on disk)
+    T->>S: scavenge, craft, rename, Water Works, crater
+    T->>T: record what the store holds
+    T->>S: stop the process
+    T->>S: start it again (same data)
+    T->>S: sign in with the same token, fresh client
+    S-->>T: the same items, materials, garage, utilities, crater
+    T->>S: dupe scan: clean
+```
+
+**The world through the backend.** `fate_game::world_meta::MetaWorldStore`
+is the game's `WorldStore` over a `MetaStore`'s world calls, so the
+terrain's edit log can live in the backend (16-byte records in both). Its
+snapshots belong to object storage (Phase 3), so it keeps none: every edit
+stays in the log, and a reload replays it. An append's request id is the
+hash of what it appends, so a retry replays and does not append twice.
+`crates/game/tests/world_meta.rs` checks a crater saved and read back
+through it. The solo client still keeps its world in files.
