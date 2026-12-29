@@ -479,6 +479,89 @@ $$
       attached, so its vehicles are there before they can spawn, and the
       first frame never waits for IndexedDB.
 
+#### FATE-159: the fonts and the load-only crates
+
+By 2026-12-29 the served wasm was 6.770 MB gzip on CI against the 6.8 MB budget (99.6 %), so the
+next feature would have broken it. The budget stays at 6.8 MB; the build got smaller instead,
+with no feature dropped.
+
+`twiggy top` on the named build (`fate_client_web_bg.names.wasm`), grouped by crate, raw bytes:
+
+| Item | Raw | Note |
+| --- | --- | --- |
+| `.rodata` (embedded data) | 4.80 MB | fonts 0.83 MB (**0.40 MB gzip**), ported WGSL and draw lists 1.70 MB (0.19 MB gzip), icons 0.48 MB |
+| fate-game | 1.87 MB | the sim, its systems and its data loaders |
+| core, alloc | 2.60 MB | generic code instantiated everywhere |
+| bevy_ecs | 1.19 MB | per frame |
+| rapier3d, parry3d | 1.77 MB | per frame |
+| naga | 0.90 MB | shader translation, at pipeline creation only |
+| wgpu-core | 0.64 MB | per frame |
+| ron | 0.60 MB | data loading |
+| read-fonts, harfrust, skrifa | 1.10 MB | text shaping and glyph rasterising |
+| zune-jpeg | 0.25 MB | texture decoding, at load |
+
+Two cuts, measured one after the other with `scripts/ci/wasm-size.sh` (gzip -9 of the served
+wasm-bindgen output, MB = 2²⁰ bytes, local build):
+
+1. **The UI fonts are subset** (`scripts/subset-fonts.sh`, fonttools `pyftsubset`). Inter 4.1
+   carries Cyrillic, Vietnamese and the extended Latin blocks, and optional OpenType features
+   (stylistic sets, character variants). egui shapes text with harfrust and asks for no optional
+   feature, and nothing in `data/` or `crates/` uses those scripts. Kept: Basic Latin to Latin
+   Extended-A, Greek, punctuation, super- and subscripts, currency, arrows, maths, technical
+   symbols, the circled letters of the gamepad prompts, box drawing, blocks, shapes, symbols and
+   dingbats. The outlines, the hinting and the features a shaper applies by default (kern, liga,
+   calt, ccmp, mark and the rest) are unchanged, so text renders exactly as before. The two fonts
+   went from 831 KB to 354 KB raw, and from 400 KB to 170 KB gzip.
+2. **Size over speed for the code that runs only while loading**: `opt-level = "z"` in
+   `wasm-release` for naga (shader translation, at pipeline creation), png, fdeflate,
+   miniz_oxide, zune-jpeg, zune-core, gltf, gltf-json (texture and model decoding), ron and
+   serde_json (the data files). None of them runs per frame; generic code they own that is
+   instantiated in another crate (the serde visitors in fate-game, for example) keeps that
+   crate's opt-level.
+
+$$
+\Delta = gz(M) - gz(M') \qquad \text{headroom} = 6.8 - gz(M')
+$$
+
+!!! example "Worked example: the whole cut"
+    $gz(M)$ = 6.746 MB (7,073,283 bytes) before, $gz(M')$ = 6.451 MB (6,764,139 bytes) after:
+    $\Delta$ = 6.746 − 6.451 = **0.295 MB** (309 KB). The fonts alone are 0.22 of it, close
+    to their own $gz(X)$ of 400 − 170 = 230 KB. The headroom goes from 0.054 MB (0.8 %) to
+    **0.349 MB** (5.1 %).
+
+```mermaid
+xychart-beta
+    title "Served wasm, MB gzip -9 (local build, same tools)"
+    x-axis ["main (ac27190)", "+ fonts subset", "+ load-only crates opt-level z"]
+    y-axis "MB" 6 --> 7
+    bar [6.746, 6.522, 6.451]
+    line [6.8, 6.8, 6.8]
+```
+
+*The line is the unchanged budget, `[web] wasm_gz_mb` = 6.8.*
+
+| Web build | main (ac27190) | FATE-159 |
+| --- | --- | --- |
+| wasm, raw | 19.32 MB | 18.64 MB |
+| wasm, gzip -9 | 6.746 MB | **6.451 MB** |
+| headroom to 6.8 MB | 0.054 MB | **0.349 MB** |
+| fonts, gzip | 400 KB | 170 KB |
+
+??? warning "Differences from Plane (FATE-159 task 2)"
+    - **No wasm-opt.** `wasm-opt -Oz` (binaryen 134) on the same build saves only 68 KB gzip
+      (it shrinks the raw module 4 %, but the result compresses worse), and `-O3` 56 KB. It
+      would add binaryen to the CI wasm job, the docs deploy and the playtest packages, and its
+      own frame-time proof, for a fifth of the cut. Not done.
+    - **No codegen-units or opt-level change for the whole build.** It is already
+      `codegen-units = 1`, `lto = true`; an opt-level for size on the hot crates (the sim,
+      bevy_ecs, rapier, wgpu) would cost frame time.
+    - **Panics and formatting stay.** wasm32 already aborts on panic; removing the panic
+      messages needs nightly's `panic_immediate_abort`, and the messages are how web panics are
+      read (`.names.wasm`).
+    - **The ported WGSL keeps its comments**: they carry the effects' MIT notices, and
+      stripping them would save about 21 KB gzip.
+
+
 ## client-native
 
 ```text
