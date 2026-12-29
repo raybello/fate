@@ -275,6 +275,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             match found {
                 Some(found) => {
                     s.save = SaveState::Ready;
+                    s.ui.set_can_continue(found);
                     let _ = canvas.set_attribute("data-save", if found { "loaded" } else { "new" });
                     // The solo map keeps its terrain edits.
                     let world = match worlds {
