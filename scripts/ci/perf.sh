@@ -69,6 +69,14 @@ cargo run --release -p fate-client-web --example garage_open_bench -- --out "$GI
 # Water benchmark (mesh time per chunk, water chunks; FATE-137).
 cargo run --release -p fate-world --example water_bench -- --out "$GITHUB_WORKSPACE/water.json"
 
+# Wire protocol benchmark (30-player snapshots; FATE-54), checked by
+# budget-check against [net]; a breach fails the step after perf-check runs.
+cargo run --release -p fate-net --example net_bench -- --out "$GITHUB_WORKSPACE/net.json"
+net_status=0
+target/release/fate-tools budget-check net.json perf-budgets.toml \
+  net.encode30_us net.decode30_us net.full30_datagrams net.snapshot30_bytes net.input_frame_bytes \
+  || net_status=$?
+
 # World generation benchmark.
 cargo run --release -p fate-world --example worldgen_bench -- --out "$GITHUB_WORKSPACE/gen.json"
 
@@ -97,3 +105,4 @@ target/release/fate-tools perf-check report.json report-2.json report-3.json rep
   --calib-json calib.json \
   --baseline baseline/perf-result.json \
   --out perf-result.json
+exit "$net_status"
