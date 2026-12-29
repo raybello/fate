@@ -1,0 +1,10 @@
+{
+  "cycle_s": 0.9,
+  "gif_fps": 20,
+  "gif_frames": 18,
+  "gpu_method": "throughput",
+  "gpu_ms_median": 0.152,
+  "gpu_ms_p95": 0.197,
+  "id": "crimson-slash-hit",
+  "source_hash": "76fb56743fca460f"
+}

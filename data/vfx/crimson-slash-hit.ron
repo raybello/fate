@@ -1,0 +1,38 @@
+// Crimson Slash Hit from the 00GameDevs VFX Library (MIT), recoloured for Fate (FATE-130).
+// The library's crimson (#d8161a) and gold (#ffb426) are dumped as resonance
+// violet (#7a3cff) and cyan (#33e8ff); its core, ink and smoke follow them.
+// Regenerate the catalogue entry after editing:
+//   cargo run -p fate-tools -- vfx-capture crimson-slash-hit
+//   cargo run -p fate-tools -- docs-gen
+(
+    version: 1,
+    id: "crimson-slash-hit",
+    source: (
+        id: "crimson-slash-hit",
+        name: "Crimson Slash Hit",
+        preview: "https://00gamedevs.com/en/effects/crimson-slash-hit/",
+        color: "#d8161a",
+        kind: 0,
+        variant: 0,
+        max_particles: 0,
+    ),
+    color: "#33e8ff",
+    size: 1.0,
+    speed: 1.0,
+    detail: 1.0,
+    density: 1.0,
+    quantity: None,
+    start: 0.14,
+    end: 0.42,
+    duration: Some(0.9),
+    // The library's cut is 4.4 units long at size 1: 1.8 m here, before the
+    // event's size (0.7 to 1.0 by the strike's damage).
+    scale: 0.4,
+    anchor: (0.0, 0.0, 0.0),
+    features: [
+        "FATE-130 each Storm Host strike (StormStrike) on a drone",
+    ],
+    // Drones fly, so there is no floor under the hit for the light bounce.
+    hide_draws: ["batchGroundBounce"],
+    gpu_budget_ms: 0.5,
+)

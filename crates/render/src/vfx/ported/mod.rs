@@ -38,6 +38,40 @@ pub const PORTED: &[PortedSource] = &[
         ],
     },
     PortedSource {
+        id: "crimson-slash-hit",
+        draws: include_str!("crimson-slash-hit/draws.json"),
+        shaders: &[
+            (
+                include_str!("crimson-slash-hit/0.vert.wgsl"),
+                include_str!("crimson-slash-hit/0.frag.wgsl"),
+            ),
+            (
+                include_str!("crimson-slash-hit/1.vert.wgsl"),
+                include_str!("crimson-slash-hit/1.frag.wgsl"),
+            ),
+            (
+                include_str!("crimson-slash-hit/2.vert.wgsl"),
+                include_str!("crimson-slash-hit/2.frag.wgsl"),
+            ),
+            (
+                include_str!("crimson-slash-hit/3.vert.wgsl"),
+                include_str!("crimson-slash-hit/3.frag.wgsl"),
+            ),
+            (
+                include_str!("crimson-slash-hit/4.vert.wgsl"),
+                include_str!("crimson-slash-hit/4.frag.wgsl"),
+            ),
+            (
+                include_str!("crimson-slash-hit/5.vert.wgsl"),
+                include_str!("crimson-slash-hit/5.frag.wgsl"),
+            ),
+            (
+                include_str!("crimson-slash-hit/6.vert.wgsl"),
+                include_str!("crimson-slash-hit/6.frag.wgsl"),
+            ),
+        ],
+    },
+    PortedSource {
         id: "dust-devil",
         draws: include_str!("dust-devil/draws.json"),
         shaders: &[

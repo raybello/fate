@@ -12,9 +12,17 @@ const files = {
   'soul-siphon':'beams/soul-siphon','meteor-strike':'area/meteor-strike','impact-frame':'screen/impact-frame',
   // Mission 1 (FATE-37): the seed's arrival and the valley fog.
   'astral-convergence':'explosions/astral-convergence','ground-fog':'smoke/ground-fog',
-  // FATE-49: machine gun rounds (tracers). crimson-slash-hit is reserved for a
-  // later ability hit.
-  'plasma-bolt':'projectiles/plasma-bolt'};
+  // FATE-49: machine gun rounds (tracers).
+  'plasma-bolt':'projectiles/plasma-bolt',
+  // FATE-130: the Storm Host strike (Conduit), on its own runtime.
+  'crimson-slash-hit':'explosions/crimson-slash-hit'};
+// Options passed to the library before dumping. crimson-slash-hit is
+// recoloured to Fate's resonance in the library itself, so its derived core,
+// ink and smoke colours follow; it writes linear colour (Fate's HDR target),
+// and is anchored at the hit point, not at a character's chest.
+const options = {
+  'crimson-slash-hit': {colorCrimson:'#7a3cff', colorGold:'#33e8ff', outputColorSpace:'linear', originHeight:0},
+};
 function val(v){
   if (v===null||v===undefined) return null;
   if (typeof v==='number'||typeof v==='boolean') return v;
@@ -30,7 +38,7 @@ function val(v){
 }
 for (const id of ids) {
   const mod = await import(process.cwd() + '/effects/'+files[id]+'.js');
-  const fx = mod.default({});
+  const fx = mod.default(options[id] || {});
   const out = {id, keys:Object.keys(fx), draws:[]};
   const root = fx.group || fx.scene || null;
   // Some runtimes (meteor-strike) build meshes on the first updates.

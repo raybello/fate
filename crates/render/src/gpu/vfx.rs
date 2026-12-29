@@ -302,7 +302,12 @@ fn build_draw(r: &VfxBuild, e: &PortedEffect, src: &crate::vfx::PortedSource, k:
                         if let Some(v) = r.vfx_texture_view(n) {
                             return v.clone();
                         }
-                        let td = crate::TextureData::solid([255; 4]);
+                        // crimson-slash-hit's procedural atlas (FATE-130).
+                        let td = if n == crate::vfx::crimson::ATLAS_UNIFORM {
+                            crate::vfx::crimson::atlas().clone()
+                        } else {
+                            crate::TextureData::solid([255; 4])
+                        };
                         let mips = crate::textures::mip_chain(&td);
                         let tex = device.create_texture(&wgpu::TextureDescriptor {
                             label: Some(n),

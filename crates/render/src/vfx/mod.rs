@@ -17,6 +17,7 @@
 //! Every particle is computed by the vertex shader from its seed, so the
 //! same path runs on WebGPU, native and WebGL2, with no per-particle CPU work.
 
+pub mod crimson;
 pub mod impact;
 pub mod meteor;
 pub mod ported;
@@ -775,6 +776,7 @@ macro_rules! presets {
 pub const PRESET_FILES: &[(&str, &str)] = presets![
     "astral-convergence",
     "astral-gate",
+    "crimson-slash-hit",
     "dust-devil",
     "energy-burst",
     "energy-vortex",
@@ -1168,13 +1170,29 @@ impl VfxManager {
                 {
                     continue;
                 }
-                let (visible, count) =
-                    Self::draw_window_at(&l.preset.source.id, k, &d.name, t, l.effect.has_hit());
+                // crimson-slash-hit's layers follow its ported timeline
+                // (FATE-130); its size scales the whole group.
+                let crimson = (l.preset.source.id == crimson::ID)
+                    .then(|| crimson::Timeline::default().evaluate(&d.name, t));
+                let (visible, count) = match &crimson {
+                    Some(c) => (c.visible, None),
+                    None => {
+                        Self::draw_window_at(&l.preset.source.id, k, &d.name, t, l.effect.has_hit())
+                    }
+                };
                 if !visible {
                     continue;
                 }
                 let local = Mat4::from_cols_slice(&d.matrix);
-                let model = group * local;
+                let model = match &crimson {
+                    Some(c) => {
+                        group
+                            * Mat4::from_scale(Vec3::splat(opts.size))
+                            * local
+                            * Mat4::from_scale(c.scale)
+                    }
+                    None => group * local,
+                };
                 let mut uniforms = Vec::new();
                 write_uniforms(
                     d,
@@ -1188,6 +1206,9 @@ impl VfxManager {
                     l.effect.stretch,
                     group,
                 );
+                for (name, vals) in crimson.iter().flat_map(|c| &c.uniforms) {
+                    set_uniform(d, &mut uniforms, name, vals);
+                }
                 let dist = model.w_axis.truncate().distance(cam.eye);
                 out.push(VfxDrawCmd {
                     effect: l.ported,
@@ -1359,7 +1380,7 @@ mod tests {
 
     #[test]
     fn every_ported_effect_loads_and_matches_its_shaders() {
-        assert_eq!(ported::PORTED.len(), 14);
+        assert_eq!(ported::PORTED.len(), 15);
         for src in ported::PORTED {
             let e = PortedEffect::load(src).unwrap();
             for (d, g) in e.draws.iter().zip(&e.geometry) {
@@ -1389,7 +1410,7 @@ mod tests {
         on_disk.sort();
         let listed: Vec<String> = PRESET_FILES.iter().map(|p| p.0.to_string()).collect();
         assert_eq!(on_disk, listed);
-        assert_eq!(presets().len(), 16);
+        assert_eq!(presets().len(), 17);
     }
 
     #[test]
