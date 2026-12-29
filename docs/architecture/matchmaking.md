@@ -4,8 +4,8 @@ FATE-60 (07b §7). A player queues with one vehicle; the orchestrator picks the 
 starts an [activity server](server-activity.md) for them and hands each a signed join token.
 
 !!! abstract "Status"
-    The queue, the orchestrator and the token check work. No player can use a token yet: the server
-    takes connections once the transport lands (FATE-55), and the client has no queue screen.
+    The queue, the orchestrator and the token check work. No player can use a token yet: the activity
+    server is not on the transport (FATE-55) yet, and the client has no queue screen.
 
 ```mermaid
 sequenceDiagram
@@ -23,7 +23,7 @@ sequenceDiagram
   S-->>O: answers on its port
   O->>M: register_instance(address, one token per player)
   M-->>C: my_ticket: address and token
-  C->>S: connect with the token (FATE-55)
+  C->>S: connect with the token (not wired yet)
   S->>S: check the signature, match and expiry
   S-->>O: exits when the match is over
   O->>M: close_match: vehicles are free again

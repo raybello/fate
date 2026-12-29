@@ -134,8 +134,9 @@ fn run(cli: &Cli) -> Result<()> {
         server.expect_players(n);
     }
     if let (Some(id), Some(key)) = (cli.match_id, &cli.orchestrator_key) {
-        // The transport takes the door when it lands (FATE-55); until then
-        // this only refuses a bad key before the match is announced.
+        // The transport takes the door once the server is on it (FATE-55);
+        // until then this only refuses a bad key before the match is
+        // announced.
         Door::new(id, key, def.teams > 0).context("--orchestrator-key")?;
         tracing::info!(match_id = id, "waiting for players with join tokens");
     }
