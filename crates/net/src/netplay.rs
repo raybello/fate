@@ -78,13 +78,19 @@ pub struct Overlay {
     pub snapshots: u32,
     /// Remote vehicles drawn.
     pub remotes: usize,
+    /// Hits the server confirmed for this client's rounds.
+    pub hits_confirmed: u32,
+    /// Part changes (damage, parts off) taken from the server.
+    pub damage_events: u32,
+    /// Wrecks the server reported.
+    pub wrecks: u32,
 }
 
 impl Overlay {
     /// The overlay as text lines.
     pub fn lines(&self) -> String {
         format!(
-            "net: slot {} | tick {} (server {:.0}) | RTT {:.0} ms\ncorrections {} ({}/min, last {:.3} m)\nremotes {} | buffer {:.1} | delay {:.2} intervals\nsnapshot {} B | {} received",
+            "net: slot {} | tick {} (server {:.0}) | RTT {:.0} ms\ncorrections {} ({}/min, last {:.3} m)\nremotes {} | buffer {:.1} | delay {:.2} intervals\nsnapshot {} B | {} received\nhits {} | damage {} | wrecks {}",
             self.slot.map_or("-".to_string(), |s| s.to_string()),
             self.tick,
             self.server_tick,
@@ -97,6 +103,9 @@ impl Overlay {
             self.interp_delay,
             self.snapshot_bytes,
             self.snapshots,
+            self.hits_confirmed,
+            self.damage_events,
+            self.wrecks,
         )
     }
 }
@@ -210,6 +219,9 @@ impl NetPlay {
                 self.overlay.slot = Some(*player_id);
                 // Never drawn as somebody else's.
                 self.remote.forget(*own_net_id);
+                // Damage comes from the server only (FATE-57).
+                app.world
+                    .insert_resource(fate_game::damage::ServerAuthority);
                 NetIds::update(&mut app.world);
                 if let Some(ids) = app.world.get_resource::<NetIds>() {
                     self.ids = ids.iter().map(|(id, e, _)| (NetId(id.0), e)).collect();
@@ -223,6 +235,24 @@ impl NetPlay {
                 self.playing_until = *playing_until;
             }
             Event::Kick { reason } => self.kicked = Some(format!("{reason:?}")),
+            Event::Damage {
+                target,
+                part,
+                health,
+            } => {
+                if let Some(&e) = self.ids.get(target) {
+                    let attached = Self::part_attached(app, e, usize::from(*part));
+                    self.apply_part(app, e, usize::from(*part), *health, attached);
+                }
+            }
+            Event::PartDetached { vehicle, part, .. } => {
+                if let Some(&e) = self.ids.get(vehicle) {
+                    let health = Self::part_health(app, e, usize::from(*part));
+                    self.apply_part(app, e, usize::from(*part), health, false);
+                }
+            }
+            Event::Wreck { .. } => self.overlay.wrecks += 1,
+            Event::HitConfirm { .. } => self.overlay.hits_confirmed += 1,
             _ => {}
         }
     }
@@ -255,6 +285,45 @@ impl NetPlay {
                 }
             }
             Err(_) => {}
+        }
+    }
+
+    fn part_entry<R>(
+        app: &App,
+        e: Entity,
+        f: impl FnOnce(&fate_game::vehicle::VehicleEntry) -> R,
+    ) -> Option<R> {
+        let vs = app.world.get_resource::<Vehicles>()?;
+        vs.0.iter().find(|v| v.entity == e).map(f)
+    }
+
+    fn part_attached(app: &App, e: Entity, part: usize) -> bool {
+        Self::part_entry(app, e, |v| {
+            v.assembly.parts.get(part).is_some_and(|p| p.attached)
+        })
+        .unwrap_or(false)
+    }
+
+    fn part_health(app: &App, e: Entity, part: usize) -> f32 {
+        Self::part_entry(app, e, |v| {
+            v.assembly.parts.get(part).map_or(0.0, |p| {
+                if p.max_health > 0.0 {
+                    p.health / p.max_health
+                } else {
+                    0.0
+                }
+            })
+        })
+        .unwrap_or(0.0)
+    }
+
+    /// Takes a part's state from the server. A part coming off changes the
+    /// vehicle's structure, which the saved rewind states do not have, so the
+    /// ring starts again from now.
+    fn apply_part(&mut self, app: &mut App, e: Entity, part: usize, health: f32, attached: bool) {
+        self.overlay.damage_events += 1;
+        if fate_game::damage::set_part_state(&mut app.world, e, part, health, attached) {
+            self.ring = PredictionRing::new(self.pcfg.ring_ticks);
         }
     }
 
