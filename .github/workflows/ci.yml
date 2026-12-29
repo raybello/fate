@@ -64,25 +64,35 @@ jobs:
             [ -f files.txt ] && { echo; echo '```'; head -50 files.txt; echo '```'; }
           } >> "$GITHUB_STEP_SUMMARY"
 
+  # Runners (FATE-145). Every job runs on GitHub's hosted runners, except
+  # the ones named in the repository variable RBPC_JOBS (comma-separated, no
+  # spaces; it starts as "lint,wasm,soak"), which go to the owner's one
+  # self-hosted runner on RBPC (rbpc-wsl-1, 12 threads, one job at a time)
+  # when the variable USE_RBPC is "true" and the run is of this repository's
+  # own code: a push to main, the weekly run, a manual run, or a pull request
+  # whose head branch is in this repository. A pull request from a fork has
+  # github.event.pull_request.head.repo.full_name set to the fork, so the
+  # condition is false and it stays on ubuntu-latest: code from outside never
+  # runs on the owner's machine. Setting USE_RBPC to anything but "true"
+  # sends everything back to GitHub (the kill switch, for when the PC is off).
+  # The release build and its checks, the test shards, spacetime and native
+  # windows always run on GitHub: one runner would queue them across every
+  # PR, and perf's budgets would wobble with the PC's other work.
+
   lint:
+    # fmt, clippy, the generated files, assets and credits.
     name: lint
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    # Runner (FATE-145): GitHub's ubuntu-latest, or the owner's self-hosted
-    # runner on RBPC when the repository variable USE_RBPC is "true" (the
-    # kill switch), this job is named in RBPC_JOBS, and the run is of this
-    # repository's own code. A fork's pull request has head.repo.full_name
-    # set to the fork, so it always stays on GitHub. docs/guides/ci.md,
-    # "Runners".
     runs-on: ${{ vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',lint,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rbpc"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: lint
-          restore: ${{ github.event_name != 'schedule' }}
+          restore: ${{ github.event_name != 'schedule' && runner.environment != 'self-hosted' }}
       - name: System libraries (libudev for gilrs gamepads)
-        if: runner.os == 'Linux'
+        if: runner.environment != 'self-hosted'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
       - name: cargo fmt
         run: cargo fmt --all --check
@@ -103,19 +113,18 @@ jobs:
     # The workspace tests in three parallel shards (cargo nextest,
     # --partition count), dependencies optimised (opt-level 2) in CI's test
     # build only: unoptimised, the physics-heavy fate-game tests took 24.5
-    # min one binary after another (FATE-142). Workers' local
-    # profiles are unchanged; Rust does no fast-math, so results do not
-    # change. Shard 1 saves the shared cache; shard 3 runs the release
-    # acceptance; a fourth job runs the doc tests, which nextest skips and
-    # which compile one at a time (5.9 min). macOS builds and tests run in
-    # macos.yml: on main, nightly and on demand.
+    # min one binary after another (FATE-142). Rust does no fast-math, so
+    # results do not change. Shard 1 saves the shared cache; shard 2 also
+    # runs the doc tests (nextest skips them; FATE-145 folded their job in
+    # here); shard 3 runs the release acceptance. macOS builds and tests run
+    # in macos.yml: on main, nightly and on demand.
     name: test shard ${{ matrix.shard }}
     needs: changes
     if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
-        shard: ["1/3", "2/3", "3/3", docs]
+        shard: ["1/3", "2/3", "3/3"]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -123,56 +132,60 @@ jobs:
         with:
           shared-key: test
           save: ${{ matrix.shard == '1/3' }}
-          restore: ${{ github.event_name != 'schedule' }}
+          restore: ${{ github.event_name != 'schedule' && runner.environment != 'self-hosted' }}
       - name: System libraries (libudev for gilrs gamepads)
+        if: runner.environment != 'self-hosted'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
       - name: cargo nextest (shard ${{ matrix.shard }})
-        if: matrix.shard != 'docs'
         run: >-
           cargo --config 'profile.dev.package."*".opt-level=2'
           nextest run --workspace --no-fail-fast --partition count:${{ matrix.shard }}
       - name: Doc tests
-        if: matrix.shard == 'docs'
+        if: ${{ !cancelled() && matrix.shard == '2/3' }}
         run: cargo --config 'profile.dev.package."*".opt-level=2' test --workspace --doc
       - name: Fleet and semi-trailer acceptance (release; FATE-109)
-        if: matrix.shard == '3/3'
+        if: ${{ !cancelled() && matrix.shard == '3/3' }}
         run: cargo test --release -p fate-game --test fleet --test rig --test props --test box_rig
 
   test:
     # The required check: branch protection asks for "test (ubuntu-latest)".
-    # It passes only when every shard passed (a failed, cancelled or skipped
-    # shard fails it).
+    # It passes when every shard passed, or on a documentation-only PR
+    # (FATE-144), and fails if the changes job failed.
     name: test (ubuntu-latest)
     needs: [changes, test-shard]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Every shard passed (or a documentation-only PR, FATE-144)
+      - name: Every shard passed (or a documentation-only PR)
         run: |
           echo "changes: code=${{ needs.changes.outputs.code }}; test shards: ${{ needs.test-shard.result }}"
           test "${{ needs.changes.result }}" = success
           test "${{ needs.changes.outputs.code }}" = false || test "${{ needs.test-shard.result }}" = success
 
   wasm:
+    # The web build: fate-client-web (wasm-release), the wasm32 cross-platform
+    # tests, the packaged page and its size report, uploaded as fate-client-web
+    # (which linux-release's perf step takes). Then, as an optional group
+    # (ADR 0003), the threaded spike variants on the pinned nightly with
+    # -Z build-std, built outside target/ so the cache stays small; their
+    # result is the "wasm-threads" check, which is not required.
     name: wasm
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    # Runner (FATE-145): GitHub's ubuntu-latest, or the owner's self-hosted
-    # runner on RBPC when the repository variable USE_RBPC is "true" (the
-    # kill switch), this job is named in RBPC_JOBS, and the run is of this
-    # repository's own code. A fork's pull request has head.repo.full_name
-    # set to the fork, so it always stays on GitHub. docs/guides/ci.md,
-    # "Runners".
     runs-on: ${{ vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',wasm,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rbpc"]') || 'ubuntu-latest' }}
+    env:
+      NIGHTLY: nightly-2026-08-21
+    outputs:
+      threads: ${{ steps.threads_build.outcome == 'success' && steps.threads_check.outcome == 'success' && 'success' || 'failure' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: wasm
-          restore: ${{ github.event_name != 'schedule' }}
+          restore: ${{ github.event_name != 'schedule' && runner.environment != 'self-hosted' }}
       - name: Build client-web (wasm-release)
         run: cargo build -p fate-client-web --target wasm32-unknown-unknown --profile wasm-release
       - name: fate-meta and the memory store build for wasm32 (FATE-42)
@@ -211,76 +224,160 @@ jobs:
           name: fate-client-web
           path: dist/web
           retention-days: 7
-
-  wasm-threads:
-    # Optional threaded web build (ADR 0003): pinned nightly + -Z build-std.
-    # Not a required check, so a broken nightly cannot block the stable game.
-    name: wasm-threads
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    env:
-      NIGHTLY: nightly-2026-08-21
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: wasm-threads
-          # The registry only: its nightly build-std target/ was 1.7 GB.
-          cache-targets: "false"
-          restore: ${{ github.event_name != 'schedule' }}
-      - name: Install the pinned nightly (rust-src for build-std)
+      - name: "wasm-threads: install the pinned nightly (rust-src for build-std)"
+        if: ${{ !cancelled() }}
+        continue-on-error: true
         run: |
           rustup toolchain install "$NIGHTLY" --profile minimal \
             --component rust-src --target wasm32-unknown-unknown --no-self-update
-      - name: Read wasm-bindgen version from Cargo.lock
-        id: wb
+      - name: "wasm-threads: build the four spike variants (opt-level 3)"
+        id: threads_build
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          BENCH_TARGET_ROOT: ${{ runner.temp }}/wasm-threads
+        run: OUT=dist/threads scripts/web-build-bench.sh
+      - name: "wasm-threads: the threaded module has shared memory"
+        id: threads_check
+        if: ${{ !cancelled() && steps.threads_build.outcome == 'success' }}
+        continue-on-error: true
         run: |
-          v=$(cargo metadata --format-version 1 --locked \
-            | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version' | head -1)
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - name: Install wasm-bindgen CLI
-        uses: taiki-e/install-action@v2
-        with:
-          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
-      - name: Build the four spike variants (opt-level 3)
-        run: scripts/web-build-bench.sh
-      - name: Check the threaded module has shared memory
-        run: |
-          grep -q "wbg_rayon_PoolBuilder" dist/web/bench/mt-simd/fate_client_web.js
-          ls dist/web/bench/mt-simd/snippets/wasm-bindgen-rayon-*/src/workerHelpers.no-bundler.js
+          grep -q "wbg_rayon_PoolBuilder" dist/threads/bench/mt-simd/fate_client_web.js
+          ls dist/threads/bench/mt-simd/snippets/wasm-bindgen-rayon-*/src/workerHelpers.no-bundler.js
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.threads_build.outcome == 'success' }}
         with:
           name: fate-threads-spike
-          path: dist/web
+          path: dist/threads
           retention-days: 7
+      - name: Remove the threaded builds
+        if: always()
+        run: rm -rf "${{ runner.temp }}/wasm-threads" dist/threads
 
-  native:
-    name: native (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        # macOS runs in macos.yml (main, nightly, on demand), not on PRs.
-        os: [ubuntu-latest, windows-latest]
+  linux-release:
+    # One release build of the native client, servers and tools, then, each
+    # as its own group whose outcome is a check below (FATE-145; they were
+    # five jobs, each building much the same):
+    #   - native (ubuntu-latest): the release build of client and servers;
+    #   - golden: the replays in tests/golden and Mission 1's autoplay;
+    #   - visual: one headless frame per key scene on lavapipe, against
+    #     tests/visual (docs/guides/ci.md, "Visual check");
+    #   - physics-bench: bench.vehicles30 natively and on wasm32 (FATE-13);
+    #   - perf: the budgets in perf-budgets.toml (scripts/ci/perf.sh), with
+    #     the wasm build the wasm job uploads (waited for, not the whole job).
+    # A group runs when the builds it needs succeeded, whatever the other
+    # groups did, and never fails this job (continue-on-error).
+    name: linux-release
     needs: changes
-    runs-on: ${{ matrix.os }}
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NO_MKDOCS_2_WARNING: "1"
+    outputs:
+      native: ${{ steps.native.outcome }}
+      golden: ${{ steps.golden.outcome }}
+      visual: ${{ steps.visual.outcome }}
+      physics: ${{ steps.physics.outcome }}
+      perf: ${{ steps.wasm_dist.outcome == 'success' && steps.perf.outcome == 'success' && 'success' || 'failure' }}
     steps:
       - uses: actions/checkout@v4
-        if: needs.changes.outputs.code == 'true'
       - uses: ./.github/actions/setup-rust
-        if: needs.changes.outputs.code == 'true'
         with:
-          # The Linux release cache of the client builds (native and visual,
-          # FATE-141); visual saves it on Linux. Windows has its own entry.
-          shared-key: release-client
-          save: ${{ runner.os != 'Linux' }}
-          restore: ${{ github.event_name != 'schedule' }}
-      - name: System libraries (libudev for gilrs gamepads)
-        if: needs.changes.outputs.code == 'true' && (runner.os == 'Linux')
-        run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
-      - name: Build client and servers
-        if: needs.changes.outputs.code == 'true'
+          # One release cache for every build of this job (FATE-141's
+          # release and release-client keys, now one build).
+          shared-key: linux-release
+          restore: ${{ github.event_name != 'schedule' && runner.environment != 'self-hosted' }}
+      - name: System libraries (lavapipe for a GPU, libudev for gilrs)
+        if: runner.environment != 'self-hosted'
+        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libudev-dev
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: docs/requirements.txt
+      - run: pip install -r docs/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: "native: build client and servers (release)"
+        id: native
+        continue-on-error: true
         run: cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world
+      - name: Build fate-sim-run and fate-tools (release)
+        id: tools
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: cargo build --release -p fate-tools
+      - name: "golden: replay tests/golden, and Mission 1's autoplay (release)"
+        id: golden
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        continue-on-error: true
+        # FATE-37: Mission 1 played start to finish, and a checkpoint resume:
+        # about 24,000 ticks, so release here (debug cargo test skips it).
+        run: |
+          scripts/ci/golden.sh target/release/fate-sim-run
+          cargo test --release -p fate-game --test m1_autoplay
+      - name: "visual: render the key scenes and compare with tests/visual"
+        id: visual
+        if: ${{ !cancelled() && steps.native.outcome == 'success' && steps.tools.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          WGPU_BACKEND: vulkan
+        run: |
+          target/release/fate-client-native --visual-smoke visual-frames
+          target/release/fate-tools visual-check visual-frames --diffs visual-diffs
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.visual.outcome != 'skipped' }}
+        with:
+          name: visual
+          path: |
+            visual-frames
+            visual-diffs
+          retention-days: 14
+      - name: "physics-bench: bench.vehicles30, native and wasm32"
+        id: physics
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        run: scripts/ci/physics-bench.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.physics.outcome != 'skipped' }}
+        with:
+          name: physics-bench
+          path: bench-results
+          retention-days: 30
+      - name: "perf: the wasm build from the wasm job"
+        id: wasm_dist
+        if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
+        continue-on-error: true
+        run: scripts/ci/wait-artifact.sh fate-client-web dist/web 30
+      - name: "perf: benchmarks against perf-budgets.toml"
+        id: perf
+        if: ${{ !cancelled() && steps.wasm_dist.outcome == 'success' }}
+        continue-on-error: true
+        run: scripts/ci/perf.sh
+      - name: "perf: store the result (history on main, 90 days)"
+        if: ${{ !cancelled() && steps.perf.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-result
+          path: |
+            perf-result.json
+            report.json
+            report-2.json
+            report-3.json
+            report-4.json
+            report-5.json
+            fleet.json
+            hollow-*.json
+            cargo-*.json
+            abilities.json
+            fleet30.json
+            fleet30-2.json
+            fleet30-3.json
 
   spacetime:
     # FATE-43: the SpacetimeDB module (backend/spacetime) and the
@@ -322,256 +419,94 @@ jobs:
         if: always()
         run: tail -n 200 "$SPACETIME_STATE/server.log" || true
 
-  physics-bench:
-    name: physics-bench
+  native-windows:
+    name: native (windows-latest)
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    # FATE-13: run bench.vehicles30 (3,600 ticks) natively and on wasm32, and check
-    # both against the golden hashes recorded on macOS arm64. Step timings are
-    # reported in the artefact; the 8 ms budget is enforced by the perf job (FATE-20).
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
-          # The Linux release cache of the tool builds (golden, physics-bench
-          # and perf, FATE-141); perf's build covers the most, so it saves it.
-          shared-key: release
-          save: "false"
-          restore: ${{ github.event_name != 'schedule' }}
-      - name: Run bench.vehicles30 (linux x86_64)
+          shared-key: release-client
+          restore: ${{ github.event_name != 'schedule' && runner.environment != 'self-hosted' }}
+      - name: Build client and servers
+        run: cargo build --release -p fate-client-native -p fate-server-activity -p fate-server-world
+
+  # The checks that are now groups of a bigger job (FATE-145): each keeps its
+  # name, so branch protection is unchanged. Each passes when its group
+  # succeeded, or on a documentation-only PR (FATE-144), and fails when the
+  # group failed, was skipped or was cancelled, or the changes job failed.
+
+  native-ubuntu:
+    name: native (ubuntu-latest)
+    needs: [changes, linux-release]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: native (ubuntu-latest) passed (or a documentation-only PR)
         run: |
-          mkdir -p bench-results
-          cargo run -p fate-sim --release --example vehicles30 -- \
-            --label ci-linux --out bench-results/rapier-linux-x86_64.json \
-            --check crates/sim/benches/vehicles30.hashes
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Run bench.vehicles30 (wasm32 under Node WASI)
-        run: |
-          rustup target add wasm32-wasip1
-          cargo build -p fate-sim --release --example vehicles30 --target wasm32-wasip1
-          node --no-warnings crates/tools/scripts/run_wasi.mjs \
-            target/wasm32-wasip1/release/examples/vehicles30.wasm bench-results -- \
-            --label ci-wasm32 --no-impact --out /out/rapier-wasm32-node.json \
-            --write-hashes /out/wasm32.hashes
-          diff crates/sim/benches/vehicles30.hashes bench-results/wasm32.hashes
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: physics-bench
-          path: bench-results
-          retention-days: 30
+          echo "changes: code=${{ needs.changes.outputs.code }}; linux-release: ${{ needs.linux-release.result }}; native: ${{ needs.linux-release.outputs.native }}"
+          test "${{ needs.changes.result }}" = success
+          test "${{ needs.changes.outputs.code }}" = false || test "${{ needs.linux-release.outputs.native }}" = success
 
   golden:
     name: golden
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, linux-release]
+    if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-rust
-        with:
-          # The Linux release cache of the tool builds (golden, physics-bench
-          # and perf, FATE-141); perf's build covers the most, so it saves it.
-          shared-key: release
-          save: "false"
-          restore: ${{ github.event_name != 'schedule' }}
-      - name: Build fate-sim-run (release)
-        run: cargo build --release -p fate-tools --bin fate-sim-run
-      - name: Replay tests/golden and compare hashes
-        run: scripts/ci/golden.sh target/release/fate-sim-run
-      # FATE-37: Mission 1 played start to finish, and a checkpoint resume.
-      # About 24,000 ticks of play, so these run in release here (debug
-      # `cargo test` skips them).
-      - name: Mission 1 autoplay (release)
-        run: cargo test --release -p fate-game --test m1_autoplay
+      - name: golden passed (or a documentation-only PR)
+        run: |
+          echo "changes: code=${{ needs.changes.outputs.code }}; linux-release: ${{ needs.linux-release.result }}; golden: ${{ needs.linux-release.outputs.golden }}"
+          test "${{ needs.changes.result }}" = success
+          test "${{ needs.changes.outputs.code }}" = false || test "${{ needs.linux-release.outputs.golden }}" = success
 
   visual:
-    # FATE-37 follow-up: the sim tests and goldens stayed green while every
-    # aligned wheel drew a whole vehicle, because nothing looked at a frame.
-    # One headless frame of each key scene, on Mesa's software Vulkan
-    # (lavapipe), compared with tests/visual/ by `fate-tools visual-check`
-    # (perceptual: changed cells, not exact pixels). docs/guides/ci.md,
-    # "Visual check", covers updating the references.
     name: visual
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, linux-release]
+    if: always()
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-rust
-        with:
-          # The Linux release cache of the client builds (native and visual,
-          # FATE-141); visual saves it.
-          shared-key: release-client
-          restore: ${{ github.event_name != 'schedule' }}
-      - name: System libraries (lavapipe for a GPU, libudev for gilrs)
-        run: sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libudev-dev
-      - name: Build the client and fate-tools (release)
-        # Two builds: `--bin` would apply to both packages.
+      - name: visual passed (or a documentation-only PR)
         run: |
-          cargo build --release -p fate-client-native
-          cargo build --release -p fate-tools --bin fate-tools
-      - name: Render the key scenes
-        env:
-          WGPU_BACKEND: vulkan
-        run: target/release/fate-client-native --visual-smoke visual-frames
-      - name: Compare with tests/visual
-        run: target/release/fate-tools visual-check visual-frames --diffs visual-diffs
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: visual
-          path: |
-            visual-frames
-            visual-diffs
-          retention-days: 14
+          echo "changes: code=${{ needs.changes.outputs.code }}; linux-release: ${{ needs.linux-release.result }}; visual: ${{ needs.linux-release.outputs.visual }}"
+          test "${{ needs.changes.result }}" = success
+          test "${{ needs.changes.outputs.code }}" = false || test "${{ needs.linux-release.outputs.visual }}" = success
 
   perf:
     name: perf
-    needs: [changes, wasm]
-    if: needs.changes.outputs.code == 'true'
+    needs: [changes, linux-release]
+    if: always()
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      actions: read
-    env:
-      GH_TOKEN: ${{ github.token }}
-      NO_MKDOCS_2_WARNING: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-rust
-        with:
-          # The Linux release cache of the tool builds (golden, physics-bench
-          # and perf, FATE-141); perf's build covers the most, so it saves it.
-          shared-key: release
-          restore: ${{ github.event_name != 'schedule' }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: docs/requirements.txt
-      - run: pip install -r docs/requirements.txt
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Build fate-sim-run and fate-tools (release)
-        run: cargo build --release -p fate-tools
-      - uses: actions/download-artifact@v4
-        with:
-          name: fate-client-web
-          path: dist/web
-      - name: Baseline from main's last successful run
-        continue-on-error: true
+      - name: perf passed (or a documentation-only PR)
         run: |
-          run=$(gh run list -R "$GITHUB_REPOSITORY" -w CI -b main -s success -L 1 --json databaseId -q '.[0].databaseId')
-          if [ -n "$run" ]; then
-            gh run download "$run" -R "$GITHUB_REPOSITORY" -n perf-result -D baseline || echo "no perf-result artefact in run $run"
-          fi
-      - name: Runner speed (calibration kernel; the sim budgets are scaled to the reference runner)
-        run: target/release/fate-tools calibrate --out calib.json
-      - name: Run the benchmark scenario (five runs; the budget is on the median p99)
+          echo "changes: code=${{ needs.changes.outputs.code }}; linux-release: ${{ needs.linux-release.result }}; perf: ${{ needs.linux-release.outputs.perf }}"
+          test "${{ needs.changes.result }}" = success
+          test "${{ needs.changes.outputs.code }}" = false || test "${{ needs.linux-release.outputs.perf }}" = success
+
+  physics-bench:
+    name: physics-bench
+    needs: [changes, linux-release]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: physics-bench passed (or a documentation-only PR)
         run: |
-          s=bench.vehicles30
-          echo "scenario: $s"
-          target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report.json
-          for i in 2 3 4 5; do
-            target/release/fate-sim-run --scenario "$s" --ticks 600 --report json > report-$i.json
-          done
-          cat report.json report-*.json
-      - name: Mesh benchmark (native and wasm32 under Node WASI)
+          echo "changes: code=${{ needs.changes.outputs.code }}; linux-release: ${{ needs.linux-release.result }}; physics: ${{ needs.linux-release.outputs.physics }}"
+          test "${{ needs.changes.result }}" = success
+          test "${{ needs.changes.outputs.code }}" = false || test "${{ needs.linux-release.outputs.physics }}" = success
+
+  wasm-threads:
+    # Optional (ADR 0003): not a required check.
+    name: wasm-threads
+    needs: [changes, wasm]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: wasm-threads passed (or a documentation-only PR)
         run: |
-          # cargo bench runs in the package directory, so give an absolute path.
-          cargo bench -p fate-world --bench mesh -- --out "$GITHUB_WORKSPACE/mesh-native.json"
-          rustup target add wasm32-wasip1
-          cargo bench --no-run -p fate-world --bench mesh --target wasm32-wasip1
-          wasm=$(find target/wasm32-wasip1/release -name 'mesh-*.wasm' | head -1)
-          mkdir -p mesh-out
-          node --no-warnings crates/tools/scripts/run_wasi.mjs "$wasm" mesh-out -- --out /out/mesh-wasm.json
-      - name: Terrain edit benchmark (collider work, dig spike, real-time job wait)
-        run: cargo run --release -p fate-game --example dig_bench -- --out "$GITHUB_WORKSPACE/dig.json" --realtime
-      - name: Cargo overhead benchmark (10 crates against an empty bed)
-        # Three runs, checked on the median (FATE-131): a ratio of two
-        # sub-millisecond p50s, which one slow runner can move by 10 points.
-        run: |
-          for i in 1 2 3; do
-            cargo run --release -p fate-game --example cargo_bench -- --out "$GITHUB_WORKSPACE/cargo-$i.json"
-          done
-      - name: Ability systems budget (30 players; FATE-51)
-        run: cargo run --release -p fate-game --example ability_bench -- --out "$GITHUB_WORKSPACE/abilities.json"
-      - name: Hollow drone budgets (24 drones, nav tile; FATE-50)
-        # Three runs, checked on the median, like the cargo ratio.
-        run: |
-          for i in 1 2 3; do
-            cargo run --release -p fate-game --example hollow_bench -- --out "$GITHUB_WORKSPACE/hollow-$i.json"
-          done
-      - name: Fleet step cost and bench.fleet30 (FATE-109)
-        run: |
-          cargo run --release -p fate-game --example fleet_cost -- --out "$GITHUB_WORKSPACE/fleet.json"
-          # Five runs; the budget is on the median p99. 1,800 ticks (the
-          # scenario's full 30 s): the lanes touch from about tick 840, which
-          # the first 600 never reached (FATE-131).
-          target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30.json
-          for i in 2 3 4 5; do
-            target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30-$i.json
-          done
-          cat fleet30.json fleet30-*.json
-      - name: Projectile benchmark (500 rounds in flight; FATE-49)
-        run: cargo run --release -p fate-game --example projectile_bench -- --out "$GITHUB_WORKSPACE/projectiles.json"
-      - name: Garage screen budgets (20 vehicles, 500 items; FATE-98)
-        run: cargo run --release -p fate-client-web --example garage_open_bench -- --out "$GITHUB_WORKSPACE/garage.json"
-      - name: World generation benchmark
-        run: cargo run --release -p fate-world --example worldgen_bench -- --out "$GITHUB_WORKSPACE/gen.json"
-      - name: Generate the reference snippets (not committed, FATE-134)
-        run: target/release/fate-tools docs-gen
-      - name: Time the docs build
-        id: docs
-        run: |
-          start=$(date +%s.%N)
-          mkdocs build --strict -q
-          echo "seconds=$(echo "$(date +%s.%N) - $start" | bc)" >> "$GITHUB_OUTPUT"
-      - name: Check budgets
-        run: |
-          target/release/fate-tools perf-check report.json report-2.json report-3.json report-4.json report-5.json perf-budgets.toml \
-            --wasm dist/web/fate_client_web_bg.wasm \
-            --docs-build-s "${{ steps.docs.outputs.seconds }}" \
-            --mesh-json mesh-native.json \
-            --mesh-wasm-json mesh-out/mesh-wasm.json \
-            --dig-json dig.json \
-            --gen-json gen.json \
-            --cargo-json cargo-1.json --cargo-json cargo-2.json --cargo-json cargo-3.json \
-            --hollow-json hollow-1.json --hollow-json hollow-2.json --hollow-json hollow-3.json \
-            --abilities-json abilities.json \
-            --fleet30-json fleet30.json --fleet30-json fleet30-2.json --fleet30-json fleet30-3.json \
-            --fleet30-json fleet30-4.json --fleet30-json fleet30-5.json \
-            --projectiles-json projectiles.json \
-            --garage-json garage.json \
-            --calib-json calib.json \
-            --baseline baseline/perf-result.json \
-            --out perf-result.json
-      - name: Store result (history on main, 90 days)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: perf-result
-          path: |
-            perf-result.json
-            report.json
-            report-2.json
-            report-3.json
-            report-4.json
-            report-5.json
-            fleet.json
-            hollow-*.json
-            cargo-*.json
-            abilities.json
-            fleet30.json
-            fleet30-2.json
-            fleet30-3.json
-            fleet30-4.json
-            fleet30-5.json
-            projectiles.json
-            calib.json
-          retention-days: 90
+          echo "changes: code=${{ needs.changes.outputs.code }}; wasm: ${{ needs.wasm.result }}; threads: ${{ needs.wasm.outputs.threads }}"
+          test "${{ needs.changes.result }}" = success
+          test "${{ needs.changes.outputs.code }}" = false || test "${{ needs.wasm.outputs.threads }}" = success
