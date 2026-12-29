@@ -192,12 +192,13 @@ impl ChunkMeshes {
         #[cfg(target_arch = "wasm32")]
         {
             let t0 = crate::demo::clock_ms();
+            let budget = crate::demo::stream_take(crate::demo::WEB_MESH_BUDGET_MS, 1.0);
             loop {
                 let started = self.queue.pump(world, focus);
                 for res in self.queue.poll() {
                     self.upload(r, &res);
                 }
-                if started == 0 || crate::demo::clock_ms() - t0 >= crate::demo::WEB_MESH_BUDGET_MS {
+                if started == 0 || crate::demo::clock_ms() - t0 >= budget {
                     break;
                 }
             }

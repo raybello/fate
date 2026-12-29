@@ -599,6 +599,36 @@ pub const WEB_MESH_BUDGET_MS: f64 = 4.0;
 #[cfg(target_arch = "wasm32")]
 pub const WEB_TEXTURE_BUDGET_MS: f64 = 4.0;
 
+/// The web's streaming work in one frame, ms, shared (FATE-131): far chunk
+/// loads, meshing, glb slices and the terrain texture detail each had 4 ms
+/// of their own, so while the world streamed in a frame could spend 16 ms on
+/// them before the sim and the render (the camp's 26.9 ms p99). Each now
+/// takes from this pool, with a floor so none stalls.
+#[cfg(target_arch = "wasm32")]
+pub const WEB_STREAM_POOL_MS: f64 = 6.0;
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static STREAM_LEFT: std::cell::Cell<f64> = const { std::cell::Cell::new(WEB_STREAM_POOL_MS) };
+}
+
+/// Refills the streaming pool; call at the start of each frame.
+#[cfg(target_arch = "wasm32")]
+pub fn stream_refill() {
+    STREAM_LEFT.with(|c| c.set(WEB_STREAM_POOL_MS));
+}
+
+/// A budget from the streaming pool: what is left, at most `cap` and at
+/// least `floor`, taken from the pool.
+#[cfg(target_arch = "wasm32")]
+pub fn stream_take(cap: f64, floor: f64) -> f64 {
+    STREAM_LEFT.with(|c| {
+        let b = c.get().min(cap).max(floor);
+        c.set((c.get() - b).max(0.0));
+        b
+    })
+}
+
 /// Play mode: every tick's input and the state hash every 60 ticks, for
 /// `fate-sim-run --inputs`.
 #[derive(Resource)]
@@ -2460,7 +2490,23 @@ impl Demo {
                 }
             }
             None if self.paused => {}
-            None => self.app.run_frame(dt),
+            None => {
+                // The far chunk loads' share of the streaming pool (FATE-131).
+                #[cfg(target_arch = "wasm32")]
+                {
+                    stream_refill();
+                    let budget = stream_take(f64::from(WEB_LOAD_BUDGET_MS) * 0.625, 0.5) as f32;
+                    if let Some(mut t) = self
+                        .app
+                        .world
+                        .get_resource_mut::<fate_game::terrain::Terrain>()
+                        && let Some((_, ms)) = t.residency.config.far_budget.as_mut()
+                    {
+                        *ms = budget;
+                    }
+                }
+                self.app.run_frame(dt)
+            }
         }
         drop(p);
         let p = phase("save_meta");
@@ -2483,6 +2529,9 @@ impl Demo {
         drop(p);
         let p = phase("props_vfx");
         // Sliced glb preparation (single-threaded web build, FATE-131).
+        #[cfg(target_arch = "wasm32")]
+        showcase::pump(clock_ms, stream_take(showcase::GLB_SLICE_BUDGET_MS, 0.5));
+        #[cfg(not(target_arch = "wasm32"))]
         showcase::pump(clock_ms, showcase::GLB_SLICE_BUDGET_MS);
         self.draw_structures(r);
         self.draw_drones(r);

@@ -385,9 +385,10 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
     // browser schedules it (a background window runs at a few fps).
     // FATE-124: the terrain textures' detail, built a band per frame after
     // the first one; `data-terrain-detail-ms` says when it was all in.
-    let detail_done = s
-        .renderer
-        .pump_terrain_detail(crate::demo::clock_ms, crate::demo::WEB_TEXTURE_BUDGET_MS);
+    let detail_done = s.renderer.pump_terrain_detail(
+        crate::demo::clock_ms,
+        crate::demo::stream_take(crate::demo::WEB_TEXTURE_BUDGET_MS, 0.5),
+    );
     let spent = win.performance().map_or(0.0, |p| p.now()) - t0;
     // For load and hitch reports: `data-frame-log` lists the last frames as
     // `interval/cpu` pairs in ms, refreshed every 60 frames.
