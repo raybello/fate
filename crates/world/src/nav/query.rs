@@ -372,6 +372,17 @@ pub fn straight_path(
 /// Walks straight from `from` towards `to` over the mesh until a wall: can
 /// an agent go there directly? `None` if `from` is stale.
 pub fn raycast(mesh: &NavMesh, from: NavPoint, to: Vec3) -> Option<RayHit> {
+    raycast_path(mesh, from, to, &mut Vec::new())
+}
+
+/// [`raycast`], adding the polygons it crosses to `crossed`, the start's
+/// first.
+pub fn raycast_path(
+    mesh: &NavMesh,
+    from: NavPoint,
+    to: Vec3,
+    crossed: &mut Vec<PolyRef>,
+) -> Option<RayHit> {
     let mut at = from.poly;
     let dir = flat(to - from.pos);
     let mut hit = RayHit {
@@ -402,6 +413,7 @@ pub fn raycast(mesh: &NavMesh, from: NavPoint, to: Vec3) -> Option<RayHit> {
             }
         }
         hit.last = at;
+        crossed.push(at);
         let Some((a, b)) = edge else { return Some(hit) };
         if t_out >= 1.0 {
             return Some(hit);
@@ -436,4 +448,73 @@ pub fn raycast(mesh: &NavMesh, from: NavPoint, to: Vec3) -> Option<RayHit> {
     }
     hit.last = at;
     Some(hit)
+}
+
+/// Polygons [`move_along`] looks at.
+const MOVE_POLYS: usize = 48;
+
+/// Moves from `from` towards `to` along the mesh, sliding along walls: the
+/// reachable point nearest to `to`. Adds the polygons crossed to `visited`,
+/// the start's first. For short steps, not journeys. `None` if `from` is
+/// stale.
+pub fn move_along(
+    mesh: &NavMesh,
+    from: NavPoint,
+    to: Vec3,
+    visited: &mut Vec<PolyRef>,
+) -> Option<NavPoint> {
+    if !mesh.is_valid(from.poly) {
+        return None;
+    }
+    // The common case: still on the same polygon.
+    if mesh.is_over(from.poly, to) {
+        visited.push(from.poly);
+        let y = mesh.height(from.poly, to)?;
+        return Some(NavPoint {
+            poly: from.poly,
+            pos: Vec3::new(to.x, y, to.z),
+        });
+    }
+    // Spread out from the start over the polygons near the step.
+    let mid = (from.pos + to) * 0.5;
+    let reach = flat(to - from.pos).length() * 0.5 + 1e-3;
+    let mut open: smallvec::SmallVec<[(PolyRef, usize); 16]> = smallvec::smallvec![(from.poly, 0)];
+    let mut best = (f32::MAX, from.pos, 0);
+    let mut i = 0;
+    while i < open.len() {
+        let r = open[i].0;
+        if mesh.is_over(r, to) {
+            best = (0.0, to, i);
+            break;
+        }
+        mesh.walls(r, |a, b| {
+            let c = on_segment(to, a, b);
+            let d = flat(c - to).length_squared();
+            if d < best.0 {
+                best = (d, c, i);
+            }
+        });
+        mesh.neighbours(r, |g| {
+            let near = flat(on_segment(mid, g.left, g.right) - mid).length_squared();
+            if near <= reach * reach && open.len() < MOVE_POLYS && !open.iter().any(|o| o.0 == g.to)
+            {
+                open.push((g.to, i));
+            }
+        });
+        i += 1;
+    }
+    let (_, pos, mut k) = best;
+    let poly = open[k].0;
+    let first = visited.len();
+    while k != 0 {
+        visited.push(open[k].0);
+        k = open[k].1;
+    }
+    visited.push(from.poly);
+    visited[first..].reverse();
+    let y = mesh.height(poly, pos)?;
+    Some(NavPoint {
+        poly,
+        pos: Vec3::new(pos.x, y, pos.z),
+    })
 }

@@ -32,4 +32,21 @@
         per_tick: 1,
         latency_ticks: 4,
     ),
+    // Swarms (nav::Crowd). A candidate velocity costs its distance from the
+    // wanted one, its distance from the current one (both over top speed)
+    // and how soon it hits something within `horizon_s`.
+    crowd: (
+        paths_per_tick: 8,
+        path_nodes: 1024,
+        repath_m: 2.0,
+        repath_ticks: 15,
+        optimise_ticks: 10,
+        neighbours: 6,
+        horizon_s: 0.8,
+        w_want: 2.0,
+        w_keep: 0.6,
+        w_hit: 0.35,
+        gap_m: 0.6,
+        push_mps: 4.0,
+    ),
 )

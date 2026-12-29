@@ -9,7 +9,8 @@
 //!
 //! [`NavMesh`] links tiles together, and [`NavQuery`], [`straight_path`] and
 //! [`raycast`] answer path queries on it, as Detour does. [`NavTiles`] keeps
-//! the tiles around the players current as the terrain changes.
+//! the tiles around the players current as the terrain changes, and [`Crowd`]
+//! moves a swarm over them.
 //!
 //! The concepts and the structure of the contour, triangulation and merge
 //! steps follow Recast (recastnavigation, © 2009 Mikko Mononen, zlib
@@ -22,6 +23,7 @@
 //! on every platform (`tests/cross_platform.rs`).
 
 mod contour;
+mod crowd;
 pub mod debug;
 mod detail;
 mod field;
@@ -37,9 +39,10 @@ use fate_core::math::I64Vec3;
 use fate_core::{Vec3, WorldPos};
 use serde::Deserialize;
 
+pub use crowd::{Agent, AgentParams, Crowd, CrowdConfig, Goal};
 pub use field::TileInput;
 pub use mesh::{NavMesh, PolyRef, Portal};
-pub use query::{NavPoint, NavQuery, Path, RayHit, raycast, straight_path};
+pub use query::{NavPoint, NavQuery, Path, RayHit, move_along, raycast, straight_path};
 pub use stream::{NavTiles, StreamConfig};
 
 use crate::voxel::{CHUNK, VOXEL};
@@ -78,6 +81,8 @@ pub struct NavConfig {
     pub detail_error_m: f32,
     /// How tiles stream around the players.
     pub stream: StreamConfig,
+    /// How swarms move.
+    pub crowd: CrowdConfig,
 }
 
 impl NavConfig {
