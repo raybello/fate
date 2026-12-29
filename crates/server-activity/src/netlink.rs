@@ -55,6 +55,8 @@ pub struct NetLink {
     pub activity: String,
     /// The world seed, for `JoinAccepted`.
     pub seed: u64,
+    /// Each vehicle's parts as last sent: (attached, health share).
+    parts: BTreeMap<u32, Vec<(bool, f32)>>,
 }
 
 impl NetLink {
@@ -79,6 +81,7 @@ impl NetLink {
             out: Vec::new(),
             activity: String::new(),
             seed: 0,
+            parts: BTreeMap::new(),
         })
     }
 
@@ -271,6 +274,71 @@ impl Link for NetLink {
         for (id, j) in pending {
             if let Some(r) = snap.replicas.iter().find(|r| driver(r) == Some(j.slot)) {
                 self.accept(id, j, NetId(r.id.0));
+            }
+        }
+        // Damage (FATE-57): what changed on any vehicle's parts since the
+        // last snapshot goes reliably to every player, so their worlds take
+        // the server's damage and breakage.
+        let mut changes: Vec<Event> = Vec::new();
+        for r in &snap.replicas {
+            let Detail::Vehicle(v) = &r.detail else {
+                continue;
+            };
+            let now: Vec<(bool, f32)> = v.parts.iter().map(|p| (p.attached, p.health)).collect();
+            let before = self
+                .parts
+                .entry(r.id.0)
+                .or_insert_with(|| vec![(true, 1.0); now.len()]);
+            for (i, (&(att, h), old)) in now.iter().zip(before.iter()).enumerate() {
+                if (h - old.1).abs() > 1e-4 {
+                    changes.push(Event::Damage {
+                        target: NetId(r.id.0),
+                        part: i as u16,
+                        health: h,
+                    });
+                }
+                if !att && old.0 {
+                    changes.push(Event::PartDetached {
+                        vehicle: NetId(r.id.0),
+                        part: i as u16,
+                        debris: None,
+                    });
+                }
+            }
+            *before = now;
+        }
+        for w in &snap.wrecked {
+            changes.push(Event::Wreck {
+                vehicle: NetId(w.0),
+            });
+        }
+        let slot_conns: BTreeMap<usize, u64> = self
+            .conns
+            .iter()
+            .filter_map(|(id, c)| c.slot.map(|s| (s, *id)))
+            .collect();
+        for id in slot_conns.values() {
+            for e in &changes {
+                self.server.send_reliable(*id, e);
+            }
+        }
+        // Hit markers go to the shooter only.
+        for h in &snap.hits {
+            let shooter_slot = snap
+                .replicas
+                .iter()
+                .find(|r| r.id == h.shooter)
+                .and_then(driver);
+            if let Some(id) = shooter_slot.and_then(|s| slot_conns.get(&s)) {
+                self.server.send_reliable(
+                    *id,
+                    &Event::HitConfirm {
+                        shooter: NetId(h.shooter.0),
+                        target: NetId(h.target.0),
+                        part: h.part as u16,
+                        damage: h.damage,
+                    },
+                );
             }
         }
         let world: Vec<NetEntity> = snap
