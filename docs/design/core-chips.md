@@ -46,14 +46,25 @@ $$
 
 ## Effects
 
-| Stat | Effect |
-| --- | --- |
-| Resonance | Super charge rate $\times\,(1 + R/100)$ |
-| Pulse | EMP cooldown $\times\,(1 - 0.5\,P/100)$ |
-| Surge | Dash cooldown $\times\,(1 - 0.5\,S/100)$ |
-| Integrity | Damage resistance $0.25\,\% \times I$, at most 25 % |
-| Sync | Steering rate $+0.15\,\% \times \text{Sync}$; aim-assist cone $0.02° \times \text{Sync}$ |
-| Overclock | Weapon heat dissipation and reload $+0.3\,\% \times O$ (FATE-49's weapons) |
+| Stat | Formula | Applied in the sim |
+| --- | --- | --- |
+| Resonance | Super charge rate $\times\,(1 + R/100)$ | The Super meter (`ability_systems`) |
+| Pulse | EMP cooldown $\times\,(1 - 0.5\,P/100)$ | The EMP's cooldown |
+| Surge | Dash cooldown $\times\,(1 - 0.5\,S/100)$ | The dash's cooldown |
+| Integrity | Damage taken $\times\,(1 - \min(0.25,\ 0.0025\,I))$ | Weapon and drone hits on the driven vehicle (`damage`) |
+| Sync | Steering rate $\times\,(1 + 0.0015\,\text{Sync})$; aim-assist cone $0.02° \times \text{Sync}$ | The steering response (`vehicle::apply_vehicle_controls`); the aim cone takes effect with FATE-143, whose aiming calls `ability_systems::sync_aim_cone_rad` |
+| Overclock | Heat dissipation and reload speed $\times\,(1 + 0.003\,O)$ (FATE-49's weapons) | `weapons::Mount::step_overclocked` |
+
+A stat applies only when the alien has chips, so a scene or golden replay
+without chips runs the plain arithmetic. The driven vehicle is the one whose
+`DriverInput` is the alien's player. Integrity does not reduce crash or
+contact damage, only hits (`HitEvent`). Tests: `crates/game/tests/chip_stats.rs`.
+
+!!! note "Aim assist is not built yet"
+    The 07a spec defines Sync's aim-assist cone, but the weapons have no aim
+    assist. The cone takes effect with FATE-143, whose aiming calls
+    `sync_aim_cone_rad`. Until then Sync changes only the steering. Sync has
+    no turret slew-rate rule.
 
 **Worked example.** A Cortex chip with 30 Pulse and a Heart chip with 40
 Pulse sum to $P = 70$. The EMP's 30 s cooldown becomes

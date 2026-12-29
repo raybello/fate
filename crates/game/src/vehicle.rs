@@ -1452,7 +1452,8 @@ pub fn apply_vehicle_controls(
     origin: Option<Res<fate_core::WorldOrigin>>,
     couplings: Option<ResMut<crate::tow::Couplings>>,
     mut power: Option<ResMut<crate::power::PowerState>>,
-    mut q: Query<(&VehicleController, &mut ControlState)>,
+    mut q: Query<(&VehicleController, &mut ControlState, Option<&DriverInput>)>,
+    aliens: Option<Res<crate::ability_systems::Aliens>>,
 ) {
     let Some(mut vehicles) = vehicles else { return };
     let dt = p.cfg.dt;
@@ -1474,7 +1475,7 @@ pub fn apply_vehicle_controls(
     // (FATE-109).
     let mut couplings = couplings;
     if let Some(c) = couplings.as_mut() {
-        c.step_brakes(&p.world, dt, |e| q.get(e).map_or(0.0, |(c, _)| c.brake));
+        c.step_brakes(&p.world, dt, |e| q.get(e).map_or(0.0, |(c, _, _)| c.brake));
     }
     let mut springs = Vec::new();
     for entry in vehicles.0.iter_mut() {
@@ -1490,7 +1491,7 @@ pub fn apply_vehicle_controls(
             && p.world.body_exists(entry.assembly.root)
         {
             let mut controls = against_travel(
-                q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default(),
+                q.get(entry.entity).map(|(c, _, _)| *c).unwrap_or_default(),
                 forward_speed(&p.world, entry),
             );
             if let Some(b) = tow_brake {
@@ -1508,7 +1509,7 @@ pub fn apply_vehicle_controls(
         }
         if p.world.body_exists(entry.assembly.root) {
             let controls = against_travel(
-                q.get(entry.entity).map(|(c, _)| *c).unwrap_or_default(),
+                q.get(entry.entity).map(|(c, _, _)| *c).unwrap_or_default(),
                 forward_speed(&p.world, entry),
             );
             step_drivetrain(&mut p.world, entry, controls, dt);
@@ -1526,7 +1527,7 @@ pub fn apply_vehicle_controls(
         }
         let frame = p.world.body_state(a.root);
         let forward = frame.lin_vel.dot(frame.rot * Vec3::NEG_Z);
-        if let (Some(def), Ok((c, mut st))) = (&entry.controller, q.get_mut(entry.entity)) {
+        if let (Some(def), Ok((c, mut st, driver))) = (&entry.controller, q.get_mut(entry.entity)) {
             let speed = frame.lin_vel.length();
             let s = &def.steering;
             // With the wheel near centre the hold eases off, so the tyres'
@@ -1541,7 +1542,15 @@ pub fn apply_vehicle_controls(
                 target += s.trim_rad;
             }
             let hold_torque = s.max_torque_nm + (s.centred_torque_nm - s.max_torque_nm) * centring;
-            let step = s.rate_rad_s * dt;
+            // Sync (FATE-53, 07a §12): the driver's chips raise the steering
+            // rate by stat × 0.15%.
+            let rate = match driver
+                .and_then(|d| crate::ability_systems::chips_of(aliens.as_deref(), d.0))
+            {
+                Some(t) => s.rate_rad_s * crate::abilities::chips().steer_mult(&t),
+                None => s.rate_rad_s,
+            };
+            let step = rate * dt;
             st.steer_cmd += (target - st.steer_cmd).clamp(-step, step);
             let (wheelbase, track) = entry.steer_geometry;
             let angles = s.wheel_angles(st.steer_cmd, wheelbase, track);

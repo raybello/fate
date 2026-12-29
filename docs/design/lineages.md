@@ -25,10 +25,13 @@ as ids but are not selectable until Phase 5 (FATE-77).
       (`inventory_store::refresh_world`; test
       `the_accounts_lineage_and_chips_reach_the_alien_in_play`). A new
       account is Conduit with no chips, and so are headless scenes and the
-      golden replays. In play the totals set the Super rate (Resonance) and
-      the Pulse and Surge cooldowns. Integrity on damage taken, Sync on
-      steering and aim, and Overclock on weapon heat and reload have their
-      rules (`fate_meta::chips`) but no caller in the sim yet.
+      golden replays. In play the totals set the Super rate (Resonance),
+      the Pulse and Surge cooldowns, the damage the driven vehicle takes
+      from hits (Integrity), its steering rate (Sync) and its weapons' heat
+      dissipation and reload (Overclock); see the
+      [core chips table](core-chips.md#effects). Sync's aim-assist cone is a
+      hook only (`ability_systems::sync_aim_cone_rad`) until FATE-143 builds
+      aim assist.
     - **The power cell is the drivetrain's charge** until FATE-97's charge
       system: `ability_systems::cell_of` and `set_charge` are the seam.
     - **The VFX reuse library effects**: the EMP is a shockwave and an

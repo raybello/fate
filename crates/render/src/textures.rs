@@ -310,6 +310,18 @@ pub fn terrain_layer_flat(m: Material, size: u32) -> TextureData {
 /// Appends rows `rows` of [`terrain_layer`]`(m, size)` to `out`, so a layer
 /// can be built a band at a time with the same pixels (FATE-124).
 pub fn terrain_layer_rows(m: Material, size: u32, rows: std::ops::Range<u32>, rgba: &mut Vec<u8>) {
+    layer_rows(m, size, rows, rgba, linear_to_srgb_fast);
+}
+
+/// [`terrain_layer_rows`] with `encode` turning linear values into sRGB
+/// bytes.
+fn layer_rows(
+    m: Material,
+    size: u32,
+    rows: std::ops::Range<u32>,
+    rgba: &mut Vec<u8>,
+    encode: fn(f32) -> u8,
+) {
     let base = base_colour(m);
     let (tone, grain, detail) = style(m);
     let seed = m as u32 * 7919 + 13;
@@ -357,7 +369,10 @@ pub fn terrain_layer_rows(m: Material, size: u32, rows: std::ops::Range<u32>, rg
             }
             let c = [base.0, base.1, base.2];
             for (i, ch) in c.iter().enumerate() {
-                rgba.push(linear_to_srgb((ch + hue[i]).max(0.0) * k));
+                // By lookup (FATE-131: `powf` per channel per texel was the
+                // web dig scene's largest cost while the layers built): the
+                // same byte as `linear_to_srgb`.
+                rgba.push(encode((ch + hue[i]).max(0.0) * k));
             }
             rgba.push(255);
         }
@@ -493,6 +508,25 @@ mod tests {
         };
         for level in mip_chain(&s) {
             assert_eq!(&level[..4], &[90, 120, 200, 255]);
+        }
+    }
+
+    #[test]
+    fn terrain_layers_by_lookup_match_powf() {
+        for m in [
+            Material::Grass,
+            Material::Dirt,
+            Material::Rock,
+            Material::Sand,
+            Material::Asphalt,
+            Material::Concrete,
+            Material::Mud,
+            Material::OreIron,
+        ] {
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            layer_rows(m, 128, 0..128, &mut a, linear_to_srgb_fast);
+            layer_rows(m, 128, 0..128, &mut b, linear_to_srgb);
+            assert_eq!(a, b, "{m:?}");
         }
     }
 

@@ -55,6 +55,82 @@ Also in this PR: the perf job's cargo overhead ratio and Hollow drone cost are t
 runs. One slow runner had put the cargo ratio at 14.9 % (budget 10 %) on main, against 4.7 to
 6.7 % on the runs around it; locally, before and after round 2b, it is 4.3 % and 4.4 %.
 
+## 3d: digging's on-screen remeshes (item 4)
+
+The question was what a dig costs the frame when the chunks it changes are on screen: the mesh
+job, the upload or the collider swap. It is measured on `test.dig.drive`, median of three runs
+each, natively and on the web (WebGPU, headless Chromium). `crates/game/examples/dig_frame_cost.rs`
+times each part of a dig on one thread, as the single-threaded web build runs it. A CPU profile of
+the web page (the Chrome DevTools protocol's sampling profiler, on the wasm build that keeps its
+function names) shows where the web's main thread goes.
+
+**What a dig costs.** A shovel near a chunk corner dirties four chunks, because each chunk's mesh
+reads its neighbours' edge samples. Each of those is remeshed whole, a 32-cell chunk to change a
+few square metres. Single-threaded natively, the four remeshes took 1.76 ms a dig, and the sim's
+tick, with the edit and the collider swaps, 0.96 ms. Most of a remesh was not the surface: it was
+the skirt pass. Wherever a neighbour face is missing (the unloaded air layer above, the edge of
+the rings), it hashed every edge of the mesh to find the open ones, even when the surface never
+reached that face.
+
+**Two changes, the same output:**
+
+- **Row masks in `surface_nets`.** Each row of samples along x is packed into a sign mask. A cell
+  straddles the surface only where the four rows around it disagree, and an edge crosses it only
+  where its two samples' bits differ. So only those cells and edges are visited, in the same order
+  as before, and the mesh is the same triangle for triangle.
+- **Skirts hash only the border.** An open edge on a missing face has both vertices on that face,
+  and so does any triangle sharing it. So only triangles with two vertices on a missing face go
+  into the edge set.
+
+A test checks both against the old code, over hills, flat ground and fresh digs, with skirts on and
+off. A dig's remeshes now take 0.24 ms single-threaded (1.76 before, 1.08 with the row masks
+alone), and the sim's tick 0.75 ms, because terrain colliders mesh through the same code.
+
+```mermaid
+xychart-beta
+    title "Remeshing a dig's dirty chunks, single thread, native (ms)"
+    x-axis ["before", "row masks", "row masks + border skirts"]
+    y-axis "ms" 0 --> 2
+    bar [1.76, 1.08, 0.24]
+```
+
+**The terrain textures.** On the web, the profile of the scene's first 5.5 s had one function far
+ahead of the rest: `powf`, 654 ms. Every call came from `terrain_layer_rows`, the terrain
+materials' detail textures built a slice at a time, which encoded each channel of each texel to
+sRGB with a `powf`. They now use round 3a's exact lookup encoder (the same bytes; a test builds
+every layer both ways). `powf` is gone from the profile, and the page's idle time in that window
+rose from 2.8 s to 3.9 s.
+
+**What did not move.** The web's dig frames cost what they did:
+
+| Web, `test.dig.drive` | Before | After |
+| --- | --- | --- |
+| p99 | 13.4, 13.8, 13.5 ms | 13.4, 13.7, 13.6 ms |
+| Worst frame | 16.9, 22.2, 16.4 ms | 17.5, 30.3, 17.5 ms |
+| Missed vsyncs | 2, 2, 2 | 2, 3, 2 |
+| A groove dig's frame against the others (median) | +4.8, +4.7, +4.7 ms | +4.9, +4.8, +4.8 ms |
+
+On the web the render remesh is not in the dig's frame: the single-threaded build meshes within a
+time budget, so it spreads over the next frames. What is in the dig's frame is the sim's collider
+swap. Most of it is parry's BVH build for each new trimesh collider, `Bvh::rebuild_range_binned`,
+about 2.7 ms a dig on wasm. Then the collider's `surface_nets` and `MeshInput::gather` take about
+0.8 and 0.9 ms. The scene already meets the target on the web (p99 under 16.7 ms).
+
+Natively the CPU's p99 is 4.6 to 6.9 ms, and 4.9 ms with one job thread. The frames over 16.7 ms
+are GPU-bound (16 to 26 ms of GPU against 3 to 6 ms of CPU) and spread evenly through the run,
+not at the digs. The machine's load average was 14 to 20 from other workers, so the native p99
+(15.5 to 27.3 ms before, 15.1 to 18.8 ms after) measures contention, not this change.
+
+**Known options for the web's dig frame**, not taken here:
+
+- **(a) Build terrain colliders with parry's PLOC BVH strategy** instead of the binned SAH one, if
+  the trimesh constructor exposes it. It is faster to build. The tree's shape changes the order in
+  which queries find triangles, so contact order and the golden hashes may move. That is a tuning
+  change, for Tiny to approve.
+- **(b) Merge coplanar quads in collider meshes.** There are fewer triangles, so a faster BVH and
+  less memory, and the surface is the same. But triangle ids and contact features change, so the
+  goldens very likely move.
+
 !!! info "Differences from Plane (FATE-131)"
     - **Neither mission is at 16.7 ms p99 on the web yet.** This item removed the second-long
       frames it targeted. The remaining tail is a separate cause, for the later items.
@@ -136,3 +212,7 @@ frame.
 !!! info "Differences from Plane (FATE-131)"
     - **Item 5 (the sim pipelined on its own thread) was not built.** It was evaluated, as above,
       and deferred, with what would bring it back.
+    - **Digging (item 4) meets the target on the web as it was.** The remesh and terrain texture
+      work above made those parts cheaper, but the web dig frame's remaining cost is the collider BVH
+      build, and options (a) and (b) for it are recorded rather than taken, since both may move the
+      goldens.

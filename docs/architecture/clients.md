@@ -118,6 +118,30 @@ the suspension arms, are not drawn until they break off.
     - **A modelled base, not an icon on a mesh:** the mount is a physical
       part, so it gets a shape that reads as one.
 
+### Persistence (FATE-136)
+
+`demo::persist::ClientPersist` holds what a scene is attached to: the save
+slot, the solo store and the player's world store. It owns how they load,
+autosave (`autosave`), answer the store's requests after each frame
+(`drain`) and flush at quit (`compact_meta`, then `save_now`). It needs no
+renderer. `Demo` holds one and delegates to it, so a headless test runs the
+same code as both clients.
+
+The clients attach in different orders:
+
+| Client | Order | Storage |
+| --- | --- | --- |
+| native | save, solo store, world store | `FileStore`, the solo store's slots beside the saves, `FileWorldStore` |
+| web | solo store, save, world store | IndexedDB slot stores |
+
+`crates/client-web/tests/restart.rs` plays a scripted Mission 1 session in
+each order: a debris claim, a garage rename through the store, the camp's
+water, and a crater. It then quits, restarts the client on the same storage,
+reopens the store under the live client (a backend restart), and starts a
+third client. The inventory, the garage, the settlement and the world edit
+come back every time. The web case uses memory slot stores in place of
+IndexedDB; the slot format and the attach code are the web client's own.
+
 ## Vehicle models
 
 FATE-119: the clients no longer compile the vehicle and prop glbs or the
