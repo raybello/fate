@@ -10,6 +10,7 @@ listed at the top of the page so the lead can update Plane.
 | [Phase 0](phase0.md) | 06a · Spec: Phase 0 | FATE-8 to FATE-21: workspace, core, physics wrapper and benchmark, runner, renderer bootstrap, threads, precision, CI, docs |
 | [Physics benchmark](physics-benchmark.md) | FATE-13 results | `bench.vehicles30` on Rapier: step time, stability, determinism hashes, tuning experiments, cost centres |
 | [Phase 1](phase1.md) | 06b · Spec: Phase 1 | FATE-22 to FATE-40: parts and assembly, drivetrain, tires, terrain, damage, cargo, stats, crafting, Mission 1 |
+| [Phase 2](phase-2.md) | 07a · Spec: Phase 2 | FATE-41 to FATE-53, FATE-97 and FATE-98: the store and the SpacetimeDB module, loot, crafting, wrecks, economy safety, world saves, power, the garage, weapons, the Hollow, Conduit, Mission 2 |
 | [Replay format](replay-format.md) | 06a §6 | The `.fatereplay` v1 layout and `.hashes` files |
 | [Power cell](power-cell.md) | FATE-24 | Energy drain, limp mode at 35% power |
 | [Part data format](part-data-format.md) | 06b §1, FATE-22 | `data/parts` and `data/vehicles` formats, assembly rules, `detach`, `test.assembly` |
