@@ -38,6 +38,7 @@ Files:
 - `core_chips.ron`: the alien's four chip slots, the six stats, the points per rarity, the cap and the stat effects (FATE-51). See `docs/design/core-chips.md`.
 - `lineages/`: one alien lineage per file, with its abilities' numbers; only Conduit is selectable in Phase 2 (FATE-51). See `docs/design/lineages.md`.
 - `economy.ron`: economy safety (FATE-48): the daily caps, the plausibility margin and yield table, the claim rate and the rate limit. See `docs/design/economy-safety.md`.
+- `matchmaking.ron`: the orchestrator's times: polling, the longest wait, token life and server start (FATE-60). See `docs/architecture/matchmaking.md`.
 - `meta.ron`: the meta-game store rules (FATE-42): the starter kit, the daily caps and solo yield table, crafting costs by rarity, tuning, dismantling, wrecks and the Exotic limits. See `docs/architecture/meta.md`.
 - `weapons/mg.ron`: weapon mount turn rates and pitch limits, the machine gun archetypes, the stats every machine gun shares (muzzle speed, magazine, heat, falloff, spread) and armour mitigation (FATE-49). See `docs/design/weapons.md`.
 - `perks/weapons.ron`: weapon perks by column, with their stat mods and conditional hooks (FATE-49).
