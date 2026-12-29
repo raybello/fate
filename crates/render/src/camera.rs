@@ -91,8 +91,95 @@ impl OrbitCamera {
 
     /// The camera for this frame.
     pub fn camera(&self) -> Camera {
-        let back = Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch) * Vec3::Z;
-        Camera::look_at(self.target + back * self.distance, self.target)
+        Camera::look_at(self.target + self.back() * self.distance, self.target)
+    }
+
+    /// Unit vector from the target towards the eye.
+    fn back(&self) -> Vec3 {
+        Quat::from_rotation_y(self.yaw) * Quat::from_rotation_x(-self.pitch) * Vec3::Z
+    }
+
+    /// The camera with the aim framing of an orbit view that follows the
+    /// player's vehicle (FATE-158): the eye circles the vehicle as in
+    /// [`Self::camera`], with the pitch kept inside the framing's range
+    /// ([`OrbitFraming::pitch_range`]) and
+    /// the distance at least its minimum, but the look-at point sits
+    /// `look_ahead` metres beyond the vehicle along the view's level
+    /// heading and at least `look_up` above it, raised further when needed
+    /// so the line of sight passes `clear` metres above the vehicle's root
+    /// across `clear_radius` metres either side of it. The screen-centre
+    /// reticle then sits above the roofline with the horizon in view, as in
+    /// the chase view.
+    pub fn framed(&self, f: &OrbitFraming) -> Camera {
+        let distance = self.distance.max(f.min_distance);
+        let (lo, hi) = f.pitch_range(distance);
+        let o = Self {
+            pitch: self.pitch.clamp(lo, hi),
+            distance,
+            ..*self
+        };
+        let back = o.back();
+        let eye = o.target + back * o.distance;
+        let flat = Vec3::new(-back.x, 0.0, -back.z);
+        let Some(fwd) = flat.try_normalize() else {
+            return Camera::look_at(eye, o.target + Vec3::Y * f.look_up);
+        };
+        let b = o.distance * o.pitch.cos();
+        let h = o.distance * o.pitch.sin();
+        let up = f.look_up.max(orbit_look_height(
+            b,
+            h,
+            f.look_ahead,
+            f.clear,
+            f.clear_radius,
+        ));
+        Camera::look_at(eye, o.target + fwd * f.look_ahead + Vec3::Y * up)
+    }
+}
+
+/// The lowest look-at height (above the target) at which the line from an
+/// eye `b` metres behind and `h` above the target to a point `a` ahead
+/// passes at least `clear` above the target across `r` either side of it.
+fn orbit_look_height(b: f32, h: f32, a: f32, clear: f32, r: f32) -> f32 {
+    // Along the line, height at horizontal distance x from the eye is
+    // h + (L - h) x / (b + a); it must reach `clear` at x = b - r and b + r.
+    [b - r, b + r]
+        .into_iter()
+        .filter(|x| *x > 1e-3)
+        .map(|x| h + (clear - h) * (b + a) / x)
+        .fold(f32::NEG_INFINITY, f32::max)
+}
+
+/// Aim framing for an orbit view around the player's vehicle (FATE-158),
+/// from `data/aim.ron`. See [`OrbitCamera::framed`].
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct OrbitFraming {
+    /// Least look-at height above the vehicle root, m.
+    pub look_up: f32,
+    /// Look-at distance beyond the vehicle along the view's heading, m.
+    pub look_ahead: f32,
+    /// Height above the vehicle root the line of sight must clear, m.
+    pub clear: f32,
+    /// Half the length of vehicle the line of sight must clear, m.
+    pub clear_radius: f32,
+    /// Least eye distance from the vehicle, m.
+    pub min_distance: f32,
+    /// Lowest pitch, radians above the horizon.
+    pub min_pitch: f32,
+    /// Highest pitch, radians; above it the vehicle leaves the frame.
+    pub max_pitch: f32,
+    /// Least eye height above the vehicle root, m: lower, no line of sight
+    /// from the eye clears the roof with the horizon still in view.
+    pub min_eye: f32,
+}
+
+impl OrbitFraming {
+    /// The pitch range at eye distance `distance`: `min_pitch` ..
+    /// `max_pitch`, raised so the eye is at least `min_eye` up.
+    pub fn pitch_range(&self, distance: f32) -> (f32, f32) {
+        let eye = (self.min_eye / distance.max(1e-3)).min(1.0).asin();
+        let lo = self.min_pitch.max(eye).min(self.max_pitch);
+        (lo, self.max_pitch)
     }
 }
 
@@ -149,6 +236,12 @@ impl Default for ChaseCamera {
 }
 
 impl ChaseCamera {
+    /// The smoothed heading (yaw about +Y, 0 = facing −Z), once it has
+    /// followed a body.
+    pub fn heading(&self) -> Option<f32> {
+        self.yaw
+    }
+
     /// Follows a body at `pos` with orientation `rot` (forward −Z) over `dt`
     /// seconds, and returns the camera for this frame.
     pub fn update(&mut self, pos: Vec3, rot: Quat, dt: f32) -> Camera {
