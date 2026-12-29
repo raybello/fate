@@ -509,7 +509,7 @@ fn abs(p: WorldPos) -> Vec3 {
 }
 
 /// Whether every pump station `def` needs is running.
-fn hold_running(world: &World, run: &MissionRun, def: &crate::waves::HoldDef) -> bool {
+pub(crate) fn hold_running(world: &World, run: &MissionRun, def: &crate::waves::HoldDef) -> bool {
     def.needs_on.iter().all(|t| {
         run.tags
             .get(t)
@@ -588,7 +588,7 @@ fn hold_step(world: &mut World, run: &mut MissionRun, id: &str) -> bool {
 }
 
 /// How many `item`s the player's vehicle carries.
-fn mission_vehicle_count(world: &World, item: &str) -> u32 {
+pub(crate) fn mission_vehicle_count(world: &World, item: &str) -> u32 {
     player_vehicle(world).map_or(0, |v| crate::haul::bed_count(world, v, item))
 }
 
@@ -966,7 +966,7 @@ pub fn player_vehicle(world: &World) -> Option<usize> {
         })
 }
 
-fn player_frame(world: &World) -> Option<fate_sim::BodyState> {
+pub(crate) fn player_frame(world: &World) -> Option<fate_sim::BodyState> {
     let v = player_vehicle(world)?;
     let root = world.resource::<Vehicles>().0[v].assembly.root;
     Some(world.resource::<Physics>().world.body_state(root))
