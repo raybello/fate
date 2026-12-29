@@ -540,15 +540,32 @@ impl Mount {
     /// never overheat (Rapid adds 15 × 1.2 = 18 heat/s against 25/s), and
     /// the delay keeps feathering the trigger from shedding heat at once.
     pub fn step(&mut self, s: &SharedStats, firing: bool, dt: f32) -> u32 {
+        self.step_overclocked(s, firing, dt, None)
+    }
+
+    /// [`Mount::step`] with Overclock (FATE-53, 07a §12): heat dissipates
+    /// and the reload runs `overclock` times as fast (1 + stat × 0.3%).
+    /// `None` keeps the plain arithmetic.
+    pub fn step_overclocked(
+        &mut self,
+        s: &SharedStats,
+        firing: bool,
+        dt: f32,
+        overclock: Option<f32>,
+    ) -> u32 {
         self.idle_s += dt;
+        let (dissipation, reload_dt) = match overclock {
+            Some(k) => (s.heat_dissipation_per_s * k, dt * k),
+            None => (s.heat_dissipation_per_s, dt),
+        };
         if self.lock_left > 0.0 || self.idle_s > s.cool_delay_s + 1e-6 {
-            self.heat = (self.heat - s.heat_dissipation_per_s * dt).max(0.0);
+            self.heat = (self.heat - dissipation * dt).max(0.0);
         }
         if self.lock_left > 0.0 {
             self.lock_left = (self.lock_left - dt).max(0.0);
         }
         if self.reload_left > 0.0 {
-            self.reload_left -= dt;
+            self.reload_left -= reload_dt;
             if self.reload_left <= 0.0 {
                 self.reload_left = 0.0;
                 self.rounds = self.profile.magazine;
@@ -1034,9 +1051,14 @@ pub fn fire_weapons(
     mut vfx: MessageWriter<VfxEvent>,
     mut audio: MessageWriter<AudioEvent>,
     mut rng: Local<u64>,
+    chips: (
+        Option<Res<crate::ability_systems::Aliens>>,
+        Query<&crate::vehicle::DriverInput>,
+    ),
 ) {
     let Some(vehicles) = vehicles else { return };
     let s = &cfg.weapons.shared;
+    let (aliens, drivers) = chips;
     let dt = p.cfg.dt;
     for v in &vehicles.0 {
         let Some(arm) = armaments.0.get_mut(&v.entity) else {
@@ -1046,6 +1068,11 @@ pub fn fire_weapons(
             continue;
         }
         let c = controls.get(v.entity).copied().unwrap_or_default();
+        let overclock = drivers
+            .get(v.entity)
+            .ok()
+            .and_then(|d| crate::ability_systems::chips_of(aliens.as_deref(), d.0))
+            .map(|t| crate::abilities::chips().overclock_mult(&t));
         if c.next {
             arm.active = (arm.active + 1) % arm.mounts.len();
         }
@@ -1078,7 +1105,7 @@ pub fn fire_weapons(
                 m.yaw += dy.clamp(-step, step);
                 m.pitch += (want_pitch - m.pitch).clamp(-step, step);
             }
-            let shots = m.step(s, c.fire && k == active, dt);
+            let shots = m.step_overclocked(s, c.fire && k == active, dt, overclock);
             if shots == 0 {
                 continue;
             }

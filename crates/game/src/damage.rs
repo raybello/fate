@@ -570,16 +570,31 @@ fn apply_damage(
     mut vfx_out: MessageWriter<VfxEvent>,
     mut audio_out: MessageWriter<AudioEvent>,
     mut weapon_hits: MessageReader<crate::weapons::HitEvent>,
+    chips: (
+        Option<Res<crate::ability_systems::Aliens>>,
+        Query<&crate::vehicle::DriverInput>,
+    ),
 ) {
     // Weapon hits (FATE-49): the damage is final (falloff, armour and
     // resistance already applied); it lands on the part as contact damage
     // does, so parts break off and vehicles wreck the same way.
     let mut hits_by: BTreeMap<Entity, Vec<(usize, f32)>> = BTreeMap::new();
+    let (aliens, drivers) = chips;
     for h in weapon_hits.read() {
+        // Integrity (FATE-53, 07a §12): the driven vehicle of an alien with
+        // chips takes stat × 0.25% less, up to 25%.
+        let damage = match drivers
+            .get(h.target_vehicle)
+            .ok()
+            .and_then(|d| crate::ability_systems::chips_of(aliens.as_deref(), d.0))
+        {
+            Some(t) => crate::abilities::resisted(h.damage, &t),
+            None => h.damage,
+        };
         hits_by
             .entry(h.target_vehicle)
             .or_default()
-            .push((h.part, h.damage));
+            .push((h.part, damage));
     }
     let Some(mut vehicles) = vehicles else { return };
     let tick = tick.0;

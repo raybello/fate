@@ -85,6 +85,21 @@ impl Alien {
 #[derive(Resource, Default, Debug, Clone)]
 pub struct Aliens(pub BTreeMap<usize, Alien>);
 
+/// Player `player`'s summed chip stats, only when their alien has chips
+/// (FATE-53). The systems that apply Integrity, Sync and Overclock act only
+/// on `Some`, so a chipless alien (every headless scene and golden) keeps
+/// their exact arithmetic.
+pub fn chips_of(aliens: Option<&Aliens>, player: usize) -> Option<ChipTotals> {
+    let t = aliens?.0.get(&player)?.totals;
+    (t != ChipTotals::default()).then_some(t)
+}
+
+/// Sync's aim-assist cone half-angle, rad (07a §12: stat × 0.02°). The one
+/// hook aiming calls; nothing aims with assist yet (FATE-143).
+pub fn sync_aim_cone_rad(t: &ChipTotals) -> f32 {
+    abilities::chips().aim_cone_deg(t).to_radians()
+}
+
 /// What happened, for the tests and the HUD.
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct AbilityLog {
