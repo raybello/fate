@@ -85,6 +85,14 @@ nav_build_ms = 1.5
 nav_build_max_ms = 3.0
 nav_build_wasm_ms = 2.0
 nav_build_max_wasm_ms = 4.0
+# Navmesh path queries, from the same bench: 200 routes of 100 to 200 m over
+# 256 m of hills with 169 steep pits, search and string pulling together: the
+# median and the slowest. On an M-series Mac: 0.020 and 0.22 ms native, 0.034
+# and 0.31 ms wasm.
+nav_path_ms = 0.08
+nav_path_max_ms = 1.0
+nav_path_wasm_ms = 0.15
+nav_path_max_wasm_ms = 1.5
 # Terrain edits in play (06b §8, FATE-29), from
 # `cargo run --release -p fate-game --example dig_bench`: the most collider
 # work in one tick of test.dig.drive, and how much digging raises the p99

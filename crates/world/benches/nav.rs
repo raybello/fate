@@ -10,11 +10,16 @@
 //! included. Checked against `[world]` in `perf-budgets.toml`:
 //! `nav_build_ms` is the median over the tiles, `nav_build_max_ms` the
 //! slowest tile. CI also runs it as wasm32-wasip1 (`*_wasm_ms`).
+//!
+//! Then path queries over 256 × 256 m of the hills with 169 steep pits: 200
+//! routes of about 100 to 200 m, each the search plus the string pulling, and
+//! 1,000 nearest-point and ray queries. `nav_path_ms` is the median route,
+//! `nav_path_max_ms` the slowest (each the median of 5 runs).
 
 use std::time::Instant;
 
 use fate_core::{Vec3, WorldPos};
-use fate_world::nav::{self, TileCoord, TileInput};
+use fate_world::nav::{self, NavMesh, NavQuery, TileCoord, TileInput, raycast, straight_path};
 use fate_world::source::TestTerrain;
 use fate_world::voxel::I64Vec3;
 use fate_world::worldgen::Generator;
@@ -56,6 +61,86 @@ fn time(w: &WorldData, tiles: impl Iterator<Item = TileCoord>) -> (Vec<f64>, Vec
     (ms, polys)
 }
 
+/// Median of 5 runs of `f`, ms.
+fn median(mut f: impl FnMut()) -> f64 {
+    let mut v: Vec<f64> = (0..5)
+        .map(|_| {
+            let s = Instant::now();
+            f();
+            s.elapsed().as_secs_f64() * 1e3
+        })
+        .collect();
+    v.sort_by(f64::total_cmp);
+    v[2]
+}
+
+/// The query part of the report, as JSON fields.
+fn queries() -> String {
+    let t = TestTerrain::new(1);
+    let mut w = WorldData::new(1, Box::new(t));
+    load(&mut w, -9..9, -9..9);
+    for k in 0..169 {
+        let (x, z) = ((k % 13 - 6) as f32 * 19.0, (k / 13 - 6) as f32 * 19.0);
+        for d in 0..2 {
+            let p = Vec3::new(x, t.height(x, z) - d as f32 * 2.0, z);
+            let p = WorldPos::new(I64Vec3::ZERO, p);
+            w.apply(&Edit::sphere(p, 4.0, EditOp::Remove, Material::Air));
+        }
+    }
+    let cfg = nav::config();
+    let mut m = NavMesh::new();
+    for z in -8..8 {
+        for x in -8..8 {
+            let i = TileInput::gather(&w, TileCoord::new(x, z), cfg).expect("loaded");
+            m.insert(nav::build_tile(&i, cfg).into());
+        }
+    }
+    let polys: usize = m.tiles().map(|t| t.polys.len()).sum();
+    let reach = Vec3::new(4.0, 6.0, 4.0);
+    let spot = |k: i32, a: i32, b: i32| {
+        let f = |a: i32| ((k * a) % 241) as f32 - 120.0;
+        let (x, z) = (f(a), f(b));
+        m.nearest(Vec3::new(x, t.height(x, z), z), reach)
+    };
+    let mut q = NavQuery::new();
+    let mut corners = Vec::new();
+    let (mut ms, mut visited, mut routes) = (Vec::new(), Vec::new(), Vec::new());
+    for k in 1.. {
+        let (Some(a), Some(b)) = (spot(k, 37, 101), spot(k, 149, 59)) else {
+            continue;
+        };
+        if !(100.0..200.0).contains(&a.pos.distance(b.pos)) {
+            continue;
+        }
+        ms.push(median(|| {
+            let p = q.find_path(&m, a, b, 2048).expect("fresh");
+            straight_path(&m, a.pos, b.pos, &p.polys, 64, &mut corners);
+            std::hint::black_box(&corners);
+        }));
+        visited.push(q.visited());
+        routes.push((a, b));
+        if routes.len() == 200 {
+            break;
+        }
+    }
+    let each = |f: &mut dyn FnMut(usize)| median(|| (0..1000).for_each(&mut *f)) * 1e3 / 1000.0;
+    let near_us = each(&mut |i| {
+        let p = routes[i % 200].0.pos + Vec3::new(0.3, 0.4, -0.2);
+        std::hint::black_box(m.nearest(p, Vec3::new(1.0, 2.0, 1.0)));
+    });
+    let ray_us = each(&mut |i| {
+        let (a, b) = routes[i % 200];
+        let to = a.pos + (b.pos - a.pos).normalize_or_zero() * 20.0;
+        std::hint::black_box(raycast(&m, a, to));
+    });
+    ms.sort_by(f64::total_cmp);
+    visited.sort();
+    format!(
+        "\"nav_path_ms\": {:.4}, \"nav_path_max_ms\": {:.4}, \"nearest_us\": {near_us:.3}, \"raycast_us\": {ray_us:.3}, \"visited\": {}, \"mesh_polys\": {polys}",
+        ms[100], ms[199], visited[100]
+    )
+}
+
 fn main() {
     let out = std::env::args().skip_while(|a| a != "--out").nth(1);
     let hills = TestTerrain::new(1);
@@ -89,12 +174,13 @@ fn main() {
     ms.extend(caves);
     ms.sort_by(f64::total_cmp);
     let json = format!(
-        "{{\"tiles\": {}, \"nav_build_ms\": {:.4}, \"nav_build_max_ms\": {:.4}, \"hills_ms\": {hills_ms:.4}, \"caves_ms\": {caves_ms:.4}, \"polys_hills\": {}, \"polys_caves\": {}, \"platform\": \"{}-{}\"}}",
+        "{{\"tiles\": {}, \"nav_build_ms\": {:.4}, \"nav_build_max_ms\": {:.4}, \"hills_ms\": {hills_ms:.4}, \"caves_ms\": {caves_ms:.4}, \"polys_hills\": {}, \"polys_caves\": {}, {}, \"platform\": \"{}-{}\"}}",
         ms.len(),
         mid(&ms),
         ms[ms.len() - 1],
         polys[polys.len() / 2],
         cave_polys[cave_polys.len() / 2],
+        queries(),
         std::env::consts::OS,
         std::env::consts::ARCH
     );

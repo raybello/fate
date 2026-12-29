@@ -4,8 +4,9 @@ Enemy swarms walk on a **navmesh**: convex polygons laid over the ground, built 
 
 | Part | Where | State |
 | --- | --- | --- |
-| Tiled build from the terrain | `fate_world::nav` | This page |
-| Path queries, dynamic tiles, crowd | | Next PRs of FATE-126 |
+| Tiled build from the terrain | `fate_world::nav` | [Below](#the-build) |
+| Path queries | `nav::NavMesh`, `nav::NavQuery` | [Below](#path-queries) |
+| Dynamic tiles, crowd | | Next PRs of FATE-126 |
 | The Hollow on the navmesh | `fate_game::ai` | Last PR, behind a flag. Until then they use the [flow-field grid](ai.md#nav-grid-and-flow-fields) |
 
 ![The navmesh following a tunnel as it is dug](../assets/img/world/fate-126-navmesh-dig.gif)
@@ -65,6 +66,34 @@ $$ \frac{\partial_y d}{\lVert \nabla d \rVert} \ge n_{\min}, \qquad n_{\min} = 0
 
 Distances count 2 per straight step and 3 per diagonal, starting at 0 in every cell that touches a wall or a drop, corners included. Floors under \(\lceil 2r / c \rceil\) are cleared, for radius \(r\) and cell \(c\). With \(r = 0.6\) m and \(c = 0.5\) m that is \(\lceil 2.4 \rceil = 3\): two rings of cells go, so the mesh starts 1.0 m from the wall. Simplifying a wall may move it by up to `edge_error_m` = 0.4 m, which leaves the agent's 0.6 m clear everywhere along an edge.
 
+## Path queries
+
+`NavMesh` holds the loaded tiles and links them. Where two polygons open onto the same tile side, they are linked over the stretch they share if their heights are within `max_climb_m` at either end of it. Replacing a tile relinks it and its four neighbours, nothing else.
+
+A `PolyRef` names a polygon by slot, salt and index. The salt changes whenever the slot is refilled, so a reference into a rebuilt tile is refused instead of naming the wrong polygon.
+
+```mermaid
+flowchart LR
+  p["two positions"] -->|"nearest"| n["NavPoints"]
+  n -->|"NavQuery::find_path<br/>A* over polygons"| c["corridor:<br/>polygons to cross"]
+  c -->|"straight_path<br/>string pulling"| k["corners to walk to"]
+  n -->|"raycast"| r["clear, or the wall<br/>and its normal"]
+```
+
+![A corridor and the string pulled through it](../assets/img/world/fate-126-path.svg)
+
+*`cargo run --release -p fate-world --example nav_path_svg`. The search looked at 104 polygons.*
+
+- **Search.** A* enters each polygon at the middle of the first portal that reaches it. The estimate is the straight distance × 0.999. If the goal is out of reach, or the node limit runs out, the path leads to the reached polygon nearest the goal and `complete` is false. Equal costs are settled by node number, so the answer is the same on every machine.
+- **String pulling.** The funnel algorithm: walk the corridor's portals, narrowing a left and a right side from the last corner, and turn where one crosses the other. The result is the shortest line *inside the corridor*, which can bend at a tile side when a slightly different corridor would be straighter. The crowd's corridor optimisation (a later PR) smooths those out.
+- **Ray.** Follows a straight line from polygon to polygon and stops at the first wall. It is how an agent asks "can I go straight there?".
+- **No off-mesh links.** Ramps up to 40° are ordinary polygons, so nothing needs one yet.
+
+!!! example "Worked example"
+    An agent 10 m from each side of a 2 m thick wall whose end is 10 m along it (`tests/nav_query.rs`). Brushing the wall's corners would take \(2\sqrt{9^2 + 10^2} + 2 = 28.9\) m; turning square 1 m clear of them takes \(2\sqrt{8^2 + 11^2} + 4 = 31.2\) m. The path is 30.5 m.
+
+Positions are metres from the chunk given to `NavMesh::set_origin`, the sim's floating origin. Moving it changes no tile.
+
 ## Settings
 
 `data/nav.ron`, compiled in. There is one agent size: the Skitter, the only ground drone.
@@ -85,7 +114,7 @@ Distances count 2 per straight step and 3 per diagonal, starting at 0 in every c
 
 ## Determinism
 
-The build up to the polygons is integer maths, apart from the slope and wall-error tests; those and the detail mesh use only `+ − × ÷`, `sqrt` and `ceil`. Loops are bounded, ties break on indices, and there are no hash maps. `tests/cross_platform.rs` holds a golden hash of four tiles, checked natively and in wasm.
+The build up to the polygons is integer maths, apart from the slope and wall-error tests; those and the detail mesh use only `+ − × ÷`, `sqrt` and `ceil`. Loops are bounded, ties break on indices, and there are no hash maps. `tests/cross_platform.rs` holds golden hashes of four tiles and of the paths across them, checked natively and in wasm.
 
 `TileInput` owns its samples, so a tile can be built on a worker and committed later at a fixed tick.
 
@@ -110,7 +139,16 @@ The build up to the polygons is integer maths, apart from the slope and wall-err
    "color": {"field": "kind", "type": "nominal", "title": null}}}
 ```
 
-CI's `perf` step runs the bench natively and as wasm32-wasip1 under Node, and checks both against `[world] nav_build_*` in `perf-budgets.toml`.
+The same bench asks for 200 routes of 100 to 200 m across 256 × 256 m of hills with 169 steep pits (2,087 polygons). The median search looks at 237 polygons.
+
+| Query | Native | wasm | CI budget (native / wasm) |
+| --- | --- | --- | --- |
+| Route, median | 0.020 ms | 0.034 ms | 0.08 / 0.15 ms |
+| Route, slowest | 0.22 ms | 0.31 ms | 1.0 / 1.5 ms |
+| `nearest` | 0.14 µs | 0.21 µs | |
+| `raycast`, 20 m | 0.36 µs | 0.64 µs | |
+
+CI's `perf` step runs the bench natively and as wasm32-wasip1 under Node, and checks both against `[world] nav_*` in `perf-budgets.toml`.
 
 ## Credits
 

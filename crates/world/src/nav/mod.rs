@@ -7,6 +7,9 @@
 //! agent radius → regions → contours → convex polygons → detail mesh
 //! ```
 //!
+//! [`NavMesh`] links tiles together, and [`NavQuery`], [`straight_path`] and
+//! [`raycast`] answer path queries on it, as Detour does.
+//!
 //! The concepts and the structure of the contour, triangulation and merge
 //! steps follow Recast (recastnavigation, © 2009 Mikko Mononen, zlib
 //! licence; the notice is in `docs/architecture/navigation.md`). This is a
@@ -21,7 +24,9 @@ mod contour;
 pub mod debug;
 mod detail;
 mod field;
+mod mesh;
 mod poly;
+mod query;
 mod regions;
 
 use std::sync::OnceLock;
@@ -31,6 +36,8 @@ use fate_core::{Vec3, WorldPos};
 use serde::Deserialize;
 
 pub use field::TileInput;
+pub use mesh::{NavMesh, PolyRef, Portal};
+pub use query::{NavPoint, NavQuery, Path, RayHit, raycast, straight_path};
 
 use crate::voxel::{CHUNK, VOXEL};
 
