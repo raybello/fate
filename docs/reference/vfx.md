@@ -14,7 +14,7 @@ Median GPU time per instance at 1920 × 1080 on the capture machine, framed as i
   "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
   "width": "container",
   "height": 260,
-  "data": {"values": [{"effect":"astral-convergence","ms":0.000,"budget":0.5},{"effect":"astral-gate","ms":0.002,"budget":0.5},{"effect":"crimson-slash-hit","ms":0.152,"budget":0.5},{"effect":"dust-devil","ms":0.000,"budget":0.5},{"effect":"energy-burst","ms":0.092,"budget":0.5},{"effect":"energy-vortex","ms":0.439,"budget":0.5},{"effect":"fire-explosion","ms":0.312,"budget":0.5},{"effect":"ground-fog","ms":0.192,"budget":0.5},{"effect":"impact-frame","ms":0.250,"budget":0.5},{"effect":"meteor-strike","ms":0.262,"budget":0.5},{"effect":"muzzle-flash","ms":0.348,"budget":0.5},{"effect":"plasma-bolt","ms":0.280,"budget":0.5},{"effect":"shockwave","ms":0.094,"budget":0.5},{"effect":"smoke-column","ms":0.000,"budget":0.5},{"effect":"smoke-puff","ms":0.004,"budget":0.5},{"effect":"soul-siphon","ms":0.000,"budget":0.5},{"effect":"steam-jet","ms":0.000,"budget":0.5}]},
+  "data": {"values": [{"effect":"astral-convergence","ms":0.000,"budget":0.5},{"effect":"astral-gate","ms":0.002,"budget":0.5},{"effect":"crimson-slash-hit","ms":0.176,"budget":0.5},{"effect":"dust-devil","ms":0.000,"budget":0.5},{"effect":"energy-burst","ms":0.092,"budget":0.5},{"effect":"energy-vortex","ms":0.439,"budget":0.5},{"effect":"fire-explosion","ms":0.312,"budget":0.5},{"effect":"ground-fog","ms":0.192,"budget":0.5},{"effect":"impact-frame","ms":0.250,"budget":0.5},{"effect":"meteor-strike","ms":0.262,"budget":0.5},{"effect":"muzzle-flash","ms":0.348,"budget":0.5},{"effect":"plasma-bolt","ms":0.280,"budget":0.5},{"effect":"shockwave","ms":0.094,"budget":0.5},{"effect":"smoke-column","ms":0.000,"budget":0.5},{"effect":"smoke-puff","ms":0.004,"budget":0.5},{"effect":"soul-siphon","ms":0.000,"budget":0.5},{"effect":"steam-jet","ms":0.000,"budget":0.5}]},
   "layer": [
     {"mark": "bar", "encoding": {"y": {"field": "effect", "type": "nominal", "sort": "-x", "title": null}, "x": {"field": "ms", "type": "quantitative", "title": "GPU ms per instance"}, "color": {"condition": {"test": "datum.ms > datum.budget", "value": "#e8743b"}, "value": "#4c78a8"}}},
     {"mark": {"type": "rule", "strokeDash": [4, 4]}, "encoding": {"x": {"datum": 0.5}}}
@@ -26,7 +26,7 @@ Median GPU time per instance at 1920 × 1080 on the capture machine, framed as i
 | --- | --- | --- | --- |
 | [`astral-convergence`](#astral-convergence) | [Astral Ring Detonation](https://00gamedevs.com/en/effects/astral-convergence/) | FATE-37 Mission 1: the seed's impact (SparkImpact), in place of the astral-gate and energy-vortex stand-in | 0.00 (0.5) |
 | [`astral-gate`](#astral-gate) | [Gate of Astral Tracery](https://00gamedevs.com/en/effects/astral-gate/) | FATE-36 possession gate on the target machine | 0.00 (0.5) |
-| [`crimson-slash-hit`](#crimson-slash-hit) | [Crimson Slash Hit](https://00gamedevs.com/en/effects/crimson-slash-hit/) | FATE-130 each Storm Host strike (StormStrike) on a drone | 0.15 (0.5) |
+| [`crimson-slash-hit`](#crimson-slash-hit) | [Crimson Slash Hit](https://00gamedevs.com/en/effects/crimson-slash-hit/) | FATE-130 each Storm Host strike (StormStrike) on a drone | 0.18 (0.5) |
 | [`dust-devil`](#dust-devil) | [Sand-Swept Vortex](https://00gamedevs.com/en/effects/dust-devil/) | FATE-30 dust behind spinning wheels; Driving off-road | 0.00 (0.5) |
 | [`energy-burst`](#energy-burst) | [Lightning Arc Burst](https://00gamedevs.com/en/effects/energy-burst/) | FATE-31 sparks from metal-on-metal and rock impacts; FATE-49 bullet sparks; FATE-51 the EMP burst (EmpBurst) | 0.09 (0.5) |
 | [`energy-vortex`](#energy-vortex) | [Runic Ring Vortex](https://00gamedevs.com/en/effects/energy-vortex/) | FATE-36 possession charge; FATE-77 Drift gravity well; FATE-51 the Magnetic dash (Dash) and the Storm Host aura (StormHostAura) | 0.44 (0.5) |
@@ -123,7 +123,7 @@ Library: [Crimson Slash Hit](https://00gamedevs.com/en/effects/crimson-slash-hit
 | Duration (s) | 0.9 |
 | Scale (m per library unit) | 0.4 |
 | Anchor (library units) | (0, 0, 0) |
-| GPU per instance, 1080p | 0.15 ms median, 0.20 ms p95 (budget 0.5 ms) |
+| GPU per instance, 1080p | 0.18 ms median, 0.23 ms p95 (budget 0.5 ms) |
 
 Used by:
 

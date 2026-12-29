@@ -109,6 +109,108 @@ pub const PATCHES: &[Patch] = &[
         find: "fourPoint(p/vec2(max(stars[i].w,.1),1.0),",
         replace: "fourPoint(p/vec2(max(stars[i].w,.1),1.0),fateUvWidth*scale/vec2(max(stars[i].w,.1),1.0),",
     },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(0),
+        find: "vec4 tA = texture2D(uAtlas, vec2(u * 1.6 - outDir * uTime * 1.2 + seed * 0.29, v * 0.95 + seed * 0.17));",
+        replace: "vec4 tA = fateAtlas0;",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(0),
+        find: "vec4 tB = texture2D(uAtlas, vec2(u * 2.8 - outDir * uTime * 1.8 + seed * 0.51, v * 1.35));",
+        replace: "vec4 tB = fateAtlas1;",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(0),
+        find: "vec4 sA = texture2D(uAtlas, vec2(u * 4.2 - outDir * uTime * 0.95 + seed * 0.29, v * 1.15 + seed * 0.17));",
+        replace: "vec4 sA = fateAtlas2;",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(0),
+        find: "vec4 sB = texture2D(uAtlas, vec2(u * 7.6 - outDir * uTime * 1.45 + seed * 0.51, v * 1.85 + 0.31));",
+        replace: "vec4 sB = fateAtlas3;",
+    },
+    // crimson-slash-hit draw 0: its atlas samples (implicit derivatives) sat in
+    // branches on `vMeta.z`, a varying. They are taken
+    // at the top of `main` with the same coordinates (patches above swap
+    // the branches' samples for these).
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(0),
+        find: "float ends = smoothstep(0.0, 0.24, u) * (1.0 - smoothstep(0.76, 1.0, u));\n",
+        replace: "float ends = smoothstep(0.0, 0.24, u) * (1.0 - smoothstep(0.76, 1.0, u));\n  // FATE-130: every atlas sample, before any branch (WebGPU takes implicit\n  // derivatives only in uniform control flow). Same coordinates as below.\n  vec4 fateAtlas0 = texture2D(uAtlas, vec2(u * 1.6 - outDir * uTime * 1.2 + seed * 0.29, v * 0.95 + seed * 0.17));\n  vec4 fateAtlas1 = texture2D(uAtlas, vec2(u * 2.8 - outDir * uTime * 1.8 + seed * 0.51, v * 1.35));\n  vec4 fateAtlas2 = texture2D(uAtlas, vec2(u * 4.2 - outDir * uTime * 0.95 + seed * 0.29, v * 1.15 + seed * 0.17));\n  vec4 fateAtlas3 = texture2D(uAtlas, vec2(u * 7.6 - outDir * uTime * 1.45 + seed * 0.51, v * 1.85 + 0.31));\n",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(1),
+        find: "vec4 tex = texture2D(uAtlas, vec2(u * 1.8 - uTime * 1.2 + seed * 0.37, 0.32 + v * 0.14));",
+        replace: "vec4 tex = fateAtlas0;",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(1),
+        find: "vec4 tA = texture2D(uAtlas, vec2(u * 2.0 - uTime * 2.8 + seed * 0.31, v * 1.05 + seed * 0.23));",
+        replace: "vec4 tA = fateAtlas1;",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(1),
+        find: "vec4 tB = texture2D(uAtlas, vec2(u * 3.6 - uTime * 4.0 + seed * 0.59, v * 1.55));",
+        replace: "vec4 tB = fateAtlas2;",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(1),
+        find: "vec4 tA = texture2D(uAtlas, vec2(u * 2.0 - uTime * 2.4 + seed * 0.33, v * 1.05 + seed * 0.21));",
+        replace: "vec4 tA = fateAtlas3;",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(1),
+        find: "vec4 tB = texture2D(uAtlas, vec2(u * 3.4 - uTime * 3.2 + seed * 0.61, v * 1.50));",
+        replace: "vec4 tB = fateAtlas4;",
+    },
+    // crimson-slash-hit draw 1: its atlas samples (implicit derivatives) sat in
+    // branches on `vMeta.z`, a varying. They are taken
+    // at the top of `main` with the same coordinates (patches above swap
+    // the branches' samples for these).
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(1),
+        find: "float sub = vMeta.z;\n",
+        replace: "float sub = vMeta.z;\n  // FATE-130: every atlas sample, before any branch (WebGPU takes implicit\n  // derivatives only in uniform control flow). Same coordinates as below.\n  vec4 fateAtlas0 = texture2D(uAtlas, vec2(u * 1.8 - uTime * 1.2 + seed * 0.37, 0.32 + v * 0.14));\n  vec4 fateAtlas1 = texture2D(uAtlas, vec2(u * 2.0 - uTime * 2.8 + seed * 0.31, v * 1.05 + seed * 0.23));\n  vec4 fateAtlas2 = texture2D(uAtlas, vec2(u * 3.6 - uTime * 4.0 + seed * 0.59, v * 1.55));\n  vec4 fateAtlas3 = texture2D(uAtlas, vec2(u * 2.0 - uTime * 2.4 + seed * 0.33, v * 1.05 + seed * 0.21));\n  vec4 fateAtlas4 = texture2D(uAtlas, vec2(u * 3.4 - uTime * 3.2 + seed * 0.61, v * 1.50));\n",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(2),
+        find: "vec4 tA = texture2D(uAtlas, vec2(u * 2.6 - uTime * 3.8 + seed * 0.27, v * 1.2));",
+        replace: "vec4 tA = fateAtlas0;",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(2),
+        find: "vec4 tA = texture2D(uAtlas, vec2(u * 2.1 - outDir * uTime * 3.4 + seed * 0.31, v * 1.05 + seed * 0.19));",
+        replace: "vec4 tA = fateAtlas1;",
+    },
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(2),
+        find: "vec4 tB = texture2D(uAtlas, vec2(u * 3.6 - outDir * uTime * 4.8 + seed * 0.43, v * 1.65));",
+        replace: "vec4 tB = fateAtlas2;",
+    },
+    // crimson-slash-hit draw 2: its atlas samples (implicit derivatives) sat in
+    // branches on `vMeta.z`, a varying, and after a divergent `return`. They are taken
+    // at the top of `main` with the same coordinates (patches above swap
+    // the branches' samples for these).
+    Patch {
+        effect: "crimson-slash-hit",
+        draw: Some(2),
+        find: "float sub = vMeta.z;\n",
+        replace: "float sub = vMeta.z;\n  // FATE-130: every atlas sample, before any branch (WebGPU takes implicit\n  // derivatives only in uniform control flow). Same coordinates as below.\n  float fateOutDir = clamp((u - 0.44) * 5.0, -1.0, 1.0);\n  vec4 fateAtlas0 = texture2D(uAtlas, vec2(u * 2.6 - uTime * 3.8 + seed * 0.27, v * 1.2));\n  vec4 fateAtlas1 = texture2D(uAtlas, vec2(u * 2.1 - fateOutDir * uTime * 3.4 + seed * 0.31, v * 1.05 + seed * 0.19));\n  vec4 fateAtlas2 = texture2D(uAtlas, vec2(u * 3.6 - fateOutDir * uTime * 4.8 + seed * 0.43, v * 1.65));\n",
+    },
 ];
 
 /// Applies the patches for draw `draw` of `effect` to fragment GLSL `fs`.
@@ -133,7 +235,16 @@ pub fn patch(effect: &str, draw: usize, fs: &str) -> Result<String, String> {
     Ok(out)
 }
 
-const DERIVATIVES: [&str; 9] = [
+/// Builtins that take a derivative: the explicit ones, and the texture
+/// samples that pick their mip level from implicit derivatives (FATE-130:
+/// crimson-slash-hit sampled its atlas inside a branch on a varying, which
+/// this list missed). `textureSampleLevel` and `textureSampleGrad` take no
+/// derivative and are not listed (their names do not contain these with the
+/// bracket).
+const DERIVATIVES: [&str; 12] = [
+    "textureSample(",
+    "textureSampleBias(",
+    "textureSampleCompare(",
     "fwidth(",
     "dpdx(",
     "dpdy(",
@@ -196,7 +307,10 @@ pub fn check(wgsl: &str) -> Result<(), String> {
         let more: Vec<String> = fns
             .iter()
             .filter(|(n, _)| !takes.contains(n))
-            .filter(|(_, b)| b.iter().any(|l| takes.iter().any(|t| l.contains(&format!("{t}(")))))
+            .filter(|(_, b)| {
+                b.iter()
+                    .any(|l| takes.iter().any(|t| l.contains(&format!("{t}("))))
+            })
             .map(|(n, _)| n.clone())
             .collect();
         if more.is_empty() {
@@ -227,14 +341,22 @@ pub fn check(wgsl: &str) -> Result<(), String> {
     let mut reads: Vec<String> = fns
         .iter()
         .filter(|(n, _)| n != "main" && n != "main_1")
-        .filter(|(_, b)| b.iter().skip(1).any(|l| idents(l).iter().any(|w| tainted.iter().any(|t| t == w))))
+        .filter(|(_, b)| {
+            b.iter()
+                .skip(1)
+                .any(|l| idents(l).iter().any(|w| tainted.iter().any(|t| t == w)))
+        })
         .map(|(n, _)| n.clone())
         .collect();
     loop {
         let more: Vec<String> = fns
             .iter()
             .filter(|(n, _)| n != "main" && n != "main_1" && !reads.contains(n))
-            .filter(|(_, b)| b.iter().skip(1).any(|l| reads.iter().any(|r| l.contains(&format!("{r}(")))))
+            .filter(|(_, b)| {
+                b.iter()
+                    .skip(1)
+                    .any(|l| reads.iter().any(|r| l.contains(&format!("{r}("))))
+            })
             .map(|(n, _)| n.clone())
             .collect();
         if more.is_empty() {
@@ -318,7 +440,8 @@ pub fn check(wgsl: &str) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    const MAIN: &str = "fn main(@location(0) v: f32) -> FragmentOutput {\n    v_1 = v;\n    main_1();\n}\n";
+    const MAIN: &str =
+        "fn main(@location(0) v: f32) -> FragmentOutput {\n    v_1 = v;\n    main_1();\n}\n";
     const BAD: &str = "fn helper(x: f32) -> f32 {\n    return fwidth(x);\n}\n\nfn main_1() {\n    if (v_1 > 0.5f) {\n        return;\n    }\n    let a = helper(v_1);\n}\n";
     const OK: &str = "fn helper(x: f32) -> f32 {\n    return fwidth(x);\n}\n\nfn main_1() {\n    let a = helper(v_1);\n    if (v_1 > 0.5f) {\n        return;\n    }\n}\n";
     const UNIFORM: &str = "fn helper(x: f32) -> f32 {\n    return fwidth(x);\n}\n\nfn main_1() {\n    let f = global.frame;\n    if (f > 0.5f) {\n        let a = helper(v_1);\n    }\n}\n";
@@ -326,7 +449,8 @@ mod tests {
     /// Every committed fragment shader passes (FATE-105: 0 WebGPU errors).
     #[test]
     fn the_committed_shaders_take_derivatives_in_uniform_flow() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/render/src/vfx");
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/render/src/vfx");
         let mut n = 0;
         let mut bad = Vec::new();
         for top in ["ported", "ported_post"] {
@@ -369,7 +493,13 @@ mod tests {
         assert!(check(&with(BAD)).is_err());
         assert!(check(&with(OK)).is_ok());
         let inside = "fn main_1() {\n    let x = v_1;\n    if (x > 0.5f) {\n        let w = fwidth(x);\n    }\n}\n";
-        assert!(check(&with(inside)).is_err(), "a branch on a value from a varying");
-        assert!(check(&with(UNIFORM)).is_ok(), "a branch on a uniform is fine");
+        assert!(
+            check(&with(inside)).is_err(),
+            "a branch on a value from a varying"
+        );
+        assert!(
+            check(&with(UNIFORM)).is_ok(),
+            "a branch on a uniform is fine"
+        );
     }
 }
