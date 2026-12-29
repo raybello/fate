@@ -1,6 +1,6 @@
 # 0014: Web hosting and cross-origin isolation
 
-- **Status:** Proposed
+- **Status:** Accepted (B in effect since FATE-65's Cloudflare move, with A as the fallback)
 - **Date:** 2026-12-29
 - **Deciders:** Tiny (lead); the account question goes to the owner
 - **Plane:** FATE-65; spec 07b §11
@@ -32,6 +32,17 @@ service worker, `coi-sw.js`, that re-serves each response with the headers.
 | C. Our own Caddy | Full control. Serves precompressed `.br` files. Can share an origin with the activity servers and their Let's Encrypt certificates. | A server to run and pay for (about $5 a month for the smallest VM), with uptime, TLS renewals and DDoS left to us. Phase 3's servers are not running in public yet. |
 
 ## Decision
+
+!!! note "Update: the move to Cloudflare Pages"
+    The owner set up the Cloudflare account (2026-12-29). `docs.yml` now
+    deploys the site to the Pages project `fate` with `wrangler pages deploy`
+    on every push to `main`, with `tools/deploy/web/_headers` at the site
+    root. The headers cover `/play/` only: the docs pages load KaTeX and Vega
+    from a CDN, which `require-corp` would block. The address is
+    <https://fate.pages.dev/play/> if Cloudflare kept the project's name, and
+    the deploy job's summary prints it. `cloudflare isolation` checks each
+    deploy in headless Chrome, isolated with no reload. GitHub Pages and the
+    service worker stay as the fallback.
 
 **Proposed: B, Cloudflare Pages, once the owner approves a Cloudflare
 account. Until then, A stays.** A is not a stopgap that needs replacing in a

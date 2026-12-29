@@ -1,12 +1,16 @@
-# Cloudflare Pages headers for the web build (FATE-65, ADR 0014). Proposed
-# host, not deployed: GitHub Pages cannot send headers, so today coi.js and
-# coi-sw.js add the isolation headers there. With this file at the site
-# root the page is isolated on its first load and coi.js does nothing.
+# Cloudflare Pages headers (FATE-65, ADR 0014). docs.yml copies this file to
+# the site root before `wrangler pages deploy`.
+#
+# /play/ (the web build) is cross-origin isolated on its first load, so
+# SharedArrayBuffer works for the threaded build and the network worker, and
+# coi.js does nothing. GitHub Pages, the fallback host, cannot send headers;
+# there coi.js and coi-sw.js still add them. The docs pages get no COEP:
+# they load KaTeX and Vega from a CDN, which require-corp would block.
 #
 # Cache: the build's file names are not content-hashed yet, so they
-# revalidate (ETag) instead of caching for a year. Long-lived
-# `immutable` caching comes with hashed names (a follow-up in ADR 0014).
-/*
+# revalidate (ETag) instead of caching for a year. Long-lived `immutable`
+# caching comes with hashed names (a follow-up in ADR 0014).
+/play/*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Resource-Policy: same-origin
