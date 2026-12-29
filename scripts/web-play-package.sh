@@ -15,7 +15,7 @@ out=${2:-site/play}
 
 mkdir -p "$out"
 cp "$src"/fate_client_web.js "$src"/fate_client_web_bg.wasm "$out"/
-cp crates/client-web/web/coi-sw.js "$out"/
+cp crates/client-web/web/coi.js crates/client-web/web/coi-sw.js "$out"/
 # The vehicle models, fetched by the client on demand (FATE-119).
 scripts/copy-streamed-assets.sh "$out"
 # The sim's geometry-only models (FATE-132), from the web build.
