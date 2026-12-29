@@ -146,6 +146,10 @@ impl SoloMeta {
     }
 
     /// [`SoloMeta::open`] on `clock` (a test's manual clock).
+    #[allow(
+        dead_code,
+        reason = "the restart test's; fate-client-native compiles this file too"
+    )]
     pub fn open_with_clock(
         storage: Box<dyn SoloStorage>,
         profile: &str,

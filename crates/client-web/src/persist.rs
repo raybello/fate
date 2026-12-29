@@ -146,15 +146,16 @@ impl ClientPersist {
         storage: Box<dyn fate_meta_memory::persist::SoloStorage>,
         profile: &str,
     ) -> Result<(), String> {
-        self.attach_meta_with_clock(
-            app,
-            storage,
-            profile,
-            std::sync::Arc::new(solo_meta::WallClock),
-        )
+        let meta = solo_meta::SoloMeta::open(storage, profile)?;
+        let nonce = fate_meta::rules::Clock::now_ms(&solo_meta::WallClock);
+        self.attach_opened(app, meta, nonce)
     }
 
     /// [`ClientPersist::attach_meta`] on `clock` (a test's manual clock).
+    #[allow(
+        dead_code,
+        reason = "the restart test's; fate-client-native compiles this file too"
+    )]
     pub fn attach_meta_with_clock(
         &mut self,
         app: &mut App,
@@ -164,6 +165,16 @@ impl ClientPersist {
     ) -> Result<(), String> {
         let nonce = clock.now_ms();
         let meta = solo_meta::SoloMeta::open_with_clock(storage, profile, clock)?;
+        self.attach_opened(app, meta, nonce)
+    }
+
+    /// Attaches an opened store whose session nonce is `nonce`.
+    fn attach_opened(
+        &mut self,
+        app: &mut App,
+        meta: solo_meta::SoloMeta,
+        nonce: u64,
+    ) -> Result<(), String> {
         if !app
             .world
             .contains_resource::<fate_game::meta_bridge::MetaRequests>()
