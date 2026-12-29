@@ -512,6 +512,10 @@ impl GameTerrainView {
         let events = std::mem::take(&mut t.events);
         let origin = *app.world.resource::<fate_core::WorldOrigin>();
         let t = app.world.resource::<fate_game::terrain::Terrain>();
+        // Dug channels fill once the camp has water (FATE-137).
+        self.meshes
+            .queue
+            .set_channels(&t.world, fate_game::channel::water_channels(&app.world));
         self.meshes
             .update(r, &t.world, &events, origin.to_world(Vec3::ZERO));
     }
