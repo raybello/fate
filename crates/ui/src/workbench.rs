@@ -304,6 +304,16 @@ pub fn prompt(s: &Settings, a: Action, pad: bool) -> String {
     }
 }
 
+/// The prompt for AbilitySurge on both devices, "R / D-pad →": the garage's
+/// key for opening the workbench.
+pub fn surge_prompt(s: &Settings) -> String {
+    format!(
+        "{} / {}",
+        prompt(s, Action::AbilitySurge, false),
+        prompt(s, Action::AbilitySurge, true)
+    )
+}
+
 impl Prompts {
     /// The prompts for `s`, for the pad when `pad`.
     pub fn new(s: &Settings, pad: bool) -> Self {
