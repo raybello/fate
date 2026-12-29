@@ -1107,9 +1107,20 @@ impl WorkbenchScreen {
                     p,
                     pos2(dx + half, y2),
                     Align2::RIGHT_TOP,
-                    format!("{dv:+.0}"),
+                    // Under half a point reads as no change.
+                    if dv.abs() < 0.5 {
+                        "0".to_string()
+                    } else {
+                        format!("{dv:+.0}")
+                    },
                     t.small(),
-                    if *dv >= 0.0 { t.good } else { t.danger },
+                    if dv.abs() < 0.5 {
+                        t.dim
+                    } else if *dv > 0.0 {
+                        t.good
+                    } else {
+                        t.danger
+                    },
                 );
                 y2 += t.px(20.0);
             }
@@ -1481,7 +1492,7 @@ fn confirm_box(
         egui::Id::unique("fate-workbench-confirm"),
     );
     let p = ctx.layer_painter(layer);
-    p.rect_filled(screen, 0.0, Color32::from_black_alpha(140));
+    p.rect_filled(screen, 0.0, Color32::from_black_alpha(200));
     let lines = row.cost.len() + perks.len();
     let size = vec2(t.px(560.0), t.px(170.0) + lines as f32 * t.px(22.0));
     let r = Rect::from_center_size(screen.center(), size);
