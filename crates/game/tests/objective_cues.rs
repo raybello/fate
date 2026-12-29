@@ -1,0 +1,83 @@
+//! FATE-158: the objective cues' targets, read from the running mission.
+//! Mission 1 resumed at the crane beat rings the loading bay (a parking
+//! spot) and confirms once the pickup is in it; Mission 2's dig gives the
+//! channel as a path from start to finish with nothing dug, starting at
+//! its first sample. The targets are read from `&World` only.
+
+use fate_core::App;
+use fate_game::mission::{self, MissionRun};
+use fate_game::objective_cues::{CueTargetKind, hint_line, mission_targets};
+use fate_game::scenarios;
+
+fn resumed(scene: &str, beat_id: &str, area: &str) -> App {
+    let mut app = App::new();
+    let mut s = scenarios::make(scene).expect("registered");
+    s.build(&mut app, 1);
+    let mut save = mission::save_file(&app.world);
+    let run = app.world.resource::<MissionRun>().clone();
+    let beat = run
+        .def
+        .beats
+        .iter()
+        .position(|b| b.id == beat_id)
+        .expect("the beat");
+    save.missions.insert(
+        run.def.id.clone(),
+        fate_game::save::MissionSave {
+            checkpoint_beat: beat as u32,
+            checkpoint_area: area.into(),
+            loadout: Vec::new(),
+            complete: false,
+            project: Default::default(),
+        },
+    );
+    assert!(mission::resume(&mut app, &save));
+    // The beat starts and its cutscene (if any) is skipped by the runner's
+    // own clock: step until an objective is in hand.
+    for _ in 0..1200 {
+        app.step_ticks(1);
+        let r = app.world.resource::<MissionRun>();
+        if r.beat_started && r.cutscene.is_none() {
+            break;
+        }
+    }
+    app
+}
+
+#[test]
+fn the_loading_bay_is_a_park_ring() {
+    let app = resumed("m1.first_host", "possess", "site");
+    let t = mission_targets(&app.world);
+    assert_eq!(t.len(), 1, "{t:?}");
+    assert_eq!(t[0].kind, CueTargetKind::Park);
+    assert_eq!(t[0].label, "Loading bay");
+    assert!(t[0].radius > 0.0 && !t[0].inside);
+    // The objective has a hint of its own; the cue's is there for those
+    // without one.
+    assert_eq!(hint_line(&t), Some("Park inside the ring"));
+}
+
+#[test]
+fn the_dig_is_a_path_from_its_first_sample() {
+    let mut app = resumed("m2.running_water", "dig", "camp_pad");
+    // Skip the possession: the dig objective in hand.
+    {
+        let mut r = app.world.resource_mut::<MissionRun>();
+        r.objective = 1;
+    }
+    let t = mission_targets(&app.world);
+    let dig = t
+        .iter()
+        .find(|x| x.kind == CueTargetKind::Dig)
+        .expect("a dig target");
+    let p = dig.path.as_ref().expect("a path");
+    let run = app.world.resource::<MissionRun>();
+    assert_eq!(p.points.len(), run.channels["water_channel"].samples.len());
+    assert!(p.points.len() > 10);
+    assert!(p.done.iter().all(|d| !d), "nothing dug yet");
+    assert_eq!(p.next(), Some(0));
+    assert!(
+        dig.pos.distance(p.points[0]) < 1e-4,
+        "start at the first sample"
+    );
+}

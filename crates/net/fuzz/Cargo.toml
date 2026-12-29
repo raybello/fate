@@ -1,0 +1,25 @@
+# cargo-fuzz target for the fate-net decoders (FATE-54). Its own workspace,
+# so the main build never needs nightly or libFuzzer. Run from crates/net:
+#   cargo +nightly fuzz run decode -- -max_total_time=600
+[package]
+name = "fate-net-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+fate-net = { path = ".." }
+
+[[bin]]
+name = "decode"
+path = "fuzz_targets/decode.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]

@@ -1,0 +1,46 @@
+[package]
+name = "fate-transport"
+description = "Transport: WebTransport datagrams and streams, with a WebSocket fallback."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fate-core.workspace = true
+fate-net.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true }
+wtransport = { workspace = true }
+tokio-tungstenite = { workspace = true }
+futures-util = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+web-sys = { workspace = true, features = [
+    "Document",
+    "Element",
+    "HtmlElement",
+    "Location",
+    "Window",
+    "Worker",
+    "WorkerOptions",
+    "WorkerType",
+] }
+
+# The browser probe (FATE-55): a wasm page that joins a dev server through
+# the network worker; scripts/transport-web.mjs drives it in Chrome.
+[[example]]
+name = "web_probe"
+crate-type = ["cdylib"]
+
+[dev-dependencies]
+serde_json.workspace = true

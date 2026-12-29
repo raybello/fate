@@ -1005,7 +1005,8 @@ Sim and game code write [`fate_core::vfx::VfxEvent`](core.md) messages in
 `FixedPostUpdate`: what happened (`VfxKind`), where, the surface normal, an
 intensity from 0 to 1, and optionally the part entity to follow. Nothing in
 the fixed step reads them, so they never change the state hash or golden
-replays. Headless runs cap the unread queue at 4,096 events. Each frame the
+replays. Runs that never drain them cap the unread queue at 4,096 events, and a
+server leaves them out ([Servers](servers.md#no-presentation-on-a-server)). Each frame the
 client drains them into its `VfxManager`, which looks the kind up in
 `data/vfx_events.ron`. `VfxKind` is `#[non_exhaustive]`, so later items
 (possession, weapons) can add kinds.

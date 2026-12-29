@@ -791,18 +791,17 @@ pub fn blast(world: &mut World, pos: Vec3, energy_kj: f32) -> Option<fate_world:
         c
     };
     let tick = world.resource::<Tick>().0;
-    if let Some(mut m) =
-        world.get_resource_mut::<bevy_ecs::message::Messages<fate_core::vfx::VfxEvent>>()
-    {
-        let max = EditTuning::builtin().craters.max_radius_m;
-        m.write(fate_core::vfx::VfxEvent {
+    let max = EditTuning::builtin().craters.max_radius_m;
+    fate_core::presentation::send(
+        world,
+        fate_core::vfx::VfxEvent {
             kind: fate_core::vfx::VfxKind::Explosion,
             pos,
             normal: Vec3::Y,
             intensity: (crater.radius / max).clamp(0.0, 1.0),
             attach: None,
             tick,
-        });
-    }
+        },
+    );
     Some(crater)
 }

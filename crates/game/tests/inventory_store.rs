@@ -153,16 +153,9 @@ impl Session {
                 .id();
             self.app
                 .world
-                .insert_resource(fate_game::possess::Possession {
-                    home: host,
-                    host,
-                    target: None,
-                    hold_ticks: 0,
-                    machine_until: None,
-                    machine_ready_tick: 0,
-                    needs_release: false,
-                    transition: None,
-                });
+                .insert_resource(fate_game::possess::Possession::from(
+                    fate_game::possess::PlayerPossession::new(0, host),
+                ));
         }
         self.pick_up(material, grams);
     }

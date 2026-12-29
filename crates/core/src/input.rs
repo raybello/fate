@@ -72,6 +72,13 @@ impl InputFrame {
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct CurrentInputs(pub Vec<InputFrame>);
 
+impl CurrentInputs {
+    /// The input of player `slot`; no input for an empty slot.
+    pub fn slot(&self, slot: usize) -> InputFrame {
+        self.0.get(slot).copied().unwrap_or_default()
+    }
+}
+
 /// Inputs recorded by a client in play mode (FATE-38): one player's input
 /// frames as a change list, and the state hash every 60 ticks, so
 /// `fate-sim-run --inputs` can replay them headless and check every hash.
