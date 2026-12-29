@@ -70,26 +70,33 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Runners (FATE-145). Every job runs on GitHub's hosted runners, except
-  # the ones named in the repository variable RBPC_JOBS (comma-separated, no
-  # spaces; it starts as "lint,wasm,soak"), which go to the owner's one
-  # self-hosted runner on RBPC (rbpc-wsl-1, 12 threads, one job at a time)
-  # when the variable USE_RBPC is "true" and the run is of this repository's
-  # own code: a push to main, the weekly run, a manual run, or a pull request
-  # whose head branch is in this repository. A pull request from a fork has
+  # the routable ones (lint, test-shard, wasm here; docs in docs.yml, soak
+  # in soak.yml, native-macos in macos.yml), which pick, in order:
+  #   1. the owner's self-hosted runner on RBPC (rbpc-wsl-1: self-hosted,
+  #      linux, x64, rbpc) when USE_RBPC is "true" and the job's key is in
+  #      RBPC_JOBS (comma-separated, no spaces);
+  #   2. otherwise the Mac pool (macmini-1, macmini-2, macpro-1: self-hosted,
+  #      macOS, ARM64, fate-mac) when USE_MAC is "true" and the key is in
+  #      MAC_JOBS;
+  #   3. otherwise GitHub's hosted runner.
+  # Both self-hosted pools are only for this repository's own code: a push
+  # to main, the weekly run, a manual run, or a pull request whose head
+  # branch is in this repository. A pull request from a fork has
   # github.event.pull_request.head.repo.full_name set to the fork, so the
-  # condition is false and it stays on ubuntu-latest: code from outside never
-  # runs on the owner's machine. Setting USE_RBPC to anything but "true"
-  # sends everything back to GitHub (the kill switch, for when the PC is off).
-  # The release build and its checks, the test shards, spacetime and native
-  # windows always run on GitHub: one runner would queue them across every
-  # PR, and perf's budgets would wobble with the PC's other work.
+  # whole choice is false and it stays on the hosted runner: code from
+  # outside never runs on the owner's machines. USE_RBPC or USE_MAC set to
+  # anything but "true" sends that pool's jobs back to GitHub (the kill
+  # switches). The release build and its checks (native, golden, visual,
+  # physics-bench, perf), spacetime and native windows always run on
+  # GitHub's Linux and Windows runners, so references and perf baselines
+  # stay comparable. docs/guides/ci.md, "Runners".
 
   lint:
     # fmt, clippy, the generated files, assets and credits.
     name: lint
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',lint,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rbpc"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',lint,') && fromJSON('["self-hosted","linux","x64","rbpc"]') || vars.USE_MAC == 'true' && contains(format(',{0},', vars.MAC_JOBS), ',lint,') && fromJSON('["self-hosted","macOS","ARM64","fate-mac"]')) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
@@ -97,7 +104,7 @@ jobs:
           cache-key: lint
           restore: ${{ github.event_name != 'schedule' && runner.environment != 'self-hosted' }}
       - name: System libraries (libudev for gilrs gamepads)
-        if: runner.environment != 'self-hosted'
+        if: runner.os == 'Linux' && runner.environment != 'self-hosted'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
       - name: cargo fmt
         run: cargo fmt --all --check
@@ -130,7 +137,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: ["1/3", "2/3", "3/3"]
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',test-shard,') && fromJSON('["self-hosted","linux","x64","rbpc"]') || vars.USE_MAC == 'true' && contains(format(',{0},', vars.MAC_JOBS), ',test-shard,') && fromJSON('["self-hosted","macOS","ARM64","fate-mac"]')) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
@@ -139,7 +146,7 @@ jobs:
           save: ${{ matrix.shard == '1/3' }}
           restore: ${{ github.event_name != 'schedule' && runner.environment != 'self-hosted' }}
       - name: System libraries (libudev for gilrs gamepads)
-        if: runner.environment != 'self-hosted'
+        if: runner.os == 'Linux' && runner.environment != 'self-hosted'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
       - uses: taiki-e/install-action@v2
         with:
@@ -180,7 +187,7 @@ jobs:
     name: wasm
     needs: changes
     if: needs.changes.outputs.code == 'true'
-    runs-on: ${{ vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',wasm,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rbpc"]') || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',wasm,') && fromJSON('["self-hosted","linux","x64","rbpc"]') || vars.USE_MAC == 'true' && contains(format(',{0},', vars.MAC_JOBS), ',wasm,') && fromJSON('["self-hosted","macOS","ARM64","fate-mac"]')) || 'ubuntu-latest' }}
     env:
       NIGHTLY: nightly-2026-08-21
     outputs:
@@ -199,9 +206,16 @@ jobs:
         id: wb
         run: |
           v=$(cargo metadata --format-version 1 --locked \
-            | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version' | head -1)
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          # A self-hosted runner may have the CLI pre-installed (the Macs
+          # have 0.2.131): use it when it is the same version.
+          if [ "$(wasm-bindgen --version 2>/dev/null)" = "wasm-bindgen $v" ]; then
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+            echo "wasm-bindgen $v is already installed"
+          fi
       - name: Install wasm-bindgen CLI
+        if: steps.wb.outputs.installed != 'true'
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@${{ steps.wb.outputs.version }}

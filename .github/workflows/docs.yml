@@ -18,28 +18,39 @@ env:
 jobs:
   build:
     name: docs build
-    # Runner (FATE-145): as in ci.yml, GitHub's ubuntu-latest, or the
-    # self-hosted RBPC runner when USE_RBPC is "true", "docs" is named in
-    # RBPC_JOBS, and the run is of this repository's own code (a fork's pull
-    # request always stays on GitHub). docs/guides/ci.md, "Runners".
-    runs-on: ${{ vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',docs,') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","linux","x64","rbpc"]') || 'ubuntu-latest' }}
+    # Runner (FATE-145): as in ci.yml, under the key "docs": the RBPC
+    # runner when USE_RBPC is "true" and "docs" is in RBPC_JOBS, otherwise
+    # the Mac pool when USE_MAC is "true" and "docs" is in MAC_JOBS,
+    # otherwise ubuntu-latest; only for this repository's own code (a fork's
+    # pull request always stays on GitHub). docs/guides/ci.md, "Runners".
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.USE_RBPC == 'true' && contains(format(',{0},', vars.RBPC_JOBS), ',docs,') && fromJSON('["self-hosted","linux","x64","rbpc"]') || vars.USE_MAC == 'true' && contains(format(',{0},', vars.MAC_JOBS), ',docs,') && fromJSON('["self-hosted","macOS","ARM64","fate-mac"]')) || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
+      # The reference snippets and the golden table are generated, not
+      # committed (FATE-134): Rust first (on a self-hosted Mac it also puts
+      # Homebrew on PATH, ahead of which the Python venv below then goes).
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: docs
+          # Self-hosted runners keep their own target/ (as in ci.yml).
+          restore: ${{ runner.environment != 'self-hosted' }}
       - uses: actions/setup-python@v5
+        if: runner.os != 'macOS'
         with:
           python-version: "3.12"
           cache: pip
           cache-dependency-path: docs/requirements.txt
+      # A self-hosted Mac (FATE-145) uses its pre-installed python3, in a
+      # virtual environment under the job's temp dir (Homebrew's Python
+      # refuses a global pip install).
+      - name: Python virtual environment (self-hosted macOS)
+        if: runner.os == 'macOS'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/docs-venv"
+          echo "$RUNNER_TEMP/docs-venv/bin" >> "$GITHUB_PATH"
       - run: pip install -r docs/requirements.txt
-      # The reference snippets and the golden table are generated, not
-      # committed (FATE-134): generate them before the build.
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: docs
-          # RBPC keeps its own target/ (as lint and wasm do in ci.yml).
-          restore: ${{ runner.environment != 'self-hosted' }}
       - name: System libraries (libudev for gilrs gamepads)
-        if: runner.environment != 'self-hosted'
+        if: runner.os == 'Linux' && runner.environment != 'self-hosted'
         run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
       - name: Generate the reference snippets (fate-tools docs-gen)
         run: cargo run -p fate-tools -- docs-gen
@@ -53,10 +64,16 @@ jobs:
         id: wb
         run: |
           v=$(cargo metadata --format-version 1 --locked \
-            | jq -r '.packages[] | select(.name == "wasm-bindgen") | .version' | head -1)
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')
           echo "version=$v" >> "$GITHUB_OUTPUT"
+          # A self-hosted runner may have the CLI pre-installed (the Macs
+          # have 0.2.131): use it when it is the same version.
+          if [ "$(wasm-bindgen --version 2>/dev/null)" = "wasm-bindgen $v" ]; then
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+            echo "wasm-bindgen $v is already installed"
+          fi
       - name: Install wasm-bindgen CLI
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.wb.outputs.installed != 'true'
         uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen@${{ steps.wb.outputs.version }}

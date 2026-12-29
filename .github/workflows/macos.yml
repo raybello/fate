@@ -6,6 +6,10 @@ name: macOS
 # (`gh workflow run macos.yml -R raybello/fate`). Workers build and test on
 # macOS locally before opening a PR, so PRs keep macOS coverage.
 #
+# Runner (FATE-145): GitHub's macos-latest, or the self-hosted Mac pool
+# (self-hosted, macOS, ARM64, fate-mac) when USE_MAC is "true" and
+# "native-macos" is in MAC_JOBS. docs/guides/ci.md, "Runners".
+#
 # A failure is visible three ways: the macOS badge in the README goes red, the
 # run summary starts with a failure banner and the failing test output, and
 # GitHub notifies whoever pushed to main.
@@ -32,12 +36,14 @@ env:
 jobs:
   native-macos:
     name: native (macos-latest)
-    runs-on: macos-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (vars.USE_MAC == 'true' && contains(format(',{0},', vars.MAC_JOBS), ',native-macos,') && fromJSON('["self-hosted","macOS","ARM64","fate-mac"]')) || 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: native
+          # A self-hosted Mac keeps its own target/ (FATE-145).
+          restore: ${{ runner.environment != 'self-hosted' }}
       - name: Build client and servers
         id: build
         run: |

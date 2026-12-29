@@ -33,6 +33,18 @@ inputs:
 runs:
   using: composite
   steps:
+    # A self-hosted Mac runner (FATE-145, the fate-mac pool) runs as a
+    # launchd service whose PATH may not have rustup's or Homebrew's bin
+    # directories; add the ones that exist. The toolchain is pre-installed
+    # there, so the install below only confirms it.
+    - name: Tool paths (self-hosted macOS)
+      if: runner.os == 'macOS' && runner.environment == 'self-hosted'
+      shell: bash
+      run: |
+        for d in "$HOME/.cargo/bin" /opt/homebrew/bin /usr/local/bin; do
+          [ -d "$d" ] && echo "$d" >> "$GITHUB_PATH"
+        done
+        echo "Added to PATH: $HOME/.cargo/bin /opt/homebrew/bin /usr/local/bin (those present)"
     - name: Install pinned toolchain
       shell: bash
       run: |
