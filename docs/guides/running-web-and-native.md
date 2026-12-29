@@ -71,6 +71,49 @@ sequenceDiagram
   B->>B: start("fate"): WebGPU, else WebGL2
 ```
 
+### Hosted build: isolation without headers
+
+GitHub Pages, which hosts <https://raybello.github.io/fate/play/>, can't send
+the headers. The page imports `coi.js` first, which registers `coi-sw.js`. That
+service worker re-serves every response with the headers. `coi.js` waits until
+the worker is active, then reloads once, so the second load is isolated. On a
+host that sends the headers itself (`devserve.py`, or the proposed Cloudflare
+Pages with `tools/deploy/web/_headers`), it does nothing. Add `?coi=0` to skip
+the worker. [ADR 0014](../adr/0014-web-hosting.md) has the hosting decision.
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant W as coi-sw.js
+  participant P as GitHub Pages
+  B->>P: GET /play/ (no COOP/COEP)
+  P-->>B: index.html
+  B->>B: coi.js: register coi-sw.js, wait for ready
+  B->>B: reload (once)
+  B->>W: GET /play/, the wasm, the assets
+  W->>P: fetch
+  P-->>W: response
+  W-->>B: response + COOP, COEP, CORP
+  Note over B: crossOriginIsolated === true
+```
+
+`scripts/web-coi.mjs` checks this in headless Chrome. CI's
+`web isolation (headless Chrome)` job runs it on every code PR, and the docs
+workflow runs it against the live site after each deploy:
+
+```sh
+scripts/web-play-package.sh dist/web site/play        # after scripts/web-build.sh
+node scripts/web-coi.mjs --root site --cases play      # served with no headers, as Pages does
+node scripts/web-coi.mjs --root site --cases play --headers           # the host sends them
+node scripts/web-coi.mjs --root site --cases play --mbps 50 --repeat  # cold and warm load at 50 Mbps
+node scripts/web-coi.mjs --url https://raybello.github.io/fate/ --cases play   # the live site
+```
+
+Put the threaded spike (`scripts/web-build-bench.sh mt-simd`, or CI's
+`fate-threads-spike` artefact) in `site/threads/` for the `threads` case. That
+case checks the wasm-bindgen-rayon pool starts. `--encoding br` compresses with
+brotli instead of gzip, as a host that can set headers would.
+
 ### Browsers checked
 
 | Browser | WebGPU | `?backend=webgl2` | Isolated |

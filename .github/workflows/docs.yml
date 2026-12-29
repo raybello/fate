@@ -146,7 +146,39 @@ jobs:
     concurrency:
       group: docs-deploy
       cancel-in-progress: false
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  live-isolation:
+    # The deployed /play/ is cross-origin isolated (FATE-65, ADR 0014):
+    # headless Chrome opens the live page, which GitHub Pages serves without
+    # COOP/COEP, and checks that coi.js and coi-sw.js isolate it and the
+    # client draws its first frame (SwiftShader: the runner has no GPU).
+    # Pages can take a minute to serve a new deploy everywhere, so it tries
+    # three times.
+    name: live isolation (headless Chrome)
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
+      - name: playwright-core
+        run: npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.59.1
+      - name: The live /play/ is isolated
+        env:
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
+          CHROME: /usr/bin/google-chrome
+          SITE: ${{ needs.deploy.outputs.page_url }}
+        run: |
+          echo "### Live cross-origin isolation (FATE-65)" >> "$GITHUB_STEP_SUMMARY"
+          for i in 1 2 3; do
+            node scripts/web-coi.mjs --url "${SITE:-https://raybello.github.io/fate/}" --cases play && exit 0
+            sleep 30
+          done
+          exit 1
