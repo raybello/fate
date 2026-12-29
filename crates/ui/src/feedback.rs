@@ -149,7 +149,7 @@ mod tests {
     fn the_caret_blinks_as_a_bar() {
         let ctx = egui::Context::default();
         crate::theme::install(&ctx, &Theme::default());
-        let mut count = |time: f32| {
+        let count = |time: f32| {
             let mut out = ctx.run_pass(egui::RawInput::default(), |ctx| {
                 draw_note(ctx, &Theme::default(), "Note", time);
             });
