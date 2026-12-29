@@ -20,6 +20,7 @@ Files:
 - `graphics.ron`: the Low, Medium and High graphics presets (FATE-30). Schema in `fate_core::visual`.
 - `lighting.ron`: time-of-day lighting presets, `noon` and `dusk` (FATE-30).
 - `materials_items.ron`: crafting materials held in the inventory, with grams per unit and the voxel each is mined from (FATE-34).
+- `activities/*.ron`: one activity per file: its scene, player minimum, phase lengths, reconnect grace, scoring and aim-snap logging (FATE-56). See `docs/architecture/server-activity.md`.
 - `loot/salvage_*.ron`: salvage loot tables for wrecks, ruins and the gas station (FATE-34).
 - `loot/<source>.ron` (the rest): server loot tables by source, rolled by `fate_meta::loot` (FATE-44). See `docs/design/loot.md`.
 - `perks/*.ron`: perk pools by archetype family: the stock perk and the random columns (FATE-44).

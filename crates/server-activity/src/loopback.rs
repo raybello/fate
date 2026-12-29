@@ -11,7 +11,8 @@ use fate_core::rng::{self, Rng as _};
 use fate_core::{App, InputFrame, Tick};
 use fate_game::scenarios::{self, Scenario};
 
-use crate::link::{InputPacket, Link, Snapshot};
+use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot};
+use crate::session::Token;
 
 /// Frames per packet (07b §1).
 pub const REDUNDANCY: usize = 8;
@@ -70,7 +71,14 @@ impl BotLink {
 const LOSS_STREAM: u64 = 1 << 32;
 
 impl Link for BotLink {
-    fn receive(&mut self, out: &mut Vec<InputPacket>) {
+    fn receive(&mut self, out: &mut Vec<LinkEvent>) {
+        if self.tick == 0 {
+            // Everyone joins at once, and gets the slot of their number.
+            out.extend((0..self.bots as u64).map(|n| LinkEvent::Join {
+                conn: ConnId(n),
+                token: Token(n),
+            }));
+        }
         let newest = self.tick + LEAD;
         while self.sent.len() <= newest as usize {
             let t = Tick(self.sent.len() as u32);
@@ -84,17 +92,19 @@ impl Link for BotLink {
                 self.lost += 1;
                 continue;
             }
-            out.push(InputPacket {
-                player,
+            let packet = InputPacket {
                 first_tick: first,
                 frames: self.sent[first as usize..=newest as usize]
                     .iter()
                     .filter_map(|f| f.get(player).copied())
                     .collect(),
-            });
+            };
+            out.push(LinkEvent::Input(ConnId(player as u64), packet));
         }
         self.tick += 1;
     }
+
+    fn reply(&mut self, _: ConnId, _: Reply) {}
 
     fn send(&mut self, snapshot: &Arc<Snapshot>) {
         self.snapshots += 1;

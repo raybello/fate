@@ -1950,6 +1950,7 @@ name = "fate-server-activity"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bevy_ecs",
  "clap",
  "fate-core",
  "fate-game",
@@ -1958,6 +1959,8 @@ dependencies = [
  "fate-world",
  "serde",
  "serde_json",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
