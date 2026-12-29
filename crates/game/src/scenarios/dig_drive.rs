@@ -158,6 +158,9 @@ impl Scenario for DigDrive {
         super::SceneView {
             chase_distance: Some(15.0),
             chase_height: Some(9.0),
+            // The playtest guide sends players here: plain ground, not the
+            // collider debug tint (FATE-53 playtest QA, finding 11).
+            plain_ground: true,
             ..super::SceneView::chase()
         }
     }

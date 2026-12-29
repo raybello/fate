@@ -32,7 +32,11 @@ fn old_rules(id: &str) -> SceneView {
             || id.starts_with("test.pipes")
             || id == "test.pumps"
             || id.starts_with("m2.")
-            || id == "test.m2.autoplay",
+            || id == "test.m2.autoplay"
+            // Since then (FATE-53 playtest QA, finding 11): the camp is
+            // Mission 1's map, and the guide sends players to the dig.
+            || id == "test.camp"
+            || id == "test.dig.drive",
         ..SceneView::default()
     };
     if id == "test.props" {

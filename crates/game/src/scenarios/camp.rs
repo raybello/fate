@@ -45,6 +45,14 @@ impl Scenario for Camp {
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
         self.0.inputs(tick)
     }
+    fn view(&self) -> super::SceneView {
+        // Mission 1's map, so plain ground like the mission: no collider
+        // debug tint (FATE-53 playtest QA, finding 11).
+        super::SceneView {
+            plain_ground: true,
+            ..super::SceneView::default()
+        }
+    }
 }
 
 /// This module's scenarios, for the registry (`scenarios::registry`, which
