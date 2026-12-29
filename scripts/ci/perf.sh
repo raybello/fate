@@ -112,6 +112,9 @@ target/release/fate-tools budget-check interp.json perf-budgets.toml net.interp2
 # Lag compensation: the hit-box history's cost per tick (FATE-59).
 cargo run --release -p fate-server-activity --example lagcomp_bench -- --out "$GITHUB_WORKSPACE/lagcomp.json"
 target/release/fate-tools budget-check lagcomp.json perf-budgets.toml net.lagcomp_history_ms=history_record_ms || net_status=$?
+# Prediction: a 20-tick re-run after a rewind (FATE-57).
+cargo run --release -p fate-game --example resim_bench -- --out "$GITHUB_WORKSPACE/resim.json"
+target/release/fate-tools budget-check resim.json perf-budgets.toml net.resim20_ms || net_status=$?
 
 # World generation benchmark.
 example fate-world worldgen_bench --out "$GITHUB_WORKSPACE/gen.json"
