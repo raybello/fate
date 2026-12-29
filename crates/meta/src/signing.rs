@@ -6,9 +6,10 @@ use crate::matchmaking::*;
 use crate::rules::signing_bytes;
 use crate::types::*;
 
-/// `grant_loot`: the whole report. The match id makes it single use.
-pub fn grant_loot(report: &MatchResultReport) -> Vec<u8> {
-    signing_bytes("fate.grant_loot", report)
+/// `report_match_result`: the whole report. The match id makes it single
+/// use.
+pub fn report_match_result(report: &MatchResultReport) -> Vec<u8> {
+    signing_bytes("fate.report_match_result", report)
 }
 
 /// `record_wreck`.
@@ -67,8 +68,16 @@ pub fn claim_match(req: RequestId, activity: ActivityId, most: u32, teams: u8) -
 }
 
 /// `register_instance`: once per match, so the match id makes it single use.
-pub fn register_instance(match_id: u64, addr: &str, tokens: &[(AccountId, Vec<u8>)]) -> Vec<u8> {
-    signing_bytes("fate.register_instance", &(match_id, addr, tokens))
+pub fn register_instance(
+    match_id: u64,
+    server_id: u32,
+    addr: &str,
+    tokens: &[(AccountId, Vec<u8>)],
+) -> Vec<u8> {
+    signing_bytes(
+        "fate.register_instance",
+        &(match_id, server_id, addr, tokens),
+    )
 }
 
 /// `open_matches`.

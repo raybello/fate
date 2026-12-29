@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file>) --url <server> --db <database> --token <token>\n       fate-tools orchestrator --server-id <N> --key <file> --host <address> --url <server> --db <database> [--server-bin <path>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file>) --url <server> --db <database> --token <token>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> --host <address> --url <server> --db <database> [--server-bin <path>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -816,7 +816,7 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
     use fate_tools::orchestrator::{Orchestrator, ThisMachine, Tuning};
     let mut it = args.into_iter();
     let (mut server_id, mut key, mut host) = (None, None, None);
-    let (mut url, mut db) = (None, None);
+    let (mut url, mut db, mut activity_server_id) = (None, None, None);
     // Next to this binary by default.
     let mut binary = std::env::current_exe()?.with_file_name("fate-server-activity");
     while let Some(a) = it.next() {
@@ -824,6 +824,7 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
         match a.as_str() {
             "--server-id" => server_id = Some(value()?.parse::<u32>()?),
             "--key" => key = Some(PathBuf::from(value()?)),
+            "--activity-server-id" => activity_server_id = Some(value()?.parse::<u32>()?),
             "--host" => host = Some(value()?),
             "--url" => url = Some(value()?),
             "--db" => db = Some(value()?),
@@ -856,6 +857,7 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
         vec![ThisMachine {
             binary,
             host: host.context("--host is required")?,
+            server_id: activity_server_id.context("--activity-server-id is required")?,
         }],
     );
     let closed = pollster::block_on(o.recover()).map_err(anyhow::Error::msg)?;

@@ -133,6 +133,37 @@ pub struct EconomyFile {
     pub rate_limit_per_s: u32,
     /// The token bucket's size: the longest burst.
     pub rate_limit_burst: u32,
+    /// Match results (FATE-61).
+    #[serde(default)]
+    pub matches: MatchRules,
+}
+
+/// `economy.ron`'s `matches`: what a match report may claim and how mmr
+/// moves (07b §7, §8; FATE-61).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct MatchRules {
+    /// The Elo K factor (the start is `meta.ron`'s `mmr_start`).
+    pub mmr_k: f64,
+    /// The most contribution one player can report.
+    pub max_contribution: u32,
+    /// The longest a match can last, in seconds.
+    pub max_duration_s: u32,
+    /// Activities whose wrecks persist (FATE-62's `persist_wrecks`): a
+    /// wrecked owned vehicle is wrecked for good. Anywhere else a wreck
+    /// only costs condition.
+    pub persist_wrecks: Vec<String>,
+}
+
+impl Default for MatchRules {
+    fn default() -> Self {
+        Self {
+            mmr_k: 24.0,
+            max_contribution: 1000,
+            max_duration_s: 3600,
+            persist_wrecks: vec![],
+        }
+    }
 }
 
 /// One tier in `data/rarity.ron` (shared with fate-game).
