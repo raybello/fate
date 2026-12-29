@@ -226,6 +226,10 @@ fn mount_base_mesh(half: fate_core::Vec3) -> MeshData {
     m
 }
 
+/// The chase look-at height above the body in scenes with their own chase
+/// view (the framing before FATE-143's aim look-ahead), m.
+const SHOWCASE_LOOK_UP_M: f32 = 0.8;
+
 /// Gives every art vehicle (parts with a glb `visual`) a [`VehicleGroup`]
 /// drawn from the textured glb meshes instead of its render shapes.
 fn art_vehicles(r: &mut Renderer, app: &mut App) {
@@ -485,6 +489,221 @@ fn host_cameras() -> &'static HostCameras {
 const TURNTABLE_IDLE_S: f32 = 2.0;
 const TURNTABLE_RAD_S: f32 = 0.3;
 
+/// Client-side aim ray, enemy lock/nameplate linger and world-anchored damage
+/// number tracker (FATE-143). Never mutates simulation state.
+#[derive(Default)]
+struct AimHudTracker {
+    aim_point: fate_core::Vec3,
+    aim_target: Option<fate_game::aim::AimTarget>,
+    last_cam: Option<Camera>,
+    last_aspect: f32,
+    time_s: f32,
+    tracked: std::collections::BTreeMap<Entity, TrackedEnemy>,
+    hits: Vec<FloatingHit>,
+    hit_seq: u32,
+    last_hit_tick: u32,
+}
+
+struct TrackedEnemy {
+    name: String,
+    hp: f32,
+    max_hp: f32,
+    tier: u8,
+    elite: bool,
+    boss: bool,
+    pos: fate_core::Vec3,
+    top_y: f32,
+    linger_s: f32,
+    killed_age: Option<f32>,
+}
+
+struct FloatingHit {
+    pos: fate_core::Vec3,
+    value: u32,
+    crit: bool,
+    age: f32,
+    drift_x: f32,
+}
+
+impl AimHudTracker {
+    fn project(cam: &Camera, aspect: f32, pos: fate_core::Vec3) -> Option<(f32, f32)> {
+        let vp = cam.view_proj(aspect);
+        let c = vp * pos.extend(1.0);
+        if c.w <= 0.01 {
+            return None;
+        }
+        let ndc = c.truncate() / c.w;
+        if ndc.x < -1.15 || ndc.x > 1.15 || ndc.y < -1.15 || ndc.y > 1.15 {
+            return None;
+        }
+        Some((0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y))
+    }
+
+    fn update(
+        &mut self,
+        world: &World,
+        cam: &Camera,
+        aspect: f32,
+        dt: f32,
+        player_vehicle: Option<Entity>,
+    ) {
+        let cfg = fate_game::aim::AimConfig::builtin();
+        self.time_s += dt;
+        self.last_cam = Some(*cam);
+        self.last_aspect = aspect;
+
+        let dir = (cam.target - cam.eye).normalize_or_zero();
+        let mut excluded = Vec::new();
+        if let Some(ve) = player_vehicle {
+            excluded.push(ve);
+        }
+        let mut hit = fate_game::aim::cast_aim_ray(world, cam.eye, dir, cfg.aim_max_m, &excluded);
+
+        // Client-side Sync aim-assist preview so lock/reticle follows the
+        // deterministic sim snap when the alien has Sync chips.
+        if !matches!(hit.target, fate_game::aim::AimTarget::Enemy(_))
+            && let (Some(p), Some(aliens)) = (
+                world.get_resource::<fate_game::physics::Physics>(),
+                world.get_resource::<fate_game::ability_systems::Aliens>(),
+            )
+            && let Some(alien) = aliens.0.get(&0)
+        {
+            let cone = fate_game::ability_systems::sync_aim_cone_rad(&alien.totals);
+            if cone > 0.0 {
+                let mut living = Vec::new();
+                for arch in world.archetypes().iter() {
+                    for ae in arch.entities() {
+                        let e = ae.id();
+                        if let Some(hb) = world.get::<fate_game::weapons::Hitbox>(e)
+                            && world
+                                .get::<fate_game::ai::Drone>(e)
+                                .is_none_or(|d| d.hp > 0.0)
+                        {
+                            living.push((e, hb));
+                        }
+                    }
+                }
+                if let Some((snapped, e)) = fate_game::aim::apply_sync_aim_assist(
+                    p,
+                    cam.eye,
+                    dir,
+                    cfg.aim_max_m,
+                    cone,
+                    living.into_iter(),
+                ) {
+                    hit.point = snapped;
+                    hit.distance = snapped.distance(cam.eye);
+                    hit.target = fate_game::aim::AimTarget::Enemy(e);
+                }
+            }
+        }
+        self.aim_point = hit.point;
+        self.aim_target = Some(hit.target);
+
+        for h in &mut self.hits {
+            h.age += dt;
+        }
+        self.hits.retain(|h| h.age < cfg.hit_fade_s);
+
+        let mut max_tick = self.last_hit_tick;
+        let mut damaged_enemies: Vec<Entity> = Vec::new();
+        if let Some(msgs) =
+            world.get_resource::<bevy_ecs::message::Messages<fate_game::weapons::TargetHit>>()
+        {
+            for ev in msgs.iter_current_update_messages() {
+                if ev.tick <= self.last_hit_tick {
+                    continue;
+                }
+                max_tick = max_tick.max(ev.tick);
+                damaged_enemies.push(ev.target);
+                self.push_hit(ev.pos, ev.damage, false);
+            }
+        }
+        if let Some(msgs) =
+            world.get_resource::<bevy_ecs::message::Messages<fate_game::weapons::HitEvent>>()
+        {
+            for ev in msgs.iter_current_update_messages() {
+                if ev.tick <= self.last_hit_tick {
+                    continue;
+                }
+                max_tick = max_tick.max(ev.tick);
+                self.push_hit(ev.pos, ev.damage, ev.damage >= 35.0);
+            }
+        }
+        self.last_hit_tick = max_tick;
+
+        let views = fate_game::aim::enemy_views(world);
+        let locked_enemy = match hit.target {
+            fate_game::aim::AimTarget::Enemy(e) => Some(e),
+            _ => None,
+        };
+        let mut alive_set = std::collections::HashSet::new();
+        for v in views {
+            if v.hp > 0.0 {
+                alive_set.insert(v.entity);
+            }
+            let is_locked = locked_enemy == Some(v.entity);
+            let was_hit = damaged_enemies.contains(&v.entity);
+            if is_locked || was_hit || self.tracked.contains_key(&v.entity) {
+                let entry = self.tracked.entry(v.entity).or_insert(TrackedEnemy {
+                    name: v.name.clone(),
+                    hp: v.hp,
+                    max_hp: v.max_hp,
+                    tier: v.tier,
+                    elite: v.elite,
+                    boss: v.boss,
+                    pos: v.pos,
+                    top_y: v.top_y,
+                    linger_s: cfg.lock_linger_s,
+                    killed_age: None,
+                });
+                entry.hp = v.hp;
+                entry.max_hp = v.max_hp;
+                entry.pos = v.pos;
+                entry.top_y = v.top_y;
+                if is_locked || was_hit {
+                    entry.linger_s = cfg.lock_linger_s;
+                }
+                if v.hp <= 0.0 && entry.killed_age.is_none() {
+                    entry.killed_age = Some(0.0);
+                }
+            }
+        }
+        self.tracked.retain(|e, tr| {
+            if !alive_set.contains(e) && tr.killed_age.is_none() {
+                tr.hp = 0.0;
+                tr.killed_age = Some(0.0);
+            }
+            if let Some(ka) = tr.killed_age.as_mut() {
+                *ka += dt;
+                *ka < cfg.kill_fade_s
+            } else {
+                if locked_enemy != Some(*e) {
+                    tr.linger_s -= dt;
+                }
+                tr.linger_s > 0.0
+            }
+        });
+    }
+
+    fn push_hit(&mut self, pos: fate_core::Vec3, damage: f32, crit: bool) {
+        let value = damage.round().max(1.0) as u32;
+        const OFFSETS: [f32; 6] = [-0.022, 0.022, -0.012, 0.012, -0.032, 0.032];
+        let drift_x = OFFSETS[(self.hit_seq as usize) % OFFSETS.len()];
+        self.hit_seq = self.hit_seq.wrapping_add(1);
+        self.hits.push(FloatingHit {
+            pos,
+            value,
+            crit,
+            age: 0.0,
+            drift_x,
+        });
+        if self.hits.len() > 32 {
+            self.hits.remove(0);
+        }
+    }
+}
+
 /// A running demo scene.
 pub struct Demo {
     /// The ECS app stepping the scenario.
@@ -495,7 +714,8 @@ pub struct Demo {
     pub orbit: OrbitCamera,
     /// Current camera mode.
     pub mode: CameraMode,
-    chase: ChaseCamera,
+    /// Chase camera controller (exposed for headless aiming captures, FATE-143).
+    pub chase: ChaseCamera,
     /// The scene's chase distance and height while a possessed host's
     /// camera (`data/chase_camera.ron`) replaces them; `None` otherwise.
     chase_scene: Option<(f32, f32)>,
@@ -510,6 +730,9 @@ pub struct Demo {
     /// The camera's forward on the last drawn frame: where the player aims
     /// the weapons (FATE-49).
     aim: fate_core::Vec3,
+    /// Client-side aim ray, enemy lock/nameplates and floating damage numbers
+    /// (FATE-143).
+    aim_hud: AimHudTracker,
     /// The terrain of `terrain.*` scenes.
     pub terrain: Option<terrain_view::TerrainView>,
     /// The game's terrain, in scenarios that run it (`test.dig.drive`).
@@ -759,6 +982,7 @@ impl Demo {
                 persist: persist::ClientPersist::new(id),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
+                aim_hud: Default::default(),
                 terrain: None,
                 game_terrain: None,
                 late_material: None,
@@ -817,6 +1041,7 @@ impl Demo {
                 persist: persist::ClientPersist::new(id),
                 frame_ms: 16.7,
                 aim: fate_core::Vec3::NEG_Z,
+                aim_hud: Default::default(),
                 terrain: None,
                 game_terrain: None,
                 late_material: None,
@@ -991,7 +1216,13 @@ impl Demo {
                 CameraMode::Orbit
             },
             chase: {
+                let aim_cfg = fate_game::aim::AimConfig::builtin();
                 let mut c = ChaseCamera::default();
+                c.distance = aim_cfg.chase_distance_m;
+                c.height = aim_cfg.chase_height_m;
+                c.side = aim_cfg.chase_side_m;
+                c.look_up = aim_cfg.look_up_m;
+                c.look_ahead = aim_cfg.look_ahead_m;
                 if let Some(d) = view.chase_distance {
                     c.distance = d;
                 }
@@ -1001,6 +1232,17 @@ impl Demo {
                 if let Some(s) = view.chase_side {
                     c.side = s;
                 }
+                // A scene that places its own chase view (`SceneView::chase_at`,
+                // the test and showcase scenes) looks at the body, as before
+                // the aim framing: the look-ahead from a tall three-quarter
+                // eye cuts the vehicle off at the frame's bottom (FATE-143).
+                if view.chase_distance.is_some()
+                    || view.chase_height.is_some()
+                    || view.chase_side.is_some()
+                {
+                    c.look_ahead = 0.0;
+                    c.look_up = SHOWCASE_LOOK_UP_M;
+                }
                 c
             },
             focus: chase_scene.then_some(focus).flatten(),
@@ -1009,6 +1251,7 @@ impl Demo {
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
+            aim_hud: Default::default(),
             terrain: None,
             game_terrain,
             late_material,
@@ -1106,6 +1349,7 @@ impl Demo {
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,
+            aim_hud: Default::default(),
             terrain: Some(view),
             game_terrain: None,
             late_material: None,
@@ -1177,8 +1421,29 @@ impl Demo {
 
     /// Play mode: the input for the next ticks.
     pub fn set_live_input(&mut self, mut f: InputFrame) {
-        // The weapons aim where the camera looks (FATE-49).
-        (f.aim_yaw, f.aim_pitch) = fate_game::weapons::aim_angles(self.aim);
+        // Encode the converged aim point relative to the vehicle's deterministic
+        // reference eye (FATE-143); fall back to direction-only while flying as
+        // a spark so possession aiming keeps working unchanged.
+        let flying_spark = self
+            .app
+            .world
+            .get_resource::<fate_game::spark::SparkState>()
+            .and_then(|s| s.flying.as_ref())
+            .is_some();
+        if !flying_spark
+            && self.aim_hud.aim_target.is_some()
+            && let Some(v) = self.vehicle()
+            && let Some(p) = self.app.world.get_resource::<fate_game::physics::Physics>()
+            && fate_sim::PhysicsWorld::body_exists(&p.world, v.assembly.root)
+        {
+            let st = fate_sim::PhysicsWorld::body_state(&p.world, v.assembly.root);
+            let cfg = fate_game::aim::AimConfig::builtin();
+            (f.aim_yaw, f.aim_pitch, f.aim_range) =
+                cfg.encode_aim_input(st.pos, st.rot, self.aim_hud.aim_point);
+        } else {
+            (f.aim_yaw, f.aim_pitch) = fate_game::weapons::aim_angles(self.aim);
+            f.aim_range = 0;
+        }
         if let Some(mut l) = self.app.world.get_resource_mut::<LiveInput>() {
             l.0 = f;
         }
@@ -1366,6 +1631,21 @@ impl Demo {
             .get_resource::<fate_game::vehicle::Vehicles>()
             .and_then(|vs| vs.0.iter().position(|v| Some(v.entity) == e))
             .unwrap_or(0)
+    }
+
+    /// Switches to chase camera mode, attaching to the player's vehicle if no
+    /// chase focus was configured by the scene.
+    pub fn set_chase_focus(&mut self) {
+        self.mode = CameraMode::Chase;
+        if self.focus.is_none() {
+            let mut q = self.app.world.query::<(Entity, &BodyShapes)>();
+            if let Some((e, _)) = q
+                .iter(&self.app.world)
+                .find(|(_, b)| b.kind == BodyKind::Dynamic)
+            {
+                self.focus = Some(e);
+            }
+        }
     }
 
     /// The focus body's velocity along its forward axis (−Z), m/s.
@@ -1570,6 +1850,105 @@ impl Demo {
         }
         self.mission_hud(&mut h);
         self.crane_hud(&mut h);
+        // Active weapon reticle, enemy lock/nameplates and floating damage
+        // numbers (FATE-143).
+        let aim_cfg = fate_game::aim::AimConfig::builtin();
+        let locked = matches!(
+            self.aim_hud.aim_target,
+            Some(fate_game::aim::AimTarget::Enemy(_))
+        );
+        let flying_spark = self
+            .app
+            .world
+            .get_resource::<fate_game::spark::SparkState>()
+            .and_then(|s| s.flying.as_ref())
+            .is_some();
+        let active_mount = arm.as_ref().and_then(|a| a.mounts.get(a.active));
+        let barrel_at = active_mount.and_then(|m| {
+            let cam = self.aim_hud.last_cam.as_ref()?;
+            let dist = self
+                .aim_hud
+                .aim_point
+                .distance(m.muzzle_world)
+                .clamp(5.0, aim_cfg.aim_max_m);
+            AimHudTracker::project(
+                cam,
+                self.aim_hud.last_aspect,
+                m.muzzle_world + m.barrel_dir * dist,
+            )
+        });
+        h.reticle = if flying_spark {
+            fate_ui::reticle::ReticleState {
+                id: "possess".into(),
+                locked,
+                time_s: self.aim_hud.time_s,
+                ..Default::default()
+            }
+        } else if let Some(m) = active_mount {
+            let reload = (m.reload_left > 0.0 && m.profile.reload_s > 0.0)
+                .then(|| (1.0 - m.reload_left / m.profile.reload_s).clamp(0.0, 1.0));
+            let shortfall_frac =
+                (m.shortfall_m > 0.0).then(|| (m.shortfall_m / aim_cfg.aim_max_m).clamp(0.0, 1.0));
+            fate_ui::reticle::ReticleState {
+                id: m.profile.reticle.clone(),
+                spread_rad: m.profile.spread_rad(&shared),
+                heat: (m.heat / shared.heat_capacity.max(1.0)).clamp(0.0, 1.0),
+                reload,
+                overheat_lock: m.lock_left > 0.0,
+                locked,
+                aligned: m.aligned,
+                blocked: m.blocked,
+                barrel_at,
+                shortfall_frac,
+                time_s: self.aim_hud.time_s,
+            }
+        } else {
+            fate_ui::reticle::ReticleState {
+                id: "mg_balanced".into(),
+                locked,
+                time_s: self.aim_hud.time_s,
+                ..Default::default()
+            }
+        };
+        if let Some(cam) = self.aim_hud.last_cam.as_ref() {
+            let aspect = self.aim_hud.last_aspect;
+            for tr in self.aim_hud.tracked.values() {
+                // Bosses stay on the top-centre boss bar instead.
+                if tr.boss {
+                    continue;
+                }
+                let anchor = tr.pos + fate_core::Vec3::Y * tr.top_y;
+                if let Some(at) = AimHudTracker::project(cam, aspect, anchor) {
+                    let (alpha, killed) = match tr.killed_age {
+                        Some(ka) => ((1.0 - ka / aim_cfg.kill_fade_s).clamp(0.0, 1.0), true),
+                        None => (
+                            (tr.linger_s / (aim_cfg.lock_linger_s * 0.4).max(0.2)).clamp(0.0, 1.0),
+                            false,
+                        ),
+                    };
+                    h.nameplates.push(fate_ui::hud::EnemyNameplate {
+                        at,
+                        name: tr.name.clone(),
+                        frac: (tr.hp / tr.max_hp.max(1.0)).clamp(0.0, 1.0),
+                        tier: tr.tier,
+                        elite: tr.elite,
+                        alpha,
+                        killed,
+                    });
+                }
+            }
+            for fh in &self.aim_hud.hits {
+                if let Some(at) = AimHudTracker::project(cam, aspect, fh.pos) {
+                    h.hits.push(fate_ui::hud::HitNumber {
+                        at,
+                        value: fh.value,
+                        crit: fh.crit,
+                        age: fh.age,
+                        drift_x: fh.drift_x,
+                    });
+                }
+            }
+        }
         h
     }
 
@@ -2716,6 +3095,13 @@ impl Demo {
         }
         self.feed_audio(&cam);
         self.aim = (cam.target - cam.eye).normalize_or_zero();
+        {
+            let (w, h) = r.size();
+            let aspect = w as f32 / h.max(1) as f32;
+            let player_v = self.vehicle().map(|v| v.entity);
+            self.aim_hud
+                .update(&self.app.world, &cam, aspect, dt as f32, player_v);
+        }
 
         drop(p);
         let _p = phase("draw_list");
@@ -3131,6 +3517,11 @@ mod weapon_hud_tests {
             cooldown: 0.0,
             fired: 36,
             idle_s: 0.0,
+            aligned: true,
+            blocked: false,
+            shortfall_m: 0.0,
+            barrel_dir: fate_core::Vec3::NEG_Z,
+            muzzle_world: fate_core::Vec3::ZERO,
         }
     }
 

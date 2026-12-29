@@ -47,11 +47,30 @@
         spread_max_deg: 1.0,
         spread_min_deg: 0.2,
     ),
-    // The archetypes (light mount): rounds per minute and damage per round.
+    // The archetypes (light mount): rounds per minute, damage per round,
+    // reticle id (data/reticles.ron) and projectile model (FATE-143).
     archetypes: {
-        "mg.rapid": (name: "Rapid", rpm: 900.0, damage: 12.0),
-        "mg.balanced": (name: "Balanced", rpm: 600.0, damage: 18.0),
-        "mg.heavy": (name: "Heavy", rpm: 360.0, damage: 30.0),
+        "mg.rapid": (
+            name: "Rapid",
+            rpm: 900.0,
+            damage: 12.0,
+            reticle: "mg_rapid",
+            projectile: Ballistic(speed: 900.0, gravity_scale: 1.0),
+        ),
+        "mg.balanced": (
+            name: "Balanced",
+            rpm: 600.0,
+            damage: 18.0,
+            reticle: "mg_balanced",
+            projectile: Ballistic(speed: 900.0, gravity_scale: 1.0),
+        ),
+        "mg.heavy": (
+            name: "Heavy",
+            rpm: 360.0,
+            damage: 30.0,
+            reticle: "mg_heavy",
+            projectile: Ballistic(speed: 900.0, gravity_scale: 1.0),
+        ),
     },
     // Armour: the share of a hit's damage a part made of it stops.
     armour: {

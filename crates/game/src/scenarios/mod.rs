@@ -55,7 +55,9 @@ pub struct SceneView {
     pub chase_distance: Option<f32>,
     /// Chase camera height, m.
     pub chase_height: Option<f32>,
-    /// Chase camera offset to the right, m.
+    /// Chase camera offset to the right, m. Setting any of these three
+    /// gives a showcase view that looks at the body, without the aim
+    /// framing's look-ahead (FATE-143).
     pub chase_side: Option<f32>,
     /// The orbit camera's start, when not the client's default.
     pub orbit: Option<OrbitView>,
