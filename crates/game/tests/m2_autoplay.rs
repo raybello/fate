@@ -117,6 +117,19 @@ fn mission_2_completes_and_the_camp_gets_water() {
             .present(&camp)
             .any(|s| s.id == "smelter")
     );
+    // The dug channel holds water now (FATE-137, render only).
+    let chans = fate_game::channel::water_channels(&run.app.world);
+    assert_eq!(chans.len(), 1);
+    let t = run.app.world.resource::<fate_game::terrain::Terrain>();
+    let wet = t
+        .world
+        .chunks()
+        .filter(|(c, _)| {
+            fate_world::water::channel_grid(&t.world, **c, &chans).is_some_and(|g| g.any())
+        })
+        .count();
+    eprintln!("channel water in {wet} chunks");
+    assert!(wet >= 3, "channel water in {wet} chunks");
     // The save carries it.
     let save = mission::save_file(&run.app.world);
     assert!(save.missions["m2_running_water"].complete);
@@ -125,6 +138,8 @@ fn mission_2_completes_and_the_camp_gets_water() {
     // A save from the pipes stage resumes there in a fresh session.
     let mid = mid_save.expect("a save at the pipes stage");
     let mut back = Run::new();
+    // No water before the camp has it.
+    assert!(fate_game::channel::water_channels(&back.app.world).is_empty());
     assert!(mission::resume(&mut back.app, &mid));
     let r = back.app.world.resource::<MissionRun>();
     assert_eq!(r.beat, 1, "resumed at the pipes stage");

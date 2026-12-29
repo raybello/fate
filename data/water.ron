@@ -14,12 +14,22 @@
 // the pattern drifts downstream at flow_mps. The vertex shader displaces by the first vertex_octaves; the
 // fragment shader takes the normal from all of them.
 //
+// Channels (Mission 2). Once the camp has the Water utility, a dug channel
+// holds water: flat across, at `fill` of the depth dug at the centre line
+// above the centre's bed. A cross-section dug less than `min_dug_m` stays
+// dry; columns up to `bank_m` past the planned half width can hold water.
+//
 // Look. Colour fades from shallow to deep over absorb_m of water; foam
 // shows where the water is shallower than foam_depth_m.
 (
     version: 1,
     min_depth_m: 0.05,
     freeboard_m: 0.15,
+    channel: (
+        fill: 0.6,
+        min_dug_m: 0.3,
+        bank_m: 0.8,
+    ),
     types: [
         (
             kind: River,
@@ -39,6 +49,25 @@
             absorb_m: 1.6,
             foam_depth_m: 0.15,
             roughness: 0.06,
+        ),
+        (
+            kind: Channel,
+            waves: (
+                amplitude_m: 0.015,
+                wavelength_m: 2.5,
+                speed_mps: 0.6,
+                octaves: 5,
+                vertex_octaves: 2,
+                lacunarity: 1.9,
+                persistence: 0.58,
+                angle_step_rad: 1.31,
+                flow_mps: 0.4,
+            ),
+            shallow: (0.16, 0.24, 0.16),
+            deep: (0.05, 0.08, 0.06),
+            absorb_m: 0.8,
+            foam_depth_m: 0.08,
+            roughness: 0.08,
         ),
     ],
 )

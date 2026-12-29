@@ -20,6 +20,8 @@ The techniques come from the public sources the Plane item names: NVIDIA's *GPU 
     - **Depth tint and foam come from the bed, not the depth buffer.** Each water vertex carries the depth to the bed under it, so no depth copy is needed. Today the depth buffer is multisampled and discarded, and WebGL2 cannot sample multisampled depth.
     - **No refraction.** The water is blended over the scene behind it; refraction would need a copy of the scene colour.
     - **The LOD is the terrain's.** Water follows its chunk's LOD (1, 2 or 4 m spacing), and per-pixel normals keep far chunks fine.
+    - **Every dug cross-section of a channel fills, connected or not.** The water does not run from the pumps along the channel: each cross-section dug at least `min_dug_m` holds its share of its own depth. Mission 2's channel is dug in one line from the camp, so in play this matches.
+    - **Channels fill from the running mission.** The channels that hold water are the running mission's, once the camp has the Water utility. After Mission 2 the run stays Mission 2's until the next mission exists.
     - **One level for the whole river, so the ford holds 0.35 m.** The surface stands 0.15 m below the uncut ground everywhere. It is continuous from the 3 m channel over the ford, whose 0.5 m cut then holds 0.35 m of water. A separate ford level stood 0.75 m above the river beside it, and the surface stepped at the join.
 
 ## Where water stands
@@ -53,8 +55,38 @@ flowchart LR
 - **Which layer keeps it.** A chunk column holds several layers, and a sloped bank can carry its water from one layer into the next. Every layer of the column works out the same layer for it: the one holding the lowest bed among its water samples. Only that layer keeps the grid. It always holds a surface, so it is always meshed, and the water is drawn once.
 - **The mesh.** Dry samples next to water take the mean level of their wet neighbours, so the surface reaches just past the waterline and the bank hides its edge. Each vertex carries its depth (negative past the waterline, where the shader fades the edge) and the downhill direction of the uncut ground. The direction comes from the generator's columns on both sides of each sample, so neighbouring chunks agree on their shared edge.
 - **Saved worlds.** A chunk built from a saved snapshot keeps no water, so the generator rebuilds its grid (`ChunkSource::water`).
-- **Digging.** The level is the generator's. Digging a bank or the bed changes the ground but not the level, and the grid covers only the columns the generator gave water. A bank dug lower does not flood, and a bed dug deeper shows deeper water. A dug channel elsewhere stays dry; Mission 2's channels get their own water in a later FATE-137 PR.
+- **Digging.** The level is the generator's. Digging a bank or the bed changes the ground but not the level, and the grid covers only the columns the generator gave water. A bank dug lower does not flood, and a bed dug deeper shows deeper water. A dug channel elsewhere stays dry; Mission 2's channel gets its own water once the camp has the Water utility ([below](#channels-mission-2)).
 - **Caves.** Cave strength fades to nothing under river columns, and `no_cave_opens_under_water` checks 133 water columns over cave districts on three seeds. None has cave air 0.25 to 2 m under its bed, so no water is ever seen from inside a cave or tunnel.
+
+## Channels (Mission 2)
+
+Mission 2, "Running Water", has the excavator dig a channel from the camp towards the town (`channels:` in `data/missions/m2_running_water.ron`). The channel stays a dry ditch until the mission's end grants the camp the Water utility. From then on, every dug cross-section of it holds water.
+
+- **Where it comes from.** `fate_game::channel::water_channels` gives the running mission's channels once the camp has Water. The client's terrain view passes them to its mesh queue (`MeshQueue::set_channels`). When they change, the queue remeshes every loaded chunk they touch.
+- **The grid.** When the queue gathers a chunk the channels touch, `fate_world::water::channel_grid` adds their water to the chunk's grid, where the river's grid is dry. The bed comes from the terrain as edited: the edit log replayed into the chunks, read by bisecting `WorldData::sample` down each column. So the water follows the digging, a remesh after each dig stroke, and a reloaded save.
+- **Render only.** No system reads the channels or their water, so the sim, the replays and the goldens do not change.
+
+With $y_g$ the untouched ground at the channel's centre and $y_c$ the centre's bed as dug, the dug depth is $D = y_g - y_c$. The surface stands at a share $f$ of it, flat across the channel:
+
+$$
+y_\text{water} = y_c + f\,D, \qquad \text{water where } D \ge D_\text{min} \text{ and } y_\text{water} - y_\text{bed} \ge d_\text{min}
+$$
+
+Here $f$ = `channel.fill`, $D_\text{min}$ = `channel.min_dug_m` and $d_\text{min}$ = `min_depth_m`, all in `data/water.ron`. The surface is interpolated along the centre line between its 1 m samples. Columns up to `channel.bank_m` past the planned half width can hold water too, where the bucket cut wider. The flow is downhill along the centre line, so the waves drift towards the lower end.
+
+**Worked example.** The channel is planned 1 m deep and 1.2 m wide. Where the excavator dug the centre 1.1 m below ground at $y_g = 52.0$ m, the bed is at $y_c = 50.9$ m. With $f = 0.6$, the surface stands at $50.9 + 0.6 \times 1.1 = 51.56$ m: 0.66 m of water, 0.44 m below the rim. On the side slope, where the bed is at 51.4 m, the water is 0.16 m deep. Past the edge, where the bed is above 51.51 m, it is under $d_\text{min} = 0.05$ m deep, so those columns are dry. A stretch dug only 0.25 m, under $D_\text{min} = 0.3$ m, stays dry.
+
+```mermaid
+xychart-beta
+    title "Water depth at the centre against the depth dug, f = 0.6"
+    x-axis "dug depth D, m" [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2]
+    y-axis "water depth, m" 0 --> 0.8
+    line [0, 0, 0, 0.18, 0.24, 0.30, 0.36, 0.42, 0.48, 0.54, 0.60, 0.66, 0.72]
+```
+
+*No water until the centre is dug 0.3 m, then 0.6 of the depth.*
+
+The channel's look (`kind: Channel` in `data/water.ron`) is murkier and calmer than the river's: smaller, shorter waves, a slower drift and greener colours.
 
 ## Waves
 
@@ -122,7 +154,12 @@ The water is drawn in the scene pass after the sky and before the particles, alp
 - `cargo test -p fate-world water`:
   - the data file parses;
   - only the layer of the lowest bed keeps the grid;
-  - the mesh is flat, reaches past the waterline and runs edge to edge.
+  - the mesh is flat, reaches past the waterline and runs edge to edge;
+  - a dug channel fills to its share of the dug depth, only along its dug part;
+  - an undug or shallow channel stays dry;
+  - channel water merges where the river is dry.
+- `cargo test -p fate-world mesh_queue`: `channels_remesh_the_chunks_they_cross_with_water`.
+- `cargo test --release -p fate-game --test m2_autoplay`: no channel water before the camp has Water. After Mission 2 is played through, the dug channel holds water.
 - `cargo test -p fate-world worldgen`:
   - `the_ford_and_the_river_hold_water`, on four seeds: the ford holds its 0.35 m; the river is about 2.85 m deep and level across, to within 0.5 m; the surface steps by less than 0.25 m from the ford into the river.
   - `no_cave_opens_under_water`.
