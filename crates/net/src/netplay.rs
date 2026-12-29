@@ -136,6 +136,9 @@ pub struct NetPlay {
     overlay: Overlay,
     pending_own: Option<OwnVehicleState>,
     kicked: Option<String>,
+    join_tick: Option<u32>,
+    world_pieces: Vec<Option<Vec<u8>>>,
+    world_loaded: Option<u32>,
 }
 
 impl NetPlay {
@@ -168,6 +171,9 @@ impl NetPlay {
             overlay: Overlay::default(),
             pending_own: None,
             kicked: None,
+            join_tick: None,
+            world_pieces: Vec::new(),
+            world_loaded: None,
         }
     }
 
@@ -188,6 +194,42 @@ impl NetPlay {
     /// The vehicle this client drives, once joined.
     pub fn own_entity(&self) -> Option<Entity> {
         self.own.and_then(|id| self.ids.get(&id).copied())
+    }
+
+    /// Joined after the match started, so the world must come from the
+    /// server before predicting: is it still on its way?
+    pub fn awaiting_world(&self) -> bool {
+        let late = matches!((self.playing_from, self.join_tick), (Some(f), Some(j)) if f <= j);
+        late && self.world_loaded.is_none()
+    }
+
+    /// The tick the server's world was loaded at, for a late joiner.
+    pub fn world_loaded(&self) -> Option<u32> {
+        self.world_loaded
+    }
+
+    /// One piece of the world, for a player in after the start. With the
+    /// last piece in, the world takes the server's: bodies, parts, terrain
+    /// edits and tick, and prediction runs on from there.
+    fn on_world_piece(&mut self, app: &mut App, part: usize, parts: usize, bytes: &[u8]) {
+        if self.world_pieces.len() != parts {
+            self.world_pieces = vec![None; parts];
+        }
+        if let Some(p) = self.world_pieces.get_mut(part) {
+            *p = Some(bytes.to_vec());
+        }
+        if !self.world_pieces.iter().all(Option::is_some) {
+            return;
+        }
+        let all: Vec<u8> = self.world_pieces.drain(..).flatten().flatten().collect();
+        match fate_game::rewind::load_world(&mut app.world, &all) {
+            Ok(t) => {
+                self.world_loaded = Some(t);
+                self.ring = PredictionRing::new(self.pcfg.ring_ticks);
+                self.synced = false;
+            }
+            Err(e) => self.kicked = Some(format!("bad world state: {e}")),
+        }
     }
 
     /// The first tick the match plays, once the server has said.
@@ -212,8 +254,10 @@ impl NetPlay {
             Event::JoinAccepted {
                 player_id,
                 own_net_id,
+                tick,
                 ..
             } => {
+                self.join_tick = Some(*tick);
                 self.slot = Some(usize::from(*player_id));
                 self.own = Some(*own_net_id);
                 self.overlay.slot = Some(*player_id);
@@ -252,6 +296,9 @@ impl NetPlay {
                 }
             }
             Event::Wreck { .. } => self.overlay.wrecks += 1,
+            Event::WorldState {
+                part, parts, bytes, ..
+            } => self.on_world_piece(app, usize::from(*part), usize::from(*parts), bytes),
             Event::HitConfirm { .. } => self.overlay.hits_confirmed += 1,
             _ => {}
         }
@@ -378,7 +425,8 @@ impl NetPlay {
         let Some(target) = self.clock.target_tick(now_us) else {
             return out;
         };
-        if self.slot.is_none() {
+        // Wait for the match's span, and for the world if in late.
+        if self.slot.is_none() || self.playing_from.is_none() || self.awaiting_world() {
             return out;
         }
         if !self.synced {
