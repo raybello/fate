@@ -154,6 +154,7 @@ impl Session {
             self.app
                 .world
                 .insert_resource(fate_game::possess::Possession {
+                    slot: 0,
                     home: host,
                     host,
                     target: None,

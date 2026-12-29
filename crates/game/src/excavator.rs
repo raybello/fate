@@ -433,7 +433,8 @@ pub fn excavator_control(
     let origin = origin.map(|o| *o).unwrap_or_default();
     let input = inputs
         .as_ref()
-        .and_then(|i| i.0.first().copied())
+        .zip(possession.as_ref())
+        .map(|(i, p)| i.slot(p.slot))
         .unwrap_or_default();
     for (e, mut x) in &mut q {
         let ours = possession

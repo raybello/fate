@@ -3,8 +3,8 @@
 //! crate onto the bed. Since the FATE-37 playtest the forklift is a tool: no
 //! time limit and no cooldown (the pump and turret keep theirs).
 
-use fate_core::{App, CurrentInputs, Tick};
-use fate_game::possess::{PossessKind, Possession, PossessionEvent};
+use fate_core::{App, CurrentInputs, InputFrame, Tick};
+use fate_game::possess::{BUTTON_POSSESS, PossessKind, Possession, PossessionEvent};
 use fate_game::scenarios::{self, PossessProbe};
 use fate_game::vehicle::{DriverInput, Vehicles};
 
@@ -56,6 +56,45 @@ fn possess_a_pickup_drive_50_m_and_the_old_one_stays_parked() {
     assert_eq!(st.home, v.0[1].entity);
     assert!(app.world.get::<DriverInput>(v.0[1].entity).is_some());
     assert!(app.world.get::<DriverInput>(v.0[0].entity).is_none());
+}
+
+/// The scene's script in player slot `slot`, with the slots before it full
+/// throttle and holding Possess: only the possessing player's input counts.
+fn run_in_slot(slot: usize) -> App {
+    let mut s = scenarios::make("test.possess").expect("registered");
+    let mut app = App::new();
+    s.build(&mut app, 1);
+    let home = app.world.resource::<Possession>().home;
+    app.world.resource_mut::<Possession>().slot = slot;
+    app.world.entity_mut(home).insert(DriverInput(slot));
+    let other = InputFrame {
+        throttle: 127,
+        buttons: BUTTON_POSSESS,
+        ..Default::default()
+    };
+    for t in 0..240 {
+        let mut inputs = vec![other; slot];
+        inputs.extend(s.inputs(Tick(t)));
+        app.world.insert_resource(CurrentInputs(inputs));
+        app.step_ticks(1);
+    }
+    app
+}
+
+#[test]
+fn possession_follows_its_own_players_input() {
+    let (first, third) = (run_in_slot(0), run_in_slot(2));
+    assert_eq!(
+        fate_game::physics::state_hash(&first),
+        fate_game::physics::state_hash(&third)
+    );
+    let st = third.world.resource::<Possession>();
+    assert_eq!(st.home, third.world.resource::<Vehicles>().0[1].entity);
+    assert_eq!(
+        third.world.get::<DriverInput>(st.home),
+        Some(&DriverInput(2)),
+        "the new vehicle keeps the player's slot"
+    );
 }
 
 #[test]

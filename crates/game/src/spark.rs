@@ -145,9 +145,12 @@ fn fly(world: &mut World) {
     let tick = world.resource::<Tick>().0;
     let rules = DamageRules::builtin();
     let dt = world.resource::<Physics>().cfg.dt;
+    let slot = world
+        .get_resource::<crate::possess::Possession>()
+        .map_or(0, |p| p.slot);
     let input = world
         .get_resource::<CurrentInputs>()
-        .and_then(|i| i.0.first().copied())
+        .map(|i| i.slot(slot))
         .unwrap_or_default();
     let possess_held = input.buttons & BUTTON_POSSESS != 0;
     if world.resource::<SparkState>().flying.is_none() {

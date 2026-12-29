@@ -16,6 +16,8 @@ get an ADR here, linked from their Plane decision item.
 | [0004](0004-large-world-precision.md) | Large-world precision: f32 with a floating origin (FATE-19) | Accepted |
 | [0005](0005-impact-solver-boost.md) | Impact solver boost (FATE-106) | Accepted |
 | [0010](0010-spacetimedb-hosting.md) | SpacetimeDB licence and hosting (FATE-41) | Accepted |
+| [0012](0012-wire-protocol.md) | Wire protocol for Phase 3 multiplayer (FATE-54) | Proposed |
+| [0013](0013-prediction-world.md) | A prediction world for your own vehicle (FATE-57) | Proposed |
 
 To write one, copy [the template](0000-template.md) to `NNNN-short-title.md`
 and add it to the table. The nav picks it up by itself (`docs/adr/.pages`

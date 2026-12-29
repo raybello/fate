@@ -1,0 +1,32 @@
+# Nightly fuzzing of the fate-net decoders (FATE-54 acceptance: 10 minutes,
+# no panic). Not a required check; a crash fails the run and uploads the
+# crashing input.
+name: Fuzz
+
+on:
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  net-decode:
+    name: fuzz fate-net decoders
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Nightly toolchain and cargo-fuzz
+        run: |
+          rustup toolchain install nightly --profile minimal
+          cargo +nightly install cargo-fuzz --locked
+      - name: Fuzz the decoders for 10 minutes
+        working-directory: crates/net
+        run: cargo +nightly fuzz run decode -- -max_total_time=600
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-artifacts
+          path: crates/net/fuzz/artifacts

@@ -1,0 +1,59 @@
+# Browser transport (FATE-55 acceptance): headless Chrome joins
+# fate-dev-server through the network worker over WebTransport with the dev
+# certificate's hash, then falls back to the WebSocket with WebTransport
+# hidden and with QUIC unanswered (scripts/transport-web.mjs). Runs on
+# changes to the protocol or transport, and by hand. Not a required check.
+name: Web transport
+
+on:
+  pull_request:
+    paths:
+      - "crates/net/**"
+      - "crates/transport/**"
+      - "data/net.ron"
+      - "scripts/transport-web*"
+      - ".github/workflows/web-transport.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-transport-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chrome:
+    name: web transport (headless Chrome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: web-transport
+      - name: wasm32 target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Read wasm-bindgen version from Cargo.lock
+        id: wb
+        run: |
+          v=$(cargo metadata --format-version 1 --locked \
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "wasm-bindgen"))')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Install wasm-bindgen CLI
+        uses: ./.github/actions/install-tool
+        with:
+          tool: wasm-bindgen@${{ steps.wb.outputs.version }}
+      - name: Build the probe and the dev server
+        run: scripts/transport-web-build.sh
+      - name: playwright-core
+        run: npm install --no-save --prefix /tmp/webperf playwright-core
+      - name: Chrome joins over WebTransport, then falls back to the WebSocket
+        env:
+          CHROME: /usr/bin/google-chrome
+        run: node scripts/transport-web.mjs | tee transport-web.jsonl
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: transport-web
+          path: transport-web.jsonl

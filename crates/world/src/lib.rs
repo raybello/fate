@@ -12,6 +12,7 @@
 //! - [`worldgen`]: the procedural world (FATE-28): continents, mountains,
 //!   rivers, biomes, ores, the Dead Town and the settlement road, from
 //!   `data/worldgen.ron`, on the hand-rolled [`noise`].
+//! - [`nav`]: the navmesh, Recast's tiled build over the SDF (FATE-126).
 //! - [`source`]: simple terrain sources for tests.
 //! - [`mesher`]: production surface nets with seams, skirts and blend data,
 //!   and [`mesh_queue`], the meshing jobs on the job pool (FATE-27).
@@ -28,6 +29,7 @@ pub mod materials;
 pub mod mesh;
 pub mod mesh_queue;
 pub mod mesher;
+pub mod nav;
 pub mod noise;
 pub mod persist;
 pub mod prefab;

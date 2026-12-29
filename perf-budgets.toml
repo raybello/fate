@@ -76,6 +76,29 @@ projectiles500_p99_ms = 0.3
 # Node (no SIMD, no threads).
 mesh_lod0_ms = 1.0
 mesh_lod0_wasm_ms = 2.5
+# Building one navmesh tile, a chunk column, on one core (FATE-126), from
+# `cargo bench -p fate-world --bench nav`, natively and as wasm32-wasip1
+# under Node: the median and the slowest of 89 tiles (cratered hills and
+# caves). Checked by `fate-tools budget-check`. On an M-series Mac: 0.48 and
+# 0.72 ms native, 0.58 and 0.97 ms wasm; CI's x86 runners are slower.
+nav_build_ms = 1.5
+nav_build_max_ms = 3.0
+nav_build_wasm_ms = 2.0
+nav_build_max_wasm_ms = 4.0
+# Navmesh path queries, from the same bench: 200 routes of 100 to 200 m over
+# 256 m of hills with 169 steep pits, search and string pulling together: the
+# median and the slowest. On an M-series Mac: 0.020 and 0.22 ms native, 0.034
+# and 0.31 ms wasm.
+nav_path_ms = 0.08
+nav_path_max_ms = 1.0
+nav_path_wasm_ms = 0.15
+nav_path_max_wasm_ms = 1.5
+# The longest `NavTiles::tick` over 600 ticks of nonstop digging at 6 m/s
+# (same bench, median of three runs): what tile rebuilds cost the sim's
+# thread. Native builds run on workers (0.33 ms on an M-series Mac); in
+# single-threaded wasm they run inside the tick (0.77 ms).
+nav_dig_max_ms = 1.5
+nav_dig_max_wasm_ms = 3.0
 # Terrain edits in play (06b §8, FATE-29), from
 # `cargo run --release -p fate-game --example dig_bench`: the most collider
 # work in one tick of test.dig.drive, and how much digging raises the p99
@@ -97,6 +120,24 @@ spawn_region_s = 3.0
 # frame's water draws (222; the client culls to the view, about 35).
 water_mesh_ms = 0.05
 water_resident_chunks = 300
+
+[net]
+# Wire protocol (spec 07b §1, FATE-54), from `cargo run --release -p fate-net
+# --example net_bench`: 30 players, each driving one of 30 synthetic
+# six-wheeled vehicles with parts, all within tier-1 range.
+# - encode30_us: the server's snapshot build for one client, median µs
+#   (07b: 50 µs or less; 13 µs on an M-series Mac). decode30_us: the client's
+#   decode of it.
+# - full30_datagrams: datagrams of a full snapshot (07b: 3 or fewer; 2).
+# - snapshot30_bytes: a steady-state snapshot, header included, mean bytes
+#   (one 1,200-byte datagram, about 36 KB/s at 30 Hz; 1,087).
+# - input_frame_bytes: bytes per InputFrame in a driving input packet of 8
+#   (07b: about 7; 6.9).
+encode30_us = 50
+decode30_us = 50
+full30_datagrams = 3
+snapshot30_bytes = 1200
+input_frame_bytes = 7.5
 
 [ui]
 # The garage screen (FATE-98 acceptance), from `cargo run --release -p

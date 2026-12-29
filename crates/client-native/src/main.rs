@@ -55,6 +55,7 @@ mod hollow_capture;
 mod m2_capture;
 mod map_capture;
 mod mission_capture;
+mod nav_capture;
 mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
@@ -142,8 +143,17 @@ struct Args {
     /// frame-time comparisons.
     #[arg(long)]
     no_water: bool,
+    /// Draw the navmesh over the terrain (FATE-126): polygon edges in cyan,
+    /// walls and drops in orange.
+    #[arg(long)]
+    nav: bool,
+    /// Capture the navmesh overlay (GIF and stills) headless into this
+    /// folder, then exit (FATE-126).
+    #[arg(long, value_name = "DIR")]
+    nav_capture: Option<PathBuf>,
     /// Frames to run before the screenshot (default 240), or before exiting
-    /// with a frame-time summary when no screenshot is asked for.
+    /// with a frame-time summary when no screenshot is asked for. With
+    /// `--water-gpu`, the timed frames each way (default 60).
     #[arg(long)]
     frames: Option<u32>,
     /// Window size in logical pixels, `WIDTHxHEIGHT`.
@@ -243,6 +253,10 @@ struct Args {
     /// Capture FATE-143 aiming stills and GIFs headless into this folder, then exit.
     #[arg(long, value_name = "DIR")]
     aim_capture: Option<PathBuf>,
+    /// Capture FATE-158's per-camera-mode aiming stills and lock GIFs
+    /// headless into this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    camera_aim_capture: Option<PathBuf>,
     /// Capture the Hollow drones' orbit GIF and stills headless into this
     /// folder, then exit (FATE-50 part 2).
     #[arg(long, value_name = "DIR")]
@@ -1113,6 +1127,9 @@ fn main() -> Result<()> {
     if args.no_water {
         crate::demo::terrain_view::DRAW_WATER.store(false, std::sync::atomic::Ordering::Relaxed);
     }
+    if args.nav {
+        crate::demo::terrain_view::SHOW_NAV.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if args.playtest {
         let p = playtest::Playtest::builtin();
         args.scene = p.scene();
@@ -1144,7 +1161,7 @@ fn main() -> Result<()> {
             .split_once('x')
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .context("--size must be WIDTHxHEIGHT")?;
-        return water_capture::gpu(p, size);
+        return water_capture::gpu(p, size, args.frames.unwrap_or(60));
     }
     if let Some(dir) = &args.water_capture {
         return water_capture::run(dir);
@@ -1160,6 +1177,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.excavator_capture {
         return excavator_capture::run(dir);
+    }
+    if let Some(dir) = &args.nav_capture {
+        return nav_capture::run(dir);
     }
     if let Some(dir) = &args.terrain_capture {
         return terrain_capture::run(dir);
@@ -1181,6 +1201,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.aim_capture {
         return aim_capture::run(dir);
+    }
+    if let Some(dir) = &args.camera_aim_capture {
+        return aim_capture::run_modes(dir);
     }
     if let Some(dir) = &args.hollow_capture {
         return hollow_capture::run(dir);

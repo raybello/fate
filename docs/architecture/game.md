@@ -226,13 +226,28 @@ The component that keeps a live vehicle's last definition is
 `garage::Assembled` (it was `Loadout` before FATE-98). See
 [Garage and vehicle selection](../design/garage.md).
 
+## Where the vehicle code is
+
+`fate_game::vehicle` keeps its public names. Its code is split by job
+(FATE-157):
+
+| File | Holds |
+| --- | --- |
+| `vehicle.rs` | components, resources, controller input and `install` |
+| `vehicle/assemble.rs` | spawning a vehicle from its definition, and despawning it |
+| `vehicle/drive.rs` | controls, drivetrain, brakes, suspension and tyre forces |
+| `vehicle/impacts.rs` | the impact solver boost, breakage and parts coming off |
+
 ## Possession (FATE-36)
 
 `fate_game::possess` gives the alien its core ability. `possess::install(app,
 home)` starts it with the player in vehicle `home`. `make_possessable_vehicle`,
 `spawn_forklift` and `spawn_machine_stub` (the pump and the turret) add
 targets. A possessable with `effects: false` (the crane) is entered without
-the possession effects. Three systems run in the fixed step:
+the possession effects. `Possession::slot` is the player whose input counts
+(FATE-157): it comes from the home vehicle's `DriverInput`, and each vehicle
+the alien takes gets the same slot. There is still one possessing player per
+world. Three systems run in the fixed step:
 
 - `possess`, before the driver input is read: targeting, hold-to-jump, the
   machine timer and the hand-over of `DriverInput`;

@@ -1,0 +1,28 @@
+// Client prediction and reconciliation of your own vehicle (FATE-57, spec
+// 07b §4). Read by fate-net (`PredictionConfig::builtin`). Not part of the
+// wire format, so changing it kicks no one. Values marked (tunable) are 07b
+// proposals.
+(
+    // Ticks of (tick, InputFrame, full state) the client keeps.
+    ring_ticks: 128,
+    // Reconcile when the chassis at the snapshot's tick is off by more than
+    // this (tunable).
+    position_m: 0.05,
+    rotation_deg: 2.0,
+    // A wheel's spin, steer or suspension off by more than these (tunable).
+    wheel_spin_rad: 0.5,
+    wheel_steer_rad: 0.05,
+    suspension_m: 0.02,
+    // Visual smoothing: the error offset decays exponentially with this time
+    // constant (about 100 ms to vanish); errors over snap_m teleport.
+    smoothing_tau_s: 0.033,
+    snap_m: 2.0,
+    // Time sync: the client runs ahead of the server by RTT/2, plus this many
+    // ticks, plus this many jitter deviations, and slews its tick rate by up
+    // to ±max_slew to get there.
+    lead_ticks: 1.0,
+    lead_jitter_sigmas: 2.0,
+    max_slew: 0.02,
+    // Farther off than this many ticks, the clock jumps instead of slewing.
+    jump_ticks: 30.0,
+)
