@@ -98,6 +98,24 @@ spawn_region_s = 3.0
 water_mesh_ms = 0.05
 water_resident_chunks = 300
 
+[net]
+# Wire protocol (spec 07b §1, FATE-54), from `cargo run --release -p fate-net
+# --example net_bench`: 30 players, each driving one of 30 synthetic
+# six-wheeled vehicles with parts, all within tier-1 range.
+# - encode30_us: the server's snapshot build for one client, median µs
+#   (07b: 50 µs or less; 13 µs on an M-series Mac). decode30_us: the client's
+#   decode of it.
+# - full30_datagrams: datagrams of a full snapshot (07b: 3 or fewer; 2).
+# - snapshot30_bytes: a steady-state snapshot, header included, mean bytes
+#   (one 1,200-byte datagram, about 36 KB/s at 30 Hz; 1,087).
+# - input_frame_bytes: bytes per InputFrame in a driving input packet of 8
+#   (07b: about 7; 6.9).
+encode30_us = 50
+decode30_us = 50
+full30_datagrams = 3
+snapshot30_bytes = 1200
+input_frame_bytes = 7.5
+
 [ui]
 # The garage screen (FATE-98 acceptance), from `cargo run --release -p
 # fate-client-web --example garage_open_bench`: opening it with 20 vehicles
