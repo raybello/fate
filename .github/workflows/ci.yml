@@ -99,14 +99,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SAME_REPO: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-          # Priority order: lint (on the critical path of nothing, but 5 to
-          # 10 hosted minutes), three test shards, the optional threads
-          # build (11 minutes), physics-bench, then the last shard (it also
-          # runs the release vehicle acceptance, the longest shard, so it
-          # prefers GitHub's 4-core runners when the pools are full), and
-          # wasm (not listed in the variables today: its size feeds the perf
-          # budget, so it stays on GitHub).
-          JOBS: lint,shard-1,shard-2,shard-3,wasm-threads,physics-bench,shard-4,wasm
+          # Priority order (FATE-159, measured on PR 210): lint (5 hosted
+          # minutes); then the jobs nothing waits for, the optional threads
+          # build (12 minutes) and physics-bench; then the shards, last
+          # because a shard on a busy Mac mini took 17 minutes against 5 on
+          # macpro-1 and 8 to 12 on GitHub, and the pools are full by then
+          # in most runs; then wasm (listed in no variable today: its size
+          # feeds the perf budget, so it stays on GitHub).
+          JOBS: lint,wasm-threads,physics-bench,shard-1,shard-2,shard-3,shard-4,wasm
           USE_RBPC: ${{ vars.USE_RBPC }}
           RBPC_JOBS: ${{ vars.RBPC_JOBS }}
           RBPC_SLOTS: ${{ vars.RBPC_SLOTS }}

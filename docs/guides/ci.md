@@ -136,10 +136,12 @@ routable job takes its runner from the dispatcher's output:
    repository (CI, Docs, macOS, Soak, the playtests), and counts those whose labels name a pool
    (`rbpc` or `fate-mac`). A pool's free slots are its runner count minus that load. A runner
    that is offline keeps its jobs queued, so it counts as busy and the next runs go to GitHub.
-2. **Hand-out.** It walks the jobs in a fixed priority order, `lint, shard-1, shard-2, shard-3,
-   wasm-threads, physics-bench, shard-4, wasm`, and gives each to the first pool (RBPC, then
+2. **Hand-out.** It walks the jobs in a fixed priority order, `lint, wasm-threads, physics-bench,
+   shard-1, shard-2, shard-3, shard-4, wasm`, and gives each to the first pool (RBPC, then
    the Macs) whose list has the job's key and that still has a free slot; otherwise the job goes
-   to its GitHub runner.
+   to its GitHub runner. The jobs nothing waits for come before the shards because the pools
+   are not equal: on PR 210 a shard on a busy Mac mini (which also runs two workers) took 17
+   minutes, on `macpro-1` 5, and on GitHub 8 to 12.
 3. **Output.** A JSON object, job to `runs-on`, which the jobs read with
    `fromJSON(needs.changes.outputs.runners)[…]`, and a table in the run summary ("Runners
    (FATE-159 dispatcher)") saying where each job went and why.
