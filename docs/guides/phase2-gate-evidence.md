@@ -1,22 +1,20 @@
 # Phase 2 gate evidence
 
-!!! warning "Draft: the gate has not been run"
-    This page maps each FATE-53 criterion to the test, CI job or page that proves it, so Tiny can sign off and the owner can playtest. A criterion is **met** only with a link. **Open** means the evidence shows a gap. **Not yet provable** means no test exists yet; the smallest test that would prove it is proposed under [Proposed tests](#proposed-tests), not built here.
+!!! info "The evidence is complete: Tiny signs off"
+    Every criterion below is met with a link, from main at 7539326 (#202) for budgets, CI and the 60 fps table. What remains is Tiny's sign-off and the owner's playtest. This page maps each FATE-53 criterion to the test, CI job or page that proves it, so Tiny can sign off and the owner can playtest. A criterion is **met** only with a link. **Open** means the evidence shows a gap. **Not yet provable** means no test exists yet; the smallest test that would prove it is proposed under [Proposed tests](#proposed-tests), not built here.
 
 FATE-53, spec page 07a in Plane: *progress persists and the economy is safe*. Phase 3 does not start until this passes. Phase 2's children are FATE-41 to FATE-52, FATE-97 (power cell) and FATE-98 (garage). Tiny signs off; the owner is informed, approves only if a core mechanic changed, and playtests ([Playtest](playtest.md)).
 
-Links point at **main at 899754f** (28 December 2026, #146), except the newer rows, which point at main at 49b7d69 (29 December 2026, #179) or the PR named. CI is that commit's [CI run](https://github.com/raybello/fate/actions/runs/52404834487), [macOS run](https://github.com/raybello/fate/actions/runs/52404834497) and [docs run](https://github.com/raybello/fate/actions/runs/52404834557).
+Links point at **main at 899754f** (28 December 2026, #146), except the newer rows, which point at main at 49b7d69 (29 December 2026, #179) or the PR named. CI is that commit's [CI run](https://github.com/raybello/fate/actions/runs/52404834487), [macOS run](https://github.com/raybello/fate/actions/runs/52404834497) and [docs run](https://github.com/raybello/fate/actions/runs/52404834557). Row 10 points at **main at 7539326** (29 December 2026, #202, the last Phase 2 PR): its [CI run](https://github.com/raybello/fate/actions/runs/52519348816), [macOS run](https://github.com/raybello/fate/actions/runs/52519348511) and [docs run](https://github.com/raybello/fate/actions/runs/52519348418), all green.
 
 !!! summary "Where it stands"
-    - **Met, 10 of 11:** loot, the crafting chain, wrecks, persistence (client quit and restart, #165; SpacetimeDB backend restart, #184), combat, economy safety (the hour soak and revert over claims), Conduit (the account's chips now load and every stat acts), power and garage, Mission 2, docs.
-    - **Pending, 1:** budgets and CI, after the last Phase 2 PRs merge (#185, #193, #201, #202 and #203, the `changes` job's fix for pushes to main). Then, in order: a fully green main run, the final 60 fps table on a quiet machine, the final evidence and the pre-release.
-    - **60 fps:** pending, after the last Phase 2 PRs merge ([Performance](../perf/index.md#phase-2-gate-results)).
+    - **Met, 11 of 11:** loot, the crafting chain, wrecks, persistence (client quit and restart, #165; SpacetimeDB backend restart, #184), combat, economy safety (the hour soak and revert over claims), Conduit (the account's chips now load and every stat acts), power and garage, Mission 2, budgets and CI (main at 7539326 fully green, every perf budget passing), docs.
+    - **60 fps:** met. Every reference scene is at or under 16.7 ms p99 natively and on the web, the worst being the web's `camp` at 13.75 ms ([Phase 2 gate results](../perf/index.md#phase-2-gate-results)). The web's Mission 2 still has 2 frames over 33 ms in about 19,700, reported to Tiny.
     - **Needs the owner:** the playtest of both missions.
 
 ```mermaid
-pie showData title FATE-53 criteria (49b7d69)
-    "Met" : 10
-    "Pending" : 1
+pie showData title FATE-53 criteria (7539326)
+    "Met" : 11
 ```
 
 ## Criteria
@@ -32,38 +30,40 @@ pie showData title FATE-53 criteria (49b7d69)
 | 7 | **Conduit lineage:** playable, with core chip stats applied | [`storm_host_kills_four_grouped_skitters_and_spends_its_energy`](https://github.com/raybello/fate/blob/899754f/crates/game/tests/abilities.rs#L33), [`cooldowns_follow_07a`](https://github.com/raybello/fate/blob/899754f/crates/game/src/abilities.rs#L526), [`resonance_speeds_the_super_meter`](https://github.com/raybello/fate/blob/899754f/crates/game/src/abilities.rs#L706), [`chips_and_lineage_follow_the_account`](https://github.com/raybello/fate/blob/899754f/crates/meta/src/conformance.rs#L2768); golden `test_abilities_storm_host` in [golden](https://github.com/raybello/fate/actions/runs/52404834487/job/162115970842). The client binds Pulse, Surge and Super (Q, R, X). The account's lineage and chips reach the alien in play: [`the_accounts_lineage_and_chips_reach_the_alien_in_play`](https://github.com/raybello/fate/blob/44d7fcc/crates/game/tests/alien_chips.rs#L139), [`a_new_account_plays_conduit_with_no_chips`](https://github.com/raybello/fate/blob/44d7fcc/crates/game/tests/alien_chips.rs#L172) (#174). Every chip stat acts in the sim at 07a's numbers: [`integrity_takes_a_quarter_percent_per_point_off_the_damage`](https://github.com/raybello/fate/blob/98a8e99/crates/game/tests/chip_stats.rs#L85), [`sync_raises_the_steering_rate_by_0_15_percent_per_point`](https://github.com/raybello/fate/blob/98a8e99/crates/game/tests/chip_stats.rs#L115), [`overclock_speeds_heat_dissipation_by_0_3_percent_per_point`](https://github.com/raybello/fate/blob/98a8e99/crates/game/tests/chip_stats.rs#L162), [`overclock_speeds_the_reload_by_0_3_percent_per_point`](https://github.com/raybello/fate/blob/98a8e99/crates/game/tests/chip_stats.rs#L183) (#176). Sync's aim-assist cone takes effect with FATE-143. [Lineages](../design/lineages.md), [Core chips](../design/core-chips.md) | **met** (feel: the playtest) |
 | 8 | **Power and garage:** limp mode never strands a vehicle; garage selection is enforced | [`an_empty_pickup_climbs_the_steepest_road`](https://github.com/raybello/fate/blob/899754f/crates/game/tests/power.rs#L342), [`an_empty_cell_keeps_18_km_h_for_five_minutes`](https://github.com/raybello/fate/blob/899754f/crates/game/tests/power.rs#L91), [`a_grid_point_charges_at_50_kw`](https://github.com/raybello/fate/blob/899754f/crates/game/tests/power.rs#L151); selection: [`selection_takes_exactly_one_ready_vehicle_and_locks_it`](https://github.com/raybello/fate/blob/899754f/crates/game/tests/garage_roster.rs#L438), [`a_bypassed_ui_meets_every_fitting_rule`](https://github.com/raybello/fate/blob/899754f/crates/game/tests/garage_roster.rs#L171), [`assemble_select_release`](https://github.com/raybello/fate/blob/899754f/crates/meta/src/conformance.rs#L2186). [Power](../design/power.md), [Garage](../design/garage.md) | **met** |
 | 9 | **Mission 2 completes and unlocks Uncommon crafting** | [`mission_2_completes_and_the_camp_gets_water`](https://github.com/raybello/fate/blob/899754f/crates/game/tests/m2_autoplay.rs#L88), [`the_reward_builds_the_water_works_once`](https://github.com/raybello/fate/blob/899754f/crates/game/tests/water_works.rs#L151); golden `test_m2_autoplay` in [golden](https://github.com/raybello/fate/actions/runs/52404834487/job/162115970842); Mission 1 golden `test_m1_autoplay` too. Both missions are in the playtest build, Mission 1 continuing into Mission 2 (#158). [Mission 2](../design/missions/m2-running-water.md) | **met** |
-| 10 | **Budgets:** the Phase 0 perf budgets still pass, and CI is green | [perf](https://github.com/raybello/fate/actions/runs/52404834487/job/162123821795) on 899754f **fails one budget**: 10 crates in the bed over an empty bed, p50 step (`test.cargo.offroad`), 14.89 % against 10 % (6.68 % on the run before #146). The world worker measured it as runner noise. The cargo and drone ratios are now medians of three (#156), and PR runs since then pass this budget, for example #158's perf job. This row is met once a main run is fully green, with that run linked here. Every other budget passes, including the 60 fps ones (table below). wasm: 6.559 MB gzip against the 6.8 MB budget (96.4 %) in [wasm](https://github.com/raybello/fate/actions/runs/52404834487/job/162115970934). Charts: [Performance](../perf/index.md), [round 2](../perf/round-2.md). **Since #199, every main run fails at the `changes` job on the push event** (for example [49b7d69's run](https://github.com/raybello/fate/actions/runs/52477155648)), so the jobs after it are skipped or fail with it; #203 fixes `changes` for pushes to main. The final 60 fps table, every scene native and web, comes after that green run, on a quiet machine: [Phase 2 gate results](../perf/index.md#phase-2-gate-results) | **pending:** after the last Phase 2 PRs merge |
+| 10 | **Budgets:** the Phase 0 perf budgets still pass, and CI is green | Main at 7539326 (#202, the last Phase 2 PR) has a **fully green [CI run](https://github.com/raybello/fate/actions/runs/52519348816)**: lint, test (ubuntu-latest and its three shards), wasm, wasm-threads, native (ubuntu and windows), golden, perf, physics-bench, spacetime and visual; its [macOS](https://github.com/raybello/fate/actions/runs/52519348511) and [docs](https://github.com/raybello/fate/actions/runs/52519348418) runs are green too. **Every perf budget passes** in that run's [perf step](https://github.com/raybello/fate/actions/runs/52519348816/job/162485003192) (`linux-release`, step *perf: benchmarks against perf-budgets.toml*; table below), including `test.cargo.offroad` at 6.62 % against 10 % (148.9 % on 899754f) and `bench.fleet30` at 8.80 ms against 16.7 ms. wasm: 6.770 MB gzip against the 6.8 MB budget (99.6 %). **60 fps:** the final table from 7539326, every scene natively and on the web, median of three alternated runs with the self-hosted runner paused: every scene at or under 16.7 ms p99, worst 13.75 ms (the web's `camp`); the web's Mission 2 keeps 2 frames over 33 ms. [Phase 2 gate results](../perf/index.md#phase-2-gate-results) | **met** |
 | 11 | **Docs:** `docs/specs/phase-2.md` matches page 07a, and every item's docs pages are merged | [`docs/specs/phase-2.md`](../specs/phase-2.md) mirrors 07a §1–§13 (#171), with a Differences box per section for what the build does differently. The strict docs build passes, and every Phase 2 item has pages (below) | **met** |
 | — | **The owner's playtest** | [Playtest](playtest.md): Mission 1 and Mission 2 in the browser and on desktop | **needs-owner** |
 
-## Performance budgets (CI perf job, main 899754f)
+## Performance budgets (CI perf job, main 7539326)
 
-Step times are scaled to the reference runner (raw in brackets). A budget fails above budget + 15 %.
+From the [perf step](https://github.com/raybello/fate/actions/runs/52519348816/job/162485003192) of [run 52519348816](https://github.com/raybello/fate/actions/runs/52519348816). Step times are scaled to the reference runner (the calibration kernel took 55.1 ms against 56.8 ms, so × 1.031; raw in brackets). A budget fails above budget + 15 %; *vs main* compares with a8baf31.
 
-| Metric | Value | Budget | % of budget | Status |
-| --- | --- | --- | --- | --- |
-| bench.vehicles30 p99 step (600 ticks, median of 5 runs) | 5.786 ms (raw 4.136) | 8 ms | 72.3% | pass |
-| client-web wasm (gzip) | 6.559 MB | 6.8 MB | 96.4% | pass |
-| runner peak RSS | 31.289 MB | 1024 MB | 3.1% | pass |
-| mkdocs build --strict | 3.246 s | 60 s | 5.4% | pass |
-| LOD 0 chunk meshing, native (median) | 0.448 ms | 1 ms | 44.8% | pass |
-| LOD 0 chunk meshing, wasm32 (median) | 1.011 ms | 2.5 ms | 40.4% | pass |
-| terrain collider work per tick, max (test.dig.drive) | 0.311 ms | 1.5 ms | 20.8% | pass |
-| p99 step-time spike while digging, over baseline | 0.413 ms | 4 ms | 10.3% | pass |
-| collider job wait at real time, max (test.dig.drive) | 0.020 ms | 1 ms | 2.0% | pass |
-| world generation per LOD 0 chunk (median) | 0.762 ms | 2 ms | 38.1% | pass |
-| 10 crates in the bed over an empty bed, p50 step (test.cargo.offroad) | 14.890 % | 10 % | 148.9% | **over budget** |
-| 24 Hollow drones chasing a pickup, step-time cost (bench.hollow24) | 0.114 ms | 0.5 ms | 22.9% | pass |
-| ability systems for 30 players, p99 per tick (bench.abilities30, median of 5) | 0.058 ms (raw 0.042) | 0.1 ms | 58.5% | pass |
-| nav grid: one tile (terrain chunk) built, median | 0.017 ms | 2 ms | 0.8% | pass |
-| bench.fleet30 p99 step (30 mixed part-level vehicles, 1,800 ticks, median of 5 runs) | 8.934 ms (raw 6.386) | 16.7 ms | 53.5% | pass |
-| garage screen open, 20 vehicles and 500 items, store mode (median of 3) | 25.476 ms | 200 ms | 12.7% | pass |
-| a frame with the garage screen open, 20 vehicles and 500 items | 0.078 ms | 16.7 ms | 0.5% | pass |
-| projectile step, 500 rounds in flight, p99 (median of 5 runs) | 0.172 ms (raw 0.123) | 0.3 ms | 57.2% | pass |
-| spawn region (512 m) generation on the pool | 0.678 s | 3 s | 22.6% | pass |
+| Metric | Value | Budget | % of budget | vs main | Status |
+| --- | --- | --- | --- | --- | --- |
+| bench.vehicles30 p99 step (600 ticks, median of 5 runs) | 5.659 ms (raw 5.490) | 8 ms | 70.7% | -2.2% | pass |
+| client-web wasm (gzip) | 6.770 MB | 6.8 MB | 99.6% | +0.2% | pass |
+| runner peak RSS | 30.926 MB | 1024 MB | 3.0% | +0.6% | pass |
+| mkdocs build --strict | 4.906 s | 60 s | 8.2% | -19.8% | pass |
+| LOD 0 chunk meshing, native (median) | 0.130 ms | 1 ms | 13.0% | -7.0% | pass |
+| LOD 0 chunk meshing, wasm32 (median) | 0.195 ms | 2.5 ms | 7.8% | -11.8% | pass |
+| terrain collider work per tick, max (test.dig.drive) | 0.450 ms | 1.5 ms | 30.0% | +0.1% | pass |
+| p99 step-time spike while digging, over baseline | 0.545 ms | 4 ms | 13.6% | +16.0% | pass |
+| collider job wait at real time, max (test.dig.drive) | 0.005 ms | 1 ms | 0.5% | +45.9% | pass |
+| world generation per LOD 0 chunk (median) | 1.037 ms | 2 ms | 51.8% | -14.1% | pass |
+| 10 crates in the bed over an empty bed, p50 step (test.cargo.offroad, median of 3) | 6.620 % | 10 % | 66.2% | +6.8% | pass |
+| 24 Hollow drones chasing a pickup, step-time cost (bench.hollow24, median of 3) | 0.151 ms | 0.5 ms | 30.2% | -3.3% | pass |
+| ability systems for 30 players, p99 per tick (bench.abilities30, median of 5) | 0.054 ms (raw 0.052) | 0.1 ms | 53.6% | +18.1% | pass |
+| nav grid: one tile (terrain chunk) built, median | 0.023 ms | 2 ms | 1.1% | -3.8% | pass |
+| bench.fleet30 p99 step (30 mixed part-level vehicles, 1,800 ticks, median of 5 runs) | 8.800 ms (raw 8.537) | 16.7 ms | 52.7% | -8.3% | pass |
+| water mesh of one chunk, median (water_bench) | 0.007 ms | 0.05 ms | 13.2% | -9.6% | pass |
+| chunks holding water around the ford (upper bound on water draws) | 222.000 chunks | 300 chunks | 74.0% | +0.0% | pass |
+| garage screen open, 20 vehicles and 500 items, store mode (median of 3) | 36.222 ms | 200 ms | 18.1% | -2.6% | pass |
+| a frame with the garage screen open, 20 vehicles and 500 items | 0.107 ms | 16.7 ms | 0.6% | -17.7% | pass |
+| projectile step, 500 rounds in flight, p99 (median of 5 runs) | 0.159 ms (raw 0.154) | 0.3 ms | 53.0% | -11.4% | pass |
+| spawn region (512 m) generation on the pool | 0.911 s | 3 s | 30.4% | -11.4% | pass |
 
 ```vegalite
-{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","title":"Share of each budget used (main 899754f)","width":420,"height":{"step":16},"data":{"values":[{"m":"bench.vehicles30 p99 step (600 ticks, median of 5 runs)","pct":72.3},{"m":"client-web wasm (gzip)","pct":96.4},{"m":"runner peak RSS","pct":3.1},{"m":"mkdocs build --strict","pct":5.4},{"m":"LOD 0 chunk meshing, native (median)","pct":44.8},{"m":"LOD 0 chunk meshing, wasm32 (median)","pct":40.4},{"m":"terrain collider work per tick, max (test.dig.drive)","pct":20.8},{"m":"p99 step-time spike while digging, over baseline","pct":10.3},{"m":"collider job wait at real time, max (test.dig.drive)","pct":2.0},{"m":"world generation per LOD 0 chunk (median)","pct":38.1},{"m":"10 crates in the bed over an empty bed, p50 step (test.cargo","pct":148.9},{"m":"24 Hollow drones chasing a pickup, step-time cost (bench.hol","pct":22.9},{"m":"ability systems for 30 players, p99 per tick (bench.abilitie","pct":58.5},{"m":"nav grid: one tile (terrain chunk) built, median","pct":0.8},{"m":"bench.fleet30 p99 step (30 mixed part-level vehicles, 1,800 ","pct":53.5},{"m":"garage screen open, 20 vehicles and 500 items, store mode (m","pct":12.7},{"m":"a frame with the garage screen open, 20 vehicles and 500 ite","pct":0.5},{"m":"projectile step, 500 rounds in flight, p99 (median of 5 runs","pct":57.2},{"m":"spawn region (512 m) generation on the pool","pct":22.6}]},"layer":[{"mark":"bar","encoding":{"y":{"field":"m","type":"nominal","sort":"-x","title":null},"x":{"field":"pct","type":"quantitative","title":"% of budget"},"color":{"condition":{"test":"datum.pct > 100","value":"#d62728"},"value":"#4c78a8"}}},{"mark":{"type":"rule","color":"#888","strokeDash":[4,3]},"encoding":{"x":{"datum":100}}}]}
+{"$schema":"https://vega.github.io/schema/vega-lite/v5.json","title":"Share of each budget used (main 7539326)","width":420,"height":{"step":16},"data":{"values":[{"m":"bench.vehicles30 p99 step (600 ticks, median of 5 runs)","pct":70.7},{"m":"client-web wasm (gzip)","pct":99.6},{"m":"runner peak RSS","pct":3.0},{"m":"mkdocs build --strict","pct":8.2},{"m":"LOD 0 chunk meshing, native (median)","pct":13.0},{"m":"LOD 0 chunk meshing, wasm32 (median)","pct":7.8},{"m":"terrain collider work per tick, max (test.dig.drive)","pct":30.0},{"m":"p99 step-time spike while digging, over baseline","pct":13.6},{"m":"collider job wait at real time, max (test.dig.drive)","pct":0.5},{"m":"world generation per LOD 0 chunk (median)","pct":51.8},{"m":"10 crates in the bed over an empty bed, p50 step (test.cargo","pct":66.2},{"m":"24 Hollow drones chasing a pickup, step-time cost (bench.hol","pct":30.2},{"m":"ability systems for 30 players, p99 per tick (bench.abilitie","pct":53.6},{"m":"nav grid: one tile (terrain chunk) built, median","pct":1.1},{"m":"bench.fleet30 p99 step (30 mixed part-level vehicles, 1,800 ","pct":52.7},{"m":"water mesh of one chunk, median (water_bench)","pct":13.2},{"m":"chunks holding water around the ford (upper bound on water d","pct":74.0},{"m":"garage screen open, 20 vehicles and 500 items, store mode (m","pct":18.1},{"m":"a frame with the garage screen open, 20 vehicles and 500 ite","pct":0.6},{"m":"projectile step, 500 rounds in flight, p99 (median of 5 runs","pct":53.0},{"m":"spawn region (512 m) generation on the pool","pct":30.4}]},"layer":[{"mark":"bar","encoding":{"y":{"field":"m","type":"nominal","sort":"-x","title":null},"x":{"field":"pct","type":"quantitative","title":"% of budget"},"color":{"condition":{"test":"datum.pct > 100","value":"#d62728"},"value":"#4c78a8"}}},{"mark":{"type":"rule","color":"#888","strokeDash":[4,3]},"encoding":{"x":{"datum":100}}}]}
 ```
 
 ## Docs for each Phase 2 item
@@ -93,7 +93,7 @@ The smallest tests that would close the gaps above. None is built in this PR; Ti
 | B | Backend restart (row 4) | **Done** in #184 (`the_backend_restarts_with_the_session_intact`, `tools/dev/spacetime.sh restart-test` in the `spacetime` job); the client side in #165. |
 | C | 1-hour bot soak (row 5) | **Done** in #167 (`soak_full`, with revert over claims in `revert_claims.rs`). |
 | D | Spec page (row 11) | **Done** in #171 (`docs/specs/phase-2.md`). |
-| E | Perf budget (row 10) | Not a test: bring `test.cargo.offroad` back under its budget on main, or re-baseline the budget with the owner's approval in a PR. |
+| E | Perf budget (row 10) | **Done:** `test.cargo.offroad` passes on main at 7539326 (6.62 % against 10 %), its ratio a median of three since #156. |
 
 ## Open issues found along the way
 
