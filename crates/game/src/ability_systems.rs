@@ -95,7 +95,7 @@ pub fn chips_of(aliens: Option<&Aliens>, player: usize) -> Option<ChipTotals> {
 }
 
 /// Sync's aim-assist cone half-angle, rad (07a §12: stat × 0.02°). The one
-/// hook aiming calls; nothing aims with assist yet (FATE-143).
+/// hook aiming calls (FATE-143 `fire_weapons`).
 pub fn sync_aim_cone_rad(t: &ChipTotals) -> f32 {
     abilities::chips().aim_cone_deg(t).to_radians()
 }

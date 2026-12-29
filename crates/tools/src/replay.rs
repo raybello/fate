@@ -38,12 +38,53 @@ use serde::{Deserialize, Serialize};
 
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"FATEREPL";
-/// Newest format version: 2 adds terrain events (FATE-29).
-pub const VERSION: u16 = 2;
-/// The version written when a replay has no terrain events.
+/// Newest format version: 3 adds `InputFrame::aim_range` (FATE-143);
+/// 2 adds terrain events (FATE-29).
+pub const VERSION: u16 = 3;
+/// Version with terrain events and v1 input frames (no `aim_range`).
+pub const VERSION_WITH_EVENTS: u16 = 2;
+/// The version written when a replay has no terrain events and no `aim_range`.
 pub const VERSION_NO_EVENTS: u16 = 1;
 /// zstd level used when writing.
 pub const ZSTD_LEVEL: i32 = 9;
+
+/// Legacy v1/v2 wire layout of [`InputFrame`] (before `aim_range`).
+#[derive(Copy, Clone, Debug, Default, Serialize, Deserialize)]
+struct InputFrameV1 {
+    throttle: i8,
+    brake: u8,
+    steer: i8,
+    buttons: u32,
+    aim_yaw: i16,
+    aim_pitch: i16,
+}
+
+impl From<InputFrameV1> for InputFrame {
+    fn from(v: InputFrameV1) -> Self {
+        Self {
+            throttle: v.throttle,
+            brake: v.brake,
+            steer: v.steer,
+            buttons: v.buttons,
+            aim_yaw: v.aim_yaw,
+            aim_pitch: v.aim_pitch,
+            aim_range: 0,
+        }
+    }
+}
+
+impl From<InputFrame> for InputFrameV1 {
+    fn from(f: InputFrame) -> Self {
+        Self {
+            throttle: f.throttle,
+            brake: f.brake,
+            steer: f.steer,
+            buttons: f.buttons,
+            aim_yaw: f.aim_yaw,
+            aim_pitch: f.aim_pitch,
+        }
+    }
+}
 
 fn cfg() -> Configuration {
     standard()
@@ -133,10 +174,16 @@ impl Replay {
 
         let mut raw = Vec::with_capacity(64 + self.frames.len() * 8);
         raw.extend_from_slice(MAGIC);
-        let version = if self.events.is_empty() {
+        let has_aim_range = self
+            .frames
+            .iter()
+            .any(|f| f.inputs.iter().any(|i| i.aim_range != 0));
+        let version = if has_aim_range {
+            VERSION
+        } else if self.events.is_empty() {
             VERSION_NO_EVENTS
         } else {
-            VERSION
+            VERSION_WITH_EVENTS
         };
         raw.extend_from_slice(&version.to_le_bytes());
         raw.extend_from_slice(&header_len.to_le_bytes());
@@ -152,11 +199,16 @@ impl Replay {
             }
             raw.extend(bincode::encode_to_vec(f.tick - prev, cfg()).map_err(enc)?);
             for i in &f.inputs {
-                raw.extend(bincode::serde::encode_to_vec(i, cfg()).map_err(enc)?);
+                if version >= 3 {
+                    raw.extend(bincode::serde::encode_to_vec(i, cfg()).map_err(enc)?);
+                } else {
+                    let v1 = InputFrameV1::from(*i);
+                    raw.extend(bincode::serde::encode_to_vec(v1, cfg()).map_err(enc)?);
+                }
             }
             prev = f.tick;
         }
-        if !self.events.is_empty() {
+        if version >= 2 {
             let n = u32::try_from(self.events.len())
                 .map_err(|_| ReplayError::Corrupt("too many events".into()))?;
             raw.extend_from_slice(&n.to_le_bytes());
@@ -215,9 +267,15 @@ impl Replay {
                 .ok_or_else(|| ReplayError::Corrupt("tick overflow".into()))?;
             let mut inputs = Vec::with_capacity(usize::from(header.player_count));
             for _ in 0..header.player_count {
-                let (i, n): (InputFrame, usize) =
+                let (i, n): (InputFrame, usize) = if version >= 3 {
                     bincode::serde::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
-                        .map_err(dec)?;
+                        .map_err(dec)?
+                } else {
+                    let (v1, n): (InputFrameV1, usize) =
+                        bincode::serde::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                            .map_err(dec)?;
+                    (InputFrame::from(v1), n)
+                };
                 pos += n;
                 inputs.push(i);
             }
@@ -471,10 +529,11 @@ mod tests {
             .unwrap()
             .read_to_end(&mut raw)
             .unwrap();
-        raw[8..10].copy_from_slice(&3u16.to_le_bytes());
+        let bad = VERSION + 1;
+        raw[8..10].copy_from_slice(&bad.to_le_bytes());
         let bytes = zstd::encode_all(raw.as_slice(), 1).unwrap();
         match Replay::from_bytes(&bytes) {
-            Err(ReplayError::Version { found: 3 }) => {}
+            Err(ReplayError::Version { found }) if found == bad => {}
             other => panic!("expected version error, got {other:?}"),
         }
     }
@@ -608,11 +667,50 @@ mod tests {
                     buttons: ((x >> 24) & 0x3) as u32,
                     aim_yaw: (x >> 32) as i16,
                     aim_pitch: (x >> 48) as i16 / 4,
+                    aim_range: 0,
                 };
             }
             r.record(t, std::slice::from_ref(&cur));
         }
         let bytes = r.finish().to_bytes().unwrap();
         assert!(bytes.len() < 200 * 1024, "{} bytes", bytes.len());
+    }
+
+    #[test]
+    fn v3_replay_round_trips_aim_range_and_v1_stays_compatible() {
+        let mut h = header();
+        h.player_count = 1;
+        // Zero aim_range writes v1 (backward compatible with existing goldens).
+        let r_v1 = Replay {
+            header: h.clone(),
+            frames: vec![Frame {
+                tick: 0,
+                inputs: vec![InputFrame {
+                    throttle: 50,
+                    ..Default::default()
+                }],
+            }],
+            events: Vec::new(),
+        };
+        let b_v1 = r_v1.to_bytes().unwrap();
+        assert_eq!(Replay::from_bytes(&b_v1).unwrap(), r_v1);
+
+        // Non-zero aim_range writes v3 and round-trips exact range.
+        let r_v3 = Replay {
+            header: h,
+            frames: vec![Frame {
+                tick: 0,
+                inputs: vec![InputFrame {
+                    throttle: 50,
+                    aim_yaw: 1200,
+                    aim_pitch: -300,
+                    aim_range: InputFrame::encode_aim_range(123.45),
+                    ..Default::default()
+                }],
+            }],
+            events: Vec::new(),
+        };
+        let b_v3 = r_v3.to_bytes().unwrap();
+        assert_eq!(Replay::from_bytes(&b_v3).unwrap(), r_v3);
     }
 }

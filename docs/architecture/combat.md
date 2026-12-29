@@ -128,6 +128,22 @@ for the sim (`build.rs` strips it like the vehicles'), and
 `scripts/copy-streamed-assets.sh` ships the full glb for the clients to
 stream.
 
+## Aiming, convergence and Sync cone (FATE-143)
+
+- **Client aim ray (`fate_game::aim::cast_aim_ray`)**: runs at render rate from the chase camera
+  eye along the reticle direction, excluding the player's own vehicle, its parts, mounted weapons,
+  cargo, any coupled trailer (`Couplings`), and the possessed machine.
+- **Deterministic input encoding (ADR 0011)**: `InputFrame::aim_range` (`u16`, 0.05 m steps)
+  encodes the aim point relative to the vehicle's fixed `reference_eye_local` (`data/aim.ron`).
+  `aim_range == 0` preserves direction-only behaviour for legacy replays and goldens.
+- **Sim convergence (`fate_game::aim::solve_firing_solution`)**: each mount computes its own
+  `Hitscan`, `Ray`, or `Ballistic` launch direction from its muzzle to the decoded aim point.
+  When the alien has Sync chips, `ability_systems::sync_aim_cone_rad` ($0.02^\circ$/Sync) snaps
+  the aim point deterministically to the nearest point on a visible enemy within the cone.
+- **Turret follow**: mounts slew at `MountLimits::yaw_deg_s` within pitch limits and expose
+  `aligned`, `blocked`, `shortfall_m`, `barrel_dir`, and `muzzle_world` for the HUD's secondary
+  barrel marker. Rounds always spawn along the barrel's actual direction.
+
 ## Hand-offs
 
 - **Render (FATE-49 render worker):** turn the `yoke` and `gun` nodes from
