@@ -783,39 +783,54 @@ mod tests {
         out
     }
 
+    /// The pickup as it was before the flow ran on the committed models: an
+    /// input the flow has not seen (every model under `assets/` is through
+    /// it now).
+    const RAW_PICKUP: &str = "crates/tools/tests/data/pickup_unoptimised.glb";
+
     #[test]
-    fn a_committed_model_keeps_its_tree_positions_and_triangles() {
+    fn a_model_keeps_its_tree_positions_and_triangles() {
+        let bytes = std::fs::read(root().join(RAW_PICKUP)).expect("the model");
+        let (glb, stats) = optimise_glb(&bytes, None, &rules()).expect("optimised");
+        let (a, b) = (chunks(&bytes).expect("in").0, chunks(&glb).expect("out").0);
+        assert_eq!(a["nodes"], b["nodes"], "node tree");
+        assert_eq!(a["materials"], b["materials"], "materials");
+        // Within budget nothing is simplified: the same position sets and
+        // triangle counts per node (the sim reads these).
+        assert_eq!(shape(&bytes), shape(&glb));
+        let (ai, ao) = stats.acmr();
+        assert!(ao <= ai, "acmr {ai} -> {ao}");
+        assert!(stats.bytes.1 < stats.bytes.0, "{:?}", stats.bytes);
+        // Every render mesh is stamped, every hull untouched, and a second
+        // run changes nothing.
+        for m in render_meshes(&b) {
+            assert!(stamped(&b, m), "mesh {m}");
+        }
+        let (again, s2) = optimise_glb(&glb, None, &rules()).expect("again");
+        assert_eq!(again, glb, "idempotent");
+        assert!(s2.prims.is_empty());
+    }
+
+    #[test]
+    fn committed_models_are_already_through_the_flow() {
         for rel in [
             "assets/vehicles/pickup/pickup.glb",
             "assets/props/pump_station/pump_station.glb",
         ] {
             let bytes = std::fs::read(root().join(rel)).expect("the model");
-            let (glb, stats) = optimise_glb(&bytes, None, &rules()).expect("optimised");
-            let (a, b) = (chunks(&bytes).expect("in").0, chunks(&glb).expect("out").0);
-            assert_eq!(a["nodes"], b["nodes"], "{rel}: node tree");
-            assert_eq!(a["materials"], b["materials"], "{rel}: materials");
-            // Within budget nothing is simplified: the same position sets
-            // and triangle counts per node (the sim reads these).
-            assert_eq!(shape(&bytes), shape(&glb), "{rel}");
-            let (ai, ao) = stats.acmr();
-            assert!(ao <= ai, "{rel}: acmr {ai} -> {ao}");
-            assert!(stats.bytes.1 < stats.bytes.0, "{rel}: {:?}", stats.bytes);
-            // Every render mesh is stamped, every hull untouched, and a
-            // second run changes nothing.
-            for m in render_meshes(&b) {
-                assert!(stamped(&b, m), "{rel}: mesh {m}");
-            }
-            let (again, s2) = optimise_glb(&glb, None, &rules()).expect("again");
-            assert_eq!(again, glb, "{rel}: idempotent");
-            assert!(s2.prims.is_empty());
+            let (doc, _) = chunks(&bytes).expect("glb");
+            let (glb, s) = optimise_glb(&bytes, None, &rules()).expect("optimised");
+            assert_eq!(glb, bytes, "{rel}: unchanged");
+            assert!(s.prims.is_empty(), "{rel}");
+            assert_eq!(s.already as usize, render_meshes(&doc).len(), "{rel}");
         }
     }
 
     #[test]
     fn over_budget_models_are_simplified_to_their_share() {
-        let bytes = std::fs::read(root().join("assets/props/pump_station/pump_station.glb"))
-            .expect("the model");
-        let (_, s) = optimise_glb(&bytes, Some(10_000), &rules()).expect("optimised");
+        let bytes = std::fs::read(root().join(RAW_PICKUP)).expect("the model");
+        // The pickup has 3,219 render triangles.
+        let (_, s) = optimise_glb(&bytes, Some(1_500), &rules()).expect("optimised");
         let (ti, to) = s.tris();
         assert!(to < ti, "{ti} -> {to}");
         assert!(s.prims.iter().all(|p| p.error <= 0.02 + 1e-6));
