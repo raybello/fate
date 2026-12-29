@@ -42,7 +42,8 @@ fate-core.workspace = true
 fate-sim.workspace = true
 fate-world.workspace = true
 fate-game.workspace = true
-fate-net.workspace = true
+fate-net = { workspace = true, features = ["game"] }
+fate-transport.workspace = true
 fate-render = { workspace = true, optional = true }
 fate-audio.workspace = true
 fate-ui.workspace = true

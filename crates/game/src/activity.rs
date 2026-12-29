@@ -6,10 +6,16 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 /// Every activity file, compiled in: (path, text).
-pub const ACTIVITIES: &[(&str, &str)] = &[(
-    "data/activities/yard_skirmish.ron",
-    include_str!("../../../data/activities/yard_skirmish.ron"),
-)];
+pub const ACTIVITIES: &[(&str, &str)] = &[
+    (
+        "data/activities/net_duel.ron",
+        include_str!("../../../data/activities/net_duel.ron"),
+    ),
+    (
+        "data/activities/yard_skirmish.ron",
+        include_str!("../../../data/activities/yard_skirmish.ron"),
+    ),
+];
 
 /// What scores.
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize)]

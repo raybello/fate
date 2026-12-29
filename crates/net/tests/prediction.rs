@@ -251,6 +251,7 @@ fn run(link: LinkConfig, secs: u32, kicks: &[(u32, f32)], seed: u64) -> Run {
                 last_frames.remove(0);
             }
             let m = Input {
+                view_tick: None,
                 first_tick: t + 1 - last_frames.len() as u32,
                 frames: last_frames.clone(),
             };
