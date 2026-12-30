@@ -358,7 +358,7 @@ impl ColliderManager {
                     .as_i64vec3()
                     + o)
                     - IVec3::ONE.as_i64vec3())
-                    .max(lo);
+                .max(lo);
                 let fhi = (((f.pos + Vec3::splat(keep_r)) / CHUNK_SIZE)
                     .floor()
                     .as_i64vec3()
@@ -598,8 +598,13 @@ impl ColliderManager {
         let b = self.budget;
         // One scan at the free radius; the wanted set is the part within
         // `radius_m`, with each chunk's `input_version` already computed.
-        let (keep, wanted_vers) =
-            self.scan_wanted(world, origin, focus, b.radius_m + b.free_margin_m, b.radius_m);
+        let (keep, wanted_vers) = self.scan_wanted(
+            world,
+            origin,
+            focus,
+            b.radius_m + b.free_margin_m,
+            b.radius_m,
+        );
         let is_wanted = |c: &ChunkCoord| wanted_vers.binary_search_by_key(c, |(k, _)| *k).is_ok();
         let version = |c: &ChunkCoord| {
             wanted_vers
