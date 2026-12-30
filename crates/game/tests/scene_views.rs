@@ -97,6 +97,8 @@ fn every_scenario_frames_itself_as_the_client_did() {
     let newer = [
         "activity.",
         "bench.quarry.",
+        "bench.brawl30",
+        "test.brawl.",
         "test.quarry.",
         "test.abilities.",
         "bench.abilities",
