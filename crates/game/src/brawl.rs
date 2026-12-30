@@ -34,11 +34,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::activity::MatchClock;
 use crate::damage::{DamageRules, PartBroken, VehicleWrecked, Wrecked};
-use crate::objective_cues::{CueTarget, CueTargetKind};
+use crate::objective_cues::{CueTarget, CueTargetKind, vehicle_targets};
 use crate::physics::Physics;
 use crate::scavenge::Pickup;
 use crate::vehicle::{DriverInput, Vehicles};
-use crate::weapons::{HitEvent, KILL_CREDIT_TICKS, LastHits};
+use crate::weapons::{HitEvent, KILL_CREDIT_TICKS, LastHits, Team};
 
 /// Contribution weights.
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
@@ -421,6 +421,27 @@ pub fn cue_targets(world: &World, slot: usize) -> Vec<CueTarget> {
         label: "Hold the yard".into(),
         path: None,
     }]
+}
+
+/// What the player driving `own` sees in an online match: the hold zone, and
+/// every vehicle of the other team that still runs. Empty before the match
+/// runs and after it.
+pub fn match_targets(world: &World, own: Entity) -> Vec<CueTarget> {
+    let live = world
+        .get_resource::<MatchClock>()
+        .zip(world.get_resource::<Tick>())
+        .is_some_and(|(c, t)| c.live(t.0));
+    let (Some(slot), true) = (world.get::<DriverInput>(own), live) else {
+        return Vec::new();
+    };
+    let mut out = cue_targets(world, slot.0);
+    let Some(team) = world.get::<Team>(own) else {
+        return out;
+    };
+    out.extend(vehicle_targets(world, CueTargetKind::Enemy, "Enemy", |e| {
+        world.get::<Team>(e).is_some_and(|t| t != team) && world.get::<Wrecked>(e).is_none()
+    }));
+    out
 }
 
 /// Clears away old wrecks and salvage pickups ([`BrawlDef::wreck_life_s`]),

@@ -62,7 +62,7 @@ Each tick the ledger reads the weapons' and damage's messages:
   nothing;
 - a team alone in the hold zone for 15 s earns one hold for each of its players inside, and the count
   starts again. An enemy in the zone, or nobody, resets it. Clients show the zone with the `Defend`
-  [objective cues](../objective-cues.md): a ring, a marker and an edge arrow (`brawl::cue_targets`).
+  [objective cues](../objective-cues.md): a ring, a marker and an edge arrow (`brawl::cue_targets`). Online, every enemy vehicle that still runs has a marker too (`brawl::match_targets`).
 
 A player's contribution, which FATE-61 rolls loot from, is
 

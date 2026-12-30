@@ -608,7 +608,15 @@ pub fn set_part_state(
             {
                 p.world.remove_joint(j);
             }
-            vehicle::detach_part(&mut commands, &mut p.world, entry, part, &mut bodies);
+            if p.world.body_exists(entry.assembly.parts[part].body) {
+                vehicle::detach_part(&mut commands, &mut p.world, entry, part, &mut bodies);
+            } else {
+                entry.assembly.parts[part].attached = false;
+                commands
+                    .entity(e)
+                    .remove::<crate::vehicle::PartOf>()
+                    .insert(DebrisOf(entry.entity));
+            }
             detached = true;
         }
     }
@@ -923,7 +931,13 @@ fn part_effects(
             if want == have {
                 continue;
             }
-            let pos = p.world.body_state(pt.body).pos;
+            let pos = if p.world.body_exists(pt.body) {
+                p.world.body_state(pt.body).pos
+            } else if p.world.body_exists(entry.assembly.root) {
+                p.world.body_state(entry.assembly.root).pos
+            } else {
+                continue;
+            };
             let ev = |kind, intensity| VfxEvent {
                 kind,
                 pos,

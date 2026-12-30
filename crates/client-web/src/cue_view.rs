@@ -49,6 +49,10 @@ pub struct CueView {
     echoes: Vec<(CueTarget, f64)>,
     /// Draw nothing (the captures' "before" frames).
     pub hidden: bool,
+    /// In a match (FATE-60): the player's vehicle. The cues are then the
+    /// other vehicles ([`fate_game::objective_cues::match_targets`]), unless
+    /// the activity has cues of its own.
+    pub own_vehicle: Option<bevy_ecs::entity::Entity>,
     /// The targets this frame, for the HUD.
     pub targets: Vec<CueTarget>,
     /// Instances drawn last frame.
@@ -177,7 +181,16 @@ impl CueView {
             self.last_ms = 0.0;
             return;
         }
-        self.targets = fate_game::objective_cues::targets(world);
+        // An activity with cues of its own (Scrapyard Brawl, Quarry Rush)
+        // shows those online too; in any other match the cues are the
+        // opponents.
+        let brawl = world.contains_resource::<fate_game::brawl::BrawlRun>();
+        let quarry = world.contains_resource::<fate_game::quarry::QuarryRun>();
+        self.targets = match self.own_vehicle {
+            Some(own) if brawl => fate_game::brawl::match_targets(world, own),
+            Some(own) if !quarry => fate_game::objective_cues::match_targets(world, own),
+            _ => fate_game::objective_cues::targets(world),
+        };
         let cfg = CueConfig::builtin();
         // A ring that went while the player stood in it: its objective is
         // done; keep it lit in the confirm colour for a moment.
