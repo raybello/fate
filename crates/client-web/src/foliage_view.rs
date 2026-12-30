@@ -10,21 +10,28 @@ use std::sync::Arc;
 use fate_core::{Mat4, Quat, Vec3, WorldOrigin};
 use fate_game::foliage::Foliage;
 use fate_render::{Frame, GraphicsTable, Renderer};
-use fate_world::foliage::{
-    FoliageCell, FoliageInstance, FoliageKind, FoliageParams, cell_of, scatter_cell,
-};
+use fate_world::foliage::{FoliageCell, FoliageKind, FoliageParams, cell_of, scatter_cell};
 
 use super::showcase::UploadedModel;
 
 /// Most cells kept scattered.
 const CELL_CACHE: usize = 2048;
 
+/// One cell ready to draw: each standing instance's species, transform
+/// (local, for `origin`), tint, and distance-to-camera key.
+struct CellDraw {
+    origin: fate_core::IVec3,
+    removed: usize,
+    items: Vec<(u16, Mat4, [f32; 3], Vec3)>,
+}
+
 /// The open world's foliage, drawn.
 pub struct FoliageView {
     /// Each species' model, once loaded.
     models: Vec<Option<UploadedModel>>,
-    /// Scattered cells.
-    cells: BTreeMap<FoliageCell, Arc<Vec<FoliageInstance>>>,
+    /// Cells ready to draw, rebuilt only when the origin shifts or a dig
+    /// removes something in them.
+    cells: BTreeMap<FoliageCell, CellDraw>,
     /// This frame's draws: per species, transforms and tints.
     batch: Vec<Vec<(Mat4, [f32; 3])>>,
     /// Instances drawn last frame (for the stats).
@@ -81,44 +88,75 @@ impl FoliageView {
             v.clear();
         }
         self.drawn = 0;
+        let half = params.cell_m * 0.5;
+        let reach = half * core::f32::consts::SQRT_2;
         for cz in a.1..=b.1 {
             for cx in a.0..=b.0 {
                 let cell = (cx, cz);
-                // Cell bounds against the draw distance.
-                let (x0, z0) = (cx as f32 * params.cell_m, cz as f32 * params.cell_m);
-                let dx = (x0 - at.x).max(0.0).max(at.x - (x0 + params.cell_m));
-                let dz = (z0 - at.z).max(0.0).max(at.z - (z0 + params.cell_m));
-                if dx * dx + dz * dz > far * far {
+                let centre = Vec3::new(
+                    cx as f32 * params.cell_m + half,
+                    0.0,
+                    cz as f32 * params.cell_m + half,
+                );
+                let dc = ((centre.x - at.x).powi(2) + (centre.z - at.z).powi(2)).sqrt();
+                if dc - reach > far {
                     continue;
                 }
-                let list = self
+                let removed = foliage.removed.get(&cell).map_or(0, |r| r.len());
+                let stale = self
                     .cells
-                    .entry(cell)
-                    .or_insert_with(|| Arc::new(scatter_cell(&foliage.generator, params, cell)))
-                    .clone();
-                for (i, f) in list.iter().enumerate() {
-                    let s = &params.species[f.species as usize];
-                    let p = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
-                    let d2 = (p.x - at.x) * (p.x - at.x) + (p.z - at.z) * (p.z - at.z);
-                    if s.kind == FoliageKind::Bush
-                        && (d2 > bush_far * bush_far || keep_value(cell, i) > bush_keep)
-                    {
-                        continue;
+                    .get(&cell)
+                    .is_none_or(|c| c.origin != origin.0 || c.removed != removed);
+                if stale {
+                    let list = scatter_cell(&foliage.generator, params, cell);
+                    let items = list
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| !foliage.is_removed(cell, *i))
+                        .filter(|(i, f)| {
+                            params.species[f.species as usize].kind != FoliageKind::Bush
+                                || keep_value(cell, *i) <= bush_keep
+                        })
+                        .map(|(i, f)| {
+                            let p = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
+                            // A stable tint per plant: brightness ±12 %, a
+                            // little towards yellow or green.
+                            let (k1, k2) =
+                                (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
+                            let br = 0.88 + 0.24 * k1;
+                            let tint = [br * (0.97 + 0.06 * k2), br, br * (1.03 - 0.06 * k2)];
+                            let m = Mat4::from_scale_rotation_translation(
+                                Vec3::splat(f.scale),
+                                Quat::from_rotation_y(f.yaw),
+                                origin.to_local(f.pos),
+                            );
+                            (f.species, m, tint, p)
+                        })
+                        .collect();
+                    self.cells.insert(
+                        cell,
+                        CellDraw {
+                            origin: origin.0,
+                            removed,
+                            items,
+                        },
+                    );
+                }
+                let inside = dc + reach < bush_far.min(far);
+                let c = &self.cells[&cell];
+                for (species, m, tint, p) in &c.items {
+                    if !inside {
+                        let d2 = (p.x - at.x).powi(2) + (p.z - at.z).powi(2);
+                        let lim = if params.species[*species as usize].kind == FoliageKind::Bush {
+                            bush_far
+                        } else {
+                            far
+                        };
+                        if d2 > lim * lim {
+                            continue;
+                        }
                     }
-                    if d2 > far * far || foliage.is_removed(cell, i) {
-                        continue;
-                    }
-                    let local = origin.to_local(f.pos);
-                    let rot = Quat::from_rotation_y(f.yaw);
-                    // A stable tint per plant: brightness ±12 %, a little
-                    // towards yellow or green.
-                    let (k1, k2) = (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
-                    let b = 0.88 + 0.24 * k1;
-                    let tint = [b * (0.97 + 0.06 * k2), b, b * (1.03 - 0.06 * k2)];
-                    self.batch[f.species as usize].push((
-                        Mat4::from_scale_rotation_translation(Vec3::splat(f.scale), rot, local),
-                        tint,
-                    ));
+                    self.batch[*species as usize].push((*m, *tint));
                     self.drawn += 1;
                 }
             }

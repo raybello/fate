@@ -19,9 +19,22 @@ fn main() {
     let g = Generator::open_world(seed);
     let p = FoliageParams::builtin();
     let palette: [[u8; 3]; 16] = [
-        [230, 230, 120], [30, 90, 40], [120, 190, 90], [70, 120, 110], [150, 120, 100],
-        [200, 120, 40], [110, 60, 30], [60, 160, 60], [200, 200, 230], [20, 60, 80],
-        [180, 150, 60], [110, 140, 90], [240, 160, 160], [90, 90, 180], [160, 90, 160], [90, 200, 200],
+        [230, 230, 120],
+        [30, 90, 40],
+        [120, 190, 90],
+        [70, 120, 110],
+        [150, 120, 100],
+        [200, 120, 40],
+        [110, 60, 30],
+        [60, 160, 60],
+        [200, 200, 230],
+        [20, 60, 80],
+        [180, 150, 60],
+        [110, 140, 90],
+        [240, 160, 160],
+        [90, 90, 180],
+        [160, 90, 160],
+        [90, 200, 200],
     ];
     let trees: Vec<usize> = (0..p.species.len())
         .filter(|&i| p.species[i].kind == FoliageKind::Tree)
@@ -36,11 +49,19 @@ fn main() {
             for f in scatter_cell(&g, p, cell) {
                 count[f.species as usize] += 1;
             }
-            let best = trees.iter().copied().max_by_key(|&s| (count[s], usize::MAX - s));
-            let (x, z) = ((cell.0 as f32 + 0.5) * p.cell_m, (cell.1 as f32 + 0.5) * p.cell_m);
+            let best = trees
+                .iter()
+                .copied()
+                .max_by_key(|&s| (count[s], usize::MAX - s));
+            let (x, z) = (
+                (cell.0 as f32 + 0.5) * p.cell_m,
+                (cell.1 as f32 + 0.5) * p.cell_m,
+            );
             let col = g.column(x, z);
             let rgb = match best {
-                Some(s) if count[s] > 0 => palette[trees.iter().position(|&t| t == s).unwrap() % 16],
+                Some(s) if count[s] > 0 => {
+                    palette[trees.iter().position(|&t| t == s).unwrap() % 16]
+                }
                 _ if col.height < g.params().sea_level_m || col.water.is_some() => [60, 100, 170],
                 _ => [140, 140, 135],
             };
@@ -51,7 +72,10 @@ fn main() {
     let mut e = png::Encoder::new(w, n as u32, n as u32);
     e.set_color(png::ColorType::Rgb);
     e.set_depth(png::BitDepth::Eight);
-    e.write_header().expect("header").write_image_data(&img).expect("png");
+    e.write_header()
+        .expect("header")
+        .write_image_data(&img)
+        .expect("png");
     for (k, &s) in trees.iter().enumerate() {
         println!("{} = {:?}", p.species[s].id, palette[k % 16]);
     }
