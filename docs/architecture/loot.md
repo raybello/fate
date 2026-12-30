@@ -1,7 +1,7 @@
 # Loot rolls
 
 FATE-44. `fate_meta::loot` holds the file formats, the loader and the
-roller. Each store calls the roller from its engine (`grant_loot`,
+roller. Each store calls the roller from its engine (`report_match_result`,
 `claim_solo_rewards`), so it runs inside the server's transaction. Tuning is
 in [Design › Loot](../design/loot.md).
 
@@ -13,7 +13,7 @@ flowchart LR
   gen --> pages["docs: odds, pity, perk pools"]
   bundle --> module["SpacetimeDB module<br/>(production build)"]
   lib --> mem["fate-meta-memory<br/>(tests, sandbox, balance)"]
-  module & mem --> engine["fate_meta::engine<br/>grant_loot · claim_solo_rewards"]
+  module & mem --> engine["fate_meta::engine<br/>report_match_result · claim_solo_rewards"]
   engine -->|RollRequest| roll["LootLibrary::roll<br/>Pcg64Mcg(seed)"]
 ```
 

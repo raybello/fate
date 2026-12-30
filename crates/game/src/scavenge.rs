@@ -22,7 +22,10 @@ use bevy_ecs::system::SystemParam;
 use fate_core::{
     App, CurrentInputs, FixedUpdate, PrevTransform, Quat, Tick, Transform, Vec3, WorldOrigin,
 };
-use fate_sim::{BodyDesc, BodyHandle, BodyKind, ColliderDesc, Isometry, PhysicsWorld, Shape};
+use fate_sim::{
+    BodyDesc, BodyHandle, BodyKind, ColliderDesc, CollisionGroups, Isometry, PhysicsWorld, Shape,
+    groups,
+};
 use fate_world::prefab::PrefabDef;
 
 use crate::items::{
@@ -127,6 +130,7 @@ impl Pickup {
         let rules = ScavengeRules::builtin();
         let mut sensor = ColliderDesc::new(Shape::Ball(rules.pickup_radius_m));
         sensor.sensor = true;
+        sensor.groups = CollisionGroups::new(groups::SENSOR, 0);
         world.add_collider(body, &sensor);
         Self {
             contents: PickupContents::Cargo {
@@ -701,6 +705,7 @@ pub(crate) fn spawn_contents_at(
     });
     let mut sensor = ColliderDesc::new(Shape::Ball(rules.pickup_radius_m));
     sensor.sensor = true;
+    sensor.groups = CollisionGroups::new(groups::SENSOR, 0);
     world.add_collider(body, &sensor);
     let tr = Transform {
         pos,

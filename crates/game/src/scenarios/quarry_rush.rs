@@ -508,6 +508,11 @@ pub fn build_quarry(app: &mut App, seed: u64, slots: usize, bots: usize) -> Quar
         vec![InputFrame::default(); bots],
     ))));
     app.world.insert_resource(pilots.clone());
+    let shared = pilots.clone();
+    app.world
+        .insert_resource(crate::activity::BotInputs(Arc::new(move || {
+            shared.0.lock().expect("quarry pilots").1.clone()
+        })));
     app.fixed.add_systems(
         (
             offline_clock
