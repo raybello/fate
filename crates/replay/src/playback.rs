@@ -19,13 +19,18 @@
 //!
 //! It is the same step the headless runner and `fate-tools replay verify`
 //! take, and a test plays a server-recorded match through it to the same
-//! hashes.
+//! hashes. It also keeps the match's wrecks as the server credits them
+//! ([`Playback::wrecks`]), for the viewer's activity panel.
 
 use std::sync::Arc;
 
+use bevy_ecs::message::{MessageCursor, Messages};
 use bevy_ecs::prelude::*;
 use fate_core::{App, CurrentInputs, FixedPostUpdate, FixedPreUpdate, Tick};
+use fate_game::damage::VehicleWrecked;
 use fate_game::lag_comp::{LagHistory, apply_rewinds};
+use fate_game::vehicle::DriverInput;
+use fate_game::weapons::{KILL_CREDIT_TICKS, LastHits};
 use fate_game::replicate::{NetIds, SNAPSHOT_EVERY, replica_hashes};
 use fate_game::terrain::feed_replay_world;
 use fate_world::colliders::SwapRecord;
@@ -43,6 +48,21 @@ pub struct Playback {
     /// The first checkpoint that did not: (tick, stored hash, hash now). The
     /// two hashes are equal when only an object differs.
     pub mismatch: Option<(u32, u64, u64)>,
+    /// Vehicles wrecked so far, in tick order.
+    pub wrecks: Vec<Wreck>,
+    cursor: MessageCursor<VehicleWrecked>,
+}
+
+/// A wrecked vehicle, credited as the activity server credits it: to the
+/// last player who hit it within [`KILL_CREDIT_TICKS`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wreck {
+    /// The tick.
+    pub tick: u32,
+    /// The driver's slot, if a player drove it.
+    pub victim: Option<usize>,
+    /// The slot credited with it.
+    pub by: Option<usize>,
 }
 
 impl Playback {
@@ -62,6 +82,8 @@ pub fn install(app: &mut App, replay: Arc<Replay>) {
         swaps,
         checked: 0,
         mismatch: None,
+        wrecks: Vec::new(),
+        cursor: MessageCursor::default(),
     });
     app.fixed.add_systems((
         before_tick.in_set(FixedPreUpdate),
@@ -71,23 +93,18 @@ pub fn install(app: &mut App, replay: Arc<Replay>) {
 
 fn before_tick(world: &mut World) {
     let t = world.resource::<Tick>().0;
-    let (inputs, events, rewinds, swaps) = {
-        let p = world.resource::<Playback>();
-        (
-            p.replay.inputs_at(t),
-            p.replay.events_at(t),
-            p.replay.rewinds_at(t),
-            p.swaps.clone(),
-        )
-    };
-    world.insert_resource(CurrentInputs(inputs));
-    feed_replay_world(world, &swaps, &events);
-    apply_rewinds(world, &rewinds);
+    world.resource_scope(|world, p: Mut<Playback>| {
+        world.insert_resource(CurrentInputs(p.replay.inputs_at(t)));
+        feed_replay_world(world, &p.swaps, &p.replay.events_at(t));
+        apply_rewinds(world, &p.replay.rewinds_at(t));
+    });
 }
 
 fn after_tick(world: &mut World) {
-    let done = world.resource::<Tick>().0 + 1;
+    let t = world.resource::<Tick>().0;
+    let done = t + 1;
     LagHistory::record(world, done);
+    note_wrecks(world, t);
     if done.is_multiple_of(SNAPSHOT_EVERY) {
         NetIds::update(world);
     }
@@ -107,6 +124,29 @@ fn after_tick(world: &mut World) {
     } else if p.mismatch.is_none() {
         p.mismatch = Some((done, cp.hash, now));
     }
+}
+
+fn note_wrecks(world: &mut World, tick: u32) {
+    world.resource_scope(|world, mut p: Mut<Playback>| {
+        let Some(m) = world.get_resource::<Messages<VehicleWrecked>>() else {
+            return;
+        };
+        let slot = |e: Entity| world.get::<DriverInput>(e).map(|d| d.0);
+        let hits = world.get_resource::<LastHits>();
+        let new: Vec<Wreck> = p
+            .cursor
+            .read(m)
+            .map(|w| Wreck {
+                tick,
+                victim: slot(w.vehicle),
+                by: hits
+                    .and_then(|l| l.0.get(&w.vehicle))
+                    .filter(|(_, at)| tick.saturating_sub(*at) <= KILL_CREDIT_TICKS)
+                    .and_then(|(shooter, _)| slot(*shooter)),
+            })
+            .collect();
+        p.wrecks.extend(new);
+    });
 }
 
 /// Whether `world`, whose state hash is `hash`, is the state `cp` stored:
