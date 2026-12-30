@@ -70,8 +70,9 @@ enum Prep {
 /// (FATE-131): a large model's textures took a whole frame of about a second.
 pub const GLB_SLICE_BUDGET_MS: f64 = 4.0;
 
-fn finished(prep: fate_render::GlbPrep) -> Prepared {
-    let (model, mips) = prep.finish();
+fn finished(prep: fate_render::GlbPrep, path: &str) -> Prepared {
+    let (mut model, mips) = prep.finish();
+    model.set_lod_distances(fate_core::lods::ModelLods::builtin().for_path(path));
     Prepared {
         model: std::sync::Arc::new(model),
         mips,
@@ -117,7 +118,7 @@ fn prepared(path: &str) -> Option<std::sync::Arc<Prepared>> {
                     prep.step(&|| 0.0, f64::INFINITY)
                         .map_err(|e| eprintln!("{name}: {e}"))
                         .ok()?;
-                    Some(finished(prep))
+                    Some(finished(prep, &name))
                 });
                 map.insert(path.to_string(), Prep::Running(job));
             } else {
@@ -153,7 +154,7 @@ fn prepared(path: &str) -> Option<std::sync::Arc<Prepared>> {
             if let Some(mut prep) = prep
                 && prep.step(&|| 0.0, f64::INFINITY).is_ok()
             {
-                *entry = Prep::Done(Some(std::sync::Arc::new(finished(prep))));
+                *entry = Prep::Done(Some(std::sync::Arc::new(finished(prep, path))));
             }
         }
         match entry {
@@ -200,7 +201,7 @@ pub fn pump(clock: fn() -> f64, budget_ms: f64) {
                 unreachable!()
             };
             match prep.step(&clock, left) {
-                Ok(true) => *entry = Prep::Done(Some(std::sync::Arc::new(finished(*prep)))),
+                Ok(true) => *entry = Prep::Done(Some(std::sync::Arc::new(finished(*prep, name)))),
                 Ok(false) => *entry = Prep::Slicing(prep),
                 Err(e) => tracing::warn!("glb: {e}"),
             }

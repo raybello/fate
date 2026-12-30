@@ -14,9 +14,137 @@ use crate::prelude::MultibodyJoint;
 #[cfg(feature = "dim3")]
 use crate::utils::mat_to_na;
 use crate::utils::{AngularInertiaOps, CrossProduct, CrossProductMatrix, IndexMut2, vect_to_na};
-use na::{
-    self, DMatrix, DVectorView, DVectorViewMut, Dyn, LU, OMatrix, SMatrix, SVector, StorageMut,
-};
+use na::{self, DMatrix, DVectorView, DVectorViewMut, Dyn, OMatrix, SMatrix, SVector, StorageMut};
+
+/// Zero-allocation, in-place LU factorization with partial pivoting, matching
+/// `nalgebra::LU::new` and `LU::solve_mut` operation for operation.
+#[cfg_attr(feature = "serde-serialize", derive(Serialize, Deserialize))]
+#[derive(Clone, Debug, Default)]
+pub struct FastLu {
+    dim: usize,
+    /// Column-major `dim × dim` LU matrix.
+    lu: Vec<Real>,
+    /// Row-swap pivot sequence `(i, piv)`.
+    pivots: Vec<(usize, usize)>,
+}
+
+impl FastLu {
+    /// Creates an empty factorization.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Factorizes the leading `dim × dim` block of `src` in place, reusing
+    /// existing buffers.
+    pub fn factor_in_place(&mut self, src: &DMatrix<Real>, dim: usize) {
+        self.dim = dim;
+        self.pivots.clear();
+        let n2 = dim * dim;
+        if self.lu.len() != n2 {
+            self.lu.resize(n2, 0.0);
+        }
+        if dim == 0 {
+            return;
+        }
+        let src_rows = src.nrows();
+        let src_slice = src.as_slice();
+        for c in 0..dim {
+            let s = c * src_rows;
+            let d = c * dim;
+            self.lu[d..d + dim].copy_from_slice(&src_slice[s..s + dim]);
+        }
+
+        let lu = &mut self.lu;
+        for i in 0..dim {
+            let col_i = i * dim;
+            // Match `matrix.view_range(i.., i).icamax() + i`.
+            let mut piv = i;
+            let mut max_val = lu[col_i + i].abs();
+            for r in (i + 1)..dim {
+                let v = lu[col_i + r].abs();
+                if v > max_val {
+                    max_val = v;
+                    piv = r;
+                }
+            }
+            let diag = lu[col_i + piv];
+            if diag == 0.0 {
+                continue;
+            }
+            if piv != i {
+                self.pivots.push((i, piv));
+                for c in 0..dim {
+                    lu.swap(c * dim + i, c * dim + piv);
+                }
+            }
+            let inv_diag = 1.0 / diag;
+            let (left, right) = lu.split_at_mut((i + 1) * dim);
+            let col_i = &mut left[col_i..col_i + dim];
+            let coeffs = &mut col_i[i + 1..dim];
+            for v in coeffs.iter_mut() {
+                *v *= inv_diag;
+            }
+            for col_c in right.chunks_exact_mut(dim) {
+                let piv_val = col_c[i];
+                if piv_val != 0.0 {
+                    let factor = -piv_val;
+                    for (dst, &c_val) in col_c[i + 1..dim].iter_mut().zip(coeffs.iter()) {
+                        *dst = factor * c_val + *dst;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Solves `L U x = P b` in place on a contiguous slice of length `self.dim`.
+    #[inline]
+    pub fn solve_slice_mut(&self, b: &mut [Real]) -> bool {
+        let dim = self.dim;
+        if dim == 0 {
+            return true;
+        }
+        debug_assert_eq!(b.len(), dim);
+        let lu = &self.lu;
+        for &(i, piv) in &self.pivots {
+            b.swap(i, piv);
+        }
+        // Unit lower triangular solve (`diag = 1.0`).
+        for i in 0..dim {
+            let coeff = b[i];
+            if coeff != 0.0 {
+                let neg = -coeff;
+                let col = &lu[i * dim + i + 1..i * dim + dim];
+                for (dst, &l_val) in b[i + 1..dim].iter_mut().zip(col.iter()) {
+                    *dst = neg * l_val + *dst;
+                }
+            }
+        }
+        // Upper triangular solve.
+        for i in (0..dim).rev() {
+            let col = &lu[i * dim..i * dim + i + 1];
+            let diag = col[i];
+            if diag == 0.0 {
+                return false;
+            }
+            let bi = b[i];
+            if bi != 0.0 {
+                let coeff = bi / diag;
+                b[i] = coeff;
+                let neg = -coeff;
+                for (dst, &u_val) in b[..i].iter_mut().zip(col[..i].iter()) {
+                    *dst = neg * u_val + *dst;
+                }
+            }
+        }
+        true
+    }
+
+    /// Solves `L U x = P b` in place on a `DVectorViewMut`.
+    #[inline]
+    pub fn solve_mut(&self, b: &mut DVectorViewMut<'_, Real>) -> bool {
+        self.solve_slice_mut(b.as_mut_slice())
+    }
+}
 
 #[cfg(doc)]
 use crate::prelude::{GenericJoint, RigidBody};
@@ -44,21 +172,6 @@ fn concat_rb_mass_matrix(mass: Vector, inertia: Real) -> SMatrix<Real, SPATIAL_D
     result[(0, 0)] = mass.x;
     result[(1, 1)] = mass.y;
     result[(2, 2)] = inertia;
-    result
-}
-
-#[cfg(feature = "dim3")]
-fn concat_rb_mass_matrix(
-    mass: Vector,
-    inertia: na::Matrix3<Real>,
-) -> SMatrix<Real, SPATIAL_DIM, SPATIAL_DIM> {
-    let mut result = SMatrix::<Real, SPATIAL_DIM, SPATIAL_DIM>::zeros();
-    result[(0, 0)] = mass.x;
-    result[(1, 1)] = mass.y;
-    result[(2, 2)] = mass.z;
-    result
-        .fixed_view_mut::<ANG_DIM, ANG_DIM>(DIM, DIM)
-        .copy_from(&inertia);
     result
 }
 
@@ -110,13 +223,13 @@ pub struct Multibody {
     //       move dofs from/to a format that matches the augmented mass.
     // TODO: use sparse matrices?
     augmented_mass: DMatrix<Real>,
-    inv_augmented_mass: LU<Real, Dyn, Dyn>,
+    inv_augmented_mass: FastLu,
     // The indexing sequence for moving all kinematics degrees of
     // freedoms to the end of the generalized coordinates vector.
     augmented_mass_indices: IndexSequence,
 
     acc_augmented_mass: DMatrix<Real>,
-    acc_inv_augmented_mass: LU<Real, Dyn, Dyn>,
+    acc_inv_augmented_mass: FastLu,
 
     ndofs: usize,
     pub(crate) root_is_dynamic: bool,
@@ -157,9 +270,9 @@ impl Multibody {
             accelerations: DVector::zeros(0),
             body_jacobians: Vec::new(),
             augmented_mass: DMatrix::zeros(0, 0),
-            inv_augmented_mass: LU::new(DMatrix::zeros(0, 0)),
+            inv_augmented_mass: FastLu::new(),
             acc_augmented_mass: DMatrix::zeros(0, 0),
-            acc_inv_augmented_mass: LU::new(DMatrix::zeros(0, 0)),
+            acc_inv_augmented_mass: FastLu::new(),
             augmented_mass_indices: IndexSequence::new(),
             ndofs: 0,
             solver_id: 0,
@@ -363,7 +476,7 @@ impl Multibody {
     }
 
     /// The inverse augmented mass matrix of this multibody.
-    pub fn inv_augmented_mass(&self) -> &LU<Real, Dyn, Dyn> {
+    pub fn inv_augmented_mass(&self) -> &FastLu {
         &self.inv_augmented_mass
     }
 
@@ -525,11 +638,34 @@ impl Multibody {
             .extend((0..num_jacobians).map(|_| Jacobian::zeros(0)));
     }
 
+    fn ensure_link_active_dofs(&mut self) {
+        if self.workspace.link_active_dofs.len() == self.links.len()
+            && self.workspace.link_active_dofs_ndofs == self.ndofs
+        {
+            return;
+        }
+        self.workspace.link_active_dofs.clear();
+        self.workspace.link_active_dofs.reserve(self.links.len());
+        for i in 0..self.links.len() {
+            let link = &self.links[i];
+            let mut cols = if i != 0 {
+                self.workspace.link_active_dofs[link.parent_internal_id].clone()
+            } else {
+                Vec::new()
+            };
+            let ndofs = link.joint.ndofs();
+            cols.extend(link.assembly_id..link.assembly_id + ndofs);
+            self.workspace.link_active_dofs.push(cols);
+        }
+        self.workspace.link_active_dofs_ndofs = self.ndofs;
+    }
+
     pub(crate) fn update_acceleration(&mut self, dt: Real, bodies: &RigidBodySet) {
         if self.ndofs == 0 {
             return; // Nothing to do.
         }
 
+        self.ensure_link_active_dofs();
         self.accelerations.fill(0.0);
 
         // If there is significant movement, the semi-implicit coriolis term
@@ -539,11 +675,13 @@ impl Multibody {
         let check_implicit_coriolis_divergence = dt * self.velocities.amax() >= 1.0e-3;
         // Generalized forces that derive from positions or external inputs
         // (gravity, user forces, spring position terms).
-        let mut pos_forces = DVector::zeros(if check_implicit_coriolis_divergence {
-            self.ndofs
-        } else {
-            0
-        });
+        if check_implicit_coriolis_divergence {
+            if self.workspace.pos_forces.len() != self.ndofs {
+                self.workspace.pos_forces = DVector::zeros(self.ndofs);
+            } else {
+                self.workspace.pos_forces.fill(0.0);
+            }
+        }
 
         // Eqn 42 to 45
         for i in 0..self.links.len() {
@@ -599,21 +737,31 @@ impl Multibody {
                 rb.forces.force - rb_mass * acc.linvel,
                 rb.forces.torque - gyroscopic - rb_inertia * acc.angvel,
             );
-            self.accelerations.gemv_tr(
-                1.0,
-                &self.body_jacobians[i],
-                external_forces.as_vector(),
-                1.0,
-            );
+            let ext_v = external_forces.as_vector().as_slice();
+            let j_slice = self.body_jacobians[i].as_slice();
+            let acc_slice = self.accelerations.as_mut_slice();
+            let cols = &self.workspace.link_active_dofs[i];
+            for &c in cols {
+                let jc = &j_slice[c * SPATIAL_DIM..c * SPATIAL_DIM + SPATIAL_DIM];
+                let mut dot = 0.0;
+                for k in 0..SPATIAL_DIM {
+                    dot += jc[k] * ext_v[k];
+                }
+                acc_slice[c] += dot;
+            }
 
             if check_implicit_coriolis_divergence {
                 let applied_forces = Force::new(rb.forces.force, rb.forces.torque);
-                pos_forces.gemv_tr(
-                    1.0,
-                    &self.body_jacobians[i],
-                    applied_forces.as_vector(),
-                    1.0,
-                );
+                let app_v = applied_forces.as_vector().as_slice();
+                let pos_slice = self.workspace.pos_forces.as_mut_slice();
+                for &c in cols {
+                    let jc = &j_slice[c * SPATIAL_DIM..c * SPATIAL_DIM + SPATIAL_DIM];
+                    let mut dot = 0.0;
+                    for k in 0..SPATIAL_DIM {
+                        dot += jc[k] * app_v[k];
+                    }
+                    pos_slice[c] += dot;
+                }
             }
         }
 
@@ -635,7 +783,7 @@ impl Multibody {
                         let spring_pos_force = -k * (q - rest);
                         self.accelerations[idx] += spring_pos_force - k * dt * self.velocities[idx];
                         if check_implicit_coriolis_divergence {
-                            pos_forces[idx] += spring_pos_force;
+                            self.workspace.pos_forces[idx] += spring_pos_force;
                         }
                     }
                     idx += 1;
@@ -645,11 +793,13 @@ impl Multibody {
 
         // Snapshot the full generalized forces: the energy guard may need them
         // for a re-solve with the plain mass matrix.
-        let gen_forces = if check_implicit_coriolis_divergence {
-            self.accelerations.clone()
-        } else {
-            DVector::zeros(0)
-        };
+        if check_implicit_coriolis_divergence {
+            if self.workspace.gen_forces.len() != self.ndofs {
+                self.workspace.gen_forces = self.accelerations.clone();
+            } else {
+                self.workspace.gen_forces.copy_from(&self.accelerations);
+            }
+        }
 
         self.augmented_mass_indices
             .with_rearranged_rows_mut(&mut self.accelerations, |accs| {
@@ -657,7 +807,7 @@ impl Multibody {
             });
 
         if check_implicit_coriolis_divergence {
-            self.free_velocity_energy_guard(dt, &gen_forces, &pos_forces);
+            self.free_velocity_energy_guard(dt);
         }
     }
 
@@ -670,62 +820,72 @@ impl Multibody {
     // (indicating undesired/unrealistic energy injection), we fall back to re-solving
     // the forces effect but using only the mass matrix without the implicit coriolis
     // terms.
-    fn free_velocity_energy_guard(&mut self, dt: Real, gen_forces: &DVector, pos_forces: &DVector) {
+    fn free_velocity_energy_guard(&mut self, dt: Real) {
         let eff_dim = self.augmented_mass_indices.dim_after_removal(self.ndofs);
         if eff_dim == 0 {
             return;
         }
 
+        let ndofs = self.ndofs;
+        let ws = &mut self.workspace;
+        if ws.guard_v.len() != ndofs {
+            ws.guard_v = DVector::zeros(ndofs);
+            ws.guard_f = DVector::zeros(ndofs);
+            ws.guard_f_pos = DVector::zeros(ndofs);
+            ws.guard_a = DVector::zeros(ndofs);
+        }
+        if ws.guard_ma.len() != eff_dim {
+            ws.guard_ma = DVector::zeros(eff_dim);
+            ws.guard_mv = DVector::zeros(eff_dim);
+        }
+
         // Move all quantities to the kinematic-reduced ordering of the
         // factorized matrices (no-op when there is no kinematic dof).
-        let mut v = self.velocities.clone();
-        let mut f = gen_forces.clone();
-        let mut f_pos = pos_forces.clone();
-        self.augmented_mass_indices.rearrange_rows(&mut v, true);
-        self.augmented_mass_indices.rearrange_rows(&mut f, true);
-        self.augmented_mass_indices.rearrange_rows(&mut f_pos, true);
+        ws.guard_v.copy_from(&self.velocities);
+        ws.guard_f.copy_from(&ws.gen_forces);
+        ws.guard_f_pos.copy_from(&ws.pos_forces);
+        ws.guard_a.copy_from(&self.accelerations);
+        self.augmented_mass_indices
+            .rearrange_rows(&mut ws.guard_v, true);
+        self.augmented_mass_indices
+            .rearrange_rows(&mut ws.guard_f, true);
+        self.augmented_mass_indices
+            .rearrange_rows(&mut ws.guard_f_pos, true);
+        self.augmented_mass_indices
+            .rearrange_rows(&mut ws.guard_a, true);
 
         let m = self.augmented_mass.view((0, 0), (eff_dim, eff_dim));
-        let v = v.rows(0, eff_dim);
-        let f = f.rows(0, eff_dim);
-        let f_pos = f_pos.rows(0, eff_dim);
+        let v = ws.guard_v.rows(0, eff_dim);
+        let f = ws.guard_f.rows(0, eff_dim);
+        let f_pos = ws.guard_f_pos.rows(0, eff_dim);
+        let a = ws.guard_a.rows(0, eff_dim);
 
-        let energy_delta_minus_work = |accelerations: &DVector| -> Option<Real> {
-            let mut a = accelerations.clone();
-            self.augmented_mass_indices.rearrange_rows(&mut a, true);
-            let a = a.rows(0, eff_dim).into_owned();
-            if !a.iter().all(|x| x.is_finite()) {
-                return None;
-            }
-            let m_a = m * &a;
-            let energy_delta = dt * v.dot(&m_a) + 0.5 * dt * dt * a.dot(&m_a);
+        let excessive = if !a.iter().all(|x| x.is_finite()) {
+            true
+        } else {
+            m.mul_to(&a, &mut ws.guard_ma);
+            m.mul_to(&v, &mut ws.guard_mv);
+            let energy_delta = dt * v.dot(&ws.guard_ma) + 0.5 * dt * dt * a.dot(&ws.guard_ma);
             let work = dt * v.dot(&f) + 0.5 * dt * dt * a.dot(&f_pos);
-            // Margin: a small fraction of the current kinetic energy to absorb
-            // discretization error on healthy steps.
-            let kinetic_energy = 0.5 * v.dot(&(m * v));
+            let kinetic_energy = 0.5 * v.dot(&ws.guard_mv);
             let energy_margin = 1.0e-2 * kinetic_energy + 1.0e-8;
-            Some(energy_delta - work - energy_margin)
+            (energy_delta - work - energy_margin) > 0.0
         };
 
-        match energy_delta_minus_work(&self.accelerations) {
-            Some(excess) if excess <= 0.0 => (), // Implicit update didn’t introduce too much extra energy.
-            _ => {
-                // The implicit solve injected energy (or produced non-finite
-                // values): fall back to the plain mass matrix.
-                self.accelerations.copy_from(gen_forces);
-                self.augmented_mass_indices.with_rearranged_rows_mut(
-                    &mut self.accelerations,
-                    |accs| {
-                        self.inv_augmented_mass.solve_mut(accs);
-                    },
-                );
+        if excessive {
+            // The implicit solve injected energy (or produced non-finite
+            // values): fall back to the plain mass matrix.
+            self.accelerations.copy_from(&self.workspace.gen_forces);
+            self.augmented_mass_indices
+                .with_rearranged_rows_mut(&mut self.accelerations, |accs| {
+                    self.inv_augmented_mass.solve_mut(accs);
+                });
 
-                // Last-chance check: if all else fails, just clear the accelerations vector
-                // instead of breaking the simulation. Hopefully it will get back to a
-                // sane result in a close timestep.
-                if !self.accelerations.iter().all(|x| x.is_finite()) {
-                    self.accelerations.fill(0.0);
-                }
+            // Last-chance check: if all else fails, just clear the accelerations vector
+            // instead of breaking the simulation. Hopefully it will get back to a
+            // sane result in a close timestep.
+            if !self.accelerations.iter().all(|x| x.is_finite()) {
+                self.accelerations.fill(0.0);
             }
         }
     }
@@ -766,6 +926,7 @@ impl Multibody {
     }
 
     fn update_body_jacobians(&mut self) {
+        self.ensure_link_active_dofs();
         for i in 0..self.links.len() {
             let link = &self.links[i];
 
@@ -775,6 +936,8 @@ impl Multibody {
             }
 
             let parent_to_world;
+            let ndofs = link.joint.ndofs();
+            let asm = link.assembly_id;
 
             if i != 0 {
                 let parent_id = link.parent_internal_id;
@@ -782,24 +945,29 @@ impl Multibody {
                 parent_to_world = parent_link.local_to_world;
 
                 let (link_j, parent_j) = self.body_jacobians.index_mut_const(i, parent_id);
-                link_j.copy_from(parent_j);
-
-                {
-                    let mut link_j_v = link_j.fixed_rows_mut::<DIM>(0);
-                    let parent_j_w = parent_j.fixed_rows::<ANG_DIM>(DIM);
-
-                    let shift_tr = vect_to_na(link.shift02).gcross_matrix_tr();
-                    link_j_v.gemm(1.0, &shift_tr, &parent_j_w, 1.0);
+                let shift_tr = vect_to_na(link.shift02).gcross_matrix_tr();
+                let parent_cols = &self.workspace.link_active_dofs[parent_id];
+                for &c in parent_cols {
+                    let pcol = parent_j.column(c);
+                    let mut lcol = link_j.column_mut(c);
+                    lcol.copy_from(&pcol);
+                    let pw = pcol.fixed_rows::<ANG_DIM>(DIM);
+                    let mut lv = lcol.fixed_rows_mut::<DIM>(0);
+                    lv.gemm(1.0, &shift_tr, &pw, 1.0);
+                }
+                for c in asm..asm + ndofs {
+                    link_j.column_mut(c).fill(0.0);
                 }
             } else {
-                self.body_jacobians[i].fill(0.0);
+                for c in asm..asm + ndofs {
+                    self.body_jacobians[i].column_mut(c).fill(0.0);
+                }
                 parent_to_world = Pose::IDENTITY;
             }
 
-            let ndofs = link.joint.ndofs();
             let mut tmp = SMatrix::<Real, SPATIAL_DIM, SPATIAL_DIM>::zeros();
             let mut link_joint_j = tmp.columns_mut(0, ndofs);
-            let mut link_j_part = self.body_jacobians[i].columns_mut(link.assembly_id, ndofs);
+            let mut link_j_part = self.body_jacobians[i].columns_mut(asm, ndofs);
             link.joint.jacobian(
                 &(parent_to_world.rotation * link.joint.data.local_frame1.rotation),
                 &mut link_joint_j,
@@ -808,10 +976,14 @@ impl Multibody {
 
             {
                 let link_j = &mut self.body_jacobians[i];
-                let (mut link_j_v, link_j_w) =
-                    link_j.rows_range_pair_mut(0..DIM, DIM..DIM + ANG_DIM);
                 let shift_tr = vect_to_na(link.shift23).gcross_matrix_tr();
-                link_j_v.gemm(1.0, &shift_tr, &link_j_w, 1.0);
+                let cols = &self.workspace.link_active_dofs[i];
+                for &c in cols {
+                    let mut col = link_j.column_mut(c);
+                    let lw = col.fixed_rows::<ANG_DIM>(DIM).into_owned();
+                    let mut lv = col.fixed_rows_mut::<DIM>(0);
+                    lv.gemm(1.0, &shift_tr, &lw, 1.0);
+                }
             }
         }
     }
@@ -820,6 +992,8 @@ impl Multibody {
         if self.ndofs == 0 {
             return; // Nothing to do.
         }
+
+        self.ensure_link_active_dofs();
 
         if self.augmented_mass.ncols() != self.ndofs {
             // TODO: do a resize instead of a full reallocation.
@@ -848,7 +1022,6 @@ impl Multibody {
             let rb = &bodies[link.rigid_body];
             let rb_mass = rb.mprops.effective_mass();
             let rb_inertia = rb.mprops.effective_angular_inertia().into_matrix();
-            let body_jacobian = &self.body_jacobians[i];
 
             // NOTE: the mass matrix index reordering operates on the assumption that the assembly
             //       ids are traversed in order. This assert is here to ensure the assumption always
@@ -881,16 +1054,50 @@ impl Multibody {
                 augmented_inertia += gyroscopic_matrix * dt;
             }
 
-            // TODO: optimize that (knowing the structure of the augmented inertia matrix).
-            // TODO: this could be better optimized in 2D.
-            #[allow(clippy::useless_conversion)] // Needed in 3D, no-op in 2D
-            let rb_mass_matrix_wo_gyro = concat_rb_mass_matrix(rb_mass, rb_inertia.into());
-            #[allow(clippy::useless_conversion)] // Needed in 3D, no-op in 2D
-            let rb_mass_matrix = concat_rb_mass_matrix(rb_mass, augmented_inertia.into());
-            self.augmented_mass
-                .quadform(1.0, &rb_mass_matrix_wo_gyro, body_jacobian, 1.0);
-            self.acc_augmented_mass
-                .quadform(1.0, &rb_mass_matrix, body_jacobian, 1.0);
+            let cols = &self.workspace.link_active_dofs[i];
+            #[cfg(feature = "dim3")]
+            {
+                let j_slice = self.body_jacobians[i].as_slice();
+                let ia: na::Matrix3<Real> = rb_inertia.into();
+                let ib: na::Matrix3<Real> = augmented_inertia.into();
+                let ndofs_total = self.ndofs;
+                let aug_slice = self.augmented_mass.as_mut_slice();
+                let acc_slice = self.acc_augmented_mass.as_mut_slice();
+                for &c in cols {
+                    let jc = &j_slice[c * 6..c * 6 + 6];
+                    let mv0 = rb_mass.x * jc[0];
+                    let mv1 = rb_mass.y * jc[1];
+                    let mv2 = rb_mass.z * jc[2];
+                    let (wx, wy, wz) = (jc[3], jc[4], jc[5]);
+                    let iwa0 = (ia[(0, 0)] * wx + ia[(0, 1)] * wy) + ia[(0, 2)] * wz;
+                    let iwa1 = (ia[(1, 0)] * wx + ia[(1, 1)] * wy) + ia[(1, 2)] * wz;
+                    let iwa2 = (ia[(2, 0)] * wx + ia[(2, 1)] * wy) + ia[(2, 2)] * wz;
+                    let iwb0 = (ib[(0, 0)] * wx + ib[(0, 1)] * wy) + ib[(0, 2)] * wz;
+                    let iwb1 = (ib[(1, 0)] * wx + ib[(1, 1)] * wy) + ib[(1, 2)] * wz;
+                    let iwb2 = (ib[(2, 0)] * wx + ib[(2, 1)] * wy) + ib[(2, 2)] * wz;
+                    let col_off = c * ndofs_total;
+                    for &r in cols {
+                        let jr = &j_slice[r * 6..r * 6 + 6];
+                        let v_dot = (jr[0] * mv0 + jr[1] * mv1) + jr[2] * mv2;
+                        aug_slice[col_off + r] +=
+                            ((v_dot + jr[3] * iwa0) + jr[4] * iwa1) + jr[5] * iwa2;
+                        acc_slice[col_off + r] +=
+                            ((v_dot + jr[3] * iwb0) + jr[4] * iwb1) + jr[5] * iwb2;
+                    }
+                }
+            }
+            #[cfg(feature = "dim2")]
+            {
+                let body_jacobian = &self.body_jacobians[i];
+                #[allow(clippy::useless_conversion)]
+                let rb_mass_matrix_wo_gyro = concat_rb_mass_matrix(rb_mass, rb_inertia.into());
+                #[allow(clippy::useless_conversion)]
+                let rb_mass_matrix = concat_rb_mass_matrix(rb_mass, augmented_inertia.into());
+                self.augmented_mass
+                    .quadform(1.0, &rb_mass_matrix_wo_gyro, body_jacobian, 1.0);
+                self.acc_augmented_mass
+                    .quadform(1.0, &rb_mass_matrix, body_jacobian, 1.0);
+            }
 
             /*
              *
@@ -913,33 +1120,38 @@ impl Multibody {
                 let (coriolis_v, parent_coriolis_v) = self.coriolis_v.index_mut2(i, parent_id);
                 let (coriolis_w, parent_coriolis_w) = self.coriolis_w.index_mut2(i, parent_id);
 
-                coriolis_v.copy_from(parent_coriolis_v);
-                coriolis_w.copy_from(parent_coriolis_w);
-
-                // [c1 - c0].gcross() * (JDot + JDot/u * qdot)"
                 let shift_cross_tr = vect_to_na(link.shift02).gcross_matrix_tr();
-                coriolis_v.gemm(1.0, &shift_cross_tr, parent_coriolis_w, 1.0);
-
-                // JDot (but the 2.0 originates from the sum of two identical terms in JDot and JDot/u * gdot)
                 let dvel_cross = vect_to_na(
                     rb.vels.angvel.gcross(link.shift02) + 2.0 * link.joint_velocity.linvel,
                 )
                 .gcross_matrix_tr();
-                coriolis_v.gemm(1.0, &dvel_cross, &parent_j_w, 1.0);
-
-                // JDot/u * qdot
-                coriolis_v.gemm(
-                    1.0,
-                    &vect_to_na(link.joint_velocity.linvel).gcross_matrix_tr(),
-                    &parent_j_w,
-                    1.0,
-                );
-                coriolis_v.gemm(1.0, &(parent_w * shift_cross_tr), &parent_j_w, 1.0);
-
+                let jvel_lin_tr = vect_to_na(link.joint_velocity.linvel).gcross_matrix_tr();
+                let pw_shift_tr = parent_w * shift_cross_tr;
                 #[cfg(feature = "dim3")]
-                {
-                    let vel_wrt_joint_w = vect_to_na(link.joint_velocity.angvel).gcross_matrix();
-                    coriolis_w.gemm(-1.0, &vel_wrt_joint_w, &parent_j_w, 1.0);
+                let vel_wrt_joint_w = vect_to_na(link.joint_velocity.angvel).gcross_matrix();
+
+                let parent_cols = &self.workspace.link_active_dofs[parent_id];
+                for &c in parent_cols {
+                    let mut cv = coriolis_v.column_mut(c);
+                    let mut cw = coriolis_w.column_mut(c);
+                    let pcv = parent_coriolis_v.column(c);
+                    let pcw = parent_coriolis_w.column(c);
+                    let pjw = parent_j_w.column(c);
+                    cv.copy_from(&pcv);
+                    cw.copy_from(&pcw);
+                    cv.gemm(1.0, &shift_cross_tr, &pcw, 1.0);
+                    cv.gemm(1.0, &dvel_cross, &pjw, 1.0);
+                    cv.gemm(1.0, &jvel_lin_tr, &pjw, 1.0);
+                    cv.gemm(1.0, &pw_shift_tr, &pjw, 1.0);
+                    #[cfg(feature = "dim3")]
+                    {
+                        cw.gemm(-1.0, &vel_wrt_joint_w, &pjw, 1.0);
+                    }
+                }
+
+                for c in link.assembly_id..link.assembly_id + ndofs {
+                    coriolis_v.column_mut(c).fill(0.0);
+                    coriolis_w.column_mut(c).fill(0.0);
                 }
 
                 // JDot (but the 2.0 originates from the sum of two identical terms in JDot and JDot/u * gdot)
@@ -965,8 +1177,10 @@ impl Multibody {
                     }
                 }
             } else {
-                self.coriolis_v[i].fill(0.0);
-                self.coriolis_w[i].fill(0.0);
+                for &c in cols {
+                    self.coriolis_v[i].column_mut(c).fill(0.0);
+                    self.coriolis_w[i].column_mut(c).fill(0.0);
+                }
             }
 
             let coriolis_v = &mut self.coriolis_v[i];
@@ -975,50 +1189,76 @@ impl Multibody {
             {
                 // [c3 - c2].gcross() * (JDot + JDot/u * qdot)
                 let shift_cross_tr = vect_to_na(link.shift23).gcross_matrix_tr();
-                coriolis_v.gemm(1.0, &shift_cross_tr, coriolis_w, 1.0);
-
                 // JDot
                 let dvel_cross = vect_to_na(rb.vels.angvel.gcross(link.shift23)).gcross_matrix_tr();
-                coriolis_v.gemm(1.0, &dvel_cross, &rb_j_w, 1.0);
-
                 // JDot/u * qdot
-                coriolis_v.gemm(
-                    1.0,
-                    &(SimdAngVector::<Real>::from(rb.vels.angvel).gcross_matrix() * shift_cross_tr),
-                    &rb_j_w,
-                    1.0,
-                );
+                let w_shift_tr =
+                    SimdAngVector::<Real>::from(rb.vels.angvel).gcross_matrix() * shift_cross_tr;
+
+                for &c in cols {
+                    let mut cv = coriolis_v.column_mut(c);
+                    let cw = coriolis_w.column(c);
+                    let rjw = rb_j_w.column(c);
+                    cv.gemm(1.0, &shift_cross_tr, &cw, 1.0);
+                    cv.gemm(1.0, &dvel_cross, &rjw, 1.0);
+                    cv.gemm(1.0, &w_shift_tr, &rjw, 1.0);
+                }
             }
 
-            let coriolis_v = &mut self.coriolis_v[i];
-            let coriolis_w = &mut self.coriolis_w[i];
+            let coriolis_v = &self.coriolis_v[i];
+            let coriolis_w = &self.coriolis_w[i];
 
             /*
              * Meld with the mass matrix.
              */
-            {
-                let mut i_coriolis_dt_v = self.i_coriolis_dt.fixed_rows_mut::<DIM>(0);
-                i_coriolis_dt_v.copy_from(coriolis_v);
-                let rb_mass_dt = vect_to_na(rb_mass * dt);
-                i_coriolis_dt_v
-                    .column_iter_mut()
-                    .for_each(|mut c| c.component_mul_assign(&rb_mass_dt));
-            }
-
-            #[cfg(feature = "dim2")]
-            {
-                let mut i_coriolis_dt_w = self.i_coriolis_dt.fixed_rows_mut::<ANG_DIM>(DIM);
-                // NOTE: this is just an axpy, but on row columns.
-                i_coriolis_dt_w.zip_apply(coriolis_w, |o, x| *o = x * dt * rb_inertia);
-            }
             #[cfg(feature = "dim3")]
             {
-                let mut i_coriolis_dt_w = self.i_coriolis_dt.fixed_rows_mut::<ANG_DIM>(DIM);
-                i_coriolis_dt_w.gemm(dt, &mat_to_na(rb_inertia), coriolis_w, 0.0);
+                let j_slice = rb_j.as_slice();
+                let cv_slice = coriolis_v.as_slice();
+                let cw_slice = coriolis_w.as_slice();
+                let rb_mass_dt = rb_mass * dt;
+                let ia_dt = mat_to_na(rb_inertia) * dt;
+                let ndofs_total = self.ndofs;
+                let acc_slice = self.acc_augmented_mass.as_mut_slice();
+                for &c in cols {
+                    let cv = &cv_slice[c * 3..c * 3 + 3];
+                    let cw = &cw_slice[c * 3..c * 3 + 3];
+                    let ic0 = cv[0] * rb_mass_dt.x;
+                    let ic1 = cv[1] * rb_mass_dt.y;
+                    let ic2 = cv[2] * rb_mass_dt.z;
+                    let ic3 =
+                        (ia_dt[(0, 0)] * cw[0] + ia_dt[(0, 1)] * cw[1]) + ia_dt[(0, 2)] * cw[2];
+                    let ic4 =
+                        (ia_dt[(1, 0)] * cw[0] + ia_dt[(1, 1)] * cw[1]) + ia_dt[(1, 2)] * cw[2];
+                    let ic5 =
+                        (ia_dt[(2, 0)] * cw[0] + ia_dt[(2, 1)] * cw[1]) + ia_dt[(2, 2)] * cw[2];
+                    let col_off = c * ndofs_total;
+                    for &r in cols {
+                        let jr = &j_slice[r * 6..r * 6 + 6];
+                        acc_slice[col_off + r] += ((((jr[0] * ic0 + jr[1] * ic1) + jr[2] * ic2)
+                            + jr[3] * ic3)
+                            + jr[4] * ic4)
+                            + jr[5] * ic5;
+                    }
+                }
             }
-
-            self.acc_augmented_mass
-                .gemm_tr(1.0, rb_j, &self.i_coriolis_dt, 1.0);
+            #[cfg(feature = "dim2")]
+            {
+                {
+                    let mut i_coriolis_dt_v = self.i_coriolis_dt.fixed_rows_mut::<DIM>(0);
+                    i_coriolis_dt_v.copy_from(coriolis_v);
+                    let rb_mass_dt = vect_to_na(rb_mass * dt);
+                    i_coriolis_dt_v
+                        .column_iter_mut()
+                        .for_each(|mut c| c.component_mul_assign(&rb_mass_dt));
+                }
+                {
+                    let mut i_coriolis_dt_w = self.i_coriolis_dt.fixed_rows_mut::<ANG_DIM>(DIM);
+                    i_coriolis_dt_w.zip_apply(coriolis_w, |o, x| *o = x * dt * rb_inertia);
+                }
+                self.acc_augmented_mass
+                    .gemm_tr(1.0, rb_j, &self.i_coriolis_dt, 1.0);
+            }
         }
 
         /*
@@ -1071,17 +1311,10 @@ impl Multibody {
         self.augmented_mass_indices
             .rearrange_rows(&mut self.augmented_mass, true);
 
-        // TODO: avoid allocation inside LU at each timestep.
-        self.acc_inv_augmented_mass = LU::new(
-            self.acc_augmented_mass
-                .view((0, 0), (effective_dim, effective_dim))
-                .into_owned(),
-        );
-        self.inv_augmented_mass = LU::new(
-            self.augmented_mass
-                .view((0, 0), (effective_dim, effective_dim))
-                .into_owned(),
-        );
+        self.acc_inv_augmented_mass
+            .factor_in_place(&self.acc_augmented_mass, effective_dim);
+        self.inv_augmented_mass
+            .factor_in_place(&self.augmented_mass, effective_dim);
     }
 
     /// Per-DoF inverse joint-space inertia `diag(M⁻¹)` at the current configuration, where `M`
@@ -1631,12 +1864,28 @@ impl Multibody {
         };
 
         let link = &self.links[link_id];
-        let mut out_j = jacobians.rows_mut(*j_id, self.ndofs);
-        self.body_jacobians[link.internal_id].tr_mul_to(force.as_vector(), &mut out_j);
-
-        // TODO: Optimize with a copy_nonoverlapping?
-        for i in 0..self.ndofs {
-            jacobians[wj_id + i] = jacobians[*j_id + i];
+        let cols_opt = self.workspace.link_active_dofs.get(link.internal_id);
+        if let Some(cols) = cols_opt {
+            let jac_slice = jacobians.as_mut_slice();
+            let j_out = &mut jac_slice[*j_id..*j_id + self.ndofs];
+            j_out.fill(0.0);
+            let f_v = force.as_vector().as_slice();
+            let bj_slice = self.body_jacobians[link.internal_id].as_slice();
+            for &c in cols {
+                let jc = &bj_slice[c * SPATIAL_DIM..c * SPATIAL_DIM + SPATIAL_DIM];
+                let mut dot = 0.0;
+                for k in 0..SPATIAL_DIM {
+                    dot += jc[k] * f_v[k];
+                }
+                j_out[c] = dot;
+            }
+            jac_slice.copy_within(*j_id..*j_id + self.ndofs, wj_id);
+        } else {
+            let mut out_j = jacobians.rows_mut(*j_id, self.ndofs);
+            self.body_jacobians[link.internal_id].tr_mul_to(force.as_vector(), &mut out_j);
+            jacobians
+                .as_mut_slice()
+                .copy_within(*j_id..*j_id + self.ndofs, wj_id);
         }
 
         {

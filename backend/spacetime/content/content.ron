@@ -2744,6 +2744,7 @@
             (1255751060): "generic.parts",
             (1746585234): "salvage.ruin",
             (3177449342): "generic.chips",
+            (3200918732): "activity.quarry_rush",
             (3569355399): "enemy.hollow_drone",
             (3642963017): "activity.scrapyard_brawl",
             (3862183176): "salvage.wreck",
@@ -4115,6 +4116,11 @@
             (3177449342): (
                 file: (version: 1, source: "generic.chips", origin: None, drops: (base: 1, per_drop: 0, max: 1), entries: [(weight: 1, pool: ["chip.cortex", "chip.sensor", "chip.conduit", "chip.heart"], rarity: Some(Generic), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
                 entries: [(weight: 1, pool: Items(archetypes: [((3771597398), 4294967295), ((3172053395), 4294967295), ((571776249), 4294967295), ((1839130597), 4294967295)], rarity: {Common: 60, Uncommon: 28, Rare: 10, Legendary: 2, Exotic: 0}, exotic_perk: None))],
+                fixed: [],
+            ),
+            (3200918732): (
+                file: (version: 1, source: "activity.quarry_rush", origin: Some("origin.quarry_born"), drops: (base: 1, per_drop: 400, max: 3), entries: [(weight: 45, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.glass"], rarity: None, amount: Some((6, 16)), exotic_perk: None), (weight: 30, pool: ["tire.all_terrain", "tire.mud"], rarity: Some(Weights({Uncommon: 65, Rare: 30, Legendary: 5})), amount: None, exotic_perk: None), (weight: 25, pool: ["panel.armour_*"], rarity: Some(Weights({Uncommon: 60, Rare: 33, Legendary: 7})), amount: None, exotic_perk: None)], legendary_double_options: false, fixed: []),
+                entries: [(weight: 45, pool: Material(materials: [(45284), (60049), (46887)], min: 6, max: 16)), (weight: 30, pool: Items(archetypes: [((2034146297), 1), ((251136488), 1)], rarity: {Uncommon: 65, Rare: 30, Legendary: 5}, exotic_perk: None)), (weight: 25, pool: Items(archetypes: [((3950845488), 0)], rarity: {Uncommon: 60, Rare: 33, Legendary: 7}, exotic_perk: None))],
                 fixed: [],
             ),
             (3569355399): (

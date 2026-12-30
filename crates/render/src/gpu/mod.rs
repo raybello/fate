@@ -167,12 +167,27 @@ struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
+    /// Coarser levels, after the full mesh in `indices` (FATE-127).
+    lods: Vec<lod::LodRange>,
     kind: MeshKind,
     centre: Vec3,
     radius: f32,
     /// Object-space bounds (lit meshes; a tread's loop comes from them).
     min: Vec3,
     max: Vec3,
+}
+
+impl GpuMesh {
+    /// The indices of LOD `level` (0 is the full mesh).
+    fn range(&self, level: u8) -> std::ops::Range<u32> {
+        match level
+            .checked_sub(1)
+            .and_then(|i| self.lods.get(usize::from(i)))
+        {
+            Some(l) => l.first..l.first + l.count,
+            None => 0..self.index_count,
+        }
+    }
 }
 
 /// A grow-only GPU buffer for per-frame data.
@@ -250,6 +265,7 @@ struct Effective {
     fxaa: bool,
     samples: u32,
     lod_distance: f32,
+    lod_scale: f32,
     terrain_texture: u32,
     vfx_density: f32,
 }
@@ -355,6 +371,10 @@ pub struct Renderer {
     /// Dent meshes by the mesh they were split from, with how many part
     /// groups use each: vehicles drawn from the same model share them.
     dense_of: std::collections::HashMap<MeshId, (MeshId, u32)>,
+    /// The LOD each draw had last frame, for the hysteresis.
+    lod_memory: lod::LodMemory,
+    /// Whether models switch LODs (off for before-and-after captures).
+    model_lods: bool,
     /// In-progress sliced glb uploads by asset key (FATE-131).
     glb_uploads: std::collections::BTreeMap<String, GlbUpload>,
     post_effects: Vec<wgpu::RenderPipeline>,
@@ -456,6 +476,7 @@ fn effective(
             p.msaa.min(msaa_cap).max(1)
         },
         lod_distance: p.part_lod_distance,
+        lod_scale: p.lod_distance_scale,
         terrain_texture: p.terrain_texture,
         vfx_density: p.vfx_density,
     }
@@ -735,6 +756,8 @@ impl Renderer {
             materials: Vec::new(),
             groups: Vec::new(),
             dense_of: Default::default(),
+            lod_memory: Default::default(),
+            model_lods: true,
             glb_uploads: Default::default(),
             post_effects: Vec::new(),
             timer,
@@ -1265,7 +1288,22 @@ impl Renderer {
                 color: colors.and_then(|c| c.get(i).copied()).unwrap_or([255; 4]),
             })
             .collect();
-        let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &m.indices);
+        let mut all = m.indices.clone();
+        let lods = m
+            .lods
+            .iter()
+            .map(|l| {
+                let first = all.len() as u32;
+                all.extend_from_slice(&l.indices);
+                lod::LodRange {
+                    first,
+                    count: l.indices.len() as u32,
+                    distance_m: l.distance_m,
+                    deviation_m: l.deviation_m,
+                }
+            })
+            .collect();
+        let (vertices, indices) = self.buffers(bytemuck::cast_slice(&verts), &all);
         let (centre, radius) = crate::culling::bounding_sphere(&m.positions);
         let (min, max) = m.positions.iter().fold(
             (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
@@ -1275,6 +1313,7 @@ impl Renderer {
             vertices,
             indices,
             index_count: m.indices.len() as u32,
+            lods,
             kind: MeshKind::Lit { double_sided },
             centre,
             radius,
@@ -1315,6 +1354,7 @@ impl Renderer {
             vertices,
             indices,
             index_count: m.indices.len() as u32,
+            lods: Vec::new(),
             kind: MeshKind::Terrain,
             centre,
             radius,
@@ -1341,6 +1381,7 @@ impl Renderer {
             vertices,
             indices,
             index_count: m.indices.len() as u32,
+            lods: Vec::new(),
             kind: MeshKind::Water,
             centre,
             // The waves lift the surface a little above its mesh.
@@ -1362,6 +1403,12 @@ impl Renderer {
         {
             *slot = None;
         }
+    }
+
+    /// Turns model LODs off or on (on by default): off draws every mesh in
+    /// full at any distance, for before-and-after captures.
+    pub fn set_model_lods(&mut self, on: bool) {
+        self.model_lods = on;
     }
 
     /// Registers a material.

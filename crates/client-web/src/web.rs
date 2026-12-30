@@ -156,6 +156,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     let mut renderer = Renderer::new(SurfaceTarget::Canvas(canvas.clone()), cfg)
         .await
         .map_err(err)?;
+    renderer.set_model_lods(!opts.lods_off);
     if let Some(l) = Lighting::preset(&opts.time) {
         renderer.lighting = l;
     }
@@ -572,12 +573,18 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         .pump_terrain_detail(crate::demo::clock_ms, detail_budget);
     let spent = win.performance().map_or(0.0, |p| p.now()) - t0;
     // For load and hitch reports: `data-frame-log` lists the last frames as
-    // `interval/cpu` pairs in ms, refreshed every 60 frames.
+    // `interval/cpu/triangles` (ms, ms, both main and shadow passes),
+    // refreshed every 60 frames.
     if s.frame_log.len() == FRAME_LOG {
         s.frame_log.pop_front();
     }
-    s.frame_log
-        .push_back(format!("{:.1}/{:.1}", (dt * 1e3) as f32, spent as f32));
+    let st = s.renderer.stats();
+    let tris = st.triangles + st.shadow_triangles;
+    s.frame_log.push_back(format!(
+        "{:.1}/{:.1}/{tris}",
+        (dt * 1e3) as f32,
+        spent as f32
+    ));
     s.frames += 1;
     if s.frames.is_multiple_of(60) {
         s.frame_log_buf.clear();

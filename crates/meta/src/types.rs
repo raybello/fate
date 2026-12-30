@@ -226,8 +226,19 @@ pub enum Credential {
         /// Shown to other players.
         display_name: String,
     },
-    /// A backend token (a SpacetimeDB identity token, or an OIDC token).
+    /// A backend token: the SpacetimeDB identity token of an anonymous
+    /// account (07b §13), or an identity provider's OIDC id_token, which
+    /// SpacetimeDB verifies itself (FATE-99, ADR 0016).
     Token(String),
+    /// An identity provider's verified (issuer, subject). Only the memory
+    /// store takes it, standing in for a provider's id_token in tests and
+    /// the dev tools. A real backend learns these from the token it checked.
+    Oidc {
+        /// The provider (`iss`).
+        issuer: String,
+        /// The provider's account (`sub`).
+        subject: String,
+    },
     /// Sandbox mode. Only the memory store accepts it; its items are flagged
     /// `sandbox` and never leave that store.
     Sandbox {

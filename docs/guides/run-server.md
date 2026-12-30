@@ -26,6 +26,7 @@ cargo run --release -p fate-tools --bin fate-sim-run -- --replay yard.fatereplay
 | `--bots N` | Fill only the first N slots |
 | `--loss-pct P` | Lose this share of the bots' packets |
 | `--unpaced` | Run as fast as possible |
+| `--tick-log FILE` | Write each tick's time, CPU time (ms) and boosted vehicles |
 | `--record FILE` | Write a replay, and its hashes beside it |
 | `--match-id N`, `--orchestrator-key HEX`, `--players N` | Set by the [orchestrator](../architecture/matchmaking.md): the match, the key its join tokens are signed with, and how many players are coming |
 | `--server-id N`, `--key FILE` | This server's registered `server_key` id and secret key (64 hex digits in the file), which sign the match report ([Match results](../architecture/match-results.md)) |
@@ -98,7 +99,8 @@ http://127.0.0.1:8080/?scene=test.lagcomp.strafe&join=127.0.0.1:4433&hash=<hash>
 
 The client builds the match's scene itself, as the server did. It predicts its own vehicle, draws
 the other ones from interpolated snapshots, and sends its inputs with the aim point. With
-`--hud off` (native) or `hud=demo` (web) the debug overlay adds the net lines:
+`--hud off` on native or `hud=demo` in browser debug builds and builds with
+`FEATURES=net-diagnostics scripts/web-build.sh` shows detailed network diagnostics:
 
 ```text
 net: slot 1 | tick 812 (server 809) | RTT 18 ms
