@@ -1,6 +1,6 @@
 # 0014: Web hosting and cross-origin isolation
 
-- **Status:** Proposed
+- **Status:** Accepted (B in effect since FATE-65's Cloudflare move, with A as the fallback)
 - **Date:** 2026-12-29
 - **Deciders:** Tiny (lead); the account question goes to the owner
 - **Plane:** FATE-65; spec 07b §11
@@ -32,6 +32,19 @@ service worker, `coi-sw.js`, that re-serves each response with the headers.
 | C. Our own Caddy | Full control. Serves precompressed `.br` files. Can share an origin with the activity servers and their Let's Encrypt certificates. | A server to run and pay for (about $5 a month for the smallest VM), with uptime, TLS renewals and DDoS left to us. Phase 3's servers are not running in public yet. |
 
 ## Decision
+
+!!! note "Update: the move to Cloudflare (Workers static assets)"
+    The owner set up Cloudflare (2026-12-29) as a Worker named `fate` on
+    their workers.dev subdomain, rather than a Pages project. `docs.yml` now
+    deploys the site to it on every push to `main`, with `wrangler deploy` and
+    `tools/deploy/web/wrangler.toml`: an assets-only Worker serving `site/`,
+    with `tools/deploy/web/_headers` at the assets root. Workers static
+    assets read `_headers` as Pages does. The headers cover `/play/` only:
+    the docs pages load KaTeX and Vega from a CDN, which `require-corp` would
+    block. The address is <https://fate.raymondbello11.workers.dev/play/>.
+    `cloudflare isolation` checks it in headless Chrome after each deploy,
+    isolated with no reload. GitHub Pages and the service worker stay as the
+    fallback.
 
 **Proposed: B, Cloudflare Pages, once the owner approves a Cloudflare
 account. Until then, A stays.** A is not a stopgap that needs replacing in a
