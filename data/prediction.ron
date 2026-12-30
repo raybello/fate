@@ -7,7 +7,11 @@
     ring_ticks: 128,
     // Reconcile when the chassis at the snapshot's tick is off by more than
     // this (tunable).
-    position_m: 0.05,
+    position_m: 0.02,
+    // The same while another vehicle is near enough to touch (within
+    // contact_radius_m, below): that vehicle is a one-body stand-in with no
+    // part poses, and a vehicle pushing it rests about 2 cm off the server's.
+    position_touching_m: 0.05,
     rotation_deg: 2.0,
     // A wheel's spin, steer or suspension off by more than these (tunable).
     wheel_spin_rad: 0.5,

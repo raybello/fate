@@ -277,18 +277,17 @@ close enough, so the stand-in now does two things in `NetPlay::pose_near`:
 | 0.02 | kinematic always | 0 | 449 |
 | 0.02 | kinematic while closing | 0 | 168 |
 | 0.02 | kinematic while closing, drive otherwise (this branch) | **0** | **127** |
-| 0.05 | kinematic while closing, drive otherwise (this branch) | 0 | 0 |
+| 0.05 | kinematic while closing, drive otherwise | 0 | 0 |
+| 0.02, and 0.05 while touching (`position_touching_m`, shipped) | kinematic while closing, drive otherwise | **0** | **0** |
 
-**Still open at 2 cm: the pushing side.** Its corrections come every 28 ticks at the same
-2.09 cm and 0.7°, and a re-run from the server's state comes back to them at once. So it is a
-standing offset, not a drift: the pushing vehicle rests 2 cm off where it rests on the server.
-The likely cause is that the pushed vehicle's parts give on their joints under the push on the
-server, which a rigid one-body stand-in cannot do, and the snapshots carry no part poses. That
-leaves two real fixes: replicate the part poses of a vehicle in contact, or compare the own
-state with a looser threshold (5 cm) while a stand-in is within `contact_radius_m`, keeping 2 cm
-otherwise. `position_m` stays 0.05 until one of them lands. Separately, the server-knock case
-at 2 cm measures a 10.15 cm max on this branch (9.85 cm on #255's), at the 10 cm line either way,
-because 183 ms after a knock is its floor ([gate evidence, row 5](../guides/phase3-gate-evidence.md)).
+**The pushing side at 2 cm.** Its corrections came every 28 ticks at the same 2.09 cm and 0.7°,
+and a re-run from the server's state came back to them at once: a standing offset, not a drift.
+The pushing vehicle rests 2 cm off where it rests on the server, most likely because the pushed
+vehicle's parts give on their joints there, which a rigid one-body stand-in cannot do, and the
+snapshots carry no part poses. So the own state is compared at `position_touching_m` (5 cm)
+while any stand-in is posed (within `contact_radius_m`, released at 1.5 radii), and at
+`position_m` (2 cm) otherwise. The later fix is to replicate the part poses of a vehicle in
+contact, so the stand-in gives as the real one does and one threshold serves both.
 
 Tried and dropped, in wall-time runs (none moved the numbers beyond run-to-run noise):
 - **Re-running when a snapshot shows a nearby vehicle off its pose** (1 cm, then 2 mm): 1 to 35

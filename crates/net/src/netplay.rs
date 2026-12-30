@@ -879,7 +879,12 @@ impl NetPlay {
             return;
         }
         let Some(slot) = self.ring.get(s) else { return };
-        if !slot.chassis.needs_correction(&server, &self.pcfg) {
+        let pcfg = if self.near.is_empty() {
+            std::borrow::Cow::Borrowed(&self.pcfg)
+        } else {
+            std::borrow::Cow::Owned(self.pcfg.touching())
+        };
+        if !slot.chassis.needs_correction(&server, &pcfg) {
             return;
         }
         // Drawn pose before, for the smoothing offset.

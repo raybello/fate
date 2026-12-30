@@ -38,6 +38,10 @@ pub struct PredictionConfig {
     pub ring_ticks: u32,
     /// Chassis position error that triggers a correction, m.
     pub position_m: f32,
+    /// [`PredictionConfig::position_m`] while another vehicle is posed as a
+    /// stand-in within `contact_radius_m`: the stand-in has no part poses,
+    /// so a pushing vehicle rests about 2 cm off the server's (FATE-57).
+    pub position_touching_m: f32,
     /// Chassis rotation error that triggers a correction, degrees.
     pub rotation_deg: f32,
     /// Wheel spin error, rad.
@@ -65,6 +69,14 @@ pub struct PredictionConfig {
 }
 
 impl PredictionConfig {
+    /// This config with the position threshold for touching another vehicle.
+    pub fn touching(&self) -> Self {
+        Self {
+            position_m: self.position_touching_m,
+            ..self.clone()
+        }
+    }
+
     /// Parses a config.
     pub fn from_ron(text: &str) -> Result<Self, String> {
         let c: Self = ron::from_str(text).map_err(|e| e.to_string())?;
@@ -530,7 +542,8 @@ mod tests {
     fn the_builtin_config_follows_07b() {
         let c = PredictionConfig::builtin();
         assert_eq!(c.ring_ticks, 128);
-        assert_eq!(c.position_m, 0.05);
+        assert_eq!(c.position_m, 0.02);
+        assert_eq!(c.position_touching_m, 0.05);
         assert_eq!(c.rotation_deg, 2.0);
         assert_eq!(c.max_slew, 0.02);
     }
