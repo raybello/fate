@@ -94,6 +94,25 @@ for 120 rendered frames.
 node scripts/web-coi.mjs --root site --cases quarry --headers
 ```
 
+### Networked Quarry Rush
+
+One paired Chromium WebGPU capture per build at 1920×1080, Medium, on an
+Apple M1 Pro. Both clients joined the same local activity setup over
+WebSocket with 11 bot slots and one browser slot. The capture builds used
+`wasm-release` without `wasm-opt`, on the network client stack with this
+patch applied. The final 480 frames were sampled during the running match.
+
+| Build and window | CPU p50 | CPU p99 | Worst CPU frame |
+| --- | ---: | ---: | ---: |
+| Single-threaded, all 1,680 frames | 3.0 ms | 11.6 ms | 274.2 ms |
+| Six Rayon workers, all 1,680 frames | 3.1 ms | 11.3 ms | 230.1 ms |
+| Single-threaded, final 480 frames | 2.9 ms | 3.3 ms | 3.3 ms |
+| Six Rayon workers, final 480 frames | 3.1 ms | 3.8 ms | 4.0 ms |
+
+Neither build had frame intervals of 25 ms or longer in the final window.
+The full capture includes startup stalls, and this pair does not establish
+a steady-state speedup from threading.
+
 === "Isolated, Chromium 156"
 
     ![threads.html in Chromium](../assets/img/threads/threads-chromium-o3.jpg)
