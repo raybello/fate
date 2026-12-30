@@ -35,6 +35,10 @@ Fate's own: the theme's chamfered panels, Inter labels, cyan for your side and h
 The clock turns to the danger colour in the last 30 s. The wave warning shows from
 `warn_from` to `next_at`, which the activity's rules set.
 
+Icons: the crew panel shows `role.digger`, `role.hauler` and `role.guard`, and the kill feed
+`hud.wreck` between killer and victim. Until they are delivered, the HUD draws placeholders: the
+role's initial in the hexagon, and a ring with a cross.
+
 In a match, Tab and the controller's View button hold the scoreboard instead of opening the
 inventory, and the map opens from M only.
 
