@@ -124,7 +124,7 @@ proptest! {
 
     #[test]
     fn inputs_round_trip(first_tick in any::<u32>(), frames in prop::collection::vec(arb_frame(), 1..=8)) {
-        round_trip(&Input { first_tick, frames }, None);
+        round_trip(&Input { view_tick: (first_tick % 3 != 0).then_some(first_tick / 3), first_tick, frames }, None);
     }
 
     #[test]
@@ -280,6 +280,7 @@ impl Pair {
                 }
             }
             let input = Input {
+                view_tick: None,
                 first_tick: tick.saturating_sub(7),
                 frames: vec![InputFrame::default(); 8.min(tick as usize + 1)],
             };
@@ -326,6 +327,7 @@ fn a_delta_against_a_baseline_the_client_lost_is_refused() {
     client.receive(&full, &cfg).unwrap();
     let ack = client.write_input(
         &Input {
+            view_tick: None,
             first_tick: 0,
             frames: vec![InputFrame::default()],
         },
@@ -378,6 +380,7 @@ fn nothing_acked_for_a_second_means_a_full_snapshot() {
     client.receive(&out[0], &cfg).unwrap();
     let ack = client.write_input(
         &Input {
+            view_tick: None,
             first_tick: 0,
             frames: vec![InputFrame::default()],
         },
@@ -412,6 +415,7 @@ fn thirty_vehicles_fit_the_datagram_budgets() {
     }
     let ack = client.write_input(
         &Input {
+            view_tick: None,
             first_tick: 0,
             frames: vec![InputFrame::default()],
         },
