@@ -231,8 +231,10 @@ water_draws = 60
 # Raised to 6.9 in FATE-57 (PR 240): the browser joins match servers, so
 # the web client links the netcode (prediction, interpolation, the
 # snapshot codec and the WebTransport/WebSocket glue): 6.801 MB gzip with
-# fate-client-web at opt-level s and fate-transport at z. FATE-60's
-# SpacetimeDB lobby raises it again on top of this.
+# fate-client-web at opt-level s. Owner-approved (2026-12-30), so
+# fate-client-web is back at the profile's opt-level 3 (no frame-time
+# cost) and only fate-transport stays at z. FATE-60's SpacetimeDB lobby
+# raises it again on top of this.
 wasm_gz_mb = 6.9
 
 [mem]

@@ -152,11 +152,8 @@ opt-level = "z"
 [profile.wasm-release.package.fate-meta-memory]
 opt-level = "z"
 
-# Size-optimize browser integration while keeping the simulation and renderer
-# at the profile default. Transport I/O runs in the JavaScript worker.
-[profile.wasm-release.package.fate-client-web]
-opt-level = "s"
-
+# Transport I/O runs in the JavaScript worker: size over speed for the
+# browser's transport glue.
 [profile.wasm-release.package.fate-transport]
 opt-level = "z"
 
