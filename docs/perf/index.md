@@ -60,6 +60,15 @@ python3 scripts/perf-report.py /tmp/perf-web web.md
 The page's cost is its main-thread time per frame. The interval column shows what the browser
 achieved, and a frame whose interval is over 25 ms missed a vsync.
 
+`--startup` measures the start instead: the title menu, the scene loading behind it, Enter, and the
+first seconds of driving ([results](web-startup.md)). It needs a `FEATURES=perf` build for
+`--measures`, which names what ran in each slow frame and checks that the game really started:
+
+```sh
+FEATURES=perf scripts/web-build.sh
+node scripts/perf-web.mjs /tmp/perf-start --startup --runs 3 --measures --url http://127.0.0.1:8093/
+```
+
 The reference scenes:
 
 | Name | Scenario | Length |

@@ -454,15 +454,37 @@ pub fn tire_model() -> Result<fate_sim::tire::TireModelDef, VehicleError> {
 
 /// The part library with every part and model.
 pub fn library() -> Result<PartLibrary, VehicleError> {
-    let mut lib = PartLibrary::new();
-    lib.add_parts(PARTS.iter().copied())?;
-    // On the web, only the models streamed in so far (FATE-132).
-    for path in model_paths() {
-        if let Some(bytes) = model_bytes(path) {
-            lib.add_model(path, bytes)?;
+    let mut b = LibraryBuild::default();
+    while !b.step()? {}
+    Ok(b.lib)
+}
+
+/// [`library`] a file at a time (FATE-65).
+#[derive(Default)]
+pub struct LibraryBuild {
+    /// The library so far.
+    pub lib: PartLibrary,
+    next: usize,
+}
+
+impl LibraryBuild {
+    /// Adds the next part or model; true once there are no more.
+    pub fn step(&mut self) -> Result<bool, VehicleError> {
+        let i = self.next;
+        self.next += 1;
+        if let Some(part) = PARTS.get(i) {
+            self.lib.add_parts([*part])?;
+            return Ok(false);
         }
+        let Some(path) = model_paths().nth(i - PARTS.len()) else {
+            return Ok(true);
+        };
+        // On the web, only the models streamed in so far (FATE-132).
+        if let Some(bytes) = model_bytes(path) {
+            self.lib.add_model(path, bytes)?;
+        }
+        Ok(false)
     }
-    Ok(lib)
 }
 
 /// A vehicle definition by id, for example `vehicle.pickup_4x4`.

@@ -6,6 +6,14 @@
 //   node scripts/perf-web.mjs <out-dir> [--url http://127.0.0.1:8080/]
 //        [--scenes m1,camp] [--seconds N] [--backend webgpu|webgl2]
 //        [--query lods=off] [--chrome <path to chrome-headless-shell>]
+//   node scripts/perf-web.mjs <out-dir> --startup [--runs 3] [--seconds 12]
+//        [--press-ms 1000] [--scenes title,quarry]
+//
+// `--startup` (FATE-65) measures the start instead: the title menu, the scene
+// loading behind it, Enter pressed `--press-ms` after the scene is in (0: as
+// soon as the menu shows), and play for `--seconds`. It writes every frame's
+// interval and cost, and lists the frames over 16.7 ms; with `--measures`,
+// also what ran in each.
 //
 // Serve the build first (scripts/web-build.sh, then scripts/devserve.py).
 // Needs `playwright-core` (npm i playwright-core, no browser download) and a
@@ -45,6 +53,15 @@ const SCENES = [
   ["ford", "world.ford", 30],
 ];
 
+// The starts `--startup` measures: the playtest build's title menu over
+// (name, scene); no scene is the one data/playtest.ron starts.
+const STARTS = [
+  ["title", null],
+  ["quarry", "activity.quarry_rush"],
+];
+// A 60 Hz frame, ms, with the rounding of the browser's clock.
+const FRAME_MS = 16.75;
+
 const args = process.argv.slice(2);
 const out = args[0];
 const opt = (k, d) => {
@@ -76,6 +93,11 @@ const browser = await pw.chromium.launch({
   args: ["--enable-unsafe-webgpu", "--enable-features=WebGPU,Vulkan", "--use-angle=metal", "--enable-gpu", "--disable-software-rasterizer", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"],
 });
 mkdirSync(out, { recursive: true });
+if (args.includes("--startup")) {
+  await startup();
+  await browser.close();
+  process.exit(0);
+}
 const index = [];
 for (const [name, scene, sceneSeconds] of SCENES) {
   const seconds = fixedSeconds ? Number(fixedSeconds) : sceneSeconds;
@@ -155,3 +177,99 @@ for (const [name, scene, sceneSeconds] of SCENES) {
 }
 writeFileSync(join(out, "index.json"), JSON.stringify(index, null, 1));
 await browser.close();
+
+// One start: the page's own frame times, from the menu's first frame until
+// `seconds` after Enter.
+async function startOnce(scene, seconds, pressMs) {
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => /panicked|\berror\b/i.test(m.text()) && errors.push(m.text()));
+  await page.addInitScript(() => {
+    performance.setResourceTimingBufferSize(5000);
+    const at = (window.__raf = []);
+    const tick = (t) => {
+      at.push(t);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+  await page.goto(`${url}?playtest=1${scene ? `&scene=${scene}` : ""}${backend === "webgl2" ? "&backend=webgl2" : ""}${query ? `&${query}` : ""}`);
+  const attr = (k) => page.waitForFunction((k) => document.querySelector("canvas")?.getAttribute(k), k, { timeout: 120000 }).then((h) => h.jsonValue()).then(Number);
+  const menu = await attr("data-first-frame-ms");
+  if (pressMs > 0) {
+    await attr("data-scene-ms");
+    await page.waitForTimeout(pressMs);
+  }
+  const pressed = await page.evaluate(() => performance.now());
+  // Held over a few frames: a tap between two frames is not seen.
+  await page.keyboard.press("Enter", { delay: 100 });
+  const sceneMs = await attr("data-scene-ms");
+  // Drive off, as a player does: new ground loads and meshes on the way.
+  await page.waitForTimeout(1000);
+  await page.keyboard.down("e"); // skips the intro
+  await page.waitForTimeout(1500);
+  await page.keyboard.up("e");
+  await page.keyboard.down("w");
+  await page.waitForTimeout(seconds * 1000);
+  await page.keyboard.up("w");
+  const got = await page.evaluate(() => ({
+    raf: window.__raf,
+    cost: window.__fateFrameMs ?? [],
+    startup: document.querySelector("canvas").getAttribute("data-startup-ms"),
+    detail: Number(document.querySelector("canvas").getAttribute("data-terrain-detail-ms")),
+    warm: Number(document.querySelector("canvas").getAttribute("data-vfx-warm-ms")),
+    rehearsed: Number(document.querySelector("canvas").getAttribute("data-rehearsed-ms")),
+    spans: performance.getEntriesByType("measure").map((e) => [e.name, e.startTime, e.duration]),
+  }));
+  await page.close();
+  // A frame is the time from one animation frame to the next; what ran in it
+  // is the frame callback and any task between the two.
+  const frames = [];
+  for (let i = 1; i < got.raf.length; i++) {
+    const [from, to] = [got.raf[i - 1], got.raf[i]];
+    if (from < menu) continue;
+    const cost = got.cost.find(([end, ms]) => end - ms >= from - 1 && end - ms < to - 1)?.[1] ?? 0;
+    frames.push({ at: from, interval_ms: to - from, cpu_ms: cost });
+  }
+  // With spans, whether the simulation ran after Enter: a start that stayed
+  // in the menu proves nothing.
+  const ran = got.spans.filter(([n, at]) => at > pressed && n.includes("client sim")).length;
+  const ticked = got.spans.filter(([n, at]) => at > pressed && n.includes("FixedMain")).length;
+  if (measures && !ticked) errors.push(`the game never started (${ran} frames after Enter)`);
+  const slow = frames
+    .filter((f) => f.interval_ms > FRAME_MS || f.cpu_ms > FRAME_MS)
+    .map((f) => {
+      const spans = {};
+      for (const [n, at, ms] of got.spans) {
+        if (at < f.at || at >= f.at + f.interval_ms || ms < 0.3) continue;
+        const key = n.match(/(?:phase|name) = "([^"]+)"/)?.[1] ?? n.slice(0, 60);
+        spans[key] = Math.round(((spans[key] ?? 0) + ms) * 10) / 10;
+      }
+      return { ...f, spans };
+    });
+  return { menu, scene: sceneMs, pressed, detail: got.detail, warm: got.warm, rehearsed: got.rehearsed, startup: got.startup, frames, slow, errors };
+}
+
+async function startup() {
+  const runs = Number(opt("--runs", "3"));
+  const seconds = Number(fixedSeconds ?? 12);
+  const pressMs = Number(opt("--press-ms", "1000"));
+  const max = (l, k) => l.reduce((m, f) => Math.max(m, f[k]), 0);
+  for (const [name, scene] of STARTS) {
+    if (pick && !pick.includes(name)) continue;
+    for (let run = 1; run <= runs; run++) {
+      const r = await startOnce(scene, seconds, pressMs);
+      writeFileSync(join(out, `start-${name}-${run}.json`), JSON.stringify(r));
+      console.log(
+        `${name} ${run}: menu ${r.menu} ms, scene ${r.scene}, Enter ${r.pressed.toFixed(0)}, terrain detail ${r.detail}, effects ${r.warm}, rehearsed ${r.rehearsed}; ` +
+          `${r.frames.length} frames, ${r.slow.length} over 16.7 ms, longest ${max(r.frames, "interval_ms").toFixed(1)} ms, highest cost ${max(r.frames, "cpu_ms").toFixed(1)} ms`,
+      );
+      for (const f of r.slow) {
+        const top = Object.entries(f.spans).sort((a, b) => b[1] - a[1]).slice(0, 6);
+        console.log(`  ${f.at.toFixed(0)} ms: ${f.interval_ms.toFixed(1)} ms, cost ${f.cpu_ms.toFixed(1)}  ${top.map(([k, v]) => `${k} ${v}`).join(", ")}`);
+      }
+      if (r.errors.length) console.log(`  console: ${r.errors.slice(0, 3).join(" | ")}`);
+    }
+  }
+}
