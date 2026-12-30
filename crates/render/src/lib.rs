@@ -42,7 +42,7 @@ pub use backend::{Backend, BackendPreference, RenderConfig, RenderError};
 pub use camera::{Camera, ChaseCamera, OrbitCamera, OrbitFraming};
 pub use decals::{Decal, DecalId, DecalKind};
 pub use fate_core::visual::{GraphicsPreset, GraphicsTable, LightingTable, PresetId};
-pub use fate_world::MeshData;
+pub use fate_world::{MeshData, MeshLod};
 pub use glb::{GlbModel, GlbPrep};
 pub use gpu::{Image, Renderer};
 pub use particles::{Blend, FeedMode, ParticleBurst, ParticleShape};
@@ -176,6 +176,8 @@ pub struct RenderStats {
     pub shadow_draw_calls: u32,
     /// Triangles submitted in the main pass.
     pub triangles: u64,
+    /// Triangles submitted in the shadow passes.
+    pub shadow_triangles: u64,
     /// Mesh instances drawn in the main pass.
     pub instances: u32,
     /// Instances culled by the view frustum.

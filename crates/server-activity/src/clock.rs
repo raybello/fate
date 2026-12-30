@@ -13,6 +13,69 @@ pub const TICK: Duration = Duration::from_nanos(1_000_000_000 / TICK_HZ as u64);
 /// more would overload it further.
 pub const MAX_BEHIND: u32 = 5;
 
+/// What one tick cost.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct TickCost {
+    /// Time from start to end.
+    pub wall: Duration,
+    /// CPU time of the simulation thread, without the time other processes
+    /// took the core for. The same as `wall` where the system cannot say.
+    pub cpu: Duration,
+    /// Vehicles running extra solver iterations after a hard contact.
+    pub boosted: u32,
+}
+
+impl From<Duration> for TickCost {
+    /// A tick that had the core to itself.
+    fn from(d: Duration) -> Self {
+        Self {
+            wall: d,
+            cpu: d,
+            boosted: 0,
+        }
+    }
+}
+
+/// Times a tick on the calling thread.
+pub struct TickTimer {
+    wall: Instant,
+    cpu: Option<Duration>,
+}
+
+impl TickTimer {
+    /// Starts now.
+    pub fn start() -> Self {
+        Self {
+            wall: Instant::now(),
+            cpu: thread_cpu(),
+        }
+    }
+
+    /// The cost so far.
+    pub fn stop(self) -> TickCost {
+        let wall = self.wall.elapsed();
+        let cpu = thread_cpu()
+            .zip(self.cpu)
+            .map_or(wall, |(now, then)| now.saturating_sub(then));
+        TickCost {
+            wall,
+            cpu,
+            boosted: 0,
+        }
+    }
+}
+
+/// CPU time the calling thread has used.
+fn thread_cpu() -> Option<Duration> {
+    #[cfg(unix)]
+    {
+        let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+        Duration::try_from(t).ok()
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 /// How long ticks took: a histogram of 0.1 ms buckets, so a long match needs
 /// no more memory than a short one.
 #[derive(Clone, Debug)]
@@ -22,6 +85,9 @@ pub struct TickTimes {
     total: Duration,
     max: Duration,
     over: u64,
+    cpu: Duration,
+    /// Every tick in order, when asked for.
+    log: Option<Vec<TickCost>>,
 }
 
 const BUCKET_US: u128 = 100;
@@ -36,21 +102,38 @@ impl Default for TickTimes {
             total: Duration::ZERO,
             max: Duration::ZERO,
             over: 0,
+            cpu: Duration::ZERO,
+            log: None,
         }
     }
 }
 
 impl TickTimes {
     /// Adds one tick.
-    pub fn record(&mut self, d: Duration) {
+    pub fn record(&mut self, cost: TickCost) {
+        let d = cost.wall;
         let i = usize::try_from(d.as_micros() / BUCKET_US).unwrap_or(usize::MAX);
         self.buckets[i.min(BUCKETS - 1)] += 1;
         self.count += 1;
+        if let Some(log) = &mut self.log {
+            log.push(cost);
+        }
+        self.cpu += cost.cpu;
         self.total += d;
         self.max = self.max.max(d);
         if d > TICK {
             self.over += 1;
         }
+    }
+
+    /// Keeps every tick's cost from here on, for [`Self::log`].
+    pub fn keep_log(&mut self) {
+        self.log = Some(Vec::new());
+    }
+
+    /// The kept costs, in tick order.
+    pub fn log(&self) -> &[TickCost] {
+        self.log.as_deref().unwrap_or_default()
     }
 
     /// Ticks recorded.
@@ -98,7 +181,7 @@ impl TickTimes {
         if self.count == 0 {
             return 0.0;
         }
-        100.0 * self.total.as_secs_f64() / (self.count as f64 * TICK.as_secs_f64())
+        100.0 * self.cpu.as_secs_f64() / (self.count as f64 * TICK.as_secs_f64())
     }
 }
 
@@ -135,9 +218,9 @@ mod tests {
     fn percentiles_and_core_share_come_from_the_histogram() {
         let mut t = TickTimes::default();
         for _ in 0..99 {
-            t.record(Duration::from_micros(4_050));
+            t.record(Duration::from_micros(4_050).into());
         }
-        t.record(Duration::from_millis(20));
+        t.record(Duration::from_millis(20).into());
         assert_eq!(t.count(), 100);
         assert_eq!(t.over_budget(), 1);
         assert!((t.percentile_ms(50.0) - 4.1).abs() < 1e-9);
@@ -150,7 +233,7 @@ mod tests {
     #[test]
     fn a_very_slow_tick_lands_in_the_last_bucket() {
         let mut t = TickTimes::default();
-        t.record(Duration::from_secs(2));
+        t.record(Duration::from_secs(2).into());
         assert!((t.percentile_ms(99.0) - 100.1).abs() < 1e-6);
         assert!((t.max_ms() - 2000.0).abs() < 1e-6);
     }

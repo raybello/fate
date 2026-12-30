@@ -6,10 +6,16 @@ use std::sync::OnceLock;
 use serde::Deserialize;
 
 /// Every activity file, compiled in: (path, text).
-pub const ACTIVITIES: &[(&str, &str)] = &[(
-    "data/activities/yard_skirmish.ron",
-    include_str!("../../../data/activities/yard_skirmish.ron"),
-)];
+pub const ACTIVITIES: &[(&str, &str)] = &[
+    (
+        "data/activities/quarry_rush.ron",
+        include_str!("../../../data/activities/quarry_rush.ron"),
+    ),
+    (
+        "data/activities/yard_skirmish.ron",
+        include_str!("../../../data/activities/yard_skirmish.ron"),
+    ),
+];
 
 /// What scores.
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
@@ -79,6 +85,9 @@ pub struct ActivityDef {
     /// What the match reports when it ends; `None` reports nothing.
     #[serde(default)]
     pub results: Option<ResultsDef>,
+    /// Quarry Rush's rules (FATE-63), for an activity that plays them.
+    #[serde(default)]
+    pub quarry: Option<crate::quarry::QuarryDef>,
 }
 
 impl ActivityDef {
@@ -111,6 +120,9 @@ impl ActivityDef {
         }) {
             return Err("results needs a loot table and a contribution of 0 or more".into());
         }
+        if let Some(q) = &d.quarry {
+            q.check()?;
+        }
         Ok(d)
     }
 
@@ -138,8 +150,24 @@ impl ActivityDef {
                 window_ticks: 12,
             },
             results: None,
+            quarry: None,
         }
     }
+}
+
+/// Where the match is, for the simulation's activity systems: the activity
+/// server sets it as the match moves through its phases, and an offline
+/// scene sets it itself. Nothing in it is hashed.
+#[derive(bevy_ecs::prelude::Resource, Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct MatchClock {
+    /// The first tick of play, once the match runs.
+    pub running_from: Option<u32>,
+    /// Players in the match when it started.
+    pub players: usize,
+    /// The match is over: activity systems stop.
+    pub over: bool,
+    /// The activity server drives the clock; an offline scene leaves it.
+    pub server: bool,
 }
 
 /// Every compiled-in activity.
@@ -186,7 +214,10 @@ mod tests {
 
     #[test]
     fn bad_numbers_are_refused() {
-        let good = ACTIVITIES[0].1;
+        let (_, good) = ACTIVITIES
+            .iter()
+            .find(|(p, _)| p.ends_with("yard_skirmish.ron"))
+            .expect("the yard");
         assert!(ActivityDef::parse(good).is_ok());
         for (from, to) in [
             ("min_players: 2", "min_players: 0"),

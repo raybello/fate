@@ -43,6 +43,19 @@ pub struct GlbModel {
 }
 
 impl GlbModel {
+    /// Gives every mesh's LODs their switch distances: `steps` is the
+    /// asset class's list (`fate_core::lods`). Without this call the full
+    /// meshes draw at any distance.
+    pub fn set_lod_distances(&mut self, steps: &[fate_core::lods::LodStep]) {
+        for (m, _) in self.nodes.values_mut().flat_map(|n| &mut n.primitives) {
+            for l in &mut m.lods {
+                l.distance_m = steps
+                    .get(usize::from(l.level) - 1)
+                    .map_or(f32::INFINITY, |s| s.distance_m);
+            }
+        }
+    }
+
     /// Parses a self-contained glb. Nodes named `COL_*` or `ANCHOR_*` are
     /// left out.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
@@ -137,16 +150,16 @@ impl GlbModel {
                 let indices: Vec<u32> = r
                     .read_indices()
                     .map_or_else(|| (0..n as u32).collect(), |i| i.into_u32().collect());
-                prims.push((
-                    MeshData {
-                        positions,
-                        normals,
-                        uvs,
-                        indices,
-                        ..Default::default()
-                    },
-                    p.material().index(),
-                ));
+                let mut data = MeshData {
+                    positions,
+                    normals,
+                    uvs,
+                    indices,
+                    ..Default::default()
+                };
+                read_lods(&g.document, &p, blob, &mut data)
+                    .map_err(|e| format!("{name}: LODs: {e}"))?;
+                prims.push((data, p.material().index()));
             }
             out.nodes.insert(
                 name.to_string(),
@@ -158,6 +171,100 @@ impl GlbModel {
         }
         Ok((out, images))
     }
+}
+
+/// A primitive's LOD chain as the import flow stores it
+/// (`extras.fate_lods`, FATE-127).
+#[derive(serde::Deserialize)]
+struct LodExtras {
+    /// Accessor of the extra vertices: three input vertices each, for the
+    /// position, the UVs and the normal.
+    extra: Option<usize>,
+    levels: Vec<LodExtra>,
+}
+
+#[derive(serde::Deserialize)]
+struct LodExtra {
+    level: u8,
+    /// Accessor of the index list.
+    indices: usize,
+    deviation_m: f32,
+}
+
+/// Reads `p`'s LOD chain into `m`: its extra vertices after the primitive's
+/// own, and its index lists. Nothing without one.
+fn read_lods(
+    doc: &gltf::Document,
+    p: &gltf::Primitive<'_>,
+    blob: &[u8],
+    m: &mut MeshData,
+) -> Result<(), String> {
+    #[derive(serde::Deserialize)]
+    struct Extras {
+        fate_lods: Option<LodExtras>,
+    }
+    let Some(raw) = p.extras() else {
+        return Ok(());
+    };
+    // Someone else's extras are not an error.
+    let Ok(Extras {
+        fate_lods: Some(lods),
+    }) = serde_json::from_str(raw.get())
+    else {
+        return Ok(());
+    };
+    let own = m.positions.len();
+    if let Some(a) = lods.extra {
+        for e in integers(doc, a, blob)?.as_chunks::<3>().0 {
+            let [p, t, n] = e.map(|v| v as usize);
+            if p.max(t).max(n) >= own {
+                return Err("an extra vertex of no vertex".into());
+            }
+            m.positions.push(m.positions[p]);
+            m.normals.push(m.normals[n]);
+            m.uvs.push(m.uvs[t]);
+        }
+    }
+    for l in lods.levels {
+        let indices = integers(doc, l.indices, blob)?;
+        if indices.iter().any(|i| *i as usize >= m.positions.len()) {
+            return Err(format!("level {}: an index past the vertices", l.level));
+        }
+        m.lods.push(crate::MeshLod {
+            level: l.level,
+            indices,
+            deviation_m: l.deviation_m,
+            distance_m: f32::INFINITY,
+        });
+    }
+    Ok(())
+}
+
+/// A tightly packed `u16` or `u32` accessor's values.
+fn integers(doc: &gltf::Document, a: usize, blob: &[u8]) -> Result<Vec<u32>, String> {
+    use gltf::accessor::DataType;
+    let a = doc.accessors().nth(a).ok_or("no such accessor")?;
+    let v = a.view().ok_or("an accessor without a view")?;
+    let start = v.offset() + a.offset();
+    let bytes = |size: usize| {
+        blob.get(start..start + a.count() * size)
+            .ok_or("an accessor past the binary chunk")
+    };
+    Ok(match a.data_type() {
+        DataType::U16 => bytes(2)?
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u32::from(u16::from_le_bytes(*b)))
+            .collect(),
+        DataType::U32 => bytes(4)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
+            .collect(),
+        other => return Err(format!("{other:?} indices")),
+    })
 }
 
 /// The normals of `p`: `f32`, or `KHR_mesh_quantization`'s normalised
@@ -390,6 +497,35 @@ mod tests {
                 n += p.0.triangle_count();
             }
             assert!(n > 0, "{rel}");
+        }
+    }
+
+    #[test]
+    fn every_part_has_its_own_lods_and_switch_distances() {
+        let rel = "assets/vehicles/pickup/pickup.glb";
+        let bytes = std::fs::read(format!("{}/../../{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let mut m = GlbModel::parse(&bytes).unwrap();
+        let lods = |m: &GlbModel, n: &str| m.nodes[n].primitives[0].0.lods.clone();
+        // A wheel and the frame each have a chain, off until the class is
+        // known.
+        for n in ["frame", "wheel_fl"] {
+            let l = lods(&m, n);
+            assert!(!l.is_empty(), "{n}");
+            assert!(l.iter().all(|l| l.distance_m == f32::INFINITY), "{n}");
+        }
+        let steps = fate_core::lods::ModelLods::builtin().for_path(rel);
+        m.set_lod_distances(steps);
+        for (name, node) in &m.nodes {
+            for (p, _) in &node.primitives {
+                assert_eq!(p.normals.len(), p.positions.len(), "{name}");
+                assert_eq!(p.uvs.len(), p.positions.len(), "{name}");
+                let mut last = p.indices.len();
+                for l in &p.lods {
+                    assert!(l.indices.len() < last, "{name} level {}", l.level);
+                    last = l.indices.len();
+                    assert_eq!(l.distance_m, steps[usize::from(l.level) - 1].distance_m);
+                }
+            }
         }
     }
 

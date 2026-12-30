@@ -67,6 +67,9 @@ struct Cli {
     /// Run as fast as possible instead of at 60 Hz.
     #[arg(long)]
     unpaced: bool,
+    /// Write every tick's wall and CPU time in ms and its boosted vehicles.
+    #[arg(long, value_name = "FILE")]
+    tick_log: Option<PathBuf>,
     /// Write the match as a replay, with its hashes next to it as `.hashes`.
     /// An activity (not a bare scenario) writes a match replay, which also
     /// holds its joins, leaves and checkpoints (FATE-64): check it with
@@ -188,6 +191,9 @@ fn run(cli: &Cli) -> Result<()> {
         eprintln!("metrics at http://{at}/metrics");
         server.publish_to(shared);
     }
+    if cli.tick_log.is_some() {
+        server.times.keep_log();
+    }
     let players = server.players();
     let bots = match (cli.bots, cli.match_id) {
         (Some(n), _) => n.min(players),
@@ -254,6 +260,18 @@ fn run(cli: &Cli) -> Result<()> {
     let mut report = report;
     // The match report goes before the recording ends: finishing consumes the server.
     report.match_report = send_report(cli, &server);
+    if let Some(path) = &cli.tick_log {
+        let lines: String = server
+            .times
+            .log()
+            .iter()
+            .map(|c| {
+                let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+                format!("{:.4},{:.4},{}\n", ms(c.wall), ms(c.cpu), c.boosted)
+            })
+            .collect();
+        std::fs::write(path, lines).with_context(|| format!("writing {}", path.display()))?;
+    }
     let recorded = match &cli.record {
         Some(_) => {
             let (replay, hashes) = server.finish();
