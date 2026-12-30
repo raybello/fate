@@ -140,6 +140,7 @@ persist_down() {
 
 case "${1:-}" in
   up) up ;;
+  fetch) fetch ;; # the pinned release only (scripts/playtest-host.sh)
   persist-up) persist_up "${2:-}" ;;
   persist-down) persist_down ;;
   restart-test)
