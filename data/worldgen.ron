@@ -169,5 +169,43 @@
             terrace_m: 6.0,
             riser: 0.3,
         ),
+        // The road network (FATE-128): `pois` seeded sites joined to the town
+        // and the settlement by a spanning tree plus `extra_links`, each road
+        // found by A* on a `grid_m` grid (step cost × (1 + slope_cost ×
+        // grade²), water × (1 + water_cost)), smoothed, and cut and filled to
+        // at most `max_grade`. Where the cut is deeper than `tunnel_depth_m`
+        // for `tunnel_min_m`, it becomes a tunnel through the hill; steps
+        // steeper than `steep_grade` cost `steep_cost` times more, and a link
+        // that would need a tunnel longer than `tunnel_max_m` is left out.
+        roads: (
+            pois: 5,
+            poi_min_m: 900.0,
+            poi_max_m: 2600.0,
+            poi_gap_m: 800.0,
+            poi_route_clear_m: 250.0,
+            extra_links: 1,
+            grid_m: 32.0,
+            search_margin_m: 600.0,
+            slope_cost: 60.0,
+            water_cost: 4.0,
+            steep_grade: 0.22,
+            steep_cost: 12.0,
+            smooth_passes: 3,
+            step_m: 8.0,
+            profile_window_m: 64.0,
+            max_grade: 0.09,
+            width_m: 8.0,
+            shoulder_m: 1.5,
+            blend_m: 16.0,
+            tunnel_depth_m: 9.0,
+            tunnel_min_m: 40.0,
+            tunnel_max_m: 360.0,
+            tunnel_width_m: 9.0,
+            tunnel_wall_m: 3.5,
+            tunnel_height_m: 6.5,
+            // No caves within this of a road, so no cave roof gives way under
+            // the asphalt.
+            cave_clear_m: 16.0,
+        ),
     ),
 )
