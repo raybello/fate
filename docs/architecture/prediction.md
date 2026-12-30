@@ -15,7 +15,7 @@ sequenceDiagram
   S->>S: simulate tick T when it comes (input on time)
   S-->>C: Snapshot at S (chassis, wheels): compare with ring[S]
   S-->>C: OwnVehicleState at S (exact), 15 Hz
-  alt off by more than 2 cm, 2° or a wheel limit
+  alt off by more than 5 cm, 2° or a wheel limit
     C->>C: load ring[S], apply the server state, re-run S+1..T
     C->>C: drawn pose = new prediction + offset (old − new), decaying
   end
@@ -42,15 +42,17 @@ again only when more than 30 ticks off.
 
 | Check | Threshold (`data/prediction.ron`) |
 | --- | --- |
-| Chassis position | 2 cm |
+| Chassis position | 5 cm |
 | Chassis rotation | 2° |
 | Wheel spin, steer, suspension | 0.5 rad, 0.05 rad, 2 cm |
 
-!!! warning "Differences from Plane (07b §4)"
-    **The position threshold is 2 cm, not 07b's 5 cm** (FATE-57, after the Phase 3 gate's
-    server-knock case in PR 255). At 5 cm the drawn own vehicle could be 14.4 cm off before a
-    correction, against the gate's "none visible over 10 cm"; at 2 cm it stays under 10 cm. The
-    cost is small:
+!!! warning "Known gap: a server knock at the 5 cm threshold"
+    The position threshold is 07b's 5 cm. In the Phase 3 gate's server-knock case (PR 255) the
+    drawn own vehicle can then be 14.4 cm off before a correction, against the gate's "none
+    visible over 10 cm"; at 2 cm it stays under 10 cm. But the one-body stand-in for a touching
+    vehicle sits about 2.4 cm off, so at 2 cm two vehicles in contact cost 449 corrections a
+    minute (limit 5). Going to 2 cm needs a closer stand-in, or a looser limit while touching.
+    Measured before the stand-in:
 
     | Case | 5 cm | 2 cm |
     | --- | --- | --- |
@@ -109,7 +111,8 @@ client cannot know about shows for one round trip plus up to 67 ms (the
   bodies, the joints with their multibody coordinates, the contacts, and the
   solver caches;
 - each vehicle's state outside physics: tyres, drivetrain, suspension
-  telemetry, wheel torque, and the impact-boost count;
+  telemetry, wheel torque, the impact-boost count, and the steering
+  controller's rate-limited command and accumulated hub error;
 - the tick.
 
 `SimHost::save_rewind` and `SimHost::load_rewind` wrap it. The client's
@@ -120,6 +123,7 @@ rewinding that world rewinds only what the client predicts.
 | Check | Result |
 | --- | --- |
 | Save at tick 60, 240 or 500 of `test.longdrive`, run 20 ticks, load, re-run them (`crates/game/tests/rewind.rs`) | the same state hash on every tick, bit for bit |
+| Re-run 20 ticks from the same checkpoints in `smoke.pickup_art`, `test.pickup.slalom`, and `test.wreck.wall` | the same state hash on every tick, including steering driven by the saved integral |
 | Client and server on the same inputs for 600 ticks, the server's taken from fate-net `Input` packets over `sim_link` at 100 ms ± 20 ms with 2 % loss (`crates/server-activity/tests/prediction_determinism.rs`) | the same state hash after 600 ticks; no input arrived late |
 
 `cargo run --release -p fate-game --example resim_bench`, M-series Mac

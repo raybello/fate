@@ -5,6 +5,9 @@
 #   tools/dev/spacetime.sh up       start a local server; publish the dev build and the production build
 #   tools/dev/spacetime.sh test     run the fate-meta-spacetime tests against it
 #   tools/dev/spacetime.sh bindings regenerate crates/meta-spacetime/src/module_bindings
+#   tools/dev/spacetime.sh allow-issuer <url>
+#                                   allow an identity provider's tokens on the dev database
+#                                   (FATE-99; the publisher's call)
 #   tools/dev/spacetime.sh match-loop
 #                                   the match loop (FATE-60) on the production build:
 #                                   orchestrator, activity server and two clients
@@ -140,6 +143,7 @@ persist_down() {
 
 case "${1:-}" in
   up) up ;;
+  fetch) fetch ;; # the pinned release only (scripts/playtest-host.sh)
   persist-up) persist_up "${2:-}" ;;
   persist-down) persist_down ;;
   restart-test)
@@ -177,6 +181,9 @@ case "${1:-}" in
     rm -rf "$ROOT/crates/meta-spacetime/src/module_bindings"
     cli generate -l rust -o "$ROOT/crates/meta-spacetime/src/module_bindings" -b "$DEV_WASM" -y --no-config
     (cd "$ROOT" && cargo fmt -p fate-meta-spacetime) ;;
+  allow-issuer)
+    [ -n "${2:-}" ] || { echo "usage: $0 allow-issuer <issuer url>" >&2; exit 2; }
+    cli call -s fatelocal -y "$DB" allow_issuer "\"$2\"" true ;;
   down)
     if [ -f "$STATE/server.pid" ]; then kill "$(cat "$STATE/server.pid")" 2>/dev/null || true; rm -f "$STATE/server.pid"; fi ;;
   *) sed -n 2,22p "$0"; exit 1 ;;

@@ -37,7 +37,10 @@ impl Player {
         let start = Instant::now();
         let car = loop {
             let _ = backend.update();
-            if let Some(v) = backend.garage().expect("garage").first() {
+            // An error until the store has signed the player in.
+            if let Ok(g) = backend.garage()
+                && let Some(v) = g.first()
+            {
                 break v.id;
             }
             assert!(start.elapsed() < Duration::from_secs(20), "no garage");

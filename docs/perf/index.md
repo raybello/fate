@@ -50,8 +50,7 @@ The **web profiler** plays the same scenes in headless Chromium (Playwright's he
 WebGPU on the machine's GPU, nothing on screen) and reads the page's frame log:
 
 ```sh
-scripts/web-build.sh && scripts/copy-sim-models.sh target/wasm32-unknown-unknown/wasm-release dist/web \
-  && scripts/copy-streamed-assets.sh dist/web
+scripts/web-build.sh
 python3 scripts/devserve.py --port 8093 &
 npm i --prefix /tmp/webperf playwright-core
 node scripts/perf-web.mjs /tmp/perf-web --url http://127.0.0.1:8093/

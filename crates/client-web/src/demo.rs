@@ -1679,6 +1679,14 @@ impl Demo {
             net.link.send_datagram(&d);
         }
         let ticks = self.app.tick().0.saturating_sub(before);
+        // The cues are this player's, whatever slot the server gave them.
+        let slot = net.play.own_entity().and_then(|e| {
+            let d = self.app.world.get::<fate_game::vehicle::DriverInput>(e)?;
+            Some(fate_game::activity::LocalSlot(d.0))
+        });
+        if let Some(slot) = slot {
+            self.app.world.insert_resource(slot);
+        }
         // The match's cues are the other vehicles (FATE-60).
         self.cues.own_vehicle = net.play.own_entity();
         if let Some(e) = net.play.own_entity()
@@ -1729,6 +1737,11 @@ impl Demo {
             (left / full).clamp(0.0, 1.0),
             left / fate_core::TICK_HZ as f32,
         )
+    }
+
+    /// How the player's vehicle stands with getting back on its wheels.
+    pub fn self_right(&self) -> Option<fate_game::self_right::SelfRightStatus> {
+        fate_game::self_right::status(&self.app.world, 0)
     }
 
     /// After a possession jump the camera follows the new host: a vehicle's

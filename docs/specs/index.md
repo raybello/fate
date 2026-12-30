@@ -15,6 +15,7 @@ listed at the top of the page so the lead can update Plane.
 | [Replay format](replay-format.md) | 06a §6 | The `.fatereplay` v1 layout and `.hashes` files |
 | [Power cell](power-cell.md) | FATE-24 | Energy drain, limp mode at 35% power |
 | [Part data format](part-data-format.md) | 06b §1, FATE-22 | `data/parts` and `data/vehicles` formats, assembly rules, `detach`, `test.assembly` |
+| [Asset pack](asset-pack.md) | 07b §11, FATE-65 | `fate.pak`: the format, web volumes, range requests, sizes |
 | [Asset pipeline](asset-pipeline.md) | 06b §13, FATE-95 | Pack inventory, splitting the pickup into parts, hulls, anchors, `asset-check` and budgets |
 | [Possession](possession.md) | 06b §16, FATE-36 | Targeting, hold-to-jump, vehicles and timed machines, cooldown, the forklift, tools without effects, events and VFX |
 | [Mobile crane](crane.md) | FATE-125 (owner request) | The K-51 crane and its magnet: the rig, controls, PD boom control, the pendulum, the magnet, Mission 1 |

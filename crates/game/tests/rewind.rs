@@ -24,7 +24,11 @@ fn rewind(id: &str, save_at: u32) -> (Option<u32>, bool) {
     }
     host.load_rewind(&saved);
     assert_eq!(host.tick().0, save_at);
-    assert_eq!(host.hash(), at_save);
+    assert_eq!(
+        host.hash(),
+        at_save,
+        "{id}: state immediately after restoring tick {save_at}"
+    );
     for (k, i) in inputs.into_iter().enumerate() {
         host.step(i);
         if host.hash() != hashes[k] {
@@ -32,6 +36,19 @@ fn rewind(id: &str, save_at: u32) -> (Option<u32>, bool) {
         }
     }
     (None, hashes[19] != at_save)
+}
+
+#[test]
+fn art_pickup_rewinds_bit_for_bit() {
+    for id in ["smoke.pickup_art", "test.pickup.slalom", "test.wreck.wall"] {
+        for at in [60, 240, 500] {
+            let (diff, _) = rewind(id, at);
+            assert_eq!(
+                diff, None,
+                "{id}: first differing tick after restoring {at}"
+            );
+        }
+    }
 }
 
 #[test]

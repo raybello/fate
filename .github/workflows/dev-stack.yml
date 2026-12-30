@@ -1,0 +1,47 @@
+# The dev stack end to end (FATE-65, FATE-64; docs/guides/dev-stack.md):
+# docker compose builds the server and SpacetimeDB images, a bot match
+# records and uploads its replay to the stack's S3 store, and the replay is
+# read back and re-simulated (scripts/dev-stack.sh test). Runs on changes to
+# the stack, its images and the code they run, and by hand. Not a required
+# check: it builds the whole server tree in Docker (about 20 minutes cold).
+name: Dev stack
+
+on:
+  pull_request:
+    paths:
+      - docker-compose.dev.yml
+      - tools/docker/**
+      - tools/dev/Caddyfile
+      - tools/dev/s3.json
+      - scripts/dev-stack.sh
+      - crates/server-activity/**
+      - backend/spacetime/**
+      - .github/workflows/dev-stack.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-stack-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stack:
+    name: dev stack (docker compose)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: A bot match end to end
+        env:
+          JOBS: "4"
+        run: scripts/dev-stack.sh test
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: dev-stack
+          path: |
+            dev-stack.log
+            dev-stack-match.json
+          retention-days: 7
