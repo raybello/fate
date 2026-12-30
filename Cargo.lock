@@ -2095,7 +2095,6 @@ dependencies = [
  "fate-game",
  "fate-meta",
  "fate-meta-memory",
- "fate-meta-spacetime",
  "fate-net",
  "fate-pak",
  "fate-render",
@@ -2151,6 +2150,17 @@ dependencies = [
  "serde_json",
  "tracing",
  "xxhash-rust",
+]
+
+[[package]]
+name = "fate-lobby-web"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "fate-meta",
+ "fate-meta-spacetime",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

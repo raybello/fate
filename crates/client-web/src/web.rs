@@ -18,17 +18,10 @@ use crate::demo::{CameraMode, Demo};
 /// localStorage key of the player's settings (RON).
 const SETTINGS_KEY: &str = "fate.settings";
 
-/// localStorage key of the meta store's sign-in token (FATE-60, FATE-99).
-const TOKEN_KEY: &str = "fate.meta.token";
-
 thread_local! {
     /// The player's lobby, once its connection is open (FATE-60).
-    static LOBBY: RefCell<Option<fate_meta_spacetime::lobby::SpacetimeLobby>> =
-        const { RefCell::new(None) };
+    static LOBBY: RefCell<Option<crate::web_lobby::ModuleLobby>> = const { RefCell::new(None) };
 }
-
-/// A new sign-in token from the server, to keep in localStorage.
-static NEW_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// The URL keys of a match from the queue: dropped on the way in and out.
 const MATCH_KEYS: [&str; 9] = [
@@ -238,27 +231,15 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         settling: 0,
     }));
     listen(&window, &document, &canvas, &state)?;
-    // Online play (FATE-60): the lobby on the meta store, signed in with the
-    // token kept from last time. Not while playing a match: the page comes
-    // back here for the results.
+    // Online play (FATE-60): the lobby on the meta store, a wasm module that
+    // loads beside the start. Not while playing a match: the page comes back
+    // here for the results.
     if let (Some((url, db)), None) = (opts.meta.clone(), opts.lobby_match) {
-        let token = window
-            .local_storage()
-            .ok()
-            .flatten()
-            .and_then(|s| s.get_item(TOKEN_KEY).ok().flatten());
         let name = opts.join_token.clone();
         wasm_bindgen_futures::spawn_local(async move {
-            let keep = |t: &str| {
-                if let Ok(mut n) = NEW_TOKEN.lock() {
-                    *n = Some(t.to_string());
-                }
-            };
-            match fate_meta_spacetime::lobby::SpacetimeLobby::connect(&url, &db, token, &name, keep)
-                .await
-            {
+            match crate::web_lobby::ModuleLobby::connect(&url, &db, &name).await {
                 Ok(l) => LOBBY.with(|c| *c.borrow_mut() = Some(l)),
-                Err(e) => tracing::warn!("meta store {url}: {e}"),
+                Err(e) => tracing::warn!("meta store {url}: {e:?}"),
             }
         });
     }
@@ -540,7 +521,7 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         s.renderer.resize(w, h);
     }
     s.ui.pixels_per_point = dpr as f32;
-    follow_lobby(win, s);
+    follow_lobby(s);
     poll_gamepad(win, &mut s.pad, &mut s.ui);
     let live = s.ui.begin(dt as f32, s.demo.forward_speed());
     if let (Some(f), true) = (live, s.demo.playing()) {
@@ -990,8 +971,8 @@ fn listen(
 }
 
 /// Installs the lobby once its connection is open, back on the results of
-/// the match this page came from, and keeps a new sign-in token (FATE-60).
-fn follow_lobby(win: &web_sys::Window, s: &mut Loop) {
+/// the match this page came from (FATE-60).
+fn follow_lobby(s: &mut Loop) {
     if s.ui.online.is_none()
         && let Some(lobby) = LOBBY.with(|c| c.borrow_mut().take())
     {
@@ -1001,10 +982,6 @@ fn follow_lobby(win: &web_sys::Window, s: &mut Loop) {
             o.resume(activity, *id, now);
         }
         s.ui.online = Some(o);
-    }
-    let token = NEW_TOKEN.lock().ok().and_then(|mut t| t.take());
-    if let (Some(t), Some(store)) = (token, win.local_storage().ok().flatten()) {
-        let _ = store.set_item(TOKEN_KEY, &t);
     }
 }
 

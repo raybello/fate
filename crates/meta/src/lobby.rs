@@ -9,13 +9,16 @@
 //! the server pushed, sends calls without waiting for them, and says in
 //! [`LobbyBackend::update`] what changed.
 
+use serde::{Deserialize, Serialize};
+
+use crate::wire::{Call, Reply};
 use crate::{
     ActivityId, Inventory, MatchResultRow, MetaError, RequestId, TicketStatus, VehicleId,
     VehicleView,
 };
 
 /// What changed since the last [`LobbyBackend::update`].
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Changes {
     /// The ticket (`my_ticket`).
     pub ticket: bool,
@@ -56,5 +59,103 @@ pub trait LobbyBackend {
     /// changed. `None` for a backend without subscriptions: poll it.
     fn update(&mut self) -> Option<Changes> {
         None
+    }
+}
+
+/// A lobby that is somewhere else, reached by [`crate::wire`] calls: over a
+/// socket, or in another wasm module. Every one is a [`LobbyBackend`];
+/// [`answer`] is the other end.
+pub trait CallLobby {
+    /// Runs one call.
+    fn call(&mut self, call: Call) -> Result<Reply, MetaError>;
+    /// [`LobbyBackend::connection_status`].
+    fn status(&self) -> Option<String> {
+        None
+    }
+    /// [`LobbyBackend::update`].
+    fn changes(&mut self) -> Option<Changes> {
+        None
+    }
+}
+
+fn unexpected<T>(reply: &Reply) -> Result<T, MetaError> {
+    Err(MetaError::Backend(format!("unexpected reply {reply:?}")))
+}
+
+impl<L: CallLobby> LobbyBackend for L {
+    fn connection_status(&self) -> Option<String> {
+        self.status()
+    }
+    fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError> {
+        match self.call(Call::Garage)? {
+            Reply::Garage(g) => Ok(g),
+            r => unexpected(&r),
+        }
+    }
+    fn enqueue(
+        &mut self,
+        req: RequestId,
+        activity: ActivityId,
+        vehicle: VehicleId,
+    ) -> Result<(), MetaError> {
+        match self.call(Call::Enqueue {
+            req,
+            activity,
+            vehicle,
+        })? {
+            // A store answers with the ticket, a pushing lobby once it sent
+            // the call.
+            Reply::Ticket(_) | Reply::Unit => Ok(()),
+            r => unexpected(&r),
+        }
+    }
+    fn dequeue(&mut self, req: RequestId) -> Result<(), MetaError> {
+        match self.call(Call::Dequeue { req })? {
+            Reply::Unit => Ok(()),
+            r => unexpected(&r),
+        }
+    }
+    fn ticket(&mut self) -> Result<TicketStatus, MetaError> {
+        match self.call(Call::Ticket)? {
+            Reply::TicketStatus(t) => Ok(t),
+            r => unexpected(&r),
+        }
+    }
+    fn match_result(&mut self, match_id: u64) -> Result<MatchResultRow, MetaError> {
+        match self.call(Call::MatchResult { match_id })? {
+            Reply::MatchResult(row) => Ok(*row),
+            r => unexpected(&r),
+        }
+    }
+    fn inventory(&mut self) -> Result<Inventory, MetaError> {
+        match self.call(Call::Inventory)? {
+            Reply::Inventory(i) => Ok(i),
+            r => unexpected(&r),
+        }
+    }
+    fn update(&mut self) -> Option<Changes> {
+        self.changes()
+    }
+}
+
+/// Runs a [`CallLobby`]'s call on `lobby`. Calls that are not a lobby's are
+/// refused.
+pub fn answer(lobby: &mut impl LobbyBackend, call: Call) -> Result<Reply, MetaError> {
+    match call {
+        Call::Garage => lobby.garage().map(Reply::Garage),
+        Call::Enqueue {
+            req,
+            activity,
+            vehicle,
+        } => lobby
+            .enqueue(req, activity, vehicle)
+            .map(|()| Reply::Unit),
+        Call::Dequeue { req } => lobby.dequeue(req).map(|()| Reply::Unit),
+        Call::Ticket => lobby.ticket().map(Reply::TicketStatus),
+        Call::MatchResult { match_id } => lobby
+            .match_result(match_id)
+            .map(|row| Reply::MatchResult(Box::new(row))),
+        Call::Inventory => lobby.inventory().map(Reply::Inventory),
+        _ => Err(MetaError::Unauthorized),
     }
 }

@@ -233,6 +233,8 @@ mod rehearse;
 /// Browser entry points.
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
 mod web;
+#[cfg(all(target_arch = "wasm32", feature = "render"))]
+mod web_lobby;
 
 /// Returns the client version to JavaScript.
 #[cfg(target_arch = "wasm32")]
