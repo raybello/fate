@@ -1,0 +1,29 @@
+[package]
+name = "fate-pak"
+description = "The asset pack, fate.pak: zstd entries behind an index, read by byte range."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "fate-pak"
+path = "src/bin/fate-pak.rs"
+required-features = ["build"]
+
+[lints]
+workspace = true
+
+[features]
+# The builder and its command line. It compresses with zstd's C code, so the
+# clients, which only read, leave it out: the wasm build has no C toolchain.
+build = ["dep:zstd", "dep:anyhow"]
+
+[dependencies]
+ruzstd.workspace = true
+thiserror.workspace = true
+xxhash-rust.workspace = true
+anyhow = { workspace = true, optional = true }
+zstd = { workspace = true, optional = true }
