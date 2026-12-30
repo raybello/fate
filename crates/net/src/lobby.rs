@@ -233,6 +233,16 @@ impl MatchFlow {
         }
     }
 
+    /// Waits for the result of `match_id`, played before this flow existed
+    /// (the web page reloads into the match and back, FATE-60).
+    pub fn resume_reporting(&mut self, match_id: u64, now_ms: u64) {
+        self.stage = Stage::Reporting {
+            match_id,
+            since_ms: now_ms,
+        };
+        self.last_poll_ms = None;
+    }
+
     /// Back to the title from the results or a failure.
     pub fn done(&mut self) {
         if matches!(self.stage, Stage::Results(_) | Stage::Failed(_)) {

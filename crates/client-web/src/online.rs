@@ -308,6 +308,22 @@ impl Online {
         Ok(())
     }
 
+    /// Back from playing match `match_id` of `activity` (a page reload, on
+    /// the web): wait for its result.
+    #[cfg(target_arch = "wasm32")]
+    pub fn resume(&mut self, activity: &str, match_id: u64, now_ms: f64) {
+        self.chosen = self.activities.iter().position(|d| d.id == activity);
+        self.flow.resume_reporting(match_id, now_ms as u64);
+    }
+
+    /// The chosen activity's id and scene, for a page that reloads into
+    /// the match.
+    #[cfg(target_arch = "wasm32")]
+    pub fn chosen_activity(&self) -> Option<(String, String)> {
+        let d = self.chosen.and_then(|i| self.activities.get(i))?;
+        Some((d.id.clone(), d.scenario.clone()))
+    }
+
     /// Cancel was pressed.
     pub fn cancel(&mut self) {
         if let Err(e) = self.flow.cancel(&mut *self.lobby) {
