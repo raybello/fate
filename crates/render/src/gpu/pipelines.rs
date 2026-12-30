@@ -170,6 +170,10 @@ pub(super) struct Pipelines {
     pub formats: Formats,
     pub lit: wgpu::RenderPipeline,
     pub lit_double: wgpu::RenderPipeline,
+    /// See-through draws (FATE-158): the lit shader with a screen-door
+    /// dither inside the frame's see-through circles.
+    pub lit_cut: wgpu::RenderPipeline,
+    pub lit_cut_double: wgpu::RenderPipeline,
     /// Tread meshes (FATE-135): the lit shader's tread entry points, with
     /// the wider tread instance.
     pub lit_tread: wgpu::RenderPipeline,
@@ -423,6 +427,34 @@ impl Pipelines {
                 opaque,
             ),
         );
+        let lit_cut = build(
+            device,
+            Desc {
+                fs: Some("fs_cut"),
+                ..scene(
+                    "lit see-through",
+                    &lit_l,
+                    &lit_m,
+                    &lit_buffers,
+                    Some(wgpu::Face::Back),
+                    opaque,
+                )
+            },
+        );
+        let lit_cut_double = build(
+            device,
+            Desc {
+                fs: Some("fs_cut"),
+                ..scene(
+                    "lit see-through double-sided",
+                    &lit_l,
+                    &lit_m,
+                    &lit_buffers,
+                    None,
+                    opaque,
+                )
+            },
+        );
         let lit_tread = build(
             device,
             Desc {
@@ -604,6 +636,8 @@ impl Pipelines {
             formats,
             lit,
             lit_double,
+            lit_cut,
+            lit_cut_double,
             lit_tread,
             terrain,
             sky,

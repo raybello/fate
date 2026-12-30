@@ -30,6 +30,10 @@ struct Globals {
     // x, y: viewport in pixels; z: live decals; w: 1 when the final target
     // needs manual sRGB encoding.
     viewport: vec4<f32>,
+    // See-through circles (FATE-158): xy centre in pixels, z radius in
+    // pixels, w strength (0 = off). The reticle, then the locked target.
+    cut0: vec4<f32>,
+    cut1: vec4<f32>,
 };
 
 struct DecalRaw {

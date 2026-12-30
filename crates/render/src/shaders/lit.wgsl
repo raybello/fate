@@ -114,6 +114,43 @@ fn fs_main(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     return lit_fs(in, front, textureSample(base_tex, base_samp, in.uv).rgb);
 }
 
+// See-through draws (FATE-158): the player's own vehicle, dithered away
+// around the reticle and the locked target so it never hides what is aimed
+// at. A 4×4 ordered (Bayer) screen-door pattern removes a share of pixels
+// that is the circle's strength inside 55 % of its radius, easing to none
+// at its edge; the depth stays exact where pixels remain.
+fn cut_share(c: vec4<f32>, p: vec2<f32>) -> f32 {
+    if c.w <= 0.0 || c.z <= 0.0 {
+        return 0.0;
+    }
+    let d = length(p - c.xy) / c.z;
+    return c.w * (1.0 - smoothstep(0.55, 1.0, d));
+}
+
+// The 2×2 Bayer value at a pixel's low bits: 0 2 / 3 1.
+fn bayer2(x: u32, y: u32) -> u32 {
+    return ((x ^ y) << 1u) | y;
+}
+
+// The 4×4 Bayer threshold for pixel `p`, in (0, 1).
+fn bayer4(p: vec2<f32>) -> f32 {
+    let x = u32(p.x);
+    let y = u32(p.y);
+    let v = 4u * bayer2(x & 1u, y & 1u) + bayer2((x >> 1u) & 1u, (y >> 1u) & 1u);
+    return (f32(v) + 0.5) / 16.0;
+}
+
+@fragment
+fn fs_cut(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    // Sample before any discard: textureSample needs uniform control flow.
+    let tex = textureSample(base_tex, base_samp, in.uv).rgb;
+    let share = max(cut_share(g.cut0, in.clip.xy), cut_share(g.cut1, in.clip.xy));
+    if share > bayer4(in.clip.xy) {
+        discard;
+    }
+    return lit_fs(in, front, tex);
+}
+
 fn lit_fs(in: VsOut, front: bool, tex: vec3<f32>) -> vec4<f32> {
     var albedo = in.albedo.rgb * tex;
     let cell = in.params.z;

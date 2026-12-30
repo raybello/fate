@@ -39,8 +39,9 @@ use fate_core::visual::LightingPreset;
 use fate_core::{Mat4, Vec3};
 
 pub use backend::{Backend, BackendPreference, RenderConfig, RenderError};
-pub use camera::{Camera, ChaseCamera, OrbitCamera, OrbitFraming};
+pub use camera::{Camera, ChaseCamera, OrbitCamera, RigBody, RigBox, RigPose, rig_pose};
 pub use decals::{Decal, DecalId, DecalKind};
+pub use fate_core::orbit_rig::OrbitRig;
 pub use fate_core::visual::{GraphicsPreset, GraphicsTable, LightingTable, PresetId};
 pub use fate_world::{MeshData, MeshLod};
 pub use glb::{GlbModel, GlbPrep};
@@ -275,9 +276,23 @@ struct RectRaw {
     color: [f32; 4],
 }
 
-/// One part-group draw: id, root, part poses, dent tags, and how far its
-/// colour is still the loading primer (FATE-119).
-type GroupDraw = (PartGroupId, Mat4, Vec<Mat4>, Vec<f32>, f32);
+/// One part-group draw: id, root, part poses, dent tags, how far its
+/// colour is still the loading primer (FATE-119), and whether it is drawn
+/// see-through ([`Frame::see_through`]).
+type GroupDraw = (PartGroupId, Mat4, Vec<Mat4>, Vec<f32>, f32, bool);
+
+/// A screen circle the see-through draws dither away in (FATE-158): the
+/// player's own vehicle fades there so it never hides what is aimed at.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct SeeThrough {
+    /// Centre in pixels from the top left.
+    pub centre_px: [f32; 2],
+    /// Radius in pixels: fully faded inside 55 % of it, easing to opaque
+    /// at its edge.
+    pub radius_px: f32,
+    /// Share of pixels removed at the centre, 0..1 (0 = off).
+    pub strength: f32,
+}
 
 /// The draws for one frame, from [`Renderer::begin_frame`] to
 /// [`Renderer::end_frame`].
@@ -301,6 +316,10 @@ pub struct Frame {
     vfx: Vec<vfx::VfxDrawCmd>,
     impact: Option<vfx::impact::ImpactFrame>,
     ui: Option<(Vec<egui::ClippedPrimitive>, f32)>,
+    /// Draws queued now are see-through ([`Self::see_through`]).
+    cut_scope: bool,
+    /// The see-through circles: centre px (x, y), radius px, strength.
+    cuts: [[f32; 4]; 2],
 }
 
 impl Frame {
@@ -319,6 +338,30 @@ impl Frame {
             vfx: Vec::new(),
             impact: None,
             ui: None,
+            cut_scope: false,
+            cuts: [[0.0; 4]; 2],
+        }
+    }
+
+    /// Marks the draws queued from now on (until called with `false`) as
+    /// see-through (FATE-158): they dither away inside the frame's
+    /// [`Self::see_through_circles`] with a 4×4 screen-door pattern, in
+    /// their own pipeline so every other draw keeps early depth. They
+    /// still cast their full shadow.
+    pub fn see_through(&mut self, on: bool) {
+        self.cut_scope = on;
+    }
+
+    /// The two screen circles see-through draws fade in this frame (the
+    /// reticle and the locked target); a zero strength turns one off.
+    pub fn see_through_circles(&mut self, circles: [SeeThrough; 2]) {
+        for (c, s) in self.cuts.iter_mut().zip(circles) {
+            *c = [
+                s.centre_px[0],
+                s.centre_px[1],
+                s.radius_px.max(0.0),
+                s.strength.clamp(0.0, 1.0),
+            ];
         }
     }
 
@@ -334,7 +377,14 @@ impl Frame {
             tex,
             InstanceRaw {
                 model: transform.to_cols_array_2d(),
-                albedo: m.base_color,
+                // Alpha is not drawn (opaque pass): it carries the
+                // see-through mark instead (1 = see-through).
+                albedo: [
+                    m.base_color[0],
+                    m.base_color[1],
+                    m.base_color[2],
+                    f32::from(u8::from(self.cut_scope)),
+                ],
                 params: [m.roughness, m.metallic, m.checker, 0.0],
                 emissive: [e[0], e[1], e[2], 0.0],
             },
@@ -405,7 +455,7 @@ impl Frame {
     /// left out by passing fewer, which disables the merged mesh.
     pub fn draw_parts(&mut self, group: PartGroupId, root: Mat4, parts: &[Mat4]) {
         self.groups
-            .push((group, root, parts.to_vec(), Vec::new(), 0.0));
+            .push((group, root, parts.to_vec(), Vec::new(), 0.0, self.cut_scope));
     }
 
     /// Registers a part's dents for this frame (FATE-31): world-space centres
@@ -443,6 +493,7 @@ impl Frame {
             parts.to_vec(),
             tags.to_vec(),
             fade.clamp(0.0, 1.0),
+            self.cut_scope,
         ));
     }
 

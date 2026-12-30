@@ -148,67 +148,150 @@ stream.
 
 The camera key (C) cycles through
 `demo::CameraMode::ALL`: the **chase** view and the **orbit** view. Both
-keep the FATE-143 placement: the reticle at screen centre sits above the
-roofline with the horizon in view. The aim ray never depended on the view
-(it always excludes the own vehicle), so the fix is the orbit view's
-framing alone. Every number is in `data/aim.ron`, next to the chase
-view's.
+keep the FATE-143 placement: the reticle sits at screen centre and the
+aim ray excludes the own vehicle, its parts, cargo, mounts and trailer.
 
 | View | Character | Framing | Data |
 | --- | --- | --- | --- |
-| Chase | behind and above, smoothed | look-at `look_up_m` up and `look_ahead_m` ahead of the vehicle | `chase_*`, `look_up_m`, `look_ahead_m` |
-| Orbit | circles the vehicle; drag turns it, scroll zooms | look-at `orbit_look_ahead_m` past the vehicle along the view's heading, raised until the line of sight clears the roof | `orbit_*` |
+| Chase | behind and above, smoothed | look-at `look_up_m` up and `look_ahead_m` ahead of the vehicle | `data/aim.ron`: `chase_*`, `look_up_m`, `look_ahead_m` |
+| Orbit | the aim rig: drag turns the line of fire (yaw, and pitch from 80° down to 90° up), scroll zooms | the camera moves round the screen-centre reticle on a boom from a pivot over the vehicle | `data/orbit_camera.ron` |
 
-The orbit view (`OrbitCamera::framed`) puts the eye $b = d\cos p$ behind
-and $h = d\sin p$ above the vehicle root for distance $d$ and pitch $p$.
-The line of sight to a look-at point $a$ ahead at height $L$ is at height
-$y(x) = h + (L - h)\,x/(b + a)$ a horizontal distance $x$ from the eye, and
-must clear $c$ = `orbit_clear_m` over the vehicle, $x = b \pm r$ with
-$r$ = `orbit_clear_radius_m`:
+#### The orbit aim rig
+
+The player aims the orbit view directly, as in third-person shooters: the
+drag sets the line of fire's yaw and its look pitch $\theta$, from
+`min_pitch_deg` (−80°, the ground just in front of the bumper) to
+`max_pitch_deg` (90°, straight up). The reticle never moves; the camera
+does (`fate_render::rig_pose`, data in `fate_core::orbit_rig`). It hangs
+on a boom of length $B(\theta)$ behind a pivot $P$ and looks along the
+line of fire $\hat d = \cos\theta\,\hat f + \sin\theta\,\hat y$, where
+$\hat f$ is the view's level heading:
 
 $$
-L = \max\Big(\texttt{orbit\_look\_up\_m},\ \max_{x \in \{b - r,\, b + r\},\, x > 0} h + (c - h)\,\frac{b + a}{x}\Big)
+P = R + s\,\hat f + \big(t + u(\theta)\big)\,\hat y + w\,\hat r,
+\qquad E = P - B(\theta)\,\hat d
 $$
 
-Worked example, the default orbit ($d = 12$ m, $p = 0.35$): $b = 11.28$,
-$h = 4.12$, $a = 14$, $c = 2.6$, $r = 3$. At $x = 8.28$:
-$4.12 - 1.52 \times 25.28 / 8.28 = -0.52$; at $x = 14.28$: $1.43$. So
-$L = 2.25$ (the floor), and the line of sight passes 3.29 m above the
-root over the vehicle's middle. Lower down the formula raises $L$ so the
-line still clears the roof, and the view tilts up. Below `orbit_min_eye_m`
-(2.9 m, the chase eye's height) no line of sight clears the roof with the
-horizon on screen, so `OrbitFraming::pitch_range` keeps the pitch at
-least $\arcsin(2.9/d)$ as well as inside `orbit_min_pitch_rad` ..
-`orbit_max_pitch_rad` (above 0.6 rad the vehicle leaves the frame), and
-the eye at least `orbit_min_distance_m` out. Switching to the orbit view
-starts it behind the vehicle, on the chase view's heading.
+with $R$ the vehicle root, $t$ the vehicle's top above it (from its
+collider boxes), $u(\theta)$ the pivot height above the top, $w$ =
+`shoulder_m` to the right $\hat r$, and $s$ the pivot's slide along the
+heading. $B$, $u$ and the slide share $k(\theta)$ come from the keys
+through monotone cubic curves (Fritsch–Butland), so the camera never
+snaps and never overshoots a key. Looking down, the pivot slides out over
+the vehicle so the line of fire passes over it: past the pivot the ray
+drops $\tan(-\theta)$ per metre, so it clears a vehicle that reaches $e$
+along the heading by `body_clear_m` = $c$ when
 
-At the default 12 m zoom, from the lowest allowed pitch ($\arcsin(2.9/12)$
-= 14°) to the highest (34°): the look-at height $L$ from the formula (the
-flat line, at its 2.25 m floor except at the lowest pitch) and the lowest
-the line of sight passes over the vehicle (the rising line), both in
-metres above the root. The rising line never drops under `orbit_clear_m`
-= 2.6:
+$$
+s \;\ge\; s_{\min} = e - \frac{u(\theta) - c}{\tan(-\theta)},
+\qquad s = \operatorname{smax}\big(k(\theta)\,e,\ s_{\min}\big)
+$$
+
+($\operatorname{smax}$ is a smooth maximum over `slide_soft_m`, at least
+the larger of the two). Before the pivot the ray is above $t + u > t$, so
+the line of fire never meets the vehicle at any pitch or yaw: a tall
+excavator raises the pivot with its top, a semi with its trailer slides it
+further when the view looks back over the trailer. Looking up, the boom
+swings under the pivot toward the ground behind the vehicle; it is cut
+where it would come within $c$ of the vehicle's boxes, where it would
+come within `ground_clear_m` of the ground under the eye
+($B \le (P_y - g - \text{clear}) / \hat d_y$), and where the chase view's
+wall sweep meets the world. A cut boom is shown at once and lets back out
+at `CHASE_RELEASE_PER_S`.
+
+Worked example, the pickup (reach $e$ = 2.4 m forward) at
+$\theta = -25°$: the curves give $u$ = 1.4 m and $k$ = 0.4, so $k e$ =
+0.96 m and $s_{\min} = 2.4 - (1.4 - 0.35)/\tan 25° = 0.15$ m. The two are
+0.81 m apart, inside the 1.5 m softness, so
+$s = 0.96 + (0.69/1.5)^2 \times 1.5/4 = 1.04$ m: the pivot sits 1.04 m
+ahead of the root, 1.4 m above the roof, and the line of fire passes
+0.87 m over the front edge. At −80° the slide reaches 2.6 m, just past the
+bumper, and the ground 3 m beyond it is under the reticle.
+
+--8<-- "reference/generated/orbit_rig.md"
+
+#### The own vehicle never hides the target
+
+Where the own vehicle would still cover the reticle or the locked target
+on screen (a long trailer below the reticle, the cab beside a drone right
+at the bumper), the client fades it: `Demo::update_see_through` casts five
+rays through each circle (`see_through` in the data) against the own
+vehicle's boxes and eases the circle in while any meets the vehicle before
+the aimed point. The vehicle's draws carry a see-through mark
+(`Frame::see_through`) and draw last in their own pipeline (`fs_cut` in
+`lit.wgsl`), which drops pixels in a 4×4 ordered (Bayer) screen-door
+pattern: a share $\sigma\,(1 - \operatorname{smoothstep}(0.55, 1, d/r))$
+of them at distance $d$ from a circle's centre of radius $r$, $\sigma$ =
+`strength`. No blending and no sorting, depth stays exact where pixels
+remain, and the other draws keep their pipeline (and early depth), so it
+costs nothing on the web when nothing is faded. Shadows stay whole.
 
 ```mermaid
-xychart-beta
-    title "Orbit view at 12 m: look-at height and roof clearance, m"
-    x-axis "orbit pitch, degrees" [14.3, 17.2, 20.1, 22.9, 25.8, 28.6, 31.5, 34.4]
-    y-axis "m above the vehicle root" 0 --> 5
-    line [2.32, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25, 2.25]
-    line [2.6, 2.81, 3.06, 3.31, 3.57, 3.82, 4.08, 4.33]
+flowchart LR
+    drag["drag: yaw, look pitch"] --> rig["rig_pose: curves, slide, clamps"]
+    body["own vehicle boxes<br/>(parts, trailer, machine)"] --> rig
+    ground["ground ray, wall sweep"] --> rig
+    rig --> cam["camera: eye on the boom,<br/>reticle = screen centre"]
+    cam --> fade["see-through circles<br/>reticle, locked target"]
+    body --> fade
+    fade --> draw["own vehicle drawn last,<br/>4×4 screen-door in fs_cut"]
 ```
 
-Scenes and captures that place the orbit camera themselves keep the old
-look-at-the-target view (`Demo::orbit_framed` is set only by the camera
-key), so no visual reference moves.
-`crates/client-web/tests/camera_aim.rs` checks every mode, across the
-orbit's yaw, pitch and zoom: the reticle lies outside the own vehicle's
-projected bounds, the centre ray misses the vehicle, the horizon and the
-vehicle are in frame, and the FATE-143 self-occlusion ray (through the
-pickup's bed and weapon at an enemy) hits the enemy from each view's eye.
-`fate-client-native --camera-aim-capture <dir>` renders each mode's
-before and after stills and a lock GIF:
+!!! warning "Differences from Plane (FATE-158, owner's orbit note of 2026-12-30)"
+    The orbit view's first FATE-158 framing (look-at past the vehicle,
+    pitch kept to 3° .. 34° of eye elevation) is replaced by the aim rig:
+    the player sets the line of fire, 80° down to 90° up, and the camera
+    moves. Its numbers left `data/aim.ron` for `data/orbit_camera.ron`.
+    Scenes and captures that place the orbit camera themselves keep the
+    plain orbit (`Demo::orbit_framed` is set only by the camera key), so
+    no visual reference moves.
+
+`crates/client-web/tests/camera_aim.rs` checks the chase view as before
+and the orbit rig for every Source pack vehicle (the fleet, the pickup,
+the semi with its trailer, the bus chassis, the locomotive, the cab truck
+with its box body) and the excavator: from 8 yaws, every 5° from −80° to
+90° and three zooms, the line of fire is at the look pitch and meets
+none of the own vehicle's boxes (nor its hit boxes), the eye stays above
+the ground clearance and outside the vehicle, and facing the vehicle's
+heading some pitch puts the reticle on a drone 3 m in front of the bumper
+at ground level with nothing of the vehicle in between. The FATE-143
+self-occlusion ray still hits an enemy through the pickup from every
+view's eye. `fate-client-native --orbit-pitch-capture <dir>` renders the
+evidence below.
+
+| Before: the first framing, looking as far down as it went | After: looking 60° down, the ground past the bumper under the reticle |
+| --- | --- |
+| ![Orbit view before: the horizon framing, no way to look down](../assets/img/fate-158/native-orbit-after.png) | ![Orbit rig at −60°: over the cab, the reticle on the ground ahead](../assets/img/fate-158/orbit-look-down-60.jpg) |
+
+| Look level | Look 60° up |
+| --- | --- |
+| ![Orbit rig level: the reticle on the horizon over the roof](../assets/img/fate-158/orbit-look-level.jpg) | ![Orbit rig 60° up: sky, the boom down near the ground](../assets/img/fate-158/orbit-look-up-60.jpg) |
+
+Pitch swept from the lowest (−80°) to 90° and back, behind the pickup,
+the semi with its trailer, the city bus and the excavator:
+
+| Pickup | Semi and trailer |
+| --- | --- |
+| ![Pickup pitch sweep](../assets/img/fate-158/orbit-sweep-pickup.gif) | ![Semi and trailer pitch sweep](../assets/img/fate-158/orbit-sweep-semi-trailer.gif) |
+| **City bus** | **Excavator** |
+| ![City bus pitch sweep](../assets/img/fate-158/orbit-sweep-city-bus.gif) | ![Excavator pitch sweep](../assets/img/fate-158/orbit-sweep-excavator.gif) |
+
+Locking and firing at a Hollow drone held 3 m in front of the pickup's
+bumper at ground level (locked 138 of 150 frames; the first are the pitch
+coming down onto it):
+
+![Close-range lock and fire in the orbit rig](../assets/img/fate-158/orbit-close-lock.gif)
+
+The see-through fade, looking back over the semi's trailer at −15° (its
+end under the reticle's circle): the first frame, opaque, and once eased
+in, with the circle zoomed 2×:
+
+| Before | After |
+| --- | --- |
+| ![Trailer end opaque under the reticle](../assets/img/fate-158/orbit-fade-semi-before.jpg) | ![Trailer end dithered round the reticle](../assets/img/fate-158/orbit-fade-semi-after.jpg) |
+| ![Zoomed: opaque](../assets/img/fate-158/orbit-fade-semi-zoom-before.png) | ![Zoomed: the 4×4 screen door showing the ground through the trailer](../assets/img/fate-158/orbit-fade-semi-zoom-after.png) |
+
+The first FATE-158 framing's stills:
 
 | Mode | Before | After |
 | --- | --- | --- |
