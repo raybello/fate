@@ -136,7 +136,6 @@ fn a_kill_in_an_area_claims_its_tier_table() {
 fn a_crate_empties_and_a_player_world_refills_it_24_hours_later() {
     use std::sync::Arc;
 
-    use fate_game::items::Inventory;
     use fate_game::scavenge::SalvageNode;
     use fate_game::scenarios::CRATE_ID;
     use fate_game::world_caches::{Cache, LootedCaches, StoreClock};
@@ -184,9 +183,14 @@ fn a_crate_empties_and_a_player_world_refills_it_24_hours_later() {
     let node = crate_node(&mut app);
     assert_eq!(node.table, "salvage.crate.t1");
     assert_eq!(node.left(), 0, "emptied");
-    assert!(
-        app.world.resource::<Inventory>().total_grams() > 0,
-        "loot landed"
+    // One scavenge rolled the crate's table (a part pick lands nothing
+    // without the store, so count the scavenge rather than the grams).
+    assert_eq!(
+        app.world
+            .resource::<fate_game::scavenge::ScavengeStats>()
+            .scavenged,
+        1,
+        "scavenged once"
     );
     let looted = app.world.resource::<LootedCaches>().clone();
     assert_eq!(
