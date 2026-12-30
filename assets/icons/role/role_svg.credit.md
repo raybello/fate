@@ -1,0 +1,1 @@
+| `assets/icons/role/*.svg` | Fate UI icon vector sources: activity role glyphs (digger, hauler, guard) | original vector (Fate) | LicenseRef-Fate-Generated | FATE-63 activity HUD roles | 2026-12-30 | cleared | Hand-authored monochrome SVG sources for `assets/icons/role/*.png`. |

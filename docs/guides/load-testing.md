@@ -18,6 +18,20 @@ tick with the time on the clock in ms, the CPU time in ms, and how many vehicles
 [impact boost](../adr/0005-impact-solver-boost.md). With an older build it fails when the new one
 needs over 10% more CPU per tick.
 
+It also fails when the run misses a `[server]` budget in `perf-budgets.toml` (spec 07b §12) by more
+than the `[tolerance]`:
+
+| Budget | Value | From |
+| --- | --- | --- |
+| `core_pct` | 60 % of one core | the report |
+| `tick_p99_ms` | 12 ms | the report |
+| `ticks_over_pct` | 0.1 % of ticks over 16.67 ms | the report |
+| `rss_mb` | 512 MB peak | `/usr/bin/time` |
+| `out_mb_s_at_30` | 1.2 MB/s an instance | the mixed match in `web-transport.yml`; these bots send nothing |
+
+The first run with these budgets, on GitHub's hosted Linux (5 minutes, run 52694446689), used 36.9 %
+of a core, with a p99 tick of 8.3 ms, the slowest tick at 12.65 ms and no tick over 16.67 ms.
+
 ## Which number to trust
 
 | Number | Use it when |
