@@ -43,6 +43,7 @@ pub mod anim;
 pub mod nav;
 pub mod spawn;
 pub mod steer;
+pub mod swarm;
 
 /// `data/enemies/hollow.ron`, compiled in.
 pub const HOLLOW_RON: &str = include_str!("../../../../data/enemies/hollow.ron");
@@ -189,6 +190,8 @@ pub struct NavDef {
     pub reach_m: f32,
     /// Rebuild a moving target's field this often, s.
     pub rebuild_s: f32,
+    /// Walk the navmesh ([`swarm`]) instead of the grid.
+    pub navmesh: bool,
 }
 
 /// Wasp avoidance (see [`steer::avoid`]).
@@ -500,6 +503,8 @@ pub struct HollowWorld {
     pub grid: nav::NavGrid,
     /// One flow field per chased vehicle: (built at tick, field).
     pub fields: BTreeMap<Entity, (u32, nav::FlowField)>,
+    /// The navmesh and the crowd on it, with [`NavDef::navmesh`] on.
+    pub swarm: Option<swarm::Swarm>,
     /// Next drone id.
     pub next_id: u32,
 }
@@ -712,6 +717,9 @@ fn nav_dirty(
     let Some(t) = terrain else {
         return;
     };
+    if let Some(s) = &mut hw.swarm {
+        s.changed(&t.changed);
+    }
     if t.swapped.is_empty() {
         return;
     }
@@ -742,13 +750,28 @@ fn hollow_tick(
     mut stats: ResMut<HollowStats>,
     mut ledger: ResMut<HollowLedger>,
     mut drones: Query<(Entity, &mut Drone)>,
-    mut attacks: MessageWriter<DroneAttack>,
-    mut killed: MessageWriter<HollowKilled>,
+    (mut attacks, mut killed): (MessageWriter<DroneAttack>, MessageWriter<HollowKilled>),
+    (terrain, origin): (
+        Option<Res<crate::terrain::Terrain>>,
+        Option<Res<fate_core::WorldOrigin>>,
+    ),
 ) {
     let now = tick.0;
     let dt = p.cfg.dt;
     let r = &*rules;
     hw.grid.configure(&r.nav);
+    let origin = origin.map(|o| *o).unwrap_or_default();
+    if !r.nav.navmesh {
+        hw.swarm = None;
+    } else if hw.swarm.is_none() {
+        hw.swarm = Some(swarm::Swarm::default());
+    }
+    if let Some(off) = hw.swarm.as_mut().and_then(|s| s.recentre(origin)) {
+        for (_, mut d) in &mut drones {
+            d.pos += off;
+            d.home += off;
+        }
+    }
     let look_every = ticks(r.senses.look_s);
 
     // The targets: every driven vehicle.
@@ -921,7 +944,9 @@ fn hollow_tick(
     }
 
     // Flow fields toward every chased vehicle, rebuilt as it moves.
-    let chased: Vec<Entity> = {
+    let chased: Vec<Entity> = if hw.swarm.is_some() {
+        Vec::new()
+    } else {
         let mut v: Vec<Entity> = order
             .iter()
             .filter_map(|&(_, e)| drones.get(e).ok())
@@ -952,7 +977,23 @@ fn hollow_tick(
         }
     }
 
-    // Moves.
+    if let Some(s) = &mut hw.swarm {
+        let walkers: Vec<Vec3> = drones
+            .iter()
+            .filter(|(_, d)| matches!(r.kinds[d.kind].motion, Motion::Ground))
+            .map(|(_, d)| d.pos)
+            .collect();
+        s.stream(
+            terrain.as_deref(),
+            &p.world,
+            &players,
+            &walkers,
+            r.senses.give_up_m,
+        );
+    }
+
+    // Where each drone wants to go.
+    let mut wants: Vec<Vec3> = Vec::with_capacity(order.len());
     let others: Vec<(u32, Vec3, Vec3, f32)> = order
         .iter()
         .filter_map(|&(_, e)| drones.get(e).ok())
@@ -960,6 +1001,7 @@ fn hollow_tick(
         .collect();
     for &(_, e) in &order {
         let Ok((_, mut d)) = drones.get_mut(e) else {
+            wants.push(Vec3::ZERO);
             continue;
         };
         let def = &r.kinds[d.kind];
@@ -1029,6 +1071,14 @@ fn hollow_tick(
         // distance, a Skitter matches the vehicle's velocity and closes at
         // most `close_in_mps`, so only a driver who swerves into it rams it.
         // One in front of the nose is committed: drive at a pack to ram it.
+        let mut path = match d.brain {
+            HollowBrain::Return => Some(d.home),
+            HollowBrain::Chase => target.map(|t| match goal {
+                Some(aim) if d.clear => aim,
+                _ => t.pos,
+            }),
+            _ => None,
+        };
         if matches!(def.motion, Motion::Ground)
             && !disabled
             && matches!(d.brain, HollowBrain::Chase | HollowBrain::Attack)
@@ -1047,6 +1097,7 @@ fn hollow_tick(
             } else {
                 Vec3::ZERO
             };
+            path = None;
             let v = Vec3::new(t.vel.x, 0.0, t.vel.z) + close;
             let len = v.length();
             want = if len > def.speed_mps {
@@ -1055,6 +1106,27 @@ fn hollow_tick(
                 v
             };
         }
+        if let Some(s) = &mut hw.swarm
+            && matches!(def.motion, Motion::Ground)
+        {
+            let home = d.brain == HollowBrain::Return;
+            s.want(&d, def, want, path.filter(|_| !disabled), home, disabled);
+        }
+        wants.push(want);
+    }
+    if let Some(s) = &mut hw.swarm {
+        s.step(dt);
+    }
+
+    // Moves.
+    for (&(_, e), &want) in order.iter().zip(&wants) {
+        let Ok((_, mut d)) = drones.get_mut(e) else {
+            continue;
+        };
+        let def = &r.kinds[d.kind];
+        let disabled = now < d.disabled_until;
+        let walked = hw.swarm.as_ref().and_then(|s| s.walked(&d, def, dt));
+        let mut want = want;
         if matches!(def.motion, Motion::Air { .. }) {
             want = steer::avoid(
                 d.id,
@@ -1076,8 +1148,12 @@ fn hollow_tick(
         }
         let vel = steer::accelerate(d.vel, want, def.accel_mps2 * dt);
         let mut next = d.pos + vel * dt;
+        if let Some((at, _)) = walked {
+            next = at;
+        }
         // Ground or hover height under the new spot.
         let ground = match def.motion {
+            _ if walked.is_some() => None,
             Motion::Ground => hw.grid.height_at(next).or_else(|| ground_y(&p.world, next)),
             Motion::Air { .. } => hw.grid.height_at(next).or_else(|| ground_y(&p.world, next)),
         };
@@ -1092,6 +1168,10 @@ fn hollow_tick(
             };
         }
         d.vel = (next - d.pos) / dt;
+        if let Some((_, v)) = walked {
+            // Its own speed, without the shoves.
+            d.vel = Vec3::new(v.x, d.vel.y, v.z);
+        }
         d.pos = next;
         let flat = Vec3::new(d.vel.x, 0.0, d.vel.z);
         let flat_len = flat.length();

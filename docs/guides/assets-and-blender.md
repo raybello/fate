@@ -29,7 +29,8 @@ flowchart LR
   src["assets/source/*.glb<br/>(originals, never edited)"] --> inv["inventory.py<br/>previews, pick a mesh"]
   src --> split["split_vehicle.py + vehicles/&lt;id&gt;.toml<br/>(pickup: split_pickup.py)<br/>parts, COL_, ANCHOR_"]
   split --> game["assets/vehicles/&lt;name&gt;/&lt;name&gt;.glb<br/>+ &lt;name&gt;.ron manifest"]
-  game --> check["fate-tools asset-check"]
+  game --> opt["fate-tools mesh-opt<br/>(mandatory, FATE-127)"]
+  opt --> check["fate-tools asset-check"]
   game --> data["data/parts/*.ron (FATE-22)<br/>mass, stats, perk slots"]
   data --> sim["fate-sim assembly"]
 ```
@@ -54,7 +55,9 @@ $B -b --factory-startup --python tools/blender/split_pickup.py -- \
 $B -b --factory-startup --python tools/blender/preview_pickup.py -- \
    assets/vehicles/pickup/pickup.glb docs/assets/img/fate-95
 
-# 4. Check, then regenerate the docs tables
+# 4. Optimise the meshes (mandatory: asset-check fails without it), check,
+#    then regenerate the docs tables
+cargo run --release -p fate-tools -- mesh-opt assets/vehicles/pickup/pickup.glb
 cargo run -p fate-tools -- asset-check assets/vehicles/pickup/pickup.glb assets/vehicles/pickup/pickup.ron
 cargo run -p fate-tools -- docs-gen
 ```
@@ -71,12 +74,29 @@ One command re-splits them and redraws their gallery previews:
 ```sh
 tools/blender/split_all.sh              # all of them, about 15 minutes
 tools/blender/split_all.sh sedan bus    # just these ids
+cargo run --release -p fate-tools -- mesh-opt --all
 cargo run -p fate-tools -- asset-check --all
 cargo run -p fate-tools -- docs-gen
 ```
 
 `BLENDER=/path/to/blender` overrides the binary. Re-running gives
-byte-identical glb, RON and JPEG files.
+byte-identical glb, RON and JPEG files, before `mesh-opt`; `mesh-opt` is
+deterministic too, and a no-op on a file it has already optimised.
+
+## Mesh optimisation (mandatory)
+
+Every model under `assets/vehicles`, `assets/props`, `assets/enemies` and
+`assets/weapons` goes through `fate-tools mesh-opt` before it is committed
+(FATE-127, [mesh optimisation](../specs/mesh-optimisation.md)). It replaces
+the manual Blender decimation step: it simplifies only a model over its
+class's triangle budget (`data/asset_budgets.ron`), orders every render
+mesh for the vertex cache, overdraw and vertex fetch, and stores normals
+and UVs compactly. It works per node and copies the node tree, `COL_*`
+hulls, `ANCHOR_*` empties, materials and textures unchanged. `asset-check
+--all` (CI) fails on a render mesh that has not been through it, and
+prints each model's triangles, vertices, ACMR, size and node counts. The
+optimised files still import into Blender 5.3 with the same meshes,
+empties, triangles and UV layers.
 
 ## Processing another vehicle
 
@@ -97,7 +117,7 @@ byte-identical glb, RON and JPEG files.
    planes at the panel seams. Run `split_all.sh <id>` and look at
    `docs/assets/img/vehicles/<id>/exploded.jpg`. Repeat until each panel holds
    what it should.
-5. Run `asset-check --all` and `docs-gen` (the gallery picks the new vehicle
+5. Run `mesh-opt`, `asset-check --all` and `docs-gen` (the gallery picks the new vehicle
    up by itself), and add a CREDITS row for the derived file.
 
 Run the scripts from the repo root, so that the manifest's `glb:` path is

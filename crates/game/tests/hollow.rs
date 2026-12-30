@@ -1,15 +1,18 @@
 //! FATE-50 acceptance (Plane spec 07a §11): Skitters catch a pickup at
 //! 50 km/h and lose it at 90 km/h; a nest refills only after its respawn
-//! time; a pickup rams through a nest, the same every run.
+//! time; a pickup rams through a nest, the same every run. On the flow-field
+//! grid, which `nav.navmesh: false` still picks; `hollow_navmesh.rs` covers the
+//! navmesh.
 
 use fate_core::{App, CurrentInputs, Tick};
-use fate_game::ai::{Drone, HollowBrain, HollowLedger, PlayerViews, ViewCone};
+use fate_game::ai::{Drone, HollowBrain, HollowFile, HollowLedger, PlayerViews, ViewCone};
 use fate_game::scenarios::{self, HollowProbe, RESPAWN_NEST_AT, RESPAWN_S, STRIKE_TICK};
 
 fn build(id: &str) -> (App, Box<dyn scenarios::Scenario>) {
     let mut s = scenarios::make(id).expect("registered");
     let mut app = App::new();
     s.build(&mut app, 1);
+    app.world.resource_mut::<HollowFile>().nav.navmesh = false;
     (app, s)
 }
 
