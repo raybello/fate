@@ -95,7 +95,8 @@ client cannot know about shows for one round trip plus up to 67 ms (the
   bodies, the joints with their multibody coordinates, the contacts, and the
   solver caches;
 - each vehicle's state outside physics: tyres, drivetrain, suspension
-  telemetry, wheel torque, and the impact-boost count;
+  telemetry, wheel torque, the impact-boost count, and the steering
+  controller's rate-limited command and accumulated hub error;
 - the tick.
 
 `SimHost::save_rewind` and `SimHost::load_rewind` wrap it. The client's
@@ -106,6 +107,7 @@ rewinding that world rewinds only what the client predicts.
 | Check | Result |
 | --- | --- |
 | Save at tick 60, 240 or 500 of `test.longdrive`, run 20 ticks, load, re-run them (`crates/game/tests/rewind.rs`) | the same state hash on every tick, bit for bit |
+| Re-run 20 ticks from the same checkpoints in `smoke.pickup_art`, `test.pickup.slalom`, and `test.wreck.wall` | the same state hash on every tick, including steering driven by the saved integral |
 | Client and server on the same inputs for 600 ticks, the server's taken from fate-net `Input` packets over `sim_link` at 100 ms ± 20 ms with 2 % loss (`crates/server-activity/tests/prediction_determinism.rs`) | the same state hash after 600 ticks; no input arrived late |
 
 `cargo run --release -p fate-game --example resim_bench`, M-series Mac
