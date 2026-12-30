@@ -222,7 +222,7 @@ node scripts/playtest-access-probe.mjs --store https://fate-store.DOMAIN --ws ws
 
 **Before the session, try it yourself** with `scripts/playtest-host.sh up --public localhost`: the same Caddy, with its own dev CA on `https://fate-store.localhost:8443`, and no tunnel. Chrome asks for local network access from the web page then, because `*.localhost` is this machine.
 
-**Desktop testers outside your network** still need a VPN: the desktop build does not do `wss://` yet (ADR 0018, follow-ups).
+**Desktop testers outside your network** still need a VPN for now. The desktop transport can reach a match over `wss://` through the tunnel, with the certificate checked (#265; `fate-dev-client --ws-url` tries it), but the desktop join does not take the tunnel's address until the `match_urls` follow-up (`fate-67-join-urls`) lands (ADR 0018, follow-ups).
 
 ### During the session
 
