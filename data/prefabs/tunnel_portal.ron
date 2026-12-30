@@ -1,0 +1,18 @@
+// A road tunnel's mouth in the open world (FATE-128): a weathered concrete
+// section set into the hill at each end of a tunnel, half inside the voxel
+// tunnel. The model is 17.1 m across, 17.5 m along the road and 12 m tall;
+// its arch is 9.4 m wide (the tunnel 9 m, the road 8 m). Local +Z runs
+// along the road. Static: the walls either side and the mass over the arch
+// collide; the voxels around it can still be dug.
+(
+    version: 1,
+    id: "tunnel_portal",
+    mesh: "assets/props/tunnel_portal/tunnel_portal.glb",
+    model: Some(("assets/props/tunnel_portal/tunnel_portal.glb", "tunnel_portal")),
+    salvage: None,
+    pieces: [
+        (name: "wall_l", half: (1.95, 6.0, 8.7), offset: (-6.65, 6.0, 0.0), mass: 400000.0, break_impulse: None, colour: (0.55, 0.54, 0.50)),
+        (name: "wall_r", half: (1.95, 6.0, 8.7), offset: (6.65, 6.0, 0.0), mass: 400000.0, break_impulse: None, colour: (0.55, 0.54, 0.50)),
+        (name: "roof", half: (4.7, 1.8, 8.7), offset: (0.0, 10.2, 0.0), mass: 300000.0, break_impulse: None, colour: (0.55, 0.54, 0.50)),
+    ],
+)

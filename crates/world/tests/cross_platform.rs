@@ -163,6 +163,48 @@ fn open_world_chunk_hashes_are_golden() {
     );
 }
 
+/// Golden hash of the open world's roads (FATE-128): every road point of
+/// the sandbox seed's network, and the 8 chunks around the middle of its
+/// first tunnel. A* and the tunnel carve are new float paths.
+const ROADS_HASH: u64 = 0x3d81_3e31_765d_c59c;
+
+#[test]
+fn road_network_and_tunnel_chunks_are_golden() {
+    use fate_world::ChunkSource;
+    let g = fate_world::worldgen::Generator::open_world(26);
+    let net = g.roads().expect("roads");
+    let mut h = fate_core::hash::StateHasher::new();
+    for r in &net.roads {
+        for q in &r.points {
+            h.u64(u64::from(q.pos.x.to_bits()) << 32 | u64::from(q.pos.y.to_bits()));
+            h.u64(u64::from(q.h.to_bits()) << 1 | u64::from(q.tunnel));
+        }
+    }
+    let (q, floor) = net
+        .roads
+        .iter()
+        .find_map(|r| {
+            let (a, b) = r.tunnels().into_iter().next()?;
+            let q = r.points[(a + b) / 2];
+            Some((q.pos, q.h))
+        })
+        .expect("a tunnel");
+    let c = fate_core::WorldPos::new(
+        fate_world::voxel::I64Vec3::ZERO,
+        fate_core::Vec3::new(q.x, floor, q.y),
+    )
+    .chunk;
+    for dz in 0..2 {
+        for dy in 0..2 {
+            for dx in 0..2 {
+                h.u64(g.chunk(ChunkCoord::new(c.x + dx, c.y + dy, c.z + dz)).hash());
+            }
+        }
+    }
+    let got = h.finish();
+    assert_eq!(got, ROADS_HASH, "got {got:#018x}");
+}
+
 #[test]
 fn worldgen_chunk_hashes_are_golden() {
     let got: Vec<(u64, u64)> = WORLDGEN_HASHES

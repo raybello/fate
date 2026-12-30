@@ -98,6 +98,10 @@ pub const PREFAB_FILES: &[(&str, &str)] = &[
         "workbench.ron",
         include_str!("../../../data/prefabs/workbench.ron"),
     ),
+    (
+        "tunnel_portal.ron",
+        include_str!("../../../data/prefabs/tunnel_portal.ron"),
+    ),
 ];
 
 /// Parses and validates one prefab file.

@@ -299,6 +299,8 @@ pub struct OpenWorldParams {
     pub valleys: ValleyParams,
     /// Mesas.
     pub mesas: MesaParams,
+    /// The road network and its tunnels.
+    pub roads: crate::roads::RoadParams,
 }
 
 /// The whole file.
@@ -424,6 +426,8 @@ pub struct Generator {
     placements: Vec<PrefabPlacement>,
     /// Open-world shaping on (FATE-128).
     open: bool,
+    /// The open world's roads and tunnels (FATE-128).
+    roads: Option<std::sync::Arc<crate::roads::RoadNetwork>>,
 }
 
 const S_CONT: usize = 0;
@@ -498,6 +502,7 @@ impl Generator {
             road_dir,
             placements: Vec::new(),
             open: false,
+            roads: None,
         };
         let min = g.p.sea_level_m + 3.0;
         g.town_base = g.natural(0.0, 0.0).0.max(min);
@@ -513,7 +518,51 @@ impl Generator {
     pub fn open_world(seed: u64) -> Self {
         let mut g = Self::new(seed);
         g.open = true;
+        // Roads follow the shaped ground, before any road is cut into it.
+        let p = g.p.clone();
+        let sea = p.sea_level_m;
+        let ground = |x: f32, z: f32| g.column(x, z).height;
+        let wet = |x: f32, z: f32| {
+            let c = g.column(x, z);
+            c.height < sea + 0.5 || c.water.is_some()
+        };
+        let blocked = |at: Vec2| {
+            g.route_distance(at) < p.open_world.roads.poi_route_clear_m
+                || wet(at.x, at.y)
+                || g.column(at.x, at.y).height < sea + 3.0
+        };
+        let site = crate::roads::RoadSite {
+            ground: &ground,
+            blocked: &blocked,
+            wet: &wet,
+            town_radius_m: p.town.radius_m,
+            settlement: (g.settle, p.settlement.pad_radius_m),
+        };
+        let net = crate::roads::RoadNetwork::build(seed, &p.open_world.roads, &site);
+        // A portal at each end of every tunnel, facing out along the road,
+        // after the town's placements.
+        for (ri, road) in net.roads.iter().enumerate() {
+            for (k, (a, b)) in road.tunnels().into_iter().enumerate() {
+                for (end, i, j) in [(0u64, a, a + 1), (1, b, b.saturating_sub(1))] {
+                    let (q, inward) = (road.points[i], road.points[j.min(road.points.len() - 1)]);
+                    let d = (inward.pos - q.pos).normalize_or(Vec2::Y);
+                    let yaw = libm::atan2f(d.x, d.y);
+                    g.placements.push(PrefabPlacement {
+                        prefab_id: "tunnel_portal".into(),
+                        pos: WorldPos::new(I64Vec3::ZERO, Vec3::new(q.pos.x, q.h, q.pos.y)),
+                        rot: Quat::from_xyzw(0.0, libm::sinf(yaw * 0.5), 0.0, libm::cosf(yaw * 0.5)),
+                        seed: seed ^ ((ri as u64) << 32 | (k as u64) << 1 | end),
+                    });
+                }
+            }
+        }
+        g.roads = Some(std::sync::Arc::new(net));
         g
+    }
+
+    /// The open world's road network (FATE-128), if this generator has one.
+    pub fn roads(&self) -> Option<&crate::roads::RoadNetwork> {
+        self.roads.as_deref()
     }
 
     /// True if the open-world shaping layer is on.
@@ -612,6 +661,21 @@ impl Generator {
         if route <= 0.0 {
             return 0.0;
         }
+        // Nor under the open world's roads (FATE-128): a cave roof under the
+        // asphalt would open a hole in it.
+        let road = self.roads.as_ref().map_or(1.0, |n| {
+            let rp = &n.params;
+            n.nearest(Vec2::new(x, z)).map_or(1.0, |hit| {
+                smoothstep(
+                    rp.cave_clear_m,
+                    rp.cave_clear_m + crate::roads::CAVE_FADE_M,
+                    hit.dist,
+                )
+            })
+        });
+        if road <= 0.0 {
+            return 0.0;
+        }
         let d = fbm2(
             x,
             z,
@@ -619,7 +683,7 @@ impl Generator {
             2,
             self.seeds[S_ORE] ^ CAVE_SALT[0],
         );
-        route * smoothstep(c.district_threshold, c.district_threshold + 0.1, d)
+        route * road * smoothstep(c.district_threshold, c.district_threshold + 0.1, d)
     }
 
     /// The chunk layers that may hold the surface in a column, and with
@@ -648,6 +712,12 @@ impl Generator {
         // into a chunk that is not loaded (FATE-133). Caves are LOD 0 only:
         // a 2 m tunnel does not show in coarser voxels.
         let below = if cavey { self.p.caves.floor_m } else { 0.0 };
+        // A tunnel's floor can lie far below the hill over it (FATE-128).
+        if let Some(f) = self.roads.as_ref().and_then(|n| {
+            n.tunnel_floor_in(Vec2::new(x0, z0), Vec2::new(x0 + size, z0 + size))
+        }) {
+            lo = lo.min(f - 1.0);
+        }
         (
             ((lo - margin - below) / size).floor() as i64,
             ((hi + margin) / size).floor() as i64,
@@ -918,7 +988,31 @@ impl Generator {
         let depth = p.rivers.depth_m + (s.ford_depth_m - p.rivers.depth_m) * on_ford;
         h -= depth * ch;
         river = river.max(ch);
-        let water = Self::water_at(h, wild_carve + depth * ch);
+        // The open world's roads (FATE-128): cut and fill to the road's
+        // profile, over the asphalt, the shoulders and a blend back to the
+        // ground. Water stops at the road (a culvert under it). Tunnels
+        // leave the ground above them alone; the chunks carve them.
+        let mut cut = wild_carve + depth * ch;
+        let mut paved = None;
+        if let Some(hit) = self.roads.as_ref().and_then(|n| n.nearest(pos))
+            && !hit.tunnel
+        {
+            let rp = &p.open_world.roads;
+            let half = rp.width_m * 0.5;
+            let edge = half + rp.shoulder_m;
+            let w = 1.0 - smoothstep(edge, edge + rp.blend_m, hit.dist);
+            if w > 0.0 {
+                h += (hit.height - h) * w;
+                cut *= 1.0 - w;
+                river *= 1.0 - w;
+                if hit.dist < half {
+                    paved = Some(Material::Asphalt);
+                } else if hit.dist < edge {
+                    paved = Some(Material::Dirt);
+                }
+            }
+        }
+        let water = Self::water_at(h, cut);
 
         // Surface material.
         // The mesa edge wanders with a 60 m noise, so dry ground meets the
@@ -940,7 +1034,9 @@ impl Generator {
                 && k.abs() <= ((t.roads - 1) / 2) as f32
         };
         let in_town = x.abs() <= extent && z.abs() <= extent;
-        let (surface, surface_depth) = if in_town && (on_grid(x) || on_grid(z)) && river < 0.1 {
+        let (surface, surface_depth) = if let Some(m) = paved {
+            (m, t.asphalt_depth_m)
+        } else if in_town && (on_grid(x) || on_grid(z)) && river < 0.1 {
             (Material::Asphalt, t.asphalt_depth_m)
         } else if ch > 0.3 && on_ford > 0.3 {
             (Material::Rock, 1.0)
@@ -1221,6 +1317,13 @@ impl ChunkSource for Generator {
                     .get(k * SAMPLES + i)
                     .copied()
                     .unwrap_or((0.0, 0.0));
+                // A tunnel through this column (FATE-128): its distance from
+                // the centre line and its floor.
+                let tunnel = self.roads.as_ref().and_then(|n| {
+                    let hit = n.nearest(Vec2::new(x, z))?;
+                    (hit.tunnel && hit.dist < n.params.tunnel_width_m * 0.5 + 2.0 * h)
+                        .then_some((n, hit.dist, hit.height))
+                });
                 for j in 0..SAMPLES {
                     let y = (g0.y + j as i64) as f32 * h;
                     let mut d = (y - col.height) * scale;
@@ -1233,10 +1336,18 @@ impl ChunkSource for Generator {
                             d = d.max(-self.cave_shape(noise, depth, strength, roof));
                         }
                     }
+                    let mut tunnel_floor = false;
+                    if let Some((n, lateral, floor)) = tunnel {
+                        let up = y - floor;
+                        d = d.max(-n.tunnel_section(lateral, up));
+                        tunnel_floor = up > -0.6 && lateral < n.params.tunnel_width_m * 0.5;
+                    }
                     let idx = index(i, j, k);
                     let q = quantise(d / h);
                     chunk.sdf[idx] = q;
-                    if q < 0 {
+                    if q < 0 && tunnel_floor {
+                        chunk.mat[idx] = Material::Asphalt as u8;
+                    } else if q < 0 {
                         // Layer depths scale with the cell size, so a coarse
                         // LOD, whose solid samples sit up to a cell below the
                         // surface, still shows the surface layer.
