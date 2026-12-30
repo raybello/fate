@@ -94,6 +94,56 @@ flowchart LR
 All changes are gated on `ServerAuthority` / `NetPlay`, so offline scenarios, servers, and all 23
 golden replays are untouched.
 
+## Quarry Rush networked client (in-memory `RapierRewind`)
+
+In Quarry Rush (`activity.quarry_rush`, deformable voxel terrain with hundreds of `TriMesh`
+colliders), `rewind::save` previously called `RapierWorld::snapshot()`, which bincode-serialised
+every `ColliderSet` entry including all terrain `TriMesh` vertices, indices, and BVHs (~700 ms per
+snapshot), causing a catch-up spiral to ~0.13 fps (frame 4 at **25,610 ms**).
+
+Switching `rewind::save` / `rewind::load` to an in-memory `RapierRewind` snapshot
+(`crates/sim/src/rapier_world.rs`, `crates/game/src/rewind.rs`) clones the dynamic simulation state
+and handle tables directly in RAM while sharing immutable `SharedShape` / terrain `TriMesh` BVHs by
+`Arc` (leaving `capture_world` / `load_world` on bincode for late-joiners). Together with
+`freeze_remote_vehicles` (copying attached child colliders and full mass onto remote proxy roots
+and filtering removed child bodies in `ai::Hull::new`) and `REWIND_SNAPSHOT_STRIDE = 4`:
+
+| `activity.quarry_rush` (11 bots + 1 client, 1920×1080 medium, Apple M1 Pro) | Stage | CPU p50 | CPU p99 (≤16.7 ms) | CPU max (≤33.3 ms) | > 16.7 ms | > 33.3 ms | GPU p99 | Missed vsyncs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native Metal | Before (`bincode` `snapshot()`) | 2,111.5 ms | 25,609.5 ms | 25,609.5 ms | 4 / 5 | 4 / 5 | 7.5 ms | 4 / 5 |
+| Native Metal | + `RapierRewind` alone (`Running`, 540 fr) | 6.74 ms | 12.14 ms | 18.53 ms | 2 | 0 | 10.84 ms | 8 |
+| Native Metal | **+ remote freeze + `RapierRewind` (`Running`, 540 fr)** | **3.38 ms** | **4.47 ms** | **5.26 ms** | **0** | **0** | **10.45 ms** | **4** |
+| Web WebGPU WASM (single-thread) | **+ remote freeze + `RapierRewind` (steady, 900 fr)** | **2.00 ms** | **7.70 ms** | **8.40 ms** | **0** | **0** | — | **0** |
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Networked Quarry Rush client CPU frame times before and after in-memory RapierRewind",
+  "width": "container",
+  "height": 240,
+  "data": {"values": [
+    {"build": "Native before (bincode)", "metric": "p50", "ms": 2111.5},
+    {"build": "Native before (bincode)", "metric": "p99", "ms": 25609.5},
+    {"build": "Native RapierRewind", "metric": "p50", "ms": 6.74},
+    {"build": "Native RapierRewind", "metric": "p99", "ms": 12.14},
+    {"build": "Native freeze + RapierRewind", "metric": "p50", "ms": 3.38},
+    {"build": "Native freeze + RapierRewind", "metric": "p99", "ms": 4.47},
+    {"build": "Web ST freeze + RapierRewind", "metric": "p50", "ms": 2.00},
+    {"build": "Web ST freeze + RapierRewind", "metric": "p99", "ms": 7.70}
+  ]},
+  "mark": {"type": "bar", "tooltip": true},
+  "encoding": {
+    "x": {"field": "build", "type": "nominal", "sort": null, "title": null, "axis": {"labelAngle": -10}},
+    "xOffset": {"field": "metric", "sort": null},
+    "y": {"field": "ms", "type": "quantitative", "scale": {"type": "symlog", "constant": 10}, "title": "CPU frame time, ms (symlog)"},
+    "color": {"field": "metric", "type": "nominal", "sort": null, "title": null}
+  }
+}
+```
+
+**Checked:** `a_rewound_drive_reruns_bit_for_bit` passes bit-identically, and all three `netplay`
+agreement tests (including `touching_vehicles_need_few_corrections`) pass.
+
 ## How to reproduce
 
 ```sh

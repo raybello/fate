@@ -39,14 +39,15 @@ struct VehicleDyn {
 pub struct RewindState {
     /// Completed ticks.
     pub tick: Tick,
-    physics: Vec<u8>,
+    physics: Option<fate_sim::RapierRewind>,
     vehicles: Vec<VehicleDyn>,
 }
 
 impl RewindState {
-    /// Bytes held (the physics snapshot dominates).
+    /// Approximate heap bytes owned by this snapshot (excluding shared
+    /// `SharedShape` / terrain `TriMesh` geometry held by `Arc`).
     pub fn bytes(&self) -> usize {
-        self.physics.len()
+        self.physics.as_ref().map_or(0, |p| p.approx_bytes())
             + self
                 .vehicles
                 .iter()
@@ -204,8 +205,7 @@ pub fn set_vehicle_proxy_enabled(world: &mut World, e: Entity, enabled: bool) {
 pub fn save(world: &World) -> RewindState {
     let physics = world
         .get_resource::<Physics>()
-        .map(|p| p.world.snapshot())
-        .unwrap_or_default();
+        .map(|p| p.world.rewind_save());
     let client_only = world
         .get_resource::<crate::damage::ServerAuthority>()
         .is_some();
@@ -266,8 +266,8 @@ pub fn load(world: &mut World, s: &RewindState) {
 }
 
 fn load_physics(world: &mut World, s: &RewindState) {
-    if let Some(mut p) = world.get_resource_mut::<Physics>() {
-        p.world.restore(&s.physics);
+    if let (Some(mut p), Some(phys)) = (world.get_resource_mut::<Physics>(), s.physics.as_ref()) {
+        p.world.rewind_restore(phys);
     }
     world.insert_resource(s.tick);
 }
