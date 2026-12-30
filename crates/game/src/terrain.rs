@@ -321,6 +321,59 @@ pub fn prime(app: &mut App) {
     });
 }
 
+/// How far [`prime_sliced`] has got.
+#[derive(Debug, Default)]
+pub struct Priming {
+    chunks: fate_world::residency::SyncLoad,
+    chunks_in: bool,
+    colliders: Option<Vec<ChunkCoord>>,
+}
+
+/// [`prime`] in slices, for the web client (FATE-65): the same chunks,
+/// colliders and bodies in the same order. Call it until it returns true,
+/// with no tick or other change to the scene between.
+pub fn prime_sliced(app: &mut App, p: &mut Priming, slice: &fate_core::Slice) -> bool {
+    if slice.is_whole() {
+        prime(app);
+        return true;
+    }
+    let origin = *app.world.resource::<WorldOrigin>();
+    let done = app.world.resource_scope(|world, mut t: Mut<Terrain>| {
+        let mut physics = world.resource_mut::<Physics>();
+        let focus = focus_list(&t, &physics.world);
+        let t = &mut *t;
+        if !p.chunks_in {
+            if let Some(f) = focus.first() {
+                let at = origin.to_world(f.pos);
+                let sync = &mut p.chunks;
+                if !t
+                    .residency
+                    .update_sync_sliced(&mut t.world, at, sync, slice)
+                {
+                    return false;
+                }
+            }
+            p.chunks_in = true;
+            if slice.over() {
+                return false;
+            }
+        }
+        t.colliders.prime_sliced(
+            &t.world,
+            origin.0,
+            &focus,
+            &mut physics.world,
+            &mut p.colliders,
+            slice,
+        )
+    });
+    if done {
+        // Nothing is left to do but hand over the events.
+        prime(app);
+    }
+    done
+}
+
 /// Feeds replay events for one tick: edits into [`Terrain::pending`] and, if
 /// any swaps were recorded, switches colliders to follow the log.
 pub fn feed_replay(app: &mut App, all_swaps: &[SwapRecord], tick_events: &[TerrainEvent]) {
@@ -733,11 +786,13 @@ pub fn attach_world_store(
     let saved = SavedWorld::open(store, &id)?;
     let rebuilt = {
         let mut t = app.world.resource_mut::<Terrain>();
-        let rebuilt = t.world.attach_save(saved);
-        // The save may set another generator version, whose layers differ
-        // (FATE-133: version 1 loads no deeper for caves).
-        t.residency.forget_layers();
-        rebuilt
+        let attached = t.world.attach_save(saved);
+        // Another generator version has other layers (FATE-133: version 1
+        // loads no deeper for caves).
+        if attached.new_ground {
+            t.residency.forget_layers();
+        }
+        attached.chunks
     };
     if !rebuilt.is_empty() {
         prime(app);

@@ -26,7 +26,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fate_core::{CHUNK_SIZE, IVec3, JobHandle, JobPool, Vec3};
+use fate_core::{CHUNK_SIZE, IVec3, JobHandle, JobPool, Slice, Vec3};
 use fate_sim::{
     BodyDesc, BodyHandle, BodyKind, ColliderDesc, PhysicsWorld, PreparedCollider, Shape,
 };
@@ -581,6 +581,35 @@ impl ColliderManager {
         for b in self.pool.map(inputs, build) {
             self.swap(b, origin, physics);
         }
+    }
+
+    /// [`prime`](Self::prime) in slices (FATE-65): the same colliders in the
+    /// same order. Call it until it returns true, with nothing else changing
+    /// the world or the focus; `left` starts as `None`.
+    pub fn prime_sliced(
+        &mut self,
+        world: &WorldData,
+        origin: IVec3,
+        focus: &[Focus],
+        physics: &mut dyn PhysicsWorld,
+        left: &mut Option<Vec<ChunkCoord>>,
+        slice: &Slice,
+    ) -> bool {
+        if left.is_none() {
+            let wanted = self.wanted(world, origin, focus, self.budget.radius_m);
+            *left = Some(wanted.into_iter().rev().collect());
+        }
+        while let Some(c) = left.as_mut().and_then(Vec::pop) {
+            if self.live.get(&c).map(|l| l.version) != input_version(world, c)
+                && let Some(input) = MeshInput::gather(world, c)
+            {
+                self.swap(build(input), origin, physics);
+            }
+            if slice.over() {
+                return false;
+            }
+        }
+        true
     }
 
     /// One tick of collider upkeep; see the module docs. Call it before the

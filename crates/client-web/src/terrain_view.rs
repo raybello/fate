@@ -526,6 +526,11 @@ pub const FIRST_FRAME_MESH_M: f32 = 48.0;
 /// that have a live collider.
 pub struct GameTerrainView {
     meshes: ChunkMeshes,
+    /// Until it is primed: how many chunks that meshes, those to queue after
+    /// it, and the time it has taken, ms.
+    near: usize,
+    far_chunks: Vec<ChunkCoord>,
+    prime_ms: f64,
     /// Tint chunks with a live collider (a debug view for the dig tests; off
     /// in Mission 1, where it hid the roads).
     pub tint_colliders: bool,
@@ -538,45 +543,80 @@ pub struct GameTerrainView {
 }
 
 impl GameTerrainView {
-    /// Starts viewing the terrain in `app` and meshes what is loaded.
-    pub fn new(r: &mut Renderer, app: &mut fate_core::App) -> Option<Self> {
+    /// Starts viewing the terrain in `app`, if it has any, with the chunks
+    /// around the view queued: [`prime`](Self::prime) meshes them.
+    pub fn queued(app: &mut fate_core::App) -> Option<Self> {
         let mut t = app
             .world
             .get_resource_mut::<fate_game::terrain::Terrain>()?;
         t.keep_events = true;
-        let mut meshes = ChunkMeshes::new(false);
-        let chunks: Vec<ChunkCoord> = t.world.chunks().map(|(c, _)| *c).collect();
-        // Only the chunks around the view are meshed before the first frame
-        // (FATE-124); the rest stay queued and arrive over the next frames,
-        // nearest first.
-        let focus = WorldPos::default();
-        let (near, far): (Vec<ChunkCoord>, Vec<ChunkCoord>) = chunks
-            .into_iter()
-            .partition(|c| fate_world::mesh_queue::distance(focus, *c) <= FIRST_FRAME_MESH_M);
-        let n_near = near.len();
-        for c in near {
-            meshes.queue.request(c, false);
-        }
         t.events.clear();
-        let t0 = crate::demo::clock_ms();
-        meshes.prime(r, &t.world, focus);
-        tracing::info!(
-            "terrain: {n_near} chunks meshed before the first frame in {:.0} ms, {} queued",
-            crate::demo::clock_ms() - t0,
-            far.len()
-        );
-        for c in far {
-            meshes.queue.request(c, false);
+        let mut meshes = ChunkMeshes::new(false);
+        // Only the chunks around the view are meshed before the first frame
+        // (FATE-124); the rest arrive over the next frames, nearest first.
+        let focus = WorldPos::default();
+        let (near, far): (Vec<ChunkCoord>, Vec<ChunkCoord>) = t
+            .world
+            .chunks()
+            .map(|(c, _)| *c)
+            .partition(|c| fate_world::mesh_queue::distance(focus, *c) <= FIRST_FRAME_MESH_M);
+        for c in &near {
+            meshes.queue.request(*c, false);
         }
         Some(Self {
             meshes,
+            near: near.len(),
+            far_chunks: far,
+            prime_ms: 0.0,
             tint_colliders: true,
             far: fate_render::GraphicsTable::builtin().far_terrain,
             #[cfg(not(target_arch = "wasm32"))]
-            nav: SHOW_NAV
-                .load(std::sync::atomic::Ordering::Relaxed)
-                .then(|| nav_view::NavView::new(r)),
+            nav: None,
         })
+    }
+
+    /// Meshes the chunks around the view until `slice` is over; true once
+    /// they are all in, and the rest are queued.
+    pub fn prime(
+        &mut self,
+        r: &mut Renderer,
+        app: &fate_core::App,
+        slice: &fate_core::Slice,
+    ) -> bool {
+        let Some(t) = app.world.get_resource::<fate_game::terrain::Terrain>() else {
+            return true;
+        };
+        let focus = WorldPos::default();
+        let t0 = crate::demo::clock_ms();
+        if slice.is_whole() {
+            self.meshes.prime(r, &t.world, focus);
+        }
+        while !self.meshes.queue.is_idle() {
+            self.meshes.queue.pump(&t.world, focus);
+            for res in self.meshes.queue.poll() {
+                self.meshes.upload(r, &res);
+            }
+            if slice.over() {
+                self.prime_ms += crate::demo::clock_ms() - t0;
+                return false;
+            }
+        }
+        self.prime_ms += crate::demo::clock_ms() - t0;
+        let far = std::mem::take(&mut self.far_chunks);
+        tracing::info!(
+            "terrain: {} chunks meshed before the first frame in {:.0} ms, {} queued",
+            self.near,
+            self.prime_ms,
+            far.len()
+        );
+        for c in far {
+            self.meshes.queue.request(c, false);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if SHOW_NAV.load(std::sync::atomic::Ordering::Relaxed) {
+            self.nav = Some(nav_view::NavView::new(r));
+        }
+        true
     }
 
     /// Remeshes what changed since the last frame. The navmesh
