@@ -125,7 +125,11 @@ fn variants_keep_to_their_own_areas() {
     // with either are mostly one of them, and both grow somewhere.
     let g = Generator::open_world(26);
     let mut p = FoliageParams::builtin().clone();
-    let birch = p.species.iter().position(|s| s.id == "tree_birch").expect("birch");
+    let birch = p
+        .species
+        .iter()
+        .position(|s| s.id == "tree_birch")
+        .expect("birch");
     let mut other = p.species[birch].clone();
     other.id = "tree_birch_b".into();
     p.species[birch].group = Some(("plains_broadleaf".into(), 0, 2));
@@ -156,5 +160,8 @@ fn variants_keep_to_their_own_areas() {
         }
     }
     assert!(seen[0] > 0 && seen[1] > 0, "both variants grow: {seen:?}");
-    assert!(pure > mixed, "{pure} blocks mostly one variant, {mixed} mixed");
+    assert!(
+        pure > mixed,
+        "{pure} blocks mostly one variant, {mixed} mixed"
+    );
 }
