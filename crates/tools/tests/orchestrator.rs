@@ -50,6 +50,9 @@ impl Machine for Fake {
     fn capacity(&self) -> usize {
         self.capacity
     }
+    fn server_id(&self) -> u32 {
+        1
+    }
     fn start(&mut self, launch: &Launch) -> std::io::Result<FakeServer> {
         self.state.borrow_mut().launches.push(launch.clone());
         Ok(FakeServer(self.state.clone()))

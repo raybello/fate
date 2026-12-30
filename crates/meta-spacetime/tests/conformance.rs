@@ -91,6 +91,18 @@ impl Harness for Stdb {
         let t = self.issuer.mint(subject, None, 600).expect("mint");
         Some(Credential::Token(t))
     }
+    async fn open_match(
+        &self,
+        match_id: u64,
+        activity: ActivityId,
+        server_id: u32,
+        players: Vec<AccountId>,
+    ) {
+        self.store
+            .dev_open_match(match_id, activity, server_id, players)
+            .await
+            .expect("dev open match");
+    }
     fn store(&self) -> Arc<dyn MetaStore> {
         self.store.clone()
     }
@@ -250,13 +262,10 @@ fn budgets_with_200_and_500_items() {
                 activity: ActivityId::of("activity.budget"),
                 source: LootSourceId::of(conformance::keys::SRC_RARE_TIRES),
                 origin: None,
-                players: vec![PlayerResult {
-                    account: me.account,
-                    contribution: 1,
-                    completed: true,
-                }],
+                duration_s: 60,
+                players: vec![PlayerResult::new(me.account, 1)],
             };
-            let auth = h.sign(ServerRole::Activity, &signing::grant_loot(&report));
+            let auth = h.sign(ServerRole::Activity, &signing::report_match_result(&report));
             (auth, report)
         };
         for (target, label) in [(200usize, "200 items"), (500, "500 items")] {
@@ -265,7 +274,9 @@ fn budgets_with_200_and_500_items() {
             while n < target {
                 match_id += 1;
                 let (auth, report) = grant(match_id);
-                s.grant_loot(&auth, report).await.expect("grant");
+                h.open_match(match_id, report.activity, auth.server_id, vec![me.account])
+                    .await;
+                s.report_match_result(&auth, report).await.expect("grant");
                 n += 3;
             }
             let car = s
@@ -383,23 +394,67 @@ fn production_build_refuses_non_owners() {
         // wreck's scavenge (a signed match grant of `salvage.wreck`) gives
         // its always-dropped lines every time: rubber 2..5 units, scrap
         // steel 8..15, polymer 1..2.
+        // A production build has no dev fixtures, so each grant is a real
+        // match (FATE-60 and FATE-61): queue, claim, register, report, close.
+        let orch = ServerKey::from_secret(
+            (nonce % 1_000_000) as u32 * 4 + 2,
+            ServerRole::Orchestrator,
+            [8; 32],
+        );
+        owner
+            .register_server(&orch)
+            .await
+            .expect("the publisher registers an orchestrator");
+        let car = garage
+            .iter()
+            .find(|v| !v.loaner && v.state == VehicleState::Ok)
+            .expect("the starter pickup")
+            .id;
+        let activity = ActivityId::of("activity.test");
         for k in 0..3u64 {
+            let req = u128::from(nonce) << 16 | u128::from(k) << 4;
+            stranger
+                .enqueue(req, &me, activity, car)
+                .await
+                .expect("queue");
+            let claim = orch.sign(&signing::claim_match(req + 1, activity, 1, 0));
+            let m = owner
+                .claim_match(req + 1, &claim, activity, 1, 0)
+                .await
+                .expect("claim the match");
+            let addr = "127.0.0.1:7000".to_string();
+            let tokens = vec![(me.account, vec![1])];
+            let reg = orch.sign(&signing::register_instance(
+                m.match_id,
+                key.server_id,
+                &addr,
+                &tokens,
+            ));
+            owner
+                .register_instance(&reg, m.match_id, key.server_id, addr, tokens)
+                .await
+                .expect("register the server");
             let report = MatchResultReport {
-                match_id: (nonce << 8) ^ (0xf1 + k),
-                activity: ActivityId::of("activity.test"),
+                match_id: m.match_id,
+                activity,
                 source: LootSourceId::of("salvage.wreck"),
                 origin: None,
-                players: vec![PlayerResult {
-                    account: me.account,
-                    contribution: 0,
-                    completed: true,
-                }],
+                duration_s: 60,
+                players: vec![PlayerResult::new(me.account, 0)],
             };
-            let auth = key.sign(&signing::grant_loot(&report));
+            let auth = key.sign(&signing::report_match_result(&report));
             let got = owner
-                .grant_loot(&auth, report)
+                .report_match_result(&auth, report)
                 .await
                 .expect("a signed salvage grant");
+            owner
+                .close_match(
+                    &orch.sign(&signing::close_match(m.match_id, false)),
+                    m.match_id,
+                    false,
+                )
+                .await
+                .expect("close the match");
             let grams = |m: &str| {
                 got.iter()
                     .flat_map(|r| r.materials.iter())
@@ -481,5 +536,67 @@ fn dupe_scan_finds_a_seeded_duplicate() {
             stranger.audit(None, 0).await.is_err(),
             "a stranger read the audit log"
         );
+    });
+}
+
+/// FATE-61 budget: `report_match_result` for 30 players takes 20 ms or
+/// less. Timed as the whole round trip (an upper bound on the reducer), the
+/// median of 5 matches.
+#[test]
+fn a_30_player_report_fits_its_budget() {
+    let Some((url, db)) = server() else {
+        eprintln!("skipped: set FATE_SPACETIME_URL");
+        return;
+    };
+    let h = harness(&url, &db);
+    let s = &h.store;
+    pollster::block_on(async {
+        let mut players = vec![];
+        for i in 0..30 {
+            let me = s
+                .sign_in(Credential::Dev {
+                    subject: format!("report30-{}-{i}", h.nonce),
+                    display_name: format!("P{i}"),
+                })
+                .await
+                .expect("sign in");
+            players.push(me.account);
+        }
+        let activity = ActivityId::of("activity.report30");
+        let mut ms = vec![];
+        for k in 0..5u64 {
+            let match_id = (h.nonce << 24) ^ (0x30 + k);
+            let report = MatchResultReport {
+                match_id,
+                activity,
+                source: LootSourceId::of(conformance::keys::SRC_MATERIALS),
+                origin: None,
+                duration_s: 600,
+                players: players
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &a)| PlayerResult {
+                        role: if i % 2 == 0 { "driver" } else { "gunner" }.into(),
+                        team: (i % 2) as u8,
+                        placement: 1 + (i % 2) as u16,
+                        ..PlayerResult::new(a, 100 + i as u32)
+                    })
+                    .collect(),
+            };
+            let auth = h.sign(ServerRole::Activity, &signing::report_match_result(&report));
+            h.open_match(match_id, activity, auth.server_id, players.clone())
+                .await;
+            let t = Instant::now();
+            let got = s.report_match_result(&auth, report).await.expect("report");
+            ms.push(t.elapsed().as_secs_f64() * 1e3);
+            assert_eq!(got.len(), 30);
+        }
+        ms.sort_by(f64::total_cmp);
+        let p50 = ms[2];
+        println!(
+            "report_match_result, 30 players: p50 {p50:.2} ms, max {:.2} ms",
+            ms[4]
+        );
+        assert!(p50 <= 20.0, "30-player report took {p50:.2} ms (budget 20)");
     });
 }
