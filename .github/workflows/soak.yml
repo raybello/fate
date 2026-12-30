@@ -90,6 +90,9 @@ jobs:
           --test auto_shift --test direction_change --test hold_unsupported
           --test lock_spin --test lod_tiers --test m2_autoplay --test pipes
           --test solver_groups --test terrain_stream --test tyre_load
+      - name: Whole bot matches replay to the same hashes (FATE-64)
+        if: ${{ !cancelled() }}
+        run: cargo test --release -p fate-server-activity --test replay_verify -- --ignored
 
   activity-soak:
     name: activity soak (30 bots, 1 hour)
