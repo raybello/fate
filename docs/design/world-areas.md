@@ -114,11 +114,28 @@ built fresh each run, so its caches start full every time and never refill
 within the run. A player world records each cache it empties with the time
 it was emptied (`LootedCaches`, saved in the local save's `looted_caches`
 by world seed) and refills it `refill_s` later: **24 hours** of real time
-(`data/world_areas.ron`). The time comes from the server's or the world
-store's clock (`StoreClock`, a `fate_meta::rules::Clock` the host inserts),
-never the client's; without one nothing refills. A cache that came due
-while the world was closed spawns full on load; one that comes due while it
-runs refills within a second, and its lid, doors or petals close.
+(`data/world_areas.ron`). The time is the world store's own: when the
+player world attaches its store, and again at each flush, it asks
+`WorldStore::now_ms` (a backend store answers from its clock through
+`MetaStore::now_ms`), and between readings the simulation carries it
+forward by its ticks (60 a second), so it never reads the client's clock
+and replays the same everywhere (`StoreClock`). Local stores (save files,
+IndexedDB) have no trusted clock and answer none, so nothing refills in a
+world kept only on the device. A cache that came due while the world was
+closed spawns full on load; one that comes due while it runs refills
+within a second, and its lid, doors or petals close.
+
+```mermaid
+sequenceDiagram
+    participant W as player world (sim)
+    participant S as world store (backend)
+    W->>S: attach: now_ms()
+    S-->>W: store time T
+    Note over W: StoreClock = T at tick k; time at tick n = T + (n - k) / 60 s
+    W->>S: flush (autosave, quit): now_ms()
+    S-->>W: store time T'
+    Note over W: re-anchored; caches emptied 24 h before refill
+```
 
 ```mermaid
 stateDiagram-v2
