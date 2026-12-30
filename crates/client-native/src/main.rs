@@ -350,12 +350,9 @@ struct Args {
     /// SpacetimeDB address (`http://127.0.0.1:3010`). The player signs in
     /// with the token saved in the save folder (`meta-token`), or as a new
     /// anonymous player named `--join-token`; their ticket, items and garage
-    /// are pushed. Needs `--meta-db`.
-    #[arg(long, value_name = "URL", requires = "meta_db")]
+    /// are pushed. The database is `--meta-db`.
+    #[arg(long, value_name = "URL")]
     meta_url: Option<String>,
-    /// The meta store's database (`fate-meta`).
-    #[arg(long, value_name = "DB", requires = "meta_url")]
-    meta_db: Option<String>,
     /// Script the online loop from the title for the evidence capture
     /// (FATE-60): Play online, the first activity and the first vehicle,
     /// then drive in circles while the match runs and press Continue on the
@@ -616,7 +613,7 @@ impl Client {
             ui.set_missions(playtest::Playtest::builtin().mission_rows());
         }
         ui.data.join_server = self.args.server.clone();
-        if let (Some(url), Some(db)) = (&self.args.meta_url, &self.args.meta_db) {
+        if let (Some(url), db) = (&self.args.meta_url, &self.args.meta_db) {
             // The token from the last session, if any (FATE-99); a new one
             // is kept for next time.
             let file = self.save_dir().join("meta-token");

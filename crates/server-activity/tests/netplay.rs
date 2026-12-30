@@ -337,6 +337,17 @@ fn two_clients_drive_and_shoot_and_agree_with_the_server() {
     );
     assert!(shooter.np.overlay().hits_confirmed > 0);
     agree(&clients, &sim.truth, 250);
+    // The activity record (FATE-63) reached both clients, reliably.
+    let want = sim.server.activity_state();
+    for c in &clients {
+        let view = c.np.activity();
+        let got = view.state().expect("an activity record");
+        assert_eq!(got.phase, fate_net::activity::ActivityPhase::Running);
+        assert_eq!(got.players.len(), 2);
+        assert!(got.players.iter().all(|p| p.connected));
+        assert_eq!(got.activity, want.activity);
+        assert!(view.updates() >= 2, "{} updates", view.updates());
+    }
     for s in &sim.server.input_stats() {
         eprintln!("server input stats: {s:?}");
     }
