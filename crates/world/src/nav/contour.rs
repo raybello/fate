@@ -16,8 +16,17 @@ pub struct Corner {
     pub across: u16,
 }
 
+/// A region's outline.
+#[derive(Clone, Debug)]
+pub struct Contour {
+    /// The region's area ([`super::NavPoly::area`]).
+    pub area: u8,
+    /// Its corners.
+    pub corners: Vec<Corner>,
+}
+
 /// One simplified outline per region.
-pub fn build(f: &Field, max_error: f32) -> Vec<Vec<Corner>> {
+pub fn build(f: &Field, max_error: f32) -> Vec<Contour> {
     let (w, b) = (f.w, f.border);
     // Bit d: the edge in direction d is on the region's outline.
     let mut flags = vec![0u8; f.spans.len()];
@@ -47,7 +56,10 @@ pub fn build(f: &Field, max_error: f32) -> Vec<Vec<Corner>> {
                 walk(f, (x, z, i), &mut flags, &mut raw);
                 let c = simplify(&raw, max_error);
                 if c.len() >= 3 {
-                    out.push(c);
+                    out.push(Contour {
+                        area: f.spans[i].area,
+                        corners: c,
+                    });
                 }
             }
         }

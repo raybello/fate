@@ -26,7 +26,7 @@ use crate::demo::{CameraMode, Demo};
 const W: u32 = 1280;
 const H: u32 = 720;
 
-fn frame(r: &mut Renderer, ui: &mut GameUi, d: &mut Demo) -> fate_render::Image {
+pub(crate) fn frame(r: &mut Renderer, ui: &mut GameUi, d: &mut Demo) -> fate_render::Image {
     let dt = fate_core::DT_F64;
     let _ = ui.begin(dt as f32, d.forward_speed());
     let mut f = d.frame(r, dt, "");
@@ -35,13 +35,13 @@ fn frame(r: &mut Renderer, ui: &mut GameUi, d: &mut Demo) -> fate_render::Image 
 }
 
 /// A GIF at 1/`div` of the capture size.
-struct Gif {
+pub(crate) struct Gif {
     enc: gif::Encoder<std::io::BufWriter<std::fs::File>>,
     div: u32,
 }
 
 impl Gif {
-    fn new(path: &Path, div: u32) -> Result<Self> {
+    pub(crate) fn new(path: &Path, div: u32) -> Result<Self> {
         let file =
             std::fs::File::create(path).with_context(|| format!("create {}", path.display()))?;
         let mut enc = gif::Encoder::new(
@@ -54,7 +54,7 @@ impl Gif {
         Ok(Self { enc, div })
     }
 
-    fn push(&mut self, img: &fate_render::Image, delay: u16) -> Result<()> {
+    pub(crate) fn push(&mut self, img: &fate_render::Image, delay: u16) -> Result<()> {
         let (w, h, n) = (W / self.div, H / self.div, self.div);
         let mut px = vec![0u8; (w * h * 4) as usize];
         for y in 0..h {
@@ -139,7 +139,7 @@ fn shoot(
     Ok(())
 }
 
-fn new_ui(r: &mut Renderer) -> GameUi {
+pub(crate) fn new_ui(r: &mut Renderer) -> GameUi {
     let mut ui = GameUi::new(r, None, Box::new(|_| {}), false);
     ui.show_hud = true;
     ui
