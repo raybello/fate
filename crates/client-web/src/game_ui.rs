@@ -565,7 +565,8 @@ impl GameUi {
         if let Some(tag) = self.reticle_preview.as_deref() {
             apply_reticle_preview(&mut self.hud, tag);
         }
-        let board_open = self.input.actions().down(Action::Inventory);
+        let board_open = self.input.actions().down(Action::Inventory)
+            || self.activity_preview.as_deref() == Some("held");
         self.activity = match self.activity_preview.as_deref() {
             Some("quarry") => Some(fate_ui::activity::demo_quarry(self.time)),
             Some("brawl") => Some(fate_ui::activity::demo_brawl(self.time, board_open)),

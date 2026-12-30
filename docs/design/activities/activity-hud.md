@@ -1,0 +1,71 @@
+# Activity HUD
+
+Group activities draw one more layer over the driving HUD (FATE-62, FATE-63). It reads a single
+generic record the activity server sends, `ActivityState`
+([Net protocol: Activity state](../../architecture/net-protocol.md#activity-state-protocol-3)),
+through the client's read-only `ActivityView`. The client turns it into a plain
+`fate_ui::activity::ActivityHud` (`crates/client-web/src/activity_view.rs`), and
+`fate_ui::activity::draw` paints it. Nothing in it reaches the simulation.
+
+```mermaid
+flowchart LR
+  rules["ActivityRules::hud_state<br/>(server)"] --> rec["ActivityState<br/>Event::ActivityState"]
+  rec --> view["ActivityView<br/>(client, read-only)"]
+  view --> conv["activity_view::activity_hud<br/>slot, server tick"]
+  conv --> ui["fate_ui::activity::draw"]
+```
+
+## Layout
+
+The pieces follow genre conventions: the match clock sits top centre, team scores flank it, the
+kill feed runs down the top right, and the scoreboard shows while a button is held. The look is
+Fate's own: the theme's chamfered panels, Inter labels, cyan for your side and heat for rivals.
+
+| Piece | Where | Shown when | Reads |
+| --- | --- | --- | --- |
+| Match clock | Top centre, under the compass | Always | `phase`, `phase_until` |
+| Team scores, bars to the winning score | Either side of the clock | Two teams or more | `teams`, field `to_win` |
+| Quota bar, quarter marks | Under the clock | A quota | `quota` |
+| Wave line, then the warning banner | Under the quota | Waves | `wave` |
+| Crew: role icon, name, head count, your share | Right side | Roles | `players[].role`, `contribution` |
+| Kill feed, fading after 5 s | Top right | Wrecks | `feed` |
+| Scoreboard | Centre | Tab or View held | `players` (standings order) |
+| Result banner | Upper third | Ended | `winner_team`, `outcome` |
+
+The clock turns to the danger colour in the last 30 s. The wave warning shows from
+`warn_from` to `next_at`, which the activity's rules set.
+
+In a match, Tab and the controller's View button hold the scoreboard instead of opening the
+inventory, and the map opens from M only.
+
+## Scrapyard Brawl
+
+The Brawl HUD reads the team part of the same record: team scores and the score to win, each
+player's kills and deaths, and the kill feed. `WreckRules` fills all of them today, so any
+team activity on points for wrecks shows it; `BrawlRules` (FATE-62, the server lane) fills the
+same fields from its own `hud_state`.
+
+Names are "Player N" until display names (FATE-99) reach the match.
+
+## Cost
+
+The HUD's CPU time per frame is the egui pass and its tessellation, at 1920 × 1080, over the
+representative driving HUD (`hud::demo_state`). The table gives medians of 600 frames, measured on
+an M1 Pro under a load average of about 25.
+
+```text
+cargo run --release -p fate-ui --example activity_hud_cost
+cargo build --release -p fate-ui --example activity_hud_cost --target wasm32-wasip1
+node scripts/wasi-run.mjs target/wasm32-wasip1/release/examples/activity_hud_cost.wasm
+```
+
+The web row runs the same wasm in V8, the browser's engine, through Node's WASI.
+
+| Case | Native µs | Native, the activity HUD's share | Web (wasm, V8) µs | Web, the activity HUD's share | Triangles |
+| --- | --- | --- | --- | --- | --- |
+| Driving HUD only | 74 | — | 130 | — | 6,295 |
+| + Quarry Rush | 90 | 15 | 161 | 30 | 6,991 |
+| + Scrapyard Brawl | 84 | 9 | 149 | 19 | 7,193 |
+| + Brawl, scoreboard held | 126 | 52 | 219 | 89 | 8,049 |
+
+The worst case, with the scoreboard held on the web, costs under 0.1 ms of a 16.7 ms frame.
