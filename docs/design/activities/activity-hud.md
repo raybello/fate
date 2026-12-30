@@ -74,6 +74,16 @@ contribution earns by `data/loot/scrapyard_brawl.ron`; the store rolls which ite
 match report, and your own show on the results screen after the match. A player who left earns none,
 so their row has a dash.
 
+![A networked bot match from the countdown to the end screen, sped up](../../assets/img/fate-62/brawl-match.gif)
+
+| Kill feed, team score, clock and hold zone | End screen |
+| --- | --- |
+| ![Brawl HUD](../../assets/img/fate-62/brawl-hud.jpg) | ![Brawl end screen](../../assets/img/fate-62/brawl-end.jpg) |
+
+These come from one full ten-minute match with 11 bots: `fate-server-activity --activity
+activity.scrapyard_brawl --listen 127.0.0.1:4461 --bots 11`, joined by `fate-client-native --join`.
+The GIF is sped up and skips parts of the middle; the last frame is held.
+
 Names are "Player N" until display names (FATE-99) reach the match.
 
 ## Cost
@@ -98,3 +108,13 @@ The web row runs the same wasm in V8, the browser's engine, through Node's WASI.
 | + Brawl, scoreboard held | 126 | 52 | 219 | 89 | 8,049 |
 
 The worst case, with the scoreboard held on the web, costs under 0.1 ms of a 16.7 ms frame.
+
+The whole browser frame, in the `wasm-release` build over the `activity.scrapyard_brawl` scene at
+1920 × 1080 (headless Chromium, WebGPU, Apple M1, load average about 9). Each value is the median
+of three runs of 7 seconds; the HUDs use representative values (`?hud=`).
+
+| HUD | Frame interval ms | Main-thread median ms | Main-thread 95th percentile ms |
+| --- | --- | --- | --- |
+| Driving HUD only (`game`) | 16.7 | 3.5 | 5.8 |
+| + Brawl (`activity_brawl`) | 16.7 | 3.6 | 6.2 |
+| + Brawl end screen (`activity_end`) | 16.7 | 3.7 | 6.2 |
