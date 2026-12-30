@@ -277,13 +277,14 @@ the maximum resident set size reported by `/usr/bin/time -l`, in decimal MB.
 | Peak RSS | 445.3 MB | 316.0 MB | 512 MB |
 | Headroom | 66.7 MB | 196.0 MB | |
 | CPU share of one core | 41.86% | 41.10% | 60% |
-| CPU tick p99 | 10.2 ms | 11.0 ms | 12 ms |
-| Ticks over 16.67 ms | 5 (0.07%) | 15 (0.21%) | 0.1% |
+| CPU tick p99 | 9.95 ms | 9.79 ms | 12 ms |
+| CPU ticks over 16.67 ms | 0 | 0 | 0.1% |
+| Wall-clock ticks over 16.67 ms | 5 (0.07%) | 15 (0.21%) | |
 
 After sharing, headroom is $512 - 316.0 = 196.0\,\mathrm{MB}$. The replay
-and all 120 hash entries matched byte for byte. This pair measures the RSS
-change. The after run exceeded the long-tick limit, so it does not establish
-the CPU tail budget.
+and all 120 hash entries matched byte for byte. CPU tick percentiles use the
+second column of the tick log. Wall-clock overruns rose during this unpaced
+comparison. A paced run is needed to assess the deadline rate.
 
 ```vegalite
 {
