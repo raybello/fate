@@ -865,7 +865,65 @@ pub struct Demo {
     /// Play mode with a menu open (title, pause, garage): the scene does not
     /// step, so the intro cutscene waits for Continue (FATE-37 playtest).
     pub paused: bool,
+    /// A networked match (FATE-57 part 3): the scene steps under the
+    /// session's prediction instead of the frame clock.
+    pub net: Option<NetSession>,
 }
+
+/// A networked match: the protocol glue and the link to the server.
+pub struct NetSession {
+    /// Prediction, interpolation and the overlay's numbers.
+    pub play: fate_net::netplay::NetPlay,
+    /// WebTransport or the WebSocket fallback.
+    pub link: Box<dyn fate_transport::Transport>,
+    /// Why the link closed, once it has.
+    pub closed: Option<String>,
+    start_ms: f64,
+}
+
+impl NetSession {
+    /// A session for a scene with `players` slots over `link`.
+    pub fn new(players: usize, link: Box<dyn fate_transport::Transport>) -> Self {
+        Self {
+            play: fate_net::netplay::NetPlay::new(players, NET_HOLD),
+            link,
+            closed: None,
+            start_ms: clock_ms(),
+        }
+    }
+
+    /// The overlay lines, with the link's numbers.
+    pub fn overlay(&self) -> String {
+        let s = self.link.stats();
+        let mut t = format!(
+            "{}
+link {:?} | {} KB in | loss {:.1} %",
+            self.play.overlay().lines(),
+            s.kind,
+            s.bytes_in / 1000,
+            s.loss * 100.0
+        );
+        if let Some(c) = &self.closed {
+            t.push_str(&format!(
+                "
+closed: {c}"
+            ));
+        }
+        t
+    }
+}
+
+/// The input the activity server applies to every vehicle while the match
+/// is not playing (`fate_server_activity::server::HOLD`).
+pub const NET_HOLD: InputFrame = InputFrame {
+    throttle: 0,
+    brake: 255,
+    steer: 0,
+    buttons: fate_game::vehicle::BUTTON_HANDBRAKE,
+    aim_yaw: 0,
+    aim_pitch: 0,
+    aim_range: 0,
+};
 
 /// A cutscene scrubbed by hand: the scene does not step, the camera and
 /// subtitles follow the scrub time.
@@ -1021,6 +1079,29 @@ impl Demo {
     /// Like [`Demo::new`]; with `play`, the player's input drives the
     /// scenario instead of its script, and is recorded (FATE-38).
     pub fn with_mode(r: &mut Renderer, id: &str, seed: u64, play: bool) -> Result<Self, String> {
+        Self::build(r, id, seed, play, None)
+    }
+
+    /// A networked match (FATE-57 part 3): scenario `id` with `seed`, as the
+    /// server built it, stepped by `net`'s prediction from the player's live
+    /// input.
+    pub fn networked(
+        r: &mut Renderer,
+        id: &str,
+        seed: u64,
+        net: NetSession,
+    ) -> Result<Self, String> {
+        Self::build(r, id, seed, true, Some(net))
+    }
+
+    fn build(
+        r: &mut Renderer,
+        id: &str,
+        seed: u64,
+        play: bool,
+        net: Option<NetSession>,
+    ) -> Result<Self, String> {
+        let networked = net.is_some();
         if id.starts_with("terrain.") || id.starts_with("world.") {
             return Self::terrain(r, id, seed);
         }
@@ -1072,6 +1153,7 @@ impl Demo {
                 letterbox: 0.0,
                 cinema: Default::default(),
                 paused: false,
+                net: None,
             });
         }
         if let Some(fx) = id.strip_prefix("vfx.") {
@@ -1133,6 +1215,7 @@ impl Demo {
                 letterbox: 0.0,
                 cinema: Default::default(),
                 paused: false,
+                net: None,
             });
         }
         let scenario = scenarios::make(id).ok_or_else(|| {
@@ -1150,10 +1233,13 @@ impl Demo {
             app.world.insert_resource(LiveInput::default());
             app.world
                 .insert_resource(InputRecorder(InputLog::new(id, seed)));
-            app.fixed.add_systems((
-                live_inputs.in_set(fate_core::FixedPreUpdate),
-                record_hashes.after(fate_core::FixedPostUpdate),
-            ));
+            // Networked, the session writes every player's inputs itself.
+            if !networked {
+                app.fixed.add_systems((
+                    live_inputs.in_set(fate_core::FixedPreUpdate),
+                    record_hashes.after(fate_core::FixedPostUpdate),
+                ));
+            }
         } else {
             scenarios::run_scripted(&mut app, scenario, seed);
         }
@@ -1339,6 +1425,7 @@ impl Demo {
             letterbox: 0.0,
             cinema: Default::default(),
             paused: false,
+            net,
         })
     }
 
@@ -1439,6 +1526,7 @@ impl Demo {
             letterbox: 0.0,
             cinema: Default::default(),
             paused: false,
+            net: None,
         })
     }
 
@@ -1547,8 +1635,52 @@ impl Demo {
             .world
             .get_resource::<fate_game::possess::Possession>()
             .map(|p| p.home);
-        home.and_then(|h| vs.iter().find(|v| v.entity == h))
+        let own = self.net.as_ref().and_then(|n| n.play.own_entity());
+        own.and_then(|o| vs.iter().find(|v| v.entity == o))
+            .or_else(|| home.and_then(|h| vs.iter().find(|v| v.entity == h)))
             .or_else(|| vs.first())
+    }
+
+    /// A networked frame (FATE-57 part 3): takes in what arrived, predicts
+    /// the ticks due from the live input, sends the inputs, and runs the
+    /// frame schedule on the newest state.
+    fn net_frame(&mut self, dt: f64) {
+        let Some(net) = self.net.as_mut() else { return };
+        let now_us = ((clock_ms() - net.start_ms) * 1000.0).max(0.0) as u64;
+        for i in net.link.poll() {
+            match i {
+                fate_transport::Incoming::Datagram(d) => {
+                    net.play.on_datagram(&mut self.app, &d, now_us)
+                }
+                fate_transport::Incoming::Event(e) => net.play.on_event(&mut self.app, &e),
+                fate_transport::Incoming::Closed(why) => net.closed = Some(why),
+            }
+        }
+        let live = self
+            .app
+            .world
+            .get_resource::<LiveInput>()
+            .map_or(NET_HOLD, |l| l.0);
+        let before = self.app.tick().0;
+        for d in net.play.frame(&mut self.app, now_us, dt as f32, live) {
+            net.link.send_datagram(&d);
+        }
+        let ticks = self.app.tick().0.saturating_sub(before);
+        if let Some(e) = net.play.own_entity()
+            && let Some(v) = self
+                .app
+                .world
+                .get_resource::<fate_game::vehicle::Vehicles>()
+                .and_then(|vs| vs.0.iter().find(|v| v.entity == e))
+        {
+            self.focus = v.parts.first().copied();
+        }
+        *self.app.world.resource_mut::<fate_core::FrameTime>() = fate_core::FrameTime {
+            frame_dt: dt,
+            alpha: 1.0,
+            ticks_this_frame: ticks,
+        };
+        self.app.frame.run(&mut self.app.world);
     }
 
     /// Possession (FATE-36): the current target's name, and the machine
@@ -3077,7 +3209,8 @@ impl Demo {
                     p.t = (p.t + dt as f32).min(p.timeline.duration_s);
                 }
             }
-            None if self.paused => {}
+            // A networked match never pauses: the server does not wait.
+            None if self.paused && self.net.is_none() => {}
             None => {
                 // Far chunk loads share the frame's streaming deadline (FATE-131).
                 #[cfg(target_arch = "wasm32")]
@@ -3090,7 +3223,11 @@ impl Demo {
                     *ms = stream_budget(2.5) as f32;
                 }
                 let before = self.mission_complete();
-                self.app.run_frame(dt);
+                if self.net.is_some() {
+                    self.net_frame(dt);
+                } else {
+                    self.app.run_frame(dt);
+                }
                 if before == Some(false) && self.mission_complete() == Some(true) {
                     self.mission_finished = true;
                 }
@@ -3597,9 +3734,10 @@ impl Demo {
             st.particles,
             self.scenario,
             tick.0,
-            match (&self.terrain, &self.game_terrain) {
-                (Some(t), _) => format!("{status}\n{}", t.status()),
-                (_, Some(g)) => format!("{status}\n{}", g.status(&self.app)),
+            match (&self.terrain, &self.game_terrain, &self.net) {
+                (_, _, Some(n)) => format!("{status}\n{}", n.overlay()),
+                (Some(t), _, _) => format!("{status}\n{}", t.status()),
+                (_, Some(g), _) => format!("{status}\n{}", g.status(&self.app)),
                 _ => status.to_string(),
             }
         );

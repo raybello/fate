@@ -77,6 +77,16 @@ pub struct UrlOptions {
     /// A scripted account in a store in memory, instead of the player's
     /// saves (`account=workbench`, FATE-136: the workbench captures).
     pub account: Option<String>,
+    /// Join an activity server (FATE-57): `join=host:port` of its
+    /// WebTransport endpoint; `scene=` must name the match's scene.
+    pub join: Option<String>,
+    /// The server's WebSocket port (`join_ws=`; default the WebTransport
+    /// port + 1).
+    pub join_ws: Option<u16>,
+    /// The dev certificate's SHA-256 (`hash=`).
+    pub join_hash: Option<String>,
+    /// The join token (`token=`).
+    pub join_token: String,
 }
 
 impl UrlOptions {
@@ -96,6 +106,10 @@ impl UrlOptions {
             saves_off: false,
             lods_off: false,
             account: None,
+            join: None,
+            join_ws: None,
+            join_hash: None,
+            join_token: "web".into(),
         };
         for pair in query.trim_start_matches('?').split('&') {
             let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
@@ -115,6 +129,13 @@ impl UrlOptions {
                 "saves" => o.saves_off = v.eq_ignore_ascii_case("off"),
                 "lods" => o.lods_off = v.eq_ignore_ascii_case("off"),
                 "account" if !v.is_empty() => o.account = Some(v.to_ascii_lowercase()),
+                "join" if !v.is_empty() => {
+                    o.join = Some(v.to_string());
+                    o.play = true;
+                }
+                "join_ws" => o.join_ws = v.parse().ok(),
+                "hash" if !v.is_empty() => o.join_hash = Some(v.to_string()),
+                "token" if !v.is_empty() => o.join_token = v.to_string(),
                 _ => {}
             }
         }

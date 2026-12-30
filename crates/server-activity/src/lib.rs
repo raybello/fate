@@ -15,6 +15,7 @@ pub mod lifecycle;
 pub mod link;
 pub mod loopback;
 pub mod metrics;
+pub mod netlink;
 pub mod report;
 pub mod rules;
 pub mod server;
@@ -33,6 +34,7 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_replay::CRATE_NAME,
     fate_meta::CRATE_NAME,
     fate_meta_spacetime::CRATE_NAME,
+    fate_transport::CRATE_NAME,
 ];
 
 /// The version line `--version` prints.

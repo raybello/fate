@@ -124,7 +124,7 @@ proptest! {
 
     #[test]
     fn inputs_round_trip(first_tick in any::<u32>(), frames in prop::collection::vec(arb_frame(), 1..=8)) {
-        round_trip(&Input { first_tick, frames }, None);
+        round_trip(&Input { view_tick: (first_tick % 3 != 0).then_some(first_tick / 3), first_tick, frames }, None);
     }
 
     #[test]
@@ -200,6 +200,16 @@ proptest! {
             Event::Kick { reason: KickReason::VersionMismatch { server_protocol: 1, server_build: n } },
             Event::Kick { reason: KickReason::Other(text.clone()) },
             Event::TerrainEdit { seq: id, edit: bytes.clone() },
+            Event::MatchPhase { playing_from: id, playing_until: Some(id / 2) },
+            Event::ActivityState(Box::new(fate_net::activity::ActivityState {
+                activity: text.clone(),
+                phase_until: Some(id),
+                teams: vec![fate_net::activity::TeamScore { team: p, score: id as i32 }],
+                players: vec![fate_net::activity::PlayerLine { slot: p, role: Some(text.clone()), contribution: -(id as i32 / 2), ..Default::default() }],
+                quota: Some(fate_net::activity::Quota { done: id / 3, target: id }),
+                feed: vec![fate_net::activity::FeedLine { tick: id, by: Some(p), victim: p / 2 }],
+                ..Default::default()
+            })),
         ];
         for e in all {
             prop_assert_eq!(decode_event(&encode_event(&e)).unwrap(), e);
@@ -280,6 +290,7 @@ impl Pair {
                 }
             }
             let input = Input {
+                view_tick: None,
                 first_tick: tick.saturating_sub(7),
                 frames: vec![InputFrame::default(); 8.min(tick as usize + 1)],
             };
@@ -326,6 +337,7 @@ fn a_delta_against_a_baseline_the_client_lost_is_refused() {
     client.receive(&full, &cfg).unwrap();
     let ack = client.write_input(
         &Input {
+            view_tick: None,
             first_tick: 0,
             frames: vec![InputFrame::default()],
         },
@@ -378,6 +390,7 @@ fn nothing_acked_for_a_second_means_a_full_snapshot() {
     client.receive(&out[0], &cfg).unwrap();
     let ack = client.write_input(
         &Input {
+            view_tick: None,
             first_tick: 0,
             frames: vec![InputFrame::default()],
         },
@@ -412,6 +425,7 @@ fn thirty_vehicles_fit_the_datagram_budgets() {
     }
     let ack = client.write_input(
         &Input {
+            view_tick: None,
             first_tick: 0,
             frames: vec![InputFrame::default()],
         },

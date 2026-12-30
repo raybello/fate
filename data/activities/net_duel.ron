@@ -1,0 +1,24 @@
+// Two players on the lag-compensation test ground (FATE-57 part 3): the
+// smallest real match, for the networked clients' loopback test and dev
+// play. Every number is tunable.
+(
+    version: 1,
+    id: "activity.net_duel",
+    name: "Net duel",
+    scenario: "test.lagcomp.strafe",
+    min_players: 2,
+    teams: 0,
+    join_wait_s: 30.0,
+    countdown_s: 1.0,
+    duration_s: None,
+    results_s: 5.0,
+    reconnect_s: 30.0,
+    score: (
+        wreck: 1.0,
+        to_win: None,
+    ),
+    aim_snap: (
+        deg_per_s: 720.0,
+        window_ticks: 12,
+    ),
+)

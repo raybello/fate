@@ -11,6 +11,14 @@ use crate::vehicle::DriverInput;
 /// Every activity file, compiled in: (path, text).
 pub const ACTIVITIES: &[(&str, &str)] = &[
     (
+        "data/activities/net_duel.ron",
+        include_str!("../../../data/activities/net_duel.ron"),
+    ),
+    (
+        "data/activities/net_trio.ron",
+        include_str!("../../../data/activities/net_trio.ron"),
+    ),
+    (
         "data/activities/quarry_rush.ron",
         include_str!("../../../data/activities/quarry_rush.ron"),
     ),
@@ -310,10 +318,11 @@ mod tests {
 
     #[test]
     fn bad_numbers_are_refused() {
-        let (_, good) = ACTIVITIES
+        let good = ACTIVITIES
             .iter()
-            .find(|(p, _)| p.ends_with("yard_skirmish.ron"))
-            .expect("the yard");
+            .find(|(path, _)| path.ends_with("yard_skirmish.ron"))
+            .expect("the yard skirmish")
+            .1;
         assert!(ActivityDef::parse(good).is_ok());
         for (from, to) in [
             ("min_players: 2", "min_players: 0"),
