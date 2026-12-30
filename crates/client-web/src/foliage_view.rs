@@ -20,10 +20,16 @@ const CELL_CACHE: usize = 2048;
 /// One cell ready to draw: each standing instance's species, transform
 /// (local, for `origin`), tint, and distance-to-camera key.
 struct CellDraw {
+    /// The cell's instances as placed (the dear part, a few ms a cell).
+    scattered: Arc<Vec<fate_world::foliage::FoliageInstance>>,
     origin: fate_core::IVec3,
     removed: usize,
     items: Vec<(u16, Mat4, [f32; 3], Vec3)>,
 }
+
+/// New cells scattered per frame at most, nearest first: a cell of 19
+/// species samples the generator a few hundred times.
+const FOLIAGE_CELLS_PER_FRAME: usize = 2;
 
 /// The open world's foliage, drawn.
 pub struct FoliageView {
@@ -90,8 +96,19 @@ impl FoliageView {
         self.drawn = 0;
         let half = params.cell_m * 0.5;
         let reach = half * core::f32::consts::SQRT_2;
+        let mut order: Vec<(f32, FoliageCell)> = Vec::new();
         for cz in a.1..=b.1 {
             for cx in a.0..=b.0 {
+                let d = ((cx as f32 * params.cell_m + half - at.x).powi(2)
+                    + (cz as f32 * params.cell_m + half - at.z).powi(2))
+                .sqrt();
+                order.push((d, (cx, cz)));
+            }
+        }
+        order.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let mut built = 0;
+        for (_, (cx, cz)) in order {
+            {
                 let cell = (cx, cz);
                 let centre = Vec3::new(
                     cx as f32 * params.cell_m + half,
@@ -103,12 +120,16 @@ impl FoliageView {
                     continue;
                 }
                 let removed = foliage.removed.get(&cell).map_or(0, |r| r.len());
-                let stale = self
-                    .cells
-                    .get(&cell)
-                    .is_none_or(|c| c.origin != origin.0 || c.removed != removed);
-                if stale {
-                    let list = scatter_cell(&foliage.generator, params, cell);
+                let scattered = match self.cells.get(&cell) {
+                    Some(c) if c.origin == origin.0 && c.removed == removed => None,
+                    Some(c) => Some(c.scattered.clone()),
+                    None if built < FOLIAGE_CELLS_PER_FRAME => {
+                        built += 1;
+                        Some(Arc::new(scatter_cell(&foliage.generator, params, cell)))
+                    }
+                    None => continue,
+                };
+                if let Some(list) = scattered {
                     let items = list
                         .iter()
                         .enumerate()
@@ -136,6 +157,7 @@ impl FoliageView {
                     self.cells.insert(
                         cell,
                         CellDraw {
+                            scattered: list,
                             origin: origin.0,
                             removed,
                             items,
