@@ -514,6 +514,8 @@ jobs:
         run: tools/dev/spacetime.sh test
       - name: The backend restarts with a session intact (FATE-53)
         run: tools/dev/spacetime.sh restart-test
+      - name: The match loop on SpacetimeDB, from the queue to the drops (FATE-60)
+        run: tools/dev/spacetime.sh match-loop
       - name: Client bindings match the module
         run: |
           tools/dev/spacetime.sh bindings

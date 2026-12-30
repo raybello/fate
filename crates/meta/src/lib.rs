@@ -16,6 +16,7 @@ pub mod craft;
 pub mod engine;
 pub mod error;
 pub mod ids;
+pub mod lobby;
 pub mod loot;
 pub mod matchmaking;
 pub mod mmr;

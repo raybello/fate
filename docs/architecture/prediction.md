@@ -15,7 +15,7 @@ sequenceDiagram
   S->>S: simulate tick T when it comes (input on time)
   S-->>C: Snapshot at S (chassis, wheels): compare with ring[S]
   S-->>C: OwnVehicleState at S (exact), 15 Hz
-  alt off by more than 5 cm, 2° or a wheel limit
+  alt off by more than 2 cm, 2° or a wheel limit
     C->>C: load ring[S], apply the server state, re-run S+1..T
     C->>C: drawn pose = new prediction + offset (old − new), decaying
   end
@@ -42,9 +42,23 @@ again only when more than 30 ticks off.
 
 | Check | Threshold (`data/prediction.ron`) |
 | --- | --- |
-| Chassis position | 5 cm |
+| Chassis position | 2 cm |
 | Chassis rotation | 2° |
 | Wheel spin, steer, suspension | 0.5 rad, 0.05 rad, 2 cm |
+
+!!! warning "Differences from Plane (07b §4)"
+    **The position threshold is 2 cm, not 07b's 5 cm** (FATE-57, after the Phase 3 gate's
+    server-knock case in PR 255). At 5 cm the drawn own vehicle could be 14.4 cm off before a
+    correction, against the gate's "none visible over 10 cm"; at 2 cm it stays under 10 cm. The
+    cost is small:
+
+    | Case | 5 cm | 2 cm |
+    | --- | --- | --- |
+    | Toy car, clean link / 100 ms, 2 % loss (`tests/prediction.rs`) | 0 / 0 corrections | 0 / 0 |
+    | Toy car, knocked every 5 s | 7 (one per knock), max error 13.5 cm | 7, max 12.1 cm |
+    | Game duel (`netplay` test) | 0 | 0 |
+    | Two vehicles colliding: impact / the push after | 5 / 0 a minute | 9 / 0 a minute |
+    | Late joiner | 6 | 6 |
 
 A snapshot, at 30 Hz, carries the chassis at 1 mm and its wheels, which are
 enough to detect a misprediction. The reset needs the exact state, which

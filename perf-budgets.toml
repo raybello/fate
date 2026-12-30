@@ -241,7 +241,15 @@ water_draws = 60
 # fate-client-web is back at the profile's opt-level 3 (no frame-time
 # cost) and only fate-transport stays at z. FATE-60's SpacetimeDB lobby
 # raises it again on top of this.
-wasm_gz_mb = 6.9
+# Then 7.4 in FATE-60 (the coordinator's decision for Tiny): online play
+# in the browser is a Phase 3 gate row (browser and desktop players in one
+# match), so the web client links the SpacetimeDB client SDK for the
+# player's lobby (my_ticket, my_items pushed): 6.75 -> 7.12 MB gzip. The SDK
+# runs with its `browser` feature only; its brotli and gzip decoders are hard
+# dependencies. The deployed brotli size is 5.07 MB, well under 07b's 8 MB
+# brotli ceiling for the core wasm. The PR lists the largest contributors as
+# targets for a later diet.
+wasm_gz_mb = 7.4
 
 [server]
 # The activity server's load budgets (spec 07b §12, FATE-66; the Phase 3

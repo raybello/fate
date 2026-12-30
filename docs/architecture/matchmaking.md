@@ -6,9 +6,9 @@ starts an [activity server](server-activity.md) for them and hands each a signed
 !!! abstract "Status"
     The whole loop works from the title screen: Play online, an activity, a vehicle from the
     garage, the queue, a server and its token, the match, and the results with the drops (see
-    [The player's way through it](#the-players-way-through-it)). A test does it with two headless
-    clients on the memory store. Real players reach the store through `fate-tools dev-match`'s lobby
-    for now; the SpacetimeDB client link is still to come.
+    [The player's way through it](#the-players-way-through-it)). The clients talk to SpacetimeDB
+    directly, their ticket, items and garage pushed. A test does the loop with two headless clients,
+    on the memory store and on a local SpacetimeDB.
 
 ```mermaid
 sequenceDiagram
@@ -133,9 +133,23 @@ closes.
 ## The player's way through it
 
 The client's side is `fate_net::lobby::MatchFlow` (feature `lobby`), a state machine with no I/O.
-It makes its calls through a `LobbyBackend`: `StoreBackend` on a store in the same process (the
-memory store in tests and the dev host), or the native client's `WireLobby` over TCP. The client
-polls it every frame; it asks the store at most every 500 ms.
+It makes its calls through a `fate_meta::lobby::LobbyBackend`:
+
+| Backend | Where | Reads | Calls |
+| --- | --- | --- | --- |
+| `fate_meta_spacetime::lobby::SpacetimeLobby` | The clients on the real store (`--meta-url`/`--meta-db` native, `?meta=&db=` web), and the SpacetimeDB test | `my_ticket`, `my_items`, `my_garage` (and the views `item_view` needs), pushed by the server | `meta_call`, sent without waiting: a refusal arrives in `Changes::refused` |
+| `StoreBackend` | A store in the same process: the memory-store test and the dev host's rival | Calls, every 500 ms | Answered at once |
+| `online::WireLobby` | The native client on the dev host (`--lobby`) | Calls over TCP, every 500 ms | Answered at once |
+
+`SpacetimeLobby` never blocks, so the same code runs in the browser (the SDK's `browser` feature),
+where nothing may wait on the network. With it the flow reads the ticket every frame from what was
+pushed, and a drop shows as soon as its `my_items` row arrives. Only `match_result` stays a call:
+it is asked every 500 ms until the server's report is in, and asked again when an answer is 2 s
+overdue (a lost reply was seen once in a few runs).
+
+**Signing in (FATE-99).** The first launch connects with no token and gets a new anonymous identity;
+`SignIn` makes its account with the display name. The token is kept for next time: in the native
+client's save folder (`meta-token`) and in the web page's `localStorage` (`fate.meta.token`).
 
 ```mermaid
 stateDiagram-v2
@@ -155,9 +169,9 @@ stateDiagram-v2
 
 | Screen | What it shows | Where |
 | --- | --- | --- |
-| Title | **Play online**, when the client has a lobby (`--lobby`) | `fate_ui::menu` |
+| Title | **Play online**, when the client has a lobby (`--meta-url`, `--lobby`, `?meta=`) | `fate_ui::menu` |
 | Play online | Each activity that reports a result, with its players and length (`Net duel · 2 to 2 players · 0:45`) | `Screen::Online` |
-| Choose a vehicle | The garage roster (FATE-98) in Pick mode, with the store's vehicles | `fate_ui::roster`, `Online::roster_view` |
+| Choose a vehicle | The garage roster (FATE-98) in Pick mode, with the store's vehicles: each card's class, condition, stats (top speed, handling, traction, durability) and mounts from its fitted items | `fate_ui::roster`, `Online::roster_view`, `garage::store::vehicle_loadout` |
 | Queue | The time waited, players needed, the vehicle, and **Cancel** (Esc too) | `Screen::Queue` |
 | Connecting | "Match found": the server starting, then the address it joins | `Screen::Connecting` |
 | The match | The other vehicle has an objective cue: a marker, an edge arrow, and the hint line | `objective_cues::match_targets` |
@@ -165,6 +179,24 @@ stateDiagram-v2
 
 Cancel only works while queued: once the orchestrator has picked the players, the match goes ahead.
 A match whose server never starts sends the player back to the title with a message.
+
+**On the web** a match is a page load: when the queue finds one, the page reloads into the
+networked match with its join token (`?join=…&tokenhex=…&lobby_match=…`), and when the server
+closes the match it reloads back to the title with `?results=<match id>`, where the results screen
+waits for the store's line. The other URL options (`meta=`, `db=`, `hash=`) are kept.
+
+### On a local SpacetimeDB
+
+```sh
+tools/dev/spacetime.sh up           # SpacetimeDB 2.19 on 127.0.0.1:3010, the module published
+tools/dev/spacetime.sh match-loop   # the match loop on the production build
+```
+
+`match-loop` runs `the_loop_on_spacetimedb` in `crates/server-activity/tests/match_loop.rs`: it
+registers fresh orchestrator and activity keys, the orchestrator starts a real
+`fate-server-activity` that delivers its own signed report (`--meta-url`, `--meta-db`), and two
+`SpacetimeLobby` players queue, play the duel and read their results and drops. It is a step of
+the `spacetime` CI job.
 
 ### The whole loop on one machine
 
@@ -232,11 +264,17 @@ free, so a machine with 8 cores runs up to 7 servers. Never commit a key.
     - **The vehicle in the token is not spawned yet.** Every slot still has the scene's own vehicle,
       until the activities get loadouts (FATE-62, FATE-63).
     - **`match_queue` has no region.** There is one pool of machines.
-    - **The client reaches the store through a dev lobby over TCP** (`fate-tools dev-match`), not
-      SpacetimeDB: the clients may not link `fate-meta-spacetime`, and its client link is not
-      written yet. The calls are the same `fate_meta::wire` calls the SpacetimeDB module takes.
-    - **Drops are seen by reading `my_items` again** every 500 ms on the results screen, rather than
-      through a subscription push: the TCP lobby has no push. They show as "on its way" until then.
+    - **The clients link `fate-meta-spacetime`** (the dependency rules allow it since FATE-60): the
+      player's own lobby is the SpacetimeDB SDK, as the servers' store is.
+    - **The sign-in token is kept in a file** in the native client's save folder, not the OS keychain
+      (ADR 0016's plan), and in `localStorage` on the web, not IndexedDB.
+    - **`match_result` is a call, not a subscription**: the module has no view of a player's results.
+      The results screen asks every 500 ms until the report is in.
+    - **The web client's wasm budget is 7.4 MB gzip**, up from Phase 0's 6.8 MB, for the SpacetimeDB
+      SDK the browser lobby needs (7.12 MB gzip, 5.07 MB brotli). 07b's ceiling is 8 MB brotli for
+      the core wasm, and the deployed brotli size stays well under it.
+    - **On the web a match is a page reload** with the join token in the URL (it is single-use and
+      expires in 60 s), as the scene switches already are.
     - **The dev host delivers the reports from the servers' spool** (a server there has no store to
       send to), and counts a server as running for 3 s after it exits so the report lands before
       `close_match`.

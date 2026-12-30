@@ -18,6 +18,9 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-ui",
         "fate-meta",
         "fate-meta-memory",
+        // The player's own lobby on SpacetimeDB (FATE-60): my_ticket,
+        // my_items and my_garage pushed to the client.
+        "fate-meta-spacetime",
         "fate-transport",
     ];
     const SERVER: &[&str] = &[

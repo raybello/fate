@@ -18,6 +18,31 @@ use crate::demo::{CameraMode, Demo};
 /// localStorage key of the player's settings (RON).
 const SETTINGS_KEY: &str = "fate.settings";
 
+/// localStorage key of the meta store's sign-in token (FATE-60, FATE-99).
+const TOKEN_KEY: &str = "fate.meta.token";
+
+thread_local! {
+    /// The player's lobby, once its connection is open (FATE-60).
+    static LOBBY: RefCell<Option<fate_meta_spacetime::lobby::SpacetimeLobby>> =
+        const { RefCell::new(None) };
+}
+
+/// A new sign-in token from the server, to keep in localStorage.
+static NEW_TOKEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// The URL keys of a match from the queue: dropped on the way in and out.
+const MATCH_KEYS: [&str; 9] = [
+    "join",
+    "scene",
+    "token",
+    "tokenhex",
+    "lobby_match",
+    "activity",
+    "results",
+    "menu",
+    "play",
+];
+
 fn err(e: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&e.to_string())
 }
@@ -56,6 +81,11 @@ struct Loop {
     save_wait_from: f64,
     /// Saved and reloading into another scene (FATE-53): the scene stops.
     switching: bool,
+    /// This page plays a match from the queue (FATE-60): its id and
+    /// activity, for the way back to the results.
+    lobby_match: Option<(u64, String)>,
+    /// Back from a match: its id and activity, whose results to show.
+    results: Option<(u64, String)>,
 }
 
 /// Where the save store is.
@@ -154,7 +184,11 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
                     ws_url: Some(format!("ws://{host}:{ws}/play-ws")),
                     wt_timeout_ms: 3000,
                     no_webtransport: false,
-                    join: fate_net::netplay::NetPlay::join(opts.join_token.as_bytes()),
+                    join: fate_net::netplay::NetPlay::join(
+                        opts.join_token_hex
+                            .as_deref()
+                            .unwrap_or(opts.join_token.as_bytes()),
+                    ),
                 })?;
             let players =
                 fate_game::scenarios::make(&opts.scene).map_or(1, |s| usize::from(s.players()));
@@ -269,7 +303,33 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         },
         save_wait_from: now(),
         switching: false,
+        lobby_match: opts.lobby_match.zip(opts.lobby_activity.clone()),
+        results: opts.results.zip(opts.lobby_activity.clone()),
     }));
+    // Online play (FATE-60): the lobby on the meta store, signed in with the
+    // token kept from last time. Not while playing a match: the page comes
+    // back here for the results.
+    if let (Some((url, db)), None) = (opts.meta.clone(), opts.lobby_match) {
+        let token = window
+            .local_storage()
+            .ok()
+            .flatten()
+            .and_then(|s| s.get_item(TOKEN_KEY).ok().flatten());
+        let name = opts.join_token.clone();
+        wasm_bindgen_futures::spawn_local(async move {
+            let keep = |t: &str| {
+                if let Ok(mut n) = NEW_TOKEN.lock() {
+                    *n = Some(t.to_string());
+                }
+            };
+            match fate_meta_spacetime::lobby::SpacetimeLobby::connect(&url, &db, token, &name, keep)
+                .await
+            {
+                Ok(l) => LOBBY.with(|c| *c.borrow_mut() = Some(l)),
+                Err(e) => tracing::warn!("meta store {url}: {e}"),
+            }
+        });
+    }
     listen(&window, &document, &canvas, &state)?;
     if let Some(slot) = save_slot {
         let (state, canvas) = (state.clone(), canvas.clone());
@@ -394,6 +454,7 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         s.renderer.resize(w, h);
     }
     s.ui.pixels_per_point = dpr as f32;
+    follow_lobby(win, s);
     poll_gamepad(win, &mut s.pad, &mut s.ui);
     let live = s.ui.begin(dt as f32, s.demo.forward_speed());
     if let (Some(f), true) = (live, s.demo.playing()) {
@@ -434,6 +495,42 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         d.exit_pointer_lock();
     }
     s.renderer.end_frame(f);
+    // The queue found a match (FATE-60): the page reloads into it.
+    if let Some((addr, token)) = &req.connect
+        && !s.switching
+        && let Some(o) = s.ui.online.as_ref()
+        && let Some((activity, scene)) = o.chosen_activity()
+        && let fate_net::lobby::Stage::Ready { match_id, .. } = o.flow.stage()
+    {
+        s.switching = true;
+        reload_with(
+            win,
+            &[
+                ("join", addr.clone()),
+                ("scene", scene),
+                ("tokenhex", crate::hex(token)),
+                ("lobby_match", match_id.to_string()),
+                ("activity", activity),
+            ],
+            0,
+        );
+    }
+    // The match closed: back to the title, for its results.
+    if let Some((id, activity)) = s.lobby_match.clone()
+        && !s.switching
+        && s.demo.net.as_ref().is_some_and(|n| n.is_closed())
+    {
+        s.switching = true;
+        reload_with(
+            win,
+            &[
+                ("results", id.to_string()),
+                ("activity", activity),
+                ("menu", "title".into()),
+            ],
+            0,
+        );
+    }
     if let Some(scene) = &req.scene
         && !s.switching
     {
@@ -787,6 +884,54 @@ fn listen(
         s.locked = locked;
     })?;
     Ok(())
+}
+
+/// Installs the lobby once its connection is open, back on the results of
+/// the match this page came from, and keeps a new sign-in token (FATE-60).
+fn follow_lobby(win: &web_sys::Window, s: &mut Loop) {
+    if s.ui.online.is_none()
+        && let Some(lobby) = LOBBY.with(|c| c.borrow_mut().take())
+    {
+        let now = crate::demo::clock_ms();
+        let mut o = crate::demo::online::Online::new(Box::new(lobby), now as u128);
+        if let Some((id, activity)) = &s.results {
+            o.resume(activity, *id, now);
+        }
+        s.ui.online = Some(o);
+    }
+    let token = NEW_TOKEN.lock().ok().and_then(|mut t| t.take());
+    if let (Some(t), Some(store)) = (token, win.local_storage().ok().flatten()) {
+        let _ = store.set_item(TOKEN_KEY, &t);
+    }
+}
+
+/// Reloads the page with `set` in place of the match keys
+/// ([`MATCH_KEYS`]), the other URL options kept, after `delay_ms`.
+fn reload_with(win: &web_sys::Window, set: &[(&str, String)], delay_ms: i32) {
+    let search = win.location().search().unwrap_or_default();
+    let mut pairs: Vec<String> = search
+        .trim_start_matches('?')
+        .split('&')
+        .filter(|kv| !kv.is_empty())
+        .filter(|kv| {
+            !kv.split('=')
+                .next()
+                .is_some_and(|k| MATCH_KEYS.contains(&k))
+        })
+        .map(str::to_string)
+        .collect();
+    pairs.extend(set.iter().map(|(k, v)| format!("{k}={v}")));
+    let url = format!("?{}", pairs.join("&"));
+    let w = win.clone();
+    let go = Closure::once_into_js(move || {
+        let _ = w.location().set_search(&url);
+    });
+    if win
+        .set_timeout_with_callback_and_timeout_and_arguments_0(go.unchecked_ref(), delay_ms)
+        .is_err()
+    {
+        tracing::warn!("reload not scheduled");
+    }
 }
 
 /// How long a scene switch waits for IndexedDB to write the save before the
