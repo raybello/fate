@@ -79,7 +79,7 @@ pub fn freeze_remote_vehicles(
     own: Entity,
 ) -> std::collections::BTreeMap<Entity, Vec<RemotePartOffset>> {
     let mut offsets = std::collections::BTreeMap::new();
-    let (joints, child_bodies, roots): (Vec<_>, Vec<_>, Vec<_>) = {
+    let (joints, child_bodies, roots, proxy_colliders) = {
         let Some(p) = world.get_resource::<Physics>() else {
             return offsets;
         };
@@ -89,6 +89,7 @@ pub fn freeze_remote_vehicles(
         let mut joints = Vec::new();
         let mut child_bodies = Vec::new();
         let mut roots = Vec::new();
+        let mut proxy_colliders = Vec::new();
         for v in &vs.0 {
             if v.entity == own {
                 continue;
@@ -99,34 +100,57 @@ pub fn freeze_remote_vehicles(
                 }
             }
             let root = v.assembly.root;
-            roots.push(root);
             if p.world.body_exists(root) {
                 let r = p.world.body_state(root);
                 let inv_rot = r.rot.inverse();
                 let mut list = Vec::with_capacity(v.assembly.parts.len());
+                let (mut ms, mut mc) = (0.0f32, Vec3::ZERO);
                 for (i, pt) in v.assembly.parts.iter().enumerate() {
+                    let (lpos, lrot) = if pt.body == root || !p.world.body_exists(pt.body) {
+                        (fate_core::Vec3::ZERO, fate_core::Quat::IDENTITY)
+                    } else {
+                        let s = p.world.body_state(pt.body);
+                        (inv_rot * (s.pos - r.pos), (inv_rot * s.rot).normalize())
+                    };
+                    if pt.attached && p.world.body_exists(pt.body) {
+                        let c = inv_rot * (p.world.body_com(pt.body) - r.pos);
+                        ms += pt.mass;
+                        mc += c * pt.mass;
+                    }
                     if let Some(&pe) = v.parts.get(i) {
-                        let (lpos, lrot) = if pt.body == root || !p.world.body_exists(pt.body) {
-                            (fate_core::Vec3::ZERO, fate_core::Quat::IDENTITY)
-                        } else {
-                            let s = p.world.body_state(pt.body);
-                            (inv_rot * (s.pos - r.pos), (inv_rot * s.rot).normalize())
-                        };
                         list.push(RemotePartOffset {
                             index: i,
                             entity: pe,
                             pos: lpos,
                             rot: lrot,
                         });
+                        if pt.body != root
+                            && pt.attached
+                            && let Some(bs) = world.get::<crate::physics::BodyShapes>(pe)
+                        {
+                            for (shape, iso) in &bs.shapes {
+                                let mut desc = fate_sim::ColliderDesc::new(shape.clone());
+                                desc.offset = lpos + lrot * iso.pos;
+                                desc.rot = (lrot * iso.rot).normalize();
+                                desc.groups = fate_sim::CollisionGroups::new(
+                                    fate_sim::groups::VEHICLE,
+                                    fate_sim::groups::ALL,
+                                );
+                                desc.friction = 0.8;
+                                proxy_colliders.push((root, desc));
+                            }
+                        }
                     }
                     if pt.body != root {
                         child_bodies.push(pt.body);
                     }
                 }
+                let com = mc / ms.max(1e-6);
+                roots.push((root, ms, com));
                 offsets.insert(v.entity, list);
             }
         }
-        (joints, child_bodies, roots)
+        (joints, child_bodies, roots, proxy_colliders)
     };
     if let Some(mut vs) = world.get_resource_mut::<Vehicles>() {
         for v in vs.0.iter_mut() {
@@ -144,8 +168,16 @@ pub fn freeze_remote_vehicles(
                 p.world.remove_body(b);
             }
         }
-        for root in roots {
+        for (root, desc) in proxy_colliders {
             if p.world.body_exists(root) {
+                p.world.add_collider(root, &desc);
+            }
+        }
+        for (root, ms, com) in roots {
+            if p.world.body_exists(root) {
+                if ms > 0.0 {
+                    p.world.set_body_mass_com(root, Some(ms), Some(com));
+                }
                 p.world.set_body_enabled(root, false);
             }
         }
