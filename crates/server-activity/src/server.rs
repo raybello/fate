@@ -84,7 +84,14 @@ impl ActivityServer {
     /// run with no match around it.
     pub fn new(id: &str, seed: u64) -> Result<Self, String> {
         let def = activity::find(id).ok_or_else(|| format!("no activity {id:?}"))?;
-        Self::with_rules(&def, rules_for(&def), seed)
+        let mut server = Self::with_rules(&def, rules_for(&def), seed)?;
+        // A Quarry Rush scene hosted as a free run plays its own rules.
+        if def.quarry.is_none()
+            && let Some(run) = server.host.app.world.get_resource::<QuarryRun>()
+        {
+            server.rules = Box::new(crate::rules::QuarryRules::new(run.def.clone()));
+        }
+        Ok(server)
     }
 
     /// Hosts `def` under `rules`.
@@ -422,6 +429,8 @@ impl ActivityServer {
                     role: self.rules.role(slot),
                     contribution: self.rules.score(slot),
                     completed: matches!(s, Slot::Connected { .. }),
+                    placement: self.rules.placement(slot),
+                    wrecked_for_good: self.rules.wrecked_for_good(slot),
                 })
                 .collect(),
         })

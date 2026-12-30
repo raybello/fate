@@ -14,6 +14,7 @@ pub struct MatchInstance {
     pub addr: String,
     pub claimed_ms: u64,
     pub players: Vec<u64>,
+    pub server_id: Option<u32>,
 }
 
 impl __sdk::InModule for MatchInstance {
@@ -31,6 +32,7 @@ pub struct MatchInstanceCols {
     pub addr: __sdk::__query_builder::Col<MatchInstance, String>,
     pub claimed_ms: __sdk::__query_builder::Col<MatchInstance, u64>,
     pub players: __sdk::__query_builder::Col<MatchInstance, Vec<u64>>,
+    pub server_id: __sdk::__query_builder::Col<MatchInstance, Option<u32>>,
 }
 
 impl __sdk::__query_builder::HasCols for MatchInstance {
@@ -44,6 +46,7 @@ impl __sdk::__query_builder::HasCols for MatchInstance {
             addr: __sdk::__query_builder::Col::new(table_name, "addr"),
             claimed_ms: __sdk::__query_builder::Col::new(table_name, "claimed_ms"),
             players: __sdk::__query_builder::Col::new(table_name, "players"),
+            server_id: __sdk::__query_builder::Col::new(table_name, "server_id"),
         }
     }
 }

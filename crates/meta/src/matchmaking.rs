@@ -47,6 +47,10 @@ pub enum MatchState {
     Running,
     /// Over, or it never started.
     Closed,
+    /// Its result is in (FATE-61): loot rolled, mmr moved. Still holding
+    /// its players until the orchestrator closes it. Last, so the stored
+    /// codes of the others do not change.
+    Reported,
 }
 
 /// A match (07a `match_instance`).
@@ -64,6 +68,10 @@ pub struct MatchRow {
     pub claimed_ms: u64,
     /// The players, in ticket order.
     pub players: Vec<AccountId>,
+    /// The activity server that runs it and alone may report its result
+    /// (its `server_key` id), once registered (FATE-61).
+    #[serde(default)]
+    pub server_id: Option<u32>,
 }
 
 /// A player's place in a match that is starting or running.
