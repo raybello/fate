@@ -38,7 +38,7 @@ pub enum Call {
     ClaimSoloRewards {
         claim: SoloRewardClaim,
     },
-    GrantLoot {
+    ReportMatchResult {
         auth: ServerAuth,
         report: MatchResultReport,
     },
@@ -211,6 +211,7 @@ pub enum Call {
     RegisterInstance {
         auth: ServerAuth,
         match_id: u64,
+        server_id: u32,
         addr: String,
         tokens: Vec<(AccountId, Vec<u8>)>,
     },
@@ -235,6 +236,18 @@ pub enum Call {
     /// connection's verified token.
     FinishLink {
         secret: [u8; 16],
+    },
+    // FATE-61, after FATE-99, for the same reason.
+    MatchResult {
+        match_id: u64,
+    },
+    /// Dev builds only, publisher only: a running match on a server, as
+    /// FATE-60's claim and register leave it, for the match result tests.
+    DevOpenMatch {
+        match_id: u64,
+        activity: ActivityId,
+        server_id: u32,
+        players: Vec<AccountId>,
     },
 }
 
@@ -271,6 +284,7 @@ pub enum Reply {
     Match(MatchClaim),
     Matches(Vec<(u64, MatchState)>),
     Until(u64),
+    MatchResult(Box<MatchResultRow>),
 }
 
 fn cfg() -> bincode::config::Configuration {
@@ -315,7 +329,8 @@ pub fn dispatch(
         | Call::AdminRevert { .. }
         | Call::AdminDupeScan
         | Call::DevSeedDuplicate { .. }
-        | Call::FinishLink { .. } => {
+        | Call::FinishLink { .. }
+        | Call::DevOpenMatch { .. } => {
             return Err(MetaError::Backend("handled by the backend".into()));
         }
         Call::Account => Reply::Account(e.account(db, player()?)?),
@@ -349,7 +364,12 @@ pub fn dispatch(
         Call::ClaimSoloRewards { claim } => {
             Reply::Grant(e.claim_solo_rewards(db, player()?, claim)?)
         }
-        Call::GrantLoot { auth, report } => Reply::Grants(e.grant_loot(db, &auth, report)?),
+        Call::ReportMatchResult { auth, report } => {
+            Reply::Grants(e.report_match_result(db, &auth, report)?)
+        }
+        Call::MatchResult { match_id } => {
+            Reply::MatchResult(Box::new(e.match_result(db, player()?, match_id)?))
+        }
         Call::Craft { req } => Reply::Items(e.craft(db, player()?, req)?),
         Call::Refine { req, recipe } => Reply::Materials(e.refine(db, req, player()?, recipe)?),
         Call::Dismantle { req, item } => Reply::Dismantle(e.dismantle(db, req, player()?, item)?),
@@ -474,10 +494,11 @@ pub fn dispatch(
         Call::RegisterInstance {
             auth,
             match_id,
+            server_id,
             addr,
             tokens,
         } => {
-            e.register_instance(db, &auth, match_id, addr, tokens)?;
+            e.register_instance(db, &auth, match_id, server_id, addr, tokens)?;
             Reply::Unit
         }
         Call::OpenMatches { auth } => Reply::Matches(e.open_matches(db, &auth)?),
@@ -598,6 +619,9 @@ pub async fn call_store<S: crate::store::MetaStore + ?Sized>(
         }
         Call::ProjectProgress { project } => {
             Reply::Progress(store.project_progress(s, project).await?)
+        }
+        Call::MatchResult { match_id } => {
+            Reply::MatchResult(Box::new(store.match_result(s, match_id).await?))
         }
         other => {
             return Err(MetaError::Backend(format!(
