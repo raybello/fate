@@ -6,8 +6,9 @@ reimplementing the concepts of
 library dependency (owner decision, 2026-12-27). The algorithms are in
 `crates/meshopt` (`fate-meshopt`, part 1). The import step is
 `fate-tools mesh-opt`, reviewed by `asset-check`, and every committed model
-has been through it (part 2, [below](#the-import-flow)). LOD chains come in
-part 3.
+has been through it (part 2, [below](#the-import-flow)). Every model also
+carries LOD chains, which the renderer switches by distance (part 3,
+[below](#lod-chains)).
 
 ```mermaid
 flowchart LR
@@ -17,7 +18,8 @@ flowchart LR
   C --> O["overdraw: outward clusters first"]
   O --> F["vfetch: vertices in first-use order"]
   F --> Q["quantize: normals i8, UVs u16 (KHR_mesh_quantization)"]
-  Q --> W[glb node, same name, pivot and children]
+  Q --> L["lod: three coarser index lists over the same vertices"]
+  L --> W[glb node, same name, pivot and children]
 ```
 
 The flow runs once per glTF node and never merges nodes, so every moving
@@ -295,8 +297,221 @@ post-transform cache order than desktop GPUs do, and the loaders still
 expand the quantised attributes to `f32` before upload, so the GPU reads
 the same vertex formats. The cuts are in download size and in vertex
 shader runs (ACMR), which matter most on desktop and integrated GPUs.
-Uploading the compact formats directly is a part 3 candidate, with
-positions and LOD chains.
+Part 3 looked at uploading the compact formats directly
+([below](#compact-gpu-formats)).
+
+## LOD chains
+
+A part far from the camera covers few pixels, so most of its triangles are
+wasted. `mesh-opt` gives every render primitive up to three coarser levels,
+and the renderer draws the coarsest one that still looks the same.
+
+```mermaid
+flowchart LR
+  subgraph import["fate-tools mesh-opt, once"]
+    M["full mesh"] --> C["simplify_chain: one run,<br/>three stops"]
+    C --> E["index lists and measured deviation<br/>in extras.fate_lods"]
+  end
+  E --> G["one vertex buffer,<br/>one index buffer, four ranges"]
+  subgraph frame["each draw, each frame"]
+    D["distance to the bounding sphere"] --> S["select: distance, pixel limit,<br/>hysteresis"]
+    S --> I["instanced with the draws<br/>at the same level"]
+  end
+  G --> I
+```
+
+### What a level is
+
+A level is **an index list over the full mesh's vertices**, not another mesh.
+It sits in the primitive's `extras.fate_lods`:
+
+| Field | Meaning |
+| --- | --- |
+| `key` | the rules it was built from; `asset-check` fails when `data/model_lods.ron` has moved on |
+| `extra` | accessor of the extra vertices, three vertex numbers each: where the position, the UV and the normal come from |
+| `levels[].level` | its number in the class's list, from 1 |
+| `levels[].indices` | accessor of the index list |
+| `levels[].deviation_m` | the farthest a vertex of the full mesh is from the level's surface, measured |
+
+The node tree has no part in it. Every node keeps its name, pivot and
+children, so each moving part has its own chain and turns about the same
+pivot at every level, and all levels share the one set of `COL_*` hulls and
+`ANCHOR_*` empties. Standard glTF readers skip `extras`. So does the sim:
+its models are built from `POSITION` and `indices` only, so no collider, hit
+box or golden can depend on a LOD.
+
+### Simplifying for far away (`lod`)
+
+The simplifier above keeps every UV seam, and stops early on models cut
+into many charts. `simplify_chain` uses the same quadrics with other rules:
+
+- **Vertices are classed by position.** A UV seam does not hold a vertex. An
+  open border still does: its vertices only slide along it.
+- **A collapse is costed by geometry.** The target vertex brings its own
+  normal and UV, which are right where it is.
+- **A chart keeps its own texture.** When $u$ moves to $v$ and $v$ has no
+  vertex in one of $u$'s charts, that corner keeps $u$'s UV at $v$'s
+  position: an extra vertex. The texture slides by $\lVert u - v\rVert$,
+  which is costed at a tenth of its square.
+- **A corner may keep its normal.** When the target's normal points more
+  than 18° away, as across a box's bevel, the corner keeps its own, so the
+  flat side stays flat: also an extra vertex.
+- **The distance is checked, not averaged.** A quadric is a mean over area,
+  and lets a long thin part vanish: the crane's cable collapsed from end to
+  end, 9.7 m off, because only its tiny end caps objected. So each vertex
+  keeps the original points merged into it, and a collapse that would leave
+  one of them farther than the level's `error_m` from the new triangles
+  round it is refused.
+- **So is the look.** At those points, and in the middle of every original
+  triangle at least $2\,$`error_m` high, the texture may slide by at most
+  $2\,$`error_m`, and in those middles the light may turn by at most 18°.
+  Without this, tiled textures stretch and large panels change shade at a
+  switch.
+
+One run makes the whole chain, stopping at each level's target in turn.
+
+### When a level draws
+
+`data/model_lods.ron` sets, per asset class, each level's target and its
+switch distance:
+
+--8<-- "reference/generated/model-lods.md"
+
+With $d$ the distance from the camera to the mesh's bounding sphere, $s$ the
+preset's `lod_distance_scale`, $H$ the view's height in pixels and $\theta$
+its vertical field of view, level $i$ may draw when
+
+$$
+d \ge \max\left(s\,D_i,\; \frac{\delta_i}{p}\cdot\frac{H}{2\tan(\theta/2)}\right)
+$$
+
+where $D_i$ is its `distance_m`, $\delta_i$ its measured deviation and
+$p$ = `max_error_px` = 1. The second term is what stops a pop: whatever the
+data says, a level waits until its deviation covers less than a pixel, also
+in a 4K window or a zoomed view.
+
+**Worked example.** At 1080 pixels and 60°, $H / (2\tan 30°) = 935$, so a
+metre covers $935/d$ pixels. A level that strays 25 mm waits until
+$0.025 \cdot 935 = 23$ m, inside its 25 m switch distance. One that strays
+200 mm waits until 187 m, whatever its distance says.
+
+A mesh on a boundary must not flicker, so going back to a finer level takes
+10 % more than leaving it (`hysteresis`): out at 25 m, back at 22.5 m. The
+renderer remembers each draw's level by its mesh and its turn among that
+mesh's draws. When draws come and go, a turn can inherit another's level,
+which only matters inside that band. The shadow passes draw the same level
+as the view, so a mesh never shadows itself with another shape.
+
+Beyond the preset's `part_lod_distance` a whole vehicle already draws as one
+merged mesh per texture ([instancing and LOD](../architecture/render.md#instancing-and-lod)).
+That mesh gets a chain too, joined from its parts' levels. A dented part
+draws its dent mesh, without LODs, until the vehicle merges.
+
+### Results: LOD chains
+
+All 33 models have a chain of three levels. Triangles summed per class (how
+far each model gets is in its `mesh-opt` row, and `asset-check` prints it):
+
+| Class | Models | Full | Level 1 | Level 2 | Level 3 |
+| --- | --- | --- | --- | --- | --- |
+| vehicle | 18 | 100,810 | 62,201 | 33,910 | 17,935 |
+| prop | 10 | 120,788 | 63,048 | 26,592 | 10,207 |
+| enemy | 2 | 23,999 | 11,996 | 4,790 | 1,442 |
+| weapon | 3 | 20,999 | 10,564 | 4,200 | 1,276 |
+
+Vehicles stop short of their targets because they are many small parts:
+parts under 64 triangles stay as they are, and the error limit holds the
+rest. The chains add 1.95 MB to the glbs (34.92 → 36.87 MB, +5.6 %).
+
+**No visible pop.** `fate-client-native --lod-capture <dir>` draws every
+model just past each switch distance, with and without its LOD, and
+compares the change with what turning the camera by one pixel does to the
+same picture. In 98 of the 99 switches the LOD changes less (on average
+0.46 times as much). The exception is the box truck's level 3 at 147 m,
+1.7 times as much: the inside of its open box is shaded differently, on a
+truck 40 pixels wide.
+
+![The semi tractor at 30 m: full mesh, 9,119 triangles, then level 1, 4,925](../assets/img/fate-127/semi_tractor-1.png)
+
+The fleet at the same tick, full meshes above and LODs below, cropped at
+full resolution. The frame draws 89,984 triangles without LODs and 49,452
+with them, and the shadow maps 159,808 and 91,766:
+
+![The fleet without LODs, then with](../assets/img/fate-127/fleet-crop.jpg)
+
+**Triangles and time, native.** `--perf-capture` on the M1 Pro (Metal,
+1080p, `medium`) with and without `--no-model-lods`, on a machine shared
+with CI and other builds. GPU time is the median frame:
+
+| Scene | Pairs | Triangles, view | Triangles, shadows | GPU, ms | Paired GPU difference |
+| --- | --- | --- | --- | --- | --- |
+| Fleet (30 vehicles) | 3 | 98,653 → 33,969 (−66 %) | 148,389 → 59,580 (−60 %) | 4.40 → 4.12 | −0.20, −0.32, −0.23 |
+| Mission 1 autoplay | 2 | 609,730 → 608,281 (−0.2 %) | 1,128,551 → 1,125,778 (−0.2 %) | 9.29 → 9.39 | +0.14, +0.07 |
+| Camp | 1 | 656,081 → 649,211 (−1.0 %) | 1,448,345 → 1,426,994 (−1.5 %) | 10.64 → 10.63 | −0.00 |
+
+```mermaid
+xychart-beta
+    title "Fleet, native: thousand triangles in view, without LODs (bars) and with (line)"
+    x-axis "seconds" [2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20, 22.5, 25, 27.5, 30]
+    y-axis "thousand triangles" 0 --> 120
+    bar [37.6, 62.8, 90.0, 94.8, 101.4, 103.7, 104.7, 107.1, 113.8, 113.8, 113.8, 113.8]
+    line [28.2, 37.7, 48.5, 51.4, 45.4, 40.5, 32.4, 26.4, 24.8, 23.0, 22.9, 22.9]
+```
+
+```mermaid
+xychart-beta
+    title "Median GPU frame, ms: without LODs (bars) and with (line)"
+    x-axis ["fleet", "Mission 1", "camp"]
+    y-axis "ms" 0 --> 12
+    bar [4.40, 9.29, 10.64]
+    line [4.12, 9.39, 10.63]
+```
+
+CPU time per frame moved by more between runs of the same build than
+between the two settings, so these runs cannot show a CPU cost.
+
+Mission 1 hardly changes, and cannot: the pickup is its only imported
+model, and the rest is terrain, which has its own LODs, and simple
+buildings. Its frames at tick 2400 with and without
+LODs are identical byte for byte. The 0.1 ms is about 1 % of the frame, close
+to what the shared machine varies by. The
+camp's props mostly stand inside their first switch distance. The gain
+grows with the number of imported models in view.
+
+**Web.** `scripts/perf-web.mjs`, headless Chromium with WebGPU on the same
+machine, with and without `?lods=off`. The browser gives no GPU time, so
+the time here is the main thread's:
+
+| Scene, first 40 s, 2 pairs | Triangles, both passes | Main thread, median ms | Main thread, p99 ms | Frame interval |
+| --- | --- | --- | --- | --- |
+| Fleet | 228,651 → 80,803 (−65 %) | 8.05 → 8.05 | 14.5 → 14.4 | 16.7 → 16.7 |
+| Mission 1 | 1,545,125 → 1,541,969 (−0.2 %) | 2.50 → 2.35 | 11.4 → 11.4 | 16.7 → 16.7 |
+
+```mermaid
+xychart-beta
+    title "Web: thousand triangles per frame, both passes, without LODs (bars) and with (line)"
+    x-axis ["fleet", "Mission 1"]
+    y-axis "thousand triangles" 0 --> 1600
+    bar [229, 1545]
+    line [81, 1542]
+```
+
+Both settings hold 60 fps, the browser's cap, so on this machine the web
+build gains headroom, not frames. The web client is 6.57 MB of gzipped
+wasm (budget 6.8).
+
+### Compact GPU formats
+
+A mesh vertex is 36 bytes on the GPU: position 12, normal 12, UV 8, colour
+4. An octahedral normal and 16-bit UVs would make it 24. That was to be
+built only if it paid for itself, and the fleet says it does not. LODs
+took away about 60 % of the geometry there, vertex fetch, vertex shading
+and triangle setup together, and the GPU's median frame got 0.23 ms
+shorter. A third off the fetch alone, with a normal to decode in every
+vertex shader, can only be worth a fraction of that. It would save memory:
+a third of the vertex buffers, which are small next to the textures. The
+answer may differ on a desktop GPU with slow memory, which nobody has
+measured.
 
 !!! note "Differences from Plane"
     FATE-127 lists quantised positions with normals and UVs. Positions
@@ -304,9 +519,9 @@ positions and LOD chains.
     standard glTF means extra child nodes (breaking the node tree that
     moving parts, pivots and `ANCHOR_*` empties rely on), or a Fate-only
     scale that standard viewers and Blender would not read (Tiny,
-    2026-12-29). Part 3 revisits them with numbers. Meshlets and a
-    compressed stream also wait for part 3, and only if they pay for
-    themselves. `KHR_mesh_quantization` is in `extensionsUsed` only, not
+    2026-12-29). Meshlets, a compressed stream and compact GPU
+    formats are not built: [the numbers](#compact-gpu-formats) do not ask
+    for them. `KHR_mesh_quantization` is in `extensionsUsed` only, not
     `extensionsRequired` as glTF asks, because the `gltf` crate the engine
     uses refuses files that require it. The simplifier's attribute term is a weighted per-vertex
     difference rather than meshoptimizer's attribute quadrics: it keeps

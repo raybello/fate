@@ -249,8 +249,8 @@ mod tests {
             },
             ..Default::default()
         };
-        s.times.record(Duration::from_micros(4_050));
-        s.times.record(Duration::from_millis(20));
+        s.times.record(Duration::from_micros(4_050).into());
+        s.times.record(Duration::from_millis(20).into());
         shared.publish(s);
         let page = get(addr, "/metrics");
         assert!(page.starts_with("HTTP/1.1 200 OK"), "{page}");

@@ -19,3 +19,6 @@ __pycache__/
 /docs/reference/generated/
 # Assembled from the `*.credit.md` row files (FATE-134).
 /assets/CREDITS.md
+
+# Reports of scripts/ci/server-load.sh (FATE-66)
+/load-out/
