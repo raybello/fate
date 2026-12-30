@@ -1971,6 +1971,7 @@ dependencies = [
  "fate-sim",
  "fate-world",
  "glam 0.33.12",
+ "rustix 1.1.7",
  "serde",
  "serde_json",
  "thiserror 2.0.24",

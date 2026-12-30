@@ -1,0 +1,1 @@
+FATE-63: Quarry Rush with 6 bots, two to a role, for 2 minutes: diggers mine the veins with the pickup mining tool and drop piles, haulers deliver them to the refinery, guards shoot the first Hollow wave at 90 s

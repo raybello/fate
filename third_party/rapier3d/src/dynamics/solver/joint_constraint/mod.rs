@@ -12,8 +12,10 @@ pub use joint_constraint_helper::{AngularLimitParams, JointConstraintHelper};
 pub use joint_constraints_set::JointConstraintsSet;
 
 mod any_joint_constraint;
+pub(crate) mod generic_joint_batch;
 mod generic_joint_constraint;
 mod generic_joint_constraint_builder;
+mod joint_batch;
 mod joint_constraint_builder;
 mod joint_constraint_helper;
 mod joint_constraints_set;

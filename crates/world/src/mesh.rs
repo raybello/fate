@@ -28,6 +28,24 @@ pub struct MeshData {
     pub blend: Option<Vec<[u8; 4]>>,
     /// Triangle list, counter-clockwise front faces.
     pub indices: Vec<u32>,
+    /// Coarser index lists over the same vertices, finest first, for
+    /// drawing far away (FATE-127); empty for a mesh without a LOD chain.
+    pub lods: Vec<MeshLod>,
+}
+
+/// One coarser level of a [`MeshData`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeshLod {
+    /// Its number in the asset class's list (`data/model_lods.ron`), from
+    /// 1; a level that saved too little is left out of the chain.
+    pub level: u8,
+    /// Triangle list into the mesh's vertices.
+    pub indices: Vec<u32>,
+    /// How far the full mesh's surface is from it at most, m.
+    pub deviation_m: f32,
+    /// Distance from the camera to the mesh's bounding sphere from which
+    /// it may draw, m; infinite until the asset class is known.
+    pub distance_m: f32,
 }
 
 impl MeshData {

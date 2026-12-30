@@ -26,6 +26,7 @@ cargo run --release -p fate-tools --bin fate-sim-run -- --replay yard.fatereplay
 | `--bots N` | Fill only the first N slots |
 | `--loss-pct P` | Lose this share of the bots' packets |
 | `--unpaced` | Run as fast as possible |
+| `--tick-log FILE` | Write each tick's time, CPU time (ms) and boosted vehicles |
 | `--record FILE` | Write a replay, and its hashes beside it |
 | `--match-id N`, `--orchestrator-key HEX`, `--players N` | Set by the [orchestrator](../architecture/matchmaking.md): the match, the key its join tokens are signed with, and how many players are coming |
 | `--metrics ADDR` | Serve `http://ADDR/metrics` |
