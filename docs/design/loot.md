@@ -99,8 +99,8 @@ $$
 $$
 
 So one crate gives at most one charge a day in a player world: a T3 crate
-(three picks, about 10.5 material units and a 52.5 % chance of at least
-one part a charge) is worth about 10 units and two thirds of a part a day.
+(two picks, about 16.8 material units and a 51 % chance of at least one
+part a charge) is worth about 17 units and 0.6 parts a day.
 
 ## Legendary within k runs
 
