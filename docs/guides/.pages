@@ -3,6 +3,7 @@
 # place it.
 title: Guides
 nav:
+  - "New contributor: build, run and extend": new-contributor.md
   - Building: building.md
   - Running: running.md
   - Running web and native: running-web-and-native.md
