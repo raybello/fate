@@ -1,21 +1,27 @@
-//! 200 Skitters across the Mission 2 map (FATE-126): they start in a ring 50
-//! to 78 m round the pickup on the generated terrain and chase it, first
-//! parked, then driving in a circle. Prints what they add to a tick against
-//! the same run without them, and how many reached the parked pickup.
+//! 200 Skitters across the Mission 2 map on the activity server (FATE-126):
+//! they start in a ring 50 to 78 m round the pickup on the generated terrain
+//! and chase it, first parked, then driving in a circle. One player is
+//! connected and sends inputs, and the server sends snapshots, as in a
+//! match. Prints what the Skitters add to a server tick (their brains, paths
+//! and bodies, and the snapshots with them in) against the same run without
+//! them, and how many reached the parked pickup.
 //!
 //! ```text
-//! cargo run --release -p fate-game --example swarm_bench -- [--grid] [--out swarm.json]
+//! cargo run --release -p fate-server-activity --example swarm_bench -- [--grid] [--out swarm.json]
 //! ```
 //!
 //! `--grid` walks them on the flow-field grid instead of the navmesh.
 
+use std::sync::Arc;
 use std::time::Instant;
 
-use fate_core::{App, CurrentInputs, InputFrame, Vec3};
+use fate_core::{App, InputFrame, Quat, Vec3};
 use fate_game::ai::{self, Drone, HollowFile, HollowNoise};
 use fate_game::physics::Physics;
-use fate_game::scenarios;
 use fate_game::vehicle::Vehicles;
+use fate_server_activity::link::{ConnId, Reply};
+use fate_server_activity::session::Pass;
+use fate_server_activity::{ActivityServer, InputPacket, Link, LinkEvent, Snapshot};
 use fate_sim::PhysicsWorld;
 
 const TICKS: u32 = 720;
@@ -24,6 +30,26 @@ const WARM: u32 = 120;
 /// Repeats.
 const RUNS: usize = 3;
 
+/// One player's connection, with no network behind it.
+#[derive(Default)]
+struct Wire {
+    next: Vec<LinkEvent>,
+    /// Replicas in the last snapshot.
+    sent: usize,
+}
+
+impl Link for Wire {
+    fn receive(&mut self, out: &mut Vec<LinkEvent>) {
+        out.append(&mut self.next);
+    }
+    fn reply(&mut self, _: ConnId, reply: Reply) {
+        assert!(matches!(reply, Reply::Accepted(_)), "{reply:?}");
+    }
+    fn send(&mut self, s: &Arc<Snapshot>) {
+        self.sent = s.replicas.len();
+    }
+}
+
 struct Run {
     /// Time of each tick, ms.
     ms: Vec<f64>,
@@ -31,14 +57,20 @@ struct Run {
     near: usize,
     /// Drones on the navmesh at the end.
     walking: usize,
+    /// Things in a snapshot at the end.
+    replicas: usize,
 }
 
 fn run(n: u32, grid: bool, drive: bool) -> Run {
-    let mut app = App::new();
-    let mut s = scenarios::make("m2.running_water").expect("registered");
-    s.build(&mut app, 1);
+    let mut server = ActivityServer::new("m2.running_water", 1).expect("registered");
+    let mut wire = Wire::default();
+    let me = ConnId(1);
+    wire.next.push(LinkEvent::Join {
+        conn: me,
+        pass: Pass::local(1),
+    });
     {
-        let mut f = app.world.resource_mut::<HollowFile>();
+        let mut f = server.host_mut().app.world.resource_mut::<HollowFile>();
         f.nav.navmesh = !grid;
         // Everyone hears it, nobody gives up and nobody is rammed: the full
         // swarm for the whole run.
@@ -54,7 +86,8 @@ fn run(n: u32, grid: bool, drive: bool) -> Run {
     let mut out = Vec::new();
     for t in 0..WARM + TICKS {
         if t == WARM {
-            let at = pickup(&app);
+            let app = &mut server.host_mut().app;
+            let at = pickup(app);
             let kind = app
                 .world
                 .resource::<HollowFile>()
@@ -63,25 +96,37 @@ fn run(n: u32, grid: bool, drive: bool) -> Run {
             for i in 0..n {
                 let a = i as f32 / n.max(1) as f32 * std::f32::consts::TAU;
                 let r = 50.0 + (i % 5) as f32 * 7.0;
-                let c = at + Vec3::new(libm::cosf(a), 0.0, libm::sinf(a)) * r;
+                let c = at + Quat::from_rotation_y(a) * Vec3::X * r;
                 ai::spawn_group(&mut app.world, kind, 1, c, 0.5, u64::from(i));
             }
             app.world.resource_mut::<HollowNoise>().0.push(at);
         }
         let go = drive && t > WARM;
-        app.world.insert_resource(CurrentInputs(vec![InputFrame {
+        let frame = InputFrame {
             throttle: if go { 60 } else { 0 },
             steer: if go { InputFrame::axis(0.6) } else { 0 },
             brake: if go { 0 } else { 255 },
             ..Default::default()
-        }]));
+        };
+        wire.next.push(LinkEvent::Input(
+            me,
+            InputPacket {
+                first_tick: t,
+                frames: vec![frame],
+                view_tick: None,
+                rtt_ms: None,
+            },
+        ));
         let t0 = Instant::now();
-        app.step_ticks(1);
+        server.tick(&mut wire);
         if t > WARM {
             out.push(t0.elapsed().as_secs_f64() * 1e3);
         }
     }
-    let at = pickup(&app);
+    assert!(server.phase().playing());
+    assert_eq!(server.next_tick(), WARM + TICKS);
+    let app = &mut server.host_mut().app;
+    let at = pickup(app);
     let near = app
         .world
         .query::<&Drone>()
@@ -98,6 +143,7 @@ fn run(n: u32, grid: bool, drive: bool) -> Run {
         ms: out,
         near,
         walking,
+        replicas: wire.sent,
     }
 }
 
@@ -132,11 +178,12 @@ fn main() {
             keep_fastest(&mut with, &r.ms);
             last = Some(r);
         }
+        let (tick, _) = stats(with.clone());
         let (mean, p99) = stats(with.iter().zip(&without).map(|(a, b)| a - b).collect());
         let r = last.expect("runs");
         json += &format!(
-            "\"hollow200_{name}_ms\": {mean:.4}, \"hollow200_{name}_tick_p99_ms\": {p99:.4}, \"{name}_near\": {}, \"{name}_on_mesh\": {}, ",
-            r.near, r.walking
+            "\"hollow200_{name}_ms\": {mean:.4}, \"hollow200_{name}_tick_p99_ms\": {p99:.4}, \"server_tick_{name}_ms\": {tick:.4}, \"{name}_near\": {}, \"{name}_on_mesh\": {}, \"{name}_replicas\": {}, ",
+            r.near, r.walking, r.replicas
         );
     }
     json += &format!(
