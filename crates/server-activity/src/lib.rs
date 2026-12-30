@@ -20,6 +20,7 @@ pub mod report;
 pub mod rules;
 pub mod server;
 pub mod session;
+pub mod summary;
 pub mod upload;
 
 pub use link::{InputPacket, Link, LinkEvent, Snapshot};
@@ -34,8 +35,8 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_net::CRATE_NAME,
     fate_replay::CRATE_NAME,
     fate_meta::CRATE_NAME,
-    fate_transport::CRATE_NAME,
     fate_meta_spacetime::CRATE_NAME,
+    fate_transport::CRATE_NAME,
 ];
 
 /// The version line `--version` prints.

@@ -41,8 +41,9 @@ tracing-subscriber.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
-fate-net = { workspace = true, features = ["game"] }
 fate-meta = { workspace = true, features = ["conformance"] }
 fate-meta-memory.workspace = true
+fate-net = { workspace = true, features = ["game"] }
 fate-sim.workspace = true
+fate-tools = { path = "../tools" }
 glam.workspace = true

@@ -18,7 +18,7 @@ builds snapshots with it, and the client decodes them for prediction
 | `messages` | The 9-byte header, `Input`, `Ping`, `TimeSync`, `OwnVehicleState`, the `NetMessage` trait. |
 | `snapshot` | `Snapshot` parts and views. |
 | `session` | `ServerConn` (per client: baseline ring, priority accumulator, input queue) and `ClientConn`. |
-| `events` | Reliable events, the build hash and the `Join` check. |
+| `events` | Reliable events, the build hash and the `Join` check. Protocol version 3 added `WorldState`: the world, in pieces, for a player who joins after the start (FATE-57); version 4 appended `ActivityState` (FATE-63). |
 | `activity` | `ActivityState`, the activity HUD's record, and the client's read-only `ActivityView` (FATE-63). |
 | `sim_link` | A seeded link with latency, jitter, loss and duplicates. |
 | `synth` | The synthetic 30-vehicle match for the benchmark, the size tests and the charts. |
@@ -158,7 +158,7 @@ for 20 s over `sim_link` at 100 ms ± 20 ms with 2 % loss each way. Every
 snapshot the client completes is identical to the view the server
 recorded, and the server's newest acked baseline stays within 30 ticks.
 
-## Activity state (protocol 3)
+## Activity state (protocol 4)
 
 An activity's HUD reads one generic record, `ActivityState`, which the
 activity server builds from its `ActivityRules` on every snapshot tick

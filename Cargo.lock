@@ -2135,6 +2135,7 @@ name = "fate-game"
 version = "0.1.0"
 dependencies = [
  "bevy_ecs",
+ "bincode",
  "fate-core",
  "fate-meta",
  "fate-meta-memory",
@@ -2288,6 +2289,7 @@ dependencies = [
  "fate-net",
  "fate-replay",
  "fate-sim",
+ "fate-tools",
  "fate-transport",
  "fate-world",
  "glam 0.33.12",
