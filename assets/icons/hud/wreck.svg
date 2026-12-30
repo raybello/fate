@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#000000"/>
+  <!-- Wreck: heavy off-road wheel split diagonally by a sharp jagged fracture crack with offset halves -->
+  <!-- Upper-left half of broken wheel (shifted up-left by -24,-24) -->
+  <g transform="translate(-26,-26)">
+    <defs>
+      <clipPath id="ul">
+        <polygon points="0,0 1024,0 820,260 620,420 670,480 440,620 490,670 220,900 0,1024"/>
+      </clipPath>
+    </defs>
+    <g clip-path="url(#ul)">
+      <!-- Chunky octagonal off-road tire outer profile -->
+      <polygon fill="#FFFFFF" points="356,144 668,144 880,356 880,668 668,880 356,880 144,668 144,356"/>
+      <!-- Tire tread lug notches around perimeter -->
+      <polygon fill="#000000" points="478,124 546,124 546,204 478,204"/>
+      <polygon fill="#000000" points="124,478 204,478 204,546 124,546"/>
+      <polygon fill="#000000" points="214,262 262,214 318,270 270,318"/>
+      <polygon fill="#000000" points="762,214 810,262 754,318 706,270"/>
+      <polygon fill="#000000" points="214,762 262,810 318,754 270,706"/>
+      <!-- Inner rim cutout -->
+      <polygon fill="#000000" points="416,292 608,292 732,416 732,608 608,732 416,732 292,608 292,416"/>
+      <!-- Hub core -->
+      <polygon fill="#FFFFFF" points="462,402 562,402 622,462 622,562 562,622 462,622 402,562 402,462"/>
+      <!-- Center axle bore -->
+      <polygon fill="#000000" points="486,464 538,464 560,486 560,538 538,560 486,560 464,538 464,486"/>
+    </g>
+  </g>
+  <!-- Lower-right half of broken wheel (shifted down-right by +28,+28) -->
+  <g transform="translate(28,28)">
+    <defs>
+      <clipPath id="lr">
+        <polygon points="1024,0 1024,1024 0,1024 220,900 490,670 440,620 670,480 620,420 820,260"/>
+      </clipPath>
+    </defs>
+    <g clip-path="url(#lr)">
+      <polygon fill="#FFFFFF" points="356,144 668,144 880,356 880,668 668,880 356,880 144,668 144,356"/>
+      <!-- Tire tread lug notches -->
+      <polygon fill="#000000" points="478,820 546,820 546,900 478,900"/>
+      <polygon fill="#000000" points="820,478 900,478 900,546 820,546"/>
+      <polygon fill="#000000" points="762,810 810,762 754,706 706,754"/>
+      <polygon fill="#000000" points="762,214 810,262 754,318 706,270"/>
+      <!-- Inner rim cutout -->
+      <polygon fill="#000000" points="416,292 608,292 732,416 732,608 608,732 416,732 292,608 292,416"/>
+      <!-- Hub core -->
+      <polygon fill="#FFFFFF" points="462,402 562,402 622,462 622,562 562,622 462,622 402,562 402,462"/>
+      <!-- Center axle bore -->
+      <polygon fill="#000000" points="486,464 538,464 560,486 560,538 538,560 486,560 464,538 464,486"/>
+    </g>
+  </g>
+  <!-- Crisp black diagonal fracture gap ensuring clean separation even at 16 px -->
+  <polygon fill="#000000" points="866,118 906,158 672,418 726,472 478,616 524,662 178,906 134,862 426,640 374,588 614,448 564,398"/>
+  <!-- Small detached angular lug shard breaking off upper-right -->
+  <polygon fill="#FFFFFF" points="834,132 908,164 888,236 814,196"/>
+</svg>

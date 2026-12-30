@@ -117,15 +117,15 @@ struct Report {
     replicas: usize,
     parts_damaged: usize,
     parts_lost: usize,
+    /// What happened to the match report: delivered, spooled, refused or
+    /// none (FATE-61).
+    match_report: String,
     /// The replay's size, bytes, with --record.
     replay_bytes: usize,
     /// The match log's checkpoints, µs per tick on average (FATE-64).
     checkpoint_us_per_tick: f64,
     /// Where the match replay went in object storage, or why not (FATE-64).
     replay_upload: String,
-    /// What happened to the match report: delivered, spooled, refused or
-    /// none (FATE-61).
-    match_report: String,
     /// Quarry Rush's ledger, in a Quarry Rush scene.
     quarry: Option<QuarryReport>,
 }

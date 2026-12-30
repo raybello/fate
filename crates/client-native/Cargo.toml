@@ -42,6 +42,13 @@ pollster.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 winit.workspace = true
+# Sign-in (FATE-99): the keychain and HTTP to the meta store. The desktop
+# client never builds for wasm.
+keyring.workspace = true
+ureq.workspace = true
+rustls.workspace = true
+ring.workspace = true
+serde_json.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 cpal.workspace = true
