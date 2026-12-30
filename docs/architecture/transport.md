@@ -45,6 +45,13 @@ flowchart LR
 - A server that drops a client first waits, for at most 0.5 s, until the client
   has every event sent before it. Otherwise the `Kick` that says why could be
   lost with the connection.
+- The desktop client also connects to a `wss://` fallback: a tester off the
+  host's network reaches a match only that way, through the playtest tunnel
+  (FATE-67, ADR 0017), because a tunnel carries no UDP. It checks the
+  proxy's certificate against the platform's roots, by rustls on ring as
+  wtransport builds it, with no pinning and no switch to skip the check.
+  `SSL_CERT_FILE` or `SSL_CERT_DIR` replace the roots, which is how a dev CA
+  such as Caddy's `tls internal` root is trusted.
 - QUIC starts at 1,280 bytes of UDP payload, not quinn's 1,200, so a full
   1,200-byte fate-net datagram (plus about 35 bytes of QUIC and WebTransport
   framing) goes from the first packet. Path MTU discovery raises it from
@@ -125,6 +132,21 @@ inputs at 60 Hz and pings once a second, and prints what it holds:
 connected over WebTransport in 13 ms
 WebTransport: 149 snapshots, 30 entities held, ping 16.1 ms, transport rtt 1.0 ms, loss 0.0 %, in 162 KB
 ```
+
+Through a TLS front, as a tunnel tester connects, `--ws-url` skips
+WebTransport and names the fallback. Against a local Caddy with the playtest
+Caddyfile and `tls internal` (FATE-67):
+
+```sh
+SSL_CERT_FILE=<caddy data>/pki/authorities/local/root.crt \
+  fate-dev-client --ws-url wss://localhost:18443/m/40434/play-ws
+```
+
+| Roots | Result |
+| --- | --- |
+| Caddy's local root in `SSL_CERT_FILE` | `connected over WebSocket in 10 ms`, then `JoinAccepted` |
+| the platform's only | `invalid peer certificate: UnknownIssuer` |
+| the right CA, URL host `127.0.0.1` (certificate for `localhost`) | refused: the name does not match (`tests/wss.rs`) |
 
 The ping includes the server's tick wait, up to 16.7 ms, because the
 answer goes out on the next tick.
