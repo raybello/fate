@@ -77,9 +77,48 @@ issuer, and mints tokens with `DevIssuer::mint`. So
 `display_names_and_account_links` links and recovers accounts against the
 real module in CI's `spacetime` job.
 
+## The web client (`web/account.js`)
+
+The page signs in beside the game's start, and never in front of it. It
+does so only when it names a meta store: `?meta=<SpacetimeDB URL>&db=<database>`,
+or `data-meta-url` and `data-meta-db` on `<html>`. Linking also needs
+`issuer=` and `client=` (or `data-oidc-issuer` and `data-oidc-client`).
+Without them the game plays on its solo store as before.
+
+- **First visit:** `POST /v1/identity` makes the identity. Its token goes in
+  IndexedDB (`fate-account`), and `SignIn` makes the account. The page asks
+  for a display name once.
+- **Every call is plain `fetch` with CORS** to
+  `/v1/database/<db>/call/meta_call`. The wasm encodes and decodes the
+  calls (`account_*` in `src/account.rs`), so the format is
+  `fate_meta::wire`'s.
+- **`fateAccount.link()`** sends 16 random bytes to `begin_link`, then
+  redirects the whole page to the provider (code flow with PKCE). Back on
+  the game's origin it exchanges the code for an id_token and calls
+  `FinishLink` with it.
+- **`fateAccount.recover()`**, on another device, does the same redirect.
+  The id_token signs in to the linked account. That account then makes a
+  secret, and a fresh anonymous identity of this device's own redeems it
+  (`FinishLink` from an identity with no account attaches the device). The
+  device keeps that identity's long-lived token, because an id_token lasts
+  an hour.
+- **`fateAccount.signOut()`** forgets the token.
+
+`scripts/web-sign-in.sh` runs it all in headless Chrome: a local
+SpacetimeDB, `fate-auth --dev`, and two browser profiles. CI runs it as the
+optional `web sign-in (headless Chrome)` job. Measured locally:
+
+| Check | Result |
+| --- | --- |
+| Anonymous sign-in, profile A, after the wasm loads | 630 ms (budget 2 s) |
+| A links the provider (redirect and back) | same account, linked |
+| Profile B: anonymous first, then recovers | B's own account 9 → A's account 1 |
+| B after a reload, with its own stored token | account 1, name `Linker` |
+| `crossOriginIsolated` on each load of the game's origin | 5 of 5 |
+
 ## Still to come (FATE-99)
 
-- **Part 3:** the clients. The web keeps its token in IndexedDB, desktop in
-  the OS keychain (the `keyring` crate), and sign-out clears both. Then the
-  name prompt, the link button, and a Playwright test that the page stays
-  `crossOriginIsolated` through the redirect.
+- **Desktop:** the token goes in the OS keychain (the `keyring` crate), and
+  sign-out clears it. That comes with the desktop's online mode.
+- **In-game buttons:** "Link email" and "Sign in on this device" in the
+  menus. The page's `fateAccount` calls are ready for them.

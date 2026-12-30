@@ -1594,10 +1594,13 @@ fn run(
             Ok(Reply::Unit)
         }
         Call::FinishLink { secret } => {
-            let Some((iss, sub)) = &oidc else {
-                return Err(MetaError::Unauthorized);
+            let acc = match &oidc {
+                Some((iss, sub)) => engine.finish_link(&mut db, secret, iss, sub)?,
+                // A new device (an anonymous identity with no account yet)
+                // joining the account it signed in to with the provider.
+                None if me.is_none() => engine.attach_identity(&mut db, secret)?,
+                None => return Err(MetaError::Conflict),
             };
-            let acc = engine.finish_link(&mut db, secret, iss, sub)?;
             match me {
                 None => {
                     tx.db.account_identity().insert(AccountIdentity {

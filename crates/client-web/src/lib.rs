@@ -24,6 +24,8 @@
 pub mod demo;
 
 #[cfg(target_arch = "wasm32")]
+mod account;
+#[cfg(target_arch = "wasm32")]
 mod bench;
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
 pub mod idb;
