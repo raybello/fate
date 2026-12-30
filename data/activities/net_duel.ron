@@ -7,6 +7,7 @@
     name: "Net duel",
     scenario: "test.lagcomp.strafe",
     min_players: 2,
+    teams: 0,
     join_wait_s: 30.0,
     countdown_s: 1.0,
     duration_s: None,
