@@ -24,3 +24,6 @@ __pycache__/
 /dev-stack.log
 /dev-stack-match.json
 /dev-stack.fatereplay
+
+# Reports of scripts/ci/server-load.sh (FATE-66)
+/load-out/
