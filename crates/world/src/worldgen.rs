@@ -1116,8 +1116,8 @@ impl Generator {
 }
 
 impl ChunkSource for Generator {
-    fn set_gen_version(&mut self, v: u32) {
-        self.gen_version = v;
+    fn set_gen_version(&mut self, v: u32) -> bool {
+        std::mem::replace(&mut self.gen_version, v) != v
     }
 
     fn chunk(&self, c: ChunkCoord) -> Chunk {

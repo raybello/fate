@@ -66,6 +66,7 @@ With `--listen` the server hosts real clients (FATE-57): WebTransport on the add
 WebSocket fallback on the next port. `activity.net_duel` is the smallest real match: two
 players on the lag-compensation test ground, a 1 s countdown once both are in.
 `activity.net_trio` (three pickups, `test.net.trio`) fits two desktop clients and a browser.
+`activity.net_open` starts as soon as one player is in, for trying late joins and reconnects.
 
 ```sh
 tools/dev/certs.sh   # a dev certificate, valid 14 days (see the dev certificates guide)
@@ -98,14 +99,22 @@ the other ones from interpolated snapshots, and sends its inputs with the aim po
 `FEATURES=net-diagnostics scripts/web-build.sh` shows detailed network diagnostics:
 
 ```text
-net: slot 1 · tick 812 (server 809) · RTT 18 ms
+net: slot 1 | tick 812 (server 809) | RTT 18 ms
 corrections 0 (0/min, last 0.000 m)
-remotes 1 · buffer 32.0 · delay 2.00 intervals
-snapshot 46 B · 301 received
-link WebTransport · 162 KB in · loss 0.0 %
+near 0
+remotes 1 | buffer 32.0 | delay 2.00 intervals
+snapshot 46 B | 301 received
+hits 0 | damage 0 | wrecks 0
+link WebTransport | 162 KB in | loss 0.0 %
 ```
 
-Joining works in the lobby and the countdown, not in a match under way: the client catches up
-by stepping its scene on hold inputs to the server's tick, which needs the match not to have
-moved yet. Hits on your own vehicle are not replicated into your world yet, so damage the
-server applies is corrected rather than shown.
+`near` counts the other vehicles close enough to touch yours, which are posed on the server's
+path at your predicted tick; `hits`, `damage` and `wrecks` count the server's hit markers for
+your shots, the part changes taken from it, and the wrecks it reported.
+
+In the lobby and the countdown, the client catches up by stepping its scene on hold inputs to
+the server's tick. An activity with `late_join: true` (all three above) also takes players after
+the start. They get the server's world as it is (bodies, parts, terrain edits) and play on from
+there. A player who drops comes back on the same token, in the same slot, within the activity's
+`reconnect_s`, by the same path. Damage is the server's: hits, parts coming off and wrecks show
+in every player's world.
