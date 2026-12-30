@@ -32,7 +32,21 @@ pub struct StreamConfig {
 struct Job {
     coord: TileCoord,
     due: u32,
-    tile: JobHandle<NavTile>,
+    /// The samples, until someone starts on them.
+    input: Arc<Mutex<Option<TileInput>>>,
+    tile: JobHandle<Option<NavTile>>,
+}
+
+impl Job {
+    /// The tile. If no worker has started on it (the pool is busy streaming
+    /// terrain, say), builds it here rather than wait for the queue.
+    fn finish(self, cfg: &NavConfig) -> Option<NavTile> {
+        let left = self.input.lock().ok().and_then(|mut i| i.take());
+        match left {
+            Some(i) => Some(build_tile(&i, cfg)),
+            None => self.tile.join(),
+        }
+    }
 }
 
 /// The navmesh and the tiles on their way into it.
@@ -127,10 +141,12 @@ impl NavTiles {
         self.now = self.now.wrapping_add(1);
         let mut out = self.want(focus);
         while let Some(j) = self.due() {
-            let t = j.tile.join();
-            if self.wanted.contains_key(&j.coord) {
+            let c = j.coord;
+            if self.wanted.contains_key(&c)
+                && let Some(t) = j.finish(&self.cfg)
+            {
                 self.mesh.insert(Arc::new(t));
-                out.push(j.coord);
+                out.push(c);
             }
         }
         let mut started = 0;
@@ -148,10 +164,16 @@ impl NavTiles {
             let had = self.built.get(&c).is_some_and(|h| *h != 0);
             if let Some(input) = self.gather(world, c) {
                 let cfg = self.cfg;
+                let input = Arc::new(Mutex::new(Some(input)));
+                let mine = input.clone();
                 let job = Job {
                     coord: c,
                     due: self.now.wrapping_add(cfg.stream.latency_ticks),
-                    tile: JobPool::global().spawn(move || build_tile(&input, &cfg)),
+                    input,
+                    tile: JobPool::global().spawn(move || {
+                        let i = mine.lock().ok().and_then(|mut i| i.take())?;
+                        Some(build_tile(&i, &cfg))
+                    }),
                 };
                 if let Ok(j) = self.jobs.get_mut() {
                     j.push_back(job);
