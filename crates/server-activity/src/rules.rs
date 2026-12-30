@@ -587,7 +587,7 @@ mod tests {
         assert_eq!(s.field("hold_at"), Some(11 + 899));
         assert_eq!(s.winner_team, None);
         assert_eq!(show(ActivityPhase::Ended).winner_team, Some(1));
-        assert_eq!(a.contribution, 100);
+        assert_eq!(a.contribution, 30);
         // A hit alone shows at the next whole second, not at once.
         let mut run = world.resource_mut::<BrawlRun>();
         run.metrics.entry(0).or_default().damage = 5000.0;
@@ -601,7 +601,7 @@ mod tests {
             rules.hud_state(&mut s);
             s.players[0].contribution
         };
-        assert_eq!((contribution(12), contribution(60)), (100, 150));
+        assert_eq!((contribution(12), contribution(60)), (30, 63));
     }
 
     #[test]

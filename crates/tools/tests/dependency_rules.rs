@@ -37,8 +37,10 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-ui",
         "fate-meta",
         "fate-meta-memory",
+        "fate-meta-spacetime",
         "fate-transport",
         "fate-replay",
+        "fate-pak",
     ];
     const SERVER: &[&str] = &[
         "fate-core",

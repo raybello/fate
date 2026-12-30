@@ -278,11 +278,11 @@ mod tests {
             };
             assert!(check_join(&join, &cfg).is_err(), "protocol {old}");
         }
-        assert_eq!(PROTOCOL_VERSION, 3);
+        assert_eq!(PROTOCOL_VERSION, 4);
     }
 
     #[test]
-    fn version_3_appends_its_event_and_older_events_keep_their_bytes() {
+    fn version_4_appends_its_event_and_older_events_keep_their_bytes() {
         // The variant index is the first byte: appending a variant moves no
         // older event.
         let chat = Event::Chat {
@@ -299,7 +299,7 @@ mod tests {
         assert_eq!(encode_event(&wreck), [7, 7]);
         let state = Event::ActivityState(Box::default());
         let b = encode_event(&state);
-        assert_eq!(b[0], 16);
+        assert_eq!(b[0], 17);
         assert_eq!(decode_event(&b).unwrap(), state);
     }
 
