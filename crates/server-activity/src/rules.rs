@@ -529,7 +529,7 @@ mod tests {
             world.insert_resource(run);
             let mut rules = rules_for(&def);
             rules.on_tick(11, &world);
-            assert_eq!(rules.score(6), 100.0);
+            assert_eq!(rules.score(6), b.contribution.per_kill);
             assert_eq!((rules.placement(0), rules.placement(6)), (Some(2), Some(1)));
             assert_eq!(
                 rules.wrecked_for_good(0),

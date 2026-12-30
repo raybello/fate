@@ -59,7 +59,7 @@ impl BotLink {
         script.build(&mut app, seed);
         let brawl = app.world.get_resource::<BrawlRun>().map(|run| {
             let all = usize::from(script.players());
-            (run.def.clone(), (0..all).map(BrawlBot::new).collect())
+            (run.def.clone(), BrawlBot::team_sheet(&run.def, all, seed))
         });
         Some(Self {
             script,
@@ -134,16 +134,18 @@ fn brawl_inputs(
                 return HOLD;
             };
             let team = def.team(bot.slot);
+            let (enemies, friends) = seen
+                .iter()
+                .filter(|(d, _)| *d != bot.slot)
+                .map(|(d, m)| (*d, origin.to_local(m.pos)))
+                .partition(|(d, _)| def.team(*d) != team);
             let view = BrawlView {
                 tick,
                 pos: origin.to_local(me.pos),
                 rot: me.rot,
                 vel: me.lin_vel,
-                enemies: seen
-                    .iter()
-                    .filter(|(d, _)| def.team(*d) != team)
-                    .map(|(_, m)| origin.to_local(m.pos))
-                    .collect(),
+                enemies,
+                friends,
             };
             bot.input(def, &view)
         })

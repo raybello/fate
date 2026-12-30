@@ -96,6 +96,51 @@ impl HoldZone {
     }
 }
 
+/// What a bot plays for.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum BrawlRole {
+    /// Takes the hold zone and stays in it.
+    Holder,
+    /// Chases one enemy at a time until it is wrecked.
+    Hunter,
+    /// Stays by a holder and shoots whoever comes nearest to them.
+    Escort,
+}
+
+impl BrawlRole {
+    /// Every role, in report order.
+    pub const ALL: [BrawlRole; 3] = [BrawlRole::Holder, BrawlRole::Hunter, BrawlRole::Escort];
+
+    /// Its name in reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            BrawlRole::Holder => "holder",
+            BrawlRole::Hunter => "hunter",
+            BrawlRole::Escort => "escort",
+        }
+    }
+}
+
+/// How the bots play.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrawlBotsDef {
+    /// A team's roles, repeated if the team is larger. The match's seed picks
+    /// which of its players gets the first ([`BrawlDef::bot_role`]).
+    pub team: Vec<BrawlRole>,
+    /// They fire inside this range, m.
+    pub fire_m: f32,
+    /// A hunter stops closing this far from its target, m.
+    pub stand_off_m: f32,
+    /// A hunter changes to a nearer enemy once its target is this much
+    /// farther off, m.
+    pub switch_m: f32,
+    /// A holder parks this share of the zone's radius from its centre.
+    pub hold_at: f32,
+    /// An escort parks this far from its holder, toward the enemy, m.
+    pub escort_m: f32,
+}
+
 /// Scrapyard Brawl's rules (`brawl:` in an activity file).
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -122,6 +167,8 @@ pub struct BrawlDef {
     pub wreck_life_s: f32,
     /// How long a salvage pickup stays, s.
     pub pickup_life_s: f32,
+    /// How its bots play.
+    pub bots: BrawlBotsDef,
 }
 
 impl BrawlDef {
@@ -150,12 +197,29 @@ impl BrawlDef {
         if self.wreck_life_s < self.respawn_s || self.pickup_life_s < 0.0 {
             return Err("brawl: a wreck must last until its player respawns".into());
         }
+        let b = &self.bots;
+        if b.team.is_empty() || b.fire_m <= 0.0 || !(0.0..1.0).contains(&b.hold_at) {
+            return Err("brawl: bots need roles, a range, and hold_at from 0 to below 1".into());
+        }
         Ok(())
     }
 
     /// The team of `slot`: the first `team_size` slots are team 0.
     pub fn team(&self, slot: usize) -> u8 {
         u8::from(slot >= self.team_size)
+    }
+
+    /// The role of the bot in `slot` in a match with `seed`: the team's list,
+    /// started at a player the seed picks, for each team on its own.
+    pub fn bot_role(&self, seed: u64, slot: usize) -> BrawlRole {
+        use fate_core::rng::{self, Rng as _};
+        let list = &self.bots.team;
+        let mut draws = rng::stream(seed, rng::SCENARIO);
+        let mut turn = draws.next_u32();
+        if self.team(slot) == 1 {
+            turn = draws.next_u32();
+        }
+        list[(slot % self.team_size + turn as usize % list.len()) % list.len()]
     }
 }
 
@@ -535,20 +599,20 @@ mod tests {
         let m = BrawlMetrics {
             kills: 3,
             assists: 2,
-            damage: 12_500.0,
+            damage: 12_000.0,
             holds: 1,
             deaths: 4,
         };
-        // 100 × 3 + 25 × 2 + 12,500 / 100 + 50 × 1.
-        assert_eq!(contribution(&c, &m), 525.0);
+        // 30 × 3 + 10 × 2 + 12,000 / 150 + 150 × 1.
+        assert_eq!(contribution(&c, &m), 340.0);
     }
 
     /// The most the store takes for a match (`max_contribution` in `data/economy.ron`).
     const CAP: f32 = 1000.0;
 
-    /// The most damage any of 12 bots dealt in a full match (the numbers in
+    /// The most damage any bot dealt in six full matches (the numbers in
     /// docs/design/activities/scrapyard-brawl.md).
-    const HARDEST_HITTER: f32 = 47_910.0;
+    const HARDEST_HITTER: f32 = 67_128.0;
 
     #[test]
     fn damage_alone_never_reaches_the_cap() {
@@ -561,33 +625,22 @@ mod tests {
     }
 
     /// Spec 07b §10, as in Quarry Rush: a good match in any style of play
-    /// lands within ±15% of the others, under the cap. Kills and damage
-    /// are in the range of what the bots do in a full match. The breaker's
-    /// assists and the holder (a quarter of the match held) are assumed: bots
-    /// make two assists at most, and do not play for the zone.
+    /// lands within ±15% of the others, under the cap. These are round
+    /// figures for the bots' means over full matches; `tests/brawl_roles.rs`
+    /// plays the matches.
     #[test]
     fn every_style_of_play_earns_about_the_same() {
         let c = def().contribution;
-        let striker = BrawlMetrics {
-            kills: 6,
-            assists: 1,
-            damage: 30_000.0,
+        let style = |kills, damage, holds| BrawlMetrics {
+            kills,
+            damage,
+            holds,
             ..Default::default()
         };
-        let breaker = BrawlMetrics {
-            kills: 3,
-            assists: 5,
-            damage: HARDEST_HITTER,
-            ..Default::default()
-        };
-        let holder = BrawlMetrics {
-            kills: 1,
-            assists: 2,
-            damage: 25_000.0,
-            holds: 10,
-            ..Default::default()
-        };
-        let scores = [striker, breaker, holder].map(|m| contribution(&c, &m));
+        let hunter = style(10, 57_000.0, 0);
+        let holder = style(7, 46_000.0, 2);
+        let escort = style(6, 42_000.0, 2);
+        let scores = [hunter, holder, escort].map(|m| contribution(&c, &m));
         let mean = scores.iter().sum::<f32>() / scores.len() as f32;
         for s in scores {
             assert!((s - mean).abs() <= 0.15 * mean, "{scores:?}");
