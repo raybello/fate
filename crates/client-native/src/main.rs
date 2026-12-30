@@ -25,7 +25,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -43,7 +43,7 @@ mod demo;
 mod playtest;
 
 use demo::game_ui::GameUi;
-use demo::{CameraMode, Demo};
+use demo::{CameraMode, Demo, NetSession};
 
 mod account;
 mod aim_capture;
@@ -136,6 +136,10 @@ struct Args {
     /// ffmpeg muxes them. Needs ffmpeg on PATH.
     #[arg(long)]
     record: Option<PathBuf>,
+    /// With `--record`: keep real time and capture one frame in N, so a
+    /// networked match (which runs on the wall clock) can be recorded.
+    #[arg(long, value_name = "N")]
+    record_every: Option<u32>,
     /// Capture the river at the ford as a GIF and a still headless into
     /// this folder, then exit (FATE-137).
     #[arg(long, value_name = "DIR")]
@@ -309,6 +313,25 @@ struct Args {
     /// Drive the scenario with your input instead of its script (FATE-38).
     #[arg(long)]
     play: bool,
+    /// Join an activity server (FATE-57): `host:port` of its WebTransport
+    /// endpoint. The scene comes from the server; the WebSocket fallback is
+    /// on `--join-ws`.
+    #[arg(long, value_name = "HOST:PORT")]
+    join: Option<String>,
+    /// The server's WebSocket port for the fallback (default: the
+    /// WebTransport port + 1).
+    #[arg(long)]
+    join_ws: Option<u16>,
+    /// The dev certificate's SHA-256, as the server prints it.
+    #[arg(long, value_name = "HEX")]
+    join_hash: Option<String>,
+    /// The join token (who you are; any text in dev).
+    #[arg(long, default_value = "native")]
+    join_token: String,
+    /// Offer this activity server (`host:port`) as the title's Join server
+    /// row, instead of joining at start (with `--menu`).
+    #[arg(long, value_name = "HOST:PORT")]
+    server: Option<String>,
     /// Start at the title menu.
     #[arg(long)]
     menu: bool,
@@ -459,13 +482,16 @@ impl Client {
                 self.args.time
             )
         })?;
-        let mut demo = Demo::with_mode(
-            &mut renderer,
-            &self.args.scene,
-            self.args.seed,
-            self.args.play,
-        )
-        .map_err(anyhow::Error::msg)?;
+        let mut demo = match &self.args.join {
+            Some(addr) => join_server(&mut renderer, &self.args, addr)?,
+            None => Demo::with_mode(
+                &mut renderer,
+                &self.args.scene,
+                self.args.seed,
+                self.args.play,
+            )
+            .map_err(anyhow::Error::msg)?,
+        };
         let path = self.settings_path();
         let saved = std::fs::read_to_string(&path).ok();
         let mut ui = GameUi::new(
@@ -485,6 +511,7 @@ impl Client {
         if self.args.playtest {
             ui.set_missions(playtest::Playtest::builtin().mission_rows());
         }
+        ui.data.join_server = self.args.server.clone();
         ui.show_hud = self.args.hud != "off";
         // The HUD replaces the debug overlay unless asked for (--hud off).
         demo.show_overlay = !ui.show_hud;
@@ -606,7 +633,7 @@ impl Client {
         r.frames += 1;
         let shot = self.args.screenshot.clone();
         let shot = shot.as_ref();
-        let dt = if shot.is_some() || r.recorder.is_some() {
+        let dt = if shot.is_some() || (r.recorder.is_some() && self.args.record_every.is_none()) {
             fate_core::DT_F64
         } else {
             real_dt
@@ -677,10 +704,16 @@ impl Client {
             r.renderer.end_frame(frame);
             return self.switch_scene(scene);
         }
+        if let Some(addr) = &req.join {
+            // The title's Join server row (FATE-57).
+            r.renderer.end_frame(frame);
+            let addr = addr.clone();
+            return self.join_now(&addr);
+        }
         let limit = self.args.frames.unwrap_or(240);
         if let Some(rec) = r.recorder.as_mut() {
             rec.audio_frame();
-            if r.frames % 2 == 0 {
+            if r.frames % self.args.record_every.unwrap_or(2).max(1) == 0 {
                 let img = r.renderer.capture(frame);
                 rec.video_frame(&img)?;
             } else {
@@ -957,8 +990,9 @@ impl ApplicationHandler for Client {
             WindowEvent::Focused(false) => {
                 if let Some(r) = self.run.as_mut() {
                     r.ui.input.release_all();
-                    // Pause a game in play mode; screenshot runs carry on.
-                    if r.demo.playing() && self.args.screenshot.is_none() {
+                    // Pause a game in play mode; screenshot runs carry on,
+                    // and a networked match cannot pause.
+                    if r.demo.playing() && self.args.screenshot.is_none() && r.demo.net.is_none() {
                         r.ui.pause();
                     }
                 }
@@ -1090,6 +1124,22 @@ impl Client {
             r.ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });
         }
         println!("fate-client-native: playing {scene}");
+        Ok(())
+    }
+
+    /// Leaves the scene for a match on the server at `addr` (FATE-57).
+    fn join_now(&mut self, addr: &str) -> Result<()> {
+        let args = &self.args;
+        let Some(r) = self.run.as_mut() else {
+            return Ok(());
+        };
+        let mut demo = join_server(&mut r.renderer, args, addr)?;
+        demo.show_overlay = !r.ui.show_hud;
+        if let Some(m) = &r.mixer {
+            demo.attach_audio(m.clone());
+        }
+        drop(std::mem::replace(&mut r.demo, demo));
+        println!("fate-client-native: joined {addr}");
         Ok(())
     }
 
@@ -1367,6 +1417,83 @@ fn fate_client_web_solo_storage(
         Box::new(fate_game::save::FileStore::new(dir.to_path_buf())),
         "profile-0",
     ))
+}
+
+/// Connects to an activity server, waits for its `JoinAccepted`, and builds
+/// the match's scene as the server did (FATE-57 part 3).
+fn join_server(renderer: &mut Renderer, args: &Args, addr: &str) -> Result<Demo> {
+    use fate_transport::Transport;
+    use fate_transport::native::{
+        ClientOptions, NativeClient, PLAY_PATH, PLAY_WS_PATH, WT_TIMEOUT, parse_hash,
+    };
+    let (host, port) = addr.rsplit_once(':').context("--join takes host:port")?;
+    let port: u16 = port.parse().context("--join port")?;
+    let ws = args.join_ws.unwrap_or(port + 1);
+    let mut link = NativeClient::connect(ClientOptions {
+        wt_url: Some(format!("https://{host}:{port}{PLAY_PATH}")),
+        cert_hashes: args
+            .join_hash
+            .as_deref()
+            .and_then(parse_hash)
+            .into_iter()
+            .collect(),
+        ws_url: Some(format!("ws://{host}:{ws}{PLAY_WS_PATH}")),
+        wt_timeout: WT_TIMEOUT,
+        join: fate_net::netplay::NetPlay::join(args.join_token.as_bytes()),
+    })
+    .map_err(|e| anyhow::anyhow!("joining {addr}: {e}"))?;
+    eprintln!(
+        "connected to {addr} over {:?} in {:?}",
+        link.kind(),
+        link.connect_time()
+    );
+    // Everything up to and including JoinAccepted, replayed into the scene.
+    let start = Instant::now();
+    let mut early = Vec::new();
+    let (activity, seed) = loop {
+        let mut found = None;
+        for i in link.poll() {
+            if let fate_transport::Incoming::Event(fate_net::events::Event::JoinAccepted {
+                activity_cfg,
+                world_seed,
+                ..
+            }) = &i
+            {
+                found = Some((activity_cfg.clone(), *world_seed));
+            }
+            if let fate_transport::Incoming::Event(fate_net::events::Event::Kick { reason }) = &i {
+                anyhow::bail!("the server refused the join: {reason:?}");
+            }
+            early.push(i);
+        }
+        if let Some(f) = found {
+            break f;
+        }
+        anyhow::ensure!(
+            start.elapsed() < Duration::from_secs(10),
+            "no JoinAccepted from {addr} in 10 s"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let scene = fate_game::activity::find(&activity)
+        .map(|d| d.scenario)
+        .unwrap_or(activity.clone());
+    let players = fate_game::scenarios::make(&scene)
+        .map(|s| usize::from(s.players()))
+        .context("the server's scene is not in this build")?;
+    eprintln!("joined {activity} (scene {scene}, seed {seed})");
+    let session = NetSession::new(players, Box::new(link));
+    let mut demo = Demo::networked(renderer, &scene, seed, session).map_err(anyhow::Error::msg)?;
+    if let Some(net) = demo.net.as_mut() {
+        for i in early {
+            match i {
+                fate_transport::Incoming::Event(e) => net.play.on_event(&mut demo.app, &e),
+                fate_transport::Incoming::Datagram(d) => net.play.on_datagram(&mut demo.app, &d, 0),
+                fate_transport::Incoming::Closed(c) => net.closed = Some(c),
+            }
+        }
+    }
+    Ok(demo)
 }
 
 /// The sign-in commands (FATE-99), which run and exit: `Some(exit code)`.

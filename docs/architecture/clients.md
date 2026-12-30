@@ -301,6 +301,10 @@ Native builds and servers pass `Slice::WHOLE` and never read a clock.
 chunks and the state hash with a scene built whole, at the build and for 240
 ticks.
 
+**A networked match** (`SceneLoad::networked`) connects first, then loads its scene
+in the same steps. The session waits inside the load and takes over when the
+scene replaces the empty one.
+
 **The budget of a frame.** Work outside the frame's own callback stops at
 $t_\text{task}$ = 11.5 ms from the frame's start, once the step $s$ under way
 is done:

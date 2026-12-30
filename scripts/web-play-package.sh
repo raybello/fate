@@ -36,6 +36,8 @@ cp "$src"/fate-vol.*.pak "$out/h/"
 # These keep their names, and browsers check them on every visit. The plain
 # fate.pak is how a page that was open during a deploy finds the new volumes.
 cp "$src/fate.pak" crates/client-web/web/coi.js crates/client-web/web/coi-sw.js "$out"/
+# The network worker for joining a server (FATE-55); the page names it.
+cp crates/transport/web/ring.js crates/transport/web/net-worker.js "$out"/
 # The sign-in imports the client's JS too: the same file as the page's, or the
 # browser would start a second copy of the wasm.
 sed "s|\./fate_client_web\.js|./h/$js|" crates/client-web/web/account.js > "$out/account.js"

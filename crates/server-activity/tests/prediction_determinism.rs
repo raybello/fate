@@ -35,6 +35,7 @@ fn client_and_server_agree_after_600_ticks() {
             frames.push(f);
             let from = frames.len().saturating_sub(8);
             let m = Input {
+                view_tick: None,
                 first_tick: from as u32,
                 frames: frames[from..].to_vec(),
             };

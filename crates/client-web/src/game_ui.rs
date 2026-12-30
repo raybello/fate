@@ -42,6 +42,9 @@ pub struct Requests {
     /// Switch to this scene (FATE-53): a title mission row, or the next
     /// mission once one is finished. The client saves, then rebuilds.
     pub scene: Option<String>,
+    /// Join this activity server (`host:port`, FATE-57): the title's Join
+    /// server row.
+    pub join: Option<String>,
 }
 
 /// The UI state.
@@ -149,9 +152,7 @@ impl GameUi {
                 icons.insert(id.to_string(), r.register_ui_image(&t));
             }
         }
-        if let Ok(t) = TextureData::from_png(include_bytes!("../../../assets/ui/panel_grain.png")) {
-            theme.grain = Some(r.register_ui_image(&t));
-        }
+        theme.grain = Some(r.register_ui_image(&panel_grain()));
         // The damage silhouette starts as the pickup's; the HUD swaps it
         // for the current vehicle's model. Its mask loads on the first frame.
         let damage = Damage {
@@ -904,6 +905,7 @@ impl GameUi {
                 }
                 UiEvent::BeginRebind(_) => self.input.begin_capture(),
                 UiEvent::Quit => self.requests.quit = true,
+                UiEvent::JoinServer => self.requests.join = self.data.join_server.clone(),
                 UiEvent::PlayMission(i) => {
                     if let Some((_, scene)) = self.missions.get(i)
                         && scene != demo.scenario()
@@ -1129,6 +1131,16 @@ impl GameUi {
     }
 }
 
+/// The panel grain, made here rather than downloaded.
+fn panel_grain() -> TextureData {
+    TextureData {
+        width: fate_core::grain::SIZE,
+        height: fate_core::grain::SIZE,
+        rgba: fate_core::grain::rgba(),
+        srgb: true,
+    }
+}
+
 /// Applies a deterministic reticle/nameplate preview state for 1:1 readability
 /// captures (`?hud=reticle_<state>[_sky|_ground]`).
 fn apply_reticle_preview(hud: &mut hud::HudState, tag: &str) {
@@ -1198,3 +1210,18 @@ pub fn icon_files() -> &'static [(&'static str, &'static [u8])] {
 
 #[path = "icons.rs"]
 pub mod icons;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_grain_made_here_is_the_files() {
+        let file = TextureData::from_png(include_bytes!("../../../assets/ui/panel_grain.png"))
+            .expect("decodes");
+        let made = panel_grain();
+        assert_eq!((made.width, made.height), (file.width, file.height));
+        assert_eq!(made.srgb, file.srgb);
+        assert!(made.rgba == file.rgba, "run fate-tools docs-gen");
+    }
+}

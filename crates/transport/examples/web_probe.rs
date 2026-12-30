@@ -79,6 +79,7 @@ mod probe {
             let first_tick = s.tick + 1 - s.frames.len() as u32;
             let d = s.conn.write_input(
                 &Input {
+                    view_tick: None,
                     first_tick,
                     frames: s.frames.clone(),
                 },
