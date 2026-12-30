@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools mesh-opt (--all | <file.glb>...) [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file> | allow-issuer --issuer <url> [--refuse]) --url <server> --db <database> --token <token>\n       fate-tools admin replay-report <report.bin>... --url <server> --db <database>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> --host <address> --url <server> --db <database> [--server-bin <path>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools mesh-opt (--all | <file.glb>...) [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file> | allow-issuer --issuer <url> [--refuse]) --url <server> --db <database> --token <token>\n       fate-tools admin replay-report <report.bin>... --url <server> --db <database>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> --host <address> --url <server> --db <database> [--server-bin <path>]\n       fate-tools replay verify <match.fatereplay>";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -53,6 +53,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("balance") => return balance(it.collect()),
         Some("admin") => return admin(it.collect()),
         Some("orchestrator") => return orchestrator(it.collect()),
+        Some("replay") => return replay_cmd(it.collect()),
         Some("--version") => {
             println!("{}", fate_tools::version());
             return Ok(ExitCode::SUCCESS);
@@ -921,6 +922,73 @@ fn balance(args: Vec<String>) -> Result<ExitCode> {
     let report = fate_tools::balance::loot_cmd(&root, &run).map_err(anyhow::Error::msg)?;
     print!("{report}");
     Ok(ExitCode::SUCCESS)
+}
+
+/// `fate-tools replay verify <file>` (FATE-64): re-simulates a match replay
+/// and compares its stored checkpoints; exits 1 at the first divergence,
+/// naming its tick and the objects that differ.
+fn replay_cmd(args: Vec<String>) -> Result<ExitCode> {
+    use fate_tools::replay_check::{Verdict, verify};
+    let [cmd, file] = args.as_slice() else {
+        bail!("{USAGE}");
+    };
+    if cmd != "verify" {
+        bail!("unknown replay command {cmd}\n{USAGE}");
+    }
+    let bytes = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+    let replay = fate_tools::replay::Replay::from_bytes(&bytes)?;
+    if let Some(l) = &replay.match_log {
+        println!(
+            "match {} of {} ({}, seed {}): {} checkpoints, {} joins and leaves",
+            l.match_id,
+            l.activity,
+            replay.header.scenario,
+            replay.header.seed,
+            l.checkpoints.len(),
+            l.sessions.len()
+        );
+        if let Some(def) = fate_game::activity::find(&l.activity) {
+            let now = fate_core::hash::state_hash(format!("{def:?}").as_bytes());
+            if now != l.config_hash {
+                println!(
+                    "note: {} has changed since this match was recorded",
+                    l.activity
+                );
+            }
+        }
+    }
+    match verify(replay, &mut |_, _| {})? {
+        Verdict::Clean { checkpoints, ticks } => {
+            println!("ok: {checkpoints} checkpoints over {ticks} ticks match");
+            Ok(ExitCode::SUCCESS)
+        }
+        Verdict::Diverged {
+            tick,
+            expected,
+            actual,
+            objects,
+        } => {
+            println!(
+                "diverged at tick {tick}: state hash {expected:016x} stored, {actual:016x} now"
+            );
+            if objects.is_empty() {
+                println!(
+                    "  no replicated object differs: the difference is elsewhere in the state"
+                );
+            }
+            let h = |x: Option<u64>| x.map_or("none".to_string(), |v| format!("{v:016x}"));
+            for o in objects {
+                println!(
+                    "  net id {}: {} (stored {}, now {})",
+                    o.net_id,
+                    o.what,
+                    h(o.expected),
+                    h(o.actual)
+                );
+            }
+            Ok(ExitCode::from(1))
+        }
+    }
 }
 
 /// The server key in `file`: 64 hexadecimal digits, the 32 secret bytes
