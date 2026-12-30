@@ -122,7 +122,7 @@ A table file looks like this (07a §3):
     version: 1,
     source: "activity.scrapyard_brawl",
     origin: Some("origin.scrap_born"),
-    drops: (base: 1, per_drop: 400, max: 3),
+    drops: (base: 1, per_drop: 240, max: 3),
     entries: [
         (weight: 50, pool: ["tire.all_terrain", "tire.mud"], rarity: Some(Weights({Uncommon: 60, Rare: 32, Legendary: 8}))),
         (weight: 20, pool: ["mat.copper_wire", "mat.polymer"], amount: Some((4, 12))),

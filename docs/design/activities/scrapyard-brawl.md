@@ -17,7 +17,7 @@ and the activity server plays it with `BrawlRules` (`crates/server-activity/src/
       dug, so "edits reset each run" holds by construction; the wrecks are rebuilt every match.
     - **The objective is one zone in the middle of the yard.** 07b §10 scores "objective holds"
       without saying what they are. A hold counts towards contribution only, never team points.
-    - **The contribution weights are tuned, not the spec's.** The spec has $100k + 25a + d/10 + 50h$.
+    - **The contribution weights are tuned, not the spec's** (owner-approved 2026-12-30). The spec has $100k + 25a + d/10 + 50h$.
       Damage alone passed the store's cap of 1,000 at that rate, and with damage at 100 a point
       hunters still earned 43% more than escorts. [Role balance](#role-balance) has the numbers.
     - **Scoreboard, kill feed, team indicators and the end screen are not in this part.** The
@@ -122,7 +122,24 @@ What each role did, on average (seeds 1 to 3):
 | Hunter | 9.25 | 0.00 | 55,800 | 0.42 | 6.25 |
 | Escort | 5.75 | 0.00 | 40,664 | 1.42 | 10.42 |
 
-Two limits. Holds go mostly to the team that is winning the middle, so a single holder's match can be
+### Drops
+
+The loot table gives one drop, and one more for every `per_drop` of contribution, up to three. The new
+weights earn less, so `per_drop` came down with them and the average match still gives about 2.9
+(owner-approved 2026-12-30). Bots of seeds 1 to 6, 12 a match:
+
+| Drops a match, mean | Seed 1 | 2 | 3 | 4 | 5 | 6 | All |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Old weights, a drop per 400 | 2.83 | 2.75 | 2.92 | 2.92 | 2.92 | 3.00 | **2.89** |
+| New weights, a drop per 400 | 2.33 | 2.08 | 2.33 | 2.42 | 2.33 | 2.25 | 2.29 |
+| **New weights, a drop per 240** | 3.00 | 2.92 | 2.75 | 2.83 | 2.83 | 3.00 | **2.89** |
+
+By role that is 2.88 for holders, 2.96 for hunters and 2.83 for escorts. Of the 72 bots, 64 get three
+drops and 8 get two, the same as before.
+
+### Limits
+
+Holds go mostly to the team that is winning the middle, so a single holder's match can be
 far from the mean. And bots almost never make an assist, so `per_assist` is not tested by this.
 
 ## Wrecked
