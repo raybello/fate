@@ -19,6 +19,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-meta",
         "fate-meta-memory",
         "fate-transport",
+        "fate-pak",
     ];
     const SERVER: &[&str] = &[
         "fate-core",
@@ -43,6 +44,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-meta-memory",
         "fate-meta-spacetime",
         "fate-meshopt",
+        "fate-pak",
         // `fate-tools dev-match`'s rival player joins matches (FATE-60).
         "fate-transport",
     ];
@@ -82,6 +84,8 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         // Mesh optimisation for the asset import flow (FATE-127): no
         // internal deps, so any tool can run it.
         ("fate-meshopt", &[][..]),
+        // The asset pack (FATE-65): the tools build it, the clients read it.
+        ("fate-pak", &[][..]),
         ("fate-client-web", CLIENT),
         ("fate-client-native", CLIENT),
         ("fate-server-activity", SERVER),

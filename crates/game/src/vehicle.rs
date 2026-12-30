@@ -332,6 +332,8 @@ pub struct VehicleEntry {
     /// Its LOD tier (§20, [`crate::lod`]): 0 and 1 run the full simulation;
     /// at 2 and 3 its parts are set aside and the systems here skip it.
     pub lod_tier: u8,
+    /// Getting back on its wheels ([`crate::self_right`]).
+    pub self_right: crate::self_right::SelfRight,
 }
 
 impl VehicleEntry {
@@ -388,7 +390,9 @@ pub fn install(app: &mut App) {
     app.fixed.add_systems(
         (
             read_driver_input.in_set(PreStep::Input),
-            apply_vehicle_controls.in_set(PreStep::Vehicles),
+            (crate::self_right::self_right, apply_vehicle_controls)
+                .chain()
+                .in_set(PreStep::Vehicles),
             (impact_boost, impact_breakage, detach_broken_parts)
                 .chain()
                 .in_set(PostStep::Impacts),
