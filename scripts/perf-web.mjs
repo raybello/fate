@@ -5,7 +5,7 @@
 //
 //   node scripts/perf-web.mjs <out-dir> [--url http://127.0.0.1:8080/]
 //        [--scenes m1,camp] [--seconds N] [--backend webgpu|webgl2]
-//        [--chrome <path to chrome-headless-shell>]
+//        [--query lods=off] [--chrome <path to chrome-headless-shell>]
 //
 // Serve the build first (scripts/web-build.sh, then scripts/devserve.py).
 // Needs `playwright-core` (npm i playwright-core, no browser download) and a
@@ -13,7 +13,7 @@
 // screen.
 //
 // The page logs the last 3,600 frames on the canvas (`data-frame-log`:
-// `interval/cpu` pairs, ms). A frame's cost here is its main-thread time;
+// `interval/cpu/triangles`, ms and both passes). A frame's cost here is its main-thread time;
 // the interval shows what the browser actually achieved (vsync-paced, so
 // 16.7 ms when on time). The GPU time is not split out on the web.
 
@@ -53,6 +53,8 @@ const opt = (k, d) => {
 };
 const url = opt("--url", "http://127.0.0.1:8080/");
 const fixedSeconds = opt("--seconds", null);
+// Extra URL parameters, such as `lods=off` (FATE-127).
+const query = opt("--query", "");
 const backend = opt("--backend", "webgpu");
 const pick = opt("--scenes", null)?.split(",");
 // With a `--features perf` build: aggregate the page's performance.measure
@@ -81,7 +83,7 @@ for (const [name, scene, sceneSeconds] of SCENES) {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const logs = [];
   page.on("console", (m) => logs.push(m.text()));
-  const q = `?scene=${scene}&play=0&saves=off${backend === "webgl2" ? "&backend=webgl2" : ""}`;
+  const q = `?scene=${scene}&play=0&saves=off${backend === "webgl2" ? "&backend=webgl2" : ""}${query ? `&${query}` : ""}`;
   const t0 = Date.now();
   await page.goto(url + q);
   await page.waitForFunction(() => document.querySelector("canvas")?.hasAttribute("data-first-frame-ms"), null, { timeout: 120000 });
@@ -139,7 +141,7 @@ for (const [name, scene, sceneSeconds] of SCENES) {
     await page.waitForTimeout(Math.min(15000, end - Date.now()));
     await poll();
   }
-  const rows = pairs.map(([interval, cpu], frame) => JSON.stringify({ frame, tick: 0, cpu_ms: cpu, demo_ms: cpu, gpu_wait_ms: 0, gpu_ms: 0, interval_ms: interval, draws: 0, triangles: 0, spans: {} }));
+  const rows = pairs.map(([interval, cpu, triangles = 0], frame) => JSON.stringify({ frame, tick: 0, cpu_ms: cpu, demo_ms: cpu, gpu_wait_ms: 0, gpu_ms: 0, interval_ms: interval, draws: 0, triangles, spans: {} }));
   writeFileSync(join(out, `${name}.json`), rows.join("\n") + "\n");
   if (measures) {
     const top = Object.entries(spans).sort((a, b) => b[1].max - a[1].max).slice(0, 40);

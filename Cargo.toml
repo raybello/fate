@@ -92,7 +92,7 @@ libm = "0.2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 # glTF 2.0 reading (FATE-95 asset-check, FATE-22 vehicle loader). No image
 # decoding or file import: game-ready glbs are self-contained.
-gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
 
 # Jobs and threads (FATE-18)
 rayon = "1.12"

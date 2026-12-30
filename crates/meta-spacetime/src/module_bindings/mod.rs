@@ -6,9 +6,12 @@
 #![allow(unused, clippy::all)]
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
+pub mod account_identity_type;
+pub mod account_link_type;
 pub mod account_type;
 pub mod activity_mmr_type;
 pub mod activity_pity_type;
+pub mod allow_issuer_reducer;
 pub mod audit_log_type;
 pub mod build_info_table;
 pub mod build_info_type;
@@ -19,6 +22,7 @@ pub mod config_type;
 pub mod daily_yield_type;
 pub mod item_instance_type;
 pub mod item_tuning_type;
+pub mod link_secret_type;
 pub mod match_instance_type;
 pub mod match_player_type;
 pub mod match_queue_type;
@@ -35,6 +39,7 @@ pub mod my_perks_table;
 pub mod my_ticket_table;
 pub mod my_ticket_type;
 pub mod my_tuning_table;
+pub mod oidc_issuer_type;
 pub mod part_damage_type;
 pub mod pattern_unlock_type;
 pub mod perk_roll_type;
@@ -45,9 +50,12 @@ pub mod server_key_type;
 pub mod vehicle_type;
 pub mod world_type;
 
+pub use account_identity_type::AccountIdentity;
+pub use account_link_type::AccountLink;
 pub use account_type::Account;
 pub use activity_mmr_type::ActivityMmr;
 pub use activity_pity_type::ActivityPity;
+pub use allow_issuer_reducer::allow_issuer;
 pub use audit_log_type::AuditLog;
 pub use build_info_table::*;
 pub use build_info_type::BuildInfo;
@@ -58,6 +66,7 @@ pub use config_type::Config;
 pub use daily_yield_type::DailyYield;
 pub use item_instance_type::ItemInstance;
 pub use item_tuning_type::ItemTuning;
+pub use link_secret_type::LinkSecret;
 pub use match_instance_type::MatchInstance;
 pub use match_player_type::MatchPlayer;
 pub use match_queue_type::MatchQueue;
@@ -74,6 +83,7 @@ pub use my_perks_table::*;
 pub use my_ticket_table::*;
 pub use my_ticket_type::MyTicket;
 pub use my_tuning_table::*;
+pub use oidc_issuer_type::OidcIssuer;
 pub use part_damage_type::PartDamage;
 pub use pattern_unlock_type::PatternUnlock;
 pub use perk_roll_type::PerkRoll;
@@ -92,6 +102,10 @@ pub use world_type::World;
 /// to indicate which reducer caused the event.
 
 pub enum Reducer {
+    AllowIssuer {
+        issuer: String,
+        allowed: bool,
+    },
     RegisterServer {
         server_id: u32,
         pubkey: Vec<u8>,
@@ -107,6 +121,7 @@ impl __sdk::InModule for Reducer {
 impl __sdk::Reducer for Reducer {
     fn reducer_name(&self) -> &'static str {
         match self {
+            Reducer::AllowIssuer { .. } => "allow_issuer",
             Reducer::RegisterServer { .. } => "register_server",
             _ => unreachable!(),
         }
@@ -114,6 +129,12 @@ impl __sdk::Reducer for Reducer {
     #[allow(clippy::clone_on_copy)]
     fn args_bsatn(&self) -> Result<Vec<u8>, __sats::bsatn::EncodeError> {
         match self {
+            Reducer::AllowIssuer { issuer, allowed } => {
+                __sats::bsatn::to_vec(&allow_issuer_reducer::AllowIssuerArgs {
+                    issuer: issuer.clone(),
+                    allowed: allowed.clone(),
+                })
+            }
             Reducer::RegisterServer {
                 server_id,
                 pubkey,
