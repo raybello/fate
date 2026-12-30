@@ -123,6 +123,12 @@ cargo_metadata = "0.23"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 wtransport = { version = "0.7", features = ["quinn"] }
 tokio-tungstenite = "0.30"
+# wss:// for the desktop client behind a tunnel (FATE-67, ADR 0017): rustls on
+# ring, as wtransport already builds it, with the platform's roots.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rcgen = "0.14"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 # Web
