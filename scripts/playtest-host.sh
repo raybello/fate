@@ -14,6 +14,15 @@
 #   --players N       a match waits for N players, or 60 s (default 12)
 #   --web-store URL   an https:// address that leads to the store here; adds a
 #                     link for browser testers
+#   --public DOMAIN   browser testers anywhere: starts the local Caddy and this
+#                     playtest's own Cloudflare Tunnel (never Plane's), and
+#                     puts https://fate-store.DOMAIN and
+#                     wss://fate-play.DOMAIN/m/<port>/play-ws in the link
+#                     (ADR 0018). --public localhost is the stand-in: Caddy
+#                     with its own dev CA on https://fate-*.localhost:8443,
+#                     no tunnel
+#   --tunnel ID       the tunnel's id (default $FATE_TUNNEL_ID); its
+#                     credentials are ~/.cloudflared/ID.json
 #   --bin-dir DIR     use the fate-tools and fate-server-activity in DIR
 #                     instead of building them
 #
@@ -27,6 +36,9 @@
 #   <date-time>/   one session: join.txt, session.txt, balance.md, players.csv,
 #                  logs/, replays/, reports/, spool/, feedback/. No keys in it.
 #   .host/         the store's data and every secret key. Never share it.
+#
+# Caddy and cloudflared need to be on PATH for --public; the guide has the
+# owner's one-off commands for the tunnel and its DNS names.
 #
 # The store listens on every network interface over plain HTTP. Use it on a
 # network you trust, or a VPN; never forward its port to the internet.
@@ -148,9 +160,19 @@ Desktop: use the build of $COMMIT, and start it with these options
   Linux    ./play.sh <options>
 
 J
-  if [ -n "$WEB_STORE" ]; then
+  if [ -n "$PUBLIC" ]; then
+    local store ws
+    store=$(urlencode "$WEB_STORE")
+    ws=$(urlencode "$PUBLIC_WS")
+    cat <<J
+Browser, from anywhere: open this link (put your own name in place of NAME):
+
+  $WEB_PAGE?menu=title&meta=$store&db=$DB&token=NAME&ws_url=$ws&wt=0
+
+J
+  elif [ -n "$WEB_STORE" ]; then
     local store
-    store=$(python3 -c 'import sys, urllib.parse as u; print(u.quote(sys.argv[1], safe=""))' "$WEB_STORE")
+    store=$(urlencode "$WEB_STORE")
     cat <<J
 Browser: open this link (put your own name in place of NAME):
 
@@ -164,28 +186,81 @@ J
   echo "Then choose Play online. The guide: docs/playtests/phase3-guide.md"
 }
 
+urlencode() { python3 -c 'import sys, urllib.parse as u; print(u.quote(sys.argv[1], safe=""))' "$1"; }
+
+# The public front for browser testers (ADR 0018): Caddy routes
+# fate-store.DOMAIN to the store and fate-play.DOMAIN/m/<port>/play-ws to a
+# match's WebSocket listener; the tunnel brings both names here.
+start_public() {
+  command -v caddy >/dev/null || die "--public needs caddy on PATH (brew install caddy)"
+  local tls='' bind=127.0.0.1 port=${FATE_PLAYTEST_CADDY_PORT:-8088} scheme=http
+  if [ "$PUBLIC" = localhost ]; then
+    tls='tls internal' port=${FATE_PLAYTEST_CADDY_PORT:-8443} scheme=https
+    WEB_STORE=https://fate-store.localhost:$port
+    PUBLIC_WS="wss://fate-play.localhost:$port/m/{ws_port}/play-ws"
+  else
+    command -v cloudflared >/dev/null || die "--public needs cloudflared on PATH"
+    [ -n "$TUNNEL" ] || die "--public needs the tunnel's id: --tunnel ID or FATE_TUNNEL_ID (see the guide)"
+    local creds=$HOME/.cloudflared/$TUNNEL.json
+    [ -f "$creds" ] || die "no $creds: the owner creates the tunnel first (see the guide)"
+    sed -e "s|\${TUNNEL_ID}|$TUNNEL|" -e "s|\${CREDENTIALS}|$creds|" \
+      -e "s|\${DOMAIN}|$PUBLIC|g" -e "s|\${CADDY_PORT}|$port|g" \
+      "$ROOT/tools/playtest/cloudflared.yml" >"$HOST_DIR/cloudflared.yml"
+    WEB_STORE=https://fate-store.$PUBLIC
+    PUBLIC_WS="wss://fate-play.$PUBLIC/m/{ws_port}/play-ws"
+  fi
+  local site=$scheme://fate-%s.$PUBLIC:$port
+  # shellcheck disable=SC2059
+  FATE_STORE_SITE=$(printf "$site" store) FATE_PLAY_SITE=$(printf "$site" play) \
+    FATE_STORE_PORT=$PORT FATE_STORE_DB=$DB FATE_TLS=$tls FATE_BIND=$bind FATE_CADDY_DATA=$HOST_DIR/caddy \
+    nohup caddy run --config "$ROOT/tools/playtest/Caddyfile" --adapter caddyfile \
+    >"$SESSION/logs/caddy.log" 2>&1 </dev/null &
+  echo $! >"$HOST_DIR/caddy.pid"
+  if [ "$PUBLIC" != localhost ]; then
+    # Its own config file and process; the Plane tunnel's are not read.
+    nohup cloudflared tunnel --no-autoupdate --config "$HOST_DIR/cloudflared.yml" run "$TUNNEL" \
+      >"$SESSION/logs/tunnel.log" 2>&1 </dev/null &
+    echo $! >"$HOST_DIR/tunnel.pid"
+  fi
+  local ok=
+  for _ in $(seq 1 60); do
+    curl -fsk "$WEB_STORE/v1/ping" >/dev/null 2>&1 && { ok=1; break; }
+    sleep 0.5
+  done
+  [ -n "$ok" ] || die "$WEB_STORE does not answer: $SESSION/logs/caddy.log and tunnel.log"
+}
+
+stop_public() {
+  stop "$HOST_DIR/tunnel.pid" cloudflared
+  stop "$HOST_DIR/caddy.pid" caddy
+}
+
 undo() { # a failed `up` leaves nothing running
   local status=$?
   [ $status -eq 0 ] && return
   stop "$HOST_DIR/orchestrator.pid" fate-tools
+  stop_public
   stop "$HOST_DIR/store.pid" spacetimedb-standalone
   rm -f "$HOST_DIR/session"
   echo "playtest-host: up failed; what it logged is in ${SESSION:-$BASE}" >&2
 }
 
 up() {
-  HOST='' PLAYERS=12 WEB_STORE='' BIN=''
+  HOST='' PLAYERS=12 WEB_STORE='' BIN='' PUBLIC='' PUBLIC_WS='' TUNNEL=${FATE_TUNNEL_ID:-}
   while [ $# -gt 0 ]; do
     case "$1" in
       --host) HOST=${2:?--host needs an address}; shift ;;
       --players) PLAYERS=${2:?--players needs a number}; shift ;;
       --web-store) WEB_STORE=${2:?--web-store needs a URL}; shift ;;
+      --public) PUBLIC=${2:?--public needs a domain}; shift ;;
+      --tunnel) TUNNEL=${2:?--tunnel needs an id}; shift ;;
       --bin-dir) BIN=$(cd "${2:?--bin-dir needs a folder}" && pwd); shift ;;
       *) die "unknown option $1" ;;
     esac
     shift
   done
   case "$PLAYERS" in ''|*[!0-9]*) die "--players needs a number" ;; esac
+  [ -z "$PUBLIC" ] || [ -z "$WEB_STORE" ] || die "--public sets the store's address; leave out --web-store"
   case "$WEB_STORE" in ''|https://*) ;; *) die "--web-store must be https://: the page is, and browsers block http:// from it" ;; esac
   local tool
   for tool in openssl python3 curl; do command -v $tool >/dev/null || die "$tool is needed"; done
@@ -267,11 +342,24 @@ up() {
     nohup caffeinate -i -w "$(cat "$HOST_DIR/orchestrator.pid")" >/dev/null 2>&1 </dev/null &
   fi
 
+  if [ -n "$PUBLIC" ]; then
+    say "starting the public front"
+    start_public
+    {
+      echo "public:  store $WEB_STORE"
+      echo "public:  matches $PUBLIC_WS"
+    } >>"$SESSION/session.txt"
+  fi
+
   join_text >"$SESSION/join.txt"
   trap - EXIT
   echo
   cat "$SESSION/join.txt"
   echo
+  if [ -n "$PUBLIC" ]; then
+    say "public store:   $WEB_STORE"
+    say "public matches: $PUBLIC_WS"
+  fi
   say "send testers $SESSION/join.txt"
   say "stop with: scripts/playtest-host.sh down"
 }
@@ -285,6 +373,13 @@ status() {
   echo "session:       $s"
   echo "store:         $n"
   echo "orchestrator:  $o"
+  if [ -f "$HOST_DIR/caddy.pid" ]; then
+    local c=stopped t=none
+    running "$HOST_DIR/caddy.pid" caddy && c=running
+    [ -f "$HOST_DIR/tunnel.pid" ] && { t=stopped; running "$HOST_DIR/tunnel.pid" cloudflared && t=running; }
+    echo "public front:  caddy $c, tunnel $t"
+    sed -n 's/^public: */public:        /p' "$s/session.txt"
+  fi
   echo "matches live:  $(live_matches | tr '\n' ' ')"
   echo "matches ended: $(find "$s/reports" -name '*.json' -size +0 | wc -l | tr -d ' ')"
   echo
@@ -299,6 +394,7 @@ down() {
     die "still playing: match $(echo $live). Wait for the results, or use down --force and lose its replay and report"
   fi
   stop "$HOST_DIR/orchestrator.pid" fate-tools
+  stop_public
   for f in "$HOST_DIR"/matches/*.pid; do
     if [ -f "$f" ]; then stop "$f" fate-server-activity; fi
   done
@@ -321,5 +417,5 @@ case "${1:-}" in
   up) shift; up "$@" ;;
   status) status ;;
   down) shift; down "$@" ;;
-  *) sed -n '2,34s/^# \{0,1\}//p' "$0"; exit 1 ;;
+  *) sed -n '2,44s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac
