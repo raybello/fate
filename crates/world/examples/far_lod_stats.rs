@@ -1,5 +1,5 @@
 //! What the fourth terrain level saves (FATE-128), as JSON lines: for each
-//! seed, at spawn and at the settlement, the chunks the game's rings want around a point with
+//! seed, at spawn and at the settlement, the chunks the game's rings draw around a point with
 //! the cap lifted, with the far ring all LOD 2 and with it split at
 //! `lod3_from_m` (LOD 3 beyond), and the triangles their meshes hold.
 //!
@@ -36,7 +36,7 @@ fn main() {
                 let mut w = WorldData::new(seed, Box::new(g.clone()));
                 let mut r = Residency::new(config);
                 r.update(&mut w, at);
-                let wanted = r.wanted().to_vec();
+                let wanted = r.drawn().to_vec();
                 let mut tris = [0usize; 4];
                 let mut count = [0usize; 4];
                 for c in &wanted {

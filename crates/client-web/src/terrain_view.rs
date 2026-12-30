@@ -468,7 +468,7 @@ impl TerrainView {
     /// Draws the wanted chunks that have meshes.
     pub fn draw(&self, f: &mut Frame) {
         self.meshes
-            .draw(f, self.residency.wanted().iter(), self.focus.chunk, |_| {
+            .draw(f, self.residency.drawn().iter(), self.focus.chunk, |_| {
                 false
             });
         for (mesh, mat, m) in &self.prefabs {
@@ -481,7 +481,7 @@ impl TerrainView {
         let last = self.latencies.last().copied().unwrap_or(0.0);
         format!(
             "CHUNKS {} MESHED {} QUEUE {}  EDIT->SCREEN {:.1} MS",
-            self.residency.wanted().len(),
+            self.residency.drawn().len(),
             self.meshes.shown.len(),
             self.meshes.queue.pending() + self.meshes.queue.in_flight(),
             last
@@ -666,7 +666,7 @@ impl GameTerrainView {
         let live: std::collections::BTreeSet<ChunkCoord> =
             t.colliders.live().map(|(c, _)| c).collect();
         let chunks: Vec<ChunkCoord> = if self.far {
-            standing_in(t.residency.wanted(), |c| self.meshes.shown.contains_key(&c))
+            standing_in(t.residency.drawn(), |c| self.meshes.shown.contains_key(&c))
         } else {
             t.world
                 .chunks()

@@ -80,7 +80,7 @@ The frame time holds. Draws and triangles go over their [targets](../architectur
 
 ## The fourth level (FATE-128)
 
-The first follow-up, done on 2026-12-30: the far ring is split at 704 m (`lod3_from_m` in `data/residency.ron`). LOD 2 (2 m cells) stays inside it and LOD 3 (4 m cells, 128 m columns) covers the rest out to 1,024 m. See [Residency](../architecture/world.md#residency).
+The first follow-up, done on 2026-12-30: the far ring is split at 704 m for drawing (`lod3_from_m` in `data/residency.ron`). LOD 2 (2 m cells) is drawn inside it and LOD 3 (4 m cells, 128 m columns) out to 1,024 m. The LOD 3 chunks are extras that only the renderer reads. The simulation still loads and reads LOD 2 to the far ring, so every golden replays as before; the first version replaced the LOD 2 chunks and moved `test_m2_autoplay` from tick 12300, through a spawn-height query that reads whatever is loaded. See [Residency](../architecture/world.md#residency).
 
 **Drawn**, Mission 2 as above (`fate-client-native --far-capture`, M1 Pro, Metal, 1280 × 720, Medium, medians of 80 frames each way, alternating):
 

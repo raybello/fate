@@ -31,6 +31,10 @@ pub const Q_PER_CELL: f32 = 127.0 / 2.0;
 /// since FATE-128 (`lod3_from_m` in `data/residency.ron`).
 pub const MAX_LOD: u8 = 3;
 
+/// The coarsest LOD the simulation loads and reads (FATE-128): LOD 3 chunks
+/// are extras for drawing only (`Residency::drawn`).
+pub const SIM_MAX_LOD: u8 = 2;
+
 const _: () = assert!(CHUNK as f32 * VOXEL == CHUNK_SIZE);
 
 /// A chunk's address: integer chunk coordinates at its LOD, plus the LOD.

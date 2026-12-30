@@ -33,9 +33,12 @@ pub struct ResidencyConfig {
     /// Outer radius, metres, of LOD 0, 1 and the far ring (LOD 2, or LOD 2
     /// and 3 when split by [`lod3_from_m`](Self::lod3_from_m)).
     pub rings: [f32; 3],
-    /// FATE-128: the far ring is LOD 2 out to here and LOD 3 (4 m cells)
-    /// beyond. Only when it lies between the middle and the far ring;
-    /// `None` keeps LOD 2 out to the far ring.
+    /// FATE-128: the far ring is drawn as LOD 2 out to here and LOD 3 (4 m
+    /// cells) beyond. Only when it lies between the middle and the far ring;
+    /// `None` draws LOD 2 out to the far ring. The wanted set (what loads
+    /// for the simulation, counts towards the cap and is evicted) is LOD 2
+    /// out to the far ring either way, so the split never reaches the
+    /// simulation: the LOD 3 chunks are extras for drawing.
     pub lod3_from_m: Option<f32>,
     /// Most chunks kept loaded.
     pub cap: usize,
@@ -88,7 +91,7 @@ impl Default for ResidencyConfig {
 }
 
 impl ResidencyConfig {
-    /// The coarsest LOD wanted: 3 when the far ring is split, else 2.
+    /// The coarsest LOD drawn: 3 when the far ring is split, else 2.
     pub fn top_lod(&self) -> u8 {
         match self.lod3_from_m {
             Some(d) if d > self.rings[1] && d < self.rings[2] => 3,
@@ -96,11 +99,11 @@ impl ResidencyConfig {
         }
     }
 
-    /// Outer radius, m, of LOD `lod`'s ring.
-    pub fn ring(&self, lod: u8) -> f32 {
-        match (lod, self.top_lod()) {
+    /// Outer radius, m, of LOD `lod`'s ring, drawn (`split`) or wanted.
+    pub fn ring(&self, lod: u8, split: bool) -> f32 {
+        match (lod, split && self.top_lod() == 3) {
             (0 | 1, _) => self.rings[lod as usize],
-            (2, 3) => self.lod3_from_m.unwrap_or(self.rings[2]),
+            (2, true) => self.lod3_from_m.unwrap_or(self.rings[2]),
             _ => self.rings[2],
         }
     }
@@ -149,6 +152,12 @@ pub struct Residency {
     layers: BTreeMap<(i64, i64, u8, bool), (i64, i64)>,
     /// Cave layers in the wanted set (FATE-133): loaded on top of the cap.
     deep: usize,
+    /// FATE-128: the draw set, where the far ring is split at
+    /// `lod3_from_m` (the same as `wanted` when it is not).
+    drawn: Vec<ChunkCoord>,
+    /// Its LOD 3 chunks: loaded for drawing only, on top of the cap, after
+    /// the wanted set's loads, and never read by the simulation.
+    extra: Vec<ChunkCoord>,
 }
 
 /// How far [`Residency::update_sync_sliced`] has got.
@@ -189,7 +198,22 @@ impl Residency {
     /// Most chunks kept loaded now: the cap, plus the cave layers under the
     /// focus, which never push the far rings out (FATE-133).
     pub fn limit(&self) -> usize {
-        self.config.cap.saturating_add(self.deep)
+        self.config
+            .cap
+            .saturating_add(self.deep)
+            .saturating_add(self.extra.len())
+    }
+
+    /// Whether more of the simulation's chunks are loaded than the cap
+    /// (plus cave layers) allows: the draw set's LOD 3 extras (FATE-128)
+    /// never count.
+    fn over_cap(&self, world: &WorldData) -> bool {
+        let extras = if self.extra.is_empty() {
+            0
+        } else {
+            world.chunks().filter(|(c, _)| c.lod == 3).count()
+        };
+        world.loaded() - extras > self.config.cap.saturating_add(self.deep)
     }
 
     /// Drops the cached column layers (FATE-133): call it when the source
@@ -229,7 +253,7 @@ impl Residency {
         focus: WorldPos,
         mut layers: impl FnMut(i64, i64, u8, bool) -> (i64, i64),
     ) -> (Vec<ChunkCoord>, usize) {
-        let cols = self.columns(focus);
+        let cols = self.columns(focus, false);
         let sync = self.config.sync_m;
         let mut out = Vec::new();
         let (mut surface, mut deep) = (0, 0);
@@ -257,16 +281,17 @@ impl Residency {
     }
 
     /// The columns within the rings around `focus`, nearest first: distance,
-    /// x, z and LOD.
-    fn columns(&self, focus: WorldPos) -> Vec<(f32, i64, i64, u8)> {
+    /// x, z and LOD. `split`: the draw set's, with the far ring split at
+    /// `lod3_from_m`; else the wanted set's.
+    fn columns(&self, focus: WorldPos, split: bool) -> Vec<(f32, i64, i64, u8)> {
         // Work relative to the focus chunk, so distances stay small floats.
         let base = focus.chunk;
         let fx = focus.local.x;
         let fz = focus.local.z;
-        let top = self.config.top_lod();
+        let top = if split { self.config.top_lod() } else { 2 };
         debug_assert!(top <= MAX_LOD);
         let top_size = CHUNK_SIZE * (1u32 << top) as f32;
-        let r = self.config.ring(top);
+        let r = self.config.ring(top, split);
         let reach = (r / top_size).ceil() as i64 + 1;
         let tb = ChunkCoord::containing(base, top);
         let mut cols: Vec<(f32, i64, i64, u8)> = Vec::new();
@@ -287,10 +312,10 @@ impl Residency {
                 m.z as f32 * CHUNK_SIZE,
                 size,
             );
-            if d > self.config.ring(lod) && lod == top {
+            if d > self.config.ring(lod, split) && lod == top {
                 continue;
             }
-            if lod > 0 && d < self.config.ring(lod - 1) {
+            if lod > 0 && d < self.config.ring(lod - 1, split) {
                 for (cx, cz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     stack.push((x * 2 + cx, z * 2 + cz, lod - 1));
                 }
@@ -305,10 +330,68 @@ impl Residency {
         cols
     }
 
-    /// The chunks the last update wanted, nearest first. Renderers draw the
-    /// loaded ones among these.
+    /// The chunks the last update wanted for the simulation, nearest first.
     pub fn wanted(&self) -> &[ChunkCoord] {
         &self.wanted
+    }
+
+    /// The chunks to draw, nearest first (FATE-128): the wanted set, with
+    /// the far ring as LOD 3 beyond `lod3_from_m` when it is split.
+    /// Renderers draw the loaded ones among these.
+    pub fn drawn(&self) -> &[ChunkCoord] {
+        if self.extra.is_empty() && self.drawn.is_empty() {
+            &self.wanted
+        } else {
+            &self.drawn
+        }
+    }
+
+    /// The draw set around `focus` and its LOD 3 chunks (FATE-128), with
+    /// the column layers from the cache (or the generator).
+    fn draw_set(&mut self, world: &WorldData, focus: WorldPos) {
+        self.drawn.clear();
+        self.extra.clear();
+        if self.config.top_lod() != 3 {
+            return;
+        }
+        for (_, x, z, lod) in self.columns(focus, true) {
+            let (lo, hi) = *self
+                .layers
+                .entry((x, z, lod, false))
+                .or_insert_with(|| layers_of(world, x, z, lod, false));
+            for y in lo..=hi {
+                let c = ChunkCoord::at_lod(x, y, z, lod);
+                self.drawn.push(c);
+                if lod == 3 {
+                    self.extra.push(c);
+                }
+            }
+        }
+    }
+
+    /// Loads up to `budget` missing LOD 3 extras, nearest first, and evicts
+    /// the LOD 3 chunks no longer drawn. Only once the wanted set is all in,
+    /// so the simulation's loads never wait for them.
+    fn load_extras(&mut self, world: &mut WorldData, budget: usize) {
+        let keep: BTreeSet<ChunkCoord> = self.extra.iter().copied().collect();
+        let stale: Vec<ChunkCoord> = world
+            .chunks()
+            .map(|(c, _)| *c)
+            .filter(|c| c.lod == 3 && !keep.contains(c))
+            .collect();
+        for c in stale {
+            world.evict(c);
+        }
+        let mut left = budget;
+        for c in &self.extra {
+            if left == 0 {
+                break;
+            }
+            if !world.is_loaded(*c) {
+                world.load(*c);
+                left -= 1;
+            }
+        }
     }
 
     /// Recomputes the wanted set around `focus`, loads up to
@@ -344,7 +427,7 @@ impl Residency {
         slice: &Slice,
     ) -> bool {
         // The columns' layers first: most of the wanted set's cost.
-        let cols = load.cols.get_or_insert_with(|| self.columns(at));
+        let cols = load.cols.get_or_insert_with(|| self.columns(at, false));
         while load.surface < self.config.cap
             && let Some(&(d, x, z, lod)) = cols.get(load.next)
         {
@@ -411,10 +494,7 @@ impl Residency {
             None => (true, false),
             Some((at, pending)) => {
                 let d = (focus.chunk - at.chunk).as_vec3() * CHUNK_SIZE + focus.local - at.local;
-                (
-                    d.length() > REFRESH_M || world.loaded() > self.limit(),
-                    pending,
-                )
+                (d.length() > REFRESH_M || self.over_cap(world), pending)
             }
         };
         if !refresh && !pending {
@@ -430,6 +510,7 @@ impl Residency {
             for c in &self.wanted {
                 self.last_wanted.insert(*c, self.generation);
             }
+            self.draw_set(world, focus);
             focus
         } else {
             self.last.map_or(focus, |(at, _)| at)
@@ -522,19 +603,30 @@ impl Residency {
         at: WorldPos,
         mut stats: ResidencyStats,
     ) -> ResidencyStats {
-        self.last = Some((at, stats.pending > 0));
+        // The draw set's LOD 3 extras (FATE-128), once the simulation's
+        // chunks are all in. They never count towards the cap, and the
+        // eviction below never looks at them, so the simulation's chunks
+        // load and leave exactly as without them.
+        if stats.pending == 0 && !self.extra.is_empty() {
+            let _p = fate_core::prof::span("residency extras");
+            self.load_extras(world, self.config.loads_per_update);
+            let left = self.extra.iter().filter(|c| !world.is_loaded(**c)).count();
+            self.last = Some((at, left > 0));
+        } else {
+            self.last = Some((at, stats.pending > 0));
+        }
         let _p = fate_core::prof::span("residency evict");
-        if world.loaded() > self.limit() {
+        if self.over_cap(world) {
             let wanted: BTreeSet<ChunkCoord> = self.wanted.iter().copied().collect();
             let mut old: Vec<(u64, ChunkCoord)> = world
                 .chunks()
                 .map(|(c, _)| *c)
-                .filter(|c| !wanted.contains(c))
+                .filter(|c| c.lod != 3 && !wanted.contains(c))
                 .map(|c| (self.last_wanted.get(&c).copied().unwrap_or(0), c))
                 .collect();
             old.sort();
             for (_, c) in old {
-                if world.loaded() <= self.limit() {
+                if !self.over_cap(world) {
                     break;
                 }
                 world.evict(c);
@@ -585,11 +677,10 @@ mod tests {
             }
         }
         assert!(cover.values().all(|&k| k == 1), "overlap");
-        // The inner ring is all LOD 0, then LOD 2 and, at the far edge,
-        // LOD 3 (FATE-128).
+        // The inner ring is all LOD 0, and the far edge is LOD 2 (the draw
+        // set's LOD 3 is in `lod3_only_past_its_ring`).
         assert!(columns.iter().filter(|c| c.2 == 0).count() >= 790);
         assert!(set.iter().any(|c| c.lod == 2));
-        assert!(set.iter().any(|c| c.lod == 3));
         let lod_at = |x: i64, z: i64| {
             set.iter()
                 .find(|c| c.lod == 0 && c.x == x && c.z == z)
@@ -606,12 +697,20 @@ mod tests {
     fn lod3_only_past_its_ring() {
         let w = flat();
         let focus = WorldPos::new(I64Vec3::ZERO, Vec3::new(5.0, 0.0, 9.0));
-        let r = Residency::default();
+        let mut r = Residency::new(ResidencyConfig {
+            loads_per_update: usize::MAX,
+            ..Default::default()
+        });
         let from = r
             .config
             .lod3_from_m
             .expect("data/residency.ron splits the far ring");
-        for c in r.wanted_set(&w, focus) {
+        let mut w = w;
+        r.update(&mut w, focus);
+        // The wanted set never has LOD 3; the draw set has it past the split.
+        assert!(r.wanted().iter().all(|c| c.lod <= 2));
+        assert!(r.drawn().iter().any(|c| c.lod == 3));
+        for c in r.drawn() {
             let size = c.size();
             let m = c.min_lod0().as_vec3() * CHUNK_SIZE;
             let d = column_distance(5.0, 9.0, m.x, m.z, size);
@@ -623,18 +722,47 @@ mod tests {
                 _ => {}
             }
         }
-        let off = Residency::new(ResidencyConfig {
-            lod3_from_m: None,
-            ..Default::default()
-        });
-        assert!(off.wanted_set(&w, focus).iter().all(|c| c.lod <= 2));
+        // Fewer chunks drawn: four LOD 2 columns become one LOD 3 column.
+        assert!(r.drawn().len() < r.wanted().len());
         let small = Residency::new(ResidencyConfig {
             rings: [64.0, 64.0, 64.0],
             ..Default::default()
         });
         assert!(small.wanted_set(&w, focus).iter().all(|c| c.lod <= 2));
-        // Fewer far columns: four LOD 2 columns become one LOD 3 column.
-        assert!(r.wanted_set(&w, focus).len() < off.wanted_set(&w, focus).len());
+    }
+
+    /// FATE-128: the split never reaches the simulation. Walking the focus
+    /// across the world with a small cap (so chunks are evicted), the
+    /// simulation's chunks (LOD 0 to 2) load and leave exactly as without
+    /// the split, update by update; the LOD 3 extras come on top.
+    #[test]
+    fn the_split_leaves_the_simulations_chunks_alone() {
+        let config = ResidencyConfig {
+            rings: [64.0, 128.0, 512.0],
+            lod3_from_m: Some(256.0),
+            cap: 400,
+            loads_per_update: 40,
+            ..Default::default()
+        };
+        let mut a = Residency::new(config);
+        let mut b = Residency::new(ResidencyConfig {
+            lod3_from_m: None,
+            ..config
+        });
+        let (mut wa, mut wb) = (flat(), flat());
+        let mut saw_extras = false;
+        for step in 0..120 {
+            let at = WorldPos::new(I64Vec3::ZERO, Vec3::new(step as f32 * 9.0, 0.0, 3.0));
+            a.update(&mut wa, at);
+            b.update(&mut wb, at);
+            let sim = |w: &WorldData| -> Vec<ChunkCoord> {
+                w.chunks().map(|(c, _)| *c).filter(|c| c.lod <= 2).collect()
+            };
+            assert_eq!(sim(&wa), sim(&wb), "step {step}");
+            assert_eq!(a.wanted(), b.wanted(), "step {step}");
+            saw_extras |= wa.chunks().any(|(c, _)| c.lod == 3);
+        }
+        assert!(saw_extras, "the LOD 3 extras loaded");
     }
 
     #[test]
