@@ -250,6 +250,16 @@ the joint solver:
 and both `server_yard30` and `test_quarry_rush6` match on 1, 2, and 8 Rayon threads
 (`RAYON_NUM_THREADS=1/2/8`).
 
+## What it means for hosting
+
+One instance needs a third of an M1 fast core at best and about half of one on a busy machine, and
+can use most of a tick when many vehicles crash at once. So the plan's rule of **one core per instance and one spare** stays:
+
+$$\text{machines} = \left\lceil \frac{\lceil P / 30 \rceil}{c - 1} \right\rceil$$
+
+For $P = 1{,}000$ players on machines with $c = 8$ cores that is $\lceil 34 / 7 \rceil = 5$ machines.
+A price needs the reference machine, which is not chosen yet.
+
 ## Quarry Rush memory (FATE-63)
 
 The Quarry keeps the whole playable area resident. Many columns on the flat
@@ -301,16 +311,6 @@ the CPU tail budget.
 ```
 
 The dashed line marks the 512 MB budget.
-
-## What it means for hosting
-
-One instance needs a third of an M1 fast core at best and about half of one on a busy machine, and
-can use most of a tick when many vehicles crash at once. So the plan's rule of **one core per instance and one spare** stays:
-
-$$\text{machines} = \left\lceil \frac{\lceil P / 30 \rceil}{c - 1} \right\rceil$$
-
-For $P = 1{,}000$ players on machines with $c = 8$ cores that is $\lceil 34 / 7 \rceil = 5$ machines.
-A price needs the reference machine, which is not chosen yet.
 
 ## The nightly check
 
