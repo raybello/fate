@@ -273,6 +273,36 @@ This excludes startup and transport. Both idle cases sent zero snapshots, down
 from 600. Treat the loaded difference as noise. The loaded replay and hash files
 matched byte for byte before and after with 1, 2 and 8 Rayon threads.
 
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Simulation-thread CPU before the first join",
+  "layer": [
+    {
+      "data": {"values": [
+        {"scenario": "Empty lobby", "build": "Before", "core": 23.57},
+        {"scenario": "Empty lobby", "build": "After (upper bound)", "core": 0.01},
+        {"scenario": "Parked yard", "build": "Before", "core": 23.73},
+        {"scenario": "Parked yard", "build": "After (upper bound)", "core": 0.01}
+      ]},
+      "mark": "point",
+      "encoding": {
+        "x": {"field": "core", "type": "quantitative", "title": "One core (%)", "scale": {"type": "log"}},
+        "y": {"field": "scenario", "type": "nominal", "title": null},
+        "color": {"field": "build", "type": "nominal", "title": null}
+      }
+    },
+    {
+      "data": {"values": [{"budget": 1}]},
+      "mark": {"type": "rule", "strokeDash": [4, 4]},
+      "encoding": {"x": {"field": "budget", "type": "quantitative"}}
+    }
+  ]
+}
+```
+
+The dashed line marks the 1% budget.
+
 ## What it means for hosting
 
 One instance needs a third of an M1 fast core at best and about half of one on a busy machine, and
