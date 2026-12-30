@@ -764,7 +764,7 @@ pub fn quarry_mine(
         let right = s.rot * Vec3::X;
         let flat = |d: Vec3| Vec3::new(d.x, 0.0, d.z).normalize_or_zero();
         let at = s.pos + flat(fwd) * tool.reach_m + flat(right) * side * tool.sweep_m;
-        let (d, _) = terrain.world.sample(origin.to_world(at));
+        let (d, _) = terrain.world.sample_exact(origin.to_world(at));
         if !d.is_finite() || d.abs() > 6.0 {
             run.tools
                 .insert(slot, (now + tool.every_ticks, strokes + 1));

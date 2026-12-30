@@ -90,7 +90,17 @@ pub struct WorldData {
     /// records. `None` for activity maps and test scenes, which keep exact
     /// edits and save nothing.
     pub saved: Option<crate::persist::SavedWorld>,
+    /// Bumped whenever what [`WorldData::build`] makes can change: an edit,
+    /// a save attached, a compaction (FATE-128).
+    revision: u64,
+    /// LOD 0 chunks [`WorldData::sample_exact`] built because they were not
+    /// loaded, with the revision they were built at; the newest last.
+    exact: std::sync::Mutex<Vec<(ChunkCoord, u64, Arc<Chunk>)>>,
 }
+
+/// How many chunks [`WorldData::sample_exact`] keeps that residency had
+/// not loaded.
+const EXACT_CACHE: usize = 16;
 
 impl std::fmt::Debug for WorldData {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -320,6 +330,8 @@ impl WorldData {
             source,
             events: Vec::new(),
             saved: None,
+            revision: 0,
+            exact: std::sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -491,6 +503,7 @@ impl WorldData {
     /// across chunk borders: a mesh reads one sample past its positive faces,
     /// so a change at a chunk's first sample row dirties the chunk below it.
     pub fn apply(&mut self, e: &Edit) -> DirtySet {
+        self.revision += 1;
         let mut e = *e;
         e.seq = self.edits.len() as u64;
         // A world that persists applies the edit as its record reads back,
@@ -532,6 +545,7 @@ impl WorldData {
     /// on is quantised and journaled. Attach before play: edits applied
     /// before are not journaled. An activity world's save is ignored.
     pub fn attach_save(&mut self, saved: crate::persist::SavedWorld) -> Attached {
+        self.revision += 1;
         if !saved.meta.kind.persists() {
             return Attached::default();
         }
@@ -610,6 +624,7 @@ impl WorldData {
         store: &mut dyn crate::persist::WorldStore,
         rules: &crate::persist::SaveRules,
     ) -> Result<(), crate::persist::StoreError> {
+        self.revision += 1;
         let Some(saved) = &self.saved else {
             return Ok(());
         };
@@ -656,30 +671,43 @@ impl WorldData {
     pub fn sample(&self, p: WorldPos) -> (f32, Material) {
         for lod in 0..=crate::voxel::MAX_LOD {
             let c = ChunkCoord::containing(p.chunk, lod);
-            let Some(chunk) = self.chunks.get(&c) else {
-                continue;
-            };
-            let h = c.voxel();
-            let g = (c.local(p) / h).clamp(Vec3::ZERO, Vec3::splat(CHUNK as f32));
-            let i0 = g.floor().min(Vec3::splat(CHUNK as f32 - 1.0));
-            let f = g - i0;
-            let (x, y, z) = (i0.x as usize, i0.y as usize, i0.z as usize);
-            let mut d = 0.0;
-            let mut best = (i8::MIN, Material::Air as u8);
-            for k in 0..8usize {
-                let (dx, dy, dz) = (k & 1, (k >> 1) & 1, (k >> 2) & 1);
-                let i = index(x + dx, y + dy, z + dz);
-                let w = (if dx == 1 { f.x } else { 1.0 - f.x })
-                    * (if dy == 1 { f.y } else { 1.0 - f.y })
-                    * (if dz == 1 { f.z } else { 1.0 - f.z });
-                d += w * dequantise(chunk.sdf[i]) * h;
-                if chunk.sdf[i] < 0 && chunk.sdf[i] > best.0 {
-                    best = (chunk.sdf[i], chunk.mat[i]);
-                }
+            if let Some(chunk) = self.chunks.get(&c) {
+                return sample_chunk(chunk, c, p);
             }
-            return (d, Material::from_id(best.1));
         }
         (f32::MAX, Material::Air)
+    }
+
+    /// The signed distance (metres) and material at `p` from the
+    /// authoritative field (FATE-128): LOD 0, the generator plus every
+    /// edit, whatever residency has loaded. The loaded LOD 0 chunk when
+    /// there is one, else the chunk [`WorldData::build`] makes, kept in a
+    /// small cache until the next edit. Simulation code reads the ground
+    /// with this, so its results never depend on which chunks streaming
+    /// loaded, which differs between a server, its clients and their views.
+    pub fn sample_exact(&self, p: WorldPos) -> (f32, Material) {
+        let c = ChunkCoord::containing(p.chunk, 0);
+        if let Some(chunk) = self.chunks.get(&c) {
+            return sample_chunk(chunk, c, p);
+        }
+        let mut cache = self.exact.lock().expect("exact cache");
+        if let Some(i) = cache
+            .iter()
+            .position(|(k, rev, _)| *k == c && *rev == self.revision)
+        {
+            let hit = cache.remove(i);
+            let out = sample_chunk(&hit.2, c, p);
+            cache.push(hit);
+            return out;
+        }
+        let chunk = Arc::new(self.build(c));
+        let out = sample_chunk(&chunk, c, p);
+        cache.retain(|(_, rev, _)| *rev == self.revision);
+        if cache.len() >= EXACT_CACHE {
+            cache.remove(0);
+        }
+        cache.push((c, self.revision, chunk));
+        out
     }
 
     /// The solid volume, m³ per material, that a [`EditOp::Remove`] edit
@@ -785,6 +813,31 @@ impl WorldData {
         }
         h.finish()
     }
+}
+
+/// The signed distance and material at `p` in chunk `c`, trilinear; the
+/// material is that of the solid sample nearest the surface among the eight
+/// around `p`, or air.
+fn sample_chunk(chunk: &Chunk, c: ChunkCoord, p: WorldPos) -> (f32, Material) {
+    let h = c.voxel();
+    let g = (c.local(p) / h).clamp(Vec3::ZERO, Vec3::splat(CHUNK as f32));
+    let i0 = g.floor().min(Vec3::splat(CHUNK as f32 - 1.0));
+    let f = g - i0;
+    let (x, y, z) = (i0.x as usize, i0.y as usize, i0.z as usize);
+    let mut d = 0.0;
+    let mut best = (i8::MIN, Material::Air as u8);
+    for k in 0..8usize {
+        let (dx, dy, dz) = (k & 1, (k >> 1) & 1, (k >> 2) & 1);
+        let i = index(x + dx, y + dy, z + dz);
+        let w = (if dx == 1 { f.x } else { 1.0 - f.x })
+            * (if dy == 1 { f.y } else { 1.0 - f.y })
+            * (if dz == 1 { f.z } else { 1.0 - f.z });
+        d += w * dequantise(chunk.sdf[i]) * h;
+        if chunk.sdf[i] < 0 && chunk.sdf[i] > best.0 {
+            best = (chunk.sdf[i], chunk.mat[i]);
+        }
+    }
+    (d, Material::from_id(best.1))
 }
 
 /// Generates chunk `c` from `source` and replays `edits` onto it. Pure; the
