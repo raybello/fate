@@ -129,6 +129,8 @@ struct Tables {
     patterns: BTreeMap<(AccountId, ArchetypeId), PatternRow>,
     vehicles: BTreeMap<VehicleId, VehicleRow>,
     pity: BTreeMap<(AccountId, ActivityId), u16>,
+    mmr: BTreeMap<(AccountId, ActivityId), i32>,
+    match_results: BTreeMap<(u64, AccountId), MatchResultRow>,
     link_secrets: BTreeMap<[u8; 16], (AccountId, u64)>,
     account_links: BTreeMap<(String, String), AccountId>,
     projects: BTreeMap<(AccountId, ProjectId), Vec<(MaterialId, u64)>>,
@@ -238,6 +240,19 @@ impl Db for Tables {
             .filter(|(_, v)| v.owner == owner)
             .map(|(k, v)| (*k, v.clone()))
             .collect()
+    }
+    fn mmr(&self, owner: AccountId, activity: ActivityId) -> Option<i32> {
+        self.mmr.get(&(owner, activity)).copied()
+    }
+    fn set_mmr(&mut self, owner: AccountId, activity: ActivityId, mmr: i32) {
+        self.mmr.insert((owner, activity), mmr);
+    }
+    fn match_result(&self, match_id: u64, owner: AccountId) -> Option<MatchResultRow> {
+        self.match_results.get(&(match_id, owner)).cloned()
+    }
+    fn put_match_result(&mut self, row: MatchResultRow) {
+        self.match_results
+            .insert((row.match_id, row.line.account), row);
     }
     fn link_secret(&self, secret: &[u8; 16]) -> Option<(AccountId, u64)> {
         self.link_secrets.get(secret).copied()
@@ -427,6 +442,8 @@ impl MemoryStore {
             patterns: BTreeMap::new(),
             vehicles: BTreeMap::new(),
             pity: BTreeMap::new(),
+            mmr: BTreeMap::new(),
+            match_results: BTreeMap::new(),
             link_secrets: BTreeMap::new(),
             account_links: BTreeMap::new(),
             projects: BTreeMap::new(),
@@ -524,6 +541,20 @@ impl MemoryStore {
         let mut st = self.lock();
         let acc = st.session(s)?;
         self.engine.import_solo(&mut st.t, acc, imp)
+    }
+
+    /// Test hook: a running match on `server_id` without the queue
+    /// ([`fate_meta::engine::Engine::dev_open_match`]).
+    pub fn dev_open_match(
+        &self,
+        match_id: u64,
+        activity: ActivityId,
+        server_id: u32,
+        players: Vec<AccountId>,
+    ) {
+        let mut st = self.lock();
+        self.engine
+            .dev_open_match(&mut st.t, match_id, activity, server_id, players);
     }
 
     /// Test hook: corrupts the store the way a duplication bug would, so
@@ -670,12 +701,19 @@ impl MetaStore for MemoryStore {
         self.engine.claim_solo_rewards(&mut st.t, acc, claim)
     }
 
-    async fn grant_loot(
+    async fn report_match_result(
         &self,
         auth: &ServerAuth,
         report: MatchResultReport,
     ) -> R<Vec<GrantReceipt>> {
-        self.engine.grant_loot(&mut self.lock().t, auth, report)
+        self.engine
+            .report_match_result(&mut self.lock().t, auth, report)
+    }
+
+    async fn match_result(&self, s: &Session, match_id: u64) -> R<MatchResultRow> {
+        let st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.match_result(&st.t, acc, match_id)
     }
 
     async fn craft(&self, s: &Session, req: CraftRequest) -> R<Vec<ItemId>> {
@@ -984,12 +1022,13 @@ impl MetaStore for MemoryStore {
         &self,
         auth: &ServerAuth,
         match_id: u64,
+        server_id: u32,
         addr: String,
         tokens: Vec<(AccountId, Vec<u8>)>,
     ) -> R<()> {
         let mut st = self.lock();
         self.engine
-            .register_instance(&mut st.t, auth, match_id, addr, tokens)
+            .register_instance(&mut st.t, auth, match_id, server_id, addr, tokens)
     }
 
     async fn open_matches(&self, auth: &ServerAuth) -> R<Vec<(u64, MatchState)>> {

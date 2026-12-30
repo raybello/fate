@@ -1,6 +1,7 @@
 //! Regions: Recast's monotone partition. Each region is one unbroken run of
 //! cells per row, so it has no holes and never overlaps itself, which the
-//! contour and triangulation steps rely on.
+//! contour and triangulation steps rely on. A door's floors get regions of
+//! their own, so that polygons are wholly in a door or out of it.
 
 use super::field::Field;
 
@@ -55,7 +56,8 @@ pub fn build(f: &mut Field, min_cells: u32) {
                 }
                 let inside = |n: usize| {
                     let r = f.spans[n].reg;
-                    (r != 0 && r & BORDER == 0).then_some(r)
+                    let same = f.spans[n].area == f.spans[i].area;
+                    (same && r != 0 && r & BORDER == 0).then_some(r)
                 };
                 let run = f.next(x, z, i, 0).and_then(inside).unwrap_or_else(|| {
                     runs.push(Run {
