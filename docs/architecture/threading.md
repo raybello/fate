@@ -33,13 +33,19 @@ flowchart LR
     decode["packet decode"]
     phys["physics jobs (later)"]
   end
-  frame -- "spawn / map" --> pool
-  pool -- "results in input order" --> frame
+  frame -- "spawn render jobs" --> pool
+  pool -- "poll completed work" --> frame
   audio["AudioWorklet<br/>audio mixing"]
 ```
 
 On the web, the main thread may not block on atomics. Work that waits on the
 pool runs in a worker, and the main thread polls `JobHandle::try_take`.
+
+The threaded game starts render mesh jobs at scene load and polls for
+completed meshes each frame. Uploads use the frame's streaming budget.
+Collider, residency and navmesh jobs whose results are needed on a specific
+simulation tick use `JobPool::for_sync`, which runs them inline in the
+browser and preserves the native pool path.
 
 ## JobPool
 
@@ -51,7 +57,7 @@ let mut h: JobHandle<MeshData> = pool.spawn(move || surface_nets(&samples));
 // … later, without blocking:
 if let Some(mesh) = h.try_take() { /* upload */ }
 
-// Data-parallel, results in input order:
+// Data-parallel on native or in a web worker, results in input order:
 let meshes = pool.map(chunks, |c| surface_nets(&ChunkSamples::sample(c, &field)));
 ```
 
@@ -79,6 +85,33 @@ flowchart TD
 Without COOP and COEP the browser hides `SharedArrayBuffer`, so the threaded
 module cannot be instantiated. `scripts/devserve.py` sends the headers, and
 `--no-isolation` turns them off to test the fallback.
+
+Build the full threaded game with `OUT=site/threaded scripts/web-build.sh --threads`.
+The Quarry smoke case starts the game, checks the Rayon pool size and waits
+for 120 rendered frames.
+
+```sh
+node scripts/web-coi.mjs --root site --cases quarry --headers
+```
+
+### Networked Quarry Rush
+
+One paired Chromium WebGPU capture per build at 1920×1080, Medium, on an
+Apple M1 Pro. Both clients joined the same local activity setup over
+WebSocket with 11 bot slots and one browser slot. The capture builds used
+`wasm-release` without `wasm-opt`, on the network client stack with this
+patch applied. The final 480 frames were sampled during the running match.
+
+| Build and window | CPU p50 | CPU p99 | Worst CPU frame |
+| --- | ---: | ---: | ---: |
+| Single-threaded, all 1,680 frames | 3.0 ms | 11.6 ms | 274.2 ms |
+| Six Rayon workers, all 1,680 frames | 3.1 ms | 11.3 ms | 230.1 ms |
+| Single-threaded, final 480 frames | 2.9 ms | 3.3 ms | 3.3 ms |
+| Six Rayon workers, final 480 frames | 3.1 ms | 3.8 ms | 4.0 ms |
+
+Neither build had frame intervals of 25 ms or longer in the final window.
+The full capture includes startup stalls, and this pair does not establish
+a steady-state speedup from threading.
 
 === "Isolated, Chromium 156"
 

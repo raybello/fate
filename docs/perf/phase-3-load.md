@@ -250,6 +250,59 @@ the joint solver:
 and both `server_yard30` and `test_quarry_rush6` match on 1, 2, and 8 Rayon threads
 (`RAYON_NUM_THREADS=1/2/8`).
 
+## Waiting for the first player (FATE-56)
+
+The server polls for joins at 60 Hz. Before the first player takes a slot, the lobby
+counts down while the simulation stays at tick zero. An empty free run has no deadline.
+The first join starts physics that same interval. A later disconnect still runs the
+simulation through the reconnect window. Parked vehicles in an occupied match keep
+their usual suspension and contacts.
+
+| Scenario and arguments | Before (% of one core) | After | Budget |
+| --- | ---: | ---: | ---: |
+| Empty lobby, `activity.yard_skirmish --bots 0` | 23.57% | <0.01% | 1% |
+| Parked yard, `server.yard30 --bots 0` | 23.73% | <0.01% | 1% |
+| Driving, `server.yard30 --bots 30 --loss-pct 5` | 29.65% | 28.26% | 60% |
+
+One release run per case on the M1 Pro, 2026-12-30. Run
+`fate-server-activity --unpaced --ticks 1200 --tick-log ticks.csv --activity`
+followed by the scenario and arguments above. The mean simulation-thread CPU time
+(column two) at 60 Hz gives the core share. For example, the empty lobby used
+$0.000202\,\mathrm{ms} \times 60 / 1000 \times 100 = 0.00121\%$.
+This excludes startup and transport. Both idle cases sent zero snapshots, down
+from 600. Treat the loaded difference as noise. The loaded replay and hash files
+matched byte for byte before and after with 1, 2 and 8 Rayon threads.
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Simulation-thread CPU before the first join",
+  "layer": [
+    {
+      "data": {"values": [
+        {"scenario": "Empty lobby", "build": "Before", "core": 23.57},
+        {"scenario": "Empty lobby", "build": "After (upper bound)", "core": 0.01},
+        {"scenario": "Parked yard", "build": "Before", "core": 23.73},
+        {"scenario": "Parked yard", "build": "After (upper bound)", "core": 0.01}
+      ]},
+      "mark": "point",
+      "encoding": {
+        "x": {"field": "core", "type": "quantitative", "title": "One core (%)", "scale": {"type": "log"}},
+        "y": {"field": "scenario", "type": "nominal", "title": null},
+        "color": {"field": "build", "type": "nominal", "title": null}
+      }
+    },
+    {
+      "data": {"values": [{"budget": 1}]},
+      "mark": {"type": "rule", "strokeDash": [4, 4]},
+      "encoding": {"x": {"field": "budget", "type": "quantitative"}}
+    }
+  ]
+}
+```
+
+The dashed line marks the 1% budget.
+
 ## What it means for hosting
 
 One instance needs a third of an M1 fast core at best and about half of one on a busy machine, and
@@ -326,9 +379,6 @@ hand is in [Load testing](../guides/load-testing.md).
   the transport (FATE-55).
 - **The reference server.** An x86_64 cloud machine, its ADR, and a ten-minute run of each activity
   on it.
-- **An empty server** still steps the physics of every parked vehicle, so it costs as much as a full
-  one (44% of a core against a target of 1%). The orchestrator (FATE-60) only starts a server for
-  players who are on their way, so this lasts for the join wait, 60 s at most.
 - **A little more speed.** Building with fat link-time optimisation saved another 3% of the
   instructions with the same golden. It is not switched on, since it makes the build slower.
 
