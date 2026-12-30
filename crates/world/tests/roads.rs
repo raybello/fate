@@ -36,7 +36,10 @@ fn every_road_meets_its_grade_and_spacing() {
             }
             for (a, b) in r.tunnels() {
                 let len = (b - a) as f32 * p.step_m;
-                assert!(len <= p.tunnel_max_m + p.step_m, "seed {seed} road {i}: tunnel {len} m");
+                assert!(
+                    len <= p.tunnel_max_m + p.step_m,
+                    "seed {seed} road {i}: tunnel {len} m"
+                );
             }
         }
     }
@@ -66,7 +69,10 @@ fn the_network_joins_its_sites() {
             }
         }
         let count = joined.iter().filter(|j| **j).count();
-        assert!(count * 4 >= n * 3, "seed {seed}: {count} of {n} sites joined");
+        assert!(
+            count * 4 >= n * 3,
+            "seed {seed}: {count} of {n} sites joined"
+        );
     }
 }
 
@@ -153,8 +159,18 @@ fn a_dig_beside_a_tunnel_leaves_it_drivable() {
     let mut w = world_around(&g, p, floor);
     // A 4 m crater dug into the wall from the side, and one in the roof.
     let wall = p + side * 7.0;
-    w.apply(&Edit::sphere(at(wall.x, floor + 2.0, wall.y), 4.0, EditOp::Remove, Material::Air));
-    w.apply(&Edit::sphere(at(p.x, floor + 9.5, p.y), 3.0, EditOp::Remove, Material::Air));
+    w.apply(&Edit::sphere(
+        at(wall.x, floor + 2.0, wall.y),
+        4.0,
+        EditOp::Remove,
+        Material::Air,
+    ));
+    w.apply(&Edit::sphere(
+        at(p.x, floor + 9.5, p.y),
+        3.0,
+        EditOp::Remove,
+        Material::Air,
+    ));
     // The floor is still there, and the way through is still open, across
     // the lane.
     for s in [-2.0, 0.0, 2.0] {
@@ -172,5 +188,9 @@ fn chunks_load_down_to_the_tunnel() {
     let (p, _, floor) = tunnel_middle(&g).expect("a tunnel");
     let (x, z) = ((p.x / 16.0).floor() as i64, (p.y / 16.0).floor() as i64);
     let (lo, _) = g.surface_layers(x, z, 0);
-    assert!((lo as f32) * 16.0 <= floor - 1.0, "layers start at {} m", lo * 16);
+    assert!(
+        (lo as f32) * 16.0 <= floor - 1.0,
+        "layers start at {} m",
+        lo * 16
+    );
 }

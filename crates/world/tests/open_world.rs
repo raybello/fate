@@ -23,9 +23,11 @@ fn the_route_is_unchanged() {
         // The town's placements come first and are the same; the open world
         // adds its tunnel portals after them.
         assert_eq!(m.placements(), &o.placements()[..m.placements().len()]);
-        assert!(o.placements()[m.placements().len()..]
-            .iter()
-            .all(|pl| pl.prefab_id == "tunnel_portal"));
+        assert!(
+            o.placements()[m.placements().len()..]
+                .iter()
+                .all(|pl| pl.prefab_id == "tunnel_portal")
+        );
         let s = m.settlement();
         let s = s.chunk.as_vec3() * fate_core::CHUNK_SIZE + s.local;
         for i in 0..=100 {

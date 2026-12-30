@@ -119,22 +119,7 @@ pub struct Road {
 impl Road {
     /// Its tunnels: index ranges of points, each `[first, last]`.
     pub fn tunnels(&self) -> Vec<(usize, usize)> {
-        let mut out = Vec::new();
-        let mut start = None;
-        for (i, p) in self.points.iter().enumerate() {
-            match (p.tunnel, start) {
-                (true, None) => start = Some(i),
-                (false, Some(s)) => {
-                    out.push((s, i - 1));
-                    start = None;
-                }
-                _ => {}
-            }
-        }
-        if let Some(s) = start {
-            out.push((s, self.points.len() - 1));
-        }
-        out
+        tunnels_of(&self.points)
     }
 
     /// Its length, m.
@@ -173,6 +158,30 @@ pub struct RoadNetwork {
 
 /// Lookup grid cell, m.
 const LOOKUP_M: f32 = 64.0;
+
+/// Points either side of a tunnel mouth that are made a straight line, so
+/// its portal (17.5 m long) stands along the road.
+const MOUTH_STRAIGHT: usize = 3;
+
+/// The tunnel runs of `points`, each `[first, last]`.
+fn tunnels_of(points: &[RoadPoint]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    for (i, p) in points.iter().enumerate() {
+        match (p.tunnel, start) {
+            (true, None) => start = Some(i),
+            (false, Some(s)) => {
+                out.push((s, i - 1));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, points.len() - 1));
+    }
+    out
+}
 
 /// Caves fade back in over this beyond `cave_clear_m`, m.
 pub const CAVE_FADE_M: f32 = 20.0;
@@ -294,7 +303,50 @@ impl RoadNetwork {
         for _ in 0..p.smooth_passes {
             line = chaikin(&line);
         }
+        let (mut line, ds) = resample(&line, p.step_m);
+        let points = Self::shape(p, site, &line, ds)?;
+        // Straight across every tunnel mouth: `MOUTH_STRAIGHT` points either
+        // side become a straight line, so the portal stands along the road.
+        // Then the profile and the tunnels again, on the straightened line.
+        let mut mouths: Vec<usize> = Vec::new();
+        for (a, b) in tunnels_of(&points) {
+            mouths.push(a);
+            mouths.push(b);
+        }
+        if mouths.is_empty() {
+            return Some(points);
+        }
+        let last = line.len() - 1;
+        for m in mouths {
+            // The straight line through the points `MOUTH_STRAIGHT` either
+            // side; points that far from the mouth lie on it, and it eases
+            // back to the curve over as many again, with no kink.
+            let (i, j) = (
+                m.saturating_sub(MOUTH_STRAIGHT),
+                (m + MOUTH_STRAIGHT).min(last),
+            );
+            let (pa, pb) = (line[i], line[j]);
+            let axis = (pb - pa).normalize_or(Vec2::X);
+            let orig = line.clone();
+            let reach = 2 * MOUTH_STRAIGHT;
+            for k in m.saturating_sub(reach)..=(m + reach).min(last) {
+                let off = k.abs_diff(m);
+                let w = if off <= MOUTH_STRAIGHT {
+                    1.0
+                } else {
+                    1.0 - smoothstep01((off - MOUTH_STRAIGHT) as f32 / MOUTH_STRAIGHT as f32)
+                };
+                let on = pa + axis * (orig[k] - pa).dot(axis);
+                line[k] = orig[k] + (on - orig[k]) * w;
+            }
+        }
+        // Points on the straight moved along it: space them evenly again.
         let (line, ds) = resample(&line, p.step_m);
+        Self::shape(p, site, &line, ds)
+    }
+
+    /// Heights and tunnels for the points of `line`, `ds` m apart along it.
+    fn shape(p: &RoadParams, site: &RoadSite, line: &[Vec2], ds: f32) -> Option<Vec<RoadPoint>> {
         let raw: Vec<f32> = line.iter().map(|q| (site.ground)(q.x, q.y)).collect();
         let chord: Vec<f32> = line.windows(2).map(|w| (w[1] - w[0]).length()).collect();
         let h = profile(&raw, &chord, p)?;
@@ -308,25 +360,32 @@ impl RoadNetwork {
                 tunnel: ground - h > p.tunnel_depth_m,
             })
             .collect();
-        // Deep cuts shorter than `tunnel_min_m` stay open.
+        // Open gaps shorter than `tunnel_min_m` between two tunnels join
+        // them: no short open cut between two portals.
         let min_pts = (p.tunnel_min_m / p.step_m).ceil() as usize;
-        let mut i = 0;
-        while i < points.len() {
+        let mut last_tunnel: Option<usize> = None;
+        for i in 0..points.len() {
             if points[i].tunnel {
-                let mut j = i;
-                while j + 1 < points.len() && points[j + 1].tunnel {
-                    j += 1;
-                }
-                if j + 1 - i < min_pts {
-                    for q in &mut points[i..=j] {
-                        q.tunnel = false;
+                if let Some(l) = last_tunnel
+                    && i - l > 1
+                    && i - l <= min_pts
+                {
+                    for q in &mut points[l + 1..i] {
+                        q.tunnel = true;
                     }
-                } else if (j - i) as f32 * ds > p.tunnel_max_m {
-                    return None;
                 }
-                i = j + 1;
-            } else {
-                i += 1;
+                last_tunnel = Some(i);
+            }
+        }
+        // Deep cuts shorter than `tunnel_min_m` stay open; a link that would
+        // need a tunnel longer than `tunnel_max_m` is not built.
+        for (a, b) in tunnels_of(&points) {
+            if b + 1 - a < min_pts {
+                for q in &mut points[a..=b] {
+                    q.tunnel = false;
+                }
+            } else if (b - a) as f32 * ds > p.tunnel_max_m {
+                return None;
             }
         }
         Some(points)
@@ -367,7 +426,10 @@ impl RoadNetwork {
         let mut open = BinaryHeap::new();
         let key = |c: f32| (c * 100.0) as u64;
         best[idx(si, sk)] = 0;
-        open.push(Reverse((key((at(si, sk) - target).length()), idx(si, sk) as u32)));
+        open.push(Reverse((
+            key((at(si, sk) - target).length()),
+            idx(si, sk) as u32,
+        )));
         const STEPS: [(i32, i32); 8] = [
             (1, 0),
             (-1, 0),
@@ -514,6 +576,12 @@ impl RoadNetwork {
     }
 }
 
+/// Hermite smoothstep of `t` in 0..1.
+fn smoothstep01(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// One pass of Chaikin's corner cutting, keeping both ends.
 fn chaikin(line: &[Vec2]) -> Vec<Vec2> {
     if line.len() < 3 {
@@ -544,7 +612,11 @@ fn resample(line: &[Vec2], step: f32) -> (Vec<Vec2>, f32) {
             let len = (line[seg + 1] - line[seg]).length();
             if into + want <= len || seg + 2 >= line.len() {
                 into += want;
-                let t = if len > 0.0 { (into / len).min(1.0) } else { 0.0 };
+                let t = if len > 0.0 {
+                    (into / len).min(1.0)
+                } else {
+                    0.0
+                };
                 out.push(line[seg] + (line[seg + 1] - line[seg]) * t);
                 break;
             }

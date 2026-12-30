@@ -166,7 +166,7 @@ fn open_world_chunk_hashes_are_golden() {
 /// Golden hash of the open world's roads (FATE-128): every road point of
 /// the sandbox seed's network, and the 8 chunks around the middle of its
 /// first tunnel. A* and the tunnel carve are new float paths.
-const ROADS_HASH: u64 = 0x3d81_3e31_765d_c59c;
+const ROADS_HASH: u64 = 0xc7ac_3aa3_b5f1_86cf;
 
 #[test]
 fn road_network_and_tunnel_chunks_are_golden() {
@@ -197,7 +197,10 @@ fn road_network_and_tunnel_chunks_are_golden() {
     for dz in 0..2 {
         for dy in 0..2 {
             for dx in 0..2 {
-                h.u64(g.chunk(ChunkCoord::new(c.x + dx, c.y + dy, c.z + dz)).hash());
+                h.u64(
+                    g.chunk(ChunkCoord::new(c.x + dx, c.y + dy, c.z + dz))
+                        .hash(),
+                );
             }
         }
     }

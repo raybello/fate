@@ -18,5 +18,6 @@ TRELLIS.2 read the facade as a short concrete tunnel section, 17 m deep with the
 
 - `optimize_glb.py --tris 12000 --tex 1024 --height 12`: one joined mesh, base at the origin, JPEG q85 textures. At 12 m tall the arch opening is 9.4 m wide up to 4 m and 7.7 m wide at 6 m (ray probe). That is wider than the 9 m voxel tunnel and the 8 m road.
 - `COL_wall_l`, `COL_wall_r` and `COL_roof`: box hulls (8 vertices each) for the walls either side of the opening and the mass above it, matching the pieces in `data/prefabs/tunnel_portal.ron`.
-- `fate-tools mesh-opt`: ACMR 2.64 → 1.23, with LOD levels of 12,000, 8,379 and 4,252 triangles (48 mm and 110 mm deviation).
+- `fate-tools mesh-opt`: with a LOD chain for each primitive (see asset-check).
+- The lamp housings on the front face (128 triangles) have their own material, `lamp_sodium`: the same textures plus an emissive factor of (1.0, 0.55, 0.18), sodium orange at about 2000 K. The lighting work scales it at night. The front is the model's +Z face, and it looks out of the tunnel.
 - It is static: nothing moves, so there are no moving parts or anchors.

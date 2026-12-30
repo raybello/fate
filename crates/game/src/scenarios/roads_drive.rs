@@ -2,8 +2,10 @@
 //! world's network end to end, headless, steered by a pure-pursuit
 //! autopilot: it aims at the road point [`ROAD_LOOKAHEAD_M`] ahead of the
 //! nearest one and holds [`ROAD_CRUISE`]. The world is the sandbox's
-//! (`data/world_sandbox.ron`). [`RoadsDrive::road`] picks the road; the
-//! registered scene drives the first one with a tunnel, else road 0.
+//! (`data/world_sandbox.ron`). [`RoadsDrive::road`] drives a whole road
+//! from its start; the registered scene drives the first road with a
+//! tunnel from [`ROAD_LEAD_IN_M`] before the tunnel (else road 0 from its
+//! start), so its 60 s go through the cut, the portal and the tunnel.
 //!
 //! [`RoadProbe`] records what `tests/roads.rs` checks for every road: how
 //! far along it got, the lowest a wheel centre went into the ground, the
@@ -27,6 +29,12 @@ use crate::{content, origin};
 
 /// How far ahead along the road the autopilot aims, m.
 pub const ROAD_LOOKAHEAD_M: f32 = 16.0;
+/// The look-ahead and cruise speed in and near tunnels, m and m/s.
+pub const ROAD_TUNNEL_LOOKAHEAD_M: f32 = 10.0;
+/// See [`ROAD_TUNNEL_LOOKAHEAD_M`].
+pub const ROAD_TUNNEL_CRUISE: f32 = 10.0;
+/// How far before its first tunnel the registered scene starts, m.
+pub const ROAD_LEAD_IN_M: f32 = 200.0;
 /// Cruise speed, m/s (54 km/h).
 pub const ROAD_CRUISE: f32 = 15.0;
 
@@ -74,11 +82,18 @@ pub fn spawn_tunnel_portals(app: &mut App, placements: &[fate_world::worldgen::P
     }
 }
 
-/// The registered scene's road: the first with a tunnel, else 0.
-pub fn showcase_road(g: &Generator) -> usize {
+/// The registered scene's road and start point: the first road with a
+/// tunnel, [`ROAD_LEAD_IN_M`] before it; else road 0 from its start.
+pub fn showcase_road(g: &Generator) -> (usize, usize) {
     g.roads()
-        .and_then(|n| n.roads.iter().position(|r| r.points.iter().any(|p| p.tunnel)))
-        .unwrap_or(0)
+        .and_then(|n| {
+            n.roads.iter().enumerate().find_map(|(i, r)| {
+                let (a, _) = r.tunnels().into_iter().next()?;
+                let back = (ROAD_LEAD_IN_M / n.params.step_m) as usize;
+                Some((i, a.saturating_sub(back)))
+            })
+        })
+        .unwrap_or((0, 0))
 }
 
 fn steer(world: &mut World) {
@@ -105,8 +120,8 @@ fn steer(world: &mut World) {
     let to = (from + 12).min(route.points.len() - 1);
     let flat = Vec2::new(at.x, at.z);
     let (mut best, mut best_d) = (from, f32::MAX);
-    for i in from..=to {
-        let d = (route.points[i].0 - flat).length();
+    for (i, q) in route.points.iter().enumerate().take(to + 1).skip(from) {
+        let d = (q.0 - flat).length();
         if d < best_d {
             (best, best_d) = (i, d);
         }
@@ -120,10 +135,20 @@ fn steer(world: &mut World) {
         let (d, _) = t.world.sample(origin.to_world(w));
         probe.min_wheel_clearance = probe.min_wheel_clearance.min(d);
     }
-    // The aim point: ROAD_LOOKAHEAD_M along the road from the nearest point.
+    // In a tunnel, or within 40 m of one, slower and with a shorter
+    // look-ahead, as a driver would in a 9 m bore.
+    let near_tunnel = route.points[best..(best + 6).min(route.points.len())]
+        .iter()
+        .any(|p| p.2);
+    let (look, cruise) = if near_tunnel {
+        (ROAD_TUNNEL_LOOKAHEAD_M, ROAD_TUNNEL_CRUISE)
+    } else {
+        (ROAD_LOOKAHEAD_M, ROAD_CRUISE)
+    };
+    // The aim point: `look` m along the road from the nearest point.
     let mut aim = best;
     let mut run = 0.0;
-    while aim + 1 < route.points.len() && run < ROAD_LOOKAHEAD_M {
+    while aim + 1 < route.points.len() && run < look {
         run += (route.points[aim + 1].0 - route.points[aim].0).length();
         aim += 1;
     }
@@ -133,7 +158,7 @@ fn steer(world: &mut World) {
         I64Vec3::ZERO,
         Vec3::new(target.x, h, target.y),
     ));
-    g.0 = super::first_host::drive(pos, fwd, vel, local_target, ROAD_CRUISE, end);
+    g.0 = super::first_host::drive(pos, fwd, vel, local_target, cruise, end);
 }
 
 /// The scene.
@@ -193,13 +218,14 @@ impl Scenario for RoadsDrive {
     }
     fn build(&mut self, app: &mut App, seed: u64) {
         let g = Generator::open_world(self.p.world_seed(seed));
-        let road = self.road.unwrap_or_else(|| showcase_road(&g));
+        let (road, from) = self.road.map_or_else(|| showcase_road(&g), |r| (r, 0));
         let points: Vec<(Vec2, f32, bool)> = g
             .roads()
             .and_then(|n| n.roads.get(road))
             .expect("the open world has this road")
             .points
             .iter()
+            .skip(from)
             .map(|p| (p.pos, p.h, p.tunnel))
             .collect();
         let (a, b) = (points[0], points[1]);

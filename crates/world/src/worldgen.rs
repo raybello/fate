@@ -456,6 +456,10 @@ const CAVE_SALT: [u32; 5] = [
 /// the existing streams stay as they were.
 const OPEN_SALT: [u32; 3] = [0x0f3e_0001, 0x0f3e_0002, 0x0f3e_0003];
 
+/// The most a road may turn across a tunnel mouth for it to get a portal,
+/// rad (FATE-128): about 20°.
+const PORTAL_TURN: f32 = 0.35;
+
 /// Terraces: `h` in steps of `step` m, each flat for `1 − riser` of its
 /// rise and climbing steeply over the rest. Continuous, so the ground
 /// meshes without cracks.
@@ -539,18 +543,46 @@ impl Generator {
             settlement: (g.settle, p.settlement.pad_radius_m),
         };
         let net = crate::roads::RoadNetwork::build(seed, &p.open_world.roads, &site);
-        // A portal at each end of every tunnel, facing out along the road,
-        // after the town's placements.
+        // A portal at each end of every tunnel, out in the open cut: centred
+        // half a step outside the mouth, so most of its 17.5 m stands in the
+        // cut and a little reaches into the tunnel, and turned to the road
+        // across the mouth. Where the road bends more than `PORTAL_TURN`
+        // there, a straight portal would stand across it, so that mouth is
+        // left bare rock. After the town's placements.
         for (ri, road) in net.roads.iter().enumerate() {
+            let pts = &road.points;
+            let n = pts.len() as isize;
             for (k, (a, b)) in road.tunnels().into_iter().enumerate() {
-                for (end, i, j) in [(0u64, a, a + 1), (1, b, b.saturating_sub(1))] {
-                    let (q, inward) = (road.points[i], road.points[j.min(road.points.len() - 1)]);
-                    let d = (inward.pos - q.pos).normalize_or(Vec2::Y);
-                    let yaw = libm::atan2f(d.x, d.y);
+                // Each end: its mouth and the step outwards along the road.
+                for (end, mouth, step) in [(0u64, a as isize, -1isize), (1, b as isize, 1)] {
+                    let at = |i: isize| (0..n).contains(&i).then(|| pts[i as usize]);
+                    let (Some(m), Some(out), Some(outer), Some(inner)) = (
+                        at(mouth),
+                        at(mouth + step),
+                        at(mouth + 3 * step),
+                        at(mouth - 2 * step),
+                    ) else {
+                        continue;
+                    };
+                    // Along the road, outwards to inwards, either side of the mouth.
+                    let d_out = (m.pos - outer.pos).normalize_or(Vec2::Y);
+                    let d_in = (inner.pos - m.pos).normalize_or(Vec2::Y);
+                    if d_out.dot(d_in) < libm::cosf(PORTAL_TURN) {
+                        continue;
+                    }
+                    let d = (d_out + d_in).normalize_or(d_in);
+                    let c = (out.pos + m.pos) * 0.5;
+                    // The model's lamp face (its +Z) looks out of the tunnel.
+                    let yaw = libm::atan2f(-d.x, -d.y);
                     g.placements.push(PrefabPlacement {
                         prefab_id: "tunnel_portal".into(),
-                        pos: WorldPos::new(I64Vec3::ZERO, Vec3::new(q.pos.x, q.h, q.pos.y)),
-                        rot: Quat::from_xyzw(0.0, libm::sinf(yaw * 0.5), 0.0, libm::cosf(yaw * 0.5)),
+                        pos: WorldPos::new(I64Vec3::ZERO, Vec3::new(c.x, (out.h + m.h) * 0.5, c.y)),
+                        rot: Quat::from_xyzw(
+                            0.0,
+                            libm::sinf(yaw * 0.5),
+                            0.0,
+                            libm::cosf(yaw * 0.5),
+                        ),
                         seed: seed ^ ((ri as u64) << 32 | (k as u64) << 1 | end),
                     });
                 }
@@ -713,9 +745,11 @@ impl Generator {
         // a 2 m tunnel does not show in coarser voxels.
         let below = if cavey { self.p.caves.floor_m } else { 0.0 };
         // A tunnel's floor can lie far below the hill over it (FATE-128).
-        if let Some(f) = self.roads.as_ref().and_then(|n| {
-            n.tunnel_floor_in(Vec2::new(x0, z0), Vec2::new(x0 + size, z0 + size))
-        }) {
+        if let Some(f) = self
+            .roads
+            .as_ref()
+            .and_then(|n| n.tunnel_floor_in(Vec2::new(x0, z0), Vec2::new(x0 + size, z0 + size)))
+        {
             lo = lo.min(f - 1.0);
         }
         (
