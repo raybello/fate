@@ -1055,7 +1055,7 @@ flowchart LR
 
 | Tunnel portal | In the world |
 | --- | --- |
-| ![The tunnel portal model: a weathered concrete arch section with sodium lamp housings and hazard stripes](../assets/props/tunnel_portal/tunnel_portal.preview.png) | ![The portal at the head of an open cut, the pickup on the asphalt](../assets/img/world/fate-128-roads-portal.jpg) |
+| ![The tunnel portal model: a weathered concrete arch section with sodium lamp housings and hazard stripes](../assets/img/world/fate-128-tunnel-portal.jpg) | ![The portal at the head of an open cut, the pickup on the asphalt](../assets/img/world/fate-128-roads-portal.jpg) |
 
 *`assets/props/tunnel_portal/`: Codex concept → TRELLIS.2 → Blender (12,000 triangles, 1024 px textures, three `COL_` hulls) → `fate-tools mesh-opt` (LOD levels of 8,486 and 4,342 triangles). The lamp housings have their own emissive material, `lamp_sodium`, for the night lighting.*
 
