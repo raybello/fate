@@ -509,7 +509,7 @@ every push to `main`.
 | Cargo overhead (FATE-32) | `[sim] cargo_overhead_pct` | 10% | yes | `cargo run --release -p fate-game --example cargo_bench`: p50 step time of `test.cargo.offroad` with its 10 crates over the same drive with an empty bed |
 | Projectiles (FATE-49) | `[sim] projectiles500_p99_ms` | 0.3 ms | yes | `cargo run --release -p fate-game --example projectile_bench`: the projectile step alone with 500 rounds in flight over 20 parked pickups, p99 over 600 ticks, median of five runs, scaled to the reference runner |
 | Garage screen (FATE-98) | `[ui] garage_open_ms`, `[ui] garage_frame_ms` | 200 ms, 16.7 ms | yes | `cargo run --release -p fate-client-web --example garage_open_bench`: the garage screen opening with 20 vehicles and 500 items in store mode (the view, its egui pass and the focus swap), and a frame with it open, median of three, not scaled |
-| Browser download | `[web] wasm_gz_mb` | 6.8 MB (spec ceiling 20 MB; 6.4 until FATE-136 part 3a) | yes | `gzip -9` of the served wasm-bindgen output (no name section) |
+| Browser download | `[web] wasm_gz_mb` | 6.9 MB (spec ceiling 20 MB; 6.4 until FATE-136 part 3a, 6.8 until FATE-57) | yes | `gzip -9` of the served wasm-bindgen output (no name section) |
 | Runner memory | `[mem] runner_rss_mb` | 1024 MB | yes | peak RSS (`VmHWM`) of `fate-sim-run` |
 | Docs build | `[docs] build_s` | 60 s | yes | wall time of `mkdocs build --strict` |
 
