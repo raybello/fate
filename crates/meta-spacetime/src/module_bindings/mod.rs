@@ -22,6 +22,8 @@ pub mod daily_yield_type;
 pub mod item_instance_type;
 pub mod item_tuning_type;
 pub mod link_secret_type;
+pub mod match_instance_type;
+pub mod match_player_type;
 pub mod match_queue_type;
 pub mod material_amount_type;
 pub mod material_stack_row_type;
@@ -32,6 +34,8 @@ pub mod my_items_table;
 pub mod my_materials_table;
 pub mod my_patterns_table;
 pub mod my_perks_table;
+pub mod my_ticket_table;
+pub mod my_ticket_type;
 pub mod my_tuning_table;
 pub mod oidc_issuer_type;
 pub mod part_damage_type;
@@ -60,6 +64,8 @@ pub use daily_yield_type::DailyYield;
 pub use item_instance_type::ItemInstance;
 pub use item_tuning_type::ItemTuning;
 pub use link_secret_type::LinkSecret;
+pub use match_instance_type::MatchInstance;
+pub use match_player_type::MatchPlayer;
 pub use match_queue_type::MatchQueue;
 pub use material_amount_type::MaterialAmount;
 pub use material_stack_row_type::MaterialStackRow;
@@ -70,6 +76,8 @@ pub use my_items_table::*;
 pub use my_materials_table::*;
 pub use my_patterns_table::*;
 pub use my_perks_table::*;
+pub use my_ticket_table::*;
+pub use my_ticket_type::MyTicket;
 pub use my_tuning_table::*;
 pub use oidc_issuer_type::OidcIssuer;
 pub use part_damage_type::PartDamage;
@@ -150,6 +158,7 @@ pub struct DbUpdate {
     my_materials: __sdk::TableUpdate<MaterialStackRow>,
     my_patterns: __sdk::TableUpdate<PatternUnlock>,
     my_perks: __sdk::TableUpdate<PerkRoll>,
+    my_ticket: __sdk::TableUpdate<MyTicket>,
     my_tuning: __sdk::TableUpdate<ItemTuning>,
 }
 
@@ -180,6 +189,9 @@ impl TryFrom<__ws::v2::TransactionUpdate> for DbUpdate {
                 "my_perks" => db_update
                     .my_perks
                     .append(my_perks_table::parse_table_update(table_update)?),
+                "my_ticket" => db_update
+                    .my_ticket
+                    .append(my_ticket_table::parse_table_update(table_update)?),
                 "my_tuning" => db_update
                     .my_tuning
                     .append(my_tuning_table::parse_table_update(table_update)?),
@@ -218,6 +230,7 @@ impl __sdk::DbUpdate for DbUpdate {
         diff.my_patterns =
             cache.apply_diff_to_table::<PatternUnlock>("my_patterns", &self.my_patterns);
         diff.my_perks = cache.apply_diff_to_table::<PerkRoll>("my_perks", &self.my_perks);
+        diff.my_ticket = cache.apply_diff_to_table::<MyTicket>("my_ticket", &self.my_ticket);
         diff.my_tuning = cache.apply_diff_to_table::<ItemTuning>("my_tuning", &self.my_tuning);
 
         diff
@@ -246,6 +259,9 @@ impl __sdk::DbUpdate for DbUpdate {
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "my_perks" => db_update
                     .my_perks
+                    .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
+                "my_ticket" => db_update
+                    .my_ticket
                     .append(__sdk::parse_row_list_as_inserts(table_rows.rows)?),
                 "my_tuning" => db_update
                     .my_tuning
@@ -284,6 +300,9 @@ impl __sdk::DbUpdate for DbUpdate {
                 "my_perks" => db_update
                     .my_perks
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
+                "my_ticket" => db_update
+                    .my_ticket
+                    .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
                 "my_tuning" => db_update
                     .my_tuning
                     .append(__sdk::parse_row_list_as_deletes(table_rows.rows)?),
@@ -309,6 +328,7 @@ pub struct AppliedDiff<'r> {
     my_materials: __sdk::TableAppliedDiff<'r, MaterialStackRow>,
     my_patterns: __sdk::TableAppliedDiff<'r, PatternUnlock>,
     my_perks: __sdk::TableAppliedDiff<'r, PerkRoll>,
+    my_ticket: __sdk::TableAppliedDiff<'r, MyTicket>,
     my_tuning: __sdk::TableAppliedDiff<'r, ItemTuning>,
     __unused: std::marker::PhantomData<&'r ()>,
 }
@@ -338,6 +358,7 @@ impl<'r> __sdk::AppliedDiff<'r> for AppliedDiff<'r> {
             event,
         );
         callbacks.invoke_table_row_callbacks::<PerkRoll>("my_perks", &self.my_perks, event);
+        callbacks.invoke_table_row_callbacks::<MyTicket>("my_ticket", &self.my_ticket, event);
         callbacks.invoke_table_row_callbacks::<ItemTuning>("my_tuning", &self.my_tuning, event);
     }
 }
@@ -1070,6 +1091,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
         my_materials_table::register_table(client_cache);
         my_patterns_table::register_table(client_cache);
         my_perks_table::register_table(client_cache);
+        my_ticket_table::register_table(client_cache);
         my_tuning_table::register_table(client_cache);
     }
     const ALL_TABLE_NAMES: &'static [&'static str] = &[
@@ -1080,6 +1102,7 @@ impl __sdk::SpacetimeModule for RemoteModule {
         "my_materials",
         "my_patterns",
         "my_perks",
+        "my_ticket",
         "my_tuning",
     ];
 }

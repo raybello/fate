@@ -124,6 +124,9 @@ pub struct GraphicsTable {
     /// after the first frame, the scene's effects are built ahead of their
     /// first use within this budget.
     pub vfx_prewarm_ms: f32,
+    /// Draw the coarser terrain chunks past LOD 0 in the game's scenes
+    /// (FATE-128).
+    pub far_terrain: bool,
 }
 
 /// `data/graphics.ron`, compiled in.

@@ -1,0 +1,176 @@
+//! Activity definitions (`data/activities/*.ron`, FATE-56): which scene a
+//! match plays in, how long each phase lasts and what scores.
+
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+/// Every activity file, compiled in: (path, text).
+pub const ACTIVITIES: &[(&str, &str)] = &[(
+    "data/activities/yard_skirmish.ron",
+    include_str!("../../../data/activities/yard_skirmish.ron"),
+)];
+
+/// What scores.
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScoreDef {
+    /// Points for wrecking an enemy vehicle.
+    pub wreck: f32,
+    /// A team wins at this many points; `None` plays to time.
+    pub to_win: Option<f32>,
+}
+
+/// When an aim is logged as too fast to be a hand.
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AimSnapDef {
+    /// Turn rate held over the whole window, °/s.
+    pub deg_per_s: f32,
+    /// The window, ticks.
+    pub window_ticks: u32,
+}
+
+/// One activity.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActivityDef {
+    /// Format version (1).
+    pub version: u32,
+    /// Stable id.
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// The scenario it plays in.
+    pub scenario: String,
+    /// Players needed to start once the join wait is over. Matchmaking
+    /// starts a server as soon as this many are queued.
+    pub min_players: usize,
+    /// Teams the players are drafted into; 0 for none.
+    pub teams: u8,
+    /// Longest wait for players to join, s.
+    pub join_wait_s: f32,
+    /// Countdown before vehicles may move, s.
+    pub countdown_s: f32,
+    /// Match length, s; `None` has no time limit.
+    pub duration_s: Option<f32>,
+    /// How long the server stays up after the end, s.
+    pub results_s: f32,
+    /// How long a disconnected player's slot is kept, s.
+    pub reconnect_s: f32,
+    /// What scores.
+    pub score: ScoreDef,
+    /// Aim-snap logging.
+    pub aim_snap: AimSnapDef,
+}
+
+impl ActivityDef {
+    /// Parses and validates a file.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let d: Self = ron::from_str(text).map_err(|e| e.to_string())?;
+        if d.version != 1 {
+            return Err(format!("unsupported version {}", d.version));
+        }
+        let times = [d.join_wait_s, d.countdown_s, d.results_s, d.reconnect_s];
+        if times.iter().any(|t| !t.is_finite() || *t < 0.0) {
+            return Err("times must be 0 or more".into());
+        }
+        if d.duration_s.is_some_and(|t| !t.is_finite() || t <= 0.0) {
+            return Err("duration_s must be above 0".into());
+        }
+        if d.score.to_win.is_some_and(|s| s <= 0.0) {
+            return Err("score.to_win must be above 0".into());
+        }
+        if d.min_players == 0 {
+            return Err("min_players must be 1 or more".into());
+        }
+        if d.aim_snap.deg_per_s <= 0.0 || d.aim_snap.window_ticks == 0 {
+            return Err("aim_snap needs a rate and a window".into());
+        }
+        Ok(d)
+    }
+
+    /// `scenario` with no match around it: it runs from the first tick,
+    /// with any number of players, and never ends by itself.
+    pub fn free_run(scenario: &str) -> Self {
+        Self {
+            version: 1,
+            id: scenario.into(),
+            name: scenario.into(),
+            scenario: scenario.into(),
+            min_players: 0,
+            teams: 0,
+            join_wait_s: 0.0,
+            countdown_s: 0.0,
+            duration_s: None,
+            results_s: 0.0,
+            reconnect_s: 30.0,
+            score: ScoreDef {
+                wreck: 1.0,
+                to_win: None,
+            },
+            aim_snap: AimSnapDef {
+                deg_per_s: 720.0,
+                window_ticks: 12,
+            },
+        }
+    }
+}
+
+/// Every compiled-in activity.
+pub fn library() -> &'static [ActivityDef] {
+    static L: OnceLock<Vec<ActivityDef>> = OnceLock::new();
+    L.get_or_init(|| {
+        ACTIVITIES
+            .iter()
+            .map(|(path, text)| ActivityDef::parse(text).unwrap_or_else(|e| panic!("{path}: {e}")))
+            .collect()
+    })
+}
+
+/// The activity `id`, or scenario `id` as a [`ActivityDef::free_run`].
+pub fn find(id: &str) -> Option<ActivityDef> {
+    library()
+        .iter()
+        .find(|d| d.id == id)
+        .cloned()
+        .or_else(|| crate::scenarios::make(id).map(|_| ActivityDef::free_run(id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_file_is_compiled_in_and_names_a_scene() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../data/activities");
+        let files = std::fs::read_dir(dir).expect("data/activities").count();
+        assert_eq!(files, ACTIVITIES.len());
+        for d in library() {
+            let scene = crate::scenarios::make(&d.scenario).expect("its scene");
+            assert!(d.min_players <= usize::from(scene.players()), "{}", d.id);
+        }
+    }
+
+    #[test]
+    fn a_scenario_id_is_a_free_run() {
+        let d = find("smoke.pickup1").expect("scenario");
+        assert_eq!((d.min_players, d.duration_s), (0, None));
+        assert!(find("no.such.activity").is_none());
+    }
+
+    #[test]
+    fn bad_numbers_are_refused() {
+        let good = ACTIVITIES[0].1;
+        assert!(ActivityDef::parse(good).is_ok());
+        for (from, to) in [
+            ("min_players: 2", "min_players: 0"),
+            ("reconnect_s: 30.0", "reconnect_s: -1.0"),
+            ("duration_s: Some(600.0)", "duration_s: Some(0.0)"),
+            ("window_ticks: 12", "window_ticks: 0"),
+        ] {
+            assert!(good.contains(from), "{from}");
+            assert!(ActivityDef::parse(&good.replace(from, to)).is_err(), "{to}");
+        }
+    }
+}

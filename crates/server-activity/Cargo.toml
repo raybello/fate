@@ -17,7 +17,17 @@ fate-world.workspace = true
 fate-game.workspace = true
 fate-net.workspace = true
 fate-replay.workspace = true
+fate-meta.workspace = true
 anyhow.workspace = true
+bevy_ecs.workspace = true
 clap.workspace = true
+ed25519-dalek.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+fate-sim.workspace = true
+glam.workspace = true

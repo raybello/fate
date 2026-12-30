@@ -13,7 +13,7 @@ The build plays **Mission 1 ("First Host")** and **Mission 2 ("Running Water")**
 ## Start
 
 === "Browser"
-    Open **<https://raybello.github.io/fate/play/>** in a recent Chrome, Edge or Firefox with WebGPU, or any browser with WebGL2. Every merge to `main` updates it.
+    Open **<https://fate.raymondbello11.workers.dev/play/>** in a recent Chrome, Edge or Firefox with WebGPU, or any browser with WebGL2. Every merge to `main` updates it. If it is down, the same build is at <https://raybello.github.io/fate/play/> (the first visit there reloads once while its service worker installs).
 
     The first visit reloads once, while a service worker installs; it turns on cross-origin isolation. Click the canvas to capture the mouse, and press Esc to let it go.
 

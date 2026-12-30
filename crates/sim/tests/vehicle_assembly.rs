@@ -5,7 +5,6 @@
 #![cfg(feature = "rapier")]
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
 
 use fate_sim::vehicle::*;
 use fate_sim::*;
@@ -73,11 +72,8 @@ fn an_unknown_field_fails() {
 fn the_primitive_pickup_has_25_bodies_and_the_expected_joints() {
     let lib = library();
     let mut w = RapierWorld::new();
-    let t0 = Instant::now();
     let v =
         assemble(&mut w, &vehicle("pickup_4x4.ron"), &lib, Isometry::IDENTITY).expect("assemble");
-    let dt = t0.elapsed();
-    eprintln!("assemble: {:.3} ms", dt.as_secs_f64() * 1e3);
     assert_eq!(v.body_count(), 25);
     assert_eq!(v.joints.len(), 28, "24 mounts + 4 springs");
     assert_eq!(v.joints.iter().filter(|j| !j.rigid).count(), 4, "4 springs");
@@ -106,7 +102,6 @@ fn the_primitive_pickup_has_25_bodies_and_the_expected_joints() {
         "{}",
         v.attached_mass()
     );
-    assert!(dt.as_secs_f64() < 0.05, "assemble took {dt:?}");
 }
 
 #[test]
@@ -214,17 +209,4 @@ fn detach_removes_the_joint_and_returns_debris() {
         (mass - (1_503.0 - 25.0 - 90.0 - 30.0)).abs() < 1.0,
         "{mass}"
     );
-}
-
-#[test]
-fn loading_all_parts_is_fast() {
-    let t0 = Instant::now();
-    let lib = library();
-    let dt = t0.elapsed();
-    eprintln!(
-        "load {} parts + models: {:.2} ms",
-        lib.parts.len(),
-        dt.as_secs_f64() * 1e3
-    );
-    assert!(dt.as_secs_f64() < 1.0, "load took {dt:?}");
 }

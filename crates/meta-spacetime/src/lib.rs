@@ -936,6 +936,63 @@ impl MetaStore for SpacetimeStore {
     async fn dequeue(&self, req: RequestId, s: &Session) -> R<()> {
         expect!(self.call(s, Call::Dequeue { req }).await)
     }
+
+    async fn ticket(&self, s: &Session) -> R<TicketStatus> {
+        expect!(self.call(s, Call::Ticket).await, TicketStatus)
+    }
+
+    async fn queue_depths(&self, auth: &ServerAuth) -> R<Vec<QueueDepth>> {
+        let auth = auth.clone();
+        expect!(self.service_call(Call::QueueDepths { auth }).await, Depths)
+    }
+
+    async fn claim_match(
+        &self,
+        req: RequestId,
+        auth: &ServerAuth,
+        activity: ActivityId,
+        most: u32,
+        teams: u8,
+    ) -> R<MatchClaim> {
+        let call = Call::ClaimMatch {
+            req,
+            auth: auth.clone(),
+            activity,
+            most,
+            teams,
+        };
+        expect!(self.service_call(call).await, Match)
+    }
+
+    async fn register_instance(
+        &self,
+        auth: &ServerAuth,
+        match_id: u64,
+        addr: String,
+        tokens: Vec<(AccountId, Vec<u8>)>,
+    ) -> R<()> {
+        let call = Call::RegisterInstance {
+            auth: auth.clone(),
+            match_id,
+            addr,
+            tokens,
+        };
+        expect!(self.service_call(call).await)
+    }
+
+    async fn open_matches(&self, auth: &ServerAuth) -> R<Vec<(u64, MatchState)>> {
+        let auth = auth.clone();
+        expect!(self.service_call(Call::OpenMatches { auth }).await, Matches)
+    }
+
+    async fn close_match(&self, auth: &ServerAuth, match_id: u64, requeue: bool) -> R<()> {
+        let call = Call::CloseMatch {
+            auth: auth.clone(),
+            match_id,
+            requeue,
+        };
+        expect!(self.service_call(call).await)
+    }
 }
 
 impl SpacetimeStore {

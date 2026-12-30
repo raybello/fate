@@ -1849,6 +1849,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fate-meshopt"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "gltf",
+]
+
+[[package]]
 name = "fate-meta"
 version = "0.1.0"
 dependencies = [
@@ -1951,14 +1959,22 @@ name = "fate-server-activity"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "bevy_ecs",
  "clap",
+ "ed25519-dalek",
  "fate-core",
  "fate-game",
+ "fate-meta",
  "fate-net",
  "fate-replay",
+ "fate-sim",
  "fate-world",
+ "glam 0.33.12",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]
@@ -2001,6 +2017,7 @@ dependencies = [
  "clap",
  "fate-core",
  "fate-game",
+ "fate-meshopt",
  "fate-meta",
  "fate-meta-memory",
  "fate-meta-spacetime",
@@ -2017,6 +2034,8 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "toml",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

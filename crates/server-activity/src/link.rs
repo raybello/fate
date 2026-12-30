@@ -5,16 +5,53 @@ use std::sync::Arc;
 use fate_core::InputFrame;
 use fate_game::replicate::{NetChanges, Replica};
 
+use crate::lifecycle::Phase;
+use crate::session::{Joined, Pass, Refusal};
+
+/// One connection. The transport numbers them and never reuses a number.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ConnId(pub u64);
+
 /// Inputs from one player: consecutive ticks from `first_tick`. A client
 /// repeats its recent frames in every packet, so a lost one costs nothing.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InputPacket {
-    /// Player slot. The connection sets it, never the client.
-    pub player: usize,
     /// The tick of `frames[0]`.
     pub first_tick: u32,
     /// One frame per tick.
     pub frames: Vec<InputFrame>,
+    /// The server tick the client was drawing when it sent the newest frame
+    /// (its interpolation delay included), for lag-compensated hits
+    /// (FATE-59). `None`: no rewind.
+    pub view_tick: Option<u32>,
+    /// The link's measured round-trip time, ms, for the lag guard.
+    pub rtt_ms: Option<f32>,
+}
+
+/// What happened on a connection.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkEvent {
+    /// A client asks to play. The transport has checked its join token with
+    /// [`crate::door::Door`].
+    Join {
+        /// The new connection.
+        conn: ConnId,
+        /// Who it is.
+        pass: Pass,
+    },
+    /// The connection closed or timed out.
+    Lost(ConnId),
+    /// Inputs arrived.
+    Input(ConnId, InputPacket),
+}
+
+/// The server's answer to one connection.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Reply {
+    /// It plays.
+    Accepted(Joined),
+    /// It does not; the transport closes the connection.
+    Refused(Refusal),
 }
 
 /// The replicated state after a tick, before any per-client selection or
@@ -23,17 +60,34 @@ pub struct InputPacket {
 pub struct Snapshot {
     /// Completed ticks.
     pub tick: u32,
+    /// Where the match is.
+    pub phase: Phase,
     /// Ids that appeared or went since the last snapshot.
     pub changes: NetChanges,
     /// Every replicated object, in id order.
     pub replicas: Vec<Replica>,
 }
 
-/// Connections to the players, polled by the simulation thread. Neither call
-/// may block.
+/// Bytes moved since the start.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Traffic {
+    /// Received.
+    pub bytes_in: u64,
+    /// Sent.
+    pub bytes_out: u64,
+}
+
+/// Connections to the players, polled by the simulation thread. No call may
+/// block.
 pub trait Link {
-    /// Moves the packets that have arrived into `out`.
-    fn receive(&mut self, out: &mut Vec<InputPacket>);
+    /// Moves what has happened into `out`, in order.
+    fn receive(&mut self, out: &mut Vec<LinkEvent>);
+    /// Answers a join, or closes a connection whose player joined again.
+    fn reply(&mut self, conn: ConnId, reply: Reply);
     /// Sends a snapshot to every player.
     fn send(&mut self, snapshot: &Arc<Snapshot>);
+    /// Bytes on the wire so far. A link with no wire has none.
+    fn traffic(&self) -> Traffic {
+        Traffic::default()
+    }
 }

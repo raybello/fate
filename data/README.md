@@ -20,6 +20,7 @@ Files:
 - `graphics.ron`: the Low, Medium and High graphics presets (FATE-30). Schema in `fate_core::visual`.
 - `lighting.ron`: time-of-day lighting presets, `noon` and `dusk` (FATE-30).
 - `materials_items.ron`: crafting materials held in the inventory, with grams per unit and the voxel each is mined from (FATE-34).
+- `activities/*.ron`: one activity per file: its scene, player minimum, phase lengths, reconnect grace, scoring and aim-snap logging (FATE-56). See `docs/architecture/server-activity.md`.
 - `loot/salvage_*.ron`: salvage loot tables for wrecks, ruins and the gas station (FATE-34).
 - `loot/<source>.ron` (the rest): server loot tables by source, rolled by `fate_meta::loot` (FATE-44). See `docs/design/loot.md`.
 - `perks/*.ron`: perk pools by archetype family: the stock perk and the random columns (FATE-44).
@@ -37,6 +38,7 @@ Files:
 - `core_chips.ron`: the alien's four chip slots, the six stats, the points per rarity, the cap and the stat effects (FATE-51). See `docs/design/core-chips.md`.
 - `lineages/`: one alien lineage per file, with its abilities' numbers; only Conduit is selectable in Phase 2 (FATE-51). See `docs/design/lineages.md`.
 - `economy.ron`: economy safety (FATE-48): the daily caps, the plausibility margin and yield table, the claim rate and the rate limit. See `docs/design/economy-safety.md`.
+- `matchmaking.ron`: the orchestrator's times: polling, the longest wait, token life and server start (FATE-60). See `docs/architecture/matchmaking.md`.
 - `meta.ron`: the meta-game store rules (FATE-42): the starter kit, the daily caps and solo yield table, crafting costs by rarity, tuning, dismantling, wrecks and the Exotic limits. See `docs/architecture/meta.md`.
 - `weapons/mg.ron`: weapon mount turn rates and pitch limits, the machine gun archetypes, the stats every machine gun shares (muzzle speed, magazine, heat, falloff, spread) and armour mitigation (FATE-49). See `docs/design/weapons.md`.
 - `perks/weapons.ron`: weapon perks by column, with their stat mods and conditional hooks (FATE-49).

@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! fate-server-activity --activity server.yard30 --ticks 3600             # paced at 60 Hz
+//! fate-server-activity --activity activity.yard_skirmish --metrics 127.0.0.1:9100
 //! fate-server-activity --unpaced --record yard.fatereplay                # as fast as it runs
 //! fate-sim-run --replay yard.fatereplay --check yard.hashes              # check the log
 //! ```
@@ -11,23 +12,42 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
+use fate_game::activity;
 use fate_game::replicate::{Detail, PartState};
+use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
-use fate_server_activity::{ActivityServer, clock, version_line};
+use fate_server_activity::{ActivityServer, clock, metrics, version_line};
 use serde::Serialize;
 
 #[derive(Parser)]
 #[command(version, about = "Fate activity server", long_about = None)]
 struct Cli {
-    /// Activity to host: a scenario id.
+    /// What to host: an activity from data/activities, or a scenario id to
+    /// run with no match around it.
     #[arg(long, default_value = "server.yard30")]
     activity: String,
     /// World seed.
     #[arg(long, default_value_t = 1)]
     seed: u64,
-    /// Ticks to run (60 are one second).
-    #[arg(long, default_value_t = 1200)]
-    ticks: u32,
+    /// Ticks to run (60 are one second). An activity runs to its end when
+    /// not given, and a scenario for 1200.
+    #[arg(long)]
+    ticks: Option<u32>,
+    /// Serve Prometheus metrics at http://ADDR/metrics. There is no login, so
+    /// keep it on a private address.
+    #[arg(long, value_name = "ADDR")]
+    metrics: Option<std::net::SocketAddr>,
+    /// The match this instance hosts, with --orchestrator-key. Its players
+    /// need a join token, so no bots fill it unless --bots says so.
+    #[arg(long, requires = "orchestrator_key")]
+    match_id: Option<u64>,
+    /// Public key of the orchestrator that signs the join tokens, 64
+    /// hexadecimal digits.
+    #[arg(long, value_name = "HEX", requires = "match_id", value_parser = parse_key)]
+    orchestrator_key: Option<[u8; 32]>,
+    /// Players on their way: the match starts once they are all here.
+    #[arg(long)]
+    players: Option<usize>,
     /// Bot players; every slot when not given.
     #[arg(long)]
     bots: Option<usize>,
@@ -47,6 +67,9 @@ struct Cli {
 struct Report {
     activity: String,
     seed: u64,
+    phase: String,
+    scores: Vec<f32>,
+    aim_snaps: u64,
     players: usize,
     bots: usize,
     ticks: u64,
@@ -65,9 +88,28 @@ struct Report {
     parts_lost: usize,
 }
 
+fn parse_key(hex: &str) -> Result<[u8; 32], String> {
+    let mut key = [0; 32];
+    if hex.len() != 64 || !hex.is_ascii() {
+        return Err("a key has 64 hexadecimal digits".into());
+    }
+    for (i, b) in key.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| e.to_string())?;
+    }
+    Ok(key)
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     eprintln!("{}", version_line());
+    // Logs go to stderr, which leaves stdout to the report.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
     if !(0.0..=100.0).contains(&cli.loss_pct) {
         bail!("--loss-pct runs from 0 to 100");
     }
@@ -81,18 +123,48 @@ fn main() -> Result<()> {
 }
 
 fn run(cli: &Cli) -> Result<()> {
+    let def = activity::find(&cli.activity)
+        .ok_or_else(|| anyhow!("no activity or scenario {:?}", cli.activity))?;
+    let ticks = cli.ticks.unwrap_or(match def.min_players {
+        0 => 1200,
+        _ => u32::MAX,
+    });
     let mut server = ActivityServer::new(&cli.activity, cli.seed).map_err(|e| anyhow!(e))?;
+    if let Some(n) = cli.players {
+        server.expect_players(n);
+    }
+    if let (Some(id), Some(key)) = (cli.match_id, &cli.orchestrator_key) {
+        // The transport takes the door once the server is on it (FATE-55);
+        // until then this only refuses a bad key before the match is
+        // announced.
+        Door::new(id, key, def.teams > 0).context("--orchestrator-key")?;
+        tracing::info!(match_id = id, "waiting for players with join tokens");
+    }
+    if let Some(addr) = cli.metrics {
+        let shared = metrics::Shared::default();
+        let at = metrics::serve(addr, shared.clone())
+            .with_context(|| format!("serving metrics on {addr}"))?;
+        eprintln!("metrics at http://{at}/metrics");
+        server.publish_to(shared);
+    }
     let players = server.players();
-    let bots = cli.bots.unwrap_or(players).min(players);
-    let mut link = BotLink::new(&cli.activity, bots, cli.loss_pct / 100.0, cli.seed)
+    let bots = match (cli.bots, cli.match_id) {
+        (Some(n), _) => n.min(players),
+        (None, Some(_)) => 0,
+        (None, None) => players,
+    };
+    let mut link = BotLink::new(&def.scenario, bots, cli.loss_pct / 100.0, cli.seed)
         .context("no such activity")?;
     let ticks_dropped = if cli.unpaced {
-        for _ in 0..cli.ticks {
+        for _ in 0..ticks {
+            if server.closed() {
+                break;
+            }
             server.tick(&mut link);
         }
         0
     } else {
-        clock::run_realtime(&mut server, &mut link, cli.ticks)
+        clock::run_realtime(&mut server, &mut link, ticks)
     };
     let parts: Vec<PartState> = link
         .last
@@ -109,6 +181,9 @@ fn run(cli: &Cli) -> Result<()> {
     let report = Report {
         activity: cli.activity.clone(),
         seed: cli.seed,
+        phase: format!("{:?}", server.phase()),
+        scores: server.scores(),
+        aim_snaps: server.aim_snaps(),
         players,
         bots,
         ticks: t.count(),

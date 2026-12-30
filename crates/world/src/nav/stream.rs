@@ -32,7 +32,21 @@ pub struct StreamConfig {
 struct Job {
     coord: TileCoord,
     due: u32,
-    tile: JobHandle<NavTile>,
+    /// The samples, until someone starts on them.
+    input: Arc<Mutex<Option<TileInput>>>,
+    tile: JobHandle<Option<NavTile>>,
+}
+
+impl Job {
+    /// The tile. If no worker has started on it (the pool is busy streaming
+    /// terrain, say), builds it here rather than wait for the queue.
+    fn finish(self, cfg: &NavConfig) -> Option<NavTile> {
+        let left = self.input.lock().ok().and_then(|mut i| i.take());
+        match left {
+            Some(i) => Some(build_tile(&i, cfg)),
+            None => self.tile.join(),
+        }
+    }
 }
 
 /// The navmesh and the tiles on their way into it.
@@ -51,6 +65,9 @@ pub struct NavTiles {
     /// The samples each tile was last built from, hashed; 0 for a column
     /// with no loaded ground.
     built: BTreeMap<TileCoord, u64>,
+    /// The generated layers of the chunk columns the wanted tiles read. Only
+    /// where to start looking for loaded chunks, so an old answer is safe.
+    layers: BTreeMap<TileCoord, (i64, i64)>,
     /// In due order. In a mutex only so this is `Sync` (part of an ECS
     /// resource); reached through `get_mut`, never locked.
     jobs: Mutex<VecDeque<Job>>,
@@ -76,6 +93,7 @@ impl NavTiles {
             wanted: BTreeMap::new(),
             todo: BTreeSet::new(),
             built: BTreeMap::new(),
+            layers: BTreeMap::new(),
             jobs: Mutex::new(VecDeque::new()),
         }
     }
@@ -127,10 +145,12 @@ impl NavTiles {
         self.now = self.now.wrapping_add(1);
         let mut out = self.want(focus);
         while let Some(j) = self.due() {
-            let t = j.tile.join();
-            if self.wanted.contains_key(&j.coord) {
+            let c = j.coord;
+            if self.wanted.contains_key(&c)
+                && let Some(t) = j.finish(&self.cfg)
+            {
                 self.mesh.insert(Arc::new(t));
-                out.push(j.coord);
+                out.push(c);
             }
         }
         let mut started = 0;
@@ -148,10 +168,16 @@ impl NavTiles {
             let had = self.built.get(&c).is_some_and(|h| *h != 0);
             if let Some(input) = self.gather(world, c) {
                 let cfg = self.cfg;
+                let input = Arc::new(Mutex::new(Some(input)));
+                let mine = input.clone();
                 let job = Job {
                     coord: c,
                     due: self.now.wrapping_add(cfg.stream.latency_ticks),
-                    tile: JobPool::global().spawn(move || build_tile(&input, &cfg)),
+                    input,
+                    tile: JobPool::global().spawn(move || {
+                        let i = mine.lock().ok().and_then(|mut i| i.take())?;
+                        Some(build_tile(&i, &cfg))
+                    }),
                 };
                 if let Ok(j) = self.jobs.get_mut() {
                     j.push_back(job);
@@ -182,7 +208,12 @@ impl NavTiles {
 
     /// Copies tile `c`'s samples, unless they are what it was built from.
     fn gather(&mut self, world: &WorldData, c: TileCoord) -> Option<TileInput> {
-        let input = TileInput::gather(world, c, &self.cfg);
+        let known = &mut self.layers;
+        let input = TileInput::gather_with(world, c, &self.cfg, |x, z| {
+            *known
+                .entry(TileCoord::new(x, z))
+                .or_insert_with(|| world.source().deep_layers(x, z, 0))
+        });
         let h = input.as_ref().map_or(0, TileInput::hash);
         let old = self.built.insert(c, h);
         input.filter(|_| old != Some(h))
@@ -237,6 +268,11 @@ impl NavTiles {
                 out.push(c);
             }
         }
+        let wanted = &self.wanted;
+        self.layers.retain(|c, _| {
+            (-1..=1)
+                .any(|z| (-1..=1).any(|x| wanted.contains_key(&TileCoord::new(c.x + x, c.z + z))))
+        });
         let new = self.wanted.keys().filter(|c| !self.built.contains_key(c));
         self.todo.extend(new);
         out
