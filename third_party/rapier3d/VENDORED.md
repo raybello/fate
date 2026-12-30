@@ -10,6 +10,12 @@ patch on its own:
 2. **Serial joints solved four at a time, bit for bit the same** (FATE-66).
    `src/dynamics/solver/joint_constraint/joint_batch.rs`,
    `docs/perf/phase-3-load.md` and the second ADR 0005 amendment.
+3. **Ancestor-sparse multibody dynamics, in-place LU, and four-wide generic joints** (FATE-66).
+   `src/dynamics/joint/multibody_joint/multibody.rs`,
+   `src/dynamics/joint/multibody_joint/multibody_workspace.rs`,
+   `src/dynamics/solver/joint_constraint/generic_joint_batch.rs`,
+   `src/dynamics/solver/joint_constraint/joint_batch.rs`, and
+   `docs/perf/phase-3-load.md`. Every golden replay stays byte-identical.
 
 - Licence: Apache-2.0 (the package's `license` field). The published crate
   ships no licence file, so `LICENSE` here is the standard Apache License 2.0

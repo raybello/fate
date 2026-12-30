@@ -17,20 +17,25 @@ use crate::culling::Frustum;
 use crate::particles::FeedMode;
 use crate::{Frame, InstanceRaw, MeshId, TerrainInstanceRaw, TreadInstanceRaw, lod};
 
-/// A run of instances sharing mesh and texture.
+/// One draw before culling: mesh, texture slot, double-sided, LOD and
+/// instance.
+type Draw<T> = (MeshId, u32, bool, u8, T);
+
+/// A run of instances sharing mesh, LOD and texture.
 #[derive(Copy, Clone, Debug)]
 struct Batch {
     mesh: MeshId,
     tex: u32,
     double: bool,
+    lod: u8,
     first: u32,
     count: u32,
 }
 
 /// Instances visible through `frustum`, appended to `out` and grouped.
-/// `draws` must be sorted by (double-sided, texture, mesh).
+/// `draws` must be sorted by (double-sided, texture, mesh, LOD).
 fn batch<T: Copy>(
-    draws: &[(MeshId, u32, bool, T)],
+    draws: &[Draw<T>],
     model: impl Fn(&T) -> Mat4,
     meshes: &[Option<super::GpuMesh>],
     frustum: &Frustum,
@@ -38,7 +43,7 @@ fn batch<T: Copy>(
 ) -> (Vec<Batch>, u32) {
     let mut batches: Vec<Batch> = Vec::new();
     let mut culled = 0;
-    for (mesh, tex, double, raw) in draws {
+    for (mesh, tex, double, lod, raw) in draws {
         let Some(Some(gm)) = meshes.get(mesh.0 as usize) else {
             continue;
         };
@@ -50,13 +55,19 @@ fn batch<T: Copy>(
         let first = out.len() as u32;
         out.push(*raw);
         match batches.last_mut() {
-            Some(b) if b.mesh == *mesh && b.tex == *tex && b.first + b.count == first => {
+            Some(b)
+                if b.mesh == *mesh
+                    && b.lod == *lod
+                    && b.tex == *tex
+                    && b.first + b.count == first =>
+            {
                 b.count += 1;
             }
             _ => batches.push(Batch {
                 mesh: *mesh,
                 tex: *tex,
                 double: *double,
+                lod: *lod,
                 first,
                 count: 1,
             }),
@@ -230,7 +241,7 @@ impl Renderer {
             }
         }
         // Expand part groups into draws (per part when near, merged when far).
-        let mut draws: Vec<(MeshId, u32, bool, InstanceRaw)> = Vec::with_capacity(f.draws.len());
+        let mut draws: Vec<Draw<InstanceRaw>> = Vec::with_capacity(f.draws.len());
         let mut merged_groups = 0;
         for (gid, root, parts, tags, fade) in &f.groups {
             let Some(g) = self.groups.get(gid.0 as usize) else {
@@ -249,6 +260,7 @@ impl Renderer {
                         *mesh,
                         *tex,
                         true,
+                        0,
                         InstanceRaw {
                             model: root.to_cols_array_2d(),
                             albedo: [1.0; 4],
@@ -268,33 +280,60 @@ impl Renderer {
                         Some(d) if tag > 0.0 => d,
                         _ => *mesh,
                     };
-                    draws.push((mesh, tex, false, raw));
+                    draws.push((mesh, tex, false, 0, raw));
                 }
             }
         }
-        draws.extend(f.draws.iter().map(|(m, t, r)| (*m, *t, false, *r)));
+        draws.extend(f.draws.iter().map(|(m, t, r)| (*m, *t, false, 0, *r)));
+        // Each model mesh at the LOD its distance asks for (FATE-127). The
+        // shadow passes draw the same one, so a mesh never shadows itself
+        // with a different shape.
+        let lod_view = self.model_lods.then(|| {
+            let lods = fate_core::lods::ModelLods::builtin();
+            lod::LodView::new(cam.fov_y, h, eff.lod_scale, lods)
+        });
+        self.lod_memory.begin();
+        let memory = &mut self.lod_memory;
+        let mut level = |mesh: MeshId, gm: &super::GpuMesh, model: Mat4| -> u8 {
+            let Some(view) = lod_view.filter(|_| !gm.lods.is_empty()) else {
+                return 0;
+            };
+            let d = (model.transform_point3(gm.centre).distance(cam.eye) - gm.radius).max(0.0);
+            memory.next(mesh, |last| lod::select(last, &gm.lods, d, &view))
+        };
         for d in &mut draws {
             if let Some(Some(gm)) = self.meshes.get(d.0.0 as usize) {
                 d.2 = gm.kind == MeshKind::Lit { double_sided: true };
+                d.3 = level(d.0, gm, inst_model(&d.4));
             }
         }
-        draws.sort_by_key(|d| (d.2, d.1, d.0));
+        draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
         // Treads (FATE-135): their own instances for the main pass, the
         // loop from each mesh's bounds; in the shadow passes they are
         // ordinary lit meshes.
-        let mut treads: Vec<(MeshId, u32, bool, TreadInstanceRaw)> = Vec::new();
+        let mut treads: Vec<Draw<TreadInstanceRaw>> = Vec::new();
         let mut shadow_draws = draws.clone();
         for (mesh, tex, raw, t) in &f.treads {
             let Some(Some(gm)) = self.meshes.get(mesh.0 as usize) else {
                 continue;
             };
-            treads.push((*mesh, *tex, false, tread_instance(*raw, t, gm.min, gm.max)));
-            shadow_draws.push((*mesh, *tex, false, *raw));
+            let l = level(*mesh, gm, inst_model(raw));
+            treads.push((
+                *mesh,
+                *tex,
+                false,
+                l,
+                tread_instance(*raw, t, gm.min, gm.max),
+            ));
+            shadow_draws.push((*mesh, *tex, false, l, *raw));
         }
-        treads.sort_by_key(|d| (d.1, d.0));
-        shadow_draws.sort_by_key(|d| (d.2, d.1, d.0));
-        let mut terrain: Vec<(MeshId, u32, bool, TerrainInstanceRaw)> =
-            f.terrain.iter().map(|(m, r)| (*m, 0, false, *r)).collect();
+        treads.sort_by_key(|d| (d.1, d.0, d.3));
+        shadow_draws.sort_by_key(|d| (d.2, d.1, d.0, d.3));
+        let mut terrain: Vec<Draw<TerrainInstanceRaw>> = f
+            .terrain
+            .iter()
+            .map(|(m, r)| (*m, 0, false, 0, *r))
+            .collect();
         terrain.sort_by_key(|d| d.0);
 
         // Main pass and per-cascade instance lists, in one buffer each.
@@ -318,8 +357,8 @@ impl Renderer {
             &mut tinst,
         );
         // Water (FATE-137): the main view only; it casts no shadow.
-        let mut water: Vec<(MeshId, u32, bool, TerrainInstanceRaw)> =
-            f.water.iter().map(|(m, r)| (*m, 0, false, *r)).collect();
+        let mut water: Vec<Draw<TerrainInstanceRaw>> =
+            f.water.iter().map(|(m, r)| (*m, 0, false, 0, *r)).collect();
         water.sort_by_key(|d| d.0);
         let mut winst: Vec<TerrainInstanceRaw> = Vec::new();
         let (main_w, _) = batch(
@@ -447,6 +486,7 @@ impl Renderer {
         let mut water_draws = 0u32;
         let mut shadow_calls = 0u32;
         let mut triangles = 0u64;
+        let mut shadow_triangles = 0u64;
 
         // Shadow cascades.
         for (ci, (b, t)) in shadow_b.iter().enumerate() {
@@ -474,8 +514,10 @@ impl Renderer {
                     if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
                         pass.set_vertex_buffer(0, gm.vertices.slice(..));
                         pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                        pass.draw_indexed(gm.range(bt.lod), 0, bt.first..bt.first + bt.count);
                         shadow_calls += 1;
+                        shadow_triangles +=
+                            (gm.range(bt.lod).len() as u64 / 3) * u64::from(bt.count);
                     }
                 }
             }
@@ -486,8 +528,10 @@ impl Renderer {
                     if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
                         pass.set_vertex_buffer(0, gm.vertices.slice(..));
                         pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                        pass.draw_indexed(gm.range(bt.lod), 0, bt.first..bt.first + bt.count);
                         shadow_calls += 1;
+                        shadow_triangles +=
+                            (gm.range(bt.lod).len() as u64 / 3) * u64::from(bt.count);
                     }
                 }
             }
@@ -536,9 +580,9 @@ impl Renderer {
                     if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
                         pass.set_vertex_buffer(0, gm.vertices.slice(..));
                         pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
-                        pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                        pass.draw_indexed(gm.range(bt.lod), 0, bt.first..bt.first + bt.count);
                         draw_calls += 1;
-                        triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                        triangles += (gm.range(bt.lod).len() as u64 / 3) * u64::from(bt.count);
                     }
                 }
             }
@@ -567,9 +611,9 @@ impl Renderer {
                 current = Some((bt.double, bt.tex));
                 pass.set_vertex_buffer(0, gm.vertices.slice(..));
                 pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                pass.draw_indexed(gm.range(bt.lod), 0, bt.first..bt.first + bt.count);
                 draw_calls += 1;
-                triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                triangles += (gm.range(bt.lod).len() as u64 / 3) * u64::from(bt.count);
             }
             // Treads (FATE-135), with their own pipeline and instances.
             if !main_tr.is_empty() {
@@ -587,9 +631,9 @@ impl Renderer {
                     pass.set_bind_group(1, tb, &[]);
                     pass.set_vertex_buffer(0, gm.vertices.slice(..));
                     pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                    pass.draw_indexed(gm.range(bt.lod), 0, bt.first..bt.first + bt.count);
                     draw_calls += 1;
-                    triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                    triangles += (gm.range(bt.lod).len() as u64 / 3) * u64::from(bt.count);
                 }
             }
             pass.set_pipeline(&self.pipes.sky);
@@ -607,11 +651,12 @@ impl Renderer {
                         if let Some(Some(gm)) = self.meshes.get(bt.mesh.0 as usize) {
                             pass.set_vertex_buffer(0, gm.vertices.slice(..));
                             pass.set_index_buffer(gm.indices.slice(..), wgpu::IndexFormat::Uint32);
-                            pass.draw_indexed(0..gm.index_count, 0, bt.first..bt.first + bt.count);
+                            pass.draw_indexed(gm.range(bt.lod), 0, bt.first..bt.first + bt.count);
                             draw_calls += 1;
                             if tint {
                                 water_draws += 1;
-                                triangles += u64::from(gm.index_count / 3) * u64::from(bt.count);
+                                triangles +=
+                                    (gm.range(bt.lod).len() as u64 / 3) * u64::from(bt.count);
                             }
                         }
                     }
@@ -840,6 +885,7 @@ impl Renderer {
             draw_calls: draw_calls + shadow_calls,
             shadow_draw_calls: shadow_calls,
             triangles,
+            shadow_triangles,
             instances: (main_b.iter().map(|b| b.count).sum::<u32>()
                 + main_tr.iter().map(|b| b.count).sum::<u32>()
                 + main_t.iter().map(|b| b.count).sum::<u32>()),
