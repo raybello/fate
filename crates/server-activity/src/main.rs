@@ -505,12 +505,13 @@ fn listen(
     if let Some(b) = &bots {
         eprintln!("{} bots in the first slots", b.bots());
     }
-    let mut link = WithBots {
+    let mut both = WithBots {
         net: link,
         bots,
         scratch: Vec::new(),
     };
-    let dropped = clock::run_realtime(server, &mut link, ticks);
+    let dropped = clock::run_realtime(server, &mut both, ticks);
+    let link = both.net;
     eprintln!(
         "match over: {:?}, {} ticks dropped",
         server.phase(),
