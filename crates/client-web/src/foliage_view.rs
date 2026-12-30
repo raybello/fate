@@ -152,6 +152,7 @@ const GRASS_CELLS_PER_FRAME: usize = 1;
 /// The open world's grass (FATE-128), the client's alone: tufts of crossed
 /// blades near the camera, on grass ground and off the roads, thinned and
 /// faded by the preset, swaying in the wind, gone where a dig reached.
+#[derive(Default)]
 pub struct GrassView {
     mesh: Option<fate_render::MeshId>,
     materials: [Option<fate_render::MaterialId>; 3],
@@ -160,19 +161,6 @@ pub struct GrassView {
     batch: [Vec<Mat4>; 3],
     /// Tufts drawn last frame.
     pub drawn: usize,
-}
-
-impl Default for GrassView {
-    fn default() -> Self {
-        Self {
-            mesh: None,
-            materials: [None; 3],
-            cells: BTreeMap::new(),
-            edits_seen: 0,
-            batch: [Vec::new(), Vec::new(), Vec::new()],
-            drawn: 0,
-        }
-    }
 }
 
 /// A tuft: nine thin blades, 1 m tall, leaning out from a small clump, each
@@ -262,13 +250,13 @@ impl GrassView {
         for cz in cell(at.z - far)..=cell(at.z + far) {
             for cx in cell(at.x - far)..=cell(at.x + far) {
                 let key = (cx, cz);
-                if !self.cells.contains_key(&key) {
+                if let std::collections::btree_map::Entry::Vacant(slot) = self.cells.entry(key) {
                     if built >= GRASS_CELLS_PER_FRAME {
                         continue;
                     }
                     built += 1;
                     let tufts = fate_world::foliage::grass_cell(&foliage.generator, gp, key, edits);
-                    self.cells.insert(key, Arc::new(tufts));
+                    slot.insert(Arc::new(tufts));
                 }
                 for (i, t) in self.cells[&key].iter().enumerate() {
                     let d = ((t.pos.x - at.x).powi(2) + (t.pos.z - at.z).powi(2)).sqrt();
