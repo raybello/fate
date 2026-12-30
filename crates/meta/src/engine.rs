@@ -1539,7 +1539,8 @@ impl Engine {
         p: &PlayerResult,
         persist_wrecks: bool,
     ) {
-        // A loaner has nothing to lose.
+        // A loaner costs nothing, in every activity: it is not the player's own
+        // vehicle, and refusing the report would lose everyone's results.
         let Some(mut v) = db.vehicle(vehicle).filter(|v| !v.loaner) else {
             return;
         };
