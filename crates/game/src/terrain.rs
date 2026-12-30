@@ -131,6 +131,11 @@ pub struct Terrain {
     /// reads the ground through colliders, as the Hollow nav grid does,
     /// drops what it built over them.
     pub swapped: Vec<ChunkCoord>,
+    /// This tick's chunk events, for what reads the voxels themselves (the
+    /// Hollow's navmesh, FATE-126).
+    pub changed: Vec<ChunkEvent>,
+    /// The events of a [`prime`] since the last tick.
+    primed: Vec<ChunkEvent>,
 }
 
 impl Terrain {
@@ -152,6 +157,8 @@ impl Terrain {
             events: Vec::new(),
             mined: Vec::new(),
             swapped: Vec::new(),
+            changed: Vec::new(),
+            primed: Vec::new(),
         }
     }
 
@@ -305,6 +312,7 @@ pub fn prime(app: &mut App) {
         } = &mut *t;
         colliders.prime(w, origin.0, &focus, &mut p.world);
         let events = w.drain_events();
+        t.primed.extend_from_slice(&events);
         // A renderer watching (a mission resumed far away, FATE-37) meshes
         // what priming loaded.
         if t.keep_events {
@@ -604,6 +612,9 @@ fn terrain_pre(
     t.swapped.clear();
     t.swapped.extend_from_slice(&swapped);
     let ev = t.world.drain_events();
+    t.changed.clear();
+    t.changed.append(&mut t.primed);
+    t.changed.extend_from_slice(&ev);
     if t.keep_events {
         t.events.extend(ev);
     }
