@@ -282,6 +282,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         if let Some(s) = demo.showcase.as_mut() {
             s.flash_on = opts.flash;
         }
+        if let (Some(far), Some(t)) = (opts.far, demo.game_terrain.as_mut()) {
+            t.far = far;
+        }
         demo.attach_audio(s.audio.mixer.clone());
         // Scenes with an inventory (test.scavenge, Mission 1) load and save it
         // in IndexedDB (FATE-34), each in its own slot. Opening the database can

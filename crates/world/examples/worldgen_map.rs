@@ -95,6 +95,20 @@ fn main() {
         let p = pl.pos.chunk.as_vec3() * 16.0 + pl.pos.local;
         dot(p.x, p.z, 2, [255, 255, 255]);
     }
+    // The open world's roads (FATE-128): asphalt shows from the columns;
+    // tunnels are drawn over in magenta, and the points of interest in
+    // yellow.
+    if let Some(net) = g.roads() {
+        for road in &net.roads {
+            for q in road.points.iter().filter(|q| q.tunnel) {
+                dot(q.pos.x, q.pos.y, 1, [230, 40, 200]);
+            }
+        }
+        for poi in net.pois.iter().skip(2) {
+            dot(poi.x, poi.y, 6, [40, 40, 40]);
+            dot(poi.x, poi.y, 4, [250, 210, 40]);
+        }
+    }
     let s = g.settlement();
     let sp = s.chunk.as_vec3() * 16.0 + s.local;
     for r in [9, 8] {

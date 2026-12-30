@@ -10,6 +10,7 @@ pub mod ability_systems;
 pub mod activity;
 pub mod ai;
 pub mod aim;
+pub mod brawl;
 pub mod cargo;
 pub mod channel;
 pub mod content;
@@ -54,6 +55,7 @@ pub mod tow;
 pub mod vehicle;
 pub mod waves;
 pub mod weapons;
+pub mod world_areas;
 pub mod world_meta;
 
 /// The crate's package name, used by tools and logs.

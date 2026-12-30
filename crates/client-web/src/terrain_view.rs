@@ -80,11 +80,12 @@ pub struct ChunkMeshes {
 #[cfg(not(target_arch = "wasm32"))]
 pub const NATIVE_UPLOAD_BUDGET_MS: f64 = 3.0;
 
-/// Debug tints: LOD 0, 1, 2, and a chunk with a live collider.
-const LOD_TINTS: [[f32; 4]; 3] = [
+/// Debug tints: LOD 0, 1, 2, 3 (FATE-128), and a chunk with a live collider.
+const LOD_TINTS: [[f32; 4]; 4] = [
     [0.35, 0.55, 1.0, 0.55],
     [0.45, 1.0, 0.45, 0.55],
     [1.0, 0.7, 0.3, 0.55],
+    [0.95, 0.4, 0.75, 0.55],
 ];
 const COLLIDER_TINT: [f32; 4] = [0.15, 0.75, 1.0, 0.3];
 
@@ -254,7 +255,7 @@ impl ChunkMeshes {
             let tint = if collider(*c) {
                 COLLIDER_TINT
             } else if self.tint_lod {
-                LOD_TINTS[usize::from(c.lod.min(2))]
+                LOD_TINTS[usize::from(c.lod.min(3))]
             } else {
                 [0.0; 4]
             };
@@ -467,7 +468,7 @@ impl TerrainView {
     /// Draws the wanted chunks that have meshes.
     pub fn draw(&self, f: &mut Frame) {
         self.meshes
-            .draw(f, self.residency.wanted().iter(), self.focus.chunk, |_| {
+            .draw(f, self.residency.drawn().iter(), self.focus.chunk, |_| {
                 false
             });
         for (mesh, mat, m) in &self.prefabs {
@@ -480,7 +481,7 @@ impl TerrainView {
         let last = self.latencies.last().copied().unwrap_or(0.0);
         format!(
             "CHUNKS {} MESHED {} QUEUE {}  EDIT->SCREEN {:.1} MS",
-            self.residency.wanted().len(),
+            self.residency.drawn().len(),
             self.meshes.shown.len(),
             self.meshes.queue.pending() + self.meshes.queue.in_flight(),
             last
@@ -665,7 +666,7 @@ impl GameTerrainView {
         let live: std::collections::BTreeSet<ChunkCoord> =
             t.colliders.live().map(|(c, _)| c).collect();
         let chunks: Vec<ChunkCoord> = if self.far {
-            standing_in(t.residency.wanted(), |c| self.meshes.shown.contains_key(&c))
+            standing_in(t.residency.drawn(), |c| self.meshes.shown.contains_key(&c))
         } else {
             t.world
                 .chunks()

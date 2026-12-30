@@ -175,5 +175,6 @@ other two. Low recorded 720 in all three sandbox runs.
 
 A release build with the Low sandbox default and no `gi` override also
 recorded 720 frames in 12 seconds, with 16.7 ms median and P95 frame intervals.
-The optimized integration bundle measured 7,338,837 bytes with gzip -9
-against the 7,340,032-byte cap.
+Measured as CI does (the `wasm-bindgen` output, no `wasm-opt`), the web
+module is 6.852 MB gzip on main before the lighting, 6.863 MB with the day
+and night cycle and 6.873 MB with the probes, against the 7.0 MB budget.
