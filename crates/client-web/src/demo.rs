@@ -1183,9 +1183,12 @@ impl SceneLoad {
     /// Scene `id`; [`Demo::with_mode`] says what the others mean.
     #[cfg(target_arch = "wasm32")]
     pub fn new(id: &str, seed: u64, play: bool) -> Result<Self, String> {
+        // A registered scenario with one of these prefixes (`world.sandbox`,
+        // FATE-128) loads as a scenario.
         let other = ["terrain.", "world.", "vfx."]
             .iter()
-            .any(|p| id.starts_with(p));
+            .any(|p| id.starts_with(p))
+            && fate_game::scenarios::make(id).is_none();
         if other || id == "render.showcase" {
             return Ok(Self::at(id, seed, play, LoadStage::Other));
         }
@@ -1615,7 +1618,11 @@ impl Demo {
     /// Like [`Demo::new`]; with `play`, the player's input drives the
     /// scenario instead of its script, and is recorded (FATE-38).
     pub fn with_mode(r: &mut Renderer, id: &str, seed: u64, play: bool) -> Result<Self, String> {
-        if id.starts_with("terrain.") || id.starts_with("world.") {
+        // The client's own terrain views; a registered scenario of the same
+        // prefix (`world.sandbox`, FATE-128) plays as a scenario.
+        if (id.starts_with("terrain.") || id.starts_with("world."))
+            && fate_game::scenarios::make(id).is_none()
+        {
             return Self::terrain(r, id, seed);
         }
         if id == "render.showcase" {
