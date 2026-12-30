@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex};
 
 use bevy_ecs::prelude::*;
 use fate_core::{App, CurrentInputs, FixedUpdate, InputFrame, Quat, Tick, Vec3};
-use fate_sim::{BodyDesc, BodyKind, Isometry, PhysicsWorld};
+use fate_sim::vehicle::VehicleDef;
+use fate_sim::{BodyDesc, BodyHandle, BodyKind, Isometry, PhysicsWorld};
 use fate_world::WorldData;
 
 use super::Scenario;
@@ -441,50 +442,141 @@ pub struct QuarrySlots(pub usize);
 /// pickups at the spawn rows, the Hollow and the rules. Bots drive the
 /// first `bots` slots when there are any.
 pub fn build_quarry(app: &mut App, seed: u64, slots: usize, bots: usize) -> QuarryPilots {
-    let def = quarry_def();
-    // The veins are the 12-player map's (the most the MVP plays); a bigger
-    // bench only adds spawn rows.
-    let mut layout = QuarryLayout::new(&def, seed, slots.min(QUARRY_SLOTS));
-    layout.spawns = quarry::spawn_rows(&def.map, slots);
-    physics::install(app);
-    let source = QuarrySource {
-        map: def.map,
-        veins: layout.veins.clone(),
-    };
-    let mut tr = Terrain::new(WorldData::new(seed, Box::new(source)));
-    // The whole map stays loaded around its centre: everything physics or
-    // the Hollow can reach loads at once.
-    let back = layout.spawns.iter().map(|p| p.length()).fold(0.0, f32::max);
-    let reach = (def.map.nest_r + def.waves.spawn_radius_m).max(back) + 40.0;
-    tr.residency.config.rings = [reach, reach, reach];
-    tr.residency.config.sync_m = reach;
-    terrain::install(app, tr);
-    vehicle::install(app);
-    damage::install(app);
-    weapons::install(app);
-    lod::install(app);
-    crate::ai::install(app);
-    // Bodies that only anchor the terrain: the map centre (residency) and
-    // each nest (colliders under the drones before a player gets there).
-    let anchor = |app: &mut App, pos: Vec3| {
-        app.world
-            .resource_mut::<Physics>()
-            .world
-            .add_body(&BodyDesc {
-                kind: BodyKind::Fixed,
-                pos,
-                ..Default::default()
-            })
-    };
-    let centre = anchor(app, Vec3::new(0.0, def.map.floor_y, 0.0));
-    let nests: Vec<_> = layout.nests.iter().map(|n| anchor(app, *n)).collect();
-    let lib = garage::library();
-    let armed = armed_pickup();
-    let mut focus = vec![(centre, false)];
-    focus.extend(nests.iter().map(|n| (*n, false)));
-    for (slot, at) in layout.spawns.iter().enumerate().take(slots) {
-        let e = vehicle::spawn_vehicle(app, &armed, lib, Isometry::from_pos(*at + Vec3::new(0.0, 0.05, 0.0)))
-            .expect("assemble");
+    let mut b = QuarryBuild::new(seed, slots, bots);
+    super::build_whole(app, &mut b);
+    b.pilots
+}
+
+/// [`build_quarry`] in steps (FATE-65).
+pub struct QuarryBuild {
+    seed: u64,
+    slots: usize,
+    pilots: QuarryPilots,
+    stage: QuarryStage,
+    /// From the first stage on: the map, the armed pickup, and the bodies
+    /// the terrain keeps loaded around.
+    map: Option<(QuarryDef, QuarryLayout)>,
+    armed: Option<VehicleDef>,
+    focus: Vec<(BodyHandle, bool)>,
+    priming: terrain::Priming,
+}
+
+/// What [`QuarryBuild`] does next.
+enum QuarryStage {
+    /// The part library, which the web builds from the models it fetched.
+    Library,
+    Systems,
+    /// The player slot whose pickup is next.
+    Pickup(usize),
+    Terrain,
+    Rules,
+    Done,
+}
+
+impl QuarryBuild {
+    /// The build of `seed` for `slots` players, `bots` of them bots.
+    pub fn new(seed: u64, slots: usize, bots: usize) -> Self {
+        let pilots = QuarryPilots(Arc::new(Mutex::new((
+            (0..bots).map(|s| QuarryBot::new(s, BotRole::of_slot(s))).collect(),
+            vec![InputFrame::default(); bots],
+        ))));
+        Self {
+            seed,
+            slots,
+            pilots,
+            stage: QuarryStage::Library,
+            map: None,
+            armed: None,
+            focus: Vec::new(),
+            priming: terrain::Priming::default(),
+        }
+    }
+
+    fn next(&mut self, app: &mut App, slice: &fate_core::Slice) {
+        self.stage = match self.stage {
+            QuarryStage::Library if garage::prepare_library(slice) => QuarryStage::Systems,
+            QuarryStage::Library => QuarryStage::Library,
+            QuarryStage::Systems => {
+                self.systems(app);
+                QuarryStage::Pickup(0)
+            }
+            QuarryStage::Pickup(slot) if slot < self.slots => {
+                self.pickup(app, slot);
+                QuarryStage::Pickup(slot + 1)
+            }
+            QuarryStage::Pickup(_) => {
+                let focus = std::mem::take(&mut self.focus);
+                app.world.resource_mut::<Terrain>().focus.extend(focus);
+                QuarryStage::Terrain
+            }
+            QuarryStage::Terrain if terrain::prime_sliced(app, &mut self.priming, slice) => {
+                QuarryStage::Rules
+            }
+            QuarryStage::Terrain => QuarryStage::Terrain,
+            QuarryStage::Rules => {
+                self.rules(app);
+                QuarryStage::Done
+            }
+            QuarryStage::Done => QuarryStage::Done,
+        };
+    }
+
+    /// The terrain, the systems and the bodies that anchor the terrain.
+    fn systems(&mut self, app: &mut App) {
+        let (seed, slots) = (self.seed, self.slots);
+        let def = quarry_def();
+        // The veins are the 12-player map's (the most the MVP plays); a bigger
+        // bench only adds spawn rows.
+        let mut layout = QuarryLayout::new(&def, seed, slots.min(QUARRY_SLOTS));
+        layout.spawns = quarry::spawn_rows(&def.map, slots);
+        physics::install(app);
+        let source = QuarrySource {
+            map: def.map,
+            veins: layout.veins.clone(),
+        };
+        let mut tr = Terrain::new(WorldData::new(seed, Box::new(source)));
+        // The whole map stays loaded around its centre: everything physics or
+        // the Hollow can reach loads at once.
+        let back = layout.spawns.iter().map(|p| p.length()).fold(0.0, f32::max);
+        let reach = (def.map.nest_r + def.waves.spawn_radius_m).max(back) + 40.0;
+        tr.residency.config.rings = [reach, reach, reach];
+        tr.residency.config.sync_m = reach;
+        terrain::install(app, tr);
+        vehicle::install(app);
+        damage::install(app);
+        weapons::install(app);
+        lod::install(app);
+        crate::ai::install(app);
+        // Bodies that only anchor the terrain: the map centre (residency) and
+        // each nest (colliders under the drones before a player gets there).
+        let anchor = |app: &mut App, pos: Vec3| {
+            app.world
+                .resource_mut::<Physics>()
+                .world
+                .add_body(&BodyDesc {
+                    kind: BodyKind::Fixed,
+                    pos,
+                    ..Default::default()
+                })
+        };
+        let centre = anchor(app, Vec3::new(0.0, def.map.floor_y, 0.0));
+        let nests: Vec<_> = layout.nests.iter().map(|n| anchor(app, *n)).collect();
+        self.armed = Some(armed_pickup());
+        self.focus = vec![(centre, false)];
+        self.focus.extend(nests.iter().map(|n| (*n, false)));
+        self.map = Some((def, layout));
+    }
+
+    /// The pickup of player `slot`, at its place in the spawn rows.
+    fn pickup(&mut self, app: &mut App, slot: usize) {
+        let (Some((_, layout)), Some(armed)) = (&self.map, &self.armed) else {
+            return;
+        };
+        let Some(at) = layout.spawns.get(slot) else {
+            return;
+        };
+        let at = Isometry::from_pos(*at + Vec3::new(0.0, 0.05, 0.0));
+        let e = vehicle::spawn_vehicle(app, armed, garage::library(), at).expect("assemble");
         app.world.entity_mut(e).insert((
             DriverInput(slot),
             WeaponControl::default(),
@@ -493,36 +585,49 @@ pub fn build_quarry(app: &mut App, seed: u64, slots: usize, bots: usize) -> Quar
         ));
         let v = app.world.resource::<Vehicles>();
         let a = &v.0.last().expect("spawned").assembly;
-        focus.push((a.root, false));
-        focus.extend(a.wheels.iter().map(|w| (w.body, true)));
+        self.focus.push((a.root, false));
+        self.focus.extend(a.wheels.iter().map(|w| (w.body, true)));
     }
-    app.world.resource_mut::<Terrain>().focus.extend(focus);
-    terrain::prime(app);
-    app.world.insert_resource(QuarryRun::new(def, layout, seed));
-    app.world.insert_resource(quarry::QuarryRespawn(Some(armed)));
-    app.world.insert_resource(QuarrySlots(slots));
-    app.world.init_resource::<CurrentInputs>();
-    quarry::install(app);
-    let pilots = QuarryPilots(Arc::new(Mutex::new((
-        (0..bots).map(|s| QuarryBot::new(s, BotRole::of_slot(s))).collect(),
-        vec![InputFrame::default(); bots],
-    ))));
-    app.world.insert_resource(pilots.clone());
-    let shared = pilots.clone();
-    app.world
-        .insert_resource(crate::activity::BotInputs(Arc::new(move || {
-            shared.0.lock().expect("quarry pilots").1.clone()
-        })));
-    app.fixed.add_systems(
-        (
-            offline_clock
-                .in_set(crate::physics::PreStep::World)
-                .before(quarry::quarry_start),
-            pilot.in_set(crate::physics::PostStep::Observe),
-        )
-            .in_set(FixedUpdate),
-    );
-    pilots
+
+    /// The run, its rules and the bots.
+    fn rules(&mut self, app: &mut App) {
+        let (Some((def, layout)), Some(armed)) = (self.map.take(), self.armed.take()) else {
+            return;
+        };
+        let (seed, slots, pilots) = (self.seed, self.slots, self.pilots.clone());
+        app.world.insert_resource(QuarryRun::new(def, layout, seed));
+        app.world.insert_resource(quarry::QuarryRespawn(Some(armed)));
+        app.world.insert_resource(QuarrySlots(slots));
+        app.world.init_resource::<CurrentInputs>();
+        quarry::install(app);
+        app.world.insert_resource(pilots.clone());
+        let shared = pilots.clone();
+        app.world
+            .insert_resource(crate::activity::BotInputs(Arc::new(move || {
+                shared.0.lock().expect("quarry pilots").1.clone()
+            })));
+        app.fixed.add_systems(
+            (
+                offline_clock
+                    .in_set(crate::physics::PreStep::World)
+                    .before(quarry::quarry_start),
+                pilot.in_set(crate::physics::PostStep::Observe),
+            )
+                .in_set(FixedUpdate),
+        );
+    }
+}
+
+impl super::BuildSteps for QuarryBuild {
+    fn step(&mut self, app: &mut App, slice: &fate_core::Slice) -> bool {
+        while !matches!(self.stage, QuarryStage::Done) {
+            self.next(app, slice);
+            if slice.over() {
+                break;
+            }
+        }
+        matches!(self.stage, QuarryStage::Done)
+    }
 }
 
 /// Which scene.
@@ -588,6 +693,12 @@ impl Scenario for QuarryRush {
     fn build(&mut self, app: &mut App, seed: u64) {
         let n = self.slots();
         self.pilots = build_quarry(app, seed, n, n);
+    }
+    fn steps(&mut self, seed: u64) -> Option<Box<dyn super::BuildSteps>> {
+        let n = self.slots();
+        let b = QuarryBuild::new(seed, n, n);
+        self.pilots = b.pilots.clone();
+        Some(Box::new(b))
     }
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
         self.pilots.0.lock().expect("quarry pilots").1.clone()

@@ -22,6 +22,75 @@ pub struct TextureData {
     pub srgb: bool,
 }
 
+/// Appends decoded PNG samples `from` to `rgba`.
+fn png_rgba(color: png::ColorType, from: &[u8], rgba: &mut Vec<u8>) -> Result<(), String> {
+    match color {
+        png::ColorType::Rgba => rgba.extend_from_slice(from),
+        png::ColorType::Rgb => {
+            for c in from.as_chunks::<3>().0 {
+                rgba.extend_from_slice(&[c[0], c[1], c[2], 255]);
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for c in from.as_chunks::<2>().0 {
+                rgba.extend_from_slice(&[c[0], c[0], c[0], c[1]]);
+            }
+        }
+        png::ColorType::Grayscale => {
+            for &g in from {
+                rgba.extend_from_slice(&[g, g, g, 255]);
+            }
+        }
+        png::ColorType::Indexed => return Err("indexed PNG was not expanded".into()),
+    }
+    Ok(())
+}
+
+/// A PNG being decoded a few rows at a time (FATE-65), to the same texture as
+/// [`TextureData::from_png`].
+pub struct PngRows {
+    reader: png::Reader<std::io::Cursor<Vec<u8>>>,
+    out: TextureData,
+}
+
+impl PngRows {
+    /// Reads the header of `bytes`.
+    pub fn new(bytes: Vec<u8>) -> Result<Self, String> {
+        let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+        dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+        let reader = dec.read_info().map_err(|e| e.to_string())?;
+        let info = reader.info();
+        if info.interlaced {
+            return Err("interlaced PNG".into());
+        }
+        let (width, height) = (info.width, info.height);
+        Ok(Self {
+            reader,
+            out: TextureData {
+                width,
+                height,
+                rgba: Vec::with_capacity((width * height * 4) as usize),
+                srgb: true,
+            },
+        })
+    }
+
+    /// Decodes rows until `slice` is over; the texture once it has them all.
+    pub fn step(&mut self, slice: &fate_core::Slice) -> Result<Option<TextureData>, String> {
+        let (color, _) = self.reader.output_color_type();
+        while let Some(row) = self.reader.next_row().map_err(|e| e.to_string())? {
+            png_rgba(color, row.data(), &mut self.out.rgba)?;
+            if slice.over() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(std::mem::replace(
+            &mut self.out,
+            TextureData::solid([0; 4]),
+        )))
+    }
+}
+
 impl TextureData {
     /// A 1 × 1 texture of one colour.
     pub fn solid(rgba: [u8; 4]) -> Self {
@@ -45,24 +114,8 @@ impl TextureData {
                 .ok_or("png output size overflows")?
         ];
         let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
-        let px = (info.width * info.height) as usize;
-        let rgba = match info.color_type {
-            png::ColorType::Rgba => buf[..px * 4].to_vec(),
-            png::ColorType::Rgb => buf[..px * 3]
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .flat_map(|c| [c[0], c[1], c[2], 255])
-                .collect(),
-            png::ColorType::GrayscaleAlpha => buf[..px * 2]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .flat_map(|c| [c[0], c[0], c[0], c[1]])
-                .collect(),
-            png::ColorType::Grayscale => buf[..px].iter().flat_map(|&g| [g, g, g, 255]).collect(),
-            png::ColorType::Indexed => return Err("indexed PNG was not expanded".into()),
-        };
+        let mut rgba = Vec::with_capacity((info.width * info.height * 4) as usize);
+        png_rgba(info.color_type, &buf[..info.buffer_size()], &mut rgba)?;
         Ok(Self {
             width: info.width,
             height: info.height,
@@ -382,6 +435,42 @@ fn layer_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A PNG decoded in rows (FATE-65) is the PNG decoded whole.
+    #[test]
+    fn png_rows_match_the_whole() {
+        let (w, h) = (7u32, 5u32);
+        for (color, n) in [
+            (png::ColorType::Rgba, 4),
+            (png::ColorType::Rgb, 3),
+            (png::ColorType::GrayscaleAlpha, 2),
+            (png::ColorType::Grayscale, 1),
+        ] {
+            let px: Vec<u8> = (0..w * h * n).map(|i| (i * 37 % 251) as u8).collect();
+            let mut file = Vec::new();
+            let mut enc = png::Encoder::new(&mut file, w, h);
+            enc.set_color(color);
+            let mut wr = enc.write_header().expect("header");
+            wr.write_image_data(&px).expect("data");
+            wr.finish().expect("end");
+            let whole = TextureData::from_png(&file).expect("decodes");
+            let over = fate_core::Slice::until(|| 1.0, 0.0);
+            let mut rows = PngRows::new(file).expect("header");
+            let mut calls = 0;
+            let got = loop {
+                calls += 1;
+                if let Some(t) = rows.step(&over).expect("decodes") {
+                    break t;
+                }
+            };
+            assert_eq!(calls, h + 1, "a row a call");
+            assert_eq!((got.width, got.height), (w, h));
+            assert!(
+                got.rgba == whole.rgba && got.srgb == whole.srgb,
+                "{color:?}"
+            );
+        }
+    }
 
     #[test]
     fn layers_built_in_bands_match_the_whole() {

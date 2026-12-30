@@ -38,8 +38,10 @@ pub trait ChunkSource: Send + Sync {
 
     /// Makes the terrain of generator version `v` from now on (FATE-133): a
     /// saved world keeps the ground it was made with. Sources with a single
-    /// version ignore it.
-    fn set_gen_version(&mut self, _v: u32) {}
+    /// version ignore it. Returns whether that changes the terrain it makes.
+    fn set_gen_version(&mut self, _v: u32) -> bool {
+        false
+    }
 
     /// The water grid [`ChunkSource::chunk`] gives chunk `c` (FATE-137), for
     /// a chunk built from a saved snapshot, which keeps no water. Sources
@@ -47,6 +49,16 @@ pub trait ChunkSource: Send + Sync {
     fn water(&self, _c: ChunkCoord) -> Option<Box<crate::water::WaterGrid>> {
         None
     }
+}
+
+/// What [`WorldData::attach_save`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Attached {
+    /// The loaded chunks, now as the save has them and reported dirty.
+    pub chunks: Vec<ChunkCoord>,
+    /// The save was made with another generator version: anything kept from
+    /// the generator, such as column layers, is out of date.
+    pub new_ground: bool,
 }
 
 /// A change to the set of loaded chunks or their contents.
@@ -489,21 +501,34 @@ impl WorldData {
     /// is rebuilt from `saved` and reported dirty, and every edit from now
     /// on is quantised and journaled. Attach before play: edits applied
     /// before are not journaled. An activity world's save is ignored.
-    /// Returns the chunks rebuilt.
-    pub fn attach_save(&mut self, saved: crate::persist::SavedWorld) -> Vec<ChunkCoord> {
+    pub fn attach_save(&mut self, saved: crate::persist::SavedWorld) -> Attached {
         if !saved.meta.kind.persists() {
-            return Vec::new();
+            return Attached::default();
         }
+        // As loaded, with no edit of any kind: a chunk the save says nothing
+        // of would come out of the generator the same, so it stays (FATE-65;
+        // making all of them again held up a web frame for 0.12 s).
+        let untouched = self.saved.is_none() && self.edits.is_empty();
         // The ground it was made with: a version 1 world has no caves.
-        self.source.set_gen_version(saved.meta.gen_version);
+        let new_ground = self.source.set_gen_version(saved.meta.gen_version);
+        let edited = |c: &ChunkCoord| match c.lod {
+            0 => saved.chunks.contains_key(&(c.x, c.y, c.z)),
+            _ => !saved.chunks.is_empty(),
+        };
+        let chunks: Vec<ChunkCoord> = self.chunks.keys().copied().collect();
+        let build: Vec<ChunkCoord> = chunks
+            .iter()
+            .filter(|c| new_ground || !untouched || edited(c))
+            .copied()
+            .collect();
         self.saved = Some(saved);
-        let loaded: Vec<ChunkCoord> = self.chunks.keys().copied().collect();
-        for c in &loaded {
-            let chunk = self.build(*c);
-            self.chunks.insert(*c, chunk);
-            self.events.push(ChunkEvent::Dirty(*c));
+        for c in build {
+            let chunk = self.build(c);
+            self.chunks.insert(c, chunk);
         }
-        loaded
+        self.events
+            .extend(chunks.iter().map(|c| ChunkEvent::Dirty(*c)));
+        Attached { chunks, new_ground }
     }
 
     /// Advances a persistent world's save by `dt` seconds: flushes the

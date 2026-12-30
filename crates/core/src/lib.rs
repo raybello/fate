@@ -22,6 +22,7 @@ pub mod presentation;
 pub mod prof;
 pub mod rng;
 pub mod settings;
+pub mod slice;
 pub mod time;
 pub mod transform;
 pub mod vfx;
@@ -33,6 +34,7 @@ pub use app::{
 pub use input::{CurrentInputs, InputFrame, InputLog};
 pub use jobs::{JobHandle, JobPool};
 pub use origin::{CHUNK_SIZE, FloatingOrigin, WorldOrigin, WorldPos, chunk_offset};
+pub use slice::Slice;
 pub use time::{DT, DT_F64, FixedStep, MAX_STEPS_PER_FRAME, TICK_HZ, Tick};
 pub use transform::{PrevTransform, Transform, interp};
 

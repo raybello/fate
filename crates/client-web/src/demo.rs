@@ -940,6 +940,7 @@ pub const WEB_FRAME_STREAM_DEADLINE_MS: f64 = 9.0;
 #[cfg(target_arch = "wasm32")]
 thread_local! {
     static FRAME_DEADLINE_MS: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) };
+    static STREAM_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static STREAM_STARVED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
@@ -949,12 +950,22 @@ pub fn begin_frame_budget(t0: f64) {
     FRAME_DEADLINE_MS.with(|c| c.set(t0 + WEB_FRAME_STREAM_DEADLINE_MS));
 }
 
+/// Stops (or lets go on) all streaming, for frames that have one longer step
+/// to do: attaching the save (FATE-65).
+#[cfg(target_arch = "wasm32")]
+pub fn hold_streaming(hold: bool) {
+    STREAM_HELD.with(|h| h.set(hold));
+}
+
 /// Remaining streaming budget in this frame, capped at `cap_ms` (ms).
 /// Returns `0.0` once the frame's wall-clock deadline has passed, except
 /// after 15 consecutive starved frames where a 0.5 ms slice is allowed so
 /// slow devices still make forward progress.
 #[cfg(target_arch = "wasm32")]
 pub fn stream_budget(cap_ms: f64) -> f64 {
+    if STREAM_HELD.with(|h| h.get()) {
+        return 0.0;
+    }
     let left = FRAME_DEADLINE_MS.with(|c| c.get()) - clock_ms();
     if left > 0.0 {
         STREAM_STARVED.with(|s| s.set(0));
@@ -970,6 +981,40 @@ pub fn stream_budget(cap_ms: f64) -> f64 {
                 0.0
             }
         })
+    }
+}
+
+/// When a frame's work outside its callback stops, from the frame's start,
+/// ms (FATE-65): building a scene behind the menu, unpacking assets. A menu
+/// frame costs a few ms, so most of this is work.
+#[cfg(target_arch = "wasm32")]
+pub const WEB_FRAME_TASK_DEADLINE_MS: f64 = 11.5;
+
+/// When this frame started; 0 before the first.
+#[cfg(target_arch = "wasm32")]
+pub fn frame_start() -> f64 {
+    let deadline = FRAME_DEADLINE_MS.with(|c| c.get());
+    (deadline - WEB_FRAME_STREAM_DEADLINE_MS).max(0.0)
+}
+
+/// Resolves in the next animation frame, after its callbacks.
+#[cfg(target_arch = "wasm32")]
+pub async fn next_frame() {
+    let drawn = js_sys::Promise::new(&mut |resolve, _| {
+        if let Some(w) = web_sys::window() {
+            let _ = w.request_animation_frame(&resolve);
+        }
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(drawn).await;
+}
+
+/// The rest of this frame for work outside its callback. Before the first
+/// frame there is nothing to hold up: all of it.
+#[cfg(target_arch = "wasm32")]
+pub fn task_slice() -> fate_core::Slice {
+    match frame_start() {
+        0.0 => fate_core::Slice::WHOLE,
+        t => fate_core::Slice::until(clock_ms, t + WEB_FRAME_TASK_DEADLINE_MS),
     }
 }
 
@@ -1011,6 +1056,404 @@ const PAINT: [[f32; 3]; 6] = [
     [0.62, 0.16, 0.30],
     [0.45, 0.47, 0.50],
 ];
+
+/// A scene being built (FATE-65): what [`Demo::with_mode`] does in one go,
+/// in steps, so that the web client can load it behind its title menu a few
+/// milliseconds per frame. Whatever the slices, the steps and their order are
+/// the same.
+pub struct SceneLoad {
+    id: String,
+    seed: u64,
+    play: bool,
+    app: App,
+    stage: LoadStage,
+    scenario: Option<Box<dyn scenarios::Scenario>>,
+    view: scenarios::SceneView,
+    focus: Option<Entity>,
+    tints: std::collections::BTreeMap<[u8; 3], MaterialId>,
+    /// Time spent on the simulation's scene, the vehicles and props, and the
+    /// terrain meshes, ms.
+    spent: [f64; 3],
+}
+
+/// What [`SceneLoad`] does next.
+enum LoadStage {
+    /// The simulation's scene.
+    Build(Option<Box<dyn scenarios::BuildSteps>>),
+    /// The bodies still without a mesh.
+    Bodies(Box<BodyMeshes>),
+    Vehicles,
+    /// The simulation's schedule, on the web: natively the first tick does it.
+    #[cfg(target_arch = "wasm32")]
+    Schedule,
+    /// The terrain near the view; `None` in a scene without any.
+    Terrain(Option<Box<terrain_view::GameTerrainView>>),
+    /// Not one of the scenario registry's: [`Demo::with_mode`] makes it.
+    #[cfg(target_arch = "wasm32")]
+    Other,
+}
+
+/// The bodies to make meshes for, and the materials they share.
+struct BodyMeshes {
+    left: std::vec::IntoIter<(Entity, BodyShapes, Option<Tint>)>,
+    art_parts: std::collections::BTreeSet<Entity>,
+    ground: MaterialId,
+    rubber: MaterialId,
+    primer: MaterialId,
+    paints: Vec<MaterialId>,
+    painted: usize,
+}
+
+impl SceneLoad {
+    /// Scene `id`; [`Demo::with_mode`] says what the others mean.
+    #[cfg(target_arch = "wasm32")]
+    pub fn new(id: &str, seed: u64, play: bool) -> Result<Self, String> {
+        let other = ["terrain.", "world.", "vfx."]
+            .iter()
+            .any(|p| id.starts_with(p));
+        if other || id == "render.showcase" {
+            return Ok(Self::at(id, seed, play, LoadStage::Other));
+        }
+        Self::scenario(id, seed, play)
+    }
+
+    fn at(id: &str, seed: u64, play: bool, stage: LoadStage) -> Self {
+        Self {
+            id: id.to_string(),
+            seed,
+            play,
+            app: App::new(),
+            stage,
+            scenario: None,
+            view: Default::default(),
+            focus: None,
+            tints: Default::default(),
+            spent: [0.0; 3],
+        }
+    }
+
+    fn scenario(id: &str, seed: u64, play: bool) -> Result<Self, String> {
+        let mut scenario = scenarios::make(id).ok_or_else(|| {
+            let known: Vec<_> = scenarios::registry().iter().map(|s| s.0).collect();
+            format!("unknown scene {id:?}; known: {}", known.join(", "))
+        })?;
+        let steps = scenario.steps(seed);
+        Ok(Self {
+            // How the scene frames itself (FATE-134: no per-scene table here).
+            view: scenario.view(),
+            scenario: Some(scenario),
+            ..Self::at(id, seed, play, LoadStage::Build(steps))
+        })
+    }
+
+    /// Goes on until `slice` is over; the demo once the scene is built.
+    pub fn step(
+        &mut self,
+        r: &mut Renderer,
+        slice: &fate_core::Slice,
+    ) -> Result<Option<Demo>, String> {
+        loop {
+            let t0 = clock_ms();
+            let phase = match self.stage {
+                LoadStage::Build(_) => 0,
+                LoadStage::Bodies(_) | LoadStage::Vehicles => 1,
+                #[cfg(target_arch = "wasm32")]
+                LoadStage::Schedule | LoadStage::Other => 0,
+                LoadStage::Terrain(_) => 2,
+            };
+            let demo = self.next(r, slice)?;
+            self.spent[phase] += clock_ms() - t0;
+            if let Some(demo) = demo {
+                if phase == 2 {
+                    self.log(&demo);
+                }
+                return Ok(Some(demo));
+            }
+            if slice.over() {
+                return Ok(None);
+            }
+        }
+    }
+
+    /// One stage, or what of it fits in `slice`.
+    fn next(&mut self, r: &mut Renderer, slice: &fate_core::Slice) -> Result<Option<Demo>, String> {
+        match &mut self.stage {
+            #[cfg(target_arch = "wasm32")]
+            LoadStage::Other => {
+                return Demo::with_mode(r, &self.id, self.seed, self.play).map(Some);
+            }
+            LoadStage::Build(steps) => {
+                let done = match (steps, self.scenario.as_mut()) {
+                    (Some(s), _) => s.step(&mut self.app, slice),
+                    (None, Some(s)) => {
+                        s.build(&mut self.app, self.seed);
+                        true
+                    }
+                    (None, None) => true,
+                };
+                if done {
+                    self.built();
+                    self.stage = LoadStage::Bodies(Box::new(self.bodies(r)));
+                }
+            }
+            LoadStage::Bodies(l) => {
+                let Some((e, b, tint)) = l.left.next() else {
+                    self.stage = LoadStage::Vehicles;
+                    return Ok(None);
+                };
+                let mut parts = Vec::new();
+                for (k, (shape, iso)) in b.shapes.iter().enumerate() {
+                    let Some(mesh) = MeshData::from_shape(shape) else {
+                        continue;
+                    };
+                    let tinted = tint
+                        .as_ref()
+                        .and_then(|t| t.0.get(k).or(t.0.last()).copied())
+                        .map(|c| tint_material(r, &mut self.tints, c));
+                    let mat = match (b.kind, shape) {
+                        _ if l.art_parts.contains(&e) => l.primer,
+                        _ if tinted.is_some() => tinted.unwrap_or(l.ground),
+                        (BodyKind::Fixed, _) => l.ground,
+                        (_, Shape::Cylinder { .. }) => l.rubber,
+                        _ => {
+                            l.painted += 1;
+                            l.paints[(l.painted - 1) % l.paints.len()]
+                        }
+                    };
+                    let local = Mat4::from_rotation_translation(iso.rot, iso.pos);
+                    parts.push((r.upload_mesh(&mesh), mat, local));
+                }
+                if b.kind == BodyKind::Dynamic && self.focus.is_none() {
+                    self.focus = Some(e);
+                }
+                self.app.world.entity_mut(e).insert(Visual(parts));
+            }
+            LoadStage::Vehicles => {
+                art_vehicles(r, &mut self.app);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.stage = LoadStage::Schedule;
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                self.look_at_terrain();
+            }
+            #[cfg(target_arch = "wasm32")]
+            LoadStage::Schedule => {
+                self.app.prepare();
+                self.look_at_terrain();
+            }
+            LoadStage::Terrain(view) => {
+                #[cfg(target_arch = "wasm32")]
+                if view.is_some() && !r.prepare_terrain(slice) {
+                    return Ok(None);
+                }
+                if let Some(v) = view.as_mut()
+                    && !v.prime(r, &self.app, slice)
+                {
+                    return Ok(None);
+                }
+                let view = view.take();
+                return Ok(Some(self.demo(r, view.map(|v| *v))));
+            }
+        }
+        Ok(None)
+    }
+
+    fn look_at_terrain(&mut self) {
+        let view = terrain_view::GameTerrainView::queued(&mut self.app);
+        self.stage = LoadStage::Terrain(view.map(Box::new));
+    }
+
+    /// The scene is built: who drives it, and how the rest of its terrain
+    /// loads.
+    fn built(&mut self) {
+        let app = &mut self.app;
+        if self.play {
+            app.world.init_resource::<CurrentInputs>();
+            app.world.insert_resource(LiveInput::default());
+            app.world
+                .insert_resource(InputRecorder(InputLog::new(&self.id, self.seed)));
+            app.fixed.add_systems((
+                live_inputs.in_set(fate_core::FixedPreUpdate),
+                record_hashes.after(fate_core::FixedPostUpdate),
+            ));
+        } else if let Some(s) = self.scenario.take() {
+            scenarios::script(app, s);
+        }
+        // On the web the rest of the 1 km terrain set loads within a time
+        // budget per update; it only feeds rendering, so the simulation is
+        // the same as a headless run (FATE-124).
+        #[cfg(target_arch = "wasm32")]
+        if let Some(mut t) = app.world.get_resource_mut::<fate_game::terrain::Terrain>() {
+            t.residency.config.loads_per_update = usize::MAX;
+            t.residency.config.far_budget = Some((clock_ms, WEB_LOAD_BUDGET_MS));
+        }
+    }
+
+    /// The bodies to make meshes for.
+    fn bodies(&mut self, r: &mut Renderer) -> BodyMeshes {
+        let app = &mut self.app;
+        let ground = r.upload_material(&MaterialDesc {
+            base_color: [0.34, 0.38, 0.30, 1.0],
+            roughness: 0.9,
+            metallic: 0.0,
+            checker: 2.0,
+            ..MaterialDesc::default()
+        });
+        let rubber = r.upload_material(&MaterialDesc {
+            base_color: [0.03, 0.03, 0.035, 1.0],
+            roughness: 0.75,
+            metallic: 0.0,
+            checker: 0.0,
+            ..MaterialDesc::default()
+        });
+        let paints: Vec<MaterialId> = PAINT
+            .iter()
+            .map(|c| {
+                r.upload_material(&MaterialDesc {
+                    roughness: 0.35,
+                    ..MaterialDesc::solid(*c)
+                })
+            })
+            .collect();
+
+        // Parts drawn from a glb wait for it in flat primer grey, as their
+        // render shapes (FATE-119: the glb streams in on the web).
+        let primer = r.upload_material(&MaterialDesc {
+            roughness: 0.8,
+            ..MaterialDesc::solid(fate_render::GraphicsTable::builtin().loading_primer)
+        });
+        let art_parts = art_part_set(&app.world);
+        let mut q = app.world.query::<(Entity, &BodyShapes, Option<&Tint>)>();
+        let bodies: Vec<(Entity, BodyShapes, Option<Tint>)> = q
+            .iter(&app.world)
+            .map(|(e, b, t)| (e, b.clone(), t.cloned()))
+            .collect();
+        BodyMeshes {
+            left: bodies.into_iter(),
+            art_parts,
+            ground,
+            rubber,
+            primer,
+            paints,
+            painted: 0,
+        }
+    }
+
+    fn log(&self, demo: &Demo) {
+        let chunks = demo
+            .app
+            .world
+            .get_resource::<fate_game::terrain::Terrain>()
+            .map_or(0, |t| t.world.loaded());
+        let [build, props, meshes] = self.spent;
+        tracing::info!(
+            "scene {} (ms): build {build:.0}, vehicles and props {props:.0}, terrain meshes {meshes:.0} ({chunks} chunks loaded)",
+            self.id
+        );
+    }
+
+    /// The demo, with everything built.
+    fn demo(
+        &mut self,
+        r: &mut Renderer,
+        mut game_terrain: Option<terrain_view::GameTerrainView>,
+    ) -> Demo {
+        let (id, view, focus) = (self.id.as_str(), &self.view, self.focus);
+        let app = std::mem::replace(&mut self.app, App::new());
+        let tints = std::mem::take(&mut self.tints);
+        let chase_scene = view.chase;
+        // The collider tint is a debug view; the mission shows plain ground.
+        if let Some(g) = game_terrain.as_mut() {
+            g.tint_colliders = !view.plain_ground;
+        }
+        let late_material = Some(r.upload_material(&MaterialDesc {
+            roughness: 0.95,
+            ..MaterialDesc::solid([0.30, 0.21, 0.13])
+        }));
+        Demo {
+            app,
+            roster_cache: Default::default(),
+            orbit: view
+                .orbit
+                .map_or_else(OrbitCamera::default, |o| OrbitCamera {
+                    target: o.target,
+                    yaw: o.yaw,
+                    pitch: o.pitch,
+                    distance: o.distance,
+                }),
+            mode: if chase_scene {
+                CameraMode::Chase
+            } else {
+                CameraMode::Orbit
+            },
+            chase: {
+                let mut c = aim_chase_camera();
+                if let Some(d) = view.chase_distance {
+                    c.distance = d;
+                }
+                if let Some(h) = view.chase_height {
+                    c.height = h;
+                }
+                if let Some(s) = view.chase_side {
+                    c.side = s;
+                }
+                // A scene that places its own chase view (`SceneView::chase_at`,
+                // the test and showcase scenes) looks at the body, as before
+                // the aim framing: the look-ahead from a tall three-quarter
+                // eye cuts the vehicle off at the frame's bottom (FATE-143).
+                if view.chase_distance.is_some()
+                    || view.chase_height.is_some()
+                    || view.chase_side.is_some()
+                {
+                    c.look_ahead = 0.0;
+                    c.look_up = SHOWCASE_LOOK_UP_M;
+                }
+                c
+            },
+            focus: chase_scene.then_some(focus).flatten(),
+            draw_treads: true,
+            scenario: id.to_string(),
+            persist: persist::ClientPersist::new(id),
+            frame_ms: 16.7,
+            aim: fate_core::Vec3::NEG_Z,
+            aim_hud: Default::default(),
+            terrain: None,
+            game_terrain,
+            late_material,
+            showcase: None,
+            vfx_view: None,
+            vfx: Default::default(),
+            show_overlay: true,
+            turntable: None,
+            dents: true,
+            model_waiting: Default::default(),
+            structure_models: Default::default(),
+            mission_finished: false,
+            tracers: Vec::new(),
+            impact_fx: Default::default(),
+            frame_dt: 0.0,
+            venting: Default::default(),
+            vfx_warm: VfxWarm::FirstFrame,
+            vfx_textures_given: Vec::new(),
+            vfx_warm_done_ms: None,
+            vfx_warm_max_ms: 0.0,
+            chase_collision: true,
+            chase_scene: None,
+            orbit_framed: false,
+            garage_cache: Default::default(),
+            art_groups: Vec::new(),
+            audio: None,
+            tints,
+            crane_art: None,
+            cues: Default::default(),
+            preview: None,
+            letterbox: 0.0,
+            cinema: Default::default(),
+            paused: false,
+        }
+    }
+}
 
 impl Demo {
     /// Builds scenario `id` with `seed` and uploads its meshes to `r`.
@@ -1147,211 +1590,12 @@ impl Demo {
                 paused: false,
             });
         }
-        let scenario = scenarios::make(id).ok_or_else(|| {
-            let known: Vec<_> = scenarios::registry().iter().map(|s| s.0).collect();
-            format!("unknown scene {id:?}; known: {}", known.join(", "))
-        })?;
-        // How the scene frames itself (FATE-134: no per-scene table here).
-        let view = scenario.view();
-        let mut app = App::new();
-        let t_build = clock_ms();
-        if play {
-            let mut scenario = scenario;
-            scenario.build(&mut app, seed);
-            app.world.init_resource::<CurrentInputs>();
-            app.world.insert_resource(LiveInput::default());
-            app.world
-                .insert_resource(InputRecorder(InputLog::new(id, seed)));
-            app.fixed.add_systems((
-                live_inputs.in_set(fate_core::FixedPreUpdate),
-                record_hashes.after(fate_core::FixedPostUpdate),
-            ));
-        } else {
-            scenarios::run_scripted(&mut app, scenario, seed);
-        }
-        let t_built = clock_ms();
-        // On the web the rest of the 1 km terrain set loads within a time
-        // budget per update; it only feeds rendering, so the simulation is
-        // the same as a headless run (FATE-124).
-        #[cfg(target_arch = "wasm32")]
-        if let Some(mut t) = app.world.get_resource_mut::<fate_game::terrain::Terrain>() {
-            t.residency.config.loads_per_update = usize::MAX;
-            t.residency.config.far_budget = Some((clock_ms, WEB_LOAD_BUDGET_MS));
-        }
-
-        let ground = r.upload_material(&MaterialDesc {
-            base_color: [0.34, 0.38, 0.30, 1.0],
-            roughness: 0.9,
-            metallic: 0.0,
-            checker: 2.0,
-            ..MaterialDesc::default()
-        });
-        let rubber = r.upload_material(&MaterialDesc {
-            base_color: [0.03, 0.03, 0.035, 1.0],
-            roughness: 0.75,
-            metallic: 0.0,
-            checker: 0.0,
-            ..MaterialDesc::default()
-        });
-        let paints: Vec<MaterialId> = PAINT
-            .iter()
-            .map(|c| {
-                r.upload_material(&MaterialDesc {
-                    roughness: 0.35,
-                    ..MaterialDesc::solid(*c)
-                })
-            })
-            .collect();
-
-        // Parts drawn from a glb wait for it in flat primer grey, as their
-        // render shapes (FATE-119: the glb streams in on the web).
-        let primer = r.upload_material(&MaterialDesc {
-            roughness: 0.8,
-            ..MaterialDesc::solid(fate_render::GraphicsTable::builtin().loading_primer)
-        });
-        let art_parts = art_part_set(&app.world);
-        let mut q = app.world.query::<(Entity, &BodyShapes, Option<&Tint>)>();
-        let bodies: Vec<(Entity, BodyShapes, Option<Tint>)> = q
-            .iter(&app.world)
-            .map(|(e, b, t)| (e, b.clone(), t.cloned()))
-            .collect();
-        let mut focus = None;
-        let mut painted = 0usize;
-        let mut tints = std::collections::BTreeMap::new();
-        for (e, b, tint) in bodies {
-            let mut parts = Vec::new();
-            for (k, (shape, iso)) in b.shapes.iter().enumerate() {
-                let Some(mesh) = MeshData::from_shape(shape) else {
-                    continue;
-                };
-                let tinted = tint
-                    .as_ref()
-                    .and_then(|t| t.0.get(k).or(t.0.last()).copied())
-                    .map(|c| tint_material(r, &mut tints, c));
-                let mat = match (b.kind, shape) {
-                    _ if art_parts.contains(&e) => primer,
-                    _ if tinted.is_some() => tinted.unwrap_or(ground),
-                    (BodyKind::Fixed, _) => ground,
-                    (_, Shape::Cylinder { .. }) => rubber,
-                    _ => {
-                        painted += 1;
-                        paints[(painted - 1) % paints.len()]
-                    }
-                };
-                let local = Mat4::from_rotation_translation(iso.rot, iso.pos);
-                parts.push((r.upload_mesh(&mesh), mat, local));
+        let mut load = SceneLoad::scenario(id, seed, play)?;
+        loop {
+            if let Some(demo) = load.step(r, &fate_core::Slice::WHOLE)? {
+                return Ok(demo);
             }
-            if b.kind == BodyKind::Dynamic && focus.is_none() {
-                focus = Some(e);
-            }
-            app.world.entity_mut(e).insert(Visual(parts));
         }
-
-        art_vehicles(r, &mut app);
-
-        let chase_scene = view.chase;
-        let t_mesh = clock_ms();
-        let mut game_terrain = terrain_view::GameTerrainView::new(r, &mut app);
-        let t_meshed = clock_ms();
-        // The collider tint is a debug view; the mission shows plain ground.
-        if let Some(g) = game_terrain.as_mut() {
-            g.tint_colliders = !view.plain_ground;
-        }
-        let chunks = app
-            .world
-            .get_resource::<fate_game::terrain::Terrain>()
-            .map_or(0, |t| t.world.loaded());
-        tracing::info!(
-            "scene {id} (ms): build {:.0}, vehicles and props {:.0}, terrain meshes {:.0} ({chunks} chunks loaded)",
-            t_built - t_build,
-            t_mesh - t_built,
-            t_meshed - t_mesh
-        );
-        let late_material = Some(r.upload_material(&MaterialDesc {
-            roughness: 0.95,
-            ..MaterialDesc::solid([0.30, 0.21, 0.13])
-        }));
-        Ok(Self {
-            app,
-            roster_cache: Default::default(),
-            orbit: view
-                .orbit
-                .map_or_else(OrbitCamera::default, |o| OrbitCamera {
-                    target: o.target,
-                    yaw: o.yaw,
-                    pitch: o.pitch,
-                    distance: o.distance,
-                }),
-            mode: if chase_scene {
-                CameraMode::Chase
-            } else {
-                CameraMode::Orbit
-            },
-            chase: {
-                let mut c = aim_chase_camera();
-                if let Some(d) = view.chase_distance {
-                    c.distance = d;
-                }
-                if let Some(h) = view.chase_height {
-                    c.height = h;
-                }
-                if let Some(s) = view.chase_side {
-                    c.side = s;
-                }
-                // A scene that places its own chase view (`SceneView::chase_at`,
-                // the test and showcase scenes) looks at the body, as before
-                // the aim framing: the look-ahead from a tall three-quarter
-                // eye cuts the vehicle off at the frame's bottom (FATE-143).
-                if view.chase_distance.is_some()
-                    || view.chase_height.is_some()
-                    || view.chase_side.is_some()
-                {
-                    c.look_ahead = 0.0;
-                    c.look_up = SHOWCASE_LOOK_UP_M;
-                }
-                c
-            },
-            focus: chase_scene.then_some(focus).flatten(),
-            draw_treads: true,
-            scenario: id.to_string(),
-            persist: persist::ClientPersist::new(id),
-            frame_ms: 16.7,
-            aim: fate_core::Vec3::NEG_Z,
-            aim_hud: Default::default(),
-            terrain: None,
-            game_terrain,
-            late_material,
-            showcase: None,
-            vfx_view: None,
-            vfx: Default::default(),
-            show_overlay: true,
-            turntable: None,
-            dents: true,
-            model_waiting: Default::default(),
-            structure_models: Default::default(),
-            mission_finished: false,
-            tracers: Vec::new(),
-            impact_fx: Default::default(),
-            frame_dt: 0.0,
-            venting: Default::default(),
-            vfx_warm: VfxWarm::FirstFrame,
-            vfx_textures_given: Vec::new(),
-            vfx_warm_done_ms: None,
-            vfx_warm_max_ms: 0.0,
-            chase_collision: true,
-            chase_scene: None,
-            orbit_framed: false,
-            garage_cache: Default::default(),
-            art_groups: Vec::new(),
-            audio: None,
-            tints,
-            crane_art: None,
-            cues: Default::default(),
-            preview: None,
-            letterbox: 0.0,
-            cinema: Default::default(),
-            paused: false,
-        })
     }
 
     /// A terrain-only scene (FATE-26, FATE-27): the test terrain around the
@@ -3039,6 +3283,21 @@ impl Demo {
         self.persist.attach_save(&mut self.app, store)
     }
 
+    /// Sets the simulation's schedule up ahead of its first tick, again after
+    /// a save has added to it.
+    #[cfg(target_arch = "wasm32")]
+    pub fn prepare(&mut self) {
+        self.app.prepare();
+    }
+
+    /// Attaches a solo store that is already open
+    /// ([`persist::ClientPersist::attach_meta`] opens it too).
+    #[cfg(target_arch = "wasm32")]
+    pub fn attach_opened_meta(&mut self, meta: solo_meta::SoloMeta) -> Result<(), String> {
+        let nonce = fate_meta::rules::Clock::now_ms(&solo_meta::WallClock);
+        self.persist.attach_opened(&mut self.app, meta, nonce)
+    }
+
     /// [`persist::ClientPersist::attach_meta`].
     pub fn attach_meta(
         &mut self,
@@ -3563,16 +3822,20 @@ impl Demo {
                         }
                     }
                     let budget = f64::from(fate_render::GraphicsTable::builtin().vfx_prewarm_ms);
+                    // On the web, within the frame's streaming deadline: a
+                    // frame with nothing left builds nothing (FATE-65).
+                    #[cfg(target_arch = "wasm32")]
+                    let budget = stream_budget(budget);
                     let t0 = clock_ms();
                     // The event table's effects load (parse) one a frame as
                     // their geometry arrives (FATE-132: it streams too).
-                    let loaded = self.vfx.preload_events();
+                    let loaded = budget > 0.0 && self.vfx.preload_events();
                     // Pipelines too only in the browser, where they compile off
                     // the main thread.
                     // The parse counts against the same budget.
                     let left = (budget - (clock_ms() - t0)).max(0.0);
-                    let warm =
-                        r.prewarm_vfx(&self.vfx, clock_ms, left, cfg!(target_arch = "wasm32"));
+                    let warm = budget > 0.0
+                        && r.prewarm_vfx(&self.vfx, clock_ms, left, cfg!(target_arch = "wasm32"));
                     let done = loaded && warm;
                     self.vfx_warm_max_ms = self.vfx_warm_max_ms.max(clock_ms() - t0);
                     if done {

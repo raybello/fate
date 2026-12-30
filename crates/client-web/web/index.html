@@ -31,8 +31,21 @@
       el.style.display = "block";
       console.error(e);
     };
+    // For the worker that rehearses the scene (src/rehearse.rs).
+    window.fateGlue = new URL("./fate_client_web.js", location.href).href;
     try {
-      await init();
+      const ready = init();
+      // Opening the sound device takes up to 0.15 s of this thread, so it
+      // happens while the wasm downloads. Sound starts on the first key or
+      // click (src/web_audio.rs).
+      setTimeout(() => {
+        try {
+          window.fateAudio = new AudioContext({ sampleRate: 48000 });
+        } catch {
+          // No sound device: the game makes its own attempt.
+        }
+      });
+      await ready;
       // Sign-in runs beside the start, never in front of it (FATE-99).
       import("./account.js").then((a) => a.boot()).catch((e) => console.warn("account:", e));
       await start("fate");

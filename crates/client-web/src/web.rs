@@ -58,6 +58,12 @@ struct Loop {
     switching: bool,
     /// `demo` is still the empty one the title menu runs on (FATE-65).
     loading: bool,
+    /// The scene's rehearsal in a worker, and until when the scene waits for
+    /// it, ms since navigation.
+    rehearsal: Option<(crate::rehearse::Rehearsal, f64)>,
+    /// Frames left that stream nothing: the scene just appeared or started,
+    /// which is work enough (FATE-65).
+    settling: u32,
 }
 
 /// Where the save store is.
@@ -65,6 +71,8 @@ struct Loop {
 enum SaveState {
     /// Opening; the scene waits (at most [`SAVE_WAIT_MS`]).
     Pending,
+    /// Open, and being attached a step a frame; the scene waits.
+    Attaching,
     /// Attached, or the scene keeps no saves.
     Ready,
     /// IndexedDB failed or did not open in time (private mode, storage
@@ -75,6 +83,14 @@ enum SaveState {
 /// How long the scene waits for the save store before playing without it,
 /// ms. A first-visit open is usually well under a second.
 const SAVE_WAIT_MS: f64 = 3000.0;
+
+/// How long the scene waits, once it is in, for its rehearsal to finish, ms.
+/// It is usually done by then; a player who starts at once waits a moment
+/// in place of a stutter.
+const REHEARSAL_WAIT_MS: f64 = 2000.0;
+
+/// Frames that stream nothing after the scene appears, and after it starts.
+const SETTLE_FRAMES: u32 = 3;
 
 /// The notice when saves are off.
 const SAVES_OFF: &str =
@@ -186,6 +202,8 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         save_wait_from: 0.0,
         switching: false,
         loading: true,
+        rehearsal: None,
+        settling: 0,
     }));
     listen(&window, &document, &canvas, &state)?;
     // The sim's models the scene declares stream in first (FATE-132).
@@ -196,14 +214,27 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     let title_first = opts.playtest && opts.menu.as_deref() == Some("title");
     if title_first {
         run_frames(&window, &canvas, &state)?;
-        next_frame(&window).await?;
+        crate::demo::next_frame().await;
     }
     let fetched = crate::sim_models::fetch(&models).await;
     let t_models = now();
+    if title_first {
+        let r = crate::rehearse::Rehearsal::start(&window, &opts.scene, opts.seed, &models);
+        state.borrow_mut().rehearsal = r.map(|r| (r, f64::INFINITY));
+    }
+    // Behind the menu, a slice in what each frame leaves; with no menu there
+    // are no frames yet, and the slice is all of it.
+    let mut load = crate::demo::SceneLoad::new(&opts.scene, opts.seed, opts.play).map_err(err)?;
+    let mut demo = loop {
+        let slice = crate::demo::task_slice();
+        let step = load.step(&mut state.borrow_mut().renderer, &slice);
+        if let Some(demo) = step.map_err(err)? {
+            break demo;
+        }
+        crate::demo::next_frame().await;
+    };
     let save_slot = {
         let s = &mut *state.borrow_mut();
-        let mut demo =
-            Demo::with_mode(&mut s.renderer, &opts.scene, opts.seed, opts.play).map_err(err)?;
         if let Some(s) = demo.showcase.as_mut() {
             s.flash_on = opts.flash;
         }
@@ -245,6 +276,10 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         }
         s.demo = demo;
         s.loading = false;
+        s.settling = SETTLE_FRAMES;
+        if let Some((_, until)) = &mut s.rehearsal {
+            *until = now() + REHEARSAL_WAIT_MS;
+        }
         if save_slot.is_some() {
             s.save = SaveState::Pending;
             s.save_wait_from = now();
@@ -293,19 +328,26 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             } else {
                 crate::idb::IdbStore::open_slots(&[&snap, &journal]).await
             };
-            let mut s = state.borrow_mut();
             // Too late: the scene already started without saves.
-            if s.save != SaveState::Pending {
+            if state.borrow().save != SaveState::Pending {
                 return;
             }
+            // Attaching takes tens of ms in all, so each part gets a frame
+            // that streams nothing else (FATE-65).
+            state.borrow_mut().save = SaveState::Attaching;
             if let Ok(m) = meta {
+                crate::demo::next_frame().await;
                 let storage = crate::demo::solo_meta::SlotStorage::new(Box::new(m), "profile-0");
-                if let Err(e) = s.demo.attach_meta(Box::new(storage), "profile-0") {
+                let open = crate::demo::solo_meta::SoloMeta::open(Box::new(storage), "profile-0");
+                crate::demo::next_frame().await;
+                let attached = open.and_then(|m| state.borrow_mut().demo.attach_opened_meta(m));
+                if let Err(e) = attached {
                     web_sys::console::warn_1(&e.into());
                 }
             }
+            crate::demo::next_frame().await;
             let found = match opened {
-                Ok(store) => match s.demo.attach_save(Box::new(store)) {
+                Ok(store) => match state.borrow_mut().demo.attach_save(Box::new(store)) {
                     Ok(found) => Some(found),
                     Err(e) => {
                         web_sys::console::warn_1(&e.into());
@@ -317,6 +359,10 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
                     None
                 }
             };
+            crate::demo::next_frame().await;
+            state.borrow_mut().demo.prepare();
+            crate::demo::next_frame().await;
+            let mut s = state.borrow_mut();
             match found {
                 Some(found) => {
                     s.save = SaveState::Ready;
@@ -351,17 +397,6 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if !title_first {
         run_frames(&window, &canvas, &state)?;
     }
-    Ok(())
-}
-
-/// Resolves after the next animation frame has been drawn.
-async fn next_frame(window: &web_sys::Window) -> Result<(), JsValue> {
-    let mut asked = Ok(0);
-    let drawn = js_sys::Promise::new(&mut |resolve, _| {
-        asked = window.request_animation_frame(&resolve);
-    });
-    asked?;
-    wasm_bindgen_futures::JsFuture::from(drawn).await?;
     Ok(())
 }
 
@@ -400,6 +435,8 @@ fn now_since_nav(win: &web_sys::Window) -> f64 {
 fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loop, now_ms: f64) {
     let t0 = win.performance().map_or(0.0, |p| p.now());
     crate::demo::begin_frame_budget(t0);
+    crate::demo::hold_streaming(s.settling > 0 || s.save == SaveState::Attaching);
+    s.settling = s.settling.saturating_sub(1);
     let dt = s.last.map_or(fate_core::DT_F64, |t| (now_ms - t) / 1e3);
     s.last = Some(now_ms);
     let dpr = win.device_pixel_ratio();
@@ -438,8 +475,20 @@ fn frame(win: &web_sys::Window, canvas: &web_sys::HtmlCanvasElement, s: &mut Loo
         s.ui.notice(SAVES_OFF);
         let _ = canvas.set_attribute("data-save", "unavailable");
     }
-    s.demo.paused =
-        (s.demo.playing() && s.ui.menu.is_open()) || s.save == SaveState::Pending || s.switching;
+    let was_paused = s.demo.paused;
+    let t = now_since_nav(win);
+    if (s.rehearsal.as_ref()).is_some_and(|(r, until)| r.done() || t > *until) {
+        s.rehearsal = None;
+        let _ = canvas.set_attribute("data-rehearsed-ms", &format!("{t:.0}"));
+    }
+    s.demo.paused = (s.demo.playing() && s.ui.menu.is_open())
+        || matches!(s.save, SaveState::Pending | SaveState::Attaching)
+        || s.rehearsal.is_some()
+        || s.switching;
+    if was_paused && !s.demo.paused {
+        s.settling = SETTLE_FRAMES;
+        crate::demo::hold_streaming(true);
+    }
     let mut f = s.demo.frame(&mut s.renderer, dt, &s.status);
     let req = s.ui.end(&mut s.renderer, &mut f, &mut s.demo);
     // The lock needs a click to take (see `mousedown`); a menu gives it back.

@@ -15,9 +15,9 @@
 //! passes the cap (plus the cave layers wanted); then the least recently
 //! wanted go first (LRU).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use fate_core::{CHUNK_SIZE, WorldPos};
+use fate_core::{CHUNK_SIZE, Slice, WorldPos};
 
 use crate::voxel::{ChunkCoord, I64Vec3, MAX_LOD};
 use crate::world_data::WorldData;
@@ -102,6 +102,18 @@ pub struct Residency {
     deep: usize,
 }
 
+/// How far [`Residency::update_sync_sliced`] has got.
+#[derive(Debug, Default)]
+pub struct SyncLoad {
+    cols: Option<Vec<(f32, i64, i64, u8)>>,
+    /// The next column whose layers are asked for, and the surface chunks of
+    /// those before it, which the cap counts.
+    next: usize,
+    surface: usize,
+    /// The chunks left to load.
+    near: Option<VecDeque<ChunkCoord>>,
+}
+
 /// Horizontal distance from `focus` (metres, relative to the column origin
 /// frame) to the nearest point of a square column.
 fn column_distance(fx: f32, fz: f32, x0: f32, z0: f32, size: f32) -> f32 {
@@ -168,6 +180,36 @@ impl Residency {
         focus: WorldPos,
         mut layers: impl FnMut(i64, i64, u8, bool) -> (i64, i64),
     ) -> (Vec<ChunkCoord>, usize) {
+        let cols = self.columns(focus);
+        let sync = self.config.sync_m;
+        let mut out = Vec::new();
+        let (mut surface, mut deep) = (0, 0);
+        'cols: for (d, x, z, lod) in cols {
+            if surface == self.config.cap {
+                break;
+            }
+            let (lo, hi) = layers(x, z, lod, false);
+            if lod == 0 && d <= sync {
+                let (dlo, _) = layers(x, z, lod, true);
+                for y in dlo..lo {
+                    out.push(ChunkCoord::at_lod(x, y, z, lod));
+                    deep += 1;
+                }
+            }
+            for y in lo..=hi {
+                if surface == self.config.cap {
+                    break 'cols;
+                }
+                out.push(ChunkCoord::at_lod(x, y, z, lod));
+                surface += 1;
+            }
+        }
+        (out, deep)
+    }
+
+    /// The columns within the rings around `focus`, nearest first: distance,
+    /// x, z and LOD.
+    fn columns(&self, focus: WorldPos) -> Vec<(f32, i64, i64, u8)> {
         // Work relative to the focus chunk, so distances stay small floats.
         let base = focus.chunk;
         let fx = focus.local.x;
@@ -206,34 +248,11 @@ impl Residency {
             }
             cols.push((d, x, z, lod));
         }
-        let sync = self.config.sync_m;
         cols.sort_by(|a, b| {
             a.0.total_cmp(&b.0)
                 .then((a.3, a.1, a.2).cmp(&(b.3, b.1, b.2)))
         });
-        let mut out = Vec::new();
-        let (mut surface, mut deep) = (0, 0);
-        'cols: for (d, x, z, lod) in cols {
-            if surface == self.config.cap {
-                break;
-            }
-            let (lo, hi) = layers(x, z, lod, false);
-            if lod == 0 && d <= sync {
-                let (dlo, _) = layers(x, z, lod, true);
-                for y in dlo..lo {
-                    out.push(ChunkCoord::at_lod(x, y, z, lod));
-                    deep += 1;
-                }
-            }
-            for y in lo..=hi {
-                if surface == self.config.cap {
-                    break 'cols;
-                }
-                out.push(ChunkCoord::at_lod(x, y, z, lod));
-                surface += 1;
-            }
-        }
-        (out, deep)
+        cols
     }
 
     /// The chunks the last update wanted, nearest first. Renderers draw the
@@ -261,6 +280,69 @@ impl Residency {
     /// the same as a full update's.
     pub fn update_sync(&mut self, world: &mut WorldData, focus: WorldPos) -> ResidencyStats {
         self.update_inner(world, focus, false)
+    }
+
+    /// [`update_sync`](Self::update_sync) in slices, for a scene that loads
+    /// behind a menu (FATE-65): the same chunks in the same order. Call it
+    /// with the same `at` until it returns true, before any other update;
+    /// `load` starts as the default.
+    pub fn update_sync_sliced(
+        &mut self,
+        world: &mut WorldData,
+        at: WorldPos,
+        load: &mut SyncLoad,
+        slice: &Slice,
+    ) -> bool {
+        // The columns' layers first: most of the wanted set's cost.
+        let cols = load.cols.get_or_insert_with(|| self.columns(at));
+        while load.surface < self.config.cap
+            && let Some(&(d, x, z, lod)) = cols.get(load.next)
+        {
+            load.next += 1;
+            let mut layers = |near| {
+                *self
+                    .layers
+                    .entry((x, z, lod, near))
+                    .or_insert_with(|| layers_of(world, x, z, lod, near))
+            };
+            let (lo, hi) = layers(false);
+            if lod == 0 && d <= self.config.sync_m {
+                layers(true);
+            }
+            load.surface += (hi - lo + 1).max(0) as usize;
+            if slice.over() {
+                return false;
+            }
+        }
+        if load.near.is_none() {
+            let (wanted, _) = self.wanted_set_cached(world, at);
+            let near = wanted.into_iter().filter(|c| self.is_near(at, c));
+            load.near = Some(near.collect());
+            if slice.over() {
+                return false;
+            }
+        }
+        while let Some(c) = load.near.as_mut().and_then(VecDeque::pop_front) {
+            world.load(c);
+            if slice.over() {
+                return false;
+            }
+        }
+        // Everything is in: this only records it.
+        self.update_sync(world, at);
+        true
+    }
+
+    /// Whether `c`'s column is within [`ResidencyConfig::sync_m`] of `focus`.
+    fn is_near(&self, focus: WorldPos, c: &ChunkCoord) -> bool {
+        let m = c.min_lod0() - I64Vec3::new(focus.chunk.x, 0, focus.chunk.z);
+        column_distance(
+            focus.local.x,
+            focus.local.z,
+            m.x as f32 * CHUNK_SIZE,
+            m.z as f32 * CHUNK_SIZE,
+            c.size(),
+        ) <= self.config.sync_m
     }
 
     fn update_inner(
