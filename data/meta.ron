@@ -58,6 +58,9 @@
     // Legendary weight is multiplied by 4 until one drops.
     pity_runs: 8,
     pity_legendary_multiplier: 4,
+    // 07b §7: the matchmaking rating everyone starts at. The team draft reads
+    // it; match results move it (FATE-61).
+    mmr_start: 1000,
     // 07a §5: a breakdown takes at least 300 condition from each part, and
     // the frame becomes scrap steel worth 50 % of its craft cost.
     min_wreck_damage: 300,

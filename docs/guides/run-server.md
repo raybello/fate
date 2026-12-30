@@ -27,6 +27,7 @@ cargo run --release -p fate-tools --bin fate-sim-run -- --replay yard.fatereplay
 | `--loss-pct P` | Lose this share of the bots' packets |
 | `--unpaced` | Run as fast as possible |
 | `--record FILE` | Write a replay, and its hashes beside it |
+| `--match-id N`, `--orchestrator-key HEX`, `--players N` | Set by the [orchestrator](../architecture/matchmaking.md): the match, the key its join tokens are signed with, and how many players are coming |
 | `--metrics ADDR` | Serve `http://ADDR/metrics` |
 
 The report is one JSON object on stdout. Logs go to stderr; `RUST_LOG=warn` keeps only warnings,
@@ -111,3 +112,8 @@ the start. They get the server's world as it is (bodies, parts, terrain edits) a
 there. A player who drops comes back on the same token, in the same slot, within the activity's
 `reconnect_s`, by the same path. Damage is the server's: hits, parts coming off and wrecks show
 in every player's world.
+
+These clients join with any text as their token, because the server has no `--match-id`. It warns about
+that when it starts: anyone who reaches the address can play. A server the
+[orchestrator](../architecture/matchmaking.md) starts lets in only players with a signed token for its
+match.

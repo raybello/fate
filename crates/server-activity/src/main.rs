@@ -1,5 +1,5 @@
-//! The activity server binary. For now its players are bots in its own
-//! process (FATE-56); the network arrives with FATE-54 and FATE-55.
+//! The activity server binary. Its players are bots in its own process
+//! (FATE-56), or real clients with `--listen` (FATE-57).
 //!
 //! ```text
 //! fate-server-activity --activity server.yard30 --ticks 3600             # paced at 60 Hz
@@ -14,6 +14,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use fate_game::activity;
 use fate_game::replicate::{Detail, PartState};
+use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::{ActivityServer, clock, metrics, version_line};
 use serde::Serialize;
@@ -36,6 +37,17 @@ struct Cli {
     /// keep it on a private address.
     #[arg(long, value_name = "ADDR")]
     metrics: Option<std::net::SocketAddr>,
+    /// The match this instance hosts, with --orchestrator-key. Its players
+    /// need a join token, so no bots fill it unless --bots says so.
+    #[arg(long, requires = "orchestrator_key")]
+    match_id: Option<u64>,
+    /// Public key of the orchestrator that signs the join tokens, 64
+    /// hexadecimal digits.
+    #[arg(long, value_name = "HEX", requires = "match_id", value_parser = parse_key)]
+    orchestrator_key: Option<[u8; 32]>,
+    /// Players on their way: the match starts once they are all here.
+    #[arg(long)]
+    players: Option<usize>,
     /// Bot players; every slot when not given.
     #[arg(long)]
     bots: Option<usize>,
@@ -49,7 +61,8 @@ struct Cli {
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
     /// Host real players (FATE-57): WebTransport on this address, the
-    /// WebSocket fallback on the next port. No bots.
+    /// WebSocket fallback on the next port. No bots. Only players with a join
+    /// token for --match-id get in; without that flag, anyone does.
     #[arg(long, value_name = "ADDR")]
     listen: Option<std::net::SocketAddr>,
     /// TLS certificate for --listen (PEM; tools/dev/certs.sh makes a dev
@@ -87,6 +100,17 @@ struct Report {
     parts_lost: usize,
 }
 
+fn parse_key(hex: &str) -> Result<[u8; 32], String> {
+    let mut key = [0; 32];
+    if hex.len() != 64 || !hex.is_ascii() {
+        return Err("a key has 64 hexadecimal digits".into());
+    }
+    for (i, b) in key.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| e.to_string())?;
+    }
+    Ok(key)
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     eprintln!("{}", version_line());
@@ -118,6 +142,15 @@ fn run(cli: &Cli) -> Result<()> {
         _ => u32::MAX,
     });
     let mut server = ActivityServer::new(&cli.activity, cli.seed).map_err(|e| anyhow!(e))?;
+    if let Some(n) = cli.players {
+        server.expect_players(n);
+    }
+    let door = match (cli.match_id, &cli.orchestrator_key) {
+        (Some(id), Some(key)) => {
+            Some(Door::new(id, key, def.teams > 0).context("--orchestrator-key")?)
+        }
+        _ => None,
+    };
     if let Some(addr) = cli.metrics {
         let shared = metrics::Shared::default();
         let at = metrics::serve(addr, shared.clone())
@@ -126,10 +159,15 @@ fn run(cli: &Cli) -> Result<()> {
         server.publish_to(shared);
     }
     if let Some(addr) = cli.listen {
-        return listen(cli, &mut server, addr, ticks);
+        listen(cli, &mut server, addr, door, ticks)?;
+        return record(cli, server);
     }
     let players = server.players();
-    let bots = cli.bots.unwrap_or(players).min(players);
+    let bots = match (cli.bots, cli.match_id) {
+        (Some(n), _) => n.min(players),
+        (None, Some(_)) => 0,
+        (None, None) => players,
+    };
     let mut link = BotLink::new(&def.scenario, bots, cli.loss_pct / 100.0, cli.seed)
         .context("no such activity")?;
     let ticks_dropped = if cli.unpaced {
@@ -182,6 +220,11 @@ fn run(cli: &Cli) -> Result<()> {
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
+    record(cli, server)
+}
+
+/// Writes the match to `--record`, if given.
+fn record(cli: &Cli, server: ActivityServer) -> Result<()> {
     if let Some(path) = &cli.record {
         let (replay, hashes) = server.finish();
         std::fs::write(path, replay.to_bytes()?)
@@ -199,6 +242,7 @@ fn listen(
     cli: &Cli,
     server: &mut ActivityServer,
     addr: std::net::SocketAddr,
+    door: Option<Door>,
     ticks: u32,
 ) -> Result<()> {
     use fate_server_activity::netlink::NetLink;
@@ -206,10 +250,21 @@ fn listen(
         (Some(c), Some(k)) => Some(fate_transport::native::load_identity(c, k)?),
         _ => None,
     };
-    let ws = std::net::SocketAddr::new(addr.ip(), addr.port() + 1);
+    // Any free port for both when the port is 0.
+    let ws_port = match addr.port() {
+        0 => 0,
+        p => p
+            .checked_add(1)
+            .context("--listen needs a port below 65535")?,
+    };
+    let ws = std::net::SocketAddr::new(addr.ip(), ws_port);
     let mut link = NetLink::listen(addr, Some(ws), identity).context("listening")?;
     link.activity = cli.activity.clone();
     link.seed = cli.seed;
+    match door {
+        Some(d) => link.set_door(d),
+        None => tracing::warn!("no --match-id: anyone who reaches this address can play"),
+    }
     let t = link.transport();
     eprintln!(
         "listening: WebTransport https://{}/play, WebSocket ws://{}/play-ws, certificate SHA-256 {}",
@@ -223,5 +278,6 @@ fn listen(
         server.phase(),
         dropped
     );
+    link.close("match over");
     Ok(())
 }

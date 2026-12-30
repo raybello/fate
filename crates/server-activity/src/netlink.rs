@@ -2,9 +2,11 @@
 //! [`Link`] on `fate_transport::native::Server` (WebTransport, with the
 //! WebSocket fallback) that speaks the fate-net protocol.
 //!
-//! - **Joins**: the client's first control event is `Join`. A version or
-//!   build mismatch is kicked here; otherwise the server hears
-//!   [`LinkEvent::Join`] with a token made from the join token's bytes.
+//! - **Joins**: the client's first control event is `Join`, and only the
+//!   first counts. A version or build mismatch is kicked here, and so is a
+//!   join token the [`Door`] turns away (FATE-60); otherwise the server hears
+//!   [`LinkEvent::Join`]. With no door, for development, any bytes are good
+//!   and name the player.
 //! - **Inputs**: each `Input` datagram becomes an [`InputPacket`] with the
 //!   client's view tick and the link's RTT (lag compensation, FATE-59).
 //!   Pings are answered with `TimeSync` at once.
@@ -17,6 +19,7 @@
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use fate_core::WorldPos;
 use fate_game::replicate::{Detail, Replica};
@@ -28,12 +31,14 @@ use fate_net::session::{Observer, ServerConn, ServerIncoming};
 use fate_transport::Incoming;
 use fate_transport::native::{Server, ServerEvent, ServerOptions};
 
-use crate::lifecycle::Phase;
+use crate::door::Door;
 use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot, Traffic};
-use crate::session::{Refusal, Token};
+use crate::session::{Pass, Refusal};
 
 struct Conn {
     net: ServerConn,
+    /// It has sent its `Join`.
+    asked: bool,
     slot: Option<usize>,
     /// Accepted, waiting for a snapshot to name its vehicle.
     pending: Option<crate::session::Joined>,
@@ -49,6 +54,7 @@ const WORLD_PIECE: usize = 48 * 1024;
 pub struct NetLink {
     server: Server,
     cfg: NetConfig,
+    door: Option<Door>,
     conns: BTreeMap<u64, Conn>,
     tick: u32,
     started: std::time::Instant,
@@ -66,6 +72,7 @@ pub struct NetLink {
 
 impl NetLink {
     /// Listens for WebTransport on `wt` and the WebSocket fallback on `ws`.
+    /// Anyone may join until [`Self::set_door`].
     pub fn listen(
         wt: SocketAddr,
         ws: Option<SocketAddr>,
@@ -79,6 +86,7 @@ impl NetLink {
         Ok(Self {
             server,
             cfg: NetConfig::builtin(),
+            door: None,
             conns: BTreeMap::new(),
             tick: 0,
             started: std::time::Instant::now(),
@@ -87,6 +95,51 @@ impl NetLink {
             activity: String::new(),
             seed: 0,
             parts: BTreeMap::new(),
+        })
+    }
+
+    /// Lets in only players whose join token `door` accepts.
+    pub fn set_door(&mut self, door: Door) {
+        self.door = Some(door);
+    }
+
+    /// Says goodbye to every client and stops, so that they need not wait for
+    /// a timeout. Blocks for at most a second.
+    pub fn close(self, reason: &str) {
+        for id in self.conns.keys() {
+            self.server.kick(*id, reason);
+        }
+        let start = std::time::Instant::now();
+        while self.server.connections() > 0 && start.elapsed() < Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.server.shutdown();
+    }
+
+    /// Drops client `id`, and tells it why.
+    fn turn_away(&mut self, id: u64, reason: KickReason) {
+        self.server.send_reliable(id, &Event::Kick { reason });
+        self.server.kick(id, "refused");
+        self.conns.remove(&id);
+    }
+
+    /// Checks the `Join` of client `id`.
+    fn check(&self, join: &Event) -> Result<Pass, KickReason> {
+        if let Err(Event::Kick { reason }) = check_join(join, &self.cfg) {
+            return Err(reason);
+        }
+        let Event::Join { token, .. } = join else {
+            return Err(KickReason::BadToken);
+        };
+        let Some(door) = &self.door else {
+            return Ok(Pass::local(xxhash_rust::xxh3::xxh3_64(token)));
+        };
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(u64::MAX, |d| d.as_millis() as u64);
+        door.check(token, now_ms).map_err(|why| {
+            tracing::warn!(%why, "join token refused");
+            KickReason::BadToken
         })
     }
 
@@ -160,14 +213,6 @@ fn driver(r: &Replica) -> Option<usize> {
     }
 }
 
-fn playing_span(p: Phase) -> Option<(u32, Option<u32>)> {
-    match p {
-        Phase::Countdown { until } => Some((until, None)),
-        Phase::Running { until } => Some((0, until)),
-        _ => None,
-    }
-}
-
 impl Link for NetLink {
     fn receive(&mut self, out: &mut Vec<LinkEvent>) {
         for e in self.server.poll() {
@@ -177,6 +222,7 @@ impl Link for NetLink {
                         id,
                         Conn {
                             net: ServerConn::new(&self.cfg),
+                            asked: false,
                             slot: None,
                             pending: None,
                             phase_sent: None,
@@ -185,21 +231,17 @@ impl Link for NetLink {
                     );
                 }
                 ServerEvent::Incoming(id, Incoming::Event(join @ Event::Join { .. })) => {
-                    match check_join(&join, &self.cfg) {
-                        Ok(()) => {
-                            let Event::Join { token, .. } = &join else {
-                                unreachable!()
-                            };
-                            let t = xxhash_rust::xxh3::xxh3_64(token);
-                            out.push(LinkEvent::Join {
-                                conn: ConnId(id),
-                                token: Token(t),
-                            });
-                        }
-                        Err(kick) => {
-                            self.server.send_reliable(id, &kick);
-                            self.server.kick(id, "version mismatch");
-                        }
+                    // One player per connection.
+                    match self.conns.get_mut(&id) {
+                        Some(c) if !c.asked => c.asked = true,
+                        _ => continue,
+                    }
+                    match self.check(&join) {
+                        Ok(pass) => out.push(LinkEvent::Join {
+                            conn: ConnId(id),
+                            pass,
+                        }),
+                        Err(why) => self.turn_away(id, why),
                     }
                 }
                 ServerEvent::Incoming(_, Incoming::Event(_)) => {}
@@ -256,12 +298,10 @@ impl Link for NetLink {
             Reply::Refused(r) => {
                 let why = match r {
                     Refusal::Full => KickReason::Full,
+                    Refusal::Expired => KickReason::BadToken,
                     other => KickReason::Other(format!("{other:?}")),
                 };
-                self.server
-                    .send_reliable(conn.0, &Event::Kick { reason: why });
-                self.server.kick(conn.0, "refused");
-                self.conns.remove(&conn.0);
+                self.turn_away(conn.0, why);
             }
         }
     }
@@ -380,7 +420,6 @@ impl Link for NetLink {
             .iter()
             .map(|r| NetEntity::quantise(&entity_state(r), &self.cfg))
             .collect();
-        let span = playing_span(snap.phase);
         let ids: Vec<u64> = self.conns.keys().copied().collect();
         for id in ids {
             let Some(c) = self.conns.get_mut(&id) else {
@@ -388,22 +427,17 @@ impl Link for NetLink {
             };
             let Some(slot) = c.slot else { continue };
             let own = snap.replicas.iter().position(|r| driver(r) == Some(slot));
-            if let Some((from, until)) = span {
-                let from = if from == 0 {
-                    c.phase_sent.map_or(0, |p| p.0)
-                } else {
-                    from
-                };
-                if c.phase_sent != Some((from, until)) {
-                    c.phase_sent = Some((from, until));
-                    self.server.send_reliable(
-                        id,
-                        &Event::MatchPhase {
-                            playing_from: from,
-                            playing_until: until,
-                        },
-                    );
-                }
+            if let Some((from, until)) = snap.playing
+                && c.phase_sent != snap.playing
+            {
+                c.phase_sent = snap.playing;
+                self.server.send_reliable(
+                    id,
+                    &Event::MatchPhase {
+                        playing_from: from,
+                        playing_until: until,
+                    },
+                );
             }
             let obs = match own {
                 Some(i) => Observer {
