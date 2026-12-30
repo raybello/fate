@@ -130,9 +130,17 @@ impl ChunkMeshes {
         }
     }
 
-    /// Meshes everything queued, blocking; for the first frame.
+    /// Starts the first terrain meshes. The threaded browser uploads their
+    /// results as the frame loop polls the queue.
     fn prime(&mut self, r: &mut Renderer, world: &WorldData, focus: WorldPos) {
-        for res in self.queue.finish(world, focus) {
+        #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+        let ready = {
+            self.queue.pump(world, focus);
+            self.queue.poll()
+        };
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
+        let ready = self.queue.finish(world, focus);
+        for res in ready {
             self.upload(r, &res);
         }
     }
