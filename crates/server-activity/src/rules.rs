@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::World;
 use fate_game::activity::{ActivityDef, ScoreDef};
+use fate_game::brawl::BrawlRun;
 use fate_game::quarry::{Outcome, QuarryDef, QuarryRun};
 
 /// Something the rules may score.
@@ -80,6 +81,11 @@ pub trait ActivityRules: Send {
     fn role(&self, _slot: usize) -> Option<&'static str> {
         None
     }
+    /// The numbers behind the score of the player in `slot`, for the
+    /// server's summary, if the activity keeps any.
+    fn metrics(&self, _world: &World, _slot: usize) -> Option<serde_json::Value> {
+        None
+    }
     /// How the match came out for everyone, if the activity says: an id and
     /// the scale on the loot table's drop count (FATE-61 rolls it).
     fn outcome(&self) -> Option<(&'static str, f32)> {
@@ -98,9 +104,91 @@ pub trait ActivityRules: Send {
 /// The rules `def` plays by: Quarry Rush's if it has them, otherwise points
 /// for wrecks.
 pub fn rules_for(def: &ActivityDef) -> Box<dyn ActivityRules> {
-    match &def.quarry {
-        Some(q) => Box::new(QuarryRules::new(q.clone())),
-        None => Box::new(WreckRules::new(def.score)),
+    if let Some(q) = &def.quarry {
+        Box::new(QuarryRules::new(q.clone()))
+    } else if def.brawl.is_some() {
+        Box::new(BrawlRules::new(def.score.to_win))
+    } else {
+        Box::new(WreckRules::new(def.score))
+    }
+}
+
+/// Scrapyard Brawl (FATE-62): the simulation keeps the ledger
+/// ([`BrawlRun`]: kills, assists, damage, team points); these rules read it
+/// after every tick. A player's score is their contribution, the match is
+/// decided when a team reaches `to_win`, the winning team places 1 and the
+/// other 2 (both 1 on a draw), and with `persist_wrecks` a player whose own
+/// vehicle was wrecked loses it for good.
+#[derive(Clone, Debug, Default)]
+pub struct BrawlRules {
+    to_win: Option<f32>,
+    scores: BTreeMap<usize, f32>,
+    points: [f32; 2],
+    teams: BTreeMap<usize, u8>,
+    lost: Vec<usize>,
+}
+
+impl BrawlRules {
+    /// No points yet.
+    pub fn new(to_win: Option<f32>) -> Self {
+        Self {
+            to_win,
+            ..Self::default()
+        }
+    }
+
+    /// Team points.
+    pub fn points(&self) -> [f32; 2] {
+        self.points
+    }
+}
+
+impl ActivityRules for BrawlRules {
+    fn on_event(&mut self, _event: &ActivityEvent) {}
+
+    fn metrics(&self, world: &World, slot: usize) -> Option<serde_json::Value> {
+        serde_json::to_value(world.get_resource::<BrawlRun>()?.metrics.get(&slot)?).ok()
+    }
+
+    fn on_tick(&mut self, _tick: u32, world: &World) {
+        let Some(run) = world.get_resource::<BrawlRun>() else {
+            return;
+        };
+        self.points = run.points;
+        let slots = run
+            .own
+            .keys()
+            .chain(run.metrics.keys())
+            .copied()
+            .collect::<Vec<_>>();
+        for s in slots {
+            self.scores.insert(s, run.contribution(s));
+            self.teams.insert(s, run.def.team(s));
+        }
+        self.lost = if run.def.persist_wrecks {
+            run.own_wrecked.iter().copied().collect()
+        } else {
+            Vec::new()
+        };
+    }
+
+    fn score(&self, slot: usize) -> f32 {
+        self.scores.get(&slot).copied().unwrap_or(0.0)
+    }
+
+    fn is_over(&self) -> bool {
+        self.to_win
+            .is_some_and(|w| self.points.iter().any(|p| *p >= w))
+    }
+
+    fn placement(&self, slot: usize) -> Option<u32> {
+        let team = usize::from(*self.teams.get(&slot)?);
+        let other = self.points[1 - team];
+        Some(if self.points[team] >= other { 1 } else { 2 })
+    }
+
+    fn wrecked_for_good(&self, slot: usize) -> bool {
+        self.lost.contains(&slot)
     }
 }
 
@@ -135,6 +223,10 @@ impl QuarryRules {
 
 impl ActivityRules for QuarryRules {
     fn on_event(&mut self, _event: &ActivityEvent) {}
+
+    fn metrics(&self, world: &World, slot: usize) -> Option<serde_json::Value> {
+        serde_json::to_value(world.get_resource::<QuarryRun>()?.metrics.get(&slot)?).ok()
+    }
 
     fn on_tick(&mut self, _tick: u32, world: &World) {
         let Some(run) = world.get_resource::<QuarryRun>() else {
@@ -219,6 +311,38 @@ impl ActivityRules for WreckRules {
 mod tests {
     use super::*;
     use fate_game::quarry::{QuarryLayout, RoleMetrics};
+
+    #[test]
+    fn brawl_rules_follow_the_persist_flag() {
+        let def = fate_game::activity::find("activity.scrapyard_brawl").expect("brawl");
+        let b = def.brawl.clone().expect("rules");
+        for persist in [false, true] {
+            let mut world = World::new();
+            let own = world.spawn_empty().id();
+            let mut run = BrawlRun::new(
+                fate_game::brawl::BrawlDef {
+                    persist_wrecks: persist,
+                    ..b.clone()
+                },
+                1.0,
+            );
+            run.own.insert(0, own);
+            run.own.insert(6, world.spawn_empty().id());
+            // Slot 6 wrecks slot 0's own vehicle.
+            run.wreck(own, Some(0), Some(6), 10);
+            world.insert_resource(run);
+            let mut rules = rules_for(&def);
+            rules.on_tick(11, &world);
+            assert_eq!(rules.score(6), 100.0);
+            assert_eq!((rules.placement(0), rules.placement(6)), (Some(2), Some(1)));
+            assert_eq!(
+                rules.wrecked_for_good(0),
+                persist,
+                "persist_wrecks {persist}"
+            );
+            assert!(!rules.is_over());
+        }
+    }
 
     #[test]
     fn quarry_rules_read_the_ledger() {
