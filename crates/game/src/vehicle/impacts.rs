@@ -172,6 +172,9 @@ pub fn impact_boost(
         }
     }
     for (k, entry) in vehicles.0.iter_mut().enumerate() {
+        if client_only && !entry.full_sim() {
+            continue;
+        }
         let Some(def) = entry.impact_boost.clone() else {
             continue;
         };
@@ -214,7 +217,9 @@ pub fn impact_boost(
         });
         let set = |world: &mut fate_sim::RapierWorld, n: u32| {
             for pt in a.parts.iter().filter(|pt| pt.attached) {
-                world.set_extra_solver_iterations(pt.body, n);
+                if world.body_exists(pt.body) {
+                    world.set_extra_solver_iterations(pt.body, n);
+                }
             }
         };
         if hit || ahead || closing[k] || dv > def.delta_v_mps {
