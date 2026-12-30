@@ -55,6 +55,13 @@ service worker, `coi-sw.js`, that re-serves each response with the headers.
     Cloudflare and by range on Pages
     ([asset pack](../specs/asset-pack.md)).
 
+!!! warning "Differences from Plane (07b §11)"
+    - **The web pack is an index plus content-hashed volumes of about
+      256 KB,** where Plane asks for one `fate.pak` read by range requests.
+      The client sends range requests only to a host that supports them. The
+      desktop packages carry the single-file pack. Approved by Tiny,
+      2026-12-30.
+
 **Proposed: B, Cloudflare Pages, once the owner approves a Cloudflare
 account. Until then, A stays.** A is not a stopgap that needs replacing in a
 hurry: it is isolated today, and the test below keeps it that way.
