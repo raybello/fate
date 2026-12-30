@@ -222,6 +222,12 @@ impl ActivityServer {
         &self.host
     }
 
+    /// The simulation, to set a scene up in tests and benchmarks. A match
+    /// changed through it no longer replays from its recorded inputs.
+    pub fn host_mut(&mut self) -> &mut SimHost {
+        &mut self.host
+    }
+
     /// Input counters by player slot.
     pub fn input_stats(&self) -> Vec<InputStats> {
         self.queues.iter().map(|q| q.stats).collect()

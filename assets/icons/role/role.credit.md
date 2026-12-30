@@ -1,0 +1,1 @@
+| `assets/icons/role/*.png` | Fate UI icons: activity role glyphs (digger, hauler, guard) | original vector (Fate) | LicenseRef-Fate-Generated | FATE-63 activity HUD roles; SVG sources in `assets/icons/role/*.svg` | 2026-12-30 | cleared | White glyph on black rendered from SVG at 1024×1024, keyed to white plus alpha and resized to 64×64 by `fate-tools icon-import`. |
