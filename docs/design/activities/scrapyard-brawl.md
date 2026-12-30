@@ -142,6 +142,11 @@ drops and 8 get two, the same as before.
 Holds go mostly to the team that is winning the middle, so a single holder's match can be
 far from the mean. And bots almost never make an assist, so `per_assist` is not tested by this.
 
+![The online cues at noon and dusk: enemy markers and none on the team mate, the hold zone's ring from outside and inside, and edge arrows](../../assets/img/fate-62/brawl-online-cues.jpg)
+
+A networked match with 11 bots, at noon (left) and dusk (right). The cues follow the server's match
+phase, so nothing shows during the countdown.
+
 ## What the HUD gets
 
 `BrawlRules::hud_state` fills the [activity record](../../architecture/net-protocol.md#activity-state-protocol-4)

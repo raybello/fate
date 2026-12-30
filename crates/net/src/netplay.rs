@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::Entity;
 use fate_core::{App, InputFrame, Quat, Vec3, WorldOrigin, WorldPos};
+use fate_game::activity::MatchClock;
 use fate_game::physics::Physics;
 use fate_game::replicate::NetIds;
 use fate_game::rewind::{self, RemotePartOffset, RewindState};
@@ -257,6 +258,17 @@ impl NetPlay {
     /// The first tick the match plays, once the server has said.
     pub fn playing_from(&self) -> Option<u32> {
         self.playing_from
+    }
+
+    /// The match clock at `tick`, from the phase the server sent: not running
+    /// before it says when play starts, and over from the tick play ends.
+    pub fn match_clock(&self, tick: u32) -> MatchClock {
+        MatchClock {
+            running_from: self.playing_from,
+            players: self.players,
+            over: self.playing_until.is_some_and(|u| tick >= u),
+            server: true,
+        }
     }
 
     /// The activity's state, read-only: what its HUD shows (FATE-63).
@@ -890,6 +902,23 @@ mod tests {
     use super::*;
     use crate::entity::{EntityKind, EntityState, NetEntity};
     use crate::session::{Observer, ServerConn};
+
+    /// The match clock follows the server's phase, not the scene's own.
+    #[test]
+    fn the_match_clock_is_the_servers() {
+        let mut host = fate_game::sim_host::SimHost::new("test.lagcomp.strafe", 1).expect("scene");
+        let mut np = NetPlay::new(2, InputFrame::default());
+        assert!(!np.match_clock(500).live(500), "nothing said yet");
+        np.on_event(
+            &mut host.app,
+            &Event::MatchPhase {
+                playing_from: 600,
+                playing_until: Some(900),
+            },
+        );
+        let live = |t| np.match_clock(t).live(t);
+        assert_eq!([599, 600, 899, 900].map(live), [false, true, true, false]);
+    }
 
     /// A snapshot that arrives before JoinAccepted does not make the own
     /// vehicle a remote one.
