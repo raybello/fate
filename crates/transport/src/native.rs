@@ -14,6 +14,12 @@
 //! The WebSocket listener speaks plain `ws://`: in production TLS ends at
 //! the proxy in front of it (FATE-65). Browsers allow `ws://localhost`
 //! from a secure page, so dev needs no certificate for it.
+//!
+//! The desktop client also connects to a `wss://` fallback, as a tester off
+//! the host's network does through the playtest tunnel (ADR 0017). It checks
+//! the proxy's certificate against the platform's roots, with no pinning and
+//! no way to skip the check; `SSL_CERT_FILE` or `SSL_CERT_DIR` replace those
+//! roots, which is how a dev certificate is trusted (`rustls-native-certs`).
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -604,13 +610,9 @@ impl NativeClient {
         if let Some(url) = &opts.ws_url {
             let url = url.clone();
             match rt.block_on(async move {
-                tokio::time::timeout(
-                    Duration::from_secs(3),
-                    tokio_tungstenite::connect_async(url),
-                )
-                .await
+                tokio::time::timeout(Duration::from_secs(3), connect_ws(url)).await
             }) {
-                Ok(Ok((ws, _))) => {
+                Ok(Ok(ws)) => {
                     let connect_time = start.elapsed();
                     let (tx, out_rx) = mpsc::unbounded_channel();
                     let (in_tx, rx) = mpsc::unbounded_channel();
@@ -656,6 +658,49 @@ impl NativeClient {
         let _ = self.tx.send(Out::Close("bye".into()));
         self.rt.shutdown_timeout(Duration::from_millis(200));
     }
+}
+
+/// Opens the WebSocket fallback: plain for `ws://`, TLS for `wss://` with
+/// the certificate checked against [`tls_roots`].
+async fn connect_ws(
+    url: String,
+) -> Result<tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>, String>
+{
+    let connector = if url.starts_with("wss://") {
+        // ring, as wtransport builds rustls: aws-lc-rs would add a C build
+        // for the post-quantum key exchange this link does not need.
+        #[allow(deprecated)]
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .map_err(|e| e.to_string())?
+            .with_root_certificates(tls_roots()?)
+            .with_no_client_auth();
+        Some(tokio_tungstenite::Connector::Rustls(Arc::new(config)))
+    } else {
+        None
+    };
+    tokio_tungstenite::connect_async_tls_with_config(url, None, false, connector)
+        .await
+        .map(|(ws, _)| ws)
+        .map_err(|e| e.to_string())
+}
+
+/// The roots a `wss://` certificate must chain to: the platform's, or the
+/// PEM files `SSL_CERT_FILE` / `SSL_CERT_DIR` name instead.
+fn tls_roots() -> Result<rustls::RootCertStore, String> {
+    let found = rustls_native_certs::load_native_certs();
+    let mut roots = rustls::RootCertStore::empty();
+    let (added, _) = roots.add_parsable_certificates(found.certs);
+    if added == 0 {
+        let why = found
+            .errors
+            .first()
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        return Err(format!("no TLS root certificates found {why}"));
+    }
+    Ok(roots)
 }
 
 async fn connect_wt(
