@@ -38,6 +38,7 @@ fate-ui = { path = "crates/ui" }
 fate-meta = { path = "crates/meta" }
 fate-meta-memory = { path = "crates/meta-memory" }
 fate-meta-spacetime = { path = "crates/meta-spacetime" }
+fate-auth = { path = "crates/auth" }
 fate-transport = { path = "crates/transport" }
 fate-meshopt = { path = "crates/meshopt" }
 
@@ -75,6 +76,7 @@ ron = { version = "0.12", features = ["integer128"] }
 # cpal needs the ALSA headers there.
 cpal = "0.18"
 serde_json = "1"
+ring = "0.17"
 toml = "1"
 bincode = { version = "2", features = ["serde"] }
 zstd = "0.14"
@@ -152,11 +154,8 @@ opt-level = "z"
 [profile.wasm-release.package.fate-meta-memory]
 opt-level = "z"
 
-# Size-optimize browser integration while keeping the simulation and renderer
-# at the profile default. Transport I/O runs in the JavaScript worker.
-[profile.wasm-release.package.fate-client-web]
-opt-level = "s"
-
+# Transport I/O runs in the JavaScript worker: size over speed for the
+# browser's transport glue.
 [profile.wasm-release.package.fate-transport]
 opt-level = "z"
 

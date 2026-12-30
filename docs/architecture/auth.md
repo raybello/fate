@@ -55,10 +55,30 @@ For example, `Sh1tlord` folds to `shitlord` and is refused, while `Peacock`
 and `Grapevine` are allowed. Short words that sit inside innocent names are
 left off the list and handled by reports.
 
+## The dev provider (`fate-auth --dev`)
+
+A minimal OIDC issuer for development and tests (`crates/auth`), so the
+whole flow runs with no third party. It signs ES256 id_tokens; SpacetimeDB
+refuses EdDSA ("InvalidAlgorithm", checked on 2.19).
+
+```sh
+fate-auth --dev --listen 127.0.0.1:8090        # makes dev-oidc.pk8 on first start
+fate-tools admin allow-issuer --issuer http://127.0.0.1:8090 --url http://127.0.0.1:3010 --db fate-meta --token $OWNER
+```
+
+| Endpoint | What |
+| --- | --- |
+| `GET /.well-known/openid-configuration`, `GET /jwks.json` | Discovery and the public key. SpacetimeDB fetches them to check a token |
+| `GET /authorize` | The authorization code flow with PKCE S256. It shows a form where any email signs in, then redirects back with a code. Only `localhost` and `127.0.0.1` redirect URIs are accepted |
+| `POST /token` | Exchanges the code and its verifier for an id_token (`sub` = `dev:<email>`, `aud` = `fate`). Sends CORS headers, so the game's page can call it |
+
+The SpacetimeDB conformance harness runs one on a free port, allows its
+issuer, and mints tokens with `DevIssuer::mint`. So
+`display_names_and_account_links` links and recovers accounts against the
+real module in CI's `spacetime` job.
+
 ## Still to come (FATE-99)
 
-- **Part 2:** the dev provider (`fate-auth --dev`), and a SpacetimeDB test of
-  linking and recovery against it.
 - **Part 3:** the clients. The web keeps its token in IndexedDB, desktop in
   the OS keychain (the `keyring` crate), and sign-out clears both. Then the
   name prompt, the link button, and a Playwright test that the page stays
