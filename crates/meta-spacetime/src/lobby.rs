@@ -196,6 +196,12 @@ impl SpacetimeLobby {
         }
     }
 
+    /// Closes the connection; the module's `client_disconnected` reducer
+    /// then takes this connection's ticket out of the queue.
+    pub fn disconnect(&self) {
+        let _ = self.conn.disconnect();
+    }
+
     /// The token to keep for next time, once the server has given it.
     pub fn token(&self) -> Option<String> {
         self.inbox.lock().expect("lock").token.clone()

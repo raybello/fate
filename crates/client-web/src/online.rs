@@ -442,6 +442,14 @@ impl Online {
     }
 }
 
+impl Drop for Online {
+    fn drop(&mut self) {
+        if matches!(self.flow.stage(), Stage::Queued { .. }) {
+            let _ = self.flow.cancel(&mut *self.lobby);
+        }
+    }
+}
+
 /// The results screen's rows from a stored result.
 pub fn results_view(activity: &str, r: &Results) -> ResultsView {
     let line = &r.row.line;
