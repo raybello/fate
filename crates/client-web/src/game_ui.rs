@@ -793,11 +793,7 @@ impl GameUi {
                 && demo.net.is_none()
                 && let Some(clock) = &mut demo.lighting_clock
             {
-                egui::Window::new("Time of day")
-                    .default_pos(egui::pos2(18.0, 18.0))
-                    .collapsible(false)
-                    .resizable(false)
-                    .show(ctx, |ui| clock.controls(ui));
+                clock.controls(ctx);
             }
             if let (Some(g), Some(view)) = (self.garage.as_mut(), garage_view.as_ref()) {
                 let icons = &self.icons;
