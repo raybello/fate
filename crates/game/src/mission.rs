@@ -2038,7 +2038,10 @@ fn check_wreck(world: &mut World, run: &mut MissionRun) {
     let Some(s) = player_frame(world) else { return };
     let rules = &run.def.rules;
     if (s.rot * Vec3::Y).y < rules.flip_up_y {
-        run.flipped_ticks += 1;
+        // The player is getting it back up ([`crate::self_right`]).
+        if world.resource::<Vehicles>().0[v].self_right.held == 0 {
+            run.flipped_ticks += 1;
+        }
     } else {
         run.flipped_ticks = 0;
     }

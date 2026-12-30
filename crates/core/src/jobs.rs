@@ -12,9 +12,8 @@
 //! meshing, decoding. [`JobPool::map`] returns results in input order, so
 //! callers that need a stable order get it for free.
 //!
-//! A browser's main thread may not block, so [`JobHandle::join`] and
-//! [`JobPool::map`] must only be called on the main thread in the
-//! single-threaded build. The threaded build runs them from a worker.
+//! Browser frame work polls background jobs. Synchronous simulation jobs
+//! use [`JobPool::for_sync`] to run inline on the web and keep tick order.
 
 use std::sync::mpsc;
 
@@ -24,7 +23,9 @@ pub const THREADED: bool = cfg!(any(not(target_arch = "wasm32"), target_feature 
 
 /// The process-wide job pool. Cheap to copy; all handles share one pool.
 #[derive(Copy, Clone, Debug, Default)]
-pub struct JobPool;
+pub struct JobPool {
+    inline: bool,
+}
 
 /// A job started with [`JobPool::spawn`].
 #[derive(Debug)]
@@ -55,14 +56,22 @@ impl<T> JobHandle<T> {
 impl JobPool {
     /// The global pool.
     pub fn global() -> Self {
-        JobPool
+        Self::default()
+    }
+
+    /// Runs jobs inline on the web so a synchronous sim tick never waits on
+    /// the browser main thread. Native callers still use the global pool.
+    pub fn for_sync() -> Self {
+        Self {
+            inline: cfg!(target_arch = "wasm32"),
+        }
     }
 
     /// Threads that run jobs: rayon's thread count, or 1 in a single-threaded
     /// build. In the threaded browser build this creates rayon's global pool,
     /// so call it only after JavaScript has run `initThreadPool(n)`.
     pub fn threads(&self) -> usize {
-        if THREADED {
+        if THREADED && !self.inline {
             rayon::current_num_threads()
         } else {
             1
@@ -75,7 +84,7 @@ impl JobPool {
         T: Send + 'static,
         F: FnOnce() -> T + Send + 'static,
     {
-        if !THREADED {
+        if !THREADED || self.inline {
             // rayon's single-thread fallback may never run a spawned job, so
             // run it now.
             return JobHandle {
@@ -98,7 +107,7 @@ impl JobPool {
         T: Send,
         F: Fn(I) -> T + Send + Sync,
     {
-        if !THREADED {
+        if !THREADED || self.inline {
             return items.into_iter().map(f).collect();
         }
         use rayon::prelude::*;
@@ -127,7 +136,7 @@ impl JobPool {
         R: Send,
         F: Fn(usize) -> R + Sync,
     {
-        if !THREADED || n < 2 || self.threads() < 2 {
+        if !THREADED || self.inline || n < 2 || self.threads() < 2 {
             return (0..n).map(f).collect();
         }
         use std::sync::Mutex;
