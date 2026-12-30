@@ -252,11 +252,13 @@ native path's: `terrain_layer_rows` and `mip_rows` are the loops
 `terrain_layer` and `mip_chain` use, and unit tests compare them byte for
 byte. Natively the layers are still built at once.
 
-**How far the ground is drawn.** Missions draw the LOD 0 chunks, out to about
-256 m. `far_terrain` in `data/graphics.ron` (FATE-128, off because it goes over
-the draw and triangle targets) draws the coarser rings as well, out to 1,024 m. They are loaded and
-meshed either way. [ADR 0015](../adr/0015-terra-concepts.md) has the pictures
-and the cost.
+**How far the ground is drawn.** Missions draw every loaded ring, out to
+1,024 m: `far_terrain` in `data/graphics.ron` (FATE-128), on since the fourth
+terrain level (LOD 3, 4 m cells, from 704 m) brought the ground view under
+the draw and triangle targets. With it off, only the LOD 0 chunks draw, out
+to about 256 m. The rings are loaded and meshed either way. The web client
+takes `?far=off` (or `far=on`) to compare. [ADR 0015](../adr/0015-terra-concepts.md)
+has the pictures and the cost.
 
 ## Sky and fog
 

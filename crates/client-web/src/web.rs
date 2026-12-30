@@ -164,6 +164,9 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         None => Demo::with_mode(&mut renderer, &opts.scene, opts.seed, opts.play).map_err(err)?,
     };
     let t_scene = now();
+    if let (Some(far), Some(t)) = (opts.far, demo.game_terrain.as_mut()) {
+        t.far = far;
+    }
     if let Some(s) = demo.showcase.as_mut() {
         s.flash_on = opts.flash;
     }

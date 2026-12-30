@@ -26,9 +26,10 @@ pub const SAMPLES: usize = CHUNK + 1;
 pub const SAMPLE_COUNT: usize = SAMPLES * SAMPLES * SAMPLES;
 /// Quantisation steps per cell: `127 / 2`, so ±2 cells fill the `i8` range.
 pub const Q_PER_CELL: f32 = 127.0 / 2.0;
-/// The coarsest LOD the residency manager asks for (06b §5: rings at 256, 512
-/// and 1,024 m).
-pub const MAX_LOD: u8 = 2;
+/// The coarsest LOD the residency manager can ask for: LOD 2 in 06b §5
+/// (rings at 256, 512 and 1,024 m), and LOD 3 (4 m cells) in the far ring
+/// since FATE-128 (`lod3_from_m` in `data/residency.ron`).
+pub const MAX_LOD: u8 = 3;
 
 const _: () = assert!(CHUNK as f32 * VOXEL == CHUNK_SIZE);
 

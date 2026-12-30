@@ -2,7 +2,9 @@
 //! the focus, at which LOD, and which to evict.
 //!
 //! The wanted set is a quadtree over chunk columns. Start from LOD 2 columns
-//! (64 m) within the outer ring; split a column into its four LOD 1 children
+//! (64 m) within the outer ring, or from LOD 3 columns (128 m) when the far
+//! ring is split at [`ResidencyConfig::lod3_from_m`] (FATE-128), splitting
+//! those into LOD 2 inside it; split a column into its four LOD 1 children
 //! while it is nearer than the middle ring, and those into LOD 0 children
 //! while nearer than the inner ring. Distance is horizontal, from the focus
 //! to the nearest point of the column. The result tiles the ground with no
@@ -16,17 +18,25 @@
 //! wanted go first (LRU).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+use serde::Deserialize;
 
 use fate_core::{CHUNK_SIZE, WorldPos};
 
 use crate::voxel::{ChunkCoord, I64Vec3, MAX_LOD};
 use crate::world_data::WorldData;
 
-/// Residency settings. Defaults are 06b §5.
+/// Residency settings. Defaults are `data/residency.ron` (06b §5, FATE-128).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct ResidencyConfig {
-    /// Outer radius, metres, of LOD 0, 1 and 2.
+    /// Outer radius, metres, of LOD 0, 1 and the far ring (LOD 2, or LOD 2
+    /// and 3 when split by [`lod3_from_m`](Self::lod3_from_m)).
     pub rings: [f32; 3],
+    /// FATE-128: the far ring is LOD 2 out to here and LOD 3 (4 m cells)
+    /// beyond. Only when it lies between the middle and the far ring;
+    /// `None` keeps LOD 2 out to the far ring.
+    pub lod3_from_m: Option<f32>,
     /// Most chunks kept loaded.
     pub cap: usize,
     /// Chunks whose column lies within this distance of the focus are always
@@ -45,14 +55,53 @@ pub struct ResidencyConfig {
     pub far_budget: Option<(fn() -> f64, f32)>,
 }
 
+/// `data/residency.ron`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResidencyFile {
+    version: u32,
+    rings: [f32; 3],
+    lod3_from_m: Option<f32>,
+    cap: usize,
+    sync_m: f32,
+    loads_per_update: usize,
+}
+
 impl Default for ResidencyConfig {
     fn default() -> Self {
+        static F: OnceLock<ResidencyFile> = OnceLock::new();
+        let f = F.get_or_init(|| {
+            let f: ResidencyFile = ron::from_str(include_str!("../../../data/residency.ron"))
+                .expect("data/residency.ron is valid");
+            assert_eq!(f.version, 1, "data/residency.ron: unsupported version");
+            f
+        });
         Self {
-            rings: [256.0, 512.0, 1024.0],
-            cap: 3000,
-            sync_m: 96.0,
-            loads_per_update: 64,
+            rings: f.rings,
+            lod3_from_m: f.lod3_from_m,
+            cap: f.cap,
+            sync_m: f.sync_m,
+            loads_per_update: f.loads_per_update,
             far_budget: None,
+        }
+    }
+}
+
+impl ResidencyConfig {
+    /// The coarsest LOD wanted: 3 when the far ring is split, else 2.
+    pub fn top_lod(&self) -> u8 {
+        match self.lod3_from_m {
+            Some(d) if d > self.rings[1] && d < self.rings[2] => 3,
+            _ => 2,
+        }
+    }
+
+    /// Outer radius, m, of LOD `lod`'s ring.
+    pub fn ring(&self, lod: u8) -> f32 {
+        match (lod, self.top_lod()) {
+            (0 | 1, _) => self.rings[lod as usize],
+            (2, 3) => self.lod3_from_m.unwrap_or(self.rings[2]),
+            _ => self.rings[2],
         }
     }
 }
@@ -172,9 +221,10 @@ impl Residency {
         let base = focus.chunk;
         let fx = focus.local.x;
         let fz = focus.local.z;
-        let top = MAX_LOD;
+        let top = self.config.top_lod();
+        debug_assert!(top <= MAX_LOD);
         let top_size = CHUNK_SIZE * (1u32 << top) as f32;
-        let r = self.config.rings[top as usize];
+        let r = self.config.ring(top);
         let reach = (r / top_size).ceil() as i64 + 1;
         let tb = ChunkCoord::containing(base, top);
         let mut cols: Vec<(f32, i64, i64, u8)> = Vec::new();
@@ -195,10 +245,10 @@ impl Residency {
                 m.z as f32 * CHUNK_SIZE,
                 size,
             );
-            if d > self.config.rings[lod as usize] && lod == top {
+            if d > self.config.ring(lod) && lod == top {
                 continue;
             }
-            if lod > 0 && d < self.config.rings[lod as usize - 1] {
+            if lod > 0 && d < self.config.ring(lod - 1) {
                 for (cx, cz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                     stack.push((x * 2 + cx, z * 2 + cz, lod - 1));
                 }
@@ -453,9 +503,11 @@ mod tests {
             }
         }
         assert!(cover.values().all(|&k| k == 1), "overlap");
-        // The inner ring is all LOD 0, and the far edge is LOD 2.
+        // The inner ring is all LOD 0, then LOD 2 and, at the far edge,
+        // LOD 3 (FATE-128).
         assert!(columns.iter().filter(|c| c.2 == 0).count() >= 790);
         assert!(set.iter().any(|c| c.lod == 2));
+        assert!(set.iter().any(|c| c.lod == 3));
         let lod_at = |x: i64, z: i64| {
             set.iter()
                 .find(|c| c.lod == 0 && c.x == x && c.z == z)
@@ -463,6 +515,44 @@ mod tests {
         };
         assert!(lod_at(0, 0) && lod_at(14, 0) && lod_at(-15, 3));
         assert!(set.len() <= 3000);
+    }
+
+    /// FATE-128: LOD 3 only in the far ring, past `lod3_from_m`; without
+    /// the split, or with rings inside it, none at all, and the set is what
+    /// it was before.
+    #[test]
+    fn lod3_only_past_its_ring() {
+        let w = flat();
+        let focus = WorldPos::new(I64Vec3::ZERO, Vec3::new(5.0, 0.0, 9.0));
+        let r = Residency::default();
+        let from = r
+            .config
+            .lod3_from_m
+            .expect("data/residency.ron splits the far ring");
+        for c in r.wanted_set(&w, focus) {
+            let size = c.size();
+            let m = c.min_lod0().as_vec3() * CHUNK_SIZE;
+            let d = column_distance(5.0, 9.0, m.x, m.z, size);
+            match c.lod {
+                3 => assert!(d >= from - 1e-3, "LOD 3 at {d} m"),
+                // The children of a split LOD 3 column reach up to one
+                // LOD 3 column (128 m, its diagonal) past the split.
+                2 => assert!(d < from + 182.0, "LOD 2 at {d} m"),
+                _ => {}
+            }
+        }
+        let off = Residency::new(ResidencyConfig {
+            lod3_from_m: None,
+            ..Default::default()
+        });
+        assert!(off.wanted_set(&w, focus).iter().all(|c| c.lod <= 2));
+        let small = Residency::new(ResidencyConfig {
+            rings: [64.0, 64.0, 64.0],
+            ..Default::default()
+        });
+        assert!(small.wanted_set(&w, focus).iter().all(|c| c.lod <= 2));
+        // Fewer far columns: four LOD 2 columns become one LOD 3 column.
+        assert!(r.wanted_set(&w, focus).len() < off.wanted_set(&w, focus).len());
     }
 
     #[test]
