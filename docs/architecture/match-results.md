@@ -188,6 +188,15 @@ queue, which the snake draft balances teams with.
 The memory store keeps the same in maps. Its solo snapshot leaves them out,
 like the queue, because a solo store never takes a server's report.
 
+## The results screen
+
+The client reads its line back with `match_result(match_id)` once the server has closed the match
+(`fate_net::lobby::MatchFlow`, Reporting), then reads `my_items` until every item on the receipt
+is there. The screen shows the placement (`1st`), the score line (contribution and match length),
+the role with what it earned, the rating before and after, and each drop in its tier's colour,
+marked "on its way…" until it arrives. Continue goes back to the title. See
+[The player's way through it](matchmaking.md#the-players-way-through-it).
+
 ## Testing
 
 - The conformance suite runs on both stores. `match_reports_follow_the_match`
@@ -203,6 +212,10 @@ like the queue, because a solo store never takes a server's report.
   are credited and the loaner is untouched, in both kinds of activity.
 - `fate_meta::mmr`'s unit tests: even teams, an upset, ties, and a
   free-for-all that sums to about zero.
+- `crates/server-activity/tests/match_loop.rs`: the whole loop on the
+  memory store, from two players queueing to their results and drops
+  (FATE-60). The real server signs and spools its report, and the dev host
+  delivers it.
 
 !!! warning "Differences from Plane (FATE-61, 07b §8)"
     - **The reducer is `report_match_result(auth, report)`**, Phase 2's

@@ -83,5 +83,9 @@
         (kind: Collect,  cues: [Ring, Marker, Arrow, Hint], hint: Some("Stop inside the ring and hold E")),
         (kind: Defend,   cues: [Ring, Marker, Arrow],       hint: None),
         (kind: Station,  cues: [Ring, Marker],              hint: None),
+        // Another player's vehicle in a match (FATE-60).
+        (kind: Opponent, cues: [Marker, Arrow, Hint],       hint: Some("Wreck the other vehicle before time runs out")),
+        // A vehicle of the other team in a team match (FATE-62).
+        (kind: Enemy,    cues: [Marker, Arrow],             hint: None),
     ],
 )

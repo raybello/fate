@@ -45,6 +45,9 @@ pub struct Requests {
     /// Join this activity server (`host:port`, FATE-57): the title's Join
     /// server row.
     pub join: Option<String>,
+    /// Join this match's server (`host:port`) with this signed token
+    /// (FATE-60): the queue found a match.
+    pub connect: Option<(String, Vec<u8>)>,
 }
 
 /// The UI state.
@@ -117,6 +120,10 @@ pub struct GameUi {
     chart_tex: Option<(u64, egui::TextureId)>,
     /// The last frame's time, s.
     dt: f32,
+    /// Online play (FATE-60), when the client has a lobby.
+    pub online: Option<super::online::Online>,
+    /// The roster is open as the online vehicle picker.
+    online_pick: bool,
 }
 
 /// The damage silhouette, its texture and the health it shows.
@@ -209,6 +216,8 @@ impl GameUi {
             chart: None,
             chart_tex: None,
             dt: 0.0,
+            online: None,
+            online_pick: false,
         }
     }
 
@@ -236,6 +245,38 @@ impl GameUi {
         self.garage = None;
         self.roster = Some((RosterScreen::default(), mode));
         self.roster_message = None;
+        self.online_pick = false;
+    }
+
+    /// Keeps the menu on the online flow's screen (the queue, the connecting
+    /// screen, the results), and asks to connect when a match is ready.
+    fn follow_online(&mut self) {
+        let Some(online) = self.online.as_mut() else {
+            return;
+        };
+        let now = super::clock_ms();
+        if let Some(fate_net::lobby::Action::Connect { addr, token, .. }) = online.poll(now) {
+            self.requests.connect = Some((addr, token));
+        }
+        self.data.online = Some(online.menu(now));
+        if self.roster.is_some() {
+            return;
+        }
+        let flow_screens = [Screen::Queue, Screen::Connecting, Screen::Results];
+        match online.screen() {
+            Some(s) if self.menu.screen() != Some(s) => {
+                self.menu = MenuState::title();
+                self.menu.open(s);
+            }
+            None if self
+                .menu
+                .screen()
+                .is_some_and(|now| flow_screens.contains(&now)) =>
+            {
+                self.menu = MenuState::title();
+            }
+            _ => {}
+        }
     }
 
     /// The pointer moved to `(x, y)` physical pixels.
@@ -709,10 +750,16 @@ impl GameUi {
         let mut menu_events = Vec::new();
         let mut garage_events = Vec::new();
         demo.set_turntable(self.garage.is_some() || self.roster.is_some());
+        self.follow_online();
+        let online_pick = self.online_pick;
+        let online = self.online.as_ref();
         let roster_view = self
             .roster
             .as_ref()
-            .map(|(_, mode)| demo.roster_view(mode.clone(), self.roster_message.clone()))
+            .map(|(_, mode)| match (online_pick, online, mode) {
+                (true, Some(o), RosterMode::Pick { activity }) => o.roster_view(activity),
+                _ => demo.roster_view(mode.clone(), self.roster_message.clone()),
+            })
             .map(|mut v| {
                 v.repair_key = fate_ui::workbench::surge_prompt(&self.settings);
                 v
@@ -834,9 +881,30 @@ impl GameUi {
         });
         for e in roster_events {
             match e {
+                RosterEvent::Pick(fate_ui::roster::CardId::Owned(id)) if self.online_pick => {
+                    if let Some(o) = self.online.as_mut() {
+                        match o.queue(id, super::clock_ms()) {
+                            Ok(()) => {
+                                self.roster = None;
+                                self.online_pick = false;
+                                self.menu = MenuState::title();
+                                self.menu.open(Screen::Queue);
+                            }
+                            Err(e) => o.message = Some(e),
+                        }
+                    }
+                }
+                RosterEvent::Close if self.online_pick => {
+                    self.roster = None;
+                    self.online_pick = false;
+                    self.menu = MenuState::title();
+                    self.menu.open(Screen::Online);
+                }
                 RosterEvent::Turn(y, p) => demo.turn(y, p),
                 RosterEvent::Zoom(z) => demo.zoom(z),
                 RosterEvent::Close => self.roster = None,
+                // The online picker only picks: no repairs or parts from it.
+                _ if self.online_pick => {}
                 RosterEvent::Parts(_) => {
                     // The vehicle is already on the pad (focused).
                     self.open_garage(GarageTab::Vehicle);
@@ -901,6 +969,23 @@ impl GameUi {
                 UiEvent::BeginRebind(_) => self.input.begin_capture(),
                 UiEvent::Quit => self.requests.quit = true,
                 UiEvent::JoinServer => self.requests.join = self.data.join_server.clone(),
+                UiEvent::PickActivity(i) => {
+                    if let Some(view) = self.online.as_mut().and_then(|o| o.pick_activity(i)) {
+                        self.open_roster(view.mode);
+                        self.online_pick = true;
+                    }
+                }
+                UiEvent::CancelQueue => {
+                    if let Some(o) = self.online.as_mut() {
+                        o.cancel();
+                    }
+                }
+                UiEvent::ResultsDone => {
+                    if let Some(o) = self.online.as_mut() {
+                        o.done();
+                    }
+                    self.menu = MenuState::title();
+                }
                 UiEvent::PlayMission(i) => {
                     if let Some((_, scene)) = self.missions.get(i)
                         && scene != demo.scenario()
