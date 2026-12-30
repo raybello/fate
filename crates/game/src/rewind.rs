@@ -47,6 +47,40 @@ pub struct RewindState {
     /// Which of its bodies are the terrain's colliders.
     terrain: Option<SavedColliders>,
     vehicles: Vec<VehicleDyn>,
+    /// [`structure`] then.
+    structure: u64,
+}
+
+impl RewindState {
+    /// Whether `world` can go back to this state: no entity got or lost a
+    /// physics body since (a respawn, a husk or a pickup cleared, debris).
+    /// A load brings back bodies, not entities, so an entity made since
+    /// would point at a body that is not there, or is another's.
+    pub fn fits(&self, world: &World) -> bool {
+        self.structure == structure(world)
+    }
+}
+
+/// Which entity has which physics body, as one number. The order of the
+/// entities does not matter. Terrain colliders are not entities.
+fn structure(world: &World) -> u64 {
+    let one = |e: Entity, b: fate_sim::BodyHandle| {
+        let mut h = fate_core::hash::StateHasher::new();
+        h.u64(e.to_bits()).u32(b.0);
+        h.finish()
+    };
+    let vehicles = world
+        .get_resource::<Vehicles>()
+        .into_iter()
+        .flat_map(|vs| &vs.0)
+        .map(|v| one(v.entity, v.assembly.root));
+    let sum = vehicles.fold(0u64, u64::wrapping_add);
+    let Some(mut q) = world.try_query::<(Entity, &crate::physics::SimBody)>() else {
+        return sum;
+    };
+    q.iter(world)
+        .map(|(e, b)| one(e, b.0))
+        .fold(sum, u64::wrapping_add)
 }
 
 impl RewindState {
@@ -244,11 +278,13 @@ pub fn save(world: &World) -> RewindState {
         physics,
         terrain: world.get_resource::<Terrain>().map(|t| t.colliders.save()),
         vehicles,
+        structure: structure(world),
     }
 }
 
 /// Puts `world` back to `s`. Vehicles spawned since keep their state;
-/// those gone since are not brought back.
+/// those gone since are not brought back. If the world's entities may have
+/// changed since, ask [`RewindState::fits`] first.
 pub fn load(world: &mut World, s: &RewindState) {
     load_physics(world, s);
     if let Some(mut vs) = world.get_resource_mut::<Vehicles>() {

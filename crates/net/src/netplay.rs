@@ -842,6 +842,11 @@ impl NetPlay {
             }
             snap_tick -= 1;
         };
+        // A vehicle respawned or a pickup went since: the server's next state
+        // corrects from a newer snapshot.
+        if !state.fits(&app.world) {
+            return;
+        }
         rewind::load(&mut app.world, &state);
         for t in snap_tick..s {
             let input = self.ring.get(t).map_or(self.hold, |x| x.input);

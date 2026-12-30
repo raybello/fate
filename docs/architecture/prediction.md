@@ -212,6 +212,10 @@ weapon and collision hits make no damage; `damage::set_part_state` takes the ser
 and breaks a part off as the server did. A part coming off changes the vehicle, which the saved
 rewind states do not have, so the prediction ring starts again from that tick.
 
+A saved state holds bodies, not entities. When an entity got or lost its body after the save (a
+respawn, a husk or pickup cleared), the state no longer fits (`RewindState::fits`): the client
+skips that correction and takes the next one, from a newer snapshot.
+
 ### Joining after the start
 
 An activity with `late_join: true` (`net_duel`, `net_open`, `net_trio`) takes new players while it

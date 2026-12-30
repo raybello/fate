@@ -146,3 +146,33 @@ fn a_late_joiner_on_voxel_ground_knows_the_terrains_colliders() {
         late.step(i);
     }
 }
+
+/// A saved state is of no use once an entity has got or lost a physics body:
+/// a respawned vehicle has none in it. A networked client asks before it
+/// loads one.
+#[test]
+fn a_state_does_not_fit_once_a_vehicle_came_or_went() {
+    let mut host = SimHost::new("test.brawl.bots12", 7).expect("scenario");
+    let run = |host: &mut SimHost| {
+        for _ in 0..20 {
+            let i = driving_only(host);
+            host.step(i);
+        }
+    };
+    run(&mut host);
+    let saved = host.save_rewind();
+    run(&mut host);
+    assert!(saved.fits(&host.app.world), "driving changes nothing");
+    let world = &mut host.app.world;
+    let gone = world.resource::<fate_game::vehicle::Vehicles>().0[3].entity;
+    fate_game::vehicle::despawn_vehicle(world, gone);
+    assert!(!saved.fits(world), "a vehicle went");
+    let saved = host.save_rewind();
+    let world = &mut host.app.world;
+    let def = world.resource::<fate_game::brawl::BrawlRespawn>().0.clone();
+    let at = fate_sim::Isometry::from_pos(fate_core::Vec3::new(0.0, 3.0, 40.0));
+    fate_game::vehicle::spawn_vehicle_in(world, &def, fate_game::garage::library(), at)
+        .expect("builds");
+    assert!(!saved.fits(world), "a vehicle came");
+    assert!(host.save_rewind().fits(&host.app.world));
+}
