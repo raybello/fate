@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "fate-dev",
+      "credentials": [{ "accessKey": "fate-dev", "secretKey": "fate-dev-secret" }],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}

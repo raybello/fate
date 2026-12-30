@@ -41,6 +41,7 @@ fate-meta-spacetime = { path = "crates/meta-spacetime" }
 fate-auth = { path = "crates/auth" }
 fate-transport = { path = "crates/transport" }
 fate-meshopt = { path = "crates/meshopt" }
+fate-pak = { path = "crates/pak" }
 
 # Engine
 # `libm`: transcendental maths (sin, cos, atan2) from the libm crate on every
@@ -77,6 +78,16 @@ ron = { version = "0.12", features = ["integer128"] }
 cpal = "0.18"
 serde_json = "1"
 ring = "0.17"
+# Native HTTP (FATE-64 replay upload, FATE-99 desktop sign-in); never in the
+# wasm build. ureq is MIT OR Apache-2.0. TLS is rustls on its ring provider,
+# already in the lock through the QUIC stack (not aws-lc-rs, which needs a
+# C toolchain); install it with `rustls::crypto::ring::default_provider()`.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# The OS keychain for the desktop's sign-in token (FATE-99): MIT OR
+# Apache-2.0. Linux uses the Secret Service through zbus and rust crypto, so
+# no C library (libdbus, openssl) is needed.
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "linux-native-async-persistent", "crypto-rust", "tokio"] }
 toml = "1"
 bincode = { version = "2", features = ["serde"] }
 zstd = "0.14"
@@ -123,6 +134,12 @@ cargo_metadata = "0.23"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 wtransport = { version = "0.7", features = ["quinn"] }
 tokio-tungstenite = "0.30"
+# wss:// for the desktop client behind a tunnel (FATE-67, ADR 0017): rustls
+# (above, with tls12) on ring, as wtransport already builds it, with the
+# platform's roots.
+rustls-native-certs = "0.8"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rcgen = "0.14"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 # Web
@@ -153,6 +170,13 @@ opt-level = "z"
 
 [profile.wasm-release.package.fate-meta-memory]
 opt-level = "z"
+
+# Size over speed for the browser integration (FATE-57 client perf, PR 251:
+# the rewind and netplay work put the web build 9 KB over the 6.9 MB gzip
+# budget at opt-level 3). The simulation and renderer stay at the profile
+# default.
+[profile.wasm-release.package.fate-client-web]
+opt-level = "s"
 
 # Transport I/O runs in the JavaScript worker: size over speed for the
 # browser's transport glue.

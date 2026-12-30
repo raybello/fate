@@ -26,7 +26,9 @@ use fate_meta_spacetime::{ServerKey, SpacetimeStore};
 use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::report::{self, Delivery, SignedReport};
-use fate_server_activity::{ActivityServer, clock, metrics, summary::Summary, version_line};
+use fate_server_activity::{
+    ActivityServer, clock, metrics, summary::Summary, upload, version_line,
+};
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -71,11 +73,15 @@ struct Cli {
     #[arg(long, value_name = "FILE")]
     tick_log: Option<PathBuf>,
     /// Write the match as a replay, with its hashes next to it as `.hashes`.
+    /// An activity (not a bare scenario) writes a match replay, which also
+    /// holds its joins, leaves and checkpoints (FATE-64): check it with
+    /// `fate-tools replay verify`.
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
     /// Host real players (FATE-57): WebTransport on this address, the
-    /// WebSocket fallback on the next port. No bots. Only players with a join
-    /// token for --match-id get in; without that flag, anyone does.
+    /// WebSocket fallback on the next port. Combine with `--bots N` to fill
+    /// `N` slots with scripted bots alongside real clients. Only players with
+    /// a join token for --match-id get in; without that flag, anyone does.
     #[arg(long, value_name = "ADDR")]
     listen: Option<std::net::SocketAddr>,
     /// TLS certificate for --listen (PEM; tools/dev/certs.sh makes a dev
@@ -83,7 +89,7 @@ struct Cli {
     #[arg(long, value_name = "PEM")]
     cert: Option<PathBuf>,
     /// Its key (PEM).
-    #[arg(long, value_name = "PEM")]
+    #[arg(long, value_name = "PEM", requires = "cert")]
     cert_key: Option<PathBuf>,
     /// This server's `server_key` id, which signs the match report.
     #[arg(long, requires = "key")]
@@ -129,6 +135,12 @@ struct Report {
     /// What happened to the match report: delivered, spooled, refused or
     /// none (FATE-61).
     match_report: String,
+    /// The replay's size, bytes, with --record.
+    replay_bytes: usize,
+    /// The match log's checkpoints, µs per tick on average (FATE-64).
+    checkpoint_us_per_tick: f64,
+    /// Where the match replay went in object storage, or why not (FATE-64).
+    replay_upload: String,
     /// Quarry Rush's ledger, in a Quarry Rush scene.
     quarry: Option<QuarryReport>,
 }
@@ -192,10 +204,15 @@ fn run(cli: &Cli) -> Result<()> {
     }
     let door = match (cli.match_id, &cli.orchestrator_key) {
         (Some(id), Some(key)) => {
+            tracing::info!(match_id = id, "waiting for players with join tokens");
             Some(Door::new(id, key, def.teams > 0).context("--orchestrator-key")?)
         }
         _ => None,
     };
+    if cli.record.is_some() && def.min_players > 0 {
+        let config = fate_core::hash::state_hash(format!("{def:?}").as_bytes());
+        server.record_match(cli.match_id.unwrap_or(0), &def.id, config);
+    }
     if let Some(addr) = cli.metrics {
         let shared = metrics::Shared::default();
         let at = metrics::serve(addr, shared.clone())
@@ -212,7 +229,10 @@ fn run(cli: &Cli) -> Result<()> {
         eprintln!("match report: {sent}");
         let summary = Summary::new(&server, &cli.activity, cli.seed, dropped, sent);
         println!("{}", serde_json::to_string_pretty(&summary)?);
-        return record(cli, server);
+        // A network match is recorded and uploaded like a bot match (FATE-64).
+        let (_, upload) = record(cli, server)?;
+        eprintln!("replay upload: {upload}");
+        return Ok(());
     }
     let players = server.players();
     let bots = match (cli.bots, cli.match_id) {
@@ -238,7 +258,7 @@ fn run(cli: &Cli) -> Result<()> {
             if server.closed() {
                 break;
             }
-            server.tick(&mut link);
+            server.poll_tick(&mut link);
         }
         0
     } else {
@@ -282,6 +302,11 @@ fn run(cli: &Cli) -> Result<()> {
             .count(),
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
         match_report: String::new(),
+        replay_bytes: 0,
+        replay_upload: String::new(),
+        checkpoint_us_per_tick: round(
+            server.checkpoint_time.as_secs_f64() * 1e6 / t.count().max(1) as f64,
+        ),
         quarry: server
             .host()
             .app
@@ -301,13 +326,17 @@ fn run(cli: &Cli) -> Result<()> {
             }),
     };
     let mut report = report;
+    // The match report goes before the recording ends: finishing consumes the server.
     report.match_report = send_report(cli, &server);
+    (report.replay_bytes, report.replay_upload) = record(cli, server)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
-    record(cli, server)
+    Ok(())
 }
 
-/// Writes the tick times to `--tick-log` and the match to `--record`, if given.
-fn record(cli: &Cli, server: ActivityServer) -> Result<()> {
+/// Writes the tick times to `--tick-log` and the match to `--record`, if
+/// given, and uploads the replay of a match. Returns the replay's size, bytes,
+/// and what became of the upload.
+fn record(cli: &Cli, server: ActivityServer) -> Result<(usize, String)> {
     if let Some(path) = &cli.tick_log {
         let lines: String = server
             .times
@@ -320,16 +349,43 @@ fn record(cli: &Cli, server: ActivityServer) -> Result<()> {
             .collect();
         std::fs::write(path, lines).with_context(|| format!("writing {}", path.display()))?;
     }
-    if let Some(path) = &cli.record {
-        let (replay, hashes) = server.finish();
-        std::fs::write(path, replay.to_bytes()?)
-            .with_context(|| format!("writing {}", path.display()))?;
+    let recorded = match &cli.record {
+        Some(_) => {
+            let (replay, hashes) = server.finish();
+            Some((replay.to_bytes()?, hashes))
+        }
+        None => None,
+    };
+    let size = recorded.as_ref().map_or(0, |(b, _)| b.len());
+    let def = activity::find(&cli.activity);
+    let upload = match (&recorded, upload::ObjectStore::from_env()) {
+        (None, _) => "none: no --record".into(),
+        (Some(_), _) if def.as_ref().is_none_or(|d| d.min_players == 0) => {
+            "none: not a match".into()
+        }
+        (Some(_), None) => "none: FATE_S3_ENDPOINT is not set".into(),
+        (Some((bytes, _)), Some(store)) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let key = upload::replay_key(&cli.activity, now, cli.match_id.unwrap_or(0));
+            match store.put(&key, bytes, "application/zstd") {
+                Ok(()) => format!("uploaded: {}/{key}", store.bucket),
+                Err(e) => {
+                    tracing::error!(%key, "replay upload failed: {e}");
+                    format!("failed: {e}")
+                }
+            }
+        }
+    };
+    if let (Some(path), Some((bytes, hashes))) = (&cli.record, recorded) {
+        std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
         let to = path.with_extension("hashes");
         std::fs::write(&to, fate_replay::format_hashes(&hashes))
             .with_context(|| format!("writing {}", to.display()))?;
         eprintln!("recorded {} and {}", path.display(), to.display());
     }
-    Ok(())
+    Ok((size, upload))
 }
 
 /// Hosts real players over the network until the match closes (FATE-57), and
@@ -368,7 +424,23 @@ fn listen(
         t.ws_addr().map_or("-".into(), |a| a.to_string()),
         fate_transport::native::hash_hex(&t.cert_hash())
     );
-    let dropped = clock::run_realtime(server, &mut link, ticks);
+    let dropped = if let Some(n) = cli.bots.filter(|&n| n > 0) {
+        let def = activity::find(&cli.activity)
+            .ok_or_else(|| anyhow!("no activity or scenario {:?}", cli.activity))?;
+        let bots = BotLink::new(
+            &def.scenario,
+            n.min(server.players()),
+            cli.loss_pct / 100.0,
+            cli.seed,
+        )
+        .context("no such activity")?;
+        let mut hybrid = HybridLink { bots, net: link };
+        let dropped = clock::run_realtime(server, &mut hybrid, ticks);
+        link = hybrid.net;
+        dropped
+    } else {
+        clock::run_realtime(server, &mut link, ticks)
+    };
     eprintln!(
         "match over: {:?}, {} ticks dropped",
         server.phase(),
@@ -376,6 +448,57 @@ fn listen(
     );
     link.close("match over");
     Ok(dropped)
+}
+
+/// Drives `bots` scripted slots alongside real clients over `net`.
+struct HybridLink {
+    bots: BotLink,
+    net: fate_server_activity::netlink::NetLink,
+}
+
+/// High bit tags bot connection ids so they never collide with `NetLink` ids.
+const BOT_CONN_BIT: u64 = 1 << 63;
+
+impl fate_server_activity::link::Link for HybridLink {
+    fn receive(&mut self, out: &mut Vec<fate_server_activity::link::LinkEvent>) {
+        use fate_server_activity::link::{ConnId, LinkEvent};
+        let start = out.len();
+        self.bots.receive(out);
+        for ev in &mut out[start..] {
+            match ev {
+                LinkEvent::Join { conn, .. }
+                | LinkEvent::Input(conn, _)
+                | LinkEvent::Lost(conn) => {
+                    *conn = ConnId(conn.0 | BOT_CONN_BIT);
+                }
+            }
+        }
+        self.net.receive(out);
+    }
+
+    fn reply(
+        &mut self,
+        conn: fate_server_activity::link::ConnId,
+        reply: fate_server_activity::link::Reply,
+    ) {
+        if conn.0 & BOT_CONN_BIT != 0 {
+            self.bots.reply(
+                fate_server_activity::link::ConnId(conn.0 & !BOT_CONN_BIT),
+                reply,
+            );
+        } else {
+            self.net.reply(conn, reply);
+        }
+    }
+
+    fn send(&mut self, snapshot: &std::sync::Arc<fate_server_activity::link::Snapshot>) {
+        self.bots.send(snapshot);
+        self.net.send(snapshot);
+    }
+
+    fn traffic(&self) -> fate_server_activity::link::Traffic {
+        self.net.traffic()
+    }
 }
 
 /// Builds, signs and delivers the match report (FATE-61), and says what
