@@ -764,8 +764,13 @@ impl GameUi {
         cinema.skip_button = if self.input.using_pad { "X" } else { "E" }.into();
         let show_hud = self.show_hud && self.playing() && cinema.letterbox < 0.05;
         let show_cinema = self.show_hud && self.playing();
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut replay_events = Vec::new();
         let mut out = ctx.run_pass(raw, |ctx| {
+            // The replay viewer is native only: on the web its panel (egui's
+            // text edit, drag values, sliders and scroll areas) would add
+            // about 130 KB gzip to the wasm for nothing.
+            #[cfg(not(target_arch = "wasm32"))]
             if let Some(v) = &self.replay {
                 replay_events = fate_ui::replay::draw(ctx, v, &self.theme);
             }
