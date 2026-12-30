@@ -1946,12 +1946,16 @@ dependencies = [
 name = "fate-replay"
 version = "0.1.0"
 dependencies = [
+ "bevy_ecs",
  "bincode",
  "fate-core",
  "fate-game",
  "fate-world",
+ "ring",
+ "rustls",
  "serde",
  "thiserror 2.0.24",
+ "ureq",
  "zstd",
 ]
 
@@ -1974,15 +1978,12 @@ dependencies = [
  "fate-world",
  "glam 0.33.12",
  "pollster",
- "ring",
  "ron",
- "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
  "tracing",
  "tracing-subscriber",
- "ureq",
 ]
 
 [[package]]
