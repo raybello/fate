@@ -342,10 +342,10 @@ impl Crowd {
                 a.whole = false;
                 a.wait = 0;
             }
-            // A tile rebuilt farther along: walk what is left of the path,
+            // A tile rebuilt or a door shut farther along: walk what is left of the path,
             // and search again at once.
-            if let Some(k) = a.corridor.iter().position(|r| !mesh.is_valid(*r)) {
-                a.corridor.truncate(k.max(1));
+            if let Some(k) = (1..a.corridor.len()).find(|&k| !mesh.is_open(a.corridor[k])) {
+                a.corridor.truncate(k);
                 a.whole = false;
                 a.wait = 0;
             }

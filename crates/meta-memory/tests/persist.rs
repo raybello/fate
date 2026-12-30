@@ -235,14 +235,13 @@ fn salvage_claims_once_and_its_rates_hold_across_restarts() {
             activity: ActivityId::of("activity.test"),
             source: LootSourceId::of(keys::SRC_COMMON_TIRES),
             origin: None,
-            players: vec![PlayerResult {
-                account: me.account,
-                contribution: 100,
-                completed: true,
-            }],
+            duration_s: 60,
+            players: vec![PlayerResult::new(me.account, 100)],
         };
-        let auth = v.sign(1, &fate_meta::signing::grant_loot(&report));
-        pollster::block_on(s.store().grant_loot(&auth, report)).expect("tyres");
+        let auth = v.sign(1, &fate_meta::signing::report_match_result(&report));
+        s.store()
+            .dev_open_match(900 + k, report.activity, 1, vec![me.account]);
+        pollster::block_on(s.store().report_match_result(&auth, report)).expect("tyres");
     }
     let Reply::Garage(g) = call(&mut s, Call::Garage).unwrap() else {
         panic!()

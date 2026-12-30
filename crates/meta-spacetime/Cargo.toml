@@ -22,6 +22,8 @@ spacetimedb-sdk.workspace = true
 
 [dev-dependencies]
 fate-meta = { workspace = true, features = ["conformance"] }
+# The dev identity provider, for linking against the real module (FATE-99).
+fate-auth.workspace = true
 pollster.workspace = true
 # The backend restart test (FATE-53) plays a session through the game.
 fate-core.workspace = true

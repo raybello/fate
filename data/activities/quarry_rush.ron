@@ -94,6 +94,8 @@
         // long after the wreck, s; the ore in the wreck's bed stays as a
         // pile.
         respawn_s: 5.0,
+        // A replaced wreck's husk is cleared this long after the wreck, s.
+        wreck_clear_s: 20.0,
         contribution: (
             // Each role's share: (player metric / team mean) x per_role,
             // summed over roles and capped.
