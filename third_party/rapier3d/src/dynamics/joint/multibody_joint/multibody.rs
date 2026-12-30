@@ -15,8 +15,138 @@ use crate::prelude::MultibodyJoint;
 use crate::utils::mat_to_na;
 use crate::utils::{AngularInertiaOps, CrossProduct, CrossProductMatrix, IndexMut2, vect_to_na};
 use na::{
-    self, DMatrix, DVectorView, DVectorViewMut, Dyn, LU, OMatrix, SMatrix, SVector, StorageMut,
+    self, DMatrix, DVectorView, DVectorViewMut, Dyn, OMatrix, SMatrix, SVector, StorageMut,
 };
+
+/// Zero-allocation, in-place LU factorization with partial pivoting, matching
+/// `nalgebra::LU::new` and `LU::solve_mut` operation for operation.
+#[cfg_attr(feature = "serde-serialize", derive(Serialize, Deserialize))]
+#[derive(Clone, Debug, Default)]
+pub struct FastLu {
+    dim: usize,
+    /// Column-major `dim × dim` LU matrix.
+    lu: Vec<Real>,
+    /// Row-swap pivot sequence `(i, piv)`.
+    pivots: Vec<(usize, usize)>,
+}
+
+impl FastLu {
+    /// Creates an empty factorization.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Factorizes the leading `dim × dim` block of `src` in place, reusing
+    /// existing buffers.
+    pub fn factor_in_place(&mut self, src: &DMatrix<Real>, dim: usize) {
+        self.dim = dim;
+        self.pivots.clear();
+        let n2 = dim * dim;
+        if self.lu.len() != n2 {
+            self.lu.resize(n2, 0.0);
+        }
+        if dim == 0 {
+            return;
+        }
+        let src_rows = src.nrows();
+        let src_slice = src.as_slice();
+        for c in 0..dim {
+            let s = c * src_rows;
+            let d = c * dim;
+            self.lu[d..d + dim].copy_from_slice(&src_slice[s..s + dim]);
+        }
+
+        let lu = &mut self.lu;
+        for i in 0..dim {
+            let col_i = i * dim;
+            // Match `matrix.view_range(i.., i).icamax() + i`.
+            let mut piv = i;
+            let mut max_val = lu[col_i + i].abs();
+            for r in (i + 1)..dim {
+                let v = lu[col_i + r].abs();
+                if v > max_val {
+                    max_val = v;
+                    piv = r;
+                }
+            }
+            let diag = lu[col_i + piv];
+            if diag == 0.0 {
+                continue;
+            }
+            if piv != i {
+                self.pivots.push((i, piv));
+                for c in 0..dim {
+                    lu.swap(c * dim + i, c * dim + piv);
+                }
+            }
+            let inv_diag = 1.0 / diag;
+            let (left, right) = lu.split_at_mut((i + 1) * dim);
+            let col_i = &mut left[col_i..col_i + dim];
+            let coeffs = &mut col_i[i + 1..dim];
+            for v in coeffs.iter_mut() {
+                *v *= inv_diag;
+            }
+            for col_c in right.chunks_exact_mut(dim) {
+                let piv_val = col_c[i];
+                if piv_val != 0.0 {
+                    let factor = -piv_val;
+                    for (dst, &c_val) in col_c[i + 1..dim].iter_mut().zip(coeffs.iter()) {
+                        *dst = factor * c_val + *dst;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Solves `L U x = P b` in place on a contiguous slice of length `self.dim`.
+    #[inline]
+    pub fn solve_slice_mut(&self, b: &mut [Real]) -> bool {
+        let dim = self.dim;
+        if dim == 0 {
+            return true;
+        }
+        debug_assert_eq!(b.len(), dim);
+        let lu = &self.lu;
+        for &(i, piv) in &self.pivots {
+            b.swap(i, piv);
+        }
+        // Unit lower triangular solve (`diag = 1.0`).
+        for i in 0..dim {
+            let coeff = b[i];
+            if coeff != 0.0 {
+                let neg = -coeff;
+                let col = &lu[i * dim + i + 1..i * dim + dim];
+                for (dst, &l_val) in b[i + 1..dim].iter_mut().zip(col.iter()) {
+                    *dst = neg * l_val + *dst;
+                }
+            }
+        }
+        // Upper triangular solve.
+        for i in (0..dim).rev() {
+            let col = &lu[i * dim..i * dim + i + 1];
+            let diag = col[i];
+            if diag == 0.0 {
+                return false;
+            }
+            let bi = b[i];
+            if bi != 0.0 {
+                let coeff = bi / diag;
+                b[i] = coeff;
+                let neg = -coeff;
+                for (dst, &u_val) in b[..i].iter_mut().zip(col[..i].iter()) {
+                    *dst = neg * u_val + *dst;
+                }
+            }
+        }
+        true
+    }
+
+    /// Solves `L U x = P b` in place on a `DVectorViewMut`.
+    #[inline]
+    pub fn solve_mut(&self, b: &mut DVectorViewMut<'_, Real>) -> bool {
+        self.solve_slice_mut(b.as_mut_slice())
+    }
+}
 
 #[cfg(doc)]
 use crate::prelude::{GenericJoint, RigidBody};
@@ -95,13 +225,13 @@ pub struct Multibody {
     //       move dofs from/to a format that matches the augmented mass.
     // TODO: use sparse matrices?
     augmented_mass: DMatrix<Real>,
-    inv_augmented_mass: LU<Real, Dyn, Dyn>,
+    inv_augmented_mass: FastLu,
     // The indexing sequence for moving all kinematics degrees of
     // freedoms to the end of the generalized coordinates vector.
     augmented_mass_indices: IndexSequence,
 
     acc_augmented_mass: DMatrix<Real>,
-    acc_inv_augmented_mass: LU<Real, Dyn, Dyn>,
+    acc_inv_augmented_mass: FastLu,
 
     ndofs: usize,
     pub(crate) root_is_dynamic: bool,
@@ -142,9 +272,9 @@ impl Multibody {
             accelerations: DVector::zeros(0),
             body_jacobians: Vec::new(),
             augmented_mass: DMatrix::zeros(0, 0),
-            inv_augmented_mass: LU::new(DMatrix::zeros(0, 0)),
+            inv_augmented_mass: FastLu::new(),
             acc_augmented_mass: DMatrix::zeros(0, 0),
-            acc_inv_augmented_mass: LU::new(DMatrix::zeros(0, 0)),
+            acc_inv_augmented_mass: FastLu::new(),
             augmented_mass_indices: IndexSequence::new(),
             ndofs: 0,
             solver_id: 0,
@@ -348,7 +478,7 @@ impl Multibody {
     }
 
     /// The inverse augmented mass matrix of this multibody.
-    pub fn inv_augmented_mass(&self) -> &LU<Real, Dyn, Dyn> {
+    pub fn inv_augmented_mass(&self) -> &FastLu {
         &self.inv_augmented_mass
     }
 
@@ -1178,17 +1308,10 @@ impl Multibody {
         self.augmented_mass_indices
             .rearrange_rows(&mut self.augmented_mass, true);
 
-        // TODO: avoid allocation inside LU at each timestep.
-        self.acc_inv_augmented_mass = LU::new(
-            self.acc_augmented_mass
-                .view((0, 0), (effective_dim, effective_dim))
-                .into_owned(),
-        );
-        self.inv_augmented_mass = LU::new(
-            self.augmented_mass
-                .view((0, 0), (effective_dim, effective_dim))
-                .into_owned(),
-        );
+        self.acc_inv_augmented_mass
+            .factor_in_place(&self.acc_augmented_mass, effective_dim);
+        self.inv_augmented_mass
+            .factor_in_place(&self.augmented_mass, effective_dim);
     }
 
     /// Per-DoF inverse joint-space inertia `diag(M⁻¹)` at the current configuration, where `M`
