@@ -1789,6 +1789,18 @@ fn run(
             let mut c = db.config();
             c.clock_offset_ms += secs * 1000;
             tx.db.config().id().update(c);
+            // Queue expiries are scheduled on the real clock, so the dev
+            // clock pulls them forward by the same amount (none earlier
+            // than now): a test sees a five-minute timeout without waiting.
+            let ahead = std::time::Duration::from_secs(secs);
+            let expiries: Vec<QueueExpiry> = tx.db.queue_expiry().iter().collect();
+            for mut e in expiries {
+                if let ScheduleAt::Time(at) = e.scheduled_at {
+                    let due = at.checked_sub_duration(ahead).unwrap_or(tx.timestamp);
+                    e.scheduled_at = due.max(tx.timestamp).into();
+                    tx.db.queue_expiry().ticket().update(e);
+                }
+            }
             Ok(Reply::Unit)
         }
         Call::DevCheckInvariants => {
