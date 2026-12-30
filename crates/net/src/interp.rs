@@ -160,6 +160,8 @@ pub struct Evaluated {
     pub rot: Quat,
     /// Velocity, m/s.
     pub vel: Vec3,
+    /// Angular velocity, rad/s.
+    pub ang: Vec3,
     /// Wheels in use.
     pub wheel_count: u8,
     /// Wheels.
@@ -267,6 +269,11 @@ impl InterpBuffer {
                 pos,
                 rot,
                 vel: if mode == Mode::Held { Vec3::ZERO } else { vel },
+                ang: if mode == Mode::Held {
+                    Vec3::ZERO
+                } else {
+                    last.ang
+                },
                 wheel_count: last.wheel_count,
                 wheels: last.wheels,
                 mode,
@@ -328,6 +335,7 @@ impl InterpBuffer {
             pos,
             rot,
             vel,
+            ang: a.ang.lerp(b.ang, uf),
             wheel_count: b.wheel_count,
             wheels,
             mode: Mode::Interpolated,
@@ -340,6 +348,7 @@ fn held(s: &Sample, pos: [f64; 3], rot: Quat) -> Evaluated {
         pos,
         rot,
         vel: Vec3::ZERO,
+        ang: Vec3::ZERO,
         wheel_count: s.wheel_count,
         wheels: s.wheels,
         mode: Mode::Held,
@@ -759,6 +768,14 @@ impl RemoteVehicles {
     /// Drops vehicle `id` (it turned out to be the client's own).
     pub fn forget(&mut self, id: NetId) {
         self.views.remove(&id);
+    }
+
+    /// Vehicle `id`'s pose at server tick `t` from its snapshots: between
+    /// two, or past the newest along its velocity (to the extrapolation
+    /// limit). Not the drawn time: prediction poses nearby vehicles at the
+    /// tick it steps.
+    pub fn pose_at(&self, id: NetId, t: f64) -> Option<Evaluated> {
+        self.views.get(&id)?.buffer.evaluate(t, &self.cfg)
     }
 
     /// Vehicles held.

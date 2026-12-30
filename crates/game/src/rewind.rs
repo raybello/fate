@@ -15,12 +15,13 @@ use fate_sim::drivetrain::{Drivetrain, DrivetrainTelemetry};
 
 use crate::physics::Physics;
 use crate::sim_host::SimHost;
-use crate::vehicle::{SuspensionTelemetry, Vehicles, WheelTire};
+use crate::vehicle::{ControlState, SuspensionTelemetry, Vehicles, WheelTire};
 
 /// One vehicle's state outside physics that changes from tick to tick.
 #[derive(Clone, Debug)]
 struct VehicleDyn {
     entity: Entity,
+    control: Option<ControlState>,
     tires: Vec<WheelTire>,
     drivetrain: Option<Drivetrain>,
     drive_telemetry: DrivetrainTelemetry,
@@ -32,6 +33,7 @@ struct VehicleDyn {
     ride_compression: Vec<f32>,
     steer_geometry: (f32, f32),
     lod_tier: u8,
+    self_right: crate::self_right::SelfRight,
 }
 
 /// A world's state at one tick, to go back to.
@@ -67,6 +69,7 @@ pub fn save(world: &World) -> RewindState {
             vs.0.iter()
                 .map(|v| VehicleDyn {
                     entity: v.entity,
+                    control: world.get::<ControlState>(v.entity).copied(),
                     tires: v.tires.clone(),
                     drivetrain: v.drivetrain.as_ref().map(|(_, d)| d.clone()),
                     drive_telemetry: v.drive_telemetry,
@@ -78,6 +81,7 @@ pub fn save(world: &World) -> RewindState {
                     ride_compression: v.ride_compression.clone(),
                     steer_geometry: v.steer_geometry,
                     lod_tier: v.lod_tier,
+                    self_right: v.self_right,
                 })
                 .collect()
         })
@@ -111,6 +115,14 @@ pub fn load(world: &mut World, s: &RewindState) {
             v.ride_compression.clone_from(&d.ride_compression);
             v.steer_geometry = d.steer_geometry;
             v.lod_tier = d.lod_tier;
+            v.self_right = d.self_right;
+        }
+    }
+    for d in &s.vehicles {
+        if let Some(saved) = d.control
+            && let Some(mut control) = world.get_mut::<ControlState>(d.entity)
+        {
+            *control = saved;
         }
     }
     world.insert_resource(s.tick);
@@ -133,4 +145,86 @@ impl SimHost {
     pub fn load_rewind(&mut self, s: &RewindState) {
         load(&mut self.app.world, s);
     }
+}
+
+/// The world as a late joiner needs it (FATE-57): the tick, the physics
+/// world, every vehicle's parts (attached, health share) in spawn order, and
+/// the terrain's edit log.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WorldCapture {
+    tick: u32,
+    physics: Vec<u8>,
+    parts: Vec<Vec<(bool, f32)>>,
+    terrain_edits: Vec<(u32, fate_world::edit::Edit)>,
+}
+
+fn bincode_cfg() -> impl bincode::config::Config {
+    bincode::config::standard()
+}
+
+/// Captures `world` for a client joining a match under way.
+pub fn capture_world(world: &World) -> Vec<u8> {
+    let c = WorldCapture {
+        tick: world.get_resource::<Tick>().map_or(0, |t| t.0),
+        physics: world
+            .get_resource::<Physics>()
+            .map(|p| p.world.snapshot())
+            .unwrap_or_default(),
+        parts: world
+            .get_resource::<Vehicles>()
+            .map(|vs| {
+                vs.0.iter()
+                    .map(|v| {
+                        v.assembly
+                            .parts
+                            .iter()
+                            .map(|p| {
+                                (
+                                    p.attached,
+                                    if p.max_health > 0.0 {
+                                        p.health / p.max_health
+                                    } else {
+                                        0.0
+                                    },
+                                )
+                            })
+                            .collect()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        terrain_edits: world
+            .get_resource::<crate::terrain::Terrain>()
+            .map(|t| t.log.clone())
+            .unwrap_or_default(),
+    };
+    bincode::serde::encode_to_vec(&c, bincode_cfg()).expect("a world capture serialises")
+}
+
+/// Loads a [`capture_world`] into a client's world, built from the same
+/// scene: parts first (so the vehicles' structure matches the server's),
+/// then the terrain edits, then the physics world and the tick. Returns the
+/// tick it is at.
+pub fn load_world(world: &mut World, bytes: &[u8]) -> Result<u32, String> {
+    let (c, _): (WorldCapture, usize) =
+        bincode::serde::decode_from_slice(bytes, bincode_cfg()).map_err(|e| e.to_string())?;
+    let vehicles: Vec<Entity> = world
+        .get_resource::<Vehicles>()
+        .map(|vs| vs.0.iter().map(|v| v.entity).collect())
+        .unwrap_or_default();
+    for (e, parts) in vehicles.iter().zip(&c.parts) {
+        for (i, &(attached, health)) in parts.iter().enumerate() {
+            crate::damage::set_part_state(world, *e, i, health, attached);
+        }
+    }
+    if let Some(mut t) = world.get_resource_mut::<crate::terrain::Terrain>() {
+        for (_, e) in &c.terrain_edits {
+            t.pending.push(*e);
+        }
+    }
+    if let Some(mut p) = world.get_resource_mut::<Physics>() {
+        p.world.restore(&c.physics);
+    }
+    world.insert_resource(Tick(c.tick));
+    Ok(c.tick)
 }

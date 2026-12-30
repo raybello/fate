@@ -293,7 +293,7 @@ impl Role {
 }
 
 /// What one player did.
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct RoleMetrics {
     /// Terrain dug out, m³.
     pub dug_m3: f32,

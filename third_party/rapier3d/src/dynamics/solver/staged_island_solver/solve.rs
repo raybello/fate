@@ -14,6 +14,8 @@ pub(super) struct BatchSync {
     pub load: bool,
     /// Last pass of the substep: write the impulses back to the scalar rows.
     pub store: bool,
+    /// First substep of the group: rebuild the generic-joint batch schedule.
+    pub rebuild_generic: bool,
 }
 
 /// One solve pass: joints (colored, then overflow + generic on worker 0), soft-body rows, then
@@ -229,26 +231,28 @@ pub(super) unsafe fn solve_pass(
                 let JointConstraintsSet {
                     generic_jacobians,
                     generic_velocity_constraints,
+                    generic_batches,
                     ..
                 } = joints;
-                for (k, c) in generic_velocity_constraints.iter_mut().enumerate() {
-                    if !GenericGroups::has(
-                        &ctx.generic_groups.joint_constraints,
-                        k,
-                        group_index,
-                        num_groups,
-                    ) {
-                        continue;
-                    }
-                    if wo_bias {
-                        c.remove_bias_from_rhs();
-                    }
-                    c.solve(
-                        generic_jacobians,
-                        &mut vs.solver_bodies,
-                        &mut vs.generic_solver_vels,
-                    );
+                if batch_sync.rebuild_generic {
+                    generic_batches.build(generic_velocity_constraints, |k| {
+                        GenericGroups::has(
+                            &ctx.generic_groups.joint_constraints,
+                            k,
+                            group_index,
+                            num_groups,
+                        )
+                    });
                 }
+                generic_batches.solve(
+                    generic_velocity_constraints,
+                    generic_jacobians,
+                    &mut vs.solver_bodies,
+                    &mut vs.generic_solver_vels,
+                    wo_bias,
+                    batch_sync.load,
+                    batch_sync.store,
+                );
             }
             sync.complete(stage, 1, 1);
         }

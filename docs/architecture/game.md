@@ -221,6 +221,9 @@ loop. Formats, the repair formula and the differences from Plane are in
 - `fate_game::structure`: fixed buildings from `data/structures/` with
   their glb hulls, kinematic doors that `drive_doors` turns about their
   hinges near the player, and the garage pad (`on_garage_pad`).
+  `spawn_shapes` puts up a piece of plain shapes and `remove` takes any
+  structure down. The Hollow's navmesh
+  [follows both](navigation.md#structures-and-doors).
 
 The component that keeps a live vehicle's last definition is
 `garage::Assembled` (it was `Loadout` before FATE-98). See

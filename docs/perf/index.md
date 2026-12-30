@@ -31,6 +31,9 @@ python3 scripts/perf-report.py /tmp/perf report.md --title "Round N"
 python3 scripts/perf-report.py /tmp/perf report.md --before /tmp/perf-before   # compare
 ```
 
+`--no-model-lods` (native) and `--query lods=off` (web) draw every model in full, to compare with
+the [LODs](../specs/mesh-optimisation.md#lod-chains).
+
 - **The `perf` feature** turns on bevy_ecs's per-system spans and fate-core's profiling spans
   (`fate_core::prof::span`). Without it, `prof::span` compiles to nothing, so shipping builds
   carry no spans. That matters on the web, where the tracing layer would turn each span into a
@@ -47,8 +50,7 @@ The **web profiler** plays the same scenes in headless Chromium (Playwright's he
 WebGPU on the machine's GPU, nothing on screen) and reads the page's frame log:
 
 ```sh
-scripts/web-build.sh && scripts/copy-sim-models.sh target/wasm32-unknown-unknown/wasm-release dist/web \
-  && scripts/copy-streamed-assets.sh dist/web
+scripts/web-build.sh
 python3 scripts/devserve.py --port 8093 &
 npm i --prefix /tmp/webperf playwright-core
 node scripts/perf-web.mjs /tmp/perf-web --url http://127.0.0.1:8093/

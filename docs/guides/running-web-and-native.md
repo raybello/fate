@@ -24,7 +24,7 @@ checks it. wasm-opt is
 optional; the script uses it when it is on `PATH`.
 
 ```sh
-scripts/web-build.sh          # wasm-release build into dist/web (6.7 MB gzip) + streamed assets/
+scripts/web-build.sh          # wasm-release build into dist/web (6.7 MB gzip) + fate.pak
 scripts/web-build.sh --dev    # faster `release` profile
 scripts/devserve.py           # http://127.0.0.1:8080/, cross-origin isolated
 ```
@@ -113,6 +113,14 @@ node scripts/web-coi.mjs --root site --cases play --headers           # the host
 node scripts/web-coi.mjs --root site --cases play --mbps 50 --repeat  # cold and warm load at 50 Mbps
 node scripts/web-coi.mjs --url https://raybello.github.io/fate/ --cases play   # the live site
 ```
+
+The check's `errors` list holds the page's console errors and every response
+of 400 or more with its URL. Full Chrome (CI's) also asks for `/favicon.ico`
+by itself, and that request shows only as a console line with no URL, since it
+is not one of the page's own. The page has no icon yet, so its
+`<link rel="icon" href="data:,">` stops the request: before it, every deploy
+logged one 404. `chrome-headless-shell` makes no such request, so check with
+full Chrome (`--chrome <Google Chrome for Testing>`).
 
 Put the threaded spike (`scripts/web-build-bench.sh mt-simd`, or CI's
 `fate-threads-spike` artefact) in `site/threads/` for the `threads` case. That

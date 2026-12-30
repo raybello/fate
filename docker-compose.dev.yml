@@ -1,0 +1,141 @@
+# The Fate dev stack (FATE-65, docs/guides/dev-stack.md):
+#
+#   scripts/dev-stack.sh up      # build the images, start everything
+#   scripts/dev-stack.sh test    # a bot match end to end: replay in S3, verified
+#   scripts/dev-stack.sh down    # stop and forget all state
+#
+# SpacetimeDB standalone (the Fate module as `fate-meta`), S3 object storage
+# (SeaweedFS; bucket fate-replays, replays deleted after 14 days), the orchestrator, Caddy with
+# dev certificates, and one activity server playing a bot match. Every
+# secret here is a dev default; nothing in it is for production.
+name: fate-dev
+
+x-s3: &s3
+  FATE_S3_ENDPOINT: http://s3:9000
+  FATE_S3_BUCKET: fate-replays
+  FATE_S3_ACCESS_KEY: fate-dev
+  FATE_S3_SECRET_KEY: fate-dev-secret
+
+services:
+  spacetimedb:
+    build:
+      context: .
+      dockerfile: tools/docker/spacetime.Dockerfile
+    image: fate-spacetime:dev
+    ports: ["3000:3000"]
+    volumes: ["shared:/shared"]
+    healthcheck:
+      test: ["CMD", "test", "-f", "/shared/ready"]
+      interval: 2s
+      retries: 90
+
+  s3:
+    # Object storage with the S3 API: SeaweedFS (Apache-2.0). MinIO's
+    # repositories were archived in 2026 and its images and binaries are no
+    # longer published, so the dev stack does not use it; the servers speak
+    # plain S3 (signature v4, path-style), so any S3 store fits.
+    image: chrislusf/seaweedfs:4.59
+    command: server -dir=/data -ip.bind=0.0.0.0 -s3 -s3.port=9000 -s3.config=/etc/fate/s3.json
+    volumes: ["./tools/dev/s3.json:/etc/fate/s3.json:ro"]
+    ports: ["9000:9000"]
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9000/healthz"]
+      interval: 2s
+      retries: 60
+
+  s3-init:
+    # The bucket, and the 14-day lifecycle rule for replays (07b §9).
+    image: amazon/aws-cli:2.27.0
+    depends_on:
+      s3: { condition: service_healthy }
+    environment:
+      AWS_ACCESS_KEY_ID: fate-dev
+      AWS_SECRET_ACCESS_KEY: fate-dev-secret
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        aws --endpoint-url http://s3:9000 s3api head-bucket --bucket fate-replays 2>/dev/null ||
+        aws --endpoint-url http://s3:9000 s3api create-bucket --bucket fate-replays;
+        aws --endpoint-url http://s3:9000 s3api put-bucket-lifecycle-configuration --bucket fate-replays --lifecycle-configuration '{"Rules":[{"ID":"replays-14-days","Filter":{"Prefix":"replays/"},"Status":"Enabled","Expiration":{"Days":14}}]}' &&
+        aws --endpoint-url http://s3:9000 s3api get-bucket-lifecycle-configuration --bucket fate-replays
+
+  keys-init:
+    # Dev server keys, made once into the `keys` volume and registered with
+    # the meta store by its publisher: activity server 1, orchestrator 2.
+    build:
+      context: .
+      dockerfile: tools/docker/server.Dockerfile
+    image: fate-server:dev
+    depends_on:
+      spacetimedb: { condition: service_healthy }
+    volumes: ["shared:/shared", "keys:/keys"]
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        for k in activity orchestrator; do
+          [ -f /keys/$$k.key ] || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > /keys/$$k.key;
+        done &&
+        fate-tools admin register-server --server-id 1 --role activity --key /keys/activity.key --url http://spacetimedb:3000 --db fate-meta --token "$$(cat /shared/owner.token)" &&
+        fate-tools admin register-server --server-id 2 --role orchestrator --key /keys/orchestrator.key --url http://spacetimedb:3000 --db fate-meta --token "$$(cat /shared/owner.token)"
+
+  orchestrator:
+    image: fate-server:dev
+    depends_on:
+      keys-init: { condition: service_completed_successfully }
+    volumes: ["keys:/keys"]
+    environment:
+      <<: *s3
+      RUST_LOG: info
+    command:
+      - fate-tools
+      - orchestrator
+      - --server-id
+      - "2"
+      - --key
+      - /keys/orchestrator.key
+      - --activity-server-id
+      - "1"
+      - --host
+      - localhost
+      - --url
+      - http://spacetimedb:3000
+      - --db
+      - fate-meta
+      - --server-bin
+      - /usr/local/bin/fate-server-activity
+
+  activity:
+    # One activity server playing a short bot match, recorded as a match
+    # replay and uploaded to object storage at its end (FATE-64).
+    image: fate-server:dev
+    depends_on:
+      keys-init: { condition: service_completed_successfully }
+      s3-init: { condition: service_completed_successfully }
+    volumes: ["keys:/keys", "replays:/replays"]
+    environment:
+      <<: *s3
+      RUST_LOG: info
+    command:
+      - fate-server-activity
+      - --activity
+      - activity.yard_skirmish
+      - --unpaced
+      - --ticks
+      - "${FATE_DEV_TICKS:-1800}"
+      - --record
+      - /replays/match.fatereplay
+    restart: "no"
+
+  caddy:
+    image: caddy:2.11
+    depends_on: [spacetimedb]
+    ports: ["8443:8443"]
+    volumes:
+      - ./tools/dev/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${FATE_DEV_PLAY:-./tools/dev/empty-play}:/srv/play:ro
+
+volumes:
+  shared:
+  keys:
+  replays:

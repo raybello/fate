@@ -101,6 +101,208 @@ maximum instructions disagree about $-0$ and $+0$.
 **Checked:** all 23 golden replays match their hashes on the Mac, without re-recording any. CI checks
 them on Linux.
 
+## Second pass: multibody dynamics, generic joints and in-place LU
+
+After batching serial impulse joints four at a time, sampling `server.yard30` on an Apple M1 Pro
+(10 cores, release build, 2026-12-29) showed that **93% of the tick was still in `physics_step`**,
+with over half of all CPU time inside multibody dynamics and generic (multibody-attached) joint
+solving:
+
+- `GenericJointConstraint::solve` solved multibody internal and external joints one by one via
+  dynamic `DVectorView::dot` and `axpy` (~19% of tick).
+- `Multibody::update_mass_matrix`, `update_body_jacobians`, `fill_jacobians`, and
+  `update_acceleration` multiplied dense $6 \times N$ Jacobians over all $N$ DoFs even though each
+  link only depends on its ancestor DoFs, and allocated two `LU` factorizations plus scratch
+  vectors per multibody per substep (~28% of tick).
+- `JointBatches::solve` stored `im1` and `im2` redundantly per `WideRow` (432 B/row) and branched
+  on `wo_bias`/`warmstart` inside the inner row loop (~16% of tick).
+
+Four bit-identical patches to the vendored `rapier3d` address each cause in turn:
+
+1. **Ancestor-sparse multibody dynamics & workspace reuse** (`multibody.rs`, `multibody_workspace.rs`):
+   cache each link's sorted ancestor-plus-self DoF columns, exploit the block-diagonal rigid-body
+   mass matrix in `update_mass_matrix` (computing `augmented_mass` and `acc_augmented_mass` in one
+   sparse pass), restrict Coriolis and Jacobian updates to active columns, and reuse scratch
+   vectors in `update_acceleration` / `free_velocity_energy_guard`.
+2. **Four-wide SIMD `GenericJointBatches`** (`generic_joint_batch.rs`): group consecutive
+   `GenericJointConstraint` rows sharing the same two bodies/multibodies into a block (gathering
+   and scattering velocities once per joint), level-schedule blocks so same-level blocks are
+   body-disjoint, and solve four at a time with the exact 8-way unrolled dot order of
+   `nalgebra::dot`.
+3. **Zero-allocation in-place `FastLu`** (`multibody.rs`): replace per-substep `nalgebra::LU::new`
+   allocations with reusable contiguous LU buffers and zero-skipping triangular solves matching
+   `nalgebra::LU` operation for operation.
+4. **Compact `JointBatches` & branchless 4-lane gather** (`joint_batch.rs`, `generic_joint_batch.rs`):
+   hoist `im1`/`im2` from `WideRow` to `JointBatch` (−22% row size, 432 B → 336 B), monomorphize
+   `wo_bias`/`warmstart` outside the batch loop, and specialize full 4-lane gathers.
+
+| `server.yard30`, 30 bots, 5% packet loss (Apple M1 Pro, 1,200 ticks) | Baseline (`fate-66-load-test`) | Pass 2 (lowest of 5) | Pass 2 (single paced 60 Hz) | Target (07b §12) |
+| --- | --- | --- | --- | --- |
+| CPU per tick, p50 | 5.77 ms | **4.58 ms** | **5.06 ms** | |
+| CPU per tick, p99 | 9.83 ms | **6.44 ms** | **6.97 ms** | ≤ 12 ms |
+| CPU per tick, max | 14.62 ms | **11.69 ms** | **11.44 ms** | ≤ 16.67 ms |
+| CPU ticks over 16.67 ms | 0 (0.00%) | **0 (0.00%)** | **0 (0.00%)** | ≤ 0.1% |
+| Share of one core at 60 Hz | 37.7% | **29.3%** | **31.7%** | ≤ 60% |
+| Instructions for 1,200 ticks | 74.41 G | **60.07 G (−19.3%)** | | |
+| Cycles for 1,200 ticks | 20.32 G | **16.68 G (−17.9%)** | | |
+| Memory (peak RSS) | 58.0 MB | **58.4 MB** | **58 MB** | ≤ 512 MB |
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Instructions retired for 1,200 ticks of server.yard30 across each pass-2 commit",
+  "width": "container",
+  "height": 240,
+  "data": {"values": [
+    {"step": "0. Baseline (load-test)", "instructions_g": 74.41},
+    {"step": "1. Sparse multibody", "instructions_g": 69.87},
+    {"step": "2. 4-wide generic joints", "instructions_g": 63.38},
+    {"step": "3. In-place FastLu", "instructions_g": 61.65},
+    {"step": "4. Compact JointBatch", "instructions_g": 60.05}
+  ]},
+  "mark": {"type": "bar", "tooltip": true},
+  "encoding": {
+    "x": {"field": "step", "type": "nominal", "sort": null, "title": "Commit", "axis": {"labelAngle": -15}},
+    "y": {"field": "instructions_g", "type": "quantitative", "title": "Instructions retired (G)"}
+  }
+}
+```
+
+**Checked:** all 23 golden replays match their hashes byte-for-byte, and `server_yard30` matches on
+1, 2, and 8 Rayon threads (`RAYON_NUM_THREADS=1/2/8`).
+
+## Activity servers at 30 bots (Quarry Rush and Scrapyard Brawl)
+
+With the pass-2 Rapier patches merged in, both MVP activities were profiled at 30 bots for 7,200
+ticks (2 minutes, unpaced release build, Apple M1 Pro, 2026-12-29): `bench.quarry.rush30` (Quarry
+Rush with terrain deformation and Hollow waves) and `bench.brawl30` (Scrapyard Brawl with live
+combat, destructible wreck shells, and respawns).
+
+Both activities still exceeded the 12 ms p99 budget before pass 3, for three distinct reasons outside
+the joint solver:
+
+1. **Terrain collider scans (`crates/world/src/colliders.rs`, ~10.8% of `bench.quarry.rush30`).**
+   `ColliderManager::wanted` scanned one bounding box covering all 154 focus bodies (30 vehicles × 5
+   bodies + nests) against every focus body each tick (~250,000 `chunk_distance` calls), then
+   `update` re-scanned `keep` and called `stale_list` three times per tick — each calling
+   `input_version` (8 `BTreeMap` lookups per wanted chunk). Replacing the scan with a reusable flat
+   grid over per-focus neighbourhoods and caching `world.chunk` / `input_version` once per tick cuts
+   `bench.quarry.rush30` cycles by **−13.5%** and drops CPU p99 from **13.31 ms → 10.10 ms**
+   (0 ticks over 16.67 ms), bit-for-bit identical.
+2. **Unused `Pickup` sensor intersections (`crates/game/src/scavenge.rs`, ~24.9% of `bench.brawl30`).**
+   Every broken prop and detached vehicle part spawned a `Pickup` sensor ball with default
+   `CollisionGroups::ALL`, driving thousands of GJK `ConvexPolyhedron`-vs-`Ball` intersection tests
+   in `NarrowPhase::compute_intersections` even though `scavenge` collects pickups by ECS distance
+   and nothing reads Rapier intersection events. Setting `CollisionGroups::new(groups::SENSOR, 0)`
+   eliminates those intersection pairs, cutting `bench.brawl30` cycles by **−42.3%**
+   (core **89.2% → 51.2%**) with bit-identical output.
+3. **Un-cleared wreck husks in Scrapyard Brawl (`crates/game/src/brawl.rs`, on `fate-62-scrapyard-brawl`).**
+   Without calling `activity::clear_wrecks` in `brawl_respawn`, replaced wrecks accumulated from 30
+   to 73 vehicles over 2 minutes, driving `bench.brawl30` CPU from 5.76 ms mean at tick 600 to
+   30.20 ms by tick 7,200. Calling `activity::clear_wrecks(world, ticks(20.0))` (matching Quarry
+   Rush's `wreck_clear_s: 20.0`) caps live vehicles at ~36 and brings `bench.brawl30` to **6.44 ms
+   mean / 8.47 ms p99** (38.6% core, 0 ticks over 16.67 ms).
+
+| Activity (30 bots, 7,200 ticks, M1 Pro) | Stage | CPU mean | Core % (≤60%) | CPU p50 | CPU p99 (≤12 ms) | CPU max | > 16.67 ms (≤0.1%) | Cycles | Peak RSS (≤512 MB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `server.yard30` (1,200 ticks) | Pass 2 (PR #246) | 4.88 ms | **29.3%** | 4.58 ms | **6.44 ms** | 11.69 ms | **0 (0.00%)** | 16.7 G | 58 MB |
+| `bench.quarry.rush30` | Pre-246 (`quarry-rush.md`) | 12.37 ms | 74.2% | 11.70 ms | 17.80 ms | 48.30 ms | 199 (2.80%) | — | — |
+| `bench.quarry.rush30` | With PR #246 | 8.34 ms | 50.0% | 7.98 ms | 13.31 ms | 28.68 ms | 6 (0.08%) | 172.4 G | 388 MB |
+| `bench.quarry.rush30` | **Pass 3 (`colliders` + `scavenge`)** | **7.11 ms** | **42.7%** | **6.80 ms** | **10.10 ms** | **15.45 ms** | **0 (0.00%)** | **149.1 G (−13.5%)** | **434 MB** |
+| `bench.brawl30` | With PR #246 | 14.86 ms | 89.2% | 12.88 ms | 34.39 ms | 42.41 ms | 2,706 (37.58%) | 283.3 G | 69 MB |
+| `bench.brawl30` | + `scavenge` sensor groups | 8.53 ms | 51.2% | 7.68 ms | 20.33 ms | 31.59 ms | 175 (2.43%) | 163.4 G (−42.3%) | 88 MB |
+| `bench.brawl30` | **+ `clear_wrecks(20 s)`** | **6.44 ms** | **38.6%** | **6.46 ms** | **8.47 ms** | **13.22 ms** | **0 (0.00%)** | **124.4 G (−56.1%)** | **77 MB** |
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "30-bot activity server CPU tick p99 before and after pass 3 against the 12 ms budget",
+  "width": "container",
+  "height": 260,
+  "layer": [
+    {
+      "data": {"values": [
+        {"activity": "server.yard30", "stage": "Before pass 3", "p99_ms": 6.44},
+        {"activity": "server.yard30", "stage": "After pass 3", "p99_ms": 6.44},
+        {"activity": "bench.quarry.rush30", "stage": "Before pass 3", "p99_ms": 13.31},
+        {"activity": "bench.quarry.rush30", "stage": "After pass 3", "p99_ms": 10.10},
+        {"activity": "bench.brawl30", "stage": "Before pass 3", "p99_ms": 34.39},
+        {"activity": "bench.brawl30", "stage": "After pass 3", "p99_ms": 8.47}
+      ]},
+      "mark": {"type": "bar", "tooltip": true},
+      "encoding": {
+        "x": {"field": "activity", "type": "nominal", "sort": null, "title": "30-bot activity", "axis": {"labelAngle": 0}},
+        "xOffset": {"field": "stage", "sort": null},
+        "y": {"field": "p99_ms", "type": "quantitative", "title": "CPU tick p99 (ms)"},
+        "color": {"field": "stage", "type": "nominal", "sort": null, "title": null}
+      }
+    },
+    {
+      "data": {"values": [{"budget": 12.0}]},
+      "mark": {"type": "rule", "color": "#d62728", "strokeDash": [6, 4], "strokeWidth": 2},
+      "encoding": {"y": {"field": "budget", "type": "quantitative"}}
+    }
+  ]
+}
+```
+
+**Checked:** all 24 golden replays (including `test_quarry_rush6`) match their hashes byte-for-byte,
+and both `server_yard30` and `test_quarry_rush6` match on 1, 2, and 8 Rayon threads
+(`RAYON_NUM_THREADS=1/2/8`).
+
+## Waiting for the first player (FATE-56)
+
+The server polls for joins at 60 Hz. Before the first player takes a slot, the lobby
+counts down while the simulation stays at tick zero. An empty free run has no deadline.
+The first join starts physics that same interval. A later disconnect still runs the
+simulation through the reconnect window. Parked vehicles in an occupied match keep
+their usual suspension and contacts.
+
+| Scenario and arguments | Before (% of one core) | After | Budget |
+| --- | ---: | ---: | ---: |
+| Empty lobby, `activity.yard_skirmish --bots 0` | 23.57% | <0.01% | 1% |
+| Parked yard, `server.yard30 --bots 0` | 23.73% | <0.01% | 1% |
+| Driving, `server.yard30 --bots 30 --loss-pct 5` | 29.65% | 28.26% | 60% |
+
+One release run per case on the M1 Pro, 2026-12-30. Run
+`fate-server-activity --unpaced --ticks 1200 --tick-log ticks.csv --activity`
+followed by the scenario and arguments above. The mean simulation-thread CPU time
+(column two) at 60 Hz gives the core share. For example, the empty lobby used
+$0.000202\,\mathrm{ms} \times 60 / 1000 \times 100 = 0.00121\%$.
+This excludes startup and transport. Both idle cases sent zero snapshots, down
+from 600. Treat the loaded difference as noise. The loaded replay and hash files
+matched byte for byte before and after with 1, 2 and 8 Rayon threads.
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Simulation-thread CPU before the first join",
+  "layer": [
+    {
+      "data": {"values": [
+        {"scenario": "Empty lobby", "build": "Before", "core": 23.57},
+        {"scenario": "Empty lobby", "build": "After (upper bound)", "core": 0.01},
+        {"scenario": "Parked yard", "build": "Before", "core": 23.73},
+        {"scenario": "Parked yard", "build": "After (upper bound)", "core": 0.01}
+      ]},
+      "mark": "point",
+      "encoding": {
+        "x": {"field": "core", "type": "quantitative", "title": "One core (%)", "scale": {"type": "log"}},
+        "y": {"field": "scenario", "type": "nominal", "title": null},
+        "color": {"field": "build", "type": "nominal", "title": null}
+      }
+    },
+    {
+      "data": {"values": [{"budget": 1}]},
+      "mark": {"type": "rule", "strokeDash": [4, 4]},
+      "encoding": {"x": {"field": "budget", "type": "quantitative"}}
+    }
+  ]
+}
+```
+
+The dashed line marks the 1% budget.
+
 ## What it means for hosting
 
 One instance needs a third of an M1 fast core at best and about half of one on a busy machine, and
@@ -110,6 +312,59 @@ $$\text{machines} = \left\lceil \frac{\lceil P / 30 \rceil}{c - 1} \right\rceil$
 
 For $P = 1{,}000$ players on machines with $c = 8$ cores that is $\lceil 34 / 7 \rceil = 5$ machines.
 A price needs the reference machine, which is not chosen yet.
+
+## Quarry Rush memory (FATE-63)
+
+The Quarry keeps the whole playable area resident. Many columns on the flat
+pit floor and plateau have identical voxel samples. Quarry Rush shares a
+chunk allocation when the signed distances, materials, water and version
+are equal. The first edit copies the shared allocation for that coordinate.
+Each coordinate keeps its own residency, collider and replay identity.
+
+One 7,200-tick release run per build on the M1 Pro using `bench.quarry.rush30`
+with 30 bots, seed 1, `--unpaced`, `--tick-log` and `--record`. Peak RSS is
+the maximum resident set size reported by `/usr/bin/time -l`, in decimal MB.
+
+| Metric | Before | After | Budget |
+| --- | ---: | ---: | ---: |
+| Peak RSS | 445.3 MB | 316.0 MB | 512 MB |
+| Headroom | 66.7 MB | 196.0 MB | |
+| CPU share of one core | 41.86% | 41.10% | 60% |
+| CPU tick p99 | 9.95 ms | 9.79 ms | 12 ms |
+| CPU ticks over 16.67 ms | 0 | 0 | 0.1% |
+| Wall-clock ticks over 16.67 ms | 5 (0.07%) | 15 (0.21%) | |
+
+After sharing, headroom is $512 - 316.0 = 196.0\,\mathrm{MB}$. The replay
+and all 120 hash entries matched byte for byte. CPU tick percentiles use the
+second column of the tick log. Wall-clock overruns rose during this unpaced
+comparison. A paced run is needed to assess the deadline rate.
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Peak RSS with 30 Quarry Rush bots",
+  "layer": [
+    {
+      "data": {"values": [
+        {"build": "Before", "rss": 445.3},
+        {"build": "After", "rss": 316.0}
+      ]},
+      "mark": {"type": "bar", "tooltip": true},
+      "encoding": {
+        "y": {"field": "build", "type": "nominal", "sort": ["Before", "After"], "title": null},
+        "x": {"field": "rss", "type": "quantitative", "title": "Peak RSS (MB)", "scale": {"domain": [0, 550]}}
+      }
+    },
+    {
+      "data": {"values": [{"budget": 512}]},
+      "mark": {"type": "rule", "strokeDash": [4, 4]},
+      "encoding": {"x": {"field": "budget", "type": "quantitative"}}
+    }
+  ]
+}
+```
+
+The dashed line marks the 512 MB budget.
 
 ## The nightly check
 
@@ -124,9 +379,6 @@ hand is in [Load testing](../guides/load-testing.md).
   the transport (FATE-55).
 - **The reference server.** An x86_64 cloud machine, its ADR, and a ten-minute run of each activity
   on it.
-- **An empty server** still steps the physics of every parked vehicle, so it costs as much as a full
-  one (44% of a core against a target of 1%). The orchestrator (FATE-60) only starts a server for
-  players who are on their way, so this lasts for the join wait, 60 s at most.
 - **A little more speed.** Building with fat link-time optimisation saved another 3% of the
   instructions with the same golden. It is not switched on, since it makes the build slower.
 

@@ -1,10 +1,9 @@
 # Activity server
 
-!!! abstract "Status: playable by bots, no network yet (FATE-56)"
-    The server runs a whole match, from lobby to close, for 30 bot players in its own process. It
-    keeps a dropped player's slot, scores wrecks, serves `/metrics` and writes a replay. The wire
-    protocol (FATE-54), the transport (FATE-55), signed join tokens (FATE-60) and hits judged from
-    the history (FATE-59) are still to come. To run it, see
+!!! abstract "Status: playable over the network"
+    The server runs a whole match, from lobby to close, for bots in its own process or for real clients
+    who join with [signed tokens](matchmaking.md#join-tokens). It keeps a dropped player's slot,
+    scores wrecks, judges hits from the history, serves `/metrics` and writes a replay. To run it, see
     [Run an activity server](../guides/run-server.md).
 
 `fate-server-activity` hosts one activity instance. The server alone decides what happens; players
@@ -26,6 +25,7 @@ flowchart TB
   step --> even{"even tick?"}
   even -->|"yes, 30 Hz"| snap["NetIds::update, replicas"]
   snap --> out["Link::send"]
+  out -.->|"job pool"| jobs["one job per player:<br/>write, send"]
   step -->|"every 60 ticks"| hash["state hash"]
 ```
 
@@ -40,9 +40,56 @@ flowchart TB
 | `input_queue` | One player's inputs by tick: repeats the last when one is missing, drops late ones, refuses those over 128 ticks ahead, clamps the axes |
 | `link` | The `Link` trait: what the transport has to provide |
 | `loopback` | Bots in the same process, with seeded packet loss |
+| `netlink` | Real clients: the [protocol](net-protocol.md) over the [transport](transport.md). Checks joins, sends each player their own snapshots, and closes every connection when the match does |
+| `door` | Checks [join tokens](matchmaking.md#join-tokens) |
 | `clock` | 60 Hz pacing, and the tick-time histogram |
 
 The simulation has its own thread. `Link` calls must not block it.
+
+## Snapshots off the simulation thread
+
+`Link::send` hands the snapshot to the job pool and returns. One job quantises the world, then one
+job per player picks, compresses and sends what that player gets.
+
+```mermaid
+sequenceDiagram
+  participant S as Simulation thread
+  participant Q as Quantise job
+  participant P as One job per player
+  S->>Q: even tick: Arc<Snapshot>, who gets one
+  Note over S: next tick starts
+  Q->>P: the world as protocol records
+  P->>P: priority, delta against what they acked
+  P-->>S: connection is free again
+```
+
+A player's connection state belongs to their job while it runs. The simulation thread never waits
+for it:
+
+| While the job runs | What happens |
+| --- | --- |
+| A datagram arrives from that player | It is kept for the next tick, up to 64 of them |
+| The next snapshot is due | That player skips it, and `fate_snapshots_skipped_total` counts it. The one after covers both |
+
+`net_load` measures it with 30 WebTransport clients on loopback and `server.yard30`: 900 ticks at
+60 Hz, on the Mac mini. Seven runs of each build, in turns, each figure the median of the seven and
+the range in brackets. Other builds kept the load average between 9 and 53 on 8 cores, so the
+table gives the simulation thread's own CPU time, which other processes inflate far less than time
+on the clock.
+
+| CPU time of the simulation thread | Written on it | Jobs |
+| --- | --- | --- |
+| `Link::send`, median | 432 µs (419 to 466) | 10 µs (8 to 12) |
+| `Link::send`, p99 | 1,322 µs (1,009 to 1,619) | 30 µs (20 to 54) |
+| Whole tick, p99 | 18.8 ms (18.0 to 20.0) | 18.2 ms (16.6 to 19.3) |
+
+The jobs take about 0.4 ms off each even tick. The p99 of the whole tick is mostly physics: its
+ranges overlap, so these runs do not show that it improved. On the clock, the two quietest pairs of
+runs (load average about 9) had a p99 of 18.3 and 18.5 ms before, and 18.9 and 18.2 ms with jobs:
+no difference, and above the 12 ms target. CI holds `send` to
+100 µs (`server_send30_cpu_us` in `perf-budgets.toml`).
+
+Snapshots are not part of the state hash, so their timing cannot change a match or its replay.
 
 ## A match
 
@@ -67,8 +114,10 @@ Activities are data, one file each in `data/activities`:
 
 --8<-- "reference/generated/activities.md"
 
-A scenario id in place of an activity is a **free run**: it plays from the first tick with whoever
-joined, and never ends by itself.
+The activity server polls for joins at 60 Hz before the first player arrives. The lobby deadline
+counts down during this wait, and the first join starts simulation at tick zero. A scenario id in
+place of an activity is a **free run** that can wait indefinitely for its first player and never
+ends by itself.
 
 ### Rules
 
@@ -151,15 +200,14 @@ simulation thread, so other work on the machine does not raise them.
 !!! info "Differences from Plane (07b §3)"
     - **A vehicle whose player does not come back is parked, not removed.** Replays hold inputs and
       no leave events, so removing it would make the replay differ from the match.
-    - **An empty or waiting server still steps the physics.** The target of 1% CPU for an empty
-      instance (07b §12) is not met yet.
-    - **There is no registration, match report or replay upload.** They need the meta server
-      (FATE-60).
+    - **The orchestrator registers the server.** The server talks to the meta store once, at the end, to
+      send its signed match report (FATE-61). With `FATE_S3_ENDPOINT` set, it uploads the match replay
+      too (FATE-64).
     - **LOD tiers are decided every tick**, not every 30 ticks. The game already did so, and the
       1-second dwell and 10 m hysteresis stop them flickering.
     - **Part bodies are disabled and kept**, not taken from a pool, below tier 1. See
       [LOD tiers](../specs/lod-tiers.md).
-    - Snapshots are built on the simulation thread. One job per client comes with per-client
-      snapshots (FATE-54).
+    - **The world is quantised in a job too**, once for all players, before the job per player that
+      07b asks for. The simulation thread only makes the list of replicas.
     - After falling more than 5 ticks behind, the server gives up the missed time and reports it as
       `ticks_dropped`.

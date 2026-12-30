@@ -83,13 +83,19 @@ pub trait MetaStore: Send + Sync {
         s: &Session,
         claim: SoloRewardClaim,
     ) -> Result<GrantReceipt, MetaError>;
-    /// A signed match result from an activity server (trusted only). The
-    /// match id is the idempotency key.
-    async fn grant_loot(
+    /// A signed match result from an activity server (trusted only,
+    /// FATE-61): rolls each player's loot, applies wrecks and part damage,
+    /// moves mmr and stores the result rows, all at once. The match id is
+    /// the idempotency key. Over `economy.ron`'s `matches` limits, or with a
+    /// player twice, it is `Implausible`.
+    async fn report_match_result(
         &self,
         auth: &ServerAuth,
         report: MatchResultReport,
     ) -> Result<Vec<GrantReceipt>, MetaError>;
+    /// The caller's result in a reported match: the line, the mmr change
+    /// and the drops (the results screen's data).
+    async fn match_result(&self, s: &Session, match_id: u64) -> Result<MatchResultRow, MetaError>;
 
     // crafting
 
@@ -150,6 +156,22 @@ pub trait MetaStore: Send + Sync {
 
     // vehicles, wrecks and the garage
 
+    /// Sets the account's display name (FATE-99): `meta.ron`'s
+    /// `accounts` rules, else `Implausible`. Names need not be unique.
+    async fn set_display_name(
+        &self,
+        req: RequestId,
+        s: &Session,
+        name: String,
+    ) -> Result<(), MetaError>;
+    /// Starts linking this account to an identity provider (FATE-99):
+    /// `secret` is 16 random bytes the client made. Returns when it stops
+    /// working (store ms).
+    async fn begin_link(&self, s: &Session, secret: [u8; 16]) -> Result<u64, MetaError>;
+    /// Finishes a link: signs in with the provider's credential and joins it
+    /// to the account `secret` names. Afterwards that credential signs in to
+    /// the same account on any device (account recovery).
+    async fn link(&self, cred: Credential, secret: [u8; 16]) -> Result<Session, MetaError>;
     /// The garage, including the loaner when no vehicle is drivable.
     async fn garage(&self, s: &Session) -> Result<Vec<VehicleView>, MetaError>;
     /// Renames a vehicle.
@@ -318,11 +340,13 @@ pub trait MetaStore: Send + Sync {
         teams: u8,
     ) -> Result<MatchClaim, MetaError>;
     /// A claimed match's server is up at `addr`: hands every player their
-    /// join token (orchestrator only).
+    /// join token (orchestrator only). `server_id` is the activity server's
+    /// `server_key` id, the one that may report the result (FATE-61).
     async fn register_instance(
         &self,
         auth: &ServerAuth,
         match_id: u64,
+        server_id: u32,
         addr: String,
         tokens: Vec<(AccountId, Vec<u8>)>,
     ) -> Result<(), MetaError>;

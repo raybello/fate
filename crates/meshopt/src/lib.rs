@@ -15,7 +15,8 @@
 //! 4. [`overdraw::optimize_overdraw`]: reorder clusters of that order so
 //!    outer surfaces draw first, within a cache-cost threshold;
 //! 5. [`vfetch::optimize_vertex_fetch_remap`]: order vertices by first use;
-//! 6. [`quantize`]: compact normals and UVs for `KHR_mesh_quantization`.
+//! 6. [`quantize`]: compact normals and UVs for `KHR_mesh_quantization`;
+//! 7. [`lod::simplify_chain`]: coarser index lists for far away.
 //!
 //! The analysers ([`vcache::analyze_vertex_cache`],
 //! [`overdraw::analyze_overdraw`], [`vfetch::analyze_vertex_fetch`]) give the
@@ -24,6 +25,7 @@
 //! Everything is deterministic: the same input gives the same output on
 //! every platform (no hashing with random state, no parallelism).
 
+pub mod lod;
 pub mod overdraw;
 pub mod quantize;
 pub mod remap;

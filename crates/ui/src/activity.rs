@@ -192,7 +192,7 @@ pub fn draw(ctx: &egui::Context, s: &ActivityHud, t: &Theme, icons: Icons<'_>) {
     if !s.roles.is_empty() {
         crew(&p, t, s, icons, screen);
     }
-    kill_feed(&p, t, s, screen);
+    kill_feed(&p, t, s, icons, screen);
     if let Some(r) = &s.result {
         result(&p, t, s, r, screen);
     }
@@ -443,6 +443,8 @@ fn crew(p: &Painter, t: &Theme, s: &ActivityHud, icons: Icons<'_>, screen: Rect)
             Theme::hex_points(c, size),
             Stroke::new(t.px(1.5), colour),
         ));
+        // The `role.<id>` icon, or until it exists a placeholder: the
+        // role's initial in the hexagon.
         if let Some(tex) = icons(&format!("role.{}", role.id)) {
             let ic = Rect::from_center_size(c, vec2(size * 1.3, size * 1.3));
             p.image(
@@ -506,7 +508,7 @@ fn crew(p: &Painter, t: &Theme, s: &ActivityHud, icons: Icons<'_>, screen: Rect)
 }
 
 /// The kill feed, top right, newest at the top.
-fn kill_feed(p: &Painter, t: &Theme, s: &ActivityHud, screen: Rect) {
+fn kill_feed(p: &Painter, t: &Theme, s: &ActivityHud, icons: Icons<'_>, screen: Rect) {
     let m = t.px(t.file.margin);
     let right = screen.right() - m;
     let mut y = screen.top() + m;
@@ -544,24 +546,30 @@ fn kill_feed(p: &Painter, t: &Theme, s: &ActivityHud, screen: Rect) {
             let g = t.text(p, pos2(x, cy), Align2::LEFT_CENTER, b, font.clone(), c);
             x = g.right() + gap;
         }
-        // A wreck mark: a broken wheel, two strokes in a ring.
+        // The wreck mark: the `hud.wreck` icon, or until it exists a
+        // placeholder, a ring with a cross.
         let mc = pos2(x + mark * 0.5, cy);
-        let stroke = Stroke::new(t.px(1.5), Theme::fade(t.text, alpha));
-        p.circle_stroke(mc, mark * 0.45, stroke);
-        p.line_segment(
-            [
-                pos2(mc.x - mark * 0.3, mc.y - mark * 0.3),
-                pos2(mc.x + mark * 0.3, mc.y + mark * 0.3),
-            ],
-            stroke,
-        );
-        p.line_segment(
-            [
-                pos2(mc.x + mark * 0.3, mc.y - mark * 0.3),
-                pos2(mc.x - mark * 0.3, mc.y + mark * 0.3),
-            ],
-            stroke,
-        );
+        let colour = Theme::fade(t.text, alpha);
+        if let Some(tex) = icons("hud.wreck") {
+            p.image(
+                tex,
+                Rect::from_center_size(mc, vec2(mark, mark)),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                colour,
+            );
+        } else {
+            let stroke = Stroke::new(t.px(1.5), colour);
+            p.circle_stroke(mc, mark * 0.45, stroke);
+            for d in [-1.0, 1.0] {
+                p.line_segment(
+                    [
+                        pos2(mc.x - mark * 0.3, mc.y - d * mark * 0.3),
+                        pos2(mc.x + mark * 0.3, mc.y + d * mark * 0.3),
+                    ],
+                    stroke,
+                );
+            }
+        }
         x += mark + if k.by.is_some() { gap } else { gap * 0.5 };
         let c = Theme::fade(team_colour(t, k.victim_friendly), alpha);
         t.text(p, pos2(x, cy), Align2::LEFT_CENTER, &k.victim, font, c);
@@ -842,6 +850,30 @@ mod tests {
         assert!(quarry > 10 && brawl > 10);
         assert!(board > brawl, "the scoreboard adds shapes");
         assert!(run(&ActivityHud::default()) > 0);
+    }
+
+    #[test]
+    fn delivered_icons_replace_the_placeholders() {
+        // With `role.*` and `hud.wreck` delivered, each is one image instead
+        // of a drawn placeholder.
+        let count = |icons: crate::hud::Icons<'_>| {
+            let ctx = egui::Context::default();
+            crate::theme::install(&ctx, &Theme::default());
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))),
+                ..Default::default()
+            };
+            let mut s = demo_brawl(0.0, false);
+            s.roles = demo_quarry(0.0).roles;
+            let mut out = ctx.run_pass(input, |ctx| draw(ctx, &s, &Theme::default(), icons));
+            out.textures_delta.clear();
+            out.shapes.len()
+        };
+        let none = count(&|_| None);
+        let all = count(&|id: &str| {
+            (id.starts_with("role.") || id == "hud.wreck").then_some(egui::TextureId::User(1))
+        });
+        assert!(all < none, "{all} shapes with icons, {none} without");
     }
 
     #[test]

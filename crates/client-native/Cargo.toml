@@ -12,6 +12,7 @@ publish.workspace = true
 workspace = true
 
 [features]
+net-diagnostics = []
 # The frame profiler's per-system times (FATE-131, `--perf-capture`): bevy_ecs
 # opens a tracing span around every system run. Off by default.
 perf = ["bevy_ecs/trace", "bevy_ecs/debug", "fate-core/perf"]
@@ -30,6 +31,7 @@ fate-net = { workspace = true, features = ["game"] }
 fate-transport.workspace = true
 fate-render.workspace = true
 fate-audio.workspace = true
+fate-pak.workspace = true
 fate-ui.workspace = true
 egui.workspace = true
 gilrs.workspace = true
@@ -42,6 +44,17 @@ pollster.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 winit.workspace = true
+# Sign-in (FATE-99): the keychain and HTTP to the meta store. The desktop
+# client never builds for wasm.
+keyring.workspace = true
+ureq.workspace = true
+rustls.workspace = true
+ring.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# The tests build a pak to read.
+fate-pak = { workspace = true, features = ["build"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 cpal.workspace = true

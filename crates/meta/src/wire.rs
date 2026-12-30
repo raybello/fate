@@ -38,7 +38,7 @@ pub enum Call {
     ClaimSoloRewards {
         claim: SoloRewardClaim,
     },
-    GrantLoot {
+    ReportMatchResult {
         auth: ServerAuth,
         report: MatchResultReport,
     },
@@ -211,6 +211,7 @@ pub enum Call {
     RegisterInstance {
         auth: ServerAuth,
         match_id: u64,
+        server_id: u32,
         addr: String,
         tokens: Vec<(AccountId, Vec<u8>)>,
     },
@@ -221,6 +222,32 @@ pub enum Call {
         auth: ServerAuth,
         match_id: u64,
         requeue: bool,
+    },
+    // FATE-99, after matchmaking. New calls go last: the solo store's
+    // journal holds calls by their index.
+    SetDisplayName {
+        req: RequestId,
+        name: String,
+    },
+    BeginLink {
+        secret: [u8; 16],
+    },
+    /// Handled by the backend: the issuer and subject come from the
+    /// connection's verified token.
+    FinishLink {
+        secret: [u8; 16],
+    },
+    // FATE-61, after FATE-99, for the same reason.
+    MatchResult {
+        match_id: u64,
+    },
+    /// Dev builds only, publisher only: a running match on a server, as
+    /// FATE-60's claim and register leave it, for the match result tests.
+    DevOpenMatch {
+        match_id: u64,
+        activity: ActivityId,
+        server_id: u32,
+        players: Vec<AccountId>,
     },
 }
 
@@ -256,6 +283,8 @@ pub enum Reply {
     Depths(Vec<QueueDepth>),
     Match(MatchClaim),
     Matches(Vec<(u64, MatchState)>),
+    Until(u64),
+    MatchResult(Box<MatchResultRow>),
 }
 
 fn cfg() -> bincode::config::Configuration {
@@ -299,10 +328,17 @@ pub fn dispatch(
         | Call::AdminAudit { .. }
         | Call::AdminRevert { .. }
         | Call::AdminDupeScan
-        | Call::DevSeedDuplicate { .. } => {
+        | Call::DevSeedDuplicate { .. }
+        | Call::FinishLink { .. }
+        | Call::DevOpenMatch { .. } => {
             return Err(MetaError::Backend("handled by the backend".into()));
         }
         Call::Account => Reply::Account(e.account(db, player()?)?),
+        Call::SetDisplayName { req, name } => {
+            e.set_display_name(db, req, player()?, name)?;
+            Reply::Unit
+        }
+        Call::BeginLink { secret } => Reply::Until(e.begin_link(db, player()?, secret)?),
         Call::Inventory => Reply::Inventory(e.inventory(db, player()?)),
         Call::Equip {
             req,
@@ -328,7 +364,12 @@ pub fn dispatch(
         Call::ClaimSoloRewards { claim } => {
             Reply::Grant(e.claim_solo_rewards(db, player()?, claim)?)
         }
-        Call::GrantLoot { auth, report } => Reply::Grants(e.grant_loot(db, &auth, report)?),
+        Call::ReportMatchResult { auth, report } => {
+            Reply::Grants(e.report_match_result(db, &auth, report)?)
+        }
+        Call::MatchResult { match_id } => {
+            Reply::MatchResult(Box::new(e.match_result(db, player()?, match_id)?))
+        }
         Call::Craft { req } => Reply::Items(e.craft(db, player()?, req)?),
         Call::Refine { req, recipe } => Reply::Materials(e.refine(db, req, player()?, recipe)?),
         Call::Dismantle { req, item } => Reply::Dismantle(e.dismantle(db, req, player()?, item)?),
@@ -453,10 +494,11 @@ pub fn dispatch(
         Call::RegisterInstance {
             auth,
             match_id,
+            server_id,
             addr,
             tokens,
         } => {
-            e.register_instance(db, &auth, match_id, addr, tokens)?;
+            e.register_instance(db, &auth, match_id, server_id, addr, tokens)?;
             Reply::Unit
         }
         Call::OpenMatches { auth } => Reply::Matches(e.open_matches(db, &auth)?),
@@ -525,6 +567,11 @@ pub async fn call_store<S: crate::store::MetaStore + ?Sized>(
             object,
         } => Reply::Materials(store.claim_debris(req, s, world, placement, object).await?),
         Call::Garage => Reply::Garage(store.garage(s).await?),
+        Call::SetDisplayName { req, name } => {
+            store.set_display_name(req, s, name).await?;
+            Reply::Unit
+        }
+        Call::BeginLink { secret } => Reply::Until(store.begin_link(s, secret).await?),
         Call::RenameVehicle { req, vehicle, name } => {
             store.rename_vehicle(req, s, vehicle, name).await?;
             Reply::Unit
@@ -572,6 +619,9 @@ pub async fn call_store<S: crate::store::MetaStore + ?Sized>(
         }
         Call::ProjectProgress { project } => {
             Reply::Progress(store.project_progress(s, project).await?)
+        }
+        Call::MatchResult { match_id } => {
+            Reply::MatchResult(Box::new(store.match_result(s, match_id).await?))
         }
         other => {
             return Err(MetaError::Backend(format!(

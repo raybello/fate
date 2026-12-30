@@ -157,8 +157,20 @@ pub enum Event {
         /// The first tick they no longer do, once known.
         playing_until: Option<u32>,
     },
+    /// S2C: one piece of the world as it is, for a player who joined after
+    /// the match started (FATE-57). The pieces, in order, make one capture.
+    WorldState {
+        /// The tick it was taken at.
+        tick: u32,
+        /// Which piece.
+        part: u16,
+        /// How many.
+        parts: u16,
+        /// The piece's bytes.
+        bytes: Vec<u8>,
+    },
     /// S2C: what the activity's HUD shows (FATE-63), when it changes and
-    /// to a client that starts again from a full snapshot. Protocol 3.
+    /// to a client that starts again from a full snapshot. Protocol 4.
     ActivityState(Box<crate::activity::ActivityState>),
 }
 
@@ -266,11 +278,11 @@ mod tests {
             };
             assert!(check_join(&join, &cfg).is_err(), "protocol {old}");
         }
-        assert_eq!(PROTOCOL_VERSION, 3);
+        assert_eq!(PROTOCOL_VERSION, 4);
     }
 
     #[test]
-    fn version_3_appends_its_event_and_older_events_keep_their_bytes() {
+    fn version_4_appends_its_event_and_older_events_keep_their_bytes() {
         // The variant index is the first byte: appending a variant moves no
         // older event.
         let chat = Event::Chat {
@@ -287,7 +299,7 @@ mod tests {
         assert_eq!(encode_event(&wreck), [7, 7]);
         let state = Event::ActivityState(Box::default());
         let b = encode_event(&state);
-        assert_eq!(b[0], 16);
+        assert_eq!(b[0], 17);
         assert_eq!(decode_event(&b).unwrap(), state);
     }
 

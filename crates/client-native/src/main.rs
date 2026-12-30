@@ -45,6 +45,7 @@ mod playtest;
 use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo, NetSession};
 
+mod account;
 mod aim_capture;
 mod audio_out;
 mod camp_capture;
@@ -54,6 +55,7 @@ mod excavator_capture;
 mod far_capture;
 mod garage_capture;
 mod hollow_capture;
+mod lod_capture;
 mod m2_capture;
 mod map_capture;
 mod mission_capture;
@@ -249,6 +251,14 @@ struct Args {
     /// With `--perf-capture`: the scenes to profile, comma-separated.
     #[arg(long)]
     perf_scenes: Option<String>,
+    /// Draw every model in full at any distance (`--perf-capture`, FATE-127),
+    /// to compare with the LODs.
+    #[arg(long)]
+    no_model_lods: bool,
+    /// Measure and capture what the model LODs change on screen headless
+    /// into this folder, then exit (FATE-127).
+    #[arg(long, value_name = "DIR")]
+    lod_capture: Option<PathBuf>,
     /// Capture the pipe sections being hauled and thrown out (GIF and
     /// stills) headless into this folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
@@ -391,6 +401,30 @@ struct Args {
     /// Print the version line and exit.
     #[arg(long)]
     print_version: bool,
+    /// Sign in to the meta store at this SpacetimeDB URL (FATE-99): the
+    /// token is kept in the OS keychain. Without it the game plays solo.
+    #[arg(long, value_name = "URL")]
+    meta: Option<String>,
+    /// The meta store's database.
+    #[arg(long, value_name = "DB", default_value = "fate-meta")]
+    meta_db: String,
+    /// The identity provider for --link-account and --recover-account
+    /// (an OIDC issuer URL; `fate-auth --dev` in development).
+    #[arg(long, value_name = "URL")]
+    issuer: Option<String>,
+    /// The provider's client id for this app.
+    #[arg(long, value_name = "ID", default_value = "fate-desktop")]
+    client_id: String,
+    /// Link this machine's account to the provider, in the browser, and exit.
+    #[arg(long, requires_all = ["meta", "issuer"])]
+    link_account: bool,
+    /// Sign in to the provider's account on this machine, in the browser,
+    /// and exit: the account recovered from another device.
+    #[arg(long, requires_all = ["meta", "issuer"])]
+    recover_account: bool,
+    /// Forget the kept sign-in token and exit.
+    #[arg(long)]
+    sign_out: bool,
 }
 
 struct Running {
@@ -1206,6 +1240,9 @@ fn main() -> Result<()> {
         args.play = p.play;
         args.menu = p.title_menu;
     }
+    if let Some(code) = account_commands(&args)? {
+        std::process::exit(code);
+    }
     if args.print_version {
         println!("{}", version_line());
         return Ok(());
@@ -1261,7 +1298,16 @@ fn main() -> Result<()> {
         return tread_capture::run(dir);
     }
     if let Some(dir) = &args.perf_capture {
-        return perf_capture::run(dir, args.perf_scenes.as_deref(), &args.preset);
+        return perf_capture::run(
+            dir,
+            args.perf_scenes.as_deref(),
+            &args.preset,
+            !args.no_model_lods,
+        );
+    }
+    if let Some(dir) = &args.lod_capture {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        return lod_capture::run(dir, &root);
     }
     if let Some(dir) = &args.m2_capture {
         return m2_capture::run(dir);
@@ -1453,6 +1499,54 @@ fn join_server(renderer: &mut Renderer, args: &Args, addr: &str) -> Result<Demo>
         }
     }
     Ok(demo)
+}
+
+/// The sign-in commands (FATE-99), which run and exit: `Some(exit code)`.
+/// With only `--meta`, signs in beside the game's start and returns `None`.
+fn account_commands(args: &Args) -> Result<Option<i32>> {
+    use account::{Keychain, Meta, Provider, TokenStore};
+    if args.sign_out {
+        Keychain::APP.clear()?;
+        println!("signed out: the token is gone from the keychain");
+        return Ok(Some(0));
+    }
+    let Some(url) = &args.meta else {
+        return Ok(None);
+    };
+    let meta = Meta {
+        url: url.trim_end_matches('/').to_string(),
+        db: args.meta_db.clone(),
+    };
+    if args.link_account || args.recover_account {
+        let provider = Provider {
+            issuer: args.issuer.clone().unwrap_or_default(),
+            client: args.client_id.clone(),
+        };
+        let id_token = provider.id_token(&account::open_browser)?;
+        let acc = if args.link_account {
+            meta.sign_in(&Keychain::APP)?;
+            meta.link(&Keychain::APP, &id_token)?
+        } else {
+            meta.recover(&Keychain::APP, &id_token)?
+        };
+        println!(
+            "{} account {} ({})",
+            if args.link_account {
+                "linked"
+            } else {
+                "recovered"
+            },
+            acc.id,
+            acc.display_name
+        );
+        return Ok(Some(0));
+    }
+    // Sign in without holding up the start; the game plays on either way.
+    std::thread::spawn(move || match meta.sign_in(&Keychain::APP) {
+        Ok(a) => eprintln!("fate: signed in as account {} ({})", a.id, a.display_name),
+        Err(e) => eprintln!("fate: sign-in failed, playing solo: {e:#}"),
+    });
+    Ok(None)
 }
 
 #[cfg(test)]

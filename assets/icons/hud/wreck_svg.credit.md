@@ -1,0 +1,1 @@
+| `assets/icons/hud/wreck.svg` | Fate UI icon vector source: kill-feed wreck mark (broken wheel) | original vector (Fate) | LicenseRef-Fate-Generated | FATE-63 activity HUD kill-feed | 2026-12-30 | cleared | Hand-authored monochrome SVG source for `assets/icons/hud/wreck.png`. |

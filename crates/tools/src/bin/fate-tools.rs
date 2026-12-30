@@ -12,6 +12,7 @@
 //! fate-tools balance craft --archetype <id> [--rarity <tier>]   (FATE-45)
 //! fate-tools admin audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan
 //!            --url <server> --db <database> --token <publisher token>   (FATE-48)
+//! fate-tools pak <out-dir> [--volume-kib <N>] [--sim <dir>] [--root <repo>] [--list]   (FATE-65)
 //! fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file.wasm>]
 //!            [--docs-build-s <s>] [--baseline <perf-result.json>] [--out <perf-result.json>]
 //! ```
@@ -22,7 +23,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools mesh-opt (--all | <file.glb>...) [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file>) --url <server> --db <database> --token <token>\n       fate-tools orchestrator --server-id <N> --key <file> --host <address> --url <server> --db <database> [--server-bin <path>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools mesh-opt (--all | <file.glb>...) [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools pak <out-dir> [--volume-kib <N>] [--sim <dir>] [--root <repo>] [--list]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file> | allow-issuer --issuer <url> [--refuse]) --url <server> --db <database> --token <token>\n       fate-tools admin replay-report <report.bin>... --url <server> --db <database>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> [--report-key <file> --spool <dir>] --host <address> --url <server> --db <database> [--cert <pem> --cert-key <pem>] [--server-bin <path>] [--min-players <N>]\n       fate-tools replay verify <match.fatereplay>";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -53,6 +54,8 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("balance") => return balance(it.collect()),
         Some("admin") => return admin(it.collect()),
         Some("orchestrator") => return orchestrator(it.collect()),
+        Some("pak") => return fate_pak::cli::run(it.collect()).map(|()| ExitCode::SUCCESS),
+        Some("replay") => return replay_cmd(it.collect()),
         Some("--version") => {
             println!("{}", fate_tools::version());
             return Ok(ExitCode::SUCCESS);
@@ -289,11 +292,13 @@ fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {
         let b = asset_check::parse_budgets(&text, &budgets.display().to_string())?;
         let reviews = asset_check::check_meshes(&root, &b);
         let mut mesh_failed = 0;
-        println!("| Model | Triangles | Vertices | ACMR | MB | Meshes / hulls / anchors |");
-        println!("| --- | --- | --- | --- | --- | --- |");
+        println!(
+            "| Model | Triangles | Vertices | ACMR | MB | Meshes / hulls / anchors | LODs: triangles (deviation, mm) |"
+        );
+        println!("| --- | --- | --- | --- | --- | --- | --- |");
         for (name, r) in &reviews {
             println!(
-                "| {name} | {} -> {} | {} -> {} | {:.2} -> {:.2} | {:.2} | {} / {} / {} |",
+                "| {name} | {} -> {} | {} -> {} | {:.2} -> {:.2} | {:.2} | {} / {} / {} | {} |",
                 r.triangles.0,
                 r.triangles.1,
                 r.vertices.0,
@@ -303,7 +308,8 @@ fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {
                 r.bytes as f64 / 1_048_576.0,
                 r.tree.0,
                 r.tree.1,
-                r.tree.2
+                r.tree.2,
+                lod_cells(&r.lods)
             );
             for f in &r.findings {
                 eprintln!("  FAIL {name}: {f}");
@@ -371,19 +377,42 @@ fn mesh_opt_cmd(args: Vec<String>) -> Result<ExitCode> {
     if jobs.is_empty() {
         bail!("{USAGE}");
     }
-    println!("| Model | Triangles | Vertices | ACMR | Vertex bytes | File bytes |");
-    println!("| --- | --- | --- | --- | --- | --- |");
-    for (glb, class) in jobs {
+    let lods = fate_core::lods::ModelLods::builtin();
+    println!(
+        "| Model | Triangles | Vertices | ACMR | Vertex bytes | File bytes | LODs: triangles (deviation, mm) |"
+    );
+    println!("| --- | --- | --- | --- | --- | --- | --- |");
+    // Each model on its own, a few at a time, reported in order.
+    let run = |(glb, class): &(PathBuf, &str)| {
         let budget = b.class(class).max_triangles as u64;
-        let s = fate_tools::mesh_opt::optimise_file(&glb, Some(budget), &b.mesh_opt)
-            .map_err(|e| anyhow::anyhow!(e))?;
+        let steps = lods.class(class);
+        fate_tools::mesh_opt::optimise_file(glb, Some(budget), &b.mesh_opt, steps, lods)
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(job) = jobs.get(i) else { break };
+                    let r = run(job);
+                    done.lock().expect("results").insert(i, r);
+                }
+            });
+        }
+    });
+    let done = done.into_inner().expect("results");
+    for ((glb, _), s) in jobs.iter().zip(done.into_values()) {
+        let s = s.map_err(|e| anyhow::anyhow!(e))?;
         let (t, v, a) = (s.tris(), s.verts(), s.acmr());
         let vb = s.prims.iter().fold((0, 0), |x, p| {
             (x.0 + p.vertex_bytes.0, x.1 + p.vertex_bytes.1)
         });
         println!(
-            "| {} | {} -> {} | {} -> {} | {:.2} -> {:.2} | {} -> {} | {} -> {} |",
-            glb.strip_prefix(&root).unwrap_or(&glb).display(),
+            "| {} | {} -> {} | {} -> {} | {:.2} -> {:.2} | {} -> {} | {} -> {} | {} |",
+            glb.strip_prefix(&root).unwrap_or(glb).display(),
             t.0,
             t.1,
             v.0,
@@ -393,10 +422,20 @@ fn mesh_opt_cmd(args: Vec<String>) -> Result<ExitCode> {
             vb.0,
             vb.1,
             s.bytes.0,
-            s.bytes.1
+            s.bytes.1,
+            lod_cells(&s.lods)
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Each coarser level's triangles and deviation.
+fn lod_cells(lods: &[fate_tools::mesh_opt::LodStats]) -> String {
+    lods.iter()
+        .skip(1)
+        .map(|l| format!("{} ({:.0})", l.triangles, l.deviation_m * 1e3))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Prints one report; true when it passed.
@@ -887,6 +926,73 @@ fn balance(args: Vec<String>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `fate-tools replay verify <file>` (FATE-64): re-simulates a match replay
+/// and compares its stored checkpoints; exits 1 at the first divergence,
+/// naming its tick and the objects that differ.
+fn replay_cmd(args: Vec<String>) -> Result<ExitCode> {
+    use fate_tools::replay_check::{Verdict, verify};
+    let [cmd, file] = args.as_slice() else {
+        bail!("{USAGE}");
+    };
+    if cmd != "verify" {
+        bail!("unknown replay command {cmd}\n{USAGE}");
+    }
+    let bytes = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+    let replay = fate_tools::replay::Replay::from_bytes(&bytes)?;
+    if let Some(l) = &replay.match_log {
+        println!(
+            "match {} of {} ({}, seed {}): {} checkpoints, {} joins and leaves",
+            l.match_id,
+            l.activity,
+            replay.header.scenario,
+            replay.header.seed,
+            l.checkpoints.len(),
+            l.sessions.len()
+        );
+        if let Some(def) = fate_game::activity::find(&l.activity) {
+            let now = fate_core::hash::state_hash(format!("{def:?}").as_bytes());
+            if now != l.config_hash {
+                println!(
+                    "note: {} has changed since this match was recorded",
+                    l.activity
+                );
+            }
+        }
+    }
+    match verify(replay, &mut |_, _| {})? {
+        Verdict::Clean { checkpoints, ticks } => {
+            println!("ok: {checkpoints} checkpoints over {ticks} ticks match");
+            Ok(ExitCode::SUCCESS)
+        }
+        Verdict::Diverged {
+            tick,
+            expected,
+            actual,
+            objects,
+        } => {
+            println!(
+                "diverged at tick {tick}: state hash {expected:016x} stored, {actual:016x} now"
+            );
+            if objects.is_empty() {
+                println!(
+                    "  no replicated object differs: the difference is elsewhere in the state"
+                );
+            }
+            let h = |x: Option<u64>| x.map_or("none".to_string(), |v| format!("{v:016x}"));
+            for o in objects {
+                println!(
+                    "  net id {}: {} (stored {}, now {})",
+                    o.net_id,
+                    o.what,
+                    h(o.expected),
+                    h(o.actual)
+                );
+            }
+            Ok(ExitCode::from(1))
+        }
+    }
+}
+
 /// The server key in `file`: 64 hexadecimal digits, the 32 secret bytes
 /// (`openssl rand -hex 32 > key; chmod 600 key`).
 fn server_key(
@@ -909,13 +1015,48 @@ fn server_key(
     ))
 }
 
+/// `fate-tools admin replay-report` (FATE-61): sends spooled match reports
+/// again. A report the store already has changes nothing (the match id is
+/// its idempotency key), so sending one twice is safe. A delivered file is
+/// removed.
+fn replay_reports(store: &dyn fate_meta::MetaStore, files: &[PathBuf]) -> Result<ExitCode> {
+    if files.is_empty() {
+        bail!("replay-report needs a report file\n{USAGE}");
+    }
+    let mut failed = 0;
+    for f in files {
+        let bytes = std::fs::read(f).with_context(|| format!("reading {}", f.display()))?;
+        let signed = fate_meta::SignedReport::from_bytes(&bytes)
+            .map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
+        let id = signed.report.match_id;
+        match pollster::block_on(store.report_match_result(&signed.auth, signed.report)) {
+            Ok(r) => {
+                println!("match {id}: delivered, {} players", r.len());
+                std::fs::remove_file(f).with_context(|| format!("removing {}", f.display()))?;
+            }
+            Err(e) => {
+                println!("match {id}: {e}");
+                failed += 1;
+            }
+        }
+    }
+    Ok(if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
 /// `fate-tools orchestrator ...` (FATE-60): starts activity servers on this
 /// machine for the players in the queue, until it is stopped.
 fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
     use fate_tools::orchestrator::{Orchestrator, ThisMachine, Tuning};
     let mut it = args.into_iter();
     let (mut server_id, mut key, mut host) = (None, None, None);
-    let (mut url, mut db) = (None, None);
+    let (mut url, mut db, mut activity_server_id) = (None, None, None);
+    let (mut cert, mut cert_key) = (None, None);
+    let (mut report_key, mut spool) = (None, None);
+    let mut min_players = None;
     // Next to this binary by default.
     let mut binary = std::env::current_exe()?.with_file_name("fate-server-activity");
     while let Some(a) = it.next() {
@@ -923,10 +1064,16 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
         match a.as_str() {
             "--server-id" => server_id = Some(value()?.parse::<u32>()?),
             "--key" => key = Some(PathBuf::from(value()?)),
+            "--activity-server-id" => activity_server_id = Some(value()?.parse::<u32>()?),
             "--host" => host = Some(value()?),
+            "--cert" => cert = Some(PathBuf::from(value()?)),
+            "--cert-key" => cert_key = Some(PathBuf::from(value()?)),
+            "--report-key" => report_key = Some(PathBuf::from(value()?)),
+            "--spool" => spool = Some(PathBuf::from(value()?)),
             "--url" => url = Some(value()?),
             "--db" => db = Some(value()?),
             "--server-bin" => binary = value()?.into(),
+            "--min-players" => min_players = Some(value()?.parse::<usize>()?.max(1)),
             other => bail!("unknown argument {other}\n{USAGE}"),
         }
     }
@@ -941,20 +1088,51 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
         fate_meta::ServerRole::Orchestrator,
         &key.context("--key is required")?,
     )?;
-    let store = fate_meta_spacetime::SpacetimeStore::new(
+    let activity_server_id = activity_server_id.context("--activity-server-id is required")?;
+    // Read here only to refuse a bad file now, not at the end of a match. The
+    // servers get the file's path, never the key.
+    let report = match (report_key, spool) {
+        (Some(file), Some(spool)) => {
+            server_key(activity_server_id, fate_meta::ServerRole::Activity, &file)?;
+            Some((file, spool))
+        }
+        (None, None) => {
+            tracing::warn!("no --report-key: the servers cannot sign their match reports");
+            None
+        }
+        _ => bail!("--report-key and --spool go together"),
+    };
+    let (url, db) = (
         url.context("--url is required")?,
         db.context("--db is required")?,
     );
+    let store = fate_meta_spacetime::SpacetimeStore::new(&url, &db);
     let tuning = Tuning::load().map_err(anyhow::Error::msg)?;
     let every = std::time::Duration::from_secs_f32(tuning.poll_s);
+    // A playtest of 12 wants one match of 12, not one that starts at the
+    // activity's own minimum and leaves the rest behind.
+    let mut activities = fate_game::activity::library().to_vec();
+    if let Some(n) = min_players {
+        for a in &mut activities {
+            a.min_players = n;
+        }
+    }
     let mut o = Orchestrator::new(
         &store,
         key,
         tuning,
-        fate_game::activity::library().to_vec(),
+        activities,
         vec![ThisMachine {
             binary,
             host: host.context("--host is required")?,
+            tls: match (cert, cert_key) {
+                (Some(c), Some(k)) => Some((c, k)),
+                (None, None) => None,
+                _ => bail!("--cert and --cert-key go together"),
+            },
+            server_id: activity_server_id,
+            report,
+            store: Some((url, db)),
         }],
     );
     let closed = pollster::block_on(o.recover()).map_err(anyhow::Error::msg)?;
@@ -981,6 +1159,8 @@ fn admin(args: Vec<String>) -> Result<ExitCode> {
         (None, None, std::env::var("FATE_SPACETIME_OWNER_TOKEN").ok());
     let (mut account, mut since, mut request) = (None, 0u64, None);
     let (mut server_id, mut role, mut key) = (None, None, None);
+    let mut files = vec![];
+    let (mut issuer, mut refuse) = (None::<String>, false);
     while let Some(a) = it.next() {
         match a.as_str() {
             "--url" => url = it.next(),
@@ -990,6 +1170,8 @@ fn admin(args: Vec<String>) -> Result<ExitCode> {
                 account = Some(it.next().context("--account needs an id")?.parse::<u64>()?)
             }
             "--since" => since = it.next().context("--since needs ms")?.parse()?,
+            "--issuer" => issuer = it.next(),
+            "--refuse" => refuse = true,
             "--request-id" => {
                 request = Some(
                     it.next()
@@ -1013,8 +1195,17 @@ fn admin(args: Vec<String>) -> Result<ExitCode> {
                 })
             }
             "--key" => key = it.next().map(PathBuf::from),
+            f if cmd == "replay-report" && !f.starts_with("--") => files.push(PathBuf::from(f)),
             other => bail!("unknown argument {other}\n{USAGE}"),
         }
+    }
+    if cmd == "replay-report" {
+        // A signed call: it needs no owner token.
+        let store = fate_meta_spacetime::SpacetimeStore::new(
+            url.context("--url is required")?,
+            db.context("--db is required")?,
+        );
+        return replay_reports(&store, &files);
     }
     let store = fate_meta_spacetime::SpacetimeStore::new(
         url.context("--url is required")?,
@@ -1048,6 +1239,11 @@ fn admin(args: Vec<String>) -> Result<ExitCode> {
             )?;
             pollster::block_on(store.register_server(&key)).map_err(anyhow::Error::msg)?;
             println!("registered server {} as {:?}", key.server_id, key.role);
+        }
+        "allow-issuer" => {
+            let issuer = issuer.context("--issuer is required")?;
+            pollster::block_on(store.allow_issuer(&issuer, !refuse)).map_err(anyhow::Error::msg)?;
+            println!("{} {issuer}", if refuse { "refused" } else { "allowed" });
         }
         "audit" => {
             let rows =

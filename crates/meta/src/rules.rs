@@ -83,6 +83,71 @@ pub struct MetaFile {
     pub frame_scrap_fraction: f32,
     /// The material frames scrap into.
     pub scrap_material: String,
+    /// Display names and account links (FATE-99).
+    #[serde(default)]
+    pub accounts: AccountRules,
+}
+
+/// `meta.ron`'s `accounts` (FATE-99): what a display name may be, and how
+/// long an account-link secret lasts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct AccountRules {
+    /// Shortest display name, in characters.
+    pub name_min: usize,
+    /// Longest display name, in characters.
+    pub name_max: usize,
+    /// Words a display name may not contain, after folding case, look-alike
+    /// digits and symbols, and dropping everything but letters.
+    pub blocked_words: Vec<String>,
+    /// How long a `begin_link` secret works, s.
+    pub link_secret_s: u64,
+}
+
+impl Default for AccountRules {
+    fn default() -> Self {
+        Self {
+            name_min: 3,
+            name_max: 20,
+            blocked_words: vec![],
+            link_secret_s: 600,
+        }
+    }
+}
+
+impl AccountRules {
+    /// Whether `name` is a good display name: its length, its characters
+    /// (letters, digits, and single spaces, `-`, `_` or `.` between them), and
+    /// no blocked word.
+    pub fn check_name(&self, name: &str) -> bool {
+        let n = name.chars().count();
+        if n < self.name_min || n > self.name_max || name.trim() != name || name.contains("  ") {
+            return false;
+        }
+        if !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
+        {
+            return false;
+        }
+        let folded: String = name
+            .chars()
+            .filter_map(|c| match c.to_ascii_lowercase() {
+                '0' => Some('o'),
+                '1' | '!' => Some('i'),
+                '3' => Some('e'),
+                '4' | '@' => Some('a'),
+                '5' | '$' => Some('s'),
+                '7' => Some('t'),
+                c if c.is_alphabetic() => Some(c.to_lowercase().next().unwrap_or(c)),
+                _ => None,
+            })
+            .collect();
+        !self
+            .blocked_words
+            .iter()
+            .any(|w| folded.contains(w.as_str()))
+    }
 }
 
 /// `data/economy.ron` (FATE-48): the limits on solo sources and the rate
@@ -133,6 +198,37 @@ pub struct EconomyFile {
     pub rate_limit_per_s: u32,
     /// The token bucket's size: the longest burst.
     pub rate_limit_burst: u32,
+    /// Match results (FATE-61).
+    #[serde(default)]
+    pub matches: MatchRules,
+}
+
+/// `economy.ron`'s `matches`: what a match report may claim and how mmr
+/// moves (07b §7, §8; FATE-61).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct MatchRules {
+    /// The Elo K factor (the start is `meta.ron`'s `mmr_start`).
+    pub mmr_k: f64,
+    /// The most contribution one player can report.
+    pub max_contribution: u32,
+    /// The longest a match can last, in seconds.
+    pub max_duration_s: u32,
+    /// Activities whose wrecks persist (FATE-62's `persist_wrecks`): a
+    /// wrecked owned vehicle is wrecked for good. Anywhere else a wreck
+    /// only costs condition.
+    pub persist_wrecks: Vec<String>,
+}
+
+impl Default for MatchRules {
+    fn default() -> Self {
+        Self {
+            mmr_k: 24.0,
+            max_contribution: 1000,
+            max_duration_s: 3600,
+            persist_wrecks: vec![],
+        }
+    }
 }
 
 /// One tier in `data/rarity.ron` (shared with fate-game).
@@ -758,4 +854,39 @@ pub fn claim_rate(rules: &MetaRules, catalog: &Catalog, source: LootSourceId) ->
         .map_or((u32::MAX, e.solo_item_claims_per_min), |(k, (_, r))| {
             (k as u32, *r)
         })
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn display_names_follow_the_repo_rules() {
+        let rules = MetaRules::load(&MetaRules::repo_data_dir()).expect("rules");
+        let a = &rules.file.accounts;
+        for good in [
+            "Road Warden",
+            "Max_01",
+            "Peacock",
+            "Grapevine",
+            "Dickens",
+            "J.R.-9",
+            "Ödön",
+        ] {
+            assert!(a.check_name(good), "{good:?} refused");
+        }
+        for bad in [
+            "ab",
+            "Sh1tlord",
+            "B!TCH",
+            "f.u.c.k",
+            " lead",
+            "trail ",
+            "a  b",
+            "x<y>z",
+            "twenty-one characters",
+        ] {
+            assert!(!a.check_name(bad), "{bad:?} allowed");
+        }
+    }
 }

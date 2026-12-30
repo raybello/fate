@@ -13,6 +13,7 @@ nav:
   - Part data format: part-data-format.md
   - Power cell: power-cell.md
   - Asset pipeline: asset-pipeline.md
+  - Asset pack: asset-pack.md
   - Vehicle assets: vehicle-assets.md
   - Item model: item-model.md
   - Recipes: recipes.md
