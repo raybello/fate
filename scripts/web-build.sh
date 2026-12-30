@@ -11,6 +11,7 @@
 #   --threads build the full client with the pinned WASM threads toolchain
 #   env OUT=dir           output directory (default dist/web)
 #   env WASM_BINDGEN=path wasm-bindgen CLI to use (default: the one on PATH)
+#   env SKIP_WASM_OPT=1   keep the linker output for matched profiling builds
 #   env FEATURES=list     extra cargo features (`perf`: the profiling build
 #                         that scripts/perf-web.mjs --measures reads; never ship it)
 #
@@ -49,7 +50,7 @@ WASM_BINDGEN="$wb" scripts/wasm-bindgen.sh \
   "$module_dir/fate_client_web.wasm" "$out"
 
 wasm="$out/fate_client_web_bg.wasm"
-if [ "${1:-}" != "--threads" ] && command -v wasm-opt >/dev/null 2>&1; then
+if [ "${1:-}" != "--threads" ] && [ "${SKIP_WASM_OPT:-0}" != 1 ] && command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -Oz --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int \
     --enable-sign-ext --enable-mutable-globals "$wasm" -o "$wasm.opt" && mv "$wasm.opt" "$wasm"
   # wasm-opt renumbers functions, so the named copy no longer matches.
