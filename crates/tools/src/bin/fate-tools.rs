@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools mesh-opt (--all | <file.glb>...) [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file> | allow-issuer --issuer <url> [--refuse]) --url <server> --db <database> --token <token>\n       fate-tools admin replay-report <report.bin>... --url <server> --db <database>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> [--report-key <file> --spool <dir>] --host <address> --url <server> --db <database> [--cert <pem> --cert-key <pem>] [--server-bin <path>] [--min-players <N>]\n       fate-tools replay verify <match.fatereplay>";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools mesh-opt (--all | <file.glb>...) [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file> | allow-issuer --issuer <url> [--refuse]) --url <server> --db <database> --token <token>\n       fate-tools admin replay-report <report.bin>... --url <server> --db <database>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> [--report-key <file> --spool <dir>] --host <address> --url <server> --db <database> [--cert <pem> --cert-key <pem>] [--server-bin <path>] [--min-players <N>]\n       fate-tools replay verify <match.fatereplay>\n       fate-tools dev-match [--lobby <addr>] [--rival <activity>] [--server-bin <path>] [--dir <dir>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -54,6 +54,7 @@ fn run(args: Vec<String>) -> Result<ExitCode> {
         Some("admin") => return admin(it.collect()),
         Some("orchestrator") => return orchestrator(it.collect()),
         Some("replay") => return replay_cmd(it.collect()),
+        Some("dev-match") => return dev_match(it.collect()),
         Some("--version") => {
             println!("{}", fate_tools::version());
             return Ok(ExitCode::SUCCESS);
@@ -1143,6 +1144,79 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
             tracing::error!("{e}");
         }
         std::thread::sleep(every);
+    }
+}
+
+/// `fate-tools dev-match ...` (FATE-60, FATE-61): the whole match loop on
+/// this machine, for development: a memory store with the game's rules and
+/// loot, its player calls on `--lobby` (127.0.0.1:7400) for the clients, the
+/// orchestrator, the match reports delivered from the servers' spool, and a
+/// rival that queues `--rival`'s activity whenever someone else does.
+fn dev_match(args: Vec<String>) -> Result<ExitCode> {
+    use fate_tools::dev_match::{DevMatch, Rival, now_ms, orchestrator_key, serve_lobby};
+    use fate_tools::orchestrator::{Orchestrator, Tuning};
+    let mut it = args.into_iter();
+    let mut lobby: std::net::SocketAddr = "127.0.0.1:7400".parse()?;
+    let mut rival = None;
+    let mut dir = std::env::temp_dir().join(format!("fate-dev-match-{}", std::process::id()));
+    let mut binary = std::env::current_exe()?.with_file_name("fate-server-activity");
+    while let Some(a) = it.next() {
+        let mut value = || it.next().with_context(|| format!("{a} needs a value"));
+        match a.as_str() {
+            "--lobby" => lobby = value()?.parse()?,
+            "--rival" => rival = Some(value()?),
+            "--dir" => dir = value()?.into(),
+            "--server-bin" => binary = value()?.into(),
+            other => bail!("unknown argument {other}\n{USAGE}"),
+        }
+    }
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .init();
+    let mut dev = DevMatch::new(&dir)?;
+    let at = serve_lobby(dev.store.clone(), lobby)?;
+    let hash = fate_transport::native::hash_hex(&dev.cert_hash);
+    eprintln!("dev match: lobby on {at}, servers' certificate SHA-256 {hash}");
+    eprintln!("  fate-client-native --menu --lobby {at} --join-hash {hash} --join-token <name>");
+    let tuning = Tuning::load().map_err(anyhow::Error::msg)?;
+    let machine = dev.machine(binary, "127.0.0.1");
+    let store = dev.store.clone();
+    let mut o = Orchestrator::new(
+        &*store,
+        orchestrator_key(),
+        tuning,
+        fate_game::activity::library().to_vec(),
+        vec![machine],
+    );
+    let mut rival = match rival {
+        Some(a) => Some(Rival::new(&dev, "Rival", &a).map_err(anyhow::Error::msg)?),
+        None => None,
+    };
+    let mut last_poll = 0;
+    loop {
+        let now = now_ms();
+        if now - last_poll >= 500 {
+            last_poll = now;
+            if let Err(e) = pollster::block_on(o.poll(now)) {
+                tracing::error!("{e}");
+            }
+            for (id, r) in dev.deliver() {
+                match r {
+                    Ok(()) => tracing::info!(match_id = id, "match report delivered"),
+                    Err(e) => tracing::error!(match_id = id, "match report refused: {e}"),
+                }
+            }
+        }
+        match &mut rival {
+            Some(r) => {
+                r.step(&dev);
+                std::thread::sleep(std::time::Duration::from_millis(8));
+            }
+            None => std::thread::sleep(std::time::Duration::from_millis(100)),
+        }
     }
 }
 

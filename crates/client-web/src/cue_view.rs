@@ -49,6 +49,10 @@ pub struct CueView {
     echoes: Vec<(CueTarget, f64)>,
     /// Draw nothing (the captures' "before" frames).
     pub hidden: bool,
+    /// In a match (FATE-60): the player's vehicle, and the cues are the
+    /// other vehicles ([`fate_game::objective_cues::match_targets`]) rather
+    /// than the mission's.
+    pub own_vehicle: Option<bevy_ecs::entity::Entity>,
     /// The targets this frame, for the HUD.
     pub targets: Vec<CueTarget>,
     /// Instances drawn last frame.
@@ -177,7 +181,10 @@ impl CueView {
             self.last_ms = 0.0;
             return;
         }
-        self.targets = fate_game::objective_cues::mission_targets(world);
+        self.targets = match self.own_vehicle {
+            Some(own) => fate_game::objective_cues::match_targets(world, own),
+            None => fate_game::objective_cues::mission_targets(world),
+        };
         let cfg = CueConfig::builtin();
         // A ring that went while the player stood in it: its objective is
         // done; keep it lit in the confirm colour for a moment.
