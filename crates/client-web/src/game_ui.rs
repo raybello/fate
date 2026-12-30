@@ -71,6 +71,11 @@ pub struct GameUi {
     /// Optional reticle/nameplate preview state (for 1:1 readability captures,
     /// `?hud=reticle_<state>[_sky|_ground]`).
     pub reticle_preview: Option<String>,
+    /// A representative activity HUD instead of the match's (`quarry` or
+    /// `brawl`; screenshots, the HUD cost capture, `?activity_hud=`).
+    pub activity_preview: Option<String>,
+    /// The activity HUD this frame, in a match (FATE-62, FATE-63).
+    activity: Option<fate_ui::activity::ActivityHud>,
     icons: BTreeMap<String, egui::TextureId>,
     /// UI images still on their way (FATE-119, `icons::STREAMED`).
     streamed: Vec<(&'static str, &'static str)>,
@@ -189,6 +194,8 @@ impl GameUi {
             show_hud: true,
             demo_hud: false,
             reticle_preview: None,
+            activity_preview: None,
+            activity: None,
             icons,
             streamed: icons::STREAMED.to_vec(),
             events: Vec::new(),
@@ -510,8 +517,15 @@ impl GameUi {
                 self.garage = None;
             }
         } else if !self.menu.is_open() {
+            // In a match, Tab and View hold the scoreboard: no inventory, and
+            // the map only from M.
+            let in_match = self.activity.is_some();
             if a.pressed.contains(&Action::Pause) {
                 self.menu.open(Screen::Pause);
+            } else if in_match {
+                if a.pressed.contains(&Action::Map) && !a.down(Action::Inventory) {
+                    self.map_pending = true;
+                }
             } else if a.tapped.contains(&Action::Inventory) {
                 // A tap: View is Inventory on a tap and Map on a hold.
                 self.open_garage(GarageTab::Vehicle);
@@ -594,6 +608,15 @@ impl GameUi {
         if let Some(tag) = self.reticle_preview.as_deref() {
             apply_reticle_preview(&mut self.hud, tag);
         }
+        let board_open = self.input.actions().down(Action::Inventory)
+            || self.activity_preview.as_deref() == Some("held");
+        self.activity = match self.activity_preview.as_deref() {
+            Some("quarry") => Some(fate_ui::activity::demo_quarry(self.time)),
+            Some("brawl") => Some(fate_ui::activity::demo_brawl(self.time, board_open)),
+            Some("end") => Some(fate_ui::activity::demo_brawl_end(self.time)),
+            Some("board") => Some(fate_ui::activity::demo_brawl(self.time, true)),
+            _ => demo.activity_hud(self.time, board_open),
+        };
         // On a garage pad (FATE-98): a tap of Interact opens the roster.
         let at_pad = !self.demo_hud && self.playing() && demo.at_garage_pad();
         if at_pad && self.input.actions().tapped.contains(&Action::Interact) {
@@ -827,6 +850,9 @@ impl GameUi {
                         icons.get(id).copied()
                     }
                 });
+                if let Some(a) = &self.activity {
+                    fate_ui::activity::draw(ctx, a, &self.theme, &|id| icons.get(id).copied());
+                }
             }
             menu_events =
                 self.menu

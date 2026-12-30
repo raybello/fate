@@ -148,6 +148,8 @@ struct BrawlHud {
     leader: Option<u8>,
     /// The team alone in the hold zone, and the tick it earns the hold.
     holding: Option<(u8, u32)>,
+    /// Both teams are in the hold zone.
+    contested: bool,
     /// Wrecks of players this tick, stamped in `on_tick`: (by, victim).
     pending: Vec<(Option<u8>, u8)>,
     feed: Vec<FeedLine>,
@@ -220,6 +222,7 @@ impl ActivityRules for BrawlRules {
         }
         self.hud.metrics.clone_from(&run.metrics);
         self.hud.leader = run.leader();
+        self.hud.contested = run.contested;
         self.hud.holding = run.def.hold.zip(run.holding).map(|(zone, (team, held))| {
             let left = fate_game::ai::ticks(zone.hold_s).saturating_sub(held);
             (team, tick + left)
@@ -256,6 +259,9 @@ impl ActivityRules for BrawlRules {
         if let Some((team, at)) = self.hud.holding {
             state.set_field("hold_team", i32::from(team));
             state.set_field("hold_at", at as i32);
+        }
+        if self.hud.contested {
+            state.set_field("hold_contested", 1);
         }
         // By the exact points: 35.75 beats 35.5, though both show 35.
         if over {
@@ -522,8 +528,16 @@ mod tests {
         assert_eq!(s.field("hold_team"), Some(0));
         assert_eq!(s.field("hold_at"), Some(11 + 899));
         assert_eq!(s.winner_team, None);
+        assert_eq!(s.field("hold_contested"), None);
         assert_eq!(show(ActivityPhase::Ended).winner_team, Some(1));
         assert_eq!(a.contribution, 30);
+        // An enemy in the zone too: contested, and nobody holds it.
+        world.resource_mut::<BrawlRun>().hold(&[0, 6]);
+        rules.on_tick(11, &world);
+        let mut c = ActivityState::default();
+        rules.hud_state(&mut c);
+        assert_eq!(c.field("hold_contested"), Some(1));
+        assert_eq!(c.field("hold_team"), None);
         // A hit alone shows at the next whole second, not at once.
         let mut run = world.resource_mut::<BrawlRun>();
         run.metrics.entry(0).or_default().damage = 5000.0;

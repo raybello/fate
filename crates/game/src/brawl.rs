@@ -263,6 +263,8 @@ pub struct BrawlRun {
     pub own_wrecked: BTreeSet<usize>,
     /// The team that has the hold zone to itself, and for how many ticks.
     pub holding: Option<(u8, u32)>,
+    /// Both teams are in the hold zone, so nobody earns it.
+    pub contested: bool,
     /// When each salvage pickup lying in the yard was first seen.
     pickups: BTreeMap<Entity, u32>,
     /// Respawns given.
@@ -284,6 +286,7 @@ impl BrawlRun {
             own: BTreeMap::new(),
             own_wrecked: BTreeSet::new(),
             holding: None,
+            contested: false,
             pickups: BTreeMap::new(),
             respawns: 0,
             last_part_hit: BTreeMap::new(),
@@ -315,6 +318,7 @@ impl BrawlRun {
     pub fn hold(&mut self, inside: &[usize]) {
         let Some(zone) = self.def.hold else { return };
         let teams: BTreeSet<u8> = inside.iter().map(|s| self.def.team(*s)).collect();
+        self.contested = teams.len() > 1;
         let (Some(team), 1) = (teams.first().copied(), teams.len()) else {
             self.holding = None;
             return;

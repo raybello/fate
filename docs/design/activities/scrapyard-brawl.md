@@ -20,8 +20,8 @@ and the activity server plays it with `BrawlRules` (`crates/server-activity/src/
     - **The contribution weights are tuned, not the spec's** (owner-approved 2026-12-30). The spec has $100k + 25a + d/10 + 50h$.
       Damage alone passed the store's cap of 1,000 at that rate, and with damage at 100 a point
       hunters still earned 43% more than escorts. [Role balance](#role-balance) has the numbers.
-    - **Scoreboard, kill feed, team indicators and the end screen are not in this part.** Clients are
-      sent what they show ([What the HUD gets](#what-the-hud-gets)), but nothing draws it for Brawl yet.
+    - **The end screen shows how many drops each player earned, not which.** The store rolls the items
+      after the match ([Activity HUD](activity-hud.md#scrapyard-brawl)).
 
 ## The match
 
@@ -159,6 +159,7 @@ that every client gets:
 | `feed` | The latest six wrecks |
 | `fields`: `to_win` | The points that win, 50 |
 | `fields`: `hold_team`, `hold_at` | While a team has the zone to itself: the team, and the tick it earns the hold |
+| `fields`: `hold_contested` | 1 while both teams are in the zone |
 | `winner_team` | At the end, by the exact points: 35.75 beats 35.5, though both show 35 |
 
 The record is sent when it changes, and every hit moves a contribution. So the contributions in it
