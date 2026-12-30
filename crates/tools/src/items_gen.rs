@@ -249,6 +249,27 @@ pub fn render_recipes(recipes: &[(String, Recipe)], rules: &CraftRules) -> Vec<G
     ]
 }
 
+/// Renders the rules for getting a rolled-over vehicle back on its wheels.
+pub fn render_self_right(r: &fate_game::self_right::SelfRightRules) -> GeneratedFile {
+    let mut t = String::from(BANNER);
+    t.push_str("<!-- Source: data/self_right.ron -->\n\n| Rule | Value |\n| --- | --- |\n");
+    let aside: Vec<String> = r.aside_m.iter().map(|d| format!("{d}")).collect();
+    for (k, v) in [
+        ("Rolled over: up axis (world y) at or below", format!("{}", r.up_y)),
+        ("And slower than", format!("{} m/s", r.max_mps)),
+        ("Hold", format!("{} s", r.hold_s)),
+        ("Cooldown", format!("{} s", r.cooldown_s)),
+        ("Wheels put down above the ground by", format!("{} m", r.clearance_m)),
+        ("Goes aside for room by", format!("{} m", aside.join(" or "))),
+    ] {
+        let _ = writeln!(t, "| {k} | {v} |");
+    }
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/self-right.md"),
+        contents: t,
+    }
+}
+
 /// Renders the possession rules and every possessable (FATE-36).
 pub fn render_possession(
     rules: &fate_game::possess::PossessionRules,
@@ -554,6 +575,10 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let prules =
         fate_game::possess::parse_rules(&read(root, rel)?).map_err(|e| err(&root.join(rel), e))?;
     out.push(render_possession(&prules, &pdefs));
+    let rel = "data/self_right.ron";
+    let srules = fate_game::self_right::SelfRightRules::parse(&read(root, rel)?)
+        .map_err(|e| err(&root.join(rel), e))?;
+    out.push(render_self_right(&srules));
     let rel = "data/crane.ron";
     let crules = fate_game::crane::CraneRules::parse(&read(root, rel)?)
         .map_err(|e| err(&root.join(rel), e))?;

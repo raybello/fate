@@ -6,10 +6,12 @@
 #   3. wasm-opt -Oz when it is installed (optional);
 #   4. copies crates/client-web/web/index.html.
 #
-# Usage: scripts/web-build.sh [--dev]
+# Usage: scripts/web-build.sh [--dev | --threads]
 #   --dev     use the faster `release` profile instead of wasm-release
+#   --threads build the full client with the pinned WASM threads toolchain
 #   env OUT=dir           output directory (default dist/web)
 #   env WASM_BINDGEN=path wasm-bindgen CLI to use (default: the one on PATH)
+#   env SKIP_WASM_OPT=1   keep the linker output for matched profiling builds
 #   env FEATURES=list     extra cargo features (`perf`: the profiling build
 #                         that scripts/perf-web.mjs --measures reads; never ship it)
 #
@@ -32,24 +34,32 @@ if [ "$have" != "$want" ]; then
   exit 1
 fi
 
-cargo build -p fate-client-web --target wasm32-unknown-unknown --profile "$profile" ${FEATURES:+--features "$FEATURES"}
+if [ "${1:-}" = "--threads" ]; then
+  shared="-C link-arg=--shared-memory -C link-arg=--max-memory=1073741824 -C link-arg=--import-memory"
+  shared+=" -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size"
+  shared+=" -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base"
+  CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+atomics,+bulk-memory,+mutable-globals,+simd128 $shared" \
+    cargo "+${NIGHTLY:-nightly-2026-08-21}" build -p fate-client-web --target wasm32-unknown-unknown \
+    --profile "$profile" --features "threads${FEATURES:+,$FEATURES}" -Z build-std=panic_abort,std
+else
+  cargo build -p fate-client-web --target wasm32-unknown-unknown --profile "$profile" ${FEATURES:+--features "$FEATURES"}
+fi
+module_dir="${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/$profile"
 mkdir -p "$out"
 WASM_BINDGEN="$wb" scripts/wasm-bindgen.sh \
-  "target/wasm32-unknown-unknown/$profile/fate_client_web.wasm" "$out"
+  "$module_dir/fate_client_web.wasm" "$out"
 
 wasm="$out/fate_client_web_bg.wasm"
-if command -v wasm-opt >/dev/null 2>&1; then
+if [ "${1:-}" != "--threads" ] && [ "${SKIP_WASM_OPT:-0}" != 1 ] && command -v wasm-opt >/dev/null 2>&1; then
   wasm-opt -Oz --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int \
     --enable-sign-ext --enable-mutable-globals "$wasm" -o "$wasm.opt" && mv "$wasm.opt" "$wasm"
   # wasm-opt renumbers functions, so the named copy no longer matches.
   rm -f "$out/fate_client_web_bg.names.wasm"
-else
-  echo "note: wasm-opt not found; skipping (optional)"
 fi
 cp crates/client-web/web/index.html crates/client-web/web/coi.js crates/client-web/web/coi-sw.js \
   crates/client-web/web/account.js "$out/"
 scripts/copy-streamed-assets.sh "$out"
-scripts/copy-sim-models.sh "target/wasm32-unknown-unknown/$profile" "$out"
+scripts/copy-sim-models.sh "$module_dir" "$out"
 
 raw=$(wc -c <"$wasm" | tr -d ' ')
 gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')

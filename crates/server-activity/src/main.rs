@@ -26,7 +26,7 @@ use fate_meta_spacetime::{ServerKey, SpacetimeStore};
 use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::report::{self, Delivery, SignedReport};
-use fate_server_activity::{ActivityServer, clock, metrics, summary, version_line};
+use fate_server_activity::{ActivityServer, clock, metrics, summary, upload, version_line};
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -126,6 +126,8 @@ struct Report {
     replay_bytes: usize,
     /// The match log's checkpoints, µs per tick on average (FATE-64).
     checkpoint_us_per_tick: f64,
+    /// Where the match replay went in object storage, or why not (FATE-64).
+    replay_upload: String,
     /// Quarry Rush's ledger, in a Quarry Rush scene.
     quarry: Option<QuarryReport>,
 }
@@ -232,7 +234,7 @@ fn run(cli: &Cli) -> Result<()> {
             if server.closed() {
                 break;
             }
-            server.tick(&mut link);
+            server.poll_tick(&mut link);
         }
         0
     } else {
@@ -278,6 +280,7 @@ fn run(cli: &Cli) -> Result<()> {
         standings: summary::players(&server),
         match_report: String::new(),
         replay_bytes: 0,
+        replay_upload: String::new(),
         checkpoint_us_per_tick: round(
             server.checkpoint_time.as_secs_f64() * 1e6 / t.count().max(1) as f64,
         ),
@@ -300,6 +303,7 @@ fn run(cli: &Cli) -> Result<()> {
             }),
     };
     let mut report = report;
+    // The match report goes before the recording ends: finishing consumes the server.
     report.match_report = send_report(cli, &server);
     if let Some(path) = &cli.tick_log {
         let lines: String = server
@@ -321,6 +325,24 @@ fn run(cli: &Cli) -> Result<()> {
             Some((bytes, hashes))
         }
         None => None,
+    };
+    report.replay_upload = match (&recorded, upload::ObjectStore::from_env()) {
+        (None, _) => "none: no --record".into(),
+        (Some(_), _) if def.min_players == 0 => "none: not a match".into(),
+        (Some(_), None) => "none: FATE_S3_ENDPOINT is not set".into(),
+        (Some((bytes, _)), Some(store)) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let key = upload::replay_key(&def.id, now, cli.match_id.unwrap_or(0));
+            match store.put(&key, bytes, "application/zstd") {
+                Ok(()) => format!("uploaded: {}/{key}", store.bucket),
+                Err(e) => {
+                    tracing::error!(%key, "replay upload failed: {e}");
+                    format!("failed: {e}")
+                }
+            }
+        }
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
     if let (Some(path), Some((bytes, hashes))) = (&cli.record, recorded) {

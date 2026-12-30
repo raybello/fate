@@ -153,6 +153,10 @@ const LOSS_STREAM: u64 = 1 << 32;
 
 impl Link for BotLink {
     fn receive(&mut self, out: &mut Vec<LinkEvent>) {
+        // No bot will consume the script or its growing redundancy history.
+        if self.seats.is_empty() {
+            return;
+        }
         if self.tick == 0 {
             // Everyone joins at once. Without teams, they get the slot of
             // their number.
