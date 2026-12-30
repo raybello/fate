@@ -180,7 +180,7 @@ impl NavTiles {
             inputs.extend(self.gather(world, c));
         }
         let cfg = self.cfg;
-        for t in JobPool::global().map(inputs, move |i| build_tile(&i, &cfg)) {
+        for t in JobPool::for_sync().map(inputs, move |i| build_tile(&i, &cfg)) {
             self.mesh.insert(Arc::new(t));
         }
     }
@@ -221,7 +221,7 @@ impl NavTiles {
                     coord: c,
                     due: self.now.wrapping_add(cfg.stream.latency_ticks),
                     input,
-                    tile: JobPool::global().spawn(move || {
+                    tile: JobPool::for_sync().spawn(move || {
                         let i = mine.lock().ok().and_then(|mut i| i.take())?;
                         Some(build_tile(&i, &cfg))
                     }),

@@ -154,8 +154,10 @@ cutscene cues are positional: `m1.intro.wind`, `m1.spark.whistle`,
 ## Fail and retry
 
 The pickup counts as wrecked when a wheel comes off, or when it lies on its
-roof or side for 4 s. The player then respawns at the last checkpoint, at
-full health, with the parts they had fitted. The checkpoints are:
+roof or side for 4 s. That count waits while the player holds the button that
+[flips it upright](self-right.md). The player then respawns at the last
+checkpoint, at full health, with the parts they had fitted. The checkpoints
+are:
 
 - the spawn;
 - the gas station, once for the craft and once for the road;
