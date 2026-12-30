@@ -357,26 +357,6 @@ impl JointConstraint<Real, 1> {
         len
     }
 
-    pub fn solve(&mut self, solver_vels: &mut SolverBodies) {
-        let mut solver_vel1 = solver_vels.get_vel(self.solver_vel1[0]);
-        let mut solver_vel2 = solver_vels.get_vel(self.solver_vel2[0]);
-
-        self.solve_generic(&mut solver_vel1, &mut solver_vel2);
-
-        solver_vels.set_vel(self.solver_vel1[0], solver_vel1);
-        solver_vels.set_vel(self.solver_vel2[0], solver_vel2);
-    }
-
-    pub fn warmstart(&mut self, solver_vels: &mut SolverBodies) {
-        let mut solver_vel1 = solver_vels.get_vel(self.solver_vel1[0]);
-        let mut solver_vel2 = solver_vels.get_vel(self.solver_vel2[0]);
-
-        self.warmstart_generic(&mut solver_vel1, &mut solver_vel2);
-
-        solver_vels.set_vel(self.solver_vel1[0], solver_vel1);
-        solver_vels.set_vel(self.solver_vel2[0], solver_vel2);
-    }
-
     pub fn writeback_impulses(&self, joints_all: &mut [JointGraphEdge]) {
         let joint = &mut joints_all[self.joint_id[0]].weight;
         match self.writeback_id {

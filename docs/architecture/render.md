@@ -112,8 +112,8 @@ the gas station, and puts every feature in one frame:
 ```mermaid
 flowchart LR
   subgraph cpu["CPU (end_frame)"]
-    groups["part groups:<br/>per part, or merged<br/>beyond LOD distance"] --> cull["frustum cull<br/>(main + each cascade)"]
-    cull --> batch["sort by pipeline, texture, mesh<br/>one instanced draw per run"]
+    groups["part groups:<br/>per part, or merged<br/>beyond LOD distance"] --> lod["model LOD<br/>per draw, by distance"] --> cull["frustum cull<br/>(main + each cascade)"]
+    cull --> batch["sort by pipeline, texture, mesh, LOD<br/>one instanced draw per run"]
     batch --> up["upload instances, globals,<br/>decals, particles"]
   end
   up --> sh["shadow cascades<br/>depth only, 1–4 × 2048²"]
@@ -251,6 +251,12 @@ and swaps that array in after the last layer. The pixels are the same as the
 native path's: `terrain_layer_rows` and `mip_rows` are the loops
 `terrain_layer` and `mip_chain` use, and unit tests compare them byte for
 byte. Natively the layers are still built at once.
+
+**How far the ground is drawn.** Missions draw the LOD 0 chunks, out to about
+256 m. `far_terrain` in `data/graphics.ron` (FATE-128, off because it goes over
+the draw and triangle targets) draws the coarser rings as well, out to 1,024 m. They are loaded and
+meshed either way. [ADR 0015](../adr/0015-terra-concepts.md) has the pictures
+and the cost.
 
 ## Sky and fog
 
@@ -524,8 +530,8 @@ gives less fog. Valleys collect it.
 
 ## Instancing and LOD
 
-Each frame, draws are sorted by pipeline (single- or double-sided), texture
-and mesh. Every run becomes one `draw_indexed` call with that many
+Each frame, draws are sorted by pipeline (single- or double-sided), texture,
+mesh and LOD. Every run becomes one `draw_indexed` call with that many
 instances, so the parts of every vehicle that share a mesh and texture draw
 together. Each mesh has a bounding sphere, and every instance is tested
 against the main frustum and each cascade's light frustum.
@@ -537,6 +543,20 @@ near. Beyond the preset's `part_lod_distance`, it draws the merged meshes at
 the vehicle root instead. A vehicle that has lost a part keeps drawing per
 part, so the lost part never reappears. The art pickup's 16 drawable nodes
 become 2 merged draws: the body texture and the hub texture.
+
+Imported models also carry up to three **coarser levels** per mesh (FATE-127):
+index lists over the same vertices, kept behind the full mesh in its index
+buffer. Every draw of such a mesh picks its level by its distance from the
+camera, with the switch distances of `data/model_lods.ron` for its asset
+class, scaled by the preset's `lod_distance_scale`. A level never draws while
+its measured deviation covers more than a pixel, and going back to a finer one
+takes 10 % less distance, so switches neither show nor flicker. Each part picks
+on its own and keeps its pose, so moving parts move the same at every level.
+Merged meshes have levels too, and the shadow passes draw the level the view
+does. `Renderer::set_model_lods(false)` turns them off to compare
+(`--no-model-lods` with `--perf-capture`, `?lods=off` on the web).
+[LOD chains](../specs/mesh-optimisation.md#lod-chains) has the method, the
+numbers and the charts.
 
 ## Decals
 
@@ -870,6 +890,7 @@ start to the last pass's end.
     - particle motion matches ballistics and terminal velocity, bursts are deterministic, the ring is bounded, dirty runs wrap, and CPU mode moves particles and drops the dead;
     - decal sets replace the oldest, stale ids do nothing, the inverse maps the box to the unit cube, and shrinking keeps the newest;
     - merged LOD meshes group by texture, and the merged mesh is used only far away and when the vehicle is whole;
+    - model LODs switch at their distance and return inside the hysteresis band, wait for their deviation to fit a pixel, are remembered per draw, and a merged mesh joins its parts' levels;
     - terrain layers tile seamlessly and average to the material colour, mip chains end at 1 texel, and sRGB round-trips;
     - the pickup glb loads with its textures and without its hulls;
     - dent meshes keep every edge under the limit, keep the surface's area and facing, split shared edges the same way (no cracks) and respect the triangle cap.

@@ -1,0 +1,38 @@
+// Two teams in the activity server's test yard (FATE-56). Every number is
+// tunable. The MVP activities (FATE-62, FATE-63) get their own files.
+(
+    version: 1,
+    id: "activity.yard_skirmish",
+    name: "Yard skirmish",
+    // The scene it plays in, by scenario id. Its player count is the number
+    // of slots.
+    scenario: "server.yard30",
+    // Players needed to start once the join wait is over. The match starts
+    // sooner when every slot is filled. Matchmaking starts a server as soon
+    // as this many are queued.
+    min_players: 2,
+    // Teams the players are drafted into by rating; 0 for none.
+    teams: 2,
+    // Longest wait for players to join, s.
+    join_wait_s: 60.0,
+    // From the start being certain to vehicles moving, s.
+    countdown_s: 10.0,
+    // Match length, s; None runs until the score is reached.
+    duration_s: Some(600.0),
+    // How long the server stays up after the end, s.
+    results_s: 10.0,
+    // How long a disconnected player's slot is kept, s.
+    reconnect_s: 30.0,
+    score: (
+        // Points for wrecking an enemy vehicle.
+        wreck: 1.0,
+        // A team wins at this many points; None plays to time.
+        to_win: Some(50.0),
+    ),
+    // An aim that turns faster than this over the whole window is logged.
+    // It is never punished: a fast flick of a mouse can look the same.
+    aim_snap: (
+        deg_per_s: 720.0,
+        window_ticks: 12,
+    ),
+)

@@ -73,6 +73,9 @@ pub struct UrlOptions {
     /// Play without saves, as when IndexedDB is unavailable (`saves=off`;
     /// for testing that path).
     pub saves_off: bool,
+    /// Draw every model in full at any distance (`lods=off`, FATE-127), to
+    /// compare with the LODs.
+    pub lods_off: bool,
     /// A scripted account in a store in memory, instead of the player's
     /// saves (`account=workbench`, FATE-136: the workbench captures).
     pub account: Option<String>,
@@ -93,6 +96,7 @@ impl UrlOptions {
             menu: None,
             playtest: false,
             saves_off: false,
+            lods_off: false,
             account: None,
         };
         for pair in query.trim_start_matches('?').split('&') {
@@ -111,6 +115,7 @@ impl UrlOptions {
                 "menu" if !v.is_empty() => o.menu = Some(v.to_ascii_lowercase()),
                 "playtest" => o.playtest = v != "0",
                 "saves" => o.saves_off = v.eq_ignore_ascii_case("off"),
+                "lods" => o.lods_off = v.eq_ignore_ascii_case("off"),
                 "account" if !v.is_empty() => o.account = Some(v.to_ascii_lowercase()),
                 _ => {}
             }

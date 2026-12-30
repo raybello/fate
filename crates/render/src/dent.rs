@@ -32,6 +32,7 @@ pub fn subdivide(m: &MeshData, max_edge: f32, max_tris: usize) -> MeshData {
         material_ids: None,
         blend: None,
         indices: m.indices.clone(),
+        lods: Vec::new(),
     };
     if max_edge <= 0.0 || m.normals.len() != m.positions.len() || m.uvs.len() != m.positions.len() {
         return out;

@@ -135,7 +135,9 @@ struct Tables {
     worlds: BTreeMap<WorldId, WorldRow>,
     edits: BTreeMap<(WorldId, ChunkCoord), Vec<EditRecord>>,
     snapshots: BTreeMap<(WorldId, ChunkCoord), SnapshotRef>,
-    tickets: BTreeMap<AccountId, QueueTicket>,
+    tickets: BTreeMap<AccountId, QueueEntry>,
+    seats: BTreeMap<AccountId, Seat>,
+    matches: BTreeMap<u64, MatchRow>,
     requests: BTreeMap<RequestId, StoredRequest>,
     audit: Vec<AuditRow>,
     subscribers: BTreeMap<AccountId, Vec<UnboundedSender<InventoryDelta>>>,
@@ -314,14 +316,41 @@ impl Db for Tables {
     fn put_snapshot(&mut self, w: WorldId, c: ChunkCoord, s: SnapshotRef) {
         self.snapshots.insert((w, c), s);
     }
-    fn ticket(&self, owner: AccountId) -> Option<QueueTicket> {
+    fn ticket(&self, owner: AccountId) -> Option<QueueEntry> {
         self.tickets.get(&owner).copied()
     }
-    fn set_ticket(&mut self, owner: AccountId, t: Option<QueueTicket>) {
+    fn set_ticket(&mut self, owner: AccountId, t: Option<QueueEntry>) {
         match t {
             Some(t) => self.tickets.insert(owner, t),
             None => self.tickets.remove(&owner),
         };
+    }
+    fn queue(&self) -> Vec<(AccountId, QueueEntry)> {
+        let mut v: Vec<_> = self.tickets.iter().map(|(a, t)| (*a, *t)).collect();
+        v.sort_by_key(|(_, t)| t.ticket);
+        v
+    }
+    fn seat(&self, owner: AccountId) -> Option<Seat> {
+        self.seats.get(&owner).cloned()
+    }
+    fn set_seat(&mut self, owner: AccountId, s: Option<Seat>) {
+        match s {
+            Some(s) => self.seats.insert(owner, s),
+            None => self.seats.remove(&owner),
+        };
+    }
+    fn match_row(&self, id: u64) -> Option<MatchRow> {
+        self.matches.get(&id).cloned()
+    }
+    fn open_matches(&self) -> Vec<(u64, MatchRow)> {
+        self.matches
+            .iter()
+            .filter(|(_, m)| m.state != MatchState::Closed)
+            .map(|(id, m)| (*id, m.clone()))
+            .collect()
+    }
+    fn put_match(&mut self, id: u64, row: MatchRow) {
+        self.matches.insert(id, row);
     }
     fn request(&self, req: RequestId) -> Option<StoredRequest> {
         self.requests.get(&req).cloned()
@@ -405,6 +434,8 @@ impl MemoryStore {
             edits: BTreeMap::new(),
             snapshots: BTreeMap::new(),
             tickets: BTreeMap::new(),
+            seats: BTreeMap::new(),
+            matches: BTreeMap::new(),
             requests: BTreeMap::new(),
             audit: vec![],
             subscribers: BTreeMap::new(),
@@ -924,5 +955,49 @@ impl MetaStore for MemoryStore {
         let mut st = self.lock();
         let acc = st.session(s)?;
         self.engine.dequeue(&mut st.t, req, acc)
+    }
+
+    async fn ticket(&self, s: &Session) -> R<TicketStatus> {
+        let st = self.lock();
+        let acc = st.session(s)?;
+        self.engine.ticket(&st.t, acc)
+    }
+
+    async fn queue_depths(&self, auth: &ServerAuth) -> R<Vec<QueueDepth>> {
+        self.engine.queue_depths(&self.lock().t, auth)
+    }
+
+    async fn claim_match(
+        &self,
+        req: RequestId,
+        auth: &ServerAuth,
+        activity: ActivityId,
+        most: u32,
+        teams: u8,
+    ) -> R<MatchClaim> {
+        let mut st = self.lock();
+        self.engine
+            .claim_match(&mut st.t, req, auth, activity, most, teams)
+    }
+
+    async fn register_instance(
+        &self,
+        auth: &ServerAuth,
+        match_id: u64,
+        addr: String,
+        tokens: Vec<(AccountId, Vec<u8>)>,
+    ) -> R<()> {
+        let mut st = self.lock();
+        self.engine
+            .register_instance(&mut st.t, auth, match_id, addr, tokens)
+    }
+
+    async fn open_matches(&self, auth: &ServerAuth) -> R<Vec<(u64, MatchState)>> {
+        self.engine.open_matches(&self.lock().t, auth)
+    }
+
+    async fn close_match(&self, auth: &ServerAuth, match_id: u64, requeue: bool) -> R<()> {
+        let mut st = self.lock();
+        self.engine.close_match(&mut st.t, auth, match_id, requeue)
     }
 }

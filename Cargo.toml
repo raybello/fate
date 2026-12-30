@@ -40,6 +40,7 @@ fate-meta-memory = { path = "crates/meta-memory" }
 fate-meta-spacetime = { path = "crates/meta-spacetime" }
 fate-auth = { path = "crates/auth" }
 fate-transport = { path = "crates/transport" }
+fate-meshopt = { path = "crates/meshopt" }
 
 # Engine
 # `libm`: transcendental maths (sin, cos, atan2) from the libm crate on every
@@ -86,7 +87,7 @@ libm = "0.2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 # glTF 2.0 reading (FATE-95 asset-check, FATE-22 vehicle loader). No image
 # decoding or file import: game-ready glbs are self-contained.
-gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
 
 # Jobs and threads (FATE-18)
 rayon = "1.12"
@@ -103,6 +104,7 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 # Randomness and errors
 rand_pcg = "0.10"
+rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
 rand_core = "0.10"
 thiserror = "2"
 anyhow = "1"
@@ -179,5 +181,7 @@ opt-level = "z"
 # costs only the boosted vehicle. To drop it: remove this entry and
 # third_party/rapier3d once a rapier3d release does the same, then run
 # scripts/ci/golden.sh (see third_party/rapier3d/VENDORED.md).
+# A second patch (FATE-66) solves serial joints four at a time, with the same
+# results.
 [patch.crates-io]
 rapier3d = { path = "third_party/rapier3d" }

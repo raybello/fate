@@ -196,8 +196,34 @@ pub enum Call {
         placement: Placement,
         object: DebrisId,
     },
-    // FATE-99. New calls go last: the solo store's journal holds calls by
-    // their index.
+    /// Matchmaking (FATE-60). Last, for the same reason.
+    Ticket,
+    QueueDepths {
+        auth: ServerAuth,
+    },
+    ClaimMatch {
+        req: RequestId,
+        auth: ServerAuth,
+        activity: ActivityId,
+        most: u32,
+        teams: u8,
+    },
+    RegisterInstance {
+        auth: ServerAuth,
+        match_id: u64,
+        addr: String,
+        tokens: Vec<(AccountId, Vec<u8>)>,
+    },
+    OpenMatches {
+        auth: ServerAuth,
+    },
+    CloseMatch {
+        auth: ServerAuth,
+        match_id: u64,
+        requeue: bool,
+    },
+    // FATE-99, after matchmaking. New calls go last: the solo store's
+    // journal holds calls by their index.
     SetDisplayName {
         req: RequestId,
         name: String,
@@ -240,6 +266,10 @@ pub enum Reply {
     Edits(ChunkEdits),
     Ticket(QueueTicket),
     Vehicle(VehicleId),
+    TicketStatus(TicketStatus),
+    Depths(Vec<QueueDepth>),
+    Match(MatchClaim),
+    Matches(Vec<(u64, MatchState)>),
     Until(u64),
 }
 
@@ -430,6 +460,33 @@ pub fn dispatch(
         } => Reply::Ticket(e.enqueue(db, req, player()?, activity, vehicle)?),
         Call::Dequeue { req } => {
             e.dequeue(db, req, player()?)?;
+            Reply::Unit
+        }
+        Call::Ticket => Reply::TicketStatus(e.ticket(db, player()?)?),
+        Call::QueueDepths { auth } => Reply::Depths(e.queue_depths(db, &auth)?),
+        Call::ClaimMatch {
+            req,
+            auth,
+            activity,
+            most,
+            teams,
+        } => Reply::Match(e.claim_match(db, req, &auth, activity, most, teams)?),
+        Call::RegisterInstance {
+            auth,
+            match_id,
+            addr,
+            tokens,
+        } => {
+            e.register_instance(db, &auth, match_id, addr, tokens)?;
+            Reply::Unit
+        }
+        Call::OpenMatches { auth } => Reply::Matches(e.open_matches(db, &auth)?),
+        Call::CloseMatch {
+            auth,
+            match_id,
+            requeue,
+        } => {
+            e.close_match(db, &auth, match_id, requeue)?;
             Reply::Unit
         }
     })

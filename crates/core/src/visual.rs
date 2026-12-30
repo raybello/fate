@@ -71,6 +71,9 @@ pub struct GraphicsPreset {
     pub msaa: u32,
     /// Distance beyond which vehicles draw merged, metres.
     pub part_lod_distance: f32,
+    /// Multiplier on the model LOD switch distances of
+    /// `data/model_lods.ron` (FATE-127).
+    pub lod_distance_scale: f32,
     /// Multiplier on ported VFX instanced particle counts (0.1 to 1.0).
     pub vfx_density: f32,
 }
@@ -124,6 +127,9 @@ pub struct GraphicsTable {
     /// after the first frame, the scene's effects are built ahead of their
     /// first use within this budget.
     pub vfx_prewarm_ms: f32,
+    /// Draw the coarser terrain chunks past LOD 0 in the game's scenes
+    /// (FATE-128).
+    pub far_terrain: bool,
 }
 
 /// `data/graphics.ron`, compiled in.
@@ -154,7 +160,8 @@ impl GraphicsTable {
             if p.msaa != 1 && p.msaa != 4 {
                 return Err(format!("{:?}: msaa must be 1 or 4", p.id));
             }
-            if p.shadow_distance <= 0.0 || p.part_lod_distance <= 0.0 {
+            if p.shadow_distance <= 0.0 || p.part_lod_distance <= 0.0 || p.lod_distance_scale <= 0.0
+            {
                 return Err(format!("{:?}: distances must be positive", p.id));
             }
             if !(0.1..=1.0).contains(&p.vfx_density) {

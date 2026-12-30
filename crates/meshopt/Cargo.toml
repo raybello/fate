@@ -1,0 +1,19 @@
+[package]
+name = "fate-meshopt"
+description = "Mesh optimisation for the asset import flow: simplification, vertex cache, overdraw and fetch ordering, quantisation."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+glam.workspace = true
+
+[dev-dependencies]
+# Reads committed models in the real-asset test only.
+gltf.workspace = true

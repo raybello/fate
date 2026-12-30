@@ -545,6 +545,7 @@ const CASES: &[(&str, Case)] = cases![
     inventory_subscription,
     display_names_and_account_links,
     matchmaking_queue,
+    matchmaking_matches,
     replays_do_nothing_new,
     pity_counts_dry_runs_per_activity,
     refine_needs_the_station,
@@ -2109,6 +2110,147 @@ async fn matchmaking_queue(c: &Ctx<'_>) -> Result<(), String> {
         c.s.dequeue(c.req(), &a).await,
         &[MetaError::NotFound],
         "dequeue when not queued",
+    )?;
+    Ok(())
+}
+
+/// Queue, claim, ready, close: the orchestrator's calls (FATE-60).
+async fn matchmaking_matches(c: &Ctx<'_>) -> Result<(), String> {
+    let e = |e: MetaError| e.to_string();
+    // An activity of this run's own, since a persistent backend keeps the
+    // queue of earlier ones.
+    let act = ActivityId::of(&format!("activity.match_{}", c.h.run_nonce()));
+    let orch = |msg: Vec<u8>| c.h.sign(ServerRole::Orchestrator, &msg);
+    let mut players = vec![];
+    for name in ["m1", "m2", "m3"] {
+        let s = c.player(name).await?;
+        let car = c.pickup(&s).await?.id;
+        c.s.enqueue(c.req(), &s, act, car).await.map_err(e)?;
+        players.push((s, car));
+        c.h.advance_secs(10).await;
+    }
+    let depths =
+        c.s.queue_depths(&orch(signing::queue_depths()))
+            .await
+            .map_err(e)?;
+    let d = depths
+        .iter()
+        .find(|d| d.activity == act)
+        .ok_or("no depth")?;
+    ensure!(d.waiting == 3 && d.oldest_ms >= 30_000, "depth {d:?}");
+    let forged = c.h.sign(ServerRole::Activity, &signing::queue_depths());
+    expect_err(
+        c.s.queue_depths(&forged).await,
+        &[MetaError::Unauthorized],
+        "an activity server reads the queue",
+    )?;
+
+    // The two who waited longest, one per team.
+    let req = c.req();
+    let auth = orch(signing::claim_match(req, act, 2, 2));
+    let m = c.s.claim_match(req, &auth, act, 2, 2).await.map_err(e)?;
+    let got: Vec<_> = m.players.iter().map(|p| (p.account, p.team)).collect();
+    ensure!(
+        got == [(players[0].0.account, 0), (players[1].0.account, 1)],
+        "claimed {got:?}"
+    );
+    let again = c.s.claim_match(req, &auth, act, 2, 2).await.map_err(e)?;
+    ensure!(again == m, "a repeated claim made another match");
+    let (first, car) = &players[0];
+    let id = m.match_id;
+    ensure!(
+        c.s.ticket(first).await.map_err(e)? == TicketStatus::Starting { match_id: id },
+        "not starting"
+    );
+    expect_err(
+        c.s.enqueue(c.req(), first, act, *car).await,
+        &[MetaError::Conflict],
+        "queue during a match",
+    )?;
+    expect_err(
+        c.s.release_vehicle(c.req(), first).await,
+        &[MetaError::Conflict],
+        "release the vehicle during a match",
+    )?;
+
+    // The server never came up: back to the front of the queue.
+    let auth = orch(signing::close_match(id, true));
+    c.s.close_match(&auth, id, true).await.map_err(e)?;
+    let TicketStatus::Queued { waited_ms, .. } = c.s.ticket(first).await.map_err(e)? else {
+        return Err("not back in the queue".into());
+    };
+    ensure!(
+        waited_ms >= 30_000,
+        "the wait started again: {waited_ms} ms"
+    );
+
+    let first_id = id;
+
+    // Everyone this time, and the server comes up.
+    let req = c.req();
+    let auth = orch(signing::claim_match(req, act, 30, 0));
+    let m = c.s.claim_match(req, &auth, act, 30, 0).await.map_err(e)?;
+    let id = m.match_id;
+    ensure!(
+        m.players.len() == 3 && m.players[0].account == first.account,
+        "claimed {m:?}"
+    );
+    let addr = "127.0.0.1:7000".to_string();
+    let tokens: Vec<_> = m
+        .players
+        .iter()
+        .map(|p| (p.account, vec![p.team, 7]))
+        .collect();
+    let short = tokens[1..].to_vec();
+    let auth = orch(signing::register_instance(id, &addr, &short));
+    expect_err(
+        c.s.register_instance(&auth, id, addr.clone(), short).await,
+        &[MetaError::Conflict],
+        "a player without a token",
+    )?;
+    let auth = orch(signing::register_instance(id, &addr, &tokens));
+    for _ in 0..2 {
+        c.s.register_instance(&auth, id, addr.clone(), tokens.clone())
+            .await
+            .map_err(e)?;
+    }
+    let ready = TicketStatus::Ready {
+        match_id: id,
+        addr,
+        token: vec![0, 7],
+    };
+    ensure!(c.s.ticket(first).await.map_err(e)? == ready, "not ready");
+    let auth = orch(signing::close_match(id, true));
+    expect_err(
+        c.s.close_match(&auth, id, true).await,
+        &[MetaError::Conflict],
+        "requeue a running match",
+    )?;
+
+    let auth = orch(signing::open_matches());
+    let open = c.s.open_matches(&auth).await.map_err(e)?;
+    ensure!(
+        open.contains(&(id, MatchState::Running)) && open.iter().all(|o| o.0 != first_id),
+        "open matches {open:?}"
+    );
+
+    // Over: the vehicle is free, and the player can queue again.
+    let auth = orch(signing::close_match(id, false));
+    for _ in 0..2 {
+        c.s.close_match(&auth, id, false).await.map_err(e)?;
+    }
+    ensure!(
+        c.s.ticket(first).await.map_err(e)? == TicketStatus::None,
+        "still in the match"
+    );
+    c.s.enqueue(c.req(), first, act, *car).await.map_err(e)?;
+    c.s.dequeue(c.req(), first).await.map_err(e)?;
+    let req = c.req();
+    let auth = orch(signing::claim_match(req, act, 30, 0));
+    expect_err(
+        c.s.claim_match(req, &auth, act, 30, 0).await,
+        &[MetaError::NotFound],
+        "claim an empty queue",
     )?;
     Ok(())
 }

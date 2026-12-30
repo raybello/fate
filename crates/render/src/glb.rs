@@ -43,6 +43,19 @@ pub struct GlbModel {
 }
 
 impl GlbModel {
+    /// Gives every mesh's LODs their switch distances: `steps` is the
+    /// asset class's list (`fate_core::lods`). Without this call the full
+    /// meshes draw at any distance.
+    pub fn set_lod_distances(&mut self, steps: &[fate_core::lods::LodStep]) {
+        for (m, _) in self.nodes.values_mut().flat_map(|n| &mut n.primitives) {
+            for l in &mut m.lods {
+                l.distance_m = steps
+                    .get(usize::from(l.level) - 1)
+                    .map_or(f32::INFINITY, |s| s.distance_m);
+            }
+        }
+    }
+
     /// Parses a self-contained glb. Nodes named `COL_*` or `ANCHOR_*` are
     /// left out.
     pub fn parse(bytes: &[u8]) -> Result<Self, String> {
@@ -129,25 +142,24 @@ impl GlbModel {
                 };
                 let positions: Vec<[f32; 3]> = pos.collect();
                 let n = positions.len();
-                let normals: Vec<[f32; 3]> = r
-                    .read_normals()
-                    .map_or_else(|| vec![[0.0, 1.0, 0.0]; n], Iterator::collect);
+                let normals: Vec<[f32; 3]> =
+                    normals(&p, blob).unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; n]);
                 let uvs: Vec<[f32; 2]> = r
                     .read_tex_coords(0)
                     .map_or_else(|| vec![[0.0; 2]; n], |t| t.into_f32().collect());
                 let indices: Vec<u32> = r
                     .read_indices()
                     .map_or_else(|| (0..n as u32).collect(), |i| i.into_u32().collect());
-                prims.push((
-                    MeshData {
-                        positions,
-                        normals,
-                        uvs,
-                        indices,
-                        ..Default::default()
-                    },
-                    p.material().index(),
-                ));
+                let mut data = MeshData {
+                    positions,
+                    normals,
+                    uvs,
+                    indices,
+                    ..Default::default()
+                };
+                read_lods(&g.document, &p, blob, &mut data)
+                    .map_err(|e| format!("{name}: LODs: {e}"))?;
+                prims.push((data, p.material().index()));
             }
             out.nodes.insert(
                 name.to_string(),
@@ -159,6 +171,141 @@ impl GlbModel {
         }
         Ok((out, images))
     }
+}
+
+/// A primitive's LOD chain as the import flow stores it
+/// (`extras.fate_lods`, FATE-127).
+#[derive(serde::Deserialize)]
+struct LodExtras {
+    /// Accessor of the extra vertices: three input vertices each, for the
+    /// position, the UVs and the normal.
+    extra: Option<usize>,
+    levels: Vec<LodExtra>,
+}
+
+#[derive(serde::Deserialize)]
+struct LodExtra {
+    level: u8,
+    /// Accessor of the index list.
+    indices: usize,
+    deviation_m: f32,
+}
+
+/// Reads `p`'s LOD chain into `m`: its extra vertices after the primitive's
+/// own, and its index lists. Nothing without one.
+fn read_lods(
+    doc: &gltf::Document,
+    p: &gltf::Primitive<'_>,
+    blob: &[u8],
+    m: &mut MeshData,
+) -> Result<(), String> {
+    #[derive(serde::Deserialize)]
+    struct Extras {
+        fate_lods: Option<LodExtras>,
+    }
+    let Some(raw) = p.extras() else {
+        return Ok(());
+    };
+    // Someone else's extras are not an error.
+    let Ok(Extras {
+        fate_lods: Some(lods),
+    }) = serde_json::from_str(raw.get())
+    else {
+        return Ok(());
+    };
+    let own = m.positions.len();
+    if let Some(a) = lods.extra {
+        for e in integers(doc, a, blob)?.as_chunks::<3>().0 {
+            let [p, t, n] = e.map(|v| v as usize);
+            if p.max(t).max(n) >= own {
+                return Err("an extra vertex of no vertex".into());
+            }
+            m.positions.push(m.positions[p]);
+            m.normals.push(m.normals[n]);
+            m.uvs.push(m.uvs[t]);
+        }
+    }
+    for l in lods.levels {
+        let indices = integers(doc, l.indices, blob)?;
+        if indices.iter().any(|i| *i as usize >= m.positions.len()) {
+            return Err(format!("level {}: an index past the vertices", l.level));
+        }
+        m.lods.push(crate::MeshLod {
+            level: l.level,
+            indices,
+            deviation_m: l.deviation_m,
+            distance_m: f32::INFINITY,
+        });
+    }
+    Ok(())
+}
+
+/// A tightly packed `u16` or `u32` accessor's values.
+fn integers(doc: &gltf::Document, a: usize, blob: &[u8]) -> Result<Vec<u32>, String> {
+    use gltf::accessor::DataType;
+    let a = doc.accessors().nth(a).ok_or("no such accessor")?;
+    let v = a.view().ok_or("an accessor without a view")?;
+    let start = v.offset() + a.offset();
+    let bytes = |size: usize| {
+        blob.get(start..start + a.count() * size)
+            .ok_or("an accessor past the binary chunk")
+    };
+    Ok(match a.data_type() {
+        DataType::U16 => bytes(2)?
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| u32::from(u16::from_le_bytes(*b)))
+            .collect(),
+        DataType::U32 => bytes(4)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
+            .collect(),
+        other => return Err(format!("{other:?} indices")),
+    })
+}
+
+/// The normals of `p`: `f32`, or `KHR_mesh_quantization`'s normalised
+/// signed bytes or shorts (the import flow writes bytes, FATE-127), decoded
+/// by glTF's rule `max(c / 127, -1)` and renormalised. `None` without
+/// normals or with a layout this does not read.
+fn normals(p: &gltf::Primitive<'_>, blob: &[u8]) -> Option<Vec<[f32; 3]>> {
+    use gltf::accessor::DataType;
+    let a = p.get(&gltf::Semantic::Normals)?;
+    let size = match a.data_type() {
+        DataType::F32 => {
+            return p
+                .reader(|_| Some(blob))
+                .read_normals()
+                .map(Iterator::collect);
+        }
+        DataType::I8 => 1,
+        DataType::I16 => 2,
+        _ => return None,
+    };
+    if !a.normalized() || a.sparse().is_some() {
+        return None;
+    }
+    let v = a.view()?;
+    let stride = v.stride().unwrap_or(size * 3);
+    let base = v.offset() + a.offset();
+    let at = |o: usize| -> Option<f32> {
+        Some(match size {
+            1 => (*blob.get(o)? as i8 as f32 / 127.0).max(-1.0),
+            _ => {
+                (i16::from_le_bytes([*blob.get(o)?, *blob.get(o + 1)?]) as f32 / 32767.0).max(-1.0)
+            }
+        })
+    };
+    (0..a.count())
+        .map(|i| {
+            let o = base + i * stride;
+            let n = fate_core::Vec3::new(at(o)?, at(o + size)?, at(o + 2 * size)?);
+            Some(n.normalize_or(fate_core::Vec3::Y).to_array())
+        })
+        .collect()
 }
 
 /// An image as stored in the glb.
@@ -309,6 +456,77 @@ mod tests {
         }
         assert_eq!(model.textures[0].rgba, whole.textures[0].rgba);
         assert_eq!(model.nodes.len(), whole.nodes.len());
+    }
+
+    #[test]
+    fn optimised_models_decode_their_quantised_normals_and_uvs() {
+        // Every committed model has been through the mesh flow (FATE-127):
+        // byte normals and short UVs (KHR_mesh_quantization). The same code
+        // runs in the web build.
+        for rel in [
+            "assets/vehicles/pickup/pickup.glb",
+            "assets/props/pump_station/pump_station.glb",
+            "assets/enemies/hollow_wasp/hollow_wasp.glb",
+        ] {
+            let bytes =
+                std::fs::read(format!("{}/../../{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let g = gltf::Gltf::from_slice(&bytes).unwrap();
+            assert!(
+                g.extensions_used().any(|e| e == "KHR_mesh_quantization"),
+                "{rel} is quantised"
+            );
+            assert!(
+                g.meshes()
+                    .flat_map(|m| m.primitives())
+                    .filter_map(|p| p.get(&gltf::Semantic::Normals))
+                    .any(|a| a.data_type() == gltf::accessor::DataType::I8),
+                "{rel} has byte normals"
+            );
+            let m = GlbModel::parse(&bytes).unwrap();
+            let mut n = 0;
+            for p in m.nodes.values().flat_map(|n| &n.primitives) {
+                assert_eq!(p.0.normals.len(), p.0.positions.len(), "{rel}");
+                for v in &p.0.normals {
+                    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                    assert!((l - 1.0).abs() < 1e-4, "{rel}: normal {v:?}");
+                }
+                // UVs past 0..1 stay f32 (the pickup's); the rest decode
+                // from shorts into 0..1.
+                assert_eq!(p.0.uvs.len(), p.0.positions.len(), "{rel}");
+                assert!(p.0.uvs.iter().flatten().all(|c| c.is_finite()), "{rel}");
+                n += p.0.triangle_count();
+            }
+            assert!(n > 0, "{rel}");
+        }
+    }
+
+    #[test]
+    fn every_part_has_its_own_lods_and_switch_distances() {
+        let rel = "assets/vehicles/pickup/pickup.glb";
+        let bytes = std::fs::read(format!("{}/../../{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+        let mut m = GlbModel::parse(&bytes).unwrap();
+        let lods = |m: &GlbModel, n: &str| m.nodes[n].primitives[0].0.lods.clone();
+        // A wheel and the frame each have a chain, off until the class is
+        // known.
+        for n in ["frame", "wheel_fl"] {
+            let l = lods(&m, n);
+            assert!(!l.is_empty(), "{n}");
+            assert!(l.iter().all(|l| l.distance_m == f32::INFINITY), "{n}");
+        }
+        let steps = fate_core::lods::ModelLods::builtin().for_path(rel);
+        m.set_lod_distances(steps);
+        for (name, node) in &m.nodes {
+            for (p, _) in &node.primitives {
+                assert_eq!(p.normals.len(), p.positions.len(), "{name}");
+                assert_eq!(p.uvs.len(), p.positions.len(), "{name}");
+                let mut last = p.indices.len();
+                for l in &p.lods {
+                    assert!(l.indices.len() < last, "{name} level {}", l.level);
+                    last = l.indices.len();
+                    assert_eq!(l.distance_m, steps[usize::from(l.level) - 1].distance_m);
+                }
+            }
+        }
     }
 
     #[test]

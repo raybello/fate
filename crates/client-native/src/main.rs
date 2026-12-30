@@ -51,8 +51,10 @@ mod camp_capture;
 mod cue_capture;
 mod dent_capture;
 mod excavator_capture;
+mod far_capture;
 mod garage_capture;
 mod hollow_capture;
+mod lod_capture;
 mod m2_capture;
 mod map_capture;
 mod mission_capture;
@@ -144,6 +146,10 @@ struct Args {
     /// frame-time comparisons.
     #[arg(long)]
     no_water: bool,
+    /// Capture missions with and without the ground past 256 m, and what it
+    /// costs, into this folder, then exit (FATE-128).
+    #[arg(long, value_name = "DIR")]
+    far_capture: Option<PathBuf>,
     /// Draw the navmesh over the terrain (FATE-126): polygon edges in cyan,
     /// walls and drops in orange.
     #[arg(long)]
@@ -239,6 +245,14 @@ struct Args {
     /// With `--perf-capture`: the scenes to profile, comma-separated.
     #[arg(long)]
     perf_scenes: Option<String>,
+    /// Draw every model in full at any distance (`--perf-capture`, FATE-127),
+    /// to compare with the LODs.
+    #[arg(long)]
+    no_model_lods: bool,
+    /// Measure and capture what the model LODs change on screen headless
+    /// into this folder, then exit (FATE-127).
+    #[arg(long, value_name = "DIR")]
+    lod_capture: Option<PathBuf>,
     /// Capture the pipe sections being hauled and thrown out (GIF and
     /// stills) headless into this folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
@@ -1168,6 +1182,9 @@ fn main() -> Result<()> {
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
     }
+    if let Some(dir) = &args.far_capture {
+        return far_capture::run(dir, args.frames.unwrap_or(60));
+    }
     if let Some(dir) = &args.water_capture {
         return water_capture::run(dir);
     }
@@ -1193,7 +1210,16 @@ fn main() -> Result<()> {
         return tread_capture::run(dir);
     }
     if let Some(dir) = &args.perf_capture {
-        return perf_capture::run(dir, args.perf_scenes.as_deref(), &args.preset);
+        return perf_capture::run(
+            dir,
+            args.perf_scenes.as_deref(),
+            &args.preset,
+            !args.no_model_lods,
+        );
+    }
+    if let Some(dir) = &args.lod_capture {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        return lod_capture::run(dir, &root);
     }
     if let Some(dir) = &args.m2_capture {
         return m2_capture::run(dir);

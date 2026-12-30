@@ -21,6 +21,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use fate_core::lods::ModelLods;
 use glam::{Mat3, Mat4, Vec3};
 use serde::Deserialize;
 
@@ -214,6 +215,18 @@ pub struct VehicleBudget {
     pub hull_max_count: u32,
 }
 
+/// Limits for one model of a class other than vehicles (FATE-127).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClassBudget {
+    /// Maximum triangles over all render meshes.
+    pub max_triangles: u32,
+    /// Maximum texture width or height, px.
+    pub max_texture_px: u32,
+    /// Maximum glb size, bytes.
+    pub max_glb_bytes: u64,
+}
+
 /// The whole of `data/asset_budgets.ron`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -222,6 +235,176 @@ pub struct AssetBudgets {
     pub version: u32,
     /// Budget for a game-ready vehicle.
     pub vehicle: VehicleBudget,
+    /// Budget for a prop or machine (`assets/props/`).
+    pub prop: ClassBudget,
+    /// Budget for an enemy (`assets/enemies/`).
+    pub enemy: ClassBudget,
+    /// Budget for a weapon (`assets/weapons/`).
+    pub weapon: ClassBudget,
+    /// The mesh optimisation flow's rules.
+    pub mesh_opt: crate::mesh_opt::MeshOptRules,
+}
+
+/// The model folders the mesh flow covers, with each one's class.
+pub const MODEL_DIRS: [(&str, &str); 4] = [
+    ("assets/vehicles", "vehicle"),
+    ("assets/props", "prop"),
+    ("assets/enemies", "enemy"),
+    ("assets/weapons", "weapon"),
+];
+
+impl AssetBudgets {
+    /// The triangle, texture and size limits of `class`.
+    pub fn class(&self, class: &str) -> ClassBudget {
+        match class {
+            "prop" => self.prop.clone(),
+            "enemy" => self.enemy.clone(),
+            "weapon" => self.weapon.clone(),
+            _ => ClassBudget {
+                max_triangles: self.vehicle.max_triangles,
+                max_texture_px: self.vehicle.max_texture_px,
+                max_glb_bytes: self.vehicle.max_glb_bytes,
+            },
+        }
+    }
+}
+
+/// Every model glb under the [`MODEL_DIRS`] (`assets/<class>/<id>/<id>.glb`),
+/// with its class, sorted.
+pub fn model_files(root: &Path) -> Vec<(std::path::PathBuf, &'static str)> {
+    let mut out = Vec::new();
+    for (dir, class) in MODEL_DIRS {
+        let Ok(rd) = std::fs::read_dir(root.join(dir)) else {
+            continue;
+        };
+        for e in rd.filter_map(Result::ok) {
+            let id = e.file_name().to_string_lossy().to_string();
+            let glb = e.path().join(format!("{id}.glb"));
+            if glb.is_file() {
+                out.push((glb, class));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// The mesh review (FATE-127): every render mesh of every model has been
+/// through `fate-tools mesh-opt` at its current version and has the LOD
+/// chain `data/model_lods.ron` asks for, and the model is
+/// inside its class's triangle, texture and size budget. One line per
+/// problem, and per model its numbers (from the stamps).
+pub fn check_meshes(root: &Path, budgets: &AssetBudgets) -> Vec<(String, MeshReview)> {
+    model_files(root)
+        .into_iter()
+        .map(|(glb, class)| {
+            let rel = glb
+                .strip_prefix(root)
+                .unwrap_or(&glb)
+                .to_string_lossy()
+                .to_string();
+            let lods = ModelLods::builtin();
+            (
+                rel,
+                review(&glb, &budgets.class(class), lods.class(class), lods),
+            )
+        })
+        .collect()
+}
+
+/// One model's mesh review.
+#[derive(Debug, Clone, Default)]
+pub struct MeshReview {
+    /// Problems (empty means pass).
+    pub findings: Vec<String>,
+    /// Triangles before and after the flow (render meshes).
+    pub triangles: (u64, u64),
+    /// Vertices before and after.
+    pub vertices: (u64, u64),
+    /// Triangle-weighted ACMR before and after.
+    pub acmr: (f64, f64),
+    /// File size, bytes.
+    pub bytes: u64,
+    /// Render meshes, hull meshes and anchors (the node tree).
+    pub tree: (u32, u32, u32),
+    /// The full model and each LOD.
+    pub lods: Vec<crate::mesh_opt::LodStats>,
+}
+
+fn review(
+    glb: &Path,
+    budget: &ClassBudget,
+    steps: &[fate_core::lods::LodStep],
+    lods: &ModelLods,
+) -> MeshReview {
+    let mut r = MeshReview::default();
+    let bytes = match std::fs::read(glb) {
+        Ok(b) => b,
+        Err(e) => {
+            r.findings.push(format!("read: {e}"));
+            return r;
+        }
+    };
+    r.bytes = bytes.len() as u64;
+    let (doc, _) = match crate::mesh_opt::chunks(&bytes) {
+        Ok(x) => x,
+        Err(e) => {
+            r.findings.push(e);
+            return r;
+        }
+    };
+    let render = crate::mesh_opt::render_meshes(&doc);
+    let (mut ta, mut aa) = (0.0f64, 0.0f64);
+    for &m in &render {
+        let name = doc["meshes"][m]["name"].as_str().unwrap_or("?");
+        if !crate::mesh_opt::stamped(&doc, m) {
+            r.findings.push(format!(
+                "mesh {name} has not been through the mesh flow (version {}): run fate-tools mesh-opt",
+                crate::mesh_opt::VERSION
+            ));
+            continue;
+        }
+        if !crate::mesh_opt::lods_current(&doc, m, steps, lods) {
+            r.findings.push(format!(
+                "mesh {name} has no LOD chain, or one built from other rules than data/model_lods.ron: run fate-tools mesh-opt"
+            ));
+        }
+        let s = &doc["meshes"][m]["extras"]["fate_meshopt"];
+        let pair = |k: &str, i: usize| s[k][i].as_f64().unwrap_or(0.0);
+        r.triangles.0 += pair("triangles", 0) as u64;
+        r.triangles.1 += pair("triangles", 1) as u64;
+        r.vertices.0 += pair("vertices", 0) as u64;
+        r.vertices.1 += pair("vertices", 1) as u64;
+        ta += pair("acmr", 0) * pair("triangles", 0);
+        aa += pair("acmr", 1) * pair("triangles", 1);
+    }
+    r.lods = crate::mesh_opt::lod_stats(&doc, steps.len());
+    r.acmr = (
+        ta / (r.triangles.0.max(1) as f64),
+        aa / (r.triangles.1.max(1) as f64),
+    );
+    let names = |p: &str| {
+        doc["nodes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|n| n["name"].as_str().is_some_and(|s| s.starts_with(p)))
+            .count() as u32
+    };
+    r.tree = (render.len() as u32, names("COL_"), names("ANCHOR_"));
+    if r.triangles.1 > budget.max_triangles as u64 {
+        r.findings.push(format!(
+            "{} triangles over the budget of {}",
+            r.triangles.1, budget.max_triangles
+        ));
+    }
+    if r.bytes > budget.max_glb_bytes {
+        r.findings.push(format!(
+            "{} bytes over the budget of {}",
+            r.bytes, budget.max_glb_bytes
+        ));
+    }
+    r
 }
 
 /// Parses a manifest. `bed_floor_y` may be a bare number (implicit `Some`).

@@ -75,6 +75,8 @@ pub struct MetaFile {
     pub pity_runs: u16,
     /// The Legendary weight multiplier under pity.
     pub pity_legendary_multiplier: u32,
+    /// Every account's matchmaking rating until match results move it.
+    pub mmr_start: i32,
     /// The least damage a wreck does to each part in a breakdown.
     pub min_wreck_damage: u16,
     /// Fraction of the frame's craft cost returned as scrap.
