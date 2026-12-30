@@ -62,6 +62,7 @@ mod nav_capture;
 mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
+mod quarry_capture;
 mod replay_viewer;
 mod terrain_capture;
 mod tread_capture;
@@ -301,6 +302,10 @@ struct Args {
     /// this folder, then exit.
     #[arg(long, value_name = "DIR")]
     cue_capture: Option<PathBuf>,
+    /// Capture Quarry Rush with its bots (FATE-63): the objective cue
+    /// stills and GIFs, headless into this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    quarry_capture: Option<PathBuf>,
     /// Capture the Hollow drones' orbit GIF and stills headless into this
     /// folder, then exit (FATE-50 part 2).
     #[arg(long, value_name = "DIR")]
@@ -1304,6 +1309,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.cue_capture {
         return cue_capture::run(dir);
+    }
+    if let Some(dir) = &args.quarry_capture {
+        return quarry_capture::run(dir);
     }
     if let Some(dir) = &args.hollow_capture {
         return hollow_capture::run(dir);

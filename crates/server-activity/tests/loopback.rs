@@ -106,3 +106,31 @@ fn a_reported_match_replays_in_the_viewer_to_the_same_hashes() {
     );
     assert_eq!(p.checked, hashes.len());
 }
+
+#[test]
+fn live_bots_send_what_the_scene_chose() {
+    use std::sync::{Arc, Mutex};
+
+    use fate_core::InputFrame;
+    use fate_game::activity::BotInputs;
+
+    let chosen = Arc::new(Mutex::new(vec![InputFrame::default()]));
+    let source = chosen.clone();
+    let live = BotInputs(Arc::new(move || source.lock().expect("chosen").clone()));
+    let mut server = ActivityServer::new("smoke.pickup1", 7).expect("activity");
+    let mut link = BotLink::live("smoke.pickup1", live, 1, 0.0, 7).expect("activity");
+    let go = InputFrame {
+        throttle: 90,
+        ..InputFrame::default()
+    };
+    for t in 0..20 {
+        if t == 10 {
+            *chosen.lock().expect("chosen") = vec![go];
+        }
+        server.tick(&mut link);
+    }
+    // Each tick's frame is what the scene had chosen when the link first
+    // sent that tick, LEAD ticks ahead.
+    assert_eq!(link.intended(5), Some(&[InputFrame::default()][..]));
+    assert_eq!(link.intended(10 + 3), Some(&[go][..]));
+}
