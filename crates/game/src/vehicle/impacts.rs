@@ -94,8 +94,10 @@ pub fn impact_boost(
     mut p: ResMut<Physics>,
     vehicles: Option<ResMut<Vehicles>>,
     couplings: Option<Res<crate::tow::Couplings>>,
+    server_auth: Option<Res<crate::damage::ServerAuthority>>,
 ) {
     let Some(mut vehicles) = vehicles else { return };
+    let client_only = server_auth.is_some();
     let hits: Vec<(fate_sim::ColliderHandle, fate_sim::ColliderHandle, f32)> = p
         .events
         .iter()
@@ -111,6 +113,9 @@ pub fn impact_boost(
         .0
         .iter()
         .map(|e| {
+            if client_only && !e.full_sim() {
+                return None;
+            }
             let d = e.impact_boost.as_ref()?;
             if !p.world.body_exists(e.assembly.root) {
                 return None;
@@ -167,6 +172,9 @@ pub fn impact_boost(
         }
     }
     for (k, entry) in vehicles.0.iter_mut().enumerate() {
+        if client_only && !entry.full_sim() {
+            continue;
+        }
         let Some(def) = entry.impact_boost.clone() else {
             continue;
         };
@@ -209,7 +217,9 @@ pub fn impact_boost(
         });
         let set = |world: &mut fate_sim::RapierWorld, n: u32| {
             for pt in a.parts.iter().filter(|pt| pt.attached) {
-                world.set_extra_solver_iterations(pt.body, n);
+                if world.body_exists(pt.body) {
+                    world.set_extra_solver_iterations(pt.body, n);
+                }
             }
         };
         if hit || ahead || closing[k] || dv > def.delta_v_mps {

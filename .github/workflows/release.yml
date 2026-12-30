@@ -11,24 +11,35 @@ name: Release
 # plus SHA256SUMS. The tag must match the workspace version in Cargo.toml,
 # which the binaries print with --print-version. The notes come from
 # docs/releases/v<version>.md, then GitHub's list of merged pull requests.
-# Run it by hand (workflow_dispatch) to build the packages without a
-# release, and pull requests that change the packaging build them as a check.
+# Run it by hand (workflow_dispatch) to build the packages without a release.
+# This is also the one check of the packaging, for playtest.yml too: pushes to
+# main and pull requests that change the packaging files build the three
+# packages, and the `package-macos` label builds the macOS one on any other
+# pull request. GitHub's macOS runners are scarce, so each is built only once.
 # Signing: macOS is ad-hoc signed only, since notarisation needs the paid
 # Apple Developer Program (Phase 6). Windows is unsigned, since Authenticode
 # needs a paid code-signing certificate. docs/guides/release.md has the steps.
 on:
   push:
+    branches: [main]
     tags: ["v*"]
-  workflow_dispatch:
-  pull_request:
+    # For main only: GitHub ignores path filters on tags. Keep the list the
+    # same as PACKAGING in the plan job.
     paths:
       - .github/workflows/release.yml
+      - .github/workflows/playtest.yml
       - scripts/package-desktop.sh
       - scripts/build-pak.sh
       - crates/pak/**
+  workflow_dispatch:
+  # No path filter: it would also hide the label. The plan job decides.
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
 
+# A run started by a label has a group of its own, so adding a label never
+# cancels a build in progress.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.action == 'labeled' && github.run_id || github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -43,8 +54,45 @@ env:
   MAX_PACKAGE_MB: "300"
 
 jobs:
+  plan:
+    name: packages to build
+    if: github.event.action != 'labeled' || github.event.label.name == 'package-macos'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      include: ${{ steps.plan.outputs.include }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'package-macos') }}
+          ACTION: ${{ github.event.action }}
+          PACKAGING: ^(\.github/workflows/(release|playtest)\.yml|scripts/(package-desktop|build-pak)\.sh|crates/pak/.*)$
+        run: |
+          macos='{"os":"macos","runner":"macos-latest"}'
+          all="[$macos,"'{"os":"windows","runner":"windows-latest"},{"os":"linux","runner":"ubuntu-latest"}]'
+          include=$all
+          if [ -n "$PR" ]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" \
+              -q '.[] | .filename, (.previous_filename // empty)')
+            if grep -qE "$PACKAGING" <<< "$files"; then
+              # Opening the pull request or pushing to it built them already.
+              [ "$ACTION" != labeled ] || include='[]'
+            elif [ "$LABELLED" = true ]; then
+              include="[$macos]"
+            else
+              include='[]'
+            fi
+          fi
+          echo "packages: $include"
+          echo "include=$include" >> "$GITHUB_OUTPUT"
+
   version:
     name: version
+    needs: plan
+    if: needs.plan.outputs.include != '[]'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -65,17 +113,11 @@ jobs:
 
   package:
     name: package (${{ matrix.os }})
-    needs: version
+    needs: [plan, version]
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos
-            runner: macos-latest
-          - os: windows
-            runner: windows-latest
-          - os: linux
-            runner: ubuntu-latest
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
     runs-on: ${{ matrix.runner }}
     env:
       RELEASE_VERSION: ${{ needs.version.outputs.version }}
@@ -143,6 +185,12 @@ jobs:
             echo "$(basename "$f"): $mb MB"
             [ "$mb" -le "$MAX_PACKAGE_MB" ] || { echo "::error::$f is $mb MB, over $MAX_PACKAGE_MB MB"; exit 1; }
           done
+      - name: The playtest package, from the same build
+        if: github.ref_type != 'tag'
+        shell: bash
+        run: |
+          RELEASE_VERSION='' scripts/package-desktop.sh ${{ matrix.os }} playtest-packages
+          ls playtest-packages/fate-playtest-*
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.os }}

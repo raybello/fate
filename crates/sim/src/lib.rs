@@ -50,6 +50,6 @@ mod rapier_world;
 pub use jolt_world::{JoltOptions, JoltWorld};
 pub use prepared::PreparedCollider;
 #[cfg(feature = "rapier")]
-pub use rapier_world::{RapierOptions, RapierWorld};
+pub use rapier_world::{RapierOptions, RapierRewind, RapierWorld};
 pub use types::*;
 pub use world::PhysicsWorld;
