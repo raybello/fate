@@ -434,16 +434,7 @@ pub fn brawl_tidy(world: &mut World) {
             crate::ai::ticks(d.pickup_life_s),
         )
     };
-    let mut old: Vec<Entity> = world
-        .query::<(Entity, &Wrecked)>()
-        .iter(world)
-        .filter(|(_, w)| w.respawned && now >= w.tick.saturating_add(wreck))
-        .map(|(e, _)| e)
-        .collect();
-    old.sort_unstable();
-    for e in old {
-        crate::vehicle::despawn_vehicle(world, e);
-    }
+    crate::activity::clear_wrecks(world, wreck);
     // The yard has no scavenging, which is what would age a pickup.
     let lying: BTreeMap<Entity, fate_sim::BodyHandle> = world
         .query::<(Entity, &Pickup)>()
@@ -544,12 +535,64 @@ mod tests {
         let m = BrawlMetrics {
             kills: 3,
             assists: 2,
-            damage: 1250.0,
+            damage: 12_500.0,
             holds: 1,
             deaths: 4,
         };
-        // 100 × 3 + 25 × 2 + 1250 / 10 + 50 × 1.
+        // 100 × 3 + 25 × 2 + 12,500 / 100 + 50 × 1.
         assert_eq!(contribution(&c, &m), 525.0);
+    }
+
+    /// The most the store takes for a match (`max_contribution` in `data/economy.ron`).
+    const CAP: f32 = 1000.0;
+
+    /// The most damage any of 12 bots dealt in a full match (the numbers in
+    /// docs/design/activities/scrapyard-brawl.md).
+    const HARDEST_HITTER: f32 = 47_910.0;
+
+    #[test]
+    fn damage_alone_never_reaches_the_cap() {
+        let m = BrawlMetrics {
+            damage: HARDEST_HITTER * 2.0,
+            ..Default::default()
+        };
+        let c = contribution(&def().contribution, &m);
+        assert!(c < CAP, "twice the hardest hitter's damage earns {c}");
+    }
+
+    /// Spec 07b §10, as in Quarry Rush: a good match in any style of play
+    /// lands within ±15% of the others, under the cap. Kills and damage
+    /// are in the range of what the bots do in a full match. The breaker's
+    /// assists and the holder (a quarter of the match held) are assumed: bots
+    /// make two assists at most, and do not play for the zone.
+    #[test]
+    fn every_style_of_play_earns_about_the_same() {
+        let c = def().contribution;
+        let striker = BrawlMetrics {
+            kills: 6,
+            assists: 1,
+            damage: 30_000.0,
+            ..Default::default()
+        };
+        let breaker = BrawlMetrics {
+            kills: 3,
+            assists: 5,
+            damage: HARDEST_HITTER,
+            ..Default::default()
+        };
+        let holder = BrawlMetrics {
+            kills: 1,
+            assists: 2,
+            damage: 25_000.0,
+            holds: 10,
+            ..Default::default()
+        };
+        let scores = [striker, breaker, holder].map(|m| contribution(&c, &m));
+        let mean = scores.iter().sum::<f32>() / scores.len() as f32;
+        for s in scores {
+            assert!((s - mean).abs() <= 0.15 * mean, "{scores:?}");
+            assert!(s < CAP, "{scores:?}");
+        }
     }
 
     #[test]

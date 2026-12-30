@@ -244,6 +244,28 @@ pub fn respawn_at(
     Some(fresh)
 }
 
+/// Removes the husks of replaced wrecks older than `after` ticks, so a long
+/// match does not pile up bodies (the 12-bot Brawl ran 112 respawns in 10
+/// minutes). Parts that broke off stay as debris.
+pub fn clear_wrecks(world: &mut World, after: u32) {
+    let now = world.resource::<fate_core::Tick>().0;
+    let old: Vec<Entity> = world
+        .query::<(Entity, &crate::damage::Wrecked)>()
+        .iter(world)
+        .filter(|(_, w)| w.respawned && now >= w.tick + after)
+        .map(|(e, _)| e)
+        .collect();
+    for e in old {
+        crate::vehicle::despawn_vehicle(world, e);
+    }
+}
+
+/// What a scene's own bots chose to do next, by slot: the activity server's
+/// in-process bots send these, so bots that read the world (Quarry Rush's)
+/// play on the server as they do offline.
+#[derive(bevy_ecs::prelude::Resource, Clone)]
+pub struct BotInputs(pub std::sync::Arc<dyn Fn() -> Vec<fate_core::InputFrame> + Send + Sync>);
+
 /// Every compiled-in activity.
 pub fn library() -> &'static [ActivityDef] {
     static L: OnceLock<Vec<ActivityDef>> = OnceLock::new();

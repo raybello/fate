@@ -126,6 +126,17 @@ fn twelve_bots_play_a_match_and_the_store_takes_the_report() {
         assert_eq!(s.wrecked, run.own_wrecked.contains(&s.slot));
     }
 
+    // At this rate, nobody passes the store's cap on damage alone in a full
+    // match.
+    let brawl = def.brawl.as_ref().expect("brawl rules");
+    let full = activity::find("activity.scrapyard_brawl")
+        .and_then(|d| d.duration_s)
+        .expect("a length");
+    for m in run.metrics.values() {
+        let points = m.damage / brawl.contribution.damage_per_point;
+        assert!(points * full / (server.played_s() as f32) < 1000.0, "{m:?}");
+    }
+
     let sent = report::build(62, &def, server.played_s(), &standings).expect("a report");
     let winner = run.leader();
     for (line, s) in sent.players.iter().zip(&standings) {

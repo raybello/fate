@@ -45,10 +45,14 @@
         armed_only: true,
         // Contribution: per_kill x kills + per_assist x assists
         // + damage_dealt / damage_per_point + per_hold x objective holds.
+        // The spec's weights, but for damage: it says 10 a point, and a full
+        // match of bots deals 23,000 to 48,000 each, which passed the store's
+        // cap of 1,000 on its own. At 100 the hardest hitter earns 479, and
+        // the damage it takes to wreck a vehicle (about 6,700) earns 67.
         contribution: (
             per_kill: 100.0,
             per_assist: 25.0,
-            damage_per_point: 10.0,
+            damage_per_point: 100.0,
             per_hold: 50.0,
         ),
         // The yard: a square of asphalt with a wall round it, two lines of

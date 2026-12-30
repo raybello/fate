@@ -17,9 +17,9 @@ and the activity server plays it with `BrawlRules` (`crates/server-activity/src/
       dug, so "edits reset each run" holds by construction; the wrecks are rebuilt every match.
     - **The objective is one zone in the middle of the yard.** 07b §10 scores "objective holds"
       without saying what they are. A hold counts towards contribution only, never team points.
-    - **Contribution stops at 1,000**, the most the store takes. In a full match of bots everyone
-      passes it, because `damage / 10` alone is worth 2,300 to 4,800. The weights are the spec's and
-      need tuning.
+    - **A point of contribution takes 100 damage, not the spec's 10.** At 10, damage alone was worth
+      2,300 to 4,800 to every bot in a full match, and the store takes 1,000 at most, so everyone
+      earned the same. The other weights are the spec's.
     - **Scoreboard, kill feed, team indicators and the end screen are not in this part.** The
       results the server reports carry everything they show, but clients are not sent the points yet.
 
@@ -67,12 +67,39 @@ Each tick the ledger reads the weapons' and damage's messages:
 A player's contribution, which FATE-61 rolls loot from, is
 
 $$
-C = 100k + 25a + \frac{d}{10} + 50h
+C = 100k + 25a + \frac{d}{100} + 50h
 $$
 
 for $k$ kills, $a$ assists, $d$ damage dealt to enemies and $h$ objective holds. Worked example:
-3 kills, 2 assists, 1,250 damage and one hold give $300 + 50 + 125 + 50 = 525$. The winning team
+3 kills, 2 assists, 12,500 damage and one hold give $300 + 50 + 125 + 50 = 525$. The winning team
 places 1 and the other 2; a draw places both 1.
+
+The store takes 1,000 at most. What the 12 bots of a full match earn (seed 1), highest first, before
+that cap:
+
+```mermaid
+xychart-beta
+  title "Contribution of each bot in a full match, before the cap of 1,000"
+  x-axis "slot" [6, 0, 1, 2, 8, 5, 3, 4, 9, 7, 10, 11]
+  y-axis "points" 0 --> 1600
+  bar [1505, 1204, 1054, 1013, 998, 882, 865, 857, 852, 831, 776, 254]
+  line [380, 479, 304, 363, 398, 357, 440, 357, 402, 281, 326, 229]
+```
+
+The line is the part that comes from damage: 229 to 479, so nobody reaches the cap by shooting alone.
+Four of the twelve reach it with six kills or more. Three ways to play a good match come out within
+15% of each other, which a test checks:
+
+| Style | Kills | Assists | Damage | Holds | Contribution |
+| --- | --- | --- | --- | --- | --- |
+| Striker | 6 | 1 | 30,000 | 0 | 925 |
+| Breaker | 3 | 5 | 47,910 | 0 | 904 |
+| Holder | 1 | 2 | 25,000 | 10 | 900 |
+
+Kills and damage are in the range the bots reach. The breaker's five assists and the holder are
+assumptions: bots make two assists at most, and do not play for the zone, so nothing measured says how
+often a team can hold it. A team that held it all match would earn 40 holds, 2,000 points. The playtest
+should check this first.
 
 ## Wrecked
 
@@ -140,7 +167,7 @@ A full match of 12 bots offline (seed 1, 602 s), on an M-series Mac mini with li
 | --- | --- |
 | Score | 35.75 to 32.00, on time |
 | Kills, assists, respawns | 64, 15, 81 |
-| Contribution, before the cap | 2,513 to 5,516 |
+| Contribution, before the cap | 254 to 1,505, mean 924 |
 | Simulation step | mean 3.9 ms, median 3.8, p99 5.8, max 19.0 |
 | Step in the first and the last 10 s | 3.2 ms, 3.6 ms |
 | Pickups lying around | about 33 |

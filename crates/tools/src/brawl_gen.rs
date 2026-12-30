@@ -85,7 +85,7 @@ fn render(a: &ActivityDef, b: &BrawlDef) -> GeneratedFile {
         let _ = writeln!(t, "| {k} | {v} |");
     }
     t.push_str("\n**Contribution examples**\n\n| Kills | Assists | Damage | Holds | Contribution |\n| --- | --- | --- | --- | --- |\n");
-    for (k, a, d, h) in [(0, 0, 500.0, 0), (1, 2, 2000.0, 0), (3, 2, 1250.0, 1), (8, 4, 6000.0, 0)] {
+    for (k, a, d, h) in [(0, 0, 25_000.0, 0), (6, 1, 30_000.0, 0), (3, 5, 48_000.0, 0), (1, 2, 25_000.0, 10), (3, 2, 12_500.0, 1)] {
         let m = BrawlMetrics {
             kills: k,
             assists: a,

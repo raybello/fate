@@ -314,6 +314,10 @@ pub fn build_yard(app: &mut App, seed: u64, slots: usize, team_size: usize) -> B
         vec![InputFrame::default(); slots],
     ))));
     app.world.insert_resource(pilots.clone());
+    let chosen = pilots.0.clone();
+    app.world.insert_resource(crate::activity::BotInputs(Arc::new(move || {
+        chosen.lock().expect("brawl pilots").1.clone()
+    })));
     app.fixed.add_systems(
         (
             offline_clock.in_set(crate::physics::PreStep::World),
