@@ -7,8 +7,8 @@ differs from Plane.
 
 ## Packaging and web deployment (FATE-65)
 
-The web build is hosted on Cloudflare Pages at `/play/`
-(<https://fate.pages.dev/play/>), with the COOP/COEP headers from
+The web build is hosted on Cloudflare (Workers static assets) at `/play/`
+(<https://fate.raymondbello11.workers.dev/play/>), with the COOP/COEP headers from
 `tools/deploy/web/_headers`, so `SharedArrayBuffer` works for the threaded
 build and the browser network worker from the first load. GitHub Pages keeps
 a copy as the fallback, isolated by a service worker (`coi.js`,

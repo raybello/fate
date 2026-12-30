@@ -33,16 +33,18 @@ service worker, `coi-sw.js`, that re-serves each response with the headers.
 
 ## Decision
 
-!!! note "Update: the move to Cloudflare Pages"
-    The owner set up the Cloudflare account (2026-12-29). `docs.yml` now
-    deploys the site to the Pages project `fate` with `wrangler pages deploy`
-    on every push to `main`, with `tools/deploy/web/_headers` at the site
-    root. The headers cover `/play/` only: the docs pages load KaTeX and Vega
-    from a CDN, which `require-corp` would block. The address is
-    <https://fate.pages.dev/play/> if Cloudflare kept the project's name, and
-    the deploy job's summary prints it. `cloudflare isolation` checks each
-    deploy in headless Chrome, isolated with no reload. GitHub Pages and the
-    service worker stay as the fallback.
+!!! note "Update: the move to Cloudflare (Workers static assets)"
+    The owner set up Cloudflare (2026-12-29) as a Worker named `fate` on
+    their workers.dev subdomain, rather than a Pages project. `docs.yml` now
+    deploys the site to it on every push to `main`, with `wrangler deploy` and
+    `tools/deploy/web/wrangler.toml`: an assets-only Worker serving `site/`,
+    with `tools/deploy/web/_headers` at the assets root. Workers static
+    assets read `_headers` as Pages does. The headers cover `/play/` only:
+    the docs pages load KaTeX and Vega from a CDN, which `require-corp` would
+    block. The address is <https://fate.raymondbello11.workers.dev/play/>.
+    `cloudflare isolation` checks it in headless Chrome after each deploy,
+    isolated with no reload. GitHub Pages and the service worker stay as the
+    fallback.
 
 **Proposed: B, Cloudflare Pages, once the owner approves a Cloudflare
 account. Until then, A stays.** A is not a stopgap that needs replacing in a

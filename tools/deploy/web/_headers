@@ -1,5 +1,6 @@
-# Cloudflare Pages headers (FATE-65, ADR 0014). docs.yml copies this file to
-# the site root before `wrangler pages deploy`.
+# Cloudflare headers (FATE-65, ADR 0014). docs.yml copies this file to the
+# root of the Worker's static assets (site/) before `wrangler deploy`;
+# Workers static assets read it as Pages does.
 #
 # /play/ (the web build) is cross-origin isolated on its first load, so
 # SharedArrayBuffer works for the threaded build and the network worker, and

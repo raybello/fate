@@ -1,0 +1,18 @@
+# The site on Cloudflare Workers static assets (FATE-65, ADR 0014): the Worker
+# `fate` on the owner's workers.dev subdomain, serving the docs site and the
+# web build at /play/. docs.yml deploys it on pushes to main with
+# `wrangler deploy --config tools/deploy/web/wrangler.toml`, after unpacking
+# the built site into site/ and copying _headers to its root. There is no
+# script: every request is a static asset. The account comes from the
+# CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN secrets.
+name = "fate"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[assets]
+# Relative to this file: the repository's site/.
+directory = "../../../site"
+# MkDocs writes 404.html; a missing page gets it with a 404 status.
+not_found_handling = "404-page"
+# /play/ and /guides/x/ are directories with an index.html.
+html_handling = "auto-trailing-slash"
