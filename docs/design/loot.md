@@ -98,9 +98,9 @@ $$
 \text{e.g. emptied at 18:00 on day 1} \Rightarrow \text{full from 18:00 on day 2}
 $$
 
-So one crate gives at most one roll a day in a player world: a T3 crate
-(17 material units and a 51 % part chance a roll) is worth about 17 units
-and half a part a day.
+So one crate gives at most one charge a day in a player world: a T3 crate
+(three picks, about 10.5 material units and a 52.5 % chance of at least
+one part a charge) is worth about 10 units and two thirds of a part a day.
 
 ## Legendary within k runs
 
