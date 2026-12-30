@@ -477,16 +477,38 @@ fn gather_side(
     generic_vels: &[Real],
     out: &mut [SimdReal],
 ) {
+    let all_valid = svs[0] != u32::MAX
+        && svs[1] != u32::MAX
+        && svs[2] != u32::MAX
+        && svs[3] != u32::MAX;
     if is_rb {
-        let slices = svs.map(|sv| {
-            if sv == u32::MAX {
-                None
-            } else {
-                Some(solver_bodies.vels[sv as usize].as_slice())
+        if all_valid {
+            let s0 = solver_bodies.vels[svs[0] as usize].as_slice();
+            let s1 = solver_bodies.vels[svs[1] as usize].as_slice();
+            let s2 = solver_bodies.vels[svs[2] as usize].as_slice();
+            let s3 = solver_bodies.vels[svs[3] as usize].as_slice();
+            for d in 0..ndofs {
+                out[d] = SimdReal::from([s0[d], s1[d], s2[d], s3[d]]);
             }
-        });
+        } else {
+            let slices = svs.map(|sv| {
+                if sv == u32::MAX {
+                    None
+                } else {
+                    Some(solver_bodies.vels[sv as usize].as_slice())
+                }
+            });
+            for d in 0..ndofs {
+                out[d] = SimdReal::from(slices.map(|s| s.map_or(0.0, |s| s[d])));
+            }
+        }
+    } else if all_valid {
+        let s0 = &generic_vels[svs[0] as usize..svs[0] as usize + ndofs];
+        let s1 = &generic_vels[svs[1] as usize..svs[1] as usize + ndofs];
+        let s2 = &generic_vels[svs[2] as usize..svs[2] as usize + ndofs];
+        let s3 = &generic_vels[svs[3] as usize..svs[3] as usize + ndofs];
         for d in 0..ndofs {
-            out[d] = SimdReal::from(slices.map(|s| s.map_or(0.0, |s| s[d])));
+            out[d] = SimdReal::from([s0[d], s1[d], s2[d], s3[d]]);
         }
     } else {
         for d in 0..ndofs {

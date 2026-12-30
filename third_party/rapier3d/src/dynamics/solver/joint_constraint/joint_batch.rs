@@ -29,6 +29,9 @@ pub(crate) struct JointBatch {
     /// Solver bodies of each lane; `u32::MAX` (no body) for an unused lane.
     bodies1: [u32; SIMD_WIDTH],
     bodies2: [u32; SIMD_WIDTH],
+    /// Inverse masses of the two bodies, shared across all rows of the batch.
+    im1: Vector3<SimdReal>,
+    im2: Vector3<SimdReal>,
     lanes: usize,
     num_rows: usize,
     /// First wide row, in [`JointBatches::rows`].
@@ -43,8 +46,6 @@ struct WideRow {
     ang_jac2: Vector3<SimdReal>,
     ii_ang_jac1: Vector3<SimdReal>,
     ii_ang_jac2: Vector3<SimdReal>,
-    im1: Vector3<SimdReal>,
-    im2: Vector3<SimdReal>,
     impulse: SimdReal,
     impulse_bounds: [SimdReal; 2],
     inv_lhs: SimdReal,
@@ -102,10 +103,13 @@ impl JointBatches {
         for run in self.order.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
             for lanes in run.chunks(SIMD_WIDTH) {
                 let num_rows = lanes[0].1;
+                let zero = SimdReal::splat(0.0);
                 let mut batch = JointBatch {
                     first_rows: [joints[lanes[0].2].1.start; SIMD_WIDTH],
                     bodies1: [u32::MAX; SIMD_WIDTH],
                     bodies2: [u32::MAX; SIMD_WIDTH],
+                    im1: Vector3::repeat(zero),
+                    im2: Vector3::repeat(zero),
                     lanes: lanes.len(),
                     num_rows,
                     first_wide_row: self.num_wide_rows,
@@ -132,8 +136,6 @@ impl JointBatches {
             ang_jac2: Vector3::repeat(zero),
             ii_ang_jac1: Vector3::repeat(zero),
             ii_ang_jac2: Vector3::repeat(zero),
-            im1: Vector3::repeat(zero),
-            im2: Vector3::repeat(zero),
             impulse: zero,
             impulse_bounds: [zero; 2],
             inv_lhs: zero,
@@ -158,23 +160,52 @@ impl JointBatches {
         load: bool,
         store: bool,
     ) {
-        for batch in &self.batches[batches] {
+        match (wo_bias, warmstart) {
+            (false, false) => self.solve_inner::<false, false>(batches, scalar, bodies, load, store),
+            (false, true) => self.solve_inner::<false, true>(batches, scalar, bodies, load, store),
+            (true, false) => self.solve_inner::<true, false>(batches, scalar, bodies, load, store),
+            (true, true) => self.solve_inner::<true, true>(batches, scalar, bodies, load, store),
+        }
+    }
+
+    fn solve_inner<const WO_BIAS: bool, const WARMSTART: bool>(
+        &mut self,
+        batches: Range<usize>,
+        scalar: &mut [JointConstraint<Real, 1>],
+        bodies: &mut SolverBodies,
+        load: bool,
+        store: bool,
+    ) {
+        for batch in &mut self.batches[batches] {
             let rows = &mut self.rows[batch.first_wide_row..][..batch.num_rows];
             if load {
+                let c0 = batch.first_rows.map(|i| &scalar[i]);
+                let vec = |f: fn(&JointConstraint<Real, 1>) -> Vector| {
+                    let v = c0.map(f);
+                    Vector3::new(
+                        SimdReal::from(v.map(|v| v.x)),
+                        SimdReal::from(v.map(|v| v.y)),
+                        SimdReal::from(v.map(|v| v.z)),
+                    )
+                };
+                batch.im1 = vec(|c| c.im1);
+                batch.im2 = vec(|c| c.im2);
                 for (k, row) in rows.iter_mut().enumerate() {
                     row.load(scalar, batch.first_rows.map(|first| first + k));
                 }
             }
+            let im1 = batch.im1;
+            let im2 = batch.im2;
             let mut vel1 = bodies.gather_vels(batch.bodies1);
             let mut vel2 = bodies.gather_vels(batch.bodies2);
             for row in rows.iter_mut() {
-                if wo_bias {
+                if WO_BIAS {
                     row.rhs = row.rhs_wo_bias;
                 }
-                if warmstart {
-                    row.apply(row.impulse, &mut vel1, &mut vel2);
+                if WARMSTART {
+                    row.apply(row.impulse, &im1, &im2, &mut vel1, &mut vel2);
                 }
-                row.solve(&mut vel1, &mut vel2);
+                row.solve(&im1, &im2, &mut vel1, &mut vel2);
             }
             bodies.scatter_vels(batch.bodies1, vel1);
             bodies.scatter_vels(batch.bodies2, vel2);
@@ -208,8 +239,6 @@ impl WideRow {
             ang_jac2: vector(|c| c.ang_jac2),
             ii_ang_jac1: vector(|c| c.ii_ang_jac1),
             ii_ang_jac2: vector(|c| c.ii_ang_jac2),
-            im1: vector(|c| c.im1),
-            im2: vector(|c| c.im2),
             impulse: real(|c| c.impulse),
             impulse_bounds: [real(|c| c.impulse_bounds[0]), real(|c| c.impulse_bounds[1])],
             inv_lhs: real(|c| c.inv_lhs),
@@ -224,19 +253,27 @@ impl WideRow {
     fn apply(
         &self,
         impulse: SimdReal,
+        im1: &Vector3<SimdReal>,
+        im2: &Vector3<SimdReal>,
         vel1: &mut SolverVel<SimdReal>,
         vel2: &mut SolverVel<SimdReal>,
     ) {
         let lin_impulse = self.lin_jac * impulse;
-        vel1.linear += lin_impulse.component_mul(&self.im1);
+        vel1.linear += lin_impulse.component_mul(im1);
         vel1.angular += self.ii_ang_jac1 * impulse;
-        vel2.linear -= lin_impulse.component_mul(&self.im2);
+        vel2.linear -= lin_impulse.component_mul(im2);
         vel2.angular -= self.ii_ang_jac2 * impulse;
     }
 
     /// `JointConstraint::solve_generic`, operation for operation.
     #[inline(always)]
-    fn solve(&mut self, vel1: &mut SolverVel<SimdReal>, vel2: &mut SolverVel<SimdReal>) {
+    fn solve(
+        &mut self,
+        im1: &Vector3<SimdReal>,
+        im2: &Vector3<SimdReal>,
+        vel1: &mut SolverVel<SimdReal>,
+        vel2: &mut SolverVel<SimdReal>,
+    ) {
         let dlinvel = self.lin_jac.gdot(vel2.linear - vel1.linear);
         let dangvel = self.ang_jac2.gdot(vel2.angular) - self.ang_jac1.gdot(vel1.angular);
         let rhs = dlinvel + dangvel + self.rhs;
@@ -246,7 +283,7 @@ impl WideRow {
         );
         let delta = total - self.impulse;
         self.impulse = total;
-        self.apply(delta, vel1, vel2);
+        self.apply(delta, im1, im2, vel1, vel2);
     }
 }
 
