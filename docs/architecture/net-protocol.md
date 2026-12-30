@@ -198,7 +198,7 @@ sequenceDiagram
 
 A 12-player record with roles, a quota, a wave clock and a full feed is
 261 bytes (`a_twelve_player_record_is_small`). Brawl sends one
-per wreck, Quarry Rush one per delivery or wave, so it costs far less than
+per wreck and at most one a second for damage, Quarry Rush one per delivery or wave, so it costs far less than
 a snapshot a second.
 
 `Event::ActivityState` is appended to the event enum, so every older event

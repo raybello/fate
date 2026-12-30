@@ -20,8 +20,8 @@ and the activity server plays it with `BrawlRules` (`crates/server-activity/src/
     - **A point of contribution takes 100 damage, not the spec's 10.** At 10, damage alone was worth
       2,300 to 4,800 to every bot in a full match, and the store takes 1,000 at most, so everyone
       earned the same. The other weights are the spec's.
-    - **Scoreboard, kill feed, team indicators and the end screen are not in this part.** The
-      results the server reports carry everything they show, but clients are not sent the points yet.
+    - **Scoreboard, kill feed, team indicators and the end screen are not in this part.** Clients are
+      sent what they show ([What the HUD gets](#what-the-hud-gets)), but nothing draws it for Brawl yet.
 
 ## The match
 
@@ -100,6 +100,24 @@ Kills and damage are in the range the bots reach. The breaker's five assists and
 assumptions: bots make two assists at most, and do not play for the zone, so nothing measured says how
 often a team can hold it. A team that held it all match would earn 40 holds, 2,000 points. The playtest
 should check this first.
+
+## What the HUD gets
+
+`BrawlRules::hud_state` fills the [activity record](../../architecture/net-protocol.md#activity-state-protocol-3)
+that every client gets:
+
+| Field | In Scrapyard Brawl |
+| --- | --- |
+| `teams` | Both teams' points, rounded down: 50 shows when a team has 50 |
+| `players` | Team, contribution, kills and deaths of each player |
+| `feed` | The latest six wrecks |
+| `fields`: `to_win` | The points that win, 50 |
+| `fields`: `hold_team`, `hold_at` | While a team has the zone to itself: the team, and the tick it earns the hold |
+| `winner_team` | At the end, by the exact points: 35.75 beats 35.5, though both show 35 |
+
+The record is sent when it changes, and every hit moves a contribution. So the contributions in it
+follow once a second, and at once when somebody earns a kill, an assist or a hold. When the match ends
+they are exact.
 
 ## Wrecked
 
