@@ -246,9 +246,8 @@ jobs:
         run: |
           scripts/wasm-bindgen.sh \
             target/wasm32-unknown-unknown/wasm-release/fate_client_web.wasm dist/web
-          cp crates/client-web/web/index.html crates/client-web/web/coi.js crates/client-web/web/coi-sw.js dist/web/
-          scripts/copy-streamed-assets.sh dist/web
-          scripts/copy-sim-models.sh target/wasm32-unknown-unknown/wasm-release dist/web
+          cp crates/client-web/web/index.html crates/client-web/web/coi.js crates/client-web/web/coi-sw.js crates/client-web/web/account.js dist/web/
+          scripts/build-pak.sh web target/wasm32-unknown-unknown/wasm-release dist/web
       - name: Package the hosted playtest build (as the docs deploy does)
         run: scripts/web-play-package.sh dist/web "$RUNNER_TEMP/play"
       - name: Size report
@@ -621,6 +620,11 @@ jobs:
         run: |
           grep -q "wbg_rayon_PoolBuilder" dist/threads/bench/mt-simd/fate_client_web.js
           ls dist/threads/bench/mt-simd/snippets/wasm-bindgen-rayon-*/src/workerHelpers.no-bundler.js
+      - name: Build the threaded Quarry client
+        env:
+          OUT: dist/threads/threaded
+          CARGO_TARGET_DIR: ${{ runner.temp }}/wasm-threads-client
+        run: scripts/web-build.sh --threads
       - uses: actions/upload-artifact@v4
         with:
           name: fate-threads-spike
@@ -628,7 +632,7 @@ jobs:
           retention-days: 7
       - name: Remove the threaded builds
         if: always()
-        run: rm -rf "${{ runner.temp }}/wasm-threads" dist/threads
+        run: rm -rf "${{ runner.temp }}/wasm-threads" "${{ runner.temp }}/wasm-threads-client" dist/threads
 
   web-isolation:
     # Optional, not a required check (FATE-65). The hosted web build must be
@@ -663,6 +667,10 @@ jobs:
             cp crates/client-web/web/threads.html crates/client-web/web/coi.js crates/client-web/web/coi-sw.js site/threads/
             cases=play,threads
           fi
+          if [ -f site/threads/threaded/index.html ]; then
+            mv site/threads/threaded site/threaded
+            cases="$cases,quarry"
+          fi
           echo "CASES=$cases" >> "$GITHUB_ENV"
       - name: playwright-core
         run: npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.59.1
@@ -679,4 +687,46 @@ jobs:
         with:
           name: web-isolation
           path: web-coi.jsonl
+          retention-days: 7
+
+  web-sign-in:
+    # Optional, not a required check (FATE-99). Sign-in end to end in
+    # headless Chrome: two browser profiles on one local SpacetimeDB and the
+    # dev identity provider (fate-auth --dev). One links its anonymous
+    # account, the other recovers it; the page stays cross-origin isolated on
+    # every load. scripts/web-sign-in.sh.
+    name: web sign-in (headless Chrome)
+    needs: [changes, wasm]
+    if: ${{ !cancelled() && needs.changes.outputs.code == 'true' && needs.wasm.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Server state under the runner's temp dir
+        run: echo "SPACETIME_STATE=$RUNNER_TEMP/spacetime" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: spacetime
+          save: "false"
+      - name: Cache the pinned SpacetimeDB release
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/spacetime-2.19.0
+          key: spacetimedb-2.19.0-${{ runner.os }}-${{ runner.arch }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: fate-client-web
+          path: dist/web
+      - name: playwright-core
+        run: npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.59.1
+      - name: Link on one profile, recover on another
+        env:
+          PLAYWRIGHT_DIR: ${{ runner.temp }}/pw
+          CHROME: /usr/bin/google-chrome
+        run: scripts/web-sign-in.sh dist/web | tee web-sign-in.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: web-sign-in
+          path: web-sign-in.json
           retention-days: 7

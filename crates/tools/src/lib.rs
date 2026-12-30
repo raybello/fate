@@ -18,6 +18,7 @@ pub mod icons;
 pub mod mesh_opt;
 pub mod orchestrator;
 pub mod perf;
+pub mod replay_check;
 pub mod runner;
 pub mod visual;
 

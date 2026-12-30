@@ -152,8 +152,8 @@ of it textures, and kept the props out of the web build altogether.
 flowchart LR
     G["assets/vehicles/*/*.glb<br/>(full: meshes, textures)"] -->|build.rs strips| S["OUT_DIR/sim/*.glb<br/>nodes, positions, triangles"]
     S -->|include_bytes| M["content::MODELS, PROP_MODELS<br/>(sim, goldens)"]
-    G -->|copy-streamed-assets.sh| W["dist/web, site/play,<br/>desktop packages: assets/…"]
-    B["assets/ui/title_bg.png<br/>(stream: true)"] -->|copy-streamed-assets.sh| W
+    G -->|build-pak.sh| W["dist/web, site/play,<br/>desktop packages: fate.pak"]
+    B["assets/ui/title_bg.png<br/>(stream: true)"] -->|build-pak.sh| W
     W -->|"fetch (web) / read (native)"| A["demo::assets::file"]
     A -->|Ready| U["part group, fading in from primer"]
     A -->|Pending| P["render shapes in primer grey<br/>+ LOADING VEHICLE MODELS (n)"]
@@ -167,9 +167,10 @@ flowchart LR
   the web included.
 - **Drawing** asks `demo::assets::file(path)` for the full file on first use.
   Native reads `assets/…` under `$FATE_ASSETS`, the executable's folder, the
-  macOS bundle's `Contents/Resources`, the current folder or the checkout.
-  The web client fetches it relative to the page and answers `Pending` until it
-  arrives; art vehicles and the showcase try again each frame.
+  macOS bundle's `Contents/Resources`, the current folder or the checkout,
+  from a loose file or that folder's [`fate.pak`](../specs/asset-pack.md)
+  (FATE-65). The web client reads it from `fate.pak` next to the page and
+  answers `Pending` until it arrives; art vehicles and the showcase try again each frame.
 - **The placeholder and the fade.** Until its glb arrives, a part draws its
   render shapes (the collision hulls) in flat primer grey
   (`graphics.ron` `loading_primer`), and the screen shows
@@ -192,12 +193,12 @@ flowchart LR
 
     ![The title screen with the streamed backdrop](../assets/img/fate-119/title.jpg)
 
-- **Packaging.** `scripts/copy-streamed-assets.sh <dir>` copies the glbs that
-  `data/parts`, `data/vehicles` and `data/props` reference, and the streamed
-  UI images, the meteor textures and (FATE-132) the VFX geometry.
-  `web-build.sh`, `web-play-package.sh`, the CI `wasm` job and
-  `package-desktop.sh` run it. `scripts/copy-sim-models.sh` copies the sim's geometry-only
-  models for the web builds (FATE-132 part 2).
+- **Packaging.** `scripts/build-pak.sh` packs the glbs that `data/`
+  references, the streamed UI images, the damage silhouettes, the meteor
+  textures and (FATE-132) the VFX geometry into
+  [`fate.pak`](../specs/asset-pack.md) (FATE-65). `web-build.sh`, the CI
+  `wasm` job, the docs deploy and `package-desktop.sh` run it. For the web it
+  adds the sim's geometry-only models (FATE-132 part 2).
 - **Load-time marks.** The canvas gets `data-first-frame-ms` and
   `data-models-ms` (ms since navigation), `data-startup-ms` with the start-up
   phases (wasm ready, renderer, scene, audio, UI; the console logs them
@@ -332,7 +333,7 @@ blocks that the browser does not need in the download:
 
 - **The VFX geometry.** The 14 ported effects' `assets/vfx/<id>.vfxgeo`
   (2.7 MB raw, float data) were `include_bytes!` in `fate_render::vfx::ported`.
-  They now stream like the vehicle glbs: `copy-streamed-assets.sh` copies
+  They now stream like the vehicle glbs: [`fate.pak`](../specs/asset-pack.md) holds
   them, the web demo fetches them on the first frame and hands each over with
   `fate_render::vfx::provide_geometry`, and native reads them from `assets/`
   on first use (the same roots as the glbs). The prewarm parses one effect a
@@ -417,7 +418,7 @@ the bytes, so no golden hash changes.
 
 ```mermaid
 flowchart LR
-  B["fate-game build.rs<br/>OUT_DIR/sim/*.glb"] -->|"copy-sim-models.sh"| W["dist/web/assets/sim/…"]
+  B["fate-game build.rs<br/>OUT_DIR/sim/*.glb"] -->|"build-pak.sh web"| W["fate.pak: assets/sim/…"]
   S["Scenario::models()<br/>(per scenario file)"] --> L["scene_models(scene)"]
   L -->|"fetch before setup"| P["content::provide_model"]
   V["save in IndexedDB"] -->|"garage_models(garage)"| P
