@@ -18,8 +18,12 @@ and the activity server plays it with `QuarryRules` (`crates/server-activity/src
       player) but not the unit. With it, six bots reach about 80% of their quota in the 12
       minutes (below); playtests set it.
     - **A wrecked player comes back after 5 s** (`respawn_s`) in a fresh pickup at their spawn
-      point, and the ore in the wreck's bed stays behind as a pile. Plane gives Quarry Rush no
-      wreck rule; this follows the Brawl proposal without the loaner.
+      point, and the ore in the wreck's bed stays behind as a pile; the husk is cleared 20 s
+      after the wreck (`wreck_clear_s`) so a long match does not pile up bodies. Plane gives
+      Quarry Rush no wreck rule; this follows the Brawl proposal without the loaner.
+    - **The HUD (quota bar, timer, role icons, wave warning) is not in yet.** The objective cues
+      are; the HUD reads the same `QuarryRun` ledger and comes with the networked client's
+      activity state.
     - **The veins hold far more than twice the quota.** They are at least three (`min_veins`), so
       four diggers have room; with the 10 kg unit, three veins hold 7.5 to 8.5 times the
       12-player quota.
@@ -166,7 +170,7 @@ Full 12-minute matches with bots, seed 1 (`quarry_probe`):
 | `activity.quarry_rush` (12 bots) | 6,042 | 10,800 | 56% | consolation | 7 (56) | 0 |
 
 The bots are the limit, not the rules: haulers lose time getting stuck among the diggers and their
-cuts, and twelve bots crowd three veins. Smarter bots come with the server bots (next PR).
+cuts, and twelve bots crowd three veins.
 
 Tick cost offline on the Mac Pro (release, the whole step including physics, terrain and the Hollow;
 the 6- and 12-bot runs shared the machine with each other),
@@ -179,13 +183,46 @@ the 6- and 12-bot runs shared the machine with each other),
 | 30 | 13.2 | 26.5 | 135.0 |
 
 The 30-bot run (9,000 ticks) ran at a load average of 46 to 54 on the shared Mac, so its numbers
-are high; a quiet-window measurement on the activity server comes next. Thirty bots are over the
+are high; the activity server's own numbers are below. Thirty bots are over the
 server budget (p99 ≤ 12 ms, 07b §12) either way. A profile of that run (macOS `sample`, 10 s)
 puts most of the time in Rapier's joint solver for 30 part-level pickups (the multibody joints of
 their wheels and parts), as in the server's `server.yard30` load scene (p50 8.5 ms, FATE-56); the
 quarry's own systems and the terrain mesher are about 1% each. Quarry Rush costs more than the yard
 because the pickups stand on terrain trimeshes instead of a box and the Hollow are in play. The
 fix is in vehicle physics and the LOD tiers, not in the quarry.
+
+## Objective cues
+
+The activity returns its own cue targets (`quarry::cue_targets`) through FATE-158's cue system, for
+the local player's slot (`activity::LocalSlot`): the nearest vein as a gather ring with the hint
+"Stop inside the ring and hold E" while the bed has room, the nearest pile as a park ring, and,
+once the bed is full or no pile waits, only the refinery ("Refinery: deliver N ore").
+
+| Without the cues | With the cues |
+| --- | --- |
+| ![The first digger at its vein, cues hidden](../../assets/img/fate-63/quarry-dig-before.jpg) | ![The same frame with the vein's ring and hint](../../assets/img/fate-63/quarry-dig-after.jpg) |
+
+![The first digger mining its vein with 12 bots, the vein's ring around it](../../assets/img/fate-63/quarry-dig.gif){ width="320" }
+![The first hauler's cues over the digger's spot, three times real time](../../assets/img/fate-63/quarry-haul.gif){ width="320" }
+![The first Hollow wave over the pit, twice real time](../../assets/img/fate-63/quarry-wave.gif){ width="320" }
+
+`fate-client-native --quarry-capture <dir>` records these headless.
+
+## On the activity server
+
+A scene whose bots read the world lends them to the server's in-process bots (`BotInputs`), so the
+bots play on the server as they do offline; `fate-server-activity --activity activity.quarry_rush
+--unpaced` runs a match with them and reports the ledger. A Quarry Rush scene hosted as a free run
+(`bench.quarry.rush30`) plays the quarry rules too.
+
+| Run (server, unpaced, release, Mac Pro) | Ticks | p50 ms | p99 ms | Max ms | Over 16.6 ms | Core | Delivered |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `activity.quarry_rush`, 12 bots | 12,600 | 4.3 | 7.2 | 50.9 | 5 | 26.8% | 3,025 by 3.5 min |
+| `bench.quarry.rush30`, 30 bots | 7,200 | 11.7 | 17.8 | 48.3 | 199 (2.8%) | 74.2% | piles not yet hauled at 2 min |
+
+Twelve players fit the budget. Thirty are over it (p99 ≤ 12 ms, ≤ 0.1% of ticks over 16.6 ms, 60%
+of a core), measured at a load average of about 15, for the reason above: 30 part-level vehicles in
+Rapier. That is the Phase 4 scale for Quarry Rush and goes with the vehicle physics and LOD work.
 
 ## Budgets
 
