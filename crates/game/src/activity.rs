@@ -15,6 +15,10 @@ pub const ACTIVITIES: &[(&str, &str)] = &[
         include_str!("../../../data/activities/net_duel.ron"),
     ),
     (
+        "data/activities/net_open.ron",
+        include_str!("../../../data/activities/net_open.ron"),
+    ),
+    (
         "data/activities/net_trio.ron",
         include_str!("../../../data/activities/net_trio.ron"),
     ),
@@ -106,6 +110,11 @@ pub struct ActivityDef {
     /// Scrapyard Brawl's rules (FATE-62), for an activity that plays them.
     #[serde(default)]
     pub brawl: Option<crate::brawl::BrawlDef>,
+    /// New players may join after the match has started (FATE-57): they get
+    /// the world as it is and play from there. Off, only reconnects come in
+    /// once it runs.
+    #[serde(default)]
+    pub late_join: bool,
 }
 
 impl ActivityDef {
@@ -183,6 +192,7 @@ impl ActivityDef {
             results: None,
             quarry: None,
             brawl: None,
+            late_join: false,
         }
     }
 }

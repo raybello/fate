@@ -15,7 +15,7 @@
 //! end, for `scripts/mixed-match.mjs` (FATE-67).
 //!
 //! `--ws-url` connects only to that WebSocket address, as a tester does
-//! through the playtest tunnel (ADR 0017); a `wss://` certificate must
+//! through the playtest tunnel (ADR 0018); a `wss://` certificate must
 //! chain to the platform roots, or to `SSL_CERT_FILE` for a dev CA.
 
 use std::time::{Duration, Instant};

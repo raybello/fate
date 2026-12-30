@@ -17,6 +17,7 @@ ron.workspace = true
 serde_json.workspace = true
 
 [dependencies]
+bincode.workspace = true
 fate-core.workspace = true
 fate-sim.workspace = true
 fate-world.workspace = true
