@@ -33,8 +33,8 @@ flowchart LR
     decode["packet decode"]
     phys["physics jobs (later)"]
   end
-  frame -- "spawn / map" --> pool
-  pool -- "results in input order" --> frame
+  frame -- "spawn render jobs" --> pool
+  pool -- "poll completed work" --> frame
   audio["AudioWorklet<br/>audio mixing"]
 ```
 
@@ -57,7 +57,7 @@ let mut h: JobHandle<MeshData> = pool.spawn(move || surface_nets(&samples));
 // … later, without blocking:
 if let Some(mesh) = h.try_take() { /* upload */ }
 
-// Data-parallel, results in input order:
+// Data-parallel on native or in a web worker, results in input order:
 let meshes = pool.map(chunks, |c| surface_nets(&ChunkSamples::sample(c, &field)));
 ```
 
