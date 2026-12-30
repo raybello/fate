@@ -77,6 +77,14 @@ first two only while the match runs. `WreckRules` gives points for wrecking an e
 player and team whose shot hit it last, within 5 seconds. Wrecking an ally, or yourself, gives
 nothing. FATE-62 and FATE-63 add their own rules.
 
+`hud_state` (defaulted) adds what the activity's HUD shows to the generic
+activity record: the server fills the phase and a line per player (team,
+score, connected), and the rules add team scores, kills and deaths, roles,
+the quota, the wave clock, the kill feed and their own fields. `NetLink`
+sends the record reliably when it changes ([Net protocol: Activity
+state](net-protocol.md#activity-state-protocol-3)). `WreckRules` fills team
+scores, kills, deaths and the last six wrecks.
+
 ### Dropping and coming back
 
 | What happens | Result |

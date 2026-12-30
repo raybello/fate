@@ -25,6 +25,7 @@ use fate_game::rewind::{self, RewindState};
 use fate_game::vehicle::Vehicles;
 use fate_sim::{BodyState, PhysicsWorld};
 
+use crate::activity::ActivityView;
 use crate::config::NetConfig;
 use crate::entity::NetId;
 use crate::events::{Event, build_hash};
@@ -127,6 +128,7 @@ pub struct NetPlay {
     overlay: Overlay,
     pending_own: Option<OwnVehicleState>,
     kicked: Option<String>,
+    activity: ActivityView,
 }
 
 impl NetPlay {
@@ -159,6 +161,7 @@ impl NetPlay {
             overlay: Overlay::default(),
             pending_own: None,
             kicked: None,
+            activity: ActivityView::default(),
         }
     }
 
@@ -184,6 +187,16 @@ impl NetPlay {
     /// The first tick the match plays, once the server has said.
     pub fn playing_from(&self) -> Option<u32> {
         self.playing_from
+    }
+
+    /// The activity's state, read-only: what its HUD shows (FATE-63).
+    pub fn activity(&self) -> &ActivityView {
+        &self.activity
+    }
+
+    /// The server tick this client estimates now, for HUD countdowns.
+    pub fn server_tick(&self) -> f64 {
+        self.overlay.server_tick
     }
 
     /// Why the server dropped this client, if it did.
@@ -221,6 +234,10 @@ impl NetPlay {
             } => {
                 self.playing_from = Some(*playing_from);
                 self.playing_until = *playing_until;
+            }
+            Event::ActivityState(state) => {
+                let at = self.overlay.server_tick.max(0.0) as u32;
+                self.activity.receive((**state).clone(), at);
             }
             Event::Kick { reason } => self.kicked = Some(format!("{reason:?}")),
             _ => {}
