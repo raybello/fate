@@ -161,6 +161,51 @@ struct SnapshotOwned {
     opts: RapierOptions,
 }
 
+/// In-memory physics snapshot for local client prediction rewind (FATE-57/63).
+///
+/// Clones the simulation state and handle tables directly in RAM while sharing
+/// immutable collider geometry (`SharedShape` / terrain `TriMesh` BVHs) via
+/// `Arc`, avoiding bincode serialisation of terrain meshes on every rewind
+/// checkpoint.
+#[derive(Clone)]
+pub struct RapierRewind {
+    gravity: r::Vector,
+    integration_parameters: r::IntegrationParameters,
+    islands: r::IslandManager,
+    broad_phase: r::BroadPhaseBvh,
+    narrow_phase: r::NarrowPhase,
+    bodies: r::RigidBodySet,
+    colliders: r::ColliderSet,
+    impulse_joints: r::ImpulseJointSet,
+    multibody_joints: r::MultibodyJointSet,
+    soft_bodies: r::SoftBodySet,
+    tables: Tables,
+    opts: RapierOptions,
+}
+
+impl std::fmt::Debug for RapierRewind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RapierRewind")
+            .field("bodies", &self.bodies.len())
+            .field("colliders", &self.colliders.len())
+            .field("impulse_joints", &self.impulse_joints.len())
+            .finish()
+    }
+}
+
+impl RapierRewind {
+    /// Approximate heap bytes owned by this snapshot (excluding shared
+    /// `SharedShape` / terrain `TriMesh` buffers held by `Arc`).
+    pub fn approx_bytes(&self) -> usize {
+        self.bodies.len() * std::mem::size_of::<r::RigidBody>()
+            + self.colliders.len() * std::mem::size_of::<r::Collider>()
+            + self.impulse_joints.len() * std::mem::size_of::<r::ImpulseJoint>()
+            + self.tables.bodies.len() * 64
+            + self.tables.colliders.len() * 24
+            + self.tables.joints.len() * 48
+    }
+}
+
 /// Velocity-motor gain. The motor is a stiff velocity constraint clamped by `max_force`.
 const MOTOR_DAMPING: f32 = 1.0e4;
 
@@ -178,6 +223,41 @@ impl Default for RapierWorld {
 }
 
 impl RapierWorld {
+    /// Captures an in-memory rewind snapshot without serialising collider
+    /// geometry (terrain `TriMesh` shapes are shared by `Arc`).
+    pub fn rewind_save(&self) -> RapierRewind {
+        RapierRewind {
+            gravity: self.w.gravity,
+            integration_parameters: self.w.integration_parameters,
+            islands: self.w.islands.clone(),
+            broad_phase: self.w.broad_phase.clone(),
+            narrow_phase: self.w.narrow_phase.clone(),
+            bodies: self.w.bodies.clone(),
+            colliders: self.w.colliders.clone(),
+            impulse_joints: self.w.impulse_joints.clone(),
+            multibody_joints: self.w.multibody_joints.clone(),
+            soft_bodies: self.w.soft_bodies.clone(),
+            tables: self.t.clone(),
+            opts: self.opts,
+        }
+    }
+
+    /// Restores a snapshot captured by [`Self::rewind_save`].
+    pub fn rewind_restore(&mut self, snap: &RapierRewind) {
+        self.w.gravity = snap.gravity;
+        self.w.integration_parameters = snap.integration_parameters;
+        self.w.islands.clone_from(&snap.islands);
+        self.w.broad_phase.clone_from(&snap.broad_phase);
+        self.w.narrow_phase.clone_from(&snap.narrow_phase);
+        self.w.bodies.clone_from(&snap.bodies);
+        self.w.colliders.clone_from(&snap.colliders);
+        self.w.impulse_joints.clone_from(&snap.impulse_joints);
+        self.w.multibody_joints.clone_from(&snap.multibody_joints);
+        self.w.soft_bodies.clone_from(&snap.soft_bodies);
+        self.t.clone_from(&snap.tables);
+        self.opts = snap.opts;
+    }
+
     /// `add_collider` with the engine shape already built.
     fn add_collider_with(
         &mut self,

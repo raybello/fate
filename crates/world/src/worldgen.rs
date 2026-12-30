@@ -25,6 +25,10 @@
 //!    within `clear_outer_m` of the route, so the missions' ground is the
 //!    same as before. A world saved by generator version 1 keeps generating
 //!    without them ([`Generator::with_gen_version`]).
+//! 8. **Open-world shaping** (FATE-128, [`Generator::open_world`] only):
+//!    eroded uplands from derivative-damped fBm, broad valleys along the
+//!    river field, and mesa regions with terraces and plateaus on cliffs.
+//!    Faded out near the route like mountains; mission worlds never run it.
 //!
 //! Every value comes from `+ − × ÷`, `floor`, `sqrt` and `libm`, so wasm and
 //! native agree bit for bit (`tests/cross_platform.rs`).
@@ -35,7 +39,7 @@ use fate_core::rng::{self, Rng};
 use fate_core::{Quat, Vec2, Vec3, WorldPos};
 use serde::{Deserialize, Serialize};
 
-use crate::noise::{fbm2, ridged2, smoothstep, value3};
+use crate::noise::{eroded2, fbm2, ridged2, smoothstep, value3};
 use crate::voxel::{Chunk, ChunkCoord, I64Vec3, Material, SAMPLES, index, quantise};
 use crate::water::{ColumnWater, WaterGrid, WaterKind, WaterParams};
 use crate::world_data::{ChunkSource, sample_index};
@@ -228,6 +232,75 @@ pub struct CaveParams {
     pub entrance_threshold: f32,
 }
 
+/// Eroded uplands (FATE-128, open worlds only): erosion-like fBm on all
+/// land, strongest in the rocky hills.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UplandParams {
+    /// Wavelength, m.
+    pub scale_m: f32,
+    /// Octaves.
+    pub octaves: u32,
+    /// Height at the field's top in full rocky hills, m.
+    pub amplitude_m: f32,
+    /// Share of the amplitude on the plains, 0..1.
+    pub plains_share: f32,
+    /// How strongly slope damps the finer octaves.
+    pub erosion: f32,
+}
+
+/// Broad valleys along the river field (FATE-128, open worlds only), so
+/// rivers run in valley floors.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ValleyParams {
+    /// Half-width in river-field noise units (rivers are `rivers.width`).
+    pub width: f32,
+    /// Deepest cut, m; never more than `relief_share` of the hills there.
+    pub depth_m: f32,
+    /// Share of the uplands and mountains a valley may cut away.
+    pub relief_share: f32,
+}
+
+/// Mesas and terraces (FATE-128, open worlds only): in mesa regions the
+/// ground steps in terraces, and flat-topped plateaus rise on cliffs.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MesaParams {
+    /// Region field wavelength, m.
+    pub region_scale_m: f32,
+    /// Mesa regions where the region field passes `region_from`, full at
+    /// `region_full`.
+    pub region_from: f32,
+    /// See `region_from`.
+    pub region_full: f32,
+    /// Plateau outline field wavelength, m.
+    pub shape_scale_m: f32,
+    /// A plateau where the outline field passes this.
+    pub shape_threshold: f32,
+    /// Outline field change over which the cliff rises (smaller: steeper).
+    pub cliff: f32,
+    /// Plateau height above the ground around it, m.
+    pub height_m: f32,
+    /// Terrace step height, m.
+    pub terrace_m: f32,
+    /// Share of each step that is riser (steep), 0..1.
+    pub riser: f32,
+}
+
+/// The open-world shaping layer (FATE-128): on only for a generator made
+/// with [`Generator::open_world`], so mission worlds keep their ground.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OpenWorldParams {
+    /// Eroded uplands.
+    pub uplands: UplandParams,
+    /// Valleys.
+    pub valleys: ValleyParams,
+    /// Mesas.
+    pub mesas: MesaParams,
+}
+
 /// The whole file.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -256,6 +329,8 @@ pub struct WorldgenParams {
     pub settlement: SettlementParams,
     /// Layer 7 (generator version 2).
     pub caves: CaveParams,
+    /// Layer 8 (FATE-128): open-world shaping, off unless asked for.
+    pub open_world: OpenWorldParams,
 }
 
 /// The data file, compiled in.
@@ -295,6 +370,9 @@ pub enum Biome {
     Plains,
     /// Rocky hills: mountains, rock on steep slopes.
     RockyHills,
+    /// Mesas (FATE-128, open worlds only): terraces and plateaus on cliffs,
+    /// dry dirt over rock.
+    Mesa,
 }
 
 /// A prefab to place (06b §7): structures are prefab objects made of
@@ -344,6 +422,8 @@ pub struct Generator {
     ford: Vec2,
     road_dir: Vec2,
     placements: Vec<PrefabPlacement>,
+    /// Open-world shaping on (FATE-128).
+    open: bool,
 }
 
 const S_CONT: usize = 0;
@@ -367,6 +447,19 @@ const CAVE_SALT: [u32; 5] = [
     0x0c4e_0004,
     0x0c4e_0005,
 ];
+
+/// Seeds of the open-world fields (FATE-128), mixed from the ore seed so
+/// the existing streams stay as they were.
+const OPEN_SALT: [u32; 3] = [0x0f3e_0001, 0x0f3e_0002, 0x0f3e_0003];
+
+/// Terraces: `h` in steps of `step` m, each flat for `1 − riser` of its
+/// rise and climbing steeply over the rest. Continuous, so the ground
+/// meshes without cracks.
+fn terrace(h: f32, step: f32, riser: f32) -> f32 {
+    let k = (h / step).floor();
+    let f = h / step - k;
+    step * (k + smoothstep(1.0 - riser, 1.0, f))
+}
 
 /// How much a value noise field can change per wavelength, at most about:
 /// turns a field margin into metres without overshooting the true distance.
@@ -404,12 +497,28 @@ impl Generator {
             ford,
             road_dir,
             placements: Vec::new(),
+            open: false,
         };
         let min = g.p.sea_level_m + 3.0;
         g.town_base = g.natural(0.0, 0.0).0.max(min);
         g.settle_base = g.natural(settle.x, settle.y).0.max(min);
         g.placements = g.layout(&mut r);
         g
+    }
+
+    /// The open-world generator for `seed` (FATE-128): the same world with
+    /// the shaping layer on (eroded uplands, valleys, mesas). The town, the
+    /// road and the settlement are where they are without it, since shaping
+    /// fades out near the route as mountains do.
+    pub fn open_world(seed: u64) -> Self {
+        let mut g = Self::new(seed);
+        g.open = true;
+        g
+    }
+
+    /// True if the open-world shaping layer is on.
+    pub fn is_open_world(&self) -> bool {
+        self.open
     }
 
     /// The parameters in use.
@@ -693,8 +802,64 @@ impl Generator {
         let rv = fbm2(x, z, p.rivers.scale_m, 3, self.seeds[S_RIVER]).abs();
         let channel =
             (1.0 - smoothstep(p.rivers.width, p.rivers.width + p.rivers.bank, rv)) * clear;
-        let h = base + mountain + detail - p.rivers.depth_m * channel;
+        let mut h = base + mountain + detail - p.rivers.depth_m * channel;
+        if self.open {
+            h = self.shape(x, z, h, mountain, hills, clear * land, rv);
+        }
         (h, hills, channel)
+    }
+
+    /// The mesa region field at `(x, z)`, 0..1, before the route mask.
+    fn mesa_field(&self, x: f32, z: f32) -> f32 {
+        let m = &self.p.open_world.mesas;
+        smoothstep(
+            m.region_from,
+            m.region_full,
+            fbm2(x, z, m.region_scale_m, 2, self.seeds[S_ORE] ^ OPEN_SALT[1]),
+        )
+    }
+
+    /// How much of a mesa region `pos` is in, 0..1 (0 near the route).
+    fn mesa_weight(&self, pos: Vec2) -> f32 {
+        self.mesa_field(pos.x, pos.y) * self.clearance(pos)
+    }
+
+    /// The open-world shaping layer (FATE-128) on a natural height `h`:
+    /// eroded uplands, valleys along the river field `rv`, then terraces
+    /// and plateaus in mesa regions. `mask` is 0 on the route and at sea,
+    /// where the ground stays as it was.
+    #[allow(clippy::too_many_arguments)]
+    fn shape(&self, x: f32, z: f32, h: f32, mountain: f32, hills: f32, mask: f32, rv: f32) -> f32 {
+        if mask <= 0.0 {
+            return h;
+        }
+        let o = &self.p.open_world;
+        let seed = |salt: u32| self.seeds[S_ORE] ^ salt;
+        let u = &o.uplands;
+        let e = eroded2(x, z, u.scale_m, u.octaves, u.erosion, seed(OPEN_SALT[0])) * 0.5 + 0.5;
+        let share = u.plains_share + (1.0 - u.plains_share) * hills;
+        let upland = u.amplitude_m * e * e * share * mask;
+        let v = &o.valleys;
+        let relief = (upland + mountain) * v.relief_share;
+        let valley = (1.0 - smoothstep(0.0, v.width, rv)) * relief.min(v.depth_m);
+        let mut out = h + upland - valley;
+        let m = &o.mesas;
+        let region = self.mesa_field(x, z)
+            * mask
+            * smoothstep(
+                self.p.sea_level_m + m.terrace_m,
+                self.p.sea_level_m + 2.0 * m.terrace_m,
+                out,
+            );
+        if region > 0.0 {
+            let outline = fbm2(x, z, m.shape_scale_m, 3, seed(OPEN_SALT[2]));
+            let plateau = smoothstep(m.shape_threshold, m.shape_threshold + m.cliff, outline);
+            let raised = out + m.height_m * plateau;
+            let stepped =
+                terrace(raised - self.p.sea_level_m, m.terrace_m, m.riser) + self.p.sea_level_m;
+            out += (stepped - out) * region;
+        }
+        out
     }
 
     /// Everything about the column at `(x, z)`.
@@ -756,7 +921,14 @@ impl Generator {
         let water = Self::water_at(h, wild_carve + depth * ch);
 
         // Surface material.
-        let biome = if hills > 0.5 {
+        // The mesa edge wanders with a 60 m noise, so dry ground meets the
+        // grass in a ragged line rather than a smooth curve.
+        let biome = if self.open
+            && self.mesa_weight(pos)
+                > 0.5 + 0.2 * fbm2(x, z, 60.0, 2, self.seeds[S_ORE] ^ OPEN_SALT[2] ^ 0x5a)
+        {
+            Biome::Mesa
+        } else if hills > 0.5 {
             Biome::RockyHills
         } else {
             Biome::Plains
@@ -778,6 +950,8 @@ impl Generator {
             (Material::Dirt, 0.6)
         } else if h < p.sea_level_m + p.surface.beach_m {
             (Material::Sand, 1.5)
+        } else if biome == Biome::Mesa {
+            (Material::Dirt, p.surface.grass_depth_m)
         } else {
             (Material::Grass, p.surface.grass_depth_m)
         };
@@ -1039,7 +1213,8 @@ impl ChunkSource for Generator {
                 // Vertical distance scaled toward the true distance to the
                 // surface plane.
                 let scale = 1.0 / (1.0 + slope2).sqrt();
-                let rocky = col.biome == Biome::RockyHills && slope2 > rock_slope * rock_slope;
+                let rocky = matches!(col.biome, Biome::RockyHills | Biome::Mesa)
+                    && slope2 > rock_slope * rock_slope;
                 let x = (g0.x + i as i64) as f32 * h;
                 let z = (g0.z + k as i64) as f32 * h;
                 let (strength, roof) = cave_cols
