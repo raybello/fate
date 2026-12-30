@@ -32,11 +32,14 @@ side onto x.
   at +x, split at the centre line) are `door_l` and `door_r`, each hinged
   at its outer corner about up (0 to 270 degrees: they swing round flat
   against the sides). `COL_ID` is a box over the body, a hull per door.
-- **crane**: the tracks (the lowest `TRACK_Z` of the height) set the base;
-  `boom` is every face above `BOOM_Z` of the height, hinged at its foot
-  about the horizontal axis across it (luffing, -10 to +25 degrees);
+- **crane**: the tracks (the lowest `TRACK_Z` of the height) set the base,
+  the root (the model's origin at the base's ground centre); `cab` is the
+  upper works above `CAB_FROM` of the height, slewing about the base's
+  vertical axis; `boom` (a child of the cab) is every face above `BOOM_Z`
+  of the height, hinged at its foot about the horizontal axis across it
+  (luffing, -10 to +25 degrees);
   `magnet` is the faces below that, beyond the tracks' reach toward the
-  boom, hung from the top of the magnet (pendulum, -15 to +15 degrees). `COL_*` per
+  boom, hung from the jib tip (pendulum, -15 to +15 degrees). `COL_*` per
   part, `ANCHOR_boom` and `ANCHOR_magnet` at the joints.
 
 Pivots, axes and limits print as JSON lines (`PART {...}`, glTF axes) for
@@ -61,6 +64,8 @@ BEAM_FROM = 0.79
 BOOM_Z = 0.42
 TRACK_Z = 0.08
 MAGNET_FROM = 0.55
+# The cab (the upper works) starts above the tracks, this share of the height.
+CAB_FROM = 0.09
 MAGNET_GAP = 1.5
 # Everything of the crane below the boom fits inside this square, m.
 CRANE_BASE = 5.0
@@ -152,15 +157,19 @@ def split_crane(me, root):
             labels.append("magnet")
         elif p.z > mn.z + BOOM_Z * h:
             labels.append("boom")
+        elif p.z > mn.z + CAB_FROM * h:
+            labels.append("cab")
         else:
             labels.append(root)
     mag = [p for p, lab in zip(cs, labels) if lab == "magnet"]
-    hang = Vector(((sum(p.x for p in mag) / len(mag)) if mag else tip.x,
-                   (sum(p.y for p in mag) / len(mag)) if mag else tip.y,
-                   max(p.z for p in mag) if mag else tip.z))
+    # The magnet's cable hangs from the jib tip: its pivot.
+    hang = Vector((tip.x, base.y, tip.z))
+    cab_z = mn.z + CAB_FROM * h
     parts = [
         (root, None, base, None, None),
-        ("boom", root, Vector((foot.x, base.y, foot.z)), Vector((0.0, -1.0, 0.0)), [-10.0, 25.0]),
+        # The upper works turn on the tracks about the base's vertical axis.
+        ("cab", root, Vector((base.x, base.y, cab_z)), Vector((0.0, 0.0, 1.0)), [-180.0, 180.0]),
+        ("boom", "cab", Vector((foot.x, base.y, foot.z)), Vector((0.0, -1.0, 0.0)), [-10.0, 25.0]),
         ("magnet", "boom", hang, Vector((0.0, 1.0, 0.0)), [-15.0, 15.0]),
     ]
     return labels, parts
@@ -303,6 +312,12 @@ def build(kind, ident, src, out, preview, frames, turn, fit, auto_turn):
         labels = [ident] * len(me.polygons)
         mn, mx = bounds(me)
         parts = [(ident, None, Vector(((mn.x + mx.x) / 2, (mn.y + mx.y) / 2, 0.0)), None, None)]
+    # The root's pivot is the model's origin (ground centre of the
+    # footprint or base): move everything so it is, so the root node sits
+    # at the origin and every pivot and anchor shares one frame.
+    shift = Vector((parts[0][2].x, parts[0][2].y, 0.0))
+    me.transform(Matrix.Translation(-shift))
+    parts = [(n, par, piv - shift, ax, lim) for n, par, piv, ax, lim in parts]
     objs = {}
     for name, parent, pivot, axis, limits in parts:
         pm = part_mesh(me, labels, name)

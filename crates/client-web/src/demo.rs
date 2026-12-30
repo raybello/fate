@@ -2849,10 +2849,23 @@ impl Demo {
                 && let Some(own) = model.model.nodes.get(&m.node)
             {
                 let base = local * own.world.inverse();
+                // A part's turn in the model frame, with every part it
+                // hangs from (cab, then boom, then magnet).
                 let pose = |name: &str| -> Option<Mat4> {
-                    let part = yp.0.iter().find(|p| p.node == name)?;
-                    let node = model.model.nodes.get(name)?;
-                    Some(node.world * Mat4::from_quat(part.turn()) * node.world.inverse())
+                    let mut m = Mat4::IDENTITY;
+                    let mut at = Some(name.to_string());
+                    let mut hops = 0;
+                    while let Some(n) = at {
+                        let part = yp.0.iter().find(|p| p.node == n)?;
+                        let node = model.model.nodes.get(&n)?;
+                        m = node.world * Mat4::from_quat(part.turn()) * node.world.inverse() * m;
+                        at = part.parent.clone();
+                        hops += 1;
+                        if hops > 8 {
+                            break;
+                        }
+                    }
+                    Some(m)
                 };
                 for part in &yp.0 {
                     let (Some(node), Some(d)) = (

@@ -6,8 +6,9 @@
 //! collision). Spawn one with [`crate::scavenge::spawn_prefab`].
 //!
 //! Moving parts: the container's `door_l` and `door_r` (hinged at the
-//! outer corners of the door end) and the crane's `boom` (luffing at its
-//! foot) and `magnet` (swinging from the boom tip).
+//! outer corners of the door end) and the crane's `cab` (slewing on its
+//! tracks), `boom` (luffing at its foot on the cab) and `magnet` (swinging
+//! from the jib tip).
 
 use std::sync::OnceLock;
 

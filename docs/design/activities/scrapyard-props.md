@@ -23,7 +23,7 @@ inside the footprint.
 | Scrap pile, large | `yard_pile_large` | 9 × 9 × 4 | three stepped boxes (a mound) | – |
 | Scrap pile, medium | `yard_pile_medium` | 6 × 6 × 2.7 | three stepped boxes | – |
 | Scrap pile, small | `yard_pile_small` | 3 × 3 × 1.3 | two stepped boxes | – |
-| Scrapyard crane | `yard_crane` | 5 × 5 base, 14 tall | the base, up to 6 m; the jib overhangs only above | `boom`, `magnet` |
+| Scrapyard crane | `yard_crane` | 5 × 5 base, 14 tall | the base, up to 6 m; the jib overhangs only above | `cab`, `boom`, `magnet` |
 | Chain-link fence panel | `yard_fence_chain` | 10 × 0.4 × 4 | one box; ends flush, `ANCHOR_end_a`, `ANCHOR_end_b` | – |
 | Corrugated fence panel | `yard_fence_sheet` | 10 × 0.4 × 4 | one box; ends flush | – |
 | Hold-zone gantry | `yard_gantry` | 19 × 1.2 × 7 | two 1.2 m legs and the beam, 5.5 m clear under it | – |
@@ -38,14 +38,15 @@ length holds two 1.2 m legs).
 The moving parts are their own glTF nodes with their pivots at the real
 joints, with `ANCHOR_*` empties there and a `COL_*` hull each.
 `data/yard/parts.ron` sets the angle each is drawn at. A part that hangs from
-another (the magnet from the boom) turns with it.
+another (the boom on the cab, the magnet on the boom) turns with it. The crane's origin is the ground centre of its 5 × 5 base, and the cab slews and the boom luffs without moving the tracks.
 
 | Prop | Part | Pivot | Axis (model frame) | Limits |
 | --- | --- | --- | --- | --- |
 | Container | `door_l` | outer corner of the door end, −z side | +y | 0 to 270° |
 | Container | `door_r` | outer corner of the door end, +z side | −y | 0 to 270° |
-| Crane | `boom` | the boom's foot on the cab | +z (luffing) | −10 to +25° |
-| Crane | `magnet` | the boom tip, where the cable hangs | −z (swing) | −15 to +15° |
+| Crane | `cab` | the base's centre, on top of the tracks (1.26 m) | +y (slewing) | −180 to +180° |
+| Crane | `boom` (child of `cab`) | the boom's foot on the cab (−0.71, 5.89, 0) | +z (luffing) | −10 to +25° |
+| Crane | `magnet` (child of `boom`) | the jib tip, where the cable hangs (6.03, 13.97, 0) | −z (swing) | −15 to +15° |
 
 | Container doors | Crane boom and magnet |
 | --- | --- |
