@@ -89,15 +89,15 @@ pub struct ActivityDef {
     pub score: ScoreDef,
     /// Aim-snap logging.
     pub aim_snap: AimSnapDef,
+    /// What the match reports when it ends; `None` reports nothing.
+    #[serde(default)]
+    pub results: Option<ResultsDef>,
     /// Quarry Rush's rules (FATE-63), for an activity that plays them.
     #[serde(default)]
     pub quarry: Option<crate::quarry::QuarryDef>,
     /// Scrapyard Brawl's rules (FATE-62), for an activity that plays them.
     #[serde(default)]
     pub brawl: Option<crate::brawl::BrawlDef>,
-    /// What the match reports when it ends; `None` reports nothing.
-    #[serde(default)]
-    pub results: Option<ResultsDef>,
 }
 
 impl ActivityDef {
@@ -122,6 +122,13 @@ impl ActivityDef {
         }
         if d.aim_snap.deg_per_s <= 0.0 || d.aim_snap.window_ticks == 0 {
             return Err("aim_snap needs a rate and a window".into());
+        }
+        if d.results.as_ref().is_some_and(|r| {
+            r.loot.is_empty()
+                || !r.contribution_per_point.is_finite()
+                || r.contribution_per_point < 0.0
+        }) {
+            return Err("results needs a loot table and a contribution of 0 or more".into());
         }
         if let Some(q) = &d.quarry {
             q.check()?;
@@ -165,9 +172,9 @@ impl ActivityDef {
                 deg_per_s: 720.0,
                 window_ticks: 12,
             },
+            results: None,
             quarry: None,
             brawl: None,
-            results: None,
         }
     }
 }
@@ -265,6 +272,11 @@ pub fn clear_wrecks(world: &mut World, after: u32) {
 /// play on the server as they do offline.
 #[derive(bevy_ecs::prelude::Resource, Clone)]
 pub struct BotInputs(pub std::sync::Arc<dyn Fn() -> Vec<fate_core::InputFrame> + Send + Sync>);
+
+/// The player slot this client plays (0 offline and in a single-player
+/// scene; a networked client sets the slot the server gave it).
+#[derive(bevy_ecs::prelude::Resource, Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalSlot(pub usize);
 
 /// Every compiled-in activity.
 pub fn library() -> &'static [ActivityDef] {

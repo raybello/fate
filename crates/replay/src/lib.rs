@@ -28,6 +28,20 @@
 //!
 //! A replay with no events is written as version 1, so existing recordings
 //! and their bytes are unchanged; readers accept both.
+//!
+//! Version 3 (FATE-143) adds `InputFrame::aim_range`. Version 4 (FATE-64,
+//! ADR 0017) appends a match log after the events, for an activity server's
+//! match replays only:
+//!
+//! ```text
+//! u32 LE match log length
+//! match log (bincode, standard)  MatchLog: match id, activity, config hash,
+//!                                join and leave events, and a checkpoint
+//!                                every 60 ticks (the state hash and one hash
+//!                                per replicated object)
+//! ```
+//!
+//! Every other recording keeps its version and its bytes.
 
 use std::io::Read;
 
@@ -49,9 +63,11 @@ pub const INTERNAL_DEPS: &[&str] = &[
 
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"FATEREPL";
-/// Newest format version: 3 adds `InputFrame::aim_range` (FATE-143);
-/// 2 adds terrain events (FATE-29).
-pub const VERSION: u16 = 3;
+/// Newest format version: 4 adds the match log (FATE-64); 3 adds
+/// `InputFrame::aim_range` (FATE-143); 2 adds terrain events (FATE-29).
+pub const VERSION: u16 = 4;
+/// Version with `aim_range` and no match log.
+pub const VERSION_AIM_RANGE: u16 = 3;
 /// Version with terrain events and v1 input frames (no `aim_range`).
 pub const VERSION_WITH_EVENTS: u16 = 2;
 /// The version written when a replay has no terrain events and no `aim_range`.
@@ -147,6 +163,58 @@ pub struct Frame {
     pub inputs: Vec<InputFrame>,
 }
 
+/// Who joined or left a match, and when (FATE-64).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionEvent {
+    /// The tick it happened on.
+    pub tick: u32,
+    /// The player slot.
+    pub slot: u8,
+    /// The account in the player's join token.
+    pub account: u64,
+    /// What happened.
+    pub kind: SessionKind,
+}
+
+/// A [`SessionEvent`]'s kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SessionKind {
+    /// Took the slot, or took it back within the grace.
+    Join,
+    /// Dropped; the slot is held for the grace.
+    Lost,
+    /// The grace ran out: the slot is nobody's.
+    Left,
+}
+
+/// The state every 60 ticks, so a replay can check itself (FATE-64).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    /// Ticks completed.
+    pub tick: u32,
+    /// The whole state hash (`SimHost::hash`).
+    pub hash: u64,
+    /// One hash per replicated object (net id, hash), so a divergence names
+    /// the first object that differs.
+    pub objects: Vec<(u32, u64)>,
+}
+
+/// What an activity server adds to its match replays (format version 4).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchLog {
+    /// The match.
+    pub match_id: u64,
+    /// The activity's id.
+    pub activity: String,
+    /// A hash of the activity's settings, so a replay is not checked against
+    /// a changed activity file.
+    pub config_hash: u64,
+    /// Joins and leaves, in tick order.
+    pub sessions: Vec<SessionEvent>,
+    /// Checkpoints, in tick order.
+    pub checkpoints: Vec<Checkpoint>,
+}
+
 /// A decoded replay.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Replay {
@@ -156,6 +224,8 @@ pub struct Replay {
     pub frames: Vec<Frame>,
     /// Terrain events with their ticks, in ascending tick order (version 2).
     pub events: Vec<(u32, TerrainEvent)>,
+    /// An activity server's match log (version 4).
+    pub match_log: Option<MatchLog>,
 }
 
 impl Replay {
@@ -189,8 +259,10 @@ impl Replay {
             .frames
             .iter()
             .any(|f| f.inputs.iter().any(|i| i.aim_range != 0));
-        let version = if has_aim_range {
+        let version = if self.match_log.is_some() {
             VERSION
+        } else if has_aim_range {
+            VERSION_AIM_RANGE
         } else if self.events.is_empty() {
             VERSION_NO_EVENTS
         } else {
@@ -234,6 +306,13 @@ impl Replay {
                 raw.extend(bincode::serde::encode_to_vec(ev, cfg()).map_err(enc)?);
                 prev = *tick;
             }
+        }
+        if let Some(log) = &self.match_log {
+            let b = bincode::serde::encode_to_vec(log, cfg()).map_err(enc)?;
+            let n = u32::try_from(b.len())
+                .map_err(|_| ReplayError::Corrupt("match log over 4 GiB".into()))?;
+            raw.extend_from_slice(&n.to_le_bytes());
+            raw.extend(b);
         }
         Ok(zstd::encode_all(raw.as_slice(), ZSTD_LEVEL)?)
     }
@@ -318,6 +397,17 @@ impl Replay {
                 events.push((tick, ev));
             }
         }
+        let mut match_log = None;
+        if version >= 4 {
+            let len = raw.get(pos..pos + 4).ok_or_else(short)?;
+            let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
+            pos += 4;
+            let body = raw.get(pos..pos + len).ok_or_else(short)?;
+            let (log, _): (MatchLog, usize) =
+                bincode::serde::decode_from_slice(body, cfg()).map_err(dec)?;
+            pos += len;
+            match_log = Some(log);
+        }
         if pos != raw.len() {
             return Err(ReplayError::Corrupt(format!(
                 "{} trailing bytes",
@@ -328,6 +418,7 @@ impl Replay {
             header,
             frames,
             events,
+            match_log,
         })
     }
 
@@ -369,6 +460,7 @@ impl Recorder {
                 header,
                 frames: Vec::new(),
                 events: Vec::new(),
+                match_log: None,
             },
             last: None,
             last_tick: None,
@@ -392,6 +484,31 @@ impl Recorder {
         self.replay
             .events
             .extend(events.into_iter().map(|e| (tick, e)));
+    }
+
+    /// Makes this a match replay (format version 4): `match_id` of
+    /// `activity`, whose settings hash to `config_hash`.
+    pub fn start_match(&mut self, match_id: u64, activity: &str, config_hash: u64) {
+        self.replay.match_log = Some(MatchLog {
+            match_id,
+            activity: activity.into(),
+            config_hash,
+            ..MatchLog::default()
+        });
+    }
+
+    /// Logs a join or a leave, if this is a match replay.
+    pub fn record_session(&mut self, event: SessionEvent) {
+        if let Some(log) = self.replay.match_log.as_mut() {
+            log.sessions.push(event);
+        }
+    }
+
+    /// Logs a checkpoint, if this is a match replay.
+    pub fn record_checkpoint(&mut self, checkpoint: Checkpoint) {
+        if let Some(log) = self.replay.match_log.as_mut() {
+            log.checkpoints.push(checkpoint);
+        }
     }
 
     /// Finishes the recording, adding the end-marker frame at the last tick.
@@ -534,6 +651,7 @@ mod tests {
             header: header(),
             frames: vec![],
             events: vec![],
+            match_log: None,
         };
         let mut raw = Vec::new();
         zstd::Decoder::new(replay.to_bytes().unwrap().as_slice())
@@ -702,6 +820,7 @@ mod tests {
                 }],
             }],
             events: Vec::new(),
+            match_log: None,
         };
         let b_v1 = r_v1.to_bytes().unwrap();
         assert_eq!(Replay::from_bytes(&b_v1).unwrap(), r_v1);
@@ -720,8 +839,49 @@ mod tests {
                 }],
             }],
             events: Vec::new(),
+            match_log: None,
         };
         let b_v3 = r_v3.to_bytes().unwrap();
         assert_eq!(Replay::from_bytes(&b_v3).unwrap(), r_v3);
+        let mut raw = Vec::new();
+        zstd::Decoder::new(b_v3.as_slice())
+            .unwrap()
+            .read_to_end(&mut raw)
+            .unwrap();
+        assert_eq!(u16::from_le_bytes([raw[8], raw[9]]), VERSION_AIM_RANGE);
+    }
+
+    #[test]
+    fn a_match_log_writes_v4_and_round_trips() {
+        let mut rec = Recorder::new(header());
+        rec.start_match(42, "activity.yard_skirmish", 0xfeed);
+        rec.record(0, &[InputFrame::default(), InputFrame::default()]);
+        rec.record_session(SessionEvent {
+            tick: 3,
+            slot: 1,
+            account: 77,
+            kind: SessionKind::Join,
+        });
+        rec.record_checkpoint(Checkpoint {
+            tick: 60,
+            hash: 0xabc,
+            objects: vec![(1, 2), (3, 4)],
+        });
+        rec.record(119, &[InputFrame::default(), InputFrame::default()]);
+        let r = rec.finish();
+        let b = r.to_bytes().unwrap();
+        let mut raw = Vec::new();
+        zstd::Decoder::new(b.as_slice())
+            .unwrap()
+            .read_to_end(&mut raw)
+            .unwrap();
+        assert_eq!(u16::from_le_bytes([raw[8], raw[9]]), 4);
+        let back = Replay::from_bytes(&b).unwrap();
+        assert_eq!(back, r);
+        let log = back.match_log.unwrap();
+        assert_eq!(
+            (log.match_id, log.checkpoints.len(), log.sessions.len()),
+            (42, 1, 1)
+        );
     }
 }

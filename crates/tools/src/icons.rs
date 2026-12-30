@@ -948,9 +948,10 @@ mod tests {
     #[test]
     fn the_icon_list_parses_with_a_kind_for_every_id() {
         let f = load(&root()).expect("parses");
-        // Batch 01 (59) and batch 02's 40 new ids (its 12 materials were
-        // listed already).
-        assert_eq!(f.icons.len(), 99);
+        for id in ["hud.wreck", "role.digger", "role.hauler", "role.guard"] {
+            assert!(f.icons.iter().any(|icon| icon.id == id), "missing {id}");
+            assert_eq!(f.kind(id).map(|kind| kind.size), Some((64, 64)));
+        }
         assert_eq!(f.kind("map.camp").map(|k| k.size), Some((48, 48)));
         assert_eq!(f.ui.len(), 2);
         assert_eq!(

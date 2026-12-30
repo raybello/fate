@@ -71,6 +71,9 @@ struct Cli {
     #[arg(long, value_name = "FILE")]
     tick_log: Option<PathBuf>,
     /// Write the match as a replay, with its hashes next to it as `.hashes`.
+    /// An activity (not a bare scenario) writes a match replay, which also
+    /// holds its joins, leaves and checkpoints (FATE-64): check it with
+    /// `fate-tools replay verify`.
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
     /// This server's `server_key` id, which signs the match report.
@@ -119,6 +122,24 @@ struct Report {
     /// What happened to the match report: delivered, spooled, refused or
     /// none (FATE-61).
     match_report: String,
+    /// The replay's size, bytes, with --record.
+    replay_bytes: usize,
+    /// The match log's checkpoints, µs per tick on average (FATE-64).
+    checkpoint_us_per_tick: f64,
+    /// Quarry Rush's ledger, in a Quarry Rush scene.
+    quarry: Option<QuarryReport>,
+}
+
+/// Quarry Rush's ledger at the end of the run.
+#[derive(Serialize)]
+struct QuarryReport {
+    quota: f32,
+    delivered: f32,
+    dug_m3: f32,
+    mined: f32,
+    kills: u32,
+    waves: u32,
+    respawns: u32,
 }
 
 fn parse_key(hex: &str) -> Result<[u8; 32], String> {
@@ -173,6 +194,10 @@ fn run(cli: &Cli) -> Result<()> {
         Door::new(id, key, def.teams > 0).context("--orchestrator-key")?;
         tracing::info!(match_id = id, "waiting for players with join tokens");
     }
+    if cli.record.is_some() && def.min_players > 0 {
+        let config = fate_core::hash::state_hash(format!("{def:?}").as_bytes());
+        server.record_match(cli.match_id.unwrap_or(0), &def.id, config);
+    }
     if let Some(addr) = cli.metrics {
         let shared = metrics::Shared::default();
         let at = metrics::serve(addr, shared.clone())
@@ -189,8 +214,19 @@ fn run(cli: &Cli) -> Result<()> {
         (None, Some(_)) => 0,
         (None, None) => players,
     };
-    let mut link = BotLink::new(&def.scenario, bots, cli.loss_pct / 100.0, cli.seed)
-        .context("no such activity")?;
+    // A scene whose bots read the world lends them to the link.
+    let live = server
+        .host()
+        .app
+        .world
+        .get_resource::<activity::BotInputs>()
+        .cloned();
+    let loss = cli.loss_pct / 100.0;
+    let mut link = match live {
+        Some(live) => BotLink::live(&def.scenario, live, bots, loss, cli.seed),
+        None => BotLink::new(&def.scenario, bots, loss, cli.seed),
+    }
+    .context("no such activity")?;
     let ticks_dropped = if cli.unpaced {
         for _ in 0..ticks {
             if server.closed() {
@@ -241,10 +277,30 @@ fn run(cli: &Cli) -> Result<()> {
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
         standings: summary::players(&server),
         match_report: String::new(),
+        replay_bytes: 0,
+        checkpoint_us_per_tick: round(
+            server.checkpoint_time.as_secs_f64() * 1e6 / t.count().max(1) as f64,
+        ),
+        quarry: server
+            .host()
+            .app
+            .world
+            .get_resource::<fate_game::quarry::QuarryRun>()
+            .map(|r| {
+                let m = r.metrics.values();
+                QuarryReport {
+                    quota: r.quota,
+                    delivered: r.delivered,
+                    dug_m3: m.clone().map(|m| m.dug_m3).sum(),
+                    mined: m.clone().map(|m| m.mined).sum(),
+                    kills: m.map(|m| m.kills).sum(),
+                    waves: r.waves,
+                    respawns: r.respawns,
+                }
+            }),
     };
     let mut report = report;
     report.match_report = send_report(cli, &server);
-    println!("{}", serde_json::to_string_pretty(&report)?);
     if let Some(path) = &cli.tick_log {
         let lines: String = server
             .times
@@ -257,10 +313,18 @@ fn run(cli: &Cli) -> Result<()> {
             .collect();
         std::fs::write(path, lines).with_context(|| format!("writing {}", path.display()))?;
     }
-    if let Some(path) = &cli.record {
-        let (replay, hashes) = server.finish();
-        std::fs::write(path, replay.to_bytes()?)
-            .with_context(|| format!("writing {}", path.display()))?;
+    let recorded = match &cli.record {
+        Some(_) => {
+            let (replay, hashes) = server.finish();
+            let bytes = replay.to_bytes()?;
+            report.replay_bytes = bytes.len();
+            Some((bytes, hashes))
+        }
+        None => None,
+    };
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    if let (Some(path), Some((bytes, hashes))) = (&cli.record, recorded) {
+        std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
         let to = path.with_extension("hashes");
         std::fs::write(&to, fate_replay::format_hashes(&hashes))
             .with_context(|| format!("writing {}", to.display()))?;

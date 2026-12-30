@@ -7,6 +7,7 @@ Enemy swarms walk on a **navmesh**: convex polygons laid over the ground, built 
 | Tiled build from the terrain | `fate_world::nav` | [Below](#the-build) |
 | Path queries | `nav::NavMesh`, `nav::NavQuery` | [Below](#path-queries) |
 | Dynamic tiles | `nav::NavTiles` | [Below](#dynamic-tiles) |
+| Structures and doors | `nav::Obstacle`, `fate_game::structure` | [Below](#structures-and-doors) |
 | Crowd | `nav::Crowd` | [Below](#crowd) |
 | The Hollow on the navmesh | `fate_game::ai::swarm` | [Below](#the-hollow-on-the-navmesh), on since 2026-12-29. A flag puts them back on the [flow-field grid](ai.md#nav-grid-and-flow-fields) |
 
@@ -88,7 +89,7 @@ flowchart LR
 - **Search.** A* enters each polygon at the middle of the first portal that reaches it. The estimate is the straight distance × 0.999. If the goal is out of reach, or the node limit runs out, the path leads to the reached polygon nearest the goal and `complete` is false. Equal costs are settled by node number, so the answer is the same on every machine.
 - **String pulling.** The funnel algorithm: walk the corridor's portals, narrowing a left and a right side from the last corner, and turn where one crosses the other. The result is the shortest line *inside the corridor*, which can bend at a tile side when a slightly different corridor would be straighter. The [crowd](#crowd) smooths those out.
 - **Ray.** Follows a straight line from polygon to polygon and stops at the first wall. It is how an agent asks "can I go straight there?".
-- **No off-mesh links.** Ramps up to 40° are ordinary polygons, so nothing needs one yet.
+- **No off-mesh links.** Ramps up to 40° are ordinary polygons, and doors are [areas](#structures-and-doors), so nothing needs one yet.
 
 !!! example "Worked example"
     An agent 10 m from each side of a 2 m thick wall whose end is 10 m along it (`tests/nav_query.rs`). Brushing the wall's corners would take \(2\sqrt{9^2 + 10^2} + 2 = 28.9\) m; turning square 1 m clear of them takes \(2\sqrt{8^2 + 11^2} + 4 = 31.2\) m. The path is 30.5 m.
@@ -124,6 +125,32 @@ sequenceDiagram
 - **Threads.** In the single-threaded web build the job pool runs a build inside the tick that starts it. The result still joins on the same tick as everywhere else.
 
 `prime` builds everything at once, for scene starts.
+
+## Structures and doors
+
+Walls, ramps, fences and garages are not voxels. The navmesh reads their convex hulls: `NavTiles::place` puts a structure in, `lift` takes it out, and both queue the tiles it touches, as a dig does. From there everything is the same: the hash check, one build a tick, four ticks until it counts.
+
+![Open ground, a yard with its door shut, and with it open](../assets/img/world/fate-126-structures.svg)
+
+*`cargo run --release -p fate-world --example nav_structures_svg`. Grey: structures. Blue: level ground. Green: polygons that rise off it, here onto the ramp and its platform. Red area: a shut door. Red line: the way from west to east.*
+
+```mermaid
+flowchart LR
+  P["structure::spawn,<br/>spawn_shapes, remove"] --> E["Structure entity<br/>and its hulls"]
+  E -->|"new or gone"| N["NavTiles::place, lift"]
+  N -->|"queue the tiles it touches"| B["tile build"]
+  D["Door.open"] -->|"every tick"| S["NavMesh::set_door"]
+  S -->|"no rebuild"| M["NavMesh"]
+  B -->|"4 ticks later"| M
+```
+
+- **Into the floors, not the SDF.** A fence 5 cm thick would fall between samples 0.5 m apart. Instead, every cell a hull reaches into gets the hull's own height range in that cell, cut out of the air above the terrain's floors, as Recast does with triangles. Anything thinner than a cell therefore still blocks it.
+- **Tops are floors.** The hull's top becomes a floor with the same rules as ground: at most 40°, with headroom, and 1 m from its edges. That is all a ramp needs. Under a roof the ground stays walkable if there is headroom.
+- **Doors are areas.** The floor under a shut door, and 0.6 m around it, gets polygons of its own that carry the door's id. `set_door` flips them: while it is shut no path, ray or step leads in, and its edge counts as a wall. Nothing is rebuilt, so a door costs nothing to move. One standing in it can still walk out.
+- **In the game**, `ai::swarm` follows every `Structure` entity. A door is a way through only while it is fully open, because a swinging one still hits what is under it.
+
+!!! example "Worked example"
+    A wall 0.2 m thick at x = 8.0 to 8.2 lies in the cells from 8.0 to 8.5. The mesh stops 1.0 m from those cells, so at x = 7.0 and 9.5: 2.5 m for a 0.2 m wall. A doorway needs to be 2 m wide plus up to a cell on each side to keep a strip of mesh in it. The garage bay's does.
 
 ## Crowd
 
@@ -192,7 +219,10 @@ Turning it on moved 3 of the 22 replays, re-recorded with it. Hashes are taken e
 
 ### Known limits
 
-- Buildings and other colliders that are not voxels are not in the mesh on voxel terrain. The grid reads them, because it casts rays.
+- Only `Structure`s are in the mesh on voxel terrain. Other colliders that are not voxels (prefabs, cargo, parked vehicles) are not. The grid reads them, because it casts rays.
+- On the flat test tracks, whose tiles come from rays, a structure is only in the tiles built after it went up, and its doors do not count.
+- A path does not get shorter when a door opens or a wall goes: a walker with a complete path keeps it until its goal moves 2 m. One without a way in looks again every 15 ticks.
+- There is no building mode yet. `structure::spawn_shapes` and `remove` are what it will call.
 - A route may not leave the streamed tiles, so a wall that can only be passed more than 80 m from the player stops the pack.
 
 ## Settings
@@ -271,15 +301,18 @@ A crowd chasing one target that runs at 12 m/s around a 60 m square costs this m
 | 24 agents | 0.07 / 0.11 ms | 0.12 / 0.16 ms | 0.3 / 0.5 ms |
 | 200 agents, before the savings listed below | 1.12 / 1.22 ms | 1.53 / 1.68 ms | 4.0 / 5.0 ms |
 
-200 Skitters on the Mission 2 map, starting 50 to 78 m around the pickup, add this much to a tick (`cargo run --release -p fate-game --example swarm_bench`; each tick's fastest of three runs):
+A yard like the one [above](#structures-and-doors), five hulls and a door over four tiles, takes a tile's build from 0.33 to 0.47 ms (median, native).
 
-| 200 Skitters, whole AI | Navmesh | Flow-field grid | CI budget |
-| --- | --- | --- | --- |
-| Pickup parked | 0.96 ms | 0.45 ms | |
-| Pickup driving in a circle | 1.00 ms | 0.51 ms | 3.0 ms |
-| Within 12 m of the parked pickup at the end | 200 of 200 | 175 of 200 | |
+The acceptance test runs on the **activity server** (`ActivityServer`, so `SimHost::headless`), with one player connected, inputs coming in and snapshots going out. 200 Skitters on the Mission 2 map, starting 50 to 78 m around the pickup, add this much to a server tick (`cargo run --release -p fate-server-activity --example swarm_bench`; each tick's fastest of three runs). It counts the snapshots with 200 drones in them too:
 
-The navmesh column was 1.74 and 1.69 ms before these changes, which alter no result (all golden replays and the crowd's hash stayed the same):
+| 200 Skitters, whole AI | Mean | p99 | CI budget, mean | Whole server tick, mean |
+| --- | --- | --- | --- | --- |
+| Pickup parked | 1.06 ms | 2.58 ms | | 1.31 ms |
+| Pickup driving in a circle | 1.11 ms | 1.75 ms | **3.0 ms** | 1.40 ms |
+
+All 200 walk the navmesh to the end, and all reach the parked pickup (within 12 m of it). Offline, before the benchmark moved to the server, the navmesh took 0.96 and 1.00 ms and the flow-field grid 0.45 and 0.51 ms, but on the grid only 175 reached it.
+
+Offline, the navmesh took 1.74 and 1.69 ms before these changes, which alter no result (all golden replays and the crowd's hash stayed the same):
 
 - **Reach rays.** A Skitter asks whether the vehicle is in reach every tick. It now casts the ray only if the ray's box touches the box around one of the vehicle's parts.
 - **Avoidance.** A candidate velocity is dropped as soon as it costs more than the best so far. Neighbours are looked for within 3.3 m first, and farther out only if that finds fewer than `neighbours`. Agents on the same polygon share its walls.
@@ -287,14 +320,6 @@ The navmesh column was 1.74 and 1.69 ms before these changes, which alter no res
 - **Tile copies.** The generated layers of a chunk column are kept. Asking the generator again for nine columns took about 1.4 ms, on the ticks that copied a tile.
 
 Path searches are about 3% of the time, so spreading them over ticks or sharing them would save little.
-
-200 Skitters on the Mission 2 map, starting 50 to 78 m around the pickup, add this much to a tick (`cargo run --release -p fate-game --example swarm_bench`; each tick's fastest of three runs):
-
-| 200 Skitters, whole AI | Navmesh | Flow-field grid | CI budget |
-| --- | --- | --- | --- |
-| Pickup parked | 1.74 ms | 0.47 ms | |
-| Pickup driving in a circle | 1.69 ms | 0.51 ms | 6.0 ms |
-| Within 12 m of the parked pickup at the end | 200 of 200 | 175 of 200 | |
 
 CI's `perf` step runs the bench natively and as wasm32-wasip1 under Node, and checks both against `[world] nav_*` in `perf-budgets.toml`.
 

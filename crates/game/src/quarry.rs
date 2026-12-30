@@ -194,6 +194,8 @@ pub struct QuarryDef {
     /// A wrecked player's next pickup comes at their spawn point this long
     /// after the wreck, s.
     pub respawn_s: f32,
+    /// A replaced wreck's husk is cleared this long after the wreck, s.
+    pub wreck_clear_s: f32,
     /// Scoring.
     pub contribution: ContributionDef,
     /// The map.
@@ -1024,6 +1026,8 @@ pub fn quarry_respawn(world: &mut World) {
         let r = world.resource::<QuarryRun>();
         (crate::ai::ticks(r.def.respawn_s), r.def.pile_merge_m)
     };
+    let clear = crate::ai::ticks(world.resource::<QuarryRun>().def.wreck_clear_s);
+    crate::activity::clear_wrecks(world, clear);
     for (wreck, driver) in crate::activity::respawn_due(world, after) {
         let at = {
             let run = world.resource::<QuarryRun>();
@@ -1058,6 +1062,80 @@ pub fn quarry_respawn(world: &mut World) {
             drop_pile(&mut run.piles, pos, load, merge);
         }
     }
+}
+
+/// The objective cues for the local player ([`crate::activity::LocalSlot`])
+/// in a Quarry Rush scene, `None` outside one: the refinery while their bed
+/// holds ore and is full or no pile is waiting, else the nearest pile while
+/// their bed has room, and the nearest vein while it is not full. Read-only,
+/// like every cue.
+pub fn cue_targets(world: &World) -> Option<Vec<crate::objective_cues::CueTarget>> {
+    use crate::objective_cues::{CueTarget, CueTargetKind};
+    let run = world.get_resource::<QuarryRun>()?;
+    let slot = world
+        .get_resource::<crate::activity::LocalSlot>()
+        .map_or(0, |s| s.0);
+    let clock = world.get_resource::<MatchClock>()?;
+    if clock.running_from.is_none() || clock.over {
+        return Some(Vec::new());
+    }
+    let p = world.get_resource::<Physics>()?;
+    let v = world.get_resource::<Vehicles>()?;
+    let me = v.0.iter().find(|e| {
+        world
+            .get::<DriverInput>(e.entity)
+            .is_some_and(|d| d.0 == slot)
+            && p.world.body_exists(e.assembly.root)
+    })?;
+    let pos = p.world.body_state(me.assembly.root).pos;
+    let load = world.get::<OreLoad>(me.entity).map_or(0.0, |l| l.0);
+    let def = &run.def;
+    let flat = |a: Vec3, b: Vec3| Vec3::new(a.x - b.x, 0.0, a.z - b.z).length();
+    let target = |kind, at: Vec3, radius: f32, label: String| CueTarget {
+        kind,
+        pos: at,
+        radius,
+        inside: flat(at, pos) <= radius,
+        label,
+        path: None,
+    };
+    let pile = run
+        .piles
+        .iter()
+        .min_by(|a, b| flat(a.pos, pos).total_cmp(&flat(b.pos, pos)));
+    let mut out = Vec::new();
+    if load > 0.0 && (load >= def.bed_units * 0.95 || pile.is_none()) {
+        out.push(target(
+            CueTargetKind::Park,
+            run.layout.refinery,
+            def.map.refinery_r,
+            format!("Refinery: deliver {load:.0} ore"),
+        ));
+        return Some(out);
+    }
+    if let Some(pl) = pile {
+        out.push(target(
+            CueTargetKind::Park,
+            pl.pos,
+            def.load_m,
+            format!("Ore pile ({:.0})", pl.units),
+        ));
+    }
+    if let Some(vein) = run
+        .layout
+        .veins
+        .iter()
+        .min_by(|a, b| flat(a.centre, pos).total_cmp(&flat(b.centre, pos)))
+    {
+        let at = Vec3::new(vein.centre.x, def.map.floor_y, vein.centre.z);
+        out.push(target(
+            CueTargetKind::Collect,
+            at,
+            vein.r,
+            "Ore vein".into(),
+        ));
+    }
+    Some(out)
 }
 
 /// Adds `units` to the pile within `merge_m` of `pos`, or a new pile.
