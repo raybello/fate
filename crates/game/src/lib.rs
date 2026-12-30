@@ -42,6 +42,7 @@ pub mod rewind;
 pub mod save;
 pub mod scavenge;
 pub mod scenarios;
+pub mod self_right;
 pub mod settlement;
 pub mod sim_host;
 pub mod sound;
