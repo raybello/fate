@@ -183,6 +183,11 @@ already have on the network: `CallLobby` is the client's end (the TCP dev lobby 
 `fate_meta::lobby::answer` the module's. In a frame with no news `update` returns nothing and nothing is
 encoded. A trap in the lobby module ends online play with a message, and the game goes on.
 
+![Online play in the browser: the garage, the queue, the match and its results](../assets/img/fate-60/lobby-module.jpg)
+
+*Net duel in headless Chrome on a local store: the vehicle picker, the queue, the match and the results
+with its drop, every row of them read through the lobby module.*
+
 ```mermaid
 stateDiagram-v2
   [*] --> Idle
@@ -304,7 +309,7 @@ free, so a machine with 8 cores runs up to 7 servers. Never commit a key.
     - **`match_result` is a call, not a subscription**: the module has no view of a player's results.
       The results screen asks every 500 ms until the report is in.
     - **The web client's wasm budget is 7.2 MB gzip**, up from Phase 0's 6.8 MB, for the SpacetimeDB
-      SDK the browser lobby needs. The SDK has since moved to the lobby module, which leaves @HEAD@ MB of
+      SDK the browser lobby needs. The SDK has since moved to the lobby module, which leaves 0.42 MB of
       it free ([the wasm diet](clients.md#fate-60-the-lobby-module)). 07b's ceiling is 8 MB brotli for
       the core wasm, and the deployed brotli size stays well under it.
     - **On the web a match is a page reload** with the join token in the URL (it is single-use and

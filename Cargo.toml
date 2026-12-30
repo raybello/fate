@@ -213,8 +213,11 @@ opt-level = "z"
 opt-level = "z"
 
 # The browser lobby (FATE-60): the SpacetimeDB SDK and what only it brings in.
-# It runs on a push from the store, not per frame: size over speed. It saves
-# 0.09 MB gzip.
+# It runs on a push from the store, not per frame: size over speed. All of it
+# is in the lobby's own module (fate-lobby-web), which online players fetch.
+[profile.wasm-release.package.fate-lobby-web]
+opt-level = "z"
+
 [profile.wasm-release.package.fate-meta-spacetime]
 opt-level = "z"
 
@@ -294,6 +297,26 @@ opt-level = "z"
 opt-level = "z"
 
 [profile.wasm-release.package.anymap3]
+opt-level = "z"
+
+# Text shaping and glyph outlines (FATE-60 wasm diet): egui lays a string out
+# and rasterises its glyphs once, then keeps both. Size over speed.
+[profile.wasm-release.package.read-fonts]
+opt-level = "z"
+
+[profile.wasm-release.package.harfrust]
+opt-level = "z"
+
+[profile.wasm-release.package.skrifa]
+opt-level = "z"
+
+[profile.wasm-release.package.vello_cpu]
+opt-level = "z"
+
+[profile.wasm-release.package.vello_common]
+opt-level = "z"
+
+[profile.wasm-release.package.kurbo]
 opt-level = "z"
 
 # rapier3d 0.36.1, vendored with one patch (FATE-131 round 2b, ADR 0005

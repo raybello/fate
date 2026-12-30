@@ -711,6 +711,45 @@ caret was U+258F, which Inter never had, so no caret showed. Both are now a thin
     - **The ported WGSL keeps its comments**: they carry the effects' MIT notices, and
       stripping them would save about 21 KB gzip.
 
+#### FATE-60: the lobby module
+
+Online play put the SpacetimeDB SDK into the client, and with Scrapyard Brawl on top the wasm was
+7.229 MB gzip, over the 7.2 MB budget. The budget stays; two cuts bring it to 6.783 MB:
+
+1. **The lobby is a wasm module of its own** (`crates/lobby-web`,
+   [how it works](matchmaking.md#the-browsers-lobby-module)). The page fetches it only for online
+   play: −0.320 MB.
+2. **Text shaping and glyph outlines at `opt-level = "z"`** (read-fonts, harfrust, skrifa, vello_cpu,
+   vello_common, kurbo): −0.126 MB. egui lays a string out and rasterises its glyphs once, then keeps
+   both.
+
+```mermaid
+xychart-beta
+    title "First download: client wasm, MB gzip -9"
+    x-axis ["SDK linked in", "lobby module", "and text at z"]
+    y-axis "MB" 6.4 --> 7.4
+    bar [7.229, 6.909, 6.783]
+    line [7.2, 7.2, 7.2]
+```
+
+*The line is the unchanged budget, `[web] wasm_gz_mb` = 7.2.*
+
+| MB = 2²⁰ bytes, `scripts/ci/wasm-size.sh` | Raw | gzip -9 | brotli -q 11 |
+| --- | --- | --- | --- |
+| Client, SDK linked in | 21.063 | 7.229 | 4.978 |
+| Client, after both cuts | 19.784 | **6.783** | 4.687 |
+| Lobby module, online play only | 1.358 | 0.468 | 0.353 |
+
+$$
+\text{headroom} = 7.2 - 6.783 = 0.417\ \text{MB}
+\qquad
+\text{an online player's total} = 6.783 + 0.468 = 7.251\ \text{MB}
+$$
+
+An online player downloads 0.022 MB more than with the SDK linked in, because the two modules each
+carry their own allocator, formatting and collections. Everyone else downloads 0.446 MB less.
+
+@PERF@
 
 ## client-native
 
