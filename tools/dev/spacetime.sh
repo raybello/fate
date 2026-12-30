@@ -5,6 +5,9 @@
 #   tools/dev/spacetime.sh up       start a local server; publish the dev build and the production build
 #   tools/dev/spacetime.sh test     run the fate-meta-spacetime tests against it
 #   tools/dev/spacetime.sh bindings regenerate crates/meta-spacetime/src/module_bindings
+#   tools/dev/spacetime.sh match-loop
+#                                   the match loop (FATE-60) on the production build:
+#                                   orchestrator, activity server and two clients
 #   tools/dev/spacetime.sh down     stop the server
 #   tools/dev/spacetime.sh restart-test
 #                                   the backend restart test (FATE-53): a second,
@@ -153,6 +156,12 @@ case "${1:-}" in
     FATE_SPACETIME_URL=$URL FATE_SPACETIME_DB=$DB FATE_SPACETIME_PROD_DB=$PROD_DB FATE_SPACETIME_DUPE_DB=$DUPE_DB \
       FATE_SPACETIME_OWNER_TOKEN=$(owner_token) \
       cargo test -p fate-meta-spacetime -- --nocapture --test-threads 1 ;;
+  match-loop)
+    # FATE-60: the match loop end to end on the production build, the
+    # orchestrator, a real fate-server-activity and two SpacetimeDB clients.
+    FATE_SPACETIME_URL=$URL FATE_SPACETIME_PROD_DB=$PROD_DB FATE_SPACETIME_OWNER_TOKEN=$(owner_token) \
+      cargo --config 'profile.dev.package."*".opt-level=2' test -p fate-server-activity \
+        --test match_loop the_loop_on_spacetimedb -- --nocapture ;;
   publish)
     server=${2:?usage: publish <server> <database>}; db=${3:?usage: publish <server> <database>}
     fetch
@@ -170,5 +179,5 @@ case "${1:-}" in
     (cd "$ROOT" && cargo fmt -p fate-meta-spacetime) ;;
   down)
     if [ -f "$STATE/server.pid" ]; then kill "$(cat "$STATE/server.pid")" 2>/dev/null || true; rm -f "$STATE/server.pid"; fi ;;
-  *) sed -n 2,19p "$0"; exit 1 ;;
+  *) sed -n 2,22p "$0"; exit 1 ;;
 esac

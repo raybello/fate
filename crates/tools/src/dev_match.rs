@@ -74,6 +74,54 @@ pub fn now_ms() -> u64 {
         .map_or(0, |d| d.as_millis() as u64)
 }
 
+/// A dev certificate, an activity server's report key file and a spool,
+/// under one folder: what a machine's servers need.
+pub struct DevFiles {
+    /// The folder.
+    pub dir: PathBuf,
+    /// The certificate's SHA-256, which clients pin.
+    pub cert_hash: [u8; 32],
+}
+
+impl DevFiles {
+    /// Writes them under `dir`, with the report key's `secret`.
+    pub fn new(dir: &Path, secret: [u8; 32]) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir.join("spool"))?;
+        let identity = fate_transport::native::dev_identity();
+        let leaf = &identity.certificate_chain().as_slice()[0];
+        std::fs::write(dir.join("cert.pem"), leaf.to_pem())?;
+        std::fs::write(
+            dir.join("cert-key.pem"),
+            identity.private_key().to_secret_pem(),
+        )?;
+        let hex: String = secret.iter().map(|b| format!("{b:02x}")).collect();
+        std::fs::write(dir.join("activity.key"), hex)?;
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            cert_hash: *leaf.hash().as_ref(),
+        })
+    }
+
+    /// This machine, starting `binary` as activity server `server_id`, its
+    /// reports spooled and, with `meta`, delivered there.
+    pub fn machine(
+        &self,
+        binary: PathBuf,
+        host: &str,
+        server_id: u32,
+        meta: Option<(String, String)>,
+    ) -> ThisMachine {
+        ThisMachine {
+            binary,
+            host: host.into(),
+            tls: Some((self.dir.join("cert.pem"), self.dir.join("cert-key.pem"))),
+            server_id,
+            report: Some((self.dir.join("activity.key"), self.dir.join("spool"))),
+            store: meta,
+        }
+    }
+}
+
 /// The dev store, keys, certificate and spool. See the module docs.
 pub struct DevMatch {
     /// The store: the game's rules, catalog and loot.
@@ -84,6 +132,7 @@ pub struct DevMatch {
     pub cert_hash: [u8; 32],
     /// Reports delivered so far, by match.
     pub delivered: Vec<u64>,
+    files: DevFiles,
 }
 
 impl DevMatch {
@@ -99,36 +148,20 @@ impl DevMatch {
             seed: now_ms(),
             allow_sandbox: false,
         });
-        std::fs::create_dir_all(dir.join("spool"))?;
-        let identity = fate_transport::native::dev_identity();
-        let leaf = &identity.certificate_chain().as_slice()[0];
-        std::fs::write(dir.join("cert.pem"), leaf.to_pem())?;
-        std::fs::write(
-            dir.join("cert-key.pem"),
-            identity.private_key().to_secret_pem(),
-        )?;
-        let secret: String = [0x0au8; 32].iter().map(|b| format!("{b:02x}")).collect();
-        std::fs::write(dir.join("activity.key"), secret)?;
+        let files = DevFiles::new(dir, [0x0a; 32])?;
         Ok(Self {
             store: Arc::new(store),
             dir: dir.to_path_buf(),
-            cert_hash: *leaf.hash().as_ref(),
+            cert_hash: files.cert_hash,
             delivered: Vec::new(),
+            files,
         })
     }
 
     /// This machine, starting `binary` with the dev certificate and the
-    /// report key.
+    /// report key; the reports are spooled for [`Self::deliver`].
     pub fn machine(&self, binary: PathBuf, host: &str) -> DevMachine {
-        DevMachine(ThisMachine {
-            binary,
-            host: host.into(),
-            tls: Some((self.dir.join("cert.pem"), self.dir.join("cert-key.pem"))),
-            server_id: ACTIVITY_ID,
-            report: Some((self.dir.join("activity.key"), self.dir.join("spool"))),
-            // No store for the servers: the dev host delivers their spool.
-            store: None,
-        })
+        DevMachine(self.files.machine(binary, host, ACTIVITY_ID, None))
     }
 
     /// Hands every spooled report to the store and removes it once the store

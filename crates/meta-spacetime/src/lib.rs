@@ -22,6 +22,7 @@ use futures_channel::{mpsc, oneshot};
 use spacetimedb_sdk::{DbContext, Table};
 use xxhash_rust::xxh3::xxh3_128;
 
+pub mod lobby;
 #[allow(missing_docs, clippy::all, unused)]
 mod module_bindings;
 

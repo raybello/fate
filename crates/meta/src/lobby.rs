@@ -1,0 +1,56 @@
+//! The calls a client's lobby makes for one signed-in player (FATE-60):
+//! the garage, the queue, the ticket, the match result and `my_items`.
+//!
+//! `fate_net::lobby::MatchFlow` runs on any [`LobbyBackend`]. A backend
+//! that answers at once (a store in the same process, the dev lobby over
+//! TCP) leaves [`LobbyBackend::update`] at its default, and the flow asks
+//! for the ticket every half second. A backend with subscriptions
+//! (`fate_meta_spacetime::lobby::SpacetimeLobby`) answers reads from what
+//! the server pushed, sends calls without waiting for them, and says in
+//! [`LobbyBackend::update`] what changed.
+
+use crate::{
+    ActivityId, Inventory, MatchResultRow, MetaError, RequestId, TicketStatus, VehicleId,
+    VehicleView,
+};
+
+/// What changed since the last [`LobbyBackend::update`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Changes {
+    /// The ticket (`my_ticket`).
+    pub ticket: bool,
+    /// The items (`my_items`).
+    pub items: bool,
+    /// The garage (`my_garage`).
+    pub garage: bool,
+    /// A call that was sent without waiting came back refused.
+    pub refused: Option<MetaError>,
+}
+
+/// The lobby's calls, for one signed-in player.
+pub trait LobbyBackend {
+    /// The player's vehicles.
+    fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError>;
+    /// Joins `activity`'s queue with `vehicle`. A pushing backend returns
+    /// once the call is sent; a refusal comes in [`Changes::refused`].
+    fn enqueue(
+        &mut self,
+        req: RequestId,
+        activity: ActivityId,
+        vehicle: VehicleId,
+    ) -> Result<(), MetaError>;
+    /// Leaves the queue (sent the same way).
+    fn dequeue(&mut self, req: RequestId) -> Result<(), MetaError>;
+    /// Where the player is between queueing and playing.
+    fn ticket(&mut self) -> Result<TicketStatus, MetaError>;
+    /// The player's line in a reported match. A pushing backend asks and
+    /// answers `NotFound` until the answer is in.
+    fn match_result(&mut self, match_id: u64) -> Result<MatchResultRow, MetaError>;
+    /// The player's items (`my_items`).
+    fn inventory(&mut self) -> Result<Inventory, MetaError>;
+    /// Handles what arrived (a connection's messages) and says what
+    /// changed. `None` for a backend without subscriptions: poll it.
+    fn update(&mut self) -> Option<Changes> {
+        None
+    }
+}
