@@ -228,6 +228,8 @@ impl UrlOptions {
     }
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "render"))]
+mod rehearse;
 /// Browser entry points.
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
 mod web;

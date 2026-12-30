@@ -52,10 +52,16 @@ pub struct MeshQueue {
 }
 
 impl MeshQueue {
-    /// A queue on `pool` with two jobs per pool thread.
+    /// A queue on `pool` with two jobs per pool thread. Where jobs run inline
+    /// (the single-threaded web build) it is one at a time, so the caller can
+    /// look at its clock after each (FATE-65).
     pub fn new(pool: JobPool) -> Self {
         Self {
-            max_in_flight: 2 * pool.threads().max(1),
+            max_in_flight: if fate_core::jobs::THREADED {
+                2 * pool.threads().max(1)
+            } else {
+                1
+            },
             pool,
             options: MeshOptions::default(),
             pending: BTreeMap::new(),

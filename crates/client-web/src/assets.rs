@@ -137,6 +137,24 @@ fn start(path: &str) -> Fetch {
     Fetch::Pending
 }
 
+/// Waits until this frame has time for a piece of unpacking. A frame with
+/// none left still does one, so that unpacking never stops.
+#[cfg(target_arch = "wasm32")]
+async fn unpack_turn() {
+    thread_local! {
+        /// The frame (its start) that last unpacked something.
+        static LAST: std::cell::Cell<f64> = const { std::cell::Cell::new(-1.0) };
+    }
+    loop {
+        let frame = super::frame_start();
+        if !super::task_slice().over() || LAST.with(|l| l.get()) < frame {
+            LAST.with(|l| l.set(frame));
+            return;
+        }
+        super::next_frame().await;
+    }
+}
+
 /// `fate.pak` over HTTP (FATE-65): the index once, then each entry from its
 /// volume.
 ///
@@ -165,6 +183,9 @@ mod web_pak {
             .and_then(|w| w.document()?.document_element()?.get_attribute("data-pak"))
             .unwrap_or_else(|| PAK.to_owned())
     }
+
+    /// Bytes unpacked between looks at the clock: well under a millisecond.
+    const UNPACK_STEP: usize = 64 << 10;
 
     #[derive(Default)]
     struct State {
@@ -258,7 +279,15 @@ mod web_pak {
         } else {
             whole(&file, again).await?.subarray(start, end).to_vec()
         };
-        e.unpack(&stored).map_err(|e| e.to_string())
+        // A piece at a time in what the frames leave (FATE-65): a scene asks
+        // for dozens of entries at once, and they arrive together.
+        let mut u = e.unpacker(&stored).map_err(|e| e.to_string())?;
+        loop {
+            super::unpack_turn().await;
+            if u.step(UNPACK_STEP).map_err(|e| e.to_string())? {
+                return Ok(u.out);
+            }
+        }
     }
 
     /// All of `file`; requests made while it loads share it.

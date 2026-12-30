@@ -113,4 +113,5 @@ web-sys = { workspace = true, optional = true, features = [
     "UrlSearchParams",
     "WheelEvent",
     "Window",
+    "Worker",
 ] }

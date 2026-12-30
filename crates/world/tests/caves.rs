@@ -295,7 +295,9 @@ fn attaching_a_version_1_save_rebuilds_the_loaded_chunks_without_caves() {
     let id = store
         .create_world(SEED, 1, WorldKind::PlayerWorld)
         .expect("create");
-    let rebuilt = w.attach_save(SavedWorld::open(&mut store, &id).expect("open"));
+    let rebuilt = w
+        .attach_save(SavedWorld::open(&mut store, &id).expect("open"))
+        .chunks;
     assert_eq!(rebuilt.len(), cs.len());
     let v1 = g.with_gen_version(1);
     for c in &cs {
