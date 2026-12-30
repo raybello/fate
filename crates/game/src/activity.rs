@@ -27,6 +27,10 @@ pub const ACTIVITIES: &[(&str, &str)] = &[
         include_str!("../../../data/activities/quarry_rush.ron"),
     ),
     (
+        "data/activities/scrapyard_brawl.ron",
+        include_str!("../../../data/activities/scrapyard_brawl.ron"),
+    ),
+    (
         "data/activities/yard_skirmish.ron",
         include_str!("../../../data/activities/yard_skirmish.ron"),
     ),
@@ -103,6 +107,9 @@ pub struct ActivityDef {
     /// Quarry Rush's rules (FATE-63), for an activity that plays them.
     #[serde(default)]
     pub quarry: Option<crate::quarry::QuarryDef>,
+    /// Scrapyard Brawl's rules (FATE-62), for an activity that plays them.
+    #[serde(default)]
+    pub brawl: Option<crate::brawl::BrawlDef>,
     /// New players may join after the match has started (FATE-57): they get
     /// the world as it is and play from there. Off, only reconnects come in
     /// once it runs.
@@ -143,6 +150,19 @@ impl ActivityDef {
         if let Some(q) = &d.quarry {
             q.check()?;
         }
+        if let Some(b) = &d.brawl {
+            b.check()?;
+            if d.quarry.is_some() {
+                return Err("an activity plays one set of rules".into());
+            }
+        }
+        if d.results.as_ref().is_some_and(|r| {
+            r.loot.is_empty()
+                || !r.contribution_per_point.is_finite()
+                || r.contribution_per_point < 0.0
+        }) {
+            return Err("results needs a loot table and a contribution of 0 or more".into());
+        }
         Ok(d)
     }
 
@@ -171,6 +191,7 @@ impl ActivityDef {
             },
             results: None,
             quarry: None,
+            brawl: None,
             late_join: false,
         }
     }
@@ -191,6 +212,13 @@ pub struct MatchClock {
     pub server: bool,
 }
 
+impl MatchClock {
+    /// Whether the match is being played at `tick`.
+    pub fn live(&self, tick: u32) -> bool {
+        self.running_from.is_some_and(|f| tick >= f) && !self.over
+    }
+}
+
 /// Wrecked vehicles whose player is due a fresh one: wrecked at least
 /// `after` ticks ago and not yet replaced, by slot.
 pub fn respawn_due(world: &mut World, after: u32) -> Vec<(Entity, DriverInput)> {
@@ -205,7 +233,7 @@ pub fn respawn_due(world: &mut World, after: u32) -> Vec<(Entity, DriverInput)> 
     due
 }
 
-/// Gives the player of `wreck` a fresh `def` at `at`: their input slot,
+/// Gives the player of `wreck` a fresh `def` at `at`: their spark ends, their input slot,
 /// team and weapon controls move over, the wreck is marked replaced, and the
 /// terrain's colliders follow the new bodies. `None` if it cannot be built.
 pub fn respawn_at(
@@ -216,6 +244,7 @@ pub fn respawn_at(
     at: fate_sim::Isometry,
 ) -> Option<Entity> {
     let fresh = crate::vehicle::spawn_vehicle_in(world, def, crate::garage::library(), at).ok()?;
+    crate::spark::end(world, driver.0, crate::spark::SparkEnd::Replaced);
     let team = world.get::<crate::weapons::Team>(wreck).copied();
     let mut w = world.entity_mut(wreck);
     w.remove::<DriverInput>();

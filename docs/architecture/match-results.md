@@ -33,7 +33,7 @@ sequenceDiagram
 | `match_id` | The match. Also the idempotency key. |
 | `activity`, `source`, `origin` | The activity, its loot table and its Origin trait |
 | `duration_s` | How long the match ran |
-| `players[]` | One `PlayerResult` each: `account`, `vehicle` (the owned vehicle brought, or none for a loaner), `role`, `team`, `contribution`, `placement` (1 is best, and teammates share one), `completed`, `wrecked`, `part_damage` (per fitted part, 0 to 1000) |
+| `players[]` | One `PlayerResult` each: `account`, `vehicle` (the vehicle brought, if any; naming the loaner is fine and costs nothing), `role`, `team`, `contribution`, `placement` (1 is best, and teammates share one), `completed`, `wrecked`, `part_damage` (per fitted part, 0 to 1000) |
 
 ## What the store checks
 
@@ -47,7 +47,7 @@ In this order. Nothing is written until every check has passed.
 | The match exists | `NotFound` |
 | It is registered to the reporting server (`register_instance`'s `server_id`) | `Unauthorized` |
 | It is `Running` | `Conflict` |
-| The activity is the match's. Every player is in the match, and none appears twice. No contribution is over `max_contribution`, and the match was no longer than `max_duration_s`. Each vehicle belongs to its player and is not a loaner. | `Implausible` |
+| The activity is the match's. Every player is in the match, and none appears twice. No contribution is over `max_contribution`, and the match was no longer than `max_duration_s`. Each vehicle belongs to its player. | `Implausible` |
 | No player is a sandbox account | `Unauthorized` |
 
 The limits are `data/economy.ron`'s `matches` section.
@@ -62,8 +62,12 @@ For each player, in the report's order:
 2. **Damage:** each fitted part's condition drops by its `part_damage`,
    never below 0. A `wrecked` vehicle is wrecked for good only in an
    activity listed in `matches.persist_wrecks` (FATE-62's flag). There the
-   damage goes on the wreck for `break_down` instead. The repo lists no
-   activity yet, because the owner hasn't decided the wreck rule.
+   damage goes on the wreck for `break_down` instead. The repo lists
+   `activity.scrapyard_brawl`.
+   **A loaner costs nothing, in every activity:** it takes no wreck and no
+   condition damage, and gives no parts back. It is lent to a player whose own
+   vehicles are wrecked, so there is nothing of theirs to lose. The report is
+   accepted, and everyone in it gets their loot, mmr and result.
 3. **Run lock:** the vehicle's run lock is released.
 4. **mmr:** moves (below), with an audit row whose `delta` is the change.
 5. **Result row:** a `match_result` row holds the line, the mmr before and
@@ -204,7 +208,8 @@ marked "on its way…" until it arrives. Continue goes back to the title. See
   enqueue, claim, report before registering (refused), register, report,
   requeue refused, close, queue again.
 - `crates/meta-memory/tests/match_wrecks.rs`: the wreck rule with
-  `persist_wrecks` on and off.
+  `persist_wrecks` on and off, and a report naming a loaner: both players
+  are credited and the loaner is untouched, in both kinds of activity.
 - `fate_meta::mmr`'s unit tests: even teams, an upset, ties, and a
   free-for-all that sums to about zero.
 - `crates/server-activity/tests/match_loop.rs`: the whole loop on the

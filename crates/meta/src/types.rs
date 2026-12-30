@@ -371,7 +371,8 @@ pub struct GrantReceipt {
 pub struct PlayerResult {
     /// The account.
     pub account: AccountId,
-    /// The owned vehicle the player brought, or `None` for a loaner.
+    /// The vehicle the player brought, if any. A loaner may be named: it
+    /// takes no wreck and no damage.
     pub vehicle: Option<VehicleId>,
     /// The role the player mostly played (`"driver"`, `"gunner"`, …; the
     /// activity's data names them).
