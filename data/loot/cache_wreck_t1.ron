@@ -1,21 +1,15 @@
 // Stripping an abandoned van in a T1 world area or beside a point of interest
 // 300 to 800 m from the settlement (FATE-128 world loot cache): one of its three
-// charges. The fixed lines are salvage.wreck's, times 1.0; a tyre now and then.
-// Solo claims are capped at Uncommon (07a §6). Every number is tunable.
+// charges, two picks each, mostly scrap and rubber, a tyre now and then.
+// Weighted picks only (no fixed lines, no empty picks), so every pick is one
+// drop and the 100k-roll odds check reads it. Solo claims are capped at
+// Uncommon (07a §6). Every number is tunable.
 (
     version: 1,
     source: "salvage.abandoned.t1",
-    fixed: [
-        (material: "mat.scrap_steel", amount: (8, 15)),
-        (material: "mat.rubber", amount: (2, 5)),
-        (material: "mat.copper_wire", amount: (0, 2)),
-        (material: "mat.polymer", amount: (1, 2)),
-    ],
-    drops: (base: 1, per_drop: 0, max: 1),
+    drops: (base: 2, per_drop: 0, max: 2),
     entries: [
-        (weight: 10, pool: ["mat.glass"], amount: Some((1, 2))),
-        (weight: 5, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Generic)),
-        // Nothing.
-        (weight: 85, pool: ["mat.glass"], amount: Some((0, 0))),
+        (weight: 96, pool: ["mat.scrap_steel", "mat.rubber", "mat.copper_wire", "mat.polymer"], amount: Some((4, 8))),
+        (weight: 4, pool: ["tire.all_terrain", "tire.street"], rarity: Some(Generic)),
     ],
 )

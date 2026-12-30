@@ -109,10 +109,23 @@ so every cache has the same spot and id on the server and every client.
 
 --8<-- "reference/generated/world-areas-caches.md"
 
-**Respawn rule.** A cache never refills within its world. An activity map
-is built fresh each run, so its caches start full every time. A player
-world keeps the ids of the caches it emptied (`LootedCaches`, saved in the
-local save's `looted_caches` by world seed) and spawns them emptied.
+**Respawn rule (the owner's choice, 2026-12-30).** An activity map is
+built fresh each run, so its caches start full every time and never refill
+within the run. A player world records each cache it empties with the time
+it was emptied (`LootedCaches`, saved in the local save's `looted_caches`
+by world seed) and refills it `refill_s` later: **24 hours** of real time
+(`data/world_areas.ron`). The time comes from the server's or the world
+store's clock (`StoreClock`, a `fate_meta::rules::Clock` the host inserts),
+never the client's; without one nothing refills. A cache that came due
+while the world was closed spawns full on load; one that comes due while it
+runs refills within a second, and its lid, doors or petals close.
+
+```mermaid
+stateDiagram-v2
+    Full --> Emptied: last charge scavenged (emptied_at = store time)
+    Emptied --> Full: player world, store time ≥ emptied_at + 24 h (on load or while running)
+    Emptied --> Emptied: activity map (until the run ends; the next run is a new world)
+```
 
 | Salvage crate | Abandoned van | Supply drop |
 | --- | --- | --- |
@@ -174,4 +187,6 @@ patrol pace. A chase or a leash return runs at full speed.
 | `test.world.leash` | a T1 pack chases a pickup at 40 km/h (slower than a Skitter) and turns back at its 200 m leash |
 | `test.world.patrol` | a patrol walks at least three points of its loop past a parked pickup outside its aggro radius |
 | `test.world.caches` | caches placed from seed; the parked pickup empties a T1 crate (its `salvage.crate.t1` roll lands in the inventory), the looted set records it, and a player world built again with that set spawns it emptied |
-| `world_caches` unit tests | every cache table exists for every tier it appears in; placement is a pure function of the seed with unique ids and spacing; the looted set round-trips through the save for player worlds only |
+| `world_caches` unit tests | every cache table exists for every tier it appears in; placement is a pure function of the seed with unique ids and spacing; the looted record round-trips through the save for player worlds only; with a fake clock a cache stays empty at 24 h − 1 ms and refills at 24 h, never without a store clock and never in an activity map |
+| `a_crate_empties_and_a_player_world_refills_it_24_hours_later` | a fake store clock: the crate is recorded at its emptied time; loaded 23 h later it is still empty, 24 h later full; in the running world it refills once 24 h pass |
+| `an_activity_map_starts_every_run_full_and_never_refills` | an emptied crate stays empty for the run after a week on the store clock, and the next run starts full |

@@ -1,18 +1,14 @@
 // A salvage crate in a T4 world area or beside a point of interest beyond 2,400 m
-// from the settlement (FATE-128 world loot cache): one charge. Solo claims
-// are capped at Uncommon (07a §6). Every number is tunable.
+// from the settlement (FATE-128 world loot cache): one charge of 3 picks.
+// Weighted picks only (no fixed lines, no empty picks), so every pick is one
+// drop and the 100k-roll odds check reads it. Solo claims are capped at
+// Uncommon (07a §6). Every number is tunable.
 (
     version: 1,
     source: "salvage.crate.t4",
-    fixed: [
-        (material: "mat.scrap_steel", amount: (10, 16)),
-        (material: "mat.copper_wire", amount: (3, 6)),
-    ],
-    drops: (base: 2, per_drop: 0, max: 2),
+    drops: (base: 3, per_drop: 0, max: 3),
     entries: [
-        (weight: 50, pool: ["mat.polymer", "mat.glass"], amount: Some((3, 5))),
-        (weight: 35, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 30, Uncommon: 70}))),
-        // Nothing.
-        (weight: 15, pool: ["mat.glass"], amount: Some((0, 0))),
+        (weight: 75, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.polymer", "mat.glass"], amount: Some((4, 8))),
+        (weight: 25, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 30, Uncommon: 70}))),
     ],
 )

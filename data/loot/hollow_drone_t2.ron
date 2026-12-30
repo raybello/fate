@@ -1,16 +1,14 @@
 // A Hollow drone killed in a T2 world area (FATE-128), 800 to 1,600 m out:
-// a little scrap on every kill and a better part chance. Capped at Uncommon
-// for solo claims (07a §6). Every number is tunable.
+// a little more scrap a pick and a better part chance. Weighted picks only (no fixed lines), so every pick is one drop and
+// the 100k-roll odds check reads it. Capped at Uncommon for solo claims
+// (07a §6). Every number is tunable.
 (
     version: 1,
     source: "enemy.hollow_drone.t2",
-    fixed: [
-        (material: "mat.scrap_steel", amount: (1, 2)),
-    ],
     drops: (base: 1, per_drop: 0, max: 1),
     entries: [
-        (weight: 65, pool: ["mat.scrap_steel", "mat.copper_wire"], amount: Some((1, 3))),
-        (weight: 20, pool: ["mat.polymer", "mat.glass"], amount: Some((1, 2))),
+        (weight: 65, pool: ["mat.scrap_steel", "mat.copper_wire"], amount: Some((2, 4))),
+        (weight: 20, pool: ["mat.polymer", "mat.glass"], amount: Some((1, 3))),
         (weight: 15, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Generic)),
     ],
 )

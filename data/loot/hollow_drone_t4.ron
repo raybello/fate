@@ -1,17 +1,14 @@
-// A Hollow drone killed in a T4 world area (FATE-128), beyond 2,400 m: two
-// picks a kill, a part in nearly half of them, mostly Uncommon. Capped at
-// Uncommon for solo claims (07a §6). Every number is tunable.
+// A Hollow drone killed in a T4 world area (FATE-128), beyond 2,400 m out:
+// two picks a kill, a part in nearly half of them, mostly Uncommon. Weighted picks only (no fixed lines), so every pick is one drop and
+// the 100k-roll odds check reads it. Capped at Uncommon for solo claims
+// (07a §6). Every number is tunable.
 (
     version: 1,
     source: "enemy.hollow_drone.t4",
-    fixed: [
-        (material: "mat.scrap_steel", amount: (2, 4)),
-        (material: "mat.copper_wire", amount: (0, 2)),
-    ],
     drops: (base: 2, per_drop: 0, max: 2),
     entries: [
-        (weight: 50, pool: ["mat.scrap_steel", "mat.copper_wire"], amount: Some((2, 5))),
-        (weight: 20, pool: ["mat.polymer", "mat.glass"], amount: Some((2, 3))),
+        (weight: 50, pool: ["mat.scrap_steel", "mat.copper_wire"], amount: Some((5, 8))),
+        (weight: 20, pool: ["mat.polymer", "mat.glass"], amount: Some((3, 4))),
         (weight: 30, pool: ["tire.all_terrain", "tire.street", "panel.armour_*"], rarity: Some(Weights({Common: 30, Uncommon: 70}))),
     ],
 )

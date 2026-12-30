@@ -70,12 +70,15 @@
     // tier suffix (salvage.crate.t2 is data/loot/cache_crate_t2.ron), the
     // chance a (nest, patrol, hot zone) gets one, how many beside each point
     // of interest, the nearest tier it appears in, and its model's moving
-    // parts (hinge axis in the model frame, swing when opened). Caches never
-    // refill: activity maps start full each run, player worlds remember what
-    // was emptied.
+    // parts (hinge axis in the model frame, swing when opened). Activity maps
+    // start full each run and never refill. A player world remembers when
+    // each cache was emptied and refills it `refill_s` later (owner,
+    // 2026-12-30: 24 hours of real time, by the server's or the world store's
+    // clock, never the client's).
     caches: (
         ring_m: (18.0, 40.0),
         min_gap_m: 12.0,
+        refill_s: 86400.0,
         kinds: [
             (
                 kind: Crate,

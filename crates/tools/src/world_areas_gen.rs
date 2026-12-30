@@ -218,11 +218,12 @@ fn caches_page(root: &Path, f: &AreasFile) -> Result<String, DocsGenError> {
     let lines: Vec<String> = f.caches.kinds.iter().map(per).collect();
     let _ = writeln!(
         out,
-        "\nPlacement, {} to {} m from the area or point, at least {} m apart: {}.",
+        "\nPlacement, {} to {} m from the area or point, at least {} m apart: {}.\n\nRefill: an activity map starts full every run and never refills; a player world refills an emptied cache {:.0} hours after it was emptied, by the server's or the world store's clock.",
         f.caches.ring_m.0,
         f.caches.ring_m.1,
         f.caches.min_gap_m,
-        lines.join("; ")
+        lines.join("; "),
+        f.caches.refill_s / 3600.0
     );
     Ok(out)
 }

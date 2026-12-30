@@ -79,6 +79,29 @@ roller against these numbers, within one percentage point.
 
 --8<-- "reference/generated/loot-odds.md"
 
+## World loot: area drops and caches
+
+In an open world (FATE-128), a Hollow drone killed inside an enemy area
+claims its area tier's table (`enemy.hollow_drone.t1` to `t4`), and loot
+caches (salvage crates, abandoned vans, supply drops) roll their own
+`salvage.*.tN` tables a charge at a time. Their odds are in the table
+above; per-tier part chances, expected loot per hour and the cache charges
+are on [World enemy areas](world-areas.md#drops).
+
+**Cache refill.** An activity map starts full every run and never refills.
+In a player world an emptied cache refills **24 hours** after it was
+emptied (`refill_s` in `data/world_areas.ron`), measured by the server's or
+the world store's clock, never the client's:
+
+$$
+\text{full again at } t_\text{emptied} + \texttt{refill\_s}, \qquad
+\text{e.g. emptied at 18:00 on day 1} \Rightarrow \text{full from 18:00 on day 2}
+$$
+
+So one crate gives at most one charge a day in a player world: a T3 crate
+(three picks, about 10.5 material units and a 52.5 % chance of at least
+one part a charge) is worth about 10 units and two thirds of a part a day.
+
 ## Legendary within k runs
 
 --8<-- "reference/generated/loot-pity.md"
