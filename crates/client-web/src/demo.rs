@@ -1721,6 +1721,11 @@ impl Demo {
         )
     }
 
+    /// How the player's vehicle stands with getting back on its wheels.
+    pub fn self_right(&self) -> Option<fate_game::self_right::SelfRightStatus> {
+        fate_game::self_right::status(&self.app.world, 0)
+    }
+
     /// After a possession jump the camera follows the new host: a vehicle's
     /// frame part or the machine itself.
     fn follow_host(&mut self) {

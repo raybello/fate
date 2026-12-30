@@ -293,9 +293,31 @@ impl ActivityServer {
     /// player's input for this tick, log it, score it, and send a snapshot
     /// on even ticks. Does nothing once closed.
     pub fn tick(&mut self, link: &mut impl Link) {
+        self.step(link, false);
+    }
+
+    /// Run one server interval. Before the first join only the lobby
+    /// clock runs. Replays start with the first simulated input at tick 0.
+    pub fn poll_tick(&mut self, link: &mut impl Link) {
+        self.step(link, true);
+    }
+
+    fn step(&mut self, link: &mut impl Link, park_empty: bool) {
         let timer = TickTimer::start();
         let t = self.next_tick();
         self.take_in(t, link);
+        if park_empty
+            && t == 0
+            && self.players() > 0
+            && self.sessions.occupied() == 0
+            && self.lifecycle.wait_for_first_join()
+        {
+            self.times.record(timer.stop());
+            if self.times.count().is_multiple_of(u64::from(METRICS_EVERY)) {
+                self.publish(link);
+            }
+            return;
+        }
         self.move_on(t);
         if self.closed() {
             self.publish(link);
