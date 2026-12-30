@@ -2012,6 +2012,7 @@ dependencies = [
  "clap",
  "fate-core",
  "fate-game",
+ "fate-meshopt",
  "fate-meta",
  "fate-meta-memory",
  "fate-meta-spacetime",

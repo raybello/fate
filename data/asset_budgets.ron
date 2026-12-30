@@ -10,4 +10,22 @@
         hull_max_verts: 64,
         hull_max_count: 16,
     ),
+    // FATE-127: the other model classes, by folder under assets/, from the
+    // asset-3d skill's table (small enemies up to 12k triangles and 2 MB,
+    // weapons up to 8k and 1 MB). Props include the possessable machines
+    // (the excavator is 24k), so they share the vehicle limit. A model over
+    // its triangle budget is simplified by `fate-tools mesh-opt`.
+    prop: (max_triangles: 30000, max_texture_px: 2048, max_glb_bytes: 8388608),
+    enemy: (max_triangles: 12000, max_texture_px: 1024, max_glb_bytes: 2097152),
+    weapon: (max_triangles: 8000, max_texture_px: 1024, max_glb_bytes: 1048576),
+    // The mesh optimisation flow (FATE-127, docs/specs/mesh-optimisation.md):
+    // the simplifier's error limit (relative to a primitive's extent) and
+    // attribute weights, and the overdraw threshold (the cache may lose
+    // at most about 5 %).
+    mesh_opt: (
+        simplify_error: 0.02,
+        normal_weight: 0.5,
+        uv_weight: 1.0,
+        overdraw_threshold: 1.05,
+    ),
 )
