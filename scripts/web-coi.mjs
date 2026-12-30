@@ -199,6 +199,9 @@ async function playVisit(page) {
     if (r.url().includes("/fate-vol.")) pak[r.status() === 206 ? "ranges" : "whole"]++;
   });
   page.on("pageerror", (e) => logs.push(String(e)));
+  // Chrome's console line for a failed load has no URL; name the page's own
+  // (the browser's favicon probe is not a page request).
+  page.on("response", (r) => r.status() >= 400 && logs.push(`${r.status()} ${r.url()}`));
   // Document loads (the first, plus coi.js's reload); history.replaceState
   // is not one.
   let navigations = 0;
