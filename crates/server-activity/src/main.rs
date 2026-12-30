@@ -26,7 +26,7 @@ use fate_meta_spacetime::{ServerKey, SpacetimeStore};
 use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::report::{self, Delivery, SignedReport};
-use fate_server_activity::{ActivityServer, clock, metrics, summary, summary::Summary, version_line};
+use fate_server_activity::{ActivityServer, clock, metrics, summary, summary::Summary, upload, version_line};
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -140,6 +140,8 @@ struct Report {
     replay_bytes: usize,
     /// The match log's checkpoints, µs per tick on average (FATE-64).
     checkpoint_us_per_tick: f64,
+    /// Where the match replay went in object storage, or why not (FATE-64).
+    replay_upload: String,
     /// Quarry Rush's ledger, in a Quarry Rush scene.
     quarry: Option<QuarryReport>,
 }
@@ -228,7 +230,8 @@ fn run(cli: &Cli) -> Result<()> {
         eprintln!("match report: {sent}");
         let summary = Summary::new(&server, &cli.activity, cli.seed, dropped, sent);
         println!("{}", serde_json::to_string_pretty(&summary)?);
-        record(cli, server)?;
+        let (_, upload) = record(cli, server)?;
+        eprintln!("replay upload: {upload}");
         return Ok(());
     }
     let players = server.players();
@@ -301,6 +304,7 @@ fn run(cli: &Cli) -> Result<()> {
         standings: summary::players(&server),
         match_report: String::new(),
         replay_bytes: 0,
+        replay_upload: String::new(),
         checkpoint_us_per_tick: round(
             server.checkpoint_time.as_secs_f64() * 1e6 / t.count().max(1) as f64,
         ),
@@ -323,15 +327,17 @@ fn run(cli: &Cli) -> Result<()> {
             }),
     };
     let mut report = report;
+    // The match report goes before the recording ends: finishing consumes the server.
     report.match_report = send_report(cli, &server);
-    report.replay_bytes = record(cli, server)?;
+    (report.replay_bytes, report.replay_upload) = record(cli, server)?;
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
 
 /// Writes the tick times to `--tick-log` and the match to `--record`, if
-/// given. Returns the replay's size, bytes.
-fn record(cli: &Cli, server: ActivityServer) -> Result<usize> {
+/// given, and uploads the replay of a match. Returns the replay's size, bytes,
+/// and what became of the upload.
+fn record(cli: &Cli, server: ActivityServer) -> Result<(usize, String)> {
     if let Some(path) = &cli.tick_log {
         let lines: String = server
             .times
@@ -352,6 +358,25 @@ fn record(cli: &Cli, server: ActivityServer) -> Result<usize> {
         None => None,
     };
     let size = recorded.as_ref().map_or(0, |(b, _)| b.len());
+    let def = activity::find(&cli.activity);
+    let upload = match (&recorded, upload::ObjectStore::from_env()) {
+        (None, _) => "none: no --record".into(),
+        (Some(_), _) if def.as_ref().is_none_or(|d| d.min_players == 0) => "none: not a match".into(),
+        (Some(_), None) => "none: FATE_S3_ENDPOINT is not set".into(),
+        (Some((bytes, _)), Some(store)) => {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            let key = upload::replay_key(&cli.activity, now, cli.match_id.unwrap_or(0));
+            match store.put(&key, bytes, "application/zstd") {
+                Ok(()) => format!("uploaded: {}/{key}", store.bucket),
+                Err(e) => {
+                    tracing::error!(%key, "replay upload failed: {e}");
+                    format!("failed: {e}")
+                }
+            }
+        }
+    };
     if let (Some(path), Some((bytes, hashes))) = (&cli.record, recorded) {
         std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
         let to = path.with_extension("hashes");
@@ -359,7 +384,7 @@ fn record(cli: &Cli, server: ActivityServer) -> Result<usize> {
             .with_context(|| format!("writing {}", to.display()))?;
         eprintln!("recorded {} and {}", path.display(), to.display());
     }
-    Ok(size)
+    Ok((size, upload))
 }
 
 /// Bots' connections are numbered from here, clear of the transport's.

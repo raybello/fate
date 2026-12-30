@@ -2286,13 +2286,16 @@ dependencies = [
  "fate-world",
  "glam 0.33.12",
  "pollster",
+ "ring",
  "ron",
  "rustix 1.1.7",
+ "rustls",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "xxhash-rust",
 ]
 
