@@ -123,7 +123,7 @@ An update arrives as a delete and then an insert.
 
 - **Player calls** act for `ctx.sender()`'s account. `SignIn` creates the
   account and the starter kit on the first call.
-- **Trusted calls** (`grant_loot`, the orchestrator's [matchmaking](matchmaking.md) calls, a server-signed `record_wreck`, and world
+- **Trusted calls** (`report_match_result` ([match results](match-results.md)), the orchestrator's [matchmaking](matchmaking.md) calls, a server-signed `record_wreck`, and world
   calls from a world server) carry an ed25519 signature over
   `fate_meta::signing::<call>`. The module checks it against `server_key`,
   whatever connection the call arrives on.

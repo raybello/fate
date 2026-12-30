@@ -242,3 +242,23 @@ fn the_history_holds_where_near_vehicles_were() {
     let z = |f: &fate_game::lag_comp::HistoryFrame| f.part(me, 0, origin).expect("root").pos.z;
     assert!(z(now) < z(then) - 0.1, "{} then {}", z(then), z(now));
 }
+
+#[test]
+fn empty_lobby_counts_down_without_stepping_the_yard() {
+    let mut m = Match::new(&short());
+    for _ in 0..300 {
+        m.server.poll_tick(&mut m.link);
+    }
+    assert_eq!(m.server.next_tick(), 0);
+    assert_eq!(m.server.times.count(), 300);
+    assert_eq!(m.server.phase(), Phase::Lobby { until: 0 });
+    m.server.poll_tick(&mut m.link);
+    assert!(m.server.closed());
+
+    let mut m = Match::new(&short());
+    m.server.poll_tick(&mut m.link);
+    m.join(1, 11);
+    m.server.poll_tick(&mut m.link);
+    assert_eq!(m.server.next_tick(), 1);
+    assert_eq!(m.server.phase(), Phase::Countdown { until: 30 });
+}

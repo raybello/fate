@@ -1,0 +1,29 @@
+# Caddy for the dev stack (FATE-65): HTTPS on https://localhost:8443 with
+# Caddy's own local CA (`tls internal`, the dev certificates), serving
+#   /play/  the web build (mount a scripts/web-play-package.sh output at
+#           /srv/play), cross-origin isolated by its headers;
+#   /meta/  SpacetimeDB, proxied, so the page reaches the meta store on its
+#           own origin.
+{
+	admin off
+}
+
+localhost:8443 {
+	tls internal
+	handle_path /meta/* {
+		reverse_proxy spacetimedb:3000
+	}
+	handle /play/* {
+		root * /srv
+		header {
+			Cross-Origin-Opener-Policy same-origin
+			Cross-Origin-Embedder-Policy require-corp
+			Cross-Origin-Resource-Policy same-origin
+			Cache-Control no-cache
+		}
+		@wasm path *.wasm
+		header @wasm Content-Type application/wasm
+		file_server
+	}
+	respond / "Fate dev stack: /play/ (web build), /meta/ (SpacetimeDB)" 200
+}

@@ -27,7 +27,7 @@ mod module_bindings;
 
 use module_bindings::{
     DbConnection, MyItemsTableAccess, MyMaterialsTableAccess, MyPatternsTableAccess,
-    MyPerksTableAccess, MyTuningTableAccess, meta_call, register_server,
+    MyPerksTableAccess, MyTuningTableAccess, allow_issuer, meta_call, register_server,
 };
 
 /// This crate's package name.
@@ -235,6 +235,23 @@ impl SpacetimeStore {
             .map_err(MetaError::Backend)
     }
 
+    /// Publisher only: allows or refuses an identity provider's tokens for
+    /// linking and signing in (FATE-99, ADR 0016).
+    pub async fn allow_issuer(&self, issuer: &str, allowed: bool) -> R<()> {
+        let c = self.service().await?;
+        let (tx, rx) = oneshot::channel();
+        c.conn
+            .reducers
+            .allow_issuer_then(issuer.to_string(), allowed, move |_, res| {
+                let _ = tx.send(res);
+            })
+            .map_err(backend)?;
+        rx.await
+            .map_err(backend)?
+            .map_err(backend)?
+            .map_err(MetaError::Backend)
+    }
+
     /// Dev builds only, publisher only: moves the module's clock forward.
     pub async fn dev_advance_clock(&self, secs: u64) -> R<()> {
         self.service_call(Call::DevAdvanceClock { secs })
@@ -384,6 +401,26 @@ impl MetaAdmin for SpacetimeStore {
 }
 
 impl SpacetimeStore {
+    /// Dev builds only, publisher only: a running match on `server_id`
+    /// without the queue, for the conformance suite's match reports.
+    pub async fn dev_open_match(
+        &self,
+        match_id: u64,
+        activity: ActivityId,
+        server_id: u32,
+        players: Vec<AccountId>,
+    ) -> R<()> {
+        expect!(
+            self.service_call(Call::DevOpenMatch {
+                match_id,
+                activity,
+                server_id,
+                players
+            })
+            .await
+        )
+    }
+
     /// Dev builds only, publisher only: corrupts an account the way a
     /// duplication bug would, for the dupe-scan test.
     pub async fn dev_seed_duplicate(
@@ -560,19 +597,27 @@ impl MetaStore for SpacetimeStore {
         expect!(self.call(s, Call::ClaimSoloRewards { claim }).await, Grant)
     }
 
-    async fn grant_loot(
+    async fn report_match_result(
         &self,
         auth: &ServerAuth,
         report: MatchResultReport,
     ) -> R<Vec<GrantReceipt>> {
         expect!(
-            self.service_call(Call::GrantLoot {
+            self.service_call(Call::ReportMatchResult {
                 auth: auth.clone(),
                 report
             })
             .await,
             Grants
         )
+    }
+
+    async fn match_result(&self, s: &Session, match_id: u64) -> R<MatchResultRow> {
+        expect!(
+            self.call(s, Call::MatchResult { match_id }).await,
+            MatchResult
+        )
+        .map(|b| *b)
     }
 
     async fn craft(&self, s: &Session, req: CraftRequest) -> R<Vec<ItemId>> {
@@ -968,12 +1013,14 @@ impl MetaStore for SpacetimeStore {
         &self,
         auth: &ServerAuth,
         match_id: u64,
+        server_id: u32,
         addr: String,
         tokens: Vec<(AccountId, Vec<u8>)>,
     ) -> R<()> {
         let call = Call::RegisterInstance {
             auth: auth.clone(),
             match_id,
+            server_id,
             addr,
             tokens,
         };

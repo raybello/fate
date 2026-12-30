@@ -416,6 +416,8 @@ The Jolt fallback engine (ADR 0002) has its own workflow, `.github/workflows/jol
 
 The economy soak (FATE-53) has its own workflow, `.github/workflows/soak.yml`. It plays an hour of store-mode game time in release (see [Economy safety: the soak](../design/economy-safety.md#the-soak-fate-53)) on Sundays at 06:00 UTC and on demand (`gh workflow run soak.yml -R raybello/fate -f minutes=60 -f seed=53`), and writes the soak's report to the run summary. A seeded 2-minute soak (`soak_2_minutes`) runs in the normal test shards.
 
+Its second job, `activity soak` (FATE-67, the Phase 3 gate's row 8), runs `scripts/ci/activity-soak.sh`. It runs one activity server hosting the 30-player yard (`server.yard30`, the scene of `activity.yard_skirmish` as a free run, because that activity's match ends after 10 minutes) with 30 bots, for 216,000 ticks (an hour of game time) as fast as it runs. It fails unless the server exits 0, nothing panics, every tick runs and peak memory stays under 512 MB. Its table goes to the run summary and `soak-out/` to the `activity-soak` artefact. It always runs on `ubuntu-latest`, and on demand with `gh workflow run soak.yml -R raybello/fate -f activity_ticks=216000`.
+
 The 30-player server load test (FATE-66) is `.github/workflows/load.yml`: every night at 04:30 UTC and on demand, always on `ubuntu-latest`. It fails when the server needs over 10% more CPU per tick than the last good night's build, which it runs on the same runner. See [Load testing](load-testing.md).
 
 A further workflow, `.github/workflows/docs.yml`, builds the site with
@@ -509,7 +511,7 @@ every push to `main`.
 | Cargo overhead (FATE-32) | `[sim] cargo_overhead_pct` | 10% | yes | `cargo run --release -p fate-game --example cargo_bench`: p50 step time of `test.cargo.offroad` with its 10 crates over the same drive with an empty bed |
 | Projectiles (FATE-49) | `[sim] projectiles500_p99_ms` | 0.3 ms | yes | `cargo run --release -p fate-game --example projectile_bench`: the projectile step alone with 500 rounds in flight over 20 parked pickups, p99 over 600 ticks, median of five runs, scaled to the reference runner |
 | Garage screen (FATE-98) | `[ui] garage_open_ms`, `[ui] garage_frame_ms` | 200 ms, 16.7 ms | yes | `cargo run --release -p fate-client-web --example garage_open_bench`: the garage screen opening with 20 vehicles and 500 items in store mode (the view, its egui pass and the focus swap), and a frame with it open, median of three, not scaled |
-| Browser download | `[web] wasm_gz_mb` | 6.8 MB (spec ceiling 20 MB; 6.4 until FATE-136 part 3a) | yes | `gzip -9` of the served wasm-bindgen output (no name section) |
+| Browser download | `[web] wasm_gz_mb` | 6.9 MB (spec ceiling 20 MB; 6.4 until FATE-136 part 3a, 6.8 until FATE-57) | yes | `gzip -9` of the served wasm-bindgen output (no name section) |
 | Runner memory | `[mem] runner_rss_mb` | 1024 MB | yes | peak RSS (`VmHWM`) of `fate-sim-run` |
 | Docs build | `[docs] build_s` | 60 s | yes | wall time of `mkdocs build --strict` |
 
