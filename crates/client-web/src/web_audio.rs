@@ -1,7 +1,7 @@
 //! Web audio output (FATE-39): the shared [`Mixer`] played through Web
-//! Audio. Browsers only allow sound after a user gesture, so the
-//! `AudioContext` is created on the first key or pointer press; until then
-//! the mixer runs but nothing is heard.
+//! Audio. Browsers only allow sound after a user gesture, so the page's
+//! `AudioContext` (`web/index.html` makes it, suspended) starts on the first
+//! key or pointer press; until then the mixer runs but nothing is heard.
 //!
 //! A `ScriptProcessorNode` pulls 1024-frame buffers on the main thread. It
 //! is deprecated in favour of `AudioWorklet`, which would need the mixer in
@@ -61,7 +61,16 @@ fn start(
 ) -> Result<(web_sys::AudioContext, web_sys::ScriptProcessorNode), JsValue> {
     let opts = web_sys::AudioContextOptions::new();
     opts.set_sample_rate(SAMPLE_RATE);
-    let ctx = web_sys::AudioContext::new_with_context_options(&opts)?;
+    // The page made one while the wasm downloaded (FATE-65): making it opens
+    // the sound device, which held up the frame of the first key for 0.15 s.
+    let ready = js_sys::Reflect::get(&js_sys::global(), &"fateAudio".into())
+        .ok()
+        .and_then(|c| c.dyn_into::<web_sys::AudioContext>().ok())
+        .filter(|c| c.sample_rate() == SAMPLE_RATE);
+    let ctx = match ready {
+        Some(ctx) => ctx,
+        None => web_sys::AudioContext::new_with_context_options(&opts)?,
+    };
     let node = ctx.create_script_processor_with_buffer_size_and_number_of_input_channels_and_number_of_output_channels(
         BUFFER, 0, 2,
     )?;
