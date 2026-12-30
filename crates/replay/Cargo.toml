@@ -15,6 +15,7 @@ workspace = true
 fate-core.workspace = true
 fate-world.workspace = true
 fate-game.workspace = true
+bevy_ecs.workspace = true
 bincode.workspace = true
 serde.workspace = true
 thiserror.workspace = true

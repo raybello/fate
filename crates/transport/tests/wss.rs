@@ -1,5 +1,5 @@
 //! FATE-67: the desktop client reaches a match over `wss://`, as a tester
-//! off the host's network does through the playtest tunnel (ADR 0017). A
+//! off the host's network does through the playtest tunnel (ADR 0018). A
 //! TLS front stands in for Caddy, with a dev CA the client is told to trust
 //! through `SSL_CERT_FILE`; the client checks the certificate for real.
 //!
@@ -52,7 +52,7 @@ fn ca(name: &str) -> CertifiedIssuer<'static, KeyPair> {
 }
 
 /// A TLS front on 127.0.0.1 for `localhost`, signed by `issuer`, that
-/// passes each connection on to `backend` (what Caddy does in ADR 0017).
+/// passes each connection on to `backend` (what Caddy does in ADR 0018).
 fn tls_front(
     rt: &tokio::runtime::Runtime,
     issuer: &CertifiedIssuer<'static, KeyPair>,

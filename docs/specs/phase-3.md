@@ -21,11 +21,12 @@ against the 5 s budget, and the core wasm at 4.65 MB brotli against 8 MB.
 !!! warning "Differences from Plane (07b §11)"
     - **The headers cover `/play/` only:** the docs pages load KaTeX and
       Vega from a CDN, which `require-corp` would block.
-    - **`fate.pak` is split into volumes on the web,** since Cloudflare's
-      static assets ignore range requests. See [Asset pack](asset-pack.md).
-    - **No long cache headers yet:** the build's file names are not
-      content-hashed, so files revalidate. Cloudflare compresses with brotli
-      itself.
+    - **On the web `fate.pak` is an index plus content-hashed volumes of
+      about 256 KB,** since Cloudflare's static assets ignore range requests
+      and cap files at 25 MiB. The client reads by range where the host
+      supports it; the desktop pack is one file. Approved by Tiny,
+      2026-12-30. See [Asset pack](asset-pack.md).
+    - **No brotli precompression:** Cloudflare compresses with brotli itself.
     - **COEP is `require-corp`, as Plane says,** and not `credentialless`.
       Safari does not support `credentialless`, and every asset is
       same-origin anyway.
@@ -171,6 +172,9 @@ pinned dev certificate.
     - **The WebSocket listener is plain `ws://`**, not WSS. TLS ends at the
       proxy in front of the server in production (FATE-65), and browsers
       accept `ws://localhost` in dev.
+      For hosted playtests that proxy is a Cloudflare Tunnel and Caddy
+      ([ADR 0018](../adr/0018-playtest-public-access.md)), so browser
+      testers outside the host's network play over WSS, not WebTransport.
     - **QUIC starts at a 1,280-byte UDP payload** rather than quinn's 1,200,
       so a full 1,200-byte fate-net datagram fits from the first packet.
     - **The browser's network worker is JavaScript** (`net-worker.js`)
