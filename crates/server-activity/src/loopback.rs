@@ -78,6 +78,11 @@ impl BotLink {
         Some(link)
     }
 
+    /// How many bots there are.
+    pub fn bots(&self) -> usize {
+        self.bots
+    }
+
     /// What the bots meant to do on `tick`.
     pub fn intended(&self, tick: u32) -> Option<&[InputFrame]> {
         self.sent.get(tick as usize).map(Vec::as_slice)
