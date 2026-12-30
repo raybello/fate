@@ -79,8 +79,9 @@ struct Cli {
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
     /// Host real players (FATE-57): WebTransport on this address, the
-    /// WebSocket fallback on the next port. No bots. Only players with a
-    /// join token for --match-id get in; without that flag, anyone does.
+    /// WebSocket fallback on the next port. Combine with `--bots N` to fill
+    /// `N` slots with scripted bots alongside real clients. Only players with
+    /// a join token for --match-id get in; without that flag, anyone does.
     #[arg(long, value_name = "ADDR")]
     listen: Option<std::net::SocketAddr>,
     /// TLS certificate for --listen (PEM; tools/dev/certs.sh makes a dev
@@ -423,7 +424,23 @@ fn listen(
         t.ws_addr().map_or("-".into(), |a| a.to_string()),
         fate_transport::native::hash_hex(&t.cert_hash())
     );
-    let dropped = clock::run_realtime(server, &mut link, ticks);
+    let dropped = if let Some(n) = cli.bots.filter(|&n| n > 0) {
+        let def = activity::find(&cli.activity)
+            .ok_or_else(|| anyhow!("no activity or scenario {:?}", cli.activity))?;
+        let bots = BotLink::new(
+            &def.scenario,
+            n.min(server.players()),
+            cli.loss_pct / 100.0,
+            cli.seed,
+        )
+        .context("no such activity")?;
+        let mut hybrid = HybridLink { bots, net: link };
+        let dropped = clock::run_realtime(server, &mut hybrid, ticks);
+        link = hybrid.net;
+        dropped
+    } else {
+        clock::run_realtime(server, &mut link, ticks)
+    };
     eprintln!(
         "match over: {:?}, {} ticks dropped",
         server.phase(),
@@ -431,6 +448,57 @@ fn listen(
     );
     link.close("match over");
     Ok(dropped)
+}
+
+/// Drives `bots` scripted slots alongside real clients over `net`.
+struct HybridLink {
+    bots: BotLink,
+    net: fate_server_activity::netlink::NetLink,
+}
+
+/// High bit tags bot connection ids so they never collide with `NetLink` ids.
+const BOT_CONN_BIT: u64 = 1 << 63;
+
+impl fate_server_activity::link::Link for HybridLink {
+    fn receive(&mut self, out: &mut Vec<fate_server_activity::link::LinkEvent>) {
+        use fate_server_activity::link::{ConnId, LinkEvent};
+        let start = out.len();
+        self.bots.receive(out);
+        for ev in &mut out[start..] {
+            match ev {
+                LinkEvent::Join { conn, .. }
+                | LinkEvent::Input(conn, _)
+                | LinkEvent::Lost(conn) => {
+                    *conn = ConnId(conn.0 | BOT_CONN_BIT);
+                }
+            }
+        }
+        self.net.receive(out);
+    }
+
+    fn reply(
+        &mut self,
+        conn: fate_server_activity::link::ConnId,
+        reply: fate_server_activity::link::Reply,
+    ) {
+        if conn.0 & BOT_CONN_BIT != 0 {
+            self.bots.reply(
+                fate_server_activity::link::ConnId(conn.0 & !BOT_CONN_BIT),
+                reply,
+            );
+        } else {
+            self.net.reply(conn, reply);
+        }
+    }
+
+    fn send(&mut self, snapshot: &std::sync::Arc<fate_server_activity::link::Snapshot>) {
+        self.bots.send(snapshot);
+        self.net.send(snapshot);
+    }
+
+    fn traffic(&self) -> fate_server_activity::link::Traffic {
+        self.net.traffic()
+    }
 }
 
 /// Builds, signs and delivers the match report (FATE-61), and says what

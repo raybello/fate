@@ -686,6 +686,10 @@ impl Hull {
     fn new<W: PhysicsWorld + ?Sized>(world: &W, bodies: Vec<BodyHandle>) -> Self {
         // Slack for rounding in the ray cast.
         const SLACK: Vec3 = Vec3::splat(0.05);
+        let bodies: Vec<BodyHandle> = bodies
+            .into_iter()
+            .filter(|b| world.body_exists(*b))
+            .collect();
         let boxes = bodies
             .iter()
             .map(|b| {
