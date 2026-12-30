@@ -76,7 +76,11 @@ mod web {
     /// The connection status to show, if online play is not ready.
     #[wasm_bindgen]
     pub fn status() -> Option<String> {
-        LOBBY.with(|l| l.borrow().as_ref().and_then(LobbyBackend::connection_status))
+        LOBBY.with(|l| {
+            l.borrow()
+                .as_ref()
+                .and_then(LobbyBackend::connection_status)
+        })
     }
 
     /// Handles the messages that arrived; the page calls it every frame. The

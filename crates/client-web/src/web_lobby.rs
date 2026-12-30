@@ -5,9 +5,9 @@
 //! Calls cross to it as `fate_meta::wire` bytes and are answered at once,
 //! from what the store has pushed.
 
+use fate_meta::MetaError;
 use fate_meta::lobby::{CallLobby, Changes};
 use fate_meta::wire::{self, Call, Reply};
-use fate_meta::MetaError;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 

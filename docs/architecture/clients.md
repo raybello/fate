@@ -738,18 +738,42 @@ xychart-beta
 | --- | --- | --- | --- |
 | Client, SDK linked in | 21.063 | 7.229 | 4.978 |
 | Client, after both cuts | 19.784 | **6.783** | 4.687 |
-| Lobby module, online play only | 1.358 | 0.468 | 0.353 |
+| Lobby module, online play only | 1.104 | 0.411 | 0.317 |
+| Client on the main it landed on (8222fe31) | 19.865 | **6.814** | 4.705 |
 
 $$
-\text{headroom} = 7.2 - 6.783 = 0.417\ \text{MB}
+\text{headroom} = 7.2 - 6.814 = 0.386\ \text{MB}
 \qquad
-\text{an online player's total} = 6.783 + 0.468 = 7.251\ \text{MB}
+\text{an online player's total} = 6.783 + 0.411 = 7.194\ \text{MB}
 $$
 
-An online player downloads 0.022 MB more than with the SDK linked in, because the two modules each
-carry their own allocator, formatting and collections. Everyone else downloads 0.446 MB less.
+An online player downloads 0.035 MB less than with the SDK linked in, and everyone else 0.446 MB less.
+The module alone is bigger than the 0.320 MB it took out of the client, because each module carries its
+own allocator, formatting and collections. CI's runner reads about 0.025 MB more than this Mac for the
+same tree.
 
-@PERF@
+**Frame time is unchanged** (`scripts/perf-web.mjs`, headless Chromium, WebGPU, 1920 × 1080, on an
+M-series Mac shared with other builds; before and after run in alternating pairs, the median of three;
+CPU per frame on the main thread, which the browser times in steps of 0.1 ms):
+
+| Scene | CPU p50, before → after | CPU mean | CPU p99 | Frame interval p99 |
+| --- | --- | --- | --- | --- |
+| Mission 1 (`test.m1.autoplay`, 200 s) | 2.5 → 2.5 ms | 3.94 → 3.92 ms | 11.5 → 11.4 ms | 16.7 → 16.7 ms |
+| Networked, 30 players (`activity.yard_skirmish`, 30 s with the start-up) | 2.2 → 2.3 ms | 2.49 → 2.52 ms | 6.4 → 6.3 ms | 16.7 → 16.7 ms |
+
+The networked differences are inside the spread between runs of the same build (p50 2.2 to 2.3 ms, mean
+2.45 to 2.54 ms).
+
+**Going online** (local store, five cold starts, 50 Mbps with 20 ms a request, gzip): the module
+downloads in 0.38 s and the player is signed in 0.48 s after the page asks for it, 0.03 s after the first
+frame. It loads beside the start, so the wait is not seen.
+
+??? warning "Differences from Plane (FATE-60 wasm diet)"
+    - **The lobby module's size has no budget.** CI's `wasm` job prints it; only the client's is checked.
+    - **It loads with the page when `?meta=` is set**, not when **Play online** is pressed: a player with a
+      store is signed in by the time they press it.
+    - **The browser's lobby does not reconnect by itself** when the store goes away, as before (the desktop's
+      does): the menu says why, and a reload signs the same player in again.
 
 ## client-native
 

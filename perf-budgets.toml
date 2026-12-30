@@ -248,9 +248,9 @@ water_draws = 60
 # a frame and no frame interval (the table in PR 251).
 # Raised to 7.2 in FATE-60 (owner-approved 2026-12-30) for the SpacetimeDB
 # client SDK of online play's lobby. The SDK is now a second wasm module
-# (fate_lobby_web, 0.468 MB gzip) that only online play loads and this budget
+# (fate_lobby_web, 0.411 MB gzip) that only online play loads and this budget
 # does not count. With it out, and text shaping at opt-level z, the client is
-# 6.783 MB.
+# 6.814 MB.
 wasm_gz_mb = 7.2
 
 [server]

@@ -147,9 +147,7 @@ pub fn answer(lobby: &mut impl LobbyBackend, call: Call) -> Result<Reply, MetaEr
             req,
             activity,
             vehicle,
-        } => lobby
-            .enqueue(req, activity, vehicle)
-            .map(|()| Reply::Unit),
+        } => lobby.enqueue(req, activity, vehicle).map(|()| Reply::Unit),
         Call::Dequeue { req } => lobby.dequeue(req).map(|()| Reply::Unit),
         Call::Ticket => lobby.ticket().map(Reply::TicketStatus),
         Call::MatchResult { match_id } => lobby

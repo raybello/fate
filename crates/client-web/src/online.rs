@@ -41,7 +41,6 @@ impl WireLobby {
             other => Err(MetaError::Backend(format!("sign in: {other:?}"))),
         }
     }
-
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -478,6 +477,7 @@ mod tests {
     #[test]
     fn the_duel_is_offered_with_its_players_and_length() {
         struct Nothing;
+        use fate_meta::{MatchResultRow, RequestId, TicketStatus};
         impl LobbyBackend for Nothing {
             fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError> {
                 Ok(Vec::new())
