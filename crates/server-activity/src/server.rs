@@ -237,6 +237,17 @@ impl ActivityServer {
             .collect()
     }
 
+    /// The numbers behind the score of the player in `slot`, if the
+    /// activity keeps any.
+    pub fn metrics(&self, slot: usize) -> Option<serde_json::Value> {
+        self.rules.metrics(&self.host.app.world, slot)
+    }
+
+    /// The role the player in `slot` played, if the activity has roles.
+    pub fn role(&self, slot: usize) -> Option<&'static str> {
+        self.rules.role(slot)
+    }
+
     /// Aim snaps logged.
     pub fn aim_snaps(&self) -> u64 {
         self.aim_snaps
