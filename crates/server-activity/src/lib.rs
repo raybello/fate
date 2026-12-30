@@ -18,6 +18,7 @@ pub mod report;
 pub mod rules;
 pub mod server;
 pub mod session;
+pub mod upload;
 
 pub use link::{InputPacket, Link, LinkEvent, Snapshot};
 pub use server::{ActivityServer, MAX_PLAYERS, Standing};
