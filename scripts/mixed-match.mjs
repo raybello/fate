@@ -3,7 +3,8 @@
 // browser players (the transport probe in headless Chrome, some with
 // WebTransport hidden so they join over the WebSocket fallback) in one
 // match at the same time. Every player must decode snapshots at about 30 Hz
-// and the server must keep its 60 Hz tick while they play.
+// and the server must keep its 60 Hz tick while they play. The server's bytes
+// out per player, times 30, must stay within 07b's 1.2 MB/s an instance.
 //
 //   scripts/transport-web-build.sh                       # the probe page
 //   cargo build --release -p fate-server-activity -p fate-transport --bin fate-dev-client
@@ -45,6 +46,9 @@ const activity = opt("--activity", "activity.yard_skirmish");
 // Pass marks: a snapshot every 2 ticks is 30 Hz; the tick is 60 Hz.
 const MIN_SNAPSHOT_HZ = Number(opt("--min-snapshot-hz", 27));
 const MIN_TICK_HZ = Number(opt("--min-tick-hz", 57));
+// 07b §12: an instance of 30 players sends 1.2 MB/s or less. The bytes per
+// player, times 30, must stay under it.
+const MAX_OUT_MB_S_AT_30 = Number(opt("--max-out-mb-s", 1.2));
 
 const WT_PORT = 25433;
 const WS_PORT = WT_PORT + 1;
@@ -85,9 +89,10 @@ async function ticks() {
     const text = await (await fetch(`http://127.0.0.1:${METRICS_PORT}/metrics`)).text();
     const m = text.match(/^fate_tick_seconds_count (\d+)/m);
     const players = text.match(/^fate_players (\d+)/m);
-    return { at: Date.now(), count: m ? Number(m[1]) : NaN, players: players ? Number(players[1]) : NaN };
+    const out = text.match(/^fate_bytes_out_total (\d+)/m);
+    return { at: Date.now(), count: m ? Number(m[1]) : NaN, players: players ? Number(players[1]) : NaN, out: out ? Number(out[1]) : NaN };
   } catch {
-    return { at: Date.now(), count: NaN, players: NaN };
+    return { at: Date.now(), count: NaN, players: NaN, out: NaN };
   }
 }
 
@@ -144,6 +149,8 @@ await sleep(SECONDS * 1000);
 const t1 = await ticks();
 const w1 = await Promise.all(pages.map(async (p) => ({ at: Date.now(), a: await attrs(p) })));
 const tickHz = (t1.count - t0.count) / ((t1.at - t0.at) / 1000);
+const outBps = (t1.out - t0.out) / ((t1.at - t0.at) / 1000);
+const outPerPlayer = outBps / (NATIVE + WEB);
 
 let failed = false;
 const rows = [];
@@ -174,7 +181,8 @@ for (const n of natives) {
   console.log(JSON.stringify(r));
   if (!ok) console.log(`  out: ${n.out.split("\n").slice(-4).join(" | ")}`);
 }
-const tickOk = tickHz >= MIN_TICK_HZ && t1.players === NATIVE + WEB;
+const outAt30 = (outPerPlayer * 30) / 1e6;
+const tickOk = tickHz >= MIN_TICK_HZ && t1.players === NATIVE + WEB && outAt30 <= MAX_OUT_MB_S_AT_30;
 failed ||= !tickOk;
 const hzs = rows.map((r) => r.snapshot_hz);
 const summary = {
@@ -189,6 +197,9 @@ const summary = {
   players_connected: t1.players,
   snapshot_hz_min: Math.min(...hzs),
   snapshot_hz_mean: Number((hzs.reduce((a, b) => a + b, 0) / hzs.length).toFixed(2)),
+  server_out_kb_s: Number((outBps / 1000).toFixed(1)),
+  out_kb_s_per_player: Number((outPerPlayer / 1000).toFixed(2)),
+  out_mb_s_at_30_players: Number(outAt30.toFixed(3)),
 };
 console.log(JSON.stringify(summary));
 if (!tickOk) console.log(`  server: ${server.log().split("\n").slice(-6).join(" | ")}`);
