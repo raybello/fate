@@ -29,6 +29,10 @@ cargo run --release -p fate-tools --bin fate-sim-run -- --replay yard.fatereplay
 | `--tick-log FILE` | Write each tick's time, CPU time (ms) and boosted vehicles |
 | `--record FILE` | Write a replay, and its hashes beside it |
 | `--match-id N`, `--orchestrator-key HEX`, `--players N` | Set by the [orchestrator](../architecture/matchmaking.md): the match, the key its join tokens are signed with, and how many players are coming |
+| `--server-id N`, `--key FILE` | This server's registered `server_key` id and secret key (64 hex digits in the file), which sign the match report ([Match results](../architecture/match-results.md)) |
+| `--meta-url URL`, `--meta-db DB` | The meta store the report goes to. Without them the report is only spooled |
+| `FATE_S3_ENDPOINT`, `FATE_S3_BUCKET`, `FATE_S3_ACCESS_KEY`, `FATE_S3_SECRET_KEY` (environment) | With `--record` on an activity, upload the match replay to S3 at the end of the match (FATE-64; [Match replays](replays.md#upload)) |
+| `--spool DIR` | Where undelivered reports wait (default `/var/lib/fate/reports`, `data/match_reports.ron`) |
 | `--metrics ADDR` | Serve `http://ADDR/metrics` |
 
 The report is one JSON object on stdout. Logs go to stderr; `RUST_LOG=warn` keeps only warnings,
@@ -66,7 +70,7 @@ players on the lag-compensation test ground, a 1 s countdown once both are in.
 ```sh
 tools/dev/certs.sh   # a dev certificate, valid 14 days (see the dev certificates guide)
 fate-server-activity --activity activity.net_duel --listen 127.0.0.1:4433 \
-  --cert tools/dev/certs/cert.pem --key tools/dev/certs/key.pem
+  --cert tools/dev/certs/cert.pem --cert-key tools/dev/certs/key.pem
 # It prints: listening: ... certificate SHA-256 <hash>
 
 # Two desktop clients, joining at start
@@ -90,7 +94,8 @@ http://127.0.0.1:8080/?scene=test.lagcomp.strafe&join=127.0.0.1:4433&hash=<hash>
 
 The client builds the match's scene itself, as the server did. It predicts its own vehicle, draws
 the other ones from interpolated snapshots, and sends its inputs with the aim point. With
-`--hud off` (native) or `hud=demo` (web) the debug overlay adds the net lines:
+`--hud off` on native or `hud=demo` in browser debug builds and builds with
+`FEATURES=net-diagnostics scripts/web-build.sh` shows detailed network diagnostics:
 
 ```text
 net: slot 1 · tick 812 (server 809) · RTT 18 ms

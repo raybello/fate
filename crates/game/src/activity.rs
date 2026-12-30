@@ -3,7 +3,10 @@
 
 use std::sync::OnceLock;
 
+use bevy_ecs::prelude::{Entity, World};
 use serde::Deserialize;
+
+use crate::vehicle::DriverInput;
 
 /// Every activity file, compiled in: (path, text).
 pub const ACTIVITIES: &[(&str, &str)] = &[
@@ -33,6 +36,20 @@ pub struct ScoreDef {
     pub wreck: f32,
     /// A team wins at this many points; `None` plays to time.
     pub to_win: Option<f32>,
+}
+
+/// What a finished match reports to the meta store (FATE-61): its loot
+/// table and how a player's score becomes their contribution. FATE-62 and
+/// FATE-63 give the MVP activities their full contribution formulas.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultsDef {
+    /// The loot table (`data/loot/*.ron`'s `source`).
+    pub loot: String,
+    /// The Origin trait its drops carry, if any.
+    pub origin: Option<String>,
+    /// Contribution per point of score, before the store's cap.
+    pub contribution_per_point: f32,
 }
 
 /// When an aim is logged as too fast to be a hand.
@@ -76,6 +93,9 @@ pub struct ActivityDef {
     pub score: ScoreDef,
     /// Aim-snap logging.
     pub aim_snap: AimSnapDef,
+    /// What the match reports when it ends; `None` reports nothing.
+    #[serde(default)]
+    pub results: Option<ResultsDef>,
     /// Quarry Rush's rules (FATE-63), for an activity that plays them.
     #[serde(default)]
     pub quarry: Option<crate::quarry::QuarryDef>,
@@ -103,6 +123,13 @@ impl ActivityDef {
         }
         if d.aim_snap.deg_per_s <= 0.0 || d.aim_snap.window_ticks == 0 {
             return Err("aim_snap needs a rate and a window".into());
+        }
+        if d.results.as_ref().is_some_and(|r| {
+            r.loot.is_empty()
+                || !r.contribution_per_point.is_finite()
+                || r.contribution_per_point < 0.0
+        }) {
+            return Err("results needs a loot table and a contribution of 0 or more".into());
         }
         if let Some(q) = &d.quarry {
             q.check()?;
@@ -133,6 +160,7 @@ impl ActivityDef {
                 deg_per_s: 720.0,
                 window_ticks: 12,
             },
+            results: None,
             quarry: None,
         }
     }
@@ -152,6 +180,82 @@ pub struct MatchClock {
     /// The activity server drives the clock; an offline scene leaves it.
     pub server: bool,
 }
+
+/// Wrecked vehicles whose player is due a fresh one: wrecked at least
+/// `after` ticks ago and not yet replaced, by slot.
+pub fn respawn_due(world: &mut World, after: u32) -> Vec<(Entity, DriverInput)> {
+    let now = world.resource::<fate_core::Tick>().0;
+    let mut due: Vec<(Entity, DriverInput)> = world
+        .query::<(Entity, &crate::damage::Wrecked, &DriverInput)>()
+        .iter(world)
+        .filter(|(_, w, _)| !w.respawned && now >= w.tick + after)
+        .map(|(e, _, d)| (e, *d))
+        .collect();
+    due.sort_by_key(|d| d.1.0);
+    due
+}
+
+/// Gives the player of `wreck` a fresh `def` at `at`: their input slot,
+/// team and weapon controls move over, the wreck is marked replaced, and the
+/// terrain's colliders follow the new bodies. `None` if it cannot be built.
+pub fn respawn_at(
+    world: &mut World,
+    wreck: Entity,
+    driver: DriverInput,
+    def: &fate_sim::vehicle::VehicleDef,
+    at: fate_sim::Isometry,
+) -> Option<Entity> {
+    let fresh = crate::vehicle::spawn_vehicle_in(world, def, crate::garage::library(), at).ok()?;
+    let team = world.get::<crate::weapons::Team>(wreck).copied();
+    let mut w = world.entity_mut(wreck);
+    w.remove::<DriverInput>();
+    if let Some(mut wr) = w.get_mut::<crate::damage::Wrecked>() {
+        wr.respawned = true;
+    }
+    let mut f = world.entity_mut(fresh);
+    f.insert((driver, crate::weapons::WeaponControl::default()));
+    if let Some(t) = team {
+        f.insert(t);
+    }
+    let bodies: Vec<(fate_sim::BodyHandle, bool)> = {
+        let v = world.resource::<crate::vehicle::Vehicles>();
+        let a = &v.0.last().expect("spawned").assembly;
+        std::iter::once((a.root, false))
+            .chain(a.wheels.iter().map(|w| (w.body, true)))
+            .collect()
+    };
+    if let Some(mut t) = world.get_resource_mut::<crate::terrain::Terrain>() {
+        t.focus.extend(bodies);
+    }
+    Some(fresh)
+}
+
+/// Removes the husks of replaced wrecks older than `after` ticks, so a long
+/// match does not pile up bodies (the 12-bot Brawl ran 112 respawns in 10
+/// minutes). Parts that broke off stay as debris.
+pub fn clear_wrecks(world: &mut World, after: u32) {
+    let now = world.resource::<fate_core::Tick>().0;
+    let old: Vec<Entity> = world
+        .query::<(Entity, &crate::damage::Wrecked)>()
+        .iter(world)
+        .filter(|(_, w)| w.respawned && now >= w.tick + after)
+        .map(|(e, _)| e)
+        .collect();
+    for e in old {
+        crate::vehicle::despawn_vehicle(world, e);
+    }
+}
+
+/// What a scene's own bots chose to do next, by slot: the activity server's
+/// in-process bots send these, so bots that read the world (Quarry Rush's)
+/// play on the server as they do offline.
+#[derive(bevy_ecs::prelude::Resource, Clone)]
+pub struct BotInputs(pub std::sync::Arc<dyn Fn() -> Vec<fate_core::InputFrame> + Send + Sync>);
+
+/// The player slot this client plays (0 offline and in a single-player
+/// scene; a networked client sets the slot the server gave it).
+#[derive(bevy_ecs::prelude::Resource, Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct LocalSlot(pub usize);
 
 /// Every compiled-in activity.
 pub fn library() -> &'static [ActivityDef] {

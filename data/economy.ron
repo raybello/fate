@@ -71,4 +71,22 @@
     // of up to `rate_limit_burst` (a token bucket).
     rate_limit_per_s: 20,
     rate_limit_burst: 40,
+    // Match results from activity servers (FATE-61, 07b §7 and §8). mmr is
+    // a per-activity Elo that starts at meta.ron's mmr_start (1000) and moves
+    // with K = 24. A player's change
+    // is K times the mean over every player with another placement of
+    // (score - expected), where score is 1 for placing above them and 0
+    // below, and expected is 1 / (1 + 10^((theirs - yours) / 400)).
+    // Teammates share a placement, so they never rate against each other.
+    // A report is refused if a contribution is over max_contribution (the
+    // 07b §10 cap) or the match ran longer than max_duration_s. A wrecked
+    // owned vehicle is wrecked for good only in the activities listed in
+    // persist_wrecks (FATE-62's flag, which waits for the owner); elsewhere
+    // the wreck costs condition only, like any other part damage.
+    matches: (
+        mmr_k: 24.0,
+        max_contribution: 1000,
+        max_duration_s: 3600,
+        persist_wrecks: [],
+    ),
 )
