@@ -106,6 +106,11 @@ impl Sessions {
         &self.slots
     }
 
+    /// A slot's team, if the activity has teams.
+    pub fn team(&self, slot: usize) -> Option<u8> {
+        self.teams.get(slot).copied().flatten()
+    }
+
     /// Players connected.
     pub fn connected(&self) -> usize {
         self.slots

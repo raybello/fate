@@ -20,10 +20,13 @@ fate-transport.workspace = true
 xxhash-rust.workspace = true
 fate-replay.workspace = true
 fate-meta.workspace = true
+fate-meta-spacetime.workspace = true
 anyhow.workspace = true
 bevy_ecs.workspace = true
 clap.workspace = true
 ed25519-dalek.workspace = true
+pollster.workspace = true
+ron.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -36,5 +39,7 @@ rustix.workspace = true
 
 [dev-dependencies]
 fate-net = { workspace = true, features = ["game"] }
+fate-meta = { workspace = true, features = ["conformance"] }
+fate-meta-memory.workspace = true
 fate-sim.workspace = true
 glam.workspace = true
