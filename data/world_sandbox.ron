@@ -1,0 +1,20 @@
+// The open-world sandbox scene (FATE-128): `world.sandbox`. The world is
+// the open-world generator (`data/worldgen.ron` layer 8, `open_world`) for
+// `seed`. The runners' default seed (1) plays this seed; any other
+// `--seed N` plays world seed N, so other worlds are one flag away.
+(
+    version: 1,
+    seed: 26,
+    // The pickup starts on the settlement pad, `start_back_m` short of its
+    // centre on the road from the town, facing away from the town, and
+    // drives on into open ground: shaping fades in from 80 m to 300 m off
+    // the route.
+    start_back_m: 20.0,
+    // The scripted drive: handbrake until `drive_from_tick`, then
+    // `throttle` (of 127) with a slow weave of `steer` (of 127) every
+    // `weave_ticks`, so the run crosses slopes as well as climbing them.
+    drive_from_tick: 60,
+    throttle: 90,
+    steer: 30,
+    weave_ticks: 240,
+)

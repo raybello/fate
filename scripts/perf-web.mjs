@@ -43,6 +43,8 @@ const SCENES = [
   ["storm", "test.abilities.storm_host", 10],
   // The river and its ford, water across much of the view (FATE-137).
   ["ford", "world.ford", 30],
+  // The open world: shaped hills, valleys and mesas (FATE-128).
+  ["sandbox", "world.sandbox", 30],
 ];
 
 const args = process.argv.slice(2);

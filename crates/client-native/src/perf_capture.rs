@@ -51,6 +51,8 @@ pub const SCENES: &[(&str, &str, Option<u32>)] = &[
     ("storm", "test.abilities.storm_host", Some(600)),
     // The river and its ford, water across much of the view (FATE-137).
     ("ford", "world.ford", Some(1800)),
+    // The open world: shaped hills, valleys and mesas (FATE-128).
+    ("sandbox", "world.sandbox", Some(1800)),
 ];
 
 /// The longest a mission autoplay runs.

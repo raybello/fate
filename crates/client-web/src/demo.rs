@@ -1107,7 +1107,11 @@ impl Demo {
         net: Option<NetSession>,
     ) -> Result<Self, String> {
         let networked = net.is_some();
-        if id.starts_with("terrain.") || id.starts_with("world.") {
+        // The client's own terrain views; a registered scenario of the same
+        // prefix (`world.sandbox`, FATE-128) plays as a scenario.
+        if (id.starts_with("terrain.") || id.starts_with("world."))
+            && fate_game::scenarios::make(id).is_none()
+        {
             return Self::terrain(r, id, seed);
         }
         if id == "render.showcase" {

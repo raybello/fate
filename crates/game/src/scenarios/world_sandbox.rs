@@ -1,0 +1,193 @@
+//! `world.sandbox` (FATE-128): the open world. The pickup starts on the
+//! settlement pad of the open-world generator (eroded uplands, valleys,
+//! mesas; `data/worldgen.ron` layer 8) and drives off the pad into open
+//! ground with a slow weave. The world's seed and the drive are in
+//! `data/world_sandbox.ron`.
+//!
+//! Mission worlds use `Generator::new` and never see the shaping layer, so
+//! their goldens are untouched.
+
+use fate_core::{App, CurrentInputs, InputFrame, Quat, Tick, Vec3, WorldPos};
+use fate_sim::Isometry;
+use fate_world::WorldData;
+use fate_world::voxel::I64Vec3;
+use fate_world::worldgen::Generator;
+use serde::Deserialize;
+
+use super::{PICKUP, Scenario, SceneModels, SceneView};
+use crate::physics;
+use crate::terrain::{self, Terrain};
+use crate::vehicle::{self, DriverInput, Vehicles};
+use crate::{content, origin};
+
+/// `data/world_sandbox.ron`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SandboxParams {
+    /// Format version (1).
+    pub version: u32,
+    /// The world seed the default runner seed (1) plays.
+    pub seed: u64,
+    /// How far short of the pad's centre the pickup starts, m.
+    pub start_back_m: f32,
+    /// Handbrake until this tick.
+    pub drive_from_tick: u32,
+    /// Throttle while driving, of 127.
+    pub throttle: i8,
+    /// Weave steering, of 127.
+    pub steer: i8,
+    /// Ticks per weave direction.
+    pub weave_ticks: u32,
+}
+
+impl SandboxParams {
+    /// The compiled-in file.
+    pub fn builtin() -> SandboxParams {
+        let p: SandboxParams = ron::from_str(include_str!("../../../../data/world_sandbox.ron"))
+            .expect("data/world_sandbox.ron is valid");
+        assert_eq!(p.version, 1, "data/world_sandbox.ron: unsupported version");
+        p
+    }
+
+    /// The world seed for runner seed `seed`: the file's seed for the
+    /// default (1), else `seed` itself.
+    pub fn world_seed(&self, seed: u64) -> u64 {
+        if seed == 1 { self.seed } else { seed }
+    }
+}
+
+fn abs(p: WorldPos) -> Vec3 {
+    p.chunk.as_vec3() * fate_core::CHUNK_SIZE + p.local
+}
+
+/// Where the pickup starts in the open world of `seed`, on the ground, and
+/// its yaw (forward is −Z turned by the yaw): on the settlement pad, facing
+/// away from the town.
+pub fn sandbox_start(g: &Generator, back_m: f32) -> (Vec3, f32) {
+    let s = abs(g.settlement());
+    let dir = Vec3::new(s.x, 0.0, s.z).normalize_or(Vec3::NEG_Z);
+    let p = s - dir * back_m;
+    let h = g.column(p.x, p.z).height;
+    (Vec3::new(p.x, h, p.z), libm::atan2f(-dir.x, -dir.z))
+}
+
+/// The scene.
+pub struct WorldSandbox {
+    p: SandboxParams,
+}
+
+impl Default for WorldSandbox {
+    fn default() -> Self {
+        Self {
+            p: SandboxParams::builtin(),
+        }
+    }
+}
+
+impl Scenario for WorldSandbox {
+    fn id(&self) -> &'static str {
+        "world.sandbox"
+    }
+    fn description(&self) -> &'static str {
+        "the open world: hills, valleys and mesas from the seed; the pickup drives off the settlement pad (FATE-128)"
+    }
+    fn default_ticks(&self) -> u32 {
+        1800
+    }
+    fn models(&self) -> Option<SceneModels> {
+        Some(SceneModels {
+            vehicles: vec![PICKUP],
+            ..Default::default()
+        })
+    }
+    fn view(&self) -> SceneView {
+        SceneView {
+            plain_ground: true,
+            ..SceneView::chase()
+        }
+    }
+    fn build(&mut self, app: &mut App, seed: u64) {
+        let g = Generator::open_world(self.p.world_seed(seed));
+        let (start, yaw) = sandbox_start(&g, self.p.start_back_m);
+        physics::install(app);
+        origin::install(app);
+        let world = WorldData::new(g.seed, Box::new(g));
+        terrain::install(app, Terrain::new(world));
+        vehicle::install(app);
+        let lib = content::library().expect("embedded part data");
+        let def = content::vehicle(PICKUP).expect("embedded vehicle");
+        let wo = *app.world.resource::<fate_core::WorldOrigin>();
+        let local = wo.to_local(WorldPos::new(I64Vec3::ZERO, start + Vec3::Y * 0.6));
+        let e = vehicle::spawn_vehicle(
+            app,
+            &def,
+            &lib,
+            Isometry {
+                pos: local,
+                // About +Y, from libm so every platform agrees.
+                rot: Quat::from_xyzw(0.0, libm::sinf(yaw * 0.5), 0.0, libm::cosf(yaw * 0.5)),
+            },
+        )
+        .expect("assemble the pickup");
+        app.world.entity_mut(e).insert(DriverInput(0));
+        let (frame, wheels) = {
+            let v = &app.world.resource::<Vehicles>().0[0];
+            (
+                v.assembly.root,
+                v.assembly.wheels.iter().map(|w| w.body).collect::<Vec<_>>(),
+            )
+        };
+        {
+            let mut t = app.world.resource_mut::<Terrain>();
+            t.focus.push((frame, false));
+            t.focus.extend(wheels.into_iter().map(|w| (w, true)));
+        }
+        app.world.insert_resource(origin::Focus(frame));
+        terrain::prime(app);
+        app.world.init_resource::<CurrentInputs>();
+    }
+    fn inputs(&mut self, tick: Tick) -> Vec<InputFrame> {
+        let p = &self.p;
+        if tick.0 < p.drive_from_tick {
+            return vec![InputFrame {
+                buttons: vehicle::BUTTON_HANDBRAKE,
+                ..Default::default()
+            }];
+        }
+        let leg = (tick.0 - p.drive_from_tick) / p.weave_ticks.max(1);
+        let steer = if leg.is_multiple_of(2) { p.steer } else { -p.steer };
+        vec![InputFrame {
+            throttle: p.throttle,
+            steer,
+            ..Default::default()
+        }]
+    }
+}
+
+pub(super) fn scenarios() -> Vec<super::Factory> {
+    vec![|| Box::new(WorldSandbox::default())]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_seed_plays_the_data_seed() {
+        let p = SandboxParams::builtin();
+        assert_eq!(p.world_seed(1), p.seed);
+        assert_eq!(p.world_seed(7), 7);
+    }
+
+    #[test]
+    fn start_is_on_the_pad_facing_away_from_town() {
+        let p = SandboxParams::builtin();
+        let g = Generator::open_world(p.seed);
+        let (start, yaw) = sandbox_start(&g, p.start_back_m);
+        let s = abs(g.settlement());
+        assert!((Vec3::new(start.x, 0.0, start.z) - Vec3::new(s.x, 0.0, s.z)).length() < 21.0);
+        // Forward (−Z turned by the yaw) points away from the town.
+        let fwd = Vec3::new(-libm::sinf(yaw), 0.0, -libm::cosf(yaw));
+        assert!(fwd.dot(Vec3::new(s.x, 0.0, s.z)) > 0.0);
+    }
+}

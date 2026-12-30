@@ -132,4 +132,42 @@
         entrance_scale_m: 120.0,
         entrance_threshold: 0.2,
     ),
+    // Layer 8 (FATE-128): open-world shaping. Only worlds made with
+    // `Generator::open_world` (the world.sandbox scenario, and later the open
+    // world) get it; mission worlds keep their ground and their goldens. All
+    // of it fades out near the route as mountains do.
+    open_world: (
+        // Eroded uplands: erosion-like fBm (each octave damped by the slope
+        // the coarser ones built), squared so peaks are rarer than valleys.
+        // `amplitude_m` in full rocky hills, `plains_share` of it on plains.
+        uplands: (
+            scale_m: 1400.0,
+            octaves: 6,
+            amplitude_m: 70.0,
+            plains_share: 0.35,
+            erosion: 1.0,
+        ),
+        // Broad valleys along the river field, so rivers run in valley
+        // floors: `width` in river-field units (rivers are 0.004), at most
+        // `depth_m` deep and never more than `relief_share` of the hills.
+        valleys: (
+            width: 0.08,
+            depth_m: 24.0,
+            relief_share: 0.8,
+        ),
+        // Mesa regions: terraces `terrace_m` high (risers `riser` of each
+        // step) and flat-topped plateaus `height_m` up on cliffs where the
+        // outline field passes `shape_threshold` (over `cliff`).
+        mesas: (
+            region_scale_m: 3000.0,
+            region_from: 0.15,
+            region_full: 0.35,
+            shape_scale_m: 500.0,
+            shape_threshold: 0.1,
+            cliff: 0.05,
+            height_m: 30.0,
+            terrace_m: 6.0,
+            riser: 0.3,
+        ),
+    ),
 )
