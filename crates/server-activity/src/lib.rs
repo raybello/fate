@@ -9,6 +9,7 @@
 pub mod aim_watch;
 pub mod clock;
 pub mod input_queue;
+pub mod lagcomp;
 pub mod lifecycle;
 pub mod link;
 pub mod loopback;

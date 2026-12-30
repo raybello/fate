@@ -91,6 +91,7 @@ fn run() -> f64 {
                     tracer: false,
                     model: fate_game::weapons::ProjectileModel::default(),
                     age: 0.0,
+                    rewind: None,
                 });
             }
         }

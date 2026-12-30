@@ -98,6 +98,8 @@ impl Link for BotLink {
                     .iter()
                     .filter_map(|f| f.get(player).copied())
                     .collect(),
+                view_tick: None,
+                rtt_ms: None,
             };
             out.push(LinkEvent::Input(ConnId(player as u64), packet));
         }
