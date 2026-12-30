@@ -25,6 +25,7 @@
 //! A piece wider than a record's box can hold (15.9 m half-extents) is
 //! split into several records with disjoint boxes.
 
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 
 use fate_core::{Vec3, WorldPos};
@@ -161,7 +162,7 @@ pub fn margin_m() -> f32 {
 }
 
 /// Finds the islands `e` cut loose in `chunks` (see the module docs).
-pub fn detect(chunks: &BTreeMap<ChunkCoord, Chunk>, e: &Edit) -> Vec<Island> {
+pub fn detect(chunks: &BTreeMap<ChunkCoord, impl Borrow<Chunk>>, e: &Edit) -> Vec<Island> {
     // The chunk of the last lookup: consecutive fill steps nearly always
     // stay in one chunk, so this saves a map lookup per sample.
     let last: std::cell::Cell<Option<(ChunkCoord, &Chunk)>> = std::cell::Cell::new(None);
@@ -171,7 +172,7 @@ pub fn detect(chunks: &BTreeMap<ChunkCoord, Chunk>, e: &Edit) -> Vec<Island> {
         {
             return Some(ch);
         }
-        let ch = chunks.get(&c)?;
+        let ch = chunks.get(&c)?.borrow();
         last.set(Some((c, ch)));
         Some(ch)
     };
@@ -185,7 +186,7 @@ pub fn detect(chunks: &BTreeMap<ChunkCoord, Chunk>, e: &Edit) -> Vec<Island> {
         let (c, l) = home(g);
         chunks
             .get(&c)
-            .map_or(0, |ch| ch.mat[index(l[0], l[1], l[2])])
+            .map_or(0, |ch| ch.borrow().mat[index(l[0], l[1], l[2])])
     };
     let centre = sample_at(e.pos);
     let ext = (e.half_extent() / VOXEL).ceil().as_i64vec3() + I64Vec3::splat(2);
