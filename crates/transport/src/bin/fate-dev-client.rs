@@ -5,7 +5,13 @@
 //! ```text
 //! fate-dev-client --hash <sha256 from the server> [--host 127.0.0.1]
 //!                 [--port 4433] [--ws-port 4434] [--seconds 10]
+//!                 [--token dev] [--summary]
 //! ```
+//!
+//! `--token` names the player (any text in dev; one slot per token).
+//! `--summary` prints a last JSON line (`summary {...}`): the transport, the
+//! snapshots decoded, and the snapshot rate from the first snapshot to the
+//! end, for `scripts/mixed-match.mjs` (FATE-67).
 
 use std::time::{Duration, Instant};
 
@@ -32,6 +38,8 @@ fn main() {
     let seconds: u64 = arg(&args, "--seconds")
         .and_then(|s| s.parse().ok())
         .unwrap_or(10);
+    let token = arg(&args, "--token").unwrap_or_else(|| "dev".into());
+    let summary = args.iter().any(|a| a == "--summary");
     let hashes = arg(&args, "--hash")
         .and_then(|h| parse_hash(&h))
         .into_iter()
@@ -45,7 +53,7 @@ fn main() {
         join: Event::Join {
             protocol_version: PROTOCOL_VERSION,
             build_hash: build_hash(&cfg),
-            token: b"dev".to_vec(),
+            token: token.clone().into_bytes(),
         },
     })
     .unwrap_or_else(|e| {
@@ -62,6 +70,8 @@ fn main() {
     let mut next = start;
     let mut frames: Vec<InputFrame> = Vec::new();
     let (mut snapshots, mut rtt_ms) = (0u32, 0.0f32);
+    let mut first_snapshot: Option<Instant> = None;
+    let mut closed: Option<String> = None;
     for tick in 0u32.. {
         if start.elapsed() > Duration::from_secs(seconds) {
             break;
@@ -69,17 +79,25 @@ fn main() {
         for i in link.poll() {
             match i {
                 Incoming::Datagram(d) => match conn.receive(&d, &cfg) {
-                    Ok(ClientIncoming::Snapshot { complete: true, .. }) => snapshots += 1,
+                    Ok(ClientIncoming::Snapshot { complete: true, .. }) => {
+                        snapshots += 1;
+                        first_snapshot.get_or_insert_with(Instant::now);
+                    }
                     Ok(ClientIncoming::TimeSync(t)) => {
                         let now = start.elapsed().as_micros() as u32;
                         rtt_ms = now.wrapping_sub(t.echo_client_time_us) as f32 / 1000.0;
                     }
                     _ => {}
                 },
-                Incoming::Event(e) => println!("event: {e:?}"),
+                Incoming::Event(e) => {
+                    if !summary {
+                        println!("event: {e:?}");
+                    }
+                }
                 Incoming::Closed(why) => {
                     println!("closed: {why}");
-                    return;
+                    closed = Some(why);
+                    break;
                 }
             }
         }
@@ -110,7 +128,10 @@ fn main() {
             );
             link.send_datagram(&p);
         }
-        if tick % 300 == 299 {
+        if closed.is_some() {
+            break;
+        }
+        if tick % 300 == 299 && !summary {
             let s = link.stats();
             let held = conn.latest().map_or(0, |(_, v)| v.len());
             println!(
@@ -125,6 +146,24 @@ fn main() {
         if let Some(w) = next.checked_duration_since(Instant::now()) {
             std::thread::sleep(w);
         }
+    }
+    if summary {
+        let s = link.stats();
+        let since = first_snapshot.map_or(0.0, |t| t.elapsed().as_secs_f64());
+        let rate = if since > 0.0 {
+            f64::from(snapshots.saturating_sub(1)) / since
+        } else {
+            0.0
+        };
+        println!(
+            "summary {{\"token\":{token:?},\"kind\":\"{:?}\",\"snapshots\":{snapshots},\"seconds_receiving\":{since:.2},\"snapshot_hz\":{rate:.2},\"rtt_ms\":{:.1},\"loss\":{:.4},\"closed\":{}}}",
+            s.kind,
+            s.rtt_ms,
+            s.loss,
+            closed
+                .as_ref()
+                .map_or("null".to_string(), |c| format!("{c:?}"))
+        );
     }
     link.close();
 }

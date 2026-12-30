@@ -175,3 +175,20 @@ runs it in headless Chrome on changes to the protocol or the transport.
 
 Safari runs WebTransport with `serverCertificateHashes`, but it reports no
 `getStats` RTT, so the client takes the RTT from its own pings there.
+
+
+### Mixed match (FATE-67)
+
+`scripts/mixed-match.mjs` puts desktop and browser players in one real match. One
+`fate-server-activity --listen` hosts `activity.yard_skirmish`. The desktop players are
+`fate-dev-client --token desktop-N --summary`. The browser players are the probe page with
+`token=browser-N`, and the first few have `nowt=1`, so they join over the WebSocket. Players stay
+for 60 s. The script reads each player's snapshot rate, and the server's tick rate from its
+`/metrics` (`fate_tick_seconds_count`). The `mixed match` job in `web-transport.yml` runs it.
+
+| Players (desktop + browser, WSS) | Snapshots per player | Server tick | Connected |
+| --- | --- | --- | --- |
+| 6 + 6 (2) | 29.99 to 30 Hz | 59.99 Hz | 12 |
+| 15 + 15 (3), `FATE_GATE_FULL=1` | 29.98 to 30 Hz | 59.99 Hz | 30 |
+
+Local runs, M1 Pro, release.
