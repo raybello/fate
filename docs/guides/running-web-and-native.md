@@ -73,7 +73,12 @@ sequenceDiagram
 
 ### Hosted build: isolation without headers
 
-GitHub Pages, which hosts <https://raybello.github.io/fate/play/>, can't send
+The hosted build is on Cloudflare (the Worker `fate`, static assets) at <https://fate.raymondbello11.workers.dev/play/>, which
+sends the headers itself from `tools/deploy/web/_headers`, so the page is
+isolated on its first load. The docs workflow deploys it on every push to
+`main` (`cloudflare deploy`, `wrangler deploy` with `tools/deploy/web/wrangler.toml`) and then checks it in headless Chrome
+(`cloudflare isolation`). The same build stays on GitHub Pages at
+<https://raybello.github.io/fate/play/> as the fallback. GitHub Pages can't send
 the headers. The page imports `coi.js` first, which registers `coi-sw.js`. That
 service worker re-serves every response with the headers. `coi.js` waits until
 the worker is active, then reloads once, so the second load is isolated. On a

@@ -78,13 +78,26 @@ impl TileInput {
     /// no chunk of its own column is loaded. Neighbours that are not loaded
     /// count as no ground: build the tile again when they arrive.
     pub fn gather(world: &WorldData, coord: TileCoord, cfg: &NavConfig) -> Option<Self> {
+        Self::gather_with(world, coord, cfg, |x, z| {
+            world.source().deep_layers(x, z, 0)
+        })
+    }
+
+    /// [`Self::gather`], with the generated layers of a chunk column from
+    /// `layers`: asking the generator takes longer than the copy.
+    pub(super) fn gather_with(
+        world: &WorldData,
+        coord: TileCoord,
+        cfg: &NavConfig,
+        mut layers: impl FnMut(i64, i64) -> (i64, i64),
+    ) -> Option<Self> {
         let around = || (-1..=1).flat_map(|dz| (-1..=1).map(move |dx| (dx, dz)));
         let any = |y: i64| {
             around().any(|(dx, dz)| world.is_loaded(ChunkCoord::new(coord.x + dx, y, coord.z + dz)))
         };
         let (mut lo, mut hi) = (i64::MAX, i64::MIN);
         for (dx, dz) in around() {
-            let (a, b) = world.source().deep_layers(coord.x + dx, coord.z + dz, 0);
+            let (a, b) = layers(coord.x + dx, coord.z + dz);
             lo = lo.min(a);
             hi = hi.max(b);
         }

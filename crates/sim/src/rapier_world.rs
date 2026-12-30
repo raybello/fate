@@ -1062,6 +1062,19 @@ impl PhysicsWorld for RapierWorld {
         })
     }
 
+    fn body_bounds(&self, b: BodyHandle) -> Option<(Vec3, Vec3)> {
+        self.body(b)
+            .colliders
+            .iter()
+            .filter_map(|&i| self.t.colliders[i as usize].as_ref())
+            .filter_map(|cs| self.w.colliders.get(cs.co))
+            .map(|co| {
+                let b = co.compute_aabb();
+                (b.mins, b.maxs)
+            })
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
     fn shape_cast(
         &self,
         shape: &Shape,
