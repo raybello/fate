@@ -169,7 +169,7 @@ fn bytes_for(n: u32, c: &NetConfig) -> (f64, f64, usize) {
     let mut server = ServerConn::new(c);
     let mut client = ClientConn::new(c);
     let mut out = Vec::new();
-    let ack = Input {
+    let ack = Input { view_tick: None,
         first_tick: 0,
         frames: vec![InputFrame::default()],
     };
