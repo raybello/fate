@@ -111,3 +111,30 @@ Both clients default to Off while the active tiers await frame-time
 measurements. Tier settings live in `data/irradiance.ron`.
 [ADR 0019](../adr/0019-irradiance-probes.md) describes the alternatives and
 the measurement required before enabling a tier by default.
+
+### Probe captures and timings
+
+The sandbox uses its default seed. The tunnel pair uses the same tick in
+`test.roads.drive`, at midnight with the pickup headlight on. The roof and
+walls receive less skylight inside the tunnel. The headlight still defines
+the road ahead. The terrain branch supplies the tunnel. The under-tree
+comparison awaits the foliage assets.
+
+| View | Off | High |
+| --- | --- | --- |
+| Sandbox valley at noon | ![Valley, probes off](../assets/img/fate-128-irradiance/valley-off.jpg) | ![Valley, high probes](../assets/img/fate-128-irradiance/valley-high.jpg) |
+| Tunnel at midnight | ![Tunnel, probes off](../assets/img/fate-128-irradiance/tunnel-off.jpg) | ![Tunnel, high probes](../assets/img/fate-128-irradiance/tunnel-high.jpg) |
+| Sandbox at dusk | ![Dusk, probes off](../assets/img/fate-128-irradiance/dusk-off.jpg) | ![Dusk, high probes](../assets/img/fate-128-irradiance/dusk-high.jpg) |
+
+Optimized native development build on an Apple M1 Pro with Metal, Medium,
+1920 × 1080, frozen at 17:30 and vsync disabled. Each case ran for 480
+frames. The table reports whole-frame intervals and renderer GPU medians.
+
+| Scene | Tier | Median interval | P95 interval | Mean interval | Median GPU |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Mission 1 | Off | 8.16 ms | 13.90 ms | 14.80 ms | 6.37 ms |
+| Mission 1 | Low | 6.52 ms | 10.82 ms | 8.58 ms | 5.14 ms |
+| Mission 1 | High | 6.28 ms | 11.47 ms | 8.72 ms | 5.25 ms |
+| World sandbox | Off | 6.66 ms | 13.75 ms | 11.62 ms | 5.45 ms |
+| World sandbox | Low | 6.68 ms | 11.40 ms | 10.34 ms | 5.42 ms |
+| World sandbox | High | 7.37 ms | 12.19 ms | 10.58 ms | 5.55 ms |
