@@ -8,8 +8,9 @@
 use fate_core::math::I64Vec3;
 use fate_core::{Quat, Vec3, WorldPos};
 use fate_world::persist::EditRecord;
+use fate_world::source::FlatSource;
 use fate_world::world_data::apply_to_chunk;
-use fate_world::{Brush, Chunk, ChunkCoord, Edit, EditOp, Material};
+use fate_world::{Brush, Chunk, ChunkCoord, Edit, EditOp, Material, WorldData};
 
 const VOXEL: f32 = 0.5;
 /// One quantisation step of the stored field, metres.
@@ -17,6 +18,35 @@ const STEP: f32 = VOXEL * 2.0 / 127.0;
 
 fn at(x: f32, y: f32, z: f32) -> WorldPos {
     WorldPos::new(I64Vec3::ZERO, Vec3::new(x, y, z))
+}
+
+#[test]
+fn editing_a_shared_chunk_leaves_other_coordinates_intact() {
+    let source = FlatSource {
+        height: 8.0,
+        material: Material::Dirt,
+    };
+    let mut world = WorldData::new(1, Box::new(source)).share_identical_chunks();
+    let first = ChunkCoord::new(0, 0, 0);
+    let second = ChunkCoord::new(1, 0, 0);
+    world.load(first);
+    world.load(second);
+    let before = world.chunk(second).unwrap().hash();
+    assert!(std::ptr::eq(
+        world.chunk(first).unwrap(),
+        world.chunk(second).unwrap()
+    ));
+
+    world.apply(&Edit::sphere(
+        at(8.0, 8.0, 8.0),
+        1.0,
+        EditOp::Remove,
+        Material::Air,
+    ));
+
+    assert_ne!(world.chunk(first).unwrap().hash(), before);
+    assert_eq!(world.chunk(second).unwrap().hash(), before);
+    assert_eq!(world.chunk(second).unwrap().version, 0);
 }
 
 #[test]
