@@ -70,6 +70,9 @@ content. That gives three things:
 - a page that was open during a deploy finds out: a volume it asks for is
   gone, so it reloads `fate.pak` once and reads the entry from the new index.
 
+The hosted page names its index by content hash too
+([Caching](../guides/running-web-and-native.md#caching)).
+
 The build is deterministic: the same files give the same bytes and names.
 
 ## Sizes
@@ -121,7 +124,7 @@ The before row is CI's build of f5ece85, whose wasm did not go through
 | Client | Order |
 | --- | --- |
 | Desktop | Under each of `$FATE_ASSETS`, the executable's folder, `Contents/Resources`, the current folder and the checkout: the loose file, then that folder's `fate.pak`. A checkout needs no pack. |
-| Web | `fate.pak` next to the page, then the entry's volume. |
+| Web | The index the page names in `<html data-pak>`, or else `fate.pak` next to the page, then the entry's volume from the index's folder. |
 
 `fate-tools pak <dir> --list` prints every entry with its volume, codec and
 sizes. The tests in `crates/pak/tests/round_trip.rs` pack and read back both
