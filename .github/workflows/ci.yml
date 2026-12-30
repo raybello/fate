@@ -618,6 +618,11 @@ jobs:
         run: |
           grep -q "wbg_rayon_PoolBuilder" dist/threads/bench/mt-simd/fate_client_web.js
           ls dist/threads/bench/mt-simd/snippets/wasm-bindgen-rayon-*/src/workerHelpers.no-bundler.js
+      - name: Build the threaded Quarry client
+        env:
+          OUT: dist/threads/threaded
+          CARGO_TARGET_DIR: ${{ runner.temp }}/wasm-threads-client
+        run: scripts/web-build.sh --threads
       - uses: actions/upload-artifact@v4
         with:
           name: fate-threads-spike
@@ -625,7 +630,7 @@ jobs:
           retention-days: 7
       - name: Remove the threaded builds
         if: always()
-        run: rm -rf "${{ runner.temp }}/wasm-threads" dist/threads
+        run: rm -rf "${{ runner.temp }}/wasm-threads" "${{ runner.temp }}/wasm-threads-client" dist/threads
 
   web-isolation:
     # Optional, not a required check (FATE-65). The hosted web build must be
@@ -659,6 +664,10 @@ jobs:
           if [ -f site/threads/threads.html ]; then
             cp crates/client-web/web/threads.html crates/client-web/web/coi.js crates/client-web/web/coi-sw.js site/threads/
             cases=play,threads
+          fi
+          if [ -f site/threads/threaded/index.html ]; then
+            mv site/threads/threaded site/threaded
+            cases="$cases,quarry"
           fi
           echo "CASES=$cases" >> "$GITHUB_ENV"
       - name: playwright-core
