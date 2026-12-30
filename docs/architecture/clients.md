@@ -562,6 +562,17 @@ CPU per frame on the main thread, the frame interval was 16.7 ms throughout):
 Mission 1 was measured on the first cut, which also had the image decoders at "z" (a superset
 of the shipped change); the fleet on both.
 
+**FATE-62, the font crates.** Main had grown back to 6.791 MB on CI by 2026-12-30, and Scrapyard
+Brawl took it over the budget. The font reader (skrifa, read-fonts) and the glyph rasteriser
+(vello_cpu, vello_common) are now at `opt-level = "z"` as well: they run once per glyph and size,
+and egui draws from its atlas after that. Text shaping (harfrust) runs whenever a HUD number
+changes, so it stays at 3. Same branch, local build, gzip -9:
+
+| Web build | wasm, raw | wasm, gzip -9 | Headroom to 6.8 MB |
+| --- | --- | --- | --- |
+| Brawl | 19.76 MB | 6.817 MB | −0.017 MB |
+| Brawl, font crates at "z" | 19.57 MB | **6.747 MB** | **0.053 MB** |
+
 **The font check.** `crates/ui/tests/font_coverage.rs` fails if either face lacks a
 character from the floor (printable ASCII, Latin-1, Latin Extended-A, and ° µ × ÷ ± · • – — … −
 and the arrows, for what players type: the F8 note and vehicle names), from any string literal
