@@ -1,0 +1,122 @@
+# World enemy areas
+
+FATE-128, world lane step 5. In an open world the Hollow live in **areas**
+placed from the world seed: **nests** in the hills, **patrols** walking the
+plains and **hot zones** beside points of interest. Areas farther from the
+settlement are harder. Every number is in `data/world_areas.ron`.
+
+!!! warning "Behind a flag"
+    This is new gameplay. `enabled: false` in the file keeps it out of every
+    existing scene, so no golden replay moves. It is on in the synthetic
+    scenes below, and the `world.sandbox` scene turns it on once the
+    generated world lands (PR 285). The drops these areas give come next
+    (world lane step 5, part 2).
+
+??? note "Differences from Plane (FATE-128 and spec 07a §11)"
+    - 07a §11 has nests placed by world generation through a `hollow_nest`
+      ruin tag. Here a separate, seeded pass places them from the
+      ground and the points of interest, so the terrain generator stays
+      free of enemy rules.
+    - **New:** each area sets its drones' aggro radius (the sight range)
+      and a leash. A drone farther than its leash from home gives up its
+      chase and ignores targets until it is halfway home. Drones outside
+      areas (missions, waves) keep the file's senses unchanged.
+    - **New:** patrols, and per-area respawn times, counts and hit points.
+    - Points of interest: the road network's sites (`RoadNetwork.pois`,
+      the roads PR) once it lands; until then the town's prefabs, one per
+      200 m.
+
+## How areas are placed
+
+```mermaid
+flowchart LR
+    seed["world seed"] --> hot["hot zones: one beside each point of interest ≥ 600 m out"]
+    seed --> grid["site grid: 200 m cells, jittered, 300–3,000 m from the settlement"]
+    grid --> roll["one roll per site, split across the kinds in order"]
+    roll --> checks{"dry? slope? spacing?"}
+    checks -- yes --> area["area: kind, tier by distance, count, aggro, leash, respawn"]
+    hot --> area
+    area --> nest["a Hollow nest with its area tuning"]
+```
+
+`fate_game::world_areas::place` is a pure function of the seed, the
+settlement, the points of interest and the ground. Sites are visited row by
+row; every site draws the same four numbers from the seed's stream whether
+it is used or not, and the hot zones draw from a second stream, so one
+change never shifts the rest. The maths is plain arithmetic and libm, and
+there is no hash-map iteration, so the server and every client place the
+same areas.
+
+Each area becomes a Hollow nest ([Enemies](enemies.md)) with its own
+tuning. The Hollow's global spawn rules still decide when it fills: at most
+24 active drones within 300 m of a player, none within 60 m of a player or
+in a camera's view, and a nest fills whole or not at all. Drones walk the
+navmesh ([Navigation](../architecture/navigation.md)) as they always have.
+
+--8<-- "reference/generated/world-areas-kinds.md"
+
+## Difficulty by distance
+
+The tier is the first one whose outer distance is beyond the area:
+
+--8<-- "reference/generated/world-areas-tiers.md"
+
+Drones per fill for a kind with count scale $s$ and at most $c_\max$, in a
+tier with range $[n_\min, n_\max]$:
+
+$$
+n = \operatorname{clamp}\left(\left\lfloor s \cdot n + \tfrac12 \right\rfloor,\ 1,\ c_\max\right)
+\quad\text{for } n \in \{n_\min, n_\max\}
+$$
+
+**Worked example.** A hot zone ($s = 1.5$, $c_\max = 12$) 2,000 m out is in
+T3 ($6$ to $9$): $\lfloor 1.5 \cdot 6 + 0.5 \rfloor = 9$ and
+$\lfloor 1.5 \cdot 9 + 0.5 \rfloor = 14$, clamped to $12$, so it fills with
+9 to 12 drones, 30 % of them Wasps, each with $1.3\times$ hit points (a
+Skitter has $60 \times 1.3 = 78$).
+
+![Areas per 250 m band and drones per fill, mean of 20 seeds](../assets/img/fate-128/areas-by-distance.svg)
+
+## Maps
+
+Seeds 1 to 3 of the current generator (6.4 km across, centred on the
+settlement). Red: nests; orange: patrols, with their loops; magenta: hot
+zones; a marker's size is its most drones per fill. White: the settlement
+and its 300 m safe ring; dashed grey: the tier boundaries at 800, 1,600 and
+2,400 m.
+
+| Seed 1 | Seed 2 | Seed 3 |
+| --- | --- | --- |
+| ![Areas, seed 1](../assets/img/fate-128/areas-seed-1.jpg) | ![Areas, seed 2](../assets/img/fate-128/areas-seed-2.jpg) | ![Areas, seed 3](../assets/img/fate-128/areas-seed-3.jpg) |
+
+Make them again with:
+
+```text
+cargo run -p fate-game --example area_map -- map <seed> <out.png>
+cargo run -p fate-game --example area_map -- chart 20 <out.svg>
+```
+
+## Aggro, leash and patrols
+
+```mermaid
+stateDiagram-v2
+    Dormant --> Alert: a target within the area's aggro radius
+    Alert --> Chase
+    Chase --> Return: lost, 120 m behind, or past the leash
+    Return --> Dormant: home (ground distance under 2 m)
+    Return --> Alert: sees a target again, unless pulled back by the leash and not yet halfway home
+    Dormant --> Return: patrol leg: home moves to the next point, walked at 4 m/s
+```
+
+A patrol's home moves round its loop: every leg, each resting drone's home
+moves to the next point plus its own offset, and it walks there at the
+patrol pace. A chase or a leash return runs at full speed.
+
+## Tests
+
+| Scene or test | What it checks |
+| --- | --- |
+| `world_areas` unit tests | placement is a pure function of the seed; spacing, safe ring, dry ground, tiers and counts hold over 20 seeds; difficulty rises with distance |
+| `test.world.areas` | areas from seed on a 2.6 km synthetic square; a pickup drives through at 60 km/h; nests, patrols and the hot zone fill and chase, under the 24-drone cap |
+| `test.world.leash` | a T1 pack chases a pickup at 40 km/h (slower than a Skitter) and turns back at its 200 m leash |
+| `test.world.patrol` | a patrol walks at least three points of its loop past a parked pickup outside its aggro radius |

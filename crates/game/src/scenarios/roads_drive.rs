@@ -284,8 +284,10 @@ impl Scenario for RoadsDrive {
             wheels,
         });
         app.world.insert_resource(self.slot.clone());
+        // After the step, before the origin shift (FATE-140: no ambiguous
+        // systems; this scene has no damage stage to order it by).
         app.fixed
-            .add_systems(steer.in_set(FixedPostUpdate).before(crate::damage::DamagePost));
+            .add_systems(steer.in_set(FixedPostUpdate).before(crate::origin::floating_origin));
         terrain::prime(app);
         app.world.init_resource::<CurrentInputs>();
     }

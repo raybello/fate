@@ -33,5 +33,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 fate-meta-memory.workspace = true
+# The world areas map (examples/area_map.rs, FATE-128).
+png.workspace = true
 # System names in the schedule-order test's report (FATE-140); tests only.
 bevy_ecs = { workspace = true, features = ["debug"] }
