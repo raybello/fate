@@ -58,106 +58,197 @@ pub fn build(app: &mut App, seed: u64) {
 /// starting pickup at the mission's start area, possession, damage,
 /// weapons and the mission (Mission 2 builds on it too, FATE-52).
 pub fn build_mission(app: &mut App, seed: u64, def: &'static mission::MissionDef) {
-    let g = Generator::new(seed);
-    physics::install(app);
-    origin::install(app);
-    terrain::install(app, Terrain::new(WorldData::new(seed, Box::new(g.clone()))));
-    vehicle::install(app);
-    crate::crane::install(app);
-    scavenge::install(app, Inventory::default());
-    craft::install(app);
-    crate::stats::install(app);
-    // The camp's garage bay door and the garage roster (FATE-98), for the
-    // bay the camp places on its pad (FATE-52).
-    crate::structure::install(app);
-    crate::garage::roster::install(app);
+    super::build_whole(app, &mut MissionBuild::new(seed, def));
+}
 
-    let wo = *app.world.resource::<WorldOrigin>();
-    let spawn = wo.to_local(g.spawn());
-    let mut gas = g.spawn();
-    for pl in g.placements() {
+/// [`build_mission`] in steps (FATE-65).
+pub struct MissionBuild {
+    seed: u64,
+    def: &'static mission::MissionDef,
+    g: Generator,
+    stage: MapStage,
+    gas: fate_core::WorldPos,
+    priming: terrain::Priming,
+    /// The autopilot's slot, for the scenes that have one.
+    autopilot: Option<AutopilotSlot>,
+}
+
+/// What [`MissionBuild`] does next.
+enum MapStage {
+    /// The part library, which the web builds from the models it fetched.
+    Library,
+    Systems,
+    /// The prefab placement to spawn.
+    Prefab(usize),
+    Vehicle,
+    Terrain,
+    Done,
+}
+
+impl MissionBuild {
+    /// The build of world `seed` with mission `def`.
+    pub fn new(seed: u64, def: &'static mission::MissionDef) -> Self {
+        let g = Generator::new(seed);
+        Self {
+            seed,
+            def,
+            gas: g.spawn(),
+            g,
+            stage: MapStage::Library,
+            priming: terrain::Priming::default(),
+            autopilot: None,
+        }
+    }
+
+    fn next(&mut self, app: &mut App, slice: &fate_core::Slice) {
+        self.stage = match self.stage {
+            MapStage::Library if garage::prepare_library(slice) => MapStage::Systems,
+            MapStage::Library => MapStage::Library,
+            MapStage::Systems => {
+                self.systems(app);
+                MapStage::Prefab(0)
+            }
+            MapStage::Prefab(i) if i < self.g.placements().len() => {
+                self.prefab(app, i);
+                MapStage::Prefab(i + 1)
+            }
+            MapStage::Prefab(_) => MapStage::Vehicle,
+            MapStage::Vehicle => {
+                self.vehicle(app);
+                MapStage::Terrain
+            }
+            MapStage::Terrain if terrain::prime_sliced(app, &mut self.priming, slice) => {
+                if let Some(slot) = &self.autopilot {
+                    app.world.insert_resource(slot.clone());
+                    app.fixed
+                        .add_systems(autopilot.in_set(FixedPostUpdate).before(crate::damage::DamagePost));
+                }
+                MapStage::Done
+            }
+            MapStage::Terrain => MapStage::Terrain,
+            MapStage::Done => MapStage::Done,
+        };
+    }
+
+    /// The terrain and the systems.
+    fn systems(&self, app: &mut App) {
+        physics::install(app);
+        origin::install(app);
+        terrain::install(app, Terrain::new(WorldData::new(self.seed, Box::new(self.g.clone()))));
+        vehicle::install(app);
+        crate::crane::install(app);
+        scavenge::install(app, Inventory::default());
+        craft::install(app);
+        crate::stats::install(app);
+        // The camp's garage bay door and the garage roster (FATE-98), for the
+        // bay the camp places on its pad (FATE-52).
+        crate::structure::install(app);
+        crate::garage::roster::install(app);
+    }
+
+    /// The generator's placement `i`: the Dead Town's buildings and wrecks.
+    fn prefab(&mut self, app: &mut App, i: usize) {
+        let wo = *app.world.resource::<WorldOrigin>();
+        let spawn = wo.to_local(self.g.spawn());
+        let pl = &self.g.placements()[i];
         if pl.prefab_id == "gas_station" {
-            gas = pl.pos;
+            self.gas = pl.pos;
         }
         let at = wo.to_local(pl.pos);
         if pl.prefab_id.starts_with("wreck")
             && Vec3::new(at.x - spawn.x, 0.0, at.z - spawn.z).length() < SPAWN_CLEAR_M
         {
-            continue;
+            return;
         }
         if let Some(p) = fate_world::prefab::get(&pl.prefab_id) {
             scavenge::spawn_prefab(app, p, at, pl.rot, pl.seed);
         }
     }
 
-    let settle = g.settlement();
-    let abs = |p: fate_core::WorldPos| p.chunk.as_vec3() * fate_core::CHUNK_SIZE + p.local;
-    let s = abs(settle);
-    let road = Vec2::new(s.x, s.z).normalize_or(Vec2::NEG_Y);
-    let ground_gen = g.clone();
-    let anchors = Anchors {
-        spawn: g.spawn(),
-        gas_station: gas,
-        ford: g.ford(),
-        settlement: settle,
-        road,
-        ground: Box::new(move |x, z| ground_gen.column(x, z).height),
-    };
-    let areas = mission::resolve_areas(def, &anchors);
-    // The camp's slots, off the same anchor (FATE-52).
-    app.world
-        .insert_resource(crate::settlement::camp_site(s, road, &*anchors.ground));
-    app.world.init_resource::<crate::settlement::Settlements>();
+    /// The camp, the starting vehicle and the mission.
+    fn vehicle(&self, app: &mut App) {
+        let (g, def, gas) = (&self.g, self.def, self.gas);
+        let wo = *app.world.resource::<WorldOrigin>();
+        let settle = g.settlement();
+        let abs = |p: fate_core::WorldPos| p.chunk.as_vec3() * fate_core::CHUNK_SIZE + p.local;
+        let s = abs(settle);
+        let road = Vec2::new(s.x, s.z).normalize_or(Vec2::NEG_Y);
+        let ground_gen = g.clone();
+        let anchors = Anchors {
+            spawn: g.spawn(),
+            gas_station: gas,
+            ford: g.ford(),
+            settlement: settle,
+            road,
+            ground: Box::new(move |x, z| ground_gen.column(x, z).height),
+        };
+        let areas = mission::resolve_areas(def, &anchors);
+        // The camp's slots, off the same anchor (FATE-52).
+        app.world
+            .insert_resource(crate::settlement::camp_site(s, road, &*anchors.ground));
+        app.world.init_resource::<crate::settlement::Settlements>();
 
-    let vdef = mission::start_vehicle(def).expect("starting vehicle");
-    let at = mission::start_pose(&areas[&def.start.area], &wo);
-    let e = vehicle::spawn_vehicle(app, &vdef, garage::library(), at).expect("assemble the pickup");
-    app.world
-        .entity_mut(e)
-        .insert((DriverInput(0), garage::Assembled(vdef)));
-    mission::wear_start_tires(&mut app.world, def, 0);
-    possess::make_possessable_vehicle(app, e);
-    possess::install(app, e);
-    let (frame, wheels) = {
-        let v = app.world.resource::<Vehicles>();
-        (
-            v.0[0].assembly.root,
-            v.0[0]
-                .assembly
-                .wheels
-                .iter()
-                .map(|w| w.body)
-                .collect::<Vec<_>>(),
-        )
-    };
-    {
-        let mut t = app.world.resource_mut::<Terrain>();
-        t.focus.push((frame, false));
-        t.focus.extend(wheels.iter().map(|w| (*w, true)));
+        let vdef = mission::start_vehicle(def).expect("starting vehicle");
+        let at = mission::start_pose(&areas[&def.start.area], &wo);
+        let e = vehicle::spawn_vehicle(app, &vdef, garage::library(), at).expect("assemble the pickup");
+        app.world
+            .entity_mut(e)
+            .insert((DriverInput(0), garage::Assembled(vdef)));
+        mission::wear_start_tires(&mut app.world, def, 0);
+        possess::make_possessable_vehicle(app, e);
+        possess::install(app, e);
+        let (frame, wheels) = {
+            let v = app.world.resource::<Vehicles>();
+            (
+                v.0[0].assembly.root,
+                v.0[0]
+                    .assembly
+                    .wheels
+                    .iter()
+                    .map(|w| w.body)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        {
+            let mut t = app.world.resource_mut::<Terrain>();
+            t.focus.push((frame, false));
+            t.focus.extend(wheels.iter().map(|w| (*w, true)));
+        }
+        app.world.insert_resource(Player { body: frame });
+        app.world.insert_resource(origin::Focus(frame));
+        app.world.init_resource::<CurrentInputs>();
+        // Damage and part loss (FATE-31). A wreck respawns at the last mission
+        // checkpoint with its fitted parts (the mission does it); damage's own
+        // respawn is the fallback, and the checkpoint events move its camp.
+        crate::damage::install(app);
+        app.world.insert_resource(crate::damage::WreckRespawn {
+            camp: at,
+            vehicle: def.start.vehicle.clone(),
+            mode: def.wreck_mode,
+        });
+        // Weapons (FATE-49): any weapon fitted at a weapon mount fires on the
+        // driver's Fire button and aims with the camera.
+        crate::weapons::install(app);
+        mission::install(app, def, &anchors);
+        crate::settlement::spawn_structures(&mut app.world);
+        // LOD tiers (§20): vehicles far from the player drop to cheaper tiers.
+        // Mission 1's only other vehicle, the crane, stays within 40 m of the
+        // player (and a crane stays at tier 1), so this changes nothing yet;
+        // it is on for the vehicles later missions add.
+        crate::lod::install(app);
     }
-    app.world.insert_resource(Player { body: frame });
-    app.world.insert_resource(origin::Focus(frame));
-    app.world.init_resource::<CurrentInputs>();
-    // Damage and part loss (FATE-31). A wreck respawns at the last mission
-    // checkpoint with its fitted parts (the mission does it); damage's own
-    // respawn is the fallback, and the checkpoint events move its camp.
-    crate::damage::install(app);
-    app.world.insert_resource(crate::damage::WreckRespawn {
-        camp: at,
-        vehicle: def.start.vehicle.clone(),
-        mode: def.wreck_mode,
-    });
-    // Weapons (FATE-49): any weapon fitted at a weapon mount fires on the
-    // driver's Fire button and aims with the camera.
-    crate::weapons::install(app);
-    mission::install(app, def, &anchors);
-    crate::settlement::spawn_structures(&mut app.world);
-    // LOD tiers (§20): vehicles far from the player drop to cheaper tiers.
-    // Mission 1's only other vehicle, the crane, stays within 40 m of the
-    // player (and a crane stays at tier 1), so this changes nothing yet;
-    // it is on for the vehicles later missions add.
-    crate::lod::install(app);
-    terrain::prime(app);
+}
+
+impl super::BuildSteps for MissionBuild {
+    fn step(&mut self, app: &mut App, slice: &fate_core::Slice) -> bool {
+        while !matches!(self.stage, MapStage::Done) {
+            self.next(app, slice);
+            if slice.over() {
+                break;
+            }
+        }
+        matches!(self.stage, MapStage::Done)
+    }
 }
 
 /// The autopilot's memory between ticks.
@@ -718,11 +809,11 @@ pub struct M1Autoplay {
 /// acceptance test checks it).
 pub const AUTOPLAY_TICKS: u32 = 13_200;
 
-fn build_with_autopilot(app: &mut App, seed: u64, slot: &AutopilotSlot) {
-    build(app, seed);
-    app.world.insert_resource(slot.clone());
-    app.fixed
-        .add_systems(autopilot.in_set(FixedPostUpdate).before(crate::damage::DamagePost));
+fn steps_with_autopilot(seed: u64, slot: &AutopilotSlot) -> MissionBuild {
+    MissionBuild {
+        autopilot: Some(slot.clone()),
+        ..MissionBuild::new(seed, mission::get(MISSION).expect("embedded mission"))
+    }
 }
 
 fn next(slot: &AutopilotSlot) -> Vec<InputFrame> {
@@ -761,7 +852,10 @@ impl Scenario for FirstHost {
         AUTOPLAY_TICKS
     }
     fn build(&mut self, app: &mut App, seed: u64) {
-        build_with_autopilot(app, seed, &self.slot);
+        super::build_whole(app, &mut steps_with_autopilot(seed, &self.slot));
+    }
+    fn steps(&mut self, seed: u64) -> Option<Box<dyn super::BuildSteps>> {
+        Some(Box::new(steps_with_autopilot(seed, &self.slot)))
     }
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
         next(&self.slot)
@@ -789,7 +883,10 @@ impl Scenario for M1Autoplay {
         AUTOPLAY_TICKS
     }
     fn build(&mut self, app: &mut App, seed: u64) {
-        build_with_autopilot(app, seed, &self.slot);
+        super::build_whole(app, &mut steps_with_autopilot(seed, &self.slot));
+    }
+    fn steps(&mut self, seed: u64) -> Option<Box<dyn super::BuildSteps>> {
+        Some(Box::new(steps_with_autopilot(seed, &self.slot)))
     }
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
         next(&self.slot)
