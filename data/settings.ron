@@ -20,6 +20,8 @@
         (action: ShiftDown,   inputs: [Key("Control"), Pad(LeftBumper)]),
         (action: Interact,    inputs: [Key("E"), Pad(West)]),
         (action: Possess,     inputs: [Key("F"), Pad(North)]),
+        // Rolled over: hold to flip upright (data/self_right.ron).
+        (action: SelfRight,   inputs: [Key("T"), Pad(East)]),
         (action: Weapon1,     inputs: [Key("1")]),
         (action: Weapon2,     inputs: [Key("2")]),
         (action: Weapon3,     inputs: [Key("3")]),
