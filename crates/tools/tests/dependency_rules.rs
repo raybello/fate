@@ -63,6 +63,9 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         ("fate-meta-spacetime", &["fate-meta"][..]),
         // Transport (FATE-55): sockets for the fate-net protocol.
         ("fate-transport", &["fate-core", "fate-net"][..]),
+        // Mesh optimisation for the asset import flow (FATE-127): no
+        // internal deps, so any tool can run it.
+        ("fate-meshopt", &[][..]),
         ("fate-client-web", CLIENT),
         ("fate-client-native", CLIENT),
         ("fate-server-activity", SERVER),
