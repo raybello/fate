@@ -131,6 +131,30 @@ pub struct MarkerStyle {
     pub hide_within_m: f32,
 }
 
+/// How the markers of targets that come in groups thin out.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CrowdStyle {
+    /// The kinds that come in groups.
+    pub kinds: Vec<CueTargetKind>,
+    /// Full strength up to this distance, m.
+    pub near_m: f32,
+    /// Faded to `far_alpha` from this distance, m.
+    pub far_m: f32,
+    /// Opacity at `far_m` and beyond, 0 to 1.
+    pub far_alpha: f32,
+    /// Lines of text that may stack above the nearest marker's.
+    pub stack_rows: u8,
+}
+
+impl CrowdStyle {
+    /// The opacity of a target `dist` metres away.
+    pub fn alpha(&self, dist: f32) -> f32 {
+        let k = ((dist - self.near_m) / (self.far_m - self.near_m)).clamp(0.0, 1.0);
+        1.0 + (self.far_alpha - 1.0) * k
+    }
+}
+
 /// The edge arrow's look.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -171,6 +195,8 @@ pub struct CueConfig {
     pub path: PathStyle,
     /// The world marker.
     pub marker: MarkerStyle,
+    /// The markers of targets that come in groups.
+    pub crowd: CrowdStyle,
     /// The edge arrow.
     pub arrow: ArrowStyle,
     /// Largest radius that is a parking spot, m.
@@ -193,6 +219,9 @@ impl CueConfig {
         }
         if c.ring.segments < 8 || c.ring.pulse_s <= 0.0 || c.path.dash_m <= 0.0 {
             return Err(format!("{}: ring or path out of range", CUES_FILE.0));
+        }
+        if c.crowd.far_m <= c.crowd.near_m || !(0.0..=1.0).contains(&c.crowd.far_alpha) {
+            return Err(format!("{}: crowd out of range", CUES_FILE.0));
         }
         Ok(c)
     }
@@ -570,6 +599,15 @@ pub fn hint_line(targets: &[CueTarget]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crowd_fades_with_distance() {
+        let c = &CueConfig::builtin().crowd;
+        assert_eq!(c.alpha(0.0), 1.0);
+        assert_eq!(c.alpha(c.near_m), 1.0);
+        assert!((c.alpha(c.far_m * 2.0) - c.far_alpha).abs() < 1e-6);
+        assert!(c.alpha(60.0) > c.alpha(90.0));
+    }
 
     #[test]
     fn the_data_parses_and_every_kind_has_cues() {

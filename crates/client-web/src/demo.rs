@@ -3328,6 +3328,9 @@ impl Demo {
             if !(marker || arrow) {
                 continue;
             }
+            let crowd = cfg.crowd.kinds.contains(&t.kind);
+            let alpha = if crowd { cfg.crowd.alpha(dist) } else { 1.0 };
+            let stack_rows = crowd.then_some(cfg.crowd.stack_rows);
             let at = t.pos + fate_core::Vec3::Y * cfg.marker.lift_m;
             let c = vp * at.extend(1.0);
             let ndc = if c.w.abs() > 1e-4 {
@@ -3347,6 +3350,8 @@ impl Demo {
                     dist_m: dist,
                     confirm: t.inside,
                     size_px: cfg.marker.size_px,
+                    alpha,
+                    stack_rows,
                 });
             } else if arrow {
                 // Towards the target on screen (flipped when it is behind).
@@ -3362,6 +3367,8 @@ impl Demo {
                     dist_m: dist,
                     confirm: t.inside,
                     size_px: cfg.arrow.size_px,
+                    alpha,
+                    stack_rows,
                 });
             }
         }

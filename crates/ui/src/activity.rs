@@ -278,14 +278,22 @@ impl ActivityHud {
     }
 }
 
-/// The hold zone's state with the time to the next hold, and the local
-/// player's contribution.
+/// The hold zone's state in the score's size, as wide as the score row, in the
+/// colour of the team that has it, with the time to the next hold; contested,
+/// it is white over a bar in both teams' colours. The local player's
+/// contribution is under it.
 fn zone_line(p: &Painter, t: &Theme, s: &ActivityHud, z: &ZoneState, cx: f32, top: f32) {
-    let r = Rect::from_min_size(pos2(cx - t.px(176.0), top), vec2(t.px(352.0), t.px(30.0)));
+    let r = Rect::from_min_size(
+        pos2(cx - t.px(176.0), top),
+        vec2(
+            t.px(352.0),
+            t.px(if s.my_score.is_some() { 66.0 } else { 42.0 }),
+        ),
+    );
     t.panel(p, r);
     let (text, colour) = match z {
         ZoneState::Open => ("Zone open".to_string(), t.text),
-        ZoneState::Contested => ("Zone contested".to_string(), t.danger),
+        ZoneState::Contested => ("Zone contested".to_string(), t.text),
         ZoneState::Held {
             mine, next_in_s, ..
         } => (
@@ -297,30 +305,42 @@ fn zone_line(p: &Painter, t: &Theme, s: &ActivityHud, z: &ZoneState, cx: f32, to
             team_colour(t, *mine),
         ),
     };
-    let y = r.center().y - t.px(1.0);
-    let x = r.left() + t.px(12.0);
-    t.text(p, pos2(x, y), Align2::LEFT_CENTER, text, t.small(), colour);
+    t.text(
+        p,
+        pos2(cx, r.top() + t.px(20.0)),
+        Align2::CENTER_CENTER,
+        text,
+        t.title(),
+        colour,
+    );
     if let Some(v) = s.my_score {
         t.text(
             p,
-            pos2(r.right() - t.px(12.0), y),
-            Align2::RIGHT_CENTER,
-            format!("Contribution {v}"),
-            t.small(),
+            pos2(cx, r.top() + t.px(45.0)),
+            Align2::CENTER_CENTER,
+            format!("Your contribution {v}"),
+            t.body(),
             t.text,
         );
     }
-    if let ZoneState::Held { done, .. } = z {
-        let bar = Rect::from_min_max(pos2(r.left(), r.bottom() - t.px(3.0)), r.max);
-        p.rect_filled(bar, 0.0, Theme::fade(t.text, 0.12));
-        p.rect_filled(
-            Rect::from_min_size(
-                bar.min,
-                vec2(bar.width() * done.clamp(0.0, 1.0), bar.height()),
-            ),
-            0.0,
-            colour,
-        );
+    let bar = Rect::from_min_max(pos2(r.left(), r.bottom() - t.px(4.0)), r.max);
+    let part = |from: f32, to: f32| {
+        Rect::from_min_max(
+            pos2(bar.left() + bar.width() * from, bar.top()),
+            pos2(bar.left() + bar.width() * to, bar.bottom()),
+        )
+    };
+    match z {
+        ZoneState::Open => {}
+        ZoneState::Contested => {
+            // Your team's side is the left, as in the score.
+            p.rect_filled(part(0.0, 0.5), 0.0, team_colour(t, true));
+            p.rect_filled(part(0.5, 1.0), 0.0, team_colour(t, false));
+        }
+        ZoneState::Held { done, .. } => {
+            p.rect_filled(bar, 0.0, Theme::fade(t.text, 0.12));
+            p.rect_filled(part(0.0, done.clamp(0.0, 1.0)), 0.0, colour);
+        }
     }
 }
 
@@ -1067,8 +1087,8 @@ mod tests {
     fn the_zone_line_shows_only_in_play() {
         let mut s = demo_brawl(0.0, false);
         let held = run(&s);
-        s.zone = Some(ZoneState::Contested);
-        assert!(run(&s) < held, "no progress bar while contested");
+        s.zone = Some(ZoneState::Open);
+        assert!(run(&s) < held, "no bar while nobody is in it");
         s.phase = MatchPhase::Countdown;
         let before = run(&s);
         s.zone = None;

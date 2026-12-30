@@ -33,7 +33,7 @@ flowchart LR
 | --- | --- | --- |
 | `Ring` | A ring on the ground round a place, breathing in the objective colour with a thinner ring sweeping outwards from it. Inside it, the ring turns to the confirm colour and stops pulsing; when its objective completes on arrival it stays lit in the confirm colour for a moment. | `cue_view.rs` (world) |
 | `Path` | A route's outline on the ground: two edge lines and dashes flowing from start to finish, a lit beacon where to start (the first stretch not done), and each stretch done (dug to depth) in the confirm colour at the trench floor. | `cue_view.rs` (world) |
-| `Marker` | A diamond over the target with its name and distance, hidden when the player is close (the ring says enough). | `fate_ui::hud` |
+| `Marker` | A diamond over the target with its name and distance, hidden when the player is close (the ring says enough). Targets that come in groups (`crowd` in the data: `Enemy`) fade with distance, and where their texts would overlap the nearest keeps its place, the next two stack above it and the rest show the diamond only. | `fate_ui::hud` |
 | `Arrow` | While the target is off-screen, an arrow at the screen's edge pointing to it, with the distance. | `fate_ui::hud` |
 | `Hint` | A HUD hint line for the kind, shown only when the objective has no hint of its own. | the cinema hint line |
 
@@ -79,7 +79,7 @@ those stay.
 | 1 | Deliver the crate to the camp pad | line, hint, waypoint | + ring on the camp pad, confirm inside while the crate settles, marker, arrow, "Park inside the ring" when no hint (`Park`) | ![](../assets/img/fate-158/m1-deliver.gif) |
 | Camp | (no objectives: free roam) | the prompt only once in reach | + rings round the workbench and the garage pad within 30 m, with markers (`Station`) | ![](../assets/img/fate-158/camp-stations.gif) |
 | Match | Net duel (FATE-60): wreck the other vehicle | — | a marker over every other vehicle, an edge arrow while it is off-screen, and "Wreck the other vehicle before time runs out" (`Opponent`, `match_targets`) | the match in ![](../assets/net/match-loop.gif) |
-| Match | Scrapyard Brawl online (FATE-62) | — | + a ring round the hold zone, confirm inside it, marker and arrow (`Defend`), and a marker with an edge arrow over every enemy vehicle that still runs, none over team mates (`Enemy`, `brawl::match_targets`) | — |
+| Match | Scrapyard Brawl online (FATE-62) | — | + a ring round the hold zone, confirm inside it, marker and arrow (`Defend`), and a marker with an edge arrow over every enemy vehicle that still runs, none over team mates (`Enemy`, `brawl::match_targets`) | ![](../assets/img/fate-62/brawl-markers.jpg) |
 | 2 | Possess the old excavator | line, hint, waypoint | + marker on the excavator, "Possess: Excavator" (`Interact`) | ![](../assets/img/fate-158/m2-possess.gif) |
 | 2 | Dig the channel towards the town | line with %, hint (excavator keys), waypoint to the next undug sample | + the channel's path outline from start to finish, a beacon where to dig next, dug stretches in the confirm colour, marker "Dig here", arrow (`Dig`) | ![](../assets/img/fate-158/m2-dig-path.gif) |
 | 2 | Bring six pipe sections to the pump yard | line with counts, hint, waypoint (depot or yard) | + ring on the depot while the bed is empty (`GoTo`), then on the pump yard while carrying (`Park`), marker, arrow | ![](../assets/img/fate-158/m2-haul-depot.gif) ![](../assets/img/fate-158/m2-haul-yard.gif) |

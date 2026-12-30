@@ -62,6 +62,17 @@
         lift_m: 2.5,
         hide_within_m: 6.0,
     ),
+    // Targets that come in groups (an Enemy marker over each vehicle). They
+    // fade from full strength at near_m to far_alpha at far_m. Where their
+    // texts would overlap the nearest keeps its place, the next ones stack
+    // above it on up to stack_rows lines, and the rest show the diamond only.
+    crowd: (
+        kinds: [Enemy],
+        near_m: 40.0,
+        far_m: 140.0,
+        far_alpha: 0.65,
+        stack_rows: 2,
+    ),
     arrow: (
         size_px: 20.0,
         margin_px: 56.0,

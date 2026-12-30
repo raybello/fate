@@ -64,8 +64,9 @@ player's kills and deaths, and the kill feed. `WreckRules` fills all of them tod
 team activity on points for wrecks shows it; `BrawlRules` (FATE-62, the server lane) fills the
 same fields from its own `hud_state`.
 
-The line under the clock says who has the hold zone: open, contested, or held with the time to the
-next hold. Your own contribution is beside it. The scoreboard's last line lists what earns
+The panel under the clock says who has the hold zone, in the score's size: open, contested (white
+over a bar in both teams' colours), or held, in the holding team's colour with the time to the next
+hold. Your own contribution is under it. The scoreboard's last line lists what earns
 contribution, read from `data/activities/scrapyard_brawl.ron`.
 
 When the match is decided the banner shows first, then the end screen: the result, the final score,
@@ -80,9 +81,10 @@ so their row has a dash.
 | --- | --- |
 | ![Brawl HUD](../../assets/img/fate-62/brawl-hud.jpg) | ![Brawl end screen](../../assets/img/fate-62/brawl-end.jpg) |
 
-These come from one full ten-minute match with 11 bots: `fate-server-activity --activity
+The GIF and the end screen come from one full ten-minute match with 11 bots: `fate-server-activity --activity
 activity.scrapyard_brawl --listen 127.0.0.1:4461 --bots 11`, joined by `fate-client-native --join`.
-The GIF is sped up and skips parts of the middle; the last frame is held.
+The GIF is sped up and skips parts of the middle; the last frame is held. It was recorded before the
+zone panel grew to the score's size, which the kill-feed still shows.
 
 Names are "Player N" until display names (FATE-99) reach the match.
 
