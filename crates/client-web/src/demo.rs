@@ -1683,6 +1683,14 @@ impl Demo {
         let ticks = self.app.tick().0.saturating_sub(before);
         // The match's cues are the other vehicles (FATE-60).
         self.cues.own_vehicle = net.play.own_entity();
+        // The cues are this player's, whatever slot the server gave them.
+        let slot = self.cues.own_vehicle.and_then(|e| {
+            let d = self.app.world.get::<fate_game::vehicle::DriverInput>(e)?;
+            Some(fate_game::activity::LocalSlot(d.0))
+        });
+        if let Some(slot) = slot {
+            self.app.world.insert_resource(slot);
+        }
         if let Some(e) = net.play.own_entity()
             && let Some(v) = self
                 .app

@@ -181,9 +181,13 @@ impl CueView {
             self.last_ms = 0.0;
             return;
         }
+        // An activity with cues of its own shows those, online too; in any
+        // other match the cues are the opponents.
+        let own_cues = world.contains_resource::<fate_game::brawl::BrawlRun>()
+            || world.contains_resource::<fate_game::quarry::QuarryRun>();
         self.targets = match self.own_vehicle {
-            Some(own) => fate_game::objective_cues::match_targets(world, own),
-            None => fate_game::objective_cues::mission_targets(world),
+            Some(own) if !own_cues => fate_game::objective_cues::match_targets(world, own),
+            _ => fate_game::objective_cues::targets(world),
         };
         let cfg = CueConfig::builtin();
         // A ring that went while the player stood in it: its objective is

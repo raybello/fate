@@ -10,6 +10,7 @@ pub mod ability_systems;
 pub mod activity;
 pub mod ai;
 pub mod aim;
+pub mod brawl;
 pub mod cargo;
 pub mod channel;
 pub mod content;

@@ -26,7 +26,7 @@ use fate_meta_spacetime::{ServerKey, SpacetimeStore};
 use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::report::{self, Delivery, SignedReport};
-use fate_server_activity::{ActivityServer, clock, metrics, summary::Summary, version_line};
+use fate_server_activity::{ActivityServer, clock, metrics, summary, summary::Summary, version_line};
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -131,6 +131,8 @@ struct Report {
     replicas: usize,
     parts_damaged: usize,
     parts_lost: usize,
+    /// What each player did, best first: a playtest's balance table.
+    standings: Vec<summary::PlayerLine>,
     /// What happened to the match report: delivered, spooled, refused or
     /// none (FATE-61).
     match_report: String,
@@ -296,6 +298,7 @@ fn run(cli: &Cli) -> Result<()> {
             .filter(|p| p.attached && p.health < 1.0)
             .count(),
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
+        standings: summary::players(&server),
         match_report: String::new(),
         replay_bytes: 0,
         checkpoint_us_per_tick: round(

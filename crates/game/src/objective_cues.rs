@@ -299,6 +299,18 @@ pub fn player_pos(world: &World) -> Option<Vec3> {
     mission::player_frame(world).map(|s| s.pos)
 }
 
+/// What to show the player: their activity's objectives while a match has
+/// them, otherwise [`mission_targets`].
+pub fn targets(world: &World) -> Vec<CueTarget> {
+    if world.contains_resource::<crate::brawl::BrawlRun>() {
+        let slot = world
+            .get_resource::<crate::activity::LocalSlot>()
+            .map_or_else(|| crate::possess::first_slot(world), |s| s.0);
+        return crate::brawl::cue_targets(world, slot);
+    }
+    mission_targets(world)
+}
+
 /// The targets of the objective in hand, or of the camp's stations when
 /// none is: empty during a cutscene, before a beat starts and without a
 /// player vehicle. In an activity scene, the activity's targets.
