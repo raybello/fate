@@ -266,6 +266,9 @@ free, so a machine with 8 cores runs up to 7 servers. Never commit a key.
       (ADR 0016's plan), and in `localStorage` on the web, not IndexedDB.
     - **`match_result` is a call, not a subscription**: the module has no view of a player's results.
       The results screen asks every 500 ms until the report is in.
+    - **The web client's wasm budget is 7.4 MB gzip**, up from Phase 0's 6.8 MB, for the SpacetimeDB
+      SDK the browser lobby needs (7.12 MB gzip, 5.07 MB brotli). 07b's ceiling is 8 MB brotli for
+      the core wasm, and the deployed brotli size stays well under it.
     - **On the web a match is a page reload** with the join token in the URL (it is single-use and
       expires in 60 s), as the scene switches already are.
     - **The dev host delivers the reports from the servers' spool** (a server there has no store to
