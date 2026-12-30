@@ -20,15 +20,13 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use fate_game::activity;
-use fate_game::brawl::BrawlRun;
-use fate_game::quarry::QuarryRun;
 use fate_game::replicate::{Detail, PartState};
 use fate_meta::{ServerRole, signing};
 use fate_meta_spacetime::{ServerKey, SpacetimeStore};
 use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::report::{self, Delivery, SignedReport};
-use fate_server_activity::{ActivityServer, clock, metrics, version_line};
+use fate_server_activity::{ActivityServer, clock, metrics, summary, version_line};
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -117,7 +115,7 @@ struct Report {
     parts_damaged: usize,
     parts_lost: usize,
     /// What each player did, best first: a playtest's balance table.
-    standings: Vec<PlayerLine>,
+    standings: Vec<summary::PlayerLine>,
     /// What happened to the match report: delivered, spooled, refused or
     /// none (FATE-61).
     match_report: String,
@@ -241,7 +239,7 @@ fn run(cli: &Cli) -> Result<()> {
             .filter(|p| p.attached && p.health < 1.0)
             .count(),
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
-        standings: player_lines(&server),
+        standings: summary::players(&server),
         match_report: String::new(),
     };
     let mut report = report;
@@ -269,55 +267,6 @@ fn run(cli: &Cli) -> Result<()> {
         eprintln!("recorded {} and {}", path.display(), to.display());
     }
     Ok(())
-}
-
-/// One player's line in the final report.
-#[derive(Serialize)]
-struct PlayerLine {
-    slot: usize,
-    account: u64,
-    team: Option<u8>,
-    role: Option<&'static str>,
-    placement: Option<u32>,
-    /// The rules' score. In Brawl and Quarry Rush that is the contribution,
-    /// before the store's cap.
-    score: f32,
-    /// Still connected at the end.
-    connected: bool,
-    /// Their own vehicle was wrecked.
-    wrecked: bool,
-    /// The numbers behind the score, in the activities that keep them.
-    metrics: Option<serde_json::Value>,
-}
-
-/// Every seated player's line, highest score first.
-fn player_lines(server: &ActivityServer) -> Vec<PlayerLine> {
-    let world = &server.host().app.world;
-    let brawl = world.get_resource::<BrawlRun>();
-    let quarry = world.get_resource::<QuarryRun>();
-    let mut lines: Vec<PlayerLine> = server
-        .standings()
-        .iter()
-        .map(|s| PlayerLine {
-            slot: s.slot,
-            account: s.token.0,
-            team: s.team,
-            role: s.role,
-            placement: s.placement,
-            score: s.score,
-            connected: s.connected,
-            wrecked: s.wrecked,
-            metrics: brawl
-                .and_then(|r| r.metrics.get(&s.slot))
-                .and_then(|m| serde_json::to_value(m).ok())
-                .or_else(|| {
-                    let m = quarry?.metrics.get(&s.slot)?;
-                    serde_json::to_value(m).ok()
-                }),
-        })
-        .collect();
-    lines.sort_by(|a, b| b.score.total_cmp(&a.score));
-    lines
 }
 
 /// Builds, signs and delivers the match report (FATE-61), and says what
