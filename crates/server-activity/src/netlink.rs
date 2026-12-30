@@ -12,7 +12,9 @@
 //!   player by its `ServerConn` (priority, detail by distance, deltas
 //!   against what it acked). Every fourth tick each player also gets its own
 //!   vehicle's chassis, exact (`OwnVehicleState`), and the match phase goes
-//!   reliably when it changes (`MatchPhase`).
+//!   reliably when it changes (`MatchPhase`), as does the activity's HUD
+//!   record (`ActivityState`, FATE-63), which also goes again to a client
+//!   that falls back to a full snapshot.
 
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
@@ -21,6 +23,7 @@ use std::sync::Arc;
 use fate_core::WorldPos;
 use fate_game::replicate::{Detail, Replica};
 use fate_net::NetConfig;
+use fate_net::activity::ActivityState;
 use fate_net::entity::{EntityKind, EntityState, NetEntity, NetId, WheelState};
 use fate_net::events::{Event, KickReason, check_join};
 use fate_net::messages::{BodyState, OwnVehicleState, TimeSync};
@@ -38,6 +41,10 @@ struct Conn {
     /// Accepted, waiting for a snapshot to name its vehicle.
     pending: Option<crate::session::Joined>,
     phase_sent: Option<(u32, Option<u32>)>,
+    /// The activity record generation this client holds (0: none).
+    activity_sent: u64,
+    /// The last snapshot this client got was full.
+    full: bool,
 }
 
 /// The server's end of the network.
@@ -51,6 +58,8 @@ pub struct NetLink {
     /// from it rather than the wall, so a test can run in simulated time.
     pub clock: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     out: Vec<Vec<u8>>,
+    /// The latest activity record and its generation.
+    activity_state: (Arc<ActivityState>, u64),
     /// The activity's config id, for `JoinAccepted`.
     pub activity: String,
     /// The world seed, for `JoinAccepted`.
@@ -77,6 +86,7 @@ impl NetLink {
             started: std::time::Instant::now(),
             clock: None,
             out: Vec::new(),
+            activity_state: (Arc::default(), 0),
             activity: String::new(),
             seed: 0,
         })
@@ -172,6 +182,8 @@ impl Link for NetLink {
                             slot: None,
                             pending: None,
                             phase_sent: None,
+                            activity_sent: 0,
+                            full: false,
                         },
                     );
                 }
@@ -275,6 +287,9 @@ impl Link for NetLink {
             .iter()
             .map(|r| NetEntity::quantise(&entity_state(r), &self.cfg))
             .collect();
+        if self.activity_state.1 == 0 || *self.activity_state.0 != *snap.activity {
+            self.activity_state = (snap.activity.clone(), self.activity_state.1 + 1);
+        }
         let span = playing_span(snap.phase);
         let ids: Vec<u64> = self.conns.keys().copied().collect();
         for id in ids {
@@ -309,11 +324,22 @@ impl Link for NetLink {
                 None => Observer::default(),
             };
             self.out.clear();
-            c.net
+            let built = c
+                .net
                 .write_snapshot(snap.tick, &world, &obs, &self.cfg, &mut self.out);
             for d in &self.out {
                 self.server.send_datagram(id, d);
             }
+            // The activity record goes reliably when it changes, and again
+            // whenever this client falls back to a full snapshot.
+            let full = built.baseline_tick.is_none();
+            let (state, generation) = &self.activity_state;
+            if c.activity_sent != *generation || (full && !c.full) {
+                c.activity_sent = *generation;
+                self.server
+                    .send_reliable(id, &Event::ActivityState(Box::new((**state).clone())));
+            }
+            c.full = full;
             if let Some(i) = own
                 && snap.tick.is_multiple_of(self.cfg.own_state_every_ticks)
             {

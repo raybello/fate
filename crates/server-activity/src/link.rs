@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use fate_core::InputFrame;
 use fate_game::replicate::{NetChanges, Replica};
+use fate_net::activity::ActivityState;
 
 use crate::lifecycle::Phase;
 use crate::session::{Joined, Refusal, Token};
@@ -65,6 +66,8 @@ pub struct Snapshot {
     pub changes: NetChanges,
     /// Every replicated object, in id order.
     pub replicas: Vec<Replica>,
+    /// What the activity's HUD shows (FATE-63).
+    pub activity: Arc<ActivityState>,
 }
 
 /// Bytes moved since the start.
