@@ -27,8 +27,16 @@ playback multiplier, $D$ is the real-time length of a full day, and
 $\Delta t$ is elapsed seconds. For example, 60 seconds at 5× advances a
 1,200-second day by six hours. The hour wraps at midnight. Keyframe values
 blend with smoothstep, including the segment across midnight. The sun rises in
-the east and follows a tilted path through the southern sky. The moon is half
-a day out of phase. Only the sun casts cascaded shadows.
+the east and follows a tilted path toward the north. The moon follows the same orbit twelve hours later. Only
+the sun casts cascaded shadows. A negative altitude places it below the horizon.
+
+```mermaid
+xychart-beta
+    title "Solar altitude over a local day"
+    x-axis "Hour" [0, 3, 6, 9, 12, 15, 18, 21, 24]
+    y-axis "Degrees above the horizon" -70 --> 70
+    line [-62.0, -38.6, 0.0, 38.6, 62.0, 38.6, 0.0, -38.6, -62.0]
+```
 
 | Local hour | Sky and fog key | Colour grade (linear RGB) |
 | --- | --- | --- |
@@ -41,9 +49,35 @@ a day out of phase. Only the sun casts cascaded shadows.
 control the clock, keyframe hours, grades, orbits and headlight beam.
 [Lighting presets](render.md#sky-and-fog) supply radiance, gradient, fog and
 exposure. The forward lighting pass projects a single unshadowed beam from the
-focused vehicle. Tunnel portal sodium lamps ramp from 0.20× daytime emission to 2.30× at
-night. Existing emissive materials and [objective cues](../design/objective-cues.md) continue to emit into the HDR scene.
+focused vehicle. Tunnel portal sodium lamps ramp from 0.20× daytime emission
+to 2.30× at night. Existing emissive materials and
+[objective cues](../design/objective-cues.md) continue to emit into the HDR scene.
 
 !!! note "Differences from Plane"
     The online clock reuses the existing time-sync tick as its authoritative
     input. The activity protocol carries no separate lighting field.
+
+### Captures
+
+The Metal captures use the Medium preset and default scene seeds. Stills
+freeze the clock and show the same scripted tick for each scene. GIFs run the
+clock at 120× from midnight through one full day.
+
+| Scene | Midnight | Dawn | Noon | Dusk |
+| --- | --- | --- | --- | --- |
+| Mission 1 | ![Mission 1 at midnight](../assets/img/fate-128-light/m1-0.jpg) | ![Mission 1 after sunrise](../assets/img/fate-128-light/m1-6.5.jpg) | ![Mission 1 at noon](../assets/img/fate-128-light/m1-12.jpg) | ![Mission 1 before sunset](../assets/img/fate-128-light/m1-17.5.jpg) |
+| World sandbox | ![Sandbox at midnight](../assets/img/fate-128-light/world-0.jpg) | ![Sandbox after sunrise](../assets/img/fate-128-light/world-6.5.jpg) | ![Sandbox at noon](../assets/img/fate-128-light/world-12.jpg) | ![Sandbox before sunset](../assets/img/fate-128-light/world-17.5.jpg) |
+
+![Full day in Mission 1](../assets/img/fate-128-light/m1-day.gif)
+
+![Full day in the world sandbox](../assets/img/fate-128-light/world-day.gif)
+
+A windowed Metal capture at 1280 × 720 used 720 frames per case with vsync
+disabled. The native development build shows the cost of sampling the cycle
+on the same renderer. It exceeded the 16.7 ms frame budget in both lighting
+modes on this run.
+
+| Scene | Static noon median interval / GPU (ms) | Cycle noon median interval / GPU (ms) | Static / cycle mean interval (ms) |
+| --- | ---: | ---: | ---: |
+| Mission 1 | 8.93 / 4.90 | 8.48 / 3.82 | 20.16 / 19.84 |
+| World sandbox | 10.23 / 5.13 | 9.09 / 4.87 | 42.18 / 38.78 |

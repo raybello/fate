@@ -585,3 +585,5 @@ The beam is part of the forward shader and uses no texture.
 
 The controls live in `data/day_night.ron` and the sky and fog profiles live in
 `data/lighting.ron`.
+
+![Sun and moon cycle with the pickup headlight in the world sandbox](../assets/img/fate-128-light/world-day.gif)
