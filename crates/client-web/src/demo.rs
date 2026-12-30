@@ -765,6 +765,17 @@ impl AimHudTracker {
     }
 }
 
+/// What drives a scenario's vehicles.
+pub enum Drive<'a> {
+    /// Its script.
+    Script,
+    /// The player's input, recorded (FATE-38).
+    Play,
+    /// Systems the caller installs on the built scenario, with no script:
+    /// the replay viewer's playback (FATE-64).
+    Custom(&'a mut dyn FnMut(&mut App)),
+}
+
 /// A running demo scene.
 pub struct Demo {
     /// The ECS app stepping the scenario.
@@ -1094,7 +1105,18 @@ impl Demo {
     /// Like [`Demo::new`]; with `play`, the player's input drives the
     /// scenario instead of its script, and is recorded (FATE-38).
     pub fn with_mode(r: &mut Renderer, id: &str, seed: u64, play: bool) -> Result<Self, String> {
-        Self::build(r, id, seed, play, None)
+        let drive = if play { Drive::Play } else { Drive::Script };
+        Self::with_drive(r, id, seed, drive)
+    }
+
+    /// Like [`Demo::new`], driven as `drive` says.
+    pub fn with_drive(
+        r: &mut Renderer,
+        id: &str,
+        seed: u64,
+        drive: Drive<'_>,
+    ) -> Result<Self, String> {
+        Self::build(r, id, seed, drive, None)
     }
 
     /// A networked match (FATE-57 part 3): scenario `id` with `seed`, as the
@@ -1106,14 +1128,14 @@ impl Demo {
         seed: u64,
         net: NetSession,
     ) -> Result<Self, String> {
-        Self::build(r, id, seed, true, Some(net))
+        Self::build(r, id, seed, Drive::Play, Some(net))
     }
 
     fn build(
         r: &mut Renderer,
         id: &str,
         seed: u64,
-        play: bool,
+        drive: Drive<'_>,
         net: Option<NetSession>,
     ) -> Result<Self, String> {
         let networked = net.is_some();
@@ -1241,22 +1263,28 @@ impl Demo {
         let view = scenario.view();
         let mut app = App::new();
         let t_build = clock_ms();
-        if play {
-            let mut scenario = scenario;
-            scenario.build(&mut app, seed);
-            app.world.init_resource::<CurrentInputs>();
-            app.world.insert_resource(LiveInput::default());
-            app.world
-                .insert_resource(InputRecorder(InputLog::new(id, seed)));
-            // Networked, the session writes every player's inputs itself.
-            if !networked {
-                app.fixed.add_systems((
-                    live_inputs.in_set(fate_core::FixedPreUpdate),
-                    record_hashes.after(fate_core::FixedPostUpdate),
-                ));
+        match drive {
+            Drive::Play => {
+                let mut scenario = scenario;
+                scenario.build(&mut app, seed);
+                app.world.init_resource::<CurrentInputs>();
+                app.world.insert_resource(LiveInput::default());
+                app.world
+                    .insert_resource(InputRecorder(InputLog::new(id, seed)));
+                // Networked, the session writes every player's inputs itself.
+                if !networked {
+                    app.fixed.add_systems((
+                        live_inputs.in_set(fate_core::FixedPreUpdate),
+                        record_hashes.after(fate_core::FixedPostUpdate),
+                    ));
+                }
             }
-        } else {
-            scenarios::run_scripted(&mut app, scenario, seed);
+            Drive::Script => scenarios::run_scripted(&mut app, scenario, seed),
+            Drive::Custom(install) => {
+                let mut scenario = scenario;
+                scenario.build(&mut app, seed);
+                install(&mut app);
+            }
         }
         let t_built = clock_ms();
         // On the web the rest of the 1 km terrain set loads within a time

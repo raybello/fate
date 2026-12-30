@@ -68,6 +68,11 @@ pub struct GameUi {
     pub show_hud: bool,
     /// Use the representative HUD values (screenshots, `?hud=demo`).
     pub demo_hud: bool,
+    /// The replay viewer's panel, drawn when set (FATE-64); the client
+    /// fills it each frame.
+    pub replay: Option<fate_ui::replay::ReplayView>,
+    /// What the replay panel asked for in the last [`GameUi::end`].
+    pub replay_events: Vec<fate_ui::replay::ReplayEvent>,
     /// Optional reticle/nameplate preview state (for 1:1 readability captures,
     /// `?hud=reticle_<state>[_sky|_ground]`).
     pub reticle_preview: Option<String>,
@@ -195,6 +200,8 @@ impl GameUi {
             },
             show_hud: true,
             demo_hud: false,
+            replay: None,
+            replay_events: Vec::new(),
             reticle_preview: None,
             activity_preview: None,
             activity: None,
@@ -829,7 +836,11 @@ impl GameUi {
         cinema.skip_button = if self.input.using_pad { "X" } else { "E" }.into();
         let show_hud = self.show_hud && self.playing() && cinema.letterbox < 0.05;
         let show_cinema = self.show_hud && self.playing();
+        let mut replay_events = Vec::new();
         let mut out = ctx.run_pass(raw, |ctx| {
+            if let Some(v) = &self.replay {
+                replay_events = fate_ui::replay::draw(ctx, v, &self.theme);
+            }
             if show_cinema {
                 fate_ui::cinema::draw(ctx, &cinema, &self.theme);
             }
@@ -884,6 +895,7 @@ impl GameUi {
                 });
             }
         });
+        self.replay_events = replay_events;
         if map_events.contains(&fate_ui::map::MapEvent::Close) {
             self.map = None;
             self.map_block = true;

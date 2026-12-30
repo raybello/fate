@@ -15,7 +15,17 @@ workspace = true
 fate-core.workspace = true
 fate-world.workspace = true
 fate-game.workspace = true
+bevy_ecs.workspace = true
 bincode.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 zstd.workspace = true
+# S3 for match replays (FATE-64): native only, never in the wasm build.
+ureq = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+ring = { workspace = true, optional = true }
+
+[features]
+# `s3`: put and get replays in object storage (the activity server, the
+# client's replay viewer).
+s3 = ["dep:ureq", "dep:rustls", "dep:ring"]

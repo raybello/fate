@@ -2061,6 +2061,7 @@ dependencies = [
  "fate-meta-spacetime",
  "fate-net",
  "fate-render",
+ "fate-replay",
  "fate-sim",
  "fate-transport",
  "fate-ui",
@@ -2256,12 +2257,16 @@ dependencies = [
 name = "fate-replay"
 version = "0.1.0"
 dependencies = [
+ "bevy_ecs",
  "bincode",
  "fate-core",
  "fate-game",
  "fate-world",
+ "ring",
+ "rustls",
  "serde",
  "thiserror 2.0.24",
+ "ureq",
  "zstd",
 ]
 

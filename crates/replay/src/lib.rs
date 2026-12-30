@@ -41,9 +41,22 @@
 //!                                per replicated object)
 //! ```
 //!
+//! Version 5 (FATE-64 part 2) appends the server's lag-compensation rewinds
+//! (FATE-59) after the match log, when a match had any:
+//!
+//! ```text
+//! u32 LE rewind count
+//! rewinds (bincode, standard)    per tick with rewinds: tick delta (varint
+//!                                u32), then Vec<(slot u8, view tick u32)>
+//! ```
+//!
 //! Every other recording keeps its version and its bytes.
 
 use std::io::Read;
+
+pub mod playback;
+#[cfg(feature = "s3")]
+pub mod s3;
 
 use bincode::config::{Configuration, standard};
 use fate_core::InputFrame;
@@ -63,9 +76,12 @@ pub const INTERNAL_DEPS: &[&str] = &[
 
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"FATEREPL";
-/// Newest format version: 4 adds the match log (FATE-64); 3 adds
-/// `InputFrame::aim_range` (FATE-143); 2 adds terrain events (FATE-29).
-pub const VERSION: u16 = 4;
+/// Newest format version: 5 adds the lag-compensation rewinds (FATE-64
+/// part 2); 4 adds the match log (FATE-64); 3 adds `InputFrame::aim_range`
+/// (FATE-143); 2 adds terrain events (FATE-29).
+pub const VERSION: u16 = 5;
+/// Version with the match log and no rewinds.
+pub const VERSION_MATCH_LOG: u16 = 4;
 /// Version with `aim_range` and no match log.
 pub const VERSION_AIM_RANGE: u16 = 3;
 /// Version with terrain events and v1 input frames (no `aim_range`).
@@ -226,6 +242,9 @@ pub struct Replay {
     pub events: Vec<(u32, TerrainEvent)>,
     /// An activity server's match log (version 4).
     pub match_log: Option<MatchLog>,
+    /// Lag-compensation rewinds (version 5): per tick, each shooting slot
+    /// and the view tick its new rounds are judged at, in tick order.
+    pub rewinds: Vec<(u32, Vec<(u8, u32)>)>,
 }
 
 impl Replay {
@@ -259,8 +278,10 @@ impl Replay {
             .frames
             .iter()
             .any(|f| f.inputs.iter().any(|i| i.aim_range != 0));
-        let version = if self.match_log.is_some() {
+        let version = if !self.rewinds.is_empty() {
             VERSION
+        } else if self.match_log.is_some() {
+            VERSION_MATCH_LOG
         } else if has_aim_range {
             VERSION_AIM_RANGE
         } else if self.events.is_empty() {
@@ -307,12 +328,30 @@ impl Replay {
                 prev = *tick;
             }
         }
-        if let Some(log) = &self.match_log {
+        if version >= 4 {
+            let default = MatchLog::default();
+            let log = self.match_log.as_ref().unwrap_or(&default);
             let b = bincode::serde::encode_to_vec(log, cfg()).map_err(enc)?;
             let n = u32::try_from(b.len())
                 .map_err(|_| ReplayError::Corrupt("match log over 4 GiB".into()))?;
             raw.extend_from_slice(&n.to_le_bytes());
             raw.extend(b);
+        }
+        if version >= 5 {
+            let n = u32::try_from(self.rewinds.len())
+                .map_err(|_| ReplayError::Corrupt("too many rewinds".into()))?;
+            raw.extend_from_slice(&n.to_le_bytes());
+            let mut prev = 0u32;
+            for (tick, r) in &self.rewinds {
+                if *tick < prev {
+                    return Err(ReplayError::Corrupt(format!(
+                        "rewind out of order at tick {tick}"
+                    )));
+                }
+                raw.extend(bincode::encode_to_vec(tick - prev, cfg()).map_err(enc)?);
+                raw.extend(bincode::serde::encode_to_vec(r, cfg()).map_err(enc)?);
+                prev = *tick;
+            }
         }
         Ok(zstd::encode_all(raw.as_slice(), ZSTD_LEVEL)?)
     }
@@ -408,6 +447,27 @@ impl Replay {
             pos += len;
             match_log = Some(log);
         }
+        let mut rewinds = Vec::new();
+        if version >= 5 {
+            let n = raw.get(pos..pos + 4).ok_or_else(short)?;
+            let n = u32::from_le_bytes([n[0], n[1], n[2], n[3]]);
+            pos += 4;
+            let mut tick = 0u32;
+            for _ in 0..n {
+                let (delta, k): (u32, usize) =
+                    bincode::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                        .map_err(dec)?;
+                pos += k;
+                tick = tick
+                    .checked_add(delta)
+                    .ok_or_else(|| ReplayError::Corrupt("tick overflow".into()))?;
+                let (r, k): (Vec<(u8, u32)>, usize) =
+                    bincode::serde::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                        .map_err(dec)?;
+                pos += k;
+                rewinds.push((tick, r));
+            }
+        }
         if pos != raw.len() {
             return Err(ReplayError::Corrupt(format!(
                 "{} trailing bytes",
@@ -419,7 +479,17 @@ impl Replay {
             frames,
             events,
             match_log,
+            rewinds,
         })
+    }
+
+    /// Tick `tick`'s lag-compensation rewinds as (slot, view tick).
+    pub fn rewinds_at(&self, tick: u32) -> Vec<(usize, u32)> {
+        let i = self.rewinds.partition_point(|(t, _)| *t < tick);
+        match self.rewinds.get(i) {
+            Some((t, r)) if *t == tick => r.iter().map(|&(s, v)| (usize::from(s), v)).collect(),
+            _ => Vec::new(),
+        }
     }
 
     /// The terrain events at `tick`.
@@ -461,6 +531,7 @@ impl Recorder {
                 frames: Vec::new(),
                 events: Vec::new(),
                 match_log: None,
+                rewinds: Vec::new(),
             },
             last: None,
             last_tick: None,
@@ -501,6 +572,14 @@ impl Recorder {
     pub fn record_session(&mut self, event: SessionEvent) {
         if let Some(log) = self.replay.match_log.as_mut() {
             log.sessions.push(event);
+        }
+    }
+
+    /// Logs tick `tick`'s lag-compensation rewinds (slot, view tick), if this
+    /// is a match replay.
+    pub fn record_rewinds(&mut self, tick: u32, rewinds: Vec<(u8, u32)>) {
+        if self.replay.match_log.is_some() && !rewinds.is_empty() {
+            self.replay.rewinds.push((tick, rewinds));
         }
     }
 
@@ -652,6 +731,7 @@ mod tests {
             frames: vec![],
             events: vec![],
             match_log: None,
+            rewinds: Vec::new(),
         };
         let mut raw = Vec::new();
         zstd::Decoder::new(replay.to_bytes().unwrap().as_slice())
@@ -821,6 +901,7 @@ mod tests {
             }],
             events: Vec::new(),
             match_log: None,
+            rewinds: Vec::new(),
         };
         let b_v1 = r_v1.to_bytes().unwrap();
         assert_eq!(Replay::from_bytes(&b_v1).unwrap(), r_v1);
@@ -840,6 +921,7 @@ mod tests {
             }],
             events: Vec::new(),
             match_log: None,
+            rewinds: Vec::new(),
         };
         let b_v3 = r_v3.to_bytes().unwrap();
         assert_eq!(Replay::from_bytes(&b_v3).unwrap(), r_v3);

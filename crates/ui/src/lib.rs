@@ -8,6 +8,8 @@
 //! - [`activity`]: the group-activity HUD over it (FATE-62, FATE-63), from a
 //!   plain [`activity::ActivityHud`].
 //! - [`cinema`]: cutscene letterbox, subtitles and the skip hint (FATE-37).
+//! - [`replay`]: the replay viewer's timeline, players and match state
+//!   (FATE-64).
 //! - [`menu`]: title, pause, settings, inventory, workbench, garage and
 //!   credits, navigable by mouse, keyboard or gamepad; emits [`menu::UiEvent`]s.
 //!
@@ -22,6 +24,7 @@ pub mod hud;
 pub mod input;
 pub mod map;
 pub mod menu;
+pub mod replay;
 pub mod reticle;
 pub mod roster;
 pub mod settings;
