@@ -53,4 +53,8 @@
     // a time, within this many ms of main-thread time per frame; the web
     // budget leaves the rest of a 60 Hz frame to the game (FATE-37).
     vfx_prewarm_ms: 4.0,
+    // Draw the ground past 256 m in missions (FATE-128): the coarser terrain
+    // chunks out to 1,024 m, which are loaded and meshed either way. Off: it
+    // goes over the draw and triangle targets (ADR 0015).
+    far_terrain: false,
 )
