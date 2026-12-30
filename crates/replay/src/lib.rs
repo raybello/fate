@@ -30,7 +30,7 @@
 //! and their bytes are unchanged; readers accept both.
 //!
 //! Version 3 (FATE-143) adds `InputFrame::aim_range`. Version 4 (FATE-64,
-//! ADR 0015) appends a match log after the events, for an activity server's
+//! ADR 0017) appends a match log after the events, for an activity server's
 //! match replays only:
 //!
 //! ```text
