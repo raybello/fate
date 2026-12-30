@@ -1,7 +1,7 @@
 # Run an activity server
 
-`fate-server-activity` hosts one match and exits when it is over. Until the network lands (FATE-55)
-its players are bots in the same process. How it works is in
+`fate-server-activity` hosts one match and exits when it is over. Its players are bots in the
+same process, or real clients with `--listen` (see [Play a networked match](#play-a-networked-match)). How it works is in
 [Activity server](../architecture/server-activity.md).
 
 ```sh
@@ -58,3 +58,53 @@ The page is updated once a second. It has no login, so keep it on a private addr
 | `fate_inputs_repeated_total` | Ticks a player's last input was used again because none came |
 | `fate_aim_snaps_total` | Aims logged for turning too fast |
 | `fate_phase` | The match's phase, as a label |
+
+## Play a networked match
+
+With `--listen` the server hosts real clients (FATE-57): WebTransport on the address, the
+WebSocket fallback on the next port. `activity.net_duel` is the smallest real match: two
+players on the lag-compensation test ground, a 1 s countdown once both are in.
+`activity.net_trio` (three pickups, `test.net.trio`) fits two desktop clients and a browser.
+
+```sh
+tools/dev/certs.sh   # a dev certificate, valid 14 days (see the dev certificates guide)
+fate-server-activity --activity activity.net_duel --listen 127.0.0.1:4433 \
+  --cert tools/dev/certs/cert.pem --cert-key tools/dev/certs/key.pem
+# It prints: listening: ... certificate SHA-256 <hash>
+
+# Two desktop clients, joining at start
+fate-client-native --join 127.0.0.1:4433 --join-hash <hash> --join-token alice
+fate-client-native --join 127.0.0.1:4433 --join-hash <hash> --join-token bob
+
+# Or from the title screen's "Join server" row
+fate-client-native --menu --server 127.0.0.1:4433 --join-hash <hash>
+
+# A browser client (the web build, served with COOP and COEP by scripts/devserve.py)
+http://127.0.0.1:8080/?scene=test.lagcomp.strafe&join=127.0.0.1:4433&hash=<hash>
+```
+
+| Flag (native) | URL key (web) | Meaning |
+| --- | --- | --- |
+| `--join host:port` | `join=host:port` | Join the server's WebTransport endpoint at start |
+| `--join-ws PORT` | `join_ws=PORT` | Its WebSocket port (default: the next port) |
+| `--join-hash HEX` | `hash=HEX` | The dev certificate's SHA-256 |
+| `--join-token TEXT` | `token=TEXT` | Who you are (any text in dev; a reconnect with the same token gets the same slot) |
+| `--server host:port` | | Offer it on the title screen instead |
+
+The client builds the match's scene itself, as the server did. It predicts its own vehicle, draws
+the other ones from interpolated snapshots, and sends its inputs with the aim point. With
+`--hud off` on native or `hud=demo` in browser debug builds and builds with
+`FEATURES=net-diagnostics scripts/web-build.sh` shows detailed network diagnostics:
+
+```text
+net: slot 1 · tick 812 (server 809) · RTT 18 ms
+corrections 0 (0/min, last 0.000 m)
+remotes 1 · buffer 32.0 · delay 2.00 intervals
+snapshot 46 B · 301 received
+link WebTransport · 162 KB in · loss 0.0 %
+```
+
+Joining works in the lobby and the countdown, not in a match under way: the client catches up
+by stepping its scene on hold inputs to the server's tick, which needs the match not to have
+moved yet. Hits on your own vehicle are not replicated into your world yet, so damage the
+server applies is corrected rather than shown.

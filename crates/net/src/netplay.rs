@@ -1,0 +1,614 @@
+//! A client in a networked match (FATE-57 part 3): the glue between the
+//! protocol and a client's own game world. It predicts the client's vehicle
+//! in that world, rewinds and re-runs it when the server disagrees, poses
+//! the other vehicles from interpolated snapshots, and keeps the numbers for
+//! the debug overlay.
+//!
+//! It does no I/O: [`NetPlay::on_datagram`] and [`NetPlay::on_event`] take
+//! what the transport delivered, and [`NetPlay::frame`] returns the
+//! datagrams to send. The world is the client's `App`, built from the same
+//! scene as the server's, so stable ids match: they are given in spawn
+//! order on both.
+//!
+//! Joining is supported before or at the start of a match (free runs and
+//! lobbies). The client fast-forwards its world on hold inputs to the
+//! server's tick; joining a match under way needs a world snapshot, which
+//! is not in the protocol yet.
+
+use std::collections::BTreeMap;
+
+use bevy_ecs::prelude::Entity;
+use fate_core::{App, InputFrame, Quat, Vec3, WorldOrigin, WorldPos};
+use fate_game::physics::Physics;
+use fate_game::replicate::NetIds;
+use fate_game::rewind::{self, RewindState};
+use fate_game::vehicle::Vehicles;
+use fate_sim::{BodyState, PhysicsWorld};
+
+use crate::config::NetConfig;
+use crate::entity::NetId;
+use crate::events::{Event, build_hash};
+use crate::interp::{InterpConfig, RemoteVehicles};
+use crate::messages::{Input, OwnVehicleState, PROTOCOL_VERSION, Ping};
+use crate::predict::{
+    Chassis, ClockSync, PredictionConfig, PredictionRing, Slot, Smoother, TICK_US,
+};
+use crate::session::{ClientConn, ClientIncoming};
+
+/// An absolute position in metres as chunk and offset.
+fn world_pos(p: [f64; 3]) -> WorldPos {
+    let c = f64::from(fate_core::CHUNK_SIZE);
+    let chunk = glam::I64Vec3::new(
+        (p[0] / c).floor() as i64,
+        (p[1] / c).floor() as i64,
+        (p[2] / c).floor() as i64,
+    );
+    let local = Vec3::new(
+        (p[0] - chunk.x as f64 * c) as f32,
+        (p[1] - chunk.y as f64 * c) as f32,
+        (p[2] - chunk.z as f64 * c) as f32,
+    );
+    WorldPos { chunk, local }
+}
+
+/// What the debug overlay shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Overlay {
+    /// The client's player slot, once joined.
+    pub slot: Option<u8>,
+    /// The client's predicted tick.
+    pub tick: u32,
+    /// The server's tick, estimated.
+    pub server_tick: f64,
+    /// Round-trip time, ms (from pings).
+    pub rtt_ms: f64,
+    /// Corrections so far.
+    pub corrections: u32,
+    /// Corrections in the last minute.
+    pub corrections_per_min: u32,
+    /// The last correction's size, m.
+    pub last_error_m: f32,
+    /// Remote snapshots buffered, mean per vehicle.
+    pub buffer_depth: f32,
+    /// The interpolation delay, snapshot intervals.
+    pub interp_delay: f64,
+    /// The last snapshot's bytes on the wire.
+    pub snapshot_bytes: usize,
+    /// Snapshots received.
+    pub snapshots: u32,
+    /// Remote vehicles drawn.
+    pub remotes: usize,
+}
+
+impl Overlay {
+    /// The overlay as text lines.
+    pub fn lines(&self) -> String {
+        format!(
+            "net: slot {} | tick {} (server {:.0}) | RTT {:.0} ms\ncorrections {} ({}/min, last {:.3} m)\nremotes {} | buffer {:.1} | delay {:.2} intervals\nsnapshot {} B | {} received",
+            self.slot.map_or("-".to_string(), |s| s.to_string()),
+            self.tick,
+            self.server_tick,
+            self.rtt_ms,
+            self.corrections,
+            self.corrections_per_min,
+            self.last_error_m,
+            self.remotes,
+            self.buffer_depth,
+            self.interp_delay,
+            self.snapshot_bytes,
+            self.snapshots,
+        )
+    }
+}
+
+/// A client's half of a networked match.
+pub struct NetPlay {
+    cfg: NetConfig,
+    pcfg: PredictionConfig,
+    conn: ClientConn,
+    clock: ClockSync,
+    /// The other vehicles, from snapshots.
+    pub remote: RemoteVehicles,
+    hold: InputFrame,
+    players: usize,
+    slot: Option<usize>,
+    own: Option<NetId>,
+    ids: BTreeMap<NetId, Entity>,
+    playing_from: Option<u32>,
+    playing_until: Option<u32>,
+    ring: PredictionRing<RewindState>,
+    sent: Vec<InputFrame>,
+    tick_f: f64,
+    synced: bool,
+    last_ping_us: Option<u64>,
+    corrections_at: Vec<u64>,
+    /// The drawn-pose offset after a correction.
+    pub smoother: Smoother,
+    overlay: Overlay,
+    pending_own: Option<OwnVehicleState>,
+    kicked: Option<String>,
+}
+
+impl NetPlay {
+    /// A client for a scene with `players` slots, whose server holds still
+    /// vehicles with `hold`.
+    pub fn new(players: usize, hold: InputFrame) -> Self {
+        let cfg = NetConfig::builtin();
+        let pcfg = PredictionConfig::builtin();
+        let icfg = InterpConfig::builtin();
+        Self {
+            conn: ClientConn::new(&cfg),
+            clock: ClockSync::new(&pcfg),
+            remote: RemoteVehicles::new(&icfg, cfg.snapshot_every_ticks),
+            ring: PredictionRing::new(pcfg.ring_ticks),
+            cfg,
+            pcfg,
+            hold,
+            players,
+            slot: None,
+            own: None,
+            ids: BTreeMap::new(),
+            playing_from: None,
+            playing_until: None,
+            sent: Vec::new(),
+            tick_f: 0.0,
+            synced: false,
+            last_ping_us: None,
+            corrections_at: Vec::new(),
+            smoother: Smoother::default(),
+            overlay: Overlay::default(),
+            pending_own: None,
+            kicked: None,
+        }
+    }
+
+    /// The `Join` to send first on the control stream.
+    pub fn join(token: &[u8]) -> Event {
+        Event::Join {
+            protocol_version: PROTOCOL_VERSION,
+            build_hash: build_hash(&NetConfig::builtin()),
+            token: token.to_vec(),
+        }
+    }
+
+    /// The overlay's numbers.
+    pub fn overlay(&self) -> &Overlay {
+        &self.overlay
+    }
+
+    /// The vehicle this client drives, once joined.
+    pub fn own_entity(&self) -> Option<Entity> {
+        self.own.and_then(|id| self.ids.get(&id).copied())
+    }
+
+    /// The first tick the match plays, once the server has said.
+    pub fn playing_from(&self) -> Option<u32> {
+        self.playing_from
+    }
+
+    /// Why the server dropped this client, if it did.
+    pub fn kicked(&self) -> Option<&str> {
+        self.kicked.as_deref()
+    }
+
+    /// The own vehicle's predicted chassis at completed tick `tick`, if the
+    /// ring still holds it (tests compare it with the server's).
+    pub fn predicted(&self, tick: u32) -> Option<Chassis> {
+        self.ring.get(tick).map(|s| s.chassis)
+    }
+
+    /// A reliable event from the server.
+    pub fn on_event(&mut self, app: &mut App, e: &Event) {
+        match e {
+            Event::JoinAccepted {
+                player_id,
+                own_net_id,
+                ..
+            } => {
+                self.slot = Some(usize::from(*player_id));
+                self.own = Some(*own_net_id);
+                self.overlay.slot = Some(*player_id);
+                // Never drawn as somebody else's.
+                self.remote.forget(*own_net_id);
+                NetIds::update(&mut app.world);
+                if let Some(ids) = app.world.get_resource::<NetIds>() {
+                    self.ids = ids.iter().map(|(id, e, _)| (NetId(id.0), e)).collect();
+                }
+            }
+            Event::MatchPhase {
+                playing_from,
+                playing_until,
+            } => {
+                self.playing_from = Some(*playing_from);
+                self.playing_until = *playing_until;
+            }
+            Event::Kick { reason } => self.kicked = Some(format!("{reason:?}")),
+            _ => {}
+        }
+    }
+
+    /// A datagram from the server, arrived at local `now_us`.
+    pub fn on_datagram(&mut self, app: &mut App, bytes: &[u8], now_us: u64) {
+        match self.conn.receive(bytes, &self.cfg) {
+            // Before JoinAccepted there is no telling the own vehicle from the
+            // others: the snapshot only sets up the session (acks, baseline).
+            Ok(ClientIncoming::Snapshot { .. }) if self.own.is_none() => {}
+            Ok(ClientIncoming::Snapshot { tick, complete }) => {
+                self.remote
+                    .on_records(tick, self.conn.fresh(), self.own, &self.cfg);
+                if complete {
+                    if let Some(v) = self.conn.view(tick) {
+                        self.remote.on_view(tick, v, now_us);
+                    }
+                    self.overlay.snapshots += 1;
+                }
+                self.overlay.snapshot_bytes = bytes.len();
+            }
+            Ok(ClientIncoming::TimeSync(ts)) => {
+                self.clock.on_time_sync(&ts, now_us);
+            }
+            Ok(ClientIncoming::OwnVehicleState(own)) => {
+                if self.synced {
+                    self.reconcile(app, &own);
+                } else {
+                    self.pending_own = Some(own);
+                }
+            }
+            Err(_) => {}
+        }
+    }
+
+    fn playing(&self, tick: u32) -> bool {
+        self.playing_from.is_some_and(|f| tick >= f) && self.playing_until.is_none_or(|u| tick < u)
+    }
+
+    fn inputs(&self, tick: u32, live: InputFrame) -> Vec<InputFrame> {
+        let mut v = vec![self.hold; self.players];
+        if let Some(s) = self.slot
+            && self.playing(tick)
+            && s < v.len()
+        {
+            v[s] = live;
+        }
+        v
+    }
+
+    /// Steps one predicted tick, saving the state before it.
+    fn step(&mut self, app: &mut App, input: InputFrame) {
+        let t = app.tick().0;
+        let state = rewind::save(&app.world);
+        let chassis = self.own_chassis(app).unwrap_or_default();
+        self.ring.put(Slot {
+            tick: t,
+            input,
+            state,
+            chassis,
+        });
+        let inputs = self.inputs(t, input);
+        app.world.insert_resource(fate_core::CurrentInputs(inputs));
+        app.step_ticks(1);
+    }
+
+    /// Advances to now: syncs the clock, predicts the ticks due with `live`
+    /// as this client's input, poses the other vehicles, and returns the
+    /// datagrams to send (inputs, pings).
+    pub fn frame(&mut self, app: &mut App, now_us: u64, dt: f32, live: InputFrame) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        if self
+            .last_ping_us
+            .is_none_or(|l| now_us.saturating_sub(l) >= 250_000)
+        {
+            self.last_ping_us = Some(now_us);
+            out.push(self.conn.write_ping(
+                &Ping {
+                    client_time_us: now_us as u32,
+                },
+                &self.cfg,
+            ));
+        }
+        let Some(target) = self.clock.target_tick(now_us) else {
+            return out;
+        };
+        if self.slot.is_none() {
+            return out;
+        }
+        if !self.synced {
+            // Join: fast-forward on hold inputs to the clock's tick.
+            self.tick_f = target;
+            while f64::from(app.tick().0) < target.floor() {
+                app.world
+                    .insert_resource(fate_core::CurrentInputs(vec![self.hold; self.players]));
+                app.step_ticks(1);
+            }
+            self.synced = true;
+            if let Some(own) = self.pending_own.take() {
+                self.reconcile(app, &own);
+            }
+        } else {
+            match self.clock.rate(self.tick_f, now_us) {
+                Some(r) => self.tick_f += r * f64::from(dt) * 1e6 / TICK_US,
+                None => self.tick_f = target,
+            }
+        }
+        // Remote vehicles as drawn now.
+        let mut poses: Vec<(NetId, crate::interp::RemotePose)> = Vec::new();
+        self.remote
+            .update(now_us, dt, |_, _| None, |id, p| poses.push((id, *p)));
+        let view_tick = self
+            .remote
+            .clock
+            .render_tick(now_us)
+            .map(|t| t.max(0.0) as u32);
+        while f64::from(app.tick().0) <= self.tick_f.floor() {
+            let t = app.tick().0;
+            let input = if self.playing(t) { live } else { self.hold };
+            self.step(app, input);
+            self.sent.push(input);
+            if self.sent.len() > 8 {
+                self.sent.remove(0);
+            }
+            let first = t + 1 - self.sent.len() as u32;
+            out.push(self.conn.write_input(
+                &Input {
+                    first_tick: first,
+                    frames: self.sent.clone(),
+                    view_tick,
+                },
+                &self.cfg,
+            ));
+            self.pose_remotes(app, &poses);
+        }
+        self.smoother.decay(dt, self.pcfg.smoothing_tau_s);
+        let minute_ago = now_us.saturating_sub(60_000_000);
+        self.corrections_at.retain(|t| *t >= minute_ago);
+        self.overlay.tick = app.tick().0;
+        self.overlay.server_tick = self.clock.server_tick(now_us).unwrap_or(0.0);
+        self.overlay.rtt_ms = self.clock.rtt_ms().unwrap_or(0.0);
+        self.overlay.corrections_per_min = self.corrections_at.len() as u32;
+        self.overlay.interp_delay = self.remote.clock.delay_intervals();
+        self.overlay.remotes = poses.len();
+        let depth: usize = poses
+            .iter()
+            .filter_map(|(id, _)| self.remote.get(*id))
+            .map(|v| v.buffer.len())
+            .sum();
+        self.overlay.buffer_depth = if poses.is_empty() {
+            0.0
+        } else {
+            depth as f32 / poses.len() as f32
+        };
+        out
+    }
+
+    fn vehicle_bodies(
+        app: &App,
+        e: Entity,
+    ) -> Option<(fate_sim::BodyHandle, Vec<fate_sim::BodyHandle>)> {
+        let vs = app.world.get_resource::<Vehicles>()?;
+        let v = vs.0.iter().find(|v| v.entity == e)?;
+        Some((
+            v.assembly.root,
+            v.assembly.parts.iter().map(|p| p.body).collect(),
+        ))
+    }
+
+    fn own_chassis(&self, app: &App) -> Option<Chassis> {
+        let e = self.own_entity()?;
+        let (root, _) = Self::vehicle_bodies(app, e)?;
+        let p = app.world.get_resource::<Physics>()?;
+        if !p.world.body_exists(root) {
+            return None;
+        }
+        let s = p.world.body_state(root);
+        let origin = app
+            .world
+            .get_resource::<WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
+        let w = origin.to_world(s.pos);
+        let a =
+            |k: usize| w.chunk[k] as f64 * f64::from(fate_core::CHUNK_SIZE) + f64::from(w.local[k]);
+        Some(Chassis {
+            pos: [a(0), a(1), a(2)],
+            rot: s.rot,
+            ..Default::default()
+        })
+    }
+
+    /// Moves a whole vehicle so its root takes `target` (positions,
+    /// rotation and velocities, sim-local), carrying every part body along.
+    fn move_vehicle(app: &mut App, e: Entity, target: &BodyState) {
+        let Some((root, bodies)) = Self::vehicle_bodies(app, e) else {
+            return;
+        };
+        let Some(mut p) = app.world.get_resource_mut::<Physics>() else {
+            return;
+        };
+        if !p.world.body_exists(root) {
+            return;
+        }
+        let r0 = p.world.body_state(root);
+        let turn = (target.rot * r0.rot.inverse()).normalize();
+        for b in bodies.into_iter().filter(|b| *b != root) {
+            if !p.world.body_exists(b) {
+                continue;
+            }
+            let s = p.world.body_state(b);
+            let n = BodyState {
+                pos: target.pos + turn * (s.pos - r0.pos),
+                rot: (turn * s.rot).normalize(),
+                lin_vel: target.lin_vel + turn * (s.lin_vel - r0.lin_vel),
+                ang_vel: target.ang_vel + turn * (s.ang_vel - r0.ang_vel),
+                sleeping: false,
+            };
+            p.world.set_body_state(b, &n);
+        }
+        p.world.set_body_state(
+            root,
+            &BodyState {
+                sleeping: false,
+                ..*target
+            },
+        );
+    }
+
+    fn pose_remotes(&self, app: &mut App, poses: &[(NetId, crate::interp::RemotePose)]) {
+        let origin = app
+            .world
+            .get_resource::<WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
+        for (id, pose) in poses {
+            let Some(&e) = self.ids.get(id) else { continue };
+            if Some(*id) == self.own {
+                continue;
+            }
+            let local = origin.to_local(world_pos(pose.pos));
+            let vel = self
+                .remote
+                .get(*id)
+                .and_then(|v| v.buffer.newest())
+                .map_or(Vec3::ZERO, |s| s.vel);
+            Self::move_vehicle(
+                app,
+                e,
+                &BodyState {
+                    pos: local,
+                    rot: pose.chassis_rot,
+                    lin_vel: vel,
+                    ang_vel: Vec3::ZERO,
+                    sleeping: false,
+                },
+            );
+        }
+    }
+
+    /// The server's exact chassis at `own.tick`: corrects when the
+    /// prediction is off by more than the thresholds.
+    fn reconcile(&mut self, app: &mut App, own: &OwnVehicleState) {
+        let Some(e) = self.own_entity() else { return };
+        let Some(b) = own.bodies.first() else { return };
+        let s = own.tick;
+        let now = app.tick().0;
+        let server_world = WorldPos::new(
+            glam::I64Vec3::new(
+                i64::from(own.chunk[0]),
+                i64::from(own.chunk[1]),
+                i64::from(own.chunk[2]),
+            ),
+            Vec3::from_array(b.local),
+        );
+        let server = {
+            let a = |k: usize| {
+                server_world.chunk[k] as f64 * f64::from(fate_core::CHUNK_SIZE)
+                    + f64::from(server_world.local[k])
+            };
+            Chassis {
+                pos: [a(0), a(1), a(2)],
+                rot: Quat::from_array(b.rot),
+                ..Default::default()
+            }
+        };
+        if s > now {
+            return;
+        }
+        let Some(slot) = self.ring.get(s) else { return };
+        if !slot.chassis.needs_correction(&server, &self.pcfg) {
+            return;
+        }
+        // Drawn pose before, for the smoothing offset.
+        let before = self.own_chassis(app).unwrap_or_default();
+        let state = slot.state.clone();
+        rewind::load(&mut app.world, &state);
+        let origin = app
+            .world
+            .get_resource::<WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
+        Self::move_vehicle(
+            app,
+            e,
+            &BodyState {
+                pos: origin.to_local(server_world),
+                rot: Quat::from_array(b.rot),
+                lin_vel: Vec3::from_array(b.lin_vel),
+                ang_vel: Vec3::from_array(b.ang_vel),
+                sleeping: false,
+            },
+        );
+        for t in s..now {
+            let input = self.ring.get(t).map_or(self.hold, |x| x.input);
+            self.step(app, input);
+        }
+        let after = self.own_chassis(app).unwrap_or_default();
+        let err = Vec3::new(
+            (before.pos[0] - after.pos[0]) as f32,
+            (before.pos[1] - after.pos[1]) as f32,
+            (before.pos[2] - after.pos[2]) as f32,
+        );
+        self.overlay.corrections += 1;
+        self.overlay.last_error_m = err.length();
+        self.corrections_at.push(self.last_ping_us.unwrap_or(0));
+        self.smoother = if err.length() > self.pcfg.snap_m {
+            Smoother::default()
+        } else {
+            Smoother {
+                pos: err,
+                rot: (before.rot * after.rot.inverse()).normalize(),
+            }
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::{EntityKind, EntityState, NetEntity};
+    use crate::session::{Observer, ServerConn};
+
+    /// A snapshot that arrives before JoinAccepted does not make the own
+    /// vehicle a remote one.
+    #[test]
+    fn a_snapshot_before_the_join_draws_no_own_vehicle() {
+        let cfg = NetConfig::builtin();
+        let mut host = fate_game::sim_host::SimHost::new("test.lagcomp.strafe", 1).expect("scene");
+        let mut np = NetPlay::new(2, InputFrame::default());
+        let mut server = ServerConn::new(&cfg);
+        let world: Vec<NetEntity> = (0..2)
+            .map(|i| {
+                let s = EntityState {
+                    id: NetId(i),
+                    kind: EntityKind::Vehicle,
+                    ..Default::default()
+                };
+                NetEntity::quantise(&s, &cfg)
+            })
+            .collect();
+        let mut send = |np: &mut NetPlay, host: &mut fate_game::sim_host::SimHost, tick: u32| {
+            let mut out = Vec::new();
+            server.write_snapshot(tick, &world, &Observer::default(), &cfg, &mut out);
+            for d in &out {
+                np.on_datagram(&mut host.app, d, u64::from(tick) * 16_667);
+            }
+        };
+        send(&mut np, &mut host, 2);
+        assert_eq!(np.remote.len(), 0, "nothing before the join");
+        np.on_event(
+            &mut host.app,
+            &Event::JoinAccepted {
+                player_id: 0,
+                own_net_id: NetId(0),
+                tick: 2,
+                world_seed: 1,
+                activity_cfg: String::new(),
+            },
+        );
+        send(&mut np, &mut host, 4);
+        assert_eq!(np.remote.len(), 1);
+        assert!(
+            np.remote.get(NetId(0)).is_none(),
+            "the own vehicle is no remote"
+        );
+        assert!(np.remote.get(NetId(1)).is_some());
+    }
+}

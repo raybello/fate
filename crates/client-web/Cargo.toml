@@ -28,6 +28,8 @@ render = [
 # wasm threads through wasm-bindgen-rayon. Needs the nightly build in
 # scripts/web-build-bench.sh (+atomics, -Z build-std); see ADR 0003.
 threads = ["dep:wasm-bindgen-rayon"]
+# Detailed network diagnostics for browser development and captures.
+net-diagnostics = []
 # The frame profiler (FATE-131): profiling spans and bevy_ecs's per-system
 # spans, which the page's tracing layer turns into `performance.measure`
 # entries for `scripts/perf-web.mjs --profile`. Never in a shipping build.
@@ -42,7 +44,8 @@ fate-core.workspace = true
 fate-sim.workspace = true
 fate-world.workspace = true
 fate-game.workspace = true
-fate-net.workspace = true
+fate-net = { workspace = true, features = ["game"] }
+fate-transport.workspace = true
 fate-render = { workspace = true, optional = true }
 fate-audio.workspace = true
 fate-ui.workspace = true

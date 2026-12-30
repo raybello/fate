@@ -76,6 +76,17 @@ struct Cli {
     /// `fate-tools replay verify`.
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
+    /// Host real players (FATE-57): WebTransport on this address, the
+    /// WebSocket fallback on the next port. No bots.
+    #[arg(long, value_name = "ADDR")]
+    listen: Option<std::net::SocketAddr>,
+    /// TLS certificate for --listen (PEM; tools/dev/certs.sh makes a dev
+    /// one). A fresh self-signed one when not given.
+    #[arg(long, value_name = "PEM")]
+    cert: Option<PathBuf>,
+    /// Its key (PEM).
+    #[arg(long, value_name = "PEM", requires = "cert")]
+    cert_key: Option<PathBuf>,
     /// This server's `server_key` id, which signs the match report.
     #[arg(long, requires = "key")]
     server_id: Option<u32>,
@@ -206,6 +217,9 @@ fn run(cli: &Cli) -> Result<()> {
     if cli.tick_log.is_some() {
         server.times.keep_log();
     }
+    if let Some(addr) = cli.listen {
+        return listen(cli, &mut server, addr, ticks);
+    }
     let players = server.players();
     let bots = match (cli.bots, cli.match_id) {
         (Some(n), _) => n.min(players),
@@ -327,6 +341,38 @@ fn run(cli: &Cli) -> Result<()> {
             .with_context(|| format!("writing {}", to.display()))?;
         eprintln!("recorded {} and {}", path.display(), to.display());
     }
+    Ok(())
+}
+
+/// Hosts real players over the network until the match closes (FATE-57).
+fn listen(
+    cli: &Cli,
+    server: &mut ActivityServer,
+    addr: std::net::SocketAddr,
+    ticks: u32,
+) -> Result<()> {
+    use fate_server_activity::netlink::NetLink;
+    let identity = match (&cli.cert, &cli.cert_key) {
+        (Some(c), Some(k)) => Some(fate_transport::native::load_identity(c, k)?),
+        _ => None,
+    };
+    let ws = std::net::SocketAddr::new(addr.ip(), addr.port() + 1);
+    let mut link = NetLink::listen(addr, Some(ws), identity).context("listening")?;
+    link.activity = cli.activity.clone();
+    link.seed = cli.seed;
+    let t = link.transport();
+    eprintln!(
+        "listening: WebTransport https://{}/play, WebSocket ws://{}/play-ws, certificate SHA-256 {}",
+        t.wt_addr(),
+        t.ws_addr().map_or("-".into(), |a| a.to_string()),
+        fate_transport::native::hash_hex(&t.cert_hash())
+    );
+    let dropped = clock::run_realtime(server, &mut link, ticks);
+    eprintln!(
+        "match over: {:?}, {} ticks dropped",
+        server.phase(),
+        dropped
+    );
     Ok(())
 }
 
