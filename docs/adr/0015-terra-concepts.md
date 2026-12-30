@@ -1,8 +1,8 @@
 # 0015: What Fate takes from terra
 
-- **Status:** Proposed
+- **Status:** Accepted in part (far ground on since the fourth level, FATE-128, 2026-12-30)
 - **Date:** 2026-12-29
-- **Deciders:** the owner set the direction on 2026-12-27 (concepts only); Tiny, the project lead, decided on `far_terrain` on 2026-12-29; the rest awaits approval
+- **Deciders:** the owner set the direction on 2026-12-27 (concepts only); Tiny, the project lead, decided on `far_terrain` on 2026-12-29 (off until draws and triangles fit) and the condition was met on 2026-12-30 (the fourth level); the rest awaits approval
 - **Plane:** FATE-128
 
 ## Context
@@ -75,23 +75,55 @@ The frame time holds. Draws and triangles go over their [targets](../architectur
 ## Decision
 
 1. **Adopt no code** from terra, and keep the voxel field as the only ground there is.
-2. **Keep drawing the ground past 256 m off** (`far_terrain: false` in `data/graphics.ron`). Decided by Tiny, the project lead, on 2026-12-29: it goes over the draw and triangle targets for little visible gain through the fog. The code stays, so it can go on once it fits the targets.
+2. **Draw the ground past 256 m** (`far_terrain: true` in `data/graphics.ron`), since the fourth level below. Tiny, the project lead, had kept it off on 2026-12-29 until draws and triangles came back under their targets; from the ground they now do, and the browser holds 60 fps ([The fourth level](#the-fourth-level-fate-128)).
 3. **Leave the heightfield horizon out for now.** Take it up again if the fog is thinned, or if players get a high viewpoint such as aircraft.
+
+## The fourth level (FATE-128)
+
+The first follow-up, done on 2026-12-30: the far ring is split at 704 m for drawing (`lod3_from_m` in `data/residency.ron`). LOD 2 (2 m cells) is drawn inside it and LOD 3 (4 m cells, 128 m columns) out to 1,024 m. The LOD 3 chunks are extras that only the renderer reads. The simulation still loads and reads LOD 2 to the far ring, so every golden replays as before; the first version replaced the LOD 2 chunks and moved `test_m2_autoplay` from tick 12300, through a spawn-height query that reads whatever is loaded. See [Residency](../architecture/world.md#residency).
+
+**Drawn**, Mission 2 as above (`fate-client-native --far-capture`, M1 Pro, Metal, 1280 × 720, Medium, medians of 80 frames each way, alternating):
+
+| | Ground view: off | on, LOD 2 to 1,024 m | **on, LOD 3 from 704 m** | High view: off | on, LOD 2 | **on, LOD 3** | Target |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| GPU time | 2.7 ms | 3.5 ms | **3.3 ms** | 4.8 ms | 6.2 ms | **5.9 ms** | 16.7 ms a frame |
+| Draw calls | 1,073 | 1,514 | **1,416** | 1,310 | 1,796 | **1,683** | 1,500 |
+| Triangles | 0.71 M | 1.56 M | **1.38 M** | 1.19 M | 2.20 M | **1.99 M** | 1.5 M |
+| Chunks wanted (LOD 0 / 1 / 2 / 3) | | 1,021 / 703 / 695 / 0 | 1,021 / 703 / 242 / 139 | | | | |
+
+*The "off" and "LOD 2" columns re-measure the table above on the same day and machine; they are lower than the first capture's GPU times because that machine was busier then.*
+
+From the ground, the view players have, draws and triangles are now under their targets. From a height (the orbit camera 150 m out, not a play view) they are still over, by 12 % and 33 %. Most of what remains is LOD 1, 256 to 512 m: splitting at 576 m instead saves only 30 more draws and 0.08 M triangles there, so 704 m keeps the 2 m cells where a hill's outline still shows.
+
+| Ground view, LOD 2 to 1,024 m | Ground view, LOD 3 from 704 m |
+| --- | --- |
+| ![Mission 2 from the ground with the far ring all LOD 2](../assets/img/world/fate-128-far-lod2-ground.jpg) | ![The same view with LOD 3 from 704 m: no visible difference](../assets/img/world/fate-128-far-lod3-ground.jpg) |
+| ![Mission 2 from a height with the far ring all LOD 2](../assets/img/world/fate-128-far-lod2-high.jpg) | ![The same from a height with LOD 3: the distant hills read the same through the fog](../assets/img/world/fate-128-far-lod3-high.jpg) |
+
+**In a browser** (`scripts/perf-web.mjs`, WebGPU, Medium, headless Chromium on the M1 Pro, Mission 1's autoplay, 11,910 frames, `?far=off` and `?far=on`, median of three runs each):
+
+| | Main-thread p50 | p99 | Frames over 16.7 ms | Interval p99 | Missed vsync |
+| --- | --- | --- | --- | --- | --- |
+| `far=off` | 2.5 ms | 11.0 ms | 3 | 16.7 ms | 1 |
+| `far=on` (LOD 3 from 704 m) | 3.2 ms | 11.5 ms | 4 | 16.7 ms | 1 |
+
+The browser holds 60 fps either way. Drawing the far rings costs about 0.7 ms of main-thread time per frame at the median.
 
 ## Consequences
 
 - With the switch on, a mission's ground reaches the hills, at no extra loading, meshing or memory.
 - While a chunk changes level, the one it replaces is drawn until the new mesh is ready, so the switch should leave no hole (`standing_in`, with a unit test; not yet watched on a long drive).
-- **Before it goes on by default**, draws and triangles should come back under their targets, with the fourth level above or otherwise. It also needs a frame-time check in a browser, which has not been done.
+- **It went on by default** once the fourth level brought the ground view under the draw and triangle targets and a browser held 60 fps with it ([The fourth level](#the-fourth-level-fate-128)).
 - **Browser:** no new shader, texture or GPU feature, so it runs on WebGPU and WebGL2 alike.
-- **wasm size:** a few dozen lines of code. Not measured; CI checks the 6.8 MB budget.
+- **wasm size:** a few dozen lines of code. With the fourth level the web build is 6.75 MB gzip (CI checks the budget).
 - **The simulation is untouched:** only the client's drawing changes.
 
 ## Follow-ups
 
 | Item | When |
 | --- | --- |
-| A fourth level with 4 m cells, from about 700 m, or another cut in draws and triangles | Before `far_terrain` goes on by default |
+| ~~A fourth level with 4 m cells, from about 700 m~~ | Done (FATE-128): LOD 3 from 704 m, and `far_terrain` is on |
+| Draws and triangles from a height still over their targets (1,683 and 1.99 M) | If players get a high viewpoint: a coarser LOD 1, or merging far chunks into fewer draws |
 | Dither between two levels when a chunk changes LOD | If the owner sees popping with `far_terrain` on |
 | A heightfield ring from 1,024 m, from `Generator::column`, under the voxel ground's edge | If the fog is thinned |
 | A far version of placed structures (`fate_game::structure`), so a base shows from afar. Edits need none: far chunks replay them already | With base building |
