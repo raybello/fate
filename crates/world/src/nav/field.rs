@@ -7,6 +7,7 @@
 use crate::voxel::{CHUNK, ChunkCoord, SAMPLES, index};
 use crate::world_data::WorldData;
 
+use super::solid::{self, Obstacle, Solid};
 use super::{NavConfig, TileCoord, Y_PER_M};
 
 /// A sample nobody has loaded. Stored distances never go below −127.
@@ -33,6 +34,8 @@ pub struct TileInput {
     /// Samples along y.
     high: usize,
     sdf: Vec<i8>,
+    /// The structures standing in it.
+    solids: Vec<Solid>,
 }
 
 impl TileInput {
@@ -46,6 +49,7 @@ impl TileInput {
             side,
             high,
             sdf: vec![UNKNOWN; side * side * high],
+            solids: Vec::new(),
         }
     }
 
@@ -149,6 +153,12 @@ impl TileInput {
         Some(t)
     }
 
+    /// Adds the parts of structure `o` that reach into the tile.
+    pub fn add(&mut self, o: &Obstacle, cfg: &NavConfig) {
+        let size = (self.border, self.side - 1);
+        o.collect(self.coord, self.base, size, cfg, &mut self.solids);
+    }
+
     /// Hash of everything the build reads.
     pub fn hash(&self) -> u64 {
         let mut h = fate_core::hash::StateHasher::new();
@@ -159,6 +169,14 @@ impl TileInput {
                 *d = *s as u8;
             }
             h.bytes(&b[..part.len()]);
+        }
+        for s in &self.solids {
+            h.bytes(&[s.door.is_some() as u8]);
+            h.bytes(&s.door.unwrap_or(0).to_le_bytes());
+            h.bytes(&(s.points.len() as u32).to_le_bytes());
+            for v in s.points.iter().flat_map(|p| p.to_array()) {
+                h.bytes(&v.to_bits().to_le_bytes());
+            }
         }
         // 0 means "no ground".
         h.finish().max(1)
@@ -183,6 +201,8 @@ pub struct Span {
     pub con: [u8; 4],
     /// The region, 0 for none.
     pub reg: u16,
+    /// The door it is in, counted from 1; 0 for none.
+    pub area: u8,
 }
 
 /// The tile's floors, with the border.
@@ -198,6 +218,8 @@ pub struct Field {
     pub spans: Vec<Span>,
     /// The largest step, 1/16 m.
     pub climb: u16,
+    /// The doors that areas name.
+    pub doors: Vec<u64>,
 }
 
 impl Field {
@@ -228,7 +250,9 @@ impl Field {
             start,
             spans,
             climb,
+            doors: Vec::new(),
         };
+        f.doors = solid::apply(&mut f, &input.solids, cfg);
         f.connect(height);
         f
     }
@@ -387,6 +411,7 @@ fn column(c: &[&[i8]; 4], height: u16, ny2: f32, out: &mut Vec<Span>) {
                 walk: walk && clear >= height,
                 con: [NONE; 4],
                 reg: 0,
+                area: 0,
             });
         }
     };

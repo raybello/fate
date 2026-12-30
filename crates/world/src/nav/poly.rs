@@ -2,7 +2,7 @@
 //! polygons, and link the polygons that share an edge. Follows Recast's
 //! `rcBuildPolyMesh`.
 
-use super::contour::Corner;
+use super::contour::{Contour, Corner};
 use super::{CELLS, MAX_VERTS, NO_LINK, NavPoly, NavTile, PORTAL};
 
 type P2 = (i32, i32);
@@ -150,14 +150,18 @@ fn merge_value(a: &[u16], b: &[u16], v: &[[u16; 3]]) -> Option<(i32, usize, usiz
 }
 
 /// Fills `tile`'s vertices and polygons from the contours.
-pub fn build(contours: &[Vec<Corner>], climb: u16, tile: &mut NavTile) {
+pub fn build(contours: &[Contour], climb: u16, tile: &mut NavTile) {
     // Vertices by corner: contours meeting at a corner share its vertex
     // when their heights are within a step.
     let side = CELLS + 1;
     let mut head = vec![NO_LINK; side * side];
     let mut chain: Vec<u16> = Vec::new();
     let mut tris = Vec::new();
-    for c in contours {
+    for Contour {
+        area: door,
+        corners: c,
+    } in contours
+    {
         tris.clear();
         triangulate(c, &mut tris);
         let ix: Vec<u16> = c
@@ -221,6 +225,7 @@ pub fn build(contours: &[Vec<Corner>], climb: u16, tile: &mut NavTile) {
                 verts: [0; MAX_VERTS],
                 links: [NO_LINK; MAX_VERTS],
                 n: p.len() as u8,
+                area: *door,
             };
             q.verts[..p.len()].copy_from_slice(&p);
             tile.polys.push(q);
@@ -281,7 +286,11 @@ mod tests {
 
     fn built(p: &[P2]) -> NavTile {
         let mut t = NavTile::default();
-        build(&[ring(p)], 8, &mut t);
+        let c = Contour {
+            area: 0,
+            corners: ring(p),
+        };
+        build(&[c], 8, &mut t);
         t
     }
 

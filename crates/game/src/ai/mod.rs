@@ -790,9 +790,11 @@ fn hollow_tick(
     mut ledger: ResMut<HollowLedger>,
     mut drones: Query<(Entity, &mut Drone)>,
     (mut attacks, mut killed): (MessageWriter<DroneAttack>, MessageWriter<HollowKilled>),
-    (terrain, origin): (
+    (terrain, origin, structures, doors): (
         Option<Res<crate::terrain::Terrain>>,
         Option<Res<fate_core::WorldOrigin>>,
+        swarm::Structures,
+        swarm::Doors,
     ),
 ) {
     let now = tick.0;
@@ -1025,6 +1027,9 @@ fn hollow_tick(
             .filter(|(_, d)| matches!(r.kinds[d.kind].motion, Motion::Ground))
             .map(|(_, d)| d.pos)
             .collect();
+        if terrain.is_some() {
+            s.structures(&p.world, &structures, &doors);
+        }
         s.stream(
             terrain.as_deref(),
             &p.world,

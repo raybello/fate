@@ -1752,6 +1752,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fate-auth"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ring",
+ "serde_json",
+]
+
+[[package]]
 name = "fate-client-native"
 version = "0.1.0"
 dependencies = [
@@ -1895,6 +1904,7 @@ dependencies = [
  "async-trait",
  "bevy_ecs",
  "ed25519-dalek",
+ "fate-auth",
  "fate-core",
  "fate-game",
  "fate-meta",

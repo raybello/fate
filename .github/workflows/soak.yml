@@ -8,6 +8,14 @@ name: Soak
 # (ci.yml); this runs the full one weekly and on demand:
 #
 #   gh workflow run soak.yml -R raybello/fate -f minutes=60 -f seed=53
+#
+# The activity soak (FATE-67, the Phase 3 gate's row 8) runs beside it: one
+# activity server hosts the 30-player yard with 30 bots for an hour of game
+# time (216,000 ticks), and must exit 0 with no panic, every tick run and its
+# peak memory under 512 MB. It runs on GitHub's Linux runners only, never on
+# the owner's machines:
+#
+#   gh workflow run soak.yml -R raybello/fate -f activity_ticks=216000
 on:
   schedule:
     # Sundays 06:00 UTC, after the weekly clean CI run.
@@ -20,6 +28,9 @@ on:
       seed:
         description: The soak's seed
         default: "53"
+      activity_ticks:
+        description: Activity soak ticks (60 a second)
+        default: "216000"
 
 concurrency:
   group: soak-${{ github.ref }}
@@ -79,3 +90,28 @@ jobs:
           --test auto_shift --test direction_change --test hold_unsupported
           --test lock_spin --test lod_tiers --test m2_autoplay --test pipes
           --test solver_groups --test terrain_stream --test tyre_load
+
+  activity-soak:
+    name: activity soak (30 bots, 1 hour)
+    # Always GitHub's hosted Linux: an hour of a busy server is not for the
+    # self-hosted machines.
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          shared-key: release
+          save: "false"
+      - name: Build the server
+        run: cargo build --release -p fate-server-activity
+      - name: 30 bots for an hour of game time
+        env:
+          TICKS: ${{ inputs.activity_ticks || '216000' }}
+        run: scripts/ci/activity-soak.sh target/release/fate-server-activity "$TICKS"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: activity-soak
+          path: soak-out
+          if-no-files-found: ignore
