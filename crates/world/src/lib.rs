@@ -34,6 +34,7 @@ pub mod noise;
 pub mod persist;
 pub mod prefab;
 pub mod residency;
+pub mod roads;
 pub mod sdf;
 pub mod serial;
 pub mod source;
