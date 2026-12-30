@@ -130,16 +130,61 @@ impl Clock {
         self.speed = speed.clamp(0.0, config().max_speed);
     }
 
-    /// Draws the local presentation controls.
-    pub fn controls(&mut self, ui: &mut egui::Ui) {
-        if ui
-            .add(egui::Slider::new(&mut self.hour, 0.0..=HOURS).text("Hour"))
-            .changed()
-        {
+    /// Draws the local presentation controls: two bars at the top left,
+    /// dragged or clicked to set the hour (which pauses the clock) and the
+    /// speed. Painted directly like the game menus: egui's Window and Slider
+    /// widgets would link about 140 KB of gzip into the web build.
+    pub fn controls(&mut self, ctx: &egui::Context) {
+        let max_speed = config().max_speed;
+        let hour = format!("Hour {:05.2}", self.hour);
+        let speed = format!("Speed x{:.1}", self.speed);
+        if let Some(t) = bar(ctx, 0, &hour, self.hour / HOURS) {
+            self.hour = (t * HOURS).min(HOURS - 1e-3);
             self.speed = 0.0;
         }
-        ui.add(egui::Slider::new(&mut self.speed, 0.0..=config().max_speed).text("Speed ×"));
+        if let Some(t) = bar(ctx, 1, &speed, self.speed / max_speed) {
+            self.set_speed(t * max_speed);
+        }
     }
+}
+
+/// One control bar, row `row` from the top left; returns the pointer's
+/// fraction along it while it is pressed or dragged.
+fn bar(ctx: &egui::Context, row: usize, label: &str, fill: f64) -> Option<f64> {
+    use egui::{Align2, Color32, FontId, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
+    let rect = Rect::from_min_size(pos2(18.0, 18.0 + row as f32 * 30.0), vec2(220.0, 24.0));
+    let id = egui::Id::unique(("fate-day-night-bar", row));
+    let resp = egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .fixed_pos(rect.min)
+        .show(ctx, |ui| ui.allocate_rect(rect, Sense::click_and_drag()))
+        .inner;
+    let p = ctx.layer_painter(resp.layer_id);
+    p.rect_filled(rect, 3.0, Color32::from_black_alpha(170));
+    let w = rect.width() * fill.clamp(0.0, 1.0) as f32;
+    p.rect_filled(
+        Rect::from_min_size(rect.min, vec2(w, rect.height())),
+        3.0,
+        Color32::from_rgba_unmultiplied(60, 170, 200, 150),
+    );
+    p.rect_stroke(
+        rect,
+        3.0,
+        Stroke::new(1.0, Color32::GRAY),
+        StrokeKind::Inside,
+    );
+    p.text(
+        rect.left_center() + vec2(8.0, 0.0),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(14.0),
+        Color32::WHITE,
+    );
+    let pressed = resp.is_pointer_button_down_on() || resp.clicked();
+    let x = resp.interact_pointer_pos().filter(|_| pressed)?.x;
+    Some(f64::from(
+        ((x - rect.left()) / rect.width()).clamp(0.0, 1.0),
+    ))
 }
 
 fn orbit(hour: f64, tilt: f32) -> Vec3 {
