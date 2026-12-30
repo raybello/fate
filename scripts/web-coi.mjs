@@ -5,8 +5,8 @@
 // rings) works:
 //
 //   play     /play/: crossOriginIsolated, SharedArrayBuffer, the client
-//            draws its first frame; reports the start-up phases and the
-//            bytes fetched.
+//            draws its first frame and its models arrive from fate.pak;
+//            reports the start-up phases and the bytes fetched.
 //   threads  /threads/threads.html: the threaded spike (ADR 0003) starts
 //            its wasm-bindgen-rayon pool and meshes on it.
 //   quarry   /threaded/: the full threaded client renders Quarry Rush.
@@ -16,15 +16,17 @@
 //   node scripts/web-coi.mjs --root <dir>   # serve <dir> with no headers
 //        [--url https://raybello.github.io/fate/]   # or test a live site
 //        [--cases play,threads] [--mbps 50] [--encoding gzip|br|identity]
-//        [--repeat] [--headers] [--software] [--chrome <path>]
+//        [--repeat] [--runs N] [--headers] [--software] [--chrome <path>]
 //
 // <dir> holds play/ (scripts/web-play-package.sh) and, for the threads
 // case, threads/ (scripts/web-build-bench.sh mt-simd, or CI's
 // fate-threads-spike artefact). With --root, --mbps throttles the local
 // server to that link speed (20 ms per request) for the cold-load budget,
 // and --encoding picks what it compresses with (gzip, as Pages does, by
-// default). --repeat also times a second visit, with the browser cache and
-// the worker warm. Needs
+// default). The local server answers range requests as Pages does, and with
+// --headers ignores them as Cloudflare does, so both ways of reading fate.pak
+// are tested. --repeat also times a second visit, with the browser cache and
+// the worker warm; --runs repeats the play case in new profiles. Needs
 // `playwright-core` (npm i playwright-core) and a Chromium: --chrome,
 // $CHROME, or Playwright's cached headless shell.
 
@@ -52,6 +54,7 @@ const root = opt("--root", null);
 const cases = opt("--cases", "play,threads").split(",");
 const mbps = Number(opt("--mbps", 0));
 const repeat = args.includes("--repeat");
+const runs = Number(opt("--runs", 1));
 
 function defaultChrome() {
   if (process.env.CHROME) return process.env.CHROME;
@@ -125,12 +128,18 @@ if (root) {
       return;
     }
     const b = body(file);
-    sent.bytes += b.data.length;
+    const range = !sendHeaders && !b.enc && /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
+    const size = b.data.length;
+    const [from, to] = range ? [Number(range[1]), range[2] ? Math.min(Number(range[2]) + 1, size) : size] : [0, size];
+    const data = b.data.subarray(from, to);
+    sent.bytes += data.length;
     sent.requests += 1;
-    res.writeHead(200, {
+    res.writeHead(range ? 206 : 200, {
       "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
-      "Content-Length": b.data.length,
-      "Cache-Control": "max-age=600",
+      "Content-Length": data.length,
+      // As each host sends it (tools/deploy/web/_headers for Cloudflare).
+      "Cache-Control": !sendHeaders ? "max-age=600" : path.startsWith("/play/h/") ? "public, max-age=31536000, immutable" : "no-cache",
+      ...(range ? { "Content-Range": `bytes ${from}-${to - 1}/${size}` } : {}),
       ...(b.enc ? { "Content-Encoding": b.enc } : {}),
       ...(sendHeaders
         ? {
@@ -138,9 +147,9 @@ if (root) {
             "Cross-Origin-Embedder-Policy": "require-corp",
             "Cross-Origin-Resource-Policy": "same-origin",
           }
-        : {}),
+        : { "Accept-Ranges": "bytes" }),
     });
-    await send(res, b.data);
+    await send(res, data);
   });
   // Compress everything up front, so the timings never include it.
   const walk = (d) => readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(join(d, e.name)) : body(join(d, e.name))));
@@ -180,7 +189,23 @@ const fetched = (page) =>
 
 async function playVisit(page) {
   const logs = [];
-  page.on("console", (m) => m.type() === "error" && logs.push(m.text()));
+  // The client's log is console.log at every level: a streamed file that did
+  // not load is a WARN naming it.
+  const missing = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") logs.push(m.text());
+    if (/WARN[^]*assets\//.test(m.text())) missing.push(m.text());
+  });
+  const pak = { whole: 0, ranges: 0 };
+  // Files whose cache header is wrong for the name: hashed ones (/play/h/)
+  // are immutable, the rest revalidate.
+  const cache_wrong = [];
+  page.on("response", (r) => {
+    const { pathname } = new URL(r.url());
+    const immutable = (r.headers()["cache-control"] ?? "").includes("immutable");
+    if (sendHeaders && r.url().startsWith(base) && immutable !== pathname.includes("/play/h/")) cache_wrong.push(pathname);
+    if (r.url().includes("/fate-vol.")) pak[r.status() === 206 ? "ranges" : "whole"]++;
+  });
   page.on("pageerror", (e) => logs.push(String(e)));
   // Chrome's console line for a failed load has no URL; name the page's own
   // (the browser's favicon probe is not a page request).
@@ -210,8 +235,12 @@ async function playVisit(page) {
       error: document.getElementById("error")?.textContent || null,
     };
   });
+  // By the first frame, then until the scene's models are in.
   const served = root ? { served_bytes: sent.bytes - before.bytes, served_requests: sent.requests - before.requests } : {};
-  return { ...s, reloads: Math.max(0, navigations - 1), wall_ms: wall, ...served, ...(await fetched(page)), errors: logs.slice(0, 5) };
+  const early = await fetched(page);
+  const models = s.error ? null : await page.waitForSelector("canvas[data-models-ms]", { state: "attached", timeout: 180000 });
+  const models_ms = models && Number(await models.getAttribute("data-models-ms"));
+  return { ...s, reloads: Math.max(0, navigations - 1), wall_ms: wall, ...served, ...early, models_ms, pak, missing, cache_wrong, errors: logs.slice(0, 5) };
 }
 
 async function play() {
@@ -220,8 +249,11 @@ async function play() {
   const cold = await playVisit(page);
   await page.close();
   const r = { case: "play", ok: cold.isolated && cold.sab && !cold.error && Number.isFinite(cold.first_frame_ms), mbps: mbps || null, encoding: root ? encoding : null, cold };
+  // Every file came, and by range exactly when the host answers ranges.
+  r.ok &&= cold.missing.length === 0 && cold.pak.whole + cold.pak.ranges > 0;
+  if (root) r.ok &&= (sendHeaders ? cold.pak.ranges : cold.pak.whole) === 0;
   // With the host's headers the first load is isolated: no reload.
-  if (sendHeaders) r.ok &&= cold.reloads === 0;
+  if (sendHeaders) r.ok &&= cold.reloads === 0 && cold.cache_wrong.length === 0;
   if (repeat) {
     const warm = await ctx.newPage();
     r.warm = await playVisit(warm);
@@ -296,7 +328,7 @@ async function quarry() {
 }
 
 let failed = false;
-for (const c of cases) {
+for (const c of cases.flatMap((c) => Array(c === "play" ? runs : 1).fill(c))) {
   const run = { play, threads, quarry }[c];
   const r = run ? await run() : { case: c, ok: false, error: "unknown case" };
   failed ||= !r.ok;

@@ -2059,8 +2059,10 @@ dependencies = [
  "fate-meta",
  "fate-meta-memory",
  "fate-net",
+ "fate-pak",
  "fate-render",
  "fate-sim",
+ "fate-transport",
  "fate-ui",
  "fate-world",
  "gif",
@@ -2093,8 +2095,10 @@ dependencies = [
  "fate-meta",
  "fate-meta-memory",
  "fate-net",
+ "fate-pak",
  "fate-render",
  "fate-sim",
+ "fate-transport",
  "fate-ui",
  "fate-world",
  "js-sys",
@@ -2131,6 +2135,7 @@ name = "fate-game"
 version = "0.1.0"
 dependencies = [
  "bevy_ecs",
+ "bincode",
  "fate-core",
  "fate-meta",
  "fate-meta-memory",
@@ -2207,8 +2212,11 @@ dependencies = [
 name = "fate-net"
 version = "0.1.0"
 dependencies = [
+ "bevy_ecs",
  "bincode",
  "fate-core",
+ "fate-game",
+ "fate-sim",
  "gif",
  "glam 0.33.12",
  "proptest",
@@ -2218,6 +2226,17 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "xxhash-rust",
+]
+
+[[package]]
+name = "fate-pak"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ruzstd",
+ "thiserror 2.0.24",
+ "xxhash-rust",
+ "zstd",
 ]
 
 [[package]]
@@ -2270,6 +2289,8 @@ dependencies = [
  "fate-net",
  "fate-replay",
  "fate-sim",
+ "fate-tools",
+ "fate-transport",
  "fate-world",
  "glam 0.33.12",
  "pollster",
@@ -2283,6 +2304,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "xxhash-rust",
 ]
 
 [[package]]
@@ -2330,6 +2352,7 @@ dependencies = [
  "fate-meta-memory",
  "fate-meta-spacetime",
  "fate-net",
+ "fate-pak",
  "fate-replay",
  "fate-sim",
  "fate-world",

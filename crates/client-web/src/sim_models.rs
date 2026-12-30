@@ -1,7 +1,7 @@
 //! The sim's models on the web (FATE-132, the wasm diet part 2). The wasm
 //! carries no geometry-only glbs: before a scene is built, the client fetches
 //! the ones it declares (`fate_game::scenarios::scene_models`) from
-//! `assets/sim/<path>` (copied there by `scripts/copy-sim-models.sh`) and
+//! `assets/sim/<path>` in `fate.pak` (`scripts/build-pak.sh web`) and
 //! hands them to `fate_game::content::provide_model`. Before a save is
 //! applied, the same happens for the vehicles in its garage
 //! (`fate_game::content::garage_models`), which the scene cannot know.

@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use fate_core::InputFrame;
-use fate_game::replicate::{NetChanges, Replica};
+use fate_game::replicate::{NetChanges, NetId, Replica};
+use fate_net::activity::ActivityState;
 
 use crate::lifecycle::Phase;
 use crate::session::{Joined, Pass, Refusal};
@@ -62,19 +63,48 @@ pub struct Snapshot {
     pub tick: u32,
     /// Where the match is.
     pub phase: Phase,
+    /// The first tick players control their vehicles and the first they no
+    /// longer do, as far as either is known.
+    pub playing: Option<(u32, Option<u32>)>,
     /// Ids that appeared or went since the last snapshot.
     pub changes: NetChanges,
     /// Every replicated object, in id order.
     pub replicas: Vec<Replica>,
+    /// Rounds that hit a vehicle since the last snapshot, for each
+    /// shooter's hit marker (FATE-57).
+    pub hits: Vec<NetHit>,
+    /// Vehicles wrecked since the last snapshot.
+    pub wrecked: Vec<NetId>,
+    /// The whole world (`fate_game::rewind::capture_world`) when a player has
+    /// joined since the match started.
+    pub world: Option<Arc<Vec<u8>>>,
+    /// What the activity's HUD shows (FATE-63).
+    pub activity: Arc<ActivityState>,
 }
 
-/// Bytes moved since the start.
+/// A round that hit a vehicle part.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct NetHit {
+    /// The vehicle that fired.
+    pub shooter: NetId,
+    /// The vehicle hit.
+    pub target: NetId,
+    /// The part hit, in assembly order.
+    pub part: usize,
+    /// Damage dealt.
+    pub damage: f32,
+}
+
+/// What went over the link since the start.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Traffic {
     /// Received.
     pub bytes_in: u64,
     /// Sent.
     pub bytes_out: u64,
+    /// Snapshots a player did not get because their last one was still being
+    /// written.
+    pub snapshots_skipped: u64,
 }
 
 /// Connections to the players, polled by the simulation thread. No call may

@@ -4,8 +4,9 @@ use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::World;
 use fate_game::activity::{ActivityDef, ScoreDef};
-use fate_game::brawl::BrawlRun;
+use fate_game::brawl::{BrawlMetrics, BrawlRun};
 use fate_game::quarry::{Outcome, QuarryDef, QuarryRun};
+use fate_net::activity::{ActivityPhase, ActivityState, FEED_LINES, FeedLine, TeamScore};
 
 /// Something the rules may score.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -76,6 +77,12 @@ pub trait ActivityRules: Send {
     fn score(&self, slot: usize) -> f32;
     /// Whether the match is decided.
     fn is_over(&self) -> bool;
+    /// Adds what the HUD shows to `state` (FATE-63). The server has filled
+    /// the phase, and a line per player with their team, score and
+    /// connection; the rules add team scores, roles, kills, the quota, the
+    /// wave clock, the feed and their own fields. Called on snapshot ticks;
+    /// it must not change the rules.
+    fn hud_state(&self, _state: &mut ActivityState) {}
     /// The role the player in `slot` played, for the report, if the
     /// activity has roles.
     fn role(&self, _slot: usize) -> Option<&'static str> {
@@ -126,6 +133,24 @@ pub struct BrawlRules {
     points: [f32; 2],
     teams: BTreeMap<usize, u8>,
     lost: Vec<usize>,
+    /// What the HUD shows beyond that.
+    hud: BrawlHud,
+}
+
+/// The Scrapyard Brawl HUD's numbers, read from the ledger in `on_tick`.
+#[derive(Clone, Debug, Default)]
+struct BrawlHud {
+    metrics: BTreeMap<usize, BrawlMetrics>,
+    /// Contributions as shown. Every hit moves the real ones, and the record
+    /// is sent whenever it changes, so these follow once a second, and at
+    /// once when somebody earns a kill, an assist or a hold.
+    shown: BTreeMap<usize, i32>,
+    leader: Option<u8>,
+    /// The team alone in the hold zone, and the tick it earns the hold.
+    holding: Option<(u8, u32)>,
+    /// Wrecks of players this tick, stamped in `on_tick`: (by, victim).
+    pending: Vec<(Option<u8>, u8)>,
+    feed: Vec<FeedLine>,
 }
 
 impl BrawlRules {
@@ -144,13 +169,24 @@ impl BrawlRules {
 }
 
 impl ActivityRules for BrawlRules {
-    fn on_event(&mut self, _event: &ActivityEvent) {}
+    fn on_event(&mut self, event: &ActivityEvent) {
+        let ActivityEvent::Wrecked { victim, by } = event;
+        if let Some(v) = victim.slot {
+            let by = by.and_then(|b| b.slot).map(|s| s as u8);
+            self.hud.pending.push((by, v as u8));
+        }
+    }
 
     fn metrics(&self, world: &World, slot: usize) -> Option<serde_json::Value> {
         serde_json::to_value(world.get_resource::<BrawlRun>()?.metrics.get(&slot)?).ok()
     }
 
-    fn on_tick(&mut self, _tick: u32, world: &World) {
+    fn on_tick(&mut self, tick: u32, world: &World) {
+        for (by, victim) in self.hud.pending.drain(..) {
+            self.hud.feed.push(FeedLine { tick, by, victim });
+        }
+        let over = self.hud.feed.len().saturating_sub(FEED_LINES);
+        self.hud.feed.drain(..over);
         let Some(run) = world.get_resource::<BrawlRun>() else {
             return;
         };
@@ -170,6 +206,61 @@ impl ActivityRules for BrawlRules {
         } else {
             Vec::new()
         };
+        let earned = |m: &BTreeMap<usize, BrawlMetrics>| {
+            m.values().fold(0, |n, m| n + m.kills + m.assists + m.holds)
+        };
+        if tick.is_multiple_of(fate_core::TICK_HZ)
+            || earned(&run.metrics) != earned(&self.hud.metrics)
+        {
+            self.hud.shown = self
+                .scores
+                .iter()
+                .map(|(s, c)| (*s, c.round() as i32))
+                .collect();
+        }
+        self.hud.metrics.clone_from(&run.metrics);
+        self.hud.leader = run.leader();
+        self.hud.holding = run.def.hold.zip(run.holding).map(|(zone, (team, held))| {
+            let left = fate_game::ai::ticks(zone.hold_s).saturating_sub(held);
+            (team, tick + left)
+        });
+    }
+
+    /// Team points are rounded down, so a team shows 50 when it has them.
+    /// `hold_team` and `hold_at` are there while a team has the zone to
+    /// itself.
+    fn hud_state(&self, state: &mut ActivityState) {
+        for (team, points) in self.points.iter().enumerate() {
+            state.teams.push(TeamScore {
+                team: team as u8,
+                score: points.floor() as i32,
+            });
+        }
+        let over = matches!(state.phase, ActivityPhase::Ended | ActivityPhase::Closed);
+        for p in &mut state.players {
+            let slot = usize::from(p.slot);
+            if !over {
+                p.contribution = self.hud.shown.get(&slot).copied().unwrap_or(0);
+            }
+            // Their half of the slots, also while they have no vehicle.
+            p.team = p.team.or(self.teams.get(&slot).copied());
+            if let Some(m) = self.hud.metrics.get(&slot) {
+                p.kills = m.kills.min(u32::from(u16::MAX)) as u16;
+                p.deaths = m.deaths.min(u32::from(u16::MAX)) as u16;
+            }
+        }
+        state.feed.clone_from(&self.hud.feed);
+        if let Some(w) = self.to_win {
+            state.set_field("to_win", w.round() as i32);
+        }
+        if let Some((team, at)) = self.hud.holding {
+            state.set_field("hold_team", i32::from(team));
+            state.set_field("hold_at", at as i32);
+        }
+        // By the exact points: 35.75 beats 35.5, though both show 35.
+        if over {
+            state.winner_team = self.hud.leader;
+        }
     }
 
     fn score(&self, slot: usize) -> f32 {
@@ -266,6 +357,11 @@ pub struct WreckRules {
     def: ScoreDef,
     players: BTreeMap<usize, f32>,
     teams: BTreeMap<u8, f32>,
+    kills: BTreeMap<usize, u16>,
+    deaths: BTreeMap<usize, u16>,
+    /// Wrecks of players this tick, stamped in `on_tick`: (by, victim).
+    pending: Vec<(Option<u8>, u8)>,
+    feed: Vec<FeedLine>,
 }
 
 impl WreckRules {
@@ -275,6 +371,10 @@ impl WreckRules {
             def,
             players: BTreeMap::new(),
             teams: BTreeMap::new(),
+            kills: BTreeMap::new(),
+            deaths: BTreeMap::new(),
+            pending: Vec::new(),
+            feed: Vec::new(),
         }
     }
 }
@@ -282,6 +382,11 @@ impl WreckRules {
 impl ActivityRules for WreckRules {
     fn on_event(&mut self, event: &ActivityEvent) {
         let ActivityEvent::Wrecked { victim, by } = event;
+        if let Some(v) = victim.slot {
+            *self.deaths.entry(v).or_default() += 1;
+            self.pending
+                .push((by.and_then(|b| b.slot).map(|s| s as u8), v as u8));
+        }
         let Some(by) = by else { return };
         let friendly = by.team.is_some() && by.team == victim.team;
         let own = by.slot.is_some() && by.slot == victim.slot;
@@ -290,14 +395,41 @@ impl ActivityRules for WreckRules {
         }
         if let Some(s) = by.slot {
             *self.players.entry(s).or_default() += self.def.wreck;
+            *self.kills.entry(s).or_default() += 1;
         }
         if let Some(t) = by.team {
             *self.teams.entry(t).or_default() += self.def.wreck;
         }
     }
 
+    fn on_tick(&mut self, tick: u32, _world: &World) {
+        for (by, victim) in self.pending.drain(..) {
+            self.feed.push(FeedLine { tick, by, victim });
+        }
+        let over = self.feed.len().saturating_sub(FEED_LINES);
+        self.feed.drain(..over);
+    }
+
     fn score(&self, slot: usize) -> f32 {
         self.players.get(&slot).copied().unwrap_or(0.0)
+    }
+
+    fn hud_state(&self, state: &mut ActivityState) {
+        for (team, score) in &self.teams {
+            state.teams.push(TeamScore {
+                team: *team,
+                score: score.round() as i32,
+            });
+        }
+        for p in &mut state.players {
+            let slot = usize::from(p.slot);
+            p.kills = self.kills.get(&slot).copied().unwrap_or(0);
+            p.deaths = self.deaths.get(&slot).copied().unwrap_or(0);
+        }
+        state.feed.clone_from(&self.feed);
+        if let Some(w) = self.def.to_win {
+            state.set_field("to_win", w.round() as i32);
+        }
     }
 
     fn is_over(&self) -> bool {
@@ -342,6 +474,70 @@ mod tests {
             );
             assert!(!rules.is_over());
         }
+    }
+
+    #[test]
+    fn the_brawl_hud_shows_points_kills_the_zone_and_the_winner() {
+        let def = fate_game::activity::find("activity.scrapyard_brawl").expect("brawl");
+        let mut world = World::new();
+        let mut run = BrawlRun::new(def.brawl.clone().expect("rules"), 1.0);
+        for slot in [0, 6] {
+            run.own.insert(slot, world.spawn_empty().id());
+        }
+        let victim = run.own[&6];
+        run.wreck(victim, Some(6), Some(0), 10);
+        // Both teams show 35; team 1 is ahead.
+        run.points = [35.5, 35.75];
+        run.hold(&[0]);
+        world.insert_resource(run);
+        let mut rules = rules_for(&def);
+        rules.on_event(&ActivityEvent::Wrecked {
+            victim: party(6, 1),
+            by: Some(party(0, 0)),
+        });
+        rules.on_tick(11, &world);
+        let show = |phase| {
+            let mut s = ActivityState {
+                phase,
+                players: [0, 6]
+                    .map(|slot| fate_net::activity::PlayerLine {
+                        slot,
+                        ..Default::default()
+                    })
+                    .to_vec(),
+                ..Default::default()
+            };
+            rules.hud_state(&mut s);
+            s
+        };
+        let s = show(ActivityPhase::Running);
+        assert_eq!((s.team_score(0), s.team_score(1)), (35, 35));
+        let (a, b) = (s.player(0).unwrap(), s.player(6).unwrap());
+        assert_eq!((a.team, a.kills, a.deaths), (Some(0), 1, 0));
+        assert_eq!((b.team, b.kills, b.deaths), (Some(1), 0, 1));
+        let line = s.feed.last().unwrap();
+        assert_eq!((line.tick, line.by, line.victim), (11, Some(0), 6));
+        assert_eq!(s.field("to_win"), Some(50));
+        // One tick of 15 s held: 899 to go.
+        assert_eq!(s.field("hold_team"), Some(0));
+        assert_eq!(s.field("hold_at"), Some(11 + 899));
+        assert_eq!(s.winner_team, None);
+        assert_eq!(show(ActivityPhase::Ended).winner_team, Some(1));
+        assert_eq!(a.contribution, 30);
+        // A hit alone shows at the next whole second, not at once.
+        let mut run = world.resource_mut::<BrawlRun>();
+        run.metrics.entry(0).or_default().damage = 5000.0;
+        let mut contribution = |tick| {
+            rules.on_tick(tick, &world);
+            let mut s = ActivityState {
+                phase: ActivityPhase::Running,
+                players: vec![fate_net::activity::PlayerLine::default()],
+                ..Default::default()
+            };
+            rules.hud_state(&mut s);
+            s.players[0].contribution
+        };
+        assert_eq!((contribution(12), contribution(60)), (30, 63));
     }
 
     #[test]
@@ -405,5 +601,45 @@ mod tests {
         assert_eq!(wreck(Some(party(0, 0)), party(1, 0)), (0.0, false), "ally");
         assert_eq!(wreck(Some(party(0, 0)), party(3, 1)), (1.0, false));
         assert_eq!(wreck(Some(party(1, 0)), party(3, 1)), (1.0, true));
+    }
+
+    #[test]
+    fn the_hud_gets_team_scores_kills_deaths_and_the_feed() {
+        let mut r = WreckRules::new(ScoreDef {
+            wreck: 1.0,
+            to_win: Some(25.0),
+        });
+        for t in 0..8u32 {
+            r.on_event(&ActivityEvent::Wrecked {
+                victim: party(1, 1),
+                by: Some(party(0, 0)),
+            });
+            r.on_tick(t, &World::new());
+        }
+        r.on_event(&ActivityEvent::Wrecked {
+            victim: party(0, 0),
+            by: None,
+        });
+        r.on_tick(9, &World::new());
+        let mut s = ActivityState {
+            players: (0..2)
+                .map(|slot| fate_net::activity::PlayerLine {
+                    slot,
+                    team: Some(slot),
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        r.hud_state(&mut s);
+        assert_eq!(s.team_score(0), 8);
+        assert_eq!(s.team_score(1), 0);
+        let p0 = s.player(0).unwrap();
+        assert_eq!((p0.kills, p0.deaths), (8, 1));
+        assert_eq!(s.player(1).unwrap().deaths, 8);
+        assert_eq!(s.feed.len(), FEED_LINES);
+        let last = s.feed.last().unwrap();
+        assert_eq!((last.tick, last.by, last.victim), (9, None, 0));
+        assert_eq!(s.field("to_win"), Some(25));
     }
 }

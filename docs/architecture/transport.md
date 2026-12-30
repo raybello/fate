@@ -49,6 +49,9 @@ flowchart LR
   wtransport builds it, with no pinning and no switch to skip the check.
   `SSL_CERT_FILE` or `SSL_CERT_DIR` replace the roots, which is how a dev CA
   such as Caddy's `tls internal` root is trusted.
+- A server that drops a client first waits, for at most 0.5 s, until the client
+  has every event sent before it. Otherwise the `Kick` that says why could be
+  lost with the connection.
 - QUIC starts at 1,280 bytes of UDP payload, not quinn's 1,200, so a full
   1,200-byte fate-net datagram (plus about 35 bytes of QUIC and WebTransport
   framing) goes from the first packet. Path MTU discovery raises it from
@@ -197,3 +200,26 @@ runs it in headless Chrome on changes to the protocol or the transport.
 
 Safari runs WebTransport with `serverCertificateHashes`, but it reports no
 `getStats` RTT, so the client takes the RTT from its own pings there.
+
+
+### Mixed match (FATE-67)
+
+`scripts/mixed-match.mjs` puts desktop and browser players in one real match. One
+`fate-server-activity --listen` hosts `activity.yard_skirmish`. The desktop players are
+`fate-dev-client --token desktop-N --summary`. The browser players are the probe page with
+`token=browser-N`, and the first few have `nowt=1`, so they join over the WebSocket. Players stay
+for 60 s. The script reads each player's snapshot rate, and the server's tick rate from its
+`/metrics` (`fate_tick_seconds_count`). The `mixed match` job in `web-transport.yml` runs it.
+
+| Players (desktop + browser, WSS) | Snapshots per player | Server tick | Connected | Server out | Per player |
+| --- | --- | --- | --- | --- | --- |
+| 6 + 6 (2) | 29.99 to 30 Hz | 59.99 Hz | 12 | 22.5 KB/s | 1.87 KB/s |
+| 15 + 15 (3), `FATE_GATE_FULL=1` | 29.98 to 30 Hz | 59.99 Hz | 30 | 196.5 KB/s | 6.55 KB/s |
+
+Bytes out come from the server's `fate_bytes_out_total`. The script fails if the bytes per player,
+times 30, pass 07b's 1.2 MB/s an instance. Each player costs more when more vehicles move: in the
+6 + 6 run, the 18 unclaimed vehicles stay parked and their records barely change. These players
+drive with little contact, so 0.2 MB/s at 30 is a light case. The synthetic worst case of
+`net_bench` (every vehicle changing every snapshot, 1,087 B at 30 Hz) is about 0.98 MB/s.
+
+Local runs, M1 Pro, release.

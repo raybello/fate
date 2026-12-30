@@ -16,6 +16,8 @@ fate-core.workspace = true
 fate-world.workspace = true
 fate-game.workspace = true
 fate-net.workspace = true
+fate-transport.workspace = true
+xxhash-rust.workspace = true
 fate-replay.workspace = true
 fate-meta.workspace = true
 fate-meta-spacetime.workspace = true
@@ -41,5 +43,7 @@ rustix.workspace = true
 [dev-dependencies]
 fate-meta = { workspace = true, features = ["conformance"] }
 fate-meta-memory.workspace = true
+fate-net = { workspace = true, features = ["game"] }
 fate-sim.workspace = true
+fate-tools = { path = "../tools" }
 glam.workspace = true

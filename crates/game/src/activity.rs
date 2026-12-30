@@ -11,6 +11,18 @@ use crate::vehicle::DriverInput;
 /// Every activity file, compiled in: (path, text).
 pub const ACTIVITIES: &[(&str, &str)] = &[
     (
+        "data/activities/net_duel.ron",
+        include_str!("../../../data/activities/net_duel.ron"),
+    ),
+    (
+        "data/activities/net_open.ron",
+        include_str!("../../../data/activities/net_open.ron"),
+    ),
+    (
+        "data/activities/net_trio.ron",
+        include_str!("../../../data/activities/net_trio.ron"),
+    ),
+    (
         "data/activities/quarry_rush.ron",
         include_str!("../../../data/activities/quarry_rush.ron"),
     ),
@@ -95,6 +107,11 @@ pub struct ActivityDef {
     /// Quarry Rush's rules (FATE-63), for an activity that plays them.
     #[serde(default)]
     pub quarry: Option<crate::quarry::QuarryDef>,
+    /// New players may join after the match has started (FATE-57): they get
+    /// the world as it is and play from there. Off, only reconnects come in
+    /// once it runs.
+    #[serde(default)]
+    pub late_join: bool,
     /// Scrapyard Brawl's rules (FATE-62), for an activity that plays them.
     #[serde(default)]
     pub brawl: Option<crate::brawl::BrawlDef>,
@@ -139,13 +156,6 @@ impl ActivityDef {
                 return Err("an activity plays one set of rules".into());
             }
         }
-        if d.results.as_ref().is_some_and(|r| {
-            r.loot.is_empty()
-                || !r.contribution_per_point.is_finite()
-                || r.contribution_per_point < 0.0
-        }) {
-            return Err("results needs a loot table and a contribution of 0 or more".into());
-        }
         Ok(d)
     }
 
@@ -174,6 +184,7 @@ impl ActivityDef {
             },
             results: None,
             quarry: None,
+            late_join: false,
             brawl: None,
         }
     }

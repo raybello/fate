@@ -1,7 +1,7 @@
 # Run an activity server
 
-`fate-server-activity` hosts one match and exits when it is over. Until the network lands (FATE-55)
-its players are bots in the same process. How it works is in
+`fate-server-activity` hosts one match and exits when it is over. Its players are bots in the
+same process, or real clients with `--listen` (see [Play a networked match](#play-a-networked-match)). How it works is in
 [Activity server](../architecture/server-activity.md).
 
 ```sh
@@ -53,9 +53,76 @@ The page is updated once a second. It has no login, so keep it on a private addr
 | `fate_ticks_over_budget_total` | Ticks longer than 1/60 s |
 | `fate_players`, `fate_players_held` | Connected, and dropped with their slot kept |
 | `fate_bytes_in_total`, `fate_bytes_out_total` | Traffic; 0 while players are bots in the process |
+| `fate_snapshots_skipped_total` | Snapshots a player did not get because their last one was still being written. Growing means the machine is overloaded |
 | `fate_sim_cpu_ratio` | Simulation thread time as a share of one core |
 | `process_cpu_seconds_total` | CPU time of the whole process, on Linux |
 | `fate_inputs_late_total` | Input frames that came after their tick. Packets repeat old frames on purpose, so this always grows |
 | `fate_inputs_repeated_total` | Ticks a player's last input was used again because none came |
 | `fate_aim_snaps_total` | Aims logged for turning too fast |
 | `fate_phase` | The match's phase, as a label |
+
+## Play a networked match
+
+With `--listen` the server hosts real clients (FATE-57): WebTransport on the address, the
+WebSocket fallback on the next port. `activity.net_duel` is the smallest real match: two
+players on the lag-compensation test ground, a 1 s countdown once both are in.
+The duel lasts 45 s, and with `--match-id`, `--server-id` and `--key` its report rolls Scrapyard
+Brawl drops. The server sends the report when the match closes, also with `--listen`.
+`activity.net_trio` (three pickups, `test.net.trio`) fits two desktop clients and a browser.
+`activity.net_open` starts as soon as one player is in, for trying late joins and reconnects.
+
+```sh
+tools/dev/certs.sh   # a dev certificate, valid 14 days (see the dev certificates guide)
+fate-server-activity --activity activity.net_duel --listen 127.0.0.1:4433 \
+  --cert tools/dev/certs/cert.pem --cert-key tools/dev/certs/key.pem
+# It prints: listening: ... certificate SHA-256 <hash>
+
+# Two desktop clients, joining at start
+fate-client-native --join 127.0.0.1:4433 --join-hash <hash> --join-token alice
+fate-client-native --join 127.0.0.1:4433 --join-hash <hash> --join-token bob
+
+# Or from the title screen's "Join server" row
+fate-client-native --menu --server 127.0.0.1:4433 --join-hash <hash>
+
+# A browser client (the web build, served with COOP and COEP by scripts/devserve.py)
+http://127.0.0.1:8080/?scene=test.lagcomp.strafe&join=127.0.0.1:4433&hash=<hash>
+```
+
+| Flag (native) | URL key (web) | Meaning |
+| --- | --- | --- |
+| `--join host:port` | `join=host:port` | Join the server's WebTransport endpoint at start |
+| `--join-ws PORT` | `join_ws=PORT` | Its WebSocket port (default: the next port) |
+| `--join-hash HEX` | `hash=HEX` | The dev certificate's SHA-256 |
+| `--join-token TEXT` | `token=TEXT` | Who you are (any text in dev; a reconnect with the same token gets the same slot) |
+| `--server host:port` | | Offer it on the title screen instead |
+
+The client builds the match's scene itself, as the server did. It predicts its own vehicle, draws
+the other ones from interpolated snapshots, and sends its inputs with the aim point. With
+`--hud off` on native or `hud=demo` in browser debug builds and builds with
+`FEATURES=net-diagnostics scripts/web-build.sh` shows detailed network diagnostics:
+
+```text
+net: slot 1 | tick 812 (server 809) | RTT 18 ms
+corrections 0 (0/min, last 0.000 m)
+near 0
+remotes 1 | buffer 32.0 | delay 2.00 intervals
+snapshot 46 B | 301 received
+hits 0 | damage 0 | wrecks 0
+link WebTransport | 162 KB in | loss 0.0 %
+```
+
+`near` counts the other vehicles close enough to touch yours, which are posed on the server's
+path at your predicted tick; `hits`, `damage` and `wrecks` count the server's hit markers for
+your shots, the part changes taken from it, and the wrecks it reported.
+
+In the lobby and the countdown, the client catches up by stepping its scene on hold inputs to
+the server's tick. An activity with `late_join: true` (all three above) also takes players after
+the start. They get the server's world as it is (bodies, parts, terrain edits) and play on from
+there. A player who drops comes back on the same token, in the same slot, within the activity's
+`reconnect_s`, by the same path. Damage is the server's: hits, parts coming off and wrecks show
+in every player's world.
+
+These clients join with any text as their token, because the server has no `--match-id`. It warns about
+that when it starts: anyone who reaches the address can play. A server the
+[orchestrator](../architecture/matchmaking.md) starts lets in only players with a signed token for its
+match.

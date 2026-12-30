@@ -21,9 +21,12 @@ against the 5 s budget, and the core wasm at 4.65 MB brotli against 8 MB.
 !!! warning "Differences from Plane (07b §11)"
     - **The headers cover `/play/` only:** the docs pages load KaTeX and
       Vega from a CDN, which `require-corp` would block.
-    - **No long cache headers yet:** the build's file names are not
-      content-hashed, so files revalidate. Cloudflare compresses with brotli
-      itself.
+    - **On the web `fate.pak` is an index plus content-hashed volumes of
+      about 256 KB,** since Cloudflare's static assets ignore range requests
+      and cap files at 25 MiB. The client reads by range where the host
+      supports it; the desktop pack is one file. Approved by Tiny,
+      2026-12-30. See [Asset pack](asset-pack.md).
+    - **No brotli precompression:** Cloudflare compresses with brotli itself.
     - **COEP is `require-corp`, as Plane says,** and not `credentialless`.
       Safari does not support `credentialless`, and every asset is
       same-origin anyway.
@@ -35,10 +38,6 @@ against the 5 s budget, and the core wasm at 4.65 MB brotli against 8 MB.
       `perf-budgets.toml`, the `wasm` job), not 07b's 8 MB brotli. CI
       measures gzip, which is larger than brotli: the core wasm is 4.65 MB
       brotli against the 8 MB menu budget.
-    - **There is no `fate.pak` yet.** The web build streams loose files
-      (models, VFX geometry, textures) by HTTP from the same origin, each
-      listed in the generated streamed-asset list, instead of range
-      requests on one pak.
     - **The docker-compose dev stack is in review (#247)**, with
       **SeaweedFS** (Apache-2.0) as the S3-compatible store instead of
       MinIO, approved by the owner on 30 December 2026: MinIO's images and

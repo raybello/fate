@@ -554,6 +554,68 @@ fn bound_messages(
     }
 }
 
+/// In a networked client's world (FATE-57): part health and breakage come
+/// from the server ([`set_part_state`]), and [`apply_damage`] does nothing.
+/// Servers and solo play never add it.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ServerAuthority;
+
+type PartStateParams = (
+    Commands<'static, 'static>,
+    ResMut<'static, Physics>,
+    ResMut<'static, Vehicles>,
+    Query<'static, 'static, &'static mut PartHealth>,
+    Query<'static, 'static, (&'static mut SimBody, &'static mut BodyShapes)>,
+);
+
+/// Sets part `part` of `vehicle` to the server's state (FATE-57): health as a
+/// share of its maximum, and whether it is still attached. A part reaching 0
+/// is destroyed; one the server reports off comes off here the same way.
+/// Returns whether the vehicle's structure changed (a part came off).
+pub fn set_part_state(
+    world: &mut World,
+    vehicle: Entity,
+    part: usize,
+    health: f32,
+    attached: bool,
+) -> bool {
+    let mut state: bevy_ecs::system::SystemState<PartStateParams> =
+        bevy_ecs::system::SystemState::new(world);
+    let mut detached = false;
+    {
+        let Ok((mut commands, mut p, mut vs, mut healths, mut bodies)) = state.get_mut(world)
+        else {
+            return false;
+        };
+        let Some(entry) = vs.0.iter_mut().find(|v| v.entity == vehicle) else {
+            return false;
+        };
+        if part >= entry.assembly.parts.len() {
+            return false;
+        }
+        let e = entry.parts[part];
+        if let Ok(mut h) = healths.get_mut(e) {
+            let was = h.current;
+            h.current = (health.clamp(0.0, 1.0) * h.max).max(0.0);
+            entry.assembly.parts[part].health = h.current;
+            if h.current <= 0.0 && was > 0.0 {
+                commands.entity(e).insert(Destroyed);
+            }
+        }
+        if !attached && entry.assembly.parts[part].attached {
+            if let Some(j) = entry.assembly.parts[part].joint
+                && p.world.joint_exists(j)
+            {
+                p.world.remove_joint(j);
+            }
+            vehicle::detach_part(&mut commands, &mut p.world, entry, part, &mut bodies);
+            detached = true;
+        }
+    }
+    state.apply(world);
+    detached
+}
+
 /// Contacts → part damage, dents, sparks, and breaking off parts at 0.
 #[allow(clippy::too_many_arguments)]
 fn apply_damage(
@@ -574,13 +636,20 @@ fn apply_damage(
     chips: (
         Option<Res<crate::ability_systems::Aliens>>,
         Query<&crate::vehicle::DriverInput>,
+        Option<Res<ServerAuthority>>,
     ),
 ) {
+    // A networked client's world takes damage from the server only
+    // (FATE-57): its own rounds and contacts change nothing here.
+    if chips.2.is_some() {
+        weapon_hits.read().for_each(drop);
+        return;
+    }
     // Weapon hits (FATE-49): the damage is final (falloff, armour and
     // resistance already applied); it lands on the part as contact damage
     // does, so parts break off and vehicles wreck the same way.
     let mut hits_by: BTreeMap<Entity, Vec<(usize, f32)>> = BTreeMap::new();
-    let (aliens, drivers) = chips;
+    let (aliens, drivers, _) = chips;
     for h in weapon_hits.read() {
         // Integrity (FATE-53, 07a §12): the driven vehicle of an alien with
         // chips takes stat × 0.25% less, up to 25%.

@@ -33,9 +33,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+pub use wtransport::Identity;
 use wtransport::endpoint::IncomingSession;
 use wtransport::tls::Sha256Digest;
-use wtransport::{ClientConfig, Connection, Endpoint, Identity, ServerConfig};
+use wtransport::{ClientConfig, Connection, Endpoint, ServerConfig};
 
 pub use crate::cert::{hash_hex, parse_hash};
 use crate::frame::{ControlDecoder, WsPayload, write_control, ws_datagram, ws_event, ws_parse};
@@ -48,6 +49,9 @@ pub const PLAY_PATH: &str = "/play";
 pub const PLAY_WS_PATH: &str = "/play-ws";
 /// How long a client gives WebTransport before it tries the fallback.
 pub const WT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// How long a close waits for the peer to have the last events.
+const CLOSE_WAIT: Duration = Duration::from_millis(500);
 
 /// A connection's id on the server.
 pub type ConnId = u64;
@@ -123,6 +127,18 @@ pub struct ServerOptions {
     pub ws_addr: Option<SocketAddr>,
     /// The TLS identity; a fresh [`dev_identity`] if `None`.
     pub identity: Option<Identity>,
+}
+
+/// Sends to one client from any thread. Nothing happens once the client has
+/// left.
+#[derive(Clone)]
+pub struct Outbox(mpsc::UnboundedSender<Out>);
+
+impl Outbox {
+    /// Sends a datagram.
+    pub fn send_datagram(&self, bytes: Vec<u8>) {
+        let _ = self.0.send(Out::Datagram(bytes));
+    }
 }
 
 /// A running server: WebTransport and the WebSocket fallback.
@@ -227,6 +243,12 @@ impl Server {
         if let Some(h) = self.conns.lock().expect("conns").get(&id) {
             let _ = h.tx.send(o);
         }
+    }
+
+    /// A sender to one client for other threads, while it is connected.
+    pub fn outbox(&self, id: ConnId) -> Option<Outbox> {
+        let conns = self.conns.lock().expect("conns");
+        conns.get(&id).map(|h| Outbox(h.tx.clone()))
     }
 
     /// Sends a datagram to one client.
@@ -383,6 +405,9 @@ async fn run_wt(
                     }
                 }
                 Some(Out::Close(r)) => {
+                    // Closing drops what is still on its way, such as the
+                    // event that says why.
+                    let _ = tokio::time::timeout(CLOSE_WAIT, send.finish()).await;
                     conn.close(0u32.into(), r.as_bytes());
                     return r;
                 }
@@ -647,8 +672,22 @@ impl NativeClient {
     }
 
     /// Closes the connection.
-    pub fn close(self) {
+    pub fn close(mut self) {
         let _ = self.tx.send(Out::Close("bye".into()));
+        // Shutting the runtime down cancels the task that says goodbye, and
+        // the server would then wait out its idle timeout: let it finish.
+        self.rt.block_on(async {
+            let gone = async {
+                while let Some(i) = self.rx.recv().await {
+                    if matches!(i, Incoming::Closed(_)) {
+                        break;
+                    }
+                }
+            };
+            let _ = tokio::time::timeout(CLOSE_WAIT + Duration::from_millis(200), gone).await;
+            // The endpoint sends the close on its own task.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        });
         self.rt.shutdown_timeout(Duration::from_millis(200));
     }
 }

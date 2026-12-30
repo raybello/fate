@@ -20,8 +20,8 @@ and the activity server plays it with `BrawlRules` (`crates/server-activity/src/
     - **The contribution weights are tuned, not the spec's** (owner-approved 2026-12-30). The spec has $100k + 25a + d/10 + 50h$.
       Damage alone passed the store's cap of 1,000 at that rate, and with damage at 100 a point
       hunters still earned 43% more than escorts. [Role balance](#role-balance) has the numbers.
-    - **Scoreboard, kill feed, team indicators and the end screen are not in this part.** The
-      results the server reports carry everything they show, but clients are not sent the points yet.
+    - **Scoreboard, kill feed, team indicators and the end screen are not in this part.** Clients are
+      sent what they show ([What the HUD gets](#what-the-hud-gets)), but nothing draws it for Brawl yet.
 
 ## The match
 
@@ -141,6 +141,24 @@ drops and 8 get two, the same as before.
 
 Holds go mostly to the team that is winning the middle, so a single holder's match can be
 far from the mean. And bots almost never make an assist, so `per_assist` is not tested by this.
+
+## What the HUD gets
+
+`BrawlRules::hud_state` fills the [activity record](../../architecture/net-protocol.md#activity-state-protocol-4)
+that every client gets:
+
+| Field | In Scrapyard Brawl |
+| --- | --- |
+| `teams` | Both teams' points, rounded down: 50 shows when a team has 50 |
+| `players` | Team, contribution, kills and deaths of each player |
+| `feed` | The latest six wrecks |
+| `fields`: `to_win` | The points that win, 50 |
+| `fields`: `hold_team`, `hold_at` | While a team has the zone to itself: the team, and the tick it earns the hold |
+| `winner_team` | At the end, by the exact points: 35.75 beats 35.5, though both show 35 |
+
+The record is sent when it changes, and every hit moves a contribution. So the contributions in it
+follow once a second, and at once when somebody earns a kill, an assist or a hold. When the match ends
+they are exact.
 
 ## Wrecked
 

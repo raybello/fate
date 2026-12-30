@@ -148,6 +148,30 @@ pub enum Event {
         /// The encoded edit.
         edit: Vec<u8>,
     },
+    /// S2C: when the match plays. Before `playing_from` and from
+    /// `playing_until` the server holds every vehicle still, so a predicting
+    /// client does the same (FATE-57).
+    MatchPhase {
+        /// The first tick players control their vehicles.
+        playing_from: u32,
+        /// The first tick they no longer do, once known.
+        playing_until: Option<u32>,
+    },
+    /// S2C: one piece of the world as it is, for a player who joined after
+    /// the match started (FATE-57). The pieces, in order, make one capture.
+    WorldState {
+        /// The tick it was taken at.
+        tick: u32,
+        /// Which piece.
+        part: u16,
+        /// How many.
+        parts: u16,
+        /// The piece's bytes.
+        bytes: Vec<u8>,
+    },
+    /// S2C: what the activity's HUD shows (FATE-63), when it changes and
+    /// to a client that starts again from a full snapshot. Protocol 4.
+    ActivityState(Box<crate::activity::ActivityState>),
 }
 
 fn bincode_cfg() -> impl bincode::config::Config {
@@ -241,5 +265,93 @@ mod tests {
         let mut b = encode_event(&e);
         b.push(0);
         assert!(decode_event(&b).is_err());
+    }
+
+    #[test]
+    fn older_protocols_are_kicked() {
+        let cfg = NetConfig::builtin();
+        for old in 1..PROTOCOL_VERSION {
+            let join = Event::Join {
+                protocol_version: old,
+                build_hash: cfg.wire_hash() ^ (u64::from(old) << 48),
+                token: vec![],
+            };
+            assert!(check_join(&join, &cfg).is_err(), "protocol {old}");
+        }
+        assert_eq!(PROTOCOL_VERSION, 4);
+    }
+
+    #[test]
+    fn version_4_appends_its_event_and_older_events_keep_their_bytes() {
+        // The variant index is the first byte: appending a variant moves no
+        // older event.
+        let chat = Event::Chat {
+            player: 3,
+            text: "gg".into(),
+        };
+        assert_eq!(encode_event(&chat), [10, 3, 2, b'g', b'g']);
+        let phase = Event::MatchPhase {
+            playing_from: 5,
+            playing_until: None,
+        };
+        assert_eq!(encode_event(&phase), [15, 5, 0]);
+        let wreck = Event::Wreck { vehicle: NetId(7) };
+        assert_eq!(encode_event(&wreck), [7, 7]);
+        let state = Event::ActivityState(Box::default());
+        let b = encode_event(&state);
+        assert_eq!(b[0], 17);
+        assert_eq!(decode_event(&b).unwrap(), state);
+    }
+
+    #[test]
+    fn a_twelve_player_record_is_small() {
+        use crate::activity::*;
+        let s = ActivityState {
+            activity: "scrapyard_brawl".into(),
+            phase: ActivityPhase::Running,
+            phase_until: Some(36_000),
+            teams: vec![
+                TeamScore { team: 0, score: 14 },
+                TeamScore { team: 1, score: 11 },
+            ],
+            players: (0..12)
+                .map(|i| PlayerLine {
+                    slot: i,
+                    team: Some(i % 2),
+                    role: Some("guard".into()),
+                    contribution: 40 + i32::from(i),
+                    kills: 3,
+                    deaths: 2,
+                    connected: true,
+                })
+                .collect(),
+            quota: Some(Quota {
+                done: 2400,
+                target: 6000,
+            }),
+            wave: Some(WaveClock {
+                started: 2,
+                next_at: Some(20_000),
+                warn_from: Some(19_400),
+                alive: 18,
+            }),
+            feed: (0..FEED_LINES as u32)
+                .map(|i| FeedLine {
+                    tick: 10_000 + i * 60,
+                    by: Some(1),
+                    victim: 2,
+                })
+                .collect(),
+            fields: vec![ActivityField {
+                key: "piles".into(),
+                value: 3,
+            }],
+            winner_team: None,
+            outcome: None,
+        };
+        let e = Event::ActivityState(Box::new(s));
+        let b = encode_event(&e);
+        assert_eq!(decode_event(&b).unwrap(), e);
+        assert!(b.len() <= 320, "{} B", b.len());
     }
 }

@@ -46,6 +46,22 @@ service worker, `coi-sw.js`, that re-serves each response with the headers.
     isolated with no reload. GitHub Pages and the service worker stay as the
     fallback.
 
+!!! note "Update: static assets ignore range requests (2026-12-30)"
+    The live Worker answers a `Range` request with 200 and the whole file, and
+    caps files at 25 MiB. GitHub Pages answers 206. A Worker script could cut
+    ranges, but every asset request would then run it and count against the
+    account's request quota. Instead `fate.pak` is split for the web into
+    content-hashed volumes of about 256 KB, which the client reads whole on
+    Cloudflare and by range on Pages
+    ([asset pack](../specs/asset-pack.md)).
+
+!!! warning "Differences from Plane (07b §11)"
+    - **The web pack is an index plus content-hashed volumes of about
+      256 KB,** where Plane asks for one `fate.pak` read by range requests.
+      The client sends range requests only to a host that supports them. The
+      desktop packages carry the single-file pack. Approved by Tiny,
+      2026-12-30.
+
 **Proposed: B, Cloudflare Pages, once the owner approves a Cloudflare
 account. Until then, A stays.** A is not a stopgap that needs replacing in a
 hurry: it is isolated today, and the test below keeps it that way.
@@ -76,10 +92,10 @@ hurry: it is isolated today, and the test below keeps it that way.
   `CLOUDFLARE_API_TOKEN` secret, a deploy step in `docs.yml` that copies
   `tools/deploy/web/_headers` to the site root, and the playtest links.
 - **Follow-ups:**
-  - Content-hashed file names, then `Cache-Control: immutable` on them (B or
-    C). Until then the files revalidate.
-  - `fate.pak` range requests (spec 07b §11) are a separate item: today the
-    client fetches its models as single files.
+  - Content-hashed file names with `Cache-Control: immutable` (B or C): done,
+    see [Caching](../guides/running-web-and-native.md#caching).
+  - `fate.pak` (spec 07b §11): done, see the
+    [asset pack](../specs/asset-pack.md).
 
 ## Evidence
 
