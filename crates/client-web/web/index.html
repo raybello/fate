@@ -33,6 +33,8 @@
     };
     try {
       await init();
+      // Sign-in runs beside the start, never in front of it (FATE-99).
+      import("./account.js").then((a) => a.boot()).catch((e) => console.warn("account:", e));
       await start("fate");
     } catch (e) {
       fail(e);
