@@ -269,7 +269,24 @@ A crowd chasing one target that runs at 12 m/s around a 60 m square costs this m
 | `Crowd::update` | Native, mean / p99 | wasm, mean / p99 | CI budget, mean (native / wasm) |
 | --- | --- | --- | --- |
 | 24 agents | 0.07 / 0.11 ms | 0.12 / 0.16 ms | 0.3 / 0.5 ms |
-| 200 agents | 1.12 / 1.22 ms | 1.53 / 1.68 ms | 4.0 / 5.0 ms |
+| 200 agents, before the savings listed below | 1.12 / 1.22 ms | 1.53 / 1.68 ms | 4.0 / 5.0 ms |
+
+200 Skitters on the Mission 2 map, starting 50 to 78 m around the pickup, add this much to a tick (`cargo run --release -p fate-game --example swarm_bench`; each tick's fastest of three runs):
+
+| 200 Skitters, whole AI | Navmesh | Flow-field grid | CI budget |
+| --- | --- | --- | --- |
+| Pickup parked | 0.96 ms | 0.45 ms | |
+| Pickup driving in a circle | 1.00 ms | 0.51 ms | 3.0 ms |
+| Within 12 m of the parked pickup at the end | 200 of 200 | 175 of 200 | |
+
+The navmesh column was 1.74 and 1.69 ms before these changes, which alter no result (all golden replays and the crowd's hash stayed the same):
+
+- **Reach rays.** A Skitter asks whether the vehicle is in reach every tick. It now casts the ray only if the ray's box touches the box around one of the vehicle's parts.
+- **Avoidance.** A candidate velocity is dropped as soon as it costs more than the best so far. Neighbours are looked for within 3.3 m first, and farther out only if that finds fewer than `neighbours`. Agents on the same polygon share its walls.
+- **Crowding.** Skitters in the crowd skip the grid's own push, which compared every pair and whose result was not used.
+- **Tile copies.** The generated layers of a chunk column are kept. Asking the generator again for nine columns took about 1.4 ms, on the ticks that copied a tile.
+
+Path searches are about 3% of the time, so spreading them over ticks or sharing them would save little.
 
 200 Skitters on the Mission 2 map, starting 50 to 78 m around the pickup, add this much to a tick (`cargo run --release -p fate-game --example swarm_bench`; each tick's fastest of three runs):
 

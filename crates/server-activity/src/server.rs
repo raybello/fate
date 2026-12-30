@@ -10,7 +10,7 @@ use fate_core::{InputFrame, TICK_HZ};
 use fate_game::activity::{self, ActivityDef, MatchClock};
 use fate_game::brawl::BrawlRun;
 use fate_game::damage::VehicleWrecked;
-use fate_game::lag_comp::LagHistory;
+use fate_game::lag_comp::{LagHistory, LagRewind};
 use fate_game::quarry::QuarryRun;
 use fate_game::replicate::{NetIds, replicas};
 use fate_game::sim_host::SimHost;
@@ -21,6 +21,7 @@ use fate_replay::{HashLine, Header, Recorder, Replay};
 use crate::aim_watch::AimWatch;
 use crate::clock::TickTimes;
 use crate::input_queue::{InputQueue, InputStats};
+use crate::lagcomp::LagComp;
 use crate::lifecycle::EndReason;
 use crate::lifecycle::{Census, Lifecycle, Phase, ticks};
 use crate::link::{Link, LinkEvent, Reply, Snapshot};
@@ -57,6 +58,7 @@ pub struct ActivityServer {
     rules: Box<dyn ActivityRules>,
     queues: Vec<InputQueue>,
     aims: AimWatch,
+    lag: LagComp,
     aim_snaps: u64,
     wrecks: MessageCursor<VehicleWrecked>,
     events: Vec<LinkEvent>,
@@ -153,6 +155,7 @@ impl ActivityServer {
             rules,
             queues: vec![InputQueue::default(); players],
             aims: AimWatch::new(def.aim_snap, players),
+            lag: LagComp::new(players),
             aim_snaps: 0,
             wrecks: MessageCursor::default(),
             events: Vec::new(),
@@ -269,6 +272,7 @@ impl ActivityServer {
         let playing = self.phase().playing();
         let inputs = self.inputs(t, playing);
         self.recorder.record(t, &inputs);
+        self.set_rewind(t);
         self.host.step(inputs);
         let done = t + 1;
         let world = &mut self.host.app.world;
@@ -324,6 +328,7 @@ impl ActivityServer {
                             }
                             self.queues[joined.slot].clear();
                             self.aims.reset(joined.slot);
+                            self.lag.reset(joined.slot);
                             if let Some(old) = replaced {
                                 link.reply(old, Reply::Refused(Refusal::Replaced));
                             }
@@ -350,6 +355,8 @@ impl ActivityServer {
                     let Some(slot) = self.sessions.slot_of(conn) else {
                         continue;
                     };
+                    self.lag
+                        .note(slot, p.first_tick, p.frames.len(), p.view_tick, p.rtt_ms);
                     for (k, f) in (0u32..).zip(p.frames) {
                         let Some(tick) = p.first_tick.checked_add(k) else {
                             break;
@@ -457,6 +464,32 @@ impl ActivityServer {
             out.push(if playing { f } else { HOLD });
         }
         out
+    }
+
+    /// Lag compensation (FATE-59): each player's vehicle judges its new
+    /// rounds against the history at that player's view tick. Without any
+    /// view tick nothing is inserted, and rounds see the vehicles as they
+    /// are.
+    fn set_rewind(&mut self, t: u32) {
+        let mut map = std::collections::BTreeMap::new();
+        let world = &mut self.host.app.world;
+        let mut q = world.query::<(Entity, &DriverInput)>();
+        let drivers: Vec<(Entity, usize)> = q.iter(world).map(|(e, d)| (e, d.0)).collect();
+        for (e, slot) in drivers {
+            if let Some(r) = self.lag.rewind_tick(slot, t) {
+                map.insert(e, r);
+            }
+        }
+        if map.is_empty() {
+            world.remove_resource::<LagRewind>();
+        } else {
+            world.insert_resource(LagRewind(map));
+        }
+    }
+
+    /// The lag compensation state.
+    pub fn lag(&self) -> &LagComp {
+        &self.lag
     }
 
     fn publish(&self, link: &impl Link) {

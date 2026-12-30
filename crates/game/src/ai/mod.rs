@@ -675,7 +675,42 @@ fn blocked<W: PhysicsWorld + ?Sized>(world: &W, a: Vec3, b: Vec3) -> bool {
         .is_some()
 }
 
-/// Is vehicle `bodies` within `r` of `pos`? One level ray from above `pos`
+/// A vehicle's attached parts, each with the box around it.
+struct Hull {
+    bodies: Vec<BodyHandle>,
+    /// `None` if a part's box is not known: it could be anywhere.
+    boxes: Option<Vec<(Vec3, Vec3)>>,
+}
+
+impl Hull {
+    fn new<W: PhysicsWorld + ?Sized>(world: &W, bodies: Vec<BodyHandle>) -> Self {
+        // Slack for rounding in the ray cast.
+        const SLACK: Vec3 = Vec3::splat(0.05);
+        let boxes = bodies
+            .iter()
+            .map(|b| {
+                world
+                    .body_bounds(*b)
+                    .map(|(lo, hi)| (lo - SLACK, hi + SLACK))
+            })
+            .collect();
+        Self { bodies, boxes }
+    }
+
+    /// True if a ray of length `r` from `from` along `dir` misses every part.
+    fn missed(&self, from: Vec3, dir: Vec3, r: f32) -> bool {
+        let Some(boxes) = &self.boxes else {
+            return false;
+        };
+        let to = from + dir.normalize_or_zero() * r;
+        let (lo, hi) = (from.min(to), from.max(to));
+        !boxes
+            .iter()
+            .any(|(a, b)| a.cmple(hi).all() && b.cmpge(lo).all())
+    }
+}
+
+/// Is vehicle `hull` within `r` of `pos`? One level ray from above `pos`
 /// toward the vehicle's frame at `towards` finds its hull: in reach when the hull is
 /// within `r` (a ray that starts inside the hull hits at 0). Returns the
 /// hit point. A ball cast against every part costs ten times as much.
@@ -684,11 +719,15 @@ fn touching<W: PhysicsWorld + ?Sized>(
     pos: Vec3,
     r: f32,
     towards: Vec3,
-    bodies: &[BodyHandle],
+    hull: &Hull,
 ) -> Option<Vec3> {
     // At the frame's height: from a Skitter's height the ray would pass
     // under the body, through the ground clearance.
     let from = Vec3::new(pos.x, towards.y, pos.z);
+    // Most of a pack stands too far out: no ray for them.
+    if hull.missed(from, towards - from, r) {
+        return None;
+    }
     let hit = world.raycast(
         from,
         towards - from,
@@ -700,7 +739,7 @@ fn touching<W: PhysicsWorld + ?Sized>(
             exclude_fixed: false,
         },
     )?;
-    bodies.contains(&hit.body).then_some(hit.point)
+    hull.bodies.contains(&hit.body).then_some(hit.point)
 }
 
 /// Drives every drone one tick: hits, spawns, senses, brains, moves,
@@ -776,7 +815,7 @@ fn hollow_tick(
 
     // The targets: every driven vehicle.
     let mut targets: Vec<Target> = Vec::new();
-    let mut parts: BTreeMap<Entity, Vec<BodyHandle>> = BTreeMap::new();
+    let mut parts: BTreeMap<Entity, Hull> = BTreeMap::new();
     for v in &vehicles.0 {
         if drivers.get(v.entity).is_err() || !p.world.body_exists(v.assembly.root) {
             continue;
@@ -790,12 +829,15 @@ fn hollow_tick(
         });
         parts.insert(
             v.entity,
-            v.assembly
-                .parts
-                .iter()
-                .filter(|pt| pt.attached)
-                .map(|pt| pt.body)
-                .collect(),
+            Hull::new(
+                &p.world,
+                v.assembly
+                    .parts
+                    .iter()
+                    .filter(|pt| pt.attached)
+                    .map(|pt| pt.body)
+                    .collect(),
+            ),
         );
     }
     let players: Vec<Vec3> = targets.iter().map(|t| t.pos).collect();
@@ -1137,7 +1179,7 @@ fn hollow_tick(
                 &others,
                 &r.avoid,
             );
-        } else if !disabled {
+        } else if !disabled && walked.is_none() {
             // Skitters push apart where they crowd, so a pack spreads
             // around its target instead of stacking on one spot.
             want += steer::separate(d.id, d.pos, def.radius_m, &others, &r.avoid);

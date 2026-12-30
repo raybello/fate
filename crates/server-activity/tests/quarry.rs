@@ -61,6 +61,8 @@ fn the_server_starts_the_quarry_clock_and_reports_the_outcome() {
             InputPacket {
                 first_tick: t,
                 frames: vec![InputFrame::default()],
+                view_tick: None,
+                rtt_ms: None,
             },
         ));
         assert!(server.results().is_none() || !server.phase().playing());

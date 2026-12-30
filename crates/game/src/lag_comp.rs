@@ -47,6 +47,13 @@ impl HistoryFrame {
     }
 }
 
+/// Lag compensation for the coming tick (FATE-59): for each shooting
+/// vehicle, the history tick its new rounds are judged against (the
+/// shooter's view time, already clamped by the server). Only servers add it;
+/// without it every round is judged against the vehicles as they are.
+#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+pub struct LagRewind(pub BTreeMap<Entity, u32>);
+
 /// The last [`HISTORY_TICKS`] ticks and the current one.
 #[derive(Resource, Clone, Debug, Default)]
 pub struct LagHistory {
