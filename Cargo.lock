@@ -1970,6 +1970,7 @@ dependencies = [
  "fate-meta-spacetime",
  "fate-net",
  "fate-replay",
+ "fate-sim",
  "fate-world",
  "glam 0.33.12",
  "pollster",
