@@ -25,6 +25,7 @@
         (kind: "status",    size: (64, 64), title: "Status badges"),
         (kind: "objective", size: (64, 64), title: "Mission objectives"),
         (kind: "rarity",    size: (64, 64), title: "Rarity badges"),
+        (kind: "role",      size: (64, 64), title: "Activity roles"),
     ],
     icons: [
         (id: "super.resonance_overload", usage: "Super charge hexagon, bottom-left cluster"),
@@ -85,6 +86,7 @@
         (id: "hud.boss",                 usage: "Boss health bar"),
         (id: "hud.ally",                 usage: "Radar ally blip"),
         (id: "hud.enemy",                usage: "Radar enemy blip"),
+        (id: "hud.wreck",                usage: "Kill-feed wreck mark between killer and victim"),
         (id: "perk.generic",             usage: "Part detail perk columns (FATE-111)"),
         // Art batch 02 (FATE-112).
         (id: "weapon.mg_rapid",          usage: "Rapid MG: inventory, garage and weapon slot (FATE-49)"),
@@ -127,6 +129,9 @@
         (id: "rarity.rare",              usage: "Item card rarity badge"),
         (id: "rarity.legendary",         usage: "Item card rarity badge"),
         (id: "rarity.exotic",            usage: "Item card rarity badge"),
+        (id: "role.digger",              usage: "Activity HUD role badge: Digger"),
+        (id: "role.hauler",              usage: "Activity HUD role badge: Hauler"),
+        (id: "role.guard",               usage: "Activity HUD role badge: Guard"),
     ],
     // Full images (assets/ui/<id>.png). The logo has colour, so its alpha is
     // the brightest channel (a luminance alpha would wash out the cyan); the

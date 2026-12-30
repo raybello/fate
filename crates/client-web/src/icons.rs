@@ -237,6 +237,10 @@ pub const ALL: &[(&str, &[u8])] = &[
         include_bytes!("../../../assets/icons/hud/enemy.png"),
     ),
     (
+        "hud.wreck",
+        include_bytes!("../../../assets/icons/hud/wreck.png"),
+    ),
+    (
         "perk.generic",
         include_bytes!("../../../assets/icons/perk/generic.png"),
     ),
@@ -399,6 +403,18 @@ pub const ALL: &[(&str, &[u8])] = &[
     (
         "rarity.exotic",
         include_bytes!("../../../assets/icons/rarity/exotic.png"),
+    ),
+    (
+        "role.digger",
+        include_bytes!("../../../assets/icons/role/digger.png"),
+    ),
+    (
+        "role.hauler",
+        include_bytes!("../../../assets/icons/role/hauler.png"),
+    ),
+    (
+        "role.guard",
+        include_bytes!("../../../assets/icons/role/guard.png"),
     ),
     (
         "ui.logo_fate",
