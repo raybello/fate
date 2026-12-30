@@ -18,7 +18,7 @@ and the activity server plays it with `BrawlRules` (`crates/server-activity/src/
     - **The objective is one zone in the middle of the yard.** 07b §10 scores "objective holds"
       without saying what they are. A hold counts towards contribution only, never team points.
     - **Contribution stops at 1,000**, the most the store takes. In a full match of bots everyone
-      passes it, because `damage / 10` alone is worth 1,400 to 5,100. The weights are the spec's and
+      passes it, because `damage / 10` alone is worth 2,300 to 4,800. The weights are the spec's and
       need tuning.
     - **Scoreboard, kill feed, team indicators and the end screen are not in this part.** The
       results the server reports carry everything they show, but clients are not sent the points yet.
@@ -94,8 +94,8 @@ early changes nothing: everyone who played is in the report. `persist_wrecks` in
 and in `data/economy.ron` turns the rule off together, and a test checks that they agree.
 
 Wrecks and salvage pickups are cleared away after 20 s. The game keeps wrecks for two minutes and
-pickups until somebody collects them, and nobody can in the yard: 1,054 lay there after ten minutes,
-which made a tick cost almost three times as much as at the start.
+pickups until somebody collects them, and nobody can in the yard: over 1,000 lay there after ten
+minutes, and a tick cost almost three times as much as at the start.
 
 ## Teams
 
@@ -134,7 +134,27 @@ On the activity server, `BotLink` gives the same bots only the snapshots a clien
 
 ## Numbers
 
-@NUMBERS@
+A full match of 12 bots offline (seed 1, 602 s), on an M-series Mac mini with little else running:
+
+| | |
+| --- | --- |
+| Score | 35.75 to 32.00, on time |
+| Kills, assists, respawns | 64, 15, 81 |
+| Contribution, before the cap | 2,513 to 5,516 |
+| Simulation step | mean 3.9 ms, median 3.8, p99 5.8, max 19.0 |
+| Step in the first and the last 10 s | 3.2 ms, 3.6 ms |
+| Pickups lying around | about 33 |
+
+30 bots (`bench.brawl30`, 60 s) take 8.5 ms a step on average, p99 13.1, max 16.9: inside the
+16.7 ms tick except for the worst one, and with little to spare for the rest of the server.
+
+```mermaid
+xychart-beta
+  title "Simulation step, ms"
+  x-axis ["12 bots, mean", "12 bots, p99", "30 bots, mean", "30 bots, p99"]
+  y-axis "ms (a tick is 16.7)" 0 --> 17
+  bar [3.9, 5.8, 8.5, 13.1]
+```
 
 ## Playtest
 
