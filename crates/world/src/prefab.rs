@@ -98,6 +98,10 @@ pub const PREFAB_FILES: &[(&str, &str)] = &[
         "workbench.ron",
         include_str!("../../../data/prefabs/workbench.ron"),
     ),
+    (
+        "tunnel_portal.ron",
+        include_str!("../../../data/prefabs/tunnel_portal.ron"),
+    ),
 ];
 
 /// Parses and validates one prefab file.
@@ -144,7 +148,7 @@ mod tests {
         let mut built: Vec<String> = PREFAB_FILES.iter().map(|(n, _)| n.to_string()).collect();
         built.sort();
         assert_eq!(on_disk, built, "add new prefab files to PREFAB_FILES");
-        assert_eq!(library().len(), 9);
+        assert_eq!(library().len(), 10);
         for id in [
             "house.small",
             "house.large",
@@ -154,6 +158,7 @@ mod tests {
             "camp_tent",
             "workbench",
             "grid_pylon",
+            "tunnel_portal",
             "smelter",
         ] {
             assert!(get(id).is_some(), "{id}");

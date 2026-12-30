@@ -15,6 +15,11 @@ struct Globals {
     cam_up: vec4<f32>,
     // xyz: unit direction towards the sun.
     sun_dir: vec4<f32>,
+    moon_dir: vec4<f32>,
+    moon_color: vec4<f32>,
+    // Position and inverse range, direction and outer cone cosine,
+    // linear radiance and inner cone cosine.
+    headlight: array<vec4<f32>, 3>,
     // rgb: sun radiance, w: exposure.
     sun_color: vec4<f32>,
     zenith: vec4<f32>,
@@ -241,6 +246,15 @@ fn shade(s: Surface, n_in: vec3<f32>, world: vec3<f32>, emissive: vec3<f32>) -> 
     let fr = f0 + (max(vec3<f32>(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
     let r = reflect(-v, n);
     color = color + sky_color(r) * fr * (1.0 - rough * 0.7) * (0.35 + 0.65 * sh);
-    color = color + emissive;
+    color += diffuse * g.moon_color.rgb * max(dot(n, g.moon_dir.xyz), 0.0);
+    if g.headlight[0].w > 0.0 {
+        let to_light = g.headlight[0].xyz - world;
+        let dist = length(to_light);
+        let light = to_light / max(dist, 0.01);
+        let cone = smoothstep(g.headlight[1].w, g.headlight[2].w, -dot(light, g.headlight[1].xyz));
+        let falloff = max(1.0 - dist * g.headlight[0].w, 0.0);
+        color += diffuse * g.headlight[2].rgb * max(dot(n, light), 0.0) * cone * falloff * falloff;
+    }
+    color += emissive;
     return apply_fog(color, world);
 }

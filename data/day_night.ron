@@ -1,0 +1,26 @@
+// Hour on the local lighting clock. Multipliers use linear HDR RGB.
+(
+    day_seconds: 1200.0,
+    start_hour: 12.0,
+    max_speed: 120.0,
+    orbit_tilt: 28.0,
+    moon_phase_hours: 12.0,
+    moon_color: (0.115, 0.175, 0.30),
+    sun_fade_degrees: 7.0,
+    moon_fade_degrees: 14.0,
+    lamp_offset: (0.0, 0.45, -1.65),
+    lamp_pitch: 8.0,
+    lamp_range: 45.0,
+    lamp_cos_inner: 0.96,
+    lamp_cos_outer: 0.84,
+    lamp_color: (3.5, 3.1, 2.45),
+    sodium_material: "lamp_sodium",
+    sodium_day: 0.20,
+    sodium_night: 2.30,
+    keys: [
+        (hour: 0.0, preset: "midnight", grade: (0.90, 0.97, 1.08)),
+        (hour: 6.5, preset: "dawn", grade: (1.04, 1.0, 0.95)),
+        (hour: 12.0, preset: "noon", grade: (1.0, 1.0, 1.0)),
+        (hour: 17.5, preset: "dusk", grade: (1.06, 0.99, 0.94)),
+    ],
+)
