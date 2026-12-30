@@ -91,10 +91,12 @@ Every model under `assets/vehicles`, `assets/props`, `assets/enemies` and
 the manual Blender decimation step: it simplifies only a model over its
 class's triangle budget (`data/asset_budgets.ron`), orders every render
 mesh for the vertex cache, overdraw and vertex fetch, and stores normals
-and UVs compactly. It works per node and copies the node tree, `COL_*`
+and UVs compactly. It then gives every render mesh its LOD chain
+([`data/model_lods.ron`](../specs/mesh-optimisation.md#lod-chains)), so do not
+model LODs by hand. It works per node and copies the node tree, `COL_*`
 hulls, `ANCHOR_*` empties, materials and textures unchanged. `asset-check
---all` (CI) fails on a render mesh that has not been through it, and
-prints each model's triangles, vertices, ACMR, size and node counts. The
+--all` (CI) fails on a render mesh that has not been through it, or whose
+LODs were built from other rules than the file has now, and prints each model's triangles, vertices, ACMR, size, node counts and LODs. The
 optimised files still import into Blender 5.3 with the same meshes,
 empties, triangles and UV layers.
 

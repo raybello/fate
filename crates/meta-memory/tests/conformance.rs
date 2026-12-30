@@ -51,6 +51,12 @@ fn mem(seed: u64) -> Mem {
 
 #[async_trait]
 impl Harness for Mem {
+    fn oidc(&self, subject: &str) -> Option<Credential> {
+        Some(Credential::Oidc {
+            issuer: "https://dev.fate.invalid".into(),
+            subject: subject.into(),
+        })
+    }
     fn store(&self) -> Arc<dyn MetaStore> {
         self.store.clone()
     }

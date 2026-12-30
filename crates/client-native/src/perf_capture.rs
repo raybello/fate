@@ -155,7 +155,9 @@ fn short(path: &str) -> String {
 }
 
 /// Runs the capture; see the module docs. `only` picks scenes by name.
-pub fn run(out: &Path, only: Option<&str>, preset: &str) -> Result<()> {
+///
+/// `model_lods` off draws every model in full (FATE-127).
+pub fn run(out: &Path, only: Option<&str>, preset: &str, model_lods: bool) -> Result<()> {
     std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
     tracing_subscriber::registry().with(Timing).init();
     // Models prepare off the frame, as in play.
@@ -168,7 +170,7 @@ pub fn run(out: &Path, only: Option<&str>, preset: &str) -> Result<()> {
             continue;
         }
         let path = out.join(format!("{name}.json"));
-        let summary = capture(name, scene, frames, preset, &path)?;
+        let summary = capture(name, scene, frames, preset, model_lods, &path)?;
         println!("{summary}");
         index.push(summary);
     }
@@ -282,6 +284,7 @@ fn capture(
     scene: &str,
     frames: Option<u32>,
     preset: &str,
+    model_lods: bool,
     path: &Path,
 ) -> Result<String> {
     let mut cfg = RenderConfig::new(1920, 1080);
@@ -289,6 +292,7 @@ fn capture(
     cfg.preset =
         fate_render::PresetId::parse(preset).context("--preset must be low, medium or high")?;
     let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    r.set_model_lods(model_lods);
     let load = Instant::now();
     let mut d = Demo::new(&mut r, scene, 1).map_err(anyhow::Error::msg)?;
     let load_ms = load.elapsed().as_secs_f64() * 1e3;
@@ -322,6 +326,7 @@ fn capture(
             gpu_ms: st.gpu_total_ms().unwrap_or(0.0),
             draws: st.draw_calls,
             triangles: st.triangles,
+            shadow_triangles: st.shadow_triangles,
             spans,
         };
         rows.push_str(&row.json());
@@ -382,6 +387,7 @@ struct Row {
     gpu_ms: f32,
     draws: u32,
     triangles: u64,
+    shadow_triangles: u64,
     spans: BTreeMap<String, f64>,
 }
 
@@ -394,7 +400,7 @@ impl Row {
             .map(|(k, v)| format!("{}:{v:.3}", json_str(k)))
             .collect();
         format!(
-            "{{\"frame\":{},\"tick\":{},\"cpu_ms\":{:.3},\"demo_ms\":{:.3},\"gpu_wait_ms\":{:.3},\"gpu_ms\":{:.3},\"draws\":{},\"triangles\":{},\"spans\":{{{}}}}}",
+            "{{\"frame\":{},\"tick\":{},\"cpu_ms\":{:.3},\"demo_ms\":{:.3},\"gpu_wait_ms\":{:.3},\"gpu_ms\":{:.3},\"draws\":{},\"triangles\":{},\"shadow_triangles\":{},\"spans\":{{{}}}}}",
             self.frame,
             self.tick,
             self.cpu_ms,
@@ -403,6 +409,7 @@ impl Row {
             self.gpu_ms,
             self.draws,
             self.triangles,
+            self.shadow_triangles,
             spans.join(",")
         )
     }

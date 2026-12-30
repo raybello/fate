@@ -16,6 +16,7 @@ pub mod credits_files;
 pub mod hash;
 pub mod input;
 pub mod jobs;
+pub mod lods;
 pub mod origin;
 pub mod presentation;
 pub mod prof;

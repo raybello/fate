@@ -45,7 +45,7 @@ pub mod world_data;
 pub mod worldgen;
 pub use edit::{Brush, Edit, EditOp};
 pub use materials::{MaterialProps, MaterialTable, TireSurface};
-pub use mesh::MeshData;
+pub use mesh::{MeshData, MeshLod};
 pub use residency::{Residency, ResidencyConfig};
 pub use voxel::{CHUNK, Chunk, ChunkCoord, Material, VOXEL};
 pub use world_data::{ChunkEvent, ChunkSource, WorldData};
