@@ -7,6 +7,7 @@ use bevy_ecs::message::{MessageCursor, Messages};
 use bevy_ecs::prelude::{Entity, World};
 use fate_core::{InputFrame, TICK_HZ};
 use fate_game::activity::{self, ActivityDef, MatchClock};
+use fate_game::brawl::BrawlRun;
 use fate_game::damage::VehicleWrecked;
 use fate_game::lag_comp::LagHistory;
 use fate_game::quarry::QuarryRun;
@@ -94,6 +95,10 @@ impl ActivityServer {
         }
         if let (Some(q), Some(mut run)) = (&def.quarry, world.get_resource_mut::<QuarryRun>()) {
             run.def = q.clone();
+        }
+        if let (Some(b), Some(mut run)) = (&def.brawl, world.get_resource_mut::<BrawlRun>()) {
+            run.def = b.clone();
+            run.per_wreck = def.score.wreck;
         }
         let players = usize::from(host.players());
         if players > MAX_PLAYERS {
@@ -343,6 +348,8 @@ impl ActivityServer {
                     role: self.rules.role(slot),
                     contribution: self.rules.score(slot),
                     completed: matches!(s, Slot::Connected { .. }),
+                    placement: self.rules.placement(slot),
+                    wrecked_for_good: self.rules.wrecked_for_good(slot),
                 })
                 .collect(),
         })

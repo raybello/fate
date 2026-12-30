@@ -1024,19 +1024,7 @@ pub fn quarry_respawn(world: &mut World) {
         let r = world.resource::<QuarryRun>();
         (crate::ai::ticks(r.def.respawn_s), r.def.pile_merge_m)
     };
-    let mut due: Vec<(Entity, DriverInput, f32)> = world
-        .query::<(
-            Entity,
-            &crate::damage::Wrecked,
-            &DriverInput,
-            Option<&OreLoad>,
-        )>()
-        .iter(world)
-        .filter(|(_, w, _, _)| !w.respawned && now >= w.tick + after)
-        .map(|(e, _, d, l)| (e, *d, l.map_or(0.0, |l| l.0)))
-        .collect();
-    due.sort_by_key(|d| d.1.0);
-    for (wreck, driver, load) in due {
+    for (wreck, driver) in crate::activity::respawn_due(world, after) {
         let at = {
             let run = world.resource::<QuarryRun>();
             run.layout
@@ -1045,14 +1033,7 @@ pub fn quarry_respawn(world: &mut World) {
                 .copied()
                 .unwrap_or(run.layout.refinery)
         };
-        let Ok(fresh) = crate::vehicle::spawn_vehicle_in(
-            world,
-            &def,
-            crate::garage::library(),
-            fate_sim::Isometry::from_pos(at + Vec3::new(0.0, 0.05, 0.0)),
-        ) else {
-            continue;
-        };
+        let load = world.get::<OreLoad>(wreck).map_or(0.0, |l| l.0);
         let wreck_pos = {
             let p = world.resource::<Physics>();
             world
@@ -1063,30 +1044,12 @@ pub fn quarry_respawn(world: &mut World) {
                 .filter(|e| p.world.body_exists(e.assembly.root))
                 .map(|e| p.world.body_state(e.assembly.root).pos)
         };
-        let team = world.get::<crate::weapons::Team>(wreck).copied();
-        let mut w = world.entity_mut(wreck);
-        w.remove::<DriverInput>();
-        w.remove::<OreLoad>();
-        if let Some(mut wr) = w.get_mut::<crate::damage::Wrecked>() {
-            wr.respawned = true;
-        }
-        let mut f = world.entity_mut(fresh);
-        f.insert((
-            driver,
-            crate::weapons::WeaponControl::default(),
-            OreLoad::default(),
-        ));
-        if let Some(t) = team {
-            f.insert(t);
-        }
-        let bodies: Vec<(fate_sim::BodyHandle, bool)> = {
-            let v = world.resource::<Vehicles>();
-            let a = &v.0.last().expect("spawned").assembly;
-            std::iter::once((a.root, false))
-                .chain(a.wheels.iter().map(|w| (w.body, true)))
-                .collect()
+        let pose = fate_sim::Isometry::from_pos(at + Vec3::new(0.0, 0.05, 0.0));
+        let Some(fresh) = crate::activity::respawn_at(world, wreck, driver, &def, pose) else {
+            continue;
         };
-        world.resource_mut::<Terrain>().focus.extend(bodies);
+        world.entity_mut(wreck).remove::<OreLoad>();
+        world.entity_mut(fresh).insert(OreLoad::default());
         let mut run = world.resource_mut::<QuarryRun>();
         run.respawns += 1;
         if let Some(pos) = wreck_pos

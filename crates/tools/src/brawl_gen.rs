@@ -1,0 +1,102 @@
+//! Scrapyard Brawl's rules table (FATE-62), from
+//! `data/activities/scrapyard_brawl.ron`.
+
+use std::fmt::Write as _;
+use std::path::Path;
+
+use fate_game::activity::ActivityDef;
+use fate_game::brawl::{BrawlDef, BrawlMetrics, contribution};
+
+use crate::docs_gen::{BANNER, DocsGenError, GENERATED_DIR, GeneratedFile};
+
+/// The activity file.
+const FILE: &str = "data/activities/scrapyard_brawl.ron";
+
+fn render(a: &ActivityDef, b: &BrawlDef) -> GeneratedFile {
+    let mut t = String::from(BANNER);
+    let _ = writeln!(t, "<!-- Source: {FILE} -->\n");
+    let c = b.contribution;
+    let m = &b.map;
+    let gaps: Vec<String> = m.gaps_x.iter().map(|g| format!("{g}")).collect();
+    let rows: Vec<(&str, String)> = vec![
+        ("Teams", format!("{} a side; a match starts at {} players", b.team_size, a.min_players)),
+        (
+            "Length",
+            format!(
+                "{} min, or the first team to {}",
+                a.duration_s.unwrap_or(0.0) / 60.0,
+                a.score.to_win.map_or("no limit".into(), |w| format!("{w} points"))
+            ),
+        ),
+        ("Wreck kill", format!("{} point", a.score.wreck)),
+        ("Vital-part assist", format!("{} points, within {} s of the wreck", b.assist, b.assist_s)),
+        ("Respawn", format!("{} s, at the team's spawn", b.respawn_s)),
+        ("Vehicles", if b.armed_only { "armed only".into() } else { "any".into() }),
+        (
+            "Wrecks persist",
+            if b.persist_wrecks {
+                "yes: a player's own vehicle wrecked in the match is wrecked for good".into()
+            } else {
+                "no: activity wrecks only cost condition".into()
+            },
+        ),
+        (
+            "Contribution",
+            format!(
+                "{} × kills + {} × assists + damage / {} + {} × holds",
+                c.per_kill, c.per_assist, c.damage_per_point, c.per_hold
+            ),
+        ),
+        (
+            "Yard",
+            format!(
+                "{0} × {0} m; wreck lines at ±{1} m, a wreck every {2} m, gaps {3} m wide at x = {4}; {5} ramps; spawns at ±{6} m",
+                m.size_m,
+                m.lines_z,
+                m.stack_every_m,
+                m.gap_m,
+                gaps.join(", "),
+                m.ramps.len(),
+                m.spawn_z
+            ),
+        ),
+        ("Loot", format!("`{}`, origin `{}`", b.loot.table, b.loot.origin)),
+    ];
+    t.push_str("| Rule | Value |\n| --- | --- |\n");
+    for (k, v) in rows {
+        let _ = writeln!(t, "| {k} | {v} |");
+    }
+    t.push_str("\n**Contribution examples**\n\n| Kills | Assists | Damage | Holds | Contribution |\n| --- | --- | --- | --- | --- |\n");
+    for (k, a, d, h) in [(0, 0, 500.0, 0), (1, 2, 2000.0, 0), (3, 2, 1250.0, 1), (8, 4, 6000.0, 0)] {
+        let m = BrawlMetrics {
+            kills: k,
+            assists: a,
+            damage: d,
+            holds: h,
+            deaths: 0,
+        };
+        let _ = writeln!(t, "| {k} | {a} | {d} | {h} | {} |", contribution(&c, &m));
+    }
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/scrapyard-brawl.md"),
+        contents: t,
+    }
+}
+
+/// The Scrapyard Brawl reference file.
+pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
+    let path = root.join(FILE);
+    let text = std::fs::read_to_string(&path).map_err(|source| DocsGenError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    let a = ActivityDef::parse(&text).map_err(|message| DocsGenError::Data {
+        path: path.clone(),
+        message,
+    })?;
+    let b = a.brawl.clone().ok_or_else(|| DocsGenError::Data {
+        path,
+        message: "no brawl rules".into(),
+    })?;
+    Ok(vec![render(&a, &b)])
+}

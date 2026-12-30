@@ -3,13 +3,20 @@
 
 use std::sync::OnceLock;
 
+use bevy_ecs::prelude::{Entity, World};
 use serde::Deserialize;
+
+use crate::vehicle::DriverInput;
 
 /// Every activity file, compiled in: (path, text).
 pub const ACTIVITIES: &[(&str, &str)] = &[
     (
         "data/activities/quarry_rush.ron",
         include_str!("../../../data/activities/quarry_rush.ron"),
+    ),
+    (
+        "data/activities/scrapyard_brawl.ron",
+        include_str!("../../../data/activities/scrapyard_brawl.ron"),
     ),
     (
         "data/activities/yard_skirmish.ron",
@@ -68,6 +75,9 @@ pub struct ActivityDef {
     /// Quarry Rush's rules (FATE-63), for an activity that plays them.
     #[serde(default)]
     pub quarry: Option<crate::quarry::QuarryDef>,
+    /// Scrapyard Brawl's rules (FATE-62), for an activity that plays them.
+    #[serde(default)]
+    pub brawl: Option<crate::brawl::BrawlDef>,
 }
 
 impl ActivityDef {
@@ -96,6 +106,12 @@ impl ActivityDef {
         if let Some(q) = &d.quarry {
             q.check()?;
         }
+        if let Some(b) = &d.brawl {
+            b.check()?;
+            if d.quarry.is_some() {
+                return Err("an activity plays one set of rules".into());
+            }
+        }
         Ok(d)
     }
 
@@ -122,6 +138,7 @@ impl ActivityDef {
                 window_ticks: 12,
             },
             quarry: None,
+            brawl: None,
         }
     }
 }
@@ -139,6 +156,55 @@ pub struct MatchClock {
     pub over: bool,
     /// The activity server drives the clock; an offline scene leaves it.
     pub server: bool,
+}
+
+/// Wrecked vehicles whose player is due a fresh one: wrecked at least
+/// `after` ticks ago and not yet replaced, by slot.
+pub fn respawn_due(world: &mut World, after: u32) -> Vec<(Entity, DriverInput)> {
+    let now = world.resource::<fate_core::Tick>().0;
+    let mut due: Vec<(Entity, DriverInput)> = world
+        .query::<(Entity, &crate::damage::Wrecked, &DriverInput)>()
+        .iter(world)
+        .filter(|(_, w, _)| !w.respawned && now >= w.tick + after)
+        .map(|(e, _, d)| (e, *d))
+        .collect();
+    due.sort_by_key(|d| d.1.0);
+    due
+}
+
+/// Gives the player of `wreck` a fresh `def` at `at`: their input slot,
+/// team and weapon controls move over, the wreck is marked replaced, and the
+/// terrain's colliders follow the new bodies. `None` if it cannot be built.
+pub fn respawn_at(
+    world: &mut World,
+    wreck: Entity,
+    driver: DriverInput,
+    def: &fate_sim::vehicle::VehicleDef,
+    at: fate_sim::Isometry,
+) -> Option<Entity> {
+    let fresh = crate::vehicle::spawn_vehicle_in(world, def, crate::garage::library(), at).ok()?;
+    let team = world.get::<crate::weapons::Team>(wreck).copied();
+    let mut w = world.entity_mut(wreck);
+    w.remove::<DriverInput>();
+    if let Some(mut wr) = w.get_mut::<crate::damage::Wrecked>() {
+        wr.respawned = true;
+    }
+    let mut f = world.entity_mut(fresh);
+    f.insert((driver, crate::weapons::WeaponControl::default()));
+    if let Some(t) = team {
+        f.insert(t);
+    }
+    let bodies: Vec<(fate_sim::BodyHandle, bool)> = {
+        let v = world.resource::<crate::vehicle::Vehicles>();
+        let a = &v.0.last().expect("spawned").assembly;
+        std::iter::once((a.root, false))
+            .chain(a.wheels.iter().map(|w| (w.body, true)))
+            .collect()
+    };
+    if let Some(mut t) = world.get_resource_mut::<crate::terrain::Terrain>() {
+        t.focus.extend(bodies);
+    }
+    Some(fresh)
 }
 
 /// Every compiled-in activity.

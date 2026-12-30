@@ -1,0 +1,74 @@
+// Scrapyard Brawl (FATE-62, Plane spec 07b §10): the first PVP activity, six
+// against six in a junkyard arena. Every number is tunable; docs/design/
+// activities/scrapyard-brawl.md has the tables generated from this file.
+(
+    version: 1,
+    id: "activity.scrapyard_brawl",
+    name: "Scrapyard Brawl",
+    scenario: "activity.scrapyard_brawl",
+    // Matchmaking claims a match at 8 queued (07b §7); 6 a side at most.
+    min_players: 8,
+    join_wait_s: 60.0,
+    countdown_s: 10.0,
+    // 10 minutes, or the first team to 50.
+    duration_s: Some(600.0),
+    results_s: 15.0,
+    reconnect_s: 30.0,
+    score: (
+        // A wreck kill scores this for the killer's team.
+        wreck: 1.0,
+        to_win: Some(50.0),
+    ),
+    aim_snap: (
+        deg_per_s: 720.0,
+        window_ticks: 12,
+    ),
+    brawl: Some((
+        // Players a side.
+        team_size: 6,
+        // Points for the team of a player who destroyed a vital part of a
+        // vehicle someone else then wrecked, within assist_s of the wreck.
+        assist: 0.25,
+        assist_s: 10.0,
+        // A wrecked player escapes as a spark and gets a vehicle at their
+        // team's spawn this long after the wreck, s.
+        respawn_s: 5.0,
+        // The owner's choice (needs-owner): true, a player's own vehicle that
+        // was wrecked in the match is wrecked for good when it ends (it comes
+        // back as breakdown parts); false, activity wrecks only cost
+        // condition. The match is the same either way; only the report
+        // differs.
+        persist_wrecks: false,
+        // Only vehicles with a weapon may enter.
+        armed_only: true,
+        // Contribution: per_kill x kills + per_assist x assists
+        // + damage_dealt / damage_per_point + per_hold x objective holds.
+        contribution: (
+            per_kill: 100.0,
+            per_assist: 25.0,
+            damage_per_point: 10.0,
+            per_hold: 50.0,
+        ),
+        // The yard: a square of asphalt with a wall round it, two lines of
+        // wreck stacks across it with three gaps each (the choke points),
+        // ramps in the middle, and a spawn row for each team.
+        map: (
+            size_m: 250.0,
+            // The wreck lines, m from the centre, and the gaps' centres
+            // along them and their width, m.
+            lines_z: 40.0,
+            gaps_x: [-75.0, 0.0, 75.0],
+            gap_m: 16.0,
+            // A wreck every this many m along a line.
+            stack_every_m: 8.0,
+            // Ramps: (x, z), m, each 12 m long and 1.5 m high.
+            ramps: [(-30.0, 0.0), (30.0, 0.0), (0.0, 18.0), (0.0, -18.0)],
+            // The spawn rows' centres, m from the centre along z.
+            spawn_z: 105.0,
+        ),
+        loot: (
+            table: "activity.scrapyard_brawl",
+            origin: "origin.scrap_born",
+        ),
+    )),
+)
