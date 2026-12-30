@@ -1,0 +1,10 @@
+# The dev stack's images (FATE-65) build from the repository; keep the
+# context small: no build output, caches or local scratch.
+target
+backend/spacetime/target
+dist
+site
+tmp
+.git
+**/node_modules
+tests/golden/*.hashes.actual
