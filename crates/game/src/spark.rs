@@ -133,13 +133,21 @@ pub fn end(world: &mut World, slot: usize, how: SparkEnd) {
     };
     let st = all.of_mut(slot);
     if let Some(s) = st.flying.take() {
-        let pos = s.pos;
-        st.ended = Some((s.wreck, tick, how));
-        vfx(world, VfxKind::Stop, pos, Vec3::Y, 0.0);
+        let (pos, wreck) = (s.pos, s.wreck);
+        st.ended = Some((wreck, tick, how));
+        vfx(world, VfxKind::Stop, pos, Vec3::Y, 0.0, Some(wreck));
     }
 }
 
-fn vfx(world: &mut World, kind: VfxKind, pos: Vec3, normal: Vec3, intensity: f32) {
+/// Sends an effect. A looping one needs `attach`: its Stop finds it by that.
+fn vfx(
+    world: &mut World,
+    kind: VfxKind,
+    pos: Vec3,
+    normal: Vec3,
+    intensity: f32,
+    attach: Option<Entity>,
+) {
     let tick = world.resource::<Tick>().0;
     presentation::send(
         world,
@@ -148,7 +156,7 @@ fn vfx(world: &mut World, kind: VfxKind, pos: Vec3, normal: Vec3, intensity: f32
             pos,
             normal,
             intensity,
-            attach: None,
+            attach,
             tick,
         },
     );
@@ -224,7 +232,14 @@ fn fly_one(world: &mut World, slot: usize) {
             hold_ticks: 0,
             needs_release: possess_held,
         });
-        vfx(world, VfxKind::PossessSiphon, pos, Vec3::Y, 1.0);
+        vfx(
+            world,
+            VfxKind::PossessSiphon,
+            pos,
+            Vec3::Y,
+            1.0,
+            Some(wreck),
+        );
     }
     let Some(mut s) = world.resource::<SparkState>().of(slot).flying.clone() else {
         return;
@@ -274,7 +289,7 @@ fn fly_one(world: &mut World, slot: usize) {
     let done = charging && s.hold_ticks >= PossessionRules::builtin().hold_ticks();
     world.resource_mut::<SparkState>().of_mut(slot).flying = Some(s);
     if tick.is_multiple_of(10) {
-        vfx(world, VfxKind::PossessSpark, pos, Vec3::Y, 0.4);
+        vfx(world, VfxKind::PossessSpark, pos, Vec3::Y, 0.4, None);
     }
     if done
         && let Some(t) = target

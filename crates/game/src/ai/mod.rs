@@ -508,6 +508,21 @@ pub struct AreaTuning {
     pub leg_s: f32,
     /// Walking pace between patrol points, m/s.
     pub pace_mps: f32,
+    /// A kill claims its kind's loot source plus this (`".t2"`: the
+    /// area tier's table, `enemy.hollow_drone.t2`), when that table exists.
+    pub loot_suffix: Option<String>,
+}
+
+/// The loot source a kill of `def` in nest `area` claims: the area tier's
+/// table when it has one, else the kind's own.
+pub fn kill_source(def: &KindDef, area: Option<&AreaTuning>) -> String {
+    if let Some(s) = area.and_then(|a| a.loot_suffix.as_deref()) {
+        let tiered = format!("{}{s}", def.loot);
+        if crate::loot::table(&tiered).is_some() {
+            return tiered;
+        }
+    }
+    def.loot.clone()
 }
 
 /// Every nest. Worldgen places none yet; scenarios and missions add them.
@@ -1410,7 +1425,11 @@ fn hollow_tick(
             stats.rammed += 1;
         }
         if by.is_some() {
-            *ledger.kills.entry(def.loot.clone()).or_default() += 1;
+            let area = d
+                .nest
+                .and_then(|n| nests.0.get(n))
+                .and_then(|n| n.area.as_ref());
+            *ledger.kills.entry(kill_source(def, area)).or_default() += 1;
         }
         killed.write(HollowKilled { drone: e, by });
         if let Some(n) = d.nest

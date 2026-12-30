@@ -414,7 +414,9 @@ pub fn apply_vehicle_controls(
         if let Some(t) = &terrain
             && t.colliders.owns(h.body)
         {
-            let (_, m) = t.world.sample(origin.to_world(h.point - h.normal * 0.05));
+            let (_, m) = t
+                .world
+                .sample_exact(origin.to_world(h.point - h.normal * 0.05));
             if let Some(props) = fate_world::MaterialTable::builtin().get(m) {
                 return surface_from_world(props.surface);
             }

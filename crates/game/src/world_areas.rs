@@ -72,6 +72,9 @@ pub struct Tier {
     pub wasp_share: f32,
     /// Hit points times this.
     pub hp_mult: f32,
+    /// Kills here claim the kind's loot source plus this (`".t1"`:
+    /// `data/loot/hollow_drone_t1.ron`).
+    pub loot_suffix: String,
 }
 
 /// What a kind of area does once placed.
@@ -348,6 +351,7 @@ pub fn place(
                 patrol,
                 leg_s: f.patrol.leg_s,
                 pace_mps: f.patrol.speed_mps,
+                loot_suffix: Some(f.tiers[tier].loot_suffix.clone()),
             },
         });
     };
@@ -525,6 +529,17 @@ mod tests {
                     .filter(|x| x.kind == AreaKind::Patrol)
                     .all(|x| !rolling(x.pos.x, x.pos.z).hills)
             );
+        }
+    }
+
+    #[test]
+    fn every_tier_has_a_table_for_every_kind() {
+        let f = areas();
+        for t in &f.tiers {
+            for k in &crate::ai::hollow().kinds {
+                let s = format!("{}{}", k.loot, t.loot_suffix);
+                assert!(crate::loot::table(&s).is_some(), "no table {s}");
+            }
         }
     }
 

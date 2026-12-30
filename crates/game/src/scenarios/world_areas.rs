@@ -152,6 +152,7 @@ pub fn areas_one(kind: AreaKind, pos: Vec3, seed: u64) -> SpawnArea {
     a.from_settlement_m = pos.length();
     a.tuning.count = f.count(kind, 0);
     a.tuning.hp_mult = f.tiers[0].hp_mult;
+    a.tuning.loot_suffix = Some(f.tiers[0].loot_suffix.clone());
     a.wasp_share = 0.0;
     a
 }

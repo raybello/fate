@@ -108,7 +108,7 @@ impl Channel {
         let at = |dy: f32| {
             let mut q = p;
             q.local.y += dy;
-            world.sample(q).0
+            world.sample_exact(q).0
         };
         at(-self.depth_m) > 0.0 && at(-self.depth_m - 1.0) < 0.0
     }
