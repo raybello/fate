@@ -313,9 +313,12 @@ impl fate_server_activity::Link for WithBots {
             b.receive(&mut self.scratch);
             let bot = |c: ConnId| ConnId(c.0 | BOT_CONNS);
             out.extend(self.scratch.drain(..).map(|e| match e {
-                LinkEvent::Join { conn, token } => LinkEvent::Join {
+                LinkEvent::Join { conn, pass } => LinkEvent::Join {
                     conn: bot(conn),
-                    token: fate_server_activity::session::Token(token.0 | BOT_CONNS),
+                    pass: fate_server_activity::session::Pass {
+                        token: fate_server_activity::session::Token(pass.token.0 | BOT_CONNS),
+                        ..pass
+                    },
                 },
                 LinkEvent::Lost(c) => LinkEvent::Lost(bot(c)),
                 LinkEvent::Input(c, p) => LinkEvent::Input(bot(c), p),

@@ -33,7 +33,7 @@ use fate_transport::native::{Server, ServerEvent, ServerOptions};
 
 use crate::lifecycle::Phase;
 use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot, Traffic};
-use crate::session::{Refusal, Token};
+use crate::session::Refusal;
 
 struct Conn {
     net: ServerConn,
@@ -196,7 +196,7 @@ impl Link for NetLink {
                             let t = xxhash_rust::xxh3::xxh3_64(token);
                             out.push(LinkEvent::Join {
                                 conn: ConnId(id),
-                                token: Token(t),
+                                pass: crate::session::Pass::local(t),
                             });
                         }
                         Err(kick) => {
