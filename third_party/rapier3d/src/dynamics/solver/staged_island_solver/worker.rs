@@ -18,7 +18,7 @@ use crate::geometry::ContactManifold;
 use crate::math::Real;
 use parry::math::SIMD_WIDTH;
 
-use super::solve::solve_pass;
+use super::solve::{BatchSync, solve_pass};
 use super::{BODY_BATCH, GenericGroups, SharedCtx, chunk_at, stage_batch};
 
 /// Per-full-step angular rotation cap (0.25π ≈ 45°): bodies without
@@ -677,6 +677,11 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                         warmstart_joints,
                         pgs_iter == 0,
                         soft_warmstart,
+                        BatchSync {
+                            load: pgs_iter == 0,
+                            store: pgs_iter + 1 == group.num_pgs_iterations
+                                && params.num_internal_stabilization_iterations == 0,
+                        },
                         params,
                         solved_dt,
                     )
@@ -782,6 +787,10 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                         false,
                         stab_iter == 0,
                         None,
+                        BatchSync {
+                            load: stab_iter == 0 && group.num_pgs_iterations == 0,
+                            store: stab_iter + 1 == params.num_internal_stabilization_iterations,
+                        },
                         params,
                         solved_dt + params.dt,
                     )
