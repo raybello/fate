@@ -427,7 +427,9 @@ impl SpacetimeStore {
 impl MetaStore for SpacetimeStore {
     async fn sign_in(&self, cred: Credential) -> R<Session> {
         let (token, display_name, subject) = match cred {
-            Credential::Sandbox { .. } => return Err(MetaError::Unauthorized),
+            Credential::Sandbox { .. } | Credential::Oidc { .. } => {
+                return Err(MetaError::Unauthorized);
+            }
             Credential::Dev {
                 subject,
                 display_name,
@@ -663,6 +665,41 @@ impl MetaStore for SpacetimeStore {
 
     async fn garage(&self, s: &Session) -> R<Vec<VehicleView>> {
         expect!(self.call(s, Call::Garage).await, Garage)
+    }
+
+    async fn set_display_name(&self, req: RequestId, s: &Session, name: String) -> R<()> {
+        expect!(self.call(s, Call::SetDisplayName { req, name }).await)
+    }
+
+    async fn begin_link(&self, s: &Session, secret: [u8; 16]) -> R<u64> {
+        expect!(self.call(s, Call::BeginLink { secret }).await, Until)
+    }
+
+    /// `cred` is the identity provider's id_token (`Credential::Token`).
+    /// SpacetimeDB checks it when the connection opens, and the module reads
+    /// its issuer and subject.
+    async fn link(&self, cred: Credential, secret: [u8; 16]) -> R<Session> {
+        let Credential::Token(id_token) = cred else {
+            return Err(MetaError::Unauthorized);
+        };
+        let (conn, token) = self.connect(Some(id_token)).await?;
+        let view = expect!(
+            Self::call_on(&conn, Call::FinishLink { secret }).await,
+            Account
+        )?;
+        let n = self.counter.fetch_add(1, Ordering::Relaxed);
+        let session = Session {
+            account: view.id,
+            token: xxh3_128(format!("{token}/{n}").as_bytes()),
+        };
+        self.sessions.lock().expect("lock").insert(
+            session.token,
+            Arc::new(Conn {
+                conn,
+                account: view.id,
+            }),
+        );
+        Ok(session)
     }
 
     async fn rename_vehicle(

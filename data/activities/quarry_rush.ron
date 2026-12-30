@@ -1,0 +1,142 @@
+// Quarry Rush (FATE-63, Plane spec 07b §10): the first group PVE activity.
+// Mine ore out of a quarry pit and deliver it to the refinery before the
+// timer runs out, while Hollow waves come over the rim. Diggers, haulers and
+// guards each earn the same. Every number is tunable; docs/design/activities/
+// quarry-rush.md has the tables generated from this file.
+(
+    version: 1,
+    id: "activity.quarry_rush",
+    name: "Quarry Rush",
+    // The scene: the quarry pit for up to 12 players (the MVP range; 30 in
+    // Phase 4).
+    scenario: "activity.quarry_rush",
+    min_players: 4,
+    // One crew against the quota: no teams to draft into.
+    teams: 0,
+    join_wait_s: 60.0,
+    countdown_s: 10.0,
+    // The timer, s: 12 minutes.
+    duration_s: Some(720.0),
+    results_s: 15.0,
+    reconnect_s: 30.0,
+    // Nothing scores for wrecks here; the quota ends the match early.
+    score: (
+        wreck: 0.0,
+        to_win: None,
+    ),
+    aim_snap: (
+        deg_per_s: 720.0,
+        window_ticks: 12,
+    ),
+    quarry: Some((
+        // Ore units to deliver per player in the match when it starts.
+        quota_per_player: 900.0,
+        // Ore units per kg of ore out of a vein (iron, copper or bauxite;
+        // data/materials.ron says how much of a vein is ore): a unit is a
+        // 10 kg sack.
+        units_per_kg: 0.1,
+        // The veins hold at least this many times the quota of the most
+        // players the scene has, in at least min_veins veins.
+        vein_factor: 2.0,
+        min_veins: 3,
+        outcome: (
+            // At least this share of the quota: the partial outcome.
+            partial_at: 0.6,
+            // Drop count scale of the partial outcome (a win is 1).
+            partial_drops: 0.5,
+        ),
+        waves: (
+            // The first wave and the time between waves, s after the start.
+            first_s: 90.0,
+            every_s: 90.0,
+            // Drones per wave: base + per_player x players, rounded down.
+            base: 2.0,
+            per_player: 0.5,
+            // Share of each wave that is Wasps; the rest are Skitters.
+            wasp_share: 0.25,
+            // The ring around a nest the wave spawns on, m.
+            spawn_radius_m: 12.0,
+        ),
+        // The pickup's mining tool (until the excavator class, FATE-75):
+        // a Remove sphere at the bucket brush's radius, every_ticks apart
+        // while Interact is held and the pickup is all but stopped. The
+        // excavator digs every 3 ticks (data/excavator.ron), so 12 is a
+        // quarter of its rate.
+        tool: (
+            radius_m: 0.48,
+            every_ticks: 12,
+            // Where it digs: this far ahead of the frame, sweeping this far
+            // to each side, this deep under the surface, m.
+            reach_m: 3.4,
+            sweep_m: 1.2,
+            depth_m: 0.2,
+            // The deepest it cuts: the sphere's centre at most this far
+            // under the frame, so a digger works a ramp down, not a well.
+            max_cut_m: 0.9,
+            // Faster than this and it does not dig, m/s.
+            max_speed_mps: 1.0,
+        ),
+        // Ore a pickup bed holds, units. A digger that fills up drops its
+        // load as a pile where it stands.
+        bed_units: 600.0,
+        // A pile is picked up by a pickup within this distance that is not
+        // mining and moves slower than load_speed_mps, m.
+        load_m: 5.0,
+        load_speed_mps: 3.0,
+        // A digger's full bed tips this far to its right, clear of its own
+        // cut, m.
+        tip_m: 5.0,
+        // Piles closer than this merge, m.
+        pile_merge_m: 6.0,
+        // Terrain edits per tick across all players; more wait a tick.
+        edits_per_tick: 64,
+        // A wrecked player's next pickup comes at their spawn point this
+        // long after the wreck, s; the ore in the wreck's bed stays as a
+        // pile.
+        respawn_s: 5.0,
+        contribution: (
+            // Each role's share: (player metric / team mean) x per_role,
+            // summed over roles and capped.
+            per_role: 300.0,
+            cap: 1000.0,
+            // The guard metric: a kill, plus damage done to drones near an
+            // ally (damage they did not take) at this rate per hit point.
+            guard_per_kill: 1.0,
+            guard_per_hp: 0.01,
+            // "Near an ally": the drone is within this of another player, m.
+            guard_radius_m: 25.0,
+        ),
+        // The map: a pit in a plateau, generated from the run's seed.
+        map: (
+            // The plateau's height and the pit's floor, m.
+            rim_y: 24.25,
+            floor_y: 12.25,
+            // The flat floor and the top of the pit's slope, m from the
+            // centre.
+            floor_r: 36.0,
+            rim_r: 86.0,
+            // Dirt over the rock on the plateau, m.
+            topsoil_m: 0.5,
+            // Each vein is a flat ellipsoid in the floor: a radius from the
+            // seed in this range, this half-thickness, its centre this share
+            // of the half-thickness under the floor.
+            vein_r: (6.0, 9.0),
+            vein_h: 2.0,
+            vein_sink: 0.5,
+            // The refinery's drop zone: a concrete pad on the plateau.
+            refinery: (0.0, 112.0),
+            refinery_r: 10.0,
+            // The team spawn: rows behind the refinery.
+            spawn: (0.0, 132.0),
+            // Hollow nests on the plateau, this far from the centre, at
+            // angles from the seed, none within the refinery's sector.
+            nests: 3,
+            nest_r: 104.0,
+            refinery_clear_deg: 50.0,
+        ),
+        loot: (
+            table: "activity.quarry_rush",
+            origin: "origin.quarry_born",
+        ),
+    )),
+)

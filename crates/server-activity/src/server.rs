@@ -2,28 +2,29 @@
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
-use std::time::Instant;
 
 use bevy_ecs::message::{MessageCursor, Messages};
 use bevy_ecs::prelude::{Entity, World};
 use fate_core::{InputFrame, TICK_HZ};
-use fate_game::activity::{self, ActivityDef};
+use fate_game::activity::{self, ActivityDef, MatchClock};
 use fate_game::damage::VehicleWrecked;
 use fate_game::lag_comp::{LagHistory, LagRewind};
+use fate_game::quarry::QuarryRun;
 use fate_game::replicate::{NetIds, replicas};
 use fate_game::sim_host::SimHost;
-use fate_game::vehicle::{BUTTON_HANDBRAKE, DriverInput};
+use fate_game::vehicle::{BUTTON_HANDBRAKE, DriverInput, Vehicles};
 use fate_game::weapons::{KILL_CREDIT_TICKS, LastHits, Team};
 use fate_replay::{HashLine, Header, Recorder, Replay};
 
 use crate::aim_watch::AimWatch;
-use crate::clock::TickTimes;
+use crate::clock::{TickTimer, TickTimes};
 use crate::input_queue::{InputQueue, InputStats};
 use crate::lagcomp::LagComp;
+use crate::lifecycle::EndReason;
 use crate::lifecycle::{Census, Lifecycle, Phase, ticks};
 use crate::link::{Link, LinkEvent, Reply, Snapshot};
 use crate::metrics::{Sample, Shared};
-use crate::rules::{ActivityEvent, ActivityRules, Party, WreckRules};
+use crate::rules::{ActivityEvent, ActivityRules, MatchResults, Party, PlayerResult, rules_for};
 use crate::session::{Refusal, Sessions, Slot, Token};
 
 /// Players an instance holds at most (design plan).
@@ -66,6 +67,11 @@ pub struct ActivityServer {
     wrecked: BTreeSet<usize>,
     /// Ticks the match ran.
     played: u32,
+    activity: String,
+    /// Slots a player took at some point.
+    joined: Vec<bool>,
+    started: Option<u32>,
+    ended: Option<(u32, EndReason)>,
     /// How long each tick took.
     pub times: TickTimes,
 }
@@ -92,8 +98,7 @@ impl ActivityServer {
     /// run with no match around it.
     pub fn new(id: &str, seed: u64) -> Result<Self, String> {
         let def = activity::find(id).ok_or_else(|| format!("no activity {id:?}"))?;
-        let rules = Box::new(WreckRules::new(def.score));
-        Self::with_rules(&def, rules, seed)
+        Self::with_rules(&def, rules_for(&def), seed)
     }
 
     /// Hosts `def` under `rules`.
@@ -102,8 +107,17 @@ impl ActivityServer {
         rules: Box<dyn ActivityRules>,
         seed: u64,
     ) -> Result<Self, String> {
-        let host = SimHost::headless(&def.scenario, seed)
+        let mut host = SimHost::headless(&def.scenario, seed)
             .ok_or_else(|| format!("{}: no scenario {:?}", def.id, def.scenario))?;
+        // The server drives the scene's match clock, and the scene plays the
+        // rules of the activity it hosts.
+        let world = &mut host.app.world;
+        if let Some(mut clock) = world.get_resource_mut::<MatchClock>() {
+            clock.server = true;
+        }
+        if let (Some(q), Some(mut run)) = (&def.quarry, world.get_resource_mut::<QuarryRun>()) {
+            run.def = q.clone();
+        }
         let players = usize::from(host.players());
         if players > MAX_PLAYERS {
             return Err(format!(
@@ -136,6 +150,10 @@ impl ActivityServer {
             metrics: None,
             wrecked: BTreeSet::new(),
             played: 0,
+            activity: def.id.clone(),
+            joined: vec![false; players],
+            started: None,
+            ended: None,
             times: TickTimes::default(),
         })
     }
@@ -229,7 +247,7 @@ impl ActivityServer {
     /// player's input for this tick, log it, score it, and send a snapshot
     /// on even ticks. Does nothing once closed.
     pub fn tick(&mut self, link: &mut impl Link) {
-        let start = Instant::now();
+        let timer = TickTimer::start();
         let t = self.next_tick();
         self.take_in(t, link);
         self.move_on(t);
@@ -276,7 +294,16 @@ impl ActivityServer {
                 hash: self.host.hash(),
             });
         }
-        self.times.record(start.elapsed());
+        let mut cost = timer.stop();
+        cost.boosted = self
+            .host
+            .app
+            .world
+            .get_resource::<Vehicles>()
+            .map_or(0, |v| {
+                v.0.iter().filter(|v| v.boost_left > 0).count() as u32
+            });
+        self.times.record(cost);
         if done.is_multiple_of(METRICS_EVERY) {
             self.publish(link);
         }
@@ -291,6 +318,7 @@ impl ActivityServer {
                     let open = self.phase().open();
                     match self.sessions.join(conn, pass, t, open) {
                         Ok((joined, replaced)) => {
+                            self.joined[joined.slot] = true;
                             self.queues[joined.slot].clear();
                             self.aims.reset(joined.slot);
                             self.lag.reset(joined.slot);
@@ -346,7 +374,58 @@ impl ActivityServer {
         };
         for p in self.lifecycle.advance(t, census) {
             tracing::info!(tick = t, phase = ?p, "match phase");
+            let world = &mut self.host.app.world;
+            if let Some(mut clock) = world.get_resource_mut::<MatchClock>() {
+                match p {
+                    Phase::Running { .. } => {
+                        clock.running_from = Some(t);
+                        clock.players = census.connected;
+                    }
+                    Phase::Ended { .. } | Phase::Closed { .. } => clock.over = true,
+                    _ => {}
+                }
+            }
+            if matches!(p, Phase::Running { .. }) {
+                self.started = Some(t);
+            }
+            if let Phase::Ended { reason, .. } | Phase::Closed { reason } = p
+                && self.ended.is_none()
+            {
+                self.ended = Some((t, reason));
+            }
         }
+    }
+
+    /// What the match came to, for the report (FATE-61): every slot that
+    /// was taken, with its score, role and whether its player was there at
+    /// the end. `None` until the match has ended.
+    pub fn results(&self) -> Option<MatchResults> {
+        let (tick, reason) = self.ended?;
+        let played = self.started.map_or(0, |s| tick.saturating_sub(s));
+        let (outcome, drop_scale) = self
+            .rules
+            .outcome()
+            .map_or((None, 1.0), |(o, s)| (Some(o), s));
+        Some(MatchResults {
+            activity: self.activity.clone(),
+            reason,
+            played_s: played as f32 / TICK_HZ as f32,
+            outcome,
+            drop_scale,
+            players: self
+                .sessions
+                .slots()
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| self.joined[*i])
+                .map(|(slot, s)| PlayerResult {
+                    slot,
+                    role: self.rules.role(slot),
+                    contribution: self.rules.score(slot),
+                    completed: matches!(s, Slot::Connected { .. }),
+                })
+                .collect(),
+        })
     }
 
     /// What each slot does on tick `t`.

@@ -232,6 +232,7 @@ impl StagedIslandSolver {
                         chunks: chunks_start..self.joint_chunk_lanes.len(),
                         builders: 0..0,
                         overflow: 0..0,
+                        batches: 0..0,
                     });
                 }
 
@@ -305,6 +306,8 @@ impl StagedIslandSolver {
             );
         }
 
+        self.batch_serial_joints();
+
         self.staged_joints_valid = true;
         // Without SIMD the parallel colors hold scalar builders whose joint
         // indices aren't retained, so their masks can't be re-validated: keep
@@ -319,6 +322,20 @@ impl StagedIslandSolver {
             .extend(self.groups.iter().map(|g| g.bodies.clone()));
 
         self.rebuild_generic_joints_staged(island_bodies, bodies, multibodies, impulse_joints);
+    }
+
+    /// Schedules every group's serial joints into batches solved several joints at a time.
+    fn batch_serial_joints(&mut self) {
+        let joints = &mut self.joint_constraints;
+        joints.batches.clear();
+        for l in &mut self.staged_group_joint_layout {
+            let serial = joints.velocity_constraints_builder[l.overflow.clone()]
+                .iter()
+                .zip(&self.joint_rows[l.overflow.clone()])
+                .map(|(builder, rows)| (builder.solver_bodies(), rows.clone()));
+            l.batches = joints.batches.push_group(serial);
+        }
+        joints.batches.finish();
     }
 
     /// The historical single-group joint layout: coloring, SIMD chunking and
@@ -501,6 +518,7 @@ impl StagedIslandSolver {
             chunks: 0..self.joint_chunk_lanes.len(),
             builders: 0..self.joint_rows.len(),
             overflow: self.joint_overflow_range.clone(),
+            batches: 0..0,
         });
     }
 
