@@ -56,6 +56,8 @@
             wasp_share: 0.25,
             // The ring around a nest the wave spawns on, m.
             spawn_radius_m: 12.0,
+            // The HUD warns of a wave this long before it, s.
+            warn_s: 15.0,
         ),
         // The pickup's mining tool (until the excavator class, FATE-75):
         // a Remove sphere at the bucket brush's radius, every_ticks apart

@@ -59,6 +59,13 @@ pub fn activity_hud(
     let title = def
         .as_ref()
         .map_or_else(|| state.activity.clone(), |d| d.name.clone());
+    // Quarry Rush's quota is ore, and its waves are the Hollow.
+    let quarry = def.as_ref().is_some_and(|d| d.quarry.is_some());
+    let (quota_unit, enemy) = if quarry {
+        ("Ore", "Hollow")
+    } else {
+        ("Quota", "Enemy")
+    };
     let mut roles: Vec<RoleLine> = Vec::new();
     for p in &state.players {
         let Some(role) = &p.role else { continue };
@@ -114,13 +121,15 @@ pub fn activity_hud(
             })
             .collect(),
         to_win: state.field("to_win"),
-        quota: state.quota.map(|q| (q.done, q.target, "Quota".to_string())),
+        quota: state
+            .quota
+            .map(|q| (q.done, q.target, quota_unit.to_string())),
         wave: state.wave.map(|w| WaveLine {
             started: w.started,
             next_in_s: w.next_at.map(secs),
             warning: w.warning(now as u32),
             alive: w.alive,
-            enemy: "Enemy".into(),
+            enemy: enemy.into(),
         }),
         my_score: (!roles.is_empty())
             .then_some(mine.map(|p| p.contribution))
