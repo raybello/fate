@@ -1424,7 +1424,7 @@ impl Engine {
             }
             if let Some(v) = p.vehicle {
                 let row = db.vehicle(v).ok_or(MetaError::NotFound)?;
-                if row.owner != p.account || row.loaner {
+                if row.owner != p.account {
                     return Err(MetaError::Implausible);
                 }
             }
@@ -1539,7 +1539,9 @@ impl Engine {
         p: &PlayerResult,
         persist_wrecks: bool,
     ) {
-        let Some(mut v) = db.vehicle(vehicle) else {
+        // A loaner costs nothing, in every activity: it is not the player's own
+        // vehicle, and refusing the report would lose everyone's results.
+        let Some(mut v) = db.vehicle(vehicle).filter(|v| !v.loaner) else {
             return;
         };
         let on: BTreeSet<ItemId> = fitted(db, vehicle).into_iter().map(|x| x.1).collect();

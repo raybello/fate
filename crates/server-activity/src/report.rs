@@ -13,6 +13,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use fate_game::activity::ActivityDef;
@@ -69,13 +70,17 @@ impl Delivery {
 /// The report a finished match sends, or `None` if its activity reports
 /// nothing (no `results` in its file) or nobody played.
 ///
-/// - **Contribution** is the score times `contribution_per_point`, rounded.
-/// - **Placement** is by team score in a team activity (the sum of its
+/// - **Contribution** is the score times `contribution_per_point`, rounded,
+///   and at most `economy.ron`'s `matches.max_contribution`: the store
+///   refuses a report with more.
+/// - **Placement** is the rules' own if they rank players, else by team
+///   score in a team activity (the sum of its
 ///   players'), else by player score. Equal scores share a placement, and
 ///   the next one skips: 1, 1, 3.
 /// - **Completed** means still connected at the end.
 ///
-/// Vehicles and part damage are left empty until the server loads players'
+/// The vehicle is the one in the player's join token, so the store can mark
+/// it wrecked. Part damage is left empty until the server loads players'
 /// loadouts from the store. Until then it cannot name the store's items.
 pub fn build(
     match_id: u64,
@@ -112,10 +117,12 @@ pub fn build(
     let players = standings
         .iter()
         .map(|s| PlayerResult {
-            role: "driver".into(),
+            role: s.role.unwrap_or("driver").into(),
+            vehicle: s.vehicle,
             team: s.team.unwrap_or(0),
-            contribution: (s.score.max(0.0) * results.contribution_per_point).round() as u32,
-            placement: placement(s),
+            contribution: ((s.score.max(0.0) * results.contribution_per_point).round() as u32)
+                .min(max_contribution()),
+            placement: s.placement.map_or_else(|| placement(s), |p| p as u16),
             completed: s.connected,
             wrecked: s.wrecked,
             ..PlayerResult::new(s.token.0, 0)
@@ -128,6 +135,17 @@ pub fn build(
         origin: results.origin.as_deref().map(OriginId::of),
         duration_s: played_s,
         players,
+    })
+}
+
+/// The most contribution the store takes for one player.
+fn max_contribution() -> u32 {
+    static MAX: OnceLock<u32> = OnceLock::new();
+    *MAX.get_or_init(|| {
+        ron::from_str::<fate_meta::EconomyFile>(include_str!("../../../data/economy.ron"))
+            .expect("embedded data/economy.ron")
+            .matches
+            .max_contribution
     })
 }
 
@@ -223,6 +241,9 @@ mod tests {
             score,
             connected: slot != 3,
             wrecked: slot == 1,
+            vehicle: None,
+            role: None,
+            placement: None,
         }
     }
 

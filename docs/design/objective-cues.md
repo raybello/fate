@@ -15,9 +15,9 @@ it.
 ```mermaid
 flowchart LR
   subgraph sim["fate-game (read only)"]
-    M[MissionRun: objective in hand] --> T["objective_cues::mission_targets"]
+    M[MissionRun: objective in hand] --> T["objective_cues::targets"]
     S[Camp stations: workbench, garage pad] --> T
-    A["Phase 3 activity (Quarry Rush, Scrapyard Brawl)"] -.its own targets.-> V
+    A["Scrapyard Brawl: the hold zone"] -->|"brawl::cue_targets"| T
   end
   T --> V["Vec&lt;CueTarget&gt;: kind, place, radius, inside, label, path"]
   D[data/objective_cues.ron] --> C{cues per kind}

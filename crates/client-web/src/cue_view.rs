@@ -177,7 +177,7 @@ impl CueView {
             self.last_ms = 0.0;
             return;
         }
-        self.targets = fate_game::objective_cues::mission_targets(world);
+        self.targets = fate_game::objective_cues::targets(world);
         let cfg = CueConfig::builtin();
         // A ring that went while the player stood in it: its objective is
         // done; keep it lit in the confirm colour for a moment.

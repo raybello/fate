@@ -20,6 +20,7 @@ pub mod report;
 pub mod rules;
 pub mod server;
 pub mod session;
+pub mod summary;
 pub mod upload;
 
 pub use link::{InputPacket, Link, LinkEvent, Snapshot};
