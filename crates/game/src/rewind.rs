@@ -15,12 +15,13 @@ use fate_sim::drivetrain::{Drivetrain, DrivetrainTelemetry};
 
 use crate::physics::Physics;
 use crate::sim_host::SimHost;
-use crate::vehicle::{SuspensionTelemetry, Vehicles, WheelTire};
+use crate::vehicle::{ControlState, SuspensionTelemetry, Vehicles, WheelTire};
 
 /// One vehicle's state outside physics that changes from tick to tick.
 #[derive(Clone, Debug)]
 struct VehicleDyn {
     entity: Entity,
+    control: Option<ControlState>,
     tires: Vec<WheelTire>,
     drivetrain: Option<Drivetrain>,
     drive_telemetry: DrivetrainTelemetry,
@@ -216,6 +217,7 @@ pub fn save(world: &World) -> RewindState {
                 .filter(|v| !client_only || v.full_sim())
                 .map(|v| VehicleDyn {
                     entity: v.entity,
+                    control: world.get::<ControlState>(v.entity).copied(),
                     tires: v.tires.clone(),
                     drivetrain: v.drivetrain.as_ref().map(|(_, d)| d.clone()),
                     drive_telemetry: v.drive_telemetry,
@@ -260,6 +262,13 @@ pub fn load(world: &mut World, s: &RewindState) {
             v.ride_compression.clone_from(&d.ride_compression);
             v.steer_geometry = d.steer_geometry;
             v.lod_tier = d.lod_tier;
+        }
+    }
+    for d in &s.vehicles {
+        if let Some(saved) = d.control
+            && let Some(mut control) = world.get_mut::<ControlState>(d.entity)
+        {
+            *control = saved;
         }
     }
     world.insert_resource(s.tick);
