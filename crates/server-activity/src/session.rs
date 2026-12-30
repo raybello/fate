@@ -14,6 +14,8 @@ pub struct Token(pub u64);
 pub struct Pass {
     /// Who.
     pub token: Token,
+    /// The vehicle they bring, by its id in the meta store.
+    pub vehicle: Option<u64>,
     /// The team they were drafted into, if the activity has teams.
     pub team: Option<u8>,
     /// Good for a first join: the join token had not expired. A player who
@@ -26,6 +28,7 @@ impl Pass {
     pub fn local(id: u64) -> Self {
         Self {
             token: Token(id),
+            vehicle: None,
             team: None,
             fresh: true,
         }
@@ -208,6 +211,7 @@ mod tests {
     const fn pass(id: u64) -> Pass {
         Pass {
             token: Token(id),
+            vehicle: None,
             team: None,
             fresh: true,
         }

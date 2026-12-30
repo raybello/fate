@@ -81,12 +81,13 @@
     // A report is refused if a contribution is over max_contribution (the
     // 07b §10 cap) or the match ran longer than max_duration_s. A wrecked
     // owned vehicle is wrecked for good only in the activities listed in
-    // persist_wrecks (FATE-62's flag, which waits for the owner); elsewhere
+    // persist_wrecks (the owner's rule for group activities, FATE-62; it
+    // follows each activity's own persist_wrecks flag); elsewhere
     // the wreck costs condition only, like any other part damage.
     matches: (
         mmr_k: 24.0,
         max_contribution: 1000,
         max_duration_s: 3600,
-        persist_wrecks: [],
+        persist_wrecks: ["activity.scrapyard_brawl"],
     ),
 )
