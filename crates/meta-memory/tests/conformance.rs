@@ -30,6 +30,7 @@ fn mem(seed: u64) -> Mem {
     let mut v = TestVerifier::default();
     v.register(1, ServerRole::Activity, 0xa11);
     v.register(2, ServerRole::World, 0xb22);
+    v.register(3, ServerRole::Orchestrator, 0xc33);
     let verifier = Arc::new(v);
     let store = Arc::new(MemoryStore::new(MemoryConfig {
         rules: rules.clone(),
@@ -62,7 +63,8 @@ impl Harness for Mem {
     fn sign(&self, role: ServerRole, msg: &[u8]) -> ServerAuth {
         let id = match role {
             ServerRole::Activity => 1,
-            _ => 2,
+            ServerRole::World => 2,
+            ServerRole::Orchestrator => 3,
         };
         self.verifier.sign(id, msg)
     }

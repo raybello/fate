@@ -167,6 +167,15 @@ pool gets only the jobs it can start now, and the rest start on GitHub at once. 
   each other can both see the same free slot, and one job then waits for the other (minutes,
   not the old pile-up). A job queued for a self-hosted pool also counts while it is queued, so
   the error does not grow.
+- **It cannot reserve a slot.** A job another run has routed but not yet started
+  (it waits on `needs`) has no runner labels in the Actions API until it is queued, so
+  nobody can count it. On PR 243 (run 52649999881, 30 December 2026) `wasm-threads` was
+  routed to a free Mac slot, but by the time it was queued the three Macs were running other
+  runs' `wasm-threads` and `native-macos` jobs, and it waited minutes. Reserving slots across
+  runs would need state shared between runs (a lock in a repository variable or an
+  artefact), which costs more than the minutes it saves. So only jobs that start right after
+  `changes`, and are cheap to queue behind, belong in `MAC_JOBS`. `wasm-threads` left it on
+  30 December 2026: `MAC_JOBS` is now `native-macos,shard,physics-bench,docs`.
 - **It needs the Actions API.** If the load cannot be read, every job goes to GitHub with a
   warning in the log: a broken dispatcher costs speed, never a stuck run.
 - **About 5 seconds** in the `changes` job (two run listings and one job listing per active run).
@@ -193,7 +202,7 @@ change before the FATE-159 workflow was on `main` without moving the old workflo
 | `RBPC_JOBS` | `"lint,soak,shard"` (comma-separated, no spaces; was `"lint,soak"`) | The keys that may go to RBPC |
 | `RBPC_SLOTS` | `"2"` (new) | RBPC's runner count, for the dispatcher |
 | `USE_MAC` | `"true"` | The Mac pool takes the jobs in `MAC_JOBS`; anything else is its kill switch |
-| `MAC_JOBS` | `"native-macos,shard,wasm-threads,physics-bench"` (was `"native-macos"`); add `docs` once FATE-159 is on `main` | The keys that may go to the Macs |
+| `MAC_JOBS` | `"native-macos,shard,physics-bench,docs"` (`wasm-threads` left on 30 December 2026; see the dispatcher's costs above) | The keys that may go to the Macs |
 | `MAC_SLOTS` | `"3"` (new) | The Macs' runner count, for the dispatcher |
 
 A key in both lists tries RBPC first. A routed job's `runs-on`, `lint` here:

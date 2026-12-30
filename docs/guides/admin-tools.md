@@ -20,6 +20,7 @@ fate-tools admin dupe-scan --url $URL --db $DB
 | `audit --account N [--since MS]` | prints the account's audit rows (all accounts without `--account`) from a time, oldest first | 0 |
 | `revert --request-id R` | writes compensating rows for request R and prints them; a second revert changes nothing | 0, or 2 with `conflict` if R destroyed an item or its materials are spent |
 | `dupe-scan` | checks the three invariants over the whole database | 0 when clean, **1** with one `violation:` line each, for the nightly job |
+| `register-server --server-id N --role R --key FILE` | registers the public half of a server's key (role `activity`, `world` or `orchestrator`); see [Matchmaking](../architecture/matchmaking.md#running-one) | 0 |
 
 `--token` overrides `FATE_SPACETIME_OWNER_TOKEN`.
 

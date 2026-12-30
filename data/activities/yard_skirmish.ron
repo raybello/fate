@@ -8,8 +8,11 @@
     // of slots.
     scenario: "server.yard30",
     // Players needed to start once the join wait is over. The match starts
-    // sooner when every slot is filled.
+    // sooner when every slot is filled. Matchmaking starts a server as soon
+    // as this many are queued.
     min_players: 2,
+    // Teams the players are drafted into by rating; 0 for none.
+    teams: 2,
     // Longest wait for players to join, s.
     join_wait_s: 60.0,
     // From the start being certain to vehicles moving, s.

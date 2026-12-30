@@ -14,6 +14,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use fate_game::activity;
 use fate_game::replicate::{Detail, PartState};
+use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::{ActivityServer, clock, metrics, version_line};
 use serde::Serialize;
@@ -36,6 +37,17 @@ struct Cli {
     /// keep it on a private address.
     #[arg(long, value_name = "ADDR")]
     metrics: Option<std::net::SocketAddr>,
+    /// The match this instance hosts, with --orchestrator-key. Its players
+    /// need a join token, so no bots fill it unless --bots says so.
+    #[arg(long, requires = "orchestrator_key")]
+    match_id: Option<u64>,
+    /// Public key of the orchestrator that signs the join tokens, 64
+    /// hexadecimal digits.
+    #[arg(long, value_name = "HEX", requires = "match_id", value_parser = parse_key)]
+    orchestrator_key: Option<[u8; 32]>,
+    /// Players on their way: the match starts once they are all here.
+    #[arg(long)]
+    players: Option<usize>,
     /// Bot players; every slot when not given.
     #[arg(long)]
     bots: Option<usize>,
@@ -83,6 +95,17 @@ struct Report {
     checkpoint_us_per_tick: f64,
 }
 
+fn parse_key(hex: &str) -> Result<[u8; 32], String> {
+    let mut key = [0; 32];
+    if hex.len() != 64 || !hex.is_ascii() {
+        return Err("a key has 64 hexadecimal digits".into());
+    }
+    for (i, b) in key.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| e.to_string())?;
+    }
+    Ok(key)
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     eprintln!("{}", version_line());
@@ -114,11 +137,19 @@ fn run(cli: &Cli) -> Result<()> {
         _ => u32::MAX,
     });
     let mut server = ActivityServer::new(&cli.activity, cli.seed).map_err(|e| anyhow!(e))?;
+    if let Some(n) = cli.players {
+        server.expect_players(n);
+    }
+    if let (Some(id), Some(key)) = (cli.match_id, &cli.orchestrator_key) {
+        // The transport takes the door once the server is on it (FATE-55);
+        // until then this only refuses a bad key before the match is
+        // announced.
+        Door::new(id, key, def.teams > 0).context("--orchestrator-key")?;
+        tracing::info!(match_id = id, "waiting for players with join tokens");
+    }
     if cli.record.is_some() && def.min_players > 0 {
         let config = fate_core::hash::state_hash(format!("{def:?}").as_bytes());
-        // The match id comes with matchmaking's --match-id (FATE-60); until
-        // that is on this branch's base, a recording is match 0.
-        server.record_match(0, &def.id, config);
+        server.record_match(cli.match_id.unwrap_or(0), &def.id, config);
     }
     if let Some(addr) = cli.metrics {
         let shared = metrics::Shared::default();
@@ -128,7 +159,11 @@ fn run(cli: &Cli) -> Result<()> {
         server.publish_to(shared);
     }
     let players = server.players();
-    let bots = cli.bots.unwrap_or(players).min(players);
+    let bots = match (cli.bots, cli.match_id) {
+        (Some(n), _) => n.min(players),
+        (None, Some(_)) => 0,
+        (None, None) => players,
+    };
     let mut link = BotLink::new(&def.scenario, bots, cli.loss_pct / 100.0, cli.seed)
         .context("no such activity")?;
     let ticks_dropped = if cli.unpaced {

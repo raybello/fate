@@ -3,7 +3,7 @@
 Every activity match keeps a replay that re-simulates exactly (FATE-64, spec
 07b §9). Use it to review a player report or to find a desync. The format is
 in [Replay format](../specs/replay-format.md#version-4-the-match-log-fate-64),
-and the decision in [ADR 0015](../adr/0015-match-replays.md).
+and the decision in [ADR 0017](../adr/0017-match-replays.md).
 
 ## Recording
 
@@ -65,7 +65,7 @@ Older replays (versions 1 to 3) have no stored checkpoints. Check them with
 ## Size and cost
 
 A 10-minute match with 30 players is about 196 KB, or 324 B/s, against the
-2 MB budget. Checkpoints cost about 34 µs once a second (ADR 0015 has the
+2 MB budget. Checkpoints cost about 34 µs once a second (ADR 0017 has the
 measurements).
 
 ## Still to come
