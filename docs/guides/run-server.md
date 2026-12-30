@@ -63,6 +63,8 @@ The page is updated once a second. It has no login, so keep it on a private addr
 With `--listen` the server hosts real clients (FATE-57): WebTransport on the address, the
 WebSocket fallback on the next port. `activity.net_duel` is the smallest real match: two
 players on the lag-compensation test ground, a 1 s countdown once both are in.
+The duel lasts 45 s, and with `--match-id`, `--server-id` and `--key` its report rolls Scrapyard
+Brawl drops. The server sends the report when the match closes, also with `--listen`.
 `activity.net_trio` (three pickups, `test.net.trio`) fits two desktop clients and a browser.
 `activity.net_open` starts as soon as one player is in, for trying late joins and reconnects.
 

@@ -997,6 +997,7 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
                 _ => bail!("--cert and --cert-key go together"),
             },
             server_id: activity_server_id.context("--activity-server-id is required")?,
+            report: None,
         }],
     );
     let closed = pollster::block_on(o.recover()).map_err(anyhow::Error::msg)?;
