@@ -230,6 +230,7 @@ fn run(cli: &Cli) -> Result<()> {
         eprintln!("match report: {sent}");
         let summary = Summary::new(&server, &cli.activity, cli.seed, dropped, sent);
         println!("{}", serde_json::to_string_pretty(&summary)?);
+        // A network match is recorded and uploaded like a bot match (FATE-64).
         let (_, upload) = record(cli, server)?;
         eprintln!("replay upload: {upload}");
         return Ok(());
