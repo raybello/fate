@@ -4,9 +4,11 @@ name: Server load
 # server.yard30 at 60 Hz for five minutes with 30 driving, firing bots and 5%
 # packet loss. The last good night's binary runs right after on the same
 # runner, because GitHub's runners differ by more than the 10% this looks for.
-# Fails when tonight's build needs over 10% more CPU per tick than that one.
-# The absolute budgets of spec 07b §12 are reported, not enforced: they are for
-# the reference server. docs/perf/phase-3-load.md
+# Fails when tonight's build needs over 10% more CPU per tick than that one,
+# or misses a [server] budget in perf-budgets.toml (spec 07b §12: 60% of a core,
+# p99 tick 12 ms, 0.1% of ticks over 16.67 ms, 512 MB; the Phase 3 gate's
+# row 2), within its [tolerance]. Always on GitHub's hosted Linux.
+# docs/perf/phase-3-load.md
 #
 #   gh workflow run load.yml -R raybello/fate -f ticks=18000
 on:
