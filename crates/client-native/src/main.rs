@@ -319,6 +319,16 @@ struct Args {
     /// `--join-hash`.
     #[arg(long, value_name = "HOST:PORT")]
     lobby: Option<String>,
+    /// Online play (FATE-60, FATE-99) on the meta store itself: the
+    /// SpacetimeDB address (`http://127.0.0.1:3010`). The player signs in
+    /// with the token saved in the save folder (`meta-token`), or as a new
+    /// anonymous player named `--join-token`; their ticket, items and garage
+    /// are pushed. Needs `--meta-db`.
+    #[arg(long, value_name = "URL", requires = "meta_db")]
+    meta_url: Option<String>,
+    /// The meta store's database (`fate-meta`).
+    #[arg(long, value_name = "DB", requires = "meta_url")]
+    meta_db: Option<String>,
     /// Script the online loop from the title for the evidence capture
     /// (FATE-60): Play online, the first activity and the first vehicle,
     /// then drive in circles while the match runs and press Continue on the
@@ -555,7 +565,35 @@ impl Client {
             ui.set_missions(playtest::Playtest::builtin().mission_rows());
         }
         ui.data.join_server = self.args.server.clone();
-        if let Some(lobby) = &self.args.lobby {
+        if let (Some(url), Some(db)) = (&self.args.meta_url, &self.args.meta_db) {
+            // The token from the last session, if any (FATE-99); a new one
+            // is kept for next time.
+            let file = self.save_dir().join("meta-token");
+            let token = std::fs::read_to_string(&file)
+                .ok()
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty());
+            let lobby = fate_meta_spacetime::lobby::SpacetimeLobby::connect(
+                url,
+                db,
+                token,
+                &self.args.join_token,
+                move |t| {
+                    if let Some(dir) = file.parent() {
+                        let _ = std::fs::create_dir_all(dir);
+                    }
+                    if let Err(e) = std::fs::write(&file, t) {
+                        eprintln!("cannot keep the sign-in token: {e}");
+                    }
+                },
+            )
+            .map_err(|e| anyhow::anyhow!("meta store {url}: {e}"))?;
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos();
+            ui.online = Some(demo::online::Online::new(Box::new(lobby), nonce));
+            eprintln!("connecting to the meta store at {url}/{db}");
+        } else if let Some(lobby) = &self.args.lobby {
             let link = demo::online::WireLobby::connect(lobby, &self.args.join_token)
                 .map_err(|e| anyhow::anyhow!("lobby {lobby}: {e}"))?;
             let nonce = std::time::SystemTime::now()

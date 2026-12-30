@@ -289,8 +289,9 @@ fn the_loop_on_spacetimedb() {
         .iter()
         .enumerate()
         .map(|(i, name)| {
-            let lobby = SpacetimeLobby::connect(&url, &db, None, &format!("{name} {nonce}"))
-                .expect("connects");
+            let lobby =
+                SpacetimeLobby::connect(&url, &db, None, &format!("{name} {nonce}"), |_| {})
+                    .expect("connects");
             Player::queue(name, Box::new(lobby), u128::from(nonce) * 4 + i as u128)
         })
         .collect();

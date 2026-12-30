@@ -19,6 +19,7 @@ perf = ["bevy_ecs/trace", "bevy_ecs/debug", "fate-core/perf"]
 [dependencies]
 fate-meta.workspace = true
 fate-meta-memory.workspace = true
+fate-meta-spacetime.workspace = true
 xxhash-rust.workspace = true
 ron.workspace = true
 serde.workspace = true

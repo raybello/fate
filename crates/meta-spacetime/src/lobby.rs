@@ -74,6 +74,7 @@ impl SpacetimeLobby {
         db: &str,
         token: Option<String>,
         inbox: &Arc<Mutex<Inbox>>,
+        mut on_token: impl FnMut(&str) + Send + 'static,
     ) -> spacetimedb_sdk::DbConnectionBuilder<crate::module_bindings::RemoteModule> {
         let (on_ok, on_err, on_lost) = (inbox.clone(), inbox.clone(), inbox.clone());
         DbConnection::builder()
@@ -81,6 +82,7 @@ impl SpacetimeLobby {
             .with_database_name(db)
             .with_token(token)
             .on_connect(move |_, _identity, token| {
+                on_token(token);
                 on_ok.lock().expect("lock").token = Some(token.to_string());
             })
             .on_connect_error(move |_, err, _| {
@@ -94,17 +96,19 @@ impl SpacetimeLobby {
 
     /// Connects to `db` on `uri` as the identity of `token` (a new
     /// anonymous one without), and signs in as `name` (the display name a
-    /// new account gets). Returns at once; the sign-in and the views arrive
-    /// through [`LobbyBackend::update`].
+    /// new account gets). `on_token` gets the token to keep for next time
+    /// (FATE-99) once the server gives it. Returns at once; the sign-in and
+    /// the views arrive through [`LobbyBackend::update`].
     #[cfg(not(feature = "browser"))]
     pub fn connect(
         uri: &str,
         db: &str,
         token: Option<String>,
         name: &str,
+        on_token: impl FnMut(&str) + Send + 'static,
     ) -> Result<Self, MetaError> {
         let inbox = Arc::new(Mutex::new(Inbox::default()));
-        let conn = Self::builder(uri, db, token, &inbox)
+        let conn = Self::builder(uri, db, token, &inbox, on_token)
             .build()
             .map_err(backend)?;
         // The SDK's own thread handles the messages; the callbacks only
@@ -121,9 +125,10 @@ impl SpacetimeLobby {
         db: &str,
         token: Option<String>,
         name: &str,
+        on_token: impl FnMut(&str) + Send + 'static,
     ) -> Result<Self, MetaError> {
         let inbox = Arc::new(Mutex::new(Inbox::default()));
-        let conn = Self::builder(uri, db, token, &inbox)
+        let conn = Self::builder(uri, db, token, &inbox, on_token)
             .build()
             .await
             .map_err(backend)?;

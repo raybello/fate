@@ -13,9 +13,9 @@
 //! answered with the encoded `Result<Reply, MetaError>`. Native only.
 
 use fate_game::activity::ActivityDef;
-use fate_meta::{ActivityId, ItemView, VehicleId, VehicleView};
+use fate_meta::{ActivityId, Inventory, ItemView, VehicleId, VehicleView};
 #[cfg(not(target_arch = "wasm32"))]
-use fate_meta::{Inventory, MatchResultRow, MetaError, RequestId, TicketStatus};
+use fate_meta::{MatchResultRow, MetaError, RequestId, TicketStatus};
 use fate_net::lobby::{Action, LobbyBackend, MatchFlow, Results, Stage};
 use fate_ui::menu::{ActivityRow, DropRow, OnlineData, QueueView, ResultsView, clock};
 use fate_ui::roster::{CardId, CardState, RosterMode, RosterView, VehicleCard};
@@ -175,6 +175,8 @@ pub struct Online {
     pub activities: Vec<ActivityDef>,
     /// The store's garage, read when the picker opens.
     pub garage: Vec<VehicleView>,
+    /// The store's items then, for the vehicles' fitted parts.
+    pub inventory: Option<Inventory>,
     /// The activity being queued for, by row.
     pub chosen: Option<usize>,
     /// The vehicle brought.
@@ -199,6 +201,7 @@ impl Online {
                 .cloned()
                 .collect(),
             garage: Vec::new(),
+            inventory: None,
             chosen: None,
             vehicle: None,
             message: None,
@@ -218,33 +221,64 @@ impl Online {
                 return None;
             }
         }
+        // The items, for each vehicle's fitted parts.
+        self.inventory = self.lobby.inventory().ok();
         self.chosen = Some(i);
         Some(self.roster_view(&def.name.clone()))
     }
 
-    /// The vehicle picker's view: one card per store vehicle that can go.
+    /// The vehicle picker's view: one card per store vehicle that can go,
+    /// with its loadout's stats, mounts and condition (the loaner's are the
+    /// garage rules' loaner loadout).
     pub fn roster_view(&self, activity: &str) -> RosterView {
-        let cards = self
+        let keys = fate_game::garage::store::Keys::solo();
+        let empty = Inventory {
+            items: Vec::new(),
+            materials: Vec::new(),
+            patterns: Vec::new(),
+        };
+        let inv = self.inventory.as_ref().unwrap_or(&empty);
+        let by_id: std::collections::BTreeMap<u64, &ItemView> =
+            inv.items.iter().map(|i| (i.id, i)).collect();
+        let rules = fate_game::garage::GarageRules::builtin();
+        let mut cards: Vec<VehicleCard> = self
             .garage
             .iter()
             .filter(|v| v.state != fate_meta::VehicleState::BrokenDown)
-            .map(|v| VehicleCard {
-                id: CardId::Owned(v.id),
-                name: v.name.clone(),
-                class: class_name(v.class),
-                state: match (v.state, v.loaner) {
+            .map(|v| {
+                let state = match (v.state, v.loaner) {
                     (_, true) => CardState::Loaner,
                     (fate_meta::VehicleState::Ok, _) => CardState::Ready,
                     (fate_meta::VehicleState::Wrecked, _) => CardState::Wrecked,
                     (fate_meta::VehicleState::BrokenDown, _) => CardState::BrokenDown,
-                },
-                condition: 1.0,
-                stats: Vec::new(),
-                mounts: Vec::new(),
-                breakdown: None,
-                repair: None,
+                };
+                let loadout = if v.loaner {
+                    rules.loaner.loadout(fate_game::garage::library()).ok()
+                } else {
+                    fate_game::garage::store::vehicle_loadout(keys, &by_id, v).ok()
+                };
+                match loadout {
+                    Some(l) => super::garage_roster::card(CardId::Owned(v.id), &v.name, state, &l),
+                    None => VehicleCard {
+                        id: CardId::Owned(v.id),
+                        name: v.name.clone(),
+                        class: class_name(v.class),
+                        state,
+                        condition: 1.0,
+                        stats: Vec::new(),
+                        mounts: Vec::new(),
+                        breakdown: None,
+                        repair: None,
+                    },
+                }
             })
             .collect();
+        // Vehicles that can go first, the loaner last.
+        cards.sort_by_key(|c| match c.state {
+            CardState::Ready | CardState::Locked => 0,
+            CardState::Loaner => 1,
+            _ => 2,
+        });
         RosterView {
             mode: RosterMode::Pick {
                 activity: activity.into(),
@@ -501,5 +535,49 @@ mod tests {
             .expect("the duel");
         assert_eq!(duel.detail, "2 to 2 players · 0:45");
         assert!(m.queue.is_none() && m.results.is_none());
+    }
+
+    /// The picker's cards come from the store's vehicles with their
+    /// loadouts: the starter vehicle shows its class, stats and mounts.
+    #[test]
+    fn the_picker_shows_each_vehicles_loadout_and_stats() {
+        use fate_meta::MetaStore as _;
+        let (rules, catalog, roller) = fate_game::meta_bridge::solo_parts();
+        let store = std::sync::Arc::new(fate_meta_memory::MemoryStore::new(
+            fate_meta_memory::MemoryConfig {
+                rules,
+                catalog,
+                roller,
+                verifier: std::sync::Arc::new(fate_meta_memory::TestVerifier::default()),
+                clock: std::sync::Arc::new(fate_meta_memory::SystemClock),
+                seed: 1,
+                allow_sandbox: false,
+            },
+        ));
+        let session = pollster::block_on(store.sign_in(fate_meta::Credential::Dev {
+            subject: "ada".into(),
+            display_name: "Ada".into(),
+        }))
+        .expect("signs in");
+        let mut o = Online::new(
+            Box::new(fate_net::lobby::StoreBackend { store, session }),
+            1,
+        );
+        let duel = o
+            .activities
+            .iter()
+            .position(|d| d.id == "activity.net_duel")
+            .expect("the duel");
+        let view = o.pick_activity(duel).expect("the picker");
+        let first = &view.cards[0];
+        eprintln!("{first:?}");
+        assert_eq!(first.state, CardState::Ready);
+        assert!(!first.stats.is_empty(), "stats from the loadout");
+        assert!(
+            first.stats.iter().any(|(n, _)| n == "Top speed"),
+            "{:?}",
+            first.stats
+        );
+        assert!(first.condition > 0.0);
     }
 }
