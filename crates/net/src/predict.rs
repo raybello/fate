@@ -42,6 +42,10 @@ pub struct PredictionConfig {
     /// stand-in within `contact_radius_m`: the stand-in has no part poses,
     /// so a pushing vehicle rests about 2 cm off the server's (FATE-57).
     pub position_touching_m: f32,
+    /// Chassis velocity error that triggers a correction, m/s: a hit from
+    /// outside shows in the velocity a tick or two before the position
+    /// error reaches `position_m` (FATE-57). Not compared while touching.
+    pub velocity_mps: f32,
     /// Chassis rotation error that triggers a correction, degrees.
     pub rotation_deg: f32,
     /// Wheel spin error, rad.
@@ -73,6 +77,7 @@ impl PredictionConfig {
     pub fn touching(&self) -> Self {
         Self {
             position_m: self.position_touching_m,
+            velocity_mps: f32::INFINITY,
             ..self.clone()
         }
     }
@@ -99,6 +104,9 @@ pub struct Chassis {
     pub pos: [f64; 3],
     /// Orientation.
     pub rot: Quat,
+    /// Linear velocity, m/s, when known (an own state carries it; a
+    /// snapshot's is not compared).
+    pub vel: Option<Vec3>,
     /// Wheels in use.
     pub wheel_count: u8,
     /// Wheels.
@@ -110,6 +118,7 @@ impl Default for Chassis {
         Self {
             pos: [0.0; 3],
             rot: Quat::IDENTITY,
+            vel: None,
             wheel_count: 0,
             wheels: [WheelState::default(); MAX_WHEELS],
         }
@@ -135,6 +144,7 @@ impl Chassis {
         Self {
             pos: [p(0), p(1), p(2)],
             rot: s.rot,
+            vel: None,
             wheel_count: s.wheel_count,
             wheels: s.wheels,
         }
@@ -151,6 +161,7 @@ impl Chassis {
     pub fn needs_correction(&self, server: &Chassis, cfg: &PredictionConfig) -> bool {
         if self.distance(server) > cfg.position_m
             || angle_deg(self.rot, server.rot) > cfg.rotation_deg
+            || matches!((self.vel, server.vel), (Some(a), Some(b)) if (a - b).length() > cfg.velocity_mps)
         {
             return true;
         }

@@ -592,6 +592,7 @@ impl NetPlay {
         Some(Chassis {
             pos: [a(0), a(1), a(2)],
             rot: s.rot,
+            vel: Some(s.lin_vel),
             ..Default::default()
         })
     }
@@ -872,6 +873,7 @@ impl NetPlay {
             Chassis {
                 pos: [a(0), a(1), a(2)],
                 rot: Quat::from_array(b.rot),
+                vel: Some(Vec3::from_array(b.lin_vel)),
                 ..Default::default()
             }
         };

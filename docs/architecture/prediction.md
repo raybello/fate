@@ -256,7 +256,7 @@ side meets the other's unknown input (the client steps the other vehicle on the 
 #### The stand-in at a 2 cm threshold
 
 A frozen remote vehicle is one chassis body carrying its parts' colliders, with no tyres. At
-`position_m: 0.02` (the threshold the server-knock case wants) that one-body stand-in was not
+`position_m: 0.02` (the threshold the server-knock case below wants) that one-body stand-in was not
 close enough, so the stand-in now does two things in `NetPlay::pose_near`:
 
 - **Kinematic while it closes on the own vehicle** (faster than 0.05 m/s towards it): the step
@@ -288,6 +288,37 @@ snapshots carry no part poses. So the own state is compared at `position_touchin
 while any stand-in is posed (within `contact_radius_m`, released at 1.5 radii), and at
 `position_m` (2 cm) otherwise. The later fix is to replicate the part poses of a vehicle in
 contact, so the stand-in gives as the real one does and one threshold serves both.
+
+#### A knock the client cannot predict
+
+`server_only_knocks_are_reconciled_within_the_budget` knocks the server's pickup sideways at
+1.5 m/s three times, at 100 ms RTT and 2 % loss. The gate (07b, row 5) allows 10 cm of drawn
+error. The largest drawn error is the same before and after smoothing: it is prediction error
+from before the correction arrives, so blending a correction over more frames cannot lower it.
+What sets it is how soon the client learns of the knock: the wait for an own state, the 50 ms
+one way, and the client's lead.
+
+Two changes bring that in, both numbers in `data/`:
+
+- **An own state early after a hit** (`own_state_jolt_mps: 0.3`, `data/net.ron`): when the own
+  chassis's velocity changes by more than 0.3 m/s between two snapshots, its player gets an
+  OwnVehicleState with that snapshot instead of at the next 4-tick slot. The slalom changes it
+  by at most 0.198 m/s per snapshot; the knocks show as 0.38 to 0.56 m/s (the chassis shares
+  the impulse with its parts). It costs one extra own state per hit.
+- **Velocity in the comparison** (`velocity_mps: 0.3`, `data/prediction.ron`): one tick after
+  the knock the position is still under 2 cm off, so the early own state alone corrected
+  nothing; its velocity is off by about 0.4 m/s. Not compared while touching.
+
+| | Knock 0 | Knock 1 | Knock 2 | Max | Margin to 10 cm | Corrections |
+| --- | --- | --- | --- | --- | --- | --- |
+| `position_m` 0.05 (#255) | | | | 14.4 cm | −4.4 cm | 4 |
+| `position_m` 0.02 | 8.46 cm | 10.15 cm | 7.86 cm | 10.15 cm | −0.15 cm | 3 |
+| own state every 2 ticks (tried, not shipped) | 7.94 cm | 9.40 cm | 7.86 cm | 9.40 cm | 0.60 cm | 3 |
+| early own state alone | 7.94 cm | 10.15 cm | 7.86 cm | 10.15 cm | −0.15 cm | 3 |
+| **early own state and velocity (shipped)** | **6.83 cm** | **7.87 cm** | **6.92 cm** | **7.87 cm** | **2.13 cm** | 3 |
+
+The peaks now come 133 to 150 ms after each knock instead of 183 ms. Mean drawn error over the
+600 ticks: 0.25 cm.
 
 Tried and dropped, in wall-time runs (none moved the numbers beyond run-to-run noise):
 - **Re-running when a snapshot shows a nearby vehicle off its pose** (1 cm, then 2 mm): 1 to 35

@@ -38,6 +38,9 @@ struct Conn {
     /// Accepted, waiting for a snapshot to name its vehicle.
     pending: Option<crate::session::Joined>,
     phase_sent: Option<(u32, Option<u32>)>,
+    /// The own chassis's velocity in the last snapshot, to spot a hit
+    /// from outside (`NetConfig::own_state_due`).
+    own_vel: Option<fate_core::Vec3>,
     /// Joined after the match started, and still waiting for the world.
     needs_world: bool,
 }
@@ -180,6 +183,7 @@ impl Link for NetLink {
                             slot: None,
                             pending: None,
                             phase_sent: None,
+                            own_vel: None,
                             needs_world: false,
                         },
                     );
@@ -422,8 +426,10 @@ impl Link for NetLink {
             for d in &self.out {
                 self.server.send_datagram(id, d);
             }
-            if let Some(i) = own
-                && snap.tick.is_multiple_of(self.cfg.own_state_every_ticks)
+            let vel = own.map(|i| snap.replicas[i].motion.lin_vel);
+            let before = std::mem::replace(&mut c.own_vel, vel);
+            if let (Some(i), Some(v)) = (own, vel)
+                && self.cfg.own_state_due(snap.tick, before, v)
             {
                 let r = &snap.replicas[i];
                 let m = &r.motion;
