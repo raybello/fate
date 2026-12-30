@@ -934,6 +934,44 @@ pub fn render_worldgen(p: &fate_world::worldgen::WorldgenParams) -> Vec<Generate
         "entrances: wavelength, threshold",
         format!("{} m, {}", cv.entrance_scale_m, cv.entrance_threshold),
     );
+    let ow = &p.open_world;
+    let (u, v, m) = (&ow.uplands, &ow.valleys, &ow.mesas);
+    row(
+        "8 Open world (FATE-128)",
+        "uplands: eroded fBm wavelength, octaves, erosion",
+        format!("{} m, {}, {}", u.scale_m, u.octaves, u.erosion),
+    );
+    row(
+        "8 Open world (FATE-128)",
+        "uplands: height in hills; share on plains",
+        format!("{} m; {}", u.amplitude_m, u.plains_share),
+    );
+    row(
+        "8 Open world (FATE-128)",
+        "valleys: half-width (river-field units), depth, share of relief",
+        format!("{}, {} m, {}", v.width, v.depth_m, v.relief_share),
+    );
+    row(
+        "8 Open world (FATE-128)",
+        "mesa regions: wavelength, from, full",
+        format!(
+            "{} m, {} to {}",
+            m.region_scale_m, m.region_from, m.region_full
+        ),
+    );
+    row(
+        "8 Open world (FATE-128)",
+        "plateaus: outline wavelength, threshold, cliff, height",
+        format!(
+            "{} m, {}, {}, {} m",
+            m.shape_scale_m, m.shape_threshold, m.cliff, m.height_m
+        ),
+    );
+    row(
+        "8 Open world (FATE-128)",
+        "terraces: step, riser share",
+        format!("{} m, {}", m.terrace_m, m.riser),
+    );
 
     let mut pf = String::from(BANNER);
     pf.push_str("<!-- Source: data/prefabs/*.ron -->\n\n| Prefab | Pieces | Breakable | Mass (t) | Salvage | Art |\n| --- | --- | --- | --- | --- | --- |\n");

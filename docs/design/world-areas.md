@@ -106,7 +106,7 @@ and its 300 m safe ring; dashed grey: the tier boundaries at 800, 1,600 and
 
 | Seed 1 | Seed 2 | Seed 3 |
 | --- | --- | --- |
-| ![Areas, seed 1](../assets/img/fate-128/areas-seed-1.png) | ![Areas, seed 2](../assets/img/fate-128/areas-seed-2.png) | ![Areas, seed 3](../assets/img/fate-128/areas-seed-3.png) |
+| ![Areas, seed 1](../assets/img/fate-128/areas-seed-1.jpg) | ![Areas, seed 2](../assets/img/fate-128/areas-seed-2.jpg) | ![Areas, seed 3](../assets/img/fate-128/areas-seed-3.jpg) |
 
 Make them again with:
 
