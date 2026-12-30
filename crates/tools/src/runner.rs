@@ -225,6 +225,9 @@ pub fn run_with(
         if let Some(r) = &opts.replay {
             fate_game::terrain::feed_replay(&mut host.app, &swaps, &r.events_at(t));
         }
+        if let Some(r) = &opts.replay {
+            r.apply_clock(&mut host.app.world, t);
+        }
         // A match replay's lag-compensation rewinds (FATE-64 part 2), set
         // before the tick as the server set them, with the history the
         // server kept after each tick.

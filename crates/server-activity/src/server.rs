@@ -605,6 +605,7 @@ impl ActivityServer {
                     Phase::Ended { .. } | Phase::Closed { .. } => clock.over = true,
                     _ => {}
                 }
+                self.recorder.record_clock(t, *clock);
             }
             if matches!(p, Phase::Running { .. }) {
                 self.started = Some(t);

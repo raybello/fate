@@ -674,7 +674,7 @@ impl NativeClient {
     /// Closes the connection.
     pub fn close(self) {
         let _ = self.tx.send(Out::Close("bye".into()));
-        self.rt.shutdown_timeout(Duration::from_millis(200));
+        self.rt.shutdown_timeout(CLOSE_WAIT + Duration::from_millis(200));
     }
 }
 

@@ -96,6 +96,7 @@ fn before_tick(world: &mut World) {
     world.resource_scope(|world, p: Mut<Playback>| {
         world.insert_resource(CurrentInputs(p.replay.inputs_at(t)));
         feed_replay_world(world, &p.swaps, &p.replay.events_at(t));
+        p.replay.apply_clock(world, t);
         apply_rewinds(world, &p.replay.rewinds_at(t));
     });
 }

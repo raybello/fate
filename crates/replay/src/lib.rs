@@ -76,10 +76,12 @@ pub const INTERNAL_DEPS: &[&str] = &[
 
 /// File magic.
 pub const MAGIC: &[u8; 8] = b"FATEREPL";
-/// Newest format version: 5 adds the lag-compensation rewinds (FATE-64
+/// Newest format version: 6 adds the match clock; 5 adds the lag-compensation rewinds (FATE-64
 /// part 2); 4 adds the match log (FATE-64); 3 adds `InputFrame::aim_range`
 /// (FATE-143); 2 adds terrain events (FATE-29).
-pub const VERSION: u16 = 5;
+pub const VERSION: u16 = 6;
+/// Version with rewinds and no match clock.
+pub const VERSION_REWINDS: u16 = 5;
 /// Version with the match log and no rewinds.
 pub const VERSION_MATCH_LOG: u16 = 4;
 /// Version with `aim_range` and no match log.
@@ -245,6 +247,20 @@ pub struct Replay {
     /// Lag-compensation rewinds (version 5): per tick, each shooting slot
     /// and the view tick its new rounds are judged at, in tick order.
     pub rewinds: Vec<(u32, Vec<(u8, u32)>)>,
+    /// The server's match clock (version 6): each change and the tick it was
+    /// made before.
+    pub clock: Vec<(u32, ClockChange)>,
+}
+
+/// The match clock's fields as the server set them (`MatchClock`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClockChange {
+    /// The first tick of play.
+    pub running_from: Option<u32>,
+    /// Players when it started.
+    pub players: u32,
+    /// The match is over.
+    pub over: bool,
 }
 
 impl Replay {
@@ -278,8 +294,10 @@ impl Replay {
             .frames
             .iter()
             .any(|f| f.inputs.iter().any(|i| i.aim_range != 0));
-        let version = if !self.rewinds.is_empty() {
+        let version = if !self.clock.is_empty() {
             VERSION
+        } else if !self.rewinds.is_empty() {
+            VERSION_REWINDS
         } else if self.match_log.is_some() {
             VERSION_MATCH_LOG
         } else if has_aim_range {
@@ -352,6 +370,9 @@ impl Replay {
                 raw.extend(bincode::serde::encode_to_vec(r, cfg()).map_err(enc)?);
                 prev = *tick;
             }
+        }
+        if version >= 6 {
+            raw.extend(bincode::serde::encode_to_vec(&self.clock, cfg()).map_err(enc)?);
         }
         Ok(zstd::encode_all(raw.as_slice(), ZSTD_LEVEL)?)
     }
@@ -468,6 +489,14 @@ impl Replay {
                 rewinds.push((tick, r));
             }
         }
+        let mut clock = Vec::new();
+        if version >= 6 {
+            let (c, k): (Vec<(u32, ClockChange)>, usize) =
+                bincode::serde::decode_from_slice(raw.get(pos..).ok_or_else(short)?, cfg())
+                    .map_err(dec)?;
+            pos += k;
+            clock = c;
+        }
         if pos != raw.len() {
             return Err(ReplayError::Corrupt(format!(
                 "{} trailing bytes",
@@ -480,7 +509,24 @@ impl Replay {
             events,
             match_log,
             rewinds,
+            clock,
         })
+    }
+
+    /// Sets `world`'s match clock as the server had it for tick `tick`. Call
+    /// it before the tick; it does nothing in a replay with no clock.
+    pub fn apply_clock(&self, world: &mut bevy_ecs::world::World, tick: u32) {
+        if self.clock.is_empty() {
+            return;
+        }
+        if let Some(mut clock) = world.get_resource_mut::<fate_game::activity::MatchClock>() {
+            clock.server = true;
+            for (_, c) in self.clock.iter().filter(|(t, _)| *t == tick) {
+                clock.running_from = c.running_from;
+                clock.players = c.players as usize;
+                clock.over = c.over;
+            }
+        }
     }
 
     /// Tick `tick`'s lag-compensation rewinds as (slot, view tick).
@@ -532,6 +578,7 @@ impl Recorder {
                 events: Vec::new(),
                 match_log: None,
                 rewinds: Vec::new(),
+                clock: Vec::new(),
             },
             last: None,
             last_tick: None,
@@ -580,6 +627,19 @@ impl Recorder {
     pub fn record_rewinds(&mut self, tick: u32, rewinds: Vec<(u8, u32)>) {
         if self.replay.match_log.is_some() && !rewinds.is_empty() {
             self.replay.rewinds.push((tick, rewinds));
+        }
+    }
+
+    /// Logs the match clock as set before tick `tick`, if this is a match
+    /// replay.
+    pub fn record_clock(&mut self, tick: u32, c: fate_game::activity::MatchClock) {
+        if self.replay.match_log.is_some() {
+            let c = ClockChange {
+                running_from: c.running_from,
+                players: c.players as u32,
+                over: c.over,
+            };
+            self.replay.clock.push((tick, c));
         }
     }
 
@@ -732,6 +792,7 @@ mod tests {
             events: vec![],
             match_log: None,
             rewinds: Vec::new(),
+            clock: Vec::new(),
         };
         let mut raw = Vec::new();
         zstd::Decoder::new(replay.to_bytes().unwrap().as_slice())
@@ -902,6 +963,7 @@ mod tests {
             events: Vec::new(),
             match_log: None,
             rewinds: Vec::new(),
+            clock: Vec::new(),
         };
         let b_v1 = r_v1.to_bytes().unwrap();
         assert_eq!(Replay::from_bytes(&b_v1).unwrap(), r_v1);
@@ -922,6 +984,7 @@ mod tests {
             events: Vec::new(),
             match_log: None,
             rewinds: Vec::new(),
+            clock: Vec::new(),
         };
         let b_v3 = r_v3.to_bytes().unwrap();
         assert_eq!(Replay::from_bytes(&b_v3).unwrap(), r_v3);

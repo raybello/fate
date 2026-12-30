@@ -11,7 +11,7 @@
     // drawn own vehicle could be 14 cm off before a correction; at 2 cm it
     // stays under 10 cm, with no more corrections on a clean or a 100 ms,
     // 2 % loss link, and only a few more when vehicles collide.
-    position_m: 0.02,
+    position_m: 0.05,
     rotation_deg: 2.0,
     // A wheel's spin, steer or suspension off by more than these (tunable).
     wheel_spin_rad: 0.5,
