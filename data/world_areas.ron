@@ -23,12 +23,14 @@
     slope_step_m: 4.0,
     // Difficulty by distance from the settlement: the first tier whose `to_m`
     // is beyond the area. `count` is drones per fill before the kind's scale,
-    // `wasp_share` the chance each is a Wasp, `hp_mult` scales hit points.
+    // `wasp_share` the chance each is a Wasp, `hp_mult` scales hit points. A
+    // kill claims its kind's loot source plus `loot_suffix`
+    // (enemy.hollow_drone.t1 is data/loot/hollow_drone_t1.ron).
     tiers: [
-        (name: "T1", to_m: 800.0, count: (3, 5), wasp_share: 0.1, hp_mult: 1.0),
-        (name: "T2", to_m: 1600.0, count: (4, 7), wasp_share: 0.2, hp_mult: 1.15),
-        (name: "T3", to_m: 2400.0, count: (6, 9), wasp_share: 0.3, hp_mult: 1.3),
-        (name: "T4", to_m: 100000.0, count: (8, 12), wasp_share: 0.4, hp_mult: 1.5),
+        (name: "T1", to_m: 800.0, count: (3, 5), wasp_share: 0.1, hp_mult: 1.0, loot_suffix: ".t1"),
+        (name: "T2", to_m: 1600.0, count: (4, 7), wasp_share: 0.2, hp_mult: 1.15, loot_suffix: ".t2"),
+        (name: "T3", to_m: 2400.0, count: (6, 9), wasp_share: 0.3, hp_mult: 1.3, loot_suffix: ".t3"),
+        (name: "T4", to_m: 100000.0, count: (8, 12), wasp_share: 0.4, hp_mult: 1.5, loot_suffix: ".t4"),
     ],
     // The kinds placed on the grid, tried in this order on each site: a site
     // takes the first kind whose chance roll, ground and spacing pass.
