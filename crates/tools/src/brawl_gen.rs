@@ -94,10 +94,11 @@ fn render(a: &ActivityDef, b: &BrawlDef) -> GeneratedFile {
     }
     t.push_str("\n**Footprints of the yard's pieces**\n\n| Piece | Length, m | Depth, m | Height, m | In the yard |\n| --- | --- | --- | --- | --- |\n");
     let placed = m.placed();
-    for s in &m.sizes {
-        let (l, h, d) = s.size_m;
-        let n = placed.iter().filter(|p| p.kind == s.kind).count();
-        let _ = writeln!(t, "| {} | {l} | {d} | {h} | {n} |", s.kind.name());
+    for (id, (l, d, h)) in fate_game::yard_props::FOOTPRINTS {
+        let n = placed.iter().filter(|p| p.prop == *id).count();
+        if n > 0 {
+            let _ = writeln!(t, "| `{id}` | {l} | {d} | {h} | {n} |");
+        }
     }
     t.push_str("\n**Contribution examples**\n\n| Kills | Assists | Damage | Holds | Contribution |\n| --- | --- | --- | --- | --- |\n");
     for (k, a, d, h) in [(0, 0, 25_000.0, 0), (10, 0, 57_000.0, 0), (7, 0, 46_000.0, 2), (6, 0, 42_000.0, 2), (3, 2, 12_000.0, 1)] {

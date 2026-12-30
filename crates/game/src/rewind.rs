@@ -12,9 +12,11 @@ use bevy_ecs::prelude::*;
 use fate_core::{Tick, Vec3};
 use fate_sim::PhysicsWorld;
 use fate_sim::drivetrain::{Drivetrain, DrivetrainTelemetry};
+use fate_world::colliders::SavedColliders;
 
 use crate::physics::Physics;
 use crate::sim_host::SimHost;
+use crate::terrain::Terrain;
 use crate::vehicle::{ControlState, SuspensionTelemetry, Vehicles, WheelTire};
 
 /// One vehicle's state outside physics that changes from tick to tick.
@@ -42,6 +44,8 @@ pub struct RewindState {
     /// Completed ticks.
     pub tick: Tick,
     physics: Option<fate_sim::RapierRewind>,
+    /// Which of its bodies are the terrain's colliders.
+    terrain: Option<SavedColliders>,
     vehicles: Vec<VehicleDyn>,
 }
 
@@ -238,6 +242,7 @@ pub fn save(world: &World) -> RewindState {
     RewindState {
         tick: world.get_resource::<Tick>().copied().unwrap_or_default(),
         physics,
+        terrain: world.get_resource::<Terrain>().map(|t| t.colliders.save()),
         vehicles,
     }
 }
@@ -281,7 +286,16 @@ fn load_physics(world: &mut World, s: &RewindState) {
     if let (Some(mut p), Some(phys)) = (world.get_resource_mut::<Physics>(), s.physics.as_ref()) {
         p.world.rewind_restore(phys);
     }
+    restore_colliders(world, s.terrain.as_ref());
     world.insert_resource(s.tick);
+}
+
+/// The terrain's colliders, after the physics world they are in.
+fn restore_colliders(world: &mut World, saved: Option<&SavedColliders>) {
+    if let (Some(mut t), Some(saved)) = (world.get_resource_mut::<Terrain>(), saved) {
+        let t = &mut *t;
+        t.colliders.restore(saved, &t.world);
+    }
 }
 
 impl SimHost {
@@ -305,6 +319,8 @@ struct WorldCapture {
     physics: Vec<u8>,
     parts: Vec<Vec<(bool, f32)>>,
     terrain_edits: Vec<(u32, fate_world::edit::Edit)>,
+    /// Which of `physics`'s bodies are the terrain's colliders.
+    terrain_colliders: Option<SavedColliders>,
 }
 
 fn bincode_cfg() -> impl bincode::config::Config {
@@ -343,9 +359,10 @@ pub fn capture_world(world: &World) -> Vec<u8> {
             })
             .unwrap_or_default(),
         terrain_edits: world
-            .get_resource::<crate::terrain::Terrain>()
+            .get_resource::<Terrain>()
             .map(|t| t.log.clone())
             .unwrap_or_default(),
+        terrain_colliders: world.get_resource::<Terrain>().map(|t| t.colliders.save()),
     };
     bincode::serde::encode_to_vec(&c, bincode_cfg()).expect("a world capture serialises")
 }
@@ -366,7 +383,7 @@ pub fn load_world(world: &mut World, bytes: &[u8]) -> Result<u32, String> {
             crate::damage::set_part_state(world, *e, i, health, attached);
         }
     }
-    if let Some(mut t) = world.get_resource_mut::<crate::terrain::Terrain>() {
+    if let Some(mut t) = world.get_resource_mut::<Terrain>() {
         for (_, e) in &c.terrain_edits {
             t.pending.push(*e);
         }
@@ -374,6 +391,7 @@ pub fn load_world(world: &mut World, bytes: &[u8]) -> Result<u32, String> {
     if let Some(mut p) = world.get_resource_mut::<Physics>() {
         p.world.restore(&c.physics);
     }
+    restore_colliders(world, c.terrain_colliders.as_ref());
     world.insert_resource(Tick(c.tick));
     Ok(c.tick)
 }

@@ -33,11 +33,11 @@ use crate::aim::AimConfig;
 use crate::brawl::{self, BrawlDef, BrawlRespawn, BrawlRole, BrawlRun};
 use crate::brawl_map::YardPlan;
 use crate::damage::Wrecked;
-use crate::physics::{self, Physics, Tint};
+use crate::physics::{self, Physics};
 use crate::terrain::{self, Terrain};
 use crate::vehicle::{self, DriverInput, Vehicles};
 use crate::weapons::{self, BUTTON_FIRE, Team, WeaponControl};
-use crate::{content, damage, garage, lod, structure};
+use crate::{content, damage, garage, lod, yard_props};
 
 /// The activity's id.
 pub const SCRAPYARD_BRAWL: &str = "activity.scrapyard_brawl";
@@ -432,13 +432,8 @@ impl YardBuild {
     fn pieces(&mut self, app: &mut App) {
         let map = &self.def.map;
         for p in map.placed() {
-            let (mut shapes, mut tint) = (Vec::new(), Vec::new());
-            for (shape, iso, colour) in map.shapes(p.kind) {
-                shapes.push((shape, iso));
-                tint.push(colour);
-            }
-            let e = structure::spawn_shapes(&mut app.world, p.at, shapes);
-            app.world.entity_mut(e).insert(Tint(tint));
+            yard_props::spawn(&mut app.world, &p.prop, p.at.pos, p.yaw_deg.to_radians())
+                .expect("a prop the map was checked for");
         }
         // An unseen wall inside the bounds, higher than a truck jumps, so
         // nothing catches between two panels.

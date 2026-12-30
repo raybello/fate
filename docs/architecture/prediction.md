@@ -94,6 +94,7 @@ client cannot know about shows for one round trip plus up to 67 ms (the
 - the physics world's snapshot (`PhysicsWorld::snapshot`), which holds the
   bodies, the joints with their multibody coordinates, the contacts, and the
   solver caches;
+- which of those bodies are the terrain's colliders, chunk by chunk;
 - each vehicle's state outside physics: tyres, drivetrain, suspension
   telemetry, wheel torque, the impact-boost count, and the steering
   controller's rate-limited command and accumulated hub error;
@@ -107,6 +108,7 @@ rewinding that world rewinds only what the client predicts.
 | Check | Result |
 | --- | --- |
 | Save at tick 60, 240 or 500 of `test.longdrive`, run 20 ticks, load, re-run them (`crates/game/tests/rewind.rs`) | the same state hash on every tick, bit for bit |
+| Go back 20 ticks 30 times while 12 bots drive over voxel ground (`test.brawl.bots12`) | the terrain has the same colliders on every tick; the same state hash until the first damage, which is the server's and is not rewound |
 | Re-run 20 ticks from the same checkpoints in `smoke.pickup_art`, `test.pickup.slalom`, and `test.wreck.wall` | the same state hash on every tick, including steering driven by the saved integral |
 | Client and server on the same inputs for 600 ticks, the server's taken from fate-net `Input` packets over `sim_link` at 100 ms ± 20 ms with 2 % loss (`crates/server-activity/tests/prediction_determinism.rs`) | the same state hash after 600 ticks; no input arrived late |
 
@@ -132,7 +134,7 @@ sequenceDiagram
   participant C as Client (NetPlay + its own scene)
   participant L as NetLink
   participant S as ActivityServer
-  C->>L: Join {protocol 4, build hash, token}
+  C->>L: Join {protocol 5, build hash, token}
   L->>S: LinkEvent::Join
   S-->>L: Reply::Accepted {slot}
   L-->>C: JoinAccepted {slot, own vehicle id, activity, seed}
@@ -215,7 +217,8 @@ rewind states do not have, so the prediction ring starts again from that tick.
 An activity with `late_join: true` (`net_duel`, `net_open`, `net_trio`) takes new players while it
 runs; without it only reconnects come in (FATE-56's grace window). When a player joins or comes
 back during play, the server captures its world at the next snapshot
-(`rewind::capture_world`: the physics bodies, every vehicle's parts, and the terrain edit log)
+(`rewind::capture_world`: the physics bodies, which of them are terrain colliders, every
+vehicle's parts, and the terrain edit log)
 and `NetLink` sends it as `WorldState` pieces of 48 KiB. The client sees from `MatchPhase` that
 play started before its join tick and does not predict until every piece is in. Then
 `rewind::load_world` sets the bodies, parts, edits and tick, and the client fast-forwards from

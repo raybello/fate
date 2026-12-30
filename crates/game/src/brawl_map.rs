@@ -8,18 +8,20 @@
 //! ditches, berms and mounds ([`Earthwork`]), roads, and a raised concrete
 //! pad in the middle whose slope is the way up from every side.
 //!
-//! The pieces ([`PieceKind`]) are plain shapes of the size the file gives
-//! until their models land.
+//! What stands in it are the Scrapyard props ([`crate::yard_props`]); their
+//! collision boxes are what the bots drive round and hold their fire behind.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use fate_core::{Quat, Vec3};
-use fate_sim::{Isometry, Shape};
+use fate_sim::Isometry;
 use fate_world::noise::{fbm2, smoothstep};
 use fate_world::voxel::{Chunk, ChunkCoord, Material, SAMPLES, index};
 use fate_world::world_data::{ChunkSource, sample_index};
 use serde::Deserialize;
+
+use crate::yard_props;
 
 /// The yard, as the file has it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -39,8 +41,8 @@ pub struct BrawlMap {
     pub earth: Vec<Earthwork>,
     /// Roads of one half.
     pub roads: Vec<Road>,
-    /// The size of each kind of piece.
-    pub sizes: Vec<PieceSize>,
+    /// What the bounds are made of.
+    pub bounds: Bounds,
     /// The pieces of one half.
     pub pieces: Vec<Piece>,
     /// Loose, breakable wrecks of one half: (x, z), m.
@@ -85,67 +87,22 @@ pub struct Road {
     pub half_width_m: f32,
 }
 
-/// What a piece is.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
-pub enum PieceKind {
-    /// A shipping container.
-    Container,
-    /// Crushed cars on top of each other.
-    CarStack,
-    /// A mound of scrap.
-    ScrapPile,
-    /// A yard crane.
-    Crane,
-    /// A panel of the fence round the yard.
-    Fence,
-    /// The weigh station's gantry over the hold zone.
-    Gantry,
-    /// A low concrete barrier.
-    Barrier,
-}
-
-impl PieceKind {
-    /// Every kind.
-    pub const ALL: [Self; 7] = [
-        Self::Container,
-        Self::CarStack,
-        Self::ScrapPile,
-        Self::Crane,
-        Self::Fence,
-        Self::Gantry,
-        Self::Barrier,
-    ];
-
-    /// Its name for people.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Container => "shipping container",
-            Self::CarStack => "car stack",
-            Self::ScrapPile => "scrap pile",
-            Self::Crane => "yard crane",
-            Self::Fence => "fence panel",
-            Self::Gantry => "weigh-station gantry",
-            Self::Barrier => "low barrier",
-        }
-    }
-}
-
-/// The room a kind of piece takes up.
-#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+/// The props round the yard.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PieceSize {
-    /// Which kind.
-    pub kind: PieceKind,
-    /// Its length, height and depth, m.
-    pub size_m: (f32, f32, f32),
+pub struct Bounds {
+    /// Along the flanks, one after the other.
+    pub flanks: Vec<String>,
+    /// Behind the spawns, one after the other.
+    pub ends: Vec<String>,
 }
 
 /// A piece in the yard.
-#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Piece {
-    /// What it is.
-    pub kind: PieceKind,
+    /// Which prop (`data/yard/`).
+    pub prop: String,
     /// The middle of its footprint, (x, z), m.
     pub at: (f32, f32),
     /// Turned this far about +Y, degrees. 0 is long along X.
@@ -160,9 +117,6 @@ fn one() -> u32 {
     1
 }
 
-/// Legs of the gantry and tower of the crane, m across.
-const LEG_M: f32 = 1.2;
-const TOWER_M: f32 = 2.0;
 /// The flat ground of a spawn area: half its size, and how far it blends into
 /// the rough, m.
 const SPAWN_FLAT: (f32, f32) = (42.0, 18.0);
@@ -208,14 +162,16 @@ impl BrawlMap {
         {
             return Err("brawl: earthworks and roads need a width".into());
         }
-        for k in PieceKind::ALL {
-            let mut of = self.sizes.iter().filter(|s| s.kind == k);
-            let (Some(s), None) = (of.next(), of.next()) else {
-                return Err(format!("brawl: {k:?} needs one size"));
-            };
-            if s.size_m.0 <= 0.0 || s.size_m.1 <= 0.0 || s.size_m.2 <= 0.0 {
-                return Err(format!("brawl: {k:?}'s size must be above 0"));
-            }
+        let props = self.pieces.iter().map(|p| &p.prop);
+        let bounds = self.bounds.flanks.iter().chain(&self.bounds.ends);
+        if let Some(id) = props
+            .chain(bounds)
+            .find(|id| yard_props::prefab(id).is_none())
+        {
+            return Err(format!("brawl: no prop {id:?} in data/yard"));
+        }
+        if self.bounds.flanks.is_empty() || self.bounds.ends.is_empty() {
+            return Err("brawl: the bounds need props".into());
         }
         let inside = |(x, z): (f32, f32)| x.abs() < half && z.abs() < half;
         if !self.pieces.iter().all(|p| inside(p.at) && p.high > 0)
@@ -224,14 +180,6 @@ impl BrawlMap {
             return Err("brawl: pieces and wrecks must stand inside the yard".into());
         }
         Ok(())
-    }
-
-    /// The length, height and depth of `kind`, m.
-    pub fn size(&self, kind: PieceKind) -> Vec3 {
-        self.sizes
-            .iter()
-            .find(|s| s.kind == kind)
-            .map_or(Vec3::ONE, |s| Vec3::new(s.size_m.0, s.size_m.1, s.size_m.2))
     }
 
     /// The ground's height at `(x, z)`, m.
@@ -323,8 +271,9 @@ impl BrawlMap {
     /// Everything that stands in the yard, both halves and the bounds.
     pub fn placed(&self) -> Vec<Placed> {
         let mut out = Vec::new();
-        let mut put = |kind, x: f32, z: f32, yaw: f32, high: u32| {
-            let half = self.size(kind) * 0.5;
+        let mut put = |prop: &str, x: f32, z: f32, yaw: f32, high: u32| {
+            let (l, d, h) = yard_props::footprint(prop).unwrap_or((1.0, 1.0, 1.0));
+            let half = Vec3::new(l, h, d) * 0.5;
             let rot = about_y(yaw);
             // On the lowest ground under it, so no corner floats.
             let ground = [
@@ -340,7 +289,8 @@ impl BrawlMap {
             .fold(f32::MAX, f32::min);
             for n in 0..high {
                 out.push(Placed {
-                    kind,
+                    prop: prop.to_string(),
+                    yaw_deg: yaw,
                     at: Isometry {
                         pos: Vec3::new(x, ground + n as f32 * half.y * 2.0, z),
                         rot,
@@ -349,106 +299,36 @@ impl BrawlMap {
             }
         };
         for p in &self.pieces {
-            put(p.kind, p.at.0, p.at.1, p.yaw_deg, p.high);
+            put(&p.prop, p.at.0, p.at.1, p.yaw_deg, p.high);
             // A piece in the very middle is its own other half.
             if p.at != (0.0, 0.0) {
-                put(p.kind, -p.at.0, -p.at.1, p.yaw_deg + 180.0, p.high);
+                put(&p.prop, -p.at.0, -p.at.1, p.yaw_deg + 180.0, p.high);
             }
         }
         // The bounds: fences along the flanks, containers behind the spawns.
         let half = self.size_m * 0.5;
-        for (kind, flank) in [(PieceKind::Fence, true), (PieceKind::Container, false)] {
-            let s = self.size(kind);
-            let n = libm::ceilf(self.size_m / s.x) as i32;
+        for (props, flank) in [(&self.bounds.flanks, true), (&self.bounds.ends, false)] {
+            let (l, d, _) = props
+                .first()
+                .and_then(|p| yard_props::footprint(p))
+                .unwrap_or((10.0, 1.0, 1.0));
+            let n = libm::ceilf(self.size_m / l) as i32;
             let step = self.size_m / n as f32;
-            for k in 0..n {
+            for (k, prop) in (0..n).zip(props.iter().cycle()) {
                 let along = (k as f32 + 0.5) * step - half;
-                let off = half + s.z * 0.5;
+                let off = half + d * 0.5;
                 for side in [1.0, -1.0] {
+                    // The other side is the same turned half a turn.
+                    let turn = if side > 0.0 { 0.0 } else { 180.0 };
                     if flank {
-                        put(kind, off * side, along * side, 90.0, 1);
+                        put(prop, off * side, along * side, 90.0 + turn, 1);
                     } else {
-                        put(kind, along * side, off * side, 0.0, 1);
+                        put(prop, along * side, off * side, turn, 1);
                     }
                 }
             }
         }
         out
-    }
-
-    /// The shapes of a piece of `kind`, from the middle of its footprint, and
-    /// their colours. All are boxes: the clients draw no other kind of solid.
-    pub fn shapes(&self, kind: PieceKind) -> Vec<(Shape, Isometry, [f32; 3])> {
-        let s = self.size(kind);
-        let cuboid = |x: f32, y: f32, z: f32, at: Vec3, c| {
-            (
-                Shape::Cuboid(Vec3::new(x, y, z) * 0.5),
-                Isometry::from_pos(at),
-                c,
-            )
-        };
-        let whole = |c| vec![cuboid(s.x, s.y, s.z, Vec3::Y * s.y * 0.5, c)];
-        match kind {
-            PieceKind::Container => whole([0.36, 0.10, 0.05]),
-            PieceKind::Fence => whole([0.22, 0.24, 0.25]),
-            PieceKind::Barrier => whole([0.60, 0.58, 0.52]),
-            // Three cars, the middle one a little narrower.
-            PieceKind::CarStack => [
-                ([0.10, 0.17, 0.30], 1.0),
-                ([0.42, 0.30, 0.08], 0.9),
-                ([0.34, 0.34, 0.33], 1.0),
-            ]
-            .into_iter()
-            .zip(0..)
-            .map(|((c, w), k)| {
-                let h = s.y / 3.0;
-                cuboid(s.x * w, h, s.z * w, Vec3::Y * h * (k as f32 + 0.5), c)
-            })
-            .collect(),
-            // A heap: slabs that get smaller and higher toward the middle.
-            PieceKind::ScrapPile => [
-                ((1.0, 0.3, 0.62), 0.0, [0.26, 0.15, 0.08]),
-                ((0.62, 0.36, 1.0), 0.0, [0.30, 0.17, 0.09]),
-                ((0.62, 0.62, 0.62), 45.0, [0.22, 0.20, 0.19]),
-                ((0.4, 1.0, 0.36), 15.0, [0.36, 0.17, 0.07]),
-            ]
-            .into_iter()
-            .map(|((x, y, z), yaw, c)| {
-                let (shape, mut at, c) =
-                    cuboid(s.x * x, s.y * y, s.z * z, Vec3::Y * s.y * y * 0.5, c);
-                at.rot = about_y(yaw);
-                (shape, at, c)
-            })
-            .collect(),
-            PieceKind::Crane => {
-                let (yellow, jib) = ([0.70, 0.42, 0.04], s.y - 1.0);
-                vec![
-                    cuboid(s.x, 1.0, s.z, Vec3::Y * 0.5, [0.45, 0.44, 0.42]),
-                    cuboid(
-                        TOWER_M,
-                        s.y - 1.0,
-                        TOWER_M,
-                        Vec3::Y * (s.y + 1.0) * 0.5,
-                        yellow,
-                    ),
-                    cuboid(20.0, 1.0, 1.0, Vec3::new(5.0, jib, 0.0), yellow),
-                ]
-            }
-            PieceKind::Gantry => {
-                let (leg, beam, c) = ((s.x - LEG_M) * 0.5, 1.2, [0.72, 0.36, 0.03]);
-                vec![
-                    cuboid(LEG_M, s.y, s.z, Vec3::new(-leg, s.y * 0.5, 0.0), c),
-                    cuboid(LEG_M, s.y, s.z, Vec3::new(leg, s.y * 0.5, 0.0), c),
-                    cuboid(
-                        s.x - 2.0 * LEG_M,
-                        beam,
-                        s.z,
-                        Vec3::Y * (s.y - beam * 0.5),
-                        c,
-                    ),
-                ]
-            }
-        }
     }
 
     /// The ground's chunks.
@@ -458,10 +338,12 @@ impl BrawlMap {
 }
 
 /// A piece where it stands.
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Placed {
-    /// What it is.
-    pub kind: PieceKind,
+    /// Which prop.
+    pub prop: String,
+    /// Its turn about +Y, degrees, as in `at`.
+    pub yaw_deg: f32,
     /// The middle of its footprint, on the ground or on the piece below.
     pub at: Isometry,
 }
@@ -587,14 +469,14 @@ impl YardPlan {
         let mut solids: Vec<Solid> = Vec::new();
         for p in map.placed() {
             let base = map.height(p.at.pos.x, p.at.pos.z);
-            for (shape, iso, _) in map.shapes(p.kind) {
-                let Shape::Cuboid(h) = shape else { continue };
-                let at = p.at.pos + p.at.rot * iso.pos;
+            for piece in yard_props::prefab(&p.prop).map_or(&[][..], |d| &d.pieces) {
+                let h = piece.half;
+                let at = p.at.pos + p.at.rot * piece.offset;
                 // Beams overhead are nobody's way.
                 if at.y - h.y > base + 3.5 {
                     continue;
                 }
-                let dir = p.at.rot * iso.rot * Vec3::X;
+                let dir = p.at.rot * Vec3::X;
                 solids.push(Solid {
                     x: at.x,
                     z: at.z,
@@ -818,7 +700,7 @@ mod tests {
                     p.at.pos.y - q.at.pos.y,
                     p.at.pos.z + q.at.pos.z,
                 );
-                q.kind == p.kind && d.length() < 0.01
+                q.prop == p.prop && d.length() < 0.01
             });
             assert!(twin, "{p:?}");
         }
@@ -911,7 +793,7 @@ mod tests {
         for p in m.placed() {
             let across = p.at.rot * Vec3::Z * 4.0;
             let (a, b) = (p.at.pos - across, p.at.pos + across);
-            if p.kind == PieceKind::Container {
+            if p.prop == "yard_container" {
                 assert!(!plan.sees(a, b), "{p:?}");
             }
         }

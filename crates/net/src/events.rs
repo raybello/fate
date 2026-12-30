@@ -278,7 +278,7 @@ mod tests {
             };
             assert!(check_join(&join, &cfg).is_err(), "protocol {old}");
         }
-        assert_eq!(PROTOCOL_VERSION, 4);
+        assert_eq!(PROTOCOL_VERSION, 5);
     }
 
     #[test]

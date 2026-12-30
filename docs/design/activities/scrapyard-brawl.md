@@ -4,7 +4,8 @@ FATE-62, spec 07b §10: the first PVP activity. Six against six in armed vehicle
 arena, for 10 minutes or until a team reaches 50 points.
 
 The rules are data, `brawl:` in `data/activities/scrapyard_brawl.ron`; the simulation's ledger is
-`crates/game/src/brawl.rs`, the yard is `crates/game/src/brawl_map.rs`, its scene and bots are
+`crates/game/src/brawl.rs`, the yard is `crates/game/src/brawl_map.rs`, its
+[props](scrapyard-props.md) are in `data/yard/`, its scene and bots are
 `crates/game/src/scenarios/scrapyard_brawl.rs`,
 and the activity server plays it with `BrawlRules` (`crates/server-activity/src/rules.rs`).
 
@@ -15,8 +16,6 @@ and the activity server plays it with `BrawlRules` (`crates/server-activity/src/
       each part. Breaking the wreck down then uses the store's smallest wreck damage.
     - **Nothing digs in the yard yet.** It is voxel terrain, but no weapon or vehicle here edits it, so
       "edits reset each run" holds by construction. The loose wrecks are rebuilt every match.
-    - **The pieces are placeholder boxes** in the sizes under [The yard](#the-yard) until their models
-      land.
     - **The objective is one zone in the middle of the yard.** 07b §10 scores "objective holds"
       without saying what they are. A hold counts towards contribution only, never team points.
     - **The contribution weights are tuned, not the spec's** (owner-approved 2026-12-30). The spec has $100k + 25a + d/10 + 50h$.
@@ -82,14 +81,14 @@ that cap:
 ```mermaid
 xychart-beta
   title "Contribution of each bot in a full match, before the cap of 1,000"
-  x-axis ["8 hunter", "7 holder", "10 holder", "9 escort", "2 hunter", "0 escort", "11 hunter", "3 escort", "6 escort", "5 hunter", "1 holder", "4 holder"]
-  y-axis "points" 0 --> 1500
-  bar [1397, 1360, 1197, 951, 769, 656, 570, 562, 561, 561, 404, 278]
-  line [297, 340, 317, 231, 379, 296, 330, 262, 171, 231, 254, 238]
+  x-axis ["2 hunter", "10 holder", "8 hunter", "5 hunter", "0 escort", "11 hunter", "9 escort", "6 escort", "4 holder", "1 holder", "7 holder", "3 escort"]
+  y-axis "points" 0 --> 1000
+  bar [765, 723, 700, 697, 634, 548, 516, 514, 452, 432, 412, 410]
+  line [345, 303, 340, 357, 244, 278, 186, 184, 272, 282, 262, 260]
 ```
 
-The line is the part that comes from damage. The hardest hitter of nine full matches (six
-on the first test layout, three on this yard) dealt 67,128, which is 448 points, so nobody reaches the cap by shooting alone.
+The line is the part that comes from damage. The hardest hitter of twelve full matches (six
+on the first test layout, six on this yard) dealt 67,128, which is 448 points, so nobody reaches the cap by shooting alone.
 
 ### Role balance
 
@@ -110,8 +109,8 @@ the same weights:
 
 | Mean of 12 bots a role | Holder | Hunter | Escort | Furthest from the mean | Bots over 1,000 |
 | --- | --- | --- | --- | --- | --- |
-| **The real yard, seeds 1 to 3** | **656** | **764** | **654** | **11%** | **5 of 36** |
-| As stored, after the cap | 606 | 731 | 629 | 12% | |
+| **The real yard, seeds 1 to 3** | **627** | **653** | **615** | **3%** | **0 of 36** |
+| **The real yard, seeds 4 to 6** | **656** | **659** | **607** | **5%** | **4 of 36** |
 
 "Before" is the same matches at 100 a kill, 25 an assist, 100 damage a point and 50 a hold.
 
@@ -128,25 +127,26 @@ What each role did in the real yard, on average (seeds 1 to 3):
 
 | Role | Kills | Assists | Damage | Holds | Times wrecked |
 | --- | --- | --- | --- | --- | --- |
-| Holder | 5.50 | 0.17 | 39,682 | 1.50 | 10.50 |
-| Hunter | 9.42 | 0.42 | 51,009 | 0.92 | 8.33 |
-| Escort | 6.67 | 0.08 | 37,928 | 1.33 | 8.50 |
+| Holder | 5.83 | 0.33 | 41,062 | 1.17 | 10.33 |
+| Hunter | 7.92 | 0.50 | 50,370 | 0.50 | 8.83 |
+| Escort | 5.83 | 0.17 | 35,706 | 1.33 | 8.25 |
 
 ### Drops
 
-The loot table gives one drop, and one more for every `per_drop` of contribution, up to three. The new
-weights earn less, so `per_drop` came down with them and the average match still gives about 2.9
-(owner-approved 2026-12-30). Bots of seeds 1 to 6, 12 a match:
+The loot table gives one drop, and one more for every `per_drop` of contribution, up to three. The owner
+approved about 2.9 drops a match (2026-12-30), so `per_drop` follows what the bots earn: it was 400 with
+the old weights and 240 with the new ones on the first test layout. In the real yard they earn a little
+less, so it is now 200. Bots of seeds 1 to 6, 12 a match:
 
 | Drops a match, mean | Seed 1 | 2 | 3 | 4 | 5 | 6 | All |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Old weights, a drop per 400 | 2.83 | 2.75 | 2.92 | 2.92 | 2.92 | 3.00 | **2.89** |
-| New weights, a drop per 400 | 2.33 | 2.08 | 2.33 | 2.42 | 2.33 | 2.25 | 2.29 |
-| **New weights, a drop per 240** | 3.00 | 2.92 | 2.75 | 2.83 | 2.83 | 3.00 | **2.89** |
+| Test layout, old weights, a drop per 400 | 2.83 | 2.75 | 2.92 | 2.92 | 2.92 | 3.00 | **2.89** |
+| Test layout, new weights, a drop per 240 | 3.00 | 2.92 | 2.75 | 2.83 | 2.83 | 3.00 | **2.89** |
+| Real yard, a drop per 240 | 2.67 | 2.83 | 2.92 | 2.83 | 2.42 | 3.00 | **2.78** |
+| **Real yard, a drop per 200** | 3.00 | 2.92 | 2.92 | 2.83 | 2.75 | 3.00 | **2.90** |
 
-By role that is 2.88 for holders, 2.96 for hunters and 2.83 for escorts. Of the 72 bots, 64 get three
-drops and 8 get two, the same as before. In the real yard (seeds 1 to 3) 26 of 36 get three and 10 get
-two, a mean of 2.72.
+By role that is 2.88 for holders, 3.00 for hunters and 2.83 for escorts. Of the 72 bots,
+65 get three drops and 7 get two.
 
 ### Limits
 
@@ -279,14 +279,14 @@ A full match of 12 bots offline (seed 1) in the yard as it is now:
 
 | | |
 | --- | --- |
-| Score | 37.25 to 39.75, on time |
-| Kills, assists, times wrecked | 76, 4, 110 |
-| Contribution, before the cap | 278 to 1,397, mean 772 |
+| Score | 44.25 to 37.00, on time |
+| Kills, assists, times wrecked | 81, 1, 112 |
+| Contribution, before the cap | 410 to 765, mean 567 |
 
-The step times below are from the first test layout, flat ground with wreck shells. The real yard takes
-18% more CPU cycles for the same 20 s of 30 bots (56.3 against 47.6 billion, one run each,
-solver on one thread). If p99 grows as much, 8.3 ms becomes about 10. That has to be measured on
-an idle machine; the Mac mini was busy with other builds when the yard was made.
+The step times below are from the first test layout, flat ground with wreck shells. The real yard, with
+placeholder boxes for its props, takes 18% more CPU cycles for the same 20 s of 30 bots (56.3 against
+47.6 billion, one run each, solver on one thread). Its step time still has to be measured on a quiet or
+calibrated machine: no CI job runs `bench.brawl30` yet.
 
 The activity server with 30 bots (`bench.brawl30`, 2 minutes, unpaced) takes about 5.6 ms of CPU a tick
 on average and 8.3 at p99, on an M1 Mac mini with the pickups' sensor change

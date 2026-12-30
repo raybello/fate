@@ -60,3 +60,89 @@ fn a_rewound_drive_reruns_bit_for_bit() {
         assert_eq!(diff, None, "first differing tick after rewinding to {at}");
     }
 }
+
+/// The bots' inputs without the trigger: guns, damage and score are the
+/// server's and are not part of a rewind.
+fn driving_only(host: &mut SimHost) -> Vec<fate_core::InputFrame> {
+    let mut inputs = host.scripted_inputs();
+    for f in &mut inputs {
+        f.buttons &= !fate_game::weapons::BUTTON_FIRE;
+    }
+    inputs
+}
+
+/// The chunks that have a terrain collider.
+fn colliders(host: &SimHost) -> Vec<(fate_world::voxel::ChunkCoord, u32)> {
+    let t = host.app.world.resource::<fate_game::terrain::Terrain>();
+    t.colliders.live().collect()
+}
+
+/// The health of every part of every vehicle.
+fn health(host: &SimHost) -> Vec<f32> {
+    let vehicles = host.app.world.resource::<fate_game::vehicle::Vehicles>();
+    let parts = vehicles.0.iter().flat_map(|v| &v.assembly.parts);
+    parts.map(|p| p.health).collect()
+}
+
+/// Vehicles on voxel ground get and lose terrain colliders as they drive.
+/// After a rewind the terrain still knows which bodies are its own, and
+/// swaps the same ones again. The world goes back 20 ticks 30 times while
+/// the bots drive off, as a networked client's does with every correction.
+/// Damage and what falls off are not rewound, so the full state is compared
+/// up to the first damage, and the colliders all the way.
+#[test]
+fn a_rewind_on_voxel_ground_keeps_the_terrains_colliders() {
+    let mut host = SimHost::new("test.brawl.bots12", 7).expect("scenario");
+    let whole = health(&host);
+    let (mut changed, mut compared) = (0, 0);
+    for _ in 0..30 {
+        let saved = host.save_rewind();
+        let at = host.tick().0;
+        let before = colliders(&host);
+        let mut first = Vec::new();
+        for _ in 0..20 {
+            let i = driving_only(&mut host);
+            host.step(i.clone());
+            let hash = (health(&host) == whole).then(|| host.hash());
+            first.push((i, hash, colliders(&host)));
+        }
+        changed += usize::from(colliders(&host) != before);
+        host.load_rewind(&saved);
+        assert!(colliders(&host) == before, "colliders back at tick {at}");
+        for (k, (i, hash, live)) in first.into_iter().enumerate() {
+            host.step(i);
+            let tick = at + k as u32 + 1;
+            assert!(colliders(&host) == live, "colliders at tick {tick}");
+            if let Some(hash) = hash {
+                assert_eq!(host.hash(), hash, "state at tick {tick}");
+                compared += 1;
+            }
+        }
+    }
+    assert!(changed > 5, "the drive swaps colliders: {changed} of 30");
+    assert!(compared > 200, "ticks before the first damage: {compared}");
+}
+
+/// A client that joins a match under way takes the server's bodies, so it
+/// must also take which of them are terrain. It plays on for 10 s.
+#[test]
+fn a_late_joiner_on_voxel_ground_knows_the_terrains_colliders() {
+    let id = "test.brawl.bots12";
+    let mut server = SimHost::new(id, 7).expect("scenario");
+    for _ in 0..600 {
+        let i = server.scripted_inputs();
+        server.step(i);
+    }
+    let bytes = fate_game::rewind::capture_world(&server.app.world);
+    let mut late = SimHost::new(id, 7).expect("scenario");
+    let tick = fate_game::rewind::load_world(&mut late.app.world, &bytes).expect("loads");
+    assert_eq!(tick, 600);
+    assert!(
+        colliders(&server) == colliders(&late),
+        "the same chunks have colliders"
+    );
+    for _ in 0..600 {
+        let i = late.scripted_inputs();
+        late.step(i);
+    }
+}
