@@ -40,6 +40,9 @@ pub struct Swarm {
     cast: BTreeSet<TileCoord>,
     /// The drones that asked to walk this tick.
     asked: BTreeSet<u32>,
+    /// The last goal looked up this tick and whether it is near the mesh: a
+    /// pack mostly shares one.
+    goal: Option<(Vec3, bool)>,
 }
 
 impl Default for Swarm {
@@ -51,6 +54,7 @@ impl Default for Swarm {
             origin: WorldOrigin::default(),
             cast: BTreeSet::new(),
             asked: BTreeSet::new(),
+            goal: None,
         }
     }
 }
@@ -168,7 +172,16 @@ impl Swarm {
             return;
         }
         a.params = params;
-        a.goal = match path.filter(|p| near(*p, GOAL).is_some()) {
+        let last = &mut self.goal;
+        let path = path.filter(|p| match *last {
+            Some((at, ok)) if at == *p => ok,
+            _ => {
+                let ok = near(*p, GOAL).is_some();
+                *last = Some((*p, ok));
+                ok
+            }
+        });
+        a.goal = match path {
             Some(p) => Goal::Go(p),
             None if vel == Vec3::ZERO => Goal::Stay,
             None => Goal::Drift(vel),
@@ -177,6 +190,7 @@ impl Swarm {
 
     /// Moves everyone who asked by one tick; the rest leave the crowd.
     pub fn step(&mut self, dt: f32) {
+        self.goal = None;
         let asked = std::mem::take(&mut self.asked);
         let gone: Vec<u32> = self
             .crowd

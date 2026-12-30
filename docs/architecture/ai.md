@@ -56,7 +56,8 @@ vehicle's frame, against the `VEHICLE` group, as long as the drone's reach.
 A ray that starts inside the hull hits at 0. It counts only if the body it
 hits is one of that vehicle's attached parts. A ball shape-cast against all
 of a pickup's parts cost about 12 µs. The ray is about ten times cheaper,
-and it took the 24-drone tick from 0.34 ms to 0.13 ms.
+and it took the 24-drone tick from 0.34 ms to 0.13 ms. The ray is skipped
+when it cannot meet the box around any part (`PhysicsWorld::body_bounds`).
 The ray is level, at the frame's height: from a Skitter's own height it
 would pass under the body, through the ground clearance.
 

@@ -15,6 +15,30 @@ struct Prim {
     idx: Vec<u32>,
 }
 
+/// The primitive's normals as floats: f32 as exported, or the normalised
+/// i8 the import flow quantises them to (every committed model is through
+/// it). `gltf`'s reader takes f32 normals only.
+fn normals(p: &gltf::Primitive, blob: Option<&[u8]>) -> Option<Vec<[f32; 3]>> {
+    let a = p.get(&gltf::Semantic::Normals)?;
+    if a.data_type() == gltf::accessor::DataType::F32 {
+        return p.reader(|_| blob).read_normals().map(|n| n.collect());
+    }
+    assert_eq!(a.data_type(), gltf::accessor::DataType::I8, "normals");
+    let view = a.view()?;
+    let bin = blob?;
+    let stride = view.stride().unwrap_or(3);
+    let start = view.offset() + a.offset();
+    Some(
+        (0..a.count())
+            .map(|i| {
+                let o = start + i * stride;
+                let c = |k: usize| (f32::from(bin[o + k] as i8) / 127.0).max(-1.0);
+                [c(0), c(1), c(2)]
+            })
+            .collect(),
+    )
+}
+
 fn load(rel: &str) -> Vec<Prim> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let bytes = std::fs::read(root.join(rel)).expect("the model");
@@ -29,10 +53,7 @@ fn load(rel: &str) -> Vec<Prim> {
         for p in mesh.primitives() {
             let r = p.reader(|_| blob);
             let pos: Vec<[f32; 3]> = r.read_positions().expect("positions").collect();
-            let nrm: Vec<[f32; 3]> = r
-                .read_normals()
-                .map(|n| n.collect())
-                .unwrap_or_else(|| vec![[0.0; 3]; pos.len()]);
+            let nrm = normals(&p, blob).unwrap_or_else(|| vec![[0.0; 3]; pos.len()]);
             let uv: Vec<[f32; 2]> = r
                 .read_tex_coords(0)
                 .map(|t| t.into_f32().collect())
@@ -116,9 +137,11 @@ fn run(rel: &str) {
             t
         };
         assert_eq!(sorted(&o), sorted(&s.indices), "{}: same triangles", p.name);
+        // The overdraw pass may give back up to its threshold (1.05) of the
+        // cache order it is handed.
         if s.indices.len() >= 300 {
             assert!(
-                after.acmr <= before.acmr,
+                after.acmr <= before.acmr * 1.05,
                 "{}: acmr {} -> {}",
                 p.name,
                 before.acmr,
@@ -147,5 +170,6 @@ fn a_trellis_prop_goes_through_the_flow() {
 
 #[test]
 fn a_split_vehicle_goes_through_the_flow() {
-    run("assets/vehicles/pickup/pickup.glb");
+    // As exported, before the import flow optimised the committed copy.
+    run("crates/tools/tests/data/pickup_unoptimised.glb");
 }

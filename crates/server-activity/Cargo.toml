@@ -28,3 +28,7 @@ tracing-subscriber.workspace = true
 [target.'cfg(unix)'.dependencies]
 # The simulation thread's own CPU time, which other processes do not inflate.
 rustix.workspace = true
+
+[dev-dependencies]
+fate-sim.workspace = true
+glam.workspace = true

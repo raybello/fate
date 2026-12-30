@@ -32,6 +32,18 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-meta-spacetime",
         "fate-transport",
     ];
+    const TOOLS: &[&str] = &[
+        "fate-core",
+        "fate-sim",
+        "fate-world",
+        "fate-game",
+        "fate-net",
+        "fate-replay",
+        "fate-meta",
+        "fate-meta-memory",
+        "fate-meta-spacetime",
+        "fate-meshopt",
+    ];
     BTreeMap::from([
         ("fate-core", &[][..]),
         ("fate-sim", &["fate-core"][..]),
@@ -70,7 +82,8 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         ("fate-client-native", CLIENT),
         ("fate-server-activity", SERVER),
         ("fate-server-world", SERVER),
-        ("fate-tools", SERVER),
+        // The tools also run the asset import flow (FATE-127).
+        ("fate-tools", TOOLS),
     ])
 }
 

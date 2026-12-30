@@ -65,6 +65,8 @@ impl Match {
                 InputPacket {
                     first_tick: t,
                     frames: vec![input(t)],
+                    view_tick: None,
+                    rtt_ms: None,
                 },
             ));
             self.server.tick(&mut self.link);

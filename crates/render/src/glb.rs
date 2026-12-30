@@ -129,9 +129,8 @@ impl GlbModel {
                 };
                 let positions: Vec<[f32; 3]> = pos.collect();
                 let n = positions.len();
-                let normals: Vec<[f32; 3]> = r
-                    .read_normals()
-                    .map_or_else(|| vec![[0.0, 1.0, 0.0]; n], Iterator::collect);
+                let normals: Vec<[f32; 3]> =
+                    normals(&p, blob).unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; n]);
                 let uvs: Vec<[f32; 2]> = r
                     .read_tex_coords(0)
                     .map_or_else(|| vec![[0.0; 2]; n], |t| t.into_f32().collect());
@@ -159,6 +158,47 @@ impl GlbModel {
         }
         Ok((out, images))
     }
+}
+
+/// The normals of `p`: `f32`, or `KHR_mesh_quantization`'s normalised
+/// signed bytes or shorts (the import flow writes bytes, FATE-127), decoded
+/// by glTF's rule `max(c / 127, -1)` and renormalised. `None` without
+/// normals or with a layout this does not read.
+fn normals(p: &gltf::Primitive<'_>, blob: &[u8]) -> Option<Vec<[f32; 3]>> {
+    use gltf::accessor::DataType;
+    let a = p.get(&gltf::Semantic::Normals)?;
+    let size = match a.data_type() {
+        DataType::F32 => {
+            return p
+                .reader(|_| Some(blob))
+                .read_normals()
+                .map(Iterator::collect);
+        }
+        DataType::I8 => 1,
+        DataType::I16 => 2,
+        _ => return None,
+    };
+    if !a.normalized() || a.sparse().is_some() {
+        return None;
+    }
+    let v = a.view()?;
+    let stride = v.stride().unwrap_or(size * 3);
+    let base = v.offset() + a.offset();
+    let at = |o: usize| -> Option<f32> {
+        Some(match size {
+            1 => (*blob.get(o)? as i8 as f32 / 127.0).max(-1.0),
+            _ => {
+                (i16::from_le_bytes([*blob.get(o)?, *blob.get(o + 1)?]) as f32 / 32767.0).max(-1.0)
+            }
+        })
+    };
+    (0..a.count())
+        .map(|i| {
+            let o = base + i * stride;
+            let n = fate_core::Vec3::new(at(o)?, at(o + size)?, at(o + 2 * size)?);
+            Some(n.normalize_or(fate_core::Vec3::Y).to_array())
+        })
+        .collect()
 }
 
 /// An image as stored in the glb.
@@ -309,6 +349,48 @@ mod tests {
         }
         assert_eq!(model.textures[0].rgba, whole.textures[0].rgba);
         assert_eq!(model.nodes.len(), whole.nodes.len());
+    }
+
+    #[test]
+    fn optimised_models_decode_their_quantised_normals_and_uvs() {
+        // Every committed model has been through the mesh flow (FATE-127):
+        // byte normals and short UVs (KHR_mesh_quantization). The same code
+        // runs in the web build.
+        for rel in [
+            "assets/vehicles/pickup/pickup.glb",
+            "assets/props/pump_station/pump_station.glb",
+            "assets/enemies/hollow_wasp/hollow_wasp.glb",
+        ] {
+            let bytes =
+                std::fs::read(format!("{}/../../{rel}", env!("CARGO_MANIFEST_DIR"))).unwrap();
+            let g = gltf::Gltf::from_slice(&bytes).unwrap();
+            assert!(
+                g.extensions_used().any(|e| e == "KHR_mesh_quantization"),
+                "{rel} is quantised"
+            );
+            assert!(
+                g.meshes()
+                    .flat_map(|m| m.primitives())
+                    .filter_map(|p| p.get(&gltf::Semantic::Normals))
+                    .any(|a| a.data_type() == gltf::accessor::DataType::I8),
+                "{rel} has byte normals"
+            );
+            let m = GlbModel::parse(&bytes).unwrap();
+            let mut n = 0;
+            for p in m.nodes.values().flat_map(|n| &n.primitives) {
+                assert_eq!(p.0.normals.len(), p.0.positions.len(), "{rel}");
+                for v in &p.0.normals {
+                    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                    assert!((l - 1.0).abs() < 1e-4, "{rel}: normal {v:?}");
+                }
+                // UVs past 0..1 stay f32 (the pickup's); the rest decode
+                // from shorts into 0..1.
+                assert_eq!(p.0.uvs.len(), p.0.positions.len(), "{rel}");
+                assert!(p.0.uvs.iter().flatten().all(|c| c.is_finite()), "{rel}");
+                n += p.0.triangle_count();
+            }
+            assert!(n > 0, "{rel}");
+        }
     }
 
     #[test]

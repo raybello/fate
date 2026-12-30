@@ -164,3 +164,8 @@ Remote vehicles are drawn 2 to 4 snapshot intervals in the past, along
 Hermite curves, with a local body lean and loose-part swing: see
 [interpolation](../architecture/interpolation.md). Tier-3 records (beyond
 600 m) go on one snapshot in three (`every_snapshots: 3` in `data/net.ron`).
+
+## Lag compensation (FATE-59)
+
+The server judges each round against the vehicles as the shooter saw them,
+up to 200 ms back: see [lag compensation](../architecture/lag-compensation.md).
