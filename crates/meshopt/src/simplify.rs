@@ -30,7 +30,7 @@ use glam::DVec3;
 
 /// Weight of the plane along a border edge, against the area-weighted
 /// surface planes.
-const BORDER_WEIGHT: f64 = 10.0;
+pub(crate) const BORDER_WEIGHT: f64 = 10.0;
 
 /// What [`simplify`] aims for.
 #[derive(Clone, Debug, PartialEq)]
@@ -67,7 +67,7 @@ enum Kind {
 
 /// A symmetric 4 × 4 plane quadric and its total weight.
 #[derive(Copy, Clone, Debug, Default)]
-struct Quadric {
+pub(crate) struct Quadric {
     a2: f64,
     b2: f64,
     c2: f64,
@@ -82,7 +82,7 @@ struct Quadric {
 }
 
 impl Quadric {
-    fn plane(n: DVec3, p: DVec3, w: f64) -> Self {
+    pub(crate) fn plane(n: DVec3, p: DVec3, w: f64) -> Self {
         let d = -n.dot(p);
         Self {
             a2: n.x * n.x * w,
@@ -99,7 +99,7 @@ impl Quadric {
         }
     }
 
-    fn add(&mut self, o: &Self) {
+    pub(crate) fn add(&mut self, o: &Self) {
         self.a2 += o.a2;
         self.b2 += o.b2;
         self.c2 += o.c2;
@@ -114,7 +114,7 @@ impl Quadric {
     }
 
     /// The weighted mean squared distance of `p` from the planes.
-    fn error(&self, p: DVec3) -> f64 {
+    pub(crate) fn error(&self, p: DVec3) -> f64 {
         let (x, y, z) = (p.x, p.y, p.z);
         let e = self.a2 * x * x
             + self.b2 * y * y

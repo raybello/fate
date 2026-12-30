@@ -31,6 +31,9 @@ python3 scripts/perf-report.py /tmp/perf report.md --title "Round N"
 python3 scripts/perf-report.py /tmp/perf report.md --before /tmp/perf-before   # compare
 ```
 
+`--no-model-lods` (native) and `--query lods=off` (web) draw every model in full, to compare with
+the [LODs](../specs/mesh-optimisation.md#lod-chains).
+
 - **The `perf` feature** turns on bevy_ecs's per-system spans and fate-core's profiling spans
   (`fate_core::prof::span`). Without it, `prof::span` compiles to nothing, so shipping builds
   carry no spans. That matters on the web, where the tracing layer would turn each span into a
