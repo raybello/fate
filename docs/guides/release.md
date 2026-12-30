@@ -45,8 +45,8 @@ without making a release. They are the run's artefacts.
 | OS | File | Inside | How to start |
 | --- | --- | --- | --- |
 | macOS 11+ (Apple silicon and Intel) | `fate-<v>-macos.dmg` | `Fate.app` (universal: `lipo` of arm64 and x86_64), a link to Applications, `README.txt`, `CREDITS.md` | Drag Fate to Applications. The first time, right-click it and choose Open. |
-| Windows x86_64 | `fate-<v>-windows-x86_64.zip` | `fate-client-native.exe`, `Play Fate.bat`, `assets/`, `README.txt`, `CREDITS.md` | Unzip and double-click **Play Fate.bat**. If SmartScreen warns, choose More info, then Run anyway. |
-| Linux x86_64 | `fate-<v>-linux-x86_64.AppImage`, with `README.txt` and `CREDITS.md` beside it | the binary and `assets/` (both also inside) | `chmod +x` it and run it. It needs Vulkan drivers and libudev. |
+| Windows x86_64 | `fate-<v>-windows-x86_64.zip` | `fate-client-native.exe`, `Play Fate.bat`, [`fate.pak`](../specs/asset-pack.md), `README.txt`, `CREDITS.md` | Unzip and double-click **Play Fate.bat**. If SmartScreen warns, choose More info, then Run anyway. |
+| Linux x86_64 | `fate-<v>-linux-x86_64.AppImage`, with `README.txt` and `CREDITS.md` beside it | the binary and `fate.pak` (both also inside) | `chmod +x` it and run it. It needs Vulkan drivers and libudev. |
 
 `scripts/package-desktop.sh` builds all of them. With `RELEASE_VERSION` set
 it makes these release packages, and without it the playtest ones. Every
@@ -73,9 +73,6 @@ with `shasum -a 256 -c SHA256SUMS` (macOS) or `sha256sum -c SHA256SUMS`.
       `scripts/package-desktop.sh`, which the playtest builds already use, so
       both kinds of build come from one script. An xtask crate can wrap it
       later if it needs logic that shell handles badly.
-    - **No `fate.pak` yet.** The models ship as files in `assets/`, as the
-      playtest builds do. The pak (zstd entries with an index, read by range
-      requests) is its own part of FATE-65.
     - **The release is a draft** until someone checks the three packages
       launch, which is the item's manual acceptance step. Plane says CI
       publishes them.

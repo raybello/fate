@@ -19,6 +19,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-meta",
         "fate-meta-memory",
         "fate-transport",
+        "fate-pak",
     ];
     // The native client also opens replays (FATE-64's viewer); it is never
     // built for the web, so zstd stays out of the wasm.
@@ -59,6 +60,7 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-meta-memory",
         "fate-meta-spacetime",
         "fate-meshopt",
+        "fate-pak",
     ];
     BTreeMap::from([
         ("fate-core", &[][..]),
@@ -97,6 +99,8 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         // Mesh optimisation for the asset import flow (FATE-127): no
         // internal deps, so any tool can run it.
         ("fate-meshopt", &[][..]),
+        // The asset pack (FATE-65): the tools build it, the clients read it.
+        ("fate-pak", &[][..]),
         ("fate-client-web", CLIENT),
         ("fate-client-native", NATIVE),
         ("fate-server-activity", SERVER),

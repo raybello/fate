@@ -29,6 +29,7 @@ fate-game.workspace = true
 fate-net.workspace = true
 fate-render.workspace = true
 fate-audio.workspace = true
+fate-pak.workspace = true
 fate-ui.workspace = true
 fate-replay = { workspace = true, features = ["s3"] }
 egui.workspace = true
@@ -49,6 +50,10 @@ ureq.workspace = true
 rustls.workspace = true
 ring.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+# The tests build a pak to read.
+fate-pak = { workspace = true, features = ["build"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 cpal.workspace = true
