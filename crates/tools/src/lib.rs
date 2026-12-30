@@ -16,6 +16,7 @@ pub mod docs_gen;
 pub mod icons;
 pub mod orchestrator;
 pub mod perf;
+pub mod replay_check;
 pub mod runner;
 pub mod visual;
 
