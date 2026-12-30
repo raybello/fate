@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Date:** 2026-12-29
-- **Deciders:** the owner set the direction on 2026-12-27 (concepts only); the choices below await approval
+- **Deciders:** the owner set the direction on 2026-12-27 (concepts only); Tiny, the project lead, decided on `far_terrain` on 2026-12-29; the rest awaits approval
 - **Plane:** FATE-128
 
 ## Context
@@ -75,7 +75,7 @@ The frame time holds. Draws and triangles go over their [targets](../architectur
 ## Decision
 
 1. **Adopt no code** from terra, and keep the voxel field as the only ground there is.
-2. **Draw the terrain rings the game already loads**, out to 1,024 m, behind `far_terrain` in `data/graphics.ron` until the owner has seen it.
+2. **Keep drawing the ground past 256 m off** (`far_terrain: false` in `data/graphics.ron`). Decided by Tiny, the project lead, on 2026-12-29: it goes over the draw and triangle targets for little visible gain through the fog. The code stays, so it can go on once it fits the targets.
 3. **Leave the heightfield horizon out for now.** Take it up again if the fog is thinned, or if players get a high viewpoint such as aircraft.
 
 ## Consequences

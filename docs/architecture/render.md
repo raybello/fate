@@ -253,8 +253,8 @@ native path's: `terrain_layer_rows` and `mip_rows` are the loops
 byte. Natively the layers are still built at once.
 
 **How far the ground is drawn.** Missions draw the LOD 0 chunks, out to about
-256 m. `far_terrain` in `data/graphics.ron` (FATE-128, off until the owner has
-seen it) draws the coarser rings as well, out to 1,024 m. They are loaded and
+256 m. `far_terrain` in `data/graphics.ron` (FATE-128, off because it goes over
+the draw and triangle targets) draws the coarser rings as well, out to 1,024 m. They are loaded and
 meshed either way. [ADR 0015](../adr/0015-terra-concepts.md) has the pictures
 and the cost.
 
