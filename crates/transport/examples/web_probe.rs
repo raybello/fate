@@ -79,6 +79,7 @@ mod probe {
             let first_tick = s.tick + 1 - s.frames.len() as u32;
             let d = s.conn.write_input(
                 &Input {
+                    view_tick: None,
                     first_tick,
                     frames: s.frames.clone(),
                 },
@@ -151,7 +152,9 @@ mod probe {
             join: Event::Join {
                 protocol_version: PROTOCOL_VERSION,
                 build_hash: build_hash(&cfg),
-                token: b"probe".to_vec(),
+                token: param(&search, "token")
+                    .unwrap_or_else(|| "probe".into())
+                    .into_bytes(),
             },
         };
         let link = WorkerTransport::start(&opts)?;

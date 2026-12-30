@@ -11,6 +11,14 @@ use crate::vehicle::DriverInput;
 /// Every activity file, compiled in: (path, text).
 pub const ACTIVITIES: &[(&str, &str)] = &[
     (
+        "data/activities/net_duel.ron",
+        include_str!("../../../data/activities/net_duel.ron"),
+    ),
+    (
+        "data/activities/net_trio.ron",
+        include_str!("../../../data/activities/net_trio.ron"),
+    ),
+    (
         "data/activities/quarry_rush.ron",
         include_str!("../../../data/activities/quarry_rush.ron"),
     ),

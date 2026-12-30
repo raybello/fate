@@ -59,6 +59,8 @@ if [ "${1:-}" != "--threads" ] && [ "${SKIP_WASM_OPT:-0}" != 1 ] && command -v w
 fi
 cp crates/client-web/web/index.html crates/client-web/web/coi.js crates/client-web/web/coi-sw.js \
   crates/client-web/web/account.js "$out/"
+# The network worker for joining a server (FATE-55, FATE-57).
+cp crates/transport/web/ring.js crates/transport/web/net-worker.js "$out/"
 scripts/build-pak.sh web "$module_dir" "$out"
 
 raw=$(wc -c <"$wasm" | tr -d ' ')

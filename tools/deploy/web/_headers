@@ -8,11 +8,16 @@
 # there coi.js and coi-sw.js still add them. The docs pages get no COEP:
 # they load KaTeX and Vega from a CDN, which require-corp would block.
 #
-# Cache: the build's file names are not content-hashed yet, so they
-# revalidate (ETag) instead of caching for a year. Long-lived `immutable`
-# caching comes with hashed names (a follow-up in ADR 0014).
+# Cache: /play/h/ holds only files named by their content hash (the wasm, its
+# JS, the asset pack; scripts/web-play-package.sh), so browsers keep them for
+# a year and never ask again. Everything else, the page first, revalidates
+# (ETag). `!` drops the /play/* value, which would otherwise be joined on.
 /play/*
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Resource-Policy: same-origin
   Cache-Control: no-cache
+
+/play/h/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable

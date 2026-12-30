@@ -40,6 +40,7 @@ fn main() {
     let mut deferred = 0;
     let mut out = Vec::new();
     let ack = Input {
+        view_tick: None,
         first_tick: 0,
         frames: vec![InputFrame::default()],
     };
@@ -85,6 +86,7 @@ fn main() {
         .collect();
     let input_bytes = message_bytes(
         &Input {
+            view_tick: None,
             first_tick: 1,
             frames,
         },
