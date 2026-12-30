@@ -41,6 +41,12 @@ flowchart LR
 On the web, the main thread may not block on atomics. Work that waits on the
 pool runs in a worker, and the main thread polls `JobHandle::try_take`.
 
+The threaded game starts render mesh jobs at scene load and polls for
+completed meshes each frame. Uploads use the frame's streaming budget.
+Collider, residency and navmesh jobs whose results are needed on a specific
+simulation tick use `JobPool::for_sync`, which runs them inline in the
+browser and preserves the native pool path.
+
 ## JobPool
 
 ```rust
@@ -79,6 +85,14 @@ flowchart TD
 Without COOP and COEP the browser hides `SharedArrayBuffer`, so the threaded
 module cannot be instantiated. `scripts/devserve.py` sends the headers, and
 `--no-isolation` turns them off to test the fallback.
+
+Build the full threaded game with `OUT=site/threaded scripts/web-build.sh --threads`.
+The Quarry smoke case starts the game, checks the Rayon pool size and waits
+for 120 rendered frames.
+
+```sh
+node scripts/web-coi.mjs --root site --cases quarry --headers
+```
 
 === "Isolated, Chromium 156"
 
