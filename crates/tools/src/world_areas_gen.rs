@@ -5,6 +5,12 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use fate_game::world_areas::{AreaKind, AreasFile};
+use fate_meta::Rarity;
+use fate_meta::loot::{LootTableFile, RarityPick};
+
+/// For the per-hour column: areas cleared in an hour of play (about ten
+/// minutes each, with the drive between them). An illustration, not a rule.
+const AREAS_PER_HOUR: f32 = 6.0;
 
 use crate::docs_gen::{BANNER, DocsGenError, GENERATED_DIR, GeneratedFile};
 
@@ -89,7 +95,13 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
         f.patrol.speed_mps
     );
 
+    let drops = drops_page(root, &f)?;
+
     Ok(vec![
+        GeneratedFile {
+            path: format!("{GENERATED_DIR}/world-areas-drops.md"),
+            contents: drops,
+        },
         GeneratedFile {
             path: format!("{GENERATED_DIR}/world-areas-tiers.md"),
             contents: tiers,
@@ -99,4 +111,99 @@ pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
             contents: kinds,
         },
     ])
+}
+
+/// What one kill in each tier gives, from `data/loot/hollow_drone_t*.ron`:
+/// the chance of a part, of an Uncommon part, and the expected material
+/// units, per kill and per hour; with a chart.
+fn drops_page(root: &Path, f: &AreasFile) -> Result<String, DocsGenError> {
+    let base = fate_game::ai::hollow()
+        .kinds
+        .first()
+        .map_or("enemy.hollow_drone".to_string(), |k| k.loot.clone());
+    let mut out = String::from(BANNER);
+    out.push_str("<!-- Source: data/world_areas.ron (tiers), data/loot/hollow_drone_t*.ron -->\n\n");
+    out.push_str("| Tier | Table | Picks a kill | Part a kill | Uncommon part a kill | Materials a kill (units) | Kills an hour | Materials an hour | Parts an hour |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    let mut pts = Vec::new();
+    for (i, t) in f.tiers.iter().enumerate() {
+        let source = format!("{base}{}", t.loot_suffix);
+        let file = source
+            .strip_prefix("enemy.")
+            .unwrap_or(&source)
+            .replace('.', "_");
+        let path = root.join(format!("data/loot/{file}.ron"));
+        let text = std::fs::read_to_string(&path).map_err(|e| DocsGenError::Data {
+            path: path.clone(),
+            message: e.to_string(),
+        })?;
+        let table: LootTableFile = ron::from_str(&text).map_err(|e| DocsGenError::Data {
+            path: path.clone(),
+            message: e.to_string(),
+        })?;
+        let picks = table.drops.base.min(table.drops.max) as f32;
+        let w: f32 = table.entries.iter().map(|e| e.weight as f32).sum();
+        let mut p_part = 0.0;
+        let mut p_unc = 0.0;
+        let mut units: f32 = table
+            .fixed
+            .iter()
+            .map(|l| 0.5 * (l.amount.0 + l.amount.1) as f32)
+            .sum();
+        for e in &table.entries {
+            let share = e.weight as f32 / w;
+            if let Some((lo, hi)) = e.amount {
+                units += picks * share * 0.5 * (lo + hi) as f32;
+            } else {
+                p_part += share;
+                // Solo claims are capped at Uncommon: anything above it
+                // counts as Uncommon here.
+                p_unc += share
+                    * match &e.rarity {
+                        Some(RarityPick::Weights(m)) => {
+                            let tot: u32 = m.values().sum();
+                            let up: u32 = m
+                                .iter()
+                                .filter(|(r, _)| **r != Rarity::Common)
+                                .map(|(_, v)| *v)
+                                .sum();
+                            up as f32 / tot.max(1) as f32
+                        }
+                        Some(RarityPick::Fixed(r)) => (*r != Rarity::Common) as u8 as f32,
+                        // data/rarity.ron's generic weights: Common 60 of 100.
+                        _ => 0.4,
+                    };
+            }
+        }
+        let part_kill = 1.0 - (1.0 - p_part).powf(picks);
+        let unc_kill = 1.0 - (1.0 - p_unc).powf(picks);
+        let (lo, hi) = f.count(AreaKind::Nest, i);
+        let kills = AREAS_PER_HOUR * 0.5 * (lo + hi) as f32;
+        let _ = writeln!(
+            out,
+            "| {} | `{source}` | {picks:.0} | {:.1} % | {:.1} % | {units:.1} | {kills:.0} | {:.0} | {:.1} |",
+            t.name,
+            part_kill * 100.0,
+            unc_kill * 100.0,
+            units * kills,
+            picks * p_part * kills,
+        );
+        pts.push(format!(
+            "{{\"tier\": \"{}\", \"what\": \"part\", \"p\": {:.4}}}, {{\"tier\": \"{}\", \"what\": \"Uncommon part\", \"p\": {:.4}}}",
+            t.name, part_kill, t.name, unc_kill
+        ));
+    }
+    let _ = writeln!(
+        out,
+        "\nKills an hour assumes {AREAS_PER_HOUR} nests cleared an hour at the tier's mean fill; Wasps and Skitters share a table. Generic-rarity parts count as Uncommon 40 % of the time (Common is 60 of 100 in `data/rarity.ron`; solo claims cap anything higher at Uncommon)."
+    );
+    out.push_str("\n```vegalite\n{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v5.json\",\n");
+    out.push_str("  \"description\": \"Chance a kill drops a part, and an Uncommon part, by area tier\",\n");
+    out.push_str("  \"width\": \"container\",\n  \"height\": 240,\n");
+    let _ = writeln!(out, "  \"data\": {{\"values\": [{}]}},", pts.join(", "));
+    out.push_str("  \"mark\": {\"type\": \"bar\", \"tooltip\": true},\n");
+    out.push_str("  \"encoding\": {\"x\": {\"field\": \"tier\", \"type\": \"nominal\", \"title\": \"area tier\"},\n");
+    out.push_str("    \"xOffset\": {\"field\": \"what\"},\n");
+    out.push_str("    \"y\": {\"field\": \"p\", \"type\": \"quantitative\", \"title\": \"chance per kill\", \"axis\": {\"format\": \".0%\"}},\n");
+    out.push_str("    \"color\": {\"field\": \"what\", \"type\": \"nominal\", \"title\": null}}\n}\n```\n");
+    Ok(out)
 }
