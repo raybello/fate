@@ -8,6 +8,14 @@ use crate::math::Real;
 
 use super::{GenericGroups, SharedCtx, stage_batch};
 
+/// What the batches of serial joints exchange with the scalar rows around a pass.
+pub(super) struct BatchSync {
+    /// First pass after the scalar rows were rebuilt: read them.
+    pub load: bool,
+    /// Last pass of the substep: write the impulses back to the scalar rows.
+    pub store: bool,
+}
+
 /// One solve pass: joints (colored, then overflow + generic on worker 0), soft-body rows, then
 /// contact colors (parallel); returns the updated stage ordinal. `soft_update` updates the soft
 /// constraints from the poses first; `soft_warmstart` is `Some(coefficient)` to warm-start them.
@@ -20,6 +28,7 @@ pub(super) unsafe fn solve_pass(
     warmstart_joints: bool,
     soft_update: bool,
     soft_warmstart: Option<Real>,
+    batch_sync: BatchSync,
     params: &IntegrationParameters,
     solved_dt: Real,
 ) -> usize {
@@ -99,26 +108,10 @@ pub(super) unsafe fn solve_pass(
         || ctx.base_params.friction_in_bias_pass
         || ctx.base_params.num_internal_stabilization_iterations == 0;
 
-    // Helpers solving one scalar joint (all its rows), one SIMD joint chunk, or
-    // one contact chunk.
-    let solve_joint = |joint_id: usize| {
-        // SAFETY: constraints of a same color (or claimed by worker 0's exclusive
-        // overflow stage) touch bodies no other concurrent constraint touches.
-        let vs = unsafe { &mut *ctx.velocity_solver };
-        let joints = unsafe { &mut *ctx.joint_constraints };
-        for row in ctx.joint_rows[joint_id].clone() {
-            let c = &mut joints.velocity_constraints[row];
-            if wo_bias {
-                c.remove_bias_from_rhs();
-            }
-            if warmstart_joints {
-                c.warmstart(&mut vs.solver_bodies);
-            }
-            c.solve(&mut vs.solver_bodies);
-        }
-    };
+    // Helpers solving one SIMD joint chunk or one contact chunk.
     let solve_joint_chunk = |chunk_id: usize| {
-        // SAFETY: same argument as `solve_joint`; the lanes of a chunk share a color, so are
+        // SAFETY: constraints of a same color (or claimed by worker 0's exclusive overflow
+        // stage) touch bodies no other concurrent constraint touches. The lanes of a chunk are
         // pairwise body-disjoint (padding lanes replicate lane 0 and recompute its exact
         // values, so their duplicated scatter is value-identical).
         let vs = unsafe { &mut *ctx.velocity_solver };
@@ -135,7 +128,7 @@ pub(super) unsafe fn solve_pass(
         }
     };
     let solve_chunk = |chunk_id: usize| {
-        // SAFETY: same argument as `solve_joint`.
+        // SAFETY: same argument as `solve_joint_chunk`.
         let solver_bodies = unsafe { &mut (*ctx.velocity_solver).solver_bodies };
         #[cfg(feature = "dim3")]
         if ctx.use_twist {
@@ -202,8 +195,20 @@ pub(super) unsafe fn solve_pass(
     // concurrently: they wait at the barrier). Skipped entirely when empty (the jointless case).
     if !group.joint_overflow.is_empty() || has_generic_joints || has_attachments {
         if worker_id == 0 {
-            for joint_id in group.joint_overflow.clone() {
-                solve_joint(joint_id);
+            if !group.joint_batches.is_empty() {
+                // SAFETY: this stage is worker 0's alone, nothing else touches the joints or
+                // the solver bodies.
+                let joints = unsafe { &mut *ctx.joint_constraints };
+                let vs = unsafe { &mut *ctx.velocity_solver };
+                joints.batches.solve(
+                    group.joint_batches.clone(),
+                    &mut joints.velocity_constraints,
+                    &mut vs.solver_bodies,
+                    wo_bias,
+                    warmstart_joints,
+                    batch_sync.load,
+                    batch_sync.store,
+                );
             }
 
             if has_attachments {
