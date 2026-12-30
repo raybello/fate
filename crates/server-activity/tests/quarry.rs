@@ -10,7 +10,7 @@ use fate_game::quarry::QuarryRun;
 use fate_server_activity::lifecycle::{EndReason, Phase};
 use fate_server_activity::link::{ConnId, Reply};
 use fate_server_activity::rules::rules_for;
-use fate_server_activity::session::Token;
+use fate_server_activity::session::Pass;
 use fate_server_activity::{ActivityServer, InputPacket, Link, LinkEvent, Snapshot};
 
 #[derive(Default)]
@@ -52,7 +52,7 @@ fn the_server_starts_the_quarry_clock_and_reports_the_outcome() {
     let mut link = Script::default();
     link.next.push(LinkEvent::Join {
         conn: ConnId(1),
-        token: Token(1),
+        pass: Pass::local(1),
     });
     while !server.closed() && server.next_tick() < 400 {
         let t = server.next_tick();

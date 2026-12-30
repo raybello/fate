@@ -32,8 +32,8 @@ pub use error::MetaError;
 pub use ids::*;
 pub use matchmaking::*;
 pub use rules::{
-    ArchetypeDef, Catalog, Clock, Drop, EconomyFile, ItemKind, LootRoller, MetaRules, ProjectDef, RollRequest,
-    ServerVerifier, VehicleClassDef,
+    ArchetypeDef, Catalog, Clock, Drop, EconomyFile, ItemKind, LootRoller, MetaRules, ProjectDef,
+    RollRequest, ServerVerifier, VehicleClassDef,
 };
 pub use store::{BoxStream, MetaAdmin, MetaStore};
 pub use types::*;

@@ -1,8 +1,8 @@
-//! FATE-61's wreck rule (FATE-62's `persist_wrecks`, waiting for the owner):
+//! FATE-61's wreck rule (FATE-62's `persist_wrecks`):
 //! a wreck in an activity listed in `economy.ron`'s `matches.persist_wrecks`
 //! wrecks the owned vehicle for good, with its part damage; anywhere else it
-//! costs condition only. The repo's data lists no activity, so this test
-//! sets the flag on its own copy of the rules.
+//! costs condition only. This test sets the flag on its own copy of the
+//! rules.
 
 use std::sync::Arc;
 
@@ -96,4 +96,42 @@ fn a_wreck_persists_only_where_the_activity_says() {
     let (car, before, after) = wreck(false);
     assert_eq!(car.state, VehicleState::Ok);
     assert_eq!(after, before.saturating_sub(400));
+}
+
+/// A player can bring the loaner. It has nothing to lose, and it must not
+/// void the report for everybody else.
+#[test]
+fn a_wrecked_loaner_costs_nothing() {
+    let (s, v) = store(true);
+    let me = pollster::block_on(s.sign_in(Credential::Dev {
+        subject: "loaner".into(),
+        display_name: "Loaner".into(),
+    }))
+    .expect("sign in");
+    // Without a vehicle of their own that drives, the garage lends one.
+    let car = pollster::block_on(s.garage(&me)).expect("garage").remove(0);
+    let send = |match_id: u64, vehicle: VehicleId| {
+        let report = MatchResultReport {
+            match_id,
+            activity: ActivityId::of(BRAWL),
+            source: LootSourceId::of(keys::SRC_MATERIALS),
+            origin: None,
+            duration_s: 300,
+            players: vec![PlayerResult {
+                vehicle: Some(vehicle),
+                wrecked: true,
+                ..PlayerResult::new(me.account, 100)
+            }],
+        };
+        s.dev_open_match(match_id, report.activity, 1, vec![me.account]);
+        let auth = v.sign(1, &signing::report_match_result(&report));
+        pollster::block_on(s.report_match_result(&auth, report)).expect("report");
+    };
+    send(1, car.id);
+    let garage = pollster::block_on(s.garage(&me)).expect("garage");
+    let loaner = garage.iter().find(|c| c.loaner).expect("a loaner").id;
+    send(2, loaner);
+    let garage = pollster::block_on(s.garage(&me)).expect("garage");
+    let after = garage.iter().find(|c| c.id == loaner).expect("still there");
+    assert_eq!(after.state, VehicleState::Ok);
 }

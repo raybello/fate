@@ -12,8 +12,7 @@ use fate_core::rng::{self, Rng as _};
 use fate_core::{App, InputFrame, Tick, WorldOrigin};
 use fate_game::brawl::{BrawlDef, BrawlRun};
 use fate_game::replicate::{Detail, Motion};
-use fate_game::scenarios::scrapyard_brawl::{BrawlBot, BrawlView};
-use fate_game::scenarios::{self, Scenario};
+use fate_game::scenarios::{self, BrawlBot, BrawlView, Scenario};
 
 use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot};
 use crate::server::HOLD;
@@ -29,8 +28,9 @@ pub struct BotLink {
     script: Box<dyn Scenario>,
     /// Scrapyard Brawl's rules and bots, when that is the scenario.
     brawl: Option<(BrawlDef, Vec<BrawlBot>)>,
-    bots: usize,
-    /// Every bot's inputs by tick, from tick 0.
+    /// What each bot joins with, and the slot it got.
+    seats: Vec<(Pass, usize)>,
+    /// Every slot's inputs by tick, from tick 0.
     sent: Vec<Vec<InputFrame>>,
     loss: f32,
     seed: u64,
@@ -61,7 +61,7 @@ impl BotLink {
         Some(Self {
             script,
             brawl,
-            bots,
+            seats: (0..bots).map(|n| (Pass::local(n as u64), n)).collect(),
             sent: Vec::new(),
             loss,
             seed,
@@ -71,6 +71,16 @@ impl BotLink {
             snapshots: 0,
             last: None,
         })
+    }
+
+    /// Joins with `passes`, one for each bot, instead of local ones.
+    pub fn with_passes(mut self, passes: Vec<Pass>) -> Self {
+        self.seats = passes
+            .into_iter()
+            .enumerate()
+            .map(|(n, p)| (p, n))
+            .collect();
+        self
     }
 
     /// What the bots meant to do on `tick`.
@@ -124,11 +134,17 @@ const LOSS_STREAM: u64 = 1 << 32;
 impl Link for BotLink {
     fn receive(&mut self, out: &mut Vec<LinkEvent>) {
         if self.tick == 0 {
-            // Everyone joins at once, and gets the slot of their number.
-            out.extend((0..self.bots as u64).map(|n| LinkEvent::Join {
-                conn: ConnId(n),
-                pass: Pass::local(n),
-            }));
+            // Everyone joins at once. Without teams, they get the slot of
+            // their number.
+            out.extend(
+                self.seats
+                    .iter()
+                    .zip(0..)
+                    .map(|((pass, _), n)| LinkEvent::Join {
+                        conn: ConnId(n),
+                        pass: *pass,
+                    }),
+            );
         }
         let newest = self.tick + LEAD;
         while self.sent.len() <= newest as usize {
@@ -140,7 +156,7 @@ impl Link for BotLink {
             self.sent.push(frames);
         }
         let first = (newest + 1).saturating_sub(REDUNDANCY as u32);
-        for player in 0..self.bots {
+        for (player, (_, slot)) in self.seats.iter().enumerate() {
             self.packets += 1;
             let draw = rng::stream(self.seed, LOSS_STREAM + self.packets).next_u32();
             if (draw as f32 / u32::MAX as f32) < self.loss {
@@ -151,7 +167,7 @@ impl Link for BotLink {
                 first_tick: first,
                 frames: self.sent[first as usize..=newest as usize]
                     .iter()
-                    .filter_map(|f| f.get(player).copied())
+                    .filter_map(|f| f.get(*slot).copied())
                     .collect(),
             };
             out.push(LinkEvent::Input(ConnId(player as u64), packet));
@@ -159,7 +175,13 @@ impl Link for BotLink {
         self.tick += 1;
     }
 
-    fn reply(&mut self, _: ConnId, _: Reply) {}
+    fn reply(&mut self, conn: ConnId, reply: Reply) {
+        if let Reply::Accepted(j) = reply
+            && let Some(seat) = self.seats.get_mut(conn.0 as usize)
+        {
+            seat.1 = j.slot;
+        }
+    }
 
     fn send(&mut self, snapshot: &Arc<Snapshot>) {
         self.snapshots += 1;

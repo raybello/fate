@@ -8,24 +8,20 @@ The rules are data, `brawl:` in `data/activities/scrapyard_brawl.ron`; the simul
 and the activity server plays it with `BrawlRules` (`crates/server-activity/src/rules.rs`).
 
 !!! info "Differences from Plane (FATE-62)"
-    - **The wreck rule is a data flag, `persist_wrecks`, set to `false`** until the owner
-      chooses (needs-owner). With `true`, a player whose own vehicle (the one they started in) is
-      wrecked during the match has it listed as wrecked for good in the results, and FATE-61 turns
-      it into breakdown parts. With `false`, activity wrecks only cost condition. The match plays the
-      same either way; only the report differs, and a test checks both.
-    - **The respawn vehicle is a stock armed pickup, not a loaner rebuilt from Common parts.** The
-      loaner copy of the chosen vehicle comes with the garage selection on the server (FATE-61's
-      join data); the 5 s delay and the team spawn are as specified. The spark is not flown in the
-      activity.
+    - **The respawn vehicle is a stock armed pickup, not a copy of yours in Common parts**, and
+      everyone starts in one too. The server does not load players' loadouts from the store yet, so
+      the report names the vehicle a player brought and that it was wrecked, but not the damage of
+      each part. Breaking the wreck down then uses the store's smallest wreck damage.
     - **The yard is fixed ground, not voxel terrain**: asphalt with a wall, two lines of breakable
       wreck shells (`prop.wreck_shell`) with three gaps each, and four ramps. Nothing in it is
       dug, so "edits reset each run" holds by construction; the wrecks are rebuilt every match.
-    - **No objective holds yet.** The contribution formula keeps its `50 × holds` term, at 0 until
-      the yard has a hold zone.
-    - **Teams are the first and second six slots.** Drafting by mmr is matchmaking's job (FATE-60),
-      which fills the slots.
+    - **The objective is one zone in the middle of the yard.** 07b §10 scores "objective holds"
+      without saying what they are. A hold counts towards contribution only, never team points.
+    - **Contribution stops at 1,000**, the most the store takes. In a full match of bots everyone
+      passes it, because `damage / 10` alone is worth 1,400 to 5,100. The weights are the spec's and
+      need tuning.
     - **Scoreboard, kill feed, team indicators and the end screen are not in this part.** The
-      results the server reports carry everything they show.
+      results the server reports carry everything they show, but clients are not sent the points yet.
 
 ## The match
 
@@ -34,6 +30,7 @@ sequenceDiagram
     participant S as Activity server
     participant W as Yard (fate-game)
     participant R as BrawlRules
+    participant M as Meta store
     S->>W: build activity.scrapyard_brawl
     S->>S: Lobby (8 to start), Countdown
     S->>W: MatchClock.running_from = t
@@ -44,7 +41,8 @@ sequenceDiagram
         R-->>S: is_over = a team at 50
     end
     S->>S: Ended (Score or Time)
-    S-->>S: MatchResults: contribution, placement, wrecked_for_good per slot
+    S->>M: signed report: contribution, placement, vehicle, wrecked
+    M->>M: loot, rating, own wrecks wrecked for good
 ```
 
 ## Rules
@@ -61,7 +59,10 @@ Each tick the ledger reads the weapons' and damage's messages:
 - when a vehicle is wrecked, the last shooter within the weapons' 5 s kill-credit window gets the
   kill and their team 1 point; every other enemy who broke one of its vital parts in the last 10 s
   gets an assist and their team 0.25. A wreck by a team mate, or with no recent enemy hit, scores
-  nothing.
+  nothing;
+- a team alone in the hold zone for 15 s earns one hold for each of its players inside, and the count
+  starts again. An enemy in the zone, or nobody, resets it. Clients show the zone with the `Defend`
+  [objective cues](../objective-cues.md): a ring, a marker and an edge arrow (`brawl::cue_targets`).
 
 A player's contribution, which FATE-61 rolls loot from, is
 
@@ -73,6 +74,34 @@ for $k$ kills, $a$ assists, $d$ damage dealt to enemies and $h$ objective holds.
 3 kills, 2 assists, 1,250 damage and one hold give $300 + 50 + 125 + 50 = 525$. The winning team
 places 1 and the other 2; a draw places both 1.
 
+## Wrecked
+
+```mermaid
+stateDiagram-v2
+  [*] --> Own: the match starts
+  Own --> Spark: wrecked
+  Spark --> StandIn: 5 s after the wreck, at the team's spawn
+  StandIn --> Spark: wrecked again
+  Own --> Kept: the match ends
+  StandIn --> Lost: the match ends
+  Lost: Own vehicle wrecked for good, back as parts
+  Kept: Own vehicle as it was
+```
+
+The owner's rule: a player's own vehicle that was wrecked stays wrecked once the match is over, and
+they break it down for its parts. During the match they fly as a spark, then drive a stand-in. Leaving
+early changes nothing: everyone who played is in the report. `persist_wrecks` in the activity's file
+and in `data/economy.ron` turns the rule off together, and a test checks that they agree.
+
+Wrecks and salvage pickups are cleared away after 20 s. The game keeps wrecks for two minutes and
+pickups until somebody collects them, and nobody can in the yard: 1,054 lay there after ten minutes,
+which made a tick cost almost three times as much as at the start.
+
+## Teams
+
+Matchmaking drafts two teams by rating ([snake draft](../../architecture/matchmaking.md)). The join
+token carries the team, and the server seats each player in that team's half of the slots.
+
 ## The yard
 
 ```mermaid
@@ -80,7 +109,7 @@ flowchart TB
     subgraph north["Team 0 spawn, z = +105"]
     end
     L1["wreck line z = +40 · gaps at x = −75, 0, +75"]
-    mid["ramps at (±30, 0) and (0, ±18)"]
+    mid["hold zone at (0, 0)<br/>ramps at (±30, 0) and (0, ±18)"]
     L2["wreck line z = −40 · gaps at x = −75, 0, +75"]
     subgraph south["Team 1 spawn, z = −105"]
     end
@@ -101,12 +130,11 @@ brawl_probe -- <scene> [ticks] [seed]` prints the score every 10 s.
 | `test.brawl.bots12` | 12 bots for 90 s (golden) |
 | `bench.brawl30` | 30 bots, 15 a side: the tick cost run |
 
-## Offline results
+On the activity server, `BotLink` gives the same bots only the snapshots a client gets.
 
-`test.brawl.bots12`, seed 1, 90 s of play: 3 : 3.5 points, 6 kills, 2 assists, 52,344 damage and
-10 respawns, 6.5 ms mean and 21.3 ms p99 per tick at a load average of about 50 on the shared Mac.
-At 410 s into the full 12-bot match the score stood at 20.5 : 15.25 (33 kills, 11 assists). The
-full match, the 30-bot cost and the golden are still to record.
+## Numbers
+
+@NUMBERS@
 
 ## Playtest
 

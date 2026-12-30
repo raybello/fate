@@ -199,6 +199,8 @@ pub struct BrawlRun {
     pub own_wrecked: BTreeSet<usize>,
     /// The team that has the hold zone to itself, and for how many ticks.
     pub holding: Option<(u8, u32)>,
+    /// When each salvage pickup lying in the yard was first seen.
+    pickups: BTreeMap<Entity, u32>,
     /// Respawns given.
     pub respawns: u32,
     /// The last enemy hit on each part: (vehicle, part index) → (slot, tick).
@@ -218,6 +220,7 @@ impl BrawlRun {
             own: BTreeMap::new(),
             own_wrecked: BTreeSet::new(),
             holding: None,
+            pickups: BTreeMap::new(),
             respawns: 0,
             last_part_hit: BTreeMap::new(),
             vital_breaks: Vec::new(),
@@ -441,13 +444,21 @@ pub fn brawl_tidy(world: &mut World) {
     for e in old {
         crate::vehicle::despawn_vehicle(world, e);
     }
-    let mut stale: Vec<(Entity, fate_sim::BodyHandle)> = world
+    // The yard has no scavenging, which is what would age a pickup.
+    let lying: BTreeMap<Entity, fate_sim::BodyHandle> = world
         .query::<(Entity, &Pickup)>()
         .iter(world)
-        .filter(|(_, p)| p.age_ticks >= pickup)
         .map(|(e, p)| (e, p.body))
         .collect();
-    stale.sort_unstable_by_key(|(e, _)| *e);
+    let mut run = world.resource_mut::<BrawlRun>();
+    run.pickups.retain(|e, _| lying.contains_key(e));
+    let mut stale = Vec::new();
+    for (e, body) in lying {
+        let since = *run.pickups.entry(e).or_insert(now);
+        if now >= since.saturating_add(pickup) {
+            stale.push((e, body));
+        }
+    }
     for (e, body) in stale {
         let mut p = world.resource_mut::<Physics>();
         if p.world.body_exists(body) {

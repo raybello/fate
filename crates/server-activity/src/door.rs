@@ -92,6 +92,7 @@ mod tests {
         let good = signed(&key, token);
         let pass = Pass {
             token: Token(42),
+            vehicle: Some(9),
             team: Some(1),
             fresh: true,
         };
