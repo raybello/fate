@@ -550,6 +550,8 @@ flowchart TB
   L5 --> MAT
   rng --> L7["7 · Caves (version 2)<br/>worms + caverns, 3.5 to 10 m down<br/>away from the route, LOD 0"]
   L7 --> SDF
+  rng --> L8["8 · Open-world shaping (FATE-128)<br/>eroded uplands, valleys, mesas<br/>open worlds only"]
+  L8 --> H
   L6 --> PF[["PrefabPlacement<br/>houses, gas station, wrecks"]]
 ```
 
@@ -684,6 +686,340 @@ flowchart LR
     - **Caves are LOD 0 only.** Plane did not say. A tunnel is narrower than a far voxel, so it pops in at the LOD 0 ring (256 m), and an opening shows from there.
     - **Cave layers load only within 96 m of the player, on top of the cap.** Plane did not say. Beyond 96 m a tunnel can run below the loaded chunks, so looking into an opening from farther away can show a gap at its floor. Memory matters more than that, especially on the web (Tiny, part 5 review).
     - **Old worlds keep their ground.** Plane asked for version gating. A version 1 world never gets caves, even in chunks it never touched, so its saved edits always land where they were made.
+
+### Open-world shaping (FATE-128)
+
+The open world needs more than the missions' rolling plains and ridged hills: hills you climb in low gear, valleys the rivers run down, and mesas with cliffs to drive around. Layer 8 adds them on top of the natural height, before the town, road and settlement blends. It is on only for a generator made with `Generator::open_world(seed)`, which the [`world.sandbox`](#the-sandbox-scene) scene uses. Mission worlds (`Generator::new`) never run it, so their chunks, goldens and visual references stay as they were. Every number is in `data/worldgen.ron` `open_world`.
+
+```mermaid
+flowchart LR
+  N["natural height h<br/>(layers 1 to 4)"] --> U["+ eroded uplands<br/>derivative-damped fBm"]
+  U --> V["− valleys<br/>along the river field"]
+  V --> M["mesa regions:<br/>+ plateaus on cliffs,<br/>then terraces"]
+  M --> B["town, road, settlement blends<br/>(unchanged)"]
+  K["route mask K · land mask Λ"] -.-> U
+  K -.-> V
+  K -.-> M
+```
+
+**Eroded uplands.** Plain fBm puts the same detail everywhere, which reads as noise. Erosion-like fBm damps each octave by the slope the coarser octaves have already built:
+
+$$
+E(x,z) = \frac{\sum_{i=0}^{n-1} a_i\, \dfrac{N_i}{1 + \varepsilon\,\lvert \mathbf g_i \rvert^2}}{\sum_i a_i},
+\qquad \mathbf g_i = \sum_{j \le i} a_j \nabla N_j,
+\qquad a_i = 2^{-i}
+$$
+
+where $N_i$ is gradient noise at frequency $2^i/\lambda$ and $\nabla N_i$ its analytic gradient (`noise::perlin2_d`). Steep flanks stay smooth and detail gathers on crests and gentle ground, as on land worn by water. The upland height is $u = A\,\big(\tfrac{E+1}{2}\big)^2\,\big(s_p + (1 - s_p)\,H\big)\,K\,\Lambda$: squared so peaks are rarer than lowland, full height $A$ in rocky hills ($H = 1$), a share $s_p$ of it on plains.
+
+**Valleys.** Rivers follow the zero lines of the river field $r$ (layer 3). A valley is a broad trough along the same lines, so rivers run down valley floors: $v = \big(1 - \operatorname{smoothstep}(0, w_v, r)\big)\,\min\!\big(d_v,\ \sigma\,(u + m)\big)$, where $m$ is the mountain height. A valley never cuts more than a share $\sigma$ of the hills around it, so it does not dig the plains into the sea.
+
+**Mesas.** A 3 km region field picks mesa country (biome `Mesa`: dry dirt over rock, bare rock on slopes). There, a plateau rises $h_p$ where an outline field $q$ passes its threshold $\tau$, over a narrow band $c$ that becomes the cliff, and then the ground steps in terraces of height $t$, each flat for $1 - \rho$ of its rise:
+
+$$
+h' = h + h_p\,\operatorname{smoothstep}(\tau, \tau + c, q),
+\qquad
+T(h') = t\Big(\big\lfloor h'/t \big\rfloor + \operatorname{smoothstep}\big(1 - \rho,\ 1,\ \operatorname{frac}(h'/t)\big)\Big)
+$$
+
+blended in by the region weight. $T$ is continuous, so the ground meshes without cracks, and the signed distance's slope correction $(y - h)/\sqrt{1 + |\nabla h|^2}$ keeps the risers inside the quantisation band.
+
+!!! example "Worked example: a mesa column"
+    Take a column in full mesa country ($K = \Lambda = 1$, region weight 1) on plains ($H = 0$), natural height $h = 30$ m, eroded value $E = 0.2$, river field $r = 0.3$ (no valley, since $0.3 > w_v = 0.08$), outline $q = 0.2$.
+
+    - Uplands: $u = 70 \times 0.6^2 \times 0.35 = 8.8$ m, so the ground is at 38.8 m.
+    - Plateau: $q$ is past $\tau + c = 0.15$, so it rises the full $h_p = 30$ m, to 68.8 m.
+    - Terraces of 6 m: $68.8 / 6 = 11.47$, so 11 whole steps and a fraction of 0.47. That is below $1 - \rho = 0.7$, so the column sits on a flat tread at $6 \times 11 = 66$ m.
+
+    The cliff is where $q$ crosses 0.1 to 0.15: over about 15 m of ground ($c\,\lambda_q / 1.5 \approx 0.05 \times 500 / 1.5$), it climbs 30 m, a slope of 2.
+
+**Where it applies.** Everything in layer 8 is multiplied by the route clearance $K$ and the land mask $\Lambda$, as mountains are. On the town, the road and the settlement pad the ground is bit-identical to a mission world's (`tests/open_world.rs`), and so are the spawn, the settlement and the prefabs.
+
+| Seed | Mission ground | Open-world ground |
+| --- | --- | --- |
+| 1 | ![seed 1, mission generator](../assets/img/world/fate-128-map-mission-1.jpg) | ![seed 1, open world: ochre mesa country with terraces and cliffs east of the town](../assets/img/world/fate-128-map-open-1.jpg) |
+| 2 | | ![seed 2, open world](../assets/img/world/fate-128-map-open-2.jpg) |
+| 3 | | ![seed 3, open world](../assets/img/world/fate-128-map-open-3.jpg) |
+| 26 (the sandbox) | | ![the sandbox seed, open world](../assets/img/world/fate-128-map-open-sandbox.jpg) |
+
+*8 km around spawn, 10 m a pixel: `cargo run --release -p fate-world --example worldgen_map -- <seed> map.png 8000 800 open`. Ochre is mesa country, with dark lines along its cliffs; grey is bare rock on steep slopes.*
+
+**How the ground changes.** Over 8 km around spawn, sampled every 10 m (`--example worldgen_heights -- <seed>`):
+
+| Seed | Land | Mean height, mission → open | Highest | Steep ground | Cliffs |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 90 % | 39.2 → 47.6 m | 146 → 171 m | 0.04 → 1.51 % | 0.00 → 0.59 % |
+| 2 | 86 % | 30.4 → 37.6 m | 145 → 174 m | 0.05 → 1.73 % | 0.00 → 0.64 % |
+| 3 | 86 % | 34.5 → 41.5 m | 145 → 176 m | 0.14 → 2.01 % | 0.00 → 0.68 % |
+| 26 | 82 % | 36.7 → 44.8 m | 147 → 179 m | 0.05 → 2.03 % | 0.00 → 0.75 % |
+
+```vegalite
+{
+ "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+ "description": "Share of land per 10 m height band, seed 1, mission against open world",
+ "width": "container",
+ "height": 200,
+ "data": {
+  "values": [
+   {
+    "band_m": 0,
+    "share": 20.77,
+    "generator": "mission"
+   },
+   {
+    "band_m": 10,
+    "share": 22.61,
+    "generator": "mission"
+   },
+   {
+    "band_m": 20,
+    "share": 14.28,
+    "generator": "mission"
+   },
+   {
+    "band_m": 30,
+    "share": 5.31,
+    "generator": "mission"
+   },
+   {
+    "band_m": 40,
+    "share": 4.34,
+    "generator": "mission"
+   },
+   {
+    "band_m": 50,
+    "share": 4.21,
+    "generator": "mission"
+   },
+   {
+    "band_m": 60,
+    "share": 4.68,
+    "generator": "mission"
+   },
+   {
+    "band_m": 70,
+    "share": 5.06,
+    "generator": "mission"
+   },
+   {
+    "band_m": 80,
+    "share": 5.62,
+    "generator": "mission"
+   },
+   {
+    "band_m": 90,
+    "share": 5.44,
+    "generator": "mission"
+   },
+   {
+    "band_m": 100,
+    "share": 4.29,
+    "generator": "mission"
+   },
+   {
+    "band_m": 110,
+    "share": 2.39,
+    "generator": "mission"
+   },
+   {
+    "band_m": 120,
+    "share": 0.87,
+    "generator": "mission"
+   },
+   {
+    "band_m": 130,
+    "share": 0.11,
+    "generator": "mission"
+   },
+   {
+    "band_m": 140,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 150,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 160,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 170,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 180,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 190,
+    "share": 0.0,
+    "generator": "mission"
+   },
+   {
+    "band_m": 0,
+    "share": 15.8,
+    "generator": "open"
+   },
+   {
+    "band_m": 10,
+    "share": 18.08,
+    "generator": "open"
+   },
+   {
+    "band_m": 20,
+    "share": 14.32,
+    "generator": "open"
+   },
+   {
+    "band_m": 30,
+    "share": 8.48,
+    "generator": "open"
+   },
+   {
+    "band_m": 40,
+    "share": 5.98,
+    "generator": "open"
+   },
+   {
+    "band_m": 50,
+    "share": 4.58,
+    "generator": "open"
+   },
+   {
+    "band_m": 60,
+    "share": 3.81,
+    "generator": "open"
+   },
+   {
+    "band_m": 70,
+    "share": 3.95,
+    "generator": "open"
+   },
+   {
+    "band_m": 80,
+    "share": 4.47,
+    "generator": "open"
+   },
+   {
+    "band_m": 90,
+    "share": 4.81,
+    "generator": "open"
+   },
+   {
+    "band_m": 100,
+    "share": 4.91,
+    "generator": "open"
+   },
+   {
+    "band_m": 110,
+    "share": 4.59,
+    "generator": "open"
+   },
+   {
+    "band_m": 120,
+    "share": 3.42,
+    "generator": "open"
+   },
+   {
+    "band_m": 130,
+    "share": 1.87,
+    "generator": "open"
+   },
+   {
+    "band_m": 140,
+    "share": 0.78,
+    "generator": "open"
+   },
+   {
+    "band_m": 150,
+    "share": 0.16,
+    "generator": "open"
+   },
+   {
+    "band_m": 160,
+    "share": 0.01,
+    "generator": "open"
+   },
+   {
+    "band_m": 170,
+    "share": 0.0,
+    "generator": "open"
+   },
+   {
+    "band_m": 180,
+    "share": 0.0,
+    "generator": "open"
+   },
+   {
+    "band_m": 190,
+    "share": 0.0,
+    "generator": "open"
+   }
+  ]
+ },
+ "mark": "bar",
+ "encoding": {
+  "x": {
+   "field": "band_m",
+   "type": "ordinal",
+   "title": "height above sea, m (10 m bands)"
+  },
+  "xOffset": {
+   "field": "generator"
+  },
+  "y": {
+   "field": "share",
+   "type": "quantitative",
+   "title": "share of land, %"
+  },
+  "color": {
+   "field": "generator",
+   "type": "nominal",
+   "title": "generator"
+  }
+ }
+}
+```
+
+*Share of land in each 10 m height band, seed 1. Steep is a slope over `rock_slope` (0.8), where the ground shows rock; a cliff is a slope over 1.5. Slopes are measured over 2 m.*
+
+**Cost.** Layer 8 costs little: per LOD 0 surface chunk of a 256 m square on the first mesa column north-east of spawn, one thread, medians of three alternating runs (`cargo run --release -p fate-world --example open_world_bench -- <seed>`, M-series Mac shared with other builds):
+
+| Seed | Median, mission → open | p95, mission → open | Surface chunks in the square | Chunks residency wants there (cap lifted) |
+| --- | --- | --- | --- | --- |
+| 26 | 0.68 → 0.83 ms | 1.10 → 1.39 ms | 293 → 469 | 2,764 → 3,474 |
+| 1 | 0.62 → 0.67 ms | 0.68 → 0.86 ms | 256 → 257 | 2,321 → 3,013 |
+| 2 | 0.73 → 0.71 ms | 0.94 → 1.22 ms | 451 → 383 | 3,212 → 3,123 |
+| 3 | 0.74 → 0.98 ms | 1.25 → 1.45 ms | 477 → 496 | 4,019 → 4,000 |
+
+All within the 2 ms budget. More relief means more chunk layers per column, so residency wants more chunks in shaped ground, up to about 3,500 against the 3,000 cap. Mission hill country already goes over it (seed 3: 4,019 without shaping), and the least recently wanted far chunks are evicted as before. The fourth terrain level (4 m cells from about 700 m, the next FATE-128 PR) is what brings the far rings back under it.
+
+#### The sandbox scene
+
+`world.sandbox` is the open world to play in: the open-world generator for the seed in `data/world_sandbox.ron` (the runners' default `--seed 1` plays it; any other `--seed N` plays world seed N). The pickup starts on the settlement pad facing away from the town and, in the scripted run, drives off the pad into open ground with a slow weave. The golden `world_sandbox` replays 1,800 ticks of it.
+
+![The pickup drives off the settlement pad over rolling uplands towards terraced mesa country](../assets/img/world/fate-128-sandbox-drive.gif)
+
+*`fate-client-native --scene world.sandbox --frames 1500 --record sandbox.mp4`, seconds 10 to 22, Medium, noon. No foliage yet: trees, grass and rocks come in the foliage PR.*
+
+| Terraced mesa, rock risers | Rolling uplands, terraces on the horizon |
+| --- | --- |
+| ![A terraced mesa beyond a grassy rise, with bare rock on its risers](../assets/img/world/fate-128-sandbox-terraces.jpg) | ![The pickup at 73 km/h on rolling grassland, mesa terraces on the horizon](../assets/img/world/fate-128-sandbox-uplands.jpg) |
+
+![3 km around spawn for the sandbox seed: the town in the middle, the settlement in mesa country to the north-east](../assets/img/world/fate-128-map-sandbox-3km.jpg)
+
+*The sandbox seed, 3 km across, 4 m a pixel. The pickup starts at the red ring and heads away from the town (the white dots).*
+
+??? warning "Differences from Plane (FATE-128)"
+    - **Shaping is a flag, not a new generator version.** Raising `GEN_VERSION` would change every new mission world, and their goldens. Layer 8 is chosen by the world (`Generator::open_world`). Saved player worlds do not record it yet: a world save keeps only the generator version, so open-world saves need a `profile` in `WorldMeta` before player worlds use this generator.
+    - **No hydraulic erosion or simulated rivers.** Erosion is the derivative-damped noise above, a pure function of the position, so a chunk is still generated alone, in under the 2 ms budget, the same on every machine. Rivers stay the noise-line rivers of layer 3; valleys follow them.
+    - **Mesas use the existing materials** (dirt over rock). A dry ochre rock material comes with the biome palettes in the foliage PR.
 
 ### Parameters
 
