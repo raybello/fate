@@ -236,6 +236,26 @@ water_draws = 60
 # server. Main stood at 6.38 MB, and the diet bought the room.
 wasm_gz_mb = 6.8
 
+[server]
+# The activity server's load budgets (spec 07b §12, FATE-66; the Phase 3
+# gate's row 2). Checked every night by `.github/workflows/load.yml`
+# (`scripts/ci/server-load.sh`) on GitHub's hosted Linux: server.yard30 with
+# 30 driving, firing bots and 5% packet loss for five minutes at 60 Hz, with
+# the [tolerance] above.
+# - core_pct: the simulation thread's CPU as a share of one core.
+# - tick_p99_ms: p99 tick time on the clock, ms.
+# - ticks_over_pct: ticks over 16.67 ms on the clock, %.
+# - rss_mb: the server's peak resident memory.
+# - out_mb_s_at_30: bytes out of an instance of 30 players. The nightly bots
+#   are in the server's process and send nothing, so the mixed match
+#   (`.github/workflows/web-transport.yml`, real WebTransport and WebSocket
+#   players) measures it: bytes out per player times 30.
+core_pct = 60
+tick_p99_ms = 12
+ticks_over_pct = 0.1
+rss_mb = 512
+out_mb_s_at_30 = 1.2
+
 [mem]
 # Peak resident memory of fate-sim-run during the perf run.
 runner_rss_mb = 1024
