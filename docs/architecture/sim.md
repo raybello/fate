@@ -41,6 +41,7 @@ classDiagram
     +set_body_state(BodyHandle, &BodyState)
     +step(&StepConfig, &mut Vec~PhysicsEvent~)
     +raycast(origin, dir, max, QueryFilter) Option~RayHit~
+    +body_bounds(BodyHandle) Option~Vec3 pair~
     +shape_cast(&Shape, pos, rot, dir, max, QueryFilter) Option~ShapeHit~
     +snapshot() Vec~u8~
     +restore(&[u8])

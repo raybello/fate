@@ -97,6 +97,12 @@ pub trait PhysicsWorld {
     fn step(&mut self, cfg: &StepConfig, events: &mut Vec<PhysicsEvent>);
     /// Closest hit along a ray. `dir` need not be normalised; `max` is in metres.
     fn raycast(&self, origin: Vec3, dir: Vec3, max: f32, filter: QueryFilter) -> Option<RayHit>;
+    /// The world-space box around `b`'s colliders where they are now, so a ray
+    /// that misses it misses the body. `None` if it has none, or the backend
+    /// does not say.
+    fn body_bounds(&self, _b: BodyHandle) -> Option<(Vec3, Vec3)> {
+        None
+    }
     /// Sweeps `shape` from `pos`/`rot` along `dir` up to `max` metres.
     fn shape_cast(
         &self,

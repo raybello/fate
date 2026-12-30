@@ -65,6 +65,9 @@ pub struct NavTiles {
     /// The samples each tile was last built from, hashed; 0 for a column
     /// with no loaded ground.
     built: BTreeMap<TileCoord, u64>,
+    /// The generated layers of the chunk columns the wanted tiles read. Only
+    /// where to start looking for loaded chunks, so an old answer is safe.
+    layers: BTreeMap<TileCoord, (i64, i64)>,
     /// In due order. In a mutex only so this is `Sync` (part of an ECS
     /// resource); reached through `get_mut`, never locked.
     jobs: Mutex<VecDeque<Job>>,
@@ -90,6 +93,7 @@ impl NavTiles {
             wanted: BTreeMap::new(),
             todo: BTreeSet::new(),
             built: BTreeMap::new(),
+            layers: BTreeMap::new(),
             jobs: Mutex::new(VecDeque::new()),
         }
     }
@@ -204,7 +208,12 @@ impl NavTiles {
 
     /// Copies tile `c`'s samples, unless they are what it was built from.
     fn gather(&mut self, world: &WorldData, c: TileCoord) -> Option<TileInput> {
-        let input = TileInput::gather(world, c, &self.cfg);
+        let known = &mut self.layers;
+        let input = TileInput::gather_with(world, c, &self.cfg, |x, z| {
+            *known
+                .entry(TileCoord::new(x, z))
+                .or_insert_with(|| world.source().deep_layers(x, z, 0))
+        });
         let h = input.as_ref().map_or(0, TileInput::hash);
         let old = self.built.insert(c, h);
         input.filter(|_| old != Some(h))
@@ -259,6 +268,11 @@ impl NavTiles {
                 out.push(c);
             }
         }
+        let wanted = &self.wanted;
+        self.layers.retain(|c, _| {
+            (-1..=1)
+                .any(|z| (-1..=1).any(|x| wanted.contains_key(&TileCoord::new(c.x + x, c.z + z))))
+        });
         let new = self.wanted.keys().filter(|c| !self.built.contains_key(c));
         self.todo.extend(new);
         out
