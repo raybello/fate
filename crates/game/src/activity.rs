@@ -20,6 +20,10 @@ pub const ACTIVITIES: &[(&str, &str)] = &[
         include_str!("../../../data/activities/net_trio.ron"),
     ),
     (
+        "data/activities/quarry_rush.ron",
+        include_str!("../../../data/activities/quarry_rush.ron"),
+    ),
+    (
         "data/activities/yard_skirmish.ron",
         include_str!("../../../data/activities/yard_skirmish.ron"),
     ),
@@ -95,6 +99,9 @@ pub struct ActivityDef {
     /// once it runs.
     #[serde(default)]
     pub late_join: bool,
+    /// Quarry Rush's rules (FATE-63), for an activity that plays them.
+    #[serde(default)]
+    pub quarry: Option<crate::quarry::QuarryDef>,
     /// What the match reports when it ends; `None` reports nothing.
     #[serde(default)]
     pub results: Option<ResultsDef>,
@@ -122,6 +129,9 @@ impl ActivityDef {
         }
         if d.aim_snap.deg_per_s <= 0.0 || d.aim_snap.window_ticks == 0 {
             return Err("aim_snap needs a rate and a window".into());
+        }
+        if let Some(q) = &d.quarry {
+            q.check()?;
         }
         if d.results.as_ref().is_some_and(|r| {
             r.loot.is_empty()
@@ -157,9 +167,25 @@ impl ActivityDef {
                 window_ticks: 12,
             },
             late_join: false,
+            quarry: None,
             results: None,
         }
     }
+}
+
+/// Where the match is, for the simulation's activity systems: the activity
+/// server sets it as the match moves through its phases, and an offline
+/// scene sets it itself. Nothing in it is hashed.
+#[derive(bevy_ecs::prelude::Resource, Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct MatchClock {
+    /// The first tick of play, once the match runs.
+    pub running_from: Option<u32>,
+    /// Players in the match when it started.
+    pub players: usize,
+    /// The match is over: activity systems stop.
+    pub over: bool,
+    /// The activity server drives the clock; an offline scene leaves it.
+    pub server: bool,
 }
 
 /// Every compiled-in activity.
@@ -206,11 +232,10 @@ mod tests {
 
     #[test]
     fn bad_numbers_are_refused() {
-        let good = ACTIVITIES
+        let (_, good) = ACTIVITIES
             .iter()
-            .find(|(path, _)| path.ends_with("yard_skirmish.ron"))
-            .expect("the yard skirmish")
-            .1;
+            .find(|(p, _)| p.ends_with("yard_skirmish.ron"))
+            .expect("the yard");
         assert!(ActivityDef::parse(good).is_ok());
         for (from, to) in [
             ("min_players: 2", "min_players: 0"),

@@ -1983,6 +1983,7 @@ dependencies = [
  "glam 0.33.12",
  "pollster",
  "ron",
+ "rustix 1.1.7",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
