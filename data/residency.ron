@@ -1,0 +1,20 @@
+// Terrain residency (FATE-26, spec 06b §5; FATE-128): which chunks stay
+// loaded around the player, at which level of detail. Source of truth for
+// docs/architecture/world.md "Residency".
+(
+    version: 1,
+    // Outer radius, m, of LOD 0 (0.5 m cells), LOD 1 (1 m) and the far ring.
+    rings: (256.0, 512.0, 1024.0),
+    // FATE-128: the far ring is split at `lod3_from_m`: LOD 2 (2 m cells)
+    // inside, LOD 3 (4 m cells, 128 m columns) beyond, where 2 m cells are
+    // finer than the view can show through the fog. Remove it (or set it at
+    // or past the far ring) for LOD 2 out to the far ring, as before.
+    lod3_from_m: Some(704.0),
+    // Most chunks kept loaded; the least recently wanted go first.
+    cap: 3000,
+    // Chunks within this of the player load at once, whatever the budget:
+    // everything physics reads (colliders, their margin, neighbours).
+    sync_m: 96.0,
+    // Most farther chunks generated per update, nearest first.
+    loads_per_update: 64,
+)
