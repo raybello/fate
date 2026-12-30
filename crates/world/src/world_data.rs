@@ -675,8 +675,11 @@ impl WorldData {
     /// material is that of the solid sample nearest the surface among the
     /// eight around `p` (what a wheel touching the surface reads), or air. Unloaded
     /// space reads as air far from the surface.
+    ///
+    /// Only LOD 0 to 2: LOD 3 chunks (FATE-128) are loaded for drawing
+    /// alone, so what the simulation reads never depends on them.
     pub fn sample(&self, p: WorldPos) -> (f32, Material) {
-        for lod in 0..=crate::voxel::MAX_LOD {
+        for lod in 0..=crate::voxel::SIM_MAX_LOD {
             let c = ChunkCoord::containing(p.chunk, lod);
             if let Some(chunk) = self.chunks.get(&c) {
                 return sample_chunk(chunk, c, p);

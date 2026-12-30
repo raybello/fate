@@ -1047,14 +1047,29 @@ The `perf` CI job checks `[world] gen_chunk_ms` and `spawn_region_s`. The genera
 
 ## Residency
 
-`Residency::update(world, focus)` keeps the chunks around the focus loaded. The wanted set is a quadtree over chunk columns: start from LOD 2 columns (64 m) within 1,024 m, split a column into four LOD 1 children while its nearest point is within 512 m, and those into LOD 0 children within 256 m. Distance is horizontal. The result tiles the ground with no gaps or overlaps (unit test). Each column loads only the layers that `ChunkSource::surface_layers` says can hold the surface. LOD 0 columns within `sync_m` also load the cave layers under them (`ChunkSource::deep_layers`, [Caves](#caves-fate-133)), outside the cap.
+`Residency::update(world, focus)` keeps the chunks around the focus loaded. The wanted set is a quadtree over chunk columns: start from LOD 3 columns (128 m, 4 m cells) within 1,024 m, split a column into four LOD 2 children while its nearest point is within 704 m, those into LOD 1 children within 512 m, and those into LOD 0 children within 256 m. Every number is in `data/residency.ron`. Distance is horizontal. The result tiles the ground with no gaps or overlaps (unit test). Each column loads only the layers that `ChunkSource::surface_layers` says can hold the surface. LOD 0 columns within `sync_m` also load the cave layers under them (`ChunkSource::deep_layers`, [Caves](#caves-fate-133)), outside the cap.
 
 ![Residency wanted set around the origin: LOD 0 inside 256 m, LOD 1 to 512 m, LOD 2 beyond](../assets/img/world/fate-26-residency.svg)
+
+*The wanted set as FATE-26 drew it, before the fourth level: since FATE-128 the far ring is LOD 3 beyond 704 m.*
+
+**The fourth level (FATE-128).** The far ring used to be drawn as LOD 2 (2 m cells) out to 1,024 m. Through the fog, 2 m cells past about 700 m are finer than the view can show ([ADR 0015](../adr/0015-terra-concepts.md)), so `lod3_from_m` splits the far ring **for drawing**: LOD 2 inside 704 m, LOD 3 beyond. One LOD 3 column replaces four LOD 2 columns, with a quarter of their triangles.
+
+Residency keeps two sets. The **wanted set** is what the simulation loads, counts towards the cap and evicts: LOD 2 out to the far ring, exactly as before the split. The **draw set** (`Residency::drawn`) is the same with the split. Its LOD 3 chunks load as extras once the wanted set is all in, on top of the cap, and residency evicts them itself when they leave the draw set. `WorldData::sample` reads LOD 0 to 2 only (`SIM_MAX_LOD`). So nothing the simulation reads, and no chunk it loads or evicts, depends on the split, and every golden replays as it did (`the_split_leaves_the_simulations_chunks_alone` walks a focus across the world with a small cap and compares the loaded LOD 0 to 2 chunks update by update). The split applies only when `lod3_from_m` lies between the middle and the far ring, so scenes that shrink the rings (`[64, 64, 64]` in the tests) are as they were. Skirts close the seams between levels as they do between the others, and the client's stand-in (`standing_in`) covers a chunk changing level with its coarser parent or finer children until the new mesh is ready.
+
+| Around spawn, cap lifted, drawn | LOD 2 to 1,024 m | LOD 3 from 704 m | Change |
+| --- | --- | --- | --- |
+| Chunks drawn, seeds 1 / 2 / 3 | 2,691 / 2,665 / 2,775 | 2,317 / 2,334 / 2,434 | −14 %, −12 %, −12 % |
+| Far-ring chunks (LOD 2 + 3), seed 1 | 812 | 324 + 114 | −46 % |
+| Far-ring triangles, seed 1 | 1.52 M | 0.63 M + 0.27 M | −41 % |
+| Chunks drawn at the settlement, seed 3 (the hilliest) | 3,689 | 3,219 | −13 % |
+
+*`cargo run --release -p fate-world --example far_lod_stats`. The columns compare what is drawn with and without the split. Triangles are of every drawn chunk's render mesh, not only those in view; the numbers in view are in [ADR 0015](../adr/0015-terra-concepts.md#the-fourth-level-fate-128). Memory goes up a little rather than down: the wanted set still holds its LOD 2 chunks for the simulation, and the LOD 3 extras (about 110 to 180 chunks, 72 KB each) come on top.*
 
 - **The synchronous ring** (FATE-124): every wanted chunk whose column is within `sync_m` (96 m) of the focus loads on every call, whatever the budget. That ring covers everything physics reads: the collider radius (48 m), its free margin (8 m), the neighbour chunks the collider meshes need (32 m) and the refresh distance (4 m), 92 m in all. So the simulation never depends on how fast the rest loads. `tests/terrain_stream.rs` drives flat out with every chunk loaded and with nothing beyond the ring, and gets the same hashes. A probe moving at 140 km/h always has a live collider under it.
 - **The rest** loads nearest first, at most `loads_per_update` (64) per call, and within `far_budget` ms when one is set (the web client uses 4 ms on its own clock). These chunks only feed rendering. `update_sync` loads the ring alone; scenes prime with it, so the first frame does not wait for the 1 km set. FATE-27 and FATE-28 move generation onto the job pool through `WorldData::build` and `insert`.
 - The wanted set is recomputed only when the focus has moved more than 4 m since the last time, or the cap is exceeded. While loads are pending, the same list is worked through. Re-scanning the 1 km set every update while a budgeted loader caught up had cost the web client most of each frame.
-- Chunks that leave the wanted set stay cached. When more than 3,000 are resident, plus the cave layers wanted under the focus (`Residency::limit`), the least recently wanted are evicted (LRU).
+- Chunks that leave the wanted set stay cached. When more than 3,000 (`cap`) are resident, plus the cave layers wanted under the focus (`Residency::limit`), the least recently wanted are evicted (LRU).
 - Every change goes to the world's event stream, drained with `WorldData::drain_events`: `Loaded`, `Dirty` and `Evicted`.
 
 ### Bodies outside the collider ring (FATE-139)
