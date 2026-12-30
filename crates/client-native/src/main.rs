@@ -251,6 +251,9 @@ struct Args {
     /// With `--perf-capture`: the scenes to profile, comma-separated.
     #[arg(long)]
     perf_scenes: Option<String>,
+    /// With `--perf-capture --join`: frames to record in the networked capture.
+    #[arg(long, default_value_t = 600)]
+    perf_frames: u32,
     /// Draw every model in full at any distance (`--perf-capture`, FATE-127),
     /// to compare with the LODs.
     #[arg(long)]
@@ -1293,6 +1296,11 @@ fn main() -> Result<()> {
         return tread_capture::run(dir);
     }
     if let Some(dir) = &args.perf_capture {
+        if let Some(addr) = &args.join {
+            return perf_capture::run_net(dir, &args.preset, args.perf_frames, |r| {
+                join_server(r, &args, addr)
+            });
+        }
         return perf_capture::run(
             dir,
             args.perf_scenes.as_deref(),

@@ -39,14 +39,15 @@ struct VehicleDyn {
 pub struct RewindState {
     /// Completed ticks.
     pub tick: Tick,
-    physics: Vec<u8>,
+    physics: Option<fate_sim::RapierRewind>,
     vehicles: Vec<VehicleDyn>,
 }
 
 impl RewindState {
-    /// Bytes held (the physics snapshot dominates).
+    /// Approximate heap bytes owned by this snapshot (excluding shared
+    /// `SharedShape` / terrain `TriMesh` geometry held by `Arc`).
     pub fn bytes(&self) -> usize {
-        self.physics.len()
+        self.physics.as_ref().map_or(0, |p| p.approx_bytes())
             + self
                 .vehicles
                 .iter()
@@ -55,16 +56,164 @@ impl RewindState {
     }
 }
 
+/// Local pose of one remote vehicle part relative to its chassis root, used
+/// to update render transforms directly once child physics bodies are removed.
+#[derive(Copy, Clone, Debug)]
+pub struct RemotePartOffset {
+    /// Part index in `VehicleEntry::assembly.parts`.
+    pub index: usize,
+    /// ECS entity holding the part's render `Transform`.
+    pub entity: Entity,
+    /// Position in chassis-local space.
+    pub pos: fate_core::Vec3,
+    /// Rotation in chassis-local space.
+    pub rot: fate_core::Quat,
+}
+
+/// Freezes every vehicle other than `own` on a networked client (ADR 0013):
+/// removes their physics joints and child part bodies (keeping only the
+/// disabled chassis body as an optional contact proxy), marks them LOD tier 3,
+/// and returns each remote vehicle's chassis-relative part offsets for direct
+/// render-transform updates.
+pub fn freeze_remote_vehicles(
+    world: &mut World,
+    own: Entity,
+) -> std::collections::BTreeMap<Entity, Vec<RemotePartOffset>> {
+    let mut offsets = std::collections::BTreeMap::new();
+    let (joints, child_bodies, roots, proxy_colliders) = {
+        let Some(p) = world.get_resource::<Physics>() else {
+            return offsets;
+        };
+        let Some(vs) = world.get_resource::<Vehicles>() else {
+            return offsets;
+        };
+        let mut joints = Vec::new();
+        let mut child_bodies = Vec::new();
+        let mut roots = Vec::new();
+        let mut proxy_colliders = Vec::new();
+        for v in &vs.0 {
+            if v.entity == own {
+                continue;
+            }
+            for j in &v.assembly.joints {
+                if j.alive {
+                    joints.push(j.joint);
+                }
+            }
+            let root = v.assembly.root;
+            if p.world.body_exists(root) {
+                let r = p.world.body_state(root);
+                let inv_rot = r.rot.inverse();
+                let mut list = Vec::with_capacity(v.assembly.parts.len());
+                let (mut ms, mut mc) = (0.0f32, Vec3::ZERO);
+                for (i, pt) in v.assembly.parts.iter().enumerate() {
+                    let (lpos, lrot) = if pt.body == root || !p.world.body_exists(pt.body) {
+                        (fate_core::Vec3::ZERO, fate_core::Quat::IDENTITY)
+                    } else {
+                        let s = p.world.body_state(pt.body);
+                        (inv_rot * (s.pos - r.pos), (inv_rot * s.rot).normalize())
+                    };
+                    if pt.attached && p.world.body_exists(pt.body) {
+                        let c = inv_rot * (p.world.body_com(pt.body) - r.pos);
+                        ms += pt.mass;
+                        mc += c * pt.mass;
+                    }
+                    if let Some(&pe) = v.parts.get(i) {
+                        list.push(RemotePartOffset {
+                            index: i,
+                            entity: pe,
+                            pos: lpos,
+                            rot: lrot,
+                        });
+                        if pt.body != root
+                            && pt.attached
+                            && let Some(bs) = world.get::<crate::physics::BodyShapes>(pe)
+                        {
+                            for (shape, iso) in &bs.shapes {
+                                let mut desc = fate_sim::ColliderDesc::new(shape.clone());
+                                desc.offset = lpos + lrot * iso.pos;
+                                desc.rot = (lrot * iso.rot).normalize();
+                                desc.groups = fate_sim::CollisionGroups::new(
+                                    fate_sim::groups::VEHICLE,
+                                    fate_sim::groups::ALL,
+                                );
+                                desc.friction = 0.8;
+                                proxy_colliders.push((root, desc));
+                            }
+                        }
+                    }
+                    if pt.body != root {
+                        child_bodies.push(pt.body);
+                    }
+                }
+                let com = mc / ms.max(1e-6);
+                roots.push((root, ms, com));
+                offsets.insert(v.entity, list);
+            }
+        }
+        (joints, child_bodies, roots, proxy_colliders)
+    };
+    if let Some(mut vs) = world.get_resource_mut::<Vehicles>() {
+        for v in vs.0.iter_mut() {
+            v.lod_tier = if v.entity == own { 0 } else { 3 };
+        }
+    }
+    if let Some(mut p) = world.get_resource_mut::<Physics>() {
+        for j in joints {
+            if p.world.joint_exists(j) {
+                p.world.remove_joint(j);
+            }
+        }
+        for b in child_bodies {
+            if p.world.body_exists(b) {
+                p.world.remove_body(b);
+            }
+        }
+        for (root, desc) in proxy_colliders {
+            if p.world.body_exists(root) {
+                p.world.add_collider(root, &desc);
+            }
+        }
+        for (root, ms, com) in roots {
+            if p.world.body_exists(root) {
+                if ms > 0.0 {
+                    p.world.set_body_mass_com(root, Some(ms), Some(com));
+                }
+                p.world.set_body_enabled(root, false);
+            }
+        }
+    }
+    offsets
+}
+
+/// Enables or disables a remote vehicle's chassis body as a contact stand-in
+/// when it enters or leaves the own vehicle's contact radius.
+pub fn set_vehicle_proxy_enabled(world: &mut World, e: Entity, enabled: bool) {
+    let root = world
+        .get_resource::<Vehicles>()
+        .and_then(|vs| vs.0.iter().find(|v| v.entity == e))
+        .map(|v| v.assembly.root);
+    let Some(root) = root else { return };
+    if let Some(mut p) = world.get_resource_mut::<Physics>()
+        && p.world.body_exists(root)
+    {
+        p.world.set_body_enabled(root, enabled);
+    }
+}
+
 /// The state of `world` now.
 pub fn save(world: &World) -> RewindState {
     let physics = world
         .get_resource::<Physics>()
-        .map(|p| p.world.snapshot())
-        .unwrap_or_default();
+        .map(|p| p.world.rewind_save());
+    let client_only = world
+        .get_resource::<crate::damage::ServerAuthority>()
+        .is_some();
     let vehicles = world
         .get_resource::<Vehicles>()
         .map(|vs| {
             vs.0.iter()
+                .filter(|v| !client_only || v.full_sim())
                 .map(|v| VehicleDyn {
                     entity: v.entity,
                     tires: v.tires.clone(),
@@ -117,8 +266,8 @@ pub fn load(world: &mut World, s: &RewindState) {
 }
 
 fn load_physics(world: &mut World, s: &RewindState) {
-    if let Some(mut p) = world.get_resource_mut::<Physics>() {
-        p.world.restore(&s.physics);
+    if let (Some(mut p), Some(phys)) = (world.get_resource_mut::<Physics>(), s.physics.as_ref()) {
+        p.world.rewind_restore(phys);
     }
     world.insert_resource(s.tick);
 }
