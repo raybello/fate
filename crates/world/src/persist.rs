@@ -329,6 +329,13 @@ pub enum StoreError {
 /// number of edits, appends must start exactly there, and a snapshot covers
 /// every edit up to and including its `upto_seq`.
 pub trait WorldStore {
+    /// The store's own time, ms since the epoch, when it has a trusted one
+    /// (a server or a backend store). Local stores (files, IndexedDB, the
+    /// in-memory test store) answer `None`: the device clock is not trusted
+    /// for timed rules such as loot cache refills (FATE-128).
+    fn now_ms(&mut self) -> Option<u64> {
+        None
+    }
     /// Creates a world and returns its id.
     fn create_world(
         &mut self,
