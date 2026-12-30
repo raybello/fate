@@ -1019,7 +1019,7 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
     use fate_tools::orchestrator::{Orchestrator, ThisMachine, Tuning};
     let mut it = args.into_iter();
     let (mut server_id, mut key, mut host) = (None, None, None);
-    let (mut url, mut db) = (None, None);
+    let (mut url, mut db, mut activity_server_id) = (None, None, None);
     // Next to this binary by default.
     let mut binary = std::env::current_exe()?.with_file_name("fate-server-activity");
     while let Some(a) = it.next() {
@@ -1027,6 +1027,7 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
         match a.as_str() {
             "--server-id" => server_id = Some(value()?.parse::<u32>()?),
             "--key" => key = Some(PathBuf::from(value()?)),
+            "--activity-server-id" => activity_server_id = Some(value()?.parse::<u32>()?),
             "--host" => host = Some(value()?),
             "--url" => url = Some(value()?),
             "--db" => db = Some(value()?),
@@ -1059,6 +1060,7 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
         vec![ThisMachine {
             binary,
             host: host.context("--host is required")?,
+            server_id: activity_server_id.context("--activity-server-id is required")?,
         }],
     );
     let closed = pollster::block_on(o.recover()).map_err(anyhow::Error::msg)?;
