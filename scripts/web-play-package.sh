@@ -15,7 +15,7 @@ out=${2:-site/play}
 
 mkdir -p "$out"
 cp "$src"/fate_client_web.js "$src"/fate_client_web_bg.wasm "$out"/
-cp crates/client-web/web/coi.js crates/client-web/web/coi-sw.js "$out"/
+cp crates/client-web/web/coi.js crates/client-web/web/coi-sw.js crates/client-web/web/account.js "$out"/
 # The streamed assets: the index and its volumes (FATE-65). Volumes of an
 # earlier package have other names.
 [ -f "$src/fate.pak" ] || { echo "no $src/fate.pak (run scripts/build-pak.sh)" >&2; exit 2; }
