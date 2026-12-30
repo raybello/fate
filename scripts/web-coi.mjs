@@ -5,25 +5,28 @@
 // rings) works:
 //
 //   play     /play/: crossOriginIsolated, SharedArrayBuffer, the client
-//            draws its first frame; reports the start-up phases and the
-//            bytes fetched.
+//            draws its first frame and its models arrive from fate.pak;
+//            reports the start-up phases and the bytes fetched.
 //   threads  /threads/threads.html: the threaded spike (ADR 0003) starts
 //            its wasm-bindgen-rayon pool and meshes on it.
+//   quarry   /threaded/: the full threaded client renders Quarry Rush.
 //
 // Prints one JSON line per case and exits 1 if any fails.
 //
 //   node scripts/web-coi.mjs --root <dir>   # serve <dir> with no headers
 //        [--url https://raybello.github.io/fate/]   # or test a live site
 //        [--cases play,threads] [--mbps 50] [--encoding gzip|br|identity]
-//        [--repeat] [--headers] [--software] [--chrome <path>]
+//        [--repeat] [--runs N] [--headers] [--software] [--chrome <path>]
 //
 // <dir> holds play/ (scripts/web-play-package.sh) and, for the threads
 // case, threads/ (scripts/web-build-bench.sh mt-simd, or CI's
 // fate-threads-spike artefact). With --root, --mbps throttles the local
 // server to that link speed (20 ms per request) for the cold-load budget,
 // and --encoding picks what it compresses with (gzip, as Pages does, by
-// default). --repeat also times a second visit, with the browser cache and
-// the worker warm. Needs
+// default). The local server answers range requests as Pages does, and with
+// --headers ignores them as Cloudflare does, so both ways of reading fate.pak
+// are tested. --repeat also times a second visit, with the browser cache and
+// the worker warm; --runs repeats the play case in new profiles. Needs
 // `playwright-core` (npm i playwright-core) and a Chromium: --chrome,
 // $CHROME, or Playwright's cached headless shell.
 
@@ -51,6 +54,7 @@ const root = opt("--root", null);
 const cases = opt("--cases", "play,threads").split(",");
 const mbps = Number(opt("--mbps", 0));
 const repeat = args.includes("--repeat");
+const runs = Number(opt("--runs", 1));
 
 function defaultChrome() {
   if (process.env.CHROME) return process.env.CHROME;
@@ -124,12 +128,17 @@ if (root) {
       return;
     }
     const b = body(file);
-    sent.bytes += b.data.length;
+    const range = !sendHeaders && !b.enc && /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
+    const size = b.data.length;
+    const [from, to] = range ? [Number(range[1]), range[2] ? Math.min(Number(range[2]) + 1, size) : size] : [0, size];
+    const data = b.data.subarray(from, to);
+    sent.bytes += data.length;
     sent.requests += 1;
-    res.writeHead(200, {
+    res.writeHead(range ? 206 : 200, {
       "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
-      "Content-Length": b.data.length,
+      "Content-Length": data.length,
       "Cache-Control": "max-age=600",
+      ...(range ? { "Content-Range": `bytes ${from}-${to - 1}/${size}` } : {}),
       ...(b.enc ? { "Content-Encoding": b.enc } : {}),
       ...(sendHeaders
         ? {
@@ -137,9 +146,9 @@ if (root) {
             "Cross-Origin-Embedder-Policy": "require-corp",
             "Cross-Origin-Resource-Policy": "same-origin",
           }
-        : {}),
+        : { "Accept-Ranges": "bytes" }),
     });
-    await send(res, b.data);
+    await send(res, data);
   });
   // Compress everything up front, so the timings never include it.
   const walk = (d) => readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(join(d, e.name)) : body(join(d, e.name))));
@@ -179,8 +188,21 @@ const fetched = (page) =>
 
 async function playVisit(page) {
   const logs = [];
-  page.on("console", (m) => m.type() === "error" && logs.push(m.text()));
+  // The client's log is console.log at every level: a streamed file that did
+  // not load is a WARN naming it.
+  const missing = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") logs.push(m.text());
+    if (/WARN[^]*assets\//.test(m.text())) missing.push(m.text());
+  });
+  const pak = { whole: 0, ranges: 0 };
+  page.on("response", (r) => {
+    if (r.url().includes("/fate-vol.")) pak[r.status() === 206 ? "ranges" : "whole"]++;
+  });
   page.on("pageerror", (e) => logs.push(String(e)));
+  // Chrome's console line for a failed load has no URL; name the page's own
+  // (the browser's favicon probe is not a page request).
+  page.on("response", (r) => r.status() >= 400 && logs.push(`${r.status()} ${r.url()}`));
   // Document loads (the first, plus coi.js's reload); history.replaceState
   // is not one.
   let navigations = 0;
@@ -206,8 +228,12 @@ async function playVisit(page) {
       error: document.getElementById("error")?.textContent || null,
     };
   });
+  // By the first frame, then until the scene's models are in.
   const served = root ? { served_bytes: sent.bytes - before.bytes, served_requests: sent.requests - before.requests } : {};
-  return { ...s, reloads: Math.max(0, navigations - 1), wall_ms: wall, ...served, ...(await fetched(page)), errors: logs.slice(0, 5) };
+  const early = await fetched(page);
+  const models = s.error ? null : await page.waitForSelector("canvas[data-models-ms]", { state: "attached", timeout: 180000 });
+  const models_ms = models && Number(await models.getAttribute("data-models-ms"));
+  return { ...s, reloads: Math.max(0, navigations - 1), wall_ms: wall, ...served, ...early, models_ms, pak, missing, errors: logs.slice(0, 5) };
 }
 
 async function play() {
@@ -216,6 +242,9 @@ async function play() {
   const cold = await playVisit(page);
   await page.close();
   const r = { case: "play", ok: cold.isolated && cold.sab && !cold.error && Number.isFinite(cold.first_frame_ms), mbps: mbps || null, encoding: root ? encoding : null, cold };
+  // Every file came, and by range exactly when the host answers ranges.
+  r.ok &&= cold.missing.length === 0 && cold.pak.whole + cold.pak.ranges > 0;
+  if (root) r.ok &&= (sendHeaders ? cold.pak.ranges : cold.pak.whole) === 0;
   // With the host's headers the first load is isolated: no reload.
   if (sendHeaders) r.ok &&= cold.reloads === 0;
   if (repeat) {
@@ -252,9 +281,49 @@ async function threads() {
   return r;
 }
 
+async function quarry() {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  page.on("console", (message) => {
+    if (message.type() === "error" && /Atomics\.wait/.test(message.text())) errors.push(message.text());
+  });
+  let failure = null;
+  try {
+    const query = new URLSearchParams({ scene: "activity.quarry_rush", saves: "off", preset: "low" });
+    if (process.platform !== "darwin" || args.includes("--software")) query.set("backend", "webgl2");
+    await page.goto(base + "threaded/?" + query);
+    await page.waitForFunction(
+      () => Number(document.querySelector("canvas")?.dataset.frames) >= 120 || document.getElementById("error")?.textContent,
+      null,
+      { timeout: 120000 },
+    );
+  } catch (error) {
+    failure = String(error);
+  }
+  const state = await page.evaluate(() => {
+    const canvas = document.querySelector("canvas");
+    return {
+      isolated: self.crossOriginIsolated,
+      pool_threads: Number(canvas?.dataset.rayonThreads ?? 0),
+      frames: Number(canvas?.dataset.frames ?? 0),
+      error: document.getElementById("error")?.textContent || null,
+    };
+  });
+  await page.close();
+  return {
+    case: "quarry",
+    ...state,
+    errors,
+    failure,
+    ok: state.isolated && state.pool_threads >= 1 && state.frames >= 120 && !state.error && !failure && !errors.length,
+  };
+}
+
 let failed = false;
-for (const c of cases) {
-  const r = c === "play" ? await play() : c === "threads" ? await threads() : { case: c, ok: false, error: "unknown case" };
+for (const c of cases.flatMap((c) => Array(c === "play" ? runs : 1).fill(c))) {
+  const run = { play, threads, quarry }[c];
+  const r = run ? await run() : { case: c, ok: false, error: "unknown case" };
   failed ||= !r.ok;
   console.log(JSON.stringify(r));
   if (process.env.GITHUB_STEP_SUMMARY) {
@@ -262,7 +331,7 @@ for (const c of cases) {
     const what =
       r.case === "play"
         ? `isolated ${v.isolated}, SharedArrayBuffer ${v.sab}, reloads ${v.reloads}, first frame ${v.first_frame_ms} ms (${v.backend ?? "no backend"})`
-        : `isolated ${r.isolated}, pool ${r.pool_threads} threads, meshing ${r.speedup}× faster`;
+        : `isolated ${r.isolated}, pool ${r.pool_threads} threads${r.case === "quarry" ? `, ${r.frames} frames` : `, meshing ${r.speedup}× faster`}`;
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${r.ok ? "✅" : "❌"} ${r.case}${sendHeaders ? " (host headers)" : " (no headers)"}: ${what}\n`);
   }
 }

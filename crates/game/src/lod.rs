@@ -247,6 +247,14 @@ fn ground_below(world: &RapierWorld, at: Vec3, probe: f32) -> bool {
 /// Decides every vehicle's tier for this tick and switches those that
 /// change, before the vehicle systems run.
 pub fn decide_tiers(world: &mut World) {
+    // A networked client simulates only its own vehicle; remote vehicles are
+    // held at tier 3 by `NetPlay` (ADR 0013).
+    if world
+        .get_resource::<crate::damage::ServerAuthority>()
+        .is_some()
+    {
+        return;
+    }
     let players = players(world);
     if players.is_empty() {
         return;

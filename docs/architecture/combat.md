@@ -125,7 +125,7 @@ too:
 | --- | --- |
 | ![A second truck on the first](../assets/img/fate-37-stacked/cargo-before.jpg) | ![One truck with its crates](../assets/img/fate-37-stacked/cargo-after.jpg) | `content::WEAPON_MODELS` embeds the geometry-only copy
 for the sim (`build.rs` strips it like the vehicles'), and
-`scripts/copy-streamed-assets.sh` ships the full glb for the clients to
+[`fate.pak`](../specs/asset-pack.md) ships the full glb for the clients to
 stream.
 
 ## Aiming, convergence and Sync cone (FATE-143)

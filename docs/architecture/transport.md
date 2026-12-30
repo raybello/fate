@@ -42,6 +42,13 @@ flowchart LR
 - The WebSocket listener speaks plain `ws://`. In production TLS ends at the
   proxy in front of the server (FATE-65). Browsers accept `ws://localhost`
   from a secure page.
+- The desktop client also connects to a `wss://` fallback: a tester off the
+  host's network reaches a match only that way, through the playtest tunnel
+  (FATE-67, ADR 0017), because a tunnel carries no UDP. It checks the
+  proxy's certificate against the platform's roots, by rustls on ring as
+  wtransport builds it, with no pinning and no switch to skip the check.
+  `SSL_CERT_FILE` or `SSL_CERT_DIR` replace the roots, which is how a dev CA
+  such as Caddy's `tls internal` root is trusted.
 - A server that drops a client first waits, for at most 0.5 s, until the client
   has every event sent before it. Otherwise the `Kick` that says why could be
   lost with the connection.

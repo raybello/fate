@@ -654,8 +654,22 @@ impl NativeClient {
     }
 
     /// Closes the connection.
-    pub fn close(self) {
+    pub fn close(mut self) {
         let _ = self.tx.send(Out::Close("bye".into()));
+        // Shutting the runtime down cancels the task that says goodbye, and
+        // the server would then wait out its idle timeout: let it finish.
+        self.rt.block_on(async {
+            let gone = async {
+                while let Some(i) = self.rx.recv().await {
+                    if matches!(i, Incoming::Closed(_)) {
+                        break;
+                    }
+                }
+            };
+            let _ = tokio::time::timeout(CLOSE_WAIT + Duration::from_millis(200), gone).await;
+            // The endpoint sends the close on its own task.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        });
         self.rt.shutdown_timeout(Duration::from_millis(200));
     }
 }

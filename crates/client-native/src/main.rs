@@ -45,6 +45,7 @@ mod playtest;
 use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo, NetSession};
 
+mod account;
 mod aim_capture;
 mod audio_out;
 mod camp_capture;
@@ -250,6 +251,9 @@ struct Args {
     /// With `--perf-capture`: the scenes to profile, comma-separated.
     #[arg(long)]
     perf_scenes: Option<String>,
+    /// With `--perf-capture --join`: frames to record in the networked capture.
+    #[arg(long, default_value_t = 600)]
+    perf_frames: u32,
     /// Draw every model in full at any distance (`--perf-capture`, FATE-127),
     /// to compare with the LODs.
     #[arg(long)]
@@ -346,12 +350,9 @@ struct Args {
     /// SpacetimeDB address (`http://127.0.0.1:3010`). The player signs in
     /// with the token saved in the save folder (`meta-token`), or as a new
     /// anonymous player named `--join-token`; their ticket, items and garage
-    /// are pushed. Needs `--meta-db`.
-    #[arg(long, value_name = "URL", requires = "meta_db")]
+    /// are pushed. The database is `--meta-db`.
+    #[arg(long, value_name = "URL")]
     meta_url: Option<String>,
-    /// The meta store's database (`fate-meta`).
-    #[arg(long, value_name = "DB", requires = "meta_url")]
-    meta_db: Option<String>,
     /// Script the online loop from the title for the evidence capture
     /// (FATE-60): Play online, the first activity and the first vehicle,
     /// then drive in circles while the match runs and press Continue on the
@@ -427,6 +428,30 @@ struct Args {
     /// Print the version line and exit.
     #[arg(long)]
     print_version: bool,
+    /// Sign in to the meta store at this SpacetimeDB URL (FATE-99): the
+    /// token is kept in the OS keychain. Without it the game plays solo.
+    #[arg(long, value_name = "URL")]
+    meta: Option<String>,
+    /// The meta store's database.
+    #[arg(long, value_name = "DB", default_value = "fate-meta")]
+    meta_db: String,
+    /// The identity provider for --link-account and --recover-account
+    /// (an OIDC issuer URL; `fate-auth --dev` in development).
+    #[arg(long, value_name = "URL")]
+    issuer: Option<String>,
+    /// The provider's client id for this app.
+    #[arg(long, value_name = "ID", default_value = "fate-desktop")]
+    client_id: String,
+    /// Link this machine's account to the provider, in the browser, and exit.
+    #[arg(long, requires_all = ["meta", "issuer"])]
+    link_account: bool,
+    /// Sign in to the provider's account on this machine, in the browser,
+    /// and exit: the account recovered from another device.
+    #[arg(long, requires_all = ["meta", "issuer"])]
+    recover_account: bool,
+    /// Forget the kept sign-in token and exit.
+    #[arg(long)]
+    sign_out: bool,
 }
 
 struct Running {
@@ -588,7 +613,8 @@ impl Client {
             ui.set_missions(playtest::Playtest::builtin().mission_rows());
         }
         ui.data.join_server = self.args.server.clone();
-        if let (Some(url), Some(db)) = (&self.args.meta_url, &self.args.meta_db) {
+        if let Some(url) = &self.args.meta_url {
+            let db = &self.args.meta_db;
             // The token from the last session, if any (FATE-99); a new one
             // is kept for next time.
             let file = self.save_dir().join("meta-token");
@@ -1407,6 +1433,9 @@ fn main() -> Result<()> {
         args.play = p.play;
         args.menu = p.title_menu;
     }
+    if let Some(code) = account_commands(&args)? {
+        std::process::exit(code);
+    }
     if args.print_version {
         println!("{}", version_line());
         return Ok(());
@@ -1462,6 +1491,11 @@ fn main() -> Result<()> {
         return tread_capture::run(dir);
     }
     if let Some(dir) = &args.perf_capture {
+        if let Some(addr) = &args.join {
+            return perf_capture::run_net(dir, &args.preset, args.perf_frames, |r| {
+                join_server(r, &args, addr, args.join_token.as_bytes())
+            });
+        }
         return perf_capture::run(
             dir,
             args.perf_scenes.as_deref(),
@@ -1668,6 +1702,54 @@ fn join_server(renderer: &mut Renderer, args: &Args, addr: &str, token: &[u8]) -
         }
     }
     Ok(demo)
+}
+
+/// The sign-in commands (FATE-99), which run and exit: `Some(exit code)`.
+/// With only `--meta`, signs in beside the game's start and returns `None`.
+fn account_commands(args: &Args) -> Result<Option<i32>> {
+    use account::{Keychain, Meta, Provider, TokenStore};
+    if args.sign_out {
+        Keychain::APP.clear()?;
+        println!("signed out: the token is gone from the keychain");
+        return Ok(Some(0));
+    }
+    let Some(url) = &args.meta else {
+        return Ok(None);
+    };
+    let meta = Meta {
+        url: url.trim_end_matches('/').to_string(),
+        db: args.meta_db.clone(),
+    };
+    if args.link_account || args.recover_account {
+        let provider = Provider {
+            issuer: args.issuer.clone().unwrap_or_default(),
+            client: args.client_id.clone(),
+        };
+        let id_token = provider.id_token(&account::open_browser)?;
+        let acc = if args.link_account {
+            meta.sign_in(&Keychain::APP)?;
+            meta.link(&Keychain::APP, &id_token)?
+        } else {
+            meta.recover(&Keychain::APP, &id_token)?
+        };
+        println!(
+            "{} account {} ({})",
+            if args.link_account {
+                "linked"
+            } else {
+                "recovered"
+            },
+            acc.id,
+            acc.display_name
+        );
+        return Ok(Some(0));
+    }
+    // Sign in without holding up the start; the game plays on either way.
+    std::thread::spawn(move || match meta.sign_in(&Keychain::APP) {
+        Ok(a) => eprintln!("fate: signed in as account {} ({})", a.id, a.display_name),
+        Err(e) => eprintln!("fate: sign-in failed, playing solo: {e:#}"),
+    });
+    Ok(None)
 }
 
 #[cfg(test)]
