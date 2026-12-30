@@ -176,6 +176,9 @@ mod tests {
             body: BodyHandle(0),
             pos: Vec3::ZERO,
             vel,
+            hp_max: 1.0,
+            offset: Vec3::ZERO,
+            pace_mps: None,
         }
     }
 
