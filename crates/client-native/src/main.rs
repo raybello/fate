@@ -51,6 +51,7 @@ mod camp_capture;
 mod cue_capture;
 mod dent_capture;
 mod excavator_capture;
+mod far_capture;
 mod garage_capture;
 mod hollow_capture;
 mod m2_capture;
@@ -148,6 +149,10 @@ struct Args {
     /// frame-time comparisons.
     #[arg(long)]
     no_water: bool,
+    /// Capture missions with and without the ground past 256 m, and what it
+    /// costs, into this folder, then exit (FATE-128).
+    #[arg(long, value_name = "DIR")]
+    far_capture: Option<PathBuf>,
     /// Draw the navmesh over the terrain (FATE-126): polygon edges in cyan,
     /// walls and drops in orange.
     #[arg(long)]
@@ -1367,6 +1372,9 @@ fn main() -> Result<()> {
             .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
+    }
+    if let Some(dir) = &args.far_capture {
+        return far_capture::run(dir, args.frames.unwrap_or(60));
     }
     if let Some(dir) = &args.water_capture {
         return water_capture::run(dir);

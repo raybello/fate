@@ -194,8 +194,18 @@ about a minute.
 openssl rand -hex 32 > orchestrator.key && chmod 600 orchestrator.key
 fate-tools admin register-server --server-id 3 --role orchestrator --key orchestrator.key \
   --url $URL --db $DB          # as the database's publisher
-fate-tools orchestrator --server-id 3 --key orchestrator.key --host 203.0.113.7 --url $URL --db $DB
+fate-tools admin register-server --server-id 4 --role activity --key activity.key \
+  --url $URL --db $DB
+fate-tools orchestrator --server-id 3 --key orchestrator.key \
+  --activity-server-id 4 --report-key activity.key --spool /var/lib/fate/reports \
+  --host 203.0.113.7 --url $URL --db $DB
 ```
+
+`--report-key` is the file with the secret key the activity servers sign their
+[match reports](match-results.md) with. Each server it starts gets the file's path, never the key, and
+the store's address, so it delivers its own report. Reports the store has not taken wait in `--spool`.
+Without `--report-key` matches still run, but nobody gets their
+drops, and the orchestrator warns about it.
 
 `--host` is the address players reach this machine at. Give the servers its TLS certificate with
 `--cert cert.pem --cert-key key.pem`. Without one, each server makes its own, which no client trusts. For

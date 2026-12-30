@@ -137,6 +137,10 @@ const LOOK_POLYS: usize = 12;
 const SIGHT_M: f32 = 7.0;
 /// Side of the neighbour grid's cells, m.
 const GRID_M: f32 = 4.0;
+/// Where avoidance looks first, m: in a crowd the nearest few are all here.
+const CLOSE_M: f32 = 3.3;
+/// Side of the cells it looks through, m.
+const CLOSE_GRID_M: f32 = 2.0;
 /// Rounds of pushing overlapping agents apart.
 const PUSH_ROUNDS: u32 = 3;
 
@@ -159,37 +163,75 @@ struct Body {
     radius: f32,
 }
 
+/// A neighbour as avoidance scores it.
+struct Other {
+    /// The way to it.
+    d: Vec3,
+    /// That squared, less both radii squared: under 0 is overlapping.
+    c: f32,
+    vel: Vec3,
+    walks: bool,
+}
+
 /// Agents by grid cell, sorted.
-struct Grid(Vec<((i32, i32), u32)>);
+struct Grid {
+    /// Side of a cell, m.
+    side: f32,
+    cells: Vec<((i32, i32), u32)>,
+    /// Where each entry of `cells` stands, x and z.
+    at: Vec<(f32, f32)>,
+}
 
 impl Grid {
-    fn cell(p: Vec3) -> (i32, i32) {
+    fn cell(p: Vec3, side: f32) -> (i32, i32) {
         (
-            libm::floorf(p.x / GRID_M) as i32,
-            libm::floorf(p.z / GRID_M) as i32,
+            libm::floorf(p.x / side) as i32,
+            libm::floorf(p.z / side) as i32,
         )
     }
 
-    fn new(b: &[Body]) -> Self {
-        let mut v: Vec<_> = b
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (Self::cell(b.pos), i as u32))
-            .collect();
-        v.sort_unstable();
-        Self(v)
+    fn new(b: &[Body], side: f32) -> Self {
+        let mut grid = Self {
+            side,
+            cells: (0..b.len() as u32).map(|i| ((0, 0), i)).collect(),
+            at: Vec::with_capacity(b.len()),
+        };
+        grid.refresh(b);
+        grid
     }
 
-    /// Calls `f` with every agent in the cells within `r` of `p`.
-    fn near(&self, p: Vec3, r: f32, mut f: impl FnMut(usize)) {
+    /// Sorts the same agents again after they moved: quick if most stayed in
+    /// their cells.
+    fn refresh(&mut self, b: &[Body]) {
+        for (cell, i) in &mut self.cells {
+            *cell = Self::cell(b[*i as usize].pos, self.side);
+        }
+        self.cells.sort_unstable();
+        self.at.clear();
+        self.at.extend(self.cells.iter().map(|&(_, i)| {
+            let p = b[i as usize].pos;
+            (p.x, p.z)
+        }));
+    }
+
+    /// Calls `f` with every agent in the cells within `r` of `p` that is
+    /// closer than `most` along the ground, and the square of how far it is.
+    fn near(&self, p: Vec3, r: f32, most: f32, mut f: impl FnMut(usize, f32)) {
+        let most = most * most;
         let (lo, hi) = (
-            Self::cell(p - Vec3::splat(r)),
-            Self::cell(p + Vec3::splat(r)),
+            Self::cell(p - Vec3::splat(r), self.side),
+            Self::cell(p + Vec3::splat(r), self.side),
         );
         for x in lo.0..=hi.0 {
-            let from = self.0.partition_point(|e| e.0 < (x, lo.1));
-            for e in self.0[from..].iter().take_while(|e| e.0 <= (x, hi.1)) {
-                f(e.1 as usize);
+            let from = self.cells.partition_point(|e| e.0 < (x, lo.1));
+            let row = &self.cells[from..];
+            let n = row.partition_point(|e| e.0 <= (x, hi.1));
+            for (e, at) in row[..n].iter().zip(&self.at[from..]) {
+                let (dx, dz) = (at.0 - p.x, at.1 - p.z);
+                let d = dx * dx + dz * dz;
+                if d < most {
+                    f(e.1 as usize, d);
+                }
             }
         }
     }
@@ -363,7 +405,7 @@ impl Crowd {
     /// from whoever crowds it.
     fn steer(&mut self, mesh: &NavMesh, ids: &[u32]) {
         let bodies = self.bodies();
-        let grid = Grid::new(&bodies);
+        let grid = Grid::new(&bodies, GRID_M);
         let (now, cfg) = (self.now, self.cfg);
         let mut corners = Vec::new();
         let mut seen = Vec::new();
@@ -411,7 +453,7 @@ impl Crowd {
             };
             let me = bodies[i];
             let mut push = Vec3::ZERO;
-            grid.near(me.pos, 2.0 * me.radius + cfg.gap_m, |j| {
+            grid.near(me.pos, 2.0 * me.radius + cfg.gap_m, f32::MAX, |j, _| {
                 let o = bodies[j];
                 let reach = me.radius + o.radius + cfg.gap_m;
                 let d = flat(me.pos - o.pos);
@@ -454,27 +496,42 @@ impl Crowd {
     /// backwards: an agent facing oncoming traffic would run ahead of it.
     fn avoid(&mut self, mesh: &NavMesh, ids: &[u32], dt: f32) {
         let bodies = self.bodies();
-        let grid = Grid::new(&bodies);
+        let grid = Grid::new(&bodies, CLOSE_GRID_M);
         let cfg = self.cfg;
         let mut near: Vec<(f32, usize)> = Vec::new();
+        let mut others: Vec<Other> = Vec::new();
         let mut walls: Vec<(Vec3, Vec3)> = Vec::new();
+        let mut all_walls: Vec<(Vec3, Vec3)> = Vec::new();
+        let mut known: BTreeMap<PolyRef, (usize, usize)> = BTreeMap::new();
         for (i, a) in self.agents.values_mut().enumerate() {
             debug_assert!(i < ids.len());
             let me = bodies[i];
             let top = a.params.speed_mps;
-            near.clear();
             let sight = (top * cfg.horizon_s).min(SIGHT_M) + me.radius;
-            grid.near(me.pos, sight, |j| {
-                let d = flat(bodies[j].pos - me.pos).length_squared();
-                if j != i && d < sight * sight && (me.pos.y - bodies[j].pos.y).abs() < 2.0 {
-                    // The nearest few, in order; ties by index.
-                    let at = near.partition_point(|n| (n.0, n.1) < (d, j));
-                    if at < cfg.neighbours as usize {
-                        near.truncate(cfg.neighbours as usize - 1);
-                        near.insert(at, (d, j));
+            let mut look = |reach: f32| {
+                near.clear();
+                grid.near(me.pos, reach, reach, |j, d| {
+                    if j != i && (me.pos.y - bodies[j].pos.y).abs() < 2.0 {
+                        // The nearest few, in order; ties by index. In a crowd
+                        // most are farther than those already found.
+                        if near.len() == cfg.neighbours as usize
+                            && near.last().is_some_and(|n| (n.0, n.1) < (d, j))
+                        {
+                            return;
+                        }
+                        let at = near.partition_point(|n| (n.0, n.1) < (d, j));
+                        if at < cfg.neighbours as usize {
+                            near.truncate(cfg.neighbours as usize - 1);
+                            near.insert(at, (d, j));
+                        }
                     }
-                }
-            });
+                });
+                near.len() == cfg.neighbours as usize
+            };
+            // Whoever is not in the close circle is farther than all in it.
+            if sight <= CLOSE_M || !look(CLOSE_M) {
+                look(sight);
+            }
             // Nobody to dodge: take the wanted velocity. The mesh stops it at
             // walls anyway.
             a.next = a.want;
@@ -482,8 +539,14 @@ impl Crowd {
                 continue;
             }
             walls.clear();
+            // A crowd shares a few polygons: look each one's walls up once.
             for &r in a.corridor.iter().take(2) {
-                mesh.walls(r, |p, q| walls.push((p, q)));
+                let (from, to) = *known.entry(r).or_insert_with(|| {
+                    let from = all_walls.len();
+                    mesh.walls(r, |p, q| all_walls.push((p, q)));
+                    (from, all_walls.len())
+                });
+                walls.extend_from_slice(&all_walls[from..to]);
             }
             walls.truncate(8);
             // Straying costs more the slower the agent wants to go, or it would
@@ -495,30 +558,52 @@ impl Crowd {
             } else {
                 f32::MAX
             };
-            let score = |v: Vec3| {
-                let mut hit = cfg.horizon_s;
-                for &(_, j) in &near {
-                    let o = &bodies[j];
+            others.clear();
+            others.extend(near.iter().map(|&(_, j)| {
+                let o = &bodies[j];
+                let (d, r) = (flat(o.pos - me.pos), me.radius + o.radius);
+                Other {
+                    d,
+                    c: d.length_squared() - r * r,
+                    vel: o.vel,
                     // Two walkers each take half of the dodge; one standing
                     // still takes none.
-                    let rel = if o.vel.length_squared() > 1.0 {
+                    walks: o.vel.length_squared() > 1.0,
+                }
+            }));
+            let clear = 1.0 / (0.1 + cfg.horizon_s);
+            // The cost of `v`, or anything not under `best` once it cannot be.
+            let score = |v: Vec3, best: f32| {
+                let base = cfg.w_want * (v - a.want).length() / scale
+                    + cfg.w_keep * (v - a.vel).length() / top;
+                if base >= best {
+                    return base;
+                }
+                // Hitting anything sooner than this costs more than `best`;
+                // a little under, so rounding never decides.
+                let soonest = 0.999 / ((best - base) / cfg.w_hit + clear) - 0.1;
+                let speed = v.length();
+                let mut hit = cfg.horizon_s;
+                for o in &others {
+                    let rel = if o.walks {
                         v * 2.0 - me.vel - o.vel
                     } else {
                         v - o.vel
                     };
-                    let t = circles(o.pos - me.pos, rel, me.radius + o.radius);
-                    if t * v.length() < left {
+                    let t = circles(o.d, rel, o.c);
+                    if t * speed < left {
                         hit = hit.min(t);
+                        if hit < soonest {
+                            return f32::MAX;
+                        }
                     }
                 }
                 for &(p, q) in &walls {
                     hit = hit.min(segment(me.pos, v, p, q));
                 }
-                cfg.w_want * (v - a.want).length() / scale
-                    + cfg.w_keep * (v - a.vel).length() / top
-                    + cfg.w_hit * (1.0 / (0.1 + hit) - 1.0 / (0.1 + cfg.horizon_s))
+                base + cfg.w_hit * (1.0 / (0.1 + hit) - clear)
             };
-            let mut best = (score(a.want), a.want);
+            let mut best = (score(a.want, f32::MAX), a.want);
             // Headings start from the wanted one, so equal scores keep it.
             let dir = if a.dir == Vec3::ZERO {
                 a.want.normalize_or(Vec3::X)
@@ -529,13 +614,13 @@ impl Crowd {
                 for (c, s) in HEADINGS.into_iter().filter(|h| h.0 >= 0.0) {
                     let v = Vec3::new(dir.x * c - dir.z * s, 0.0, dir.x * s + dir.z * c)
                         * (top * speed);
-                    let k = score(v);
+                    let k = score(v, best.0);
                     if k < best.0 {
                         best = (k, v);
                     }
                 }
             }
-            let k = score(Vec3::ZERO);
+            let k = score(Vec3::ZERO, best.0);
             if k < best.0 {
                 best = (k, Vec3::ZERO);
             }
@@ -554,16 +639,23 @@ impl Crowd {
         for b in &mut b {
             b.pos += flat(b.vel) * dt;
         }
-        for _ in 0..PUSH_ROUNDS {
-            let grid = Grid::new(&b);
+        let widest = b.iter().map(|b| b.radius).fold(0.0, f32::max);
+        let mut grid = Grid::new(&b, GRID_M);
+        for round in 0..PUSH_ROUNDS {
+            if round > 0 {
+                grid.refresh(&b);
+            }
             let moves: Vec<Vec3> = (0..b.len())
                 .map(|i| {
                     let me = b[i];
                     let (mut push, mut n) = (Vec3::ZERO, 0.0);
-                    grid.near(me.pos, 2.0 * me.radius, |j| {
+                    // Most are not even close: spare them the root.
+                    let most = (me.radius + widest) * 1.001;
+                    grid.near(me.pos, 2.0 * me.radius, most, |j, _| {
                         let o = b[j];
                         let d = flat(me.pos - o.pos);
-                        let (dist, reach) = (d.length(), me.radius + o.radius);
+                        let reach = me.radius + o.radius;
+                        let dist = d.length();
                         if j == i || dist >= reach || (me.pos.y - o.pos.y).abs() >= 2.0 {
                             return;
                         }
@@ -687,12 +779,12 @@ fn shortcut(corridor: &mut Vec<PolyRef>, crossed: &[PolyRef]) -> bool {
     false
 }
 
-/// When a circle of radius `r` at `d` is hit moving at `v` relative to it, s
-/// (`f32::MAX` for never). Overlapping already counts as now, unless `v`
+/// When a circle at `d` is hit moving at `v` relative to it, s (`f32::MAX` for
+/// never), with `c` its distance squared less its radius squared. Overlapping
+/// already counts as now, unless `v`
 /// parts them.
-fn circles(d: Vec3, v: Vec3, r: f32) -> f32 {
-    let (d, v) = (flat(d), flat(v));
-    let c = d.length_squared() - r * r;
+fn circles(d: Vec3, v: Vec3, c: f32) -> f32 {
+    let v = flat(v);
     let closing = d.dot(v);
     if closing <= 0.0 {
         return f32::MAX;

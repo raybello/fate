@@ -126,6 +126,8 @@ impl DevMatch {
             tls: Some((self.dir.join("cert.pem"), self.dir.join("cert-key.pem"))),
             server_id: ACTIVITY_ID,
             report: Some((self.dir.join("activity.key"), self.dir.join("spool"))),
+            // No store for the servers: the dev host delivers their spool.
+            store: None,
         })
     }
 

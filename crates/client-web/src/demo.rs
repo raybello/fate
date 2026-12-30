@@ -799,7 +799,7 @@ pub struct Demo {
     /// The terrain of `terrain.*` scenes.
     pub terrain: Option<terrain_view::TerrainView>,
     /// The game's terrain, in scenarios that run it (`test.dig.drive`).
-    game_terrain: Option<terrain_view::GameTerrainView>,
+    pub game_terrain: Option<terrain_view::GameTerrainView>,
     /// Material for bodies spawned after the scene started (soil clumps).
     late_material: Option<MaterialId>,
     /// The `render.showcase` scene.

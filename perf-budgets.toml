@@ -63,6 +63,12 @@ assemble_pickup_ms = 1.0
 # same drive without them), and the median time to build one nav-grid tile
 # (one terrain chunk). Not scaled by the calibration.
 hollow24_tick_ms = 0.5
+# The server's AI budget (FATE-126): 200 Skitters on the navmesh chasing a
+# driving pickup across the Mission 2 map, the mean they add to a tick, from
+# `cargo run --release -p fate-game --example swarm_bench`. Measured: 1.0 ms
+# on an M-series Mac, on one core. The budget allows CI's x86 runners three
+# times that, as the crowd budgets under [world] do.
+hollow200_tick_ms = 3.0
 nav_tile_ms = 2.0
 # The alien's ability systems (07a §12, FATE-51): p99 time per tick of the
 # casting, EMP, dash, Storm Host strikes and meters for 30 players among 24

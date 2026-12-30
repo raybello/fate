@@ -36,6 +36,7 @@ ron.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
 fate-sim.workspace = true
+fate-meshopt.workspace = true
 clap.workspace = true
 glam.workspace = true
 bevy_ecs.workspace = true

@@ -178,7 +178,9 @@ fn two_players_queue_play_a_duel_and_get_results_and_drops() {
         assert!(p.seen.contains(&"playing") && p.seen.contains(&"results"));
         assert_eq!(r.row.activity, duel);
         assert!(r.row.line.completed, "played to the end");
-        assert!(!r.row.receipt.items.is_empty(), "at least the base drop");
+        // The table's base drop: an item or materials.
+        let got = r.row.receipt.items.len() + r.row.receipt.materials.len();
+        assert!(got > 0, "at least the base drop");
         assert!(r.all_arrived());
     }
     // The match closes and the vehicles are free again.

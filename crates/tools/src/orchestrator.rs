@@ -348,6 +348,10 @@ pub struct ThisMachine {
     /// the spool they leave undelivered ones in (`--key`, `--spool`). Without
     /// it a server builds its report but cannot sign it.
     pub report: Option<(PathBuf, PathBuf)>,
+    /// The meta store's address and database, where the servers deliver
+    /// their reports (`--meta-url`, `--meta-db`). They only spool them when
+    /// not given.
+    pub store: Option<(String, String)>,
 }
 
 /// A port that is free now for QUIC, with the next one free for the WebSocket
@@ -396,6 +400,9 @@ impl Machine for ThisMachine {
                 .arg(key)
                 .arg("--spool")
                 .arg(spool);
+        }
+        if let Some((url, db)) = &self.store {
+            cmd.args(["--meta-url", url, "--meta-db", db]);
         }
         let child = cmd
             .args(["--activity", &launch.activity])
