@@ -1485,7 +1485,13 @@ fn run(
         .identity()
         .find(sender)
         .map(|a| a.id)
-        .or_else(|| tx.db.account_identity().identity().find(sender).map(|i| i.account));
+        .or_else(|| {
+            tx.db
+                .account_identity()
+                .identity()
+                .find(sender)
+                .map(|i| i.account)
+        });
     let oidc = oidc.filter(|(iss, _)| tx.db.oidc_issuer().issuer().find(iss.clone()).is_some());
     match call {
         Call::SignIn { display_name } => {
