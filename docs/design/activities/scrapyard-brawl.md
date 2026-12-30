@@ -103,7 +103,7 @@ should check this first.
 
 ## What the HUD gets
 
-`BrawlRules::hud_state` fills the [activity record](../../architecture/net-protocol.md#activity-state-protocol-3)
+`BrawlRules::hud_state` fills the [activity record](../../architecture/net-protocol.md#activity-state-protocol-4)
 that every client gets:
 
 | Field | In Scrapyard Brawl |
@@ -190,15 +190,17 @@ A full match of 12 bots offline (seed 1, 602 s), on an M-series Mac mini with li
 | Step in the first and the last 10 s | 3.2 ms, 3.6 ms |
 | Pickups lying around | about 33 |
 
-30 bots (`bench.brawl30`, 60 s) take 8.5 ms a step on average, p99 13.1, max 16.9: inside the
-16.7 ms tick except for the worst one, and with little to spare for the rest of the server.
+The activity server with 30 bots (`bench.brawl30`, 2 minutes, unpaced), on an M1 Mac mini with nothing
+else building, takes 4.7 ms of CPU a tick on average and 6.0 at p99. The budget is 12 ms at p99. That is
+with the pickups' sensor change ([Server load](../../perf/phase-3-load.md)); three runs differ by 0.13 ms
+at p99.
 
 ```mermaid
 xychart-beta
-  title "Simulation step, ms"
+  title "12 bots: simulation step. 30 bots: whole server tick, ms"
   x-axis ["12 bots, mean", "12 bots, p99", "30 bots, mean", "30 bots, p99"]
   y-axis "ms (a tick is 16.7)" 0 --> 17
-  bar [3.9, 5.8, 8.5, 13.1]
+  bar [3.9, 5.8, 4.7, 6.0]
 ```
 
 ## Playtest

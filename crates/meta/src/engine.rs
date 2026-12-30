@@ -1539,7 +1539,8 @@ impl Engine {
         p: &PlayerResult,
         persist_wrecks: bool,
     ) {
-        // A loaner has nothing to lose.
+        // A loaner costs nothing, in every activity: it is not the player's own
+        // vehicle, and refusing the report would lose everyone's results.
         let Some(mut v) = db.vehicle(vehicle).filter(|v| !v.loaner) else {
             return;
         };
@@ -1641,6 +1642,20 @@ impl Engine {
         let until = db.now_ms() + self.rules().file.accounts.link_secret_s * 1000;
         db.set_link_secret(secret, Some((acc, until)));
         Ok(until)
+    }
+
+    /// A device joining an account (FATE-99): the backend attaches the
+    /// calling identity, which has no account of its own, to the account
+    /// `secret` names. Only a signed-in session can make a secret
+    /// (`begin_link`), so this hands a new device the account it signed in to
+    /// with the identity provider, under a long-lived token of its own.
+    pub fn attach_identity(&self, db: &mut dyn Db, secret: [u8; 16]) -> R<AccountId> {
+        let (acc, until) = db.link_secret(&secret).ok_or(MetaError::NotFound)?;
+        if db.now_ms() > until {
+            return Err(MetaError::NotFound);
+        }
+        db.set_link_secret(secret, None);
+        Ok(acc)
     }
 
     /// The account an identity provider's (issuer, subject) is linked to.

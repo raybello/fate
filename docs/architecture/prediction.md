@@ -95,7 +95,8 @@ client cannot know about shows for one round trip plus up to 67 ms (the
   bodies, the joints with their multibody coordinates, the contacts, and the
   solver caches;
 - each vehicle's state outside physics: tyres, drivetrain, suspension
-  telemetry, wheel torque, and the impact-boost count;
+  telemetry, wheel torque, the impact-boost count, and the steering
+  controller's rate-limited command and accumulated hub error;
 - the tick.
 
 `SimHost::save_rewind` and `SimHost::load_rewind` wrap it. The client's
@@ -106,6 +107,7 @@ rewinding that world rewinds only what the client predicts.
 | Check | Result |
 | --- | --- |
 | Save at tick 60, 240 or 500 of `test.longdrive`, run 20 ticks, load, re-run them (`crates/game/tests/rewind.rs`) | the same state hash on every tick, bit for bit |
+| Re-run 20 ticks from the same checkpoints in `smoke.pickup_art`, `test.pickup.slalom`, and `test.wreck.wall` | the same state hash on every tick, including steering driven by the saved integral |
 | Client and server on the same inputs for 600 ticks, the server's taken from fate-net `Input` packets over `sim_link` at 100 ms ± 20 ms with 2 % loss (`crates/server-activity/tests/prediction_determinism.rs`) | the same state hash after 600 ticks; no input arrived late |
 
 `cargo run --release -p fate-game --example resim_bench`, M-series Mac
@@ -130,16 +132,21 @@ sequenceDiagram
   participant C as Client (NetPlay + its own scene)
   participant L as NetLink
   participant S as ActivityServer
-  C->>L: Join {protocol 2, build hash, token}
+  C->>L: Join {protocol 4, build hash, token}
   L->>S: LinkEvent::Join
   S-->>L: Reply::Accepted {slot}
   L-->>C: JoinAccepted {slot, own vehicle id, activity, seed}
   Note over C: build the activity's scene, fast-forward on hold inputs to the server's tick
+  opt joined after the start
+    L-->>C: WorldState pieces {tick, part, parts, bytes}
+    Note over C: load the server's world, predict from its tick
+  end
   L-->>C: MatchPhase {playing_from}
   loop every tick
     C->>L: Input (8 frames, aim point, view tick)
     L-->>C: Snapshot (30 Hz), OwnVehicleState (15 Hz), TimeSync
-    Note over C: predict own vehicle, re-run on a correction, pose the others from interpolation
+    L-->>C: Damage, PartDetached, Wreck (everyone), HitConfirm (the shooter)
+    Note over C: predict own vehicle, re-run on a correction, pose the others
   end
 ```
 
@@ -150,13 +157,17 @@ sequenceDiagram
 | Before `playing_from` every input is the server's hold input, so the prediction holds too | `NetPlay::inputs` |
 | A ring of 128 rewind states, one per tick; a correction loads one, moves the vehicle to the server's chassis and re-runs | `NetPlay::reconcile` |
 | Remote vehicles are posed each tick from `RemoteVehicles` (FATE-58), every part body moved with the chassis | `NetPlay::pose_remotes` |
+| A remote vehicle within `contact_radius_m` is posed instead at the tick being stepped, live or in a re-run (see [Vehicles that touch](#vehicles-that-touch)) | `NetPlay::pose_near` |
+| Part health, parts coming off and wrecks come from the server; the client's world runs no damage of its own | `NetPlay::on_event`, `damage::ServerAuthority` |
+| A player in after the start loads the server's world before predicting | `NetPlay::on_event(WorldState)`, `rewind::load_world` |
 | The overlay: slot, tick, RTT, corrections per minute, buffer depth, interpolation delay, snapshot bytes, link | `Overlay::lines` |
 
 ### Results
 
 `crates/server-activity/tests/netplay.rs`: one `ActivityServer` on `NetLink`, two headless clients,
-WebTransport on 127.0.0.1, `activity.net_duel`. Slot 0 backs away firing over the yard, and slot
-1 drives a weave, for 600 ticks of play. The test runs in simulated time: each turn of its loop is
+WebTransport on 127.0.0.1, `activity.net_duel`. Slot 0 stands and fires at slot 1 where it draws
+it, and slot 1 drives straight across its line of fire, for 600 ticks of play. The test runs in
+simulated time: each turn of its loop is
 one server tick and one client frame, and the server's `TimeSync` reads the same clock
 (`NetLink::clock`), so a busy machine slows the test down without stretching the round trip
 (in wall time a stalled CI runner measured 590 ms and more, and the test failed).
@@ -164,7 +175,10 @@ one server tick and one client frame, and the server's `TimeSync` reads the same
 | Slot | Own chassis vs the server's, same tick | Corrections | Snapshots | RTT |
 | --- | --- | --- | --- | --- |
 | 0 | 0.0000 m, 0.000° | 0 | 301 | 17 ms |
-| 1 | 0.0000 m, 0.000° | 0 | 301 | 17 ms |
+| 1 | 0.0121 m, 0.000° | 0 | 301 | 17 ms |
+
+The server's target ends with 5 damaged parts and 1 off, the shooter has 33 hits confirmed, and
+both clients hold the server's part states (attached the same, health within 0.1 %).
 
 With a 600 ms freeze of the test every 100 ticks the RTT stays 20 to 29 ms and the results are
 the same.
@@ -186,9 +200,83 @@ other vehicles from snapshots, so contacts come out a little different from the 
 corrected. Two clients that keep apart (the loopback test, or a two-client duel on this Mac) need
 none.
 
+### Damage
+
+The server owns damage. `NetLink` compares each vehicle's parts with the last snapshot's and
+sends what changed reliably to every player: `Damage {target, part, health}` and
+`PartDetached {vehicle, part}`, then `Wreck {vehicle}`. A hit also sends `HitConfirm` to the
+shooter only. On `JoinAccepted` the client's world gets `damage::ServerAuthority`, so its own
+weapon and collision hits make no damage; `damage::set_part_state` takes the server's health
+and breaks a part off as the server did. A part coming off changes the vehicle, which the saved
+rewind states do not have, so the prediction ring starts again from that tick.
+
+### Joining after the start
+
+An activity with `late_join: true` (`net_duel`, `net_open`, `net_trio`) takes new players while it
+runs; without it only reconnects come in (FATE-56's grace window). When a player joins or comes
+back during play, the server captures its world at the next snapshot
+(`rewind::capture_world`: the physics bodies, every vehicle's parts, and the terrain edit log)
+and `NetLink` sends it as `WorldState` pieces of 48 KiB. The client sees from `MatchPhase` that
+play started before its join tick and does not predict until every piece is in. Then
+`rewind::load_world` sets the bodies, parts, edits and tick, and the client fast-forwards from
+there.
+
+The loopback test `a_late_joiner_and_a_reconnect_play_on_from_the_servers_world`
+(`activity.net_open`): slot 0 plays alone and damages the empty slot 1 vehicle; a second player
+joins 300 ticks in and takes the world at tick 362, with the damage. It drives, drops at tick 512,
+and comes back on the same token 30 ticks later, in the same slot, with the world at tick 544.
+At the end both clients hold the server's parts, and the returning player's prediction is
+0.0053 m off the server's.
+
+### Vehicles that touch
+
+A client steps its own vehicle ahead of the server (RTT/2 plus a lead), but it drew the others
+where they were two snapshot intervals back. So a contact in the client's world met a vehicle
+more than 50 ms behind where it was on the server. A re-run after a correction did not move the
+others at all. A remote vehicle within `contact_radius_m` (12 m, `data/prediction.ron`) is now
+posed at the tick being stepped instead, in live steps and in re-runs. Up to the newest snapshot
+that pose is the server's own; past it, it is extrapolated along the snapshot's velocity and
+angular velocity. The vehicle is drawn where it is simulated. Farther than 1.5 radii it goes
+back to interpolation.
+
+Measured with `touching_vehicles_need_few_corrections` (slot 1 drives into slot 0, which stands
+on its handbrake, and pushes it for 20 s), in simulated time at a 17 ms RTT:
+
+| | Slot 0 (pushed): impact, push | Slot 1 (pushing): impact, push |
+| --- | --- | --- |
+| Others interpolated (`contact_radius_m: 0`) | 12, then 0 a minute | 17, then 96 a minute |
+| Posed at the tick, no angular velocity (wall-time runs, the whole 20 s) | 4 to 5 | 33 to 34 |
+| Posed at the tick, with angular velocity | 5, then 0 a minute | 2, then 0 a minute |
+
+"Impact" is the first 2.5 s of contact. The overlay at the end of the run reads
+`corrections 5 (5/min, last 0.061 m)` and `near 1` for slot 0, and `corrections 2 (2/min, last
+0.054 m)` and `near 1` for slot 1. All corrections now fall in the impact: 5 to 10 cm, as each
+side meets the other's unknown input (the client steps the other vehicle on the hold input).
+
+Tried and dropped, in wall-time runs (none moved the numbers beyond run-to-run noise):
+- **Re-running when a snapshot shows a nearby vehicle off its pose** (1 cm, then 2 mm): 1 to 35
+  extra re-runs, the same corrections.
+- **Wider correction thresholds while touching** (10 cm, 3°): the errors grow to the new
+  threshold within 20 ticks, so the same number of corrections, only larger.
+- **Stepping the others on a neutral input instead of the hold input**: corrections before the
+  vehicles met.
+
+!!! warning "Differences from Plane (FATE-57)"
+    - **Nearby vehicles are posed on the server's path at the predicted tick, not as kinematic
+      bodies on their interpolated paths.** The interpolated path is the past, which is what
+      made the contacts wrong. `fate-sim` cannot switch a body to kinematic at run time, so the
+      vehicle stays dynamic and is set again every tick, with its velocities.
+    - **The target of fewer than 5 corrections a minute holds while touching (0 a minute in a
+      20 s push). A first contact still costs 2 to 5 corrections in its first 2.5 s.**
+    - **No correction blend.** Corrections were already drawn smoothed (see
+      [Smoothing](#smoothing)), and wider thresholds only made them larger.
+    - **Late joiners get the world as one capture** (bodies, parts, terrain edit log) rather than
+      a full snapshot plus the edit log as separate messages.
+
 Not yet:
-- Damage on your own vehicle is not replicated into your scene (the server's hits arrive only as
-  corrections), so the test fires over its target.
-- Joining a match under way needs a world snapshot; today a client joins in the lobby or
-  countdown.
 - `OwnVehicleState` carries the chassis only, and a correction carries the part bodies with it.
+- The other players' inputs are unknown to a client, so in a contact it steps their vehicles on
+  the hold input.
+- A three-vehicle touching run (the trio above) has not been measured again since this change:
+  on this Mac, under the other workers' builds, a three-client loopback run reached RTTs of
+  800 ms.

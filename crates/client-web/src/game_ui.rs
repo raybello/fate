@@ -149,9 +149,7 @@ impl GameUi {
                 icons.insert(id.to_string(), r.register_ui_image(&t));
             }
         }
-        if let Ok(t) = TextureData::from_png(include_bytes!("../../../assets/ui/panel_grain.png")) {
-            theme.grain = Some(r.register_ui_image(&t));
-        }
+        theme.grain = Some(r.register_ui_image(&panel_grain()));
         // The damage silhouette starts as the pickup's; the HUD swaps it
         // for the current vehicle's model. Its mask loads on the first frame.
         let damage = Damage {
@@ -492,6 +490,10 @@ impl GameUi {
         if held(Action::Possess) {
             f.buttons |= fate_game::possess::BUTTON_POSSESS;
         }
+        // Rolled over: hold to get back on the wheels.
+        if held(Action::SelfRight) {
+            f.buttons |= fate_game::self_right::BUTTON_SELF_RIGHT;
+        }
         // Interact (hold): scavenge, mission actions, skip a cutscene.
         if held(Action::Interact) {
             f.buttons |= fate_game::scavenge::BUTTON_INTERACT;
@@ -580,6 +582,29 @@ impl GameUi {
                     progress: held,
                     cooldown,
                     cooldown_frac,
+                    press: false,
+                });
+            }
+            // Rolled over: how to get back up. It comes before anything else
+            // to do, and its cooldown shows when there is nothing else.
+            if let Some(s) = demo.self_right()
+                && (s.rolled_over || (s.cooldown_s > 0.0 && self.hud.prompt.is_none()))
+            {
+                self.hud.prompt = Some(hud::Prompt {
+                    verb: "Flip upright".into(),
+                    target: if s.rolled_over {
+                        "Your vehicle rolled over".into()
+                    } else {
+                        "Ready again soon".into()
+                    },
+                    button: fate_ui::workbench::prompt(
+                        &self.settings,
+                        Action::SelfRight,
+                        self.input.using_pad,
+                    ),
+                    progress: s.progress,
+                    cooldown: s.cooldown_s,
+                    cooldown_frac: s.cooldown_frac,
                     press: false,
                 });
             }
@@ -1038,6 +1063,16 @@ impl GameUi {
     }
 }
 
+/// The panel grain, made here rather than downloaded.
+fn panel_grain() -> TextureData {
+    TextureData {
+        width: fate_core::grain::SIZE,
+        height: fate_core::grain::SIZE,
+        rgba: fate_core::grain::rgba(),
+        srgb: true,
+    }
+}
+
 /// Applies a deterministic reticle/nameplate preview state for 1:1 readability
 /// captures (`?hud=reticle_<state>[_sky|_ground]`).
 fn apply_reticle_preview(hud: &mut hud::HudState, tag: &str) {
@@ -1107,3 +1142,18 @@ pub fn icon_files() -> &'static [(&'static str, &'static [u8])] {
 
 #[path = "icons.rs"]
 pub mod icons;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_grain_made_here_is_the_files() {
+        let file = TextureData::from_png(include_bytes!("../../../assets/ui/panel_grain.png"))
+            .expect("decodes");
+        let made = panel_grain();
+        assert_eq!((made.width, made.height), (file.width, file.height));
+        assert_eq!(made.srgb, file.srgb);
+        assert!(made.rgba == file.rgba, "run fate-tools docs-gen");
+    }
+}

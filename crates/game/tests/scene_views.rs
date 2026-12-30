@@ -97,12 +97,15 @@ fn every_scenario_frames_itself_as_the_client_did() {
     let newer = [
         "activity.",
         "bench.quarry.",
+        "bench.brawl30",
+        "test.brawl.",
         "test.quarry.",
         "test.abilities.",
         "bench.abilities",
         "server.",
         "test.caves",
         "test.tunnel.drive",
+        "test.self_right",
     ];
     for (id, _, make) in all {
         if newer.iter().any(|p| id.starts_with(p)) {

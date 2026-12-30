@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use fate_core::rng::{self, Rng as _};
 use fate_core::{App, InputFrame, Tick, WorldOrigin};
+use fate_game::activity::BotInputs;
 use fate_game::brawl::{BrawlDef, BrawlRun};
 use fate_game::replicate::{Detail, Motion};
 use fate_game::scenarios::{self, BrawlBot, BrawlView, Scenario};
@@ -26,6 +27,8 @@ pub const LEAD: u32 = 3;
 /// The bots and their link.
 pub struct BotLink {
     script: Box<dyn Scenario>,
+    /// The scene's own bots, when they read the world ([`BotInputs`]).
+    live: Option<BotInputs>,
     /// Scrapyard Brawl's rules and bots, when that is the scenario.
     brawl: Option<(BrawlDef, Vec<BrawlBot>)>,
     /// What each bot joins with, and the slot it got.
@@ -60,6 +63,7 @@ impl BotLink {
         });
         Some(Self {
             script,
+            live: None,
             brawl,
             seats: (0..bots).map(|n| (Pass::local(n as u64), n)).collect(),
             sent: Vec::new(),
@@ -81,6 +85,20 @@ impl BotLink {
             .map(|(n, p)| (p, n))
             .collect();
         self
+    }
+
+    /// The same bots playing what the scene's own bots choose each tick
+    /// (`live`, read from the server's world), instead of a script.
+    pub fn live(
+        scenario: &str,
+        live: BotInputs,
+        bots: usize,
+        loss: f32,
+        seed: u64,
+    ) -> Option<Self> {
+        let mut link = Self::new(scenario, bots, loss, seed)?;
+        link.live = Some(live);
+        Some(link)
     }
 
     /// What the bots meant to do on `tick`.
@@ -133,6 +151,10 @@ const LOSS_STREAM: u64 = 1 << 32;
 
 impl Link for BotLink {
     fn receive(&mut self, out: &mut Vec<LinkEvent>) {
+        // No bot will consume the script or its growing redundancy history.
+        if self.seats.is_empty() {
+            return;
+        }
         if self.tick == 0 {
             // Everyone joins at once. Without teams, they get the slot of
             // their number.
@@ -149,9 +171,10 @@ impl Link for BotLink {
         let newest = self.tick + LEAD;
         while self.sent.len() <= newest as usize {
             let t = Tick(self.sent.len() as u32);
-            let frames = match &mut self.brawl {
-                Some((def, bots)) => brawl_inputs(def, bots, self.last.as_deref(), t.0),
-                None => self.script.inputs(t),
+            let frames = match (&mut self.brawl, &self.live) {
+                (Some((def, bots)), _) => brawl_inputs(def, bots, self.last.as_deref(), t.0),
+                (None, Some(live)) => (live.0)(),
+                (None, None) => self.script.inputs(t),
             };
             self.sent.push(frames);
         }

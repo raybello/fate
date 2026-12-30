@@ -20,5 +20,13 @@ __pycache__/
 # Assembled from the `*.credit.md` row files (FATE-134).
 /assets/CREDITS.md
 
+# scripts/dev-stack.sh test output (FATE-65)
+/dev-stack.log
+/dev-stack-match.json
+/dev-stack.fatereplay
+
 # Reports of scripts/ci/server-load.sh (FATE-66)
 /load-out/
+
+# Reports from the activity soak (FATE-67)
+/soak-out/

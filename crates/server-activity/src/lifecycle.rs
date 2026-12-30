@@ -89,6 +89,11 @@ pub struct Census {
     pub decided: bool,
 }
 
+/// The shortest time between a player's join and the start of a match with
+/// known players, ticks. The client learns its slot and the start from the
+/// server in that time, and catches up with it on hold inputs (FATE-57).
+pub const JOIN_LEAD: u32 = TICK_HZ / 2;
+
 /// The phase machine.
 #[derive(Clone, Debug)]
 pub struct Lifecycle {
@@ -99,6 +104,8 @@ pub struct Lifecycle {
     countdown: u32,
     duration: Option<u32>,
     results: u32,
+    /// See [`Lifecycle::playing`].
+    playing: Option<(u32, Option<u32>)>,
 }
 
 /// Seconds as ticks.
@@ -118,13 +125,44 @@ impl Lifecycle {
             countdown: ticks(def.countdown_s),
             duration: def.duration_s.map(ticks),
             results: ticks(def.results_s),
+            playing: None,
         }
     }
 
     /// The lobby is full at `players`, and that many are enough to start.
+    /// The countdown is then no shorter than [`JOIN_LEAD`].
     pub fn expect_players(&mut self, players: usize) {
         self.expected = Some(players.max(1));
         self.min_players = self.min_players.min(players.max(1));
+        self.countdown = self.countdown.max(JOIN_LEAD);
+    }
+
+    /// A new player joined at `tick`: a countdown about to end waits for
+    /// them.
+    pub fn joined(&mut self, tick: u32) {
+        if let Phase::Countdown { until } = &mut self.phase {
+            *until = (*until).max(tick + JOIN_LEAD);
+            self.playing = Some((*until, None));
+        }
+    }
+
+    /// The first tick players control their vehicles and the first they no
+    /// longer do, as far as either is known.
+    pub fn playing(&self) -> Option<(u32, Option<u32>)> {
+        self.playing
+    }
+
+    /// Spend a lobby interval without advancing simulation time. A free
+    /// run has no join deadline and can wait indefinitely for its first driver.
+    pub(crate) fn wait_for_first_join(&mut self) -> bool {
+        let Phase::Lobby { until } = &mut self.phase else {
+            return false;
+        };
+        if *until == 0 {
+            return self.min_players == 0;
+        }
+        *until -= 1;
+        true
     }
 
     /// The phase now.
@@ -138,6 +176,13 @@ impl Lifecycle {
         let mut entered = Vec::new();
         while let Some(next) = self.next(tick, c) {
             self.phase = next;
+            self.playing = match (next, self.playing) {
+                (Phase::Countdown { until }, _) => Some((until, None)),
+                (Phase::Running { until }, _) => Some((tick, until)),
+                // Perhaps sooner than the time limit.
+                (Phase::Ended { .. }, Some((from, _))) => Some((from, Some(tick))),
+                (_, known) => known,
+            };
             entered.push(next);
         }
         entered
@@ -190,6 +235,30 @@ impl Lifecycle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_match_never_starts_right_after_a_join() {
+        let mut m = Lifecycle::new(&ActivityDef {
+            min_players: 1,
+            join_wait_s: 1.0,
+            duration_s: Some(100.0),
+            ..ActivityDef::free_run("test")
+        });
+        m.expect_players(2);
+        assert_eq!(m.advance(60, with(1)), [Phase::Countdown { until: 90 }]);
+        assert_eq!(m.playing(), Some((90, None)));
+        m.joined(89);
+        assert!(m.advance(90, with(2)).is_empty(), "it waits for them");
+        assert_eq!(m.playing(), Some((119, None)));
+        m.advance(119, with(2));
+        assert_eq!(m.playing(), Some((119, Some(6119))));
+        let won = Census {
+            decided: true,
+            ..with(2)
+        };
+        m.advance(200, won);
+        assert_eq!(m.playing(), Some((119, Some(200))));
+    }
 
     /// 60 s lobby, 10 s countdown, 100 s match, 5 s results, 2 to 4 players.
     fn machine() -> Lifecycle {

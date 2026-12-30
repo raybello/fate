@@ -64,8 +64,9 @@ assemble_pickup_ms = 1.0
 # (one terrain chunk). Not scaled by the calibration.
 hollow24_tick_ms = 0.5
 # The server's AI budget (FATE-126): 200 Skitters on the navmesh chasing a
-# driving pickup across the Mission 2 map, the mean they add to a tick, from
-# `cargo run --release -p fate-game --example swarm_bench`. Measured: 1.0 ms
+# driving pickup across the Mission 2 map, the mean they add to a tick of the
+# activity server, from
+# `cargo run --release -p fate-server-activity --example swarm_bench`. Measured: 1.0 ms
 # on an M-series Mac, on one core. The budget allows CI's x86 runners three
 # times that, as the crowd budgets under [world] do.
 hollow200_tick_ms = 3.0
@@ -164,6 +165,11 @@ input_frame_bytes = 7.5
 # two loose parts each, per frame, median ms (FATE-58: 0.5 ms or less;
 # 0.006 ms on an M-series Mac).
 interp29_ms = 0.5
+# Snapshots for 30 real connections (07b §3, FATE-56), from `cargo run
+# --release -p fate-server-activity --example net_load`: CPU time the
+# simulation thread spends handing one snapshot to the job pool, median µs.
+# 10 µs on an M-series Mac, and 440 µs or more if it writes them itself.
+server_send30_cpu_us = 100
 # Prediction (07b §4, FATE-57), from `cargo run --release -p fate-game
 # --example resim_bench`: loading a rewind state and re-running 20 ticks of
 # test.longdrive, median ms (07b: 3 ms or less on a mid-range laptop;
@@ -228,7 +234,37 @@ water_draws = 60
 # Raised to 6.8 in FATE-136 part 3a: the solo store (the fate-meta engine and
 # its in-memory store) runs in the web client until Phase 3 moves it to the
 # server. Main stood at 6.38 MB, and the diet bought the room.
-wasm_gz_mb = 6.8
+# Raised to 6.9 in FATE-57 (PR 240): the browser joins match servers, so
+# the web client links the netcode (prediction, interpolation, the
+# snapshot codec and the WebTransport/WebSocket glue): 6.801 MB gzip with
+# fate-client-web at opt-level s. Owner-approved (2026-12-30), so
+# fate-client-web is back at the profile's opt-level 3 (no frame-time
+# cost) and only fate-transport stays at z. FATE-60's SpacetimeDB lobby
+# raises it again on top of this.
+wasm_gz_mb = 6.9
+
+[server]
+# The activity server's load budgets (spec 07b §12, FATE-66; the Phase 3
+# gate's row 2). Checked every night by `.github/workflows/load.yml`
+# (`scripts/ci/server-load.sh`) on GitHub's hosted Linux: server.yard30 with
+# 30 driving, firing bots and 5% packet loss for five minutes at 60 Hz, with
+# the [tolerance] above.
+# - core_pct: the simulation thread's CPU as a share of one core.
+# - tick_p99_ms: p99 tick time on the clock, ms.
+# - ticks_over_pct: ticks over 16.67 ms on the clock, %.
+# - rss_mb: the server's peak resident memory.
+# - out_mb_s_at_30: bytes out of an instance of 30 players. The nightly bots
+#   are in the server's process and send nothing, so the mixed match
+#   (`.github/workflows/web-transport.yml`, real WebTransport and WebSocket
+#   players) measures it: bytes out per player times 30.
+core_pct = 60
+tick_p99_ms = 12
+ticks_over_pct = 0.1
+rss_mb = 512
+out_mb_s_at_30 = 1.2
+# FATE-56, 07b. Simulation thread before the first join, % of one core.
+# Manual capture in docs/perf/phase-3-load.md until the nightly runs idle cases.
+idle_core_pct = { value = 1.0, enforce = false }
 
 [mem]
 # Peak resident memory of fate-sim-run during the perf run.

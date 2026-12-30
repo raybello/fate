@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use bevy_ecs::prelude::*;
 use fate_core::{Tick, Vec3};
 use fate_sim::PhysicsWorld;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::activity::MatchClock;
 use crate::damage::{DamageRules, PartBroken, VehicleWrecked, Wrecked};
@@ -160,7 +160,7 @@ impl BrawlDef {
 }
 
 /// What one player did.
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Serialize)]
 pub struct BrawlMetrics {
     /// Enemy vehicles wrecked.
     pub kills: u32,

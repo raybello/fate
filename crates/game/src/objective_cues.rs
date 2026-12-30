@@ -308,8 +308,12 @@ pub fn targets(world: &World) -> Vec<CueTarget> {
 
 /// The targets of the objective in hand, or of the camp's stations when
 /// none is: empty during a cutscene, before a beat starts and without a
-/// player vehicle.
+/// player vehicle. In an activity scene, the activity's targets.
 pub fn mission_targets(world: &World) -> Vec<CueTarget> {
+    // An activity's own targets (FATE-63's Quarry Rush).
+    if let Some(t) = crate::quarry::cue_targets(world) {
+        return t;
+    }
     let cfg = CueConfig::builtin();
     let Some(player) = mission::player_frame(world).map(|s| s.pos) else {
         return Vec::new();

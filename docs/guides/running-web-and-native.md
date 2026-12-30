@@ -24,7 +24,7 @@ checks it. wasm-opt is
 optional; the script uses it when it is on `PATH`.
 
 ```sh
-scripts/web-build.sh          # wasm-release build into dist/web (6.7 MB gzip) + streamed assets/
+scripts/web-build.sh          # wasm-release build into dist/web (6.7 MB gzip) + fate.pak
 scripts/web-build.sh --dev    # faster `release` profile
 scripts/devserve.py           # http://127.0.0.1:8080/, cross-origin isolated
 ```
@@ -114,10 +114,47 @@ node scripts/web-coi.mjs --root site --cases play --mbps 50 --repeat  # cold and
 node scripts/web-coi.mjs --url https://raybello.github.io/fate/ --cases play   # the live site
 ```
 
+The check's `errors` list holds the page's console errors and every response
+of 400 or more with its URL. Full Chrome (CI's) also asks for `/favicon.ico`
+by itself, and that request shows only as a console line with no URL, since it
+is not one of the page's own. The page has no icon yet, so its
+`<link rel="icon" href="data:,">` stops the request: before it, every deploy
+logged one 404. `chrome-headless-shell` makes no such request, so check with
+full Chrome (`--chrome <Google Chrome for Testing>`).
+
 Put the threaded spike (`scripts/web-build-bench.sh mt-simd`, or CI's
 `fate-threads-spike` artefact) in `site/threads/` for the `threads` case. That
 case checks the wasm-bindgen-rayon pool starts. `--encoding br` compresses with
 brotli instead of gzip, as a host that can set headers would.
+
+### Caching
+
+`scripts/web-play-package.sh` names the big files by their content (the first
+16 hex digits of the SHA-256, or the volume's xxh3) and puts them in
+`/play/h/`. `tools/deploy/web/_headers` lets browsers keep that folder for a
+year, so a returning player downloads only what a release changed.
+
+```mermaid
+flowchart LR
+  P["/play/<br/>index.html, coi.js, coi-sw.js<br/><b>no-cache</b>"] --> J["h/fate_client_web.&lt;hash&gt;.js"]
+  J --> W["h/fate_client_web_bg.&lt;hash&gt;.wasm"]
+  P -->|data-pak| I["h/fate.&lt;hash&gt;.pak (index)"]
+  I --> V["h/fate-vol.&lt;hash&gt;.pak"]
+  F["fate.pak (same index)<br/><b>no-cache</b>"] -.->|"only if a deploy removed a volume"| V
+```
+
+| Files | `Cache-Control` on Cloudflare |
+| --- | --- |
+| `/play/h/*` | `public, max-age=31536000, immutable` |
+| the rest of `/play/` | `no-cache`: asks each time, 304 when unchanged |
+
+GitHub Pages sends `max-age=600` on everything. A local `dist/web` keeps the
+plain names; only the packaged build is hashed.
+
+A page left open during a deploy may ask for a volume that is gone. It then
+takes the plain `fate.pak`, looks the entry up again and fetches it past the
+browser's cache, because Cloudflare marks a 404 in `/play/h/` immutable too.
+`web-coi.mjs --headers` checks the header of every file the page loads.
 
 ### Browsers checked
 

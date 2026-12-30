@@ -42,6 +42,16 @@ flowchart LR
 - The WebSocket listener speaks plain `ws://`. In production TLS ends at the
   proxy in front of the server (FATE-65). Browsers accept `ws://localhost`
   from a secure page.
+- The desktop client also connects to a `wss://` fallback: a tester off the
+  host's network reaches a match only that way, through the playtest tunnel
+  (FATE-67, ADR 0017), because a tunnel carries no UDP. It checks the
+  proxy's certificate against the platform's roots, by rustls on ring as
+  wtransport builds it, with no pinning and no switch to skip the check.
+  `SSL_CERT_FILE` or `SSL_CERT_DIR` replace the roots, which is how a dev CA
+  such as Caddy's `tls internal` root is trusted.
+- A server that drops a client first waits, for at most 0.5 s, until the client
+  has every event sent before it. Otherwise the `Kick` that says why could be
+  lost with the connection.
 - QUIC starts at 1,280 bytes of UDP payload, not quinn's 1,200, so a full
   1,200-byte fate-net datagram (plus about 35 bytes of QUIC and WebTransport
   framing) goes from the first packet. Path MTU discovery raises it from
@@ -123,6 +133,21 @@ connected over WebTransport in 13 ms
 WebTransport: 149 snapshots, 30 entities held, ping 16.1 ms, transport rtt 1.0 ms, loss 0.0 %, in 162 KB
 ```
 
+Through a TLS front, as a tunnel tester connects, `--ws-url` skips
+WebTransport and names the fallback. Against a local Caddy with the playtest
+Caddyfile and `tls internal` (FATE-67):
+
+```sh
+SSL_CERT_FILE=<caddy data>/pki/authorities/local/root.crt \
+  fate-dev-client --ws-url wss://localhost:18443/m/40434/play-ws
+```
+
+| Roots | Result |
+| --- | --- |
+| Caddy's local root in `SSL_CERT_FILE` | `connected over WebSocket in 10 ms`, then `JoinAccepted` |
+| the platform's only | `invalid peer certificate: UnknownIssuer` |
+| the right CA, URL host `127.0.0.1` (certificate for `localhost`) | refused: the name does not match (`tests/wss.rs`) |
+
 The ping includes the server's tick wait, up to 16.7 ms, because the
 answer goes out on the next tick.
 
@@ -175,3 +200,26 @@ runs it in headless Chrome on changes to the protocol or the transport.
 
 Safari runs WebTransport with `serverCertificateHashes`, but it reports no
 `getStats` RTT, so the client takes the RTT from its own pings there.
+
+
+### Mixed match (FATE-67)
+
+`scripts/mixed-match.mjs` puts desktop and browser players in one real match. One
+`fate-server-activity --listen` hosts `activity.yard_skirmish`. The desktop players are
+`fate-dev-client --token desktop-N --summary`. The browser players are the probe page with
+`token=browser-N`, and the first few have `nowt=1`, so they join over the WebSocket. Players stay
+for 60 s. The script reads each player's snapshot rate, and the server's tick rate from its
+`/metrics` (`fate_tick_seconds_count`). The `mixed match` job in `web-transport.yml` runs it.
+
+| Players (desktop + browser, WSS) | Snapshots per player | Server tick | Connected | Server out | Per player |
+| --- | --- | --- | --- | --- | --- |
+| 6 + 6 (2) | 29.99 to 30 Hz | 59.99 Hz | 12 | 22.5 KB/s | 1.87 KB/s |
+| 15 + 15 (3), `FATE_GATE_FULL=1` | 29.98 to 30 Hz | 59.99 Hz | 30 | 196.5 KB/s | 6.55 KB/s |
+
+Bytes out come from the server's `fate_bytes_out_total`. The script fails if the bytes per player,
+times 30, pass 07b's 1.2 MB/s an instance. Each player costs more when more vehicles move: in the
+6 + 6 run, the 18 unclaimed vehicles stay parked and their records barely change. These players
+drive with little contact, so 0.2 MB/s at 30 is a light case. The synthetic worst case of
+`net_bench` (every vehicle changing every snapshot, 1,087 B at 30 Hz) is about 0.98 MB/s.
+
+Local runs, M1 Pro, release.

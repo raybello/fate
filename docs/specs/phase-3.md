@@ -21,12 +21,27 @@ against the 5 s budget, and the core wasm at 4.65 MB brotli against 8 MB.
 !!! warning "Differences from Plane (07b §11)"
     - **The headers cover `/play/` only:** the docs pages load KaTeX and
       Vega from a CDN, which `require-corp` would block.
-    - **No long cache headers yet:** the build's file names are not
-      content-hashed, so files revalidate. Cloudflare compresses with brotli
-      itself.
+    - **On the web `fate.pak` is an index plus content-hashed volumes of
+      about 256 KB,** since Cloudflare's static assets ignore range requests
+      and cap files at 25 MiB. The client reads by range where the host
+      supports it; the desktop pack is one file. Approved by Tiny,
+      2026-12-30. See [Asset pack](asset-pack.md).
+    - **No brotli precompression:** Cloudflare compresses with brotli itself.
     - **COEP is `require-corp`, as Plane says,** and not `credentialless`.
       Safari does not support `credentialless`, and every asset is
       same-origin anyway.
+    - **The host is a Cloudflare Worker serving static assets,** not
+      Cloudflare Pages or our own Caddy. A Worker sets the headers per path
+      and serves every asset from the same origin
+      ([ADR 0014](../adr/0014-web-hosting.md)).
+    - **The wasm budget is 6.8 MB gzip, checked in CI** (`wasm_gz_mb` in
+      `perf-budgets.toml`, the `wasm` job), not 07b's 8 MB brotli. CI
+      measures gzip, which is larger than brotli: the core wasm is 4.65 MB
+      brotli against the 8 MB menu budget.
+    - **The docker-compose dev stack is in review (#247)**, with
+      **SeaweedFS** (Apache-2.0) as the S3-compatible store instead of
+      MinIO, approved by the owner on 30 December 2026: MinIO's images and
+      binaries are no longer published.
 
 ## Account sign-in (FATE-99)
 
@@ -192,3 +207,83 @@ Hermite curves, with a local body lean and loose-part swing: see
 
 The server judges each round against the vehicles as the shooter saw them,
 up to 200 ms back: see [lag compensation](../architecture/lag-compensation.md).
+
+## Activity server (FATE-56)
+
+One process hosts one match at a fixed 60 Hz on its own thread. It takes
+each player's input for the tick (or repeats the last one), steps the sim,
+scores the rules, sends snapshots on even ticks, and keeps a 200 ms hit
+history. See [Activity server](../architecture/server-activity.md) and
+[Run an activity server](../guides/run-server.md).
+
+!!! warning "Differences from Plane (07b §3)"
+    - **The command line is** `fate-server-activity --activity <id>
+      [--match-id N --orchestrator-key HEX --players N] [--metrics ADDR]`.
+      There is no `--key` or `--meta-url`: the orchestrator registers the
+      instance and signs the join tokens, so the server needs no store
+      connection to start. The network listener (`--listen`) comes with
+      #240.
+    - **Warmup is the `Countdown` phase** (`countdown_s` per activity,
+      10 s), with every vehicle held still. The lobby waits `join_wait_s`
+      (60 s) or until every slot is filled.
+    - **A vehicle whose player does not come back is parked, not removed,**
+      so the replay of inputs reproduces the match.
+    - **LOD tiers are decided every tick,** with a 1 s dwell and 10 m
+      hysteresis, and part bodies below tier 1 are disabled and kept rather
+      than pooled ([LOD tiers](lod-tiers.md)).
+    - **Snapshots are built on the simulation thread.** One rayon job per
+      client is in review (`fate-56-snapshot-jobs`).
+    - **No tokio in the simulation:** the transport's tokio runtime lives
+      behind the `Link` trait, and the sim thread never blocks on it.
+
+## Matchmaking and join tokens (FATE-60)
+
+Players queue with one vehicle. The orchestrator claims a match, starts a
+server and hands each player a signed join token. See
+[Matchmaking](../architecture/matchmaking.md), which also has the command to
+run one.
+
+!!! warning "Differences from Plane (07b §7)"
+    - **One orchestrator starts servers on its own machine only,** and picks
+      a machine by servers running against its cores (one core each, one
+      spare), not by CPU load.
+    - **The orchestrator registers the instance,** not the server.
+    - **The token also names the team,** and `match_queue` has no region.
+    - **The vehicle in the token is not spawned yet:** each slot drives the
+      scene's own vehicle until the activities get loadouts.
+
+## Match results and replays (FATE-61, FATE-64)
+
+The match report (signed, spooled and delivered, with the store rolling loot
+and moving mmr) is in review as #234 and #235. Match replays with
+checkpoints and `fate-tools replay verify` are in review as #238, and their
+upload to object storage as #247. Their pages land with them. Today the
+server writes a `.fatereplay` of every tick's inputs (`--record`), which
+`fate-sim-run --replay … --check` verifies against the stored hashes.
+
+## MVP activities (FATE-62, FATE-63)
+
+**Quarry Rush** is on main: rules from `data/activities/quarry_rush.ron`,
+the quarry scene with bots, and the server's `QuarryRules`. Its page,
+[Quarry Rush](../design/activities/quarry-rush.md), has its own
+"Differences from Plane" box (ore units in a bed, the 10 kg unit, the 5 s
+respawn, the vein count). Part 2 (objective cues, bots on the server) is
+#257. **Scrapyard Brawl** is on the server lane's branch and has no PR yet.
+
+## Load test and cost (FATE-66, FATE-67)
+
+[Phase 3 load](../perf/phase-3-load.md) has the measurements, and
+[Load testing](../guides/load-testing.md) how to run them.
+
+!!! warning "Differences from Plane (07b §12)"
+    - **The bots run in the server's own process** (`--bots`, through the
+      `Link` trait), not as a `fate-tools bot-swarm` of networked clients.
+      Bandwidth is measured instead by the mixed match of real desktop and
+      browser players (in review, #259).
+    - **The nightly load test runs on GitHub's hosted Linux,** whose CPU is
+      the same generation as the cloud class priced for the cost report.
+      The reference machine and its ADR are still to choose.
+    - **The 1-hour soak hosts `server.yard30` as a free run** (in review,
+      #258), the yard of `activity.yard_skirmish`, because that activity's
+      match ends after 10 minutes.
+

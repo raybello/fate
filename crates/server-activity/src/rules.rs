@@ -88,6 +88,11 @@ pub trait ActivityRules: Send {
     fn role(&self, _slot: usize) -> Option<&'static str> {
         None
     }
+    /// The numbers behind the score of the player in `slot`, for the
+    /// server's summary, if the activity keeps any.
+    fn metrics(&self, _world: &World, _slot: usize) -> Option<serde_json::Value> {
+        None
+    }
     /// How the match came out for everyone, if the activity says: an id and
     /// the scale on the loot table's drop count (FATE-61 rolls it).
     fn outcome(&self) -> Option<(&'static str, f32)> {
@@ -170,6 +175,10 @@ impl ActivityRules for BrawlRules {
             let by = by.and_then(|b| b.slot).map(|s| s as u8);
             self.hud.pending.push((by, v as u8));
         }
+    }
+
+    fn metrics(&self, world: &World, slot: usize) -> Option<serde_json::Value> {
+        serde_json::to_value(world.get_resource::<BrawlRun>()?.metrics.get(&slot)?).ok()
     }
 
     fn on_tick(&mut self, tick: u32, world: &World) {
@@ -305,6 +314,10 @@ impl QuarryRules {
 
 impl ActivityRules for QuarryRules {
     fn on_event(&mut self, _event: &ActivityEvent) {}
+
+    fn metrics(&self, world: &World, slot: usize) -> Option<serde_json::Value> {
+        serde_json::to_value(world.get_resource::<QuarryRun>()?.metrics.get(&slot)?).ok()
+    }
 
     fn on_tick(&mut self, _tick: u32, world: &World) {
         let Some(run) = world.get_resource::<QuarryRun>() else {
