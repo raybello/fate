@@ -566,3 +566,21 @@ Fate's own effects, not ports: the ground ring round a place to park or go, and 
 What the client shows for each `VfxEvent` the game sends: the effects above that it starts, and their size. An event with no effect of its own (a combination, such as the EMP burst's shockwave and energy burst) is documented here, with its effects' GIFs above.
 
 --8<-- "reference/generated/vfx-events.md"
+
+## World day/night lighting
+
+The [world lighting clock](../architecture/world-rendering.md#day-and-night)
+drives a sun and moon disc, sky and distance fog, exposure and colour grading.
+At night the focused vehicle projects a forward beam over terrain and props.
+The beam is part of the forward shader and uses no texture.
+
+| Parameter | Default |
+| --- | --- |
+| Day length at 1× | 1,200 s |
+| Moon lag | 12 h |
+| Night headlight range | 45 m |
+| Headlight downward pitch | 8° |
+| Headlight cone cosines, inner and outer | 0.96 and 0.84 |
+
+The controls live in `data/day_night.ron` and the sky and fog profiles live in
+`data/lighting.ron`.
