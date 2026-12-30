@@ -154,6 +154,14 @@ tracing-wasm = "0.2"
 [profile.dev]
 debug = "line-tables-only"
 
+# Dependencies optimised in dev and test builds, as CI's test shards already
+# build them (`--config 'profile.dev.package."*".opt-level=2'`): Rapier,
+# parry and nalgebra unoptimised made the loopback netplay tests about 12x
+# slower locally than in CI (touching_vehicles_need_few_corrections: 97 s
+# against its 120 s guard, 7.8 s with this). Workspace crates stay at 0.
+[profile.dev.package."*"]
+opt-level = 2
+
 [profile.release]
 lto = "thin"
 
