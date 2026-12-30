@@ -55,16 +55,79 @@ impl RewindState {
     }
 }
 
+/// Freezes every vehicle other than `own` on a networked client (ADR 0013):
+/// removes their physics joints, disables their part bodies, and marks them
+/// LOD tier 3 so only `own` is simulated locally. Nearby vehicles have their
+/// chassis body re-enabled while within contact range via
+/// [`set_vehicle_proxy_enabled`].
+pub fn freeze_remote_vehicles(world: &mut World, own: Entity) {
+    let (joints, bodies): (Vec<_>, Vec<_>) = {
+        let Some(mut vs) = world.get_resource_mut::<Vehicles>() else {
+            return;
+        };
+        let mut joints = Vec::new();
+        let mut bodies = Vec::new();
+        for v in vs.0.iter_mut() {
+            if v.entity == own {
+                v.lod_tier = 0;
+                continue;
+            }
+            v.lod_tier = 3;
+            for j in &v.assembly.joints {
+                if j.alive {
+                    joints.push(j.joint);
+                }
+            }
+            for pt in &v.assembly.parts {
+                bodies.push(pt.body);
+            }
+        }
+        (joints, bodies)
+    };
+    let Some(mut p) = world.get_resource_mut::<Physics>() else {
+        return;
+    };
+    for j in joints {
+        if p.world.joint_exists(j) {
+            p.world.remove_joint(j);
+        }
+    }
+    for b in bodies {
+        if p.world.body_exists(b) {
+            p.world.set_body_enabled(b, false);
+        }
+    }
+}
+
+/// Enables or disables a remote vehicle's chassis body as a contact stand-in
+/// when it enters or leaves the own vehicle's contact radius.
+pub fn set_vehicle_proxy_enabled(world: &mut World, e: Entity, enabled: bool) {
+    let root = world
+        .get_resource::<Vehicles>()
+        .and_then(|vs| vs.0.iter().find(|v| v.entity == e))
+        .map(|v| v.assembly.root);
+    let Some(root) = root else { return };
+    if let Some(mut p) = world.get_resource_mut::<Physics>()
+        && p.world.body_exists(root)
+    {
+        p.world.set_body_enabled(root, enabled);
+    }
+}
+
 /// The state of `world` now.
 pub fn save(world: &World) -> RewindState {
     let physics = world
         .get_resource::<Physics>()
         .map(|p| p.world.snapshot())
         .unwrap_or_default();
+    let client_only = world
+        .get_resource::<crate::damage::ServerAuthority>()
+        .is_some();
     let vehicles = world
         .get_resource::<Vehicles>()
         .map(|vs| {
             vs.0.iter()
+                .filter(|v| !client_only || v.full_sim())
                 .map(|v| VehicleDyn {
                     entity: v.entity,
                     tires: v.tires.clone(),

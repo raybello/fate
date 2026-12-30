@@ -54,6 +54,8 @@ const opt = (k, d) => {
 const url = opt("--url", "http://127.0.0.1:8080/");
 const fixedSeconds = opt("--seconds", null);
 const backend = opt("--backend", "webgpu");
+const joinAddr = opt("--join", null);
+const joinHash = opt("--join-hash", null);
 const pick = opt("--scenes", null)?.split(",");
 // With a `--features perf` build: aggregate the page's performance.measure
 // entries (the profiling spans) per name, and write them to <scene>.spans.json.
@@ -75,13 +77,20 @@ const browser = await pw.chromium.launch({
 });
 mkdirSync(out, { recursive: true });
 const index = [];
-for (const [name, scene, sceneSeconds] of SCENES) {
+const activeScenes = joinAddr
+  ? [["net30", "server.yard30", fixedSeconds ? Number(fixedSeconds) : 15]]
+  : SCENES;
+for (const [name, scene, sceneSeconds] of activeScenes) {
   const seconds = fixedSeconds ? Number(fixedSeconds) : sceneSeconds;
-  if (pick && !pick.includes(name)) continue;
+  if (!joinAddr && pick && !pick.includes(name)) continue;
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const logs = [];
   page.on("console", (m) => logs.push(m.text()));
-  const q = `?scene=${scene}&play=0&saves=off${backend === "webgl2" ? "&backend=webgl2" : ""}`;
+  let q = `?scene=${scene}&play=0&saves=off${backend === "webgl2" ? "&backend=webgl2" : ""}`;
+  if (joinAddr) {
+    q += `&join=${encodeURIComponent(joinAddr)}`;
+    if (joinHash) q += `&join_hash=${encodeURIComponent(joinHash)}`;
+  }
   const t0 = Date.now();
   await page.goto(url + q);
   await page.waitForFunction(() => document.querySelector("canvas")?.hasAttribute("data-first-frame-ms"), null, { timeout: 120000 });

@@ -94,8 +94,10 @@ pub fn impact_boost(
     mut p: ResMut<Physics>,
     vehicles: Option<ResMut<Vehicles>>,
     couplings: Option<Res<crate::tow::Couplings>>,
+    server_auth: Option<Res<crate::damage::ServerAuthority>>,
 ) {
     let Some(mut vehicles) = vehicles else { return };
+    let client_only = server_auth.is_some();
     let hits: Vec<(fate_sim::ColliderHandle, fate_sim::ColliderHandle, f32)> = p
         .events
         .iter()
@@ -111,6 +113,9 @@ pub fn impact_boost(
         .0
         .iter()
         .map(|e| {
+            if client_only && !e.full_sim() {
+                return None;
+            }
             let d = e.impact_boost.as_ref()?;
             if !p.world.body_exists(e.assembly.root) {
                 return None;
