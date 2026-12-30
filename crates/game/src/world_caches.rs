@@ -11,14 +11,18 @@
 //! function of the seed and the areas, so the server and the clients agree
 //! on every cache and its id.
 //!
-//! **Respawn rule.** Caches never refill within a world. An activity map
-//! is built fresh each run, so it starts full every time; a player world
-//! keeps a [`LootedCaches`] set (in the local save, [`SaveFile`]'s
-//! `looted_caches`) and spawns those caches already emptied.
+//! **Respawn rule (owner, 2026-12-30).** An activity map is built fresh
+//! each run, so its caches start full every time and never refill within
+//! the run. A player world keeps a [`LootedCaches`] record of each emptied
+//! cache and the time it was emptied (in the local save, [`SaveFile`]'s
+//! `looted_caches`), and refills a cache `refill_s` (24 hours) after that,
+//! on load or while the world runs. The time is real time from the server
+//! or the world store ([`StoreClock`]), never the client's clock: without a
+//! store clock nothing refills.
 //!
 //! [`SaveFile`]: crate::save::SaveFile
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use bevy_ecs::prelude::*;
@@ -96,6 +100,9 @@ pub struct CachesDef {
     pub ring_m: (f32, f32),
     /// No two caches closer, m.
     pub min_gap_m: f32,
+    /// A player world refills an emptied cache this long after it was
+    /// emptied, s of real (store) time. Activity maps never refill.
+    pub refill_s: f32,
     /// The kinds.
     pub kinds: Vec<CacheKindDef>,
 }
@@ -103,6 +110,9 @@ pub struct CachesDef {
 impl CachesDef {
     /// Checks the numbers.
     pub fn check(&self, tiers: usize) -> Result<(), String> {
+        if self.refill_s <= 0.0 {
+            return Err("world_areas.ron caches: refill_s must be positive".into());
+        }
         if !(0.0 < self.ring_m.0 && self.ring_m.0 <= self.ring_m.1) {
             return Err("world_areas.ron caches: need 0 < ring_m.0 <= ring_m.1".into());
         }
@@ -283,39 +293,101 @@ pub fn part_turn(part: &CachePart, open: f32) -> Quat {
     Quat::from_axis_angle(axis, (part.open_deg * open).to_radians())
 }
 
-/// The caches a player world has emptied (by placement id). Activity maps
-/// leave it empty and never save it.
+/// The server's or the world store's clock (ms since the epoch), which a
+/// player world's host inserts: the server's own clock, or the store's
+/// (`fate_meta::rules::Clock`). Never the client's wall clock. Activity
+/// maps and headless scenes have none, so nothing refills there.
+#[derive(Resource, Clone)]
+pub struct StoreClock(pub std::sync::Arc<dyn fate_meta::rules::Clock>);
+
+impl StoreClock {
+    /// Now, ms since the epoch.
+    pub fn now_ms(&self) -> u64 {
+        self.0.now_ms()
+    }
+}
+
+/// The caches a player world has emptied: placement id to the store time
+/// it was emptied, ms since the epoch. Activity maps keep it only for the
+/// run and never save it.
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
 pub struct LootedCaches {
-    /// Emptied caches.
-    pub ids: BTreeSet<u64>,
-    /// This world keeps them (a player world).
+    /// Emptied caches and when.
+    pub emptied: BTreeMap<u64, u64>,
+    /// This world keeps them, and refills them (a player world).
     pub persist: bool,
 }
 
 impl LootedCaches {
-    /// A player world's set for world `seed`, from the save.
+    /// A player world's record for world `seed`, from the save.
     pub fn from_save(save: &crate::save::SaveFile, seed: u64) -> Self {
         Self {
-            ids: save.looted_caches.get(&seed).cloned().unwrap_or_default(),
+            emptied: save.looted_caches.get(&seed).cloned().unwrap_or_default(),
             persist: true,
         }
     }
 
-    /// Writes a player world's set into the save (an activity map's is
+    /// Writes a player world's record into the save (an activity map's is
     /// never kept).
     pub fn write_save(&self, save: &mut crate::save::SaveFile, seed: u64) {
-        if self.persist && !self.ids.is_empty() {
-            save.looted_caches.insert(seed, self.ids.clone());
+        if !self.persist {
+            return;
         }
+        if self.emptied.is_empty() {
+            save.looted_caches.remove(&seed);
+        } else {
+            save.looted_caches.insert(seed, self.emptied.clone());
+        }
+    }
+
+    /// Is cache `id` still empty at `now_ms`, refilling `refill_s` after
+    /// it was emptied? An activity map's caches, or any without a store
+    /// time, stay empty.
+    pub fn still_empty(&self, id: u64, now_ms: Option<u64>, refill_s: f32) -> bool {
+        let Some(&at) = self.emptied.get(&id) else {
+            return false;
+        };
+        match now_ms {
+            Some(now) if self.persist => now.saturating_sub(at) < refill_ms(refill_s),
+            _ => true,
+        }
+    }
+
+    /// Forgets every cache that has refilled by `now_ms`; returns their ids.
+    pub fn refill(&mut self, now_ms: u64, refill_s: f32) -> Vec<u64> {
+        if !self.persist {
+            return Vec::new();
+        }
+        let due: Vec<u64> = self
+            .emptied
+            .iter()
+            .filter(|(_, at)| now_ms.saturating_sub(**at) >= refill_ms(refill_s))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in &due {
+            self.emptied.remove(id);
+        }
+        due
     }
 }
 
+/// `refill_s` in whole ms.
+fn refill_ms(refill_s: f32) -> u64 {
+    (f64::from(refill_s) * 1000.0) as u64
+}
+
 /// Spawns every cache: its prefab at its spot with its tier's table. One
-/// already in [`LootedCaches`] spawns emptied.
+/// in [`LootedCaches`] spawns emptied, unless it has refilled by the store
+/// clock's time (then it is forgotten and spawns full).
 pub fn install(world: &mut World, f: &AreasFile, caches: &[CachePlacement]) {
     world.init_resource::<LootedCaches>();
-    let looted = world.resource::<LootedCaches>().ids.clone();
+    let now = world.get_resource::<StoreClock>().map(StoreClock::now_ms);
+    if let Some(now) = now {
+        world
+            .resource_mut::<LootedCaches>()
+            .refill(now, f.caches.refill_s);
+    }
+    let looted = world.resource::<LootedCaches>().clone();
     for c in caches {
         let def = &f.caches.kinds[c.kind];
         let Some(p) = prefab(&def.prefab) else {
@@ -325,7 +397,7 @@ pub fn install(world: &mut World, f: &AreasFile, caches: &[CachePlacement]) {
             crate::scavenge::spawn_prefab_in(world, p, c.pos, Quat::from_rotation_y(c.yaw), c.seed);
         if let Some(mut n) = world.get_mut::<SalvageNode>(e) {
             n.table = c.table.clone();
-            if looted.contains(&c.id) {
+            if looted.still_empty(c.id, now, f.caches.refill_s) {
                 n.used = n.charges;
             }
         }
@@ -336,22 +408,52 @@ pub fn install(world: &mut World, f: &AreasFile, caches: &[CachePlacement]) {
     }
 }
 
-/// Notes every emptied cache in [`LootedCaches`] (a player world saves the
-/// set).
-pub fn note_looted(q: Query<(&Cache, &SalvageNode)>, mut looted: ResMut<LootedCaches>) {
+/// Notes every newly emptied cache in [`LootedCaches`] with the store
+/// clock's time (0 without one: an activity map, which never refills).
+pub fn note_looted(
+    q: Query<(&Cache, &SalvageNode)>,
+    clock: Option<Res<StoreClock>>,
+    mut looted: ResMut<LootedCaches>,
+) {
     for (c, n) in &q {
-        if n.left() == 0 && !looted.ids.contains(&c.id) {
-            looted.ids.insert(c.id);
+        if n.left() == 0 && !looted.emptied.contains_key(&c.id) {
+            let at = clock.as_ref().map_or(0, |k| k.now_ms());
+            looted.emptied.insert(c.id, at);
         }
     }
 }
 
-/// Adds [`note_looted`] after scavenging, and the [`LootedCaches`] set.
-/// Call after [`crate::scavenge::install`].
+/// While a player world runs, refills every cache whose `refill_s` has
+/// passed by the store clock: its charges come back and its parts close.
+/// Checks once a second (every 60 ticks).
+pub fn refill_caches(
+    tick: Res<fate_core::Tick>,
+    clock: Option<Res<StoreClock>>,
+    mut looted: ResMut<LootedCaches>,
+    mut q: Query<(&Cache, &mut SalvageNode)>,
+) {
+    let Some(clock) = clock else { return };
+    if !looted.persist || looted.emptied.is_empty() || !tick.0.is_multiple_of(60) {
+        return;
+    }
+    let due = looted.refill(clock.now_ms(), caches().refill_s);
+    if due.is_empty() {
+        return;
+    }
+    for (c, mut n) in &mut q {
+        if due.contains(&c.id) {
+            n.used = 0;
+        }
+    }
+}
+
+/// Adds [`refill_caches`] and [`note_looted`] after scavenging, and the
+/// [`LootedCaches`] record. Call after [`crate::scavenge::install`].
 pub fn add_systems(app: &mut fate_core::App) {
     app.world.init_resource::<LootedCaches>();
     app.fixed.add_systems(
-        note_looted
+        (refill_caches, note_looted)
+            .chain()
             .after(crate::scavenge::ScavengePost)
             .in_set(fate_core::FixedUpdate),
     );
@@ -369,6 +471,8 @@ pub fn kind_def(kind: usize) -> Option<&'static CacheKindDef> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::world_areas::{self, areas};
 
@@ -395,18 +499,45 @@ mod tests {
     }
 
     #[test]
-    fn a_player_world_keeps_its_looted_set_and_an_activity_map_does_not() {
+    fn a_player_world_keeps_its_looted_record_and_an_activity_map_does_not() {
         let mut save = crate::save::SaveFile::new(crate::items::Inventory::default());
         let mut l = LootedCaches::default();
-        l.ids.insert(7);
+        l.emptied.insert(7, 1_000);
         l.write_save(&mut save, 26);
         assert!(save.looted_caches.is_empty(), "activity maps never save");
         l.persist = true;
         l.write_save(&mut save, 26);
         let text = save.to_text().expect("save");
         let back = crate::save::SaveFile::from_text(&text).expect("load");
-        assert_eq!(LootedCaches::from_save(&back, 26).ids, l.ids);
-        assert!(LootedCaches::from_save(&back, 27).ids.is_empty());
+        assert_eq!(LootedCaches::from_save(&back, 26).emptied, l.emptied);
+        assert!(LootedCaches::from_save(&back, 27).emptied.is_empty());
+    }
+
+    #[test]
+    fn an_emptied_cache_refills_after_the_refill_time_by_the_store_clock() {
+        let day = caches().refill_s;
+        assert_eq!(day, 86_400.0, "the owner's 24 hours");
+        let t0 = 1_798_000_000_000u64;
+        let mut l = LootedCaches {
+            persist: true,
+            ..Default::default()
+        };
+        l.emptied.insert(1, t0);
+        l.emptied.insert(2, t0 + 3_600_000);
+        let ms = refill_ms(day);
+        assert!(l.still_empty(1, Some(t0 + ms - 1), day));
+        assert!(!l.still_empty(1, Some(t0 + ms), day));
+        // No store clock: nothing refills.
+        assert!(l.still_empty(1, None, day));
+        assert_eq!(l.refill(t0 + ms - 1, day), Vec::<u64>::new());
+        assert_eq!(l.refill(t0 + ms, day), vec![1]);
+        assert_eq!(l.refill(t0 + ms + 3_600_000, day), vec![2]);
+        assert!(l.emptied.is_empty());
+        // An activity map never refills, whatever the clock says.
+        let mut a = LootedCaches::default();
+        a.emptied.insert(1, t0);
+        assert!(a.still_empty(1, Some(t0 + 10 * ms), day));
+        assert!(a.refill(t0 + 10 * ms, day).is_empty());
     }
 
     #[test]
