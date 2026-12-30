@@ -673,6 +673,12 @@ impl Generator {
         d_town.min(d_road).min(d_settle)
     }
 
+    /// Distance from the route (the town, the mission road and the
+    /// settlement pad), m (FATE-128: foliage keeps clear of it).
+    pub fn route_clearance(&self, p: Vec2) -> f32 {
+        self.route_distance(p)
+    }
+
     /// Route clearance: 0 on the town, road and settlement, 1 far from them.
     fn clearance(&self, p: Vec2) -> f32 {
         let s = &self.p.settlement;

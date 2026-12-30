@@ -1,0 +1,144 @@
+//! Draws the open world's foliage (FATE-128): the trees, rocks and bushes
+//! `fate_world::foliage` places, out to the preset's distances, instanced by
+//! species, swaying in the wind in the vertex shader. Placement is the same
+//! pure function the simulation uses, and the plants the simulation marked
+//! dug away are left out, so what is drawn matches what collides.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use fate_core::{Mat4, Quat, Vec3, WorldOrigin};
+use fate_game::foliage::Foliage;
+use fate_render::{Frame, GraphicsTable, Renderer};
+use fate_world::foliage::{FoliageCell, FoliageInstance, FoliageKind, FoliageParams, cell_of, scatter_cell};
+
+use super::showcase::UploadedModel;
+
+/// Most cells kept scattered.
+const CELL_CACHE: usize = 2048;
+
+/// The open world's foliage, drawn.
+pub struct FoliageView {
+    /// Each species' model, once loaded.
+    models: Vec<Option<UploadedModel>>,
+    /// Scattered cells.
+    cells: BTreeMap<FoliageCell, Arc<Vec<FoliageInstance>>>,
+    /// This frame's draws: per species, transforms.
+    batch: Vec<Vec<Mat4>>,
+    /// Instances drawn last frame (for the stats).
+    pub drawn: usize,
+}
+
+impl Default for FoliageView {
+    fn default() -> Self {
+        let n = FoliageParams::builtin().species.len();
+        Self {
+            models: (0..n).map(|_| None).collect(),
+            cells: BTreeMap::new(),
+            batch: vec![Vec::new(); n],
+            drawn: 0,
+        }
+    }
+}
+
+/// A stable 0..1 value per instance, to thin bushes by the preset.
+fn keep_value(cell: FoliageCell, i: usize) -> f32 {
+    let h = (cell.0 as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (cell.1 as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+        ^ (i as u64).wrapping_mul(0x1656_67b1_9e37_79f9);
+    ((h >> 40) as f32) / (1u32 << 24) as f32
+}
+
+impl FoliageView {
+    /// Loads models and gathers the instances to draw around `eye` (local
+    /// coordinates) for this frame.
+    pub fn frame(&mut self, r: &mut Renderer, app: &fate_core::App, eye: Vec3) {
+        let Some(foliage) = app.world.get_resource::<Foliage>() else {
+            return;
+        };
+        let origin = *app.world.resource::<WorldOrigin>();
+        let params = FoliageParams::builtin();
+        for (i, s) in params.species.iter().enumerate() {
+            if self.models[i].is_none() {
+                self.models[i] = UploadedModel::load(r, &s.model.0);
+            }
+        }
+        let preset = GraphicsTable::builtin().preset(r.preset());
+        let far = preset.foliage_distance_m;
+        let (bush_far, bush_keep) = (preset.bush_distance_m, preset.bush_density);
+        let at = origin.to_world(eye);
+        let at = at.chunk.as_vec3() * fate_core::CHUNK_SIZE + at.local;
+        let (a, b) = (
+            cell_of(params, at.x - far, at.z - far),
+            cell_of(params, at.x + far, at.z + far),
+        );
+        if self.cells.len() > CELL_CACHE {
+            self.cells.clear();
+        }
+        for v in &mut self.batch {
+            v.clear();
+        }
+        self.drawn = 0;
+        for cz in a.1..=b.1 {
+            for cx in a.0..=b.0 {
+                let cell = (cx, cz);
+                // Cell bounds against the draw distance.
+                let (x0, z0) = (cx as f32 * params.cell_m, cz as f32 * params.cell_m);
+                let dx = (x0 - at.x).max(0.0).max(at.x - (x0 + params.cell_m));
+                let dz = (z0 - at.z).max(0.0).max(at.z - (z0 + params.cell_m));
+                if dx * dx + dz * dz > far * far {
+                    continue;
+                }
+                let list = self
+                    .cells
+                    .entry(cell)
+                    .or_insert_with(|| Arc::new(scatter_cell(&foliage.generator, params, cell)))
+                    .clone();
+                for (i, f) in list.iter().enumerate() {
+                    let s = &params.species[f.species as usize];
+                    let p = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
+                    let d2 = (p.x - at.x) * (p.x - at.x) + (p.z - at.z) * (p.z - at.z);
+                    if s.kind == FoliageKind::Bush
+                        && (d2 > bush_far * bush_far || keep_value(cell, i) > bush_keep)
+                    {
+                        continue;
+                    }
+                    if d2 > far * far || foliage.is_removed(cell, i) {
+                        continue;
+                    }
+                    let local = origin.to_local(f.pos);
+                    let rot = Quat::from_rotation_y(f.yaw);
+                    self.batch[f.species as usize].push(Mat4::from_scale_rotation_translation(
+                        Vec3::splat(f.scale),
+                        rot,
+                        local,
+                    ));
+                    self.drawn += 1;
+                }
+            }
+        }
+    }
+
+    /// Draws this frame's instances.
+    pub fn draw(&self, f: &mut Frame) {
+        let params = FoliageParams::builtin();
+        for (si, transforms) in self.batch.iter().enumerate() {
+            let Some(model) = &self.models[si] else {
+                continue;
+            };
+            let s = &params.species[si];
+            let Some(draws) = model.draws.get(&s.model.1) else {
+                continue;
+            };
+            for t in transforms {
+                for (mesh, mat) in draws {
+                    if s.sway_m > 0.0 {
+                        f.draw_foliage(*mesh, *mat, *t, s.sway_m);
+                    } else {
+                        f.draw(*mesh, *mat, *t);
+                    }
+                }
+            }
+        }
+    }
+}

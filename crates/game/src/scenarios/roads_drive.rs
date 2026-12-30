@@ -234,10 +234,12 @@ impl Scenario for RoadsDrive {
         physics::install(app);
         origin::install(app);
         let placements = g.placements().to_vec();
+        let foliage_gen = g.clone();
         let world = WorldData::new(g.seed, Box::new(g));
         terrain::install(app, Terrain::new(world));
         vehicle::install(app);
         spawn_tunnel_portals(app, &placements);
+        crate::foliage::install(app, foliage_gen);
         let lib = content::library().expect("embedded part data");
         let def = content::vehicle(PICKUP).expect("embedded vehicle");
         let wo = *app.world.resource::<WorldOrigin>();

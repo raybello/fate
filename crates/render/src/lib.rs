@@ -362,6 +362,17 @@ impl Frame {
         self.treads.push((mesh, tex, i, tread));
     }
 
+    /// Draws `mesh` at `transform` swaying in the wind (FATE-128 foliage):
+    /// a vertex `y` m above the model's base moves sideways by about
+    /// `sway_m · (y / 10)²`, with a phase from where the model stands, so a
+    /// wood does not sway in step. Instanced like [`Self::draw`].
+    pub fn draw_foliage(&mut self, mesh: MeshId, material: MaterialId, transform: Mat4, sway_m: f32) {
+        let (tex, mut i) = self.instance(material, transform);
+        // A negative tag is a sway amplitude; a positive one a dent slot.
+        i.params[3] = -sway_m.max(1e-3);
+        self.draws.push((mesh, tex, i));
+    }
+
     /// Draws `mesh` once per transform. Draws of the same mesh and texture
     /// become one instanced draw call.
     pub fn draw_instanced(&mut self, mesh: MeshId, material: MaterialId, transforms: &[Mat4]) {

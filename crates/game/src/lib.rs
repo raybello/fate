@@ -19,6 +19,7 @@ pub mod cutscene;
 pub mod damage;
 pub mod debris;
 pub mod excavator;
+pub mod foliage;
 pub mod garage;
 pub mod haul;
 pub mod inventory_store;

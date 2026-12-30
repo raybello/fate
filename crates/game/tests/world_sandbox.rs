@@ -1,6 +1,7 @@
 //! FATE-128: the open-world sandbox. The scripted pickup drives off the
 //! settlement pad into shaped ground: it gets well clear of the pad, stays
-//! on its wheels and never sinks into the generated terrain.
+//! on its wheels, never sinks into the generated terrain, and the foliage
+//! around it has colliders.
 
 use fate_core::{App, CurrentInputs, Tick, Vec3, WorldOrigin};
 use fate_game::physics::Physics;
@@ -46,7 +47,17 @@ fn the_pickup_drives_into_open_ground() {
         }
     }
     eprintln!("far {far:.0} m, lowest up {min_up:.2}, wheel clearance {min_clear:.2} m");
-    assert!(far > 150.0, "only {far} m from the start");
+    // The scripted weave is blind: since trees collide (FATE-128 foliage) it
+    // can end against one, but well clear of the pad.
+    assert!(far > 100.0, "only {far} m from the start");
+    // The trees and rocks around it have colliders.
+    let foliage = app.world.resource::<fate_game::foliage::Foliage>();
+    let bodies: usize = foliage
+        .cells
+        .values()
+        .map(|c| c.bodies.iter().flatten().count())
+        .sum();
+    assert!(bodies > 10, "only {bodies} foliage colliders near the pickup");
     assert!(min_up > 0.3, "rolled over: up.y = {min_up}");
     assert!(
         min_clear > 0.0,
