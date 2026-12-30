@@ -96,6 +96,7 @@ fn run(link: LinkConfig, secs: u32, seed: u64) -> (Vec<(NetId, Track)>, f64) {
         // Acks go back on a perfect link: this test is about the way down.
         let ack = client.write_input(
             &fate_net::messages::Input {
+                view_tick: None,
                 first_tick: 0,
                 frames: vec![Default::default()],
             },

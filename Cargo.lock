@@ -2062,6 +2062,7 @@ dependencies = [
  "fate-pak",
  "fate-render",
  "fate-sim",
+ "fate-transport",
  "fate-ui",
  "fate-world",
  "gif",
@@ -2097,6 +2098,7 @@ dependencies = [
  "fate-pak",
  "fate-render",
  "fate-sim",
+ "fate-transport",
  "fate-ui",
  "fate-world",
  "js-sys",
@@ -2209,8 +2211,11 @@ dependencies = [
 name = "fate-net"
 version = "0.1.0"
 dependencies = [
+ "bevy_ecs",
  "bincode",
  "fate-core",
+ "fate-game",
+ "fate-sim",
  "gif",
  "glam 0.33.12",
  "proptest",
@@ -2283,6 +2288,7 @@ dependencies = [
  "fate-net",
  "fate-replay",
  "fate-sim",
+ "fate-transport",
  "fate-world",
  "glam 0.33.12",
  "pollster",
@@ -2296,6 +2302,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "xxhash-rust",
 ]
 
 [[package]]

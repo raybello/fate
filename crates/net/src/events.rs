@@ -148,6 +148,15 @@ pub enum Event {
         /// The encoded edit.
         edit: Vec<u8>,
     },
+    /// S2C: when the match plays. Before `playing_from` and from
+    /// `playing_until` the server holds every vehicle still, so a predicting
+    /// client does the same (FATE-57).
+    MatchPhase {
+        /// The first tick players control their vehicles.
+        playing_from: u32,
+        /// The first tick they no longer do, once known.
+        playing_until: Option<u32>,
+    },
 }
 
 fn bincode_cfg() -> impl bincode::config::Config {

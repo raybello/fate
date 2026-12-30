@@ -76,6 +76,17 @@ struct Cli {
     /// `fate-tools replay verify`.
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
+    /// Host real players (FATE-57): WebTransport on this address, the
+    /// WebSocket fallback on the next port. No bots.
+    #[arg(long, value_name = "ADDR")]
+    listen: Option<std::net::SocketAddr>,
+    /// TLS certificate for --listen (PEM; tools/dev/certs.sh makes a dev
+    /// one). A fresh self-signed one when not given.
+    #[arg(long, value_name = "PEM")]
+    cert: Option<PathBuf>,
+    /// Its key (PEM).
+    #[arg(long, value_name = "PEM", requires = "cert")]
+    cert_key: Option<PathBuf>,
     /// This server's `server_key` id, which signs the match report.
     #[arg(long, requires = "key")]
     server_id: Option<u32>,
@@ -210,6 +221,13 @@ fn run(cli: &Cli) -> Result<()> {
     if cli.tick_log.is_some() {
         server.times.keep_log();
     }
+    if let Some(addr) = cli.listen {
+        listen(cli, &mut server, addr, ticks)?;
+        // A network match is recorded and uploaded like a bot match (FATE-64).
+        let (_, upload) = record(cli, server)?;
+        eprintln!("replay upload: {upload}");
+        return Ok(());
+    }
     let players = server.players();
     let bots = match (cli.bots, cli.match_id) {
         (Some(n), _) => n.min(players),
@@ -305,6 +323,15 @@ fn run(cli: &Cli) -> Result<()> {
     let mut report = report;
     // The match report goes before the recording ends: finishing consumes the server.
     report.match_report = send_report(cli, &server);
+    (report.replay_bytes, report.replay_upload) = record(cli, server)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+/// Writes the tick times to `--tick-log` and the match to `--record`, if
+/// given, and uploads the replay of a match. Returns the replay's size, bytes,
+/// and what became of the upload.
+fn record(cli: &Cli, server: ActivityServer) -> Result<(usize, String)> {
     if let Some(path) = &cli.tick_log {
         let lines: String = server
             .times
@@ -320,21 +347,23 @@ fn run(cli: &Cli) -> Result<()> {
     let recorded = match &cli.record {
         Some(_) => {
             let (replay, hashes) = server.finish();
-            let bytes = replay.to_bytes()?;
-            report.replay_bytes = bytes.len();
-            Some((bytes, hashes))
+            Some((replay.to_bytes()?, hashes))
         }
         None => None,
     };
-    report.replay_upload = match (&recorded, upload::ObjectStore::from_env()) {
+    let size = recorded.as_ref().map_or(0, |(b, _)| b.len());
+    let def = activity::find(&cli.activity);
+    let upload = match (&recorded, upload::ObjectStore::from_env()) {
         (None, _) => "none: no --record".into(),
-        (Some(_), _) if def.min_players == 0 => "none: not a match".into(),
+        (Some(_), _) if def.as_ref().is_none_or(|d| d.min_players == 0) => {
+            "none: not a match".into()
+        }
         (Some(_), None) => "none: FATE_S3_ENDPOINT is not set".into(),
         (Some((bytes, _)), Some(store)) => {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
-            let key = upload::replay_key(&def.id, now, cli.match_id.unwrap_or(0));
+            let key = upload::replay_key(&cli.activity, now, cli.match_id.unwrap_or(0));
             match store.put(&key, bytes, "application/zstd") {
                 Ok(()) => format!("uploaded: {}/{key}", store.bucket),
                 Err(e) => {
@@ -344,7 +373,6 @@ fn run(cli: &Cli) -> Result<()> {
             }
         }
     };
-    println!("{}", serde_json::to_string_pretty(&report)?);
     if let (Some(path), Some((bytes, hashes))) = (&cli.record, recorded) {
         std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
         let to = path.with_extension("hashes");
@@ -352,6 +380,38 @@ fn run(cli: &Cli) -> Result<()> {
             .with_context(|| format!("writing {}", to.display()))?;
         eprintln!("recorded {} and {}", path.display(), to.display());
     }
+    Ok((size, upload))
+}
+
+/// Hosts real players over the network until the match closes (FATE-57).
+fn listen(
+    cli: &Cli,
+    server: &mut ActivityServer,
+    addr: std::net::SocketAddr,
+    ticks: u32,
+) -> Result<()> {
+    use fate_server_activity::netlink::NetLink;
+    let identity = match (&cli.cert, &cli.cert_key) {
+        (Some(c), Some(k)) => Some(fate_transport::native::load_identity(c, k)?),
+        _ => None,
+    };
+    let ws = std::net::SocketAddr::new(addr.ip(), addr.port() + 1);
+    let mut link = NetLink::listen(addr, Some(ws), identity).context("listening")?;
+    link.activity = cli.activity.clone();
+    link.seed = cli.seed;
+    let t = link.transport();
+    eprintln!(
+        "listening: WebTransport https://{}/play, WebSocket ws://{}/play-ws, certificate SHA-256 {}",
+        t.wt_addr(),
+        t.ws_addr().map_or("-".into(), |a| a.to_string()),
+        fate_transport::native::hash_hex(&t.cert_hash())
+    );
+    let dropped = clock::run_realtime(server, &mut link, ticks);
+    eprintln!(
+        "match over: {:?}, {} ticks dropped",
+        server.phase(),
+        dropped
+    );
     Ok(())
 }
 
