@@ -29,6 +29,9 @@
 //!    eroded uplands from derivative-damped fBm, broad valleys along the
 //!    river field, and mesa regions with terraces and plateaus on cliffs.
 //!    Faded out near the route like mountains; mission worlds never run it.
+//!    The same generator builds the road network and its tunnels
+//!    ([`crate::roads`]): columns are cut and filled to the roads, chunks
+//!    carve the tunnels, and a portal prefab stands at each tunnel mouth.
 //!
 //! Every value comes from `+ − × ÷`, `floor`, `sqrt` and `libm`, so wasm and
 //! native agree bit for bit (`tests/cross_platform.rs`).
