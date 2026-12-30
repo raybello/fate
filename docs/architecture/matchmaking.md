@@ -148,6 +148,10 @@ the store's address, so it delivers its own report. Reports the store has not ta
 Without `--report-key` matches still run, but nobody gets their
 drops, and the orchestrator warns about it.
 
+`--min-players N` replaces every activity's `min_players`, for a session with a known number of people: with
+12 testers and Brawl's own minimum of 8, the match would start with the first 8 and leave 4 behind. The
+60 s limit on waiting still holds.
+
 `--host` is the address players reach this machine at. Give the servers its TLS certificate with
 `--cert cert.pem --cert-key key.pem`. Without one, each server makes its own, which no client trusts. For
 development, `tools/dev/certs.sh` makes a pair and prints the hash that clients pin.
