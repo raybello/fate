@@ -38,6 +38,12 @@ pub struct PlayerResult {
     pub contribution: f32,
     /// Still connected at the end.
     pub completed: bool,
+    /// Their place, from 1, if the activity ranks (a team's players share
+    /// it).
+    pub placement: Option<u32>,
+    /// Their own vehicle was wrecked and stays wrecked (FATE-46's rule, when
+    /// the activity's wrecks persist).
+    pub wrecked_for_good: bool,
 }
 
 /// What a match came to: the activity server's half of the match report
@@ -83,6 +89,14 @@ pub trait ActivityRules: Send {
     /// the scale on the loot table's drop count (FATE-61 rolls it).
     fn outcome(&self) -> Option<(&'static str, f32)> {
         None
+    }
+    /// The place of the player in `slot`, from 1, if the activity ranks.
+    fn placement(&self, _slot: usize) -> Option<u32> {
+        None
+    }
+    /// Whether the player in `slot` loses their own vehicle for good.
+    fn wrecked_for_good(&self, _slot: usize) -> bool {
+        false
     }
 }
 
