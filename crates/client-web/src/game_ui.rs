@@ -489,6 +489,10 @@ impl GameUi {
         if held(Action::Possess) {
             f.buttons |= fate_game::possess::BUTTON_POSSESS;
         }
+        // Rolled over: hold to get back on the wheels.
+        if held(Action::SelfRight) {
+            f.buttons |= fate_game::self_right::BUTTON_SELF_RIGHT;
+        }
         // Interact (hold): scavenge, mission actions, skip a cutscene.
         if held(Action::Interact) {
             f.buttons |= fate_game::scavenge::BUTTON_INTERACT;
@@ -577,6 +581,29 @@ impl GameUi {
                     progress: held,
                     cooldown,
                     cooldown_frac,
+                    press: false,
+                });
+            }
+            // Rolled over: how to get back up. It comes before anything else
+            // to do, and its cooldown shows when there is nothing else.
+            if let Some(s) = demo.self_right()
+                && (s.rolled_over || (s.cooldown_s > 0.0 && self.hud.prompt.is_none()))
+            {
+                self.hud.prompt = Some(hud::Prompt {
+                    verb: "Flip upright".into(),
+                    target: if s.rolled_over {
+                        "Your vehicle rolled over".into()
+                    } else {
+                        "Ready again soon".into()
+                    },
+                    button: fate_ui::workbench::prompt(
+                        &self.settings,
+                        Action::SelfRight,
+                        self.input.using_pad,
+                    ),
+                    progress: s.progress,
+                    cooldown: s.cooldown_s,
+                    cooldown_frac: s.cooldown_frac,
                     press: false,
                 });
             }
