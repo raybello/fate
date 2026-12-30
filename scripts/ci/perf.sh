@@ -116,6 +116,9 @@ target/release/fate-tools budget-check net.json perf-budgets.toml \
 # Remote vehicle interpolation and wobble, 29 vehicles a frame (FATE-58).
 cargo run --release -p fate-net --example interp_bench -- --out "$GITHUB_WORKSPACE/interp.json"
 target/release/fate-tools budget-check interp.json perf-budgets.toml net.interp29_ms || net_status=$?
+# Thirty real connections: the simulation thread's part of a snapshot (FATE-56).
+cargo run --release -p fate-server-activity --example net_load -- --out "$GITHUB_WORKSPACE/net-load.json"
+target/release/fate-tools budget-check net-load.json perf-budgets.toml net.server_send30_cpu_us || net_status=$?
 # Prediction: a 20-tick re-run after a rewind (FATE-57).
 cargo run --release -p fate-game --example resim_bench -- --out "$GITHUB_WORKSPACE/resim.json"
 target/release/fate-tools budget-check resim.json perf-budgets.toml net.resim20_ms || net_status=$?
