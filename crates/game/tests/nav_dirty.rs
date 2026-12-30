@@ -5,14 +5,14 @@
 use bevy_ecs::message::Messages;
 use fate_core::vfx::VfxEvent;
 use fate_core::{App, CurrentInputs, Vec3};
-use fate_game::ai::{self, HollowFile, HollowWorld, nav::FlowField};
+use fate_game::ai::{self, Drone, HollowFile, HollowNoise, HollowWorld, nav::FlowField};
 use fate_game::scenarios::PICKUP;
 use fate_game::terrain::{self, Terrain};
-use fate_game::vehicle::{self, Vehicles};
+use fate_game::vehicle::{self, DriverInput, Vehicles};
 use fate_game::{content, physics};
 use fate_sim::Isometry;
 use fate_world::source::LayeredFlatSource;
-use fate_world::{Material, WorldData};
+use fate_world::{Edit, EditOp, Material, WorldData};
 
 const GROUND: f32 = 4.0;
 /// Where the crater goes, beside the parked pickup, inside its collider ring.
@@ -111,4 +111,56 @@ fn a_crater_drops_the_nav_tiles_over_it_and_they_rebuild_on_its_floor() {
         after < before - 1.0,
         "the rebuilt tile reads the crater floor: {before} -> {after}"
     );
+}
+
+/// FATE-126, with the navmesh on: a trench dug between a pack and its target
+/// while they run is in the mesh before they get there, and they go round it.
+#[test]
+fn skitters_on_the_navmesh_go_round_a_fresh_trench() {
+    let mut app = scene();
+    {
+        let mut f = app.world.resource_mut::<HollowFile>();
+        f.nav.navmesh = true;
+        f.senses.lose_target_s = 1e3;
+        f.ram.min_kmh = f32::MAX;
+    }
+    let pickup = app.world.resource::<Vehicles>().0[0].entity;
+    app.world.entity_mut(pickup).insert(DriverInput(0));
+    let kind = app
+        .world
+        .resource::<HollowFile>()
+        .kind_index("hollow.skitter")
+        .expect("skitter");
+    let from = Vec3::new(0.0, GROUND, -45.0);
+    ai::spawn_group(&mut app.world, kind, 12, from, 5.0, 1);
+    app.step_ticks(120);
+    app.world.resource_mut::<HollowNoise>().0.push(from);
+    let origin = *app.world.resource::<fate_core::WorldOrigin>();
+    let mut deepest = GROUND;
+    for t in 0..600 {
+        if t == 80 {
+            // 20 m wide and 2.5 m deep, 20 m in front of the pickup.
+            let mut tr = app.world.resource_mut::<Terrain>();
+            for k in -5..=5 {
+                let at = origin.to_world(Vec3::new(k as f32 * 2.0, GROUND, -20.0));
+                tr.pending
+                    .push(Edit::sphere(at, 2.5, EditOp::Remove, Material::Air));
+            }
+        }
+        app.step_ticks(1);
+        for d in app.world.query::<&Drone>().iter(&app.world) {
+            deepest = f32::min(deepest, d.pos.y - 0.6);
+        }
+    }
+    assert!(
+        deepest > GROUND - 0.5,
+        "nobody went through the trench: {deepest}"
+    );
+    let near = app
+        .world
+        .query::<&Drone>()
+        .iter(&app.world)
+        .filter(|d| (d.pos - Vec3::new(0.0, GROUND, 0.0)).length() < 10.0)
+        .count();
+    assert_eq!(near, 12, "everyone reached the pickup");
 }
