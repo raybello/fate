@@ -40,6 +40,21 @@ struct Inbox {
     results: BTreeMap<u64, Result<MatchResultRow, MetaError>>,
     /// The account, once `SignIn` has answered.
     account: Option<AccountView>,
+    views_ready: bool,
+}
+
+impl Inbox {
+    fn status(&self) -> Option<String> {
+        if let Some(error) = &self.lost {
+            return Some(format!("Lobby unavailable: {error}"));
+        }
+        (self.account.is_none() || !self.views_ready).then(|| "Signing in…".into())
+    }
+
+    fn require_ready(&self) -> Result<(), MetaError> {
+        self.status()
+            .map_or(Ok(()), |message| Err(backend(message)))
+    }
 }
 
 /// One player's lobby on SpacetimeDB. See the module docs.
@@ -150,15 +165,26 @@ impl SpacetimeLobby {
         let (a, b) = (flag(|c| c.garage = true), flag(|c| c.garage = true));
         db.my_garage().on_insert(move |_, _| a());
         db.my_garage().on_delete(move |_, _| b());
-        conn.subscription_builder().subscribe(VIEWS);
         let signed = inbox.clone();
+        let views = inbox.clone();
         let call = wire::encode(&Call::SignIn {
             display_name: name.into(),
         });
-        conn.procedures.meta_call_then(call, move |_, res| {
+        conn.procedures.meta_call_then(call, move |ctx, res| {
             let mut inbox = signed.lock().expect("lock");
             match decode(res) {
-                Ok(Reply::Account(a)) => inbox.account = Some(a),
+                Ok(Reply::Account(a)) => {
+                    inbox.account = Some(a);
+                    drop(inbox);
+                    let applied = views.clone();
+                    let failed = views.clone();
+                    ctx.subscription_builder()
+                        .on_applied(move |_| applied.lock().expect("lock").views_ready = true)
+                        .on_error(move |_, e| {
+                            failed.lock().expect("lock").lost = Some(e.to_string())
+                        })
+                        .subscribe(VIEWS);
+                }
                 Ok(other) => inbox.lost = Some(format!("sign in: {other:?}")),
                 Err(e) => inbox.lost = Some(format!("sign in: {e}")),
             }
@@ -258,7 +284,12 @@ fn now_ms() -> u64 {
 }
 
 impl LobbyBackend for SpacetimeLobby {
+    fn connection_status(&self) -> Option<String> {
+        self.inbox.lock().expect("lock").status()
+    }
+
     fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError> {
+        self.inbox.lock().expect("lock").require_ready()?;
         let items = self.items();
         let mut vs: Vec<VehicleView> = self
             .conn
@@ -300,6 +331,7 @@ impl LobbyBackend for SpacetimeLobby {
         activity: ActivityId,
         vehicle: VehicleId,
     ) -> Result<(), MetaError> {
+        self.inbox.lock().expect("lock").require_ready()?;
         self.send(Call::Enqueue {
             req,
             activity,
@@ -393,6 +425,34 @@ impl std::ops::Drop for SpacetimeLobby {
 mod tests {
     use super::*;
     use crate::module_bindings::MyTicket;
+
+    #[test]
+    fn queue_requires_both_sign_in_and_applied_views() {
+        let mut lobby = Inbox::default();
+        assert!(lobby.require_ready().is_err());
+        let account = AccountView {
+            id: 1,
+            display_name: "Pilot".into(),
+            sandbox: false,
+            utilities: 0,
+            selected: None,
+            lineage: None,
+            chips: Vec::new(),
+            last_claim_tick: None,
+        };
+        lobby.account = Some(account.clone());
+        assert!(lobby.require_ready().is_err());
+        lobby.views_ready = true;
+        assert!(lobby.require_ready().is_ok());
+
+        let mut views_first = Inbox {
+            views_ready: true,
+            ..Inbox::default()
+        };
+        assert!(views_first.require_ready().is_err());
+        views_first.account = Some(account);
+        assert!(views_first.require_ready().is_ok());
+    }
 
     fn row(match_id: u64, token: &[u8]) -> MyTicket {
         MyTicket {

@@ -29,6 +29,10 @@ pub struct Changes {
 
 /// The lobby's calls, for one signed-in player.
 pub trait LobbyBackend {
+    /// A connection status to show while lobby operations are unavailable.
+    fn connection_status(&self) -> Option<String> {
+        None
+    }
     /// The player's vehicles.
     fn garage(&mut self) -> Result<Vec<VehicleView>, MetaError>;
     /// Joins `activity`'s queue with `vehicle`. A pushing backend returns
