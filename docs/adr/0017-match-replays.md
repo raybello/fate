@@ -50,6 +50,10 @@ at all.
   scenario it writes version 3 as before (the golden `server_yard30`).
 - A divergence outside the replicated objects (terrain, props) shows the
   tick but no object. The verifier says so.
+- **Amended 2026-12-30:** a scene whose rules run on the server's match clock
+  needs that clock to play the same match, so version 6 stores each change to
+  it ([format](../specs/replay-format.md#version-6-the-match-clock-fate-64)).
+  Version 4 replays of Quarry Rush matches do not verify.
 - **Follow-ups (FATE-64):**
   - the upload to object storage, `replays/{activity}/{yyyy-mm-dd}/{match_id}.fatereplay.zst` with a 14-day lifecycle, which needs an object storage client: none exists yet;
   - the viewer (`fate-tools replay view`).

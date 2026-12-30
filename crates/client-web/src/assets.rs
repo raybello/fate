@@ -137,6 +137,24 @@ fn start(path: &str) -> Fetch {
     Fetch::Pending
 }
 
+/// Waits until this frame has time for a piece of unpacking. A frame with
+/// none left still does one, so that unpacking never stops.
+#[cfg(target_arch = "wasm32")]
+async fn unpack_turn() {
+    thread_local! {
+        /// The frame (its start) that last unpacked something.
+        static LAST: std::cell::Cell<f64> = const { std::cell::Cell::new(-1.0) };
+    }
+    loop {
+        let frame = super::frame_start();
+        if !super::task_slice().over() || LAST.with(|l| l.get()) < frame {
+            LAST.with(|l| l.set(frame));
+            return;
+        }
+        super::next_frame().await;
+    }
+}
+
 /// `fate.pak` over HTTP (FATE-65): the index once, then each entry from its
 /// volume.
 ///
@@ -155,7 +173,19 @@ mod web_pak {
     use wasm_bindgen::{JsCast, JsValue};
     use wasm_bindgen_futures::{JsFuture, future_to_promise};
 
+    /// The index under the name that never changes. The hosted page names one
+    /// by its content instead (`<html data-pak>`), which browsers cache.
     const PAK: &str = "fate.pak";
+
+    /// Where the index is, relative to the page; its volumes are beside it.
+    fn pak() -> String {
+        web_sys::window()
+            .and_then(|w| w.document()?.document_element()?.get_attribute("data-pak"))
+            .unwrap_or_else(|| PAK.to_owned())
+    }
+
+    /// Bytes unpacked between looks at the clock: well under a millisecond.
+    const UNPACK_STEP: usize = 64 << 10;
 
     #[derive(Default)]
     struct State {
@@ -178,16 +208,19 @@ mod web_pak {
                 .map_or(0.0, |p| p.now())
         };
         let t0 = now();
-        let index = index().await?;
-        let bytes = match entry(&index, path).await {
+        let index = match index(&pak()).await {
+            Ok(i) => i,
+            Err(_) => index(PAK).await?,
+        };
+        let bytes = match entry(&index, path, false).await {
             Ok(b) => b,
             // A deploy since the page loaded replaces the volumes that
             // changed: take the new index, once, and look again.
             Err(e) => {
                 tracing::info!("{path}: {e}; reloading {PAK}");
                 forget(&index);
-                let index = self::index().await?;
-                entry(&index, path).await?
+                let index = self::index(PAK).await?;
+                entry(&index, path, true).await?
             }
         };
         let ms = now() - t0;
@@ -205,11 +238,12 @@ mod web_pak {
         });
     }
 
-    async fn index() -> Result<Rc<Index>, String> {
+    /// The index, from `file` if none is loaded.
+    async fn index(file: &str) -> Result<Rc<Index>, String> {
         if let Some(i) = STATE.with(|s| s.borrow().index.clone()) {
             return Ok(i);
         }
-        let bytes = whole(PAK).await?;
+        let bytes = whole(file, false).await?;
         // Every waiter gets here: the first one's index is the one kept.
         STATE.with(|s| {
             let s = &mut *s.borrow_mut();
@@ -221,15 +255,21 @@ mod web_pak {
         })
     }
 
-    async fn entry(index: &Index, path: &str) -> Result<Vec<u8>, String> {
+    /// Reads `path`; `again` goes past the browser's cache, where the 404 of
+    /// a hashed name may be kept for as long as the file would be.
+    async fn entry(index: &Index, path: &str, again: bool) -> Result<Vec<u8>, String> {
         let e = index.find(path).ok_or("not in fate.pak")?;
         let (volume, range) = index.locate(e);
-        let file = if volume.is_empty() { PAK } else { volume };
+        let mut file = pak();
+        if !volume.is_empty() {
+            file.truncate(file.rfind('/').map_or(0, |i| i + 1));
+            file.push_str(volume);
+        }
         let (start, end) = (range.start as u32, range.end as u32);
         let stored = if e.stored == 0 {
             Vec::new()
         } else if STATE.with(|s| s.borrow().ranges) {
-            let (status, body) = get(file, Some((start, end))).await?;
+            let (status, body) = get(&file, Some((start, end)), again).await?;
             // 200: the whole file after all.
             if status == 206 {
                 body.to_vec()
@@ -237,17 +277,25 @@ mod web_pak {
                 body.subarray(start, end).to_vec()
             }
         } else {
-            whole(file).await?.subarray(start, end).to_vec()
+            whole(&file, again).await?.subarray(start, end).to_vec()
         };
-        e.unpack(&stored).map_err(|e| e.to_string())
+        // A piece at a time in what the frames leave (FATE-65): a scene asks
+        // for dozens of entries at once, and they arrive together.
+        let mut u = e.unpacker(&stored).map_err(|e| e.to_string())?;
+        loop {
+            super::unpack_turn().await;
+            if u.step(UNPACK_STEP).map_err(|e| e.to_string())? {
+                return Ok(u.out);
+            }
+        }
     }
 
     /// All of `file`; requests made while it loads share it.
-    async fn whole(file: &str) -> Result<Uint8Array, String> {
+    async fn whole(file: &str, again: bool) -> Result<Uint8Array, String> {
         let promise = STATE.with(|s| {
             let load = |file: String| {
                 future_to_promise(async move {
-                    let got = get(&file, None).await;
+                    let got = get(&file, None, again).await;
                     STATE.with(|s| s.borrow_mut().loading.remove(&file));
                     Ok(got.map_err(|e| JsValue::from_str(&e))?.1.into())
                 })
@@ -263,7 +311,11 @@ mod web_pak {
     }
 
     /// Fetches `file`, or bytes `start..end` of it: the status and the body.
-    async fn get(file: &str, range: Option<(u32, u32)>) -> Result<(u16, Uint8Array), String> {
+    async fn get(
+        file: &str,
+        range: Option<(u32, u32)>,
+        again: bool,
+    ) -> Result<(u16, Uint8Array), String> {
         let init = web_sys::RequestInit::new();
         if let Some((start, end)) = range {
             let h = web_sys::Headers::new().map_err(text)?;
@@ -274,6 +326,8 @@ mod web_pak {
         if file == PAK {
             // Its name does not change with its content: always check it.
             init.set_cache(web_sys::RequestCache::NoCache);
+        } else if again {
+            init.set_cache(web_sys::RequestCache::Reload);
         }
         let window = web_sys::window().ok_or("no window")?;
         let resp: web_sys::Response = JsFuture::from(window.fetch_with_str_and_init(file, &init))
@@ -284,7 +338,7 @@ mod web_pak {
         if !resp.ok() {
             return Err(format!("{file}: HTTP {}", resp.status()));
         }
-        if file == PAK {
+        if file == PAK || file == pak() {
             let ranges = resp.headers().get("Accept-Ranges").ok().flatten();
             STATE.with(|s| s.borrow_mut().ranges = ranges.as_deref() == Some("bytes"));
         }

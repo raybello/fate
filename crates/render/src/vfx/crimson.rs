@@ -84,45 +84,81 @@ fn tile_noise(u: f64, v: f64, px: i32, py: i32, seed: i32) -> f64 {
 /// The library's 256 × 128 procedural atlas: bristle, splash, wash and
 /// smoke noise in R, G, B and A (linear data, repeat-wrapped, mipmapped).
 pub fn atlas() -> &'static TextureData {
-    static A: std::sync::OnceLock<TextureData> = std::sync::OnceLock::new();
-    A.get_or_init(|| {
-        let (w, h) = (256u32, 128u32);
+    ATLAS.get_or_init(|| {
+        let (w, h) = ATLAS_SIZE;
         let mut rgba = vec![0u8; (w * h * 4) as usize];
-        let q = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
         for py in 0..h {
-            let v = f64::from(py) / f64::from(h);
-            for px in 0..w {
-                let u = f64::from(px) / f64::from(w);
-                let w1 = tile_noise(u, v, 4, 6, 11) - 0.5;
-                let w2 = tile_noise(u + 0.37, v + 0.19, 8, 10, 23) - 0.5;
-                let wu = u + w1 * 0.11 + w2 * 0.05;
-                let wv = v + w2 * 0.08;
-                let bristle = 0.52 * tile_noise(wu, v, 3, 14, 31)
-                    + 0.34 * tile_noise(u + w2 * 0.04, v, 6, 28, 47)
-                    + 0.14 * tile_noise(u, v, 10, 36, 59);
-                let splash = 0.56 * tile_noise(wu, wv, 5, 10, 71)
-                    + 0.3 * tile_noise(u - w1 * 0.1, v + w2 * 0.08, 10, 20, 83)
-                    + 0.14 * tile_noise(u, v, 16, 28, 97);
-                let wash = 0.52 * tile_noise(wu, wv, 4, 8, 107)
-                    + 0.32 * tile_noise(u + w2 * 0.09, v - w1 * 0.07, 8, 16, 127)
-                    + 0.16 * tile_noise(u, v, 14, 24, 139);
-                let smoke = 0.56 * tile_noise(u + w1 * 0.12, v + w2 * 0.12, 4, 4, 151)
-                    + 0.3 * tile_noise(wu, wv, 8, 8, 173)
-                    + 0.14 * tile_noise(u - w2 * 0.06, v + w1 * 0.06, 14, 14, 199);
-                let i = ((py * w + px) * 4) as usize;
-                rgba[i] = q(bristle);
-                rgba[i + 1] = q(splash);
-                rgba[i + 2] = q(wash);
-                rgba[i + 3] = q(smoke);
-            }
+            atlas_row(py, &mut rgba);
         }
-        TextureData {
-            width: w,
-            height: h,
-            rgba,
-            srgb: false,
-        }
+        atlas_of(rgba)
     })
+}
+
+static ATLAS: std::sync::OnceLock<TextureData> = std::sync::OnceLock::new();
+const ATLAS_SIZE: (u32, u32) = (256, 128);
+
+fn atlas_of(rgba: Vec<u8>) -> TextureData {
+    TextureData {
+        width: ATLAS_SIZE.0,
+        height: ATLAS_SIZE.1,
+        rgba,
+        srgb: false,
+    }
+}
+
+/// Makes [`atlas`] ahead of its first use, a row at a time until `over`
+/// (FATE-65: it took 6 ms of a frame on the web); true once it is made.
+pub fn prepare_atlas(over: impl Fn() -> bool) -> bool {
+    static ROWS: std::sync::Mutex<(u32, Vec<u8>)> = std::sync::Mutex::new((0, Vec::new()));
+    if ATLAS.get().is_some() {
+        return true;
+    }
+    let mut rows = ROWS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (w, h) = ATLAS_SIZE;
+    rows.1.resize((w * h * 4) as usize, 0);
+    while rows.0 < h {
+        let py = rows.0;
+        atlas_row(py, &mut rows.1);
+        rows.0 += 1;
+        if over() {
+            return false;
+        }
+    }
+    let _ = ATLAS.set(atlas_of(std::mem::take(&mut rows.1)));
+    true
+}
+
+/// Row `py` of the atlas, into its place in `rgba`.
+fn atlas_row(py: u32, rgba: &mut [u8]) {
+    let (w, h) = ATLAS_SIZE;
+    let q = |x: f64| (x.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let v = f64::from(py) / f64::from(h);
+    for px in 0..w {
+        let u = f64::from(px) / f64::from(w);
+        let w1 = tile_noise(u, v, 4, 6, 11) - 0.5;
+        let w2 = tile_noise(u + 0.37, v + 0.19, 8, 10, 23) - 0.5;
+        let wu = u + w1 * 0.11 + w2 * 0.05;
+        let wv = v + w2 * 0.08;
+        let bristle = 0.52 * tile_noise(wu, v, 3, 14, 31)
+            + 0.34 * tile_noise(u + w2 * 0.04, v, 6, 28, 47)
+            + 0.14 * tile_noise(u, v, 10, 36, 59);
+        let splash = 0.56 * tile_noise(wu, wv, 5, 10, 71)
+            + 0.3 * tile_noise(u - w1 * 0.1, v + w2 * 0.08, 10, 20, 83)
+            + 0.14 * tile_noise(u, v, 16, 28, 97);
+        let wash = 0.52 * tile_noise(wu, wv, 4, 8, 107)
+            + 0.32 * tile_noise(u + w2 * 0.09, v - w1 * 0.07, 8, 16, 127)
+            + 0.16 * tile_noise(u, v, 14, 24, 139);
+        let smoke = 0.56 * tile_noise(u + w1 * 0.12, v + w2 * 0.12, 4, 4, 151)
+            + 0.3 * tile_noise(wu, wv, 8, 8, 173)
+            + 0.14 * tile_noise(u - w2 * 0.06, v + w1 * 0.06, 14, 14, 199);
+        let i = ((py * w + px) * 4) as usize;
+        rgba[i] = q(bristle);
+        rgba[i + 1] = q(splash);
+        rgba[i + 2] = q(wash);
+        rgba[i + 3] = q(smoke);
+    }
 }
 
 fn clamp01(x: f32) -> f32 {

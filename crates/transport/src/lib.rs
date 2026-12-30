@@ -3,6 +3,8 @@
 //!
 //! - [`Transport`]: what a game loop talks to, whatever the link.
 //! - [`cert`]: certificate hashes as dev clients pin them.
+//! - [`endpoint`]: a match's WebTransport and WebSocket URLs, from the
+//!   store's `host:port` and the join flow's WSS template.
 //! - [`frame`]: the control-stream and WebSocket framing.
 //! - [`stats`]: RTT, loss and jitter for the HUD.
 //! - [`sim`]: an in-process pair over `fate_net::sim_link`, for tests and
@@ -17,6 +19,7 @@
 use fate_net::events::Event;
 
 pub mod cert;
+pub mod endpoint;
 pub mod frame;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native;

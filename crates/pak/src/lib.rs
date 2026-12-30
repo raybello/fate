@@ -101,31 +101,69 @@ impl Entry {
     /// Unpacks `stored`, this entry's bytes from its volume, and checks the
     /// result against the index's length and hash.
     pub fn unpack(&self, stored: &[u8]) -> Result<Vec<u8>, PakError> {
-        let bad = |why: String| PakError::BadEntry {
+        let mut u = self.unpacker(stored)?;
+        while !u.step(usize::MAX)? {}
+        Ok(u.out)
+    }
+
+    /// [`unpack`](Self::unpack) in steps, for a thread that has frames to
+    /// draw meanwhile.
+    pub fn unpacker<'a>(&self, stored: &'a [u8]) -> Result<Unpacker<'a>, PakError> {
+        if stored.len() != self.stored as usize {
+            let why = format!("{} bytes, not {}", stored.len(), self.stored);
+            return Err(self.bad(why));
+        }
+        let from: Box<dyn Read + 'a> = match self.codec {
+            Codec::Raw => Box::new(stored),
+            Codec::Zstd => Box::new(
+                ruzstd::decoding::StreamingDecoder::new(stored)
+                    .map_err(|e| self.bad(e.to_string()))?,
+            ),
+        };
+        Ok(Unpacker {
+            entry: self.clone(),
+            // One byte past the length the index gives, so a damaged frame
+            // cannot unpack without end.
+            from: from.take(u64::from(self.raw) + 1),
+            out: Vec::with_capacity(self.raw as usize),
+            hash: xxhash_rust::xxh3::Xxh3::new(),
+        })
+    }
+
+    fn bad(&self, why: String) -> PakError {
+        PakError::BadEntry {
             path: self.path.clone(),
             why,
-        };
-        if stored.len() != self.stored as usize {
-            return Err(bad(format!("{} bytes, not {}", stored.len(), self.stored)));
         }
-        let raw = match self.codec {
-            Codec::Raw => stored.to_vec(),
-            Codec::Zstd => {
-                let mut out = Vec::with_capacity(self.raw as usize);
-                // One byte past the length the index gives, so a damaged
-                // frame cannot unpack without end.
-                ruzstd::decoding::StreamingDecoder::new(stored)
-                    .map_err(|e| bad(e.to_string()))?
-                    .take(u64::from(self.raw) + 1)
-                    .read_to_end(&mut out)
-                    .map_err(|e| bad(e.to_string()))?;
-                out
-            }
-        };
-        if raw.len() != self.raw as usize || xxhash_rust::xxh3::xxh3_64(&raw) != self.hash {
-            return Err(bad("wrong length or hash".into()));
+    }
+}
+
+/// An entry being unpacked.
+pub struct Unpacker<'a> {
+    entry: Entry,
+    from: std::io::Take<Box<dyn Read + 'a>>,
+    hash: xxhash_rust::xxh3::Xxh3,
+    /// The bytes so far; the entry's once [`step`](Self::step) says so.
+    pub out: Vec<u8>,
+}
+
+impl Unpacker<'_> {
+    /// Unpacks up to `bytes` more; true once all of it is out and checked.
+    pub fn step(&mut self, bytes: usize) -> Result<bool, PakError> {
+        let from = self.out.len();
+        let got = (&mut self.from)
+            .take(bytes as u64)
+            .read_to_end(&mut self.out)
+            .map_err(|e| self.entry.bad(e.to_string()))?;
+        self.hash.update(&self.out[from..]);
+        if got > 0 {
+            return Ok(false);
         }
-        Ok(raw)
+        let whole = self.out.len() == self.entry.raw as usize;
+        if !whole || self.hash.digest() != self.entry.hash {
+            return Err(self.entry.bad("wrong length or hash".into()));
+        }
+        Ok(true)
     }
 }
 

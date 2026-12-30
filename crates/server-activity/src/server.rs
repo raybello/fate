@@ -198,12 +198,18 @@ impl ActivityServer {
         self.lifecycle.expect_players(players);
     }
 
-    /// Records a match replay (format version 4, FATE-64): `match_id` of
+    /// Records a match replay (format version 4, or 6 when the scene has a
+    /// match clock, FATE-64): `match_id` of
     /// activity `id`, whose settings hash to `config_hash`. Joins, leaves and
     /// a checkpoint every [`HASH_EVERY`] ticks go in its match log, so
     /// `fate-tools replay verify` can check it with no `.hashes` file.
     pub fn record_match(&mut self, match_id: u64, id: &str, config_hash: u64) {
         self.recorder.start_match(match_id, id, config_hash);
+        // Where the clock starts, so a replay that ends before the match
+        // runs holds one too.
+        if let Some(clock) = self.host.app.world.get_resource::<MatchClock>() {
+            self.recorder.record_clock(self.host.tick().0, clock);
+        }
         self.match_replay = true;
     }
 
@@ -609,6 +615,7 @@ impl ActivityServer {
                     Phase::Ended { .. } | Phase::Closed { .. } => clock.over = true,
                     _ => {}
                 }
+                self.recorder.record_clock(t, &clock);
             }
             if matches!(p, Phase::Running { .. }) {
                 self.started = Some(t);

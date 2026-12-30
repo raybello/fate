@@ -224,6 +224,7 @@ pub fn run_with(
         }
         if let Some(r) = &opts.replay {
             fate_game::terrain::feed_replay(&mut host.app, &swaps, &r.events_at(t));
+            r.apply_clock(&mut host.app.world, t);
         }
         let t0 = Instant::now();
         host.step(inputs);
