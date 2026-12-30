@@ -38,6 +38,18 @@ The clock turns to the danger colour in the last 30 s. The wave warning shows fr
 In a match, Tab and the controller's View button hold the scoreboard instead of opening the
 inventory, and the map opens from M only.
 
+![A networked yard match with 29 bots: the countdown, the clock and the team scores, then the scoreboard held](../../assets/img/fate-63/hud-brawl.gif){ width="640" }
+
+| Scoreboard held (networked, 30 players) | Kill feed and scores (representative values) | Quarry Rush (representative values) |
+| --- | --- | --- |
+| ![Scoreboard](../../assets/img/fate-63/hud-brawl-board.jpg) | ![Kill feed](../../assets/img/fate-63/hud-brawl-feed.jpg) | ![Quarry HUD](../../assets/img/fate-63/hud-quarry-preview.jpg) |
+
+The GIF and the scoreboard come from a real networked match: `fate-server-activity --activity
+activity.yard_skirmish --listen 127.0.0.1:4455 --bots 29`, joined by `fate-client-native --join`.
+The test yard's bots damage parts but wreck nobody, and the yard puts two rows of ten in one team
+and one row in the other. The kill-feed and Quarry stills use the representative HUDs
+(`--hud activity_brawl`, `--hud activity_quarry`) over their scenes.
+
 ## Scrapyard Brawl
 
 The Brawl HUD reads the team part of the same record: team scores and the score to win, each

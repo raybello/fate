@@ -315,6 +315,15 @@ fn team_scores(p: &Painter, t: &Theme, s: &ActivityHud, clock: Rect) {
 fn quota_bar(p: &Painter, t: &Theme, q: &(u32, u32, String), cx: f32, top: f32) -> f32 {
     let (done, target, unit) = q;
     let w = t.px(440.0);
+    // A panel behind the block, so it reads over bright ground.
+    let pad = t.px(10.0);
+    t.panel(
+        p,
+        Rect::from_min_size(
+            pos2(cx - w * 0.5 - pad, top - pad * 0.6),
+            vec2(w + pad * 2.0, t.px(40.0)),
+        ),
+    );
     let label_r = t.label(p, pos2(cx - w * 0.5, top), unit, t.dim);
     let frac = if *target == 0 {
         0.0
@@ -327,12 +336,12 @@ fn quota_bar(p: &Painter, t: &Theme, q: &(u32, u32, String), cx: f32, top: f32) 
         pos2(cx + w * 0.5, label_r.center().y),
         Align2::RIGHT_CENTER,
         format!("{} / {}", thousands(*done), thousands(*target)),
-        t.small(),
+        t.body(),
         if met { t.good } else { t.text },
     );
     let bar = Rect::from_min_size(
-        pos2(cx - w * 0.5, label_r.bottom() + t.px(5.0)),
-        vec2(w, t.px(10.0)),
+        pos2(cx - w * 0.5, label_r.bottom() + t.px(4.0)),
+        vec2(w, t.px(9.0)),
     );
     t.bar(p, bar, frac, if met { t.good } else { t.cyan });
     for k in 1..4 {
@@ -342,7 +351,7 @@ fn quota_bar(p: &Painter, t: &Theme, q: &(u32, u32, String), cx: f32, top: f32) 
             Stroke::new(t.px(1.5), Theme::fade(t.panel, 0.9)),
         );
     }
-    bar.bottom()
+    bar.bottom() + pad * 0.6
 }
 
 /// The wave line, or the warning banner before a wave.
@@ -501,19 +510,19 @@ fn kill_feed(p: &Painter, t: &Theme, s: &ActivityHud, screen: Rect) {
     let m = t.px(t.file.margin);
     let right = screen.right() - m;
     let mut y = screen.top() + m;
-    let h = t.px(26.0);
+    let h = t.px(32.0);
     for k in s.feed.iter().rev() {
         let alpha = (1.0 - (k.age_s - FEED_HOLD_S)).clamp(0.0, 1.0);
         if alpha <= 0.0 {
             continue;
         }
-        let font = t.small();
+        let font = t.body();
         let victim = p.layout_no_wrap(k.victim.clone(), font.clone(), Color32::WHITE);
         let by =
             k.by.as_ref()
                 .map(|b| p.layout_no_wrap(b.clone(), font.clone(), Color32::WHITE));
-        let mark = t.px(14.0);
-        let pad = t.px(10.0);
+        let mark = t.px(16.0);
+        let pad = t.px(12.0);
         let gap = t.px(8.0);
         let w = pad * 2.0
             + victim.size().x
