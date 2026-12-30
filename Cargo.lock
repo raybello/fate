@@ -1863,6 +1863,7 @@ dependencies = [
  "async-trait",
  "bincode",
  "futures-core",
+ "libm",
  "pollster",
  "rand_core 0.10.1",
  "rand_pcg",

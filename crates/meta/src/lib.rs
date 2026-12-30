@@ -18,6 +18,7 @@ pub mod error;
 pub mod ids;
 pub mod loot;
 pub mod matchmaking;
+pub mod mmr;
 pub mod rules;
 pub mod signing;
 pub mod store;
