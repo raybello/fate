@@ -76,6 +76,10 @@ pub struct BrawlView {
     pub friends: Vec<(usize, Vec3)>,
 }
 
+/// Where a bot wants to be, whether it is near enough already, and whom it
+/// would rather shoot at.
+type Plan = (Vec3, bool, Option<(usize, Vec3)>);
+
 /// A bot's memory.
 #[derive(Clone, Debug)]
 pub struct BrawlBot {
@@ -151,7 +155,7 @@ impl BrawlBot {
 
     /// Where it wants to be, whether it is near enough already, and whom it
     /// would rather shoot at.
-    fn plan(&mut self, def: &BrawlDef, v: &BrawlView) -> Option<(Vec3, bool, Option<(usize, Vec3)>)> {
+    fn plan(&mut self, def: &BrawlDef, v: &BrawlView) -> Option<Plan> {
         let b = &def.bots;
         // Without a zone, everybody hunts.
         let zone = def.hold.filter(|_| self.role != BrawlRole::Hunter);

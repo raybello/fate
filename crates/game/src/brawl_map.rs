@@ -37,8 +37,8 @@ pub struct BrawlMap {
     pub pad: Pad,
     /// Ditches, berms and mounds of one half.
     pub earth: Vec<Earthwork>,
-    /// Roads of one half: from, to, half the width, m.
-    pub roads: Vec<((f32, f32), (f32, f32), f32)>,
+    /// Roads of one half.
+    pub roads: Vec<Road>,
     /// The size of each kind of piece.
     pub sizes: Vec<PieceSize>,
     /// The pieces of one half.
@@ -71,6 +71,18 @@ pub struct Earthwork {
     pub half_width_m: f32,
     /// Its height, m; below 0 it is a ditch.
     pub height_m: f32,
+}
+
+/// A straight road.
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Road {
+    /// One end, (x, z), m.
+    pub from: (f32, f32),
+    /// The other end.
+    pub to: (f32, f32),
+    /// Half its width, m.
+    pub half_width_m: f32,
 }
 
 /// What a piece is.
@@ -191,7 +203,8 @@ impl BrawlMap {
         if self.pad.radius_m <= 0.0 || self.pad.slope_m <= 0.0 || self.rough_scale_m <= 0.0 {
             return Err("brawl: the pad needs a radius and a slope, the ground a scale".into());
         }
-        if self.earth.iter().any(|e| e.half_width_m <= 0.0) || self.roads.iter().any(|r| r.2 <= 0.0)
+        if self.earth.iter().any(|e| e.half_width_m <= 0.0)
+            || self.roads.iter().any(|r| r.half_width_m <= 0.0)
         {
             return Err("brawl: earthworks and roads need a width".into());
         }
@@ -261,8 +274,9 @@ impl BrawlMap {
         if self.earth.iter().any(dug) {
             return Material::Sand;
         }
-        let road = |r: &((f32, f32), (f32, f32), f32)| {
-            both.iter().any(|p| line_distance(p.0, p.1, r.0, r.1) < r.2)
+        let road = |r: &Road| {
+            both.iter()
+                .any(|p| line_distance(p.0, p.1, r.from, r.to) < r.half_width_m)
         };
         if self.roads.iter().any(road) {
             return Material::Asphalt;
