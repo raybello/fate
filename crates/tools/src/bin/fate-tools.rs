@@ -924,6 +924,73 @@ fn balance(args: Vec<String>) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `fate-tools replay verify <file>` (FATE-64): re-simulates a match replay
+/// and compares its stored checkpoints; exits 1 at the first divergence,
+/// naming its tick and the objects that differ.
+fn replay_cmd(args: Vec<String>) -> Result<ExitCode> {
+    use fate_tools::replay_check::{Verdict, verify};
+    let [cmd, file] = args.as_slice() else {
+        bail!("{USAGE}");
+    };
+    if cmd != "verify" {
+        bail!("unknown replay command {cmd}\n{USAGE}");
+    }
+    let bytes = std::fs::read(file).with_context(|| format!("reading {file}"))?;
+    let replay = fate_tools::replay::Replay::from_bytes(&bytes)?;
+    if let Some(l) = &replay.match_log {
+        println!(
+            "match {} of {} ({}, seed {}): {} checkpoints, {} joins and leaves",
+            l.match_id,
+            l.activity,
+            replay.header.scenario,
+            replay.header.seed,
+            l.checkpoints.len(),
+            l.sessions.len()
+        );
+        if let Some(def) = fate_game::activity::find(&l.activity) {
+            let now = fate_core::hash::state_hash(format!("{def:?}").as_bytes());
+            if now != l.config_hash {
+                println!(
+                    "note: {} has changed since this match was recorded",
+                    l.activity
+                );
+            }
+        }
+    }
+    match verify(replay, &mut |_, _| {})? {
+        Verdict::Clean { checkpoints, ticks } => {
+            println!("ok: {checkpoints} checkpoints over {ticks} ticks match");
+            Ok(ExitCode::SUCCESS)
+        }
+        Verdict::Diverged {
+            tick,
+            expected,
+            actual,
+            objects,
+        } => {
+            println!(
+                "diverged at tick {tick}: state hash {expected:016x} stored, {actual:016x} now"
+            );
+            if objects.is_empty() {
+                println!(
+                    "  no replicated object differs: the difference is elsewhere in the state"
+                );
+            }
+            let h = |x: Option<u64>| x.map_or("none".to_string(), |v| format!("{v:016x}"));
+            for o in objects {
+                println!(
+                    "  net id {}: {} (stored {}, now {})",
+                    o.net_id,
+                    o.what,
+                    h(o.expected),
+                    h(o.actual)
+                );
+            }
+            Ok(ExitCode::from(1))
+        }
+    }
+}
+
 /// The server key in `file`: 64 hexadecimal digits, the 32 secret bytes
 /// (`openssl rand -hex 32 > key; chmod 600 key`).
 fn server_key(

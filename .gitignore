@@ -27,3 +27,6 @@ __pycache__/
 
 # Reports of scripts/ci/server-load.sh (FATE-66)
 /load-out/
+
+# Reports from the activity soak (FATE-67)
+/soak-out/
