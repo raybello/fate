@@ -55,6 +55,13 @@ service worker, `coi-sw.js`, that re-serves each response with the headers.
     Cloudflare and by range on Pages
     ([asset pack](../specs/asset-pack.md)).
 
+!!! warning "Differences from Plane (07b §11)"
+    - **The web pack is an index plus content-hashed volumes of about
+      256 KB,** where Plane asks for one `fate.pak` read by range requests.
+      The client sends range requests only to a host that supports them. The
+      desktop packages carry the single-file pack. Approved by Tiny,
+      2026-12-30.
+
 **Proposed: B, Cloudflare Pages, once the owner approves a Cloudflare
 account. Until then, A stays.** A is not a stopgap that needs replacing in a
 hurry: it is isolated today, and the test below keeps it that way.
@@ -85,8 +92,8 @@ hurry: it is isolated today, and the test below keeps it that way.
   `CLOUDFLARE_API_TOKEN` secret, a deploy step in `docs.yml` that copies
   `tools/deploy/web/_headers` to the site root, and the playtest links.
 - **Follow-ups:**
-  - Content-hashed file names, then `Cache-Control: immutable` on them (B or
-    C). Until then the files revalidate.
+  - Content-hashed file names with `Cache-Control: immutable` (B or C): done,
+    see [Caching](../guides/running-web-and-native.md#caching).
   - `fate.pak` (spec 07b §11): done, see the
     [asset pack](../specs/asset-pack.md).
 
