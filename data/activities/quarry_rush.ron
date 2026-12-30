@@ -28,6 +28,12 @@
         deg_per_s: 720.0,
         window_ticks: 12,
     ),
+    // QuarryRules already scores each player in contribution units.
+    results: Some((
+        loot: "activity.quarry_rush",
+        origin: Some("origin.quarry_born"),
+        contribution_per_point: 1.0,
+    )),
     quarry: Some((
         // Ore units to deliver per player in the match when it starts.
         quota_per_player: 900.0,
