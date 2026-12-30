@@ -56,11 +56,13 @@ fn main() {
     let run = app.world.resource::<BrawlRun>();
     for (slot, m) in &run.metrics {
         println!(
-            "   {slot:>2} team {} kills {:>2} assists {:>2} damage {:>7.0} deaths {:>2} -> {:>6.0}",
+            "   {slot:>2} team {} {} kills {:>2} assists {:>2} damage {:>7.0} holds {:>2} deaths {:>2} -> {:>6.0}",
             run.def.team(*slot),
+            run.def.bot_role(seed, *slot).name(),
             m.kills,
             m.assists,
             m.damage,
+            m.holds,
             m.deaths,
             run.contribution(*slot)
         );

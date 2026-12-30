@@ -17,9 +17,9 @@ and the activity server plays it with `BrawlRules` (`crates/server-activity/src/
       dug, so "edits reset each run" holds by construction; the wrecks are rebuilt every match.
     - **The objective is one zone in the middle of the yard.** 07b §10 scores "objective holds"
       without saying what they are. A hold counts towards contribution only, never team points.
-    - **A point of contribution takes 100 damage, not the spec's 10.** At 10, damage alone was worth
-      2,300 to 4,800 to every bot in a full match, and the store takes 1,000 at most, so everyone
-      earned the same. The other weights are the spec's.
+    - **The contribution weights are tuned, not the spec's.** The spec has $100k + 25a + d/10 + 50h$.
+      Damage alone passed the store's cap of 1,000 at that rate, and with damage at 100 a point
+      hunters still earned 43% more than escorts. [Role balance](#role-balance) has the numbers.
     - **Scoreboard, kill feed, team indicators and the end screen are not in this part.** The
       results the server reports carry everything they show, but clients are not sent the points yet.
 
@@ -67,11 +67,11 @@ Each tick the ledger reads the weapons' and damage's messages:
 A player's contribution, which FATE-61 rolls loot from, is
 
 $$
-C = 100k + 25a + \frac{d}{100} + 50h
+C = 30k + 10a + \frac{d}{150} + 150h
 $$
 
 for $k$ kills, $a$ assists, $d$ damage dealt to enemies and $h$ objective holds. Worked example:
-3 kills, 2 assists, 12,500 damage and one hold give $300 + 50 + 125 + 50 = 525$. The winning team
+3 kills, 2 assists, 12,000 damage and one hold give $90 + 20 + 80 + 150 = 340$. The winning team
 places 1 and the other 2; a draw places both 1.
 
 The store takes 1,000 at most. What the 12 bots of a full match earn (seed 1), highest first, before
@@ -80,26 +80,50 @@ that cap:
 ```mermaid
 xychart-beta
   title "Contribution of each bot in a full match, before the cap of 1,000"
-  x-axis "slot" [6, 0, 1, 2, 8, 5, 3, 4, 9, 7, 10, 11]
-  y-axis "points" 0 --> 1600
-  bar [1505, 1204, 1054, 1013, 998, 882, 865, 857, 852, 831, 776, 254]
-  line [380, 479, 304, 363, 398, 357, 440, 357, 402, 281, 326, 229]
+  x-axis ["0 escort", "10 holder", "7 holder", "8 hunter", "9 escort", "5 hunter", "2 hunter", "11 hunter", "3 escort", "4 holder", "1 holder", "6 escort"]
+  y-axis "points" 0 --> 1000
+  bar [899, 837, 837, 808, 711, 688, 676, 631, 583, 578, 527, 490]
+  line [299, 357, 297, 388, 291, 418, 376, 361, 283, 268, 317, 280]
 ```
 
-The line is the part that comes from damage: 229 to 479, so nobody reaches the cap by shooting alone.
-Four of the twelve reach it with six kills or more. Three ways to play a good match come out within
-15% of each other, which a test checks:
+The line is the part that comes from damage. The hardest hitter of six full matches dealt 67,128,
+which is 448 points, so nobody reaches the cap by shooting alone.
 
-| Style | Kills | Assists | Damage | Holds | Contribution |
+### Role balance
+
+Every role should earn the same (07b §10). `crates/game/tests/brawl_roles.rs` plays three full matches
+(seeds 1 to 3) in which each side has two holders, two hunters and two escorts, and checks that the
+mean of each role is within 15% of the mean of all three, before and after the cap. Seeds 4 to 6 were
+not used to tune the weights.
+
+| Mean of 12 bots a role | Holder | Hunter | Escort | Furthest from the mean | Bots over 1,000 |
 | --- | --- | --- | --- | --- | --- |
-| Striker | 6 | 1 | 30,000 | 0 | 925 |
-| Breaker | 3 | 5 | 47,910 | 0 | 904 |
-| Holder | 1 | 2 | 25,000 | 10 | 900 |
+| Before, seeds 1 to 3 | 1,283 | 1,504 | 1,052 | 18% | 26 of 36 |
+| **Now, seeds 1 to 3** | **754** | **712** | **656** | **7%** | **5 of 36** |
+| Before, seeds 4 to 6 | 1,206 | 1,616 | 1,258 | 19% | 30 of 36 |
+| Now, seeds 4 to 6 | 785 | 765 | 760 | 2% | 8 of 36 |
 
-Kills and damage are in the range the bots reach. The breaker's five assists and the holder are
-assumptions: bots make two assists at most, and do not play for the zone, so nothing measured says how
-often a team can hold it. A team that held it all match would earn 40 holds, 2,000 points. The playtest
-should check this first.
+"Before" is the same matches at 100 a kill, 25 an assist, 100 damage a point and 50 a hold.
+
+```mermaid
+xychart-beta
+  title "Contribution by role, seeds 1 to 3: before (bars) and now (line)"
+  x-axis [holder, hunter, escort]
+  y-axis "points" 0 --> 1600
+  bar [1283, 1504, 1052]
+  line [754, 712, 656]
+```
+
+What each role did, on average (seeds 1 to 3):
+
+| Role | Kills | Assists | Damage | Holds | Times wrecked |
+| --- | --- | --- | --- | --- | --- |
+| Holder | 7.50 | 0.25 | 45,182 | 1.50 | 10.50 |
+| Hunter | 9.25 | 0.00 | 55,800 | 0.42 | 6.25 |
+| Escort | 5.75 | 0.00 | 40,664 | 1.42 | 10.42 |
+
+Two limits. Holds go mostly to the team that is winning the middle, so a single holder's match can be
+far from the mean. And bots almost never make an assist, so `per_assist` is not tested by this.
 
 ## Wrecked
 
@@ -145,10 +169,25 @@ flowchart TB
 
 ## Bots
 
-A bot goes for the nearest enemy. When a wreck line is in the way it drives to the near side of the
-nearest gap, then through it; inside 22 m it holds its ground, and inside 90 m it fires. It backs
-out after 3 s of driving without getting anywhere. Its input is a function of what a client sees,
-so the server's bots can use it from snapshots. `cargo run --release -p fate-game --example
+Each bot plays one of three roles. `bots:` in the activity's file lists a team's roles, and the match's
+seed picks which player starts the list, for each team on its own (`BrawlDef::bot_role`). So a seed is
+always the same match, and different seeds are different ones.
+
+```mermaid
+flowchart LR
+    seed["seed + slot"] --> role{role}
+    role -->|holder| H["park in the hold zone;<br/>shoot whoever contests it first"]
+    role -->|escort| E["park beside the holder nearest the zone;<br/>shoot whoever is nearest to them"]
+    role -->|hunter| K["chase one enemy to 22 m;<br/>change only for one 25 m nearer"]
+    H & E & K --> way["drive: through the nearest gap,<br/>round the ramps"]
+    way --> fire["fire inside 90 m"]
+```
+
+When a wreck line is in the way a bot drives to the near side of the nearest gap, then through it. It
+keeps 9 m from the middle of a ramp: a truck that takes one crooked rolls over, and the yard has
+nothing that rights it. It backs out after 3 s of driving without getting anywhere. An escort with no
+holder alive goes to the zone itself. A bot's input is a function of its memory and what a client sees,
+so the server's bots play from snapshots with the same code. `cargo run --release -p fate-game --example
 brawl_probe -- <scene> [ticks] [seed]` prints the score every 10 s.
 
 | Scene | What it is |
@@ -161,13 +200,14 @@ On the activity server, `BotLink` gives the same bots only the snapshots a clien
 
 ## Numbers
 
-A full match of 12 bots offline (seed 1, 602 s), on an M-series Mac mini with little else running:
+A full match of 12 bots offline (seed 1), on an M-series Mac mini. The step times were taken with
+little else running, before the bots had roles; the rest is from the bots as they are now:
 
 | | |
 | --- | --- |
-| Score | 35.75 to 32.00, on time |
-| Kills, assists, respawns | 64, 15, 81 |
-| Contribution, before the cap | 254 to 1,505, mean 924 |
+| Score | 46.25 to 48.00, on time |
+| Kills, assists, times wrecked | 94, 1, 117 |
+| Contribution, before the cap | 490 to 899, mean 689 |
 | Simulation step | mean 3.9 ms, median 3.8, p99 5.8, max 19.0 |
 | Step in the first and the last 10 s | 3.2 ms, 3.6 ms |
 | Pickups lying around | about 33 |

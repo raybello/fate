@@ -74,6 +74,17 @@ fn render(a: &ActivityDef, b: &BrawlDef) -> GeneratedFile {
             format!("cleared away after {} s and {} s", b.wreck_life_s, b.pickup_life_s),
         ),
         (
+            "Bots",
+            {
+                let team: Vec<&str> = b.bots.team.iter().map(|r| r.name()).collect();
+                format!(
+                    "a team plays {}, starting at a player the seed picks; they fire inside {} m",
+                    team.join(", "),
+                    b.bots.fire_m
+                )
+            },
+        ),
+        (
             "Loot",
             a.results.as_ref().map_or("none".into(), |r| {
                 format!("`{}`, origin `{}`", r.loot, r.origin.as_deref().unwrap_or("none"))
@@ -85,7 +96,7 @@ fn render(a: &ActivityDef, b: &BrawlDef) -> GeneratedFile {
         let _ = writeln!(t, "| {k} | {v} |");
     }
     t.push_str("\n**Contribution examples**\n\n| Kills | Assists | Damage | Holds | Contribution |\n| --- | --- | --- | --- | --- |\n");
-    for (k, a, d, h) in [(0, 0, 25_000.0, 0), (6, 1, 30_000.0, 0), (3, 5, 48_000.0, 0), (1, 2, 25_000.0, 10), (3, 2, 12_500.0, 1)] {
+    for (k, a, d, h) in [(0, 0, 25_000.0, 0), (10, 0, 57_000.0, 0), (7, 0, 46_000.0, 2), (6, 0, 42_000.0, 2), (3, 2, 12_000.0, 1)] {
         let m = BrawlMetrics {
             kills: k,
             assists: a,
@@ -93,7 +104,7 @@ fn render(a: &ActivityDef, b: &BrawlDef) -> GeneratedFile {
             holds: h,
             deaths: 0,
         };
-        let _ = writeln!(t, "| {k} | {a} | {d} | {h} | {} |", contribution(&c, &m));
+        let _ = writeln!(t, "| {k} | {a} | {d} | {h} | {:.0} |", contribution(&c, &m));
     }
     GeneratedFile {
         path: format!("{GENERATED_DIR}/scrapyard-brawl.md"),

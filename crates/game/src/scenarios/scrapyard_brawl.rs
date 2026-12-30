@@ -11,13 +11,17 @@
 //! choke points, and four ramps stand in the middle. Each team spawns in a
 //! row behind its line.
 //!
-//! A bot ([`BrawlBot`]) goes for the nearest enemy, through the nearest gap
-//! when a line is in the way, and fires at it inside 90 m. Its input is a
-//! pure function of what a client sees, like the Quarry Rush bots.
+//! A bot ([`BrawlBot`]) plays the role its team's list and the seed give it
+//! (`bots:` in the activity's file): a holder parks in the hold zone, a
+//! hunter chases one enemy at a time, an escort stays by a holder. All of
+//! them drive through the nearest gap when a line is in the way, and fire at
+//! their target in range. A bot's input is a pure function of its memory and
+//! what a client sees, like the Quarry Rush bots.
 
 use std::sync::{Arc, Mutex};
 
 use bevy_ecs::prelude::*;
+use fate_core::rng::{self, Rng as _};
 use fate_core::{App, CurrentInputs, FixedUpdate, InputFrame, Quat, Tick, Vec3};
 use fate_sim::vehicle::Surface;
 use fate_sim::{Isometry, PhysicsWorld};
@@ -28,7 +32,8 @@ use super::pickup_tests::fixed_box;
 use super::weapons::armed_pickup;
 use crate::activity::MatchClock;
 use crate::aim::AimConfig;
-use crate::brawl::{self, BrawlDef, BrawlRespawn, BrawlRun};
+use crate::brawl::{self, BrawlDef, BrawlRespawn, BrawlRole, BrawlRun};
+use crate::damage::Wrecked;
 use crate::physics::{self, Physics};
 use crate::vehicle::{self, DriverInput, Vehicles};
 use crate::weapons::{self, BUTTON_FIRE, Team, WeaponControl};
@@ -38,10 +43,11 @@ use crate::{content, damage, garage, lod};
 pub const SCRAPYARD_BRAWL: &str = "activity.scrapyard_brawl";
 /// Offline, the match starts at this tick.
 pub const BRAWL_START: u32 = 120;
-/// Bots fire inside this range, m.
-const FIRE_M: f32 = 90.0;
-/// And stop closing this far off, m.
-const STAND_OFF_M: f32 = 22.0;
+/// Bots keep this far from the middle of a ramp, m: its corners are 6.7 m out,
+/// and a truck that takes one crooked rolls over and stays there.
+const RAMP_CLEAR_M: f32 = 9.0;
+/// Each bot draws from random stream `BOT_STREAM + slot` of the seed.
+const BOT_STREAM: u64 = 1 << 33;
 /// Driving forward this long without moving a metre is stuck.
 const STUCK_TICKS: u32 = 180;
 const REVERSE_TICKS: u32 = 120;
@@ -63,8 +69,10 @@ pub struct BrawlView {
     pub rot: Quat,
     /// See `pos`.
     pub vel: Vec3,
-    /// Enemy frames.
-    pub enemies: Vec<Vec3>,
+    /// The other team's frames, by slot.
+    pub enemies: Vec<(usize, Vec3)>,
+    /// Its team mates' frames, by slot.
+    pub friends: Vec<(usize, Vec3)>,
 }
 
 /// A bot's memory.
@@ -72,21 +80,102 @@ pub struct BrawlView {
 pub struct BrawlBot {
     /// Its slot.
     pub slot: usize,
+    /// What it plays for.
+    pub role: BrawlRole,
+    /// The holders of its team, by slot.
+    holders: Vec<usize>,
+    /// Which way from the zone's centre a holder parks, from the seed.
+    bearing: Vec3,
+    /// The enemy a hunter chases.
+    quarry: Option<usize>,
     anchor: (Vec3, u32),
     reverse_until: u32,
     /// Times it got stuck.
     pub stuck: u32,
 }
 
+/// The length of `v` along the ground.
+fn flat(v: Vec3) -> f32 {
+    Vec3::new(v.x, 0.0, v.z).length()
+}
+
+/// The one of `all` nearest to `at`; of two as near, the first.
+fn nearest(all: &[(usize, Vec3)], at: Vec3) -> Option<(usize, Vec3)> {
+    all.iter()
+        .min_by(|a, b| flat(a.1 - at).total_cmp(&flat(b.1 - at)))
+        .copied()
+}
+
 impl BrawlBot {
-    /// A bot for `slot`.
-    pub fn new(slot: usize) -> Self {
+    /// The bot for `slot` in a match with `seed`.
+    pub fn new(def: &BrawlDef, slot: usize, seed: u64) -> Self {
+        let team = usize::from(def.team(slot)) * def.team_size;
+        let turn = rng::stream(seed, BOT_STREAM + slot as u64).next_u32() as f32 / u32::MAX as f32;
+        let a = turn * std::f32::consts::TAU;
         Self {
             slot,
+            role: def.bot_role(seed, slot),
+            holders: (team..team + def.team_size)
+                .filter(|s| def.bot_role(seed, *s) == BrawlRole::Holder)
+                .collect(),
+            bearing: Vec3::new(libm::cosf(a), 0.0, libm::sinf(a)),
+            quarry: None,
             anchor: (Vec3::ZERO, 0),
             reverse_until: 0,
             stuck: 0,
         }
+    }
+
+    /// The bots of every slot in a match with `seed`.
+    pub fn team_sheet(def: &BrawlDef, slots: usize, seed: u64) -> Vec<Self> {
+        (0..slots).map(|s| Self::new(def, s, seed)).collect()
+    }
+
+    /// Where it wants to be, whether it is near enough already, and whom it
+    /// shoots at.
+    fn plan(&mut self, def: &BrawlDef, v: &BrawlView) -> Option<(Vec3, bool, Option<Vec3>)> {
+        let b = &def.bots;
+        let hunt = |quarry: Option<usize>| {
+            let near = nearest(&v.enemies, v.pos)?;
+            let kept = v.enemies.iter().find(|e| Some(e.0) == quarry).copied();
+            Some(kept.filter(|k| flat(k.1 - v.pos) < flat(near.1 - v.pos) + b.switch_m).unwrap_or(near))
+        };
+        // Without a zone, everybody hunts.
+        let zone = def.hold.filter(|_| self.role != BrawlRole::Hunter);
+        let Some(zone) = zone else {
+            let target = hunt(self.quarry);
+            self.quarry = target.map(|t| t.0);
+            return target.map(|t| (t.1, flat(t.1 - v.pos) <= b.stand_off_m, Some(t.1)));
+        };
+        let centre = Vec3::new(zone.x, 0.0, zone.z);
+        let post = centre + self.bearing * (zone.radius_m * b.hold_at);
+        if self.role == BrawlRole::Holder {
+            // Whoever contests the zone first, then whoever is nearest.
+            let target = nearest(&v.enemies, centre)
+                .filter(|e| zone.contains(e.1))
+                .or_else(|| nearest(&v.enemies, v.pos));
+            // Anywhere well inside will do: the exact spot may be taken.
+            let there = flat(v.pos - centre) < zone.radius_m * 0.75;
+            return Some((post, there, target.map(|t| t.1)));
+        }
+        // An escort: the holder nearest to the zone, or the zone itself when
+        // none is out there, and its side toward the nearest enemy.
+        let holders: Vec<(usize, Vec3)> =
+            v.friends.iter().filter(|f| self.holders.contains(&f.0)).copied().collect();
+        let ward = nearest(&holders, centre).map_or(centre, |h| h.1);
+        let threat = nearest(&v.enemies, ward);
+        let toward = threat.map_or(self.bearing, |t| {
+            Vec3::new(t.1.x - ward.x, 0.0, t.1.z - ward.z).normalize_or(self.bearing)
+        });
+        // With its holder in the zone it stands in the zone too, in front.
+        let (post, reach) = if zone.contains(ward) {
+            (centre, zone.radius_m * 0.75)
+        } else {
+            (ward, b.escort_m)
+        };
+        let place = clear_of_ramps(def, post + toward * b.escort_m);
+        let there = flat(v.pos - post) < reach && clear_of_ramps(def, v.pos) == v.pos;
+        Some((place, there, threat.map(|t| t.1)))
     }
 
     /// The next input.
@@ -98,30 +187,26 @@ impl BrawlBot {
                 ..Default::default()
             };
         }
-        let fwd = v.rot * Vec3::NEG_Z;
-        let near = v
-            .enemies
-            .iter()
-            .min_by(|a, b| (**a - v.pos).length_squared().total_cmp(&(**b - v.pos).length_squared()))
-            .copied();
-        let Some(enemy) = near else {
+        let Some((place, there, target)) = self.plan(def, v) else {
             return hold(0);
         };
-        let to = Vec3::new(enemy.x - v.pos.x, 0.0, enemy.z - v.pos.z).length();
-        let mut f = match crossing(def, v.pos, enemy) {
+        let fwd = v.rot * Vec3::NEG_Z;
+        let stop = self.role != BrawlRole::Hunter;
+        let way = crossing(def, v.pos, place);
+        let way = round_ramps(def, v.pos, way.unwrap_or(place)).or(way);
+        let mut f = match way {
             Some(way) => drive(v.pos, fwd, v.vel, way, 12.0, false),
-            None if to > STAND_OFF_M => drive(v.pos, fwd, v.vel, enemy, 12.0, false),
+            None if !there => drive(v.pos, fwd, v.vel, place, 12.0, stop),
             None => hold(0),
         };
-        let d = self.anchor.0 - v.pos;
-        if f.throttle < InputFrame::axis(0.5) || Vec3::new(d.x, 0.0, d.z).length() > 1.0 {
+        if f.throttle < InputFrame::axis(0.5) || flat(self.anchor.0 - v.pos) > 1.0 {
             self.anchor = (v.pos, v.tick);
         } else if v.tick.saturating_sub(self.anchor.1) > STUCK_TICKS {
             self.stuck += 1;
             self.reverse_until = v.tick + REVERSE_TICKS;
             self.anchor = (v.pos, v.tick);
         }
-        if (enemy - v.pos).length() < FIRE_M {
+        if let Some(enemy) = target.filter(|e| (*e - v.pos).length() < def.bots.fire_m) {
             let (yaw, pitch, range) = AimConfig::builtin().encode_aim_input(v.pos, v.rot, enemy);
             f.aim_yaw = yaw;
             f.aim_pitch = pitch;
@@ -155,6 +240,37 @@ pub fn crossing(def: &BrawlDef, at: Vec3, to: Vec3) -> Option<Vec3> {
     })
 }
 
+/// `place`, moved off the ramp it is on.
+fn clear_of_ramps(def: &BrawlDef, place: Vec3) -> Vec3 {
+    for (x, z) in &def.map.ramps {
+        let ramp = Vec3::new(*x, 0.0, *z);
+        let off = Vec3::new(place.x - x, 0.0, place.z - z);
+        if off.length() < RAMP_CLEAR_M {
+            return ramp + off.normalize_or(Vec3::X) * RAMP_CLEAR_M;
+        }
+    }
+    place
+}
+
+/// Where to drive to pass the first ramp between `at` and `to`: beside it, on
+/// the side the way already leans to. `None` when no ramp is in the way.
+fn round_ramps(def: &BrawlDef, at: Vec3, to: Vec3) -> Option<Vec3> {
+    let way = Vec3::new(to.x - at.x, 0.0, to.z - at.z);
+    let dir = way.normalize_or_zero();
+    let side = Vec3::new(-dir.z, 0.0, dir.x);
+    def.map
+        .ramps
+        .iter()
+        .filter_map(|(x, z)| {
+            let c = Vec3::new(x - at.x, 0.0, z - at.z);
+            let (along, across) = (c.dot(dir), c.dot(side));
+            let ahead = along > 0.0 && along < way.length();
+            (ahead && across.abs() < RAMP_CLEAR_M - 0.5).then_some((along, across, Vec3::new(*x, 0.0, *z)))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, across, ramp)| ramp + side * if across > 0.0 { -RAMP_CLEAR_M } else { RAMP_CLEAR_M })
+}
+
 /// The bots and the inputs they chose.
 #[derive(Resource, Clone, Default)]
 pub struct BrawlPilots(pub Arc<Mutex<(Vec<BrawlBot>, Vec<InputFrame>)>>);
@@ -164,7 +280,8 @@ pub fn brawl_view(world: &mut World, slot: usize) -> Option<BrawlView> {
     let tick = world.resource::<Tick>().0;
     let def = world.resource::<BrawlRun>().def.clone();
     let mut frames: Vec<(usize, fate_sim::BodyHandle)> = {
-        let mut q = world.query::<&DriverInput>();
+        // A wreck keeps its player's slot until they respawn.
+        let mut q = world.query_filtered::<&DriverInput, Without<Wrecked>>();
         let v = world.resource::<Vehicles>();
         v.0.iter()
             .filter_map(|e| q.get(world, e.entity).ok().map(|d| (d.0, e.assembly.root)))
@@ -178,17 +295,18 @@ pub fn brawl_view(world: &mut World, slot: usize) -> Option<BrawlView> {
     }
     let s = p.world.body_state(frame);
     let team = def.team(slot);
-    let enemies = frames
+    let (enemies, friends) = frames
         .iter()
-        .filter(|f| def.team(f.0) != team && p.world.body_exists(f.1))
-        .map(|f| p.world.body_state(f.1).pos)
-        .collect();
+        .filter(|f| f.0 != slot && p.world.body_exists(f.1))
+        .map(|f| (f.0, p.world.body_state(f.1).pos))
+        .partition(|f| def.team(f.0) != team);
     Some(BrawlView {
         tick,
         pos: s.pos,
         rot: s.rot,
         vel: s.lin_vel,
         enemies,
+        friends,
     })
 }
 
@@ -297,6 +415,7 @@ pub fn build_yard(app: &mut App, seed: u64, slots: usize, team_size: usize) -> B
             .entity_mut(e)
             .insert((DriverInput(slot), WeaponControl::default(), Team(def.team(slot))));
     }
+    let bots = BrawlBot::team_sheet(&def, slots, seed);
     let mut run = BrawlRun::new(def, per_wreck);
     {
         let mut q = app.world.query::<(Entity, &DriverInput)>();
@@ -310,7 +429,7 @@ pub fn build_yard(app: &mut App, seed: u64, slots: usize, team_size: usize) -> B
     app.world.init_resource::<CurrentInputs>();
     brawl::install(app);
     let pilots = BrawlPilots(Arc::new(Mutex::new((
-        (0..slots).map(BrawlBot::new).collect(),
+        bots,
         vec![InputFrame::default(); slots],
     ))));
     app.world.insert_resource(pilots.clone());
