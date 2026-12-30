@@ -151,6 +151,22 @@ impl RigBody {
             .max(0.0)
     }
 
+    /// Every box's eight corners, world space.
+    pub fn corners(&self) -> Vec<Vec3> {
+        let mut out = Vec::with_capacity(self.boxes.len() * 8);
+        for b in &self.boxes {
+            for i in 0..8 {
+                let s = Vec3::new(
+                    if i & 1 == 0 { -1.0 } else { 1.0 },
+                    if i & 2 == 0 { -1.0 } else { 1.0 },
+                    if i & 4 == 0 { -1.0 } else { 1.0 },
+                );
+                out.push(b.centre + b.rot * (b.half * s));
+            }
+        }
+        out
+    }
+
     /// The world height of the vehicle's lowest point (its root's with no
     /// boxes), m.
     pub fn floor(&self) -> f32 {
@@ -221,12 +237,28 @@ pub struct RigPose {
     pub boom: f32,
     /// The look pitch, radians above the horizon.
     pub pitch: f32,
+    /// The low pose looking up (its eye) and how far the camera has moved
+    /// to it, 0..1.
+    pub low: Option<(Vec3, f32)>,
+    /// Where the blend between the boom and the low pose would put the
+    /// line of fire through the vehicle, the least lift along `up` that
+    /// clears it (zero elsewhere).
+    pub lift: Vec3,
 }
 
 impl RigPose {
+    /// The eye with the boom at `boom` m (blended toward the low pose).
+    pub fn eye(&self, boom: f32) -> Vec3 {
+        let on_boom = self.pivot - self.dir * boom.max(0.0);
+        match self.low {
+            Some((e, w)) => on_boom.lerp(e, w) + self.lift,
+            None => on_boom,
+        }
+    }
+
     /// The camera with the boom at `boom` m.
     pub fn camera(&self, boom: f32) -> Camera {
-        let eye = self.pivot - self.dir * boom.max(0.0);
+        let eye = self.eye(boom);
         Camera {
             up: self.up,
             ..Camera::look_at(eye, eye + self.dir * RIG_LOOK_M)
@@ -297,6 +329,27 @@ pub fn rig_pose(
             }
         }
     }
+    let low = low_pose(rig, body, pitch, fwd, right, &ground);
+    // Both ends of the blend clear the vehicle, a point between may not:
+    // lift it (the reticle stays the line of fire) until it does.
+    let mut lift = Vec3::ZERO;
+    if let Some((e, w)) = low {
+        let eye = (pivot - dir * b).lerp(e, w);
+        let hits = |t: f32| body.first_hit(eye + cam_up * t, dir, 400.0, 0.0).is_some();
+        if hits(0.0) {
+            let (mut lo, mut hi) = (0.0f32, 30.0f32);
+            for _ in 0..30 {
+                let mid = 0.5 * (lo + hi);
+                if hits(mid) {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            // A hair over the least, so it eases in from nothing.
+            lift = cam_up * (hi + 0.02);
+        }
+    }
     RigPose {
         pivot,
         dir,
@@ -304,7 +357,134 @@ pub fn rig_pose(
         boom_free: boom,
         boom: b,
         pitch,
+        low,
+        lift,
     }
+}
+
+/// The low pose looking up at `pitch` (FATE-158): the eye behind the
+/// vehicle along the view's heading `fwd`, `eye_drop_m` under its top
+/// (and above the ground), as close as it can be with the vehicle's
+/// outline under the line of fire (its cut by the line's vertical plane)
+/// at least `frame_deg` below it; where the vehicle
+/// is lower than that even from 0.8 m behind it, the eye comes down
+/// instead, to the ground clearance at the lowest. The vehicle's
+/// highest point as seen from the eye then sits that far below the screen
+/// centre, and the line of fire passes above all of it. `None` where the
+/// curves give it no weight or the frame angle leaves no room.
+fn low_pose(
+    rig: &OrbitRig,
+    body: &RigBody,
+    pitch: f32,
+    fwd: Vec3,
+    right: Vec3,
+    ground: &impl Fn(Vec3) -> Option<f32>,
+) -> Option<(Vec3, f32)> {
+    let (w, frame_deg, drop) = rig.sample_low(pitch.to_degrees());
+    let frame = frame_deg.to_radians();
+    if w <= 1e-3 || body.boxes.is_empty() || pitch - frame < 5f32.to_radians() {
+        return None;
+    }
+    let corners = body.corners();
+    let top = body.root.y + body.reach(Vec3::Y);
+    let back = body.root - fwd * body.reach(-fwd) + right * rig.shoulder_m;
+    let mut eye_y = top - drop;
+    // The vehicle cut by the vertical plane of the line of fire (the
+    // points the camera frames: they sit at the screen's centre column),
+    // from each box edge that crosses it.
+    let mut section = Vec::new();
+    for c in corners.chunks(8) {
+        for i in 0..8usize {
+            for bit in [1usize, 2, 4] {
+                let j = i | bit;
+                if j == i {
+                    continue;
+                }
+                let (da, db) = ((c[i] - back).dot(right), (c[j] - back).dot(right));
+                if (da <= 0.0) != (db <= 0.0) {
+                    section.push(c[i].lerp(c[j], da / (da - db)));
+                }
+            }
+        }
+    }
+    // The eye lies in that plane, so it only has to stay behind the
+    // section's rear-most point to be outside the vehicle.
+    let back = if section.is_empty() {
+        section = corners.clone();
+        back
+    } else {
+        let rear = section
+            .iter()
+            .map(|p| (*p - body.root).dot(fwd))
+            .fold(f32::INFINITY, f32::min);
+        back + fwd * (rear + body.reach(-fwd))
+    };
+    // The angle below the line of fire of the highest of `pts`, seen from
+    // `e` behind the vehicle (in the view's vertical plane, as on screen:
+    // the camera's forward and up both lie in it). It grows as the eye
+    // backs away or rises.
+    let below = |pts: &[Vec3], e: Vec3| {
+        pts.iter()
+            .map(|c| {
+                let v = *c - e;
+                pitch - v.y.atan2(v.dot(fwd).max(1e-4))
+            })
+            .fold(f32::INFINITY, f32::min)
+    };
+    // Framed: the section's top at the frame angle or lower. The line of
+    // fire lies in the section's plane, so it can only meet the vehicle
+    // there: with the frame angle at least 5°, it clears it.
+    let low_enough = |e: Vec3| below(&section, e) >= frame;
+    // The nearest the eye comes behind the vehicle, m.
+    const NEAREST_M: f32 = 0.8;
+    let floor_y = |p: Vec3| ground(p).map_or(f32::NEG_INFINITY, |g| g + rig.ground_clear_m);
+    let at = |d: f32, y: f32| Vec3::new(back.x, y, back.z) - fwd * d;
+    // Back away until the vehicle drops to the frame angle; where it is
+    // already lower at the nearest, bring the eye down instead (never
+    // under the ground).
+    let lowest = floor_y(at(NEAREST_M, eye_y));
+    eye_y = eye_y.max(lowest);
+    let eye = if !low_enough(at(NEAREST_M, eye_y)) {
+        let (mut lo, mut hi) = (NEAREST_M, 40.0f32);
+        for _ in 0..30 {
+            let mid = 0.5 * (lo + hi);
+            if low_enough(at(mid, eye_y)) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        let e = at(hi, eye_y);
+        Vec3::new(e.x, e.y.max(floor_y(e)), e.z)
+    } else {
+        let (mut lo, mut hi) = (lowest.max(eye_y - 20.0), eye_y);
+        for _ in 0..30 {
+            let mid = 0.5 * (lo + hi);
+            if low_enough(at(NEAREST_M, mid)) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        if hi - lowest.max(eye_y - 20.0) > 1e-3 {
+            at(NEAREST_M, hi)
+        } else {
+            // Down at the ground and still too low in the frame (a view
+            // across a corner): come nearer, never inside the vehicle.
+            let y = hi;
+            let (mut lo, mut hi) = (0.1f32, NEAREST_M);
+            for _ in 0..30 {
+                let mid = 0.5 * (lo + hi);
+                if low_enough(at(mid, y)) {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            at(hi, y)
+        }
+    };
+    Some((eye, w))
 }
 
 /// A camera that follows a body from behind and above, with exponential

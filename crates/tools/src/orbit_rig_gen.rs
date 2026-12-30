@@ -26,12 +26,18 @@ pub fn render(rig: &OrbitRig) -> String {
         rig.zoom_max,
         rig.zoom_ref_m
     );
-    s.push_str("| Look pitch (°) | Boom (m) | Pivot above the top (m) | Pivot slide (share of the reach) |\n| --- | --- | --- | --- |\n");
+    s.push_str("| Look pitch (°) | Boom (m) | Pivot above the top (m) | Pivot slide (share of the reach) | Low pose | Frame below centre (°) | Eye under the top (m) |\n| --- | --- | --- | --- | --- | --- | --- |\n");
     for k in &rig.keys {
         let _ = writeln!(
             s,
-            "| {} | {} | {} | {} |",
-            k.pitch_deg, k.boom_m, k.pivot_up_m, k.pivot_ahead
+            "| {} | {} | {} | {} | {} | {} | {} |",
+            k.pitch_deg,
+            k.boom_m,
+            k.pivot_up_m,
+            k.pivot_ahead,
+            k.low,
+            k.frame_deg,
+            k.eye_drop_m
         );
     }
     // The curves every 10°, as the rig samples them.

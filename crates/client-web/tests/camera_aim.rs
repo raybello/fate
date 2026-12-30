@@ -16,7 +16,8 @@
 //! `data/orbit_camera.ron`), and for every vehicle in the Source pack and
 //! the excavator, at every yaw and every look pitch from the lowest to 90°:
 //! the line of fire never meets the own vehicle, the eye stays above the
-//! ground and outside the vehicle, and a drone 3 m in front of the bumper
+//! ground and outside the vehicle, looking up to 70° the vehicle stays in
+//! the bottom quarter of the frame, and a drone 3 m in front of the bumper
 //! at ground level can be aimed at.
 
 use fate_client_web::demo::{CameraMode, aim_chase_camera, orbit_rig, play_camera, rig_boxes};
@@ -313,6 +314,24 @@ fn excavator_body(app: &mut App) -> Option<(RigBody, Quat)> {
     ))
 }
 
+/// Points along every edge of the vehicle's boxes, 65 per edge.
+fn edge_points(body: &RigBody) -> Vec<Vec3> {
+    let c = body.corners();
+    let mut out = Vec::new();
+    for b in c.chunks(8) {
+        for i in 0..8usize {
+            for bit in [1usize, 2, 4] {
+                if i & bit == 0 {
+                    for k in 0..=64 {
+                        out.push(b[i].lerp(b[i | bit], k as f32 / 64.0));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// The rig's checks for one vehicle: from every yaw, look pitch and zoom,
 /// the line of fire clears the vehicle and the eye stays above the ground
 /// and outside it; facing its heading, some pitch puts the reticle on a
@@ -359,6 +378,17 @@ fn check_rig(name: &str, app: &mut App, body: &RigBody, rot: Quat, own: Option<E
                     body.first_hit(cam.eye, Vec3::Y, 0.0, 0.0).is_none(),
                     "{at}: eye inside the vehicle"
                 );
+                // Looking up to about 70°, the vehicle stays in the bottom
+                // quarter of the frame, below the reticle.
+                if (35.0..=70.0).contains(&pitch_deg) && distance == rig.zoom_ref_m {
+                    let vp = cam.view_proj(ASPECT);
+                    let seen = edge_points(body).iter().any(|c| {
+                        let p = vp * c.extend(1.0);
+                        let n = p.truncate() / p.w;
+                        p.w > 0.0 && n.x.abs() <= 0.35 && (-0.95..=-0.4).contains(&n.y)
+                    });
+                    assert!(seen, "{at}: the vehicle is not in the bottom quarter");
+                }
             }
         }
     }

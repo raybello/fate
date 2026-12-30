@@ -25,15 +25,25 @@
     zoom_ref_m: 12.0,
     zoom_min: 0.6,
     zoom_max: 1.8,
+    // Looking up, the camera moves (low, 0..1) to a low pose behind the
+    // vehicle: the eye eye_drop_m under its top and as close as it can be
+    // with the vehicle's highest point frame_deg below the screen centre
+    // (16 to 30 degrees is the bottom quarter of the 60 degree view; the
+    // collider tops it measures, a mounted gun's box above all, sit a few
+    // degrees over the drawn vehicle, so 14 puts the drawn roof or rear in
+    // the bottom quarter; past 30 the vehicle leaves the frame, which it
+    // does only near 90).
     keys: [
         (pitch_deg: -80.0, boom_m: 4.0, pivot_up_m: 2.6, pivot_ahead: 1.0),
         (pitch_deg: -50.0, boom_m: 5.5, pivot_up_m: 2.0, pivot_ahead: 0.8),
         (pitch_deg: -25.0, boom_m: 7.0, pivot_up_m: 1.4, pivot_ahead: 0.4),
         (pitch_deg: -8.0, boom_m: 8.0, pivot_up_m: 1.0, pivot_ahead: 0.0),
         (pitch_deg: 0.0, boom_m: 8.2, pivot_up_m: 0.9, pivot_ahead: 0.0),
-        (pitch_deg: 25.0, boom_m: 7.2, pivot_up_m: 0.8, pivot_ahead: 0.0),
-        (pitch_deg: 55.0, boom_m: 5.5, pivot_up_m: 0.7, pivot_ahead: 0.0),
-        (pitch_deg: 90.0, boom_m: 4.0, pivot_up_m: 0.6, pivot_ahead: 0.0),
+        (pitch_deg: 12.0, boom_m: 7.8, pivot_up_m: 0.85, pivot_ahead: 0.0, low: 0.0, frame_deg: 6.0, eye_drop_m: -0.6),
+        (pitch_deg: 35.0, boom_m: 6.6, pivot_up_m: 0.8, pivot_ahead: 0.0, low: 1.0, frame_deg: 14.0, eye_drop_m: 0.0),
+        (pitch_deg: 55.0, boom_m: 5.5, pivot_up_m: 0.7, pivot_ahead: 0.0, low: 1.0, frame_deg: 14.0, eye_drop_m: 0.15),
+        (pitch_deg: 72.0, boom_m: 4.8, pivot_up_m: 0.65, pivot_ahead: 0.0, low: 1.0, frame_deg: 15.0, eye_drop_m: 0.25),
+        (pitch_deg: 90.0, boom_m: 4.0, pivot_up_m: 0.6, pivot_ahead: 0.0, low: 1.0, frame_deg: 50.0, eye_drop_m: 0.3),
     ],
     // Hosts bigger than the pickup (ids as in data/chase_camera.ron): a
     // longer boom keeps more of them in frame. The pivot already follows

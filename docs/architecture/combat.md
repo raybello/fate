@@ -199,6 +199,40 @@ come within `ground_clear_m` of the ground under the eye
 wall sweep meets the world. A cut boom is shown at once and lets back out
 at `CHASE_RELEASE_PER_S`.
 
+Looking up, the camera also moves to a **low pose** behind the vehicle
+(key `low`, 0 up to 12°, 1 from 35°), so the roof or rear stays in the
+bottom quarter of the frame while the player aims at the sky, as
+third-person vehicle cameras do. The line of fire lies in a vertical
+plane; the rig cuts the vehicle's boxes with it (each box edge crossing
+the plane gives a point $q_i$) and places the eye $E$ in that plane,
+`eye_drop_m` under the vehicle's top and at least the ground clearance
+up, as close behind the cut as it can be with its highest point
+`frame_deg` = $\phi$ below the screen centre:
+
+$$
+\min_i \Big(\theta - \operatorname{atan2}\big((q_i - E)_y,\ (q_i - E)\cdot\hat f\big)\Big) = \phi
+$$
+
+(solved by bisection on the distance; where the vehicle is lower even
+from 0.8 m behind, the eye comes down instead, and nearer only once it
+is at the ground). On screen a point at angle $\alpha$ below the centre
+sits at $y = -\tan\alpha / \tan 30°$, so $\phi$ = 14° puts the measured
+top at $y = -0.43$; the drawn roof sits a few degrees under its collider
+(a mounted gun's box is the highest point), inside the bottom quarter
+($-1 \le y \le -0.5$). Because the line of fire can only meet the
+vehicle in its own plane, every cut point being $\phi > 5°$ below it
+means it clears the vehicle. From 72° $\phi$ rises to 50° at 90°, past
+the 30° half field of view, so the vehicle slides out only near
+straight up. Between the boom and the low pose the eye blends by `low`;
+where a blended eye's line of fire would meet the vehicle, the eye is
+lifted along the camera's up (the reticle stays the line of fire) by the
+least amount that clears it.
+
+Worked example, the pickup at 60°: $\phi$ = 14°, the eye 0.15 m under
+the top. The cut's highest point (the gun mount's box) ends up 14° below
+the reticle, $y = -0.43$, and the drawn bed and mount fill the bottom
+fifth of the frame (the 60° still below).
+
 Worked example, the pickup (reach $e$ = 2.4 m forward) at
 $\theta = -25°$: the curves give $u$ = 1.4 m and $k$ = 0.4, so $k e$ =
 0.96 m and $s_{\min} = 2.4 - (1.4 - 0.35)/\tan 25° = 0.15$ m. The two are
@@ -252,7 +286,9 @@ the semi with its trailer, the bus chassis, the locomotive, the cab truck
 with its box body) and the excavator: from 8 yaws, every 5° from −80° to
 90° and three zooms, the line of fire is at the look pitch and meets
 none of the own vehicle's boxes (nor its hit boxes), the eye stays above
-the ground clearance and outside the vehicle, and facing the vehicle's
+the ground clearance and outside the vehicle, from 35° to 70° part of
+the vehicle sits under the reticle in the bottom of the frame
+($-0.95 \le y \le -0.4$, $|x| \le 0.35$), and facing the vehicle's
 heading some pitch puts the reticle on a drone 3 m in front of the bumper
 at ground level with nothing of the vehicle in between. The FATE-143
 self-occlusion ray still hits an enemy through the pickup from every
@@ -265,7 +301,7 @@ evidence below.
 
 | Look level | Look 60° up |
 | --- | --- |
-| ![Orbit rig level: the reticle on the horizon over the roof](../assets/img/fate-158/orbit-look-level.jpg) | ![Orbit rig 60° up: sky, the boom down near the ground](../assets/img/fate-158/orbit-look-up-60.jpg) |
+| ![Orbit rig level: the reticle on the horizon over the roof](../assets/img/fate-158/orbit-look-level.jpg) | ![Orbit rig 60° up: the bed and gun mount in the bottom of the frame](../assets/img/fate-158/orbit-look-up-60.jpg) |
 
 Pitch swept from the lowest (−80°) to 90° and back, behind the pickup,
 the semi with its trailer, the city bus and the excavator:

@@ -24,6 +24,18 @@ pub struct RigKey {
     /// Pivot slide along the heading, as a share of the vehicle's extent
     /// that way from its root (0 = over the root, 1 = over its far end).
     pub pivot_ahead: f32,
+    /// How far the eye has moved to the low pose behind the vehicle,
+    /// 0..1 (looking up: the vehicle stays in the bottom of the frame).
+    #[serde(default)]
+    pub low: f32,
+    /// In the low pose, how far below the screen centre the vehicle's
+    /// highest point sits, degrees (16° to 30° is the bottom quarter of a
+    /// 60° view; past 30° it leaves the frame).
+    #[serde(default)]
+    pub frame_deg: f32,
+    /// In the low pose, the eye's height below the vehicle's top, m.
+    #[serde(default)]
+    pub eye_drop_m: f32,
 }
 
 /// A host's change to the rig (`OrbitRig::hosts`): a longer boom or a
@@ -203,6 +215,21 @@ impl OrbitRig {
         )
     }
 
+    /// The low pose's curves at look pitch `deg`: (weight 0..1, frame
+    /// angle degrees, eye drop m).
+    pub fn sample_low(&self, deg: f32) -> (f32, f32, f32) {
+        let xs: Vec<f32> = self.keys.iter().map(|k| k.pitch_deg).collect();
+        let pick = |f: fn(&RigKey) -> f32| {
+            let ys: Vec<f32> = self.keys.iter().map(f).collect();
+            monotone(&xs, &ys, deg)
+        };
+        (
+            pick(|k| k.low).clamp(0.0, 1.0),
+            pick(|k| k.frame_deg),
+            pick(|k| k.eye_drop_m),
+        )
+    }
+
     /// Checks the rig: a non-empty pitch range inside ±90°, keys rising
     /// in pitch and covering it, non-negative lengths.
     pub fn validate(&self) -> Result<(), String> {
@@ -236,6 +263,13 @@ impl OrbitRig {
             .any(|k| k.boom_m < 0.0 || k.pivot_up_m <= self.body_clear_m)
         {
             return Err("orbit rig booms must be ≥ 0 and pivots above body_clear_m".into());
+        }
+        if self
+            .keys
+            .iter()
+            .any(|k| !(0.0..=1.0).contains(&k.low) || !(0.0..=80.0).contains(&k.frame_deg))
+        {
+            return Err("orbit rig low weights must be in 0..1 and frame angles in 0..80°".into());
         }
         if !(0.0..=1.0).contains(&self.see_through.strength) {
             return Err("orbit rig see-through strength must be in 0..1".into());
