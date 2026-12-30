@@ -560,6 +560,8 @@ does. `Renderer::set_model_lods(false)` turns them off to compare
 [LOD chains](../specs/mesh-optimisation.md#lod-chains) has the method, the
 numbers and the charts.
 
+**Alpha-tested cutouts (FATE-128).** A material whose base alpha is negative is a cutout: the lit fragment shader samples its texture's alpha and discards texels under the threshold (minus that alpha), and the rest draw opaque. There is no blending or sorting, so cutouts cost the same as opaque materials and work on WebGL2. `MaterialDesc::cutout(cutoff)` makes one, and glTF `alphaMode: MASK` loads as one, with its `alphaCutoff` (0.5 by default). They are for leaves, impostor cards and chain-link fences. The shadow pass does not test alpha yet, so a cutout casts the shadow of its whole mesh; for an impostor card past the shadow distance that does not show.
+
 ## Decals
 
 `add_decal` takes a box: a world transform of the unit cube, with local −Y
