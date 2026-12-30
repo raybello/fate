@@ -171,6 +171,11 @@ opt-level = "z"
 [profile.wasm-release.package.fate-meta-memory]
 opt-level = "z"
 
+# Transport I/O runs in the JavaScript worker: size over speed for the
+# browser's transport glue.
+[profile.wasm-release.package.fate-transport]
+opt-level = "z"
+
 # Parsers that run only while loading (FATE-159, wasm size headroom): shader
 # translation (naga, at pipeline creation), the glTF structure (gltf,
 # gltf-json) and the data formats (ron, serde_json). Size over speed for

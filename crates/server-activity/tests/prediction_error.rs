@@ -296,6 +296,7 @@ fn run_with(link: LinkConfig, seed: u64, kicks: &[u32], pcfg: PredictionConfig) 
             let m = Input {
                 first_tick: t + 1 - last_frames.len() as u32,
                 frames: last_frames.clone(),
+                view_tick: None,
             };
             let d = client.write_input(&m, &cfg);
             up.send(now, &d);

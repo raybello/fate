@@ -33,9 +33,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
+pub use wtransport::Identity;
 use wtransport::endpoint::IncomingSession;
 use wtransport::tls::Sha256Digest;
-use wtransport::{ClientConfig, Connection, Endpoint, Identity, ServerConfig};
+use wtransport::{ClientConfig, Connection, Endpoint, ServerConfig};
 
 pub use crate::cert::{hash_hex, parse_hash};
 use crate::frame::{ControlDecoder, WsPayload, write_control, ws_datagram, ws_event, ws_parse};
