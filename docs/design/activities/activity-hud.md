@@ -33,10 +33,29 @@ Fate's own: the theme's chamfered panels, Inter labels, cyan for your side and h
 | Result banner | Upper third | Ended | `winner_team`, `outcome` |
 
 The clock turns to the danger colour in the last 30 s. The wave warning shows from
-`warn_from` to `next_at`, which the activity's rules set.
+`warn_from` to `next_at`: Quarry Rush sets it `warn_s` (15 s) before each wave
+(`data/activities/quarry_rush.ron`).
 
 In a match, Tab and the controller's View button hold the scoreboard instead of opening the
 inventory, and the map opens from M only.
+
+## Quarry Rush
+
+`QuarryRules::hud_state` adds:
+
+- each player's role (digger, hauler or guard: the role they contribute most to, from the ledger);
+- the quota, ore delivered against it;
+- the wave clock: the next wave at $t_\text{start} + t_\text{first} + n \cdot t_\text{every}$,
+  its warning `warn_s` before, and the wave Hollow still alive;
+- the piles on the ground (field `piles`);
+- once decided, the outcome.
+
+Worked example: the match starts running at tick 600, the first wave is 90 s in and the warning
+15 s before it. With no wave yet ($n = 0$), the next wave is at
+$600 + 90 \times 60 = 6{,}000$ and the warning from $6{,}000 - 15 \times 60 = 5{,}100$.
+
+The objective cues for the drop zone and the veins are the cue system's (see
+[Quarry Rush: Objective cues](quarry-rush.md#objective-cues)).
 
 ## Scrapyard Brawl
 
