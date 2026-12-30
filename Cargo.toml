@@ -101,6 +101,7 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 # Randomness and errors
 rand_pcg = "0.10"
+rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
 rand_core = "0.10"
 thiserror = "2"
 anyhow = "1"

@@ -123,6 +123,18 @@ pub struct ServerOptions {
     pub identity: Option<Identity>,
 }
 
+/// Sends to one client from any thread. Nothing happens once the client has
+/// left.
+#[derive(Clone)]
+pub struct Outbox(mpsc::UnboundedSender<Out>);
+
+impl Outbox {
+    /// Sends a datagram.
+    pub fn send_datagram(&self, bytes: Vec<u8>) {
+        let _ = self.0.send(Out::Datagram(bytes));
+    }
+}
+
 /// A running server: WebTransport and the WebSocket fallback.
 pub struct Server {
     rt: tokio::runtime::Runtime,
@@ -225,6 +237,12 @@ impl Server {
         if let Some(h) = self.conns.lock().expect("conns").get(&id) {
             let _ = h.tx.send(o);
         }
+    }
+
+    /// A sender to one client for other threads, while it is connected.
+    pub fn outbox(&self, id: ConnId) -> Option<Outbox> {
+        let conns = self.conns.lock().expect("conns");
+        conns.get(&id).map(|h| Outbox(h.tx.clone()))
     }
 
     /// Sends a datagram to one client.

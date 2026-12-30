@@ -71,13 +71,16 @@ pub struct Snapshot {
     pub replicas: Vec<Replica>,
 }
 
-/// Bytes moved since the start.
+/// What went over the link since the start.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Traffic {
     /// Received.
     pub bytes_in: u64,
     /// Sent.
     pub bytes_out: u64,
+    /// Snapshots a player did not get because their last one was still being
+    /// written.
+    pub snapshots_skipped: u64,
 }
 
 /// Connections to the players, polled by the simulation thread. No call may

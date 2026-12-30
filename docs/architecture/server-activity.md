@@ -25,6 +25,7 @@ flowchart TB
   step --> even{"even tick?"}
   even -->|"yes, 30 Hz"| snap["NetIds::update, replicas"]
   snap --> out["Link::send"]
+  out -.->|"job pool"| jobs["one job per player:<br/>write, send"]
   step -->|"every 60 ticks"| hash["state hash"]
 ```
 
@@ -44,6 +45,51 @@ flowchart TB
 | `clock` | 60 Hz pacing, and the tick-time histogram |
 
 The simulation has its own thread. `Link` calls must not block it.
+
+## Snapshots off the simulation thread
+
+`Link::send` hands the snapshot to the job pool and returns. One job quantises the world, then one
+job per player picks, compresses and sends what that player gets.
+
+```mermaid
+sequenceDiagram
+  participant S as Simulation thread
+  participant Q as Quantise job
+  participant P as One job per player
+  S->>Q: even tick: Arc<Snapshot>, who gets one
+  Note over S: next tick starts
+  Q->>P: the world as protocol records
+  P->>P: priority, delta against what they acked
+  P-->>S: connection is free again
+```
+
+A player's connection state belongs to their job while it runs. The simulation thread never waits
+for it:
+
+| While the job runs | What happens |
+| --- | --- |
+| A datagram arrives from that player | It is kept for the next tick, up to 64 of them |
+| The next snapshot is due | That player skips it, and `fate_snapshots_skipped_total` counts it. The one after covers both |
+
+`net_load` measures it with 30 WebTransport clients on loopback and `server.yard30`: 900 ticks at
+60 Hz, on the Mac mini. Seven runs of each build, in turns, each figure the median of the seven and
+the range in brackets. Other builds kept the load average between 9 and 53 on 8 cores, so the
+table gives the simulation thread's own CPU time, which other processes inflate far less than time
+on the clock.
+
+| CPU time of the simulation thread | Written on it | Jobs |
+| --- | --- | --- |
+| `Link::send`, median | 432 µs (419 to 466) | 10 µs (8 to 12) |
+| `Link::send`, p99 | 1,322 µs (1,009 to 1,619) | 30 µs (20 to 54) |
+| Whole tick, p99 | 18.8 ms (18.0 to 20.0) | 18.2 ms (16.6 to 19.3) |
+
+The jobs take about 0.4 ms off each even tick. The p99 of the whole tick is mostly physics: its
+ranges overlap, so these runs do not show that it improved. On the clock, the two quietest pairs of
+runs (load average about 9) had a p99 of 18.3 and 18.5 ms before, and 18.9 and 18.2 ms with jobs:
+no difference, and above the 12 ms target. CI holds `send` to
+100 µs (`server_send30_cpu_us` in `perf-budgets.toml`).
+
+Snapshots are not part of the state hash, so their timing cannot change a match or its replay.
 
 ## A match
 
@@ -165,7 +211,7 @@ These are single runs, so they do not show what the new work costs.
       1-second dwell and 10 m hysteresis stop them flickering.
     - **Part bodies are disabled and kept**, not taken from a pool, below tier 1. See
       [LOD tiers](../specs/lod-tiers.md).
-    - Snapshots are built on the simulation thread. One job per client comes with per-client
-      snapshots (FATE-54).
+    - **The world is quantised in a job too**, once for all players, before the job per player that
+      07b asks for. The simulation thread only makes the list of replicas.
     - After falling more than 5 ticks behind, the server gives up the missed time and reports it as
       `ticks_dropped`.
