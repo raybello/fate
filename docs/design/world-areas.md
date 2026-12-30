@@ -7,9 +7,10 @@ settlement are harder. Every number is in `data/world_areas.ron`.
 
 !!! warning "Behind a flag"
     This is new gameplay. `enabled: false` in the file keeps it out of every
-    existing scene, so no golden replay moves. It is on in the synthetic
-    scenes below, and the `world.sandbox` scene turns it on once the
-    generated world lands (PR 285).
+    existing scene. It is on in the synthetic scenes below and in
+    `world.sandbox` (`areas: true` in `data/world_sandbox.ron`), which places
+    the areas and caches of its open world. Until the road network lands,
+    that world's points of interest are its town's prefabs.
 
 ??? note "Differences from Plane (FATE-128 and spec 07a §11)"
     - 07a §11 has nests placed by world generation through a `hollow_nest`

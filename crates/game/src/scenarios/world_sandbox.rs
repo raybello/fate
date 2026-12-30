@@ -38,6 +38,10 @@ pub struct SandboxParams {
     pub steer: i8,
     /// Ticks per weave direction.
     pub weave_ticks: u32,
+    /// The world's enemy areas and loot caches (FATE-128 world lane step
+    /// 5, `data/world_areas.ron`). Files without it have none.
+    #[serde(default)]
+    pub areas: bool,
 }
 
 impl SandboxParams {
@@ -69,6 +73,37 @@ pub fn sandbox_start(g: &Generator, back_m: f32) -> (Vec3, f32) {
     let p = s - dir * back_m;
     let h = g.column(p.x, p.z).height;
     (Vec3::new(p.x, h, p.z), libm::atan2f(-dir.x, -dir.z))
+}
+
+/// The world's enemy areas and loot caches (FATE-128): the Hollow, the
+/// scavenging the caches need (the pickup is the first player), and the
+/// areas and caches placed from the world seed. `areas` in
+/// `data/world_sandbox.ron` turns this on for this scene; every other scene
+/// stays off (`enabled: false` in `data/world_areas.ron`).
+fn install_areas(app: &mut App, world_seed: u64, frame: fate_sim::BodyHandle) {
+    use crate::{world_areas, world_caches};
+    crate::ai::install(app);
+    crate::scavenge::install(app, crate::items::Inventory::default());
+    app.world
+        .insert_resource(crate::scavenge::Player { body: frame });
+    world_caches::add_systems(app);
+    world_areas::add_systems(app);
+    let g = Generator::open_world(world_seed);
+    let f = world_areas::areas();
+    let pois = world_areas::generator_pois(&g);
+    let areas = world_areas::place_in_world(f, world_seed, &g, &pois);
+    let wo = *app.world.resource::<fate_core::WorldOrigin>();
+    let settlement = wo.to_local(g.settlement());
+    let caches = world_caches::place(
+        f,
+        world_seed,
+        settlement,
+        &areas,
+        &pois,
+        world_areas::worldgen_ground(&g),
+    );
+    world_caches::install(&mut app.world, f, &caches);
+    world_areas::install(&mut app.world, areas);
 }
 
 /// The scene.
@@ -143,6 +178,9 @@ impl Scenario for WorldSandbox {
             t.focus.extend(wheels.into_iter().map(|w| (w, true)));
         }
         app.world.insert_resource(origin::Focus(frame));
+        if self.p.areas {
+            install_areas(app, self.p.world_seed(seed), frame);
+        }
         terrain::prime(app);
         app.world.init_resource::<CurrentInputs>();
     }

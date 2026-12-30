@@ -175,3 +175,16 @@ fn a_crate_empties_once_and_a_player_world_remembers_it() {
         .map(|(_, n)| n.left());
     assert_eq!(left, Some(0));
 }
+
+#[test]
+fn the_sandbox_places_its_areas_and_caches() {
+    use fate_game::world_caches::Cache;
+    let mut s = scenarios::make("world.sandbox").expect("registered");
+    let mut app = App::new();
+    s.build(&mut app, 1);
+    let areas = app.world.resource::<WorldAreas>().areas.len();
+    let caches = app.world.query::<&Cache>().iter(&app.world).count();
+    assert!(areas > 20, "{areas} areas");
+    assert!(caches > 10, "{caches} caches");
+    assert_eq!(app.world.resource::<Nests>().0.len(), areas);
+}
