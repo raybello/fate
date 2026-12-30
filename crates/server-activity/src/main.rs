@@ -129,6 +129,20 @@ struct Report {
     /// What happened to the match report: delivered, spooled, refused or
     /// none (FATE-61).
     match_report: String,
+    /// Quarry Rush's ledger, in a Quarry Rush scene.
+    quarry: Option<QuarryReport>,
+}
+
+/// Quarry Rush's ledger at the end of the run.
+#[derive(Serialize)]
+struct QuarryReport {
+    quota: f32,
+    delivered: f32,
+    dug_m3: f32,
+    mined: f32,
+    kills: u32,
+    waves: u32,
+    respawns: u32,
 }
 
 fn parse_key(hex: &str) -> Result<[u8; 32], String> {
@@ -206,8 +220,19 @@ fn run(cli: &Cli) -> Result<()> {
         (None, Some(_)) => 0,
         (None, None) => players,
     };
-    let mut link = BotLink::new(&def.scenario, bots, cli.loss_pct / 100.0, cli.seed)
-        .context("no such activity")?;
+    // A scene whose bots read the world lends them to the link.
+    let live = server
+        .host()
+        .app
+        .world
+        .get_resource::<activity::BotInputs>()
+        .cloned();
+    let loss = cli.loss_pct / 100.0;
+    let mut link = match live {
+        Some(live) => BotLink::live(&def.scenario, live, bots, loss, cli.seed),
+        None => BotLink::new(&def.scenario, bots, loss, cli.seed),
+    }
+    .context("no such activity")?;
     let ticks_dropped = if cli.unpaced {
         for _ in 0..ticks {
             if server.closed() {
@@ -257,6 +282,23 @@ fn run(cli: &Cli) -> Result<()> {
             .count(),
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
         match_report: String::new(),
+        quarry: server
+            .host()
+            .app
+            .world
+            .get_resource::<fate_game::quarry::QuarryRun>()
+            .map(|r| {
+                let m = r.metrics.values();
+                QuarryReport {
+                    quota: r.quota,
+                    delivered: r.delivered,
+                    dug_m3: m.clone().map(|m| m.dug_m3).sum(),
+                    mined: m.clone().map(|m| m.mined).sum(),
+                    kills: m.map(|m| m.kills).sum(),
+                    waves: r.waves,
+                    respawns: r.respawns,
+                }
+            }),
     };
     let mut report = report;
     report.match_report = send_report(cli, &server);

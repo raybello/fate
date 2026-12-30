@@ -106,7 +106,14 @@ impl ActivityServer {
     /// run with no match around it.
     pub fn new(id: &str, seed: u64) -> Result<Self, String> {
         let def = activity::find(id).ok_or_else(|| format!("no activity {id:?}"))?;
-        Self::with_rules(&def, rules_for(&def), seed)
+        let mut server = Self::with_rules(&def, rules_for(&def), seed)?;
+        // A Quarry Rush scene hosted as a free run plays its own rules.
+        if def.quarry.is_none()
+            && let Some(run) = server.host.app.world.get_resource::<QuarryRun>()
+        {
+            server.rules = Box::new(crate::rules::QuarryRules::new(run.def.clone()));
+        }
+        Ok(server)
     }
 
     /// Hosts `def` under `rules`.
@@ -263,6 +270,12 @@ impl ActivityServer {
         &self.host
     }
 
+    /// The simulation, to set a scene up in tests and benchmarks. A match
+    /// changed through it no longer replays from its recorded inputs.
+    pub fn host_mut(&mut self) -> &mut SimHost {
+        &mut self.host
+    }
+
     /// Input counters by player slot.
     pub fn input_stats(&self) -> Vec<InputStats> {
         self.queues.iter().map(|q| q.stats).collect()
@@ -392,6 +405,11 @@ impl ActivityServer {
                                 self.world_wanted = true;
                             }
                             self.joined[joined.slot] = true;
+                            // In after the start (late, or back within the
+                            // grace window): they need the world as it is.
+                            if phase.playing() {
+                                self.world_wanted = true;
+                            }
                             self.queues[joined.slot].clear();
                             self.aims.reset(joined.slot);
                             self.lag.reset(joined.slot);
@@ -496,6 +514,8 @@ impl ActivityServer {
                     role: self.rules.role(slot),
                     contribution: self.rules.score(slot),
                     completed: matches!(s, Slot::Connected { .. }),
+                    placement: self.rules.placement(slot),
+                    wrecked_for_good: self.rules.wrecked_for_good(slot),
                 })
                 .collect(),
         })

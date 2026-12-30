@@ -64,8 +64,9 @@ assemble_pickup_ms = 1.0
 # (one terrain chunk). Not scaled by the calibration.
 hollow24_tick_ms = 0.5
 # The server's AI budget (FATE-126): 200 Skitters on the navmesh chasing a
-# driving pickup across the Mission 2 map, the mean they add to a tick, from
-# `cargo run --release -p fate-game --example swarm_bench`. Measured: 1.0 ms
+# driving pickup across the Mission 2 map, the mean they add to a tick of the
+# activity server, from
+# `cargo run --release -p fate-server-activity --example swarm_bench`. Measured: 1.0 ms
 # on an M-series Mac, on one core. The budget allows CI's x86 runners three
 # times that, as the crowd budgets under [world] do.
 hollow200_tick_ms = 3.0
@@ -228,7 +229,14 @@ water_draws = 60
 # Raised to 6.8 in FATE-136 part 3a: the solo store (the fate-meta engine and
 # its in-memory store) runs in the web client until Phase 3 moves it to the
 # server. Main stood at 6.38 MB, and the diet bought the room.
-wasm_gz_mb = 6.8
+# Raised to 6.9 in FATE-57 (PR 240): the browser joins match servers, so
+# the web client links the netcode (prediction, interpolation, the
+# snapshot codec and the WebTransport/WebSocket glue): 6.801 MB gzip with
+# fate-client-web at opt-level s. Owner-approved (2026-12-30), so
+# fate-client-web is back at the profile's opt-level 3 (no frame-time
+# cost) and only fate-transport stays at z. FATE-60's SpacetimeDB lobby
+# raises it again on top of this.
+wasm_gz_mb = 6.9
 
 [mem]
 # Peak resident memory of fate-sim-run during the perf run.

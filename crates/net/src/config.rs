@@ -273,8 +273,12 @@ impl NetConfig {
     /// The wire hash of this config: changes whenever any number in it does.
     /// Part of the build hash in Join.
     pub fn wire_hash(&self) -> u64 {
-        let text = ron::to_string(self).expect("config serialises");
-        xxhash_rust::xxh3::xxh3_64(text.as_bytes())
+        // bincode, not RON: the browser client then links no RON
+        // serialiser (FATE-57, the wasm budget). Any field change still
+        // changes the hash.
+        let bytes = bincode::serde::encode_to_vec(self, bincode::config::standard())
+            .expect("config serialises");
+        xxhash_rust::xxh3::xxh3_64(&bytes)
     }
 }
 

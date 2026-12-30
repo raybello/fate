@@ -11,14 +11,19 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use bevy_ecs::prelude::{Entity, Query};
 use fate_core::math::I64Vec3;
 use fate_core::{CHUNK_SIZE, Vec3, WorldOrigin, WorldPos};
-use fate_sim::PhysicsWorld;
-use fate_world::nav::{self, AgentParams, Crowd, Goal, NavTile, NavTiles, TileCoord, TileInput};
+use fate_sim::{Isometry, PhysicsWorld};
+use fate_world::nav::{
+    self, AgentParams, Crowd, Goal, NavTile, NavTiles, Obstacle, TileCoord, TileInput,
+};
 use fate_world::voxel::quantise;
 use fate_world::{ChunkEvent, VOXEL};
 
 use super::{Drone, KindDef, ground_y};
+use crate::physics::BodyShapes;
+use crate::structure::{Door, Structure, corners};
 use crate::terrain::Terrain;
 
 /// How far off the mesh a drone may stand and still be put on it, m.
@@ -27,6 +32,11 @@ const ON_MESH: Vec3 = Vec3::new(0.3, 2.0, 0.3);
 const GOAL: Vec3 = Vec3::new(4.0, 6.0, 4.0);
 /// The same for its home, which it must reach.
 const HOME: Vec3 = Vec3::new(1.0, 4.0, 1.0);
+
+/// Every structure and its fixed hulls.
+pub type Structures<'w, 's> = Query<'w, 's, (Entity, &'static Structure, &'static BodyShapes)>;
+/// Every door and its own hulls.
+pub type Doors<'w, 's> = Query<'w, 's, (&'static Door, &'static BodyShapes)>;
 
 /// The navmesh and the Skitters on it.
 #[derive(Debug)]
@@ -63,6 +73,58 @@ impl Swarm {
     /// Notes this tick's changed chunks.
     pub fn changed(&mut self, events: &[ChunkEvent]) {
         self.tiles.changed(events);
+    }
+
+    /// Follows the structures that went up or came down since the last tick,
+    /// and their doors. A door is a way through only while it is fully open.
+    pub fn structures<W: PhysicsWorld + ?Sized>(
+        &mut self,
+        world: &W,
+        all: &Structures,
+        doors: &Doors,
+    ) {
+        let gone: Vec<u64> = self
+            .tiles
+            .placed()
+            .filter(|id| Entity::try_from_bits(*id).is_none_or(|e| !all.contains(e)))
+            .collect();
+        for id in gone {
+            self.tiles.lift(id);
+        }
+        for (e, s, shapes) in all {
+            if !self.tiles.has(e.to_bits()) {
+                let at = world.body_state(s.body);
+                let hull = |(shape, iso): &(_, Isometry)| {
+                    let mut p = corners(shape, iso);
+                    p.iter_mut().for_each(|p| *p = at.rot * *p);
+                    p
+                };
+                let shut = |d: &Door, shapes: &BodyShapes| {
+                    // Every hull of a door leaf in one: it is one slab.
+                    let own = shapes.shapes.iter().flat_map(|(s, i)| corners(s, i));
+                    own.map(|p| at.rot * (d.hinge.pos + d.hinge.rot * p))
+                        .collect()
+                };
+                self.tiles.place(
+                    e.to_bits(),
+                    Obstacle {
+                        at: self.origin.to_world(at.pos),
+                        solids: shapes.shapes.iter().map(hull).collect(),
+                        doors: s
+                            .doors
+                            .iter()
+                            .filter_map(|&d| Some((d, doors.get(d).ok()?)))
+                            .map(|(e, (d, b))| (e.to_bits(), shut(d, b)))
+                            .collect(),
+                    },
+                );
+            }
+            for &d in &s.doors {
+                if let Ok((door, _)) = doors.get(d) {
+                    self.tiles.set_door(d.to_bits(), door.open >= 1.0);
+                }
+            }
+        }
     }
 
     /// Follows the floating origin. Returns what to add to sim positions if

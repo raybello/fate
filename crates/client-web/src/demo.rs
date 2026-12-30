@@ -901,6 +901,11 @@ impl NetSession {
     }
 
     /// The overlay lines, with the link's numbers.
+    #[cfg(any(
+        not(target_arch = "wasm32"),
+        debug_assertions,
+        feature = "net-diagnostics"
+    ))]
     pub fn overlay(&self) -> String {
         let s = self.link.stats();
         let mut t = format!(
@@ -3745,7 +3750,21 @@ impl Demo {
             self.scenario,
             tick.0,
             match (&self.terrain, &self.game_terrain, &self.net) {
+                #[cfg(any(
+                    not(target_arch = "wasm32"),
+                    debug_assertions,
+                    feature = "net-diagnostics"
+                ))]
                 (_, _, Some(n)) => format!("{status}\n{}", n.overlay()),
+                #[cfg(all(
+                    target_arch = "wasm32",
+                    not(debug_assertions),
+                    not(feature = "net-diagnostics")
+                ))]
+                (_, _, Some(n)) => match &n.closed {
+                    Some(reason) => format!("{status}\nclosed: {reason}"),
+                    None => status.to_string(),
+                },
                 (Some(t), _, _) => format!("{status}\n{}", t.status()),
                 (_, Some(g), _) => format!("{status}\n{}", g.status(&self.app)),
                 _ => status.to_string(),
