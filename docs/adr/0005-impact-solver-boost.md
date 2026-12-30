@@ -88,6 +88,19 @@ is unchanged, bit for bit.
   `third_party/rapier3d`, then run `scripts/ci/golden.sh`. The patch stays in
   this repository; the owner chose not to offer it upstream.
 
+## Amendment: cheaper joints, same results (FATE-66, 2026-12-29)
+
+The boost triples the substeps of a vehicle that hits something hard, so on the 30-player server
+the slow ticks were the ones with boosted vehicles. The boost stays. Its cost came down instead:
+a second patch to the vendored rapier3d solves the serial joints four at a time.
+
+- **Rapier's own wide joints do not help here.** They start at 64 joints of one colour, and they
+  order a joint's rows differently, which gives another result.
+- **The patch keeps the scalar rows and their order.** It gives each joint a level, one above the
+  highest level already used by its two bodies. Joints of one level share no body, so solving four
+  of them together does the same arithmetic on every body in the same order.
+- **Golden:** none moves. The numbers are in [the load report](../perf/phase-3-load.md).
+
 ## Evidence
 
 The ten-variant crash sweep (`crates/game/tests/crash_sweep.rs`, run in CI):

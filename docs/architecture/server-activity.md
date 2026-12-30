@@ -135,23 +135,10 @@ nearest player. Every player's vehicle is tier 0.
 `server.yard30` has 30 armed pickups driving and firing in rows, with 6 more parked at distances
 that cover tiers 1 to 3.
 
-Measured on the Mac mini (Apple M1, 8 cores) on 2026-12-29: 1,200 ticks, 5% packet loss, release
-build. Other builds and CI jobs were running at the same time, so treat these as rough. FATE-66 takes
-the real measurement on the reference server.
-
-| | p50 | p99 | Slowest tick | Ticks over 16.67 ms | Share of one core |
-| --- | --- | --- | --- | --- | --- |
-| Target (07b §12) | | 12 ms | | 0.1% | 60% |
-| 60 Hz, load average about 15 | 8.5 ms | 15.2 ms | 19.4 ms | 3 (0.25%) | 52.9% |
-| 60 Hz, load average about 10 | 8.7 ms | 10.7 ms | 13.1 ms | 0 | 50.5% |
-
-The share of a core counts the simulation thread only, with no network work. By the end the fire has
-damaged 415 parts; none has come off.
-
-The first two rows were measured before the match lifecycle and the history were added. With them,
-1,500 ticks of `activity.yard_skirmish` at a load average of about 4 took 8.9 ms at p50 and 13.0 ms
-at p99, with one tick over budget (23.0 ms) and 54.0% of a core. That p99 is above the 12 ms target.
-These are single runs, so they do not show what the new work costs.
+One instance needs a third of a fast core on the Mac mini at best, and about half of one while the
+machine is busy. The 12 ms p99 target still has to be measured on a quiet machine. The numbers are in
+[Phase 3 load](../perf/phase-3-load.md). `fate_sim_cpu_ratio` and `core_pct` count the CPU time of the
+simulation thread, so other work on the machine does not raise them.
 
 !!! info "Differences from Plane (07b §3)"
     - **A vehicle whose player does not come back is parked, not removed.** Replays hold inputs and
