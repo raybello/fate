@@ -208,6 +208,10 @@ impl ActivityRules for QuarryRules {
         for p in &mut state.players {
             p.role = self.role(usize::from(p.slot)).map(str::to_string);
         }
+        // The quota and the waves start with the match.
+        if self.hud.running_from.is_none() || self.quota <= 0.0 {
+            return;
+        }
         state.quota = Some(Quota {
             done: self.delivered.max(0.0) as u32,
             target: self.quota.max(0.0) as u32,
@@ -375,6 +379,10 @@ mod tests {
         rules.on_tick(2, &world);
         assert!(rules.is_over());
         assert_eq!(rules.outcome(), Some(("win", 1.0)));
+        // Before the match runs, the HUD has no quota or wave clock.
+        let mut before = ActivityState::default();
+        rules.hud_state(&mut before);
+        assert!(before.quota.is_none() && before.wave.is_none());
         // The HUD: roles, the quota, the wave clock from the match start.
         world.insert_resource(MatchClock {
             running_from: Some(600),
