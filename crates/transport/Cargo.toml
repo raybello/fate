@@ -19,7 +19,9 @@ thiserror.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true }
 wtransport = { workspace = true }
-tokio-tungstenite = { workspace = true }
+tokio-tungstenite = { workspace = true, features = ["__rustls-tls"] }
+rustls = { workspace = true }
+rustls-native-certs = { workspace = true }
 futures-util = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -44,3 +46,8 @@ crate-type = ["cdylib"]
 
 [dev-dependencies]
 serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rcgen.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tokio-rustls.workspace = true

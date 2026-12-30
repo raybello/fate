@@ -1,4 +1,4 @@
-# The playtest's public front (FATE-67, ADR 0017): the store and every
+# The playtest's public front (FATE-67, ADR 0018): the store and every
 # match's WebSocket fallback behind one TLS name each, for browser testers
 # on the https:// web page. scripts/playtest-host.sh starts it with the
 # variables below; nothing here names a host.

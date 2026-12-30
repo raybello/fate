@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex};
 use fate_core::{CHUNK_SIZE, JobHandle, JobPool, WorldPos};
 use serde::Deserialize;
 
-use super::{NavConfig, NavMesh, NavTile, TileCoord, TileInput, build_tile};
+use super::{NavConfig, NavMesh, NavTile, Obstacle, TileCoord, TileInput, build_tile};
 use crate::{ChunkEvent, WorldData};
 
 /// How tiles stream, from `data/nav.ron`.
@@ -68,6 +68,8 @@ pub struct NavTiles {
     /// The generated layers of the chunk columns the wanted tiles read. Only
     /// where to start looking for loaded chunks, so an old answer is safe.
     layers: BTreeMap<TileCoord, (i64, i64)>,
+    /// The structures standing in the world, by the owner's ids.
+    obstacles: BTreeMap<u64, Obstacle>,
     /// In due order. In a mutex only so this is `Sync` (part of an ECS
     /// resource); reached through `get_mut`, never locked.
     jobs: Mutex<VecDeque<Job>>,
@@ -94,6 +96,7 @@ impl NavTiles {
             todo: BTreeSet::new(),
             built: BTreeMap::new(),
             layers: BTreeMap::new(),
+            obstacles: BTreeMap::new(),
             jobs: Mutex::new(VecDeque::new()),
         }
     }
@@ -116,6 +119,50 @@ impl NavTiles {
         }
     }
 
+    /// Puts structure `id` into the world, or replaces it: the tiles it
+    /// touches are built again, as after a dig. Its doors start open.
+    pub fn place(&mut self, id: u64, o: Obstacle) {
+        self.lift(id);
+        self.touch(&o);
+        self.obstacles.insert(id, o);
+    }
+
+    /// Takes structure `id` away again. False if it was not there.
+    pub fn lift(&mut self, id: u64) -> bool {
+        let Some(o) = self.obstacles.remove(&id) else {
+            return false;
+        };
+        for (door, _) in &o.doors {
+            self.mesh.set_door(*door, true);
+        }
+        self.touch(&o);
+        true
+    }
+
+    /// The structures placed, by id.
+    pub fn placed(&self) -> impl Iterator<Item = u64> {
+        self.obstacles.keys().copied()
+    }
+
+    /// Is structure `id` placed?
+    pub fn has(&self, id: u64) -> bool {
+        self.obstacles.contains_key(&id)
+    }
+
+    /// Queues the tiles that read `o`.
+    fn touch(&mut self, o: &Obstacle) {
+        let near = o.tiles(&self.cfg);
+        let wanted = &self.wanted;
+        self.todo
+            .extend(near.into_iter().filter(|t| wanted.contains_key(t)));
+    }
+
+    /// Opens or shuts a door of a placed structure, at once and without a
+    /// rebuild.
+    pub fn set_door(&mut self, id: u64, open: bool) {
+        self.mesh.set_door(id, open);
+    }
+
     /// Tiles queued or being built.
     pub fn pending(&mut self) -> usize {
         self.todo.len() + self.jobs.get_mut().map_or(0, |j| j.len())
@@ -133,7 +180,7 @@ impl NavTiles {
             inputs.extend(self.gather(world, c));
         }
         let cfg = self.cfg;
-        for t in JobPool::global().map(inputs, move |i| build_tile(&i, &cfg)) {
+        for t in JobPool::for_sync().map(inputs, move |i| build_tile(&i, &cfg)) {
             self.mesh.insert(Arc::new(t));
         }
     }
@@ -174,7 +221,7 @@ impl NavTiles {
                     coord: c,
                     due: self.now.wrapping_add(cfg.stream.latency_ticks),
                     input,
-                    tile: JobPool::global().spawn(move || {
+                    tile: JobPool::for_sync().spawn(move || {
                         let i = mine.lock().ok().and_then(|mut i| i.take())?;
                         Some(build_tile(&i, &cfg))
                     }),
@@ -209,11 +256,16 @@ impl NavTiles {
     /// Copies tile `c`'s samples, unless they are what it was built from.
     fn gather(&mut self, world: &WorldData, c: TileCoord) -> Option<TileInput> {
         let known = &mut self.layers;
-        let input = TileInput::gather_with(world, c, &self.cfg, |x, z| {
+        let mut input = TileInput::gather_with(world, c, &self.cfg, |x, z| {
             *known
                 .entry(TileCoord::new(x, z))
                 .or_insert_with(|| world.source().deep_layers(x, z, 0))
         });
+        if let Some(i) = &mut input {
+            for o in self.obstacles.values() {
+                i.add(o, &self.cfg);
+            }
+        }
         let h = input.as_ref().map_or(0, TileInput::hash);
         let old = self.built.insert(c, h);
         input.filter(|_| old != Some(h))

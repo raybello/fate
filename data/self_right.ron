@@ -1,0 +1,21 @@
+// Getting a rolled-over vehicle back on its wheels (owner's rule,
+// 2026-12-30): hold SelfRight (data/settings.ron) while it lies upside down
+// or on its side. Every number is tunable. Run
+// `cargo run -p fate-tools -- docs-gen` after editing.
+(
+    version: 1,
+    // Rolled over: the vehicle's up axis points this little up or less (world
+    // y; 1 is upright, 0 on its side, -1 upside down). 0.5 is a 60 degree lean.
+    up_y: 0.5,
+    // And it moves slower than this, m/s: not in the middle of a tumble.
+    max_mps: 3.0,
+    // Hold this long, s.
+    hold_s: 2.0,
+    // Then this long until the next one, s.
+    cooldown_s: 10.0,
+    // Its wheels are put down this far above the ground, m.
+    clearance_m: 0.03,
+    // If a wall or a vehicle is in the way it goes this far aside instead, m:
+    // the first distance, in one of eight directions, with room.
+    aside_m: [1.5, 3.0],
+)

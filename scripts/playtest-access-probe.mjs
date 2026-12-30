@@ -1,5 +1,5 @@
 // Checks the playtest's public front from the real web page (FATE-67,
-// ADR 0017): opens the page in a fresh Chrome profile and, from it, fetches
+// ADR 0018): opens the page in a fresh Chrome profile and, from it, fetches
 // the store's ping and opens a match's WebSocket. Prints one JSON line per
 // check; exits 1 if any fails.
 //

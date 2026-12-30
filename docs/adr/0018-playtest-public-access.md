@@ -1,4 +1,4 @@
-# 0017: Public access for hosted playtests
+# 0018: Public access for hosted playtests
 
 - **Status:** Proposed
 - **Date:** 2026-12-30

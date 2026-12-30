@@ -18,7 +18,7 @@
 #                     playtest's own Cloudflare Tunnel (never Plane's), and
 #                     puts https://fate-store.DOMAIN and
 #                     wss://fate-play.DOMAIN/m/<port>/play-ws in the link
-#                     (ADR 0017). --public localhost is the stand-in: Caddy
+#                     (ADR 0018). --public localhost is the stand-in: Caddy
 #                     with its own dev CA on https://fate-*.localhost:8443,
 #                     no tunnel
 #   --tunnel ID       the tunnel's id (default $FATE_TUNNEL_ID); its
@@ -188,7 +188,7 @@ J
 
 urlencode() { python3 -c 'import sys, urllib.parse as u; print(u.quote(sys.argv[1], safe=""))' "$1"; }
 
-# The public front for browser testers (ADR 0017): Caddy routes
+# The public front for browser testers (ADR 0018): Caddy routes
 # fate-store.DOMAIN to the store and fate-play.DOMAIN/m/<port>/play-ws to a
 # match's WebSocket listener; the tunnel brings both names here.
 start_public() {

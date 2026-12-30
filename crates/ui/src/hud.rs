@@ -1395,7 +1395,7 @@ fn prompt(p: &Painter, t: &Theme, pr: &Prompt, screen: Rect) {
         t.text,
     );
     let verb = if pr.cooldown > 0.0 {
-        format!("{} in {:.0} s", pr.verb, pr.cooldown)
+        format!("{} in {:.0} s", pr.verb, pr.cooldown.ceil())
     } else if pr.press {
         format!("Press  {}", pr.verb)
     } else {

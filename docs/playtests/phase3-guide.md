@@ -24,7 +24,7 @@ flowchart LR
     | Scrapyard Brawl, with each player's kills, damage and holds in that summary | `fate-62-scrapyard-brawl` |
     | Quarry Rush for people and bots on the server | #257 |
     | A `results:` section in `data/activities/quarry_rush.ron` | nobody has it yet |
-    | Browser testers through the tunnel: the clients read `ws_url=` and `wt=0` ([ADR 0017](../adr/0017-playtest-public-access.md)) | the follow-up after #240 and `fate-60-meta-direct` |
+    | Browser testers through the tunnel: the clients read `ws_url=` and `wt=0` ([ADR 0018](../adr/0018-playtest-public-access.md)) | the follow-up after #240 and `fate-60-meta-direct` |
 
     Without the last one, Quarry Rush does not appear under **Play online**, because the list only shows activities that report a result.
 
@@ -184,7 +184,7 @@ Without `--players`, 12 testers would be split: Brawl's own minimum is 8, so the
 
 ### Browser testers over the internet
 
-The web page is public `https://`, so it can reach neither a plain `http://` store nor a machine on your network. `--public` puts both behind public TLS names: the playtest's own Cloudflare Tunnel carries `fate-store.DOMAIN` and `fate-play.DOMAIN` to a Caddy on this machine, which sends them to the store and to each match's WebSocket. A tunnel carries no UDP, so browser testers play over the WSS fallback, not WebTransport: a few ms more, and a stall when a packet is lost. Desktop testers on your network still use WebTransport. The choice and its costs are in [ADR 0017](../adr/0017-playtest-public-access.md).
+The web page is public `https://`, so it can reach neither a plain `http://` store nor a machine on your network. `--public` puts both behind public TLS names: the playtest's own Cloudflare Tunnel carries `fate-store.DOMAIN` and `fate-play.DOMAIN` to a Caddy on this machine, which sends them to the store and to each match's WebSocket. A tunnel carries no UDP, so browser testers play over the WSS fallback, not WebTransport: a few ms more, and a stall when a packet is lost. Desktop testers on your network still use WebTransport. The choice and its costs are in [ADR 0018](../adr/0018-playtest-public-access.md).
 
 ```mermaid
 flowchart LR
@@ -222,7 +222,7 @@ node scripts/playtest-access-probe.mjs --store https://fate-store.DOMAIN --ws ws
 
 **Before the session, try it yourself** with `scripts/playtest-host.sh up --public localhost`: the same Caddy, with its own dev CA on `https://fate-store.localhost:8443`, and no tunnel. Chrome asks for local network access from the web page then, because `*.localhost` is this machine.
 
-**Desktop testers outside your network** still need a VPN: the desktop build does not do `wss://` yet (ADR 0017, follow-ups).
+**Desktop testers outside your network** still need a VPN: the desktop build does not do `wss://` yet (ADR 0018, follow-ups).
 
 ### During the session
 
