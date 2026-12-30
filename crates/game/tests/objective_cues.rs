@@ -81,3 +81,32 @@ fn the_dig_is_a_path_from_its_first_sample() {
         "start at the first sample"
     );
 }
+
+/// In a match (FATE-60) every other vehicle is an `Opponent` target where
+/// it stands, with the kind's hint; the player's own is not.
+#[test]
+fn a_match_marks_the_other_vehicles() {
+    use fate_game::objective_cues::match_targets;
+    let mut app = App::new();
+    scenarios::make("test.lagcomp.strafe")
+        .expect("registered")
+        .build(&mut app, 1);
+    let vs = app.world.resource::<fate_game::vehicle::Vehicles>();
+    let (own, other) = (vs.0[0].entity, vs.0[1].assembly.root);
+    let at = {
+        use fate_sim::PhysicsWorld as _;
+        app.world
+            .resource::<fate_game::physics::Physics>()
+            .world
+            .body_state(other)
+            .pos
+    };
+    let t = match_targets(&app.world, own);
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].kind, CueTargetKind::Opponent);
+    assert!((t[0].pos - at).length() < 1e-4);
+    assert_eq!(
+        hint_line(&t),
+        Some("Wreck the other vehicle before time runs out")
+    );
+}

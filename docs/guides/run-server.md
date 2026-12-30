@@ -32,6 +32,7 @@ cargo run --release -p fate-tools --bin fate-sim-run -- --replay yard.fatereplay
 | `--meta-url URL`, `--meta-db DB` | The meta store the report goes to. Without them the report is only spooled |
 | `--spool DIR` | Where undelivered reports wait (default `/var/lib/fate/reports`, `data/match_reports.ron`) |
 | `--metrics ADDR` | Serve `http://ADDR/metrics` |
+| `--listen ADDR`, `--cert PEM`, `--cert-key PEM` | Host real players over WebTransport on ADDR (and the WebSocket fallback on the next port), with this TLS certificate and its key. A `--listen` server sends its match report when the match closes |
 
 The report is one JSON object on stdout. Logs go to stderr; `RUST_LOG=warn` keeps only warnings,
 which include aim snaps.
@@ -120,3 +121,29 @@ These clients join with any text as their token, because the server has no `--ma
 that when it starts: anyone who reaches the address can play. A server the
 [orchestrator](../architecture/matchmaking.md) starts lets in only players with a signed token for its
 match.
+
+## Play the whole loop
+
+`fate-tools dev-match` runs the meta store, the orchestrator and the report delivery on this
+machine, so a client can go from the title screen to a match and its results (FATE-60, FATE-61).
+Every key it uses is a fixed dev key: never point it at anything real.
+
+```sh
+cargo build --release -p fate-tools -p fate-server-activity -p fate-client-native
+target/release/fate-tools dev-match --rival activity.net_duel
+# dev match: lobby on 127.0.0.1:7400, servers' certificate SHA-256 <hash>
+target/release/fate-client-native --menu --lobby 127.0.0.1:7400 --join-hash <hash> --join-token ada
+```
+
+On the title, **Play online** lists the activities. Pick **Net duel**, then a vehicle from your
+garage, and wait in the queue: with `--rival`, a headless player joins the queue too, so the
+match starts at once. After the 45 s match the server closes it, and the results show your
+placement, rating and drops. Without `--rival`, start a second client with another
+`--join-token`.
+
+| `fate-tools dev-match` option | Meaning |
+| --- | --- |
+| `--lobby ADDR` | Where clients sign in and queue (default 127.0.0.1:7400) |
+| `--rival ACTIVITY` | A headless player who queues for ACTIVITY whenever someone else waits |
+| `--server-bin PATH` | The `fate-server-activity` to start (default: next to `fate-tools`) |
+| `--dir DIR` | Where the certificate, the report key and the spool go (default: a temporary folder) |

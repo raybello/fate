@@ -596,14 +596,16 @@ impl MenuState {
                     }
                     let (a, b) = r.mmr;
                     rows.push(info("Rating", format!("{a} → {b} ({:+})", b - a)));
-                    rows.push(info(
-                        "Drops",
+                    let drops = if r.drops.is_empty() {
+                        format!("{} materials", r.materials.len())
+                    } else {
                         format!(
-                            "{} of {} in your inventory",
+                            "{} of {} items in your inventory",
                             r.drops.iter().filter(|d| d.arrived).count(),
                             r.drops.len()
-                        ),
-                    ));
+                        )
+                    };
+                    rows.push(info("Drops", drops));
                     for d in &r.drops {
                         let mut x = row(format!("    {}", d.name), RowKind::Info);
                         x.rarity = Some(d.rarity.clone());

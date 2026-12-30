@@ -4,10 +4,11 @@ FATE-60 (07b §7). A player queues with one vehicle; the orchestrator picks the 
 starts an [activity server](server-activity.md) for them and hands each a signed join token.
 
 !!! abstract "Status"
-    A queued player gets a server, joins it with the token over WebTransport, plays, and has the
-    vehicle back when the match closes. A test does all of it with two headless clients. The client
-    has no queue screen yet, so players join by address (see
-    [Play a networked match](../guides/run-server.md#play-a-networked-match)).
+    The whole loop works from the title screen: Play online, an activity, a vehicle from the
+    garage, the queue, a server and its token, the match, and the results with the drops (see
+    [The player's way through it](#the-players-way-through-it)). A test does it with two headless
+    clients on the memory store. Real players reach the store through `fate-tools dev-match`'s lobby
+    for now; the SpacetimeDB client link is still to come.
 
 ```mermaid
 sequenceDiagram
@@ -129,6 +130,64 @@ Every refusal of a token reaches the client as `Kick(BadToken)`; the server's lo
 full match is `Kick(Full)`. A connection waits up to 0.5 s for the client to have the reason before it
 closes.
 
+## The player's way through it
+
+The client's side is `fate_net::lobby::MatchFlow` (feature `lobby`), a state machine with no I/O.
+It makes its calls through a `LobbyBackend`: `StoreBackend` on a store in the same process (the
+memory store in tests and the dev host), or the native client's `WireLobby` over TCP. The client
+polls it every frame; it asks the store at most every 500 ms.
+
+```mermaid
+stateDiagram-v2
+  [*] --> Idle
+  Idle --> Queued: Play online, an activity, a vehicle (enqueue)
+  Queued --> Idle: Cancel (dequeue)
+  Queued --> Starting: ticket Starting
+  Starting --> Ready: ticket Ready (address and token)
+  Starting --> Failed: ticket None (the server never came up)
+  Ready --> Playing: connected with the token
+  Playing --> Reporting: the server closed the match
+  Reporting --> Results: match_result
+  Reporting --> Failed: no result in 60 s
+  Results --> Idle: Continue
+  Failed --> Idle: Continue
+```
+
+| Screen | What it shows | Where |
+| --- | --- | --- |
+| Title | **Play online**, when the client has a lobby (`--lobby`) | `fate_ui::menu` |
+| Play online | Each activity that reports a result, with its players and length (`Net duel · 2 to 2 players · 0:45`) | `Screen::Online` |
+| Choose a vehicle | The garage roster (FATE-98) in Pick mode, with the store's vehicles | `fate_ui::roster`, `Online::roster_view` |
+| Queue | The time waited, players needed, the vehicle, and **Cancel** (Esc too) | `Screen::Queue` |
+| Connecting | "Match found": the server starting, then the address it joins | `Screen::Connecting` |
+| The match | The other vehicle has an objective cue: a marker, an edge arrow, and the hint line | `objective_cues::match_targets` |
+| Results | Placement, score, role, rating change, and each drop with its tier, marked as it arrives in `my_items` | `Screen::Results`, `online::results_view` |
+
+Cancel only works while queued: once the orchestrator has picked the players, the match goes ahead.
+A match whose server never starts sends the player back to the title with a message.
+
+### The whole loop on one machine
+
+`fate-tools dev-match` (`fate_tools::dev_match`) runs everything but the clients. It holds a memory
+store with the game's rules and loot, serves the player calls on `--lobby` (127.0.0.1:7400), runs
+the orchestrator with fixed dev keys and a dev certificate, and delivers the servers' spooled match
+reports to the store. `--rival net_duel` adds a headless player who queues whenever someone else
+waits. See [Play the whole loop](../guides/run-server.md#play-the-whole-loop).
+
+```sh
+cargo build --release -p fate-tools -p fate-server-activity -p fate-client-native
+target/release/fate-tools dev-match --rival activity.net_duel
+# It prints the lobby address and the certificate hash.
+target/release/fate-client-native --menu --lobby 127.0.0.1:7400 --join-hash <hash> --join-token ada
+```
+
+`crates/server-activity/tests/match_loop.rs` is the same loop without a window: two players queue
+for `activity.net_duel`, the orchestrator starts a real `fate-server-activity`, both join over
+WebTransport and play the 45 s match, and each reads the result and sees the drops arrive. It takes
+about a minute.
+
+![The match loop from the title screen](../assets/net/match-loop.gif)
+
 ## Running one
 
 ```sh
@@ -159,3 +218,11 @@ free, so a machine with 8 cores runs up to 7 servers. Never commit a key.
     - **The vehicle in the token is not spawned yet.** Every slot still has the scene's own vehicle,
       until the activities get loadouts (FATE-62, FATE-63).
     - **`match_queue` has no region.** There is one pool of machines.
+    - **The client reaches the store through a dev lobby over TCP** (`fate-tools dev-match`), not
+      SpacetimeDB: the clients may not link `fate-meta-spacetime`, and its client link is not
+      written yet. The calls are the same `fate_meta::wire` calls the SpacetimeDB module takes.
+    - **Drops are seen by reading `my_items` again** every 500 ms on the results screen, rather than
+      through a subscription push: the TCP lobby has no push. They show as "on its way" until then.
+    - **The dev host delivers the reports from the servers' spool** (a server there has no store to
+      send to), and counts a server as running for 3 s after it exits so the report lands before
+      `close_match`.

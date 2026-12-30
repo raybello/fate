@@ -95,17 +95,17 @@ fn two_players_queue_play_a_duel_and_get_results_and_drops() {
             }
         }
         for p in &mut players {
-            if let Some(seat) = &mut p.seat {
-                if !seat.frame(rival_input()) {
-                    let o = seat.net.overlay();
-                    eprintln!(
-                        "{}: slot {:?}, {} snapshots, {} corrections, {} hits confirmed",
-                        p.name, o.slot, o.snapshots, o.corrections, o.hits_confirmed
-                    );
-                    assert!(o.snapshots > 500, "{} snapshots", o.snapshots);
-                    p.seat = None;
-                    p.flow.match_over(now);
-                }
+            if let Some(seat) = &mut p.seat
+                && !seat.frame(rival_input())
+            {
+                let o = seat.net.overlay();
+                eprintln!(
+                    "{}: slot {:?}, {} snapshots, {} corrections, {} hits confirmed",
+                    p.name, o.slot, o.snapshots, o.corrections, o.hits_confirmed
+                );
+                assert!(o.snapshots > 500, "{} snapshots", o.snapshots);
+                p.seat = None;
+                p.flow.match_over(now);
             }
             if let Some(Action::Connect { addr, token, .. }) = p.flow.poll(&mut p.backend, now) {
                 p.seat =

@@ -13,10 +13,9 @@
 //! answered with the encoded `Result<Reply, MetaError>`. Native only.
 
 use fate_game::activity::ActivityDef;
-use fate_meta::{
-    ActivityId, Inventory, ItemView, MatchResultRow, MetaError, RequestId, TicketStatus, VehicleId,
-    VehicleView,
-};
+use fate_meta::{ActivityId, ItemView, VehicleId, VehicleView};
+#[cfg(not(target_arch = "wasm32"))]
+use fate_meta::{Inventory, MatchResultRow, MetaError, RequestId, TicketStatus};
 use fate_net::lobby::{Action, LobbyBackend, MatchFlow, Results, Stage};
 use fate_ui::menu::{ActivityRow, DropRow, OnlineData, QueueView, ResultsView, clock};
 use fate_ui::roster::{CardId, CardState, RosterMode, RosterView, VehicleCard};
@@ -122,15 +121,37 @@ pub fn item_name(i: &ItemView) -> String {
     )
 }
 
+/// A material's display name from the catalogue's key and the game's
+/// material data.
+pub fn material_name(m: fate_meta::MaterialId) -> String {
+    let (_, catalog, _) = fate_game::meta_bridge::solo_parts();
+    let Some(key) = catalog.materials.get(&m).map(|d| d.key.clone()) else {
+        return "Unknown material".into();
+    };
+    fate_game::items::MaterialDefs::builtin()
+        .get(&key)
+        .map_or_else(|| fate_ui::garage::part_name(&key), |d| d.name.clone())
+}
+
 /// A tier's name as the UI's rarity colours know it.
 pub fn rarity_name(r: fate_meta::Rarity) -> String {
     format!("{r:?}")
 }
 
+/// A vehicle class's name: its content vehicle's, else the data key.
 fn class_name(c: fate_meta::VehicleClass) -> String {
-    format!("{c:?}")
-        .replace("Pickup4x4", "4×4 pickup")
-        .replace("SemiTractor", "Semi tractor")
+    let (_, catalog, _) = fate_game::meta_bridge::solo_parts();
+    let Some(key) = catalog.vehicles.get(&c).map(|d| d.key.clone()) else {
+        return "Vehicle".into();
+    };
+    fate_game::content::vehicle(&key).map_or_else(
+        |_| fate_ui::garage::part_name(&key),
+        |v| {
+            format!("{:?}", v.class)
+                .replace("Pickup4x4", "4×4 pickup")
+                .replace("SemiTractor", "Semi tractor")
+        },
+    )
 }
 
 /// `1st`, `2nd`, `3rd`, `4th` …
@@ -324,7 +345,7 @@ impl Online {
                 // The store's count, carried on between polls.
                 waited_s: (*waited_ms as f32 / 1000.0).max(since(self.queued_at)),
                 players,
-                status: "Looking for players".into(),
+                status: "In the queue".into(),
                 can_cancel: true,
             }),
             Stage::Starting { .. } => Some(QueueView {
@@ -416,7 +437,7 @@ pub fn results_view(activity: &str, r: &Results) -> ResultsView {
             .receipt
             .materials
             .iter()
-            .map(|(m, g)| format!("Material {} · {}", m.0, fate_ui::roster::grams(*g)))
+            .map(|(m, g)| format!("{} · {}", material_name(*m), fate_ui::roster::grams(*g)))
             .collect(),
     }
 }
