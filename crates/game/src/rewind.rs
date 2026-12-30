@@ -55,48 +55,102 @@ impl RewindState {
     }
 }
 
+/// Local pose of one remote vehicle part relative to its chassis root, used
+/// to update render transforms directly once child physics bodies are removed.
+#[derive(Copy, Clone, Debug)]
+pub struct RemotePartOffset {
+    /// Part index in `VehicleEntry::assembly.parts`.
+    pub index: usize,
+    /// ECS entity holding the part's render `Transform`.
+    pub entity: Entity,
+    /// Position in chassis-local space.
+    pub pos: fate_core::Vec3,
+    /// Rotation in chassis-local space.
+    pub rot: fate_core::Quat,
+}
+
 /// Freezes every vehicle other than `own` on a networked client (ADR 0013):
-/// removes their physics joints, disables their part bodies, and marks them
-/// LOD tier 3 so only `own` is simulated locally. Nearby vehicles have their
-/// chassis body re-enabled while within contact range via
-/// [`set_vehicle_proxy_enabled`].
-pub fn freeze_remote_vehicles(world: &mut World, own: Entity) {
-    let (joints, bodies): (Vec<_>, Vec<_>) = {
-        let Some(mut vs) = world.get_resource_mut::<Vehicles>() else {
-            return;
+/// removes their physics joints and child part bodies (keeping only the
+/// disabled chassis body as an optional contact proxy), marks them LOD tier 3,
+/// and returns each remote vehicle's chassis-relative part offsets for direct
+/// render-transform updates.
+pub fn freeze_remote_vehicles(
+    world: &mut World,
+    own: Entity,
+) -> std::collections::BTreeMap<Entity, Vec<RemotePartOffset>> {
+    let mut offsets = std::collections::BTreeMap::new();
+    let (joints, child_bodies, roots): (Vec<_>, Vec<_>, Vec<_>) = {
+        let Some(p) = world.get_resource::<Physics>() else {
+            return offsets;
+        };
+        let Some(vs) = world.get_resource::<Vehicles>() else {
+            return offsets;
         };
         let mut joints = Vec::new();
-        let mut bodies = Vec::new();
-        for v in vs.0.iter_mut() {
+        let mut child_bodies = Vec::new();
+        let mut roots = Vec::new();
+        for v in &vs.0 {
             if v.entity == own {
-                v.lod_tier = 0;
                 continue;
             }
-            v.lod_tier = 3;
             for j in &v.assembly.joints {
                 if j.alive {
                     joints.push(j.joint);
                 }
             }
-            for pt in &v.assembly.parts {
-                bodies.push(pt.body);
+            let root = v.assembly.root;
+            roots.push(root);
+            if p.world.body_exists(root) {
+                let r = p.world.body_state(root);
+                let inv_rot = r.rot.inverse();
+                let mut list = Vec::with_capacity(v.assembly.parts.len());
+                for (i, pt) in v.assembly.parts.iter().enumerate() {
+                    if let Some(&pe) = v.parts.get(i) {
+                        let (lpos, lrot) = if pt.body == root || !p.world.body_exists(pt.body) {
+                            (fate_core::Vec3::ZERO, fate_core::Quat::IDENTITY)
+                        } else {
+                            let s = p.world.body_state(pt.body);
+                            (inv_rot * (s.pos - r.pos), (inv_rot * s.rot).normalize())
+                        };
+                        list.push(RemotePartOffset {
+                            index: i,
+                            entity: pe,
+                            pos: lpos,
+                            rot: lrot,
+                        });
+                    }
+                    if pt.body != root {
+                        child_bodies.push(pt.body);
+                    }
+                }
+                offsets.insert(v.entity, list);
             }
         }
-        (joints, bodies)
+        (joints, child_bodies, roots)
     };
-    let Some(mut p) = world.get_resource_mut::<Physics>() else {
-        return;
-    };
-    for j in joints {
-        if p.world.joint_exists(j) {
-            p.world.remove_joint(j);
+    if let Some(mut vs) = world.get_resource_mut::<Vehicles>() {
+        for v in vs.0.iter_mut() {
+            v.lod_tier = if v.entity == own { 0 } else { 3 };
         }
     }
-    for b in bodies {
-        if p.world.body_exists(b) {
-            p.world.set_body_enabled(b, false);
+    if let Some(mut p) = world.get_resource_mut::<Physics>() {
+        for j in joints {
+            if p.world.joint_exists(j) {
+                p.world.remove_joint(j);
+            }
+        }
+        for b in child_bodies {
+            if p.world.body_exists(b) {
+                p.world.remove_body(b);
+            }
+        }
+        for root in roots {
+            if p.world.body_exists(root) {
+                p.world.set_body_enabled(root, false);
+            }
         }
     }
+    offsets
 }
 
 /// Enables or disables a remote vehicle's chassis body as a contact stand-in
