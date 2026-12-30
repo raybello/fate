@@ -33,6 +33,7 @@ struct VehicleDyn {
     ride_compression: Vec<f32>,
     steer_geometry: (f32, f32),
     lod_tier: u8,
+    self_right: crate::self_right::SelfRight,
 }
 
 /// A world's state at one tick, to go back to.
@@ -229,6 +230,7 @@ pub fn save(world: &World) -> RewindState {
                     ride_compression: v.ride_compression.clone(),
                     steer_geometry: v.steer_geometry,
                     lod_tier: v.lod_tier,
+                    self_right: v.self_right,
                 })
                 .collect()
         })
@@ -262,6 +264,7 @@ pub fn load(world: &mut World, s: &RewindState) {
             v.ride_compression.clone_from(&d.ride_compression);
             v.steer_geometry = d.steer_geometry;
             v.lod_tier = d.lod_tier;
+            v.self_right = d.self_right;
         }
     }
     for d in &s.vehicles {
