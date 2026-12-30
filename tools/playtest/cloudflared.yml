@@ -1,0 +1,19 @@
+# The playtest's own Cloudflare Tunnel (FATE-67, ADR 0017). Not Plane's:
+# that tunnel, its config and its process are never touched. The owner
+# creates this one once (docs/playtests/phase3-guide.md, "Browser testers
+# over the internet"); scripts/playtest-host.sh fills in the three values
+# and runs it with --config pointing here.
+#
+# Both names go to the local Caddy (tools/playtest/Caddyfile), which tells
+# them apart by Host. Cloudflare ends TLS, so Caddy listens on plain HTTP on
+# 127.0.0.1. A tunnel carries HTTP and WebSocket but not WebTransport's UDP:
+# browser testers play over the WSS fallback.
+tunnel: ${TUNNEL_ID}
+credentials-file: ${CREDENTIALS}
+no-autoupdate: true
+ingress:
+  - hostname: fate-store.${DOMAIN}
+    service: http://127.0.0.1:${CADDY_PORT}
+  - hostname: fate-play.${DOMAIN}
+    service: http://127.0.0.1:${CADDY_PORT}
+  - service: http_status:404

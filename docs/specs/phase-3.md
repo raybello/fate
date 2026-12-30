@@ -157,6 +157,9 @@ pinned dev certificate.
     - **The WebSocket listener is plain `ws://`**, not WSS. TLS ends at the
       proxy in front of the server in production (FATE-65), and browsers
       accept `ws://localhost` in dev.
+      For hosted playtests that proxy is a Cloudflare Tunnel and Caddy
+      ([ADR 0017](../adr/0017-playtest-public-access.md)), so browser
+      testers outside the host's network play over WSS, not WebTransport.
     - **QUIC starts at a 1,280-byte UDP payload** rather than quinn's 1,200,
       so a full 1,200-byte fate-net datagram fits from the first packet.
     - **The browser's network worker is JavaScript** (`net-worker.js`)

@@ -42,6 +42,13 @@ flowchart LR
 - The WebSocket listener speaks plain `ws://`. In production TLS ends at the
   proxy in front of the server (FATE-65). Browsers accept `ws://localhost`
   from a secure page.
+- **Where a client connects** comes from the join flow, never from a host
+  in the code: `endpoint::match_urls` builds the WebTransport and WebSocket
+  URLs from the store's `host:port` and a `Route` (a WSS template such as
+  `wss://fate-play.DOMAIN/m/{ws_port}/play-ws`, and whether to try
+  WebTransport first). A hosted playtest puts the fallback behind a
+  Cloudflare Tunnel and a local Caddy, with WebTransport off, since a tunnel
+  carries no UDP: [ADR 0017](../adr/0017-playtest-public-access.md).
 - QUIC starts at 1,280 bytes of UDP payload, not quinn's 1,200, so a full
   1,200-byte fate-net datagram (plus about 35 bytes of QUIC and WebTransport
   framing) goes from the first packet. Path MTU discovery raises it from
