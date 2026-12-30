@@ -581,6 +581,7 @@ The beam is part of the forward shader and uses no texture.
 | Night headlight range | 45 m |
 | Headlight downward pitch | 8° |
 | Headlight cone cosines, inner and outer | 0.96 and 0.84 |
+| Tunnel sodium emission, day and night | 0.20× and 2.30× |
 
 The controls live in `data/day_night.ron` and the sky and fog profiles live in
 `data/lighting.ron`.

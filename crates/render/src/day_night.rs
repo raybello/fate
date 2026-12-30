@@ -34,6 +34,9 @@ struct Config {
     lamp_cos_inner: f32,
     lamp_cos_outer: f32,
     lamp_color: (f32, f32, f32),
+    sodium_material: String,
+    sodium_day: f32,
+    sodium_night: f32,
     keys: Vec<Key>,
 }
 
@@ -188,6 +191,15 @@ pub fn sample(hour: f64) -> Lighting {
         grade: Vec3::from(a.grade).lerp(Vec3::from(b.grade), t),
         headlight: 1.0 - sun,
     }
+}
+
+pub(crate) fn sodium_material(name: &str) -> bool {
+    name == config().sodium_material
+}
+
+pub(crate) fn sodium_emission(night: f32) -> f32 {
+    let c = config();
+    c.sodium_day + (c.sodium_night - c.sodium_day) * night
 }
 
 /// Places the focused vehicle's headlight in the render origin's coordinates.

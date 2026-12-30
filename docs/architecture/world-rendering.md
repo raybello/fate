@@ -41,8 +41,8 @@ a day out of phase. Only the sun casts cascaded shadows.
 control the clock, keyframe hours, grades, orbits and headlight beam.
 [Lighting presets](render.md#sky-and-fog) supply radiance, gradient, fog and
 exposure. The forward lighting pass projects a single unshadowed beam from the
-focused vehicle. Existing emissive materials and
-[objective cues](../design/objective-cues.md) continue to emit into the HDR scene.
+focused vehicle. Tunnel portal sodium lamps ramp from 0.20× daytime emission to 2.30× at
+night. Existing emissive materials and [objective cues](../design/objective-cues.md) continue to emit into the HDR scene.
 
 !!! note "Differences from Plane"
     The online clock reuses the existing time-sync tick as its authoritative
