@@ -150,6 +150,16 @@ impl HeadlessMeta {
 
 /// Runs a scenario headless.
 pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
+    run_with(opts, &mut |_, _| std::ops::ControlFlow::Continue(()))
+}
+
+/// [`run`], calling `after(done, host)` after each tick with the ticks
+/// completed: `replay verify` reads the state there (FATE-64), and a test
+/// can change it to inject a divergence. `Break` ends the run early.
+pub fn run_with(
+    opts: RunOptions,
+    after: &mut dyn FnMut(u32, &mut SimHost) -> std::ops::ControlFlow<()>,
+) -> Result<RunOutput, RunError> {
     let (id, seed) = match &opts.replay {
         Some(r) => {
             if let Some(asked) = &opts.scenario
@@ -226,11 +236,15 @@ pub fn run(opts: RunOptions) -> Result<RunOutput, RunError> {
         if let Some(m) = meta.as_mut() {
             m.drain(&mut host.app, t + 1);
         }
+        let stop = after(t + 1, &mut host).is_break();
         if (t + 1) % hash_every == 0 {
             hashes.push(HashLine {
                 tick: t + 1,
                 hash: host.hash(),
             });
+        }
+        if stop {
+            break;
         }
     }
     let wall_s = start.elapsed().as_secs_f64();
