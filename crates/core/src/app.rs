@@ -115,6 +115,14 @@ impl App {
         self.frame.run(&mut self.world);
     }
 
+    /// Builds the fixed schedule and sets up its systems ahead of the first
+    /// tick, which otherwise does it (FATE-65: 6 ms of a web frame). Call it
+    /// once every system is added.
+    pub fn prepare(&mut self) {
+        // An invalid schedule is reported when it first runs.
+        let _ = self.fixed.initialize(&mut self.world);
+    }
+
     /// Runs `n` fixed ticks immediately, with no frame schedule and no real
     /// time involved. This is the headless path used by servers and
     /// `fate-sim-run`.

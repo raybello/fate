@@ -134,7 +134,7 @@ cargo_metadata = "0.23"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"] }
 wtransport = { version = "0.7", features = ["quinn"] }
 tokio-tungstenite = "0.30"
-# wss:// for the desktop client behind a tunnel (FATE-67, ADR 0017): rustls
+# wss:// for the desktop client behind a tunnel (FATE-67, ADR 0018): rustls
 # (above, with tls12) on ring, as wtransport already builds it, with the
 # platform's roots.
 rustls-native-certs = "0.8"
@@ -153,6 +153,14 @@ tracing-wasm = "0.2"
 
 [profile.dev]
 debug = "line-tables-only"
+
+# Dependencies optimised in dev and test builds, as CI's test shards already
+# build them (`--config 'profile.dev.package."*".opt-level=2'`): Rapier,
+# parry and nalgebra unoptimised made the loopback netplay tests about 12x
+# slower locally than in CI (touching_vehicles_need_few_corrections: 97 s
+# against its 120 s guard, 7.8 s with this). Workspace crates stay at 0.
+[profile.dev.package."*"]
+opt-level = 2
 
 [profile.release]
 lto = "thin"
