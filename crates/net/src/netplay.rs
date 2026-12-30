@@ -21,7 +21,7 @@ use bevy_ecs::prelude::Entity;
 use fate_core::{App, InputFrame, Quat, Vec3, WorldOrigin, WorldPos};
 use fate_game::physics::Physics;
 use fate_game::replicate::NetIds;
-use fate_game::rewind::{self, RewindState};
+use fate_game::rewind::{self, RemotePartOffset, RewindState};
 use fate_game::vehicle::Vehicles;
 use fate_sim::{BodyState, PhysicsWorld};
 
@@ -113,6 +113,10 @@ impl Overlay {
     }
 }
 
+/// Save a full rewind snapshot every N ticks (ADR 0013): ticks between
+/// snapshots replay from the nearest older snapshot in under 0.2 ms.
+const REWIND_SNAPSHOT_STRIDE: u32 = 4;
+
 /// A client's half of a networked match.
 pub struct NetPlay {
     cfg: NetConfig,
@@ -126,9 +130,10 @@ pub struct NetPlay {
     slot: Option<usize>,
     own: Option<NetId>,
     ids: BTreeMap<NetId, Entity>,
+    remote_parts: BTreeMap<Entity, Vec<RemotePartOffset>>,
     playing_from: Option<u32>,
     playing_until: Option<u32>,
-    ring: PredictionRing<RewindState>,
+    ring: PredictionRing<Option<RewindState>>,
     sent: Vec<InputFrame>,
     tick_f: f64,
     synced: bool,
@@ -164,6 +169,7 @@ impl NetPlay {
             slot: None,
             own: None,
             ids: BTreeMap::new(),
+            remote_parts: BTreeMap::new(),
             playing_from: None,
             playing_until: None,
             sent: Vec::new(),
@@ -229,6 +235,14 @@ impl NetPlay {
         let all: Vec<u8> = self.world_pieces.drain(..).flatten().flatten().collect();
         match fate_game::rewind::load_world(&mut app.world, &all) {
             Ok(t) => {
+                if let Some(own) = self.own_entity() {
+                    self.remote_parts = rewind::freeze_remote_vehicles(&mut app.world, own);
+                    for id in &self.near {
+                        if let Some(&e) = self.ids.get(id) {
+                            rewind::set_vehicle_proxy_enabled(&mut app.world, e, true);
+                        }
+                    }
+                }
                 self.world_loaded = Some(t);
                 self.ring = PredictionRing::new(self.pcfg.ring_ticks);
                 self.synced = false;
@@ -274,6 +288,9 @@ impl NetPlay {
                 NetIds::update(&mut app.world);
                 if let Some(ids) = app.world.get_resource::<NetIds>() {
                     self.ids = ids.iter().map(|(id, e, _)| (NetId(id.0), e)).collect();
+                }
+                if let Some(own) = self.own_entity() {
+                    self.remote_parts = rewind::freeze_remote_vehicles(&mut app.world, own);
                 }
             }
             Event::MatchPhase {
@@ -398,11 +415,23 @@ impl NetPlay {
         v
     }
 
-    /// Steps one predicted tick, saving the state before it.
+    /// Steps one predicted tick, saving a rewind snapshot every
+    /// [`REWIND_SNAPSHOT_STRIDE`] ticks (or when no prior slot exists).
     fn step(&mut self, app: &mut App, input: InputFrame) {
+        let _sp = fate_core::prof::span("net predict step");
         let t = app.tick().0;
-        self.pose_near(app, t);
-        let state = rewind::save(&app.world);
+        {
+            let _sp = fate_core::prof::span("net pose near");
+            self.pose_near(app, t);
+        }
+        let need_snap = t.is_multiple_of(REWIND_SNAPSHOT_STRIDE)
+            || self.ring.get(t.saturating_sub(1)).is_none();
+        let state = if need_snap {
+            let _sp = fate_core::prof::span("net rewind save");
+            Some(rewind::save(&app.world))
+        } else {
+            None
+        };
         let chassis = self.own_chassis(app).unwrap_or_default();
         self.ring.put(Slot {
             tick: t,
@@ -459,8 +488,11 @@ impl NetPlay {
         }
         // Remote vehicles as drawn now.
         let mut poses: Vec<(NetId, crate::interp::RemotePose)> = Vec::new();
-        self.remote
-            .update(now_us, dt, |_, _| None, |id, p| poses.push((id, *p)));
+        {
+            let _sp = fate_core::prof::span("net interp");
+            self.remote
+                .update(now_us, dt, |_, _| None, |id, p| poses.push((id, *p)));
+        }
         let view_tick = self
             .remote
             .clock
@@ -484,6 +516,9 @@ impl NetPlay {
                 },
                 &self.cfg,
             ));
+        }
+        {
+            let _sp = fate_core::prof::span("net pose remotes");
             self.pose_remotes(app, &poses);
         }
         self.smoother.decay(dt, self.pcfg.smoothing_tau_s);
@@ -545,50 +580,81 @@ impl NetPlay {
     }
 
     /// Moves a whole vehicle so its root takes `target` (positions,
-    /// rotation and velocities, sim-local), carrying every part body along.
+    /// rotation and velocities, sim-local), carrying every part body along
+    /// and updating their ECS `Transform`s so rendering sees the new pose
+    /// immediately.
     fn move_vehicle(app: &mut App, e: Entity, target: &BodyState) {
-        let Some((root, bodies)) = Self::vehicle_bodies(app, e) else {
+        let Some((root, parts)) = app
+            .world
+            .get_resource::<Vehicles>()
+            .and_then(|vs| vs.0.iter().find(|v| v.entity == e))
+            .map(|v| {
+                let parts: Vec<(Option<Entity>, fate_sim::BodyHandle)> = v
+                    .assembly
+                    .parts
+                    .iter()
+                    .enumerate()
+                    .map(|(i, pt)| (v.parts.get(i).copied(), pt.body))
+                    .collect();
+                (v.assembly.root, parts)
+            })
+        else {
             return;
         };
-        let Some(mut p) = app.world.get_resource_mut::<Physics>() else {
-            return;
-        };
-        if !p.world.body_exists(root) {
-            return;
-        }
-        let r0 = p.world.body_state(root);
-        let turn = (target.rot * r0.rot.inverse()).normalize();
-        for b in bodies.into_iter().filter(|b| *b != root) {
-            if !p.world.body_exists(b) {
-                continue;
-            }
-            let s = p.world.body_state(b);
-            let n = BodyState {
-                pos: target.pos + turn * (s.pos - r0.pos),
-                rot: (turn * s.rot).normalize(),
-                lin_vel: target.lin_vel + turn * (s.lin_vel - r0.lin_vel),
-                ang_vel: target.ang_vel + turn * (s.ang_vel - r0.ang_vel),
-                sleeping: false,
+        let mut updates: Vec<(Entity, Vec3, Quat)> = Vec::with_capacity(parts.len());
+        {
+            let Some(mut p) = app.world.get_resource_mut::<Physics>() else {
+                return;
             };
-            p.world.set_body_state(b, &n);
+            if !p.world.body_exists(root) {
+                return;
+            }
+            let r0 = p.world.body_state(root);
+            let turn = (target.rot * r0.rot.inverse()).normalize();
+            for &(part_ent, b) in &parts {
+                if !p.world.body_exists(b) {
+                    continue;
+                }
+                let next = if b == root {
+                    *target
+                } else {
+                    let s = p.world.body_state(b);
+                    BodyState {
+                        pos: target.pos + turn * (s.pos - r0.pos),
+                        rot: (turn * s.rot).normalize(),
+                        lin_vel: target.lin_vel + turn * (s.lin_vel - r0.lin_vel),
+                        ang_vel: target.ang_vel + turn * (s.ang_vel - r0.ang_vel),
+                        sleeping: target.sleeping,
+                    }
+                };
+                p.world.set_body_state(b, &next);
+                if let Some(pe) = part_ent {
+                    updates.push((pe, next.pos, next.rot));
+                }
+            }
         }
-        p.world.set_body_state(
-            root,
-            &BodyState {
-                sleeping: false,
-                ..*target
-            },
-        );
+        for (pe, pos, rot) in updates {
+            if let Some(mut t) = app.world.get_mut::<fate_core::Transform>(pe) {
+                t.pos = pos;
+                t.rot = rot;
+            }
+        }
     }
 
     /// Which other vehicles are near enough to touch the own one.
-    fn update_near(&mut self, app: &App) {
+    fn update_near(&mut self, app: &mut App) {
         let Some(own) = self.own_chassis(app) else {
-            self.near.clear();
+            for id in std::mem::take(&mut self.near) {
+                if let Some(&e) = self.ids.get(&id) {
+                    rewind::set_vehicle_proxy_enabled(&mut app.world, e, false);
+                }
+            }
             return;
         };
         let (r, release) = (self.pcfg.contact_radius_m, self.pcfg.contact_release);
-        for (id, _) in self.ids.clone() {
+        let mut to_enable = Vec::new();
+        let mut to_disable = Vec::new();
+        for (&id, &e) in &self.ids {
             if Some(id) == self.own {
                 continue;
             }
@@ -601,9 +667,44 @@ impl NetPlay {
             }
             .distance(&own);
             if d < r {
-                self.near.insert(id);
-            } else if d > r * release {
-                self.near.remove(&id);
+                if self.near.insert(id) {
+                    to_enable.push(e);
+                }
+            } else if d > r * release && self.near.remove(&id) {
+                to_disable.push(e);
+            }
+        }
+        for e in to_enable {
+            rewind::set_vehicle_proxy_enabled(&mut app.world, e, true);
+        }
+        for e in to_disable {
+            rewind::set_vehicle_proxy_enabled(&mut app.world, e, false);
+        }
+    }
+
+    /// Moves a remote vehicle using its cached chassis-relative part offsets:
+    /// updates the single chassis body in `Physics` and writes every attached
+    /// part's ECS `Transform` directly without touching child physics bodies.
+    fn move_remote(&self, app: &mut App, e: Entity, target: &BodyState) {
+        let Some(offsets) = self.remote_parts.get(&e) else {
+            Self::move_vehicle(app, e, target);
+            return;
+        };
+        let root = app
+            .world
+            .get_resource::<Vehicles>()
+            .and_then(|vs| vs.0.iter().find(|v| v.entity == e))
+            .map(|v| v.assembly.root);
+        if let Some(root) = root
+            && let Some(mut p) = app.world.get_resource_mut::<Physics>()
+            && p.world.body_exists(root)
+        {
+            p.world.set_body_state(root, target);
+        }
+        for o in offsets {
+            if let Some(mut t) = app.world.get_mut::<fate_core::Transform>(o.entity) {
+                t.pos = target.pos + target.rot * o.pos;
+                t.rot = (target.rot * o.rot).normalize();
             }
         }
     }
@@ -620,7 +721,7 @@ impl NetPlay {
             let Some(p) = self.remote.pose_at(*id, f64::from(t)) else {
                 continue;
             };
-            Self::move_vehicle(
+            self.move_remote(
                 app,
                 e,
                 &BodyState {
@@ -651,7 +752,7 @@ impl NetPlay {
                 .get(*id)
                 .and_then(|v| v.buffer.newest())
                 .map_or(Vec3::ZERO, |s| s.vel);
-            Self::move_vehicle(
+            self.move_remote(
                 app,
                 e,
                 &BodyState {
@@ -659,7 +760,7 @@ impl NetPlay {
                     rot: pose.chassis_rot,
                     lin_vel: vel,
                     ang_vel: Vec3::ZERO,
-                    sleeping: false,
+                    sleeping: true,
                 },
             );
         }
@@ -668,6 +769,7 @@ impl NetPlay {
     /// The server's exact chassis at `own.tick`: corrects when the
     /// prediction is off by more than the thresholds.
     fn reconcile(&mut self, app: &mut App, own: &OwnVehicleState) {
+        let _sp = fate_core::prof::span("net reconcile");
         let Some(e) = self.own_entity() else { return };
         let Some(b) = own.bodies.first() else { return };
         let s = own.tick;
@@ -700,8 +802,22 @@ impl NetPlay {
         }
         // Drawn pose before, for the smoothing offset.
         let before = self.own_chassis(app).unwrap_or_default();
-        let state = slot.state.clone();
+        // Find the nearest stored snapshot at or before `s`.
+        let mut snap_tick = s;
+        let state = loop {
+            if let Some(st) = self.ring.get(snap_tick).and_then(|sl| sl.state.clone()) {
+                break st;
+            }
+            if snap_tick == 0 || s - snap_tick >= REWIND_SNAPSHOT_STRIDE {
+                return;
+            }
+            snap_tick -= 1;
+        };
         rewind::load(&mut app.world, &state);
+        for t in snap_tick..s {
+            let input = self.ring.get(t).map_or(self.hold, |x| x.input);
+            self.step(app, input);
+        }
         let origin = app
             .world
             .get_resource::<WorldOrigin>()

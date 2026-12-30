@@ -51,6 +51,8 @@ pub const SCENES: &[(&str, &str, Option<u32>)] = &[
     ("storm", "test.abilities.storm_host", Some(600)),
     // The river and its ford, water across much of the view (FATE-137).
     ("ford", "world.ford", Some(1800)),
+    // The open world: shaped hills, valleys and mesas (FATE-128).
+    ("sandbox", "world.sandbox", Some(1800)),
 ];
 
 /// The longest a mission autoplay runs.
@@ -176,6 +178,107 @@ pub fn run(out: &Path, only: Option<&str>, preset: &str, model_lods: bool) -> Re
     }
     let mut f = std::fs::File::create(out.join("index.json"))?;
     writeln!(f, "[{}]", index.join(",\n"))?;
+    Ok(())
+}
+
+/// Captures `frames` real-time 60 Hz frames of a networked match joined via
+/// `connect`, writing `net30.json` and `index.json` into `out`.
+pub fn run_net(
+    out: &Path,
+    preset: &str,
+    frames: u32,
+    connect: impl FnOnce(&mut Renderer) -> Result<Demo>,
+) -> Result<()> {
+    std::fs::create_dir_all(out).with_context(|| format!("create {}", out.display()))?;
+    tracing_subscriber::registry().with(Timing).init();
+    crate::demo::showcase::WAIT_FOR_MODELS.store(false, std::sync::atomic::Ordering::Relaxed);
+    MAIN.with(|m| m.set(true));
+
+    let mut cfg = RenderConfig::new(1920, 1080);
+    cfg.vsync = false;
+    cfg.preset =
+        fate_render::PresetId::parse(preset).context("--preset must be low, medium or high")?;
+    let mut r = pollster::block_on(Renderer::headless(cfg))?;
+    let load = Instant::now();
+    let mut d = connect(&mut r)?;
+    let load_ms = load.elapsed().as_secs_f64() * 1e3;
+
+    let mut rows = String::new();
+    let wall = Instant::now();
+    let frame_budget = std::time::Duration::from_secs_f64(fate_core::DT_F64);
+    let mut next_due = Instant::now();
+    let mut prev_start = next_due;
+    for k in 0..frames {
+        let now = Instant::now();
+        if now < next_due {
+            std::thread::sleep(next_due - now);
+        }
+        let start = Instant::now();
+        let interval_ms = (start - prev_start).as_secs_f64() * 1e3;
+        prev_start = start;
+        next_due = if start > next_due + frame_budget * 2 {
+            start + frame_budget
+        } else {
+            next_due + frame_budget
+        };
+
+        // Drive forward with a gentle weave so prediction, reconciliation and
+        // remote interpolation all stay active.
+        let phase = (k % 360) as f32 / 360.0;
+        let live = fate_core::InputFrame {
+            throttle: if k >= 30 {
+                fate_core::InputFrame::axis(1.0)
+            } else {
+                0
+            },
+            steer: if k >= 60 {
+                fate_core::InputFrame::axis(0.1 * (phase * std::f32::consts::TAU).sin())
+            } else {
+                0
+            },
+            ..Default::default()
+        };
+        d.app.world.insert_resource(crate::demo::LiveInput(live));
+
+        ACC.lock().expect("acc").clear();
+        let t0 = Instant::now();
+        let f = d.frame(&mut r, fate_core::DT_F64, "");
+        let t1 = Instant::now();
+        r.render_offscreen(f);
+        let t2 = Instant::now();
+        r.wait_idle();
+        let t3 = Instant::now();
+        let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1e3;
+        let st = r.stats();
+        let mut spans = std::mem::take(&mut *ACC.lock().expect("acc"));
+        spans.insert("render encode+submit".into(), ms(t1, t2));
+        spans.insert("frame interval".into(), interval_ms);
+        let row = Row {
+            frame: k,
+            tick: d.app.world.resource::<fate_core::Tick>().0,
+            cpu_ms: ms(t0, t2),
+            demo_ms: ms(t0, t1),
+            gpu_wait_ms: ms(t2, t3),
+            gpu_ms: st.gpu_total_ms().unwrap_or(0.0),
+            draws: st.draw_calls,
+            triangles: st.triangles,
+            shadow_triangles: st.shadow_triangles,
+            spans,
+        };
+        rows.push_str(&row.json());
+        rows.push('\n');
+    }
+    let wall_s = wall.elapsed().as_secs_f64();
+    std::fs::write(out.join("net30.json"), rows)?;
+    let summary = format!(
+        "{{\"name\":\"net30\",\"scene\":\"server.yard30\",\"frames\":{frames},\"load_ms\":{load_ms:.1},\"wall_s\":{wall_s:.2},\"preset\":\"{preset}\",\"backend\":\"{}\",\"adapter\":\"{}\",\"threads\":{}}}",
+        r.backend(),
+        r.adapter_name().replace('"', "'"),
+        fate_core::JobPool::global().threads()
+    );
+    println!("{summary}");
+    let mut f = std::fs::File::create(out.join("index.json"))?;
+    writeln!(f, "[{summary}]")?;
     Ok(())
 }
 
