@@ -126,6 +126,43 @@ fn cave_chunk_hashes_are_golden() {
     assert_eq!(got, CAVE_HASH, "got {got:#018x} (chunk column x = {x})");
 }
 
+/// Golden hash of open-world chunks (FATE-128): 16 surface chunks in the
+/// first full mesa column east of spawn for seed 1, from
+/// `Generator::open_world`. The eroded fBm, valleys and terraces are new
+/// float paths, so wasm and native must agree on them too.
+const OPEN_WORLD_HASH: u64 = 0x6904_adf7_386f_a1cb;
+
+#[test]
+fn open_world_chunk_hashes_are_golden() {
+    use fate_world::ChunkSource;
+    use fate_world::worldgen::{Biome, Generator};
+    let g = Generator::open_world(1);
+    let mission = Generator::new(1);
+    let mut x = 0;
+    while g.column(x as f32 * 16.0 + 8.0, 8.0).biome != Biome::Mesa {
+        x += 1;
+    }
+    let (lo, _) = g.surface_layers(x, 0, 0);
+    let mut h = fate_core::hash::StateHasher::new();
+    let mut shaped = 0;
+    for z in 0..2 {
+        for y in lo..lo + 2 {
+            for dx in 0..4 {
+                let c = ChunkCoord::new(x + dx, y, z);
+                let chunk = g.chunk(c);
+                shaped += usize::from(chunk.hash() != mission.chunk(c).hash());
+                h.u64(chunk.hash());
+            }
+        }
+    }
+    assert!(shaped > 0, "the chunks are shaped");
+    let got = h.finish();
+    assert_eq!(
+        got, OPEN_WORLD_HASH,
+        "got {got:#018x} (chunk column x = {x})"
+    );
+}
+
 #[test]
 fn worldgen_chunk_hashes_are_golden() {
     let got: Vec<(u64, u64)> = WORLDGEN_HASHES
