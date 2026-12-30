@@ -1101,6 +1101,90 @@ flowchart LR
     - **Tunnel lighting** is the portal's emissive lamps. Light inside the tunnel belongs to the day and night lighting work (fate-128-light).
     - **One road class.** Every road is two-lane asphalt; dirt tracks and highways are a later step.
 
+### Foliage and props (FATE-128)
+
+The open world is planted: birch woods on the plains, pines in the hills, junipers, dead trees and sandstone slabs in mesa country, willows here and there, boulders and scrub everywhere. Mission worlds have none. Every number is in `data/foliage.ron`, and the code is `fate_world::foliage` (placement), `fate_game::foliage` (colliders and digging) and the client's `foliage_view` (drawing).
+
+![Driving through the sandbox's woods: pines, junipers, dead trees, boulders and scrub, swaying in the wind](../assets/img/world/fate-128-foliage-drive.gif)
+
+*`world.sandbox`, Medium, noon.*
+
+```mermaid
+flowchart LR
+  S["seed + cell (32 m)"] --> R["the cell's own stream"]
+  R --> C["per species: per_ha × area × forest field<br/>candidates at uniform points"]
+  C --> T{"biome, slope, dry land,<br/>clear of roads and the route?"}
+  T -->|yes| I["instance: species, base, yaw, scale"]
+  I --> SIM["sim: static collider<br/>within 56 m of a vehicle<br/>(trees and rocks)"]
+  I --> DRAW["client: instanced, LOD chain,<br/>wind in the vertex shader,<br/>out to the preset's distance"]
+  E["edit log"] -->|"a dig reaches the base"| X["removed, on every machine"]
+  X --> SIM
+  X --> DRAW
+```
+
+**Placement** is a pure function of the seed and the cell: each 32 m cell draws from its own stream, so a cell never depends on its neighbours or on the order cells are made in, and the server and every client place the same plants. Each species tries $n = \lfloor E \rfloor + [u < E - \lfloor E \rfloor]$ candidates, with
+
+$$ E = \rho\,A\,\big(1 - f + f\,W(x, z)\big) $$
+
+where $\rho$ is `per_ha`, $A$ the cell's area in hectares (0.1024), $f$ the species' `forest` share and $W$ the forest field (fBm of 420 m, none below −0.15 and full at 0.25). Trees gather into woods and leave clearings between them. A candidate stays only on its species' biomes, on a slope under `max_slope`, on dry land (not sand, mud, asphalt or water), at least `road_clear_m` from a road and 12 m from the mission route.
+
+!!! example "Worked example: birches in a cell"
+    A plains cell inside a wood ($W = 1$): $E = 14 \times 0.1024 \times (1 - 0.85 + 0.85) = 1.43$, so one birch, and a second with a 43 % chance. In a clearing ($W = 0$) $E = 14 \times 0.1024 \times 0.15 = 0.22$: a birch in about one cell in five.
+
+**Variant areas.** A biome is one family of plants, but its areas should not all look alike. Species can share a **variant group** (`group` in `data/foliage.ron`). A group's field (fBm of `group_scale_m`, 1.6 km, stretched to spread evenly over 0 to 1) is cut into one band per species, with soft edges (`group_edge`), and each species grows only in its band. So one valley is birch woods and the next oak woods, with a mixed fringe between them. The client also tints every plant a little (brightness ±12 %, slightly towards yellow or green, from a hash of its cell and index), so no two trees of a species look the same. `variants_keep_to_their_own_areas` checks that most 512 m blocks are mostly one variant.
+
+**Colliders.** Trees get an upright capsule (their trunk), boulders a ball, slabs a box turned with the model; bushes have none. The simulation keeps them only for cells within 56 m of a focus body (the terrain collider reach and its margin), so the physics world holds a few hundred static colliders at a time, wherever the player goes.
+
+**Digging removes the plants it reaches.** A removing edit that reaches a plant's base (`root_m`, 0.4 m under it) removes it, on every machine, because every machine applies the same edits in the same order. Filling does not. A removed plant stays removed when its cell leaves and comes back.
+
+**Drawing.** The client places the cells within the preset's distance with the same function, leaves out the dug ones, and draws each species instanced (`Frame::draw_foliage`), with the model's LOD chain choosing the level by distance. The trees and bushes sway in the vertex shader: a vertex $y$ m above the base moves sideways by about $s\,(y/10)^2$, with $s$ the species' `sway_m`, phased by where the plant stands, so a wood does not sway in step. Nothing is split into moving parts.
+
+| Tier | Trees and rocks drawn to | Bushes drawn to | Share of bushes |
+| --- | --- | --- | --- |
+| Low | 170 m | 50 m | 40 % |
+| Medium (web default) | 260 m | 90 m | 70 % |
+| High | 400 m | 140 m | 100 % |
+
+*Trees and rocks collide, so they are the same on every tier; tiers change only how far they are drawn, never under the 56 m their colliders reach. Bushes have no collider, so tiers thin them.*
+
+| Low | Medium | High |
+| --- | --- | --- |
+| ![Low tier](../assets/img/world/fate-128-foliage-low.jpg) | ![Medium tier](../assets/img/world/fate-128-foliage-medium.jpg) | ![High tier](../assets/img/world/fate-128-foliage-high.jpg) |
+
+**Frame time** in `world.sandbox`, driving through the woods:
+
+| | p50 | p99 | Frames over 16.7 ms | Missed vsync |
+| --- | --- | --- | --- | --- |
+| Web, Medium (`perf-web.mjs`, WebGPU, main thread, median of 3) | 7.7 ms | 11.6 ms | 1 of 1,770 | 0 |
+| Native, Low (`--perf-capture`, Metal) | 4.39 ms | 15.23 ms | 9 of 1,770 | |
+| Native, Medium | 5.76 ms | 15.45 ms | 11 of 1,770 | |
+| Native, High | 7.19 ms | 15.75 ms | 11 of 1,770 | |
+
+*Without foliage the web sandbox ran at 7.7 to 8.0 ms p50 (PRs 285 and 296), so it costs little on the web's main thread. Natively, Medium goes from 5.05 to 5.76 ms p50. The machine was shared with other workers' builds.*
+
+**The models** come from the asset-3d pipeline: GenCraft concepts (Codex was out of quota for this batch), TRELLIS.2, Blender (512 px textures, a `COL_` hull where they collide), then `fate-tools mesh-opt` with LOD chains. They live in `assets/props/<id>/`, with prompts and credits.
+
+![The eight concepts: birch, pine, dead tree, juniper, willow, boulder, sandstone slab, scrub](../assets/img/world/fate-128-foliage-concepts.jpg)
+
+| Model | Height | Triangles (LODs) | Collider |
+| --- | --- | --- | --- |
+| `tree_birch` | 11 m | 3,490 / 2,527 / 288 | trunk 0.22 × 6 m |
+| `tree_pine` | 14 m | 3,495 / 3,495 / 2,292 | trunk 0.3 × 8 m |
+| `tree_willow` | 10 m | 7,869 / 5,073 / 2,753 | trunk 0.4 × 4 m |
+| `tree_juniper` | 5 m | 8,480 / 7,035 / 4,762 / 2,147 | trunk 0.3 × 2.5 m |
+| `tree_dead` | 8 m | 3,000 / 2,134 / 1,175 | trunk 0.25 × 5 m |
+| `rock_boulder` | 2.5 m | 1,500 / 1,269 / 796 / 306 | ball 1.1 m |
+| `rock_slab` | 1.4 m | 1,500 / 1,252 / 856 / 434 | box 6.6 × 1.3 × 3.8 m |
+| `bush_scrub` | 1.2 m | 11,219 / 5,609 / 2,243 / 673 | none |
+
+**Tests.** `crates/world/tests/foliage.rs`: every instance in 1.2 km follows its rules (biome, dry land, on the ground, clear of roads, its scale range) and all three kinds appear; trees gather into woods (the variance of trees per 128 m block is over three times the mean); a crater at a tree's foot removes it, a shovel beside it and a fill do not. Unit tests: mission worlds have no foliage, and cells are pure. `crates/game/tests/world_sandbox.rs`: the trees and rocks around the pickup have colliders.
+
+??? warning "Differences from Plane (FATE-128)"
+    - **No impostors yet.** Far trees use their coarsest LOD level (288 to 2,292 triangles) out to the tier's distance, and the frame time holds (above). Billboard impostors would let High draw farther; they are a follow-up if the owner wants the draw distance raised.
+    - **Grass is a separate PR**: GPU-instanced blades near the camera, client-only, off roads.
+    - **Roadside props** (signs, fences, wrecks) come with grass. The tunnel portals are already in.
+    - **The second set of variants** (oak, young birch and meadow shrub on the plains; spruce, granite piles and heather in the hills; pinyon, low juniper, hoodoos and sage in mesa country) follows in the next PR, with their groups, once their models are through the pipeline. A species never ships before its model, so nothing collides unseen.
+
 ### Parameters
 
 --8<-- "reference/generated/worldgen.md"

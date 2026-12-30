@@ -15,7 +15,10 @@ fn abs(p: WorldPos) -> Vec3 {
 /// Every instance in the square of `half` m around `(x, z)`.
 fn around(g: &Generator, x: f32, z: f32, half: f32) -> Vec<fate_world::foliage::FoliageInstance> {
     let p = FoliageParams::builtin();
-    let (a, b) = (cell_of(p, x - half, z - half), cell_of(p, x + half, z + half));
+    let (a, b) = (
+        cell_of(p, x - half, z - half),
+        cell_of(p, x + half, z + half),
+    );
     let mut out = Vec::new();
     for cz in a.1..=b.1 {
         for cx in a.0..=b.0 {
@@ -41,7 +44,12 @@ fn foliage_follows_its_rules() {
         assert!(col.water.is_none() && col.height > g.params().sea_level_m);
         assert_eq!(at.y, col.height, "on the ground");
         if let Some(h) = roads.nearest(Vec2::new(at.x, at.z)) {
-            assert!(h.dist >= s.road_clear_m, "{} {} m from a road", s.id, h.dist);
+            assert!(
+                h.dist >= s.road_clear_m,
+                "{} {} m from a road",
+                s.id,
+                h.dist
+            );
         }
         assert!(f.scale >= s.scale.0 && f.scale <= s.scale.1);
         kinds[match s.kind {
@@ -50,7 +58,10 @@ fn foliage_follows_its_rules() {
             FoliageKind::Bush => 2,
         }] += 1;
     }
-    assert!(kinds.iter().all(|k| *k > 0), "trees, rocks, bushes: {kinds:?}");
+    assert!(
+        kinds.iter().all(|k| *k > 0),
+        "trees, rocks, bushes: {kinds:?}"
+    );
 }
 
 #[test]
@@ -77,7 +88,10 @@ fn trees_gather_into_woods() {
     let mean = counts.iter().sum::<f32>() / counts.len() as f32;
     let var = counts.iter().map(|c| (c - mean) * (c - mean)).sum::<f32>() / counts.len() as f32;
     assert!(mean > 3.0, "too few trees: {mean} a block");
-    assert!(var > mean * 3.0, "mean {mean}, variance {var}: no woods or clearings");
+    assert!(
+        var > mean * 3.0,
+        "mean {mean}, variance {var}: no woods or clearings"
+    );
 }
 
 #[test]
@@ -91,10 +105,56 @@ fn a_dig_removes_the_plants_it_reaches() {
     let at = abs(f.pos);
     let pos = |x: f32, y: f32, z: f32| WorldPos::new(I64Vec3::ZERO, Vec3::new(x, y, z));
     // A shovel beside it does not; a crater at its foot does; filling does not.
-    let beside = Edit::sphere(pos(at.x + 3.0, at.y, at.z), 1.0, EditOp::Remove, Material::Air);
+    let beside = Edit::sphere(
+        pos(at.x + 3.0, at.y, at.z),
+        1.0,
+        EditOp::Remove,
+        Material::Air,
+    );
     let under = Edit::sphere(pos(at.x, at.y, at.z), 1.5, EditOp::Remove, Material::Air);
     let fill = Edit::sphere(pos(at.x, at.y, at.z), 1.5, EditOp::Add, Material::Dirt);
     assert!(!f.removed_by(&beside, p.root_m));
     assert!(f.removed_by(&under, p.root_m));
     assert!(!f.removed_by(&fill, p.root_m));
+}
+
+#[test]
+fn variants_keep_to_their_own_areas() {
+    // Two variants in one group share the plains in broad areas: here the
+    // birch and a copy of it as a second band. Over 4 km, most 512 m blocks
+    // with either are mostly one of them, and both grow somewhere.
+    let g = Generator::open_world(26);
+    let mut p = FoliageParams::builtin().clone();
+    let birch = p.species.iter().position(|s| s.id == "tree_birch").expect("birch");
+    let mut other = p.species[birch].clone();
+    other.id = "tree_birch_b".into();
+    p.species[birch].group = Some(("plains_broadleaf".into(), 0, 2));
+    other.group = Some(("plains_broadleaf".into(), 1, 2));
+    p.species.push(other);
+    let (a, b) = (birch as u16, (p.species.len() - 1) as u16);
+    let (mut pure, mut mixed, mut seen) = (0, 0, [0usize; 2]);
+    for bz in -4..4 {
+        for bx in -4..4 {
+            let (mut na, mut nb) = (0usize, 0usize);
+            for cz in bz * 16..bz * 16 + 16 {
+                for cx in bx * 16..bx * 16 + 16 {
+                    for f in scatter_cell(&g, &p, (cx, cz)) {
+                        na += usize::from(f.species == a);
+                        nb += usize::from(f.species == b);
+                    }
+                }
+            }
+            seen[0] += na;
+            seen[1] += nb;
+            if na + nb >= 20 {
+                if na.max(nb) * 4 >= (na + nb) * 3 {
+                    pure += 1;
+                } else {
+                    mixed += 1;
+                }
+            }
+        }
+    }
+    assert!(seen[0] > 0 && seen[1] > 0, "both variants grow: {seen:?}");
+    assert!(pure > mixed, "{pure} blocks mostly one variant, {mixed} mixed");
 }

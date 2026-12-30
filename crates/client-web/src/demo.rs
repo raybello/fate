@@ -3592,7 +3592,11 @@ impl Demo {
             let at = (self.mode == CameraMode::Orbit).then_some(self.orbit.target);
             g.frame(r, &mut self.app, at);
         }
-        if self.app.world.contains_resource::<fate_game::foliage::Foliage>() {
+        if self
+            .app
+            .world
+            .contains_resource::<fate_game::foliage::Foliage>()
+        {
             let eye = self.last_eye;
             self.foliage.frame(r, &self.app, eye);
         }

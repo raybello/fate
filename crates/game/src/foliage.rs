@@ -77,7 +77,11 @@ impl Foliage {
         if self.scattered.len() >= SCATTER_CACHE {
             self.scattered.clear();
         }
-        let v = Arc::new(scatter_cell(&self.generator, FoliageParams::builtin(), cell));
+        let v = Arc::new(scatter_cell(
+            &self.generator,
+            FoliageParams::builtin(),
+            cell,
+        ));
         self.scattered.insert(cell, v.clone());
         v
     }
@@ -93,10 +97,12 @@ impl Foliage {
 /// Adds the foliage of `generator`'s world to the scene.
 pub fn install(app: &mut App, generator: Generator) {
     app.world.insert_resource(Foliage::new(generator));
+    // After every post-step stage, before the origin shift and anything
+    // else in the fixed post-update (FATE-140: no ambiguous systems).
     app.fixed.add_systems(
         foliage_step
-            .in_set(fate_core::FixedPostUpdate)
-            .after(crate::damage::DamagePost),
+            .in_set(fate_core::FixedUpdate)
+            .after(crate::physics::PostStep::Observe),
     );
 }
 
@@ -105,7 +111,10 @@ fn collider_shape(c: FoliageCollider, scale: f32) -> (Shape, Vec3) {
         FoliageCollider::Trunk { radius_m, height_m } => {
             let r = radius_m * scale;
             let half_h = (height_m * scale * 0.5 - r).max(0.05);
-            (Shape::Capsule { half_h, r }, Vec3::Y * (height_m * scale * 0.5))
+            (
+                Shape::Capsule { half_h, r },
+                Vec3::Y * (height_m * scale * 0.5),
+            )
         }
         FoliageCollider::Box { half_m, centre_m } => (
             Shape::Cuboid(Vec3::new(half_m.0, half_m.1, half_m.2) * scale),

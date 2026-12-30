@@ -57,7 +57,10 @@ fn the_pickup_drives_into_open_ground() {
         .values()
         .map(|c| c.bodies.iter().flatten().count())
         .sum();
-    assert!(bodies > 10, "only {bodies} foliage colliders near the pickup");
+    assert!(
+        bodies > 10,
+        "only {bodies} foliage colliders near the pickup"
+    );
     assert!(min_up > 0.3, "rolled over: up.y = {min_up}");
     assert!(
         min_clear > 0.0,

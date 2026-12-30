@@ -10,7 +10,9 @@ use std::sync::Arc;
 use fate_core::{Mat4, Quat, Vec3, WorldOrigin};
 use fate_game::foliage::Foliage;
 use fate_render::{Frame, GraphicsTable, Renderer};
-use fate_world::foliage::{FoliageCell, FoliageInstance, FoliageKind, FoliageParams, cell_of, scatter_cell};
+use fate_world::foliage::{
+    FoliageCell, FoliageInstance, FoliageKind, FoliageParams, cell_of, scatter_cell,
+};
 
 use super::showcase::UploadedModel;
 
@@ -23,8 +25,8 @@ pub struct FoliageView {
     models: Vec<Option<UploadedModel>>,
     /// Scattered cells.
     cells: BTreeMap<FoliageCell, Arc<Vec<FoliageInstance>>>,
-    /// This frame's draws: per species, transforms.
-    batch: Vec<Vec<Mat4>>,
+    /// This frame's draws: per species, transforms and tints.
+    batch: Vec<Vec<(Mat4, [f32; 3])>>,
     /// Instances drawn last frame (for the stats).
     pub drawn: usize,
 }
@@ -108,10 +110,14 @@ impl FoliageView {
                     }
                     let local = origin.to_local(f.pos);
                     let rot = Quat::from_rotation_y(f.yaw);
-                    self.batch[f.species as usize].push(Mat4::from_scale_rotation_translation(
-                        Vec3::splat(f.scale),
-                        rot,
-                        local,
+                    // A stable tint per plant: brightness ±12 %, a little
+                    // towards yellow or green.
+                    let (k1, k2) = (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
+                    let b = 0.88 + 0.24 * k1;
+                    let tint = [b * (0.97 + 0.06 * k2), b, b * (1.03 - 0.06 * k2)];
+                    self.batch[f.species as usize].push((
+                        Mat4::from_scale_rotation_translation(Vec3::splat(f.scale), rot, local),
+                        tint,
                     ));
                     self.drawn += 1;
                 }
@@ -130,13 +136,9 @@ impl FoliageView {
             let Some(draws) = model.draws.get(&s.model.1) else {
                 continue;
             };
-            for t in transforms {
+            for (t, tint) in transforms {
                 for (mesh, mat) in draws {
-                    if s.sway_m > 0.0 {
-                        f.draw_foliage(*mesh, *mat, *t, s.sway_m);
-                    } else {
-                        f.draw(*mesh, *mat, *t);
-                    }
+                    f.draw_foliage(*mesh, *mat, *t, s.sway_m, *tint);
                 }
             }
         }

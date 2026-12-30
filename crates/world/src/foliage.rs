@@ -95,6 +95,12 @@ pub struct FoliageSpecies {
     pub collider: Option<FoliageCollider>,
     /// Wind sway at the top of a 10 m tree, m (0 for rocks).
     pub sway_m: f32,
+    /// Its variant group, its band in it and the group's size: the species
+    /// of a group share the land between them in broad areas (birch woods
+    /// here, oak woods there), so each area keeps one look. `None`: it
+    /// grows everywhere its rules allow.
+    #[serde(default)]
+    pub group: Option<(String, u8, u8)>,
 }
 
 /// `data/foliage.ron`.
@@ -116,6 +122,13 @@ pub struct FoliageParams {
     /// How deep below a foliage base a removing edit must reach to take it
     /// away (the base is this far under the ground), m.
     pub root_m: f32,
+    /// Variant areas: the group field's wavelength, m, and how soft the
+    /// edge between two variants' areas is (in field units, 0 to 0.5).
+    #[serde(default = "default_group_scale")]
+    pub group_scale_m: f32,
+    /// See `group_scale_m`.
+    #[serde(default = "default_group_edge")]
+    pub group_edge: f32,
     /// The species.
     pub species: Vec<FoliageSpecies>,
 }
@@ -145,6 +158,36 @@ impl FoliageParams {
     }
 }
 
+fn default_group_scale() -> f32 {
+    1600.0
+}
+
+fn default_group_edge() -> f32 {
+    0.08
+}
+
+/// A stable 32-bit hash of a group's name (FNV-1a).
+fn name_hash(name: &str) -> u32 {
+    name.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// How much species `s` grows at `(x, z)`, 0 to 1, by its variant group:
+/// the group field (0..1, stretched to spread evenly) falls in the
+/// species' band, with soft edges. 1 for a species in no group.
+pub fn group_weight(g: &Generator, p: &FoliageParams, s: &FoliageSpecies, x: f32, z: f32) -> f32 {
+    let Some((name, band, count)) = &s.group else {
+        return 1.0;
+    };
+    let count = f32::from((*count).max(1));
+    let v = fbm2(x, z, p.group_scale_m, 2, (g.seed as u32) ^ name_hash(name));
+    let u = smoothstep(-0.45, 0.45, v);
+    let centre = (f32::from(*band) + 0.5) / count;
+    let half = 0.5 / count;
+    1.0 - smoothstep(half - p.group_edge, half + p.group_edge, (u - centre).abs())
+}
+
 /// One placed plant or rock.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct FoliageInstance {
@@ -165,8 +208,8 @@ impl FoliageInstance {
         if e.op != EditOp::Remove {
             return false;
         }
-        let base = self.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + self.pos.local
-            - Vec3::Y * root_m;
+        let base =
+            self.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + self.pos.local - Vec3::Y * root_m;
         let at = e.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + e.pos.local;
         e.brush_distance(base - at) < 0.0
     }
@@ -185,7 +228,8 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
         return Vec::new();
     };
     let (cx, cz) = cell;
-    let key = (cx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (cz as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+    let key = (cx as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+        ^ (cz as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
     let mut r = rng::stream(g.seed ^ key, FOLIAGE_STREAM);
     let area_ha = p.cell_m * p.cell_m / 10_000.0;
     let x0 = cx as f32 * p.cell_m;
@@ -199,21 +243,36 @@ pub fn scatter_cell(g: &Generator, p: &FoliageParams, cell: FoliageCell) -> Vec<
         let woods = smoothstep(
             p.forest_from,
             p.forest_full,
-            fbm2(centre.x, centre.y, p.forest_scale_m, 3, (g.seed as u32) ^ 0xf0e5),
+            fbm2(
+                centre.x,
+                centre.y,
+                p.forest_scale_m,
+                3,
+                (g.seed as u32) ^ 0xf0e5,
+            ),
         );
-        let expect = s.per_ha * area_ha * (1.0 - s.forest + s.forest * woods);
+        let variant = group_weight(g, p, s, centre.x, centre.y);
+        let expect = s.per_ha * area_ha * (1.0 - s.forest + s.forest * woods) * variant;
         let whole = expect.floor();
         let extra = u32::from(unit01(&mut r) < expect - whole);
         let n = whole as u32 + extra;
         for _ in 0..n {
-            let (u, v, a, k) = (unit01(&mut r), unit01(&mut r), unit01(&mut r), unit01(&mut r));
+            let (u, v, a, k) = (
+                unit01(&mut r),
+                unit01(&mut r),
+                unit01(&mut r),
+                unit01(&mut r),
+            );
             let (x, z) = (x0 + u * p.cell_m, z0 + v * p.cell_m);
             let col = g.column(x, z);
             if !s.biomes.contains(&col.biome)
                 || col.height < sea + 0.5
                 || col.water.is_some()
                 || col.river > 0.2
-                || matches!(col.surface, Material::Asphalt | Material::Sand | Material::Mud)
+                || matches!(
+                    col.surface,
+                    Material::Asphalt | Material::Sand | Material::Mud
+                )
             {
                 continue;
             }
@@ -249,10 +308,7 @@ fn unit01(r: &mut impl Rng) -> f32 {
 
 /// The cell containing world point `(x, z)`.
 pub fn cell_of(p: &FoliageParams, x: f32, z: f32) -> FoliageCell {
-    (
-        (x / p.cell_m).floor() as i64,
-        (z / p.cell_m).floor() as i64,
-    )
+    ((x / p.cell_m).floor() as i64, (z / p.cell_m).floor() as i64)
 }
 
 #[cfg(test)]
