@@ -9,6 +9,7 @@
 //            reports the start-up phases and the bytes fetched.
 //   threads  /threads/threads.html: the threaded spike (ADR 0003) starts
 //            its wasm-bindgen-rayon pool and meshes on it.
+//   quarry   /threaded/: the full threaded client renders Quarry Rush.
 //
 // Prints one JSON line per case and exits 1 if any fails.
 //
@@ -206,6 +207,9 @@ async function playVisit(page) {
     if (r.url().includes("/fate-vol.")) pak[r.status() === 206 ? "ranges" : "whole"]++;
   });
   page.on("pageerror", (e) => logs.push(String(e)));
+  // Chrome's console line for a failed load has no URL; name the page's own
+  // (the browser's favicon probe is not a page request).
+  page.on("response", (r) => r.status() >= 400 && logs.push(`${r.status()} ${r.url()}`));
   // Document loads (the first, plus coi.js's reload); history.replaceState
   // is not one.
   let navigations = 0;
@@ -286,9 +290,49 @@ async function threads() {
   return r;
 }
 
+async function quarry() {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  page.on("console", (message) => {
+    if (message.type() === "error" && /Atomics\.wait/.test(message.text())) errors.push(message.text());
+  });
+  let failure = null;
+  try {
+    const query = new URLSearchParams({ scene: "activity.quarry_rush", saves: "off", preset: "low" });
+    if (process.platform !== "darwin" || args.includes("--software")) query.set("backend", "webgl2");
+    await page.goto(base + "threaded/?" + query);
+    await page.waitForFunction(
+      () => Number(document.querySelector("canvas")?.dataset.frames) >= 120 || document.getElementById("error")?.textContent,
+      null,
+      { timeout: 120000 },
+    );
+  } catch (error) {
+    failure = String(error);
+  }
+  const state = await page.evaluate(() => {
+    const canvas = document.querySelector("canvas");
+    return {
+      isolated: self.crossOriginIsolated,
+      pool_threads: Number(canvas?.dataset.rayonThreads ?? 0),
+      frames: Number(canvas?.dataset.frames ?? 0),
+      error: document.getElementById("error")?.textContent || null,
+    };
+  });
+  await page.close();
+  return {
+    case: "quarry",
+    ...state,
+    errors,
+    failure,
+    ok: state.isolated && state.pool_threads >= 1 && state.frames >= 120 && !state.error && !failure && !errors.length,
+  };
+}
+
 let failed = false;
 for (const c of cases.flatMap((c) => Array(c === "play" ? runs : 1).fill(c))) {
-  const r = c === "play" ? await play() : c === "threads" ? await threads() : { case: c, ok: false, error: "unknown case" };
+  const run = { play, threads, quarry }[c];
+  const r = run ? await run() : { case: c, ok: false, error: "unknown case" };
   failed ||= !r.ok;
   console.log(JSON.stringify(r));
   if (process.env.GITHUB_STEP_SUMMARY) {
@@ -296,7 +340,7 @@ for (const c of cases.flatMap((c) => Array(c === "play" ? runs : 1).fill(c))) {
     const what =
       r.case === "play"
         ? `isolated ${v.isolated}, SharedArrayBuffer ${v.sab}, reloads ${v.reloads}, first frame ${v.first_frame_ms} ms (${v.backend ?? "no backend"})`
-        : `isolated ${r.isolated}, pool ${r.pool_threads} threads, meshing ${r.speedup}× faster`;
+        : `isolated ${r.isolated}, pool ${r.pool_threads} threads${r.case === "quarry" ? `, ${r.frames} frames` : `, meshing ${r.speedup}× faster`}`;
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${r.ok ? "✅" : "❌"} ${r.case}${sendHeaders ? " (host headers)" : " (no headers)"}: ${what}\n`);
   }
 }

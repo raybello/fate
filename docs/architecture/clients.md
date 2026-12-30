@@ -318,8 +318,8 @@ $$
 `WebAssembly.Module` share its compiled code. The worker gets the page's
 module, builds the same scene in memory of its own and plays 180 ticks. Its
 world is thrown away, so nothing it does reaches the game. A player who starts
-early waits for it for 2 s at most. It needs four hardware threads; without
-them, or where the browser shares no code, the first tick is as long as
+early waits for it for 2 s at most. It needs four hardware threads and
+the single-thread build; without them, or where the browser shares no code, the first tick is as long as
 before.
 
 [Start-up on the web](../perf/web-startup.md) has the measurements.

@@ -68,9 +68,8 @@ pub struct ChunkMeshes {
     queue: MeshQueue,
     shown: BTreeMap<ChunkCoord, Shown>,
     tint_lod: bool,
-    /// Finished meshes of chunks not on screen yet, uploaded within
-    /// [`NATIVE_UPLOAD_BUDGET_MS`] a frame (FATE-131).
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Finished meshes waiting for the frame's upload budget.
+    #[cfg(any(not(target_arch = "wasm32"), target_feature = "atomics"))]
     ready: std::collections::VecDeque<fate_world::mesh_queue::MeshResult>,
 }
 
@@ -96,7 +95,7 @@ impl ChunkMeshes {
             queue: MeshQueue::new(fate_core::JobPool::global()),
             shown: BTreeMap::new(),
             tint_lod,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(any(not(target_arch = "wasm32"), target_feature = "atomics"))]
             ready: Default::default(),
         }
     }
@@ -130,9 +129,17 @@ impl ChunkMeshes {
         }
     }
 
-    /// Meshes everything queued, blocking; for the first frame.
+    /// Starts the first terrain meshes. The threaded browser uploads their
+    /// results as the frame loop polls the queue.
     fn prime(&mut self, r: &mut Renderer, world: &WorldData, focus: WorldPos) {
-        for res in self.queue.finish(world, focus) {
+        #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+        let ready = {
+            self.queue.pump(world, focus);
+            self.queue.poll()
+        };
+        #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
+        let ready = self.queue.finish(world, focus);
+        for res in ready {
             self.upload(r, &res);
         }
     }
@@ -196,9 +203,24 @@ impl ChunkMeshes {
                 }
             }
         }
+        #[cfg(all(target_arch = "wasm32", target_feature = "atomics"))]
+        {
+            self.ready.extend(self.queue.poll());
+            let budget = crate::demo::stream_budget(3.5);
+            let t0 = crate::demo::clock_ms();
+            while crate::demo::clock_ms() - t0 < budget {
+                let Some(res) = self.ready.pop_front() else {
+                    self.queue.pump(world, focus);
+                    break;
+                };
+                if world.is_loaded(res.coord) {
+                    self.upload(r, &res);
+                }
+            }
+        }
         // The single-threaded web build meshes inline, so it meshes within
         // the frame's shared streaming deadline (FATE-124, FATE-131).
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
         {
             let budget = crate::demo::stream_budget(3.5);
             if budget <= 0.0 {
@@ -569,7 +591,9 @@ impl GameTerrainView {
         if slice.is_whole() {
             self.meshes.prime(r, &t.world, focus);
         }
-        while !self.meshes.queue.is_idle() {
+        // Whole, `prime` did them all; a threaded browser polls for them in
+        // the frames to come instead of waiting here.
+        while !slice.is_whole() && !self.meshes.queue.is_idle() {
             self.meshes.queue.pump(&t.world, focus);
             for res in self.meshes.queue.poll() {
                 self.meshes.upload(r, &res);

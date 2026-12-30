@@ -534,7 +534,7 @@ impl QuarryBuild {
             map: def.map,
             veins: layout.veins.clone(),
         };
-        let mut tr = Terrain::new(WorldData::new(seed, Box::new(source)));
+        let mut tr = Terrain::new(WorldData::new(seed, Box::new(source)).share_identical_chunks());
         // The whole map stays loaded around its centre: everything physics or
         // the Hollow can reach loads at once.
         let back = layout.spawns.iter().map(|p| p.length()).fold(0.0, f32::max);

@@ -426,7 +426,7 @@ impl Residency {
             let built = {
                 let _p = fate_core::prof::span("residency build");
                 let w: &WorldData = world;
-                fate_core::JobPool::global().scope_map(picks.len(), |i| w.build(picks[i]))
+                fate_core::JobPool::for_sync().scope_map(picks.len(), |i| w.build(picks[i]))
             };
             let p = fate_core::prof::span("residency insert");
             for (c, chunk) in picks.iter().zip(built) {

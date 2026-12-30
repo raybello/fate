@@ -42,7 +42,11 @@ impl Rehearsal {
         seed: u64,
         models: &[String],
     ) -> Option<Self> {
-        if window.navigator().hardware_concurrency() < MIN_THREADS {
+        // A threaded module's copy would have no job pool, and its workers
+        // want the processor threads.
+        if cfg!(target_feature = "atomics")
+            || window.navigator().hardware_concurrency() < MIN_THREADS
+        {
             return None;
         }
         Self::try_start(scene, seed, models)

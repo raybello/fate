@@ -9,6 +9,7 @@
 //! never from a chunk's float origin.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Weak};
 
 use fate_core::{Vec3, WorldPos};
 use smallvec::SmallVec;
@@ -79,7 +80,8 @@ pub type DirtySet = SmallVec<[ChunkCoord; 8]>;
 pub struct WorldData {
     /// World seed.
     pub seed: u64,
-    chunks: BTreeMap<ChunkCoord, Chunk>,
+    chunks: BTreeMap<ChunkCoord, Arc<Chunk>>,
+    shared_chunks: Option<BTreeMap<u64, Weak<Chunk>>>,
     /// Every edit applied so far, in order.
     pub edits: Vec<Edit>,
     source: Box<dyn ChunkSource>,
@@ -313,11 +315,19 @@ impl WorldData {
         Self {
             seed,
             chunks: BTreeMap::new(),
+            shared_chunks: None,
             edits: Vec::new(),
             source,
             events: Vec::new(),
             saved: None,
         }
+    }
+
+    /// Share identical chunks as they load in a bounded scenario with repeated
+    /// terrain. Each coordinate still owns its changes and version.
+    pub fn share_identical_chunks(mut self) -> Self {
+        self.shared_chunks = Some(BTreeMap::new());
+        self
     }
 
     /// A world that persists (FATE-47), opened from its save state: its
@@ -340,7 +350,7 @@ impl WorldData {
 
     /// The loaded chunk at `c`.
     pub fn chunk(&self, c: ChunkCoord) -> Option<&Chunk> {
-        self.chunks.get(&c)
+        self.chunks.get(&c).map(Arc::as_ref)
     }
 
     /// The ground `e` (just applied) cut loose: islands no longer joined to
@@ -355,7 +365,9 @@ impl WorldData {
 
     /// Every loaded chunk, in coordinate order.
     pub fn chunks(&self) -> impl Iterator<Item = (&ChunkCoord, &Chunk)> {
-        self.chunks.iter()
+        self.chunks
+            .iter()
+            .map(|(coord, chunk)| (coord, chunk.as_ref()))
     }
 
     /// Number of loaded chunks.
@@ -439,6 +451,21 @@ impl WorldData {
     /// Inserts a chunk built by [`WorldData::build`] (or [`build_chunk`]) and
     /// emits [`ChunkEvent::Loaded`].
     pub fn insert(&mut self, c: ChunkCoord, chunk: Chunk) {
+        let chunk = match &mut self.shared_chunks {
+            Some(cache) => {
+                let hash = chunk.hash();
+                if let Some(shared) = cache.get(&hash).and_then(Weak::upgrade)
+                    && *shared == chunk
+                {
+                    shared
+                } else {
+                    let chunk = Arc::new(chunk);
+                    cache.insert(hash, Arc::downgrade(&chunk));
+                    chunk
+                }
+            }
+            None => Arc::new(chunk),
+        };
         self.chunks.insert(c, chunk);
         self.events.push(ChunkEvent::Loaded(c));
     }
@@ -446,6 +473,9 @@ impl WorldData {
     /// Drops chunk `c` and emits [`ChunkEvent::Evicted`].
     pub fn evict(&mut self, c: ChunkCoord) {
         if self.chunks.remove(&c).is_some() {
+            if let Some(cache) = &mut self.shared_chunks {
+                cache.retain(|_, chunk| chunk.strong_count() > 0);
+            }
             self.events.push(ChunkEvent::Evicted(c));
         }
     }
@@ -488,7 +518,7 @@ impl WorldData {
             if touched_range(*c, &e, 0.0, CHUNK as i64 + 1).is_none() {
                 continue;
             }
-            apply_to_chunk(chunk, *c, &e);
+            apply_to_chunk(Arc::make_mut(chunk), *c, &e);
             dirty.push(*c);
         }
         for c in &dirty {
@@ -524,7 +554,7 @@ impl WorldData {
         self.saved = Some(saved);
         for c in build {
             let chunk = self.build(c);
-            self.chunks.insert(c, chunk);
+            self.chunks.insert(c, Arc::new(chunk));
         }
         self.events
             .extend(chunks.iter().map(|c| ChunkEvent::Dirty(*c)));
@@ -565,7 +595,7 @@ impl WorldData {
             let c = ChunkCoord::new(k.x, k.y, k.z);
             if self.chunks.contains_key(&c) {
                 let chunk = self.build(c);
-                self.chunks.insert(c, chunk);
+                self.chunks.insert(c, Arc::new(chunk));
                 self.events.push(ChunkEvent::Dirty(c));
             }
         }
