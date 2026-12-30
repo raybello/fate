@@ -931,7 +931,13 @@ fn part_effects(
             if want == have {
                 continue;
             }
-            let pos = p.world.body_state(pt.body).pos;
+            let pos = if p.world.body_exists(pt.body) {
+                p.world.body_state(pt.body).pos
+            } else if p.world.body_exists(entry.assembly.root) {
+                p.world.body_state(entry.assembly.root).pos
+            } else {
+                continue;
+            };
             let ev = |kind, intensity| VfxEvent {
                 kind,
                 pos,

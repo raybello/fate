@@ -234,9 +234,7 @@ pub fn run_net(
             },
             ..Default::default()
         };
-        d.app
-            .world
-            .insert_resource(crate::demo::LiveInput(live));
+        d.app.world.insert_resource(crate::demo::LiveInput(live));
 
         ACC.lock().expect("acc").clear();
         let t0 = Instant::now();

@@ -88,8 +88,8 @@ for (const [name, scene, sceneSeconds] of activeScenes) {
   page.on("console", (m) => logs.push(m.text()));
   let q = `?scene=${scene}&play=0&saves=off${backend === "webgl2" ? "&backend=webgl2" : ""}`;
   if (joinAddr) {
-    q += `&join=${encodeURIComponent(joinAddr)}`;
-    if (joinHash) q += `&join_hash=${encodeURIComponent(joinHash)}`;
+    q += `&join=${joinAddr}`;
+    if (joinHash) q += `&join_hash=${joinHash}`;
   }
   const t0 = Date.now();
   await page.goto(url + q);
