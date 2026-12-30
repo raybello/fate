@@ -255,6 +255,7 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     ui.pixels_per_point = dpr as f32;
     ui.show_hud = opts.hud != "off";
     ui.demo_hud = opts.hud == "demo";
+    ui.activity_preview = opts.hud.strip_prefix("activity_").map(str::to_string);
     if opts.hud.starts_with("reticle_") {
         ui.reticle_preview = Some(opts.hud.clone());
         demo.set_chase_focus();
