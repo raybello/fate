@@ -75,7 +75,16 @@ joined, and never ends by itself.
 `ActivityRules` has four calls: `on_event`, `on_tick`, `score` and `is_over`. The server makes the
 first two only while the match runs. `WreckRules` gives points for wrecking an enemy vehicle to the
 player and team whose shot hit it last, within 5 seconds. Wrecking an ally, or yourself, gives
-nothing. FATE-62 and FATE-63 add their own rules.
+nothing. An activity with rules of its own keeps its ledger in the simulation, and its
+`ActivityRules` read that after each tick: `BrawlRules` for
+[Scrapyard Brawl](../design/activities/scrapyard-brawl.md) and `QuarryRules` for
+[Quarry Rush](../design/activities/quarry-rush.md). They may also say each player's role, placement
+and the outcome.
+
+The match report has everyone who was in the match when it began, also those who left for good. A
+player's line names the vehicle in their join token and whether it was wrecked, and their contribution
+is capped at `matches.max_contribution` in `data/economy.ron`, because the store refuses a report with
+more.
 
 ### Dropping and coming back
 
@@ -158,8 +167,7 @@ These are single runs, so they do not show what the new work costs.
       no leave events, so removing it would make the replay differ from the match.
     - **An empty or waiting server still steps the physics.** The target of 1% CPU for an empty
       instance (07b §12) is not met yet.
-    - **There is no registration, match report or replay upload.** They need the meta server
-      (FATE-60).
+    - **There is no replay upload yet.**
     - **LOD tiers are decided every tick**, not every 30 ticks. The game already did so, and the
       1-second dwell and 10 m hysteresis stop them flickering.
     - **Part bodies are disabled and kept**, not taken from a pool, below tier 1. See
