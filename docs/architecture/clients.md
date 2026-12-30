@@ -232,6 +232,8 @@ sequenceDiagram
 A player who starts before the scene is in sees the sky and the loading line,
 and play begins when it is. The next section has the sliced build.
 
+![The title menu, the scene loading behind it, and Enter into Mission 1](../assets/img/fate-65/smooth-start.gif)
+
 | First frame | With the backdrop in |
 | --- | --- |
 | ![The title menu on its plain background](../assets/img/fate-65/menu-first.jpg) | ![The title menu over its backdrop](../assets/img/fate-65/menu-backdrop.jpg) |
