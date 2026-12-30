@@ -147,7 +147,7 @@ pub struct Theme {
     pub danger: Color32,
     /// Green.
     pub good: Color32,
-    /// The panel grain texture (`assets/ui/panel_grain.png`), once the
+    /// The panel grain texture (`fate_core::grain`), once the
     /// client has registered it.
     pub grain: Option<egui::TextureId>,
 }
