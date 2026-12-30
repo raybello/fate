@@ -87,3 +87,47 @@ fn a_patrol_walks_its_loop() {
     assert!(nests.0[0].area.is_some());
     assert!((last - first).length() > 30.0, "{first} -> {last}");
 }
+
+#[test]
+fn a_kill_in_an_area_claims_its_tier_table() {
+    use fate_game::ai::{Drone, DroneHit, HollowHits, HollowLedger};
+    use fate_game::vehicle::Vehicles;
+    let mut s = scenarios::make("test.world.leash").expect("registered");
+    let mut app = App::new();
+    s.build(&mut app, 1);
+    let mut t = 0;
+    let mut step = |app: &mut App, n: u32| {
+        for _ in 0..n {
+            app.world.insert_resource(CurrentInputs(s.inputs(Tick(t))));
+            app.step_ticks(1);
+            t += 1;
+        }
+    };
+    step(&mut app, 30);
+    let by = app.world.resource::<Vehicles>().0[0].entity;
+    let drones: Vec<_> = app
+        .world
+        .query::<(bevy_ecs::entity::Entity, &Drone)>()
+        .iter(&app.world)
+        .map(|(e, d)| (e, d.hp))
+        .collect();
+    assert!(!drones.is_empty(), "the nest filled");
+    for (e, hp) in &drones {
+        app.world.resource_mut::<HollowHits>().0.push(DroneHit {
+            drone: *e,
+            damage: hp + 1.0,
+            by: Some(by),
+            disable_ticks: 0,
+        });
+    }
+    step(&mut app, 2);
+    let ledger = app.world.resource::<HollowLedger>();
+    let tier = app.world.resource::<WorldAreas>().areas[0].tier;
+    let want = format!("enemy.hollow_drone.t{}", tier + 1);
+    assert_eq!(
+        ledger.kills.get(&want).copied(),
+        Some(drones.len() as u16),
+        "{:?}",
+        ledger.kills
+    );
+}

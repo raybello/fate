@@ -9,8 +9,7 @@ settlement are harder. Every number is in `data/world_areas.ron`.
     This is new gameplay. `enabled: false` in the file keeps it out of every
     existing scene, so no golden replay moves. It is on in the synthetic
     scenes below, and the `world.sandbox` scene turns it on once the
-    generated world lands (PR 285). The drops these areas give come next
-    (world lane step 5, part 2).
+    generated world lands (PR 285).
 
 ??? note "Differences from Plane (FATE-128 and spec 07a §11)"
     - 07a §11 has nests placed by world generation through a `hollow_nest`
@@ -76,6 +75,26 @@ $\lfloor 1.5 \cdot 9 + 0.5 \rfloor = 14$, clamped to $12$, so it fills with
 Skitter has $60 \times 1.3 = 78$).
 
 ![Areas per 250 m band and drones per fill, mean of 20 seeds](../assets/img/fate-128/areas-by-distance.svg)
+
+## Drops
+
+A drone killed in an area claims its tier's table instead of the plain
+`enemy.hollow_drone`: the kind's loot source plus the tier's `loot_suffix`
+(`enemy.hollow_drone.t3` is `data/loot/hollow_drone_t3.ron`). The kill goes
+into the `HollowLedger` as before; the client claims it and the server
+rolls it, so solo drops stay capped at Uncommon (07a §6) and the `enemy.`
+claim rate applies. Farther tiers add fixed scrap on every kill, a second
+pick from T3, and better part odds:
+
+--8<-- "reference/generated/world-areas-drops.md"
+
+The chance of at least one part in a kill with $k$ picks, when a pick is a
+part with probability $p$, is $1-(1-p)^k$. **Worked example:** T3 has two
+picks and parts weigh 20 of 100, so $1-0.8^2 = 36\%$; half of its parts are
+Uncommon, so an Uncommon part is $1-0.9^2 = 19\%$ of kills.
+
+Each table's full odds, with the 100k-roll check, are on
+[Loot tables and tiers](loot.md#odds-per-table).
 
 ## Maps
 
