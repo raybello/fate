@@ -103,16 +103,17 @@ fn forge_with_two_chips(solo: &mut Solo, signer: &TestVerifier) -> Vec<Vec<(Chip
             activity: ActivityId::of("activity.test"),
             source: LootSourceId::of("generic.chips"),
             origin: None,
-            players: vec![PlayerResult {
-                account: a.id,
-                contribution: 100,
-                completed: true,
-            }],
+            duration_s: 60,
+            players: vec![PlayerResult::new(a.id, 100)],
         };
-        let auth = signer.sign(SERVER, &signing::grant_loot(&report));
+        let auth = signer.sign(SERVER, &signing::report_match_result(&report));
+        solo.store
+            .store()
+            .dev_open_match(1_000 + n, report.activity, SERVER, vec![a.id]);
         // A trusted call, as an activity server makes it: the solo store's
         // client path refuses it.
-        let g = pollster::block_on(solo.store.store().grant_loot(&auth, report)).expect("grant");
+        let g = pollster::block_on(solo.store.store().report_match_result(&auth, report))
+            .expect("grant");
         for i in g.into_iter().flat_map(|r| r.items) {
             if let Some(s) = slot_of(&i)
                 && chips.len() < 2
