@@ -115,6 +115,8 @@ struct Run {
     lost: u64,
     mean_err_m: f64,
     max_err_m: f64,
+    /// The predicted pose's largest error, before smoothing.
+    raw_max_err_m: f64,
     measured: u32,
 }
 
@@ -131,8 +133,11 @@ fn knock(host: &mut SimHost, dv: f32) {
 }
 
 fn run(link: LinkConfig, seed: u64, kicks: &[u32]) -> Run {
+    run_with(link, seed, kicks, PredictionConfig::builtin())
+}
+
+fn run_with(link: LinkConfig, seed: u64, kicks: &[u32], pcfg: PredictionConfig) -> Run {
     let cfg = NetConfig::builtin();
-    let pcfg = PredictionConfig::builtin();
     let mut down = SimLink::new(link, seed);
     let mut up = SimLink::new(link, seed + 1);
     let mut server = ServerConn::new(&cfg);
@@ -154,7 +159,8 @@ fn run(link: LinkConfig, seed: u64, kicks: &[u32]) -> Run {
     };
     let mut predictor: Option<Predictor<Vehicle>> = None;
     let mut client_tick_f = 0.0f64;
-    let mut drawn: Vec<(u32, [f64; 3])> = Vec::new();
+    // (tick, drawn position after smoothing, predicted position before it)
+    let mut drawn: Vec<(u32, [f64; 3], [f64; 3])> = Vec::new();
     let mut out = Vec::new();
     let mut server_tick = 0u32;
     let mut next_server_us = TICK_US;
@@ -295,23 +301,41 @@ fn run(link: LinkConfig, seed: u64, kicks: &[u32]) -> Run {
             up.send(now, &d);
             p.frame(1.0 / 60.0);
             if (WARM_TICKS..end_tick).contains(&p.tick()) {
-                drawn.push((p.tick(), p.drawn().0));
+                drawn.push((p.tick(), p.drawn().0, p.sim.chassis().pos));
             }
         }
     }
     let p = predictor.expect("predicting");
-    let (mut sum, mut max, mut n) = (0.0f64, 0.0f64, 0u32);
-    for (k, pos) in &drawn {
+    let dist = |a: &[f64; 3], b: &[f64; 3]| {
+        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+    };
+    let (mut sum, mut max, mut raw_max, mut n) = (0.0f64, 0.0f64, 0.0f64, 0u32);
+    // Per knock: the largest drawn error in the second after it, and how
+    // many ticks after the knock it was.
+    let mut per_kick: Vec<(f64, u32)> = vec![(0.0, 0); kicks.len()];
+    for (k, pos, raw) in &drawn {
         let Some(t) = truth.get(*k as usize) else {
             continue;
         };
-        let e = ((pos[0] - t.pos[0]).powi(2)
-            + (pos[1] - t.pos[1]).powi(2)
-            + (pos[2] - t.pos[2]).powi(2))
-        .sqrt();
+        let e = dist(pos, &t.pos);
         sum += e;
         max = max.max(e);
+        raw_max = raw_max.max(dist(raw, &t.pos));
         n += 1;
+        for (i, kick) in kicks.iter().enumerate() {
+            // The knock acts during server tick `kick`: the state at
+            // `kick + 1` is the first to show it.
+            if (kick + 1..kick + 61).contains(k) && e > per_kick[i].0 {
+                per_kick[i] = (e, k - kick - 1);
+            }
+        }
+    }
+    for (i, (e, after)) in per_kick.iter().enumerate() {
+        eprintln!(
+            "knock {i}: largest drawn error {:.4} m, {after} ticks ({:.0} ms) after it",
+            e,
+            f64::from(*after) * 1000.0 / 60.0
+        );
     }
     let r = Run {
         corrections: p.stats.corrections,
@@ -320,11 +344,19 @@ fn run(link: LinkConfig, seed: u64, kicks: &[u32]) -> Run {
         lost: up.lost + down.lost,
         mean_err_m: sum / f64::from(n.max(1)),
         max_err_m: max,
+        raw_max_err_m: raw_max,
         measured: n,
     };
     eprintln!(
-        "{} ticks measured: visual error mean {:.4} m, max {:.4} m; {} corrections ({} snaps); {} ticks without input; {} packets lost",
-        r.measured, r.mean_err_m, r.max_err_m, r.corrections, r.snaps, r.late_inputs, r.lost
+        "{} ticks measured: visual error mean {:.4} m, max {:.4} m (before smoothing {:.4} m); {} corrections ({} snaps); {} ticks without input; {} packets lost",
+        r.measured,
+        r.mean_err_m,
+        r.max_err_m,
+        r.raw_max_err_m,
+        r.corrections,
+        r.snaps,
+        r.late_inputs,
+        r.lost
     );
     r
 }
@@ -378,4 +410,17 @@ fn server_only_knocks_are_reconciled_within_the_budget() {
     assert_eq!(r.snaps, 0);
     assert!(r.mean_err_m < 0.03, "mean visual error {} m", r.mean_err_m);
     assert!(r.max_err_m < 0.25, "max visual error {} m", r.max_err_m);
+}
+
+#[test]
+#[ignore = "an experiment: tighter correction thresholds, run by hand"]
+fn knocks_with_tighter_thresholds() {
+    let kicks: Vec<u32> = (1..=3).map(|i| WARM_TICKS + i * 180).collect();
+    for pos in [0.05f32, 0.02, 0.01, 0.005] {
+        let mut pcfg = PredictionConfig::builtin();
+        pcfg.position_m = pos;
+        pcfg.rotation_deg = 2.0 * pos / 0.05;
+        eprintln!("position_m {pos}:");
+        let _ = run_with(LINK, 7, &kicks, pcfg);
+    }
 }
