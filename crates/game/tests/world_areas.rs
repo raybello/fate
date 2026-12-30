@@ -281,4 +281,20 @@ fn the_sandbox_places_its_areas_and_caches() {
     assert!(areas > 20, "{areas} areas");
     assert!(caches > 10, "{caches} caches");
     assert_eq!(app.world.resource::<Nests>().0.len(), areas);
+    // Hot zones stand beside the road network's sites (FATE-128 roads): one
+    // within 60 m of a site for every hot zone.
+    let g = fate_world::worldgen::Generator::open_world(26);
+    let sites = &g.roads().expect("the open world has roads").pois;
+    let w = app.world.resource::<WorldAreas>();
+    let hot: Vec<_> = w.areas.iter().filter(|a| a.kind == AreaKind::Hot).collect();
+    assert!(hot.len() >= 2, "{} hot zones", hot.len());
+    for h in hot {
+        assert!(
+            sites
+                .iter()
+                .any(|p| fate_core::Vec3::new(p.x - h.pos.x, 0.0, p.y - h.pos.z).length() < 60.0),
+            "hot zone at {} is by no site",
+            h.pos
+        );
+    }
 }

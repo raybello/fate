@@ -9,8 +9,8 @@ settlement are harder. Every number is in `data/world_areas.ron`.
     This is new gameplay. `enabled: false` in the file keeps it out of every
     existing scene. It is on in the synthetic scenes below and in
     `world.sandbox` (`areas: true` in `data/world_sandbox.ron`), which places
-    the areas and caches of its open world. Until the road network lands,
-    that world's points of interest are its town's prefabs.
+    the areas and caches of its open world, with hot zones and caches
+    beside its road network's sites.
 
 ??? note "Differences from Plane (FATE-128 and spec 07a §11)"
     - 07a §11 has nests placed by world generation through a `hollow_nest`
@@ -22,9 +22,10 @@ settlement are harder. Every number is in `data/world_areas.ron`.
       chase and ignores targets until it is halfway home. Drones outside
       areas (missions, waves) keep the file's senses unchanged.
     - **New:** patrols, and per-area respawn times, counts and hit points.
-    - Points of interest: the road network's sites (`RoadNetwork.pois`,
-      the roads PR) once it lands; until then the town's prefabs, one per
-      200 m.
+    - Points of interest: in the open world, the road network's sites
+      (`RoadNetwork::pois`: the town and the seeded sites 900 to 2,600 m
+      out; the settlement itself is skipped). Worlds without a road
+      network use the town's prefabs, one per 200 m.
 
 ## How areas are placed
 

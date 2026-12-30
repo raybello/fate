@@ -433,9 +433,22 @@ pub fn worldgen_ground(g: &fate_world::worldgen::Generator) -> impl Fn(f32, f32)
     }
 }
 
-/// A generated world's points of interest: until the road network's sites
-/// land, its prefab placements (the town), one per 200 m.
+/// A generated world's points of interest: its road network's sites
+/// (`RoadNetwork::pois`) in the open world, or else its prefab placements
+/// (the town), one per 200 m.
 pub fn generator_pois(g: &fate_world::worldgen::Generator) -> Vec<Vec3> {
+    // The open world's road network has the real sites (FATE-128 roads):
+    // 0 the town, 1 the settlement, then the seeded sites 900 to 2,600 m
+    // out. The settlement is skipped; the hot-zone rules drop any too near.
+    if let Some(r) = g.roads() {
+        return r
+            .pois
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != 1)
+            .map(|(_, p)| Vec3::new(p.x, g.column(p.x, p.y).height, p.y))
+            .collect();
+    }
     let o = fate_core::WorldOrigin::default();
     let mut out: Vec<Vec3> = Vec::new();
     for p in g.placements() {
