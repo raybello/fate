@@ -38,6 +38,7 @@ fate-ui = { path = "crates/ui" }
 fate-meta = { path = "crates/meta" }
 fate-meta-memory = { path = "crates/meta-memory" }
 fate-meta-spacetime = { path = "crates/meta-spacetime" }
+fate-auth = { path = "crates/auth" }
 fate-transport = { path = "crates/transport" }
 fate-meshopt = { path = "crates/meshopt" }
 
@@ -75,6 +76,7 @@ ron = { version = "0.12", features = ["integer128"] }
 # cpal needs the ALSA headers there.
 cpal = "0.18"
 serde_json = "1"
+ring = "0.17"
 toml = "1"
 bincode = { version = "2", features = ["serde"] }
 zstd = "0.14"
@@ -85,7 +87,7 @@ libm = "0.2"
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 # glTF 2.0 reading (FATE-95 asset-check, FATE-22 vehicle loader). No image
 # decoding or file import: game-ready glbs are self-contained.
-gltf = { version = "1.4", default-features = false, features = ["utils", "names"] }
+gltf = { version = "1.4", default-features = false, features = ["utils", "names", "extras"] }
 
 # Jobs and threads (FATE-18)
 rayon = "1.12"
@@ -102,6 +104,7 @@ ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
 
 # Randomness and errors
 rand_pcg = "0.10"
+rustix = { version = "1.1", default-features = false, features = ["std", "time"] }
 rand_core = "0.10"
 thiserror = "2"
 anyhow = "1"
@@ -151,6 +154,11 @@ opt-level = "z"
 [profile.wasm-release.package.fate-meta-memory]
 opt-level = "z"
 
+# Transport I/O runs in the JavaScript worker: size over speed for the
+# browser's transport glue.
+[profile.wasm-release.package.fate-transport]
+opt-level = "z"
+
 # Parsers that run only while loading (FATE-159, wasm size headroom): shader
 # translation (naga, at pipeline creation), the glTF structure (gltf,
 # gltf-json) and the data formats (ron, serde_json). Size over speed for
@@ -178,5 +186,7 @@ opt-level = "z"
 # costs only the boosted vehicle. To drop it: remove this entry and
 # third_party/rapier3d once a rapier3d release does the same, then run
 # scripts/ci/golden.sh (see third_party/rapier3d/VENDORED.md).
+# A second patch (FATE-66) solves serial joints four at a time, with the same
+# results.
 [patch.crates-io]
 rapier3d = { path = "third_party/rapier3d" }
