@@ -373,6 +373,9 @@ jobs:
       - name: Mission 1's autoplay (release)
         if: ${{ !cancelled() }}
         run: cargo test --release -p fate-game --test m1_autoplay
+      - name: Bot match replays verify (release)
+        if: ${{ !cancelled() }}
+        run: cargo test --release -p fate-server-activity --test replay_verify
 
   visual:
     # One headless frame per key scene on lavapipe, against tests/visual

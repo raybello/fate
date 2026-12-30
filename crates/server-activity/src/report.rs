@@ -276,6 +276,15 @@ mod tests {
     }
 
     #[test]
+    fn quarry_reports_its_own_loot_and_unscaled_contribution() {
+        let quarry = fate_game::activity::find("activity.quarry_rush").expect("Quarry Rush");
+        let report = build(7, &quarry, 60, &[standing(0, None, 300.0)]).expect("online result");
+        assert_eq!(report.source, LootSourceId::of("activity.quarry_rush"));
+        assert_eq!(report.origin, Some(OriginId::of("origin.quarry_born")));
+        assert_eq!(report.players[0].contribution, 300);
+    }
+
+    #[test]
     fn nothing_to_report_without_results_or_players() {
         let mut d = def(2);
         assert!(build(7, &d, 60, &[]).is_none());
