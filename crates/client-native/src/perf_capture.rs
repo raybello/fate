@@ -260,6 +260,7 @@ pub fn run_net(
             gpu_ms: st.gpu_total_ms().unwrap_or(0.0),
             draws: st.draw_calls,
             triangles: st.triangles,
+            shadow_triangles: st.shadow_triangles,
             spans,
         };
         rows.push_str(&row.json());
