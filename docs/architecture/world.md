@@ -552,6 +552,10 @@ flowchart TB
   L7 --> SDF
   rng --> L8["8 · Open-world shaping (FATE-128)<br/>eroded uplands, valleys, mesas<br/>open worlds only"]
   L8 --> H
+  L8 --> RD["Roads and tunnels (FATE-128)<br/>A* between sites, cut and fill,<br/>tunnels carved, portals"]
+  RD --> H
+  RD --> SDF
+  RD --> PF
   L6 --> PF[["PrefabPlacement<br/>houses, gas station, wrecks"]]
 ```
 
@@ -1020,6 +1024,82 @@ All within the 2 ms budget. More relief means more chunk layers per column, so r
     - **Shaping is a flag, not a new generator version.** Raising `GEN_VERSION` would change every new mission world, and their goldens. Layer 8 is chosen by the world (`Generator::open_world`). Saved player worlds do not record it yet: a world save keeps only the generator version, so open-world saves need a `profile` in `WorldMeta` before player worlds use this generator.
     - **No hydraulic erosion or simulated rivers.** Erosion is the derivative-damped noise above, a pure function of the position, so a chunk is still generated alone, in under the 2 ms budget, the same on every machine. Rivers stay the noise-line rivers of layer 3; valleys follow them.
     - **Mesas use the existing materials** (dirt over rock). A dry ochre rock material comes with the biome palettes in the foliage PR.
+
+### Roads and tunnels (FATE-128)
+
+The open world (`Generator::open_world`) has a road network made from the seed: asphalt roads between points of interest, cut into hills and filled across valleys, and tunnels where a cut would be too deep. Everything is voxels: a road is the ground shaped to its profile, and a tunnel is carved out of the hill, so both can still be dug, widened, blasted or filled. Mission worlds have no network. Every number is in `data/worldgen.ron` `open_world.roads`, and the code is in `crates/world/src/roads.rs`.
+
+```mermaid
+flowchart LR
+  S["seed"] --> P["points of interest<br/>town, settlement + 5 sites<br/>900 to 2,600 m out, on dry land"]
+  P --> L["links: pairs nearest first,<br/>kept while they join the network<br/>(+1 for a loop)"]
+  L --> A["A* on a 32 m grid<br/>step = length × (1 + 60·grade²)<br/>× 12 if grade > 0.22, × 5 in water"]
+  A --> C["Chaikin ×3,<br/>points every 8 m"]
+  C --> F["profile: 64 m average,<br/>≤ 9 % grade per chord,<br/>ends pinned"]
+  F --> T{"cut > 9 m<br/>for ≥ 40 m?"}
+  T -->|"yes, ≤ 360 m"| TU["tunnel: road straightened<br/>across each mouth,<br/>portal in the cut"]
+  T -->|"no"| CF["cut and fill"]
+  T -->|"tunnel > 360 m"| X["link dropped,<br/>next pair tried"]
+  TU --> V["voxels"]
+  CF --> V
+```
+
+**Where roads go.** A* searches a 32 m grid of ground heights around the two ends. A step costs its length times $1 + k\,g^2$, where $g$ is its grade and $k$ is `slope_cost` (60). A step steeper than `steep_grade` (0.22) costs `steep_cost` (12) times more again, and a step through water costs `water_cost` (4) times more. So roads follow valleys and contour round hills, and they cross a river only where they must. A link that cannot be built (its ends too far apart in height for the grade, or a tunnel longer than 360 m) is dropped, and the next nearest pair is tried until every site is joined.
+
+**The profile.** The ground heights along the road, every 8 m, are averaged over 64 m, kept within what the grade allows from both pinned ends, and then clamped point to point to `max_grade` (9 %) over each pair's own straight distance. A road never climbs more than 9 % anywhere, and it meets the town edge and the settlement pad at their heights. The column carve then sets the ground to the road's height over the 8 m of asphalt and the 1.5 m shoulders (dirt), and blends back to the natural ground over 16 m. Water stops at the road, as if through a culvert, and caves stay 16 m clear of it, so no cave roof gives way under the asphalt.
+
+!!! example "Worked example: one step of the profile"
+    Two road points 8 m apart along a bend are 7.8 m apart in a straight line. The grade allows $0.09 \times 7.8 = 0.70$ m between them. If the averaged ground puts the second point 1.1 m higher, the forward pass lowers it to 0.70 m above the first, and the road is cut 0.4 m into the slope there. If the ground over the next 60 m stays more than 9 m above the road, those points become a tunnel.
+
+**Tunnels.** Where the cut is deeper than `tunnel_depth_m` (9 m) for at least 40 m, the road goes through the hill. The ground above stays, and each chunk carves the tunnel out of its voxels: a cross-section 9 m wide, walls 3.5 m high, an elliptic arch to 6.5 m, and asphalt on the floor. Open gaps under 40 m between two tunnels join them. The road is made straight across each mouth (3 points either side, easing back to the curve over 3 more), and a **tunnel portal** stands in the open cut there: a weathered concrete section 17.5 m long with a 9.4 m arch, its lamp face looking out. Residency loads the chunk layers down to a tunnel's floor under every column it passes.
+
+| Tunnel portal | In the world |
+| --- | --- |
+| ![The tunnel portal model: a weathered concrete arch section with sodium lamp housings and hazard stripes](../assets/img/world/fate-128-tunnel-portal.jpg) | ![The portal at the head of an open cut, the pickup on the asphalt](../assets/img/world/fate-128-roads-portal.jpg) |
+
+*`assets/props/tunnel_portal/`: Codex concept → TRELLIS.2 → Blender (12,000 triangles, 1024 px textures, three `COL_` hulls) → `fate-tools mesh-opt` (LOD levels of 8,486 and 4,342 triangles). The lamp housings have their own emissive material, `lamp_sodium`, for the night lighting.*
+
+![The pickup drives down the open cut, under the tunnel portal and into the tunnel](../assets/img/world/fate-128-roads-tunnel.gif)
+
+*`fate-client-native --scene test.roads.drive --frames 1800 --record roads.mp4`, seconds 7 to 20, Medium, noon. The tunnel's walls are lit by the sky as the open ground is. Shading inside it comes with the lighting work.*
+
+![Inside the tunnel: rock walls, an arched roof and the asphalt floor](../assets/img/world/fate-128-roads-inside.jpg)
+
+| Seed 26 (the sandbox) | Seed 1 | Seed 2 |
+| --- | --- | --- |
+| ![Seed 26's road network: dark asphalt lines between yellow sites, a short tunnel in magenta](../assets/img/world/fate-128-roads-map-26.jpg) | ![Seed 1's road network](../assets/img/world/fate-128-roads-map-1.jpg) | ![Seed 2's road network](../assets/img/world/fate-128-roads-map-2.jpg) |
+
+*6 km around spawn: `worldgen_map <seed> map.png 6000 1000 open`. Roads are dark grey, tunnels magenta, and the seeded sites yellow.*
+
+| Seed | Build | Sites | Roads | Length | Steepest | Deepest open cut | Highest fill | Tunnels | Portals |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 26 | 29 ms | 7 | 6 | 13.1 km | 9.0 % | 8.9 m | 13.9 m | 64 m | 2 |
+| 1 | 7 ms | 7 | 6 | 8.2 km | 9.0 % | 11.4 m | 25.4 m | none | 0 |
+| 2 | 6 ms | 7 | 6 | 8.3 km | 9.0 % | 8.4 m | 10.0 m | none | 0 |
+| 3 | 13 ms | 7 | 6 | 10.9 km | 9.0 % | 10.0 m | 9.4 m | 48 m, 32 m, 200 m, 336 m, 120 m, 48 m | 11 |
+
+*`cargo run --release -p fate-world --example road_stats`. Build is `Generator::open_world`, roads included, on one thread of an M1 Pro shared with other builds. A deep cut shorter than 40 m stays open, so the deepest open cut can pass 9 m. A tunnel's length counts from its first tunnel point to its last.*
+
+**Cost.** Chunk generation in mesa country with the roads (`open_world_bench`, one thread): seed 26 **0.93 ms** median and 1.47 ms p95 (0.83 and 1.39 ms without roads), seed 3 1.08 and 1.55 ms, all within the 2 ms budget. Each column asks the road lookup (a 64 m grid of segments) for the nearest road.
+
+
+**Tests.** `crates/world/tests/roads.rs` checks, for seeds 26, 1 and 2:
+
+- every road's points are at most 8 m apart and no pair is steeper than 9 %;
+- no tunnel is longer than 360 m;
+- at least three quarters of the sites are joined;
+- the ground is asphalt at the road's height away from the town;
+- inside a tunnel the voxels are air at 0.5 to 5.5 m, paved asphalt on the floor and rock above the arch;
+- after a 4 m crater dug into a tunnel wall and a 3 m one in its roof, the floor is still there and the way across the lane is still open;
+- residency loads down to the tunnel floor.
+
+`crates/game/tests/roads.rs` drives the pickup down every road of the sandbox seed, 13 km in all, with a pure-pursuit autopilot (16 m look-ahead at 15 m/s; 10 m at 10 m/s within 40 m of a tunnel). On every road it reaches the far end, never strays 8 m from the centre line, never rolls past `up.y` 0.5, and no wheel centre goes into the ground. `test.roads.drive` (and its golden) drives the first tunnel road from 200 m before the tunnel. `tests/cross_platform.rs` pins the network and the tunnel chunks natively and on wasm32.
+
+??? warning "Differences from Plane (FATE-128)"
+    - **No bridges.** A river crossing is a fill with the water stopped at the road (a culvert). Real bridges would be structures (prefabs), not voxels; they come later if the owner wants them.
+    - **Grip comes from the surface table**, as on the town's roads: asphalt is `TireSurface::Asphalt` in `data/materials.ron`. There is no separate road grip.
+    - **Tunnel lighting** is the portal's emissive lamps. Light inside the tunnel belongs to the day and night lighting work (fate-128-light).
+    - **One road class.** Every road is two-lane asphalt; dirt tracks and highways are a later step.
 
 ### Parameters
 
