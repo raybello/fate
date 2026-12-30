@@ -13,16 +13,37 @@ src=${1:-dist/web}
 out=${2:-site/play}
 [ -f "$src/fate_client_web_bg.wasm" ] || { echo "no web build in $src (run scripts/web-build.sh)" >&2; exit 2; }
 
-mkdir -p "$out"
-cp "$src"/fate_client_web.js "$src"/fate_client_web_bg.wasm "$out"/
-cp crates/client-web/web/coi.js crates/client-web/web/coi-sw.js crates/client-web/web/account.js "$out"/
-# The streamed assets: the index and its volumes (FATE-65). Volumes of an
-# earlier package have other names.
+# A file's content hash, for its name.
+hash() { { sha256sum "$1" 2>/dev/null || shasum -a 256 "$1"; } | cut -c1-16; }
+
+# <out>/h/ holds only files named by their content, which browsers may keep
+# for a year (tools/deploy/web/_headers): the wasm, its JS, the asset pack's
+# index and volumes (FATE-65). Rebuilt each time, so no old names pile up.
+rm -rf "$out/h"
+mkdir -p "$out/h"
+wasm=fate_client_web_bg.$(hash "$src/fate_client_web_bg.wasm").wasm
+cp "$src/fate_client_web_bg.wasm" "$out/h/$wasm"
+# The JS loads the wasm by name from its own folder.
+sed "s/fate_client_web_bg\.wasm/$wasm/g" "$src/fate_client_web.js" > "$out/h/js"
+grep -q "$wasm" "$out/h/js" || { echo "fate_client_web.js does not name its wasm" >&2; exit 1; }
+js=fate_client_web.$(hash "$out/h/js").js
+mv "$out/h/js" "$out/h/$js"
 [ -f "$src/fate.pak" ] || { echo "no $src/fate.pak (run scripts/build-pak.sh)" >&2; exit 2; }
-rm -f "$out"/fate-vol.*.pak
-cp "$src"/fate.pak "$src"/fate-vol.*.pak "$out"/
-sed 's|<html lang="en">|<html lang="en" data-default-query="?playtest=1">|' \
+pak=fate.$(hash "$src/fate.pak").pak
+cp "$src/fate.pak" "$out/h/$pak"
+cp "$src"/fate-vol.*.pak "$out/h/"
+
+# These keep their names, and browsers check them on every visit. The plain
+# fate.pak is how a page that was open during a deploy finds the new volumes.
+cp "$src/fate.pak" crates/client-web/web/coi.js crates/client-web/web/coi-sw.js "$out"/
+# The sign-in imports the client's JS too: the same file as the page's, or the
+# browser would start a second copy of the wasm.
+sed "s|\./fate_client_web\.js|./h/$js|" crates/client-web/web/account.js > "$out/account.js"
+grep -qF "./h/$js" "$out/account.js" || { echo "account.js: could not set ./h/$js" >&2; exit 1; }
+sed -e "s|<html lang=\"en\">|<html lang=\"en\" data-default-query=\"?playtest=1\" data-pak=\"h/$pak\">|" \
+  -e "s|\./fate_client_web\.js|./h/$js|" \
   crates/client-web/web/index.html > "$out/index.html"
-grep -q 'data-default-query="?playtest=1"' "$out/index.html" \
-  || { echo "index.html: could not set the playtest default" >&2; exit 1; }
+for want in 'data-default-query="?playtest=1"' "data-pak=\"h/$pak\"" "./h/$js"; do
+  grep -qF "$want" "$out/index.html" || { echo "index.html: could not set $want" >&2; exit 1; }
+done
 echo "playtest build in $out ($(du -sh "$out" | cut -f1))"
