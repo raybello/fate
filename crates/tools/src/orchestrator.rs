@@ -344,6 +344,10 @@ pub struct ThisMachine {
     pub tls: Option<(PathBuf, PathBuf)>,
     /// The `server_key` id of the activity servers it starts.
     pub server_id: u32,
+    /// The secret key file the servers sign their match reports with, and
+    /// the spool they leave undelivered ones in (`--key`, `--spool`). Without
+    /// it a server builds its report but cannot sign it.
+    pub report: Option<(PathBuf, PathBuf)>,
 }
 
 /// A port that is free now for QUIC, with the next one free for the WebSocket
@@ -385,6 +389,13 @@ impl Machine for ThisMachine {
         let mut cmd = Command::new(&self.binary);
         if let Some((cert, key)) = &self.tls {
             cmd.arg("--cert").arg(cert).arg("--cert-key").arg(key);
+        }
+        if let Some((key, spool)) = &self.report {
+            cmd.args(["--server-id", &self.server_id.to_string()])
+                .arg("--key")
+                .arg(key)
+                .arg("--spool")
+                .arg(spool);
         }
         let child = cmd
             .args(["--activity", &launch.activity])

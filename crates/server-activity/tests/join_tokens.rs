@@ -149,6 +149,7 @@ fn queued_players_join_with_tokens_play_and_get_their_vehicles_back() {
         tls: Some((cert, cert_key)),
         // No report key here: the servers send no match report.
         server_id: 4,
+        report: None,
     };
     let def = activity::find(DUEL).expect("activity");
     let tuning = Tuning::load().expect("tuning");
