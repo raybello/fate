@@ -25,6 +25,7 @@ stable toolchain. Every package is named `fate-<crate>` and lives in
 | `fate-meta` | lib | Persistence interface: domain types, the `MetaStore` trait, rules and the conformance suite ([meta](meta.md)) |
 | `fate-meta-memory` | lib | In-memory, deterministic `MetaStore` for tests, sandbox mode and the balance simulator |
 | `fate-meshopt` | lib | Mesh optimisation for the asset import flow: simplification, vertex cache, overdraw and fetch order, quantisation ([mesh optimisation](../specs/mesh-optimisation.md)) |
+| `fate-pak` | lib + bin | The [asset pack](../specs/asset-pack.md), `fate.pak`: its format and reader for the clients, its builder for the tools |
 | `fate-meta-spacetime` | lib | `MetaStore` over the SpacetimeDB module in `backend/spacetime/` ([persistence](persistence.md)) |
 
 The SpacetimeDB module (FATE-43) lives at `backend/spacetime/`, outside the
@@ -71,11 +72,11 @@ graph RL
   meta-memory --> meta
   meta-spacetime --> meta
   game -.-> meta
-  client-web --> render & audio & ui & net & game
-  client-native --> render & audio & ui & net & replay & game
+  client-web --> render & audio & ui & net & game & pak
+  client-native --> render & audio & ui & net & replay & game & pak
   server-activity --> net & replay & game
   server-world --> net & replay & game
-  tools --> net & replay & game
+  tools --> net & replay & game & pak
 ```
 
 `crates/tools/tests/dependency_rules.rs` enforces these rules with
