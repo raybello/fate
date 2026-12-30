@@ -114,8 +114,10 @@ Activities are data, one file each in `data/activities`:
 
 --8<-- "reference/generated/activities.md"
 
-A scenario id in place of an activity is a **free run**: it plays from the first tick with whoever
-joined, and never ends by itself.
+The activity server polls for joins at 60 Hz before the first player arrives. The lobby deadline
+counts down during this wait, and the first join starts simulation at tick zero. A scenario id in
+place of an activity is a **free run** that can wait indefinitely for its first player and never
+ends by itself.
 
 ### Rules
 
@@ -190,10 +192,9 @@ simulation thread, so other work on the machine does not raise them.
 !!! info "Differences from Plane (07b §3)"
     - **A vehicle whose player does not come back is parked, not removed.** Replays hold inputs and
       no leave events, so removing it would make the replay differ from the match.
-    - **An empty or waiting server still steps the physics.** The target of 1% CPU for an empty
-      instance (07b §12) is not met yet.
     - **The orchestrator registers the server.** The server talks to the meta store once, at the end, to
-      send its signed match report (FATE-61). There is no replay upload yet.
+      send its signed match report (FATE-61). With `FATE_S3_ENDPOINT` set, it uploads the match replay
+      too (FATE-64).
     - **LOD tiers are decided every tick**, not every 30 ticks. The game already did so, and the
       1-second dwell and 10 m hysteresis stop them flickering.
     - **Part bodies are disabled and kept**, not taken from a pool, below tier 1. See

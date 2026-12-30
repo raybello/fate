@@ -7,7 +7,7 @@ use fate_ui::silhouette::Silhouette;
 /// One vehicle's damage silhouette files, by its model: (glb path, regions
 /// mask png, colour table), as `tools/blender/topdown_all.sh` renders them.
 /// The masks are streamed (fetched the first time the vehicle is driven;
-/// `scripts/copy-streamed-assets.sh` ships them); the colour tables, about
+/// `fate.pak` ships them); the colour tables, about
 /// 1 KB of text each, are compiled in.
 macro_rules! silhouette {
     ($id:literal) => {

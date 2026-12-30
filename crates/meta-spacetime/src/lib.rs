@@ -27,7 +27,7 @@ mod module_bindings;
 
 use module_bindings::{
     DbConnection, MyItemsTableAccess, MyMaterialsTableAccess, MyPatternsTableAccess,
-    MyPerksTableAccess, MyTuningTableAccess, meta_call, register_server,
+    MyPerksTableAccess, MyTuningTableAccess, allow_issuer, meta_call, register_server,
 };
 
 /// This crate's package name.
@@ -228,6 +228,23 @@ impl SpacetimeStore {
                     let _ = tx.send(res);
                 },
             )
+            .map_err(backend)?;
+        rx.await
+            .map_err(backend)?
+            .map_err(backend)?
+            .map_err(MetaError::Backend)
+    }
+
+    /// Publisher only: allows or refuses an identity provider's tokens for
+    /// linking and signing in (FATE-99, ADR 0016).
+    pub async fn allow_issuer(&self, issuer: &str, allowed: bool) -> R<()> {
+        let c = self.service().await?;
+        let (tx, rx) = oneshot::channel();
+        c.conn
+            .reducers
+            .allow_issuer_then(issuer.to_string(), allowed, move |_, res| {
+                let _ = tx.send(res);
+            })
             .map_err(backend)?;
         rx.await
             .map_err(backend)?

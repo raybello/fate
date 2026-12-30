@@ -218,6 +218,53 @@ pub struct Replica {
     pub detail: Detail,
 }
 
+/// Ticks between snapshots: 30 Hz (07b §1).
+pub const SNAPSHOT_EVERY: u32 = 2;
+
+/// One hash per replicated object (net id, hash), in id order: what a match
+/// replay stores every 60 ticks so a divergence names the object (FATE-64).
+/// It covers everything [`replicas`] reports, bit for bit.
+pub fn replica_hashes(world: &World) -> Vec<(u32, u64)> {
+    replicas(world)
+        .iter()
+        .map(|r| {
+            let mut h = fate_core::hash::StateHasher::new();
+            let m = &r.motion;
+            for c in m.pos.chunk.to_array() {
+                h.u64(c as u64);
+            }
+            h.vec3(m.pos.local)
+                .quat(m.rot)
+                .vec3(m.lin_vel)
+                .vec3(m.ang_vel);
+            match &r.detail {
+                Detail::Vehicle(v) => {
+                    h.u32(0).bytes(v.def_id.as_bytes());
+                    h.u64(v.driver.map_or(u64::MAX, |d| d as u64));
+                    h.u32(u32::from(v.lod_tier)).f32(v.rpm).u32(v.gear as u32);
+                    for w in &v.wheels {
+                        h.f32(w.steer).f32(w.spin).f32(w.compression_m);
+                    }
+                    for p in &v.parts {
+                        h.u32(u32::from(p.attached)).f32(p.health);
+                    }
+                }
+                Detail::Drone { kind, hp, brain } => {
+                    h.u32(1).u64(*kind as u64).f32(*hp);
+                    h.bytes(format!("{brain:?}").as_bytes());
+                }
+                Detail::Cargo { item_id, welded } => {
+                    h.u32(2).bytes(item_id.as_bytes());
+                    if let Some((on, iso)) = welded {
+                        h.u32(on.0).vec3(iso.pos).quat(iso.rot);
+                    }
+                }
+            }
+            (r.id.0, h.finish())
+        })
+        .collect()
+}
+
 /// The state of every object [`NetIds`] knows, in id order. Only reads.
 pub fn replicas(world: &World) -> Vec<Replica> {
     let Some(ids) = world.get_resource::<NetIds>() else {

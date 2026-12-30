@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#000000"/>
+  <!-- Guard: symmetrical chamfered armor shield with top turret barrel crest and machined crosshair notch -->
+  <!-- Short angular turret barrel rising from top crest -->
+  <polygon fill="#FFFFFF" points="462,108 562,108 584,228 440,228"/>
+  <!-- Thin black bore cut at barrel tip -->
+  <polygon fill="#000000" points="498,108 526,108 526,164 498,164"/>
+  <!-- Symmetrical chamfered hexagonal/chevron armor shield body -->
+  <polygon fill="#FFFFFF" points="168,266 410,230 434,264 590,264 614,230 856,266 856,574 512,916 168,574"/>
+  <!-- Upper shoulder bevel cuts (matching hud.elite machined feel) -->
+  <polygon fill="#000000" points="168,354 274,354 316,396 168,396"/>
+  <polygon fill="#000000" points="856,354 750,354 708,396 856,396"/>
+  <!-- Central machined crosshair reticle cut cleanly into the shield -->
+  <!-- Vertical crosshair slots -->
+  <polygon fill="#000000" points="490,320 534,320 534,474 490,474"/>
+  <polygon fill="#000000" points="490,618 534,618 534,772 490,772"/>
+  <!-- Horizontal crosshair slots -->
+  <polygon fill="#000000" points="286,524 440,524 440,568 286,568"/>
+  <polygon fill="#000000" points="584,524 738,524 738,568 584,568"/>
+  <!-- Inner octagon reticle ring cut -->
+  <polygon fill="#000000" points="434,468 590,468 624,502 624,590 590,624 434,624 400,590 400,502"/>
+  <!-- Solid white diamond target core inside the reticle -->
+  <polygon fill="#FFFFFF" points="512,494 564,546 512,598 460,546"/>
+</svg>

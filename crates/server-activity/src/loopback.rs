@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use fate_core::rng::{self, Rng as _};
 use fate_core::{App, InputFrame, Tick};
+use fate_game::activity::BotInputs;
 use fate_game::scenarios::{self, Scenario};
 
 use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot};
@@ -22,6 +23,8 @@ pub const LEAD: u32 = 3;
 /// The bots and their link.
 pub struct BotLink {
     script: Box<dyn Scenario>,
+    /// The scene's own bots, when they read the world ([`BotInputs`]).
+    live: Option<BotInputs>,
     bots: usize,
     /// Every bot's inputs by tick, from tick 0.
     sent: Vec<Vec<InputFrame>>,
@@ -48,6 +51,7 @@ impl BotLink {
         script.build(&mut App::new(), seed);
         Some(Self {
             script,
+            live: None,
             bots,
             sent: Vec::new(),
             loss,
@@ -58,6 +62,20 @@ impl BotLink {
             snapshots: 0,
             last: None,
         })
+    }
+
+    /// The same bots playing what the scene's own bots choose each tick
+    /// (`live`, read from the server's world), instead of a script.
+    pub fn live(
+        scenario: &str,
+        live: BotInputs,
+        bots: usize,
+        loss: f32,
+        seed: u64,
+    ) -> Option<Self> {
+        let mut link = Self::new(scenario, bots, loss, seed)?;
+        link.live = Some(live);
+        Some(link)
     }
 
     /// What the bots meant to do on `tick`.
@@ -72,6 +90,10 @@ const LOSS_STREAM: u64 = 1 << 32;
 
 impl Link for BotLink {
     fn receive(&mut self, out: &mut Vec<LinkEvent>) {
+        // No bot will consume the script or its growing redundancy history.
+        if self.bots == 0 {
+            return;
+        }
         if self.tick == 0 {
             // Everyone joins at once, and gets the slot of their number.
             out.extend((0..self.bots as u64).map(|n| LinkEvent::Join {
@@ -82,7 +104,11 @@ impl Link for BotLink {
         let newest = self.tick + LEAD;
         while self.sent.len() <= newest as usize {
             let t = Tick(self.sent.len() as u32);
-            self.sent.push(self.script.inputs(t));
+            let frames = match &self.live {
+                Some(live) => (live.0)(),
+                None => self.script.inputs(t),
+            };
+            self.sent.push(frames);
         }
         let first = (newest + 1).saturating_sub(REDUNDANCY as u32);
         for player in 0..self.bots {

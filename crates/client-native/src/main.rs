@@ -45,6 +45,7 @@ mod playtest;
 use demo::game_ui::GameUi;
 use demo::{CameraMode, Demo, NetSession};
 
+mod account;
 mod aim_capture;
 mod audio_out;
 mod camp_capture;
@@ -62,6 +63,7 @@ mod nav_capture;
 mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
+mod quarry_capture;
 mod terrain_capture;
 mod tread_capture;
 mod vfx_capture;
@@ -280,6 +282,10 @@ struct Args {
     /// this folder, then exit.
     #[arg(long, value_name = "DIR")]
     cue_capture: Option<PathBuf>,
+    /// Capture Quarry Rush with its bots (FATE-63): the objective cue
+    /// stills and GIFs, headless into this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    quarry_capture: Option<PathBuf>,
     /// Capture the Hollow drones' orbit GIF and stills headless into this
     /// folder, then exit (FATE-50 part 2).
     #[arg(long, value_name = "DIR")]
@@ -391,6 +397,30 @@ struct Args {
     /// Print the version line and exit.
     #[arg(long)]
     print_version: bool,
+    /// Sign in to the meta store at this SpacetimeDB URL (FATE-99): the
+    /// token is kept in the OS keychain. Without it the game plays solo.
+    #[arg(long, value_name = "URL")]
+    meta: Option<String>,
+    /// The meta store's database.
+    #[arg(long, value_name = "DB", default_value = "fate-meta")]
+    meta_db: String,
+    /// The identity provider for --link-account and --recover-account
+    /// (an OIDC issuer URL; `fate-auth --dev` in development).
+    #[arg(long, value_name = "URL")]
+    issuer: Option<String>,
+    /// The provider's client id for this app.
+    #[arg(long, value_name = "ID", default_value = "fate-desktop")]
+    client_id: String,
+    /// Link this machine's account to the provider, in the browser, and exit.
+    #[arg(long, requires_all = ["meta", "issuer"])]
+    link_account: bool,
+    /// Sign in to the provider's account on this machine, in the browser,
+    /// and exit: the account recovered from another device.
+    #[arg(long, requires_all = ["meta", "issuer"])]
+    recover_account: bool,
+    /// Forget the kept sign-in token and exit.
+    #[arg(long)]
+    sign_out: bool,
 }
 
 struct Running {
@@ -1205,6 +1235,9 @@ fn main() -> Result<()> {
         args.play = p.play;
         args.menu = p.title_menu;
     }
+    if let Some(code) = account_commands(&args)? {
+        std::process::exit(code);
+    }
     if args.print_version {
         println!("{}", version_line());
         return Ok(());
@@ -1288,6 +1321,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.cue_capture {
         return cue_capture::run(dir);
+    }
+    if let Some(dir) = &args.quarry_capture {
+        return quarry_capture::run(dir);
     }
     if let Some(dir) = &args.hollow_capture {
         return hollow_capture::run(dir);
@@ -1458,6 +1494,54 @@ fn join_server(renderer: &mut Renderer, args: &Args, addr: &str) -> Result<Demo>
         }
     }
     Ok(demo)
+}
+
+/// The sign-in commands (FATE-99), which run and exit: `Some(exit code)`.
+/// With only `--meta`, signs in beside the game's start and returns `None`.
+fn account_commands(args: &Args) -> Result<Option<i32>> {
+    use account::{Keychain, Meta, Provider, TokenStore};
+    if args.sign_out {
+        Keychain::APP.clear()?;
+        println!("signed out: the token is gone from the keychain");
+        return Ok(Some(0));
+    }
+    let Some(url) = &args.meta else {
+        return Ok(None);
+    };
+    let meta = Meta {
+        url: url.trim_end_matches('/').to_string(),
+        db: args.meta_db.clone(),
+    };
+    if args.link_account || args.recover_account {
+        let provider = Provider {
+            issuer: args.issuer.clone().unwrap_or_default(),
+            client: args.client_id.clone(),
+        };
+        let id_token = provider.id_token(&account::open_browser)?;
+        let acc = if args.link_account {
+            meta.sign_in(&Keychain::APP)?;
+            meta.link(&Keychain::APP, &id_token)?
+        } else {
+            meta.recover(&Keychain::APP, &id_token)?
+        };
+        println!(
+            "{} account {} ({})",
+            if args.link_account {
+                "linked"
+            } else {
+                "recovered"
+            },
+            acc.id,
+            acc.display_name
+        );
+        return Ok(Some(0));
+    }
+    // Sign in without holding up the start; the game plays on either way.
+    std::thread::spawn(move || match meta.sign_in(&Keychain::APP) {
+        Ok(a) => eprintln!("fate: signed in as account {} ({})", a.id, a.display_name),
+        Err(e) => eprintln!("fate: sign-in failed, playing solo: {e:#}"),
+    });
+    Ok(None)
 }
 
 #[cfg(test)]
