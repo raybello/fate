@@ -43,6 +43,8 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         "fate-meta-memory",
         "fate-meta-spacetime",
         "fate-meshopt",
+        // `fate-tools dev-match`'s rival player joins matches (FATE-60).
+        "fate-transport",
     ];
     BTreeMap::from([
         ("fate-core", &[][..]),
