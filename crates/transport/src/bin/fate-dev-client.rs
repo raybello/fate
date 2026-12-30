@@ -6,12 +6,17 @@
 //! fate-dev-client --hash <sha256 from the server> [--host 127.0.0.1]
 //!                 [--port 4433] [--ws-port 4434] [--seconds 10]
 //!                 [--token dev] [--summary]
+//!                 [--ws-url wss://fate-play.example/m/4434/play-ws]
 //! ```
 //!
 //! `--token` names the player (any text in dev; one slot per token).
 //! `--summary` prints a last JSON line (`summary {...}`): the transport, the
 //! snapshots decoded, and the snapshot rate from the first snapshot to the
 //! end, for `scripts/mixed-match.mjs` (FATE-67).
+//!
+//! `--ws-url` connects only to that WebSocket address, as a tester does
+//! through the playtest tunnel (ADR 0017); a `wss://` certificate must
+//! chain to the platform roots, or to `SSL_CERT_FILE` for a dev CA.
 
 use std::time::{Duration, Instant};
 
@@ -45,10 +50,13 @@ fn main() {
         .into_iter()
         .collect();
     let cfg = NetConfig::builtin();
+    let ws_url = arg(&args, "--ws-url");
     let mut link = NativeClient::connect(ClientOptions {
-        wt_url: Some(format!("https://{host}:{port}/play")),
+        wt_url: ws_url
+            .is_none()
+            .then(|| format!("https://{host}:{port}/play")),
         cert_hashes: hashes,
-        ws_url: Some(format!("ws://{host}:{ws_port}/play-ws")),
+        ws_url: Some(ws_url.unwrap_or_else(|| format!("ws://{host}:{ws_port}/play-ws"))),
         wt_timeout: WT_TIMEOUT,
         join: Event::Join {
             protocol_version: PROTOCOL_VERSION,

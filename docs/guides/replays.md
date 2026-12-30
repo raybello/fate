@@ -68,12 +68,17 @@ A 10-minute match with 30 players is about 196 KB, or 324 B/s, against the
 2 MB budget. Checkpoints cost about 34 µs once a second (ADR 0017 has the
 measurements).
 
+## Upload
+
+With `FATE_S3_ENDPOINT` set (and `FATE_S3_BUCKET`, `FATE_S3_ACCESS_KEY`,
+`FATE_S3_SECRET_KEY`), the server PUTs each match replay to
+`replays/{activity}/{yyyy-mm-dd}/{match_id}.fatereplay.zst` at the end of the
+match, signed with AWS Signature Version 4. The bucket's lifecycle rule
+deletes replays after 14 days. The [dev stack](dev-stack.md) runs it end to
+end: a bot match uploads its replay, which is read back and verified.
+
 ## Still to come
 
-- **Upload:** each replay goes to
-  `replays/{activity}/{yyyy-mm-dd}/{match_id}.fatereplay.zst` in object
-  storage, kept for 14 days. That needs the object storage client, which
-  doesn't exist yet.
 - **Viewer:** `fate-tools replay view` will use the native renderer with a
   free camera, a timeline scrubber and player picking.
 - **Report flow:** a player report carries the match id and a timestamp,
