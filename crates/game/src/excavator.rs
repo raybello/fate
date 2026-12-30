@@ -252,7 +252,7 @@ pub struct Excavator {
 /// `hint`: the zero of the terrain's signed distance, by bisection. `None`
 /// where the terrain is not loaded (it reads as air).
 pub fn ground_y(world: &WorldData, origin: &WorldOrigin, x: f32, z: f32, hint: f32) -> Option<f32> {
-    let d = |y: f32| world.sample(origin.to_world(Vec3::new(x, y, z))).0;
+    let d = |y: f32| world.sample_exact(origin.to_world(Vec3::new(x, y, z))).0;
     let (mut lo, mut hi) = (hint - 4.0, hint + 4.0);
     if d(lo) >= 0.0 || d(hi) <= 0.0 {
         return None;
@@ -526,7 +526,7 @@ pub fn excavator_control(
         {
             let teeth = r.teeth(&to[4]);
             let at = origin.to_world(teeth);
-            if t.world.sample(at).0 < 0.0 {
+            if t.world.sample_exact(at).0 < 0.0 {
                 t.pending.push(Edit::sphere(
                     at,
                     r.dig_radius_m,

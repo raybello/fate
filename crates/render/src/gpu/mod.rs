@@ -76,6 +76,9 @@ struct Globals {
     cam_right: [f32; 4],
     cam_up: [f32; 4],
     sun_dir: [f32; 4],
+    moon_dir: [f32; 4],
+    moon_color: [f32; 4],
+    headlight: [[f32; 4]; 3],
     sun_color: [f32; 4],
     zenith: [f32; 4],
     horizon: [f32; 4],
@@ -375,6 +378,7 @@ pub struct Renderer {
     terrain_params: wgpu::Buffer,
     meshes: Vec<Option<GpuMesh>>,
     materials: Vec<MaterialDesc>,
+    sodium_materials: Vec<MaterialId>,
     groups: Vec<PartGroup>,
     /// Dent meshes by the mesh they were split from, with how many part
     /// groups use each: vehicles drawn from the same model share them.
@@ -764,6 +768,7 @@ impl Renderer {
             terrain_params,
             meshes: Vec::new(),
             materials: Vec::new(),
+            sodium_materials: Vec::new(),
             groups: Vec::new(),
             dense_of: Default::default(),
             lod_memory: Default::default(),
@@ -1556,7 +1561,11 @@ impl Renderer {
                 .map(|m| {
                     let mut d = m.desc;
                     d.texture = m.texture.and_then(|i| up.tex.get(i).copied());
-                    self.upload_material(&d)
+                    let id = self.upload_material(&d);
+                    if d.emissive != [0.0; 3] && crate::day_night::sodium_material(&m.name) {
+                        self.sodium_materials.push(id);
+                    }
+                    id
                 })
                 .collect();
             let fallback = self.upload_material(&MaterialDesc::default());
@@ -1732,7 +1741,15 @@ impl Renderer {
 
     /// Starts a frame seen through `cam`.
     pub fn begin_frame(&mut self, cam: &Camera) -> Frame {
-        Frame::new(*cam, self.materials.clone())
+        let mut materials = self.materials.clone();
+        if !self.sodium_materials.is_empty() {
+            let scale = crate::day_night::sodium_emission(self.lighting.headlight);
+            for id in &self.sodium_materials {
+                let d = &mut materials[id.0 as usize];
+                d.emissive = d.emissive.map(|channel| channel * scale);
+            }
+        }
+        Frame::new(*cam, materials)
     }
 
     /// Renders and presents the frame. A lost or outdated surface is

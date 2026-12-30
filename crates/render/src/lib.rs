@@ -25,6 +25,7 @@ mod backend;
 pub mod camera;
 pub mod cascades;
 pub mod culling;
+pub mod day_night;
 pub mod decals;
 pub mod dent;
 pub mod glb;
@@ -134,6 +135,14 @@ pub struct Lighting {
     pub height_fog: (f32, f32, f32),
     /// Scene exposure before tone mapping.
     pub exposure: f32,
+    /// Direction towards the moon, in world space.
+    pub moon_dir: Vec3,
+    /// Moon radiance in linear RGB.
+    pub moon_color: Vec3,
+    /// Linear RGB multiplier before tone mapping.
+    pub grade: Vec3,
+    /// Local vehicle headlight intensity, from zero to one.
+    pub headlight: f32,
 }
 
 impl Default for Lighting {
@@ -159,6 +168,10 @@ impl Lighting {
                 p.height_fog_falloff,
             ),
             exposure: p.exposure,
+            moon_dir: Vec3::Y,
+            moon_color: Vec3::ZERO,
+            grade: Vec3::ONE,
+            headlight: 0.0,
         }
     }
 
@@ -298,6 +311,7 @@ pub struct SeeThrough {
 /// [`Renderer::end_frame`].
 pub struct Frame {
     camera: Camera,
+    headlight: [[f32; 4]; 3],
     /// (mesh, texture slot, instance).
     draws: Vec<(MeshId, u32, InstanceRaw)>,
     /// Tread meshes (FATE-135): (mesh, texture slot, instance, tread).
@@ -326,6 +340,7 @@ impl Frame {
     fn new(camera: Camera, materials: Vec<MaterialDesc>) -> Self {
         Self {
             camera,
+            headlight: [[0.0; 4]; 3],
             draws: Vec::new(),
             treads: Vec::new(),
             terrain: Vec::new(),
