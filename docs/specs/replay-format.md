@@ -1,4 +1,4 @@
-# Replay format (`.fatereplay`, versions 1 to 4)
+# Replay format (`.fatereplay`, versions 1 to 6)
 
 !!! info "Source"
     Spec 06a §6, implemented in FATE-16, in the `fate-replay` crate since FATE-157 (also `fate_tools::replay`).
@@ -127,9 +127,44 @@ the same gets the same ids. `fate-tools replay verify` compares the
 checkpoints, and at the first one that differs it names the objects whose
 hashes changed.
 
-Only match replays are version 4. Every other recording keeps its version
-and its bytes, and readers accept versions 1 to 4. See
-[ADR 0017](../adr/0017-match-replays.md).
+Only match replays are version 4 or later. Every other recording keeps its
+version and its bytes. See [ADR 0017](../adr/0017-match-replays.md).
+
+## Version 5: lag-compensation rewinds (FATE-64)
+
+Version 5 belongs to the replay viewer (PR 276): the rewinds follow the match
+log. Main neither writes nor reads it yet.
+
+## Version 6: the match clock (FATE-64)
+
+The rules of an activity's scene (Quarry Rush's waves, respawns and quota) run
+on its `MatchClock`, which the activity server sets as the match moves through
+its phases. A match replay of such a scene is written as version 6: version 4,
+followed by:
+
+| Offset | Field | Encoding |
+| --- | --- | --- |
+| after the match log | version 5's rewind count, 0 when there are none | u32 LE |
+| then | the clock's changes | bincode 2, standard config: `Vec<(u32, ClockChange)>`, (tick, the clock as set before that tick) |
+
+**`ClockChange`:**
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `running_from` | `Option<u32>` | The first tick of play |
+| `players` | `u32` | Players in the match when it started |
+| `over` | `bool` | The match is over: the scene's rules stop |
+
+```mermaid
+flowchart LR
+  v4["version 4 layout"] --> r["u32 rewind count"] --> c0["tick 0: not running"] --> c1["start: running_from, players"] --> c2["end: over"]
+```
+
+Playback sets the clock before each tick that has a change. From tick 0 on
+the scene leaves the clock alone, as it does on the server. Without it, the scene
+starts the match by itself at its offline tick: a Quarry Rush replay then
+stopped matching at the first wave. A match in a scene with no `MatchClock`
+(`activity.yard_skirmish`) stays version 4, byte for byte.
 
 ## Playback rules
 
