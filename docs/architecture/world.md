@@ -103,12 +103,14 @@ Loading a chunk generates it and replays every edit, so an evicted and reloaded 
 
 `WorldData::sample(p)` interpolates the finest loaded chunk containing `p` trilinearly and returns the material of the solid sample nearest the surface among the eight around `p`, which is what a wheel resting on the ground reads.
 
-**The simulation reads the authoritative field (FATE-128).** What `sample` returns depends on which chunks are loaded, and that depends on where the players and cameras are: a server, each client and each view load different sets. So simulation code reads with `WorldData::sample_exact(p)` instead. It interpolates the LOD 0 chunk the same way: the loaded one when residency has it, else the one `WorldData::build` makes (the generator plus every edit), kept in a 16-chunk cache until the next edit. A spawn height 500 m from every player (`mission::ground_y`), a parked excavator's footing (`excavator::ground_y`), a blast's depth, a channel's progress, a quarry face and a tyre's surface all read it. `tests/sample_exact.rs` checks that the same queries give the same answers with nothing loaded, with the game's rings loaded, and with every LOD 0 chunk loaded, before and after a dig. `sample` stays for the renderer and tools.
+**The simulation reads the authoritative field (FATE-128).** What `sample` returns depends on which chunks are loaded, and that depends on where the players and cameras are: a server, each client and each view load different sets. So simulation code reads with `WorldData::sample_exact(p)` instead. It interpolates the LOD 0 chunk the same way: the loaded one when residency has it, else the one `WorldData::build` makes (the generator plus every edit), kept in a 16-chunk cache until an edit touches it (`lod0_chunks`). A spawn height 500 m from every player (`mission::ground_y`), a parked excavator's footing (`excavator::ground_y`), a blast's depth, a channel's progress, a quarry face and a tyre's surface all read it. `tests/sample_exact.rs` checks that the same queries give the same answers with nothing loaded, with the game's rings loaded, and with every LOD 0 chunk loaded, before and after a dig. `sample` stays for the renderer and tools.
 
 | Query | Reads | Same on every machine |
 | --- | --- | --- |
 | `sample` | the finest loaded chunk (LOD 0, 1, 2…) | only where LOD 0 is loaded |
 | `sample_exact` | LOD 0: loaded, else built on demand | always |
+
+A miss costs one chunk build. In the worst case, a cave district (`--example sample_exact_bench`, seed 1, 48 chunks on an empty world): **native 1.09 ms median and 1.20 ms max; wasm32 under Node WASI 1.99 ms median and 2.90 ms max**. A hit costs under 1 µs. Misses happen only for queries far from every player (spawns, a parked excavator), once per chunk until an edit touches it.
 
 `WorldData::mined_yield(edit)` says what a `Remove` would dig out, without changing anything:
 

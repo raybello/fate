@@ -90,12 +90,10 @@ pub struct WorldData {
     /// records. `None` for activity maps and test scenes, which keep exact
     /// edits and save nothing.
     pub saved: Option<crate::persist::SavedWorld>,
-    /// Bumped whenever what [`WorldData::build`] makes can change: an edit,
-    /// a save attached, a compaction (FATE-128).
-    revision: u64,
     /// LOD 0 chunks [`WorldData::sample_exact`] built because they were not
-    /// loaded, with the revision they were built at; the newest last.
-    exact: std::sync::Mutex<Vec<(ChunkCoord, u64, Arc<Chunk>)>>,
+    /// loaded (FATE-128), the newest last. An edit drops the ones it
+    /// touches; a save attached or a compaction drops them all.
+    exact: std::sync::Mutex<Vec<(ChunkCoord, Arc<Chunk>)>>,
 }
 
 /// How many chunks [`WorldData::sample_exact`] keeps that residency had
@@ -330,7 +328,6 @@ impl WorldData {
             source,
             events: Vec::new(),
             saved: None,
-            revision: 0,
             exact: std::sync::Mutex::new(Vec::new()),
         }
     }
@@ -503,7 +500,13 @@ impl WorldData {
     /// across chunk borders: a mesh reads one sample past its positive faces,
     /// so a change at a chunk's first sample row dirties the chunk below it.
     pub fn apply(&mut self, e: &Edit) -> DirtySet {
-        self.revision += 1;
+        {
+            let cache = self.exact.get_mut().expect("exact cache");
+            if !cache.is_empty() {
+                let touched = lod0_chunks(e);
+                cache.retain(|(c, _)| !touched.contains(c));
+            }
+        }
         let mut e = *e;
         e.seq = self.edits.len() as u64;
         // A world that persists applies the edit as its record reads back,
@@ -545,7 +548,7 @@ impl WorldData {
     /// on is quantised and journaled. Attach before play: edits applied
     /// before are not journaled. An activity world's save is ignored.
     pub fn attach_save(&mut self, saved: crate::persist::SavedWorld) -> Attached {
-        self.revision += 1;
+        self.exact.get_mut().expect("exact cache").clear();
         if !saved.meta.kind.persists() {
             return Attached::default();
         }
@@ -624,7 +627,7 @@ impl WorldData {
         store: &mut dyn crate::persist::WorldStore,
         rules: &crate::persist::SaveRules,
     ) -> Result<(), crate::persist::StoreError> {
-        self.revision += 1;
+        self.exact.get_mut().expect("exact cache").clear();
         let Some(saved) = &self.saved else {
             return Ok(());
         };
@@ -682,7 +685,7 @@ impl WorldData {
     /// authoritative field (FATE-128): LOD 0, the generator plus every
     /// edit, whatever residency has loaded. The loaded LOD 0 chunk when
     /// there is one, else the chunk [`WorldData::build`] makes, kept in a
-    /// small cache until the next edit. Simulation code reads the ground
+    /// small cache until an edit touches it. Simulation code reads the ground
     /// with this, so its results never depend on which chunks streaming
     /// loaded, which differs between a server, its clients and their views.
     pub fn sample_exact(&self, p: WorldPos) -> (f32, Material) {
@@ -691,22 +694,18 @@ impl WorldData {
             return sample_chunk(chunk, c, p);
         }
         let mut cache = self.exact.lock().expect("exact cache");
-        if let Some(i) = cache
-            .iter()
-            .position(|(k, rev, _)| *k == c && *rev == self.revision)
-        {
+        if let Some(i) = cache.iter().position(|(k, _)| *k == c) {
             let hit = cache.remove(i);
-            let out = sample_chunk(&hit.2, c, p);
+            let out = sample_chunk(&hit.1, c, p);
             cache.push(hit);
             return out;
         }
         let chunk = Arc::new(self.build(c));
         let out = sample_chunk(&chunk, c, p);
-        cache.retain(|(_, rev, _)| *rev == self.revision);
         if cache.len() >= EXACT_CACHE {
             cache.remove(0);
         }
-        cache.push((c, self.revision, chunk));
+        cache.push((c, chunk));
         out
     }
 
