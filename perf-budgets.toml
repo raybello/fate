@@ -236,6 +236,11 @@ water_draws = 60
 # fate-client-web is back at the profile's opt-level 3 (no frame-time
 # cost) and only fate-transport stays at z. FATE-60's SpacetimeDB lobby
 # raises it again on top of this.
+# Raised to 7.0 in FATE-57 (PR 251, owner-approved 2026-12-30): the client
+# perf work (rewind snapshots, remote stand-ins) put the web build at
+# 6.891 MB gzip with fate-client-web back at opt-level s, under 0.01 MB
+# from 6.9. opt-level s stays: it costs about 0.06 ms of main-thread time
+# a frame and no frame interval (the table in PR 251).
 # Then 7.4 in FATE-60 (the coordinator's decision for Tiny): online play
 # in the browser is a Phase 3 gate row (browser and desktop players in one
 # match), so the web client links the SpacetimeDB client SDK for the

@@ -152,7 +152,9 @@ mod probe {
             join: Event::Join {
                 protocol_version: PROTOCOL_VERSION,
                 build_hash: build_hash(&cfg),
-                token: b"probe".to_vec(),
+                token: param(&search, "token")
+                    .unwrap_or_else(|| "probe".into())
+                    .into_bytes(),
             },
         };
         let link = WorkerTransport::start(&opts)?;
