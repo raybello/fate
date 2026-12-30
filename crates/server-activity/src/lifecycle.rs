@@ -94,6 +94,8 @@ pub struct Census {
 pub struct Lifecycle {
     phase: Phase,
     min_players: usize,
+    /// Players on their way, when that is known.
+    expected: Option<usize>,
     countdown: u32,
     duration: Option<u32>,
     results: u32,
@@ -112,10 +114,17 @@ impl Lifecycle {
                 until: ticks(def.join_wait_s),
             },
             min_players: def.min_players,
+            expected: None,
             countdown: ticks(def.countdown_s),
             duration: def.duration_s.map(ticks),
             results: ticks(def.results_s),
         }
+    }
+
+    /// The lobby is full at `players`, and that many are enough to start.
+    pub fn expect_players(&mut self, players: usize) {
+        self.expected = Some(players.max(1));
+        self.min_players = self.min_players.min(players.max(1));
     }
 
     /// The phase now.
@@ -139,7 +148,8 @@ impl Lifecycle {
         let abandoned = self.min_players > 0 && c.occupied == 0;
         match self.phase {
             Phase::Lobby { until } => {
-                let full = c.slots > 0 && c.connected == c.slots;
+                let full =
+                    c.slots > 0 && c.connected >= self.expected.unwrap_or(c.slots).min(c.slots);
                 if full || (tick >= until && c.connected >= self.min_players) {
                     Some(Phase::Countdown {
                         until: tick + self.countdown,

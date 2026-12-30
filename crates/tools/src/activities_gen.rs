@@ -10,17 +10,18 @@ use crate::docs_gen::{BANNER, DocsGenError, GENERATED_DIR, GeneratedFile};
 fn render(defs: &[ActivityDef]) -> GeneratedFile {
     let mut t = String::from(BANNER);
     t.push_str("<!-- Source: data/activities/*.ron -->\n\n");
-    t.push_str("| Activity | Scene | Fewest players | Join wait | Countdown | Length | Results | Slot kept | Per wreck | To win | Aim logged over |\n");
-    t.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
+    t.push_str("| Activity | Scene | Fewest players | Teams | Join wait | Countdown | Length | Results | Slot kept | Per wreck | To win | Aim logged over |\n");
+    t.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
     let or_none = |v: Option<f32>, unit: &str| v.map_or("none".into(), |v| format!("{v}{unit}"));
     for d in defs {
         let _ = writeln!(
             t,
-            "| {} (`{}`) | `{}` | {} | {} s | {} s | {} | {} s | {} s | {} | {} | {}°/s for {} ticks |",
+            "| {} (`{}`) | `{}` | {} | {} | {} s | {} s | {} | {} s | {} s | {} | {} | {}°/s for {} ticks |",
             d.name,
             d.id,
             d.scenario,
             d.min_players,
+            d.teams,
             d.join_wait_s,
             d.countdown_s,
             or_none(d.duration_s, " s"),

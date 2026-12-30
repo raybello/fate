@@ -14,6 +14,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use fate_game::activity;
 use fate_game::replicate::{Detail, PartState};
+use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::{ActivityServer, clock, metrics, version_line};
 use serde::Serialize;
@@ -36,6 +37,17 @@ struct Cli {
     /// keep it on a private address.
     #[arg(long, value_name = "ADDR")]
     metrics: Option<std::net::SocketAddr>,
+    /// The match this instance hosts, with --orchestrator-key. Its players
+    /// need a join token, so no bots fill it unless --bots says so.
+    #[arg(long, requires = "orchestrator_key")]
+    match_id: Option<u64>,
+    /// Public key of the orchestrator that signs the join tokens, 64
+    /// hexadecimal digits.
+    #[arg(long, value_name = "HEX", requires = "match_id", value_parser = parse_key)]
+    orchestrator_key: Option<[u8; 32]>,
+    /// Players on their way: the match starts once they are all here.
+    #[arg(long)]
+    players: Option<usize>,
     /// Bot players; every slot when not given.
     #[arg(long)]
     bots: Option<usize>,
@@ -45,6 +57,9 @@ struct Cli {
     /// Run as fast as possible instead of at 60 Hz.
     #[arg(long)]
     unpaced: bool,
+    /// Write every tick's wall and CPU time in ms and its boosted vehicles.
+    #[arg(long, value_name = "FILE")]
+    tick_log: Option<PathBuf>,
     /// Write the match as a replay, with its hashes next to it as `.hashes`.
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
@@ -85,6 +100,31 @@ struct Report {
     replicas: usize,
     parts_damaged: usize,
     parts_lost: usize,
+    /// Quarry Rush's ledger, in a Quarry Rush scene.
+    quarry: Option<QuarryReport>,
+}
+
+/// Quarry Rush's ledger at the end of the run.
+#[derive(Serialize)]
+struct QuarryReport {
+    quota: f32,
+    delivered: f32,
+    dug_m3: f32,
+    mined: f32,
+    kills: u32,
+    waves: u32,
+    respawns: u32,
+}
+
+fn parse_key(hex: &str) -> Result<[u8; 32], String> {
+    let mut key = [0; 32];
+    if hex.len() != 64 || !hex.is_ascii() {
+        return Err("a key has 64 hexadecimal digits".into());
+    }
+    for (i, b) in key.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| e.to_string())?;
+    }
+    Ok(key)
 }
 
 fn main() -> Result<()> {
@@ -118,6 +158,16 @@ fn run(cli: &Cli) -> Result<()> {
         _ => u32::MAX,
     });
     let mut server = ActivityServer::new(&cli.activity, cli.seed).map_err(|e| anyhow!(e))?;
+    if let Some(n) = cli.players {
+        server.expect_players(n);
+    }
+    if let (Some(id), Some(key)) = (cli.match_id, &cli.orchestrator_key) {
+        // The transport takes the door once the server is on it (FATE-55);
+        // until then this only refuses a bad key before the match is
+        // announced.
+        Door::new(id, key, def.teams > 0).context("--orchestrator-key")?;
+        tracing::info!(match_id = id, "waiting for players with join tokens");
+    }
     if let Some(addr) = cli.metrics {
         let shared = metrics::Shared::default();
         let at = metrics::serve(addr, shared.clone())
@@ -125,13 +175,31 @@ fn run(cli: &Cli) -> Result<()> {
         eprintln!("metrics at http://{at}/metrics");
         server.publish_to(shared);
     }
+    if cli.tick_log.is_some() {
+        server.times.keep_log();
+    }
     if let Some(addr) = cli.listen {
         return listen(cli, &mut server, addr, ticks);
     }
     let players = server.players();
-    let bots = cli.bots.unwrap_or(players).min(players);
-    let mut link = BotLink::new(&def.scenario, bots, cli.loss_pct / 100.0, cli.seed)
-        .context("no such activity")?;
+    let bots = match (cli.bots, cli.match_id) {
+        (Some(n), _) => n.min(players),
+        (None, Some(_)) => 0,
+        (None, None) => players,
+    };
+    // A scene whose bots read the world lends them to the link.
+    let live = server
+        .host()
+        .app
+        .world
+        .get_resource::<activity::BotInputs>()
+        .cloned();
+    let loss = cli.loss_pct / 100.0;
+    let mut link = match live {
+        Some(live) => BotLink::live(&def.scenario, live, bots, loss, cli.seed),
+        None => BotLink::new(&def.scenario, bots, loss, cli.seed),
+    }
+    .context("no such activity")?;
     let ticks_dropped = if cli.unpaced {
         for _ in 0..ticks {
             if server.closed() {
@@ -180,8 +248,37 @@ fn run(cli: &Cli) -> Result<()> {
             .filter(|p| p.attached && p.health < 1.0)
             .count(),
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
+        quarry: server
+            .host()
+            .app
+            .world
+            .get_resource::<fate_game::quarry::QuarryRun>()
+            .map(|r| {
+                let m = r.metrics.values();
+                QuarryReport {
+                    quota: r.quota,
+                    delivered: r.delivered,
+                    dug_m3: m.clone().map(|m| m.dug_m3).sum(),
+                    mined: m.clone().map(|m| m.mined).sum(),
+                    kills: m.map(|m| m.kills).sum(),
+                    waves: r.waves,
+                    respawns: r.respawns,
+                }
+            }),
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
+    if let Some(path) = &cli.tick_log {
+        let lines: String = server
+            .times
+            .log()
+            .iter()
+            .map(|c| {
+                let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+                format!("{:.4},{:.4},{}\n", ms(c.wall), ms(c.cpu), c.boosted)
+            })
+            .collect();
+        std::fs::write(path, lines).with_context(|| format!("writing {}", path.display()))?;
+    }
     if let Some(path) = &cli.record {
         let (replay, hashes) = server.finish();
         std::fs::write(path, replay.to_bytes()?)

@@ -51,6 +51,7 @@ mod camp_capture;
 mod cue_capture;
 mod dent_capture;
 mod excavator_capture;
+mod far_capture;
 mod garage_capture;
 mod hollow_capture;
 mod m2_capture;
@@ -60,6 +61,7 @@ mod nav_capture;
 mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
+mod quarry_capture;
 mod terrain_capture;
 mod tread_capture;
 mod vfx_capture;
@@ -148,6 +150,10 @@ struct Args {
     /// frame-time comparisons.
     #[arg(long)]
     no_water: bool,
+    /// Capture missions with and without the ground past 256 m, and what it
+    /// costs, into this folder, then exit (FATE-128).
+    #[arg(long, value_name = "DIR")]
+    far_capture: Option<PathBuf>,
     /// Draw the navmesh over the terrain (FATE-126): polygon edges in cyan,
     /// walls and drops in orange.
     #[arg(long)]
@@ -266,6 +272,10 @@ struct Args {
     /// this folder, then exit.
     #[arg(long, value_name = "DIR")]
     cue_capture: Option<PathBuf>,
+    /// Capture Quarry Rush with its bots (FATE-63): the objective cue
+    /// stills and GIFs, headless into this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    quarry_capture: Option<PathBuf>,
     /// Capture the Hollow drones' orbit GIF and stills headless into this
     /// folder, then exit (FATE-50 part 2).
     #[arg(long, value_name = "DIR")]
@@ -1223,6 +1233,9 @@ fn main() -> Result<()> {
             .context("--size must be WIDTHxHEIGHT")?;
         return water_capture::gpu(p, size, args.frames.unwrap_or(60));
     }
+    if let Some(dir) = &args.far_capture {
+        return far_capture::run(dir, args.frames.unwrap_or(60));
+    }
     if let Some(dir) = &args.water_capture {
         return water_capture::run(dir);
     }
@@ -1267,6 +1280,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.cue_capture {
         return cue_capture::run(dir);
+    }
+    if let Some(dir) = &args.quarry_capture {
+        return quarry_capture::run(dir);
     }
     if let Some(dir) = &args.hollow_capture {
         return hollow_capture::run(dir);

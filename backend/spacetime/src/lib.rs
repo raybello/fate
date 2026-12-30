@@ -251,6 +251,39 @@ pub struct MatchQueue {
     pub ticket: u64,
     pub activity: u16,
     pub vehicle: u64,
+    pub enqueued_ms: u64,
+    pub mmr: i32,
+}
+
+/// A player's place in a match that is starting or running (FATE-60).
+#[table(accessor = match_player)]
+pub struct MatchPlayer {
+    #[primary_key]
+    pub account: u64,
+    pub match_id: u64,
+    pub team: u8,
+    /// The queue row it came from.
+    pub ticket: u64,
+    pub activity: u16,
+    pub vehicle: u64,
+    pub enqueued_ms: u64,
+    pub mmr: i32,
+    /// The signed join token; empty until the server is up.
+    pub token: Vec<u8>,
+}
+
+#[table(accessor = match_instance)]
+pub struct MatchInstance {
+    #[primary_key]
+    pub id: u64,
+    pub activity: u16,
+    /// 0 starting, 1 running, 2 closed.
+    pub state: u8,
+    /// The orchestrator that claimed it (its `server_key` id).
+    pub orchestrator: u32,
+    pub addr: String,
+    pub claimed_ms: u64,
+    pub players: Vec<u64>,
 }
 
 #[table(accessor = server_key)]
@@ -357,6 +390,47 @@ fn my_patterns(ctx: &ViewContext) -> Vec<PatternUnlock> {
 #[view(accessor = my_garage, public)]
 fn my_garage(ctx: &ViewContext) -> Vec<Vehicle> {
     me(ctx).map_or(vec![], |a| ctx.db.vehicle().owner().filter(a).collect())
+}
+
+/// Where the caller is between queueing and playing.
+#[derive(SpacetimeType)]
+pub struct MyTicket {
+    pub activity: u16,
+    pub vehicle: u64,
+    pub enqueued_ms: u64,
+    /// 0 while queued.
+    pub match_id: u64,
+    pub team: u8,
+    /// Where to connect and what to present; empty until the server is up.
+    pub addr: String,
+    pub token: Vec<u8>,
+}
+
+#[view(accessor = my_ticket, public)]
+fn my_ticket(ctx: &ViewContext) -> Option<MyTicket> {
+    let a = me(ctx)?;
+    if let Some(q) = ctx.db.match_queue().account().find(a) {
+        return Some(MyTicket {
+            activity: q.activity,
+            vehicle: q.vehicle,
+            enqueued_ms: q.enqueued_ms,
+            match_id: 0,
+            team: 0,
+            addr: String::new(),
+            token: vec![],
+        });
+    }
+    let p = ctx.db.match_player().account().find(a)?;
+    let m = ctx.db.match_instance().id().find(p.match_id)?;
+    Some(MyTicket {
+        activity: p.activity,
+        vehicle: p.vehicle,
+        enqueued_ms: p.enqueued_ms,
+        match_id: p.match_id,
+        team: p.team,
+        addr: m.addr,
+        token: p.token,
+    })
 }
 
 // ---------------------------------------------------------------- content
@@ -473,6 +547,20 @@ fn state_of(c: u8) -> VehicleState {
         VehicleState::Ok,
         VehicleState::Wrecked,
         VehicleState::BrokenDown,
+    ][(c as usize).min(2)]
+}
+fn match_state_code(s: MatchState) -> u8 {
+    match s {
+        MatchState::Starting => 0,
+        MatchState::Running => 1,
+        MatchState::Closed => 2,
+    }
+}
+fn match_state_of(c: u8) -> MatchState {
+    [
+        MatchState::Starting,
+        MatchState::Running,
+        MatchState::Closed,
     ][(c as usize).min(2)]
 }
 fn kind_code(k: WorldKind) -> u8 {
@@ -1101,20 +1189,89 @@ impl Db for TxDb<'_> {
         });
     }
 
-    fn ticket(&self, owner: AccountId) -> Option<QueueTicket> {
-        self.tx
-            .db
-            .match_queue()
-            .account()
-            .find(owner)
-            .map(|q| QueueTicket {
-                ticket: q.ticket,
-                activity: ActivityId(q.activity),
-                vehicle: q.vehicle,
-            })
+    fn ticket(&self, owner: AccountId) -> Option<QueueEntry> {
+        let q = self.tx.db.match_queue().account().find(owner)?;
+        Some(queue_entry(&q))
     }
 
-    fn set_ticket(&mut self, owner: AccountId, t: Option<QueueTicket>) {
+    fn queue(&self) -> Vec<(AccountId, QueueEntry)> {
+        let mut v: Vec<_> = self
+            .tx
+            .db
+            .match_queue()
+            .iter()
+            .map(|q| (q.account, queue_entry(&q)))
+            .collect();
+        v.sort_by_key(|(_, q)| q.ticket);
+        v
+    }
+
+    fn seat(&self, owner: AccountId) -> Option<Seat> {
+        let p = self.tx.db.match_player().account().find(owner)?;
+        Some(Seat {
+            match_id: p.match_id,
+            team: p.team,
+            entry: QueueEntry {
+                ticket: p.ticket,
+                activity: ActivityId(p.activity),
+                vehicle: p.vehicle,
+                enqueued_ms: p.enqueued_ms,
+                mmr: p.mmr,
+            },
+            token: p.token,
+        })
+    }
+
+    fn set_seat(&mut self, owner: AccountId, s: Option<Seat>) {
+        let db = &self.tx.db;
+        db.match_player().account().delete(owner);
+        if let Some(s) = s {
+            db.match_player().insert(MatchPlayer {
+                account: owner,
+                match_id: s.match_id,
+                team: s.team,
+                ticket: s.entry.ticket,
+                activity: s.entry.activity.0,
+                vehicle: s.entry.vehicle,
+                enqueued_ms: s.entry.enqueued_ms,
+                mmr: s.entry.mmr,
+                token: s.token,
+            });
+        }
+    }
+
+    fn match_row(&self, id: u64) -> Option<MatchRow> {
+        self.tx.db.match_instance().id().find(id).map(match_row)
+    }
+
+    fn open_matches(&self) -> Vec<(u64, MatchRow)> {
+        let mut v: Vec<_> = self
+            .tx
+            .db
+            .match_instance()
+            .iter()
+            .map(|m| (m.id, match_row(m)))
+            .filter(|(_, m)| m.state != MatchState::Closed)
+            .collect();
+        v.sort_by_key(|(id, _)| *id);
+        v
+    }
+
+    fn put_match(&mut self, id: u64, row: MatchRow) {
+        let db = &self.tx.db;
+        db.match_instance().id().delete(id);
+        db.match_instance().insert(MatchInstance {
+            id,
+            activity: row.activity.0,
+            state: match_state_code(row.state),
+            orchestrator: row.orchestrator,
+            addr: row.addr,
+            claimed_ms: row.claimed_ms,
+            players: row.players,
+        });
+    }
+
+    fn set_ticket(&mut self, owner: AccountId, t: Option<QueueEntry>) {
         let db = &self.tx.db;
         db.match_queue().account().delete(owner);
         if let Some(t) = t {
@@ -1123,6 +1280,8 @@ impl Db for TxDb<'_> {
                 ticket: t.ticket,
                 activity: t.activity.0,
                 vehicle: t.vehicle,
+                enqueued_ms: t.enqueued_ms,
+                mmr: t.mmr,
             });
         }
     }
@@ -1252,6 +1411,27 @@ impl TxDb<'_> {
                 .map(|(s, p)| (*s, *p))
                 .collect(),
         }
+    }
+}
+
+fn match_row(m: MatchInstance) -> MatchRow {
+    MatchRow {
+        activity: ActivityId(m.activity),
+        state: match_state_of(m.state),
+        orchestrator: m.orchestrator,
+        addr: m.addr,
+        claimed_ms: m.claimed_ms,
+        players: m.players,
+    }
+}
+
+fn queue_entry(q: &MatchQueue) -> QueueEntry {
+    QueueEntry {
+        ticket: q.ticket,
+        activity: ActivityId(q.activity),
+        vehicle: q.vehicle,
+        enqueued_ms: q.enqueued_ms,
+        mmr: q.mmr,
     }
 }
 

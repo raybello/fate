@@ -1,0 +1,18 @@
+// The orchestrator's numbers (Plane spec 07b §7, FATE-60). Every number is
+// tunable. The fewest players and the teams are each activity's own
+// (data/activities), and the starting rating is in meta.ron.
+(
+    version: 1,
+    // Time between looks at the queue, s.
+    poll_s: 1.0,
+    // A match starts with fewer than the activity's min_players once its
+    // first player has waited this long, s.
+    longest_wait_s: 60.0,
+    // How long a join token works for a first join, s.
+    token_life_s: 60.0,
+    // A server that is not up after this long is given up, s. Its players go
+    // back to the queue.
+    server_start_s: 20.0,
+    // After a server fails to start, wait this long before the next, s.
+    retry_s: 10.0,
+)

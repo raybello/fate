@@ -1,5 +1,6 @@
 # Order of this folder in the site nav (awesome-pages).
 title: Activities
 nav:
+  - "Quarry Rush (PVE)": quarry-rush.md
   - "Activity HUD": activity-hud.md
   - ...

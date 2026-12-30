@@ -105,7 +105,7 @@ jobs:
           - **Windows**: unzip, then double-click "Play Fate.bat". If SmartScreen warns, choose More info, then Run anyway.
           - **Linux**: untar, then run ./play.sh.
 
-          Or play in the browser: https://raybello.github.io/fate/play/
+          Or play in the browser: https://fate.raymondbello11.workers.dev/play/ (or https://raybello.github.io/fate/play/)
 
           How to play, what to try and how to send feedback (F8): https://raybello.github.io/fate/guides/playtest/
           EOF
