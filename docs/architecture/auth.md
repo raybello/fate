@@ -116,9 +116,35 @@ optional `web sign-in (headless Chrome)` job. Measured locally:
 | B after a reload, with its own stored token | account 1, name `Linker` |
 | `crossOriginIsolated` on each load of the game's origin | 5 of 5 |
 
+## The desktop client (`crates/client-native/src/account.rs`)
+
+Online with `--meta <SpacetimeDB URL>` (and `--meta-db`). Without it the game
+plays solo as before.
+
+| Flag | What |
+| --- | --- |
+| `--meta URL` | Signs in beside the start, with the token from the OS keychain, or a new anonymous identity whose token is then kept |
+| `--link-account --issuer URL` | Links this machine's account to the provider in the system browser, then exits |
+| `--recover-account --issuer URL` | Signs in to the provider's account on this machine (from another device), then exits |
+| `--sign-out` | Deletes the kept token |
+
+- **The keychain** goes through the `keyring` crate (MIT OR Apache-2.0):
+  the macOS Keychain, Windows Credential Manager, or the Linux Secret
+  Service through zbus with rust crypto, so no C library is needed. The
+  entry is `io.github.raybello.fate` / `spacetimedb-token`.
+- **The browser flow** is OAuth for native apps (RFC 8252): the system
+  browser opens the provider's authorize page, which redirects to
+  `http://127.0.0.1:<port>/callback`, with PKCE. The game waits on that port,
+  exchanges the code for an id_token, then links or recovers as the web
+  client does.
+- **HTTP** is `ureq` (MIT OR Apache-2.0) over rustls on `ring`, native
+  only. The calls are encoded with `fate_meta::wire`.
+
+The tests in `account.rs`:
+- `the_keychain_keeps_and_forgets_a_token` (`FATE_TEST_KEYCHAIN=1`) runs on the real keychain, under an entry of its own. It passed on macOS.
+- `signs_in_links_and_recovers_against_a_local_stack` (`FATE_SPACETIME_URL`, `FATE_AUTH_URL`) signs in anonymously, links through the loopback flow, and recovers on a second "machine". It passed against a local SpacetimeDB and `fate-auth --dev`.
+
 ## Still to come (FATE-99)
 
-- **Desktop:** the token goes in the OS keychain (the `keyring` crate), and
-  sign-out clears it. That comes with the desktop's online mode.
 - **In-game buttons:** "Link email" and "Sign in on this device" in the
   menus. The page's `fateAccount` calls are ready for them.
