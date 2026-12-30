@@ -7,6 +7,9 @@
 //! agent radius → regions → contours → convex polygons → detail mesh
 //! ```
 //!
+//! Structures stand in the tiles as convex hulls ([`Obstacle`]), and their
+//! doors are areas that open and shut without a rebuild.
+//!
 //! [`NavMesh`] links tiles together, and [`NavQuery`], [`straight_path`] and
 //! [`raycast`] answer path queries on it, as Detour does. [`NavTiles`] keeps
 //! the tiles around the players current as the terrain changes, and [`Crowd`]
@@ -31,6 +34,7 @@ mod mesh;
 mod poly;
 mod query;
 mod regions;
+mod solid;
 mod stream;
 
 use std::sync::OnceLock;
@@ -43,6 +47,7 @@ pub use crowd::{Agent, AgentParams, Crowd, CrowdConfig, Goal};
 pub use field::TileInput;
 pub use mesh::{NavMesh, PolyRef, Portal};
 pub use query::{NavPoint, NavQuery, Path, RayHit, move_along, raycast, straight_path};
+pub use solid::Obstacle;
 pub use stream::{NavTiles, StreamConfig};
 
 use crate::voxel::{CHUNK, VOXEL};
@@ -132,6 +137,9 @@ pub struct NavPoly {
     pub links: [u16; MAX_VERTS],
     /// How many vertices.
     pub n: u8,
+    /// The door it lies in: its place in [`NavTile::doors`] plus 1, or 0
+    /// for open ground.
+    pub area: u8,
 }
 
 impl NavPoly {
@@ -176,6 +184,8 @@ pub struct NavTile {
     pub detail_verts: Vec<[f32; 3]>,
     /// Detail triangles, counting from the range's first vertex.
     pub detail_tris: Vec<[u16; 3]>,
+    /// The doors that polygons lie in.
+    pub doors: Vec<u64>,
 }
 
 impl NavTile {
@@ -230,6 +240,13 @@ impl NavTile {
         for v in self.detail_tris.iter().flatten() {
             h.bytes(&v.to_le_bytes());
         }
+        // Nothing for a tile without doors, whose hashes are pinned in tests.
+        for d in &self.doors {
+            h.bytes(&d.to_le_bytes());
+        }
+        for p in self.polys.iter().filter(|p| p.area != 0) {
+            h.bytes(&[p.area]);
+        }
         h.finish()
     }
 }
@@ -244,6 +261,7 @@ pub fn build_tile(input: &TileInput, cfg: &NavConfig) -> NavTile {
     let mut tile = NavTile {
         coord: input.coord,
         base: input.base,
+        doors: f.doors.clone(),
         ..NavTile::default()
     };
     poly::build(&contours, f.climb, &mut tile);

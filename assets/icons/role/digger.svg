@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#000000"/>
+  <!-- Digger: classic angular chamfered mining pickaxe biting down into a ground line with flying rock chips -->
+  <!-- Pickaxe handle (diagonal shaft from upper-right down to collar) -->
+  <polygon fill="#FFFFFF" points="768,144 858,234 522,570 432,480"/>
+  <!-- Machined grip slot along handle -->
+  <polygon fill="#000000" points="708,244 748,284 612,420 572,380"/>
+  <!-- Heavy curved/chamfered double-ended pick head biting down-left -->
+  <polygon fill="#FFFFFF" points="298,214 480,256 644,420 688,612 622,684 548,504 420,376 238,448 214,376"/>
+  <!-- Sharp downward-biting pick tip plunging into the ground notch -->
+  <polygon fill="#FFFFFF" points="274,394 374,474 294,756 230,756 214,578"/>
+  <!-- Crisp black collar cut separating head from handle -->
+  <polygon fill="#000000" points="478,408 584,514 556,542 450,436"/>
+  <!-- Chamfered ground bar with V-notch where the pick bites -->
+  <polygon fill="#FFFFFF" points="116,784 252,784 300,846 356,784 908,784 872,884 152,884"/>
+  <!-- Two angular rock chips kicking up from the bite -->
+  <polygon fill="#FFFFFF" points="124,622 198,582 208,654 140,682"/>
+  <polygon fill="#FFFFFF" points="122,504 184,472 192,528 136,548"/>
+</svg>
