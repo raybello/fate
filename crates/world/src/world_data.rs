@@ -94,6 +94,9 @@ pub struct WorldData {
     /// loaded (FATE-128), the newest last. An edit drops the ones it
     /// touches; a save attached or a compaction drops them all.
     exact: std::sync::Mutex<Vec<(ChunkCoord, Arc<Chunk>)>>,
+    /// Chunks [`WorldData::sample_exact`] has built on demand since the last
+    /// [`WorldData::take_exact_builds`].
+    exact_builds: std::sync::atomic::AtomicU32,
 }
 
 /// How many chunks [`WorldData::sample_exact`] keeps that residency had
@@ -329,6 +332,7 @@ impl WorldData {
             events: Vec::new(),
             saved: None,
             exact: std::sync::Mutex::new(Vec::new()),
+            exact_builds: std::sync::atomic::AtomicU32::new(0),
         }
     }
 
@@ -701,12 +705,21 @@ impl WorldData {
             return out;
         }
         let chunk = Arc::new(self.build(c));
+        self.exact_builds
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let out = sample_chunk(&chunk, c, p);
         if cache.len() >= EXACT_CACHE {
             cache.remove(0);
         }
         cache.push((c, chunk));
         out
+    }
+
+    /// How many chunks [`WorldData::sample_exact`] built on demand since the
+    /// last call, and starts counting again (for the per-tick cost checks).
+    pub fn take_exact_builds(&self) -> u32 {
+        self.exact_builds
+            .swap(0, std::sync::atomic::Ordering::Relaxed)
     }
 
     /// The solid volume, m³ per material, that a [`EditOp::Remove`] edit
