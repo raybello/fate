@@ -222,6 +222,20 @@ pub enum Call {
         match_id: u64,
         requeue: bool,
     },
+    // FATE-99, after matchmaking. New calls go last: the solo store's
+    // journal holds calls by their index.
+    SetDisplayName {
+        req: RequestId,
+        name: String,
+    },
+    BeginLink {
+        secret: [u8; 16],
+    },
+    /// Handled by the backend: the issuer and subject come from the
+    /// connection's verified token.
+    FinishLink {
+        secret: [u8; 16],
+    },
 }
 
 /// One reply.
@@ -256,6 +270,7 @@ pub enum Reply {
     Depths(Vec<QueueDepth>),
     Match(MatchClaim),
     Matches(Vec<(u64, MatchState)>),
+    Until(u64),
 }
 
 fn cfg() -> bincode::config::Configuration {
@@ -299,10 +314,16 @@ pub fn dispatch(
         | Call::AdminAudit { .. }
         | Call::AdminRevert { .. }
         | Call::AdminDupeScan
-        | Call::DevSeedDuplicate { .. } => {
+        | Call::DevSeedDuplicate { .. }
+        | Call::FinishLink { .. } => {
             return Err(MetaError::Backend("handled by the backend".into()));
         }
         Call::Account => Reply::Account(e.account(db, player()?)?),
+        Call::SetDisplayName { req, name } => {
+            e.set_display_name(db, req, player()?, name)?;
+            Reply::Unit
+        }
+        Call::BeginLink { secret } => Reply::Until(e.begin_link(db, player()?, secret)?),
         Call::Inventory => Reply::Inventory(e.inventory(db, player()?)),
         Call::Equip {
             req,
@@ -525,6 +546,11 @@ pub async fn call_store<S: crate::store::MetaStore + ?Sized>(
             object,
         } => Reply::Materials(store.claim_debris(req, s, world, placement, object).await?),
         Call::Garage => Reply::Garage(store.garage(s).await?),
+        Call::SetDisplayName { req, name } => {
+            store.set_display_name(req, s, name).await?;
+            Reply::Unit
+        }
+        Call::BeginLink { secret } => Reply::Until(store.begin_link(s, secret).await?),
         Call::RenameVehicle { req, vehicle, name } => {
             store.rename_vehicle(req, s, vehicle, name).await?;
             Reply::Unit

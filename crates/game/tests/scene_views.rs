@@ -95,6 +95,9 @@ fn every_scenario_frames_itself_as_the_client_did() {
     // Scenarios added after FATE-134 set their own view; only those that
     // existed then are pinned to the old table.
     let newer = [
+        "activity.",
+        "bench.quarry.",
+        "test.quarry.",
         "test.abilities.",
         "bench.abilities",
         "server.",
