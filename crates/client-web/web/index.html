@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fate</title>
+  <!-- No icon yet: an empty one stops Chrome's /favicon.ico probe, a 404. -->
+  <link rel="icon" href="data:,">
   <style>
     html, body { margin: 0; height: 100%; background: #8ea3bf; overflow: hidden; }
     canvas { display: block; width: 100vw; height: 100vh; }
@@ -24,7 +26,7 @@
     if (defaults && !location.search) {
       history.replaceState(null, "", location.pathname + defaults);
     }
-    import init, { start } from "./fate_client_web.js";
+    import init, * as client from "./fate_client_web.js";
     const fail = (e) => {
       const el = document.getElementById("error");
       el.textContent = "Fate failed to start: " + e;
@@ -33,9 +35,14 @@
     };
     try {
       await init();
+      if (client.initThreadPool) {
+        const threads = Math.max(1, Math.min(navigator.hardwareConcurrency - 1, 6));
+        await client.initThreadPool(threads);
+        document.getElementById("fate").dataset.rayonThreads = threads;
+      }
       // Sign-in runs beside the start, never in front of it (FATE-99).
       import("./account.js").then((a) => a.boot()).catch((e) => console.warn("account:", e));
-      await start("fate");
+      await client.start("fate");
     } catch (e) {
       fail(e);
     }
