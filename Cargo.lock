@@ -1852,6 +1852,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fate-meshopt"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "gltf",
+]
+
+[[package]]
 name = "fate-meta"
 version = "0.1.0"
 dependencies = [
@@ -2023,6 +2031,7 @@ dependencies = [
  "clap",
  "fate-core",
  "fate-game",
+ "fate-meshopt",
  "fate-meta",
  "fate-meta-memory",
  "fate-meta-spacetime",

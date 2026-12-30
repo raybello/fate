@@ -39,6 +39,7 @@ fate-meta = { path = "crates/meta" }
 fate-meta-memory = { path = "crates/meta-memory" }
 fate-meta-spacetime = { path = "crates/meta-spacetime" }
 fate-transport = { path = "crates/transport" }
+fate-meshopt = { path = "crates/meshopt" }
 
 # Engine
 # `libm`: transcendental maths (sin, cos, atan2) from the libm crate on every

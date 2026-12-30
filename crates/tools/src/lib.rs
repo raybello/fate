@@ -14,6 +14,7 @@ pub mod calib;
 pub mod credits_check;
 pub mod docs_gen;
 pub mod icons;
+pub mod mesh_opt;
 pub mod orchestrator;
 pub mod perf;
 pub mod runner;
