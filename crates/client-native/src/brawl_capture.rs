@@ -3,7 +3,7 @@
 //!
 //! - `brawl-yard-top.png` and
 //!   `brawl-yard-top.gif`: the whole yard from straight above, the match at
-//!   six times real time;
+//!   six times real time, without the times the first player is a spark;
 //! - `brawl-yard-drive.png` and `brawl-yard-drive.gif`: from behind the first
 //!   player's truck, from the spawn to the zone (twice real time);
 //! - `brawl-yard-zone.png`: the hold zone from the west lane.
@@ -66,17 +66,25 @@ pub fn run(out: &Path) -> Result<()> {
     r.lighting.fog_density = 0.0;
     r.lighting.height_fog.0 = 0.0;
     d.cues.hidden = true;
-    look(&mut d, Vec3::ZERO, 0.0, 1.48, 270.0);
+    look(&mut d, Vec3::ZERO, 0.0, 1.48, 245.0);
     for _ in 0..30 {
         let _ = frame(&mut r, &mut ui, &mut d);
     }
     let img = frame(&mut r, &mut ui, &mut d);
     crate::save_png(&out.join("brawl-yard-top.png"), &img)?;
+    // The haze at the picture's edge. While the first player is wrecked the
+    // whole view is the spark's, black and white: those frames are left out.
+    let edge = |i: &fate_render::Image| {
+        let at = ((i.height / 2 * i.width + 4) * 4) as usize;
+        [i.rgba[at], i.rgba[at + 1], i.rgba[at + 2]]
+    };
+    let haze = edge(&img);
     let mut g = Gif::new(&out.join("brawl-yard-top.gif"), 2)?;
     for k in 0..360 {
         d.app.step_ticks(5);
         let img = frame(&mut r, &mut ui, &mut d);
-        if k % 4 == 0 {
+        let same = edge(&img).iter().zip(haze).all(|(a, b)| a.abs_diff(b) < 6);
+        if k % 4 == 0 && same {
             g.push(&img, 8)?;
         }
     }

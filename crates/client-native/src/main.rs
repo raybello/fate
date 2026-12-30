@@ -38,7 +38,6 @@ use winit::keyboard::Key;
 use winit::window::{Window, WindowId};
 
 #[path = "../../client-web/src/demo.rs"]
-mod brawl_capture;
 mod demo;
 #[path = "../../client-web/src/playtest.rs"]
 mod playtest;
@@ -49,6 +48,7 @@ use demo::{CameraMode, Demo, NetSession};
 mod account;
 mod aim_capture;
 mod audio_out;
+mod brawl_capture;
 mod camp_capture;
 mod cue_capture;
 mod dent_capture;

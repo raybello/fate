@@ -385,6 +385,7 @@ impl YardBuild {
                 YardStage::Pickup(slot + 1)
             }
             YardStage::Pickup(_) => {
+                self.wrecks(app);
                 let focus = std::mem::take(&mut self.focus);
                 app.world.resource_mut::<Terrain>().focus.extend(focus);
                 YardStage::Terrain
@@ -423,7 +424,7 @@ impl YardBuild {
         self.armed = Some(armed_pickup());
     }
 
-    /// The containers, stacks and piles, the bounds and the loose wrecks.
+    /// The containers, stacks and piles, and the bounds.
     fn pieces(&mut self, app: &mut App) {
         let map = &self.def.map;
         for p in map.placed() {
@@ -453,11 +454,6 @@ impl YardBuild {
             p.world
                 .add_collider(body, &ColliderDesc::new(Shape::Cuboid(Vec3::new(hx, high, hz))));
         }
-        let lib = content::library().expect("embedded part data");
-        let shell = content::prop("prop.wreck_shell").expect("the wreck shell prop");
-        for (k, at) in map.wreck_poses().into_iter().enumerate() {
-            crate::props::spawn_prop(&mut app.world, &shell, &lib, at, self.seed ^ k as u64).expect("a wreck");
-        }
     }
 
     /// The pickup of player `slot`, at its spawn.
@@ -472,6 +468,17 @@ impl YardBuild {
         let a = &v.0.last().expect("spawned").assembly;
         self.focus.push((a.root, false));
         self.focus.extend(a.wheels.iter().map(|w| (w.body, true)));
+    }
+
+    /// The loose wrecks. After the pickups: a client follows the first body
+    /// that moves.
+    fn wrecks(&self, app: &mut App) {
+        let map = &self.def.map;
+        let lib = content::library().expect("embedded part data");
+        let shell = content::prop("prop.wreck_shell").expect("the wreck shell prop");
+        for (k, at) in map.wreck_poses().into_iter().enumerate() {
+            crate::props::spawn_prop(&mut app.world, &shell, &lib, at, self.seed ^ k as u64).expect("a wreck");
+        }
     }
 
     /// The match's ledger, its rules and the bots.

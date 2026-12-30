@@ -4,7 +4,8 @@ FATE-62, spec 07b §10: the first PVP activity. Six against six in armed vehicle
 arena, for 10 minutes or until a team reaches 50 points.
 
 The rules are data, `brawl:` in `data/activities/scrapyard_brawl.ron`; the simulation's ledger is
-`crates/game/src/brawl.rs`, the yard and its bots are `crates/game/src/scenarios/scrapyard_brawl.rs`,
+`crates/game/src/brawl.rs`, the yard is `crates/game/src/brawl_map.rs`, its scene and bots are
+`crates/game/src/scenarios/scrapyard_brawl.rs`,
 and the activity server plays it with `BrawlRules` (`crates/server-activity/src/rules.rs`).
 
 !!! info "Differences from Plane (FATE-62)"
@@ -12,9 +13,10 @@ and the activity server plays it with `BrawlRules` (`crates/server-activity/src/
       everyone starts in one too. The server does not load players' loadouts from the store yet, so
       the report names the vehicle a player brought and that it was wrecked, but not the damage of
       each part. Breaking the wreck down then uses the store's smallest wreck damage.
-    - **The yard is fixed ground, not voxel terrain**: asphalt with a wall, two lines of breakable
-      wreck shells (`prop.wreck_shell`) with three gaps each, and four ramps. Nothing in it is
-      dug, so "edits reset each run" holds by construction; the wrecks are rebuilt every match.
+    - **Nothing digs in the yard yet.** It is voxel terrain, but no weapon or vehicle here edits it, so
+      "edits reset each run" holds by construction. The loose wrecks are rebuilt every match.
+    - **The pieces are placeholder boxes** in the sizes under [The yard](#the-yard) until their models
+      land.
     - **The objective is one zone in the middle of the yard.** 07b §10 scores "objective holds"
       without saying what they are. A hold counts towards contribution only, never team points.
     - **The contribution weights are tuned, not the spec's** (owner-approved 2026-12-30). The spec has $100k + 25a + d/10 + 50h$.
@@ -80,14 +82,14 @@ that cap:
 ```mermaid
 xychart-beta
   title "Contribution of each bot in a full match, before the cap of 1,000"
-  x-axis ["0 escort", "10 holder", "7 holder", "8 hunter", "9 escort", "5 hunter", "2 hunter", "11 hunter", "3 escort", "4 holder", "1 holder", "6 escort"]
-  y-axis "points" 0 --> 1000
-  bar [899, 837, 837, 808, 711, 688, 676, 631, 583, 578, 527, 490]
-  line [299, 357, 297, 388, 291, 418, 376, 361, 283, 268, 317, 280]
+  x-axis ["8 hunter", "7 holder", "10 holder", "9 escort", "2 hunter", "0 escort", "11 hunter", "3 escort", "6 escort", "5 hunter", "1 holder", "4 holder"]
+  y-axis "points" 0 --> 1500
+  bar [1397, 1360, 1197, 951, 769, 656, 570, 562, 561, 561, 404, 278]
+  line [297, 340, 317, 231, 379, 296, 330, 262, 171, 231, 254, 238]
 ```
 
-The line is the part that comes from damage. The hardest hitter of six full matches dealt 67,128,
-which is 448 points, so nobody reaches the cap by shooting alone.
+The line is the part that comes from damage. The hardest hitter of nine full matches (six
+on the first test layout, three on this yard) dealt 67,128, which is 448 points, so nobody reaches the cap by shooting alone.
 
 ### Role balance
 
@@ -99,28 +101,36 @@ not used to tune the weights.
 | Mean of 12 bots a role | Holder | Hunter | Escort | Furthest from the mean | Bots over 1,000 |
 | --- | --- | --- | --- | --- | --- |
 | Before, seeds 1 to 3 | 1,283 | 1,504 | 1,052 | 18% | 26 of 36 |
-| **Now, seeds 1 to 3** | **754** | **712** | **656** | **7%** | **5 of 36** |
+| New weights, seeds 1 to 3 | 754 | 712 | 656 | 7% | 5 of 36 |
 | Before, seeds 4 to 6 | 1,206 | 1,616 | 1,258 | 19% | 30 of 36 |
-| Now, seeds 4 to 6 | 785 | 765 | 760 | 2% | 8 of 36 |
+| New weights, seeds 4 to 6 | 785 | 765 | 760 | 2% | 8 of 36 |
+
+Those rows are from the first test layout, which the weights were tuned on. The yard as it is now, with
+the same weights:
+
+| Mean of 12 bots a role | Holder | Hunter | Escort | Furthest from the mean | Bots over 1,000 |
+| --- | --- | --- | --- | --- | --- |
+| **The real yard, seeds 1 to 3** | **656** | **764** | **654** | **11%** | **5 of 36** |
+| As stored, after the cap | 606 | 731 | 629 | 12% | |
 
 "Before" is the same matches at 100 a kill, 25 an assist, 100 damage a point and 50 a hold.
 
 ```mermaid
 xychart-beta
-  title "Contribution by role, seeds 1 to 3: before (bars) and now (line)"
+  title "Contribution by role, seeds 1 to 3: old weights (bars) and new (line), first layout"
   x-axis [holder, hunter, escort]
   y-axis "points" 0 --> 1600
   bar [1283, 1504, 1052]
   line [754, 712, 656]
 ```
 
-What each role did, on average (seeds 1 to 3):
+What each role did in the real yard, on average (seeds 1 to 3):
 
 | Role | Kills | Assists | Damage | Holds | Times wrecked |
 | --- | --- | --- | --- | --- | --- |
-| Holder | 7.50 | 0.25 | 45,182 | 1.50 | 10.50 |
-| Hunter | 9.25 | 0.00 | 55,800 | 0.42 | 6.25 |
-| Escort | 5.75 | 0.00 | 40,664 | 1.42 | 10.42 |
+| Holder | 5.50 | 0.17 | 39,682 | 1.50 | 10.50 |
+| Hunter | 9.42 | 0.42 | 51,009 | 0.92 | 8.33 |
+| Escort | 6.67 | 0.08 | 37,928 | 1.33 | 8.50 |
 
 ### Drops
 
@@ -135,7 +145,8 @@ weights earn less, so `per_drop` came down with them and the average match still
 | **New weights, a drop per 240** | 3.00 | 2.92 | 2.75 | 2.83 | 2.83 | 3.00 | **2.89** |
 
 By role that is 2.88 for holders, 2.96 for hunters and 2.83 for escorts. Of the 72 bots, 64 get three
-drops and 8 get two, the same as before.
+drops and 8 get two, the same as before. In the real yard (seeds 1 to 3) 26 of 36 get three and 10 get
+two, a mean of 2.72.
 
 ### Limits
 
@@ -196,17 +207,38 @@ token carries the team, and the server seats each player in that team's half of 
 
 ## The yard
 
+![The whole yard from above during a bot match](../../assets/img/fate-62/brawl-yard-top.gif)
+
+![From behind a truck, from the spawn to the hold zone](../../assets/img/fate-62/brawl-yard-drive.gif)
+
+`map:` in the activity's file lists one half of the yard, team 0's. The other half is the same turned
+half a turn about the middle, so neither team has the better side (a test compares them).
+
 ```mermaid
 flowchart TB
-    subgraph north["Team 0 spawn, z = +105"]
-    end
-    L1["wreck line z = +40 · gaps at x = −75, 0, +75"]
-    mid["hold zone at (0, 0)<br/>ramps at (±30, 0) and (0, ±18)"]
-    L2["wreck line z = −40 · gaps at x = −75, 0, +75"]
-    subgraph south["Team 1 spawn, z = −105"]
-    end
-    north --> L1 --> mid --> L2 --> south
+    S0["Team 0 spawn, z = +100<br/>behind a screen of containers two high"]
+    W["west lane x = −75<br/>over a mound, past the berm"]
+    M["middle lane x = 0<br/>round the second screen"]
+    E["east lane x = +75<br/>past the ditch"]
+    Z["hold zone: weigh station<br/>on a pad 1.2 m high"]
+    S1["Team 1 spawn, z = −100"]
+    S0 --> W & M & E
+    W & M & E --> Z
+    Z --> S1
 ```
+
+- **Ground**: rough dirt, a ditch 1.6 m deep and a berm 1.6 m high on the flanks, and a mound in a
+  lane. No slope is steeper than about 25° (a test).
+- **Lanes**: three, at least 10 m clear between cover, and a way round on each flank.
+- **Cover**: a line of car stacks, containers and scrap piles 36 to 50 m out, and looser pieces between
+  it and the zone. Loose wrecks break and move.
+- **Hold zone**: a concrete pad raised 1.2 m, with its slope as the ramp from every side. The gantry,
+  7 m high, shows it from range; four low barriers cover a truck's body but not its gun.
+- **Spawns**: containers two high in front, a second screen behind the gap in the middle, and ways out
+  at both ends. `crates/game/tests/brawl_yard.rs` casts a ray between every pair of opposing spawns at
+  1.5, 2.6 and 4.5 m up, and none gets through.
+- **Bounds**: a 4 m fence on the flanks and containers behind the spawns, with an unseen wall 8 m high
+  inside them.
 
 ## Bots
 
@@ -220,13 +252,15 @@ flowchart LR
     role -->|holder| H["park in the hold zone;<br/>shoot whoever contests it first"]
     role -->|escort| E["park beside the holder nearest the zone;<br/>shoot whoever is nearest to them"]
     role -->|hunter| K["chase one enemy to 22 m;<br/>change only for one 25 m nearer"]
-    H & E & K --> way["drive: through the nearest gap,<br/>round the ramps"]
-    way --> fire["fire inside 90 m"]
+    H & E & K --> way["drive: the cheapest way<br/>round what stands in the yard"]
+    way --> fire["fire inside 90 m<br/>when nothing tall is between"]
 ```
 
-When a wreck line is in the way a bot drives to the near side of the nearest gap, then through it. It
-keeps 9 m from the middle of a ramp: a truck that takes one crooked rolls over, and the yard has
-nothing that rights it. It backs out after 3 s of driving without getting anywhere. An escort with no
+A bot finds its way with A* over 2.5 m cells, three times a second, and drives at the farthest point of
+it that a straight line reaches (`YardPlan`). It keeps 2 m from anything solid, and 4 m where it can. It
+does not know about wrecks and other trucks: it backs out after 3 s of driving without getting anywhere.
+It holds its fire while a piece over 2.2 m high is between it and its target, and shoots the nearest
+enemy it can hit instead. A hunter closes to 22 m and goes on until it has a shot. An escort with no
 holder alive goes to the zone itself. A bot's input is a function of its memory and what a client sees,
 so the server's bots play from snapshots with the same code. `cargo run --release -p fate-game --example
 brawl_probe -- <scene> [ticks] [seed]` prints the score every 10 s.
@@ -241,17 +275,18 @@ On the activity server, `BotLink` gives the same bots only the snapshots a clien
 
 ## Numbers
 
-A full match of 12 bots offline (seed 1), on an M-series Mac mini. The step times were taken with
-little else running, before the bots had roles; the rest is from the bots as they are now:
+A full match of 12 bots offline (seed 1) in the yard as it is now:
 
 | | |
 | --- | --- |
-| Score | 46.25 to 48.00, on time |
-| Kills, assists, times wrecked | 94, 1, 117 |
-| Contribution, before the cap | 490 to 899, mean 689 |
-| Simulation step | mean 3.9 ms, median 3.8, p99 5.8, max 19.0 |
-| Step in the first and the last 10 s | 3.2 ms, 3.6 ms |
-| Pickups lying around | about 33 |
+| Score | 37.25 to 39.75, on time |
+| Kills, assists, times wrecked | 76, 4, 110 |
+| Contribution, before the cap | 278 to 1,397, mean 772 |
+
+The step times below are from the first test layout, flat ground with wreck shells. The real yard takes
+18% more CPU cycles for the same 20 s of 30 bots (56.3 against 47.6 billion, one run each,
+solver on one thread). If p99 grows as much, 8.3 ms becomes about 10. That has to be measured on
+an idle machine; the Mac mini was busy with other builds when the yard was made.
 
 The activity server with 30 bots (`bench.brawl30`, 2 minutes, unpaced) takes about 5.6 ms of CPU a tick
 on average and 8.3 at p99, on an M1 Mac mini with the pickups' sensor change
