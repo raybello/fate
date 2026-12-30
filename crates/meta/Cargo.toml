@@ -27,6 +27,7 @@ xxhash-rust.workspace = true
 bincode.workspace = true
 rand_pcg.workspace = true
 rand_core.workspace = true
+libm.workspace = true
 
 [dev-dependencies]
 pollster.workspace = true

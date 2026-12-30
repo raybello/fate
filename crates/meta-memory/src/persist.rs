@@ -64,7 +64,11 @@ pub struct JournalEntry {
 pub fn mutates(call: &Call) -> bool {
     !matches!(
         call,
-        Call::Account | Call::Inventory | Call::Garage | Call::ProjectProgress { .. }
+        Call::Account
+            | Call::Inventory
+            | Call::Garage
+            | Call::ProjectProgress { .. }
+            | Call::MatchResult { .. }
     )
 }
 
