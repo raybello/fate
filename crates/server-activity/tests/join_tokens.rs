@@ -241,9 +241,33 @@ fn queued_players_join_with_tokens_play_and_get_their_vehicles_back() {
     let (queued, mut players) = queue_and_join(&store, &mut o, &def, hash);
     let ticket = |s: &Session| block_on(store.ticket(s)).expect("ticket");
 
-    until("600 ticks of play", 180, || {
+    // The lock is checked as soon as both play, while the match surely runs.
+    // A debug client on a busy machine simulates slower than the server's
+    // wall clock, so its played ticks say nothing about how long is left.
+    until("both players in play", 60, || {
         players.iter_mut().for_each(Player::frame);
-        players.iter().all(|p| p.played() >= PLAY_TICKS)
+        players.iter().all(|p| p.played() > 0)
+    });
+    block_on(o.poll(now_ms())).expect("polls");
+    let (s, car) = &queued[0];
+    assert!(
+        block_on(store.enqueue(10, s, duel, *car)).is_err(),
+        "locked while the match runs"
+    );
+
+    // Then play: PLAY_TICKS, or half the match from data, whichever is
+    // less. If the clients fall so far behind that the server ends the match
+    // first, its close is no failure and what they saw is checked.
+    let match_ticks = def.duration_s.map_or(u32::MAX, |d| (d * 60.0) as u32);
+    let play_ticks = PLAY_TICKS.min(match_ticks / 2);
+    for p in &mut players {
+        p.may_close = true;
+    }
+    until("ticks of play", 180, || {
+        players.iter_mut().for_each(Player::frame);
+        players
+            .iter()
+            .all(|p| p.link.is_none() || p.played() >= play_ticks)
     });
     let mut slots = Vec::new();
     for p in &players {
@@ -257,12 +281,6 @@ fn queued_players_join_with_tokens_play_and_get_their_vehicles_back() {
     }
     slots.sort_unstable();
     assert_eq!(slots, [Some(0), Some(1)]);
-    block_on(o.poll(now_ms())).expect("polls");
-    let (s, car) = &queued[0];
-    assert!(
-        block_on(store.enqueue(10, s, duel, *car)).is_err(),
-        "locked while the match runs"
-    );
 
     // Both leave, the match closes, and the vehicles are theirs again.
     for p in &mut players {
