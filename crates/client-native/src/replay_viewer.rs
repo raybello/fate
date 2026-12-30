@@ -20,7 +20,7 @@ use fate_replay::{Replay, SessionKind, s3};
 use fate_sim::PhysicsWorld as _;
 use fate_ui::replay::{PlayerRow, ReplayEvent, ReplayView, clock};
 
-use crate::demo::{CameraMode, Demo, Drive};
+use crate::demo::{CameraMode, Demo};
 
 /// An open replay and how it is being watched.
 pub struct Viewer {
@@ -67,10 +67,10 @@ impl Viewer {
     /// The replay's scene, built with its seed and played back from tick 0.
     pub fn build(&self, r: &mut Renderer) -> Result<Demo> {
         let replay = self.replay.clone();
-        let mut install = move |app: &mut fate_core::App| playback::install(app, replay.clone());
+        let install = Box::new(move |app: &mut fate_core::App| playback::install(app, replay));
         let h = &self.replay.header;
-        let mut demo = Demo::with_drive(r, &h.scenario, h.seed, Drive::Custom(&mut install))
-            .map_err(anyhow::Error::msg)?;
+        let mut demo =
+            Demo::with_install(r, &h.scenario, h.seed, install).map_err(anyhow::Error::msg)?;
         if demo.app.world.get_resource::<Playback>().is_none() {
             anyhow::bail!("scene {} cannot play a replay", h.scenario);
         }

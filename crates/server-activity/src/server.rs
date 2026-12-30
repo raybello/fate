@@ -59,6 +59,14 @@ pub struct ActivityServer {
     lag: LagComp,
     aim_snaps: u64,
     wrecks: MessageCursor<VehicleWrecked>,
+    net_wrecks: MessageCursor<VehicleWrecked>,
+    hits: MessageCursor<fate_game::weapons::HitEvent>,
+    pending_hits: Vec<(Entity, Entity, usize, f32)>,
+    pending_wrecks: Vec<Entity>,
+    late_join: bool,
+    /// A player came in after the match started: the next snapshot carries
+    /// the world for them (FATE-57).
+    world_wanted: bool,
     events: Vec<LinkEvent>,
     recorder: Recorder,
     hashes: Vec<HashLine>,
@@ -158,6 +166,12 @@ impl ActivityServer {
             lag: LagComp::new(players),
             aim_snaps: 0,
             wrecks: MessageCursor::default(),
+            net_wrecks: MessageCursor::default(),
+            hits: MessageCursor::default(),
+            pending_hits: Vec::new(),
+            pending_wrecks: Vec::new(),
+            late_join: def.late_join,
+            world_wanted: false,
             events: Vec::new(),
             recorder,
             hashes: Vec::new(),
@@ -350,13 +364,50 @@ impl ActivityServer {
         if playing {
             self.rules.on_tick(t, world);
         }
+        // Hits and wrecks for the players' worlds (FATE-57).
+        if let Some(m) = world.get_resource::<Messages<fate_game::weapons::HitEvent>>() {
+            for h in self.hits.read(m) {
+                self.pending_hits
+                    .push((h.shooter, h.target_vehicle, h.part, h.damage));
+            }
+        }
+        if let Some(m) = world.get_resource::<Messages<VehicleWrecked>>() {
+            for w in self.net_wrecks.read(m) {
+                self.pending_wrecks.push(w.vehicle);
+            }
+        }
         if done.is_multiple_of(SNAPSHOT_EVERY) {
             let changes = NetIds::update(world);
+            let (hits, wrecked) = {
+                let ids = world.resource::<NetIds>();
+                let hits = self
+                    .pending_hits
+                    .drain(..)
+                    .filter_map(|(s, t, part, damage)| {
+                        Some(crate::link::NetHit {
+                            shooter: ids.id(s)?,
+                            target: ids.id(t)?,
+                            part,
+                            damage,
+                        })
+                    })
+                    .collect();
+                let wrecked = self
+                    .pending_wrecks
+                    .drain(..)
+                    .filter_map(|e| ids.id(e))
+                    .collect();
+                (hits, wrecked)
+            };
             link.send(&Arc::new(Snapshot {
                 tick: done,
                 phase: self.lifecycle.phase(),
                 changes,
                 replicas: replicas(world),
+                hits,
+                wrecked,
+                world: std::mem::take(&mut self.world_wanted)
+                    .then(|| Arc::new(fate_game::rewind::capture_world(world))),
             }));
         }
         if done.is_multiple_of(HASH_EVERY) {
@@ -393,13 +444,19 @@ impl ActivityServer {
         for e in std::mem::take(&mut self.events) {
             match e {
                 LinkEvent::Join { conn, pass } => {
-                    let open = self.phase().open();
+                    let phase = self.phase();
+                    let open = phase.open() || (self.late_join && phase.playing());
                     let account = pass.token.0;
                     match self.sessions.join(conn, pass, t, open) {
                         Ok((joined, replaced)) => {
                             self.seated[joined.slot] = account;
                             self.log_session(t, joined.slot, SessionKind::Join);
                             self.joined[joined.slot] = true;
+                            // In after the start (late, or back within the
+                            // grace window): they need the world as it is.
+                            if phase.playing() {
+                                self.world_wanted = true;
+                            }
                             self.queues[joined.slot].clear();
                             self.aims.reset(joined.slot);
                             self.lag.reset(joined.slot);

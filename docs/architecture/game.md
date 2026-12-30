@@ -116,7 +116,7 @@ this over 20 km.
 
 ## Terrain in play (FATE-29)
 
-`fate_game::terrain` holds the `Terrain` resource: the voxel `WorldData`, the `ColliderManager`, residency, soil clumps and the edit log. Its systems run around the physics step: edits and collider swaps before it (`TerrainPre`), clump settling after it. `terrain::install` adds the systems and `terrain::prime` builds the first colliders. Scenarios queue edits in `Terrain::pending` from systems that run `.before(TerrainPre)`. `test.dig.drive` is the first scenario to use it. Details are in [world, Edits and colliders](world.md#edits-and-colliders).
+`fate_game::terrain` holds the `Terrain` resource: the voxel `WorldData`, the `ColliderManager`, residency, soil clumps and the edit log. Its systems run around the physics step: edits and collider swaps before it (`TerrainPre`), clump settling after it. `terrain::install` adds the systems and `terrain::prime` builds the first colliders (`prime_sliced` in steps, for [the web's start](clients.md#no-long-frame-from-the-menu-into-play)). Scenarios queue edits in `Terrain::pending` from systems that run `.before(TerrainPre)`. `test.dig.drive` is the first scenario to use it. Details are in [world, Edits and colliders](world.md#edits-and-colliders).
 
 ## Inventory and scavenging (FATE-34)
 

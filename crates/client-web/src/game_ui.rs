@@ -76,6 +76,9 @@ pub struct GameUi {
     icons: BTreeMap<String, egui::TextureId>,
     /// UI images still on their way (FATE-119, `icons::STREAMED`).
     streamed: Vec<(&'static str, &'static str)>,
+    /// The one being decoded: id, path and the rows so far.
+    #[cfg(target_arch = "wasm32")]
+    decoding: Option<(&'static str, &'static str, fate_render::textures::PngRows)>,
     events: Vec<egui::Event>,
     pointer: Option<egui::Pos2>,
     /// Physical pixels per egui point.
@@ -191,6 +194,8 @@ impl GameUi {
             reticle_preview: None,
             icons,
             streamed: icons::STREAMED.to_vec(),
+            #[cfg(target_arch = "wasm32")]
+            decoding: None,
             events: Vec::new(),
             pointer: None,
             pixels_per_point: 1.0,
@@ -1011,8 +1016,12 @@ impl GameUi {
                     self.chart = Some(Chart::new(seed));
                 }
                 let c = self.chart.as_mut().expect("chart");
-                if !c.done() {
-                    c.step(if open { 8.0 } else { 1.5 }, &super::clock_ms);
+                let budget = if open { 8.0 } else { 1.5 };
+                // On the web, within the frame's streaming deadline (FATE-65).
+                #[cfg(target_arch = "wasm32")]
+                let budget = super::stream_budget(budget);
+                if !c.done() && budget > 0.0 {
+                    c.step(budget, &super::clock_ms);
                 }
                 if c.done() && self.chart_tex.is_none_or(|(s, _)| s != seed) {
                     let img = TextureData {
@@ -1058,25 +1067,84 @@ impl GameUi {
 
     /// Registers the streamed UI images that have arrived (FATE-119). The
     /// title shows its plain background until the backdrop is in.
+    #[cfg(not(target_arch = "wasm32"))]
     fn load_streamed(&mut self, r: &mut Renderer) {
-        self.streamed
-            .retain(|(id, path)| match super::assets::file(path) {
-                super::assets::Fetch::Pending => true,
-                super::assets::Fetch::Failed => false,
-                super::assets::Fetch::Ready(bytes) => {
-                    match TextureData::from_png(&bytes) {
-                        Ok(t) => {
-                            let tex = r.register_ui_image(&t);
-                            self.icons.insert((*id).to_string(), tex);
-                            if *id == "ui.title_bg" {
-                                self.data.backdrop = Some(tex);
-                            }
-                        }
-                        Err(e) => eprintln!("{path}: {e}"),
+        for (id, path) in std::mem::take(&mut self.streamed) {
+            match super::assets::file(path) {
+                super::assets::Fetch::Pending => self.streamed.push((id, path)),
+                super::assets::Fetch::Failed => {}
+                super::assets::Fetch::Ready(bytes) => match TextureData::from_png(&bytes) {
+                    Ok(t) => self.streamed_in(r, id, &t),
+                    Err(e) => eprintln!("{path}: {e}"),
+                },
+            }
+        }
+    }
+
+    /// Registers the streamed UI images that have arrived (FATE-119), decoding
+    /// a few rows a frame (FATE-65). The title shows its plain background
+    /// until the backdrop is in.
+    #[cfg(target_arch = "wasm32")]
+    fn load_streamed(&mut self, r: &mut Renderer) {
+        let budget = if self.streamed.is_empty() && self.decoding.is_none() {
+            0.0
+        } else {
+            super::stream_budget(3.0)
+        };
+        if budget <= 0.0 {
+            return;
+        }
+        let slice = fate_core::Slice::until(super::clock_ms, super::clock_ms() + budget);
+        while !slice.over() {
+            if let Some((id, path, rows)) = &mut self.decoding {
+                match rows.step(&slice) {
+                    Ok(None) => return,
+                    Ok(Some(t)) => {
+                        let id = *id;
+                        self.decoding = None;
+                        self.streamed_in(r, id, &t);
                     }
-                    false
+                    Err(e) => {
+                        tracing::warn!("{path}: {e}");
+                        self.decoding = None;
+                    }
+                }
+                continue;
+            }
+            let mut arrived = None;
+            self.streamed.retain(|(id, path)| {
+                if arrived.is_some() {
+                    return true;
+                }
+                match super::assets::file(path) {
+                    super::assets::Fetch::Pending => true,
+                    super::assets::Fetch::Failed => false,
+                    super::assets::Fetch::Ready(bytes) => {
+                        arrived = Some((*id, *path, bytes));
+                        false
+                    }
                 }
             });
+            let Some((id, path, bytes)) = arrived else {
+                return;
+            };
+            match fate_render::textures::PngRows::new(bytes.to_vec()) {
+                Ok(rows) => self.decoding = Some((id, path, rows)),
+                // One it cannot take in rows, such as an interlaced PNG.
+                Err(_) => match TextureData::from_png(&bytes) {
+                    Ok(t) => self.streamed_in(r, id, &t),
+                    Err(e) => tracing::warn!("{path}: {e}"),
+                },
+            }
+        }
+    }
+
+    fn streamed_in(&mut self, r: &mut Renderer, id: &str, t: &TextureData) {
+        let tex = r.register_ui_image(t);
+        self.icons.insert(id.to_string(), tex);
+        if id == "ui.title_bg" {
+            self.data.backdrop = Some(tex);
+        }
     }
 }
 
