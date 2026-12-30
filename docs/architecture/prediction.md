@@ -253,6 +253,43 @@ on its handbrake, and pushes it for 20 s), in simulated time at a 17 ms RTT:
 0.054 m)` and `near 1` for slot 1. All corrections now fall in the impact: 5 to 10 cm, as each
 side meets the other's unknown input (the client steps the other vehicle on the hold input).
 
+#### The stand-in at a 2 cm threshold
+
+A frozen remote vehicle is one chassis body carrying its parts' colliders, with no tyres. At
+`position_m: 0.02` (the threshold the server-knock case wants) that one-body stand-in was not
+close enough, so the stand-in now does two things in `NetPlay::pose_near`:
+
+- **Kinematic while it closes on the own vehicle** (faster than 0.05 m/s towards it): the step
+  moves it from the server's pose at the tick to the server's pose at the next tick, pushing as
+  hard as that takes. As a dynamic body it slowed in the contact and pushed less than the real
+  vehicle does with its tyres behind it.
+- **Otherwise dynamic, with a drive force**: what its tyres and the ground give it on the
+  server, learned each tick, $F_{k+1} = F_k + g\,m\,(v_\text{server} - v_\text{end of step})/\Delta t$
+  with $g = 0.5$ and $|F| \le 40\,m$ N. Standing still, it settles at its weight,
+  $F \approx m\,g_0$: for the 1,561 kg pickup, 15 kN up (measured 14.9 to 15.1 kN).
+
+`touching_vehicles_need_few_corrections`, corrections a minute in the push after the impact:
+
+| `position_m` | Stand-in | Slot 0 (pushed) | Slot 1 (pushing) |
+| --- | --- | --- | --- |
+| 0.05 | dynamic | 0 | 0 |
+| 0.02 | dynamic | 449 | (not reached: slot 0 fails first) |
+| 0.02 | kinematic always | 0 | 449 |
+| 0.02 | kinematic while closing | 0 | 168 |
+| 0.02 | kinematic while closing, drive otherwise (this branch) | **0** | **127** |
+| 0.05 | kinematic while closing, drive otherwise (this branch) | 0 | 0 |
+
+**Still open at 2 cm: the pushing side.** Its corrections come every 28 ticks at the same
+2.09 cm and 0.7°, and a re-run from the server's state comes back to them at once. So it is a
+standing offset, not a drift: the pushing vehicle rests 2 cm off where it rests on the server.
+The likely cause is that the pushed vehicle's parts give on their joints under the push on the
+server, which a rigid one-body stand-in cannot do, and the snapshots carry no part poses. That
+leaves two real fixes: replicate the part poses of a vehicle in contact, or compare the own
+state with a looser threshold (5 cm) while a stand-in is within `contact_radius_m`, keeping 2 cm
+otherwise. `position_m` stays 0.05 until one of them lands. Separately, the server-knock case
+at 2 cm measures a 10.15 cm max on this branch (9.85 cm on #255's), at the 10 cm line either way,
+because 183 ms after a knock is its floor ([gate evidence, row 5](../guides/phase3-gate-evidence.md)).
+
 Tried and dropped, in wall-time runs (none moved the numbers beyond run-to-run noise):
 - **Re-running when a snapshot shows a nearby vehicle off its pose** (1 cm, then 2 mm): 1 to 35
   extra re-runs, the same corrections.
@@ -264,8 +301,9 @@ Tried and dropped, in wall-time runs (none moved the numbers beyond run-to-run n
 !!! warning "Differences from Plane (FATE-57)"
     - **Nearby vehicles are posed on the server's path at the predicted tick, not as kinematic
       bodies on their interpolated paths.** The interpolated path is the past, which is what
-      made the contacts wrong. `fate-sim` cannot switch a body to kinematic at run time, so the
-      vehicle stays dynamic and is set again every tick, with its velocities.
+      made the contacts wrong. The stand-in is kinematic only while it drives into the own
+      vehicle; otherwise it is dynamic, set again every tick with its velocities, and driven by
+      a learned force for its tyres (see [above](#the-stand-in-at-a-2-cm-threshold)).
     - **The target of fewer than 5 corrections a minute holds while touching (0 a minute in a
       20 s push). A first contact still costs 2 to 5 corrections in its first 2.5 s.**
     - **No correction blend.** Corrections were already drawn smoothed (see
