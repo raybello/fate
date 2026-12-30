@@ -274,6 +274,13 @@ pub fn load(world: &mut World, s: &RewindState) {
             *control = saved;
         }
     }
+    for d in &s.vehicles {
+        if let Some(saved) = d.control
+            && let Some(mut control) = world.get_mut::<ControlState>(d.entity)
+        {
+            *control = saved;
+        }
+    }
     world.insert_resource(s.tick);
 }
 
