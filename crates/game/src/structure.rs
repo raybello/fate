@@ -9,6 +9,11 @@
 //! `open_deg`; the hinge is kept relative to the fixed body, so the floating
 //! origin carries it. Clients draw the glb's nodes on the entities
 //! ([`StructureModel`]); the sim only reads the hulls.
+//!
+//! The Hollow walk around them: the navmesh reads every [`Structure`]'s
+//! hulls, and a door is a way through while it is fully open (FATE-126).
+//! [`spawn_shapes`] puts up a piece of plain shapes, such as a wall or a
+//! ramp, and [`remove`] takes any structure down again.
 
 use std::sync::OnceLock;
 
@@ -116,6 +121,16 @@ pub struct StructureModel {
     pub local: Isometry,
 }
 
+/// On a structure's fixed entity: what [`remove`] takes down with it, and
+/// what the navmesh reads.
+#[derive(Component, Clone, Debug, PartialEq)]
+pub struct Structure {
+    /// The fixed body.
+    pub body: BodyHandle,
+    /// The door entities.
+    pub doors: Vec<Entity>,
+}
+
 /// On a door entity: how it moves.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct Door {
@@ -180,23 +195,7 @@ pub fn spawn(
             .collect()
     };
     let shapes = hulls(&def.hulls, &Isometry::IDENTITY)?;
-    let frame = {
-        let mut p = world.resource_mut::<Physics>();
-        let body = p.world.add_body(&BodyDesc {
-            kind: BodyKind::Fixed,
-            pos: at.pos,
-            rot: at.rot,
-            ..Default::default()
-        });
-        for (shape, iso) in &shapes {
-            let mut c = ColliderDesc::new(shape.clone());
-            c.offset = iso.pos;
-            c.friction = 0.8;
-            p.world.add_collider(body, &c);
-        }
-        body
-    };
-    let e = crate::physics::track_in(world, frame, BodyKind::Fixed, shapes);
+    let (e, frame) = fixed(world, at, shapes);
     world.entity_mut(e).insert(StructureModel {
         model: def.model.clone(),
         node: def.node.clone(),
@@ -252,7 +251,86 @@ pub fn spawn(
         ));
         doors.push(de);
     }
+    world.entity_mut(e).insert(Structure {
+        body: frame,
+        doors: doors.clone(),
+    });
     Ok((e, doors))
+}
+
+/// A fixed body of `shapes` at `at`, and its entity.
+fn fixed(world: &mut World, at: Isometry, shapes: Vec<(Shape, Isometry)>) -> (Entity, BodyHandle) {
+    let body = {
+        let mut p = world.resource_mut::<Physics>();
+        let body = p.world.add_body(&BodyDesc {
+            kind: BodyKind::Fixed,
+            pos: at.pos,
+            rot: at.rot,
+            ..Default::default()
+        });
+        for (shape, iso) in &shapes {
+            let mut c = ColliderDesc::new(shape.clone());
+            c.offset = iso.pos;
+            c.rot = iso.rot;
+            c.friction = 0.8;
+            p.world.add_collider(body, &c);
+        }
+        body
+    };
+    let e = crate::physics::track_in(world, body, BodyKind::Fixed, shapes);
+    (e, body)
+}
+
+/// Puts up a structure of plain shapes at `at`: a wall, a ramp, a fence.
+/// Players' building pieces go through here until they have models.
+pub fn spawn_shapes(world: &mut World, at: Isometry, shapes: Vec<(Shape, Isometry)>) -> Entity {
+    let (e, body) = fixed(world, at, shapes);
+    world.entity_mut(e).insert(Structure {
+        body,
+        doors: Vec::new(),
+    });
+    e
+}
+
+/// Takes structure `e` down, doors and all. False if `e` is not one.
+pub fn remove(world: &mut World, e: Entity) -> bool {
+    let Some(s) = world.get::<Structure>(e).cloned() else {
+        return false;
+    };
+    let mut bodies = vec![s.body];
+    for d in s.doors {
+        bodies.extend(world.get::<Door>(d).map(|d| d.body));
+        world.despawn(d);
+    }
+    world.despawn(e);
+    let mut p = world.resource_mut::<Physics>();
+    for b in bodies {
+        p.world.remove_body(b);
+    }
+    true
+}
+
+/// The corners of a shape's convex hull at `iso`, for the navmesh. Round
+/// shapes give the box around them; meshes and height fields, which are
+/// ground, give none.
+pub(crate) fn corners(shape: &Shape, iso: &Isometry) -> Vec<Vec3> {
+    let cuboid = |h: Vec3| -> Vec<Vec3> {
+        (0..8)
+            .map(|k| {
+                let s = |b: i32| if k & b == 0 { -1.0 } else { 1.0 };
+                h * Vec3::new(s(1), s(2), s(4))
+            })
+            .collect()
+    };
+    let points = match shape {
+        Shape::Ball(r) => cuboid(Vec3::splat(*r)),
+        Shape::Cuboid(h) => cuboid(*h),
+        Shape::Capsule { half_h, r } => cuboid(Vec3::new(*r, half_h + r, *r)),
+        Shape::Cylinder { half_h, r } => cuboid(Vec3::new(*r, *half_h, *r)),
+        Shape::ConvexHull(p) => p.clone(),
+        Shape::TriMesh { .. } | Shape::HeightField { .. } => Vec::new(),
+    };
+    points.iter().map(|p| iso.pos + iso.rot * *p).collect()
 }
 
 /// Opens each door while the player (on foot, or in the vehicle they
