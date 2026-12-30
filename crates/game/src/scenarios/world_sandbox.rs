@@ -146,9 +146,11 @@ impl Scenario for WorldSandbox {
         let (start, yaw) = sandbox_start(&g, self.p.start_back_m);
         physics::install(app);
         origin::install(app);
+        let placements = g.placements().to_vec();
         let world = WorldData::new(g.seed, Box::new(g));
         terrain::install(app, Terrain::new(world));
         vehicle::install(app);
+        super::spawn_tunnel_portals(app, &placements);
         let lib = content::library().expect("embedded part data");
         let def = content::vehicle(PICKUP).expect("embedded vehicle");
         let wo = *app.world.resource::<fate_core::WorldOrigin>();

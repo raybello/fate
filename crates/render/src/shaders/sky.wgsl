@@ -26,5 +26,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // A sun disc about 0.6 degrees across, bright enough to bloom.
     let s = dot(dir, g.sun_dir.xyz);
     c = c + g.sun_color.rgb * 12.0 * smoothstep(0.99990, 0.99996, s);
+    let m = dot(dir, g.moon_dir.xyz);
+    c += g.moon_color.rgb * (2.5 * smoothstep(0.99989, 0.99996, m) + 0.18 * pow(max(m, 0.0), 64.0));
     return vec4<f32>(c, 1.0);
 }

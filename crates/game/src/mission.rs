@@ -1571,7 +1571,9 @@ fn fire(world: &mut World, run: &mut MissionRun, e: &EventDef, resuming: bool) {
 
 /// The voxel surface's height under a local point, from the terrain's
 /// signed distance (the generator's column height can sit a few centimetres
-/// off the meshed ground); `at.y` without terrain.
+/// off the meshed ground); `at.y` without terrain. It reads the
+/// authoritative field (`WorldData::sample_exact`), so a spawn far from
+/// every player lands at the same height whatever chunks are loaded.
 pub fn ground_y(world: &World, at: Vec3) -> f32 {
     let (Some(t), Some(origin)) = (
         world.get_resource::<crate::terrain::Terrain>(),
@@ -1581,7 +1583,9 @@ pub fn ground_y(world: &World, at: Vec3) -> f32 {
     };
     let mut y = at.y + 1.0;
     for _ in 0..6 {
-        let (d, _) = t.world.sample(origin.to_world(Vec3::new(at.x, y, at.z)));
+        let (d, _) = t
+            .world
+            .sample_exact(origin.to_world(Vec3::new(at.x, y, at.z)));
         if d.abs() < 0.005 {
             break;
         }

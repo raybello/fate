@@ -844,14 +844,14 @@ pub fn blast(world: &mut World, pos: Vec3, energy_kj: f32) -> Option<fate_world:
             c.cavity_depth_ratio * c.max_radius_m + 1.0
         };
         let mut depth = 0.0f32;
-        let d0 = t.world.sample(at).0;
+        let d0 = t.world.sample_exact(at).0;
         if d0 < 0.0 {
             depth = -d0;
             let mut up = 0.0f32;
             while depth < max_depth {
                 up += fate_world::VOXEL * 0.5;
                 let probe = fate_core::WorldPos::new(at.chunk, at.local + Vec3::new(0.0, up, 0.0));
-                let d = t.world.sample(probe).0;
+                let d = t.world.sample_exact(probe).0;
                 if d >= 0.0 || d == f32::MAX {
                     break;
                 }
