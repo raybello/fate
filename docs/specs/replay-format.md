@@ -129,7 +129,7 @@ hashes changed.
 
 Only match replays are version 4. Every other recording keeps its version
 and its bytes, and readers accept versions 1 to 4. See
-[ADR 0015](../adr/0015-match-replays.md).
+[ADR 0017](../adr/0017-match-replays.md).
 
 ## Playback rules
 

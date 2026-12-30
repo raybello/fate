@@ -1,4 +1,4 @@
-# 0015: Match replays check themselves (replay format version 4)
+# 0017: Match replays check themselves (replay format version 4)
 
 - **Status:** Proposed
 - **Date:** 2026-12-29
