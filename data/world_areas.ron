@@ -1,0 +1,67 @@
+// World enemy areas (FATE-128, world lane step 5): where the Hollow live in an
+// open world. `fate_game::world_areas::place` turns a world seed into a list of
+// areas, a pure function (fixed order, libm), so the server and every client
+// agree. Each area becomes a Hollow nest with its own count, aggro, leash and
+// respawn; the global rules in data/enemies/hollow.ron (24 active drones near a
+// player, no spawn within 60 m or in view, whole nests) still cap everything.
+// See docs/design/world-areas.md. Every number is tunable.
+(
+    version: 1,
+    // New gameplay: off everywhere except the scenes that turn it on
+    // (world.sandbox and test.world.areas), so no existing golden moves.
+    enabled: false,
+    // Candidate sites: one per `grid_m` cell, jittered by up to `jitter` of a
+    // cell, from `safe_radius_m` (no enemies near the settlement) to
+    // `max_radius_m` from the settlement.
+    grid_m: 200.0,
+    jitter: 0.8,
+    safe_radius_m: 300.0,
+    max_radius_m: 3000.0,
+    // No two areas of any kind closer than this, m.
+    min_gap_m: 250.0,
+    // Slope is measured over this baseline, m (rise over run).
+    slope_step_m: 4.0,
+    // Difficulty by distance from the settlement: the first tier whose `to_m`
+    // is beyond the area. `count` is drones per fill before the kind's scale,
+    // `wasp_share` the chance each is a Wasp, `hp_mult` scales hit points. A
+    // kill claims its kind's loot source plus `loot_suffix`
+    // (enemy.hollow_drone.t1 is data/loot/hollow_drone_t1.ron).
+    tiers: [
+        (name: "T1", to_m: 800.0, count: (3, 5), wasp_share: 0.1, hp_mult: 1.0, loot_suffix: ".t1"),
+        (name: "T2", to_m: 1600.0, count: (4, 7), wasp_share: 0.2, hp_mult: 1.15, loot_suffix: ".t2"),
+        (name: "T3", to_m: 2400.0, count: (6, 9), wasp_share: 0.3, hp_mult: 1.3, loot_suffix: ".t3"),
+        (name: "T4", to_m: 100000.0, count: (8, 12), wasp_share: 0.4, hp_mult: 1.5, loot_suffix: ".t4"),
+    ],
+    // The kinds placed on the grid, tried in this order on each site: a site
+    // takes the first kind whose chance roll, ground and spacing pass.
+    // `chance_*` is per site by biome (hills means any biome but plains),
+    // `spacing_m` the gap to the nearest area of the same kind.
+    grid_kinds: [
+        (
+            kind: Nest,
+            chance_plains: 0.10,
+            chance_hills: 0.25,
+            max_slope: 0.35,
+            spacing_m: 400.0,
+            rules: (aggro_m: 80.0, leash_m: 200.0, respawn_s: 900.0, count_scale: 1.0, max_count: 12),
+        ),
+        (
+            kind: Patrol,
+            chance_plains: 0.15,
+            chance_hills: 0.0,
+            max_slope: 0.25,
+            spacing_m: 500.0,
+            rules: (aggro_m: 100.0, leash_m: 260.0, respawn_s: 600.0, count_scale: 0.6, max_count: 8),
+        ),
+    ],
+    // A patrol walks a loop of `points` around its site, `radius_m` out,
+    // moving on every `leg_s` at `speed_mps`.
+    patrol: (radius_m: 60.0, points: 4, leg_s: 20.0, speed_mps: 4.0),
+    // Hot zones: one beside each point of interest (ruins, road sites) at
+    // least `min_from_settlement_m` out, `offset_m` from it.
+    hot: (
+        min_from_settlement_m: 600.0,
+        offset_m: 40.0,
+        rules: (aggro_m: 60.0, leash_m: 150.0, respawn_s: 1200.0, count_scale: 1.5, max_count: 12),
+    ),
+)

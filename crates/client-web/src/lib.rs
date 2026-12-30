@@ -78,6 +78,9 @@ pub struct UrlOptions {
     /// Draw every model in full at any distance (`lods=off`, FATE-127), to
     /// compare with the LODs.
     pub lods_off: bool,
+    /// Draw the ground past LOD 0 or not (`far=on` / `far=off`, FATE-128),
+    /// whatever `far_terrain` in `data/graphics.ron` says, to compare.
+    pub far: Option<bool>,
     /// A scripted account in a store in memory, instead of the player's
     /// saves (`account=workbench`, FATE-136: the workbench captures).
     pub account: Option<String>,
@@ -109,6 +112,7 @@ impl UrlOptions {
             playtest: false,
             saves_off: false,
             lods_off: false,
+            far: None,
             account: None,
             join: None,
             join_ws: None,
@@ -132,6 +136,7 @@ impl UrlOptions {
                 "playtest" => o.playtest = v != "0",
                 "saves" => o.saves_off = v.eq_ignore_ascii_case("off"),
                 "lods" => o.lods_off = v.eq_ignore_ascii_case("off"),
+                "far" => o.far = Some(!v.eq_ignore_ascii_case("off")),
                 "account" if !v.is_empty() => o.account = Some(v.to_ascii_lowercase()),
                 "join" if !v.is_empty() => {
                     o.join = Some(v.to_string());

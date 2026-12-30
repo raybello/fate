@@ -106,6 +106,7 @@ fn every_scenario_frames_itself_as_the_client_did() {
         "test.caves",
         "test.tunnel.drive",
         "test.self_right",
+        "test.world.",
         // FATE-128: the open world is a chase view on plain ground, like
         // the missions' maps.
         "world.sandbox",
