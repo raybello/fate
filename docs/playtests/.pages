@@ -1,0 +1,6 @@
+# Order of this folder in the site nav (awesome-pages).
+title: Playtests
+nav:
+  - "Phase 3: Brawl and Quarry Rush": phase3-guide.md
+  - Notes template: TEMPLATE.md
+  - ...

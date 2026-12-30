@@ -313,6 +313,59 @@ $$\text{machines} = \left\lceil \frac{\lceil P / 30 \rceil}{c - 1} \right\rceil$
 For $P = 1{,}000$ players on machines with $c = 8$ cores that is $\lceil 34 / 7 \rceil = 5$ machines.
 A price needs the reference machine, which is not chosen yet.
 
+## Quarry Rush memory (FATE-63)
+
+The Quarry keeps the whole playable area resident. Many columns on the flat
+pit floor and plateau have identical voxel samples. Quarry Rush shares a
+chunk allocation when the signed distances, materials, water and version
+are equal. The first edit copies the shared allocation for that coordinate.
+Each coordinate keeps its own residency, collider and replay identity.
+
+One 7,200-tick release run per build on the M1 Pro using `bench.quarry.rush30`
+with 30 bots, seed 1, `--unpaced`, `--tick-log` and `--record`. Peak RSS is
+the maximum resident set size reported by `/usr/bin/time -l`, in decimal MB.
+
+| Metric | Before | After | Budget |
+| --- | ---: | ---: | ---: |
+| Peak RSS | 445.3 MB | 316.0 MB | 512 MB |
+| Headroom | 66.7 MB | 196.0 MB | |
+| CPU share of one core | 41.86% | 41.10% | 60% |
+| CPU tick p99 | 9.95 ms | 9.79 ms | 12 ms |
+| CPU ticks over 16.67 ms | 0 | 0 | 0.1% |
+| Wall-clock ticks over 16.67 ms | 5 (0.07%) | 15 (0.21%) | |
+
+After sharing, headroom is $512 - 316.0 = 196.0\,\mathrm{MB}$. The replay
+and all 120 hash entries matched byte for byte. CPU tick percentiles use the
+second column of the tick log. Wall-clock overruns rose during this unpaced
+comparison. A paced run is needed to assess the deadline rate.
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Peak RSS with 30 Quarry Rush bots",
+  "layer": [
+    {
+      "data": {"values": [
+        {"build": "Before", "rss": 445.3},
+        {"build": "After", "rss": 316.0}
+      ]},
+      "mark": {"type": "bar", "tooltip": true},
+      "encoding": {
+        "y": {"field": "build", "type": "nominal", "sort": ["Before", "After"], "title": null},
+        "x": {"field": "rss", "type": "quantitative", "title": "Peak RSS (MB)", "scale": {"domain": [0, 550]}}
+      }
+    },
+    {
+      "data": {"values": [{"budget": 512}]},
+      "mark": {"type": "rule", "strokeDash": [4, 4]},
+      "encoding": {"x": {"field": "budget", "type": "quantitative"}}
+    }
+  ]
+}
+```
+
+The dashed line marks the 512 MB budget.
+
 ## The nightly check
 
 `.github/workflows/load.yml` runs the five-minute match every night, then the last good night's build
