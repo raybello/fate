@@ -82,6 +82,10 @@ for i in 1 2 3; do
   example fate-game hollow_bench --out "$GITHUB_WORKSPACE/hollow-$i.json"
 done
 
+# 200 Skitters on the navmesh across the Mission 2 map (FATE-126).
+cargo run --release -p fate-game --example swarm_bench -- --out "$GITHUB_WORKSPACE/swarm.json"
+target/release/fate-tools budget-check swarm.json perf-budgets.toml sim.hollow200_tick_ms=hollow200_driving_ms
+
 # Fleet step cost and bench.fleet30 (FATE-109): five runs of the full 1,800
 # ticks (the lanes touch from about tick 840; FATE-131), budget on the
 # median p99.

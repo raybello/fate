@@ -99,7 +99,7 @@ jobs:
             ${prev:+-f previous_tag_name="$prev"} -q .body > notes.md
           printf '\n\n' >> notes.md
           cat >> notes.md <<EOF
-          Playtest build of ${GITHUB_SHA::7}. Unsigned for now.
+          Playtest build of ${GITHUB_SHA::7}. The macOS app is ad-hoc signed, not notarised; Windows is unsigned.
 
           - **macOS** (Apple silicon and Intel): unzip, then right-click Fate.app and choose Open the first time.
           - **Windows**: unzip, then double-click "Play Fate.bat". If SmartScreen warns, choose More info, then Run anyway.
