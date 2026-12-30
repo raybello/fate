@@ -286,7 +286,7 @@ impl ColliderManager {
             mode: SwapMode::Deterministic,
             log: Vec::new(),
             history: Vec::new(),
-            pool: JobPool::global(),
+            pool: JobPool::for_sync(),
             live: BTreeMap::new(),
             building: std::sync::Mutex::new(BTreeMap::new()),
             follow_at: 0,

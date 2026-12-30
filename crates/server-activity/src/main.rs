@@ -232,7 +232,7 @@ fn run(cli: &Cli) -> Result<()> {
             if server.closed() {
                 break;
             }
-            server.tick(&mut link);
+            server.poll_tick(&mut link);
         }
         0
     } else {

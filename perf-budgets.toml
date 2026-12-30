@@ -250,6 +250,9 @@ tick_p99_ms = 12
 ticks_over_pct = 0.1
 rss_mb = 512
 out_mb_s_at_30 = 1.2
+# FATE-56, 07b. Simulation thread before the first join, % of one core.
+# Manual capture in docs/perf/phase-3-load.md until the nightly runs idle cases.
+idle_core_pct = { value = 1.0, enforce = false }
 
 [mem]
 # Peak resident memory of fate-sim-run during the perf run.
