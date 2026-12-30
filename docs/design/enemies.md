@@ -22,9 +22,11 @@ number comes from `data/enemies/hollow.ron` and can be tuned there.
       mitigation applies. Rounds hit drones through their `Hitbox`, and a gun
       kill is credited to the shooter for the solo claim. Chip resistance
       (Integrity) on the target comes with FATE-51 part 2.
-    - **Nests are not placed by world generation yet.** There is no
-      `hollow_nest` ruin tag, so scenarios and missions add nests to the
-      `Nests` resource.
+    - **Nests are not placed by world generation.** There is no
+      `hollow_nest` ruin tag: scenarios and missions add nests to the
+      `Nests` resource, and in an open world a seeded pass places nests,
+      patrols and hot zones by biome and distance, behind a flag
+      ([World enemy areas](world-areas.md), FATE-128).
     - **Noise has a hook but no source.** Gunfire and the Straight Pipe perk
       will write to `HollowNoise` once the weapons and the perk land.
     - **Drone colliders are sensors.** A drone never pushes a vehicle and
