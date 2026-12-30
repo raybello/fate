@@ -141,6 +141,10 @@ pub struct Chart {
     height: Vec<f32>,
     base: Vec<[u8; 3]>,
     water: Vec<bool>,
+    /// The image, and how many of its rows are shaded: once every row is
+    /// charted, since the slope needs its neighbours.
+    image: Vec<u8>,
+    shaded: usize,
 }
 
 impl Chart {
@@ -167,6 +171,8 @@ impl Chart {
             height: vec![0.0; px * px],
             base: vec![[0; 3]; px * px],
             water: vec![false; px * px],
+            image: vec![0; px * px * 4],
+            shaded: 0,
         }
     }
 
@@ -175,9 +181,9 @@ impl Chart {
         self.rows as f32 / self.px as f32
     }
 
-    /// Every row is charted.
+    /// Every row is charted and shaded.
     pub fn done(&self) -> bool {
-        self.rows >= self.px
+        self.shaded >= self.px
     }
 
     /// Charts rows until `budget_ms` of `clock` has passed (at least one).
@@ -191,7 +197,16 @@ impl Chart {
         }
     }
 
+    /// Charts the next row, or shades it once all are charted.
     fn row(&mut self) {
+        if self.rows >= self.px {
+            self.shade(self.shaded);
+            self.shaded += 1;
+            if self.done() {
+                self.blocks();
+            }
+            return;
+        }
         let k = self.size_m / self.px as f32;
         let z = self.min.1 + (self.rows as f32 + 0.5) * k;
         for i in 0..self.px {
@@ -214,40 +229,41 @@ impl Chart {
         self.rows += 1;
     }
 
-    /// The finished chart as sRGB RGBA: the surface colours, shaded by the
-    /// slope (light from the north-west), 10 m contours, water, and the
-    /// town's buildings as blocks.
-    pub fn rgba(&self) -> Vec<u8> {
+    /// Shades row `j`: the surface colours by the slope (light from the
+    /// north-west), 10 m contours and water.
+    fn shade(&mut self, j: usize) {
         let px = self.px;
         let k = self.size_m / px as f32;
         let h = |i: usize, j: usize| -> f32 { self.height[j.min(px - 1) * px + i.min(px - 1)] };
-        let mut out = vec![0u8; px * px * 4];
-        for j in 0..px {
-            for i in 0..px {
-                let n = j * px + i;
-                let (l, r) = (h(i.saturating_sub(1), j), h(i + 1, j));
-                let (u, d) = (h(i, j.saturating_sub(1)), h(i, j + 1));
-                // Light from the north-west: brighter on slopes that face it.
-                let gx = (r - l) / (2.0 * k);
-                let gz = (d - u) / (2.0 * k);
-                let shade = (1.0 - (gx + gz) * 0.9).clamp(0.55, 1.35);
-                let band = |v: f32| (v / 10.0).floor();
-                let contour = band(h(i, j)) != band(r) || band(h(i, j)) != band(d);
-                let mut c = self.base[n].map(|v| f32::from(v) * shade);
-                if self.water[n] {
-                    c = [38.0, 96.0, 128.0];
-                } else if contour {
-                    c = c.map(|v| v * 0.86);
-                }
-                out[n * 4..n * 4 + 4].copy_from_slice(&[
-                    c[0].clamp(0.0, 255.0) as u8,
-                    c[1].clamp(0.0, 255.0) as u8,
-                    c[2].clamp(0.0, 255.0) as u8,
-                    255,
-                ]);
+        for i in 0..px {
+            let n = j * px + i;
+            let (l, r) = (h(i.saturating_sub(1), j), h(i + 1, j));
+            let (u, d) = (h(i, j.saturating_sub(1)), h(i, j + 1));
+            // Light from the north-west: brighter on slopes that face it.
+            let gx = (r - l) / (2.0 * k);
+            let gz = (d - u) / (2.0 * k);
+            let shade = (1.0 - (gx + gz) * 0.9).clamp(0.55, 1.35);
+            let band = |v: f32| (v / 10.0).floor();
+            let contour = band(h(i, j)) != band(r) || band(h(i, j)) != band(d);
+            let mut c = self.base[n].map(|v| f32::from(v) * shade);
+            if self.water[n] {
+                c = [38.0, 96.0, 128.0];
+            } else if contour {
+                c = c.map(|v| v * 0.86);
             }
+            self.image[n * 4..n * 4 + 4].copy_from_slice(&[
+                c[0].clamp(0.0, 255.0) as u8,
+                c[1].clamp(0.0, 255.0) as u8,
+                c[2].clamp(0.0, 255.0) as u8,
+                255,
+            ]);
         }
-        // Buildings and other prefabs (not wrecks) as light blocks.
+    }
+
+    /// Buildings and other prefabs (not wrecks) as light blocks.
+    fn blocks(&mut self) {
+        let px = self.px;
+        let k = self.size_m / px as f32;
         for p in self.generator.placements() {
             if p.prefab_id.starts_with("wreck") {
                 continue;
@@ -271,11 +287,17 @@ impl Chart {
             for j in j0..j1 {
                 for i in i0..i1 {
                     let n = (j * px + i) * 4;
-                    out[n..n + 3].copy_from_slice(&[150, 146, 138]);
+                    self.image[n..n + 3].copy_from_slice(&[150, 146, 138]);
                 }
             }
         }
-        out
+    }
+
+    /// The finished chart as sRGB RGBA: the surface colours, shaded by the
+    /// slope (light from the north-west), 10 m contours, water, and the
+    /// town's buildings as blocks.
+    pub fn rgba(&self) -> Vec<u8> {
+        self.image.clone()
     }
 
     /// Side, pixels.
