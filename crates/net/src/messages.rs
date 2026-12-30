@@ -9,9 +9,9 @@ use crate::bits::{BitReader, BitWriter};
 use crate::config::NetConfig;
 use crate::entity::NetId;
 
-/// Protocol version, sent in Join. Bump it on any change to the layouts in
-/// this crate; the data in `data/net.ron` is covered by the build hash.
-pub const PROTOCOL_VERSION: u16 = 1;
+/// Protocol version, sent in Join (2: `Input::view_tick`, `Event::MatchPhase`).
+/// Bump it on any change to the layouts in this crate; the data in `data/net.ron` is covered by the build hash.
+pub const PROTOCOL_VERSION: u16 = 2;
 
 /// A message that bit-packs itself, optionally as a delta against a
 /// baseline of the same type (spec 07b §1, FATE-54).
@@ -154,6 +154,10 @@ pub struct Input {
     pub first_tick: u32,
     /// Up to 8 consecutive frames.
     pub frames: Vec<InputFrame>,
+    /// The server tick the client was drawing when it sent the newest
+    /// frame, its interpolation delay included: where the server judges
+    /// this player's shots (lag compensation, FATE-59).
+    pub view_tick: Option<u32>,
 }
 
 impl NetMessage for Input {
@@ -168,6 +172,10 @@ impl NetMessage for Input {
         }
         if self.frames.is_empty() {
             write_input_frame(w, &prev, &prev);
+        }
+        w.write_bool(self.view_tick.is_some());
+        if let Some(v) = self.view_tick {
+            w.write_bits(v, 32);
         }
     }
 
@@ -184,7 +192,16 @@ impl NetMessage for Input {
             prev = read_input_frame(r, &prev)?;
             frames.push(prev);
         }
-        Ok(Self { first_tick, frames })
+        let view_tick = if r.read_bool()? {
+            Some(r.read_bits(32)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            first_tick,
+            frames,
+            view_tick,
+        })
     }
 }
 
@@ -373,6 +390,7 @@ mod tests {
             });
         }
         let m = Input {
+            view_tick: None,
             first_tick: 1234,
             frames,
         };

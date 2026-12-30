@@ -756,6 +756,11 @@ impl RemoteVehicles {
         self.views.get(&id)
     }
 
+    /// Drops vehicle `id` (it turned out to be the client's own).
+    pub fn forget(&mut self, id: NetId) {
+        self.views.remove(&id);
+    }
+
     /// Vehicles held.
     pub fn len(&self) -> usize {
         self.views.len()
