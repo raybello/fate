@@ -89,8 +89,8 @@ pub struct UiImageDef {
     /// Where the UI shows it.
     pub usage: String,
     /// Loaded by the clients on demand instead of compiled in (FATE-119):
-    /// listed in the client table's `STREAMED`, and shipped beside the
-    /// client by `scripts/copy-streamed-assets.sh`.
+    /// listed in the client table's `STREAMED`, and shipped in
+    /// `fate.pak` (`scripts/build-pak.sh`).
     #[serde(default)]
     pub stream: bool,
 }

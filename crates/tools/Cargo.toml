@@ -36,6 +36,7 @@ thiserror.workspace = true
 anyhow.workspace = true
 fate-sim.workspace = true
 fate-meshopt.workspace = true
+fate-pak = { workspace = true, features = ["build"] }
 clap.workspace = true
 glam.workspace = true
 bevy_ecs.workspace = true

@@ -26,6 +26,8 @@ pub enum Action {
     Interact,
     /// Possess a machine (hold).
     Possess,
+    /// Put a rolled-over vehicle back on its wheels (hold).
+    SelfRight,
     /// Select the primary weapon.
     Weapon1,
     /// Select the special weapon.
@@ -80,7 +82,7 @@ pub enum Action {
 
 impl Action {
     /// Actions shown on the controls screen and rebinding page, in order.
-    pub const PLAYER: [Action; 28] = [
+    pub const PLAYER: [Action; 29] = [
         Action::Throttle,
         Action::Brake,
         Action::SteerLeft,
@@ -90,6 +92,7 @@ impl Action {
         Action::ShiftDown,
         Action::Interact,
         Action::Possess,
+        Action::SelfRight,
         Action::Weapon1,
         Action::Weapon2,
         Action::Weapon3,
@@ -123,6 +126,7 @@ impl Action {
             Action::ShiftDown => "Shift down",
             Action::Interact => "Interact / scavenge (hold)",
             Action::Possess => "Possess (hold)",
+            Action::SelfRight => "Flip upright (hold)",
             Action::Weapon1 => "Primary weapon",
             Action::Weapon2 => "Special weapon",
             Action::Weapon3 => "Heavy weapon",

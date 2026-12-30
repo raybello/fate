@@ -204,7 +204,7 @@ pub fn run_realtime(server: &mut ActivityServer, link: &mut impl Link, ticks: u3
             dropped += behind;
             due += TICK * behind;
         }
-        server.tick(link);
+        server.poll_tick(link);
         due += TICK;
     }
     dropped
