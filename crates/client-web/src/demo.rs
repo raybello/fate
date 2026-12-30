@@ -23,6 +23,8 @@ use fate_render::{
 };
 use fate_sim::{BodyKind, Isometry, Shape};
 
+#[path = "activity_view.rs"]
+pub mod activity_view;
 #[path = "assets.rs"]
 pub mod assets;
 #[path = "cue_view.rs"]
@@ -1901,6 +1903,24 @@ impl Demo {
             objective,
             ..Default::default()
         }
+    }
+
+    /// The activity HUD for this frame (FATE-62, FATE-63), in a networked
+    /// match once the server has sent its activity record.
+    pub fn activity_hud(
+        &self,
+        time: f32,
+        board_open: bool,
+    ) -> Option<fate_ui::activity::ActivityHud> {
+        let net = self.net.as_ref()?;
+        let state = net.play.activity().state()?;
+        Some(activity_view::activity_hud(
+            state,
+            net.play.overlay().slot,
+            net.play.server_tick(),
+            time,
+            board_open,
+        ))
     }
 
     /// The HUD for this frame (FATE-38): vehicle readouts and part health

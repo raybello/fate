@@ -333,7 +333,9 @@ struct Args {
     /// inventory, workbench, garage, credits); for screenshots.
     #[arg(long, value_name = "SCREEN")]
     menu_screen: Option<String>,
-    /// HUD: `game` (from the scenario), `demo` (representative values) or `off`.
+    /// HUD: `game` (from the scenario), `demo` (representative values),
+    /// `activity_quarry`, `activity_brawl` or `activity_board` (a
+    /// representative activity HUD over the game's, FATE-63) or `off`.
     #[arg(long, default_value = "game")]
     hud: String,
     /// Play mode: write the recorded inputs here on exit, for
@@ -486,6 +488,7 @@ impl Client {
         // The HUD replaces the debug overlay unless asked for (--hud off).
         demo.show_overlay = !ui.show_hud;
         ui.demo_hud = self.args.hud == "demo";
+        ui.activity_preview = self.args.hud.strip_prefix("activity_").map(str::to_string);
         if let Some(activity) = demo.pick_at_start() {
             ui.open_roster(fate_ui::roster::RosterMode::Pick { activity });
         }

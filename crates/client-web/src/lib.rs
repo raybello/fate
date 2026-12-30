@@ -13,6 +13,8 @@
 //! - `?play=1` drives the scenario's vehicle from the keyboard, mouse or a
 //!   gamepad (FATE-38); a click on the canvas locks the pointer;
 //! - `?hud=game|demo|off` picks the HUD's values (live, representative, none);
+//!   `?hud=activity_quarry|activity_brawl|activity_board` adds a
+//!   representative activity HUD (FATE-63);
 //! - `?menu=<screen>` opens a menu screen (`title`, `pause`, `controls`, ...).
 //!
 //! Settings save to `localStorage["fate.settings"]` as RON.
