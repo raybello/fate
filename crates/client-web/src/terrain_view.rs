@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use fate_core::{Mat4, Vec3, WorldPos};
 use fate_render::{Frame, MaterialDesc, MaterialId, MeshData, MeshId, Renderer};
 use fate_world::mesh_queue::{MeshQueue, MeshResult};
-use fate_world::voxel::I64Vec3;
+use fate_world::voxel::{I64Vec3, MAX_LOD};
 use fate_world::worldgen::Generator;
 use fate_world::{
     ChunkCoord, ChunkEvent, Edit, EditOp, Material, Residency, ResidencyConfig, WorldData,
@@ -466,6 +466,35 @@ impl TerrainView {
     }
 }
 
+/// The chunks to draw for the `wanted` set: each one that has a mesh, and for
+/// one still loading, whatever covered its ground before (the coarser chunk
+/// around it, or the finer ones inside), so a chunk changing LOD leaves no
+/// hole while its new mesh is made.
+fn standing_in(wanted: &[ChunkCoord], has: impl Fn(ChunkCoord) -> bool) -> Vec<ChunkCoord> {
+    let mut out = std::collections::BTreeSet::new();
+    for &c in wanted {
+        if has(c) {
+            out.insert(c);
+            continue;
+        }
+        let coarser = (1..=MAX_LOD - c.lod)
+            .map(|k| ChunkCoord::at_lod(c.x >> k, c.y >> k, c.z >> k, c.lod + k))
+            .find(|p| has(*p));
+        if let Some(p) = coarser {
+            out.insert(p);
+            continue;
+        }
+        if c.lod > 0 {
+            let finer = (0..8).map(|i| {
+                let at = |v: i64, bit: i64| v * 2 + ((i >> bit) & 1);
+                ChunkCoord::at_lod(at(c.x, 0), at(c.y, 1), at(c.z, 2), c.lod - 1)
+            });
+            out.extend(finer.filter(|f| has(*f)));
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// Terrain within this distance of the view is meshed before the first
 /// frame, m (FATE-124); farther chunks are meshed over the next frames.
 pub const FIRST_FRAME_MESH_M: f32 = 48.0;
@@ -478,6 +507,9 @@ pub struct GameTerrainView {
     /// Tint chunks with a live collider (a debug view for the dig tests; off
     /// in Mission 1, where it hid the roads).
     pub tint_colliders: bool,
+    /// Draw past LOD 0, out to the last residency ring (FATE-128,
+    /// `far_terrain` in `data/graphics.ron`).
+    pub far: bool,
     /// The navmesh overlay (FATE-126), when shown.
     #[cfg(not(target_arch = "wasm32"))]
     nav: Option<nav_view::NavView>,
@@ -517,6 +549,7 @@ impl GameTerrainView {
         Some(Self {
             meshes,
             tint_colliders: true,
+            far: fate_render::GraphicsTable::builtin().far_terrain,
             #[cfg(not(target_arch = "wasm32"))]
             nav: SHOW_NAV
                 .load(std::sync::atomic::Ordering::Relaxed)
@@ -554,7 +587,8 @@ impl GameTerrainView {
         }
     }
 
-    /// Draws the loaded LOD 0 chunks, tinting those with a live collider.
+    /// Draws the loaded LOD 0 chunks, or with [`far`](Self::far) every ring's,
+    /// tinting those with a live collider.
     pub fn draw(&self, f: &mut Frame, app: &fate_core::App) {
         let Some(t) = app.world.get_resource::<fate_game::terrain::Terrain>() else {
             return;
@@ -566,12 +600,15 @@ impl GameTerrainView {
             .as_i64vec3();
         let live: std::collections::BTreeSet<ChunkCoord> =
             t.colliders.live().map(|(c, _)| c).collect();
-        let chunks: Vec<ChunkCoord> = t
-            .world
-            .chunks()
-            .map(|(c, _)| *c)
-            .filter(|c| c.lod == 0)
-            .collect();
+        let chunks: Vec<ChunkCoord> = if self.far {
+            standing_in(t.residency.wanted(), |c| self.meshes.shown.contains_key(&c))
+        } else {
+            t.world
+                .chunks()
+                .map(|(c, _)| *c)
+                .filter(|c| c.lod == 0)
+                .collect()
+        };
         self.meshes.draw(f, chunks.iter(), origin, |c| {
             self.tint_colliders && live.contains(&c)
         });
@@ -596,5 +633,25 @@ impl GameTerrainView {
             t.clumps.len(),
             t.stats.clumps_spawned
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chunk_changing_lod_is_stood_in_for() {
+        let near = ChunkCoord::at_lod(-3, 0, 5, 0);
+        let mid = ChunkCoord::at_lod(-2, 0, 2, 1);
+        let far = ChunkCoord::at_lod(4, 0, 4, 2);
+        // All there: each draws itself.
+        assert_eq!(standing_in(&[near, far], |_| true), [near, far]);
+        // Driving towards it: the coarse chunk stays until the fine one is in.
+        assert_eq!(standing_in(&[near], |c| c == mid), [mid]);
+        // Driving away: the fine ones stay until the coarse one is in.
+        assert_eq!(standing_in(&[mid], |c| c == near), [near]);
+        // Nothing yet.
+        assert!(standing_in(&[near, far], |_| false).is_empty());
     }
 }

@@ -7,23 +7,23 @@ differs from Plane.
 
 ## Packaging and web deployment (FATE-65)
 
-The web build is hosted on GitHub Pages at `/play/` and made cross-origin
-isolated by a service worker (`coi.js`, `coi-sw.js`), so `SharedArrayBuffer`
-works for the threaded build and the browser network worker. CI's
-`web isolation (headless Chrome)` job checks it on every code PR. The docs
-workflow checks the live site after each deploy. See
-[ADR 0014](../adr/0014-web-hosting.md) for the measurements: cold load to the
-title menu at 50 Mbps in a median 2.08 s against the 5 s budget, and the core
-wasm at 4.65 MB brotli against 8 MB.
+The web build is hosted on Cloudflare (Workers static assets) at `/play/`
+(<https://fate.raymondbello11.workers.dev/play/>), with the COOP/COEP headers from
+`tools/deploy/web/_headers`, so `SharedArrayBuffer` works for the threaded
+build and the browser network worker from the first load. GitHub Pages keeps
+a copy as the fallback, isolated by a service worker (`coi.js`,
+`coi-sw.js`). CI's `web isolation (headless Chrome)` job checks both kinds of
+host on every code PR. The docs workflow checks each Cloudflare deploy and
+the GitHub Pages copy. See [ADR 0014](../adr/0014-web-hosting.md) for the
+measurements: cold load to the title menu at 50 Mbps in a median 2.08 s
+against the 5 s budget, and the core wasm at 4.65 MB brotli against 8 MB.
 
 !!! warning "Differences from Plane (07b §11)"
-    - **The host is still GitHub Pages, with a service worker for the
-      headers**, not Cloudflare Pages or Caddy. Cloudflare Pages is the
-      proposal in ADR 0014, waiting for the owner to approve an account. The
-      first visit reloads once until then.
-    - **No brotli and no long cache headers yet:** Pages sends gzip and
-      `max-age=600` on everything. Both come with the move. Long caching also
-      needs content-hashed file names.
+    - **The headers cover `/play/` only:** the docs pages load KaTeX and
+      Vega from a CDN, which `require-corp` would block.
+    - **No long cache headers yet:** the build's file names are not
+      content-hashed, so files revalidate. Cloudflare compresses with brotli
+      itself.
     - **COEP is `require-corp`, as Plane says,** and not `credentialless`.
       Safari does not support `credentialless`, and every asset is
       same-origin anyway.
@@ -164,3 +164,8 @@ Remote vehicles are drawn 2 to 4 snapshot intervals in the past, along
 Hermite curves, with a local body lean and loose-part swing: see
 [interpolation](../architecture/interpolation.md). Tier-3 records (beyond
 600 m) go on one snapshot in three (`every_snapshots: 3` in `data/net.ron`).
+
+## Lag compensation (FATE-59)
+
+The server judges each round against the vehicles as the shooter saw them,
+up to 200 ms back: see [lag compensation](../architecture/lag-compensation.md).
