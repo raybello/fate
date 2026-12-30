@@ -152,6 +152,19 @@ impl Lifecycle {
         self.playing
     }
 
+    /// Spend a lobby interval without advancing simulation time. A free
+    /// run has no join deadline and can wait indefinitely for its first driver.
+    pub(crate) fn wait_for_first_join(&mut self) -> bool {
+        let Phase::Lobby { until } = &mut self.phase else {
+            return false;
+        };
+        if *until == 0 {
+            return self.min_players == 0;
+        }
+        *until -= 1;
+        true
+    }
+
     /// The phase now.
     pub fn phase(&self) -> Phase {
         self.phase
