@@ -85,7 +85,7 @@ pub struct UrlOptions {
     /// The server's WebSocket port (`join_ws=`; default the WebTransport
     /// port + 1).
     pub join_ws: Option<u16>,
-    /// The fallback's address template (`ws_url=`, ADR 0017), as
+    /// The fallback's address template (`ws_url=`, ADR 0018), as
     /// `fate_transport::endpoint::Route::ws_template`.
     pub join_ws_url: Option<String>,
     /// Try WebTransport first (`wt=0` turns it off behind a tunnel).
@@ -237,6 +237,8 @@ impl UrlOptions {
     }
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "render"))]
+mod rehearse;
 /// Browser entry points.
 #[cfg(all(target_arch = "wasm32", feature = "render"))]
 mod web;
@@ -290,7 +292,7 @@ mod tests {
         assert!(o.play, "a join plays");
         assert_eq!(UrlOptions::parse("?results=7").results, Some(7));
         assert_eq!(UrlOptions::parse("?meta=x").meta, None, "needs db=");
-        // Through the playtest tunnel (ADR 0017): the fallback's template,
+        // Through the playtest tunnel (ADR 0018): the fallback's template,
         // and no WebTransport.
         let t = UrlOptions::parse(
             "?join=10.0.0.5:49200&ws_url=wss%3A%2F%2Ffate-play.example%2Fm%2F%7Bws_port%7D%2Fplay-ws&wt=0",

@@ -199,10 +199,134 @@ flowchart LR
   [`fate.pak`](../specs/asset-pack.md) (FATE-65). `web-build.sh`, the CI
   `wasm` job, the docs deploy and `package-desktop.sh` run it. For the web it
   adds the sim's geometry-only models (FATE-132 part 2).
-- **Load-time marks.** The canvas gets `data-first-frame-ms` and
-  `data-models-ms` (ms since navigation), `data-startup-ms` with the start-up
-  phases (wasm ready, renderer, scene, audio, UI; the console logs them
-  too) and `data-save-ms`, when the save store attached.
+- **Load-time marks.** The canvas gets `data-first-frame-ms`, `data-scene-ms`
+  (the first frame with the scene in it) and `data-models-ms` (ms since
+  navigation), `data-startup-ms` with the start-up phases (wasm ready,
+  renderer, UI, sim models, scene; the console logs them too) and
+  `data-save-ms`, when the save store attached.
+
+### The title menu before the scene
+
+FATE-65: a playtest page that opens on the title draws it as soon as the wasm
+runs. The frame loop starts on an empty `Demo`, the menu's background covers
+it, and the scene loads behind: its sim models from
+[`fate.pak`](../specs/asset-pack.md), then the build, then the swap.
+
+```mermaid
+sequenceDiagram
+  participant P as Page
+  participant C as Client (wasm)
+  participant K as fate.pak
+  P->>C: start()
+  C->>C: renderer, UI
+  C->>K: request the sim models and the backdrop
+  C->>P: title menu (data-first-frame-ms)
+  K-->>C: sim models
+  loop every frame, until 11.5 ms
+    C->>C: build the next part of the scene
+  end
+  C->>P: the same menu, scene behind it (data-scene-ms)
+  K-->>C: full models, textures, VFX
+```
+
+A player who starts before the scene is in sees the sky and the loading line,
+and play begins when it is. The next section has the sliced build.
+
+| First frame | With the backdrop in |
+| --- | --- |
+| ![The title menu on its plain background](../assets/img/fate-65/menu-first.jpg) | ![The title menu over its backdrop](../assets/img/fate-65/menu-backdrop.jpg) |
+
+Cold loads at 50 Mbps (`scripts/web-coi.mjs --headers --mbps 50 --runs 4`,
+gzip, headless Chrome on the Mac mini, medians; both builds read `fate.pak`):
+
+| | Menu after the scene | Menu first |
+| --- | --- | --- |
+| **Title menu** (budget 5 s) | 2.02 s | **1.50 s** |
+| Scene in | 2.02 s | 2.10 s |
+| Its models in | 2.30 s | 2.43 s |
+| Sent before the menu (gzip) | 8.01 MB | 6.76 MB |
+
+```vegalite
+{"width": "container", "height": 110,
+ "title": "Cold load at 50 Mbps: navigation to the title menu (budget 5 s)",
+ "data": {"values": [
+   {"b": "Menu after the scene", "p": "1 wasm", "s": 1.38}, {"b": "Menu after the scene", "p": "2 models and scene", "s": 0.64},
+   {"b": "Menu first", "p": "1 wasm", "s": 1.39}, {"b": "Menu first", "p": "3 UI and first frame", "s": 0.11}
+ ]},
+ "mark": {"type": "bar", "tooltip": true},
+ "encoding": {"y": {"field": "b", "type": "nominal", "title": null, "sort": null},
+              "x": {"field": "s", "type": "quantitative", "title": "seconds", "scale": {"domain": [0, 5]}},
+              "color": {"field": "p", "type": "nominal", "title": null}}}
+```
+
+The scene itself comes about 0.1 s later than before, because the title
+backdrop (1.1 MB) now shares the link with the sim models. The core wasm is
+4.81 MB after brotli, against the 8 MB budget.
+
+Other pages (`?menu=none`, a mission switch, the
+capture scenes) have no menu to show, so their first frame still waits for
+the scene.
+
+### No long frame from the menu into play
+
+FATE-65: the web build runs everything on one thread, so a scene built in one
+go is one long frame. Every part of the start now runs in steps that fit in a
+frame.
+
+| What held a frame up | Longest, before | Now |
+| --- | --- | --- |
+| Building the scene: chunks, column layers, colliders | 283 to 767 ms | `SceneLoad`: small steps until 11.5 ms into each frame |
+| Attaching the save, which made every chunk again | 150 ms | only chunks with saved edits change; one step per frame |
+| Opening the sound device on the first key | about 150 ms | opened while the wasm downloads; sound still starts on the first key or click |
+| The first tick: the browser compiles each wasm function at its first call | 45 to 72 ms | a worker rehearses the scene behind the menu |
+| Up to 22 effect pipelines in one frame, in the browser's GPU process | 17 to 65 ms | 2 effect draws per frame |
+| Decoding pictures, shading the map, uploading terrain detail | a few ms each | in rows and mip levels |
+
+```mermaid
+flowchart LR
+  subgraph page["Page thread, one step after another"]
+    B[Build<br/>chunks, colliders] --> O[Bodies] --> V[Vehicles] --> S[Schedule] --> T[Terrain<br/>meshes] --> M[Scene behind<br/>the menu] --> A[Attach<br/>the save] --> P[Play]
+  end
+  subgraph worker["Worker"]
+    R[Same scene,<br/>180 ticks] --> X[Thrown away]
+  end
+  B -. "compiled module, sim models" .-> R
+  R -. "compiled functions" .-> P
+```
+
+**The world is the same.** `fate_core::Slice` carries a clock and an end. The
+clock decides only *when* a step runs, never which step or in what order.
+Native builds and servers pass `Slice::WHOLE` and never read a clock.
+`crates/game/tests/sliced_build.rs` stops after every step, then compares the
+chunks and the state hash with a scene built whole, at the build and for 240
+ticks.
+
+**A networked match** (`SceneLoad::networked`) connects first, then loads its scene
+in the same steps. The session waits inside the load and takes over when the
+scene replaces the empty one.
+
+**The budget of a frame.** Work outside the frame's own callback stops at
+$t_\text{task}$ = 11.5 ms from the frame's start, once the step $s$ under way
+is done:
+
+$$
+t_\text{frame} \le \max(c,\ t_\text{task} + s) \le 16.7\ \text{ms}
+$$
+
+!!! example "Worked example: a menu frame that builds the scene"
+    The menu's callback takes $c$ = 4 ms, which leaves 11.5 − 4 = 7.5 ms for
+    building. A step that begins at 11.4 ms and takes 3 ms ends the frame at
+    14.4 ms, 2.3 ms early. So a step may take 16.7 − 11.5 = 5.2 ms at most.
+
+**The rehearsal** (`rehearse.rs`, `web/rehearse.js`). Threads that share a
+`WebAssembly.Module` share its compiled code. The worker gets the page's
+module, builds the same scene in memory of its own and plays 180 ticks. Its
+world is thrown away, so nothing it does reaches the game. A player who starts
+early waits for it for 2 s at most. It needs four hardware threads and
+the single-thread build; without them, or where the browser shares no code, the first tick is as long as
+before.
+
+[Start-up on the web](../perf/web-startup.md) has the measurements.
 
 The first download of a scene is the wasm and its JS plus the streamed files
 the scene shows:

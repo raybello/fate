@@ -92,7 +92,7 @@ http://127.0.0.1:8080/?scene=test.lagcomp.strafe&join=127.0.0.1:4433&hash=<hash>
 | --- | --- | --- |
 | `--join host:port` | `join=host:port` | Join the server's WebTransport endpoint at start |
 | `--join-ws PORT` | `join_ws=PORT` | Its WebSocket port (default: the next port) |
-| `--join-ws-url URL` | `ws_url=URL` | The fallback's address, with `{host}`, `{port}` and `{ws_port}`: `wss://fate-play.DOMAIN/m/{ws_port}/play-ws` through the playtest tunnel (ADR 0017). Desktop checks the certificate against the platform roots (`SSL_CERT_FILE` for a dev CA) |
+| `--join-ws-url URL` | `ws_url=URL` | The fallback's address, with `{host}`, `{port}` and `{ws_port}`: `wss://fate-play.DOMAIN/m/{ws_port}/play-ws` through the playtest tunnel (ADR 0018). Desktop checks the certificate against the platform roots (`SSL_CERT_FILE` for a dev CA) |
 | `--join-wt off` | `wt=0` | Skip WebTransport, as behind a tunnel, which carries no UDP |
 | `--join-hash HEX` | `hash=HEX` | The dev certificate's SHA-256 |
 | `--join-token TEXT` | `token=TEXT` | Who you are (any text in dev; a reconnect with the same token gets the same slot) |

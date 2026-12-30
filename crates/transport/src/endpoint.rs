@@ -1,4 +1,4 @@
-//! Where a client connects for a match (FATE-67, ADR 0017).
+//! Where a client connects for a match (FATE-67, ADR 0018).
 //!
 //! The store hands a client its match as `host:port` (`MatchTicket::Ready`).
 //! WebTransport is at `https://host:port/play`; the WebSocket fallback is a
@@ -12,7 +12,7 @@
 //! playtest puts the store and each match's fallback behind public TLS
 //! names: a Cloudflare Tunnel and a local Caddy route
 //! `wss://fate-play.DOMAIN/m/<ws_port>/play-ws` to the server's listener
-//! (ADR 0017). The join flow carries that address as a template, and says
+//! (ADR 0018). The join flow carries that address as a template, and says
 //! whether to try WebTransport first; no host is written in the code:
 //!
 //! | Placeholder | Replaced with |

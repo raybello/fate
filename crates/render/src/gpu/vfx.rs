@@ -115,6 +115,9 @@ impl VfxBuild {
     }
 }
 
+/// Most effect draws [`Renderer::prewarm_vfx`] builds in one call.
+const WEB_DRAWS_PER_FRAME: u32 = 2;
+
 impl Renderer {
     fn vfx_build(&self) -> VfxBuild {
         VfxBuild {
@@ -672,8 +675,20 @@ impl Renderer {
     ) -> bool {
         let t0 = clock();
         let spent = || clock() - t0;
+        // The browser builds draws on this thread, a slice at a time.
+        #[cfg(target_arch = "wasm32")]
+        if !crate::vfx::crimson::prepare_atlas(|| spent() >= budget_ms) {
+            return false;
+        }
         let mut blocked: Vec<usize> = Vec::new();
+        let mut built = 0;
         loop {
+            // Its cost here is a tenth of a millisecond, but the browser's
+            // GPU process then translates the shaders and makes the pipeline,
+            // 2 to 3 ms that no clock on this thread shows (FATE-65).
+            if built == WEB_DRAWS_PER_FRAME {
+                return false;
+            }
             let Some(i) = (0..m.effects.len())
                 .find(|&i| !blocked.contains(&i) && self.vfx_stale(i, &m.effects[i]))
             else {
@@ -716,6 +731,7 @@ impl Renderer {
             };
             let ts = clock();
             draws.push(build_draw(&self.vfx_build(), e, src, draws.len()));
+            built += 1;
             self.vfx_warm.last_slice_ms = clock() - ts;
             if draws.len() == e.draws.len() {
                 self.install_vfx(

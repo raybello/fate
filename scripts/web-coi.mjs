@@ -230,7 +230,6 @@ async function playVisit(page) {
       sab: typeof SharedArrayBuffer === "function",
       controlled: !!navigator.serviceWorker?.controller,
       first_frame_ms: Number(c.getAttribute("data-first-frame-ms") ?? NaN),
-      startup: c.getAttribute("data-startup-ms"),
       backend: c.getAttribute("data-backend"),
       error: document.getElementById("error")?.textContent || null,
     };
@@ -240,6 +239,9 @@ async function playVisit(page) {
   const early = await fetched(page);
   const models = s.error ? null : await page.waitForSelector("canvas[data-models-ms]", { state: "attached", timeout: 180000 });
   const models_ms = models && Number(await models.getAttribute("data-models-ms"));
+  // The title menu may be up before the scene: these come with it.
+  s.startup = await page.evaluate(() => document.querySelector("canvas").getAttribute("data-startup-ms"));
+  s.scene_ms = Number(await page.evaluate(() => document.querySelector("canvas").getAttribute("data-scene-ms") ?? NaN));
   return { ...s, reloads: Math.max(0, navigations - 1), wall_ms: wall, ...served, ...early, models_ms, pak, missing, cache_wrong, errors: logs.slice(0, 5) };
 }
 

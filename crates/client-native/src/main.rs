@@ -327,7 +327,7 @@ struct Args {
     join_ws: Option<u16>,
     /// The fallback's address from the join flow, with `{host}`, `{port}`
     /// and `{ws_port}` placeholders: `wss://fate-play.DOMAIN/m/{ws_port}/play-ws`
-    /// through the playtest tunnel (ADR 0017). The certificate is checked
+    /// through the playtest tunnel (ADR 0018). The certificate is checked
     /// against the platform roots (`SSL_CERT_FILE` for a dev CA).
     #[arg(long, value_name = "URL")]
     join_ws_url: Option<String>,

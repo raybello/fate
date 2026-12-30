@@ -8,6 +8,18 @@
 
 use crate::demo::assets::{self, Fetch};
 
+/// The url of the model at `path`.
+fn url(path: &str) -> String {
+    format!("assets/sim/{path}")
+}
+
+/// Starts fetching `paths`, for a later [`fetch`].
+pub fn request(paths: &[String]) {
+    for p in paths {
+        assets::file(&url(p));
+    }
+}
+
 /// Fetches every model in `paths` not already present and hands each over;
 /// returns how many arrived. A model that fails to load is logged by
 /// [`assets::file`] and skipped (its spawns then fail as on a bad file).
@@ -16,7 +28,6 @@ pub async fn fetch(paths: &[String]) -> usize {
         .iter()
         .filter(|p| fate_game::content::model_bytes(p).is_none())
         .collect();
-    let url = |p: &str| format!("assets/sim/{p}");
     for p in &todo {
         assets::file(&url(p));
     }

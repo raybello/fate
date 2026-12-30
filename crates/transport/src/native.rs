@@ -16,7 +16,7 @@
 //! from a secure page, so dev needs no certificate for it.
 //!
 //! The desktop client also connects to a `wss://` fallback, as a tester off
-//! the host's network does through the playtest tunnel (ADR 0017). It checks
+//! the host's network does through the playtest tunnel (ADR 0018). It checks
 //! the proxy's certificate against the platform's roots, with no pinning and
 //! no way to skip the check; `SSL_CERT_FILE` or `SSL_CERT_DIR` replace those
 //! roots, which is how a dev certificate is trusted (`rustls-native-certs`).
