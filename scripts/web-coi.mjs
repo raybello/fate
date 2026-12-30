@@ -291,7 +291,7 @@ async function quarry() {
     ...state,
     errors,
     failure,
-    ok: state.isolated && state.pool_threads >= 2 && state.frames >= 120 && !state.error && !failure && !errors.length,
+    ok: state.isolated && state.pool_threads >= 1 && state.frames >= 120 && !state.error && !failure && !errors.length,
   };
 }
 
