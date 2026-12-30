@@ -1506,9 +1506,11 @@ impl SceneLoad {
             draw_treads: true,
             scenario: id.to_string(),
             lighting_clock: (id == "world.sandbox").then(Default::default),
-            irradiance: fate_render::irradiance::Grid::new(
-                fate_render::irradiance::Tier::platform_default(),
-            ),
+            irradiance: fate_render::irradiance::Grid::new(if id == "world.sandbox" {
+                fate_render::irradiance::Tier::sandbox_default(r.backend())
+            } else {
+                fate_render::irradiance::Tier::platform_default()
+            }),
             persist: persist::ClientPersist::new(id),
             frame_ms: 16.7,
             aim: fate_core::Vec3::NEG_Z,

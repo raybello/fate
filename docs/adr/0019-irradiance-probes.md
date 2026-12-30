@@ -1,6 +1,6 @@
 # 0019: Local irradiance probes
 
-- **Status:** Proposed, awaiting frame-time and visual evidence
+- **Status:** Proposed
 - **Plane:** FATE-128
 
 Fate renders onto MSAA colour and depth targets on native and WebGPU, and
@@ -11,7 +11,7 @@ probe volume can reuse static physics geometry and shade through the existing
 forward passes. It can see occluders outside the view and adds one filtered
 texture lookup for fragments inside the volume.
 
-Trial the world-space approach with a configurable refresh budget.
+Use the world-space approach with a configurable refresh budget.
 Trace a fixed upward hemisphere from each selected probe. Weight rays by
 their vertical component. Open rays estimate incident sky, while nearby
 hits estimate a warm diffuse bounce proportional to the available sky.
@@ -26,9 +26,12 @@ sampled stationary grid revisits its cells in at most 63 frames on Low and
 32 frames on High. New cells after camera movement get sampled nearest
 first. The grid is client-local and the raycasts do not modify physics.
 
-Before choosing a shipping tier, compare the valley, tunnel, tree cover and
-dusk captures. Run `scripts/perf-web.mjs` three times per tier in Mission 1
-and `world.sandbox`, and report the median of the three frame interval and
-CPU medians. Use the native client's `--frames`, `--stats` and
-`--no-vsync` at the same resolution for the native comparison. The frame
-budget is 16.7 ms. Off is the default pending those measurements.
+On WebGPU, Low held a 16.7 ms median and P95 in both Mission 1 and the
+sandbox over three runs per scene. The optimized Metal runs averaged
+8.58 ms and 10.34 ms with Low. This supports Low as the sandbox default on
+those backends. It uses at most 10 static rays per frame. High is available
+through a launch option. Other scenes and backends default to Off.
+
+The [world rendering guide](../architecture/world-rendering.md#probe-captures-and-timings)
+includes the measurement method, terrain-valley, tunnel and dusk comparisons.
+The tree-cover comparison depends on the foliage assets.

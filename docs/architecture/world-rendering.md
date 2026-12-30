@@ -107,10 +107,10 @@ flowchart LR
 | Low | 8 m | 24 m | 2 | 10 |
 | High | 5 m | 32 m | 4 | 36 |
 
-Both clients default to Off while the active tiers await frame-time
-measurements. Tier settings live in `data/irradiance.ron`.
-[ADR 0019](../adr/0019-irradiance-probes.md) describes the alternatives and
-the measurement required before enabling a tier by default.
+The sandbox defaults to Low on the measured WebGPU and Metal backends.
+Other scenes and backends default to Off. Tier settings live in
+`data/irradiance.ron`. [ADR 0019](../adr/0019-irradiance-probes.md) explains
+the alternatives and the rollout.
 
 ### Probe captures and timings
 
@@ -138,3 +138,42 @@ frames. The table reports whole-frame intervals and renderer GPU medians.
 | World sandbox | Off | 6.66 ms | 13.75 ms | 11.62 ms | 5.45 ms |
 | World sandbox | Low | 6.68 ms | 11.40 ms | 10.34 ms | 5.42 ms |
 | World sandbox | High | 7.37 ms | 12.19 ms | 10.58 ms | 5.55 ms |
+
+With probes Off, a separate 480-frame run with the legacy static dusk preset
+averaged 12.47 ms in Mission 1 and 10.84 ms in the sandbox. The sampled cycle
+at 17:30 averaged 14.80 ms and 11.62 ms respectively in the table above.
+
+At the same approach tick, the portal's sodium housing glows at midnight
+and emits less at noon. Both renders use Off to isolate the day/night change.
+
+| Noon | Midnight |
+| --- | --- |
+| ![Tunnel portal in daylight](../assets/img/fate-128-irradiance/portal-12.jpg) | ![Tunnel portal with its night lamp and the pickup headlight](../assets/img/fate-128-irradiance/portal-0.jpg) |
+
+### Browser measurements
+
+The release integration build includes the roads and probe changes. On Apple
+M1 Pro WebGPU at 1920 × 1080, `scripts/perf-web.mjs` captured three 12-second
+runs per scene and tier. The table takes the median of the three per-run
+statistics after excluding the first 60 frames of each run. The static
+baseline uses the legacy dusk preset. Probe runs freeze the cycle at 17:30.
+
+| Scene | Lighting | Median interval | P95 interval | Median main-thread time |
+| --- | --- | ---: | ---: | ---: |
+| Mission 1 | Static dusk | 16.7 ms | 16.7 ms | 8.3 ms |
+| Mission 1 | Off | 16.7 ms | 16.7 ms | 8.1 ms |
+| Mission 1 | Low | 16.7 ms | 16.7 ms | 8.4 ms |
+| Mission 1 | High | 16.7 ms | 16.7 ms | 8.4 ms |
+| World sandbox | Static dusk | 16.7 ms | 16.7 ms | 7.8 ms |
+| World sandbox | Off | 16.7 ms | 16.7 ms | 7.6 ms |
+| World sandbox | Low | 16.7 ms | 16.7 ms | 7.7 ms |
+| World sandbox | High | 16.7 ms | 16.7 ms | 7.9 ms |
+
+Both Low sandbox measurements fit the budget on the measured backends.
+The High sandbox recorded 660 frames on one browser run and 720 on the
+other two. Low recorded 720 in all three sandbox runs.
+
+A release build with the Low sandbox default and no `gi` override also
+recorded 720 frames in 12 seconds, with 16.7 ms median and P95 frame intervals.
+The optimized integration bundle measured 7,338,837 bytes with gzip -9
+against the 7,340,032-byte cap.

@@ -33,6 +33,14 @@ impl Tier {
         }
     }
 
+    /// The authored sandbox default on the measured rendering backends.
+    pub fn sandbox_default(backend: crate::Backend) -> Self {
+        match backend {
+            crate::Backend::Metal | crate::Backend::WebGpu => config().sandbox_default,
+            _ => Self::platform_default(),
+        }
+    }
+
     /// The authored platform default.
     pub fn platform_default() -> Self {
         if cfg!(target_arch = "wasm32") {
@@ -57,6 +65,7 @@ struct Quality {
 struct Config {
     web_default: Tier,
     native_default: Tier,
+    sandbox_default: Tier,
     low: Quality,
     high: Quality,
     ambient_floor: f32,
