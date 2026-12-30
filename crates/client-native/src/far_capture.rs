@@ -100,11 +100,11 @@ pub fn run(out: &Path, frames: u32) -> Result<()> {
         ));
     }
     let t = d.app.world.resource::<Terrain>();
-    let mut chunks = [0u32; 3];
+    let mut chunks = [0u32; fate_world::voxel::MAX_LOD as usize + 1];
     let mut reach = 0.0f32;
     let o = d.app.world.resource::<fate_core::WorldOrigin>();
     let near = o.to_world(at).chunk;
-    for c in t.residency.wanted() {
+    for c in t.residency.drawn() {
         chunks[usize::from(c.lod)] += 1;
         let m = (c.min_lod0() - near).as_vec3() * fate_core::CHUNK_SIZE;
         reach = reach.max(Vec3::new(m.x, 0.0, m.z).length());
