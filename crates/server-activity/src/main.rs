@@ -77,9 +77,10 @@ struct Cli {
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
     /// Host real players (FATE-57): WebTransport on this address, the
-    /// WebSocket fallback on the next port. Combine with `--bots N` to fill
-    /// `N` slots with scripted bots alongside real clients. Only players with
-    /// a join token for --match-id get in; without that flag, anyone does.
+    /// WebSocket fallback on the next port. With `--bots N`, N in-process
+    /// bots take the first slots and players the rest (FATE-63). Only players
+    /// with a join token for --match-id get in; without that flag, anyone
+    /// does.
     #[arg(long, value_name = "ADDR")]
     listen: Option<std::net::SocketAddr>,
     /// TLS certificate for --listen (PEM; tools/dev/certs.sh makes a dev
@@ -220,7 +221,7 @@ fn run(cli: &Cli) -> Result<()> {
         server.times.keep_log();
     }
     if let Some(addr) = cli.listen {
-        let dropped = listen(cli, &mut server, addr, door, ticks)?;
+        let dropped = listen(cli, &mut server, &def.scenario, addr, door, ticks)?;
         let sent = send_report(cli, &server);
         eprintln!("match report: {sent}");
         let summary = Summary::new(&server, &cli.activity, cli.seed, dropped, sent);
@@ -358,11 +359,72 @@ fn record(cli: &Cli, server: ActivityServer) -> Result<usize> {
     Ok(size)
 }
 
+/// Bots' connections are numbered from here, clear of the transport's.
+const BOT_CONNS: u64 = 1 << 48;
+
+/// In-process bots in the first slots, and real players over the network
+/// in the rest.
+struct WithBots {
+    net: fate_server_activity::netlink::NetLink,
+    bots: Option<BotLink>,
+    scratch: Vec<fate_server_activity::LinkEvent>,
+}
+
+impl fate_server_activity::Link for WithBots {
+    fn receive(&mut self, out: &mut Vec<fate_server_activity::LinkEvent>) {
+        use fate_server_activity::LinkEvent;
+        use fate_server_activity::link::ConnId;
+        if let Some(b) = &mut self.bots {
+            self.scratch.clear();
+            b.receive(&mut self.scratch);
+            let bot = |c: ConnId| ConnId(c.0 | BOT_CONNS);
+            out.extend(self.scratch.drain(..).map(|e| match e {
+                LinkEvent::Join { conn, pass } => LinkEvent::Join {
+                    conn: bot(conn),
+                    pass: fate_server_activity::session::Pass {
+                        token: fate_server_activity::session::Token(pass.token.0 | BOT_CONNS),
+                        ..pass
+                    },
+                },
+                LinkEvent::Lost(c) => LinkEvent::Lost(bot(c)),
+                LinkEvent::Input(c, p) => LinkEvent::Input(bot(c), p),
+            }));
+        }
+        self.net.receive(out);
+    }
+
+    fn reply(
+        &mut self,
+        conn: fate_server_activity::link::ConnId,
+        reply: fate_server_activity::link::Reply,
+    ) {
+        if conn.0 & BOT_CONNS == 0 {
+            self.net.reply(conn, reply);
+        } else if let Some(b) = &mut self.bots {
+            // A bot learns its slot here: teams may seat it anywhere.
+            let conn = fate_server_activity::link::ConnId(conn.0 & !BOT_CONNS);
+            b.reply(conn, reply);
+        }
+    }
+
+    fn send(&mut self, snapshot: &std::sync::Arc<fate_server_activity::Snapshot>) {
+        if let Some(b) = &mut self.bots {
+            b.send(snapshot);
+        }
+        self.net.send(snapshot);
+    }
+
+    fn traffic(&self) -> fate_server_activity::link::Traffic {
+        self.net.traffic()
+    }
+}
+
 /// Hosts real players over the network until the match closes (FATE-57), and
 /// returns the ticks it dropped.
 fn listen(
     cli: &Cli,
     server: &mut ActivityServer,
+    scenario: &str,
     addr: std::net::SocketAddr,
     door: Option<Door>,
     ticks: u32,
@@ -394,23 +456,34 @@ fn listen(
         t.ws_addr().map_or("-".into(), |a| a.to_string()),
         fate_transport::native::hash_hex(&t.cert_hash())
     );
-    let dropped = if let Some(n) = cli.bots.filter(|&n| n > 0) {
-        let def = activity::find(&cli.activity)
-            .ok_or_else(|| anyhow!("no activity or scenario {:?}", cli.activity))?;
-        let bots = BotLink::new(
-            &def.scenario,
-            n.min(server.players()),
-            cli.loss_pct / 100.0,
-            cli.seed,
-        )
-        .context("no such activity")?;
-        let mut hybrid = HybridLink { bots, net: link };
-        let dropped = clock::run_realtime(server, &mut hybrid, ticks);
-        link = hybrid.net;
-        dropped
-    } else {
-        clock::run_realtime(server, &mut link, ticks)
+    // Bots join first, so they take slots 0..N; players get the rest.
+    let bots = cli
+        .bots
+        .unwrap_or(0)
+        .min(server.players().saturating_sub(1));
+    let live = server
+        .host()
+        .app
+        .world
+        .get_resource::<activity::BotInputs>()
+        .cloned();
+    let loss = cli.loss_pct / 100.0;
+    let bots = (bots > 0)
+        .then(|| match live {
+            Some(live) => BotLink::live(scenario, live, bots, loss, cli.seed),
+            None => BotLink::new(scenario, bots, loss, cli.seed),
+        })
+        .flatten();
+    if let Some(b) = &bots {
+        eprintln!("{} bots in the first slots", b.bots());
+    }
+    let mut both = WithBots {
+        net: link,
+        bots,
+        scratch: Vec::new(),
     };
+    let dropped = clock::run_realtime(server, &mut both, ticks);
+    let link = both.net;
     eprintln!(
         "match over: {:?}, {} ticks dropped",
         server.phase(),
@@ -484,57 +557,6 @@ fn send_report(cli: &Cli, server: &ActivityServer) -> String {
             format!("spooled: {} ({e})", signed.path_in(&spool).display())
         }
         Err(e) => format!("refused: {e}"),
-    }
-}
-
-/// Drives `bots` scripted slots alongside real clients over `net`.
-struct HybridLink {
-    bots: BotLink,
-    net: fate_server_activity::netlink::NetLink,
-}
-
-/// High bit tags bot connection ids so they never collide with `NetLink` ids.
-const BOT_CONN_BIT: u64 = 1 << 63;
-
-impl fate_server_activity::link::Link for HybridLink {
-    fn receive(&mut self, out: &mut Vec<fate_server_activity::link::LinkEvent>) {
-        use fate_server_activity::link::{ConnId, LinkEvent};
-        let start = out.len();
-        self.bots.receive(out);
-        for ev in &mut out[start..] {
-            match ev {
-                LinkEvent::Join { conn, .. }
-                | LinkEvent::Input(conn, _)
-                | LinkEvent::Lost(conn) => {
-                    *conn = ConnId(conn.0 | BOT_CONN_BIT);
-                }
-            }
-        }
-        self.net.receive(out);
-    }
-
-    fn reply(
-        &mut self,
-        conn: fate_server_activity::link::ConnId,
-        reply: fate_server_activity::link::Reply,
-    ) {
-        if conn.0 & BOT_CONN_BIT != 0 {
-            self.bots.reply(
-                fate_server_activity::link::ConnId(conn.0 & !BOT_CONN_BIT),
-                reply,
-            );
-        } else {
-            self.net.reply(conn, reply);
-        }
-    }
-
-    fn send(&mut self, snapshot: &std::sync::Arc<fate_server_activity::link::Snapshot>) {
-        self.bots.send(snapshot);
-        self.net.send(snapshot);
-    }
-
-    fn traffic(&self) -> fate_server_activity::link::Traffic {
-        self.net.traffic()
     }
 }
 

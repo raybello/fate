@@ -3,9 +3,13 @@
 use std::collections::BTreeMap;
 
 use bevy_ecs::prelude::World;
+use fate_game::activity::MatchClock;
 use fate_game::activity::{ActivityDef, ScoreDef};
+use fate_game::ai::Drone;
 use fate_game::quarry::{Outcome, QuarryDef, QuarryRun};
-use fate_net::activity::{ActivityState, FEED_LINES, FeedLine, TeamScore};
+use fate_net::activity::{
+    ActivityPhase, ActivityState, FEED_LINES, FeedLine, Quota, TeamScore, WaveClock,
+};
 
 /// Something the rules may score.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -126,6 +130,17 @@ pub struct QuarryRules {
     scores: Vec<(f32, Option<&'static str>)>,
     delivered: f32,
     quota: f32,
+    /// What the HUD shows beyond the ledger's totals.
+    hud: QuarryHud,
+}
+
+/// The Quarry Rush HUD's numbers, read from the world in `on_tick`.
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+struct QuarryHud {
+    running_from: Option<u32>,
+    waves: u32,
+    alive: u16,
+    piles: u16,
 }
 
 impl QuarryRules {
@@ -136,7 +151,17 @@ impl QuarryRules {
             scores: Vec::new(),
             delivered: 0.0,
             quota: 0.0,
+            hud: QuarryHud::default(),
         }
+    }
+
+    /// The tick wave `n` (from 0) starts, once the match runs.
+    fn wave_at(&self, n: u32) -> Option<u32> {
+        let w = self.def.waves;
+        let every = fate_game::ai::ticks(w.every_s).max(1);
+        self.hud
+            .running_from
+            .map(|from| from + fate_game::ai::ticks(w.first_s) + n * every)
     }
 
     /// Ore delivered and the quota, units.
@@ -164,6 +189,45 @@ impl ActivityRules for QuarryRules {
             .collect();
         self.delivered = run.delivered;
         self.quota = run.quota;
+        let alive = world.try_query::<&Drone>().map_or(0, |mut q| {
+            q.iter(world)
+                .filter(|d| d.nest.is_none() && d.hp > 0.0)
+                .count()
+        });
+        self.hud = QuarryHud {
+            running_from: world
+                .get_resource::<MatchClock>()
+                .and_then(|c| c.running_from),
+            waves: run.waves,
+            alive: alive.min(usize::from(u16::MAX)) as u16,
+            piles: run.piles.len().min(usize::from(u16::MAX)) as u16,
+        };
+    }
+
+    fn hud_state(&self, state: &mut ActivityState) {
+        for p in &mut state.players {
+            p.role = self.role(usize::from(p.slot)).map(str::to_string);
+        }
+        // The quota and the waves start with the match.
+        if self.hud.running_from.is_none() || self.quota <= 0.0 {
+            return;
+        }
+        state.quota = Some(Quota {
+            done: self.delivered.max(0.0) as u32,
+            target: self.quota.max(0.0) as u32,
+        });
+        let next_at = self.wave_at(self.hud.waves);
+        let warn = fate_game::ai::ticks(self.def.waves.warn_s);
+        state.wave = Some(WaveClock {
+            started: self.hud.waves.min(u32::from(u16::MAX)) as u16,
+            next_at,
+            warn_from: next_at.map(|n| n.saturating_sub(warn)),
+            alive: self.hud.alive,
+        });
+        state.set_field("piles", i32::from(self.hud.piles));
+        if self.is_over() || state.phase == ActivityPhase::Ended {
+            state.outcome = self.outcome().map(|(id, _)| id.to_string());
+        }
     }
 
     fn score(&self, slot: usize) -> f32 {
@@ -315,6 +379,46 @@ mod tests {
         rules.on_tick(2, &world);
         assert!(rules.is_over());
         assert_eq!(rules.outcome(), Some(("win", 1.0)));
+        // Before the match runs, the HUD has no quota or wave clock.
+        let mut before = ActivityState::default();
+        rules.hud_state(&mut before);
+        assert!(before.quota.is_none() && before.wave.is_none());
+        // The HUD: roles, the quota, the wave clock from the match start.
+        world.insert_resource(MatchClock {
+            running_from: Some(600),
+            players: 4,
+            ..Default::default()
+        });
+        rules.on_tick(3, &world);
+        let mut s = ActivityState {
+            players: (0..3)
+                .map(|slot| fate_net::activity::PlayerLine {
+                    slot,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        rules.hud_state(&mut s);
+        assert_eq!(s.player(0).unwrap().role.as_deref(), Some("digger"));
+        assert_eq!(s.player(1).unwrap().role.as_deref(), Some("hauler"));
+        assert_eq!(s.player(2).unwrap().role, None);
+        assert_eq!(
+            s.quota,
+            Some(Quota {
+                done: 3600,
+                target: 3600
+            })
+        );
+        let w = s.wave.unwrap();
+        let first = 600 + fate_game::ai::ticks(q.waves.first_s);
+        assert_eq!(w.next_at, Some(first));
+        assert_eq!(
+            w.warn_from,
+            Some(first - fate_game::ai::ticks(q.waves.warn_s))
+        );
+        assert_eq!(s.outcome.as_deref(), Some("win"));
+        assert_eq!(s.field("piles"), Some(0));
     }
 
     fn party(slot: usize, team: u8) -> Party {
