@@ -38,6 +38,7 @@ use winit::keyboard::Key;
 use winit::window::{Window, WindowId};
 
 #[path = "../../client-web/src/demo.rs"]
+mod brawl_capture;
 mod demo;
 #[path = "../../client-web/src/playtest.rs"]
 mod playtest;
@@ -289,6 +290,10 @@ struct Args {
     /// stills and GIFs, headless into this folder, then exit.
     #[arg(long, value_name = "DIR")]
     quarry_capture: Option<PathBuf>,
+    /// Capture Scrapyard Brawl's yard from above and from a truck, headless
+    /// into this folder, then exit (FATE-62).
+    #[arg(long, value_name = "DIR")]
+    brawl_capture: Option<PathBuf>,
     /// Capture the Hollow drones' orbit GIF and stills headless into this
     /// folder, then exit (FATE-50 part 2).
     #[arg(long, value_name = "DIR")]
@@ -1484,6 +1489,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.cue_capture {
         return cue_capture::run(dir);
+    }
+    if let Some(dir) = &args.brawl_capture {
+        return brawl_capture::run(dir);
     }
     if let Some(dir) = &args.quarry_capture {
         return quarry_capture::run(dir);

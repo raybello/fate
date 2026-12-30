@@ -6,46 +6,47 @@
 //! | `test.brawl.bots12` | 12 bots for 90 s (golden) |
 //! | `bench.brawl30` | 30 bots, 15 a side: the server tick cost run |
 //!
-//! The yard is a square of asphalt with a wall round it; two lines of wreck
-//! stacks (`prop.wreck_shell`, breakable) cross it with three gaps each, the
-//! choke points, and four ramps stand in the middle. Each team spawns in a
-//! row behind its line.
+//! The yard is [`crate::brawl_map`]: voxel terrain with a raised pad in the
+//! middle, and containers, car stacks and scrap piles for cover.
 //!
 //! A bot ([`BrawlBot`]) plays the role its team's list and the seed give it
 //! (`bots:` in the activity's file): a holder parks in the hold zone, a
 //! hunter chases one enemy at a time, an escort stays by a holder. All of
-//! them drive through the nearest gap when a line is in the way, and fire at
-//! their target in range. A bot's input is a pure function of its memory and
-//! what a client sees, like the Quarry Rush bots.
+//! them find their way round what stands in the yard ([`YardPlan`]), and fire
+//! at an enemy in range that nothing tall hides. A bot's input is a pure
+//! function of its memory and what a client sees, like the Quarry Rush bots.
 
 use std::sync::{Arc, Mutex};
 
 use bevy_ecs::prelude::*;
 use fate_core::rng::{self, Rng as _};
 use fate_core::{App, CurrentInputs, FixedUpdate, InputFrame, Quat, Tick, Vec3};
-use fate_sim::vehicle::Surface;
-use fate_sim::{Isometry, PhysicsWorld};
+use fate_sim::vehicle::VehicleDef;
+use fate_sim::{BodyDesc, BodyHandle, BodyKind, ColliderDesc, PhysicsWorld, Shape};
+use fate_world::WorldData;
 
 use super::Scenario;
 use super::first_host::{drive, hold};
-use super::pickup_tests::fixed_box;
 use super::weapons::armed_pickup;
 use crate::activity::MatchClock;
 use crate::aim::AimConfig;
 use crate::brawl::{self, BrawlDef, BrawlRespawn, BrawlRole, BrawlRun};
+use crate::brawl_map::YardPlan;
 use crate::damage::Wrecked;
-use crate::physics::{self, Physics};
+use crate::physics::{self, Physics, Tint};
+use crate::terrain::{self, Terrain};
 use crate::vehicle::{self, DriverInput, Vehicles};
 use crate::weapons::{self, BUTTON_FIRE, Team, WeaponControl};
-use crate::{content, damage, garage, lod};
+use crate::{content, damage, garage, lod, structure};
 
 /// The activity's id.
 pub const SCRAPYARD_BRAWL: &str = "activity.scrapyard_brawl";
 /// Offline, the match starts at this tick.
 pub const BRAWL_START: u32 = 120;
-/// Bots keep this far from the middle of a ramp, m: its corners are 6.7 m out,
-/// and a truck that takes one crooked rolls over and stays there.
-const RAMP_CLEAR_M: f32 = 9.0;
+/// A bot looks for its way anew this often, ticks.
+const ROUTE_TICKS: u32 = 20;
+/// Or once it is this near to the point it drives at, m.
+const REACHED_M: f32 = 5.0;
 /// Each bot draws from random stream `BOT_STREAM + slot` of the seed.
 const BOT_STREAM: u64 = 1 << 33;
 /// Driving forward this long without moving a metre is stuck.
@@ -88,6 +89,10 @@ pub struct BrawlBot {
     bearing: Vec3,
     /// The enemy a hunter chases.
     quarry: Option<usize>,
+    /// The yard, one plan for all bots of a match.
+    yard: Arc<YardPlan>,
+    /// The point it drives at, and when to look again.
+    way: (Vec3, u32),
     anchor: (Vec3, u32),
     reverse_until: u32,
     /// Times it got stuck.
@@ -107,8 +112,8 @@ fn nearest(all: &[(usize, Vec3)], at: Vec3) -> Option<(usize, Vec3)> {
 }
 
 impl BrawlBot {
-    /// The bot for `slot` in a match with `seed`.
-    pub fn new(def: &BrawlDef, slot: usize, seed: u64) -> Self {
+    /// The bot for `slot` in a match with `seed` in `yard`.
+    pub fn new(def: &BrawlDef, yard: Arc<YardPlan>, slot: usize, seed: u64) -> Self {
         let team = usize::from(def.team(slot)) * def.team_size;
         let turn = rng::stream(seed, BOT_STREAM + slot as u64).next_u32() as f32 / u32::MAX as f32;
         let a = turn * std::f32::consts::TAU;
@@ -120,6 +125,8 @@ impl BrawlBot {
                 .collect(),
             bearing: Vec3::new(libm::cosf(a), 0.0, libm::sinf(a)),
             quarry: None,
+            yard,
+            way: (Vec3::ZERO, 0),
             anchor: (Vec3::ZERO, 0),
             reverse_until: 0,
             stuck: 0,
@@ -128,27 +135,38 @@ impl BrawlBot {
 
     /// The bots of every slot in a match with `seed`.
     pub fn team_sheet(def: &BrawlDef, slots: usize, seed: u64) -> Vec<Self> {
-        (0..slots).map(|s| Self::new(def, s, seed)).collect()
+        let yard = Arc::new(YardPlan::new(&def.map));
+        (0..slots).map(|s| Self::new(def, yard.clone(), s, seed)).collect()
+    }
+
+    /// `target`, or whoever is nearest of those it can hit from where it is.
+    fn shot(&self, def: &BrawlDef, v: &BrawlView, target: Option<(usize, Vec3)>) -> Option<Vec3> {
+        let open = |e: &(usize, Vec3)| (e.1 - v.pos).length() < def.bots.fire_m && self.yard.sees(v.pos, e.1);
+        let any = || {
+            let all: Vec<_> = v.enemies.iter().filter(|e| open(e)).copied().collect();
+            nearest(&all, v.pos)
+        };
+        target.filter(open).or_else(any).map(|e| e.1)
     }
 
     /// Where it wants to be, whether it is near enough already, and whom it
-    /// shoots at.
-    fn plan(&mut self, def: &BrawlDef, v: &BrawlView) -> Option<(Vec3, bool, Option<Vec3>)> {
+    /// would rather shoot at.
+    fn plan(&mut self, def: &BrawlDef, v: &BrawlView) -> Option<(Vec3, bool, Option<(usize, Vec3)>)> {
         let b = &def.bots;
-        let hunt = |quarry: Option<usize>| {
-            let near = nearest(&v.enemies, v.pos)?;
-            let kept = v.enemies.iter().find(|e| Some(e.0) == quarry).copied();
-            Some(kept.filter(|k| flat(k.1 - v.pos) < flat(near.1 - v.pos) + b.switch_m).unwrap_or(near))
-        };
         // Without a zone, everybody hunts.
         let zone = def.hold.filter(|_| self.role != BrawlRole::Hunter);
         let Some(zone) = zone else {
-            let target = hunt(self.quarry);
-            self.quarry = target.map(|t| t.0);
-            return target.map(|t| (t.1, flat(t.1 - v.pos) <= b.stand_off_m, Some(t.1)));
+            let near = nearest(&v.enemies, v.pos)?;
+            let kept = v.enemies.iter().find(|e| Some(e.0) == self.quarry).copied();
+            let target = kept
+                .filter(|k| flat(k.1 - v.pos) < flat(near.1 - v.pos) + b.switch_m)
+                .unwrap_or(near);
+            self.quarry = Some(target.0);
+            // Near enough only once it has a shot.
+            let there = flat(target.1 - v.pos) <= b.stand_off_m && self.yard.sees(v.pos, target.1);
+            return Some((target.1, there, Some(target)));
         };
         let centre = Vec3::new(zone.x, 0.0, zone.z);
-        let post = centre + self.bearing * (zone.radius_m * b.hold_at);
         if self.role == BrawlRole::Holder {
             // Whoever contests the zone first, then whoever is nearest.
             let target = nearest(&v.enemies, centre)
@@ -156,7 +174,7 @@ impl BrawlBot {
                 .or_else(|| nearest(&v.enemies, v.pos));
             // Anywhere well inside will do: the exact spot may be taken.
             let there = flat(v.pos - centre) < zone.radius_m * 0.75;
-            return Some((post, there, target.map(|t| t.1)));
+            return Some((centre + self.bearing * (zone.radius_m * b.hold_at), there, target));
         }
         // An escort: the holder nearest to the zone, or the zone itself when
         // none is out there, and its side toward the nearest enemy.
@@ -173,9 +191,7 @@ impl BrawlBot {
         } else {
             (ward, b.escort_m)
         };
-        let place = clear_of_ramps(def, post + toward * b.escort_m);
-        let there = flat(v.pos - post) < reach && clear_of_ramps(def, v.pos) == v.pos;
-        Some((place, there, threat.map(|t| t.1)))
+        Some((post + toward * b.escort_m, flat(v.pos - post) < reach, threat))
     }
 
     /// The next input.
@@ -192,12 +208,15 @@ impl BrawlBot {
         };
         let fwd = v.rot * Vec3::NEG_Z;
         let stop = self.role != BrawlRole::Hunter;
-        let way = crossing(def, v.pos, place);
-        let way = round_ramps(def, v.pos, way.unwrap_or(place)).or(way);
-        let mut f = match way {
-            Some(way) => drive(v.pos, fwd, v.vel, way, 12.0, false),
-            None if !there => drive(v.pos, fwd, v.vel, place, 12.0, stop),
-            None => hold(0),
+        let mut f = if there {
+            hold(0)
+        } else {
+            let goal = self.yard.nearest_open(place);
+            if v.tick >= self.way.1 || flat(self.way.0 - v.pos) < REACHED_M {
+                self.way = (self.yard.toward(v.pos, goal), v.tick + ROUTE_TICKS);
+            }
+            let last = flat(self.way.0 - goal) < REACHED_M;
+            drive(v.pos, fwd, v.vel, self.way.0, 12.0, stop && last)
         };
         if f.throttle < InputFrame::axis(0.5) || flat(self.anchor.0 - v.pos) > 1.0 {
             self.anchor = (v.pos, v.tick);
@@ -206,7 +225,7 @@ impl BrawlBot {
             self.reverse_until = v.tick + REVERSE_TICKS;
             self.anchor = (v.pos, v.tick);
         }
-        if let Some(enemy) = target.filter(|e| (*e - v.pos).length() < def.bots.fire_m) {
+        if let Some(enemy) = self.shot(def, v, target) {
             let (yaw, pitch, range) = AimConfig::builtin().encode_aim_input(v.pos, v.rot, enemy);
             f.aim_yaw = yaw;
             f.aim_pitch = pitch;
@@ -217,60 +236,6 @@ impl BrawlBot {
     }
 }
 
-/// Where to drive to get from `at` toward `to` when a wreck line is in the
-/// way: the near side of the nearest gap, then through it. `None` when no
-/// line is in the way.
-pub fn crossing(def: &BrawlDef, at: Vec3, to: Vec3) -> Option<Vec3> {
-    let m = &def.map;
-    let line = [m.lines_z, -m.lines_z]
-        .into_iter()
-        .filter(|z| (at.z - z) * (to.z - z) < 0.0)
-        .min_by(|a, b| (at.z - a).abs().total_cmp(&(at.z - b).abs()))?;
-    let gap = m
-        .gaps_x
-        .iter()
-        .copied()
-        .min_by(|a, b| (at.x - a).abs().total_cmp(&(at.x - b).abs()))?;
-    let side = if at.z > line { 1.0 } else { -1.0 };
-    let in_gap = (at.x - gap).abs() < m.gap_m * 0.3;
-    Some(if in_gap && (at.z - line).abs() < 10.0 {
-        Vec3::new(gap, 0.0, line - side * 12.0)
-    } else {
-        Vec3::new(gap, 0.0, line + side * 8.0)
-    })
-}
-
-/// `place`, moved off the ramp it is on.
-fn clear_of_ramps(def: &BrawlDef, place: Vec3) -> Vec3 {
-    for (x, z) in &def.map.ramps {
-        let ramp = Vec3::new(*x, 0.0, *z);
-        let off = Vec3::new(place.x - x, 0.0, place.z - z);
-        if off.length() < RAMP_CLEAR_M {
-            return ramp + off.normalize_or(Vec3::X) * RAMP_CLEAR_M;
-        }
-    }
-    place
-}
-
-/// Where to drive to pass the first ramp between `at` and `to`: beside it, on
-/// the side the way already leans to. `None` when no ramp is in the way.
-fn round_ramps(def: &BrawlDef, at: Vec3, to: Vec3) -> Option<Vec3> {
-    let way = Vec3::new(to.x - at.x, 0.0, to.z - at.z);
-    let dir = way.normalize_or_zero();
-    let side = Vec3::new(-dir.z, 0.0, dir.x);
-    def.map
-        .ramps
-        .iter()
-        .filter_map(|(x, z)| {
-            let c = Vec3::new(x - at.x, 0.0, z - at.z);
-            let (along, across) = (c.dot(dir), c.dot(side));
-            let ahead = along > 0.0 && along < way.length();
-            (ahead && across.abs() < RAMP_CLEAR_M - 0.5).then_some((along, across, Vec3::new(*x, 0.0, *z)))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, across, ramp)| ramp + side * if across > 0.0 { -RAMP_CLEAR_M } else { RAMP_CLEAR_M })
-}
-
 /// The bots and the inputs they chose.
 #[derive(Resource, Clone, Default)]
 pub struct BrawlPilots(pub Arc<Mutex<(Vec<BrawlBot>, Vec<InputFrame>)>>);
@@ -278,7 +243,8 @@ pub struct BrawlPilots(pub Arc<Mutex<(Vec<BrawlBot>, Vec<InputFrame>)>>);
 /// What `slot` sees in `world`.
 pub fn brawl_view(world: &mut World, slot: usize) -> Option<BrawlView> {
     let tick = world.resource::<Tick>().0;
-    let def = world.resource::<BrawlRun>().def.clone();
+    let team_size = world.resource::<BrawlRun>().def.team_size;
+    let team_of = |s: usize| s >= team_size;
     let mut frames: Vec<(usize, fate_sim::BodyHandle)> = {
         // A wreck keeps its player's slot until they respawn.
         let mut q = world.query_filtered::<&DriverInput, Without<Wrecked>>();
@@ -294,12 +260,11 @@ pub fn brawl_view(world: &mut World, slot: usize) -> Option<BrawlView> {
         return None;
     }
     let s = p.world.body_state(frame);
-    let team = def.team(slot);
     let (enemies, friends) = frames
         .iter()
         .filter(|f| f.0 != slot && p.world.body_exists(f.1))
         .map(|f| (f.0, p.world.body_state(f.1).pos))
-        .partition(|f| def.team(f.0) != team);
+        .partition(|f| team_of(f.0) != team_of(slot));
     Some(BrawlView {
         tick,
         pos: s.pos,
@@ -351,100 +316,204 @@ fn offline_clock(tick: Res<Tick>, slots: Res<BrawlSlots>, run: Res<BrawlRun>, mu
     }
 }
 
-/// A rotation of `a` radians about +X, from libm (the same bits everywhere).
-fn about_x(a: f32) -> Quat {
-    Quat::from_xyzw(libm::sinf(a * 0.5), 0.0, 0.0, libm::cosf(a * 0.5))
+/// Builds the yard in steps (FATE-65) for `slots` players, `team_size` a
+/// side, with bots in every slot.
+pub struct YardBuild {
+    seed: u64,
+    slots: usize,
+    def: BrawlDef,
+    per_wreck: f32,
+    pilots: BrawlPilots,
+    stage: YardStage,
+    armed: Option<VehicleDef>,
+    /// The bodies the terrain keeps loaded around.
+    focus: Vec<(BodyHandle, bool)>,
+    priming: terrain::Priming,
 }
 
-/// Builds the yard for `slots` players, `team_size` a side, with bots in
-/// every slot.
-pub fn build_yard(app: &mut App, seed: u64, slots: usize, team_size: usize) -> BrawlPilots {
-    let (mut def, per_wreck) = brawl_def();
-    def.team_size = team_size;
-    let m = def.map.clone();
-    physics::install(app);
-    vehicle::install(app);
-    damage::install(app);
-    weapons::install(app);
-    lod::install(app);
-    crate::props::install(app);
-    let half = m.size_m * 0.5;
-    let _ = fixed_box(
-        app,
-        Vec3::new(half, 0.5, half),
-        Vec3::new(0.0, -0.5, 0.0),
-        Quat::IDENTITY,
-        Surface::Asphalt,
-    );
-    // The wall round the yard.
-    for (hx, hz, x, z) in [
-        (half, 1.0, 0.0, half),
-        (half, 1.0, 0.0, -half),
-        (1.0, half, half, 0.0),
-        (1.0, half, -half, 0.0),
-    ] {
-        let _ = fixed_box(app, Vec3::new(hx, 1.5, hz), Vec3::new(x, 1.5, z), Quat::IDENTITY, Surface::Asphalt);
-    }
-    // Ramps: 12 m long, 1.5 m high at the far end, facing ±Z alternately.
-    let rise = libm::asinf(1.5 / 12.0);
-    for (k, (x, z)) in m.ramps.iter().enumerate() {
-        let tilt = if k % 2 == 0 { rise } else { -rise };
-        let _ = fixed_box(app, Vec3::new(3.0, 0.25, 6.0), Vec3::new(*x, 0.5, *z), about_x(tilt), Surface::Asphalt);
-    }
-    // The wreck lines, with their gaps.
-    let lib = content::library().expect("embedded part data");
-    let shell = content::prop("prop.wreck_shell").expect("the wreck shell prop");
-    let mut k = 0u64;
-    for z in [m.lines_z, -m.lines_z] {
-        let mut x = -half + m.stack_every_m;
-        while x < half - m.stack_every_m * 0.5 {
-            if m.gaps_x.iter().all(|g| (x - g).abs() > m.gap_m * 0.5) {
-                let at = Isometry::from_pos(Vec3::new(x, 0.05, z));
-                crate::props::spawn_prop(&mut app.world, &shell, &lib, at, seed ^ k).expect("a wreck");
-                k += 1;
-            }
-            x += m.stack_every_m;
+/// What [`YardBuild`] does next.
+enum YardStage {
+    /// The part library, which the web builds from the models it fetched.
+    Library,
+    Systems,
+    /// What stands in the yard.
+    Pieces,
+    /// The player slot whose pickup is next.
+    Pickup(usize),
+    Terrain,
+    Rules,
+    Done,
+}
+
+impl YardBuild {
+    /// The build of `seed`.
+    pub fn new(seed: u64, slots: usize, team_size: usize) -> Self {
+        let (mut def, per_wreck) = brawl_def();
+        def.team_size = team_size;
+        let bots = BrawlBot::team_sheet(&def, slots, seed);
+        let pilots = BrawlPilots(Arc::new(Mutex::new((
+            bots,
+            vec![InputFrame::default(); slots],
+        ))));
+        Self {
+            seed,
+            slots,
+            def,
+            per_wreck,
+            pilots,
+            stage: YardStage::Library,
+            armed: None,
+            focus: Vec::new(),
+            priming: terrain::Priming::default(),
         }
     }
-    let armed = armed_pickup();
-    let glib = garage::library();
-    for slot in 0..slots {
-        let at = brawl::spawn_pose(&def, slot);
-        let e = vehicle::spawn_vehicle(app, &armed, glib, at).expect("assemble");
+
+    fn next(&mut self, app: &mut App, slice: &fate_core::Slice) {
+        self.stage = match self.stage {
+            YardStage::Library if garage::prepare_library(slice) => YardStage::Systems,
+            YardStage::Library => YardStage::Library,
+            YardStage::Systems => {
+                self.systems(app);
+                YardStage::Pieces
+            }
+            YardStage::Pieces => {
+                self.pieces(app);
+                YardStage::Pickup(0)
+            }
+            YardStage::Pickup(slot) if slot < self.slots => {
+                self.pickup(app, slot);
+                YardStage::Pickup(slot + 1)
+            }
+            YardStage::Pickup(_) => {
+                let focus = std::mem::take(&mut self.focus);
+                app.world.resource_mut::<Terrain>().focus.extend(focus);
+                YardStage::Terrain
+            }
+            YardStage::Terrain if terrain::prime_sliced(app, &mut self.priming, slice) => YardStage::Rules,
+            YardStage::Terrain => YardStage::Terrain,
+            YardStage::Rules => {
+                self.rules(app);
+                YardStage::Done
+            }
+            YardStage::Done => YardStage::Done,
+        };
+    }
+
+    /// The terrain and the systems.
+    fn systems(&mut self, app: &mut App) {
+        let map = &self.def.map;
+        physics::install(app);
+        let mut tr = Terrain::new(WorldData::new(self.seed, Box::new(map.source())));
+        // The whole yard stays loaded around its middle.
+        let reach = map.size_m * 0.5 * std::f32::consts::SQRT_2 + 10.0;
+        tr.residency.config.rings = [reach, reach, reach];
+        tr.residency.config.sync_m = reach;
+        terrain::install(app, tr);
+        vehicle::install(app);
+        damage::install(app);
+        weapons::install(app);
+        lod::install(app);
+        crate::props::install(app);
+        let middle = app.world.resource_mut::<Physics>().world.add_body(&BodyDesc {
+            kind: BodyKind::Fixed,
+            pos: Vec3::Y * map.height(0.0, 0.0),
+            ..Default::default()
+        });
+        self.focus = vec![(middle, false)];
+        self.armed = Some(armed_pickup());
+    }
+
+    /// The containers, stacks and piles, the bounds and the loose wrecks.
+    fn pieces(&mut self, app: &mut App) {
+        let map = &self.def.map;
+        for p in map.placed() {
+            let (mut shapes, mut tint) = (Vec::new(), Vec::new());
+            for (shape, iso, colour) in map.shapes(p.kind) {
+                shapes.push((shape, iso));
+                tint.push(colour);
+            }
+            let e = structure::spawn_shapes(&mut app.world, p.at, shapes);
+            app.world.entity_mut(e).insert(Tint(tint));
+        }
+        // An unseen wall inside the bounds, higher than a truck jumps, so
+        // nothing catches between two panels.
+        let (half, high) = (map.size_m * 0.5, 8.0);
+        let mut p = app.world.resource_mut::<Physics>();
+        for (hx, hz, x, z) in [
+            (half, 0.5, 0.0, half),
+            (half, 0.5, 0.0, -half),
+            (0.5, half, half, 0.0),
+            (0.5, half, -half, 0.0),
+        ] {
+            let body = p.world.add_body(&BodyDesc {
+                kind: BodyKind::Fixed,
+                pos: Vec3::new(x + 0.5 * x.signum() * f32::from(x != 0.0), 0.0, z + 0.5 * z.signum() * f32::from(z != 0.0)),
+                ..Default::default()
+            });
+            p.world
+                .add_collider(body, &ColliderDesc::new(Shape::Cuboid(Vec3::new(hx, high, hz))));
+        }
+        let lib = content::library().expect("embedded part data");
+        let shell = content::prop("prop.wreck_shell").expect("the wreck shell prop");
+        for (k, at) in map.wreck_poses().into_iter().enumerate() {
+            crate::props::spawn_prop(&mut app.world, &shell, &lib, at, self.seed ^ k as u64).expect("a wreck");
+        }
+    }
+
+    /// The pickup of player `slot`, at its spawn.
+    fn pickup(&mut self, app: &mut App, slot: usize) {
+        let Some(armed) = &self.armed else { return };
+        let at = brawl::spawn_pose(&self.def, slot);
+        let e = vehicle::spawn_vehicle(app, armed, garage::library(), at).expect("assemble");
         app.world
             .entity_mut(e)
-            .insert((DriverInput(slot), WeaponControl::default(), Team(def.team(slot))));
+            .insert((DriverInput(slot), WeaponControl::default(), Team(self.def.team(slot))));
+        let v = app.world.resource::<Vehicles>();
+        let a = &v.0.last().expect("spawned").assembly;
+        self.focus.push((a.root, false));
+        self.focus.extend(a.wheels.iter().map(|w| (w.body, true)));
     }
-    let bots = BrawlBot::team_sheet(&def, slots, seed);
-    let mut run = BrawlRun::new(def, per_wreck);
-    {
-        let mut q = app.world.query::<(Entity, &DriverInput)>();
-        for (e, d) in q.iter(&app.world) {
-            run.own.insert(d.0, e);
+
+    /// The match's ledger, its rules and the bots.
+    fn rules(&mut self, app: &mut App) {
+        let Some(armed) = self.armed.take() else { return };
+        let mut run = BrawlRun::new(self.def.clone(), self.per_wreck);
+        {
+            let mut q = app.world.query::<(Entity, &DriverInput)>();
+            for (e, d) in q.iter(&app.world) {
+                run.own.insert(d.0, e);
+            }
         }
+        app.world.insert_resource(run);
+        app.world.insert_resource(BrawlRespawn(armed));
+        app.world.insert_resource(BrawlSlots(self.slots));
+        app.world.init_resource::<CurrentInputs>();
+        brawl::install(app);
+        app.world.insert_resource(self.pilots.clone());
+        let chosen = self.pilots.0.clone();
+        app.world.insert_resource(crate::activity::BotInputs(Arc::new(move || {
+            chosen.lock().expect("brawl pilots").1.clone()
+        })));
+        app.fixed.add_systems(
+            (
+                offline_clock.in_set(crate::physics::PreStep::World),
+                pilot.in_set(crate::physics::PostStep::Observe),
+            )
+                .in_set(FixedUpdate),
+        );
     }
-    app.world.insert_resource(run);
-    app.world.insert_resource(BrawlRespawn(armed));
-    app.world.insert_resource(BrawlSlots(slots));
-    app.world.init_resource::<CurrentInputs>();
-    brawl::install(app);
-    let pilots = BrawlPilots(Arc::new(Mutex::new((
-        bots,
-        vec![InputFrame::default(); slots],
-    ))));
-    app.world.insert_resource(pilots.clone());
-    let chosen = pilots.0.clone();
-    app.world.insert_resource(crate::activity::BotInputs(Arc::new(move || {
-        chosen.lock().expect("brawl pilots").1.clone()
-    })));
-    app.fixed.add_systems(
-        (
-            offline_clock.in_set(crate::physics::PreStep::World),
-            pilot.in_set(crate::physics::PostStep::Observe),
-        )
-            .in_set(FixedUpdate),
-    );
-    pilots
+}
+
+impl super::BuildSteps for YardBuild {
+    fn step(&mut self, app: &mut App, slice: &fate_core::Slice) -> bool {
+        while !matches!(self.stage, YardStage::Done) {
+            self.next(app, slice);
+            if slice.over() {
+                break;
+            }
+        }
+        matches!(self.stage, YardStage::Done)
+    }
 }
 
 /// Which scene.
@@ -507,14 +576,24 @@ impl Scenario for ScrapyardBrawl {
         self.slots() as u8
     }
     fn build(&mut self, app: &mut App, seed: u64) {
+        if let Some(mut steps) = self.steps(seed) {
+            super::build_whole(app, steps.as_mut());
+        }
+    }
+    fn steps(&mut self, seed: u64) -> Option<Box<dyn super::BuildSteps>> {
         let n = self.slots();
-        self.pilots = build_yard(app, seed, n, n / 2);
+        let b = YardBuild::new(seed, n, n / 2);
+        self.pilots = b.pilots.clone();
+        Some(Box::new(b))
     }
     fn inputs(&mut self, _tick: Tick) -> Vec<InputFrame> {
         self.pilots.0.lock().expect("brawl pilots").1.clone()
     }
     fn view(&self) -> super::SceneView {
-        super::SceneView::chase()
+        super::SceneView {
+            plain_ground: true,
+            ..super::SceneView::chase()
+        }
     }
 }
 

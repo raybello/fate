@@ -33,6 +33,7 @@ use fate_sim::PhysicsWorld;
 use serde::{Deserialize, Serialize};
 
 use crate::activity::MatchClock;
+pub use crate::brawl_map::BrawlMap;
 use crate::damage::{DamageRules, PartBroken, VehicleWrecked, Wrecked};
 use crate::objective_cues::{CueTarget, CueTargetKind, vehicle_targets};
 use crate::physics::Physics;
@@ -52,26 +53,6 @@ pub struct BrawlContribution {
     pub damage_per_point: f32,
     /// Per objective hold.
     pub per_hold: f32,
-}
-
-/// The yard.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct BrawlMap {
-    /// The square's side, m.
-    pub size_m: f32,
-    /// The wreck lines' distance from the centre, m.
-    pub lines_z: f32,
-    /// The gaps' centres along the lines, m.
-    pub gaps_x: Vec<f32>,
-    /// The gaps' width, m.
-    pub gap_m: f32,
-    /// A wreck every this many m along a line.
-    pub stack_every_m: f32,
-    /// Ramp centres (x, z), m.
-    pub ramps: Vec<(f32, f32)>,
-    /// The spawn rows' distance from the centre, m.
-    pub spawn_z: f32,
 }
 
 /// The zone to hold.
@@ -181,13 +162,7 @@ impl BrawlDef {
         if c.damage_per_point <= 0.0 || self.respawn_s < 0.0 || self.assist_s < 0.0 {
             return Err("brawl: damage_per_point must be above 0, times 0 or more".into());
         }
-        let m = &self.map;
-        if m.size_m <= 0.0 || m.lines_z * 2.0 >= m.spawn_z * 2.0 || m.spawn_z * 2.0 >= m.size_m {
-            return Err("brawl: the lines must lie between the spawns, inside the yard".into());
-        }
-        if m.gaps_x.is_empty() || m.gap_m <= 0.0 || m.stack_every_m <= 0.0 {
-            return Err("brawl: the lines need gaps and a spacing".into());
-        }
+        self.map.check()?;
         if self
             .hold
             .is_some_and(|h| h.radius_m <= 0.0 || h.hold_s <= 0.0)
@@ -483,7 +458,7 @@ pub fn cue_targets(world: &World, slot: usize) -> Vec<CueTarget> {
     });
     vec![CueTarget {
         kind: CueTargetKind::Defend,
-        pos: Vec3::new(zone.x, 0.0, zone.z),
+        pos: Vec3::new(zone.x, run.def.map.height(zone.x, zone.z), zone.z),
         radius: zone.radius_m,
         inside,
         label: "Hold the yard".into(),
@@ -548,27 +523,9 @@ pub fn brawl_tidy(world: &mut World) {
     }
 }
 
-/// The team spawn point of `slot`: rows abreast at `spawn_z`, team 0 on +Z
-/// facing −Z, team 1 on −Z facing +Z.
+/// The team spawn point of `slot` ([`BrawlMap::spawn`]).
 pub fn spawn_pose(def: &BrawlDef, slot: usize) -> fate_sim::Isometry {
-    let team = def.team(slot);
-    let k = slot % def.team_size;
-    let x = (k as f32 - (def.team_size as f32 - 1.0) * 0.5) * 9.0;
-    let z = if team == 0 {
-        def.map.spawn_z
-    } else {
-        -def.map.spawn_z
-    };
-    let rot = if team == 0 {
-        fate_core::Quat::IDENTITY
-    } else {
-        // Half a turn about +Y, exactly.
-        fate_core::Quat::from_xyzw(0.0, 1.0, 0.0, 0.0)
-    };
-    fate_sim::Isometry {
-        pos: Vec3::new(x, 0.05, z),
-        rot,
-    }
+    def.map.spawn(def.team(slot), slot % def.team_size)
 }
 
 /// What a wrecked player gets next.

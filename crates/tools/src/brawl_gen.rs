@@ -17,7 +17,6 @@ fn render(a: &ActivityDef, b: &BrawlDef) -> GeneratedFile {
     let _ = writeln!(t, "<!-- Source: {FILE} -->\n");
     let c = b.contribution;
     let m = &b.map;
-    let gaps: Vec<String> = m.gaps_x.iter().map(|g| format!("{g}")).collect();
     let rows: Vec<(&str, String)> = vec![
         ("Teams", format!("{} a side; a match starts at {} players", b.team_size, a.min_players)),
         (
@@ -50,13 +49,11 @@ fn render(a: &ActivityDef, b: &BrawlDef) -> GeneratedFile {
         (
             "Yard",
             format!(
-                "{0} × {0} m; wreck lines at ±{1} m, a wreck every {2} m, gaps {3} m wide at x = {4}; {5} ramps; spawns at ±{6} m",
+                "{0} × {0} m of voxel terrain, each half the other turned half a turn; {1} pieces of cover and {2} loose wrecks a half; a pad {3} m high in the middle; spawns at ±{4} m",
                 m.size_m,
-                m.lines_z,
-                m.stack_every_m,
-                m.gap_m,
-                gaps.join(", "),
-                m.ramps.len(),
+                m.pieces.iter().filter(|p| p.at != (0.0, 0.0)).count(),
+                m.wrecks.len(),
+                m.pad.height_m,
                 m.spawn_z
             ),
         ),
@@ -94,6 +91,13 @@ fn render(a: &ActivityDef, b: &BrawlDef) -> GeneratedFile {
     t.push_str("| Rule | Value |\n| --- | --- |\n");
     for (k, v) in rows {
         let _ = writeln!(t, "| {k} | {v} |");
+    }
+    t.push_str("\n**Footprints of the yard's pieces**\n\n| Piece | Length, m | Depth, m | Height, m | In the yard |\n| --- | --- | --- | --- | --- |\n");
+    let placed = m.placed();
+    for s in &m.sizes {
+        let (l, h, d) = s.size_m;
+        let n = placed.iter().filter(|p| p.kind == s.kind).count();
+        let _ = writeln!(t, "| {} | {l} | {d} | {h} | {n} |", s.kind.name());
     }
     t.push_str("\n**Contribution examples**\n\n| Kills | Assists | Damage | Holds | Contribution |\n| --- | --- | --- | --- | --- |\n");
     for (k, a, d, h) in [(0, 0, 25_000.0, 0), (10, 0, 57_000.0, 0), (7, 0, 46_000.0, 2), (6, 0, 42_000.0, 2), (3, 2, 12_000.0, 1)] {

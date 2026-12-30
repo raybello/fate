@@ -11,6 +11,7 @@ pub mod activity;
 pub mod ai;
 pub mod aim;
 pub mod brawl;
+pub mod brawl_map;
 pub mod cargo;
 pub mod channel;
 pub mod content;

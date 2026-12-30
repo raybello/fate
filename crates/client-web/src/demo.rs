@@ -784,6 +784,9 @@ pub struct Demo {
     /// it keeps the chase view's aim framing (FATE-158). Scenes and
     /// captures that set the orbit themselves leave it off.
     pub orbit_framed: bool,
+    /// The orbit view keeps its own target instead of the focus body's place
+    /// (a map seen from above, for captures).
+    pub orbit_free: bool,
     pub(crate) focus: Option<Entity>,
     /// Draw tread meshes (FATE-135); off, they are left out as before the
     /// tread nodes were drawn (for the tread capture's cost comparison).
@@ -1540,6 +1543,7 @@ impl SceneLoad {
             chase_collision: true,
             chase_scene: None,
             orbit_framed: false,
+            orbit_free: false,
             garage_cache: Default::default(),
             art_groups: Vec::new(),
             audio: None,
@@ -3791,7 +3795,7 @@ impl Demo {
                 self.orbit.framed(&f)
             }
             (_, f) => {
-                if let Some(t) = f {
+                if let Some(t) = f.filter(|_| !self.orbit_free) {
                     self.orbit.target = t.pos;
                 }
                 self.orbit.camera()
