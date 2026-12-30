@@ -97,10 +97,11 @@ impl ActivityServer {
             start_tick: 0,
             player_count: host.players(),
         });
+        let sessions = Sessions::new(slot_teams(&host, players), ticks(def.reconnect_s));
         Ok(Self {
             host,
             lifecycle: Lifecycle::new(def),
-            sessions: Sessions::new(players, ticks(def.reconnect_s)),
+            sessions,
             rules,
             queues: vec![InputQueue::default(); players],
             aims: AimWatch::new(def.aim_snap, players),
@@ -113,6 +114,12 @@ impl ActivityServer {
             metrics: None,
             times: TickTimes::default(),
         })
+    }
+
+    /// Starts as soon as `players` have joined, and waits for no more than
+    /// that: matchmaking knows who is coming (FATE-60).
+    pub fn expect_players(&mut self, players: usize) {
+        self.lifecycle.expect_players(players);
     }
 
     /// Publishes metrics to `shared` once a second.
@@ -222,9 +229,9 @@ impl ActivityServer {
         link.receive(&mut self.events);
         for e in std::mem::take(&mut self.events) {
             match e {
-                LinkEvent::Join { conn, token } => {
+                LinkEvent::Join { conn, pass } => {
                     let open = self.phase().open();
-                    match self.sessions.join(conn, token, t, open) {
+                    match self.sessions.join(conn, pass, t, open) {
                         Ok((joined, replaced)) => {
                             self.queues[joined.slot].clear();
                             self.aims.reset(joined.slot);
@@ -359,6 +366,19 @@ impl ActivityServer {
     pub fn finish(self) -> (Replay, Vec<HashLine>) {
         (self.recorder.finish(), self.hashes)
     }
+}
+
+/// The team of each player slot's vehicle.
+fn slot_teams(host: &SimHost, players: usize) -> Vec<Option<u8>> {
+    let mut teams = vec![None; players];
+    for e in host.app.world.iter_entities() {
+        if let (Some(slot), Some(team)) = (e.get::<DriverInput>(), e.get::<Team>())
+            && let Some(t) = teams.get_mut(slot.0)
+        {
+            *t = Some(team.0);
+        }
+    }
+    teams
 }
 
 /// The vehicles wrecked since the last call, with who earned each.

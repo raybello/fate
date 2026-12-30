@@ -102,7 +102,8 @@ native and wasm32 and has no internal dependencies.
 | Garage | `garage`, `rename_vehicle`, `assemble`, `select_vehicle`, `release_vehicle`, `record_wreck` (solo or signed), `break_down` | client, servers |
 | Settlements | `contribute` | client |
 | Worlds | `create_world`, `world`, `chunks`, `append_edits`, `edits_since`, `put_snapshot` | client, world server |
-| Matchmaking | `enqueue`, `dequeue` (Phase 3) | client |
+| [Matchmaking](matchmaking.md) | `enqueue`, `dequeue`, `ticket` | client |
+| [Matchmaking](matchmaking.md) | `queue_depths`, `claim_match`, `register_instance`, `open_matches`, `close_match` | orchestrator |
 
 The rules every backend keeps:
 
@@ -321,6 +322,7 @@ ignores the rarity cap, so the suite checks that the store enforces it.
 | `world_chunks_listed` | `chunks` lists each chunk with edits once, sorted, for members and world servers only |
 | `inventory_subscription` | deltas arrive; another account's changes do not |
 | `matchmaking_queue` | one ticket per account |
+| `matchmaking_matches` | claim in ticket order, repeated claims, requeue with the old waiting time, tokens for every player, no queueing or releasing the vehicle during a match, vehicles freed at the end |
 | `replays_do_nothing_new` | a captured signed report, wreck or edit batch replayed later changes nothing; the same match or request id with different contents is `Conflict`, even when validly signed; so is a player id reused with other arguments |
 | `pity_counts_dry_runs_per_activity` | the pity counter counts dry runs per account and activity and resets on a Legendary (FATE-44) |
 | `refine_needs_the_station` | refining needs its station, spends its inputs once, and refuses unknown recipes and short materials (FATE-45) |

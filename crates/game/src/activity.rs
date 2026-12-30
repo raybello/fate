@@ -43,8 +43,11 @@ pub struct ActivityDef {
     pub name: String,
     /// The scenario it plays in.
     pub scenario: String,
-    /// Players needed to start once the join wait is over.
+    /// Players needed to start once the join wait is over. Matchmaking
+    /// starts a server as soon as this many are queued.
     pub min_players: usize,
+    /// Teams the players are drafted into; 0 for none.
+    pub teams: u8,
     /// Longest wait for players to join, s.
     pub join_wait_s: f32,
     /// Countdown before vehicles may move, s.
@@ -96,6 +99,7 @@ impl ActivityDef {
             name: scenario.into(),
             scenario: scenario.into(),
             min_players: 0,
+            teams: 0,
             join_wait_s: 0.0,
             countdown_s: 0.0,
             duration_s: None,
