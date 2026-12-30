@@ -502,6 +502,7 @@ fn split_materials(
         positions,
         normals,
         indices: Vec::with_capacity(tris.len() * 3),
+        lods: Vec::new(),
     };
     for t in tris {
         let ms = t.map(|v| vmat[v as usize]);

@@ -78,6 +78,8 @@ fn allowed() -> BTreeMap<&'static str, &'static [&'static str]> {
         ("fate-meta", &[][..]),
         ("fate-meta-memory", &["fate-meta"][..]),
         ("fate-meta-spacetime", &["fate-meta"][..]),
+        // The dev identity provider (FATE-99): nothing of ours.
+        ("fate-auth", &[][..]),
         // Transport (FATE-55): sockets for the fate-net protocol.
         ("fate-transport", &["fate-core", "fate-net"][..]),
         // Mesh optimisation for the asset import flow (FATE-127): no

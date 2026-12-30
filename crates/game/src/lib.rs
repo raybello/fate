@@ -36,6 +36,7 @@ pub mod power;
 pub mod project;
 pub mod props;
 pub mod pump;
+pub mod quarry;
 pub mod replicate;
 pub mod rewind;
 pub mod save;
