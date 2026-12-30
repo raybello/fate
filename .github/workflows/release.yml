@@ -1,0 +1,187 @@
+name: Release
+
+# Desktop releases (FATE-65): pushing a tag v<version> builds the three
+# release packages with scripts/package-desktop.sh (RELEASE_VERSION set) and
+# makes a **draft** GitHub release for the lead to check and publish:
+#
+#   macOS    fate-<v>-macos.dmg                  universal Fate.app, ad-hoc signed
+#   Windows  fate-<v>-windows-x86_64.zip         exe, "Play Fate.bat", assets
+#   Linux    fate-<v>-linux-x86_64.AppImage      plus README.txt and CREDITS.md
+#
+# plus SHA256SUMS. The tag must match the workspace version in Cargo.toml,
+# which the binaries print with --print-version. The notes come from
+# docs/releases/v<version>.md, then GitHub's list of merged pull requests.
+# Run it by hand (workflow_dispatch) to build the packages without a
+# release, and pull requests that change the packaging build them as a check.
+# Signing: macOS is ad-hoc signed only, since notarisation needs the paid
+# Apple Developer Program (Phase 6). Windows is unsigned, since Authenticode
+# needs a paid code-signing certificate. docs/guides/release.md has the steps.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/package-desktop.sh
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_RELEASE_DEBUG: "0"
+  # appimagetool 1.9.1 (github.com/AppImage/appimagetool), pinned by hash.
+  APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+  APPIMAGETOOL_SHA256: ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0
+  # Each download must stay under spec 07b's 300 MB.
+  MAX_PACKAGE_MB: "300"
+
+jobs:
+  version:
+    name: version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: The workspace version (and the tag, when there is one)
+        run: |
+          v=$(awk '/^\[workspace.package\]/ { s = 1; next } /^\[/ { s = 0 } s && /^version *=/ { gsub(/version *= *|"/, ""); print; exit }' Cargo.toml)
+          echo "workspace version: $v"
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            [ "${GITHUB_REF_NAME}" = "v$v" ] || {
+              echo "::error::tag ${GITHUB_REF_NAME} does not match the workspace version $v (Cargo.toml)"
+              exit 1
+            }
+          fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: package (${{ matrix.os }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos
+            runner: macos-latest
+          - os: windows
+            runner: windows-latest
+          - os: linux
+            runner: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
+    env:
+      RELEASE_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-rust
+        with:
+          # The playtest packages' caches: the same builds.
+          cache-key: playtest-${{ matrix.os }}
+          save: "false"
+      - name: System libraries (libudev for gilrs gamepads)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libudev-dev
+      - name: Build (macOS universal)
+        if: matrix.os == 'macos'
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          cargo build --release -p fate-client-native --target aarch64-apple-darwin
+          cargo build --release -p fate-client-native --target x86_64-apple-darwin
+      - name: Build
+        if: matrix.os != 'macos'
+        run: cargo build --release -p fate-client-native
+      - name: The binary reports the release version
+        shell: bash
+        run: |
+          bin=target/release/fate-client-native
+          [ "${{ matrix.os }}" = macos ] && bin=target/aarch64-apple-darwin/release/fate-client-native
+          line=$("$bin" --print-version)
+          echo "$line"
+          case "$line" in
+            "fate-client-native $RELEASE_VERSION "*) ;;
+            *) echo "::error::expected version $RELEASE_VERSION"; exit 1 ;;
+          esac
+      - name: appimagetool (pinned)
+        if: matrix.os == 'linux'
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/appimagetool" "$APPIMAGETOOL_URL"
+          echo "$APPIMAGETOOL_SHA256  $RUNNER_TEMP/appimagetool" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/appimagetool"
+          echo "APPIMAGETOOL=$RUNNER_TEMP/appimagetool" >> "$GITHUB_ENV"
+          # No FUSE on the runner: run AppImages by extracting them.
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+      - name: Package
+        shell: bash
+        run: scripts/package-desktop.sh ${{ matrix.os }} packages
+      - name: Check the package
+        shell: bash
+        run: |
+          case "${{ matrix.os }}" in
+            macos)
+              hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" packages/*.dmg
+              codesign --verify --deep --strict --verbose=2 "$RUNNER_TEMP/dmg/Fate.app"
+              "$RUNNER_TEMP/dmg/Fate.app/Contents/MacOS/fate-client-native" --print-version
+              ls "$RUNNER_TEMP/dmg"
+              hdiutil detach "$RUNNER_TEMP/dmg"
+              ;;
+            linux)
+              chmod +x packages/*.AppImage
+              # AppRun adds --playtest; --print-version still prints and exits.
+              packages/*.AppImage --print-version
+              ;;
+          esac
+          for f in packages/*; do
+            mb=$(( $(wc -c < "$f") / 1000000 ))
+            echo "$(basename "$f"): $mb MB"
+            [ "$mb" -le "$MAX_PACKAGE_MB" ] || { echo "::error::$f is $mb MB, over $MAX_PACKAGE_MB MB"; exit 1; }
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: packages/*
+
+  release:
+    name: draft release
+    if: github.ref_type == 'tag'
+    needs: [version, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: packages
+          merge-multiple: true
+      - name: Draft v${{ needs.version.outputs.version }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          cd packages
+          # README.txt and CREDITS.md come from the Linux package; the other
+          # two carry their own inside.
+          sha256sum -- * > SHA256SUMS
+          cd ..
+          notes=docs/releases/v$VERSION.md
+          if [ -f "$notes" ]; then
+            cp "$notes" notes.md
+          else
+            echo "No $notes yet: write it before publishing." > notes.md
+          fi
+          prev=$(gh release list -R "$GITHUB_REPOSITORY" --limit 50 --json tagName \
+            -q '[.[] | select(.tagName | startswith("v"))][0].tagName // empty')
+          printf '\n\n' >> notes.md
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$GITHUB_REF_NAME" -f target_commitish="$GITHUB_SHA" \
+            ${prev:+-f previous_tag_name="$prev"} -q .body >> notes.md
+          gh release create "$GITHUB_REF_NAME" packages/* --draft --verify-tag \
+            --title "Fate $VERSION" --notes-file notes.md
+          echo "drafted $GITHUB_REF_NAME: check each package launches to the menu, then publish"
