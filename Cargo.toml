@@ -38,6 +38,7 @@ fate-ui = { path = "crates/ui" }
 fate-meta = { path = "crates/meta" }
 fate-meta-memory = { path = "crates/meta-memory" }
 fate-meta-spacetime = { path = "crates/meta-spacetime" }
+fate-auth = { path = "crates/auth" }
 fate-transport = { path = "crates/transport" }
 fate-meshopt = { path = "crates/meshopt" }
 
