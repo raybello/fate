@@ -100,6 +100,9 @@ fn a_reported_match_replays_in_the_viewer_to_the_same_hashes() {
     playback::install(&mut app, std::sync::Arc::new(replay));
     app.step_ticks(ticks);
     let p = app.world.resource::<playback::Playback>();
-    assert_eq!(p.mismatch, None, "the reported match diverged in the viewer");
+    assert_eq!(
+        p.mismatch, None,
+        "the reported match diverged in the viewer"
+    );
     assert_eq!(p.checked, hashes.len());
 }

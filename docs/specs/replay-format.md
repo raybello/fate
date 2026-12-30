@@ -1,4 +1,4 @@
-# Replay format (`.fatereplay`, versions 1 to 4)
+# Replay format (`.fatereplay`, versions 1 to 5)
 
 !!! info "Source"
     Spec 06a §6, implemented in FATE-16, in the `fate-replay` crate since FATE-157 (also `fate_tools::replay`).
@@ -127,11 +127,36 @@ the same gets the same ids. `fate-tools replay verify` compares the
 checkpoints, and at the first one that differs it names the objects whose
 hashes changed.
 
-Only match replays are version 4. Every other recording keeps its version
-and its bytes, and readers accept versions 1 to 4. See
+Only match replays are version 4 or 5. Every other recording keeps its
+version and its bytes, and readers accept versions 1 to 5. See
 [ADR 0017](../adr/0017-match-replays.md).
 
-## Playback rules
+## Version 5: lag-compensation rewinds (FATE-64)
+
+A match replay in which the server rewound a shot ([lag
+compensation](../architecture/lag-compensation.md), FATE-59) is written as
+version 5: version 4, followed by the rewinds. A match with no rewound shot
+stays version 4, byte for byte.
+
+| Offset | Field | Encoding |
+| --- | --- | --- |
+| after the match log | rewind entries *N* | u32 LE |
+| then, *N* times | ticks since the previous entry (the first since 0) | `u32`, bincode 2 standard config (varint) |
+| | that tick's rewinds | bincode 2, standard config: `Vec<(u8, u32)>`, (shooter slot, history tick) |
+
+Before tick *t* runs, playback puts `LagRewind` in the world for *t*'s
+entry: each slot's vehicle mapped to its history tick (the clamped view
+tick). A tick with no entry has no rewind. After each tick it records the
+lag history, as the server does. Without the rewinds, a rewound hit is
+judged against the target as it is now, and playback stops matching the
+stored checkpoints.
+
+```mermaid
+flowchart LR
+  v4["version 4 layout"] --> n["u32 N"] --> e1["Δtick varint + bincode Vec(slot, tick)"] --> en["… N entries"]
+```
+
+
 
 - The inputs at tick *t* come from the last frame with `tick ≤ t`. Before the
   first frame, every input is neutral.

@@ -29,10 +29,10 @@ use bevy_ecs::prelude::*;
 use fate_core::{App, CurrentInputs, FixedPostUpdate, FixedPreUpdate, Tick};
 use fate_game::damage::VehicleWrecked;
 use fate_game::lag_comp::{LagHistory, apply_rewinds};
-use fate_game::vehicle::DriverInput;
-use fate_game::weapons::{KILL_CREDIT_TICKS, LastHits};
 use fate_game::replicate::{NetIds, SNAPSHOT_EVERY, replica_hashes};
 use fate_game::terrain::feed_replay_world;
+use fate_game::vehicle::DriverInput;
+use fate_game::weapons::{KILL_CREDIT_TICKS, LastHits};
 use fate_world::colliders::SwapRecord;
 
 use crate::{Checkpoint, Replay};

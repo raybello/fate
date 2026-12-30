@@ -761,6 +761,17 @@ impl AimHudTracker {
     }
 }
 
+/// What drives a scenario's vehicles.
+pub enum Drive<'a> {
+    /// Its script.
+    Script,
+    /// The player's input, recorded (FATE-38).
+    Play,
+    /// Systems the caller installs on the built scenario, with no script:
+    /// the replay viewer's playback (FATE-64).
+    Custom(&'a mut dyn FnMut(&mut App)),
+}
+
 /// A running demo scene.
 pub struct Demo {
     /// The ECS app stepping the scenario.
@@ -1021,6 +1032,17 @@ impl Demo {
     /// Like [`Demo::new`]; with `play`, the player's input drives the
     /// scenario instead of its script, and is recorded (FATE-38).
     pub fn with_mode(r: &mut Renderer, id: &str, seed: u64, play: bool) -> Result<Self, String> {
+        let drive = if play { Drive::Play } else { Drive::Script };
+        Self::with_drive(r, id, seed, drive)
+    }
+
+    /// Like [`Demo::new`], driven as `drive` says.
+    pub fn with_drive(
+        r: &mut Renderer,
+        id: &str,
+        seed: u64,
+        drive: Drive<'_>,
+    ) -> Result<Self, String> {
         if id.starts_with("terrain.") || id.starts_with("world.") {
             return Self::terrain(r, id, seed);
         }
@@ -1143,19 +1165,25 @@ impl Demo {
         let view = scenario.view();
         let mut app = App::new();
         let t_build = clock_ms();
-        if play {
-            let mut scenario = scenario;
-            scenario.build(&mut app, seed);
-            app.world.init_resource::<CurrentInputs>();
-            app.world.insert_resource(LiveInput::default());
-            app.world
-                .insert_resource(InputRecorder(InputLog::new(id, seed)));
-            app.fixed.add_systems((
-                live_inputs.in_set(fate_core::FixedPreUpdate),
-                record_hashes.after(fate_core::FixedPostUpdate),
-            ));
-        } else {
-            scenarios::run_scripted(&mut app, scenario, seed);
+        match drive {
+            Drive::Play => {
+                let mut scenario = scenario;
+                scenario.build(&mut app, seed);
+                app.world.init_resource::<CurrentInputs>();
+                app.world.insert_resource(LiveInput::default());
+                app.world
+                    .insert_resource(InputRecorder(InputLog::new(id, seed)));
+                app.fixed.add_systems((
+                    live_inputs.in_set(fate_core::FixedPreUpdate),
+                    record_hashes.after(fate_core::FixedPostUpdate),
+                ));
+            }
+            Drive::Script => scenarios::run_scripted(&mut app, scenario, seed),
+            Drive::Custom(install) => {
+                let mut scenario = scenario;
+                scenario.build(&mut app, seed);
+                install(&mut app);
+            }
         }
         let t_built = clock_ms();
         // On the web the rest of the 1 km terrain set loads within a time
