@@ -250,6 +250,58 @@ the joint solver:
 and both `server_yard30` and `test_quarry_rush6` match on 1, 2, and 8 Rayon threads
 (`RAYON_NUM_THREADS=1/2/8`).
 
+## Quarry Rush memory (FATE-63)
+
+The Quarry keeps the whole playable area resident. Many columns on the flat
+pit floor and plateau have identical voxel samples. Quarry Rush shares a
+chunk allocation when the signed distances, materials, water and version
+are equal. The first edit copies the shared allocation for that coordinate.
+Each coordinate keeps its own residency, collider and replay identity.
+
+One 7,200-tick release run per build on the M1 Pro using `bench.quarry.rush30`
+with 30 bots, seed 1, `--unpaced`, `--tick-log` and `--record`. Peak RSS is
+the maximum resident set size reported by `/usr/bin/time -l`, in decimal MB.
+
+| Metric | Before | After | Budget |
+| --- | ---: | ---: | ---: |
+| Peak RSS | 445.3 MB | 316.0 MB | 512 MB |
+| Headroom | 66.7 MB | 196.0 MB | |
+| CPU share of one core | 41.86% | 41.10% | 60% |
+| CPU tick p99 | 10.2 ms | 11.0 ms | 12 ms |
+| Ticks over 16.67 ms | 5 (0.07%) | 15 (0.21%) | 0.1% |
+
+After sharing, headroom is $512 - 316.0 = 196.0\,\mathrm{MB}$. The replay
+and all 120 hash entries matched byte for byte. This pair measures the RSS
+change. The after run exceeded the long-tick limit, so it does not establish
+the CPU tail budget.
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "title": "Peak RSS with 30 Quarry Rush bots",
+  "layer": [
+    {
+      "data": {"values": [
+        {"build": "Before", "rss": 445.3},
+        {"build": "After", "rss": 316.0}
+      ]},
+      "mark": {"type": "bar", "tooltip": true},
+      "encoding": {
+        "y": {"field": "build", "type": "nominal", "sort": ["Before", "After"], "title": null},
+        "x": {"field": "rss", "type": "quantitative", "title": "Peak RSS (MB)", "scale": {"domain": [0, 550]}}
+      }
+    },
+    {
+      "data": {"values": [{"budget": 512}]},
+      "mark": {"type": "rule", "strokeDash": [4, 4]},
+      "encoding": {"x": {"field": "budget", "type": "quantitative"}}
+    }
+  ]
+}
+```
+
+The dashed line marks the 512 MB budget.
+
 ## What it means for hosting
 
 One instance needs a third of an M1 fast core at best and about half of one on a busy machine, and
