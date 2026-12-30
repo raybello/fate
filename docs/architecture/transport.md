@@ -52,13 +52,13 @@ flowchart LR
 - A server that drops a client first waits, for at most 0.5 s, until the client
   has every event sent before it. Otherwise the `Kick` that says why could be
   lost with the connection.
-- The desktop client also connects to a `wss://` fallback: a tester off the
-  host's network reaches a match only that way, through the playtest tunnel
-  (FATE-67, ADR 0017), because a tunnel carries no UDP. It checks the
-  proxy's certificate against the platform's roots, by rustls on ring as
-  wtransport builds it, with no pinning and no switch to skip the check.
-  `SSL_CERT_FILE` or `SSL_CERT_DIR` replace the roots, which is how a dev CA
-  such as Caddy's `tls internal` root is trusted.
+- **Where a client connects** comes from the join flow, never from a host
+  in the code: `endpoint::match_urls` builds the WebTransport and WebSocket
+  URLs from the store's `host:port` and a `Route` (a WSS template such as
+  `wss://fate-play.DOMAIN/m/{ws_port}/play-ws`, and whether to try
+  WebTransport first). A hosted playtest puts the fallback behind a
+  Cloudflare Tunnel and a local Caddy, with WebTransport off, since a tunnel
+  carries no UDP: [ADR 0017](../adr/0017-playtest-public-access.md).
 - QUIC starts at 1,280 bytes of UDP payload, not quinn's 1,200, so a full
   1,200-byte fate-net datagram (plus about 35 bytes of QUIC and WebTransport
   framing) goes from the first packet. Path MTU discovery raises it from

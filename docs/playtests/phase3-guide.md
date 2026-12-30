@@ -24,6 +24,7 @@ flowchart LR
     | Scrapyard Brawl, with each player's kills, damage and holds in that summary | `fate-62-scrapyard-brawl` |
     | Quarry Rush for people and bots on the server | #257 |
     | A `results:` section in `data/activities/quarry_rush.ron` | nobody has it yet |
+    | Browser testers through the tunnel: the clients read `ws_url=` and `wt=0` ([ADR 0017](../adr/0017-playtest-public-access.md)) | the follow-up after #240 and `fate-60-meta-direct` |
 
     Without the last one, Quarry Rush does not appear under **Play online**, because the list only shows activities that report a result.
 
@@ -58,6 +59,8 @@ Everyone must run **the same build as the host**; a different one is refused whe
     Only if the host's message has a browser link. Use a recent Chrome or Edge, and open the whole link: it is <https://fate.raymondbello11.workers.dev/play/> with the session's address on the end. The page without that ending is the solo game, with no **Play online**.
 
     The page is always the newest `main`, so it only matches a host who runs the newest `main` too.
+
+    A link that starts `…?menu=title&meta=https%3A%2F%2Ffate-store.` works from anywhere. With any other link you must be on the host's network: if Chrome asks to let the page **access other devices on your local network**, choose **Allow**.
 
 **Your name.** Put your own in place of `NAME`: 3 to 20 characters. There is no password. The first start makes a new player and saves its sign-in on your machine, so if you restart during the session you are the same player. Every session starts with an empty garage store: drops do not carry over to the next one.
 
@@ -168,17 +171,58 @@ The first run builds the servers and takes a while; do it the day before. It end
 | `--host ADDR` | The address testers reach this machine at. Default: its address on the local network |
 | `--players N` | How many a match waits for, before the 60 s limit (default 12) |
 | `--web-store URL` | An `https://` address that leads to the store on port 3012; adds a browser link |
+| `--public DOMAIN` | Browser testers from anywhere: starts Caddy and the playtest tunnel, and puts `https://fate-store.DOMAIN` and `wss://fate-play.DOMAIN` in the link ([below](#browser-testers-over-the-internet)). `--public localhost` is the local stand-in, with no tunnel |
+| `--tunnel ID` | The playtest tunnel's id, if `FATE_TUNNEL_ID` is not set |
 | `--bin-dir DIR` | Use servers that are already built |
 
 Without `--players`, 12 testers would be split: Brawl's own minimum is 8, so the first 8 would start and the other 4 would wait.
 
 !!! warning "The network"
-    - **Testers outside your network need a VPN** (Tailscale, for example), and `--host` with your address on it. Match servers use any free port, over UDP and TCP, so there is no short list to forward.
+    - **Desktop testers outside your network need a VPN** (Tailscale, for example), and `--host` with your address on it. Browser testers can use [the tunnel](#browser-testers-over-the-internet) instead. Match servers use any free port, over UDP and TCP, so there is no short list to forward.
     - **Never forward port 3012 to the internet.** The store there is plain HTTP and lets anybody make an account.
     - **The firewall** must let `spacetimedb-standalone` and `fate-server-activity` accept connections. macOS asks the first time.
 
-!!! warning "Browser testers are not tried yet"
-    The public page is `https://`, and browsers do not let it talk to a plain `http://` store on your machine. They need `--web-store` with an `https://` tunnel or proxy to port 3012. The match itself goes straight to `--host` over WebTransport, and has no fallback from that page. Nobody has tested this. **Plan the session for the desktop build**, and try the browser with one person first.
+### Browser testers over the internet
+
+The web page is public `https://`, so it can reach neither a plain `http://` store nor a machine on your network. `--public` puts both behind public TLS names: the playtest's own Cloudflare Tunnel carries `fate-store.DOMAIN` and `fate-play.DOMAIN` to a Caddy on this machine, which sends them to the store and to each match's WebSocket. A tunnel carries no UDP, so browser testers play over the WSS fallback, not WebTransport: a few ms more, and a stall when a packet is lost. Desktop testers on your network still use WebTransport. The choice and its costs are in [ADR 0017](../adr/0017-playtest-public-access.md).
+
+```mermaid
+flowchart LR
+    B[Browser tester] -->|https / wss| CF[Cloudflare] -->|playtest tunnel| C[Caddy<br/>127.0.0.1:8088]
+    C -->|fate-store.DOMAIN| S[(store :3012)]
+    C -->|fate-play.DOMAIN/m/port| A[match server<br/>its WebSocket port]
+    D[Desktop tester, LAN] -->|WebTransport| A
+```
+
+**Once, by the owner.** Replace `DOMAIN` with a domain on the Cloudflare account. This makes a new tunnel. It does not touch the Plane tunnel, its config file or its process:
+
+```sh
+brew install caddy
+ls ~/.cloudflared/cert.pem || cloudflared tunnel login   # the account login, if this machine has none yet
+cloudflared tunnel create fate-playtest                 # prints the tunnel's id and writes ~/.cloudflared/<id>.json
+cloudflared tunnel route dns fate-playtest fate-store.DOMAIN
+cloudflared tunnel route dns fate-playtest fate-play.DOMAIN
+```
+
+**Each session:**
+
+```sh
+export FATE_TUNNEL_ID=<id>                 # from `cloudflared tunnel list`
+scripts/playtest-host.sh up --public DOMAIN
+```
+
+It prints the two public addresses and a browser link with them in it, checks that `https://fate-store.DOMAIN/v1/ping` answers through the tunnel, and stops the tunnel and Caddy at `down`. To check the path from the real web page, in a fresh browser profile, with a match running (its WebSocket port is in `logs/match-*.log`):
+
+```sh
+node scripts/playtest-access-probe.mjs --store https://fate-store.DOMAIN --ws wss://fate-play.DOMAIN/m/<port>/play-ws
+``` The tunnel's config is written to `.host/cloudflared.yml` from `tools/playtest/cloudflared.yml`, and Caddy runs `tools/playtest/Caddyfile`.
+
+!!! warning "The store is on the internet while the tunnel runs"
+    Caddy lets through only what a player's client calls: a sign-in token and one WebSocket to the session's database. Publishing, SQL and any other database get 403. The match route takes only WebSocket upgrades to the servers' random ports (32768 to 65535). Anyone with the link can still make an account and queue, so send `join.txt` only to the testers. The store is wiped each session.
+
+**Before the session, try it yourself** with `scripts/playtest-host.sh up --public localhost`: the same Caddy, with its own dev CA on `https://fate-store.localhost:8443`, and no tunnel. Chrome asks for local network access from the web page then, because `*.localhost` is this machine.
+
+**Desktop testers outside your network** still need a VPN: the desktop build does not do `wss://` yet (ADR 0017, follow-ups).
 
 ### During the session
 
