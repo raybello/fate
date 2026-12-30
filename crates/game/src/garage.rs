@@ -173,22 +173,60 @@ pub fn library() -> &'static PartLibrary {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        static LIB: std::sync::Mutex<Option<(u64, &'static PartLibrary)>> =
-            std::sync::Mutex::new(None);
-        let mut l = LIB
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let generation = content::models_generation();
+        let mut l = lock(&LIB);
         match *l {
             Some((g, lib)) if g == generation => lib,
             _ => {
-                let lib: &'static PartLibrary =
-                    Box::leak(Box::new(content::library().expect("embedded part data")));
+                let lib = content::library().expect("embedded part data");
+                let lib: &'static PartLibrary = Box::leak(Box::new(lib));
                 *l = Some((generation, lib));
                 lib
             }
         }
     }
+}
+
+/// The library the web last built, and for which models.
+#[cfg(target_arch = "wasm32")]
+static LIB: std::sync::Mutex<Option<(u64, &'static PartLibrary)>> = std::sync::Mutex::new(None);
+
+#[cfg(target_arch = "wasm32")]
+fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Builds what [`library`] returns ahead of its first use, a file at a time
+/// until `slice` is over (FATE-65); true once it is built.
+pub fn prepare_library(slice: &fate_core::Slice) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    if !slice.is_whole() {
+        static BUILD: std::sync::Mutex<Option<(u64, content::LibraryBuild)>> =
+            std::sync::Mutex::new(None);
+        let generation = content::models_generation();
+        if lock(&LIB).is_some_and(|(g, _)| g == generation) {
+            return true;
+        }
+        let mut b = lock(&BUILD);
+        // More models have arrived since: start again with them.
+        if b.as_ref().is_none_or(|(g, _)| *g != generation) {
+            *b = Some((generation, content::LibraryBuild::default()));
+        }
+        let Some((_, build)) = b.as_mut() else {
+            return false;
+        };
+        while !build.step().expect("embedded part data") {
+            if slice.over() {
+                return false;
+            }
+        }
+        if let Some((_, build)) = b.take() {
+            *lock(&LIB) = Some((generation, Box::leak(Box::new(build.lib))));
+        }
+        return true;
+    }
+    let _ = (slice, library());
+    true
 }
 
 /// The definition vehicle `e` was last assembled from: its [`Assembled`],

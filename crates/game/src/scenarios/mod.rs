@@ -29,6 +29,13 @@ pub trait Scenario: Send + Sync {
     }
     /// Builds the world for `seed` into `app`.
     fn build(&mut self, app: &mut App, seed: u64);
+    /// [`build`](Self::build) in steps, for a scene the web client loads
+    /// behind its title menu without holding up a frame (FATE-65). `None`,
+    /// the default, builds in one go. A scene with steps builds with
+    /// [`build_whole`] over the same ones, so there is one way to build it.
+    fn steps(&mut self, _seed: u64) -> Option<Box<dyn BuildSteps>> {
+        None
+    }
     /// Scripted inputs for `tick`, one per player. Only used when not
     /// playing back a replay.
     fn inputs(&mut self, tick: Tick) -> Vec<InputFrame>;
@@ -44,6 +51,18 @@ pub trait Scenario: Send + Sync {
     fn view(&self) -> SceneView {
         SceneView::default()
     }
+}
+
+/// A scene's build, in steps.
+pub trait BuildSteps {
+    /// Does the next steps until `slice` is over, at least one; true once
+    /// the scene is built. Nothing else may touch `app` between calls.
+    fn step(&mut self, app: &mut App, slice: &fate_core::Slice) -> bool;
+}
+
+/// Runs every step of `steps` now.
+pub fn build_whole(app: &mut App, steps: &mut dyn BuildSteps) {
+    while !steps.step(app, &fate_core::Slice::WHOLE) {}
 }
 
 /// How a client frames a scenario.
@@ -216,6 +235,11 @@ fn scripted_inputs(tick: Res<Tick>, mut script: ResMut<Script>, mut inputs: ResM
 /// headless runner sets [`CurrentInputs`] itself and does not use this.
 pub fn run_scripted(app: &mut App, mut scenario: Box<dyn Scenario>, seed: u64) {
     scenario.build(app, seed);
+    script(app, scenario);
+}
+
+/// Lets the built `scenario` drive `app` with its scripted inputs.
+pub fn script(app: &mut App, scenario: Box<dyn Scenario>) {
     app.world.init_resource::<CurrentInputs>();
     app.world.insert_resource(Script(scenario));
     app.fixed
