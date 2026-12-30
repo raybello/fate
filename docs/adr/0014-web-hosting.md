@@ -85,8 +85,8 @@ hurry: it is isolated today, and the test below keeps it that way.
   `CLOUDFLARE_API_TOKEN` secret, a deploy step in `docs.yml` that copies
   `tools/deploy/web/_headers` to the site root, and the playtest links.
 - **Follow-ups:**
-  - Content-hashed file names, then `Cache-Control: immutable` on them (B or
-    C). Until then the files revalidate.
+  - Content-hashed file names with `Cache-Control: immutable` (B or C): done,
+    see [Caching](../guides/running-web-and-native.md#caching).
   - `fate.pak` (spec 07b §11): done, see the
     [asset pack](../specs/asset-pack.md).
 

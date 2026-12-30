@@ -23,9 +23,7 @@ against the 5 s budget, and the core wasm at 4.65 MB brotli against 8 MB.
       Vega from a CDN, which `require-corp` would block.
     - **`fate.pak` is split into volumes on the web,** since Cloudflare's
       static assets ignore range requests. See [Asset pack](asset-pack.md).
-    - **No long cache headers yet:** the build's file names are not
-      content-hashed, so files revalidate. Cloudflare compresses with brotli
-      itself.
+    - **No brotli precompression:** Cloudflare compresses with brotli itself.
     - **COEP is `require-corp`, as Plane says,** and not `credentialless`.
       Safari does not support `credentialless`, and every asset is
       same-origin anyway.
