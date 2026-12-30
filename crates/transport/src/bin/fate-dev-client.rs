@@ -102,6 +102,7 @@ fn main() {
         let first_tick = tick + 1 - frames.len() as u32;
         let d = conn.write_input(
             &Input {
+                view_tick: None,
                 first_tick,
                 frames: frames.clone(),
             },

@@ -200,10 +200,43 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     }
     let fetched = crate::sim_models::fetch(&models).await;
     let t_models = now();
+    // A networked match connects before its scene is built.
+    let session = match &opts.join {
+        Some(addr) => {
+            // A networked match (FATE-57): the network worker owns the
+            // WebTransport session (or the WebSocket fallback).
+            let (host, port) = addr.rsplit_once(':').ok_or_else(|| err("join=host:port"))?;
+            let port: u16 = port.parse().map_err(|_| err("join port"))?;
+            let ws = opts.join_ws.unwrap_or(port + 1);
+            let link =
+                fate_transport::web::WorkerTransport::start(&fate_transport::web::WebOptions {
+                    worker_url: "./net-worker.js".into(),
+                    wt_url: Some(format!("https://{host}:{port}/play")),
+                    cert_hashes: opts
+                        .join_hash
+                        .as_deref()
+                        .and_then(fate_transport::cert::parse_hash)
+                        .into_iter()
+                        .collect(),
+                    ws_url: Some(format!("ws://{host}:{ws}/play-ws")),
+                    wt_timeout_ms: 3000,
+                    no_webtransport: false,
+                    join: fate_net::netplay::NetPlay::join(opts.join_token.as_bytes()),
+                })?;
+            let players =
+                fate_game::scenarios::make(&opts.scene).map_or(1, |s| usize::from(s.players()));
+            Some(crate::demo::NetSession::new(players, Box::new(link)))
+        }
+        None => None,
+    };
     let save_slot = {
         let s = &mut *state.borrow_mut();
-        let mut demo =
-            Demo::with_mode(&mut s.renderer, &opts.scene, opts.seed, opts.play).map_err(err)?;
+        let r = &mut s.renderer;
+        let mut demo = match session {
+            Some(net) => Demo::networked(r, &opts.scene, opts.seed, net),
+            None => Demo::with_mode(r, &opts.scene, opts.seed, opts.play),
+        }
+        .map_err(err)?;
         if let Some(s) = demo.showcase.as_mut() {
             s.flash_on = opts.flash;
         }
