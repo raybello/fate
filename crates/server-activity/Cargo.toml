@@ -42,4 +42,6 @@ fate-net = { workspace = true, features = ["game"] }
 fate-meta = { workspace = true, features = ["conformance"] }
 fate-meta-memory.workspace = true
 fate-sim.workspace = true
+# `replay verify`, for the match replays (dev only: no server links it).
+fate-tools = { path = "../tools" }
 glam.workspace = true

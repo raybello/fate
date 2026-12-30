@@ -97,6 +97,9 @@ fn before_tick(world: &mut World) {
         world.insert_resource(CurrentInputs(p.replay.inputs_at(t)));
         feed_replay_world(world, &p.swaps, &p.replay.events_at(t));
         apply_rewinds(world, &p.replay.rewinds_at(t));
+        // The server's match clock (version 6): the scene's waves, respawns
+        // and scoring run on it, so the viewer plays the match that was.
+        p.replay.apply_clock(world, t);
     });
 }
 

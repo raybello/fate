@@ -13,13 +13,15 @@ The activity server records when it is given `--record`:
 fate-server-activity --activity activity.yard_skirmish --record match.fatereplay
 ```
 
-An activity writes a **match replay** (format version 4, or 5 when a shot
-was lag-compensated). It holds:
+An activity writes a **match replay** (format version 4; 5 when a shot was
+lag-compensated; 6 when the activity's scene runs on the match clock, as Quarry
+Rush does). It holds:
 - every tick's applied inputs for all players, and the terrain events;
 - joins and leaves (slot, account, tick);
+- when play started, with how many players, and when it ended (version 6);
 - a checkpoint every 60 ticks: the state hash, and one hash per replicated
   object;
-- version 5 only: each tick's [lag-compensation](../architecture/lag-compensation.md)
+- version 5 and 6: each tick's [lag-compensation](../architecture/lag-compensation.md)
   rewinds, as (shooter slot, history tick) pairs, so rewound hits replay exactly.
 
 A bare scenario (`--activity server.yard30`) writes a version 3 replay and a
@@ -64,6 +66,9 @@ flowchart LR
   cp -->|hash differs| diff["diff the object hashes"] --> out["tick + objects, exit 1"]
   sim -->|end| ok["ok, exit 0"]
 ```
+
+A Quarry Rush replay of version 4 has no match clock and stops matching at the
+first wave. It cannot be repaired: record the match again.
 
 Older replays (versions 1 to 3) have no stored checkpoints. Check them with
 `fate-sim-run --replay <file> --check <file>.hashes`.

@@ -1,4 +1,4 @@
-# Replay format (`.fatereplay`, versions 1 to 5)
+# Replay format (`.fatereplay`, versions 1 to 6)
 
 !!! info "Source"
     Spec 06a §6, implemented in FATE-16, in the `fate-replay` crate since FATE-157 (also `fate_tools::replay`).
@@ -127,8 +127,8 @@ the same gets the same ids. `fate-tools replay verify` compares the
 checkpoints, and at the first one that differs it names the objects whose
 hashes changed.
 
-Only match replays are version 4 or 5. Every other recording keeps its
-version and its bytes, and readers accept versions 1 to 5. See
+Only match replays are version 4 or later. Every other recording keeps its
+version and its bytes, and readers accept versions 1 to 6. See
 [ADR 0017](../adr/0017-match-replays.md).
 
 ## Version 5: lag-compensation rewinds (FATE-64)
@@ -157,6 +157,37 @@ flowchart LR
 ```
 
 
+## Version 6: the match clock (FATE-64)
+
+The rules of an activity's scene (Quarry Rush's waves, respawns and quota) run
+on its `MatchClock`, which the activity server sets as the match moves through
+its phases. A match replay of such a scene is written as version 6: version 5
+(its rewind count may be 0), followed by:
+
+| Offset | Field | Encoding |
+| --- | --- | --- |
+| after the rewinds | the clock's changes | bincode 2, standard config: `Vec<(u32, ClockChange)>`, (tick, the clock as set before that tick) |
+
+**`ClockChange`:**
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `running_from` | `Option<u32>` | The first tick of play |
+| `players` | `u32` | Players in the match when it started |
+| `over` | `bool` | The match is over: the scene's rules stop |
+
+```mermaid
+flowchart LR
+  v5["version 5 layout"] --> c0["tick 0: not running"] --> c1["start: running_from, players"] --> c2["end: over"]
+```
+
+Playback sets the clock before each tick that has a change. From tick 0 on
+the scene leaves the clock alone, as it does on the server. Without it, the scene
+starts the match by itself at its offline tick: a Quarry Rush replay then
+stopped matching at the first wave. A match in a scene with no `MatchClock`
+(`activity.yard_skirmish`) stays version 4, byte for byte.
+
+## Playback rules
 
 - The inputs at tick *t* come from the last frame with `tick ≤ t`. Before the
   first frame, every input is neutral.
