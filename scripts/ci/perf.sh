@@ -85,7 +85,8 @@ done
 # Fleet step cost and bench.fleet30 (FATE-109): five runs of the full 1,800
 # ticks (the lanes touch from about tick 840; FATE-131), budget on the
 # median p99.
-example fate-game fleet_cost --out "$GITHUB_WORKSPACE/fleet.json"
+example fate-game fleet_cost --out "$GITHUB_WORKSPACE/fleet.json" \
+  --assembly-out "$GITHUB_WORKSPACE/assembly.json"
 target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30.json
 for i in 2 3 4 5; do
   target/release/fate-sim-run --scenario bench.fleet30 --ticks 1800 --report json > fleet30-$i.json
@@ -113,6 +114,10 @@ target/release/fate-tools budget-check interp.json perf-budgets.toml net.interp2
 # Prediction: a 20-tick re-run after a rewind (FATE-57).
 cargo run --release -p fate-game --example resim_bench -- --out "$GITHUB_WORKSPACE/resim.json"
 target/release/fate-tools budget-check resim.json perf-budgets.toml net.resim20_ms || net_status=$?
+
+# Loading parts and assembling a vehicle (fleet_cost, above).
+target/release/fate-tools budget-check assembly.json perf-budgets.toml \
+  sim.load_parts_ms sim.assemble_pickup_ms || net_status=$?
 
 # World generation benchmark.
 example fate-world worldgen_bench --out "$GITHUB_WORKSPACE/gen.json"

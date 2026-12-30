@@ -3,14 +3,26 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use fate_core::TICK_HZ;
+use bevy_ecs::message::{MessageCursor, Messages};
+use bevy_ecs::prelude::{Entity, World};
+use fate_core::{InputFrame, TICK_HZ};
+use fate_game::activity::{self, ActivityDef};
+use fate_game::damage::VehicleWrecked;
+use fate_game::lag_comp::LagHistory;
 use fate_game::replicate::{NetIds, replicas};
 use fate_game::sim_host::SimHost;
+use fate_game::vehicle::{BUTTON_HANDBRAKE, DriverInput};
+use fate_game::weapons::{KILL_CREDIT_TICKS, LastHits, Team};
 use fate_replay::{HashLine, Header, Recorder, Replay};
 
+use crate::aim_watch::AimWatch;
 use crate::clock::TickTimes;
 use crate::input_queue::{InputQueue, InputStats};
-use crate::link::{InputPacket, Link, Snapshot};
+use crate::lifecycle::{Census, Lifecycle, Phase, ticks};
+use crate::link::{Link, LinkEvent, Reply, Snapshot};
+use crate::metrics::{Sample, Shared};
+use crate::rules::{ActivityEvent, ActivityRules, Party, WreckRules};
+use crate::session::{Refusal, Sessions, Slot};
 
 /// Players an instance holds at most (design plan).
 pub const MAX_PLAYERS: usize = 30;
@@ -18,50 +30,121 @@ pub const MAX_PLAYERS: usize = 30;
 pub const SNAPSHOT_EVERY: u32 = 2;
 /// Ticks between recorded state hashes (07b §9).
 pub const HASH_EVERY: u32 = 60;
+/// Ticks between metric samples.
+const METRICS_EVERY: u32 = TICK_HZ;
+
+/// The input of a vehicle nobody controls right now: before the match, after
+/// it, and while its player is away.
+pub const HOLD: InputFrame = InputFrame {
+    throttle: 0,
+    brake: 255,
+    steer: 0,
+    buttons: BUTTON_HANDBRAKE,
+    aim_yaw: 0,
+    aim_pitch: 0,
+    aim_range: 0,
+};
 
 /// One activity instance.
 pub struct ActivityServer {
     host: SimHost,
+    lifecycle: Lifecycle,
+    sessions: Sessions,
+    rules: Box<dyn ActivityRules>,
     queues: Vec<InputQueue>,
-    packets: Vec<InputPacket>,
+    aims: AimWatch,
+    aim_snaps: u64,
+    wrecks: MessageCursor<VehicleWrecked>,
+    events: Vec<LinkEvent>,
     recorder: Recorder,
     hashes: Vec<HashLine>,
+    metrics: Option<Shared>,
     /// How long each tick took.
     pub times: TickTimes,
 }
 
 impl ActivityServer {
-    /// Builds the activity `scenario` with `seed`.
-    pub fn new(scenario: &str, seed: u64) -> Result<Self, String> {
-        let host =
-            SimHost::new(scenario, seed).ok_or_else(|| format!("no activity {scenario:?}"))?;
+    /// Hosts activity `id` (`data/activities`), or scenario `id` as a free
+    /// run with no match around it.
+    pub fn new(id: &str, seed: u64) -> Result<Self, String> {
+        let def = activity::find(id).ok_or_else(|| format!("no activity {id:?}"))?;
+        let rules = Box::new(WreckRules::new(def.score));
+        Self::with_rules(&def, rules, seed)
+    }
+
+    /// Hosts `def` under `rules`.
+    pub fn with_rules(
+        def: &ActivityDef,
+        rules: Box<dyn ActivityRules>,
+        seed: u64,
+    ) -> Result<Self, String> {
+        let host = SimHost::headless(&def.scenario, seed)
+            .ok_or_else(|| format!("{}: no scenario {:?}", def.id, def.scenario))?;
         let players = usize::from(host.players());
         if players > MAX_PLAYERS {
             return Err(format!(
-                "{scenario} has {players} players; an instance holds {MAX_PLAYERS}"
+                "{} has {players} players; an instance holds {MAX_PLAYERS}",
+                def.scenario
             ));
         }
         let recorder = Recorder::new(Header {
             build_hash: [0; 20],
             seed,
-            scenario: scenario.into(),
+            scenario: def.scenario.clone(),
             tick_rate: TICK_HZ as u16,
             start_tick: 0,
             player_count: host.players(),
         });
         Ok(Self {
             host,
+            lifecycle: Lifecycle::new(def),
+            sessions: Sessions::new(players, ticks(def.reconnect_s)),
+            rules,
             queues: vec![InputQueue::default(); players],
-            packets: Vec::new(),
+            aims: AimWatch::new(def.aim_snap, players),
+            aim_snaps: 0,
+            wrecks: MessageCursor::default(),
+            events: Vec::new(),
             recorder,
             hashes: Vec::new(),
+            metrics: None,
             times: TickTimes::default(),
         })
+    }
+
+    /// Publishes metrics to `shared` once a second.
+    pub fn publish_to(&mut self, shared: Shared) {
+        self.metrics = Some(shared);
     }
 
     /// Player slots.
     pub fn players(&self) -> usize {
         self.queues.len()
+    }
+
+    /// Who sits where.
+    pub fn sessions(&self) -> &Sessions {
+        &self.sessions
+    }
+
+    /// Where the match is.
+    pub fn phase(&self) -> Phase {
+        self.lifecycle.phase()
+    }
+
+    /// Whether the instance is done.
+    pub fn closed(&self) -> bool {
+        matches!(self.phase(), Phase::Closed { .. })
+    }
+
+    /// Scores by player slot.
+    pub fn scores(&self) -> Vec<f32> {
+        (0..self.players()).map(|s| self.rules.score(s)).collect()
+    }
+
+    /// Aim snaps logged.
+    pub fn aim_snaps(&self) -> u64 {
+        self.aim_snaps
     }
 
     /// The next tick to run, which is also how many have run.
@@ -79,35 +162,41 @@ impl ActivityServer {
         self.queues.iter().map(|q| q.stats).collect()
     }
 
-    /// Runs one tick: queue what arrived, step on each player's input for
-    /// this tick, log it, and send a snapshot on even ticks.
+    /// Runs one tick: take in what arrived, move the match on, step on each
+    /// player's input for this tick, log it, score it, and send a snapshot
+    /// on even ticks. Does nothing once closed.
     pub fn tick(&mut self, link: &mut impl Link) {
         let start = Instant::now();
         let t = self.next_tick();
-        link.receive(&mut self.packets);
-        for p in self.packets.drain(..) {
-            let Some(q) = self.queues.get_mut(p.player) else {
-                continue;
-            };
-            for (k, f) in (0u32..).zip(p.frames) {
-                let Some(tick) = p.first_tick.checked_add(k) else {
-                    break;
-                };
-                q.push(tick, f, t);
-            }
+        self.take_in(t, link);
+        self.move_on(t);
+        if self.closed() {
+            self.publish(link);
+            return;
         }
-        let inputs: Vec<_> = self.queues.iter_mut().map(|q| q.take(t)).collect();
+        let playing = self.phase().playing();
+        let inputs = self.inputs(t, playing);
         self.recorder.record(t, &inputs);
         self.host.step(inputs);
+        let done = t + 1;
         let world = &mut self.host.app.world;
         if let Some(terrain) = world.get_resource::<fate_game::terrain::Terrain>() {
             self.recorder.record_events(t, terrain.events_at(t));
         }
-        let done = t + 1;
+        LagHistory::record(world, done);
+        for e in wrecks(world, &mut self.wrecks, t) {
+            if playing {
+                self.rules.on_event(&e);
+            }
+        }
+        if playing {
+            self.rules.on_tick(t, world);
+        }
         if done.is_multiple_of(SNAPSHOT_EVERY) {
             let changes = NetIds::update(world);
             link.send(&Arc::new(Snapshot {
                 tick: done,
+                phase: self.lifecycle.phase(),
                 changes,
                 replicas: replicas(world),
             }));
@@ -119,11 +208,182 @@ impl ActivityServer {
             });
         }
         self.times.record(start.elapsed());
+        if done.is_multiple_of(METRICS_EVERY) {
+            self.publish(link);
+        }
+    }
+
+    /// Joins, losses and inputs since the last tick.
+    fn take_in(&mut self, t: u32, link: &mut impl Link) {
+        link.receive(&mut self.events);
+        for e in std::mem::take(&mut self.events) {
+            match e {
+                LinkEvent::Join { conn, token } => {
+                    let open = self.phase().open();
+                    match self.sessions.join(conn, token, t, open) {
+                        Ok((joined, replaced)) => {
+                            self.queues[joined.slot].clear();
+                            self.aims.reset(joined.slot);
+                            if let Some(old) = replaced {
+                                link.reply(old, Reply::Refused(Refusal::Replaced));
+                            }
+                            tracing::info!(
+                                tick = t,
+                                slot = joined.slot,
+                                rejoined = joined.rejoined,
+                                "player joined"
+                            );
+                            link.reply(conn, Reply::Accepted(joined));
+                        }
+                        Err(why) => {
+                            tracing::info!(tick = t, ?why, "join refused");
+                            link.reply(conn, Reply::Refused(why));
+                        }
+                    }
+                }
+                LinkEvent::Lost(conn) => {
+                    if let Some(slot) = self.sessions.lost(conn, t) {
+                        tracing::info!(tick = t, slot, "player dropped");
+                    }
+                }
+                LinkEvent::Input(conn, p) => {
+                    let Some(slot) = self.sessions.slot_of(conn) else {
+                        continue;
+                    };
+                    for (k, f) in (0u32..).zip(p.frames) {
+                        let Some(tick) = p.first_tick.checked_add(k) else {
+                            break;
+                        };
+                        self.queues[slot].push(tick, f, t);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Gives up slots past their grace and enters the phase of tick `t`.
+    fn move_on(&mut self, t: u32) {
+        for slot in self.sessions.expire(t) {
+            tracing::info!(tick = t, slot, "player did not come back");
+        }
+        let census = Census {
+            slots: self.sessions.slots().len(),
+            connected: self.sessions.connected(),
+            occupied: self.sessions.occupied(),
+            decided: self.rules.is_over(),
+        };
+        for p in self.lifecycle.advance(t, census) {
+            tracing::info!(tick = t, phase = ?p, "match phase");
+        }
+    }
+
+    /// What each slot does on tick `t`.
+    fn inputs(&mut self, t: u32, playing: bool) -> Vec<InputFrame> {
+        let mut out = Vec::with_capacity(self.queues.len());
+        for (i, (q, s)) in self
+            .queues
+            .iter_mut()
+            .zip(self.sessions.slots())
+            .enumerate()
+        {
+            if !matches!(s, Slot::Connected { .. }) {
+                out.push(HOLD);
+                continue;
+            }
+            // Taken in every phase, so nothing queued early runs late.
+            let f = q.take(t);
+            if let Some(snap) = self.aims.note(i, t, &f) {
+                self.aim_snaps += 1;
+                tracing::warn!(
+                    tick = snap.tick,
+                    slot = snap.slot,
+                    deg_per_s = snap.deg_per_s,
+                    "aim snap"
+                );
+            }
+            out.push(if playing { f } else { HOLD });
+        }
+        out
+    }
+
+    fn publish(&self, link: &impl Link) {
+        let Some(shared) = &self.metrics else { return };
+        let connected = self.sessions.connected();
+        shared.publish(Sample {
+            phase: self.phase().name(),
+            players: connected,
+            held: self.sessions.occupied() - connected,
+            times: self.times.clone(),
+            traffic: link.traffic(),
+            inputs_late: self.queues.iter().map(|q| q.stats.late).sum(),
+            inputs_repeated: self.queues.iter().map(|q| q.stats.repeated).sum(),
+            aim_snaps: self.aim_snaps,
+        });
     }
 
     /// The match so far as a replay, with the state hash every
     /// [`HASH_EVERY`] ticks. `fate-sim-run --replay --check` re-simulates it.
     pub fn finish(self) -> (Replay, Vec<HashLine>) {
         (self.recorder.finish(), self.hashes)
+    }
+}
+
+/// The vehicles wrecked since the last call, with who earned each.
+fn wrecks(
+    world: &World,
+    cursor: &mut MessageCursor<VehicleWrecked>,
+    tick: u32,
+) -> Vec<ActivityEvent> {
+    let Some(m) = world.get_resource::<Messages<VehicleWrecked>>() else {
+        return Vec::new();
+    };
+    let party = |e: Entity| Party {
+        slot: world.get::<DriverInput>(e).map(|d| d.0),
+        team: world.get::<Team>(e).map(|t| t.0),
+    };
+    cursor
+        .read(m)
+        .map(|w| ActivityEvent::Wrecked {
+            victim: party(w.vehicle),
+            by: world
+                .get_resource::<LastHits>()
+                .and_then(|l| l.0.get(&w.vehicle))
+                .filter(|(_, at)| tick.saturating_sub(*at) <= KILL_CREDIT_TICKS)
+                .map(|(shooter, _)| party(*shooter)),
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wreck_is_credited_to_the_last_shooter_for_five_seconds() {
+        let mut w = World::new();
+        w.init_resource::<Messages<VehicleWrecked>>();
+        let shooter = w.spawn((DriverInput(0), Team(0))).id();
+        let victim = w.spawn((DriverInput(4), Team(1))).id();
+        let mut hits = LastHits::default();
+        hits.0.insert(victim, (shooter, 100));
+        w.insert_resource(hits);
+        let mut cursor = MessageCursor::default();
+        let party = |slot, team| Party {
+            slot: Some(slot),
+            team: Some(team),
+        };
+        for (tick, by) in [(400, Some(party(0, 0))), (401, None)] {
+            w.write_message(VehicleWrecked {
+                vehicle: victim,
+                cause: fate_game::damage::WreckCause::Frame,
+                tick,
+            });
+            let victim = party(4, 1);
+            assert_eq!(
+                wrecks(&w, &mut cursor, tick),
+                [ActivityEvent::Wrecked { victim, by }]
+            );
+        }
+        assert!(wrecks(&w, &mut cursor, 402).is_empty(), "each counts once");
     }
 }
