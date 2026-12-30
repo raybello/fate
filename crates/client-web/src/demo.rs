@@ -3958,8 +3958,21 @@ impl Demo {
         self.apply_host_camera();
         let host_bodies = self.host_bodies();
         // The followed vehicle's boxes, for the orbit rig and the
-        // see-through fade (FATE-158).
-        let own = self.own_body(focus.map_or(fate_core::Vec3::ZERO, |t| t.pos), alpha);
+        // see-through fade (FATE-158): only the player's orbit view uses
+        // them, so the other views cost what they did.
+        let root = focus.map_or(fate_core::Vec3::ZERO, |t| t.pos);
+        let rig_on = self.mode == CameraMode::Orbit && self.orbit_framed && turntable.is_none();
+        let own = if rig_on {
+            self.own_body(root, alpha)
+        } else {
+            (
+                fate_render::RigBody {
+                    root,
+                    boxes: Vec::new(),
+                },
+                Vec::new(),
+            )
+        };
         let mut cam: Camera = match (self.mode, focus) {
             _ if turntable.is_some() => turntable.expect("checked"),
             (CameraMode::Chase, Some(t)) => {
@@ -4049,7 +4062,10 @@ impl Demo {
             self.aim_hud
                 .update(&self.app.world, &cam, aspect, dt as f32, player_v);
         }
-        let cuts = {
+        let cuts = if own.1.is_empty() {
+            self.see_through = [0.0; 2];
+            [fate_render::SeeThrough::default(); 2]
+        } else {
             let (w, h) = r.size();
             let aspect = w as f32 / h.max(1) as f32;
             self.update_see_through(&cam, &own.0, aspect, h as f32, dt as f32)
