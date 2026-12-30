@@ -73,7 +73,8 @@ impl Delivery {
 /// - **Contribution** is the score times `contribution_per_point`, rounded,
 ///   and at most `economy.ron`'s `matches.max_contribution`: the store
 ///   refuses a report with more.
-/// - **Placement** is the rules' own if they rank players, else by team score in a team activity (the sum of its
+/// - **Placement** is the rules' own if they rank players, else by team
+///   score in a team activity (the sum of its
 ///   players'), else by player score. Equal scores share a placement, and
 ///   the next one skips: 1, 1, 3.
 /// - **Completed** means still connected at the end.

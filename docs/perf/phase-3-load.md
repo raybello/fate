@@ -171,6 +171,85 @@ Four bit-identical patches to the vendored `rapier3d` address each cause in turn
 **Checked:** all 23 golden replays match their hashes byte-for-byte, and `server_yard30` matches on
 1, 2, and 8 Rayon threads (`RAYON_NUM_THREADS=1/2/8`).
 
+## Activity servers at 30 bots (Quarry Rush and Scrapyard Brawl)
+
+With the pass-2 Rapier patches merged in, both MVP activities were profiled at 30 bots for 7,200
+ticks (2 minutes, unpaced release build, Apple M1 Pro, 2026-12-29): `bench.quarry.rush30` (Quarry
+Rush with terrain deformation and Hollow waves) and `bench.brawl30` (Scrapyard Brawl with live
+combat, destructible wreck shells, and respawns).
+
+Both activities still exceeded the 12 ms p99 budget before pass 3, for three distinct reasons outside
+the joint solver:
+
+1. **Terrain collider scans (`crates/world/src/colliders.rs`, ~10.8% of `bench.quarry.rush30`).**
+   `ColliderManager::wanted` scanned one bounding box covering all 154 focus bodies (30 vehicles × 5
+   bodies + nests) against every focus body each tick (~250,000 `chunk_distance` calls), then
+   `update` re-scanned `keep` and called `stale_list` three times per tick — each calling
+   `input_version` (8 `BTreeMap` lookups per wanted chunk). Replacing the scan with a reusable flat
+   grid over per-focus neighbourhoods and caching `world.chunk` / `input_version` once per tick cuts
+   `bench.quarry.rush30` cycles by **−13.5%** and drops CPU p99 from **13.31 ms → 10.10 ms**
+   (0 ticks over 16.67 ms), bit-for-bit identical.
+2. **Unused `Pickup` sensor intersections (`crates/game/src/scavenge.rs`, ~24.9% of `bench.brawl30`).**
+   Every broken prop and detached vehicle part spawned a `Pickup` sensor ball with default
+   `CollisionGroups::ALL`, driving thousands of GJK `ConvexPolyhedron`-vs-`Ball` intersection tests
+   in `NarrowPhase::compute_intersections` even though `scavenge` collects pickups by ECS distance
+   and nothing reads Rapier intersection events. Setting `CollisionGroups::new(groups::SENSOR, 0)`
+   eliminates those intersection pairs, cutting `bench.brawl30` cycles by **−42.3%**
+   (core **89.2% → 51.2%**) with bit-identical output.
+3. **Un-cleared wreck husks in Scrapyard Brawl (`crates/game/src/brawl.rs`, on `fate-62-scrapyard-brawl`).**
+   Without calling `activity::clear_wrecks` in `brawl_respawn`, replaced wrecks accumulated from 30
+   to 73 vehicles over 2 minutes, driving `bench.brawl30` CPU from 5.76 ms mean at tick 600 to
+   30.20 ms by tick 7,200. Calling `activity::clear_wrecks(world, ticks(20.0))` (matching Quarry
+   Rush's `wreck_clear_s: 20.0`) caps live vehicles at ~36 and brings `bench.brawl30` to **6.44 ms
+   mean / 8.47 ms p99** (38.6% core, 0 ticks over 16.67 ms).
+
+| Activity (30 bots, 7,200 ticks, M1 Pro) | Stage | CPU mean | Core % (≤60%) | CPU p50 | CPU p99 (≤12 ms) | CPU max | > 16.67 ms (≤0.1%) | Cycles | Peak RSS (≤512 MB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `server.yard30` (1,200 ticks) | Pass 2 (PR #246) | 4.88 ms | **29.3%** | 4.58 ms | **6.44 ms** | 11.69 ms | **0 (0.00%)** | 16.7 G | 58 MB |
+| `bench.quarry.rush30` | Pre-246 (`quarry-rush.md`) | 12.37 ms | 74.2% | 11.70 ms | 17.80 ms | 48.30 ms | 199 (2.80%) | — | — |
+| `bench.quarry.rush30` | With PR #246 | 8.34 ms | 50.0% | 7.98 ms | 13.31 ms | 28.68 ms | 6 (0.08%) | 172.4 G | 388 MB |
+| `bench.quarry.rush30` | **Pass 3 (`colliders` + `scavenge`)** | **7.11 ms** | **42.7%** | **6.80 ms** | **10.10 ms** | **15.45 ms** | **0 (0.00%)** | **149.1 G (−13.5%)** | **434 MB** |
+| `bench.brawl30` | With PR #246 | 14.86 ms | 89.2% | 12.88 ms | 34.39 ms | 42.41 ms | 2,706 (37.58%) | 283.3 G | 69 MB |
+| `bench.brawl30` | + `scavenge` sensor groups | 8.53 ms | 51.2% | 7.68 ms | 20.33 ms | 31.59 ms | 175 (2.43%) | 163.4 G (−42.3%) | 88 MB |
+| `bench.brawl30` | **+ `clear_wrecks(20 s)`** | **6.44 ms** | **38.6%** | **6.46 ms** | **8.47 ms** | **13.22 ms** | **0 (0.00%)** | **124.4 G (−56.1%)** | **77 MB** |
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "30-bot activity server CPU tick p99 before and after pass 3 against the 12 ms budget",
+  "width": "container",
+  "height": 260,
+  "layer": [
+    {
+      "data": {"values": [
+        {"activity": "server.yard30", "stage": "Before pass 3", "p99_ms": 6.44},
+        {"activity": "server.yard30", "stage": "After pass 3", "p99_ms": 6.44},
+        {"activity": "bench.quarry.rush30", "stage": "Before pass 3", "p99_ms": 13.31},
+        {"activity": "bench.quarry.rush30", "stage": "After pass 3", "p99_ms": 10.10},
+        {"activity": "bench.brawl30", "stage": "Before pass 3", "p99_ms": 34.39},
+        {"activity": "bench.brawl30", "stage": "After pass 3", "p99_ms": 8.47}
+      ]},
+      "mark": {"type": "bar", "tooltip": true},
+      "encoding": {
+        "x": {"field": "activity", "type": "nominal", "sort": null, "title": "30-bot activity", "axis": {"labelAngle": 0}},
+        "xOffset": {"field": "stage", "sort": null},
+        "y": {"field": "p99_ms", "type": "quantitative", "title": "CPU tick p99 (ms)"},
+        "color": {"field": "stage", "type": "nominal", "sort": null, "title": null}
+      }
+    },
+    {
+      "data": {"values": [{"budget": 12.0}]},
+      "mark": {"type": "rule", "color": "#d62728", "strokeDash": [6, 4], "strokeWidth": 2},
+      "encoding": {"y": {"field": "budget", "type": "quantitative"}}
+    }
+  ]
+}
+```
+
+**Checked:** all 24 golden replays (including `test_quarry_rush6`) match their hashes byte-for-byte,
+and both `server_yard30` and `test_quarry_rush6` match on 1, 2, and 8 Rayon threads
+(`RAYON_NUM_THREADS=1/2/8`).
+
 ## What it means for hosting
 
 One instance needs a third of an M1 fast core at best and about half of one on a busy machine, and

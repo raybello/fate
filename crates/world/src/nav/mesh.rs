@@ -1,7 +1,7 @@
 //! The navmesh: tiles, and the links between them. Follows the shape of
 //! Detour's `dtNavMesh` (see [`super`] for the credit).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use fate_core::math::I64Vec3;
@@ -43,6 +43,8 @@ struct Slot {
     links: Vec<Link>,
     /// Each polygon's bounds, m from the tile's origin.
     bounds: Vec<(Vec3, Vec3)>,
+    /// Which doors, by [`NavPoly::area`], are shut; empty if none is.
+    shut: Vec<bool>,
 }
 
 /// A step from a polygon to its neighbour, with the edge between them.
@@ -64,6 +66,29 @@ pub struct NavMesh {
     by_coord: BTreeMap<TileCoord, u16>,
     free: Vec<u16>,
     origin: I64Vec3,
+    /// The doors that are shut.
+    shut: BTreeSet<u64>,
+}
+
+impl Slot {
+    fn set_shut(&mut self, shut: &BTreeSet<u64>) {
+        self.shut.clear();
+        if let Some(t) = &self.tile
+            && t.doors.iter().any(|d| shut.contains(d))
+        {
+            self.shut.push(false);
+            self.shut.extend(t.doors.iter().map(|d| shut.contains(d)));
+        }
+    }
+
+    fn is_shut(&self, poly: u16) -> bool {
+        !self.shut.is_empty()
+            && self
+                .tile
+                .as_ref()
+                .and_then(|t| t.polys.get(poly as usize))
+                .is_some_and(|p| self.shut[p.area as usize])
+    }
 }
 
 impl NavMesh {
@@ -126,6 +151,7 @@ impl NavMesh {
             })
             .collect();
         s.tile = Some(tile);
+        s.set_shut(&self.shut);
         self.by_coord.insert(c, i);
         self.relink_around(c);
     }
@@ -139,9 +165,37 @@ impl NavMesh {
         s.tile = None;
         s.links.clear();
         s.bounds.clear();
+        s.shut.clear();
         self.free.push(i);
         self.relink_around(c);
         true
+    }
+
+    /// Shuts or opens door `id`: no path leads into a shut one. Costs no
+    /// rebuild. Doors nobody has shut are open.
+    pub fn set_door(&mut self, id: u64, open: bool) {
+        let changed = if open {
+            self.shut.remove(&id)
+        } else {
+            self.shut.insert(id)
+        };
+        if changed {
+            for s in &mut self.slots {
+                if s.tile.as_ref().is_some_and(|t| t.doors.contains(&id)) {
+                    s.set_shut(&self.shut);
+                }
+            }
+        }
+    }
+
+    /// Does `r` name a polygon that can be walked into: one that is not
+    /// stale and not in a shut door?
+    pub fn is_open(&self, r: PolyRef) -> bool {
+        self.is_valid(r) && !self.is_shut(r)
+    }
+
+    fn is_shut(&self, r: PolyRef) -> bool {
+        self.slots[r.slot as usize].is_shut(r.poly)
     }
 
     fn relink_around(&mut self, c: TileCoord) {
@@ -209,7 +263,8 @@ impl NavMesh {
         Some((t, t.polys.get(r.poly as usize)?, s.offset))
     }
 
-    /// Calls `f` for every polygon next to `r`, in edge order.
+    /// Calls `f` for every polygon next to `r` that can be walked into, in
+    /// edge order.
     pub fn neighbours(&self, r: PolyRef, mut f: impl FnMut(Portal)) {
         let Some((t, p, o)) = self.get(r) else { return };
         for (e, &l) in p.links().iter().enumerate() {
@@ -218,14 +273,18 @@ impl NavMesh {
             }
             let (a, b) = self.edge(t, p, o, e);
             if l & PORTAL == 0 {
+                let to = PolyRef { poly: l, ..r };
+                if self.is_shut(to) {
+                    continue;
+                }
                 f(Portal {
-                    to: PolyRef { poly: l, ..r },
+                    to,
                     left: b,
                     right: a,
                 });
                 continue;
             }
-            for k in self.links(r, e) {
+            for k in self.links(r, e).iter().filter(|k| !self.is_shut(k.to)) {
                 let (right, left) = clip(a, b, o, l, k);
                 f(Portal {
                     to: k.to,
@@ -266,12 +325,13 @@ impl NavMesh {
             .flat_map(|(t, p, o)| p.verts().iter().map(move |&i| o + t.vert(i)))
     }
 
-    /// Calls `f` for every wall stretch of polygon `r`: `(from, to)`.
+    /// Calls `f` for every wall stretch of polygon `r`: `(from, to)`. A shut
+    /// door is a wall.
     pub fn walls(&self, r: PolyRef, mut f: impl FnMut(Vec3, Vec3)) {
         let Some((t, p, o)) = self.get(r) else { return };
         for (e, &l) in p.links().iter().enumerate() {
             let (a, b) = self.edge(t, p, o, e);
-            if l == NO_LINK {
+            if l == NO_LINK || (l & PORTAL == 0 && self.is_shut(PolyRef { poly: l, ..r })) {
                 f(a, b);
             } else if l & PORTAL != 0 {
                 // What no neighbour covers.
@@ -282,6 +342,7 @@ impl NavMesh {
                 let mut open: Vec<(f32, f32)> = self
                     .links(r, e)
                     .iter()
+                    .filter(|k| !self.is_shut(k.to))
                     .map(|k| (k.lo as f32, k.hi as f32))
                     .collect();
                 open.sort_by(|a, b| a.0.total_cmp(&b.0));

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#000000"/>
+  <!-- Hauler: angular tipping skip / dump bed tilted with a faceted ore lump above a chamfered chassis -->
+  <!-- Faceted geometric ore lump heaped in the tipping bed -->
+  <polygon fill="#FFFFFF" points="294,258 430,148 616,184 744,324 688,438 260,362"/>
+  <!-- Thin black facet cut lines inside ore lump -->
+  <polygon fill="#000000" points="434,166 472,174 440,342 402,334"/>
+  <polygon fill="#000000" points="582,202 616,220 554,368 520,352"/>
+  <!-- Angular tipping dump truck bed / skip tilted ~14 deg -->
+  <polygon fill="#FFFFFF" points="134,344 218,358 242,418 764,510 830,456 894,496 760,676 220,580"/>
+  <!-- Machined structural rib cuts on skip side -->
+  <polygon fill="#000000" points="298,468 708,540 694,578 284,506"/>
+  <!-- Hydraulic lift piston strut under the front of the tilted skip -->
+  <polygon fill="#FFFFFF" points="282,626 350,638 308,742 242,742"/>
+  <!-- Chamfered lower chassis rail -->
+  <polygon fill="#FFFFFF" points="136,756 888,756 850,842 174,842"/>
+  <!-- Two bold angular wheel wells / wheels cut into chassis -->
+  <polygon fill="#000000" points="256,772 374,772 396,856 234,856"/>
+  <polygon fill="#000000" points="650,772 768,772 790,856 628,856"/>
+  <polygon fill="#FFFFFF" points="274,798 356,798 372,876 258,876"/>
+  <polygon fill="#FFFFFF" points="668,798 750,798 766,876 652,876"/>
+</svg>

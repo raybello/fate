@@ -38,6 +38,7 @@ fate-ui = { path = "crates/ui" }
 fate-meta = { path = "crates/meta" }
 fate-meta-memory = { path = "crates/meta-memory" }
 fate-meta-spacetime = { path = "crates/meta-spacetime" }
+fate-auth = { path = "crates/auth" }
 fate-transport = { path = "crates/transport" }
 fate-meshopt = { path = "crates/meshopt" }
 
@@ -75,6 +76,17 @@ ron = { version = "0.12", features = ["integer128"] }
 # cpal needs the ALSA headers there.
 cpal = "0.18"
 serde_json = "1"
+ring = "0.17"
+# Native HTTP (FATE-64 replay upload, FATE-99 desktop sign-in); never in the
+# wasm build. ureq is MIT OR Apache-2.0. TLS is rustls on its ring provider,
+# already in the lock through the QUIC stack (not aws-lc-rs, which needs a
+# C toolchain); install it with `rustls::crypto::ring::default_provider()`.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+# The OS keychain for the desktop's sign-in token (FATE-99): MIT OR
+# Apache-2.0. Linux uses the Secret Service through zbus and rust crypto, so
+# no C library (libdbus, openssl) is needed.
+keyring = { version = "3", default-features = false, features = ["apple-native", "windows-native", "linux-native-async-persistent", "crypto-rust", "tokio"] }
 toml = "1"
 bincode = { version = "2", features = ["serde"] }
 zstd = "0.14"
