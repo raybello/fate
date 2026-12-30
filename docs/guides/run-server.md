@@ -64,6 +64,8 @@ The page is updated once a second. It has no login, so keep it on a private addr
 With `--listen` the server hosts real clients (FATE-57): WebTransport on the address, the
 WebSocket fallback on the next port. `activity.net_duel` is the smallest real match: two
 players on the lag-compensation test ground, a 1 s countdown once both are in.
+The duel lasts 45 s, and with `--match-id`, `--server-id` and `--key` its report rolls Scrapyard
+Brawl drops. The server sends the report when the match closes, also with `--listen`.
 `activity.net_trio` (three pickups, `test.net.trio`) fits two desktop clients and a browser.
 `activity.net_open` starts as soon as one player is in, for trying late joins and reconnects.
 
@@ -117,3 +119,8 @@ the start. They get the server's world as it is (bodies, parts, terrain edits) a
 there. A player who drops comes back on the same token, in the same slot, within the activity's
 `reconnect_s`, by the same path. Damage is the server's: hits, parts coming off and wrecks show
 in every player's world.
+
+These clients join with any text as their token, because the server has no `--match-id`. It warns about
+that when it starts: anyone who reaches the address can play. A server the
+[orchestrator](../architecture/matchmaking.md) starts lets in only players with a signed token for its
+match.

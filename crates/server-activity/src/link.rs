@@ -62,6 +62,9 @@ pub struct Snapshot {
     pub tick: u32,
     /// Where the match is.
     pub phase: Phase,
+    /// The first tick players control their vehicles and the first they no
+    /// longer do, as far as either is known.
+    pub playing: Option<(u32, Option<u32>)>,
     /// Ids that appeared or went since the last snapshot.
     pub changes: NetChanges,
     /// Every replicated object, in id order.

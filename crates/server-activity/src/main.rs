@@ -1,5 +1,5 @@
-//! The activity server binary. For now its players are bots in its own
-//! process (FATE-56); the network arrives with FATE-54 and FATE-55.
+//! The activity server binary. Its players are bots in its own process
+//! (FATE-56), or real clients with `--listen` (FATE-57).
 //!
 //! ```text
 //! fate-server-activity --activity server.yard30 --ticks 3600             # paced at 60 Hz
@@ -26,7 +26,7 @@ use fate_meta_spacetime::{ServerKey, SpacetimeStore};
 use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::report::{self, Delivery, SignedReport};
-use fate_server_activity::{ActivityServer, clock, metrics, version_line};
+use fate_server_activity::{ActivityServer, clock, metrics, summary::Summary, version_line};
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -78,7 +78,8 @@ struct Cli {
     record: Option<PathBuf>,
     /// Host real players (FATE-57): WebTransport on this address, the
     /// WebSocket fallback on the next port. Combine with `--bots N` to fill
-    /// `N` slots with scripted bots alongside real clients.
+    /// `N` slots with scripted bots alongside real clients. Only players with
+    /// a join token for --match-id get in; without that flag, anyone does.
     #[arg(long, value_name = "ADDR")]
     listen: Option<std::net::SocketAddr>,
     /// TLS certificate for --listen (PEM; tools/dev/certs.sh makes a dev
@@ -197,13 +198,13 @@ fn run(cli: &Cli) -> Result<()> {
     if let Some(n) = cli.players {
         server.expect_players(n);
     }
-    if let (Some(id), Some(key)) = (cli.match_id, &cli.orchestrator_key) {
-        // The transport takes the door once the server is on it (FATE-55);
-        // until then this only refuses a bad key before the match is
-        // announced.
-        Door::new(id, key, def.teams > 0).context("--orchestrator-key")?;
-        tracing::info!(match_id = id, "waiting for players with join tokens");
-    }
+    let door = match (cli.match_id, &cli.orchestrator_key) {
+        (Some(id), Some(key)) => {
+            tracing::info!(match_id = id, "waiting for players with join tokens");
+            Some(Door::new(id, key, def.teams > 0).context("--orchestrator-key")?)
+        }
+        _ => None,
+    };
     if cli.record.is_some() && def.min_players > 0 {
         let config = fate_core::hash::state_hash(format!("{def:?}").as_bytes());
         server.record_match(cli.match_id.unwrap_or(0), &def.id, config);
@@ -219,7 +220,13 @@ fn run(cli: &Cli) -> Result<()> {
         server.times.keep_log();
     }
     if let Some(addr) = cli.listen {
-        return listen(cli, &mut server, addr, ticks);
+        let dropped = listen(cli, &mut server, addr, door, ticks)?;
+        let sent = send_report(cli, &server);
+        eprintln!("match report: {sent}");
+        let summary = Summary::new(&server, &cli.activity, cli.seed, dropped, sent);
+        println!("{}", serde_json::to_string_pretty(&summary)?);
+        record(cli, server)?;
+        return Ok(());
     }
     let players = server.players();
     let bots = match (cli.bots, cli.match_id) {
@@ -313,6 +320,14 @@ fn run(cli: &Cli) -> Result<()> {
     };
     let mut report = report;
     report.match_report = send_report(cli, &server);
+    report.replay_bytes = record(cli, server)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
+/// Writes the tick times to `--tick-log` and the match to `--record`, if
+/// given. Returns the replay's size, bytes.
+fn record(cli: &Cli, server: ActivityServer) -> Result<usize> {
     if let Some(path) = &cli.tick_log {
         let lines: String = server
             .times
@@ -328,13 +343,11 @@ fn run(cli: &Cli) -> Result<()> {
     let recorded = match &cli.record {
         Some(_) => {
             let (replay, hashes) = server.finish();
-            let bytes = replay.to_bytes()?;
-            report.replay_bytes = bytes.len();
-            Some((bytes, hashes))
+            Some((replay.to_bytes()?, hashes))
         }
         None => None,
     };
-    println!("{}", serde_json::to_string_pretty(&report)?);
+    let size = recorded.as_ref().map_or(0, |(b, _)| b.len());
     if let (Some(path), Some((bytes, hashes))) = (&cli.record, recorded) {
         std::fs::write(path, bytes).with_context(|| format!("writing {}", path.display()))?;
         let to = path.with_extension("hashes");
@@ -342,25 +355,38 @@ fn run(cli: &Cli) -> Result<()> {
             .with_context(|| format!("writing {}", to.display()))?;
         eprintln!("recorded {} and {}", path.display(), to.display());
     }
-    Ok(())
+    Ok(size)
 }
 
-/// Hosts real players over the network until the match closes (FATE-57).
+/// Hosts real players over the network until the match closes (FATE-57), and
+/// returns the ticks it dropped.
 fn listen(
     cli: &Cli,
     server: &mut ActivityServer,
     addr: std::net::SocketAddr,
+    door: Option<Door>,
     ticks: u32,
-) -> Result<()> {
+) -> Result<u32> {
     use fate_server_activity::netlink::NetLink;
     let identity = match (&cli.cert, &cli.cert_key) {
         (Some(c), Some(k)) => Some(fate_transport::native::load_identity(c, k)?),
         _ => None,
     };
-    let ws = std::net::SocketAddr::new(addr.ip(), addr.port() + 1);
+    // Any free port for both when the port is 0.
+    let ws_port = match addr.port() {
+        0 => 0,
+        p => p
+            .checked_add(1)
+            .context("--listen needs a port below 65535")?,
+    };
+    let ws = std::net::SocketAddr::new(addr.ip(), ws_port);
     let mut link = NetLink::listen(addr, Some(ws), identity).context("listening")?;
     link.activity = cli.activity.clone();
     link.seed = cli.seed;
+    match door {
+        Some(d) => link.set_door(d),
+        None => tracing::warn!("no --match-id: anyone who reaches this address can play"),
+    }
     let t = link.transport();
     eprintln!(
         "listening: WebTransport https://{}/play, WebSocket ws://{}/play-ws, certificate SHA-256 {}",
@@ -379,7 +405,9 @@ fn listen(
         )
         .context("no such activity")?;
         let mut hybrid = HybridLink { bots, net: link };
-        clock::run_realtime(server, &mut hybrid, ticks)
+        let dropped = clock::run_realtime(server, &mut hybrid, ticks);
+        link = hybrid.net;
+        dropped
     } else {
         clock::run_realtime(server, &mut link, ticks)
     };
@@ -388,58 +416,8 @@ fn listen(
         server.phase(),
         dropped
     );
-    Ok(())
-}
-
-/// Drives `bots` scripted slots alongside real clients over `net`.
-struct HybridLink {
-    bots: BotLink,
-    net: fate_server_activity::netlink::NetLink,
-}
-
-/// High bit tags bot connection ids so they never collide with `NetLink` ids.
-const BOT_CONN_BIT: u64 = 1 << 63;
-
-impl fate_server_activity::link::Link for HybridLink {
-    fn receive(&mut self, out: &mut Vec<fate_server_activity::link::LinkEvent>) {
-        use fate_server_activity::link::{ConnId, LinkEvent};
-        let start = out.len();
-        self.bots.receive(out);
-        for ev in &mut out[start..] {
-            match ev {
-                LinkEvent::Join { conn, .. }
-                | LinkEvent::Input(conn, _)
-                | LinkEvent::Lost(conn) => {
-                    *conn = ConnId(conn.0 | BOT_CONN_BIT);
-                }
-            }
-        }
-        self.net.receive(out);
-    }
-
-    fn reply(
-        &mut self,
-        conn: fate_server_activity::link::ConnId,
-        reply: fate_server_activity::link::Reply,
-    ) {
-        if conn.0 & BOT_CONN_BIT != 0 {
-            self.bots.reply(
-                fate_server_activity::link::ConnId(conn.0 & !BOT_CONN_BIT),
-                reply,
-            );
-        } else {
-            self.net.reply(conn, reply);
-        }
-    }
-
-    fn send(&mut self, snapshot: &std::sync::Arc<fate_server_activity::link::Snapshot>) {
-        self.bots.send(snapshot);
-        self.net.send(snapshot);
-    }
-
-    fn traffic(&self) -> fate_server_activity::link::Traffic {
-        self.net.traffic()
-    }
+    link.close("match over");
+    Ok(dropped)
 }
 
 /// Builds, signs and delivers the match report (FATE-61), and says what
@@ -508,3 +486,55 @@ fn send_report(cli: &Cli, server: &ActivityServer) -> String {
         Err(e) => format!("refused: {e}"),
     }
 }
+
+/// Drives `bots` scripted slots alongside real clients over `net`.
+struct HybridLink {
+    bots: BotLink,
+    net: fate_server_activity::netlink::NetLink,
+}
+
+/// High bit tags bot connection ids so they never collide with `NetLink` ids.
+const BOT_CONN_BIT: u64 = 1 << 63;
+
+impl fate_server_activity::link::Link for HybridLink {
+    fn receive(&mut self, out: &mut Vec<fate_server_activity::link::LinkEvent>) {
+        use fate_server_activity::link::{ConnId, LinkEvent};
+        let start = out.len();
+        self.bots.receive(out);
+        for ev in &mut out[start..] {
+            match ev {
+                LinkEvent::Join { conn, .. }
+                | LinkEvent::Input(conn, _)
+                | LinkEvent::Lost(conn) => {
+                    *conn = ConnId(conn.0 | BOT_CONN_BIT);
+                }
+            }
+        }
+        self.net.receive(out);
+    }
+
+    fn reply(
+        &mut self,
+        conn: fate_server_activity::link::ConnId,
+        reply: fate_server_activity::link::Reply,
+    ) {
+        if conn.0 & BOT_CONN_BIT != 0 {
+            self.bots.reply(
+                fate_server_activity::link::ConnId(conn.0 & !BOT_CONN_BIT),
+                reply,
+            );
+        } else {
+            self.net.reply(conn, reply);
+        }
+    }
+
+    fn send(&mut self, snapshot: &std::sync::Arc<fate_server_activity::link::Snapshot>) {
+        self.bots.send(snapshot);
+        self.net.send(snapshot);
+    }
+
+    fn traffic(&self) -> fate_server_activity::link::Traffic {
+        self.net.traffic()
+    }
+}
+

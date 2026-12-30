@@ -274,6 +274,17 @@ impl ActivityServer {
             .collect()
     }
 
+    /// The numbers behind the score of the player in `slot`, if the
+    /// activity keeps any.
+    pub fn metrics(&self, slot: usize) -> Option<serde_json::Value> {
+        self.rules.metrics(&self.host.app.world, slot)
+    }
+
+    /// The role the player in `slot` played, if the activity has roles.
+    pub fn role(&self, slot: usize) -> Option<&'static str> {
+        self.rules.role(slot)
+    }
+
     /// Aim snaps logged.
     pub fn aim_snaps(&self) -> u64 {
         self.aim_snaps
@@ -374,6 +385,7 @@ impl ActivityServer {
             link.send(&Arc::new(Snapshot {
                 tick: done,
                 phase: self.lifecycle.phase(),
+                playing: self.lifecycle.playing(),
                 changes,
                 replicas: replicas(world),
                 hits,
@@ -421,6 +433,10 @@ impl ActivityServer {
                     let account = pass.token.0;
                     match self.sessions.join(conn, pass, t, open) {
                         Ok((joined, replaced)) => {
+                            // Not when they come back: that could go on.
+                            if !joined.rejoined {
+                                self.lifecycle.joined(t);
+                            }
                             self.seated[joined.slot] = account;
                             self.log_session(t, joined.slot, SessionKind::Join);
                             self.joined[joined.slot] = true;

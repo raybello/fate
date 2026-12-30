@@ -2276,6 +2276,7 @@ dependencies = [
  "fate-net",
  "fate-replay",
  "fate-sim",
+ "fate-tools",
  "fate-transport",
  "fate-world",
  "glam 0.33.12",
