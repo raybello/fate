@@ -101,6 +101,76 @@ maximum instructions disagree about $-0$ and $+0$.
 **Checked:** all 23 golden replays match their hashes on the Mac, without re-recording any. CI checks
 them on Linux.
 
+## Second pass: multibody dynamics, generic joints and in-place LU
+
+After batching serial impulse joints four at a time, sampling `server.yard30` on an Apple M1 Pro
+(10 cores, release build, 2026-12-29) showed that **93% of the tick was still in `physics_step`**,
+with over half of all CPU time inside multibody dynamics and generic (multibody-attached) joint
+solving:
+
+- `GenericJointConstraint::solve` solved multibody internal and external joints one by one via
+  dynamic `DVectorView::dot` and `axpy` (~19% of tick).
+- `Multibody::update_mass_matrix`, `update_body_jacobians`, `fill_jacobians`, and
+  `update_acceleration` multiplied dense $6 \times N$ Jacobians over all $N$ DoFs even though each
+  link only depends on its ancestor DoFs, and allocated two `LU` factorizations plus scratch
+  vectors per multibody per substep (~28% of tick).
+- `JointBatches::solve` stored `im1` and `im2` redundantly per `WideRow` (432 B/row) and branched
+  on `wo_bias`/`warmstart` inside the inner row loop (~16% of tick).
+
+Four bit-identical patches to the vendored `rapier3d` address each cause in turn:
+
+1. **Ancestor-sparse multibody dynamics & workspace reuse** (`multibody.rs`, `multibody_workspace.rs`):
+   cache each link's sorted ancestor-plus-self DoF columns, exploit the block-diagonal rigid-body
+   mass matrix in `update_mass_matrix` (computing `augmented_mass` and `acc_augmented_mass` in one
+   sparse pass), restrict Coriolis and Jacobian updates to active columns, and reuse scratch
+   vectors in `update_acceleration` / `free_velocity_energy_guard`.
+2. **Four-wide SIMD `GenericJointBatches`** (`generic_joint_batch.rs`): group consecutive
+   `GenericJointConstraint` rows sharing the same two bodies/multibodies into a block (gathering
+   and scattering velocities once per joint), level-schedule blocks so same-level blocks are
+   body-disjoint, and solve four at a time with the exact 8-way unrolled dot order of
+   `nalgebra::dot`.
+3. **Zero-allocation in-place `FastLu`** (`multibody.rs`): replace per-substep `nalgebra::LU::new`
+   allocations with reusable contiguous LU buffers and zero-skipping triangular solves matching
+   `nalgebra::LU` operation for operation.
+4. **Compact `JointBatches` & branchless 4-lane gather** (`joint_batch.rs`, `generic_joint_batch.rs`):
+   hoist `im1`/`im2` from `WideRow` to `JointBatch` (−22% row size, 432 B → 336 B), monomorphize
+   `wo_bias`/`warmstart` outside the batch loop, and specialize full 4-lane gathers.
+
+| `server.yard30`, 30 bots, 5% packet loss (Apple M1 Pro, 1,200 ticks) | Baseline (`fate-66-load-test`) | Pass 2 (lowest of 5) | Pass 2 (single paced 60 Hz) | Target (07b §12) |
+| --- | --- | --- | --- | --- |
+| CPU per tick, p50 | 5.77 ms | **4.58 ms** | **5.06 ms** | |
+| CPU per tick, p99 | 9.83 ms | **6.44 ms** | **6.97 ms** | ≤ 12 ms |
+| CPU per tick, max | 14.62 ms | **11.69 ms** | **11.44 ms** | ≤ 16.67 ms |
+| CPU ticks over 16.67 ms | 0 (0.00%) | **0 (0.00%)** | **0 (0.00%)** | ≤ 0.1% |
+| Share of one core at 60 Hz | 37.7% | **29.3%** | **31.7%** | ≤ 60% |
+| Instructions for 1,200 ticks | 74.41 G | **60.07 G (−19.3%)** | | |
+| Cycles for 1,200 ticks | 20.32 G | **16.68 G (−17.9%)** | | |
+| Memory (peak RSS) | 58.0 MB | **58.4 MB** | **58 MB** | ≤ 512 MB |
+
+```vegalite
+{
+  "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+  "description": "Instructions retired for 1,200 ticks of server.yard30 across each pass-2 commit",
+  "width": "container",
+  "height": 240,
+  "data": {"values": [
+    {"step": "0. Baseline (load-test)", "instructions_g": 74.41},
+    {"step": "1. Sparse multibody", "instructions_g": 69.87},
+    {"step": "2. 4-wide generic joints", "instructions_g": 63.38},
+    {"step": "3. In-place FastLu", "instructions_g": 61.65},
+    {"step": "4. Compact JointBatch", "instructions_g": 60.05}
+  ]},
+  "mark": {"type": "bar", "tooltip": true},
+  "encoding": {
+    "x": {"field": "step", "type": "nominal", "sort": null, "title": "Commit", "axis": {"labelAngle": -15}},
+    "y": {"field": "instructions_g", "type": "quantitative", "title": "Instructions retired (G)"}
+  }
+}
+```
+
+**Checked:** all 23 golden replays match their hashes byte-for-byte, and `server_yard30` matches on
+1, 2, and 8 Rayon threads (`RAYON_NUM_THREADS=1/2/8`).
+
 ## What it means for hosting
 
 One instance needs a third of an M1 fast core at best and about half of one on a busy machine, and

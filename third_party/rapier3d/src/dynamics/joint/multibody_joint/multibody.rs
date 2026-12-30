@@ -14,9 +14,7 @@ use crate::prelude::MultibodyJoint;
 #[cfg(feature = "dim3")]
 use crate::utils::mat_to_na;
 use crate::utils::{AngularInertiaOps, CrossProduct, CrossProductMatrix, IndexMut2, vect_to_na};
-use na::{
-    self, DMatrix, DVectorView, DVectorViewMut, Dyn, OMatrix, SMatrix, SVector, StorageMut,
-};
+use na::{self, DMatrix, DVectorView, DVectorViewMut, Dyn, OMatrix, SMatrix, SVector, StorageMut};
 
 /// Zero-allocation, in-place LU factorization with partial pivoting, matching
 /// `nalgebra::LU::new` and `LU::solve_mut` operation for operation.
@@ -847,10 +845,14 @@ impl Multibody {
         ws.guard_f.copy_from(&ws.gen_forces);
         ws.guard_f_pos.copy_from(&ws.pos_forces);
         ws.guard_a.copy_from(&self.accelerations);
-        self.augmented_mass_indices.rearrange_rows(&mut ws.guard_v, true);
-        self.augmented_mass_indices.rearrange_rows(&mut ws.guard_f, true);
-        self.augmented_mass_indices.rearrange_rows(&mut ws.guard_f_pos, true);
-        self.augmented_mass_indices.rearrange_rows(&mut ws.guard_a, true);
+        self.augmented_mass_indices
+            .rearrange_rows(&mut ws.guard_v, true);
+        self.augmented_mass_indices
+            .rearrange_rows(&mut ws.guard_f, true);
+        self.augmented_mass_indices
+            .rearrange_rows(&mut ws.guard_f_pos, true);
+        self.augmented_mass_indices
+            .rearrange_rows(&mut ws.guard_a, true);
 
         let m = self.augmented_mass.view((0, 0), (eff_dim, eff_dim));
         let v = ws.guard_v.rows(0, eff_dim);
@@ -874,12 +876,10 @@ impl Multibody {
             // The implicit solve injected energy (or produced non-finite
             // values): fall back to the plain mass matrix.
             self.accelerations.copy_from(&self.workspace.gen_forces);
-            self.augmented_mass_indices.with_rearranged_rows_mut(
-                &mut self.accelerations,
-                |accs| {
+            self.augmented_mass_indices
+                .with_rearranged_rows_mut(&mut self.accelerations, |accs| {
                     self.inv_augmented_mass.solve_mut(accs);
-                },
-            );
+                });
 
             // Last-chance check: if all else fails, just clear the accelerations vector
             // instead of breaking the simulation. Hopefully it will get back to a
@@ -1226,9 +1226,12 @@ impl Multibody {
                     let ic0 = cv[0] * rb_mass_dt.x;
                     let ic1 = cv[1] * rb_mass_dt.y;
                     let ic2 = cv[2] * rb_mass_dt.z;
-                    let ic3 = (ia_dt[(0, 0)] * cw[0] + ia_dt[(0, 1)] * cw[1]) + ia_dt[(0, 2)] * cw[2];
-                    let ic4 = (ia_dt[(1, 0)] * cw[0] + ia_dt[(1, 1)] * cw[1]) + ia_dt[(1, 2)] * cw[2];
-                    let ic5 = (ia_dt[(2, 0)] * cw[0] + ia_dt[(2, 1)] * cw[1]) + ia_dt[(2, 2)] * cw[2];
+                    let ic3 =
+                        (ia_dt[(0, 0)] * cw[0] + ia_dt[(0, 1)] * cw[1]) + ia_dt[(0, 2)] * cw[2];
+                    let ic4 =
+                        (ia_dt[(1, 0)] * cw[0] + ia_dt[(1, 1)] * cw[1]) + ia_dt[(1, 2)] * cw[2];
+                    let ic5 =
+                        (ia_dt[(2, 0)] * cw[0] + ia_dt[(2, 1)] * cw[1]) + ia_dt[(2, 2)] * cw[2];
                     let col_off = c * ndofs_total;
                     for &r in cols {
                         let jr = &j_slice[r * 6..r * 6 + 6];

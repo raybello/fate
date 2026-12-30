@@ -161,7 +161,9 @@ impl JointBatches {
         store: bool,
     ) {
         match (wo_bias, warmstart) {
-            (false, false) => self.solve_inner::<false, false>(batches, scalar, bodies, load, store),
+            (false, false) => {
+                self.solve_inner::<false, false>(batches, scalar, bodies, load, store)
+            }
             (false, true) => self.solve_inner::<false, true>(batches, scalar, bodies, load, store),
             (true, false) => self.solve_inner::<true, false>(batches, scalar, bodies, load, store),
             (true, true) => self.solve_inner::<true, true>(batches, scalar, bodies, load, store),

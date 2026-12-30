@@ -150,13 +150,7 @@ impl GenericJointBatches {
                 self.body_levels[key] = level + 1;
             }
             self.order.push((
-                level,
-                b.is_rb1,
-                b.ndofs1,
-                b.is_rb2,
-                b.ndofs2,
-                b.num_rows,
-                bi,
+                level, b.is_rb1, b.ndofs1, b.is_rb2, b.ndofs2, b.num_rows, bi,
             ));
         }
         self.order.sort_unstable();
@@ -477,10 +471,8 @@ fn gather_side(
     generic_vels: &[Real],
     out: &mut [SimdReal],
 ) {
-    let all_valid = svs[0] != u32::MAX
-        && svs[1] != u32::MAX
-        && svs[2] != u32::MAX
-        && svs[3] != u32::MAX;
+    let all_valid =
+        svs[0] != u32::MAX && svs[1] != u32::MAX && svs[2] != u32::MAX && svs[3] != u32::MAX;
     if is_rb {
         if all_valid {
             let s0 = solver_bodies.vels[svs[0] as usize].as_slice();
