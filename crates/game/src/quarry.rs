@@ -1117,9 +1117,12 @@ pub fn install(app: &mut fate_core::App) {
     app.world.init_resource::<MatchClock>();
     app.fixed.add_systems(
         (
+            // After the cargo pick-up, which shares the world with the wave
+            // spawner: an order, so every platform runs them alike (FATE-140).
             (quarry_start, quarry_waves)
                 .chain()
-                .in_set(crate::physics::PreStep::World),
+                .in_set(crate::physics::PreStep::World)
+                .after(crate::cargo::load_cargo),
             quarry_mine
                 .in_set(crate::physics::PreStep::Terrain)
                 .before(crate::terrain::TerrainPre),
