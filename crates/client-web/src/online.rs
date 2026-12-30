@@ -372,9 +372,11 @@ impl Online {
     pub fn menu(&self, now_ms: f64) -> OnlineData {
         let def = self.chosen.and_then(|i| self.activities.get(i));
         let name = def.map_or_else(String::new, |d| d.name.clone());
+        let connection = self.lobby.connection_status();
         let activities = self
             .activities
             .iter()
+            .filter(|_| connection.is_none())
             .map(|d| {
                 let players = fate_game::scenarios::make(&d.scenario).map_or(0, |s| s.players());
                 let length = d.duration_s.map_or("no time limit".into(), clock);
@@ -435,7 +437,7 @@ impl Online {
             activities,
             queue,
             results,
-            message: self.message.clone(),
+            message: connection.or_else(|| self.message.clone()),
         }
     }
 }
