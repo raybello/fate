@@ -30,7 +30,7 @@ use fate_transport::native::{Server, ServerEvent, ServerOptions};
 
 use crate::lifecycle::Phase;
 use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot, Traffic};
-use crate::session::{Refusal, Token};
+use crate::session::Refusal;
 
 struct Conn {
     net: ServerConn,
@@ -184,7 +184,10 @@ impl Link for NetLink {
                             let t = xxhash_rust::xxh3::xxh3_64(token);
                             out.push(LinkEvent::Join {
                                 conn: ConnId(id),
-                                token: Token(t),
+                                // No join tokens on this link yet: any
+                                // client is let in as itself (FATE-60's
+                                // door comes with the server lane's branch).
+                                pass: crate::session::Pass::local(t),
                             });
                         }
                         Err(kick) => {
