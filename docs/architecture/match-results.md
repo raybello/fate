@@ -78,6 +78,49 @@ queue.
 mmr, condition and wrecks stay, like the other `Vehicle` and `ItemChanged`
 audit rows.
 
+## Delivering the report
+
+At the end of a match, `fate-server-activity` builds the report from the
+standings (`fate_server_activity::report::build`) and signs it with its
+`--key`, then delivers it (`report::deliver`). Before the first try it
+writes the report to the spool, `/var/lib/fate/reports/<match id>.bin`, and
+it removes the file once the store has the report.
+
+```mermaid
+flowchart LR
+  end["match ends"] --> build["build: standings to report"]
+  build --> sign["sign (--server-id, --key)"]
+  sign --> spool[("spool/<match id>.bin")]
+  spool --> send{"report_match_result"}
+  send -->|ok| done["remove from spool"]
+  send -->|"store unreachable"| wait["wait 1, 2, 4 … 60 s<br/>for up to 10 min"] --> send
+  send -->|refused| keep["stays in spool"]
+  wait -->|gave up| keep
+  keep --> replay["fate-tools admin replay-report"] --> send
+```
+
+| From the standings | Rule |
+| --- | --- |
+| `contribution` | score × the activity's `results.contribution_per_point`, rounded. The yard skirmish uses 100 a wreck, as Brawl's 100 × kills |
+| `placement` | competition ranking (1, 1, 3) by team score in a team activity, else by player score |
+| `completed` | still connected at the end |
+| `wrecked` | the slot's vehicle was wrecked while the match ran |
+| `vehicle`, `part_damage` | empty for now: the server cannot name the store's items until it loads players' loadouts |
+
+Only `Backend` errors (the store could not be reached, or failed inside)
+are retried, with waits from `data/match_reports.ron`: 1 s doubling to 60 s,
+for at most 600 s. Any other error is the store's answer, and the same
+report gets the same answer again. Sending twice is always safe. A store
+that applied the report but lost the reply returns the same receipts to the
+retry, and grants nothing more.
+`crates/server-activity/tests/report.rs` checks a store that is down, one
+that loses the reply, one that never comes back (then `replay-report`), and
+a refusal that is not retried.
+
+```sh
+fate-tools admin replay-report /var/lib/fate/reports/*.bin --url http://127.0.0.1:3010 --db fate-meta
+```
+
 ## mmr
 
 A per-activity Elo (07b §7), starting at `data/meta.ron`'s `mmr_start` and
@@ -173,7 +216,12 @@ like the queue, because a solo store never takes a server's report.
     - **The match stays seated after the report** until `close_match`, so
       FATE-60's orchestrator keeps one place where seats and vehicles are
       freed.
-    - **Still to come in FATE-61:** the activity server's reporter (sign, retry
-      with backoff for 10 minutes, spool to
-      `/var/lib/fate/reports/{match_id}.bin`, `fate-tools admin
-      replay-report`), and the client's results screen.
+    - **Contribution is score × `contribution_per_point`** from the
+      activity's `results`, until FATE-62 and FATE-63 bring their full
+      formulas.
+    - **Reports carry no vehicles or part damage yet.** The server would have
+      to know each player's store items, which comes with loading loadouts
+      from the store. Until then the store applies no damage from a match.
+    - **Still to come in FATE-61:** the client's results screen. The
+      "e2e Brawl with bots" check waits for FATE-62 and for the transport
+      carrying real players' tokens: bots have no accounts.
