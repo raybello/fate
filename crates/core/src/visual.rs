@@ -87,6 +87,12 @@ pub struct GraphicsPreset {
     /// Share of bushes drawn, 0 to 1 (they have no colliders).
     #[serde(default = "default_bush_density")]
     pub bush_density: f32,
+    /// How far grass is drawn, m; 0 turns it off (FATE-128).
+    #[serde(default)]
+    pub grass_distance_m: f32,
+    /// Share of grass tufts drawn, 0 to 1.
+    #[serde(default)]
+    pub grass_density: f32,
 }
 
 fn default_foliage_distance() -> f32 {

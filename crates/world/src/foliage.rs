@@ -129,8 +129,128 @@ pub struct FoliageParams {
     /// See `group_scale_m`.
     #[serde(default = "default_group_edge")]
     pub group_edge: f32,
+    /// Grass, drawn by the client alone.
+    pub grass: GrassParams,
     /// The species.
     pub species: Vec<FoliageSpecies>,
+}
+
+/// Grass (`data/foliage.ron` `grass`): the client's alone, no colliders.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GrassParams {
+    /// Cell size, m.
+    pub cell_m: f32,
+    /// Grid spacing of tufts, m.
+    pub spacing_m: f32,
+    /// Tuft height range, m.
+    pub height_m: (f32, f32),
+    /// Least distance from a road's centre line, m.
+    pub road_clear_m: f32,
+    /// Steepest ground, rise over run.
+    pub max_slope: f32,
+    /// Wind sway, m at 10 m (the shader's unit).
+    pub sway_m: f32,
+    /// Plains colour, linear RGB.
+    pub plains: (f32, f32, f32),
+    /// Rocky hills colour.
+    pub hills: (f32, f32, f32),
+    /// Mesa (dry) colour.
+    pub mesa: (f32, f32, f32),
+}
+
+/// One grass tuft: where, how tall, turned how, and its biome's colour
+/// (0 plains, 1 hills, 2 mesa).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct GrassTuft {
+    /// Base, on the generated ground.
+    pub pos: Vec3,
+    /// Height, m.
+    pub height: f32,
+    /// Rotation about +Y, rad.
+    pub yaw: f32,
+    /// Colour index.
+    pub colour: u8,
+}
+
+/// The grass tufts of grass cell `cell` of the open world `g` (empty for a
+/// mission world), minus those a removing edit in `edits` reached.
+pub fn grass_cell(
+    g: &Generator,
+    p: &GrassParams,
+    cell: FoliageCell,
+    edits: &[Edit],
+) -> Vec<GrassTuft> {
+    let Some(roads) = g.roads() else {
+        return Vec::new();
+    };
+    let n = (p.cell_m / p.spacing_m).floor().max(1.0) as i64;
+    let step = p.cell_m / n as f32;
+    let (x0, z0) = (cell.0 as f32 * p.cell_m, cell.1 as f32 * p.cell_m);
+    // One generator sample per lattice point: a tuft takes its height from
+    // the four around it and its ground from the one at its corner.
+    let w = (n + 1) as usize;
+    let cols: Vec<crate::worldgen::Column> = (0..w * w)
+        .map(|j| g.column(x0 + (j % w) as f32 * step, z0 + (j / w) as f32 * step))
+        .collect();
+    let mut out = Vec::new();
+    for k in 0..n as usize {
+        for i in 0..n as usize {
+            let key = ((cell.0 * n + i as i64) as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                ^ ((cell.1 * n + k as i64) as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+            let h = |s: u32| {
+                ((key ^ u64::from(s).wrapping_mul(0x1656_67b1)).wrapping_mul(0x2545_f491_4f6c_dd1d)
+                    >> 40) as f32
+                    / (1u32 << 24) as f32
+            };
+            let (u, v) = (h(1), h(2));
+            let c00 = &cols[k * w + i];
+            let (h00, h10) = (c00.height, cols[k * w + i + 1].height);
+            let (h01, h11) = (
+                cols[(k + 1) * w + i].height,
+                cols[(k + 1) * w + i + 1].height,
+            );
+            let colour = match (c00.surface, c00.biome) {
+                (Material::Grass, Biome::Plains) => 0,
+                (Material::Grass, _) => 1,
+                (Material::Dirt, Biome::Mesa) if h(5) < 0.5 => 2,
+                _ => continue,
+            };
+            if c00.water.is_some() || c00.river > 0.2 {
+                continue;
+            }
+            let (sx, sz) = ((h10 - h00) / step, (h01 - h00) / step);
+            if sx * sx + sz * sz > p.max_slope * p.max_slope {
+                continue;
+            }
+            let x = x0 + (i as f32 + u) * step;
+            let z = z0 + (k as f32 + v) * step;
+            if roads
+                .nearest(Vec2::new(x, z))
+                .is_some_and(|r| r.dist < p.road_clear_m)
+            {
+                continue;
+            }
+            let y = h00 + (h10 - h00) * u + (h01 - h00) * v + (h00 - h10 - h01 + h11) * u * v;
+            let pos = Vec3::new(x, y, z);
+            let dug = edits.iter().any(|e| {
+                e.op == EditOp::Remove && {
+                    let at = e.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + e.pos.local;
+                    e.brush_distance(pos - Vec3::Y * 0.2 - at) < 0.0
+                }
+            });
+            if dug {
+                continue;
+            }
+            out.push(GrassTuft {
+                pos,
+                height: p.height_m.0 + (p.height_m.1 - p.height_m.0) * h(3),
+                yaw: h(4) * core::f32::consts::TAU,
+                colour,
+            });
+        }
+    }
+    out
 }
 
 impl FoliageParams {
@@ -320,6 +440,33 @@ mod tests {
         let p = FoliageParams::builtin();
         assert!(p.species.len() >= 6);
         assert!(p.species.iter().any(|s| s.kind == FoliageKind::Tree));
+    }
+
+    /// Every variant group has a species in each of its bands, of one kind
+    /// and biome set, so no area of a biome goes bare.
+    #[test]
+    fn variant_groups_are_complete() {
+        let p = FoliageParams::builtin();
+        let mut groups: std::collections::BTreeMap<&str, Vec<&FoliageSpecies>> = Default::default();
+        for s in &p.species {
+            if let Some((name, _, _)) = &s.group {
+                groups.entry(name.as_str()).or_default().push(s);
+            }
+        }
+        assert!(groups.len() >= 5, "{} groups", groups.len());
+        for (name, members) in groups {
+            let count = members[0].group.as_ref().unwrap().2;
+            let mut bands: Vec<u8> = members
+                .iter()
+                .map(|s| s.group.as_ref().unwrap().1)
+                .collect();
+            bands.sort_unstable();
+            assert_eq!(bands, (0..count).collect::<Vec<_>>(), "{name}: bands");
+            assert!(
+                members.iter().all(|s| s.kind == members[0].kind),
+                "{name}: kinds"
+            );
+        }
     }
 
     #[test]

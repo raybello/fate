@@ -10,21 +10,34 @@ use std::sync::Arc;
 use fate_core::{Mat4, Quat, Vec3, WorldOrigin};
 use fate_game::foliage::Foliage;
 use fate_render::{Frame, GraphicsTable, Renderer};
-use fate_world::foliage::{
-    FoliageCell, FoliageInstance, FoliageKind, FoliageParams, cell_of, scatter_cell,
-};
+use fate_world::foliage::{FoliageCell, FoliageKind, FoliageParams, cell_of, scatter_cell};
 
 use super::showcase::UploadedModel;
 
 /// Most cells kept scattered.
 const CELL_CACHE: usize = 2048;
 
+/// One cell ready to draw: each standing instance's species, transform
+/// (local, for `origin`), tint, and distance-to-camera key.
+struct CellDraw {
+    /// The cell's instances as placed (the dear part, a few ms a cell).
+    scattered: Arc<Vec<fate_world::foliage::FoliageInstance>>,
+    origin: fate_core::IVec3,
+    removed: usize,
+    items: Vec<(u16, Mat4, [f32; 3], Vec3)>,
+}
+
+/// New cells scattered per frame at most, nearest first: a cell of 19
+/// species samples the generator a few hundred times.
+const FOLIAGE_CELLS_PER_FRAME: usize = 2;
+
 /// The open world's foliage, drawn.
 pub struct FoliageView {
     /// Each species' model, once loaded.
     models: Vec<Option<UploadedModel>>,
-    /// Scattered cells.
-    cells: BTreeMap<FoliageCell, Arc<Vec<FoliageInstance>>>,
+    /// Cells ready to draw, rebuilt only when the origin shifts or a dig
+    /// removes something in them.
+    cells: BTreeMap<FoliageCell, CellDraw>,
     /// This frame's draws: per species, transforms and tints.
     batch: Vec<Vec<(Mat4, [f32; 3])>>,
     /// Instances drawn last frame (for the stats).
@@ -81,44 +94,91 @@ impl FoliageView {
             v.clear();
         }
         self.drawn = 0;
+        let half = params.cell_m * 0.5;
+        let reach = half * core::f32::consts::SQRT_2;
+        let mut order: Vec<(f32, FoliageCell)> = Vec::new();
         for cz in a.1..=b.1 {
             for cx in a.0..=b.0 {
+                let d = ((cx as f32 * params.cell_m + half - at.x).powi(2)
+                    + (cz as f32 * params.cell_m + half - at.z).powi(2))
+                .sqrt();
+                order.push((d, (cx, cz)));
+            }
+        }
+        order.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let mut built = 0;
+        for (_, (cx, cz)) in order {
+            {
                 let cell = (cx, cz);
-                // Cell bounds against the draw distance.
-                let (x0, z0) = (cx as f32 * params.cell_m, cz as f32 * params.cell_m);
-                let dx = (x0 - at.x).max(0.0).max(at.x - (x0 + params.cell_m));
-                let dz = (z0 - at.z).max(0.0).max(at.z - (z0 + params.cell_m));
-                if dx * dx + dz * dz > far * far {
+                let centre = Vec3::new(
+                    cx as f32 * params.cell_m + half,
+                    0.0,
+                    cz as f32 * params.cell_m + half,
+                );
+                let dc = ((centre.x - at.x).powi(2) + (centre.z - at.z).powi(2)).sqrt();
+                if dc - reach > far {
                     continue;
                 }
-                let list = self
-                    .cells
-                    .entry(cell)
-                    .or_insert_with(|| Arc::new(scatter_cell(&foliage.generator, params, cell)))
-                    .clone();
-                for (i, f) in list.iter().enumerate() {
-                    let s = &params.species[f.species as usize];
-                    let p = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
-                    let d2 = (p.x - at.x) * (p.x - at.x) + (p.z - at.z) * (p.z - at.z);
-                    if s.kind == FoliageKind::Bush
-                        && (d2 > bush_far * bush_far || keep_value(cell, i) > bush_keep)
-                    {
-                        continue;
+                let removed = foliage.removed.get(&cell).map_or(0, |r| r.len());
+                let scattered = match self.cells.get(&cell) {
+                    Some(c) if c.origin == origin.0 && c.removed == removed => None,
+                    Some(c) => Some(c.scattered.clone()),
+                    None if built < FOLIAGE_CELLS_PER_FRAME => {
+                        built += 1;
+                        Some(Arc::new(scatter_cell(&foliage.generator, params, cell)))
                     }
-                    if d2 > far * far || foliage.is_removed(cell, i) {
-                        continue;
+                    None => continue,
+                };
+                if let Some(list) = scattered {
+                    let items = list
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| !foliage.is_removed(cell, *i))
+                        .filter(|(i, f)| {
+                            params.species[f.species as usize].kind != FoliageKind::Bush
+                                || keep_value(cell, *i) <= bush_keep
+                        })
+                        .map(|(i, f)| {
+                            let p = f.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + f.pos.local;
+                            // A stable tint per plant: brightness ±12 %, a
+                            // little towards yellow or green.
+                            let (k1, k2) =
+                                (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
+                            let br = 0.88 + 0.24 * k1;
+                            let tint = [br * (0.97 + 0.06 * k2), br, br * (1.03 - 0.06 * k2)];
+                            let m = Mat4::from_scale_rotation_translation(
+                                Vec3::splat(f.scale),
+                                Quat::from_rotation_y(f.yaw),
+                                origin.to_local(f.pos),
+                            );
+                            (f.species, m, tint, p)
+                        })
+                        .collect();
+                    self.cells.insert(
+                        cell,
+                        CellDraw {
+                            scattered: list,
+                            origin: origin.0,
+                            removed,
+                            items,
+                        },
+                    );
+                }
+                let inside = dc + reach < bush_far.min(far);
+                let c = &self.cells[&cell];
+                for (species, m, tint, p) in &c.items {
+                    if !inside {
+                        let d2 = (p.x - at.x).powi(2) + (p.z - at.z).powi(2);
+                        let lim = if params.species[*species as usize].kind == FoliageKind::Bush {
+                            bush_far
+                        } else {
+                            far
+                        };
+                        if d2 > lim * lim {
+                            continue;
+                        }
                     }
-                    let local = origin.to_local(f.pos);
-                    let rot = Quat::from_rotation_y(f.yaw);
-                    // A stable tint per plant: brightness ±12 %, a little
-                    // towards yellow or green.
-                    let (k1, k2) = (keep_value(cell, i + 7919), keep_value(cell, i + 104_729));
-                    let b = 0.88 + 0.24 * k1;
-                    let tint = [b * (0.97 + 0.06 * k2), b, b * (1.03 - 0.06 * k2)];
-                    self.batch[f.species as usize].push((
-                        Mat4::from_scale_rotation_translation(Vec3::splat(f.scale), rot, local),
-                        tint,
-                    ));
+                    self.batch[*species as usize].push((*m, *tint));
                     self.drawn += 1;
                 }
             }
@@ -140,6 +200,162 @@ impl FoliageView {
                 for (mesh, mat) in draws {
                     f.draw_foliage(*mesh, *mat, *t, s.sway_m, *tint);
                 }
+            }
+        }
+    }
+}
+
+/// Grass cells built per frame at most (each about 300 generator samples,
+/// 2 to 3 ms).
+const GRASS_CELLS_PER_FRAME: usize = 1;
+
+/// The open world's grass (FATE-128), the client's alone: tufts of crossed
+/// blades near the camera, on grass ground and off the roads, thinned and
+/// faded by the preset, swaying in the wind, gone where a dig reached.
+#[derive(Default)]
+pub struct GrassView {
+    mesh: Option<fate_render::MeshId>,
+    materials: [Option<fate_render::MaterialId>; 3],
+    cells: BTreeMap<FoliageCell, Arc<Vec<fate_world::foliage::GrassTuft>>>,
+    edits_seen: usize,
+    batch: [Vec<Mat4>; 3],
+    /// Tufts drawn last frame.
+    pub drawn: usize,
+}
+
+/// A tuft: nine thin blades, 1 m tall, leaning out from a small clump, each
+/// with both faces (so no back face goes dark) and normals up, so it lights
+/// like the ground under it.
+fn tuft_mesh() -> fate_world::MeshData {
+    let mut m = fate_world::MeshData::default();
+    for k in 0..9u32 {
+        let a = k as f32 * 2.399_963; // the golden angle, so the blades spread
+        let r = 0.04 + 0.11 * ((k * 7) % 9) as f32 / 9.0;
+        let (c, s) = (a.cos(), a.sin());
+        let root = [c * r, 0.0, s * r];
+        let lean = 0.18 + 0.1 * ((k * 5) % 9) as f32 / 9.0;
+        let tip = [
+            c * (r + lean),
+            0.75 + 0.25 * ((k * 4) % 9) as f32 / 9.0,
+            s * (r + lean),
+        ];
+        // The blade's width runs across the lean.
+        let (wx, wz) = (-s * 0.035, c * 0.035);
+        let base = m.positions.len() as u32;
+        for (p, u, v) in [
+            ([root[0] - wx, 0.0, root[2] - wz], 0.0, 1.0),
+            ([root[0] + wx, 0.0, root[2] + wz], 1.0, 1.0),
+            (tip, 0.5, 0.0),
+        ] {
+            m.positions.push(p);
+            m.normals.push([0.0, 1.0, 0.0]);
+            m.uvs.push([u, v]);
+        }
+        m.indices
+            .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 1]);
+    }
+    m
+}
+
+impl GrassView {
+    /// Builds the cells near `eye` (local) and gathers this frame's tufts.
+    pub fn frame(&mut self, r: &mut Renderer, app: &fate_core::App, eye: Vec3) {
+        let Some(foliage) = app.world.get_resource::<Foliage>() else {
+            return;
+        };
+        let preset = GraphicsTable::builtin().preset(r.preset());
+        let (far, density) = (preset.grass_distance_m, preset.grass_density);
+        for b in &mut self.batch {
+            b.clear();
+        }
+        self.drawn = 0;
+        if far <= 0.0 || density <= 0.0 {
+            return;
+        }
+        let gp = &FoliageParams::builtin().grass;
+        if self.mesh.is_none() {
+            self.mesh = Some(r.upload_mesh(&tuft_mesh()));
+            for (slot, c) in self
+                .materials
+                .iter_mut()
+                .zip([gp.plains, gp.hills, gp.mesa])
+            {
+                let mut m = fate_render::MaterialDesc::solid([c.0, c.1, c.2]);
+                m.roughness = 0.9;
+                *slot = Some(r.upload_material(&m));
+            }
+        }
+        // New edits: the cells they touch are placed again.
+        let edits: &[fate_world::Edit] = app
+            .world
+            .get_resource::<fate_game::terrain::Terrain>()
+            .map_or(&[], |t| &t.world.edits);
+        for e in &edits[self.edits_seen.min(edits.len())..] {
+            let at = e.pos.chunk.as_vec3() * fate_core::CHUNK_SIZE + e.pos.local;
+            let ext = e.half_extent();
+            let (x0, z0) = ((at.x - ext.x) / gp.cell_m, (at.z - ext.z) / gp.cell_m);
+            let (x1, z1) = ((at.x + ext.x) / gp.cell_m, (at.z + ext.z) / gp.cell_m);
+            for cz in z0.floor() as i64..=z1.floor() as i64 {
+                for cx in x0.floor() as i64..=x1.floor() as i64 {
+                    self.cells.remove(&(cx, cz));
+                }
+            }
+        }
+        self.edits_seen = edits.len();
+        let origin = *app.world.resource::<WorldOrigin>();
+        let at = origin.to_world(eye);
+        let at = at.chunk.as_vec3() * fate_core::CHUNK_SIZE + at.local;
+        let cell = |v: f32| (v / gp.cell_m).floor() as i64;
+        let mut built = 0;
+        for cz in cell(at.z - far)..=cell(at.z + far) {
+            for cx in cell(at.x - far)..=cell(at.x + far) {
+                let key = (cx, cz);
+                if let std::collections::btree_map::Entry::Vacant(slot) = self.cells.entry(key) {
+                    if built >= GRASS_CELLS_PER_FRAME {
+                        continue;
+                    }
+                    built += 1;
+                    let tufts = fate_world::foliage::grass_cell(&foliage.generator, gp, key, edits);
+                    slot.insert(Arc::new(tufts));
+                }
+                for (i, t) in self.cells[&key].iter().enumerate() {
+                    let d = ((t.pos.x - at.x).powi(2) + (t.pos.z - at.z).powi(2)).sqrt();
+                    if d > far || keep_value(key, i) > density {
+                        continue;
+                    }
+                    // Fade out over the last 30 % by shrinking.
+                    let fade = 1.0 - fate_world::noise::smoothstep(far * 0.7, far, d);
+                    let h = t.height * fade;
+                    let local = origin.to_local(fate_core::WorldPos::new(
+                        fate_world::voxel::I64Vec3::ZERO,
+                        t.pos,
+                    ));
+                    self.batch[t.colour as usize].push(Mat4::from_scale_rotation_translation(
+                        Vec3::new(h, h, h),
+                        Quat::from_rotation_y(t.yaw),
+                        local,
+                    ));
+                    self.drawn += 1;
+                }
+            }
+        }
+        if self.cells.len() > CELL_CACHE {
+            self.cells.clear();
+        }
+    }
+
+    /// Draws this frame's tufts.
+    pub fn draw(&self, f: &mut Frame) {
+        let Some(mesh) = self.mesh else {
+            return;
+        };
+        let sway = FoliageParams::builtin().grass.sway_m;
+        for (k, transforms) in self.batch.iter().enumerate() {
+            let Some(mat) = self.materials[k] else {
+                continue;
+            };
+            for t in transforms {
+                f.draw_foliage(mesh, mat, *t, sway, [1.0; 3]);
             }
         }
     }
