@@ -101,6 +101,11 @@ assumptions: bots make two assists at most, and do not play for the zone, so not
 often a team can hold it. A team that held it all match would earn 40 holds, 2,000 points. The playtest
 should check this first.
 
+![The online cues at noon and dusk: enemy markers and none on the team mate, the hold zone's ring from outside and inside, and edge arrows](../../assets/img/fate-62/brawl-online-cues.jpg)
+
+A networked match with 11 bots, at noon (left) and dusk (right). The cues follow the server's match
+phase, so nothing shows during the countdown.
+
 ## What the HUD gets
 
 `BrawlRules::hud_state` fills the [activity record](../../architecture/net-protocol.md#activity-state-protocol-4)

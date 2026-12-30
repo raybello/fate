@@ -1679,6 +1679,16 @@ impl Demo {
             net.link.send_datagram(&d);
         }
         let ticks = self.app.tick().0.saturating_sub(before);
+        // Brawl's cues show while the server's match runs, not by the clock
+        // the scene keeps offline.
+        if self
+            .app
+            .world
+            .contains_resource::<fate_game::brawl::BrawlRun>()
+        {
+            let clock = net.play.match_clock(self.app.tick().0);
+            self.app.world.insert_resource(clock);
+        }
         // The cues are this player's, whatever slot the server gave them.
         let slot = net.play.own_entity().and_then(|e| {
             let d = self.app.world.get::<fate_game::vehicle::DriverInput>(e)?;
