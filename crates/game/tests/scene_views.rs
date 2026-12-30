@@ -107,6 +107,7 @@ fn every_scenario_frames_itself_as_the_client_did() {
         // FATE-128: the open world is a chase view on plain ground, like
         // the missions' maps.
         "world.sandbox",
+        "test.roads.drive",
     ];
     for (id, _, make) in all {
         if newer.iter().any(|p| id.starts_with(p)) {
