@@ -335,7 +335,9 @@ struct Args {
     menu_screen: Option<String>,
     /// HUD: `game` (from the scenario), `demo` (representative values),
     /// `activity_quarry`, `activity_brawl` or `activity_board` (a
-    /// representative activity HUD over the game's, FATE-63) or `off`.
+    /// representative activity HUD over the game's, FATE-63),
+    /// `activity_held` (the match's, scoreboard held, for recordings) or
+    /// `off`.
     #[arg(long, default_value = "game")]
     hud: String,
     /// Play mode: write the recorded inputs here on exit, for
