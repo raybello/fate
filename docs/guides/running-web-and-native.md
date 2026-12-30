@@ -127,6 +127,35 @@ Put the threaded spike (`scripts/web-build-bench.sh mt-simd`, or CI's
 case checks the wasm-bindgen-rayon pool starts. `--encoding br` compresses with
 brotli instead of gzip, as a host that can set headers would.
 
+### Caching
+
+`scripts/web-play-package.sh` names the big files by their content (the first
+16 hex digits of the SHA-256, or the volume's xxh3) and puts them in
+`/play/h/`. `tools/deploy/web/_headers` lets browsers keep that folder for a
+year, so a returning player downloads only what a release changed.
+
+```mermaid
+flowchart LR
+  P["/play/<br/>index.html, coi.js, coi-sw.js<br/><b>no-cache</b>"] --> J["h/fate_client_web.&lt;hash&gt;.js"]
+  J --> W["h/fate_client_web_bg.&lt;hash&gt;.wasm"]
+  P -->|data-pak| I["h/fate.&lt;hash&gt;.pak (index)"]
+  I --> V["h/fate-vol.&lt;hash&gt;.pak"]
+  F["fate.pak (same index)<br/><b>no-cache</b>"] -.->|"only if a deploy removed a volume"| V
+```
+
+| Files | `Cache-Control` on Cloudflare |
+| --- | --- |
+| `/play/h/*` | `public, max-age=31536000, immutable` |
+| the rest of `/play/` | `no-cache`: asks each time, 304 when unchanged |
+
+GitHub Pages sends `max-age=600` on everything. A local `dist/web` keeps the
+plain names; only the packaged build is hashed.
+
+A page left open during a deploy may ask for a volume that is gone. It then
+takes the plain `fate.pak`, looks the entry up again and fetches it past the
+browser's cache, because Cloudflare marks a 404 in `/play/h/` immutable too.
+`web-coi.mjs --headers` checks the header of every file the page loads.
+
 ### Browsers checked
 
 | Browser | WebGPU | `?backend=webgl2` | Isolated |

@@ -137,7 +137,8 @@ if (root) {
     res.writeHead(range ? 206 : 200, {
       "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
       "Content-Length": data.length,
-      "Cache-Control": "max-age=600",
+      // As each host sends it (tools/deploy/web/_headers for Cloudflare).
+      "Cache-Control": !sendHeaders ? "max-age=600" : path.startsWith("/play/h/") ? "public, max-age=31536000, immutable" : "no-cache",
       ...(range ? { "Content-Range": `bytes ${from}-${to - 1}/${size}` } : {}),
       ...(b.enc ? { "Content-Encoding": b.enc } : {}),
       ...(sendHeaders
@@ -196,7 +197,13 @@ async function playVisit(page) {
     if (/WARN[^]*assets\//.test(m.text())) missing.push(m.text());
   });
   const pak = { whole: 0, ranges: 0 };
+  // Files whose cache header is wrong for the name: hashed ones (/play/h/)
+  // are immutable, the rest revalidate.
+  const cache_wrong = [];
   page.on("response", (r) => {
+    const { pathname } = new URL(r.url());
+    const immutable = (r.headers()["cache-control"] ?? "").includes("immutable");
+    if (sendHeaders && r.url().startsWith(base) && immutable !== pathname.includes("/play/h/")) cache_wrong.push(pathname);
     if (r.url().includes("/fate-vol.")) pak[r.status() === 206 ? "ranges" : "whole"]++;
   });
   page.on("pageerror", (e) => logs.push(String(e)));
@@ -233,7 +240,7 @@ async function playVisit(page) {
   const early = await fetched(page);
   const models = s.error ? null : await page.waitForSelector("canvas[data-models-ms]", { state: "attached", timeout: 180000 });
   const models_ms = models && Number(await models.getAttribute("data-models-ms"));
-  return { ...s, reloads: Math.max(0, navigations - 1), wall_ms: wall, ...served, ...early, models_ms, pak, missing, errors: logs.slice(0, 5) };
+  return { ...s, reloads: Math.max(0, navigations - 1), wall_ms: wall, ...served, ...early, models_ms, pak, missing, cache_wrong, errors: logs.slice(0, 5) };
 }
 
 async function play() {
@@ -246,7 +253,7 @@ async function play() {
   r.ok &&= cold.missing.length === 0 && cold.pak.whole + cold.pak.ranges > 0;
   if (root) r.ok &&= (sendHeaders ? cold.pak.ranges : cold.pak.whole) === 0;
   // With the host's headers the first load is isolated: no reload.
-  if (sendHeaders) r.ok &&= cold.reloads === 0;
+  if (sendHeaders) r.ok &&= cold.reloads === 0 && cold.cache_wrong.length === 0;
   if (repeat) {
     const warm = await ctx.newPage();
     r.warm = await playVisit(warm);
