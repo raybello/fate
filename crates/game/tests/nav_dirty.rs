@@ -9,8 +9,9 @@ use fate_game::ai::{self, Drone, HollowFile, HollowNoise, HollowWorld, nav::Flow
 use fate_game::scenarios::PICKUP;
 use fate_game::terrain::{self, Terrain};
 use fate_game::vehicle::{self, DriverInput, Vehicles};
-use fate_game::{content, physics};
-use fate_sim::Isometry;
+use fate_game::{content, garage, physics, structure};
+use fate_sim::{Isometry, Shape};
+use fate_world::nav::{NavQuery, TileCoord};
 use fate_world::source::LayeredFlatSource;
 use fate_world::{Edit, EditOp, Material, WorldData};
 
@@ -113,11 +114,12 @@ fn a_crater_drops_the_nav_tiles_over_it_and_they_rebuild_on_its_floor() {
     );
 }
 
-/// FATE-126, with the navmesh on: a trench dug between a pack and its target
-/// while they run is in the mesh before they get there, and they go round it.
-#[test]
-fn skitters_on_the_navmesh_go_round_a_fresh_trench() {
-    let mut app = scene();
+/// Where [`pack`] waits.
+const PACK: Vec3 = Vec3::new(0.0, GROUND, -45.0);
+
+/// Twelve Skitters 45 m from the pickup, on the navmesh, that never give up.
+/// A noise at [`PACK`] sets them off.
+fn pack(app: &mut App) {
     {
         let mut f = app.world.resource_mut::<HollowFile>();
         f.nav.navmesh = true;
@@ -131,10 +133,17 @@ fn skitters_on_the_navmesh_go_round_a_fresh_trench() {
         .resource::<HollowFile>()
         .kind_index("hollow.skitter")
         .expect("skitter");
-    let from = Vec3::new(0.0, GROUND, -45.0);
-    ai::spawn_group(&mut app.world, kind, 12, from, 5.0, 1);
+    ai::spawn_group(&mut app.world, kind, 12, PACK, 5.0, 1);
+}
+
+/// FATE-126, with the navmesh on: a trench dug between a pack and its target
+/// while they run is in the mesh before they get there, and they go round it.
+#[test]
+fn skitters_on_the_navmesh_go_round_a_fresh_trench() {
+    let mut app = scene();
+    pack(&mut app);
     app.step_ticks(120);
-    app.world.resource_mut::<HollowNoise>().0.push(from);
+    app.world.resource_mut::<HollowNoise>().0.push(PACK);
     let origin = *app.world.resource::<fate_core::WorldOrigin>();
     let mut deepest = GROUND;
     for t in 0..600 {
@@ -163,4 +172,135 @@ fn skitters_on_the_navmesh_go_round_a_fresh_trench() {
         .filter(|d| (d.pos - Vec3::new(0.0, GROUND, 0.0)).length() < 10.0)
         .count();
     assert_eq!(near, 12, "everyone reached the pickup");
+}
+
+/// The navmesh's tiles, hashed.
+fn mesh(app: &App) -> Vec<(TileCoord, u64)> {
+    let hw = app.world.resource::<HollowWorld>();
+    let tiles = &hw.swarm.as_ref().expect("on").tiles;
+    tiles.mesh.tiles().map(|t| (t.coord, t.hash())).collect()
+}
+
+/// The tiles in which `a` and `b` differ.
+fn changed(a: &[(TileCoord, u64)], b: &[(TileCoord, u64)]) -> Vec<(i64, i64)> {
+    assert_eq!(a.len(), b.len());
+    let diff = a.iter().zip(b).filter(|(a, b)| a != b);
+    diff.map(|(a, _)| (a.0.x, a.0.z)).collect()
+}
+
+/// Is there a way over the mesh from `a` to `b`?
+fn reaches(app: &App, a: Vec3, b: Vec3) -> bool {
+    let hw = app.world.resource::<HollowWorld>();
+    let m = &hw.swarm.as_ref().expect("on").tiles.mesh;
+    let on = |p| m.nearest(p, Vec3::new(0.3, 0.6, 0.3));
+    let (Some(a), Some(b)) = (on(a), on(b)) else {
+        return false;
+    };
+    NavQuery::new()
+        .find_path(m, a, b, 4096)
+        .is_some_and(|p| p.complete)
+}
+
+/// FATE-126: a player puts a wall up in front of a running pack, and takes it
+/// down again.
+#[test]
+fn skitters_go_round_a_fresh_wall_and_straight_once_it_is_gone() {
+    let mut app = scene();
+    pack(&mut app);
+    // Nobody sees the pickup: they wait for the noise while all the tiles
+    // stream in.
+    app.world.resource_mut::<HollowFile>().senses.sight_m = 0.0;
+    app.step_ticks(120);
+    let open = mesh(&app);
+    app.world.resource_mut::<HollowNoise>().0.push(PACK);
+    app.step_ticks(60);
+    assert!(drones(&mut app).iter().all(|(_, p)| p.z < -30.0));
+    // 24 m wide, 3 m high and 0.2 m thick, 20 m in front of the pickup.
+    let half = Vec3::new(12.0, 1.5, 0.1);
+    let at = Vec3::new(0.0, GROUND + 1.5, -20.0);
+    let wall = structure::spawn_shapes(
+        &mut app.world,
+        Isometry::from_pos(at),
+        vec![(Shape::Cuboid(half), Isometry::IDENTITY)],
+    );
+    // One tile starts per tick and takes four.
+    app.step_ticks(12);
+    let walled = mesh(&app);
+    assert_eq!(changed(&open, &walled), [(-1, -2), (0, -2)]);
+    let mut crossed_ends = 0;
+    for _ in 0..500 {
+        let before: Vec<(u32, Vec3)> = drones(&mut app);
+        app.step_ticks(1);
+        for ((_, a), (id, b)) in before.iter().zip(drones(&mut app)) {
+            if (a.z < at.z) != (b.z < at.z) {
+                assert!(b.x.abs() > half.x, "{id} went through the wall at {b}");
+                crossed_ends += 1;
+            }
+        }
+    }
+    assert!(crossed_ends >= 12, "{crossed_ends} went round an end");
+    assert_eq!(near(&mut app), 12, "everyone reached the pickup");
+    assert!(structure::remove(&mut app.world, wall));
+    app.step_ticks(12);
+    assert_eq!(changed(&walled, &mesh(&app)), [(-1, -2), (0, -2)]);
+    assert_eq!(mesh(&app), open, "as before the wall");
+    assert!(!structure::remove(&mut app.world, wall), "only once");
+}
+
+fn drones(app: &mut App) -> Vec<(u32, Vec3)> {
+    let mut d: Vec<(u32, Vec3)> = app
+        .world
+        .query::<&Drone>()
+        .iter(&app.world)
+        .map(|d| (d.id, d.pos))
+        .collect();
+    d.sort_by_key(|d| d.0);
+    d
+}
+
+fn near(app: &mut App) -> usize {
+    drones(app)
+        .iter()
+        .filter(|(_, p)| (*p - Vec3::new(0.0, GROUND, 0.0)).length() < 10.0)
+        .count()
+}
+
+/// FATE-126: the garage's door is a way in while it is open, and opening it
+/// builds nothing.
+#[test]
+fn the_garage_is_open_to_skitters_only_while_its_door_is() {
+    let mut app = scene();
+    pack(&mut app);
+    app.step_ticks(300);
+    let empty = mesh(&app);
+    let bay = Vec3::new(24.0, GROUND, -24.0);
+    let def = structure::get("structure.garage_bay").expect("garage");
+    let (e, doors) = structure::spawn(
+        &mut app.world,
+        def,
+        garage::library(),
+        Isometry::from_pos(bay),
+    )
+    .expect("spawn");
+    app.step_ticks(20);
+    let built = mesh(&app);
+    assert_ne!(built, empty);
+    let (front, inside) = (bay + Vec3::NEG_Z * 8.0, bay);
+    let behind = bay + Vec3::Z * 8.0;
+    // Nobody is near it, so its door is shut.
+    assert!(reaches(&app, front, behind), "around it");
+    assert!(!reaches(&app, front, inside), "shut");
+    for (open, way) in [(0.5, false), (1.0, true), (0.9, false)] {
+        app.world
+            .get_mut::<structure::Door>(doors[0])
+            .expect("door")
+            .open = open;
+        app.step_ticks(1);
+        assert_eq!(reaches(&app, front, inside), way, "{open} open");
+    }
+    assert_eq!(mesh(&app), built, "no tile was rebuilt");
+    assert!(structure::remove(&mut app.world, e));
+    app.step_ticks(20);
+    assert_eq!(mesh(&app), empty);
+    assert!(app.world.get_entity(doors[0]).is_err(), "door and all");
 }
