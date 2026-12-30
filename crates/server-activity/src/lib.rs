@@ -8,17 +8,19 @@
 
 pub mod aim_watch;
 pub mod clock;
+pub mod door;
 pub mod input_queue;
 pub mod lifecycle;
 pub mod link;
 pub mod loopback;
 pub mod metrics;
+pub mod report;
 pub mod rules;
 pub mod server;
 pub mod session;
 
 pub use link::{InputPacket, Link, LinkEvent, Snapshot};
-pub use server::{ActivityServer, MAX_PLAYERS};
+pub use server::{ActivityServer, MAX_PLAYERS, Standing};
 
 /// Package names of the internal crates this crate depends on, in
 /// dependency order. Checked against the rules by `crates/tools/tests/dependency_rules.rs`.
@@ -28,6 +30,8 @@ pub const INTERNAL_DEPS: &[&str] = &[
     fate_game::CRATE_NAME,
     fate_net::CRATE_NAME,
     fate_replay::CRATE_NAME,
+    fate_meta::CRATE_NAME,
+    fate_meta_spacetime::CRATE_NAME,
 ];
 
 /// The version line `--version` prints.

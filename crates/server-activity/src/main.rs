@@ -6,7 +6,14 @@
 //! fate-server-activity --activity activity.yard_skirmish --metrics 127.0.0.1:9100
 //! fate-server-activity --unpaced --record yard.fatereplay                # as fast as it runs
 //! fate-sim-run --replay yard.fatereplay --check yard.hashes              # check the log
+//! fate-server-activity --activity activity.yard_skirmish --match-id 7 --orchestrator-key HEX \
+//!     --server-id 4 --key activity.key --meta-url http://127.0.0.1:3010 --meta-db fate-meta
 //! ```
+//!
+//! With `--match-id`, `--server-id` and `--key`, the server reports the
+//! match's result at its end (FATE-61): to the meta store with `--meta-url`
+//! and `--meta-db`, retrying for 10 minutes, and to the spool in any case
+//! until the store has it (`data/match_reports.ron`).
 
 use std::path::PathBuf;
 
@@ -14,7 +21,11 @@ use anyhow::{Context, Result, anyhow, bail};
 use clap::Parser;
 use fate_game::activity;
 use fate_game::replicate::{Detail, PartState};
+use fate_meta::{ServerRole, signing};
+use fate_meta_spacetime::{ServerKey, SpacetimeStore};
+use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
+use fate_server_activity::report::{self, Delivery, SignedReport};
 use fate_server_activity::{ActivityServer, clock, metrics, version_line};
 use serde::Serialize;
 
@@ -36,6 +47,17 @@ struct Cli {
     /// keep it on a private address.
     #[arg(long, value_name = "ADDR")]
     metrics: Option<std::net::SocketAddr>,
+    /// The match this instance hosts, with --orchestrator-key. Its players
+    /// need a join token, so no bots fill it unless --bots says so.
+    #[arg(long, requires = "orchestrator_key")]
+    match_id: Option<u64>,
+    /// Public key of the orchestrator that signs the join tokens, 64
+    /// hexadecimal digits.
+    #[arg(long, value_name = "HEX", requires = "match_id", value_parser = parse_key)]
+    orchestrator_key: Option<[u8; 32]>,
+    /// Players on their way: the match starts once they are all here.
+    #[arg(long)]
+    players: Option<usize>,
     /// Bot players; every slot when not given.
     #[arg(long)]
     bots: Option<usize>,
@@ -48,6 +70,21 @@ struct Cli {
     /// Write the match as a replay, with its hashes next to it as `.hashes`.
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
+    /// This server's `server_key` id, which signs the match report.
+    #[arg(long, requires = "key")]
+    server_id: Option<u32>,
+    /// File holding this server's secret key, 64 hexadecimal digits.
+    #[arg(long, value_name = "FILE", requires = "server_id")]
+    key: Option<PathBuf>,
+    /// The meta store the report goes to (SpacetimeDB's address).
+    #[arg(long, value_name = "URL", requires = "meta_db")]
+    meta_url: Option<String>,
+    /// The meta store's database.
+    #[arg(long, value_name = "DB", requires = "meta_url")]
+    meta_db: Option<String>,
+    /// Where undelivered reports wait (default: data/match_reports.ron's).
+    #[arg(long, value_name = "DIR")]
+    spool: Option<PathBuf>,
 }
 
 /// The run report, one JSON object on stdout.
@@ -74,6 +111,20 @@ struct Report {
     replicas: usize,
     parts_damaged: usize,
     parts_lost: usize,
+    /// What happened to the match report: delivered, spooled, refused or
+    /// none (FATE-61).
+    match_report: String,
+}
+
+fn parse_key(hex: &str) -> Result<[u8; 32], String> {
+    let mut key = [0; 32];
+    if hex.len() != 64 || !hex.is_ascii() {
+        return Err("a key has 64 hexadecimal digits".into());
+    }
+    for (i, b) in key.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).map_err(|e| e.to_string())?;
+    }
+    Ok(key)
 }
 
 fn main() -> Result<()> {
@@ -107,6 +158,16 @@ fn run(cli: &Cli) -> Result<()> {
         _ => u32::MAX,
     });
     let mut server = ActivityServer::new(&cli.activity, cli.seed).map_err(|e| anyhow!(e))?;
+    if let Some(n) = cli.players {
+        server.expect_players(n);
+    }
+    if let (Some(id), Some(key)) = (cli.match_id, &cli.orchestrator_key) {
+        // The transport takes the door once the server is on it (FATE-55);
+        // until then this only refuses a bad key before the match is
+        // announced.
+        Door::new(id, key, def.teams > 0).context("--orchestrator-key")?;
+        tracing::info!(match_id = id, "waiting for players with join tokens");
+    }
     if let Some(addr) = cli.metrics {
         let shared = metrics::Shared::default();
         let at = metrics::serve(addr, shared.clone())
@@ -115,7 +176,11 @@ fn run(cli: &Cli) -> Result<()> {
         server.publish_to(shared);
     }
     let players = server.players();
-    let bots = cli.bots.unwrap_or(players).min(players);
+    let bots = match (cli.bots, cli.match_id) {
+        (Some(n), _) => n.min(players),
+        (None, Some(_)) => 0,
+        (None, None) => players,
+    };
     let mut link = BotLink::new(&def.scenario, bots, cli.loss_pct / 100.0, cli.seed)
         .context("no such activity")?;
     let ticks_dropped = if cli.unpaced {
@@ -166,7 +231,10 @@ fn run(cli: &Cli) -> Result<()> {
             .filter(|p| p.attached && p.health < 1.0)
             .count(),
         parts_lost: parts.iter().filter(|p| !p.attached).count(),
+        match_report: String::new(),
     };
+    let mut report = report;
+    report.match_report = send_report(cli, &server);
     println!("{}", serde_json::to_string_pretty(&report)?);
     if let Some(path) = &cli.record {
         let (replay, hashes) = server.finish();
@@ -178,4 +246,71 @@ fn run(cli: &Cli) -> Result<()> {
         eprintln!("recorded {} and {}", path.display(), to.display());
     }
     Ok(())
+}
+
+/// Builds, signs and delivers the match report (FATE-61), and says what
+/// became of it.
+fn send_report(cli: &Cli, server: &ActivityServer) -> String {
+    let Some(match_id) = cli.match_id else {
+        return "none: no match".into();
+    };
+    let Some(def) = activity::find(&cli.activity) else {
+        return "none: no activity".into();
+    };
+    let Some(report) = report::build(match_id, &def, server.played_s(), &server.standings()) else {
+        return "none: nothing to report".into();
+    };
+    let (Some(server_id), Some(key)) = (cli.server_id, &cli.key) else {
+        tracing::warn!(
+            match_id,
+            "no --server-id and --key: the match report is not sent"
+        );
+        return "none: no server key".into();
+    };
+    let secret = match std::fs::read_to_string(key)
+        .map_err(|e| e.to_string())
+        .and_then(|t| parse_key(t.trim()))
+    {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::error!(match_id, "--key {}: {e}", key.display());
+            return format!("none: bad key ({e})");
+        }
+    };
+    let key = ServerKey::from_secret(server_id, ServerRole::Activity, secret);
+    let signed = SignedReport {
+        auth: key.sign(&signing::report_match_result(&report)),
+        report,
+    };
+    let delivery = match Delivery::load() {
+        Ok(d) => d,
+        Err(e) => return format!("none: {e}"),
+    };
+    let spool = cli
+        .spool
+        .clone()
+        .unwrap_or_else(|| delivery.spool_dir.clone());
+    let (Some(url), Some(db)) = (&cli.meta_url, &cli.meta_db) else {
+        return match std::fs::create_dir_all(&spool)
+            .and_then(|_| std::fs::write(signed.path_in(&spool), signed.to_bytes()))
+        {
+            Ok(()) => format!("spooled: {}", signed.path_in(&spool).display()),
+            Err(e) => format!("none: spool {}: {e}", spool.display()),
+        };
+    };
+    let store = SpacetimeStore::new(url, db);
+    let sent = report::deliver(
+        &store,
+        &signed,
+        Some(&spool),
+        &delivery,
+        &mut std::thread::sleep,
+    );
+    match sent {
+        Ok(r) => format!("delivered: {} players", r.len()),
+        Err(e) if report::retryable(&e) => {
+            format!("spooled: {} ({e})", signed.path_in(&spool).display())
+        }
+        Err(e) => format!("refused: {e}"),
+    }
 }

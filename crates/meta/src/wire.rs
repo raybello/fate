@@ -38,7 +38,7 @@ pub enum Call {
     ClaimSoloRewards {
         claim: SoloRewardClaim,
     },
-    GrantLoot {
+    ReportMatchResult {
         auth: ServerAuth,
         report: MatchResultReport,
     },
@@ -177,6 +177,12 @@ pub enum Call {
     /// Dev builds only, publisher only: corrupts an account the way a
     /// duplication bug would (an item with no creating row, a stack grown
     /// with no audit row), for the dupe-scan test.
+    DevOpenMatch {
+        match_id: u64,
+        activity: ActivityId,
+        server_id: u32,
+        players: Vec<AccountId>,
+    },
     DevSeedDuplicate {
         account: AccountId,
         archetype: ArchetypeId,
@@ -195,6 +201,36 @@ pub enum Call {
         world: u64,
         placement: Placement,
         object: DebrisId,
+    },
+    /// Matchmaking (FATE-60). Last, for the same reason.
+    Ticket,
+    QueueDepths {
+        auth: ServerAuth,
+    },
+    ClaimMatch {
+        req: RequestId,
+        auth: ServerAuth,
+        activity: ActivityId,
+        most: u32,
+        teams: u8,
+    },
+    RegisterInstance {
+        auth: ServerAuth,
+        match_id: u64,
+        server_id: u32,
+        addr: String,
+        tokens: Vec<(AccountId, Vec<u8>)>,
+    },
+    OpenMatches {
+        auth: ServerAuth,
+    },
+    CloseMatch {
+        auth: ServerAuth,
+        match_id: u64,
+        requeue: bool,
+    },
+    MatchResult {
+        match_id: u64,
     },
 }
 
@@ -226,6 +262,11 @@ pub enum Reply {
     Edits(ChunkEdits),
     Ticket(QueueTicket),
     Vehicle(VehicleId),
+    TicketStatus(TicketStatus),
+    Depths(Vec<QueueDepth>),
+    Match(MatchClaim),
+    Matches(Vec<(u64, MatchState)>),
+    MatchResult(Box<MatchResultRow>),
 }
 
 fn cfg() -> bincode::config::Configuration {
@@ -269,7 +310,8 @@ pub fn dispatch(
         | Call::AdminAudit { .. }
         | Call::AdminRevert { .. }
         | Call::AdminDupeScan
-        | Call::DevSeedDuplicate { .. } => {
+        | Call::DevSeedDuplicate { .. }
+        | Call::DevOpenMatch { .. } => {
             return Err(MetaError::Backend("handled by the backend".into()));
         }
         Call::Account => Reply::Account(e.account(db, player()?)?),
@@ -298,7 +340,12 @@ pub fn dispatch(
         Call::ClaimSoloRewards { claim } => {
             Reply::Grant(e.claim_solo_rewards(db, player()?, claim)?)
         }
-        Call::GrantLoot { auth, report } => Reply::Grants(e.grant_loot(db, &auth, report)?),
+        Call::ReportMatchResult { auth, report } => {
+            Reply::Grants(e.report_match_result(db, &auth, report)?)
+        }
+        Call::MatchResult { match_id } => {
+            Reply::MatchResult(Box::new(e.match_result(db, player()?, match_id)?))
+        }
         Call::Craft { req } => Reply::Items(e.craft(db, player()?, req)?),
         Call::Refine { req, recipe } => Reply::Materials(e.refine(db, req, player()?, recipe)?),
         Call::Dismantle { req, item } => Reply::Dismantle(e.dismantle(db, req, player()?, item)?),
@@ -411,6 +458,34 @@ pub fn dispatch(
             e.dequeue(db, req, player()?)?;
             Reply::Unit
         }
+        Call::Ticket => Reply::TicketStatus(e.ticket(db, player()?)?),
+        Call::QueueDepths { auth } => Reply::Depths(e.queue_depths(db, &auth)?),
+        Call::ClaimMatch {
+            req,
+            auth,
+            activity,
+            most,
+            teams,
+        } => Reply::Match(e.claim_match(db, req, &auth, activity, most, teams)?),
+        Call::RegisterInstance {
+            auth,
+            match_id,
+            server_id,
+            addr,
+            tokens,
+        } => {
+            e.register_instance(db, &auth, match_id, server_id, addr, tokens)?;
+            Reply::Unit
+        }
+        Call::OpenMatches { auth } => Reply::Matches(e.open_matches(db, &auth)?),
+        Call::CloseMatch {
+            auth,
+            match_id,
+            requeue,
+        } => {
+            e.close_match(db, &auth, match_id, requeue)?;
+            Reply::Unit
+        }
     })
 }
 
@@ -515,6 +590,9 @@ pub async fn call_store<S: crate::store::MetaStore + ?Sized>(
         }
         Call::ProjectProgress { project } => {
             Reply::Progress(store.project_progress(s, project).await?)
+        }
+        Call::MatchResult { match_id } => {
+            Reply::MatchResult(Box::new(store.match_result(s, match_id).await?))
         }
         other => {
             return Err(MetaError::Backend(format!(

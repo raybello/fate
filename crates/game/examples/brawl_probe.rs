@@ -11,6 +11,10 @@ use fate_core::{App, CurrentInputs, Tick};
 use fate_game::activity::MatchClock;
 use fate_game::brawl::BrawlRun;
 
+fn count<C: bevy_ecs::prelude::Component>(world: &bevy_ecs::prelude::World) -> usize {
+    world.iter_entities().filter(|e| e.contains::<C>()).count()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let id = args.first().map_or("test.brawl.bots12", String::as_str);
@@ -36,7 +40,11 @@ fn main() {
                 (x.0 + m.kills, x.1 + m.assists, x.2 + m.damage)
             });
             println!(
-                "t {:>6} ({:>4} s): points {:.2} : {:.2} kills {k} assists {a} damage {d:.0} respawns {} over {over}",
+                "{:.1} ms, {} vehicles, {} pickups, {} debris; t {:>6} ({:>4} s): points {:.2} : {:.2} kills {k} assists {a} damage {d:.0} respawns {} over {over}",
+                ms[ms.len().saturating_sub(600)..].iter().sum::<f64>() / ms.len().min(600) as f64,
+                app.world.resource::<fate_game::vehicle::Vehicles>().0.len(),
+                count::<fate_game::scavenge::Pickup>(&app.world),
+                count::<fate_game::damage::Debris>(&app.world),
                 t + 1,
                 (t + 1) / 60,
                 run.points[0],

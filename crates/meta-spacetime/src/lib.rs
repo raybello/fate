@@ -384,6 +384,26 @@ impl MetaAdmin for SpacetimeStore {
 }
 
 impl SpacetimeStore {
+    /// Dev builds only, publisher only: a running match on `server_id`
+    /// without the queue, for the conformance suite's match reports.
+    pub async fn dev_open_match(
+        &self,
+        match_id: u64,
+        activity: ActivityId,
+        server_id: u32,
+        players: Vec<AccountId>,
+    ) -> R<()> {
+        expect!(
+            self.service_call(Call::DevOpenMatch {
+                match_id,
+                activity,
+                server_id,
+                players
+            })
+            .await
+        )
+    }
+
     /// Dev builds only, publisher only: corrupts an account the way a
     /// duplication bug would, for the dupe-scan test.
     pub async fn dev_seed_duplicate(
@@ -558,19 +578,27 @@ impl MetaStore for SpacetimeStore {
         expect!(self.call(s, Call::ClaimSoloRewards { claim }).await, Grant)
     }
 
-    async fn grant_loot(
+    async fn report_match_result(
         &self,
         auth: &ServerAuth,
         report: MatchResultReport,
     ) -> R<Vec<GrantReceipt>> {
         expect!(
-            self.service_call(Call::GrantLoot {
+            self.service_call(Call::ReportMatchResult {
                 auth: auth.clone(),
                 report
             })
             .await,
             Grants
         )
+    }
+
+    async fn match_result(&self, s: &Session, match_id: u64) -> R<MatchResultRow> {
+        expect!(
+            self.call(s, Call::MatchResult { match_id }).await,
+            MatchResult
+        )
+        .map(|b| *b)
     }
 
     async fn craft(&self, s: &Session, req: CraftRequest) -> R<Vec<ItemId>> {
@@ -898,6 +926,65 @@ impl MetaStore for SpacetimeStore {
 
     async fn dequeue(&self, req: RequestId, s: &Session) -> R<()> {
         expect!(self.call(s, Call::Dequeue { req }).await)
+    }
+
+    async fn ticket(&self, s: &Session) -> R<TicketStatus> {
+        expect!(self.call(s, Call::Ticket).await, TicketStatus)
+    }
+
+    async fn queue_depths(&self, auth: &ServerAuth) -> R<Vec<QueueDepth>> {
+        let auth = auth.clone();
+        expect!(self.service_call(Call::QueueDepths { auth }).await, Depths)
+    }
+
+    async fn claim_match(
+        &self,
+        req: RequestId,
+        auth: &ServerAuth,
+        activity: ActivityId,
+        most: u32,
+        teams: u8,
+    ) -> R<MatchClaim> {
+        let call = Call::ClaimMatch {
+            req,
+            auth: auth.clone(),
+            activity,
+            most,
+            teams,
+        };
+        expect!(self.service_call(call).await, Match)
+    }
+
+    async fn register_instance(
+        &self,
+        auth: &ServerAuth,
+        match_id: u64,
+        server_id: u32,
+        addr: String,
+        tokens: Vec<(AccountId, Vec<u8>)>,
+    ) -> R<()> {
+        let call = Call::RegisterInstance {
+            auth: auth.clone(),
+            match_id,
+            server_id,
+            addr,
+            tokens,
+        };
+        expect!(self.service_call(call).await)
+    }
+
+    async fn open_matches(&self, auth: &ServerAuth) -> R<Vec<(u64, MatchState)>> {
+        let auth = auth.clone();
+        expect!(self.service_call(Call::OpenMatches { auth }).await, Matches)
+    }
+
+    async fn close_match(&self, auth: &ServerAuth, match_id: u64, requeue: bool) -> R<()> {
+        let call = Call::CloseMatch {
+            auth: auth.clone(),
+            match_id,
+            requeue,
+        };
+        expect!(self.service_call(call).await)
     }
 }
 

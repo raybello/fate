@@ -11,6 +11,8 @@ pub struct MatchQueue {
     pub ticket: u64,
     pub activity: u16,
     pub vehicle: u64,
+    pub enqueued_ms: u64,
+    pub mmr: i32,
 }
 
 impl __sdk::InModule for MatchQueue {
@@ -25,6 +27,8 @@ pub struct MatchQueueCols {
     pub ticket: __sdk::__query_builder::Col<MatchQueue, u64>,
     pub activity: __sdk::__query_builder::Col<MatchQueue, u16>,
     pub vehicle: __sdk::__query_builder::Col<MatchQueue, u64>,
+    pub enqueued_ms: __sdk::__query_builder::Col<MatchQueue, u64>,
+    pub mmr: __sdk::__query_builder::Col<MatchQueue, i32>,
 }
 
 impl __sdk::__query_builder::HasCols for MatchQueue {
@@ -35,6 +39,8 @@ impl __sdk::__query_builder::HasCols for MatchQueue {
             ticket: __sdk::__query_builder::Col::new(table_name, "ticket"),
             activity: __sdk::__query_builder::Col::new(table_name, "activity"),
             vehicle: __sdk::__query_builder::Col::new(table_name, "vehicle"),
+            enqueued_ms: __sdk::__query_builder::Col::new(table_name, "enqueued_ms"),
+            mmr: __sdk::__query_builder::Col::new(table_name, "mmr"),
         }
     }
 }

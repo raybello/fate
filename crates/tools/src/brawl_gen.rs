@@ -60,7 +60,25 @@ fn render(a: &ActivityDef, b: &BrawlDef) -> GeneratedFile {
                 m.spawn_z
             ),
         ),
-        ("Loot", format!("`{}`, origin `{}`", b.loot.table, b.loot.origin)),
+        (
+            "Objective",
+            b.hold.map_or("none".into(), |h| {
+                format!(
+                    "a zone {} m across at ({}, {}); a team alone in it for {} s earns each player inside a hold",
+                    2.0 * h.radius_m, h.x, h.z, h.hold_s
+                )
+            }),
+        ),
+        (
+            "Wrecks and pickups",
+            format!("cleared away after {} s and {} s", b.wreck_life_s, b.pickup_life_s),
+        ),
+        (
+            "Loot",
+            a.results.as_ref().map_or("none".into(), |r| {
+                format!("`{}`, origin `{}`", r.loot, r.origin.as_deref().unwrap_or("none"))
+            }),
+        ),
     ];
     t.push_str("| Rule | Value |\n| --- | --- |\n");
     for (k, v) in rows {

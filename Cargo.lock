@@ -1855,6 +1855,7 @@ dependencies = [
  "async-trait",
  "bincode",
  "futures-core",
+ "libm",
  "pollster",
  "rand_core 0.10.1",
  "rand_pcg",
@@ -1953,13 +1954,20 @@ dependencies = [
  "anyhow",
  "bevy_ecs",
  "clap",
+ "ed25519-dalek",
  "fate-core",
  "fate-game",
+ "fate-meta",
+ "fate-meta-memory",
+ "fate-meta-spacetime",
  "fate-net",
  "fate-replay",
  "fate-world",
+ "pollster",
+ "ron",
  "serde",
  "serde_json",
+ "thiserror 2.0.24",
  "tracing",
  "tracing-subscriber",
 ]
@@ -2020,6 +2028,8 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "toml",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

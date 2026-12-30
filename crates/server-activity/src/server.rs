@@ -1,5 +1,6 @@
 //! The authoritative tick.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -25,7 +26,7 @@ use crate::lifecycle::{Census, Lifecycle, Phase, ticks};
 use crate::link::{Link, LinkEvent, Reply, Snapshot};
 use crate::metrics::{Sample, Shared};
 use crate::rules::{ActivityEvent, ActivityRules, MatchResults, Party, PlayerResult, rules_for};
-use crate::session::{Refusal, Sessions, Slot};
+use crate::session::{Pass, Refusal, Sessions, Slot, Token};
 
 /// Players an instance holds at most (design plan).
 pub const MAX_PLAYERS: usize = 30;
@@ -63,12 +64,41 @@ pub struct ActivityServer {
     hashes: Vec<HashLine>,
     metrics: Option<Shared>,
     activity: String,
-    /// Slots a player took at some point.
-    joined: Vec<bool>,
+    /// Who played each slot. They stay when their slot is given up during
+    /// the match: leaving does not take anyone off the report.
+    seats: Vec<Option<Pass>>,
     started: Option<u32>,
     ended: Option<(u32, EndReason)>,
+    /// Slots whose vehicle was wrecked while the match ran (FATE-61).
+    wrecked: BTreeSet<usize>,
+    /// Ticks the match ran.
+    played: u32,
     /// How long each tick took.
     pub times: TickTimes,
+}
+
+/// One seated player at the end, for the match report (FATE-61).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Standing {
+    /// The slot.
+    pub slot: usize,
+    /// Who sat there: the account in their join token.
+    pub token: Token,
+    /// Their team, if the activity has teams.
+    pub team: Option<u8>,
+    /// Their score from the activity's rules.
+    pub score: f32,
+    /// Still connected at the end.
+    pub connected: bool,
+    /// The vehicle they brought was wrecked during the match. (It is their
+    /// first; every later one is a stand-in.)
+    pub wrecked: bool,
+    /// The vehicle they brought, by its id in the meta store.
+    pub vehicle: Option<u64>,
+    /// The role they played, if the activity has roles.
+    pub role: Option<&'static str>,
+    /// Their place, if the activity's rules rank them.
+    pub placement: Option<u32>,
 }
 
 impl ActivityServer {
@@ -115,10 +145,11 @@ impl ActivityServer {
             start_tick: 0,
             player_count: host.players(),
         });
+        let sessions = Sessions::new(slot_teams(&host, players), ticks(def.reconnect_s));
         Ok(Self {
             host,
             lifecycle: Lifecycle::new(def),
-            sessions: Sessions::new(players, ticks(def.reconnect_s)),
+            sessions,
             rules,
             queues: vec![InputQueue::default(); players],
             aims: AimWatch::new(def.aim_snap, players),
@@ -129,11 +160,19 @@ impl ActivityServer {
             hashes: Vec::new(),
             metrics: None,
             activity: def.id.clone(),
-            joined: vec![false; players],
+            seats: vec![None; players],
             started: None,
             ended: None,
+            wrecked: BTreeSet::new(),
+            played: 0,
             times: TickTimes::default(),
         })
+    }
+
+    /// Starts as soon as `players` have joined, and waits for no more than
+    /// that: matchmaking knows who is coming (FATE-60).
+    pub fn expect_players(&mut self, players: usize) {
+        self.lifecycle.expect_players(players);
     }
 
     /// Publishes metrics to `shared` once a second.
@@ -164,6 +203,35 @@ impl ActivityServer {
     /// Scores by player slot.
     pub fn scores(&self) -> Vec<f32> {
         (0..self.players()).map(|s| self.rules.score(s)).collect()
+    }
+
+    /// Seconds the match ran (the Running phase).
+    pub fn played_s(&self) -> u32 {
+        self.played / TICK_HZ
+    }
+
+    /// Everyone who had a slot, with their score: the match report's lines.
+    pub fn standings(&self) -> Vec<Standing> {
+        self.seats
+            .iter()
+            .zip(self.sessions.slots())
+            .enumerate()
+            .filter_map(|(slot, (seat, s))| {
+                let pass = seat.as_ref()?;
+                let connected = matches!(s, Slot::Connected { .. });
+                Some(Standing {
+                    slot,
+                    token: pass.token,
+                    vehicle: pass.vehicle,
+                    role: self.rules.role(slot),
+                    placement: self.rules.placement(slot),
+                    team: self.sessions.team(slot),
+                    score: self.rules.score(slot),
+                    connected,
+                    wrecked: self.wrecked.contains(&slot),
+                })
+            })
+            .collect()
     }
 
     /// Aim snaps logged.
@@ -210,8 +278,13 @@ impl ActivityServer {
         LagHistory::record(world, done);
         for e in wrecks(world, &mut self.wrecks, t) {
             if playing {
+                let ActivityEvent::Wrecked { victim, .. } = &e;
+                self.wrecked.extend(victim.slot);
                 self.rules.on_event(&e);
             }
+        }
+        if playing {
+            self.played += 1;
         }
         if playing {
             self.rules.on_tick(t, world);
@@ -242,11 +315,13 @@ impl ActivityServer {
         link.receive(&mut self.events);
         for e in std::mem::take(&mut self.events) {
             match e {
-                LinkEvent::Join { conn, token } => {
+                LinkEvent::Join { conn, pass } => {
                     let open = self.phase().open();
-                    match self.sessions.join(conn, token, t, open) {
+                    match self.sessions.join(conn, pass, t, open) {
                         Ok((joined, replaced)) => {
-                            self.joined[joined.slot] = true;
+                            if !joined.rejoined {
+                                self.seats[joined.slot] = Some(pass);
+                            }
                             self.queues[joined.slot].clear();
                             self.aims.reset(joined.slot);
                             if let Some(old) = replaced {
@@ -290,6 +365,9 @@ impl ActivityServer {
     fn move_on(&mut self, t: u32) {
         for slot in self.sessions.expire(t) {
             tracing::info!(tick = t, slot, "player did not come back");
+            if self.started.is_none() {
+                self.seats[slot] = None;
+            }
         }
         let census = Census {
             slots: self.sessions.slots().len(),
@@ -338,18 +416,15 @@ impl ActivityServer {
             outcome,
             drop_scale,
             players: self
-                .sessions
-                .slots()
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| self.joined[*i])
-                .map(|(slot, s)| PlayerResult {
-                    slot,
-                    role: self.rules.role(slot),
-                    contribution: self.rules.score(slot),
-                    completed: matches!(s, Slot::Connected { .. }),
-                    placement: self.rules.placement(slot),
-                    wrecked_for_good: self.rules.wrecked_for_good(slot),
+                .standings()
+                .into_iter()
+                .map(|s| PlayerResult {
+                    slot: s.slot,
+                    role: s.role,
+                    contribution: s.score,
+                    completed: s.connected,
+                    placement: s.placement,
+                    wrecked_for_good: self.rules.wrecked_for_good(s.slot),
                 })
                 .collect(),
         })
@@ -404,6 +479,19 @@ impl ActivityServer {
     pub fn finish(self) -> (Replay, Vec<HashLine>) {
         (self.recorder.finish(), self.hashes)
     }
+}
+
+/// The team of each player slot's vehicle.
+fn slot_teams(host: &SimHost, players: usize) -> Vec<Option<u8>> {
+    let mut teams = vec![None; players];
+    for e in host.app.world.iter_entities() {
+        if let (Some(slot), Some(team)) = (e.get::<DriverInput>(), e.get::<Team>())
+            && let Some(t) = teams.get_mut(slot.0)
+        {
+            *t = Some(team.0);
+        }
+    }
+    teams
 }
 
 /// The vehicles wrecked since the last call, with who earned each.

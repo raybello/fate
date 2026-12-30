@@ -92,7 +92,9 @@ All tables are private; clients read only through the views.
 | `world` | id, owner, seed, kind, settings_ron, gen_version, members | PK id, IDX owner |
 | `chunk_edit_log` | id, world, cx, cy, cz, seq, op_bytes (16 B) | PK id, IDX world, IDX (world, cx, cy, cz) |
 | `chunk_snapshot` | id, world, cx, cy, cz, upto_seq, object_key | PK id, IDX world, IDX (world, cx, cy, cz) |
-| `match_queue` | account, ticket, activity, vehicle | PK account |
+| `match_queue` | account, ticket, activity, vehicle, enqueued_ms, mmr | PK account |
+| `match_instance` | id, activity, state (0 starting, 1 running, 2 closed), orchestrator, addr, claimed_ms, players | PK id |
+| `match_player` | account, match_id, team, ticket, activity, vehicle, enqueued_ms, mmr, token | PK account |
 | `server_key` | server_id, pubkey (ed25519), role, revoked | PK server_id |
 | `request_result` | request_id (u128), owner, method, outcome (bincode) | PK request_id |
 | `audit_log` | id, at_ms, actor, owner, server, request_id, seq, kind, item, vehicle, material, delta, note | PK id (auto), IDX actor, IDX owner |
@@ -111,6 +113,7 @@ rows with that `owner`:
 | `my_materials` | `material_stack` |
 | `my_patterns` | `pattern_unlock` |
 | `my_garage` | `vehicle` |
+| `my_ticket` | `match_queue`, or `match_player` with its match's address |
 
 `subscribe_inventory` subscribes to the first five views on the session's
 own connection, and turns their inserts and deletes into `InventoryDelta`s.
@@ -120,7 +123,7 @@ An update arrives as a delete and then an insert.
 
 - **Player calls** act for `ctx.sender()`'s account. `SignIn` creates the
   account and the starter kit on the first call.
-- **Trusted calls** (`grant_loot`, a server-signed `record_wreck`, and world
+- **Trusted calls** (`report_match_result` ([match results](match-results.md)), the orchestrator's [matchmaking](matchmaking.md) calls, a server-signed `record_wreck`, and world
   calls from a world server) carry an ed25519 signature over
   `fate_meta::signing::<call>`. The module checks it against `server_key`,
   whatever connection the call arrives on.

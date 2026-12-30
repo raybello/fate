@@ -1,6 +1,7 @@
 //! Bots in the server's own process, over a link that can lose packets.
 //!
-//! The bots play the scenario's script. Every tick each one sends its last
+//! The bots play the scenario's script, or in Scrapyard Brawl drive and shoot
+//! by what the last snapshot shows them, as a player would. Every tick each one sends its last
 //! [`REDUNDANCY`] inputs, up to [`LEAD`] ticks ahead of the server, as a
 //! real client will (07b §1, §4). Losses come from a seeded stream, so a run
 //! repeats exactly.
@@ -8,11 +9,15 @@
 use std::sync::Arc;
 
 use fate_core::rng::{self, Rng as _};
-use fate_core::{App, InputFrame, Tick};
+use fate_core::{App, InputFrame, Tick, WorldOrigin};
+use fate_game::brawl::{BrawlDef, BrawlRun};
+use fate_game::replicate::{Detail, Motion};
+use fate_game::scenarios::scrapyard_brawl::{BrawlBot, BrawlView};
 use fate_game::scenarios::{self, Scenario};
 
 use crate::link::{ConnId, InputPacket, Link, LinkEvent, Reply, Snapshot};
-use crate::session::Token;
+use crate::server::HOLD;
+use crate::session::Pass;
 
 /// Frames per packet (07b §1).
 pub const REDUNDANCY: usize = 8;
@@ -22,6 +27,8 @@ pub const LEAD: u32 = 3;
 /// The bots and their link.
 pub struct BotLink {
     script: Box<dyn Scenario>,
+    /// Scrapyard Brawl's rules and bots, when that is the scenario.
+    brawl: Option<(BrawlDef, Vec<BrawlBot>)>,
     bots: usize,
     /// Every bot's inputs by tick, from tick 0.
     sent: Vec<Vec<InputFrame>>,
@@ -45,9 +52,15 @@ impl BotLink {
         // A script may depend on the seed, which it gets when its scene is
         // built. The scene itself is not needed.
         let mut script = scenarios::make(scenario)?;
-        script.build(&mut App::new(), seed);
+        let mut app = App::new();
+        script.build(&mut app, seed);
+        let brawl = app.world.get_resource::<BrawlRun>().map(|run| {
+            let all = usize::from(script.players());
+            (run.def.clone(), (0..all).map(BrawlBot::new).collect())
+        });
         Some(Self {
             script,
+            brawl,
             bots,
             sent: Vec::new(),
             loss,
@@ -66,6 +79,44 @@ impl BotLink {
     }
 }
 
+/// What the Brawl bots do on `tick`, going by snapshot `s`.
+fn brawl_inputs(
+    def: &BrawlDef,
+    bots: &mut [BrawlBot],
+    s: Option<&Snapshot>,
+    tick: u32,
+) -> Vec<InputFrame> {
+    let origin = WorldOrigin::default();
+    let seen: Vec<(usize, &Motion)> = s
+        .into_iter()
+        .flat_map(|s| &s.replicas)
+        .filter_map(|r| match &r.detail {
+            Detail::Vehicle(v) => Some((v.driver?, &r.motion)),
+            _ => None,
+        })
+        .collect();
+    bots.iter_mut()
+        .map(|bot| {
+            let Some((_, me)) = seen.iter().find(|(d, _)| *d == bot.slot) else {
+                return HOLD;
+            };
+            let team = def.team(bot.slot);
+            let view = BrawlView {
+                tick,
+                pos: origin.to_local(me.pos),
+                rot: me.rot,
+                vel: me.lin_vel,
+                enemies: seen
+                    .iter()
+                    .filter(|(d, _)| def.team(*d) != team)
+                    .map(|(_, m)| origin.to_local(m.pos))
+                    .collect(),
+            };
+            bot.input(def, &view)
+        })
+        .collect()
+}
+
 /// Packet `n` is lost by a draw from random stream `LOSS_STREAM + n`, far
 /// from the simulation's own streams.
 const LOSS_STREAM: u64 = 1 << 32;
@@ -76,13 +127,17 @@ impl Link for BotLink {
             // Everyone joins at once, and gets the slot of their number.
             out.extend((0..self.bots as u64).map(|n| LinkEvent::Join {
                 conn: ConnId(n),
-                token: Token(n),
+                pass: Pass::local(n),
             }));
         }
         let newest = self.tick + LEAD;
         while self.sent.len() <= newest as usize {
             let t = Tick(self.sent.len() as u32);
-            self.sent.push(self.script.inputs(t));
+            let frames = match &mut self.brawl {
+                Some((def, bots)) => brawl_inputs(def, bots, self.last.as_deref(), t.0),
+                None => self.script.inputs(t),
+            };
+            self.sent.push(frames);
         }
         let first = (newest + 1).saturating_sub(REDUNDANCY as u32);
         for player in 0..self.bots {

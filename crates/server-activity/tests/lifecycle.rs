@@ -12,7 +12,7 @@ use fate_server_activity::lifecycle::{EndReason, Phase};
 use fate_server_activity::link::{ConnId, Reply};
 use fate_server_activity::rules::{ActivityEvent, ActivityRules, WreckRules};
 use fate_server_activity::server::HOLD;
-use fate_server_activity::session::{Refusal, Token};
+use fate_server_activity::session::{Pass, Refusal};
 use fate_server_activity::{ActivityServer, InputPacket, Link, LinkEvent, Snapshot};
 
 /// A link the test plays by hand.
@@ -52,7 +52,7 @@ impl Match {
     fn join(&mut self, conn: u64, token: u64) {
         self.link.next.push(LinkEvent::Join {
             conn: ConnId(conn),
-            token: Token(token),
+            pass: Pass::local(token),
         });
     }
 

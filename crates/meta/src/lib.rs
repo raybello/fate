@@ -17,6 +17,8 @@ pub mod engine;
 pub mod error;
 pub mod ids;
 pub mod loot;
+pub mod matchmaking;
+pub mod mmr;
 pub mod rules;
 pub mod signing;
 pub mod store;
@@ -28,8 +30,9 @@ pub mod conformance;
 
 pub use error::MetaError;
 pub use ids::*;
+pub use matchmaking::*;
 pub use rules::{
-    ArchetypeDef, Catalog, Clock, Drop, ItemKind, LootRoller, MetaRules, ProjectDef, RollRequest,
+    ArchetypeDef, Catalog, Clock, Drop, EconomyFile, ItemKind, LootRoller, MetaRules, ProjectDef, RollRequest,
     ServerVerifier, VehicleClassDef,
 };
 pub use store::{BoxStream, MetaAdmin, MetaStore};

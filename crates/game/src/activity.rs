@@ -34,6 +34,20 @@ pub struct ScoreDef {
     pub to_win: Option<f32>,
 }
 
+/// What a finished match reports to the meta store (FATE-61): its loot
+/// table and how a player's score becomes their contribution. FATE-62 and
+/// FATE-63 give the MVP activities their full contribution formulas.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultsDef {
+    /// The loot table (`data/loot/*.ron`'s `source`).
+    pub loot: String,
+    /// The Origin trait its drops carry, if any.
+    pub origin: Option<String>,
+    /// Contribution per point of score, before the store's cap.
+    pub contribution_per_point: f32,
+}
+
 /// When an aim is logged as too fast to be a hand.
 #[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,8 +70,11 @@ pub struct ActivityDef {
     pub name: String,
     /// The scenario it plays in.
     pub scenario: String,
-    /// Players needed to start once the join wait is over.
+    /// Players needed to start once the join wait is over. Matchmaking
+    /// starts a server as soon as this many are queued.
     pub min_players: usize,
+    /// Teams the players are drafted into; 0 for none.
+    pub teams: u8,
     /// Longest wait for players to join, s.
     pub join_wait_s: f32,
     /// Countdown before vehicles may move, s.
@@ -78,6 +95,9 @@ pub struct ActivityDef {
     /// Scrapyard Brawl's rules (FATE-62), for an activity that plays them.
     #[serde(default)]
     pub brawl: Option<crate::brawl::BrawlDef>,
+    /// What the match reports when it ends; `None` reports nothing.
+    #[serde(default)]
+    pub results: Option<ResultsDef>,
 }
 
 impl ActivityDef {
@@ -112,6 +132,13 @@ impl ActivityDef {
                 return Err("an activity plays one set of rules".into());
             }
         }
+        if d.results.as_ref().is_some_and(|r| {
+            r.loot.is_empty()
+                || !r.contribution_per_point.is_finite()
+                || r.contribution_per_point < 0.0
+        }) {
+            return Err("results needs a loot table and a contribution of 0 or more".into());
+        }
         Ok(d)
     }
 
@@ -124,6 +151,7 @@ impl ActivityDef {
             name: scenario.into(),
             scenario: scenario.into(),
             min_players: 0,
+            teams: 0,
             join_wait_s: 0.0,
             countdown_s: 0.0,
             duration_s: None,
@@ -139,6 +167,7 @@ impl ActivityDef {
             },
             quarry: None,
             brawl: None,
+            results: None,
         }
     }
 }
@@ -158,6 +187,13 @@ pub struct MatchClock {
     pub server: bool,
 }
 
+impl MatchClock {
+    /// Whether the match is being played at `tick`.
+    pub fn live(&self, tick: u32) -> bool {
+        self.running_from.is_some_and(|f| tick >= f) && !self.over
+    }
+}
+
 /// Wrecked vehicles whose player is due a fresh one: wrecked at least
 /// `after` ticks ago and not yet replaced, by slot.
 pub fn respawn_due(world: &mut World, after: u32) -> Vec<(Entity, DriverInput)> {
@@ -172,7 +208,7 @@ pub fn respawn_due(world: &mut World, after: u32) -> Vec<(Entity, DriverInput)> 
     due
 }
 
-/// Gives the player of `wreck` a fresh `def` at `at`: their input slot,
+/// Gives the player of `wreck` a fresh `def` at `at`: their spark ends, their input slot,
 /// team and weapon controls move over, the wreck is marked replaced, and the
 /// terrain's colliders follow the new bodies. `None` if it cannot be built.
 pub fn respawn_at(
@@ -183,6 +219,7 @@ pub fn respawn_at(
     at: fate_sim::Isometry,
 ) -> Option<Entity> {
     let fresh = crate::vehicle::spawn_vehicle_in(world, def, crate::garage::library(), at).ok()?;
+    crate::spark::end(world, driver.0, crate::spark::SparkEnd::Replaced);
     let team = world.get::<crate::weapons::Team>(wreck).copied();
     let mut w = world.entity_mut(wreck);
     w.remove::<DriverInput>();

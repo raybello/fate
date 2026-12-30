@@ -152,6 +152,9 @@ pub enum Outcome {
     Ticket(QueueTicket),
     /// A new vehicle.
     Vehicle(VehicleId),
+    /// A claimed match. Last, so stored requests written before it still
+    /// decode.
+    Match(MatchClaim),
 }
 
 /// A stored request.
@@ -217,6 +220,15 @@ pub trait Db {
     /// An account's vehicles, by id.
     fn vehicles_of(&self, owner: AccountId) -> Vec<(VehicleId, VehicleRow)>;
 
+    /// An account's mmr in an activity, if it has played it (FATE-61).
+    fn mmr(&self, owner: AccountId, activity: ActivityId) -> Option<i32>;
+    /// Sets it.
+    fn set_mmr(&mut self, owner: AccountId, activity: ActivityId, mmr: i32);
+    /// One player's stored match result (07a `match_result`).
+    fn match_result(&self, match_id: u64, owner: AccountId) -> Option<MatchResultRow>;
+    /// Stores one.
+    fn put_match_result(&mut self, row: MatchResultRow);
+
     /// Runs of an activity since the last Legendary.
     fn pity(&self, owner: AccountId, activity: ActivityId) -> u16;
     /// Sets the pity counter.
@@ -244,10 +256,22 @@ pub trait Db {
     /// Writes the snapshot.
     fn put_snapshot(&mut self, w: WorldId, c: ChunkCoord, s: SnapshotRef);
 
-    /// An account's queue ticket.
-    fn ticket(&self, owner: AccountId) -> Option<QueueTicket>;
+    /// An account's place in the queue.
+    fn ticket(&self, owner: AccountId) -> Option<QueueEntry>;
     /// Sets or clears it.
-    fn set_ticket(&mut self, owner: AccountId, t: Option<QueueTicket>);
+    fn set_ticket(&mut self, owner: AccountId, t: Option<QueueEntry>);
+    /// Everyone in the queue, by ticket.
+    fn queue(&self) -> Vec<(AccountId, QueueEntry)>;
+    /// An account's seat in a match that is starting or running.
+    fn seat(&self, owner: AccountId) -> Option<Seat>;
+    /// Sets or clears it.
+    fn set_seat(&mut self, owner: AccountId, s: Option<Seat>);
+    /// A match.
+    fn match_row(&self, id: u64) -> Option<MatchRow>;
+    /// The matches that are not closed, by id.
+    fn open_matches(&self) -> Vec<(u64, MatchRow)>;
+    /// Writes a match.
+    fn put_match(&mut self, id: u64, row: MatchRow);
 
     /// A stored request.
     fn request(&self, req: RequestId) -> Option<StoredRequest>;
@@ -1342,22 +1366,80 @@ impl Engine {
         Ok(receipt)
     }
 
-    /// `MetaStore::grant_loot` (trusted).
-    pub fn grant_loot(
+    /// `MetaStore::report_match_result` (trusted, FATE-61): in one call,
+    /// checks the report, rolls each player's loot, applies wrecks and part
+    /// damage, moves mmr, stores the `match_result` rows, releases the run
+    /// locks and writes the audit rows. The match id is the idempotency key:
+    /// the same report again returns the first receipts, another report with
+    /// that id is `Conflict`.
+    pub fn report_match_result(
         &self,
         db: &mut dyn Db,
         auth: &ServerAuth,
         report: MatchResultReport,
     ) -> R<Vec<GrantReceipt>> {
-        self.verify(auth, &[ServerRole::Activity], &signing::grant_loot(&report))?;
+        self.verify(
+            auth,
+            &[ServerRole::Activity],
+            &signing::report_match_result(&report),
+        )?;
         let req = internal_req(4, report.match_id);
-        let h = args_hash("grant_loot", &&report);
-        replay!(db, req, 0, h, "grant_loot", Grants);
+        let h = args_hash("report_match_result", &&report);
+        replay!(db, req, 0, h, "report_match_result", Grants);
+        // The match: running, on this server, for this activity, with these
+        // players. A report for a match nobody opened is `NotFound`.
+        let mut m = db.match_row(report.match_id).ok_or(MetaError::NotFound)?;
+        if m.server_id != Some(auth.server_id) {
+            return Err(MetaError::Unauthorized);
+        }
+        if m.state != MatchState::Running {
+            return Err(MetaError::Conflict);
+        }
+        let rules = &self.rules().economy.matches;
+        // The cheat checks: what a server cannot claim even when signed.
+        let mut seen = BTreeSet::new();
+        if report.activity != m.activity
+            || report.players.is_empty()
+            || report.duration_s > rules.max_duration_s
+            || report.players.iter().any(|p| {
+                p.contribution > rules.max_contribution
+                    || !seen.insert(p.account)
+                    || !m.players.contains(&p.account)
+            })
+        {
+            return Err(MetaError::Implausible);
+        }
         for p in &report.players {
             if db.account(p.account).ok_or(MetaError::NotFound)?.sandbox {
                 return Err(MetaError::Unauthorized);
             }
+            if let Some(v) = p.vehicle {
+                let row = db.vehicle(v).ok_or(MetaError::NotFound)?;
+                if row.owner != p.account || row.loaner {
+                    return Err(MetaError::Implausible);
+                }
+            }
         }
+        let persist_wrecks = rules
+            .persist_wrecks
+            .iter()
+            .any(|a| ActivityId::of(a) == report.activity);
+        let before: Vec<i32> = report
+            .players
+            .iter()
+            .map(|p| {
+                db.mmr(p.account, report.activity)
+                    .unwrap_or(self.rules().file.mmr_start)
+            })
+            .collect();
+        let after = crate::mmr::update(
+            &before
+                .iter()
+                .zip(&report.players)
+                .map(|(&r, p)| (r, p.placement))
+                .collect::<Vec<_>>(),
+            rules.mmr_k,
+        );
         let mut rolls = vec![];
         for p in &report.players {
             let drops = self.roller.roll(&RollRequest {
@@ -1371,11 +1453,12 @@ impl Engine {
             });
             self.check_drops(&drops)
                 .map_err(|_| MetaError::Backend("roller produced unknown content".into()))?;
-            rolls.push((p.account, drops));
+            rolls.push(drops);
         }
-        let mut tx = Self::tx(db, req, 0, Some(auth.server_id), "grant_loot");
+        let mut tx = Self::tx(db, req, 0, Some(auth.server_id), "report_match_result");
         let mut receipts = vec![];
-        for (acc, drops) in rolls {
+        for (i, (p, drops)) in report.players.iter().zip(rolls).enumerate() {
+            let acc = p.account;
             let legendary = drops
                 .iter()
                 .any(|d| matches!(d, Drop::Item { rarity, .. } if *rarity >= Rarity::Legendary));
@@ -1390,17 +1473,128 @@ impl Engine {
                 report.activity,
                 if legendary { 0 } else { pity.saturating_add(1) },
             );
+            if let Some(v) = p.vehicle {
+                self.match_damage(db, &mut tx, v, p, persist_wrecks);
+            }
+            // The run lock (enqueue, select_vehicle) ends with the match.
+            if let Some(mut a) = db.account(acc)
+                && a.selected.is_some()
+                && a.selected == p.vehicle
+            {
+                a.selected = None;
+                db.put_account(acc, a);
+            }
+            db.set_mmr(acc, report.activity, after[i]);
+            tx.log(
+                db,
+                acc,
+                AuditKind::Match,
+                None,
+                p.vehicle,
+                None,
+                i64::from(after[i] - before[i]),
+            );
+            db.put_match_result(MatchResultRow {
+                match_id: report.match_id,
+                activity: report.activity,
+                duration_s: report.duration_s,
+                line: p.clone(),
+                mmr_before: before[i],
+                mmr_after: after[i],
+                receipt: r.clone(),
+            });
             receipts.push(r);
         }
+        m.state = MatchState::Reported;
+        db.put_match(report.match_id, m);
         store(
             db,
             req,
             0,
             h,
-            "grant_loot",
+            "report_match_result",
             Outcome::Grants(receipts.clone()),
         );
         Ok(receipts)
+    }
+
+    /// A reported vehicle's damage: each fitted part's condition drops by
+    /// its damage (never rises, never below 0). A wreck in an activity
+    /// whose wrecks persist also marks the vehicle wrecked for good, with
+    /// that damage (as `record_wreck` does).
+    fn match_damage(
+        &self,
+        db: &mut dyn Db,
+        tx: &mut Tx,
+        vehicle: VehicleId,
+        p: &PlayerResult,
+        persist_wrecks: bool,
+    ) {
+        let Some(mut v) = db.vehicle(vehicle) else {
+            return;
+        };
+        let on: BTreeSet<ItemId> = fitted(db, vehicle).into_iter().map(|x| x.1).collect();
+        let mut dmg: BTreeMap<ItemId, u16> = BTreeMap::new();
+        for &(item, d) in &p.part_damage {
+            if on.contains(&item) {
+                let e = dmg.entry(item).or_default();
+                *e = (*e).max(d.min(1000));
+            }
+        }
+        if p.wrecked && persist_wrecks && v.state == VehicleState::Ok {
+            v.wreck_damage = dmg.into_iter().collect();
+            v.state = VehicleState::Wrecked;
+            db.put_vehicle(vehicle, v);
+            tx.log(
+                db,
+                p.account,
+                AuditKind::Vehicle,
+                None,
+                Some(vehicle),
+                None,
+                0,
+            );
+            return;
+        }
+        for (item, d) in dmg {
+            if let Some(mut row) = db.item(item)
+                && d > 0
+                && row.condition > 0
+            {
+                row.condition = row.condition.saturating_sub(d);
+                put_item_logged(db, tx, item, row);
+            }
+        }
+    }
+
+    /// Test fixture (dev builds and the memory store's tests only, never a
+    /// client or server call): a running match on `server_id`, as FATE-60's
+    /// claim and register leave it, without the queue.
+    pub fn dev_open_match(
+        &self,
+        db: &mut dyn Db,
+        match_id: u64,
+        activity: ActivityId,
+        server_id: u32,
+        players: Vec<AccountId>,
+    ) {
+        db.put_match(
+            match_id,
+            MatchRow {
+                activity,
+                state: MatchState::Running,
+                orchestrator: 0,
+                addr: String::new(),
+                claimed_ms: db.now_ms(),
+                players,
+                server_id: Some(server_id),
+            },
+        );
+    }
+
+    /// `MetaStore::match_result`: the caller's line of a reported match.
+    pub fn match_result(&self, db: &dyn Db, acc: AccountId, match_id: u64) -> R<MatchResultRow> {
+        db.match_result(match_id, acc).ok_or(MetaError::NotFound)
     }
 
     /// `MetaStore::craft`.
@@ -2226,7 +2420,7 @@ impl Engine {
         self.throttle(db, acc)?;
         let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
         if owned_vehicle(db, acc, vehicle)?.state != VehicleState::Ok
-            || db.ticket(acc).is_some()
+            || busy(db, acc)
             || a.selected.is_some_and(|v| v != vehicle)
         {
             return Err(MetaError::Conflict);
@@ -2239,7 +2433,14 @@ impl Engine {
             activity,
             vehicle,
         };
-        db.set_ticket(acc, Some(t));
+        let entry = QueueEntry {
+            ticket: t.ticket,
+            activity,
+            vehicle,
+            enqueued_ms: db.now_ms(),
+            mmr: db.mmr(acc, activity).unwrap_or(self.rules().file.mmr_start),
+        };
+        db.set_ticket(acc, Some(entry));
         store(db, req, acc, h, "enqueue", Outcome::Ticket(t));
         Ok(t)
     }
@@ -2257,6 +2458,208 @@ impl Engine {
             db.put_account(acc, a);
         }
         store(db, req, acc, h, "dequeue", Outcome::Unit);
+        Ok(())
+    }
+
+    /// `MetaStore::ticket`.
+    pub fn ticket(&self, db: &dyn Db, acc: AccountId) -> R<TicketStatus> {
+        if let Some(q) = db.ticket(acc) {
+            return Ok(TicketStatus::Queued {
+                activity: q.activity,
+                waited_ms: db.now_ms().saturating_sub(q.enqueued_ms),
+            });
+        }
+        let Some(seat) = db.seat(acc) else {
+            return Ok(TicketStatus::None);
+        };
+        let row = db.match_row(seat.match_id).ok_or(MetaError::NotFound)?;
+        Ok(match row.state {
+            // Reported: the server still shows the results until it closes.
+            MatchState::Running | MatchState::Reported => TicketStatus::Ready {
+                match_id: seat.match_id,
+                addr: row.addr,
+                token: seat.token,
+            },
+            _ => TicketStatus::Starting {
+                match_id: seat.match_id,
+            },
+        })
+    }
+
+    /// `MetaStore::queue_depths` (trusted).
+    pub fn queue_depths(&self, db: &dyn Db, auth: &ServerAuth) -> R<Vec<QueueDepth>> {
+        self.verify(auth, &[ServerRole::Orchestrator], &signing::queue_depths())?;
+        let now = db.now_ms();
+        let mut out = BTreeMap::<ActivityId, QueueDepth>::new();
+        for (_, q) in db.queue() {
+            let d = out.entry(q.activity).or_insert(QueueDepth {
+                activity: q.activity,
+                waiting: 0,
+                oldest_ms: 0,
+            });
+            d.waiting += 1;
+            d.oldest_ms = d.oldest_ms.max(now.saturating_sub(q.enqueued_ms));
+        }
+        Ok(out.into_values().collect())
+    }
+
+    /// `MetaStore::claim_match` (trusted).
+    pub fn claim_match(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        auth: &ServerAuth,
+        activity: ActivityId,
+        most: u32,
+        teams: u8,
+    ) -> R<MatchClaim> {
+        self.verify(
+            auth,
+            &[ServerRole::Orchestrator],
+            &signing::claim_match(req, activity, most, teams),
+        )?;
+        let h = args_hash("claim_match", &(activity, most, teams));
+        replay!(db, req, 0, h, "claim_match", Match);
+        let picked: Vec<(AccountId, QueueEntry)> = db
+            .queue()
+            .into_iter()
+            .filter(|(_, q)| q.activity == activity)
+            .take(most as usize)
+            .collect();
+        if picked.is_empty() {
+            return Err(MetaError::NotFound);
+        }
+        let mmr: Vec<i32> = picked.iter().map(|(_, q)| q.mmr).collect();
+        let match_id = db.next_id();
+        let mut players = Vec::with_capacity(picked.len());
+        for ((account, entry), team) in picked.into_iter().zip(snake_draft(&mmr, teams)) {
+            db.set_ticket(account, None);
+            db.set_seat(
+                account,
+                Some(Seat {
+                    match_id,
+                    team,
+                    entry,
+                    token: vec![],
+                }),
+            );
+            players.push(ClaimedPlayer {
+                account,
+                vehicle: entry.vehicle,
+                team,
+            });
+        }
+        db.put_match(
+            match_id,
+            MatchRow {
+                activity,
+                state: MatchState::Starting,
+                orchestrator: auth.server_id,
+                addr: String::new(),
+                claimed_ms: db.now_ms(),
+                players: players.iter().map(|p| p.account).collect(),
+                server_id: None,
+            },
+        );
+        let claim = MatchClaim {
+            match_id,
+            activity,
+            players,
+        };
+        store(db, req, 0, h, "claim_match", Outcome::Match(claim.clone()));
+        Ok(claim)
+    }
+
+    /// `MetaStore::register_instance` (trusted). Repeating it changes
+    /// nothing; another address or other tokens for the match are refused.
+    pub fn register_instance(
+        &self,
+        db: &mut dyn Db,
+        auth: &ServerAuth,
+        match_id: u64,
+        server_id: u32,
+        addr: String,
+        tokens: Vec<(AccountId, Vec<u8>)>,
+    ) -> R<()> {
+        self.verify(
+            auth,
+            &[ServerRole::Orchestrator],
+            &signing::register_instance(match_id, server_id, &addr, &tokens),
+        )?;
+        let req = internal_req(10, match_id);
+        let h = args_hash("register_instance", &(server_id, &addr, &tokens));
+        replay!(db, req, 0, h, "register_instance");
+        let mut row = own_match(db, auth, match_id)?;
+        if row.state != MatchState::Starting {
+            return Err(MetaError::Conflict);
+        }
+        let named: BTreeSet<AccountId> = tokens.iter().map(|t| t.0).collect();
+        if tokens.len() != row.players.len() || !row.players.iter().all(|p| named.contains(p)) {
+            return Err(MetaError::Conflict);
+        }
+        for (account, token) in tokens {
+            let mut seat = db.seat(account).ok_or(MetaError::NotFound)?;
+            seat.token = token;
+            db.set_seat(account, Some(seat));
+        }
+        row.state = MatchState::Running;
+        row.addr = addr;
+        row.server_id = Some(server_id);
+        db.put_match(match_id, row);
+        store(db, req, 0, h, "register_instance", Outcome::Unit);
+        Ok(())
+    }
+
+    /// `MetaStore::open_matches` (trusted).
+    pub fn open_matches(&self, db: &dyn Db, auth: &ServerAuth) -> R<Vec<(u64, MatchState)>> {
+        self.verify(auth, &[ServerRole::Orchestrator], &signing::open_matches())?;
+        Ok(db
+            .open_matches()
+            .into_iter()
+            .filter(|(_, m)| m.orchestrator == auth.server_id)
+            .map(|(id, m)| (id, m.state))
+            .collect())
+    }
+
+    /// `MetaStore::close_match` (trusted). Closing a closed match changes
+    /// nothing.
+    pub fn close_match(
+        &self,
+        db: &mut dyn Db,
+        auth: &ServerAuth,
+        match_id: u64,
+        requeue: bool,
+    ) -> R<()> {
+        self.verify(
+            auth,
+            &[ServerRole::Orchestrator],
+            &signing::close_match(match_id, requeue),
+        )?;
+        let mut row = own_match(db, auth, match_id)?;
+        if row.state == MatchState::Closed {
+            return Ok(());
+        }
+        // Players already sent to a server have had their match.
+        if requeue && row.state != MatchState::Starting {
+            return Err(MetaError::Conflict);
+        }
+        for &acc in &row.players {
+            let Some(seat) = db.seat(acc).filter(|s| s.match_id == match_id) else {
+                continue;
+            };
+            db.set_seat(acc, None);
+            if requeue {
+                db.set_ticket(acc, Some(seat.entry));
+                continue;
+            }
+            let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+            if a.selected == Some(seat.entry.vehicle) {
+                a.selected = None;
+                db.put_account(acc, a);
+            }
+        }
+        row.state = MatchState::Closed;
+        db.put_match(match_id, row);
         Ok(())
     }
 
@@ -2402,9 +2805,7 @@ impl Engine {
         if v.loaner && drivable {
             return Err(MetaError::Locked);
         }
-        if v.state != VehicleState::Ok
-            || a.selected.is_some_and(|s| s != vehicle)
-            || db.ticket(acc).is_some()
+        if v.state != VehicleState::Ok || a.selected.is_some_and(|s| s != vehicle) || busy(db, acc)
         {
             return Err(MetaError::Conflict);
         }
@@ -2423,7 +2824,7 @@ impl Engine {
         if a.selected.is_none() {
             return Err(MetaError::NotFound);
         }
-        if db.ticket(acc).is_some() {
+        if busy(db, acc) {
             return Err(MetaError::Conflict);
         }
         a.selected = None;
@@ -2525,7 +2926,7 @@ impl Engine {
                 }
                 AuditKind::ItemCreated => items.extend(r.item),
                 AuditKind::ItemDestroyed => return Err(MetaError::Conflict),
-                AuditKind::ItemChanged | AuditKind::Vehicle => {}
+                AuditKind::ItemChanged | AuditKind::Vehicle | AuditKind::Match => {}
             }
         }
         for (&(owner, m), d) in &mats {
@@ -2660,6 +3061,20 @@ impl Engine {
         store(db, req, acc, h, "select_lineage", Outcome::Unit);
         Ok(())
     }
+}
+
+/// Queued, or in a match.
+fn busy(db: &dyn Db, acc: AccountId) -> bool {
+    db.ticket(acc).is_some() || db.seat(acc).is_some()
+}
+
+/// A match, for the orchestrator that claimed it.
+fn own_match(db: &dyn Db, auth: &ServerAuth, id: u64) -> R<MatchRow> {
+    let row = db.match_row(id).ok_or(MetaError::NotFound)?;
+    if row.orchestrator != auth.server_id {
+        return Err(MetaError::Unauthorized);
+    }
+    Ok(row)
 }
 
 fn run_locked(db: &dyn Db, acc: AccountId, vehicle: VehicleId) -> bool {

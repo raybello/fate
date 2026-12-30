@@ -15,7 +15,9 @@
 //! - **kills**: a wreck is credited to the last shooter within the weapons'
 //!   kill-credit window ([`crate::weapons::LastHits`]), worth the activity's
 //!   `score.wreck` to their team;
-//! - **respawn**: a wrecked player gets a fresh vehicle at their team's spawn
+//! - **holds**: a team alone in the middle of the yard for `hold_s` earns a
+//!   hold for each of its players there ([`HoldZone`], [`cue_targets`]);
+//! - **respawn**: a wrecked player flies as a spark ([`crate::spark`]), then gets a fresh vehicle at their team's spawn
 //!   `respawn_s` later ([`crate::activity::respawn_due`]);
 //! - **wrecks for good**: a player whose own vehicle (the one they started
 //!   in) was wrecked is listed, and with `persist_wrecks` the report marks it
@@ -27,10 +29,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use bevy_ecs::prelude::*;
 use fate_core::{Tick, Vec3};
+use fate_sim::PhysicsWorld;
 use serde::Deserialize;
 
 use crate::activity::MatchClock;
-use crate::damage::{DamageRules, PartBroken, VehicleWrecked};
+use crate::damage::{DamageRules, PartBroken, VehicleWrecked, Wrecked};
+use crate::objective_cues::{CueTarget, CueTargetKind};
+use crate::physics::Physics;
+use crate::scavenge::Pickup;
 use crate::vehicle::{DriverInput, Vehicles};
 use crate::weapons::{HitEvent, KILL_CREDIT_TICKS, LastHits};
 
@@ -68,14 +74,26 @@ pub struct BrawlMap {
     pub spawn_z: f32,
 }
 
-/// The loot the result rolls (FATE-61).
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+/// The zone to hold.
+#[derive(Copy, Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BrawlLoot {
-    /// The loot table's source id.
-    pub table: String,
-    /// The origin trait.
-    pub origin: String,
+pub struct HoldZone {
+    /// Its centre, m.
+    pub x: f32,
+    /// See `x`.
+    pub z: f32,
+    /// Its radius, m.
+    pub radius_m: f32,
+    /// How long a team must have it to itself for one hold, s.
+    pub hold_s: f32,
+}
+
+impl HoldZone {
+    /// Whether `p` is in it.
+    pub fn contains(&self, p: Vec3) -> bool {
+        let (dx, dz) = (p.x - self.x, p.z - self.z);
+        dx * dx + dz * dz <= self.radius_m * self.radius_m
+    }
 }
 
 /// Scrapyard Brawl's rules (`brawl:` in an activity file).
@@ -98,8 +116,12 @@ pub struct BrawlDef {
     pub contribution: BrawlContribution,
     /// The yard.
     pub map: BrawlMap,
-    /// Rewards.
-    pub loot: BrawlLoot,
+    /// The objective, if the yard has one.
+    pub hold: Option<HoldZone>,
+    /// How long a wreck stays, s.
+    pub wreck_life_s: f32,
+    /// How long a salvage pickup stays, s.
+    pub pickup_life_s: f32,
 }
 
 impl BrawlDef {
@@ -119,6 +141,15 @@ impl BrawlDef {
         if m.gaps_x.is_empty() || m.gap_m <= 0.0 || m.stack_every_m <= 0.0 {
             return Err("brawl: the lines need gaps and a spacing".into());
         }
+        if self
+            .hold
+            .is_some_and(|h| h.radius_m <= 0.0 || h.hold_s <= 0.0)
+        {
+            return Err("brawl: the hold zone needs a radius and a time".into());
+        }
+        if self.wreck_life_s < self.respawn_s || self.pickup_life_s < 0.0 {
+            return Err("brawl: a wreck must last until its player respawns".into());
+        }
         Ok(())
     }
 
@@ -137,7 +168,7 @@ pub struct BrawlMetrics {
     pub assists: u32,
     /// Damage done to enemy vehicles.
     pub damage: f32,
-    /// Objective holds (none in the MVP yard).
+    /// Objective holds ([`HoldZone`]).
     pub holds: u32,
     /// Times wrecked.
     pub deaths: u32,
@@ -166,6 +197,8 @@ pub struct BrawlRun {
     pub own: BTreeMap<usize, Entity>,
     /// Players whose own vehicle was wrecked.
     pub own_wrecked: BTreeSet<usize>,
+    /// The team that has the hold zone to itself, and for how many ticks.
+    pub holding: Option<(u8, u32)>,
     /// Respawns given.
     pub respawns: u32,
     /// The last enemy hit on each part: (vehicle, part index) → (slot, tick).
@@ -184,6 +217,7 @@ impl BrawlRun {
             metrics: BTreeMap::new(),
             own: BTreeMap::new(),
             own_wrecked: BTreeSet::new(),
+            holding: None,
             respawns: 0,
             last_part_hit: BTreeMap::new(),
             vital_breaks: Vec::new(),
@@ -206,6 +240,28 @@ impl BrawlRun {
             Some(1)
         } else {
             None
+        }
+    }
+
+    /// One tick of the hold zone with the players in `inside` in it. Both
+    /// teams there, or nobody: the count starts again.
+    pub fn hold(&mut self, inside: &[usize]) {
+        let Some(zone) = self.def.hold else { return };
+        let teams: BTreeSet<u8> = inside.iter().map(|s| self.def.team(*s)).collect();
+        let (Some(team), 1) = (teams.first().copied(), teams.len()) else {
+            self.holding = None;
+            return;
+        };
+        let held = match self.holding {
+            Some((t, n)) if t == team => n + 1,
+            _ => 1,
+        };
+        self.holding = Some((team, held));
+        if held >= crate::ai::ticks(zone.hold_s) {
+            for s in inside {
+                self.metrics.entry(*s).or_default().holds += 1;
+            }
+            self.holding = Some((team, 0));
         }
     }
 
@@ -265,8 +321,7 @@ pub fn brawl_post(
     mut run: ResMut<BrawlRun>,
 ) {
     let now = tick.0;
-    let live = clock.running_from.is_some_and(|f| now >= f) && !clock.over;
-    if !live {
+    if !clock.live(now) {
         hits.clear();
         broken.clear();
         wrecks.clear();
@@ -309,6 +364,99 @@ pub fn brawl_post(
     }
 }
 
+/// Counts the hold zone ([`BrawlRun::hold`]).
+pub fn brawl_hold(
+    tick: Res<Tick>,
+    clock: Res<MatchClock>,
+    p: Res<Physics>,
+    v: Res<Vehicles>,
+    drivers: Query<&DriverInput, Without<Wrecked>>,
+    mut run: ResMut<BrawlRun>,
+) {
+    if !clock.live(tick.0) {
+        return;
+    }
+    let Some(zone) = run.def.hold else { return };
+    let mut inside: Vec<usize> =
+        v.0.iter()
+            .filter(|e| p.world.body_exists(e.assembly.root))
+            .filter(|e| zone.contains(p.world.body_state(e.assembly.root).pos))
+            .filter_map(|e| drivers.get(e.entity).ok().map(|d| d.0))
+            .collect();
+    inside.sort_unstable();
+    run.hold(&inside);
+}
+
+/// Where the player in `slot` should go: the hold zone, for the client's
+/// objective cues (FATE-158). Empty before the match runs and after it.
+pub fn cue_targets(world: &World, slot: usize) -> Vec<CueTarget> {
+    let (Some(run), Some(clock), Some(tick)) = (
+        world.get_resource::<BrawlRun>(),
+        world.get_resource::<MatchClock>(),
+        world.get_resource::<Tick>(),
+    ) else {
+        return Vec::new();
+    };
+    let Some(zone) = run.def.hold.filter(|_| clock.live(tick.0)) else {
+        return Vec::new();
+    };
+    let me = world
+        .iter_entities()
+        .find(|e| e.get::<DriverInput>().is_some_and(|d| d.0 == slot) && !e.contains::<Wrecked>())
+        .map(|e| e.id());
+    let inside = world.get_resource::<Vehicles>().is_some_and(|v| {
+        let p = world.resource::<Physics>();
+        v.0.iter()
+            .filter(|e| Some(e.entity) == me && p.world.body_exists(e.assembly.root))
+            .any(|e| zone.contains(p.world.body_state(e.assembly.root).pos))
+    });
+    vec![CueTarget {
+        kind: CueTargetKind::Defend,
+        pos: Vec3::new(zone.x, 0.0, zone.z),
+        radius: zone.radius_m,
+        inside,
+        label: "Hold the yard".into(),
+        path: None,
+    }]
+}
+
+/// Clears away old wrecks and salvage pickups ([`BrawlDef::wreck_life_s`]),
+/// so a long match costs no more per tick than a short one.
+pub fn brawl_tidy(world: &mut World) {
+    let now = world.resource::<Tick>().0;
+    let (wreck, pickup) = {
+        let d = &world.resource::<BrawlRun>().def;
+        (
+            crate::ai::ticks(d.wreck_life_s),
+            crate::ai::ticks(d.pickup_life_s),
+        )
+    };
+    let mut old: Vec<Entity> = world
+        .query::<(Entity, &Wrecked)>()
+        .iter(world)
+        .filter(|(_, w)| w.respawned && now >= w.tick.saturating_add(wreck))
+        .map(|(e, _)| e)
+        .collect();
+    old.sort_unstable();
+    for e in old {
+        crate::vehicle::despawn_vehicle(world, e);
+    }
+    let mut stale: Vec<(Entity, fate_sim::BodyHandle)> = world
+        .query::<(Entity, &Pickup)>()
+        .iter(world)
+        .filter(|(_, p)| p.age_ticks >= pickup)
+        .map(|(e, p)| (e, p.body))
+        .collect();
+    stale.sort_unstable_by_key(|(e, _)| *e);
+    for (e, body) in stale {
+        let mut p = world.resource_mut::<Physics>();
+        if p.world.body_exists(body) {
+            p.world.remove_body(body);
+        }
+        world.despawn(e);
+    }
+}
+
 /// The team spawn point of `slot`: rows abreast at `spawn_z`, team 0 on +Z
 /// facing −Z, team 1 on −Z facing +Z.
 pub fn spawn_pose(def: &BrawlDef, slot: usize) -> fate_sim::Isometry {
@@ -340,7 +488,7 @@ pub struct BrawlRespawn(pub fate_sim::vehicle::VehicleDef);
 pub fn brawl_respawn(world: &mut World) {
     let now = world.resource::<Tick>().0;
     let clock = *world.resource::<MatchClock>();
-    if !(clock.running_from.is_some_and(|f| now >= f) && !clock.over) {
+    if !clock.live(now) {
         return;
     }
     let Some(vehicle) = world.get_resource::<BrawlRespawn>().map(|r| r.0.clone()) else {
@@ -362,7 +510,7 @@ pub fn install(app: &mut fate_core::App) {
     use fate_core::FixedUpdate;
     app.world.init_resource::<MatchClock>();
     app.fixed.add_systems(
-        (brawl_post, brawl_respawn)
+        (brawl_post, brawl_hold, brawl_respawn, brawl_tidy)
             .chain()
             .in_set(crate::physics::PostStep::Mission)
             .in_set(FixedUpdate),
@@ -420,6 +568,27 @@ mod tests {
         assert_eq!(run.points, [2.25, 0.0]);
         assert_eq!(run.metrics[&0].kills, 2);
         assert_eq!(run.leader(), Some(0));
+    }
+
+    #[test]
+    fn a_team_alone_in_the_zone_earns_holds() {
+        let mut run = BrawlRun::new(def(), 1.0);
+        let n = crate::ai::ticks(run.def.hold.expect("a zone").hold_s);
+        let holds = |r: &BrawlRun, s| r.metrics.get(&s).map_or(0, |m| m.holds);
+        for _ in 0..n - 1 {
+            run.hold(&[0, 1]);
+        }
+        assert_eq!(holds(&run, 0), 0);
+        run.hold(&[0, 1]);
+        assert_eq!((holds(&run, 0), holds(&run, 1)), (1, 1));
+        // An enemy in the zone starts the count again.
+        for _ in 0..n - 1 {
+            run.hold(&[0]);
+        }
+        run.hold(&[0, 6]);
+        run.hold(&[0]);
+        assert_eq!(holds(&run, 0), 1);
+        assert_eq!(run.points, [0.0; 2], "holds are no team points");
     }
 
     #[test]

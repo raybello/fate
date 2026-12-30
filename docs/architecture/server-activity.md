@@ -88,6 +88,8 @@ nothing. FATE-62 and FATE-63 add their own rules.
 | Somebody new joins | Accepted in the lobby and countdown, refused once the match runs |
 | Every slot has been given up | The match closes |
 
+Players from the queue present a [join token](matchmaking.md#join-tokens), which `door` checks.
+
 ## Where things were 200 ms ago
 
 After each tick `fate_game::lag_comp::LagHistory` keeps the pose of every part of every vehicle at

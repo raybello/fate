@@ -30,6 +30,7 @@ fn mem(seed: u64) -> Mem {
     let mut v = TestVerifier::default();
     v.register(1, ServerRole::Activity, 0xa11);
     v.register(2, ServerRole::World, 0xb22);
+    v.register(3, ServerRole::Orchestrator, 0xc33);
     let verifier = Arc::new(v);
     let store = Arc::new(MemoryStore::new(MemoryConfig {
         rules: rules.clone(),
@@ -50,6 +51,16 @@ fn mem(seed: u64) -> Mem {
 
 #[async_trait]
 impl Harness for Mem {
+    async fn open_match(
+        &self,
+        match_id: u64,
+        activity: ActivityId,
+        server_id: u32,
+        players: Vec<AccountId>,
+    ) {
+        self.store
+            .dev_open_match(match_id, activity, server_id, players);
+    }
     fn store(&self) -> Arc<dyn MetaStore> {
         self.store.clone()
     }
@@ -62,7 +73,8 @@ impl Harness for Mem {
     fn sign(&self, role: ServerRole, msg: &[u8]) -> ServerAuth {
         let id = match role {
             ServerRole::Activity => 1,
-            _ => 2,
+            ServerRole::World => 2,
+            ServerRole::Orchestrator => 3,
         };
         self.verifier.sign(id, msg)
     }
@@ -137,17 +149,16 @@ fn calls_fit_the_50us_budget() {
         activity: ActivityId::of("activity.test"),
         source: LootSourceId::of(conformance::keys::SRC_COMMON_TIRES),
         origin: None,
-        players: vec![PlayerResult {
-            account: session.account,
-            contribution: 100,
-            completed: true,
-        }],
+        duration_s: 60,
+        players: vec![PlayerResult::new(session.account, 100)],
     };
     let auth = h.sign(
         ServerRole::Activity,
-        &fate_meta::signing::grant_loot(&report),
+        &fate_meta::signing::report_match_result(&report),
     );
-    pollster::block_on(s.grant_loot(&auth, report)).expect("spare tyres");
+    h.store
+        .dev_open_match(77, report.activity, auth.server_id, vec![session.account]);
+    pollster::block_on(s.report_match_result(&auth, report)).expect("spare tyres");
     let loose: Vec<_> = pollster::block_on(s.inventory(&session))
         .expect("inv")
         .items

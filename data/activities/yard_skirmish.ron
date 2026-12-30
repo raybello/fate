@@ -8,8 +8,11 @@
     // of slots.
     scenario: "server.yard30",
     // Players needed to start once the join wait is over. The match starts
-    // sooner when every slot is filled.
+    // sooner when every slot is filled. Matchmaking starts a server as soon
+    // as this many are queued.
     min_players: 2,
+    // Teams the players are drafted into by rating; 0 for none.
+    teams: 2,
     // Longest wait for players to join, s.
     join_wait_s: 60.0,
     // From the start being certain to vehicles moving, s.
@@ -32,4 +35,14 @@
         deg_per_s: 720.0,
         window_ticks: 12,
     ),
+    // What the match reports to the meta store when it ends (FATE-61): the
+    // loot table and contribution per point of score (a wreck is 1 point,
+    // so 100 a wreck, as Scrapyard Brawl's 100 x kills; FATE-62 brings
+    // Brawl's whole formula). The store caps contribution at economy.ron's
+    // matches.max_contribution.
+    results: Some((
+        loot: "activity.scrapyard_brawl",
+        origin: Some("origin.scrap_born"),
+        contribution_per_point: 100.0,
+    )),
 )

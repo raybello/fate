@@ -8,6 +8,8 @@
     scenario: "activity.scrapyard_brawl",
     // Matchmaking claims a match at 8 queued (07b §7); 6 a side at most.
     min_players: 8,
+    // Drafted by rating (FATE-60); each team sits in its own half of the slots.
+    teams: 2,
     join_wait_s: 60.0,
     countdown_s: 10.0,
     // 10 minutes, or the first team to 50.
@@ -33,12 +35,12 @@
         // A wrecked player escapes as a spark and gets a vehicle at their
         // team's spawn this long after the wreck, s.
         respawn_s: 5.0,
-        // The owner's choice (needs-owner): true, a player's own vehicle that
-        // was wrecked in the match is wrecked for good when it ends (it comes
-        // back as breakdown parts); false, activity wrecks only cost
-        // condition. The match is the same either way; only the report
-        // differs.
-        persist_wrecks: false,
+        // The owner's rule: a player's own vehicle that was wrecked in the
+        // match is wrecked for good when it ends (it comes back as breakdown
+        // parts). false: activity wrecks only cost condition. The match is
+        // the same either way; only the report differs. data/economy.ron's
+        // matches.persist_wrecks must say the same (a test checks).
+        persist_wrecks: true,
         // Only vehicles with a weapon may enter.
         armed_only: true,
         // Contribution: per_kill x kills + per_assist x assists
@@ -66,9 +68,27 @@
             // The spawn rows' centres, m from the centre along z.
             spawn_z: 105.0,
         ),
-        loot: (
-            table: "activity.scrapyard_brawl",
-            origin: "origin.scrap_born",
-        ),
+        // The objective: a zone in the middle of the yard. A team alone in it
+        // for hold_s earns one hold for each of its players inside, again
+        // and again. Holds count towards contribution, not team points.
+        hold: Some((
+            x: 0.0,
+            z: 0.0,
+            radius_m: 10.0,
+            hold_s: 15.0,
+        )),
+        // How long wrecks lie about before they despawn, s, and salvage
+        // pickups likewise (damage.ron's husk_life_s keeps wrecks for two
+        // minutes, and pickups never go: too much for a match with a wreck
+        // every few seconds).
+        wreck_life_s: 20.0,
+        pickup_life_s: 20.0,
+    )),
+    // What the match reports when it ends (FATE-61). A player's score is
+    // already their contribution, so it counts once.
+    results: Some((
+        loot: "activity.scrapyard_brawl",
+        origin: Some("origin.scrap_born"),
+        contribution_per_point: 1.0,
     )),
 )
