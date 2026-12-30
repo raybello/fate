@@ -290,11 +290,13 @@ fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {
         let b = asset_check::parse_budgets(&text, &budgets.display().to_string())?;
         let reviews = asset_check::check_meshes(&root, &b);
         let mut mesh_failed = 0;
-        println!("| Model | Triangles | Vertices | ACMR | MB | Meshes / hulls / anchors |");
-        println!("| --- | --- | --- | --- | --- | --- |");
+        println!(
+            "| Model | Triangles | Vertices | ACMR | MB | Meshes / hulls / anchors | LODs: triangles (deviation, mm) |"
+        );
+        println!("| --- | --- | --- | --- | --- | --- | --- |");
         for (name, r) in &reviews {
             println!(
-                "| {name} | {} -> {} | {} -> {} | {:.2} -> {:.2} | {:.2} | {} / {} / {} |",
+                "| {name} | {} -> {} | {} -> {} | {:.2} -> {:.2} | {:.2} | {} / {} / {} | {} |",
                 r.triangles.0,
                 r.triangles.1,
                 r.vertices.0,
@@ -304,7 +306,8 @@ fn asset_check_cmd(args: Vec<String>) -> Result<ExitCode> {
                 r.bytes as f64 / 1_048_576.0,
                 r.tree.0,
                 r.tree.1,
-                r.tree.2
+                r.tree.2,
+                lod_cells(&r.lods)
             );
             for f in &r.findings {
                 eprintln!("  FAIL {name}: {f}");
@@ -372,19 +375,42 @@ fn mesh_opt_cmd(args: Vec<String>) -> Result<ExitCode> {
     if jobs.is_empty() {
         bail!("{USAGE}");
     }
-    println!("| Model | Triangles | Vertices | ACMR | Vertex bytes | File bytes |");
-    println!("| --- | --- | --- | --- | --- | --- |");
-    for (glb, class) in jobs {
+    let lods = fate_core::lods::ModelLods::builtin();
+    println!(
+        "| Model | Triangles | Vertices | ACMR | Vertex bytes | File bytes | LODs: triangles (deviation, mm) |"
+    );
+    println!("| --- | --- | --- | --- | --- | --- | --- |");
+    // Each model on its own, a few at a time, reported in order.
+    let run = |(glb, class): &(PathBuf, &str)| {
         let budget = b.class(class).max_triangles as u64;
-        let s = fate_tools::mesh_opt::optimise_file(&glb, Some(budget), &b.mesh_opt)
-            .map_err(|e| anyhow::anyhow!(e))?;
+        let steps = lods.class(class);
+        fate_tools::mesh_opt::optimise_file(glb, Some(budget), &b.mesh_opt, steps, lods)
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let done = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(job) = jobs.get(i) else { break };
+                    let r = run(job);
+                    done.lock().expect("results").insert(i, r);
+                }
+            });
+        }
+    });
+    let done = done.into_inner().expect("results");
+    for ((glb, _), s) in jobs.iter().zip(done.into_values()) {
+        let s = s.map_err(|e| anyhow::anyhow!(e))?;
         let (t, v, a) = (s.tris(), s.verts(), s.acmr());
         let vb = s.prims.iter().fold((0, 0), |x, p| {
             (x.0 + p.vertex_bytes.0, x.1 + p.vertex_bytes.1)
         });
         println!(
-            "| {} | {} -> {} | {} -> {} | {:.2} -> {:.2} | {} -> {} | {} -> {} |",
-            glb.strip_prefix(&root).unwrap_or(&glb).display(),
+            "| {} | {} -> {} | {} -> {} | {:.2} -> {:.2} | {} -> {} | {} -> {} | {} |",
+            glb.strip_prefix(&root).unwrap_or(glb).display(),
             t.0,
             t.1,
             v.0,
@@ -394,10 +420,20 @@ fn mesh_opt_cmd(args: Vec<String>) -> Result<ExitCode> {
             vb.0,
             vb.1,
             s.bytes.0,
-            s.bytes.1
+            s.bytes.1,
+            lod_cells(&s.lods)
         );
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Each coarser level's triangles and deviation.
+fn lod_cells(lods: &[fate_tools::mesh_opt::LodStats]) -> String {
+    lods.iter()
+        .skip(1)
+        .map(|l| format!("{} ({:.0})", l.triangles, l.deviation_m * 1e3))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Prints one report; true when it passed.

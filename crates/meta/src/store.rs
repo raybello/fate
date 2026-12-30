@@ -150,6 +150,22 @@ pub trait MetaStore: Send + Sync {
 
     // vehicles, wrecks and the garage
 
+    /// Sets the account's display name (FATE-99): `meta.ron`'s
+    /// `accounts` rules, else `Implausible`. Names need not be unique.
+    async fn set_display_name(
+        &self,
+        req: RequestId,
+        s: &Session,
+        name: String,
+    ) -> Result<(), MetaError>;
+    /// Starts linking this account to an identity provider (FATE-99):
+    /// `secret` is 16 random bytes the client made. Returns when it stops
+    /// working (store ms).
+    async fn begin_link(&self, s: &Session, secret: [u8; 16]) -> Result<u64, MetaError>;
+    /// Finishes a link: signs in with the provider's credential and joins it
+    /// to the account `secret` names. Afterwards that credential signs in to
+    /// the same account on any device (account recovery).
+    async fn link(&self, cred: Credential, secret: [u8; 16]) -> Result<Session, MetaError>;
     /// The garage, including the loaner when no vehicle is drivable.
     async fn garage(&self, s: &Session) -> Result<Vec<VehicleView>, MetaError>;
     /// Renames a vehicle.

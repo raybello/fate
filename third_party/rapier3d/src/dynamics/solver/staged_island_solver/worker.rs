@@ -681,6 +681,7 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                             load: pgs_iter == 0,
                             store: pgs_iter + 1 == group.num_pgs_iterations
                                 && params.num_internal_stabilization_iterations == 0,
+                            rebuild_generic: substep_id == 0 && pgs_iter == 0,
                         },
                         params,
                         solved_dt,
@@ -790,6 +791,9 @@ pub(super) unsafe fn run_worker(ctx: &SharedCtx, worker_id: usize) {
                         BatchSync {
                             load: stab_iter == 0 && group.num_pgs_iterations == 0,
                             store: stab_iter + 1 == params.num_internal_stabilization_iterations,
+                            rebuild_generic: substep_id == 0
+                                && stab_iter == 0
+                                && group.num_pgs_iterations == 0,
                         },
                         params,
                         solved_dt + params.dt,
