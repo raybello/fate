@@ -2269,6 +2269,7 @@ dependencies = [
 name = "fate-replay"
 version = "0.1.0"
 dependencies = [
+ "bevy_ecs",
  "bincode",
  "fate-core",
  "fate-game",
