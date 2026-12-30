@@ -228,7 +228,12 @@ water_draws = 60
 # Raised to 6.8 in FATE-136 part 3a: the solo store (the fate-meta engine and
 # its in-memory store) runs in the web client until Phase 3 moves it to the
 # server. Main stood at 6.38 MB, and the diet bought the room.
-wasm_gz_mb = 6.8
+# Raised to 6.9 in FATE-57 (PR 240): the browser joins match servers, so
+# the web client links the netcode (prediction, interpolation, the
+# snapshot codec and the WebTransport/WebSocket glue): 6.801 MB gzip with
+# fate-client-web at opt-level s and fate-transport at z. FATE-60's
+# SpacetimeDB lobby raises it again on top of this.
+wasm_gz_mb = 6.9
 
 [mem]
 # Peak resident memory of fate-sim-run during the perf run.
