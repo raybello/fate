@@ -81,3 +81,33 @@ modes on this run.
 | --- | ---: | ---: | ---: |
 | Mission 1 | 8.93 / 4.90 | 8.48 / 3.82 | 20.16 / 19.84 |
 | World sandbox | 10.23 / 5.13 | 9.09 / 4.87 | 42.18 / 38.78 |
+
+## Probe lighting
+
+Pass `--gi low` or `--gi high` on desktop, or `?gi=low` and `?gi=high` on
+the web. The client samples a camera-local grid of 125 probes in absolute
+world space. Each probe estimates visible sky and diffuse bounce using
+read-only rays against static terrain and world geometry. The grid retains
+samples as it scrolls and refreshes a capped number of probes each frame.
+That refresh picks up collider changes when digging or building, including
+when the camera is still. Emitters, headlights and direct sunlight keep
+their own lighting terms.
+
+```mermaid
+flowchart LR
+    C["Camera and floating origin"] --> P["Scroll and refresh probe cells"]
+    W["Read-only static terrain and prop ray queries"] --> P
+    P --> T["500 B RGBA8 volume"]
+    T --> L["Forward shading · trilinear sky and diffuse bounce"]
+```
+
+| Tier | Spacing | Trace length | Probes per frame | Maximum static rays per frame |
+| --- | ---: | ---: | ---: | ---: |
+| Off | — | — | 0 | 0 |
+| Low | 8 m | 24 m | 2 | 10 |
+| High | 5 m | 32 m | 4 | 36 |
+
+Both clients default to Off while the active tiers await frame-time
+measurements. Tier settings live in `data/irradiance.ron`.
+[ADR 0019](../adr/0019-irradiance-probes.md) describes the alternatives and
+the measurement required before enabling a tier by default.

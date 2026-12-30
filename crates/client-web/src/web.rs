@@ -270,6 +270,13 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
     if let Some(time) = time {
         demo.set_time(time);
     }
+    if let Some(tier) = opts
+        .gi
+        .as_deref()
+        .and_then(fate_render::irradiance::Tier::parse)
+    {
+        demo.set_irradiance(tier);
+    }
     let save_slot = {
         let s = &mut *state.borrow_mut();
         if let Some(s) = demo.showcase.as_mut() {
