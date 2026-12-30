@@ -16,6 +16,7 @@ struct Stdb {
     rules: MetaRules,
     activity: ServerKey,
     world: ServerKey,
+    orchestrator: ServerKey,
     nonce: u64,
     /// The dev identity provider, served on a local port (FATE-99).
     issuer: Arc<fate_auth::DevIssuer>,
@@ -49,6 +50,7 @@ fn harness(url: &str, db: &str) -> Stdb {
     let id = (nonce % 1_000_000) as u32 * 4;
     let activity = ServerKey::from_secret(id + 1, ServerRole::Activity, secret(1));
     let world = ServerKey::from_secret(id + 2, ServerRole::World, secret(2));
+    let orchestrator = ServerKey::from_secret(id + 3, ServerRole::Orchestrator, secret(3));
     pollster::block_on(async {
         store
             .register_server(&activity)
@@ -58,6 +60,10 @@ fn harness(url: &str, db: &str) -> Stdb {
             .register_server(&world)
             .await
             .expect("register the world server");
+        store
+            .register_server(&orchestrator)
+            .await
+            .expect("register the orchestrator");
     });
     let rules = MetaRules::load(&MetaRules::repo_data_dir()).expect("data/meta.ron loads");
     // A dev provider on a free port, which the local SpacetimeDB fetches the
@@ -73,6 +79,7 @@ fn harness(url: &str, db: &str) -> Stdb {
         rules,
         activity,
         world,
+        orchestrator,
         nonce,
         issuer,
     }
@@ -96,7 +103,8 @@ impl Harness for Stdb {
     fn sign(&self, role: ServerRole, msg: &[u8]) -> ServerAuth {
         match role {
             ServerRole::Activity => self.activity.sign(msg),
-            _ => self.world.sign(msg),
+            ServerRole::World => self.world.sign(msg),
+            ServerRole::Orchestrator => self.orchestrator.sign(msg),
         }
     }
     async fn advance_secs(&self, secs: u64) {

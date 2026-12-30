@@ -7,6 +7,7 @@
 
 pub mod abilities;
 pub mod ability_systems;
+pub mod activity;
 pub mod ai;
 pub mod aim;
 pub mod cargo;
@@ -22,6 +23,7 @@ pub mod garage;
 pub mod haul;
 pub mod inventory_store;
 pub mod items;
+pub mod lag_comp;
 pub mod lod;
 pub mod loot;
 pub mod meta_bridge;
@@ -34,6 +36,7 @@ pub mod power;
 pub mod project;
 pub mod props;
 pub mod pump;
+pub mod quarry;
 pub mod replicate;
 pub mod rewind;
 pub mod save;

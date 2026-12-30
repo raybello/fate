@@ -1,0 +1,271 @@
+//! What decides a match.
+
+use std::collections::BTreeMap;
+
+use bevy_ecs::prelude::World;
+use fate_game::activity::{ActivityDef, ScoreDef};
+use fate_game::quarry::{Outcome, QuarryDef, QuarryRun};
+
+/// Something the rules may score.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub enum ActivityEvent {
+    /// A vehicle was wrecked.
+    Wrecked {
+        /// Its player and team.
+        victim: Party,
+        /// Who gets the credit, if a recent hit earned it.
+        by: Option<Party>,
+    },
+}
+
+/// A vehicle's player slot and team.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+pub struct Party {
+    /// The player driving it.
+    pub slot: Option<usize>,
+    /// Its team.
+    pub team: Option<u8>,
+}
+
+/// One player's line in [`MatchResults`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlayerResult {
+    /// Their slot.
+    pub slot: usize,
+    /// The role they played, if the activity has roles.
+    pub role: Option<&'static str>,
+    /// Their score: the contribution loot is rolled from.
+    pub contribution: f32,
+    /// Still connected at the end.
+    pub completed: bool,
+}
+
+/// What a match came to: the activity server's half of the match report
+/// (FATE-61 signs it and rolls the loot).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MatchResults {
+    /// The activity's id.
+    pub activity: String,
+    /// Why it ended.
+    pub reason: crate::lifecycle::EndReason,
+    /// Time played, s.
+    pub played_s: f32,
+    /// The outcome's id, if the activity has outcomes.
+    pub outcome: Option<&'static str>,
+    /// Scale on the loot table's drop count.
+    pub drop_scale: f32,
+    /// Every slot a player took.
+    pub players: Vec<PlayerResult>,
+}
+
+/// One activity's rules. The server calls them only while the match runs.
+/// They must be deterministic: they see simulation state and nothing else.
+pub trait ActivityRules: Send {
+    /// Something happened this tick.
+    fn on_event(&mut self, event: &ActivityEvent);
+    /// After the tick's events.
+    fn on_tick(&mut self, _tick: u32, _world: &World) {}
+    /// The score of the player in `slot`.
+    fn score(&self, slot: usize) -> f32;
+    /// Whether the match is decided.
+    fn is_over(&self) -> bool;
+    /// The role the player in `slot` played, for the report, if the
+    /// activity has roles.
+    fn role(&self, _slot: usize) -> Option<&'static str> {
+        None
+    }
+    /// How the match came out for everyone, if the activity says: an id and
+    /// the scale on the loot table's drop count (FATE-61 rolls it).
+    fn outcome(&self) -> Option<(&'static str, f32)> {
+        None
+    }
+}
+
+/// The rules `def` plays by: Quarry Rush's if it has them, otherwise points
+/// for wrecks.
+pub fn rules_for(def: &ActivityDef) -> Box<dyn ActivityRules> {
+    match &def.quarry {
+        Some(q) => Box::new(QuarryRules::new(q.clone())),
+        None => Box::new(WreckRules::new(def.score)),
+    }
+}
+
+/// Quarry Rush (FATE-63): the simulation keeps the ledger
+/// ([`QuarryRun`]); these rules read it after every tick. A player's score
+/// is their contribution, the match is decided when the quota is met, and
+/// the outcome follows the share of the quota delivered.
+#[derive(Clone, Debug)]
+pub struct QuarryRules {
+    def: QuarryDef,
+    scores: Vec<(f32, Option<&'static str>)>,
+    delivered: f32,
+    quota: f32,
+}
+
+impl QuarryRules {
+    /// Nothing delivered yet.
+    pub fn new(def: QuarryDef) -> Self {
+        Self {
+            def,
+            scores: Vec::new(),
+            delivered: 0.0,
+            quota: 0.0,
+        }
+    }
+
+    /// Ore delivered and the quota, units.
+    pub fn progress(&self) -> (f32, f32) {
+        (self.delivered, self.quota)
+    }
+}
+
+impl ActivityRules for QuarryRules {
+    fn on_event(&mut self, _event: &ActivityEvent) {}
+
+    fn on_tick(&mut self, _tick: u32, world: &World) {
+        let Some(run) = world.get_resource::<QuarryRun>() else {
+            return;
+        };
+        let slots = run.metrics.keys().next_back().map_or(0, |s| s + 1);
+        self.scores = run
+            .contributions(slots.max(run.players))
+            .into_iter()
+            .map(|(c, r)| (c, r.map(|r| r.id())))
+            .collect();
+        self.delivered = run.delivered;
+        self.quota = run.quota;
+    }
+
+    fn score(&self, slot: usize) -> f32 {
+        self.scores.get(slot).map_or(0.0, |s| s.0)
+    }
+
+    fn is_over(&self) -> bool {
+        self.quota > 0.0 && self.delivered >= self.quota
+    }
+
+    fn role(&self, slot: usize) -> Option<&'static str> {
+        self.scores.get(slot).and_then(|s| s.1)
+    }
+
+    fn outcome(&self) -> Option<(&'static str, f32)> {
+        let o = Outcome::of(&self.def.outcome, self.delivered, self.quota);
+        Some((o.id(), o.drop_scale(&self.def.outcome)))
+    }
+}
+
+/// Points for wrecking enemies, by player and by team ([`ScoreDef`]).
+#[derive(Clone, Debug)]
+pub struct WreckRules {
+    def: ScoreDef,
+    players: BTreeMap<usize, f32>,
+    teams: BTreeMap<u8, f32>,
+}
+
+impl WreckRules {
+    /// No points yet.
+    pub fn new(def: ScoreDef) -> Self {
+        Self {
+            def,
+            players: BTreeMap::new(),
+            teams: BTreeMap::new(),
+        }
+    }
+}
+
+impl ActivityRules for WreckRules {
+    fn on_event(&mut self, event: &ActivityEvent) {
+        let ActivityEvent::Wrecked { victim, by } = event;
+        let Some(by) = by else { return };
+        let friendly = by.team.is_some() && by.team == victim.team;
+        let own = by.slot.is_some() && by.slot == victim.slot;
+        if friendly || own {
+            return;
+        }
+        if let Some(s) = by.slot {
+            *self.players.entry(s).or_default() += self.def.wreck;
+        }
+        if let Some(t) = by.team {
+            *self.teams.entry(t).or_default() += self.def.wreck;
+        }
+    }
+
+    fn score(&self, slot: usize) -> f32 {
+        self.players.get(&slot).copied().unwrap_or(0.0)
+    }
+
+    fn is_over(&self) -> bool {
+        self.def
+            .to_win
+            .is_some_and(|w| self.teams.values().any(|t| *t >= w))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fate_game::quarry::{QuarryLayout, RoleMetrics};
+
+    #[test]
+    fn quarry_rules_read_the_ledger() {
+        let def = fate_game::activity::find("activity.quarry_rush").expect("quarry rush");
+        let q = def.quarry.clone().expect("rules");
+        let mut rules = rules_for(&def);
+        let mut world = World::new();
+        let mut run = QuarryRun::new(q.clone(), QuarryLayout::new(&q, 1, 4), 1);
+        run.players = 4;
+        run.quota = q.quota(4);
+        run.metrics.insert(
+            0,
+            RoleMetrics {
+                dug_m3: 10.0,
+                ..Default::default()
+            },
+        );
+        run.metrics.insert(
+            1,
+            RoleMetrics {
+                delivered: 2000.0,
+                ..Default::default()
+            },
+        );
+        run.delivered = 2200.0;
+        world.insert_resource(run);
+        rules.on_tick(1, &world);
+        // 2,200 of 3,600 is 61%: partial, at half the drops.
+        assert_eq!(rules.outcome(), Some(("partial", 0.5)));
+        assert!(!rules.is_over());
+        assert_eq!(rules.role(0), Some("digger"));
+        assert_eq!(rules.role(1), Some("hauler"));
+        assert_eq!(rules.role(2), None);
+        // Alone in a role of four: 4 × 300, capped at 1,000.
+        assert_eq!(rules.score(0), 1000.0);
+        world.resource_mut::<QuarryRun>().delivered = 3600.0;
+        rules.on_tick(2, &world);
+        assert!(rules.is_over());
+        assert_eq!(rules.outcome(), Some(("win", 1.0)));
+    }
+
+    fn party(slot: usize, team: u8) -> Party {
+        Party {
+            slot: Some(slot),
+            team: Some(team),
+        }
+    }
+
+    #[test]
+    fn a_team_wins_on_its_players_wrecks_of_enemies() {
+        let mut r = WreckRules::new(ScoreDef {
+            wreck: 1.0,
+            to_win: Some(2.0),
+        });
+        let mut wreck = |by: Option<Party>, victim: Party| {
+            r.on_event(&ActivityEvent::Wrecked { victim, by });
+            (r.score(0), r.is_over())
+        };
+        assert_eq!(wreck(None, party(3, 1)), (0.0, false), "nobody's kill");
+        assert_eq!(wreck(Some(party(0, 0)), party(1, 0)), (0.0, false), "ally");
+        assert_eq!(wreck(Some(party(0, 0)), party(3, 1)), (1.0, false));
+        assert_eq!(wreck(Some(party(1, 0)), party(3, 1)), (1.0, true));
+    }
+}
