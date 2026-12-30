@@ -58,8 +58,9 @@ report's `replay_upload` says where the replay went, or why it didn't.
 4. the bucket's lifecycle rule is printed.
 
 !!! warning "Differences from Plane (FATE-65, FATE-64)"
-    - **SeaweedFS, not MinIO.** MinIO's repositories were archived in 2026,
-      and its images and binaries are no longer published, so they can't be
+    - **SeaweedFS, not MinIO** (approved by the owner, 30 December 2026).
+      SeaweedFS is Apache-2.0. MinIO's repositories were archived in 2026, and
+      its images and binaries are no longer published, so they can't be
       pulled. The servers speak plain S3, so the store is one line in the
       compose file.
     - **The orchestrator's activity servers don't report or upload yet.** It
