@@ -478,6 +478,7 @@ impl Client {
         };
         cfg.preset =
             PresetId::parse(&self.args.preset).context("--preset must be low, medium or high")?;
+        let cfg_preset = cfg.preset;
         let mut renderer = pollster::block_on(Renderer::new(window.clone(), cfg))?;
         renderer.lighting = Lighting::preset(&self.args.time).with_context(|| {
             format!(
@@ -511,6 +512,11 @@ impl Client {
             self.args.menu,
         );
         ui.pixels_per_point = window.scale_factor() as f32;
+        // `--preset` given on the command line wins over the saved setting,
+        // as `?preset=` does on the web (screenshots and captures per tier).
+        if std::env::args().any(|a| a == "--preset" || a.starts_with("--preset=")) {
+            renderer.set_preset(cfg_preset);
+        }
         if self.args.playtest {
             ui.set_missions(playtest::Playtest::builtin().mission_rows());
         }
