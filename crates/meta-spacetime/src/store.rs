@@ -13,7 +13,7 @@ use xxhash_rust::xxh3::xxh3_128;
 
 use crate::module_bindings::{
     DbConnection, MyItemsTableAccess, MyMaterialsTableAccess, MyPatternsTableAccess,
-    MyPerksTableAccess, MyTuningTableAccess, meta_call, register_server,
+    MyPerksTableAccess, MyTuningTableAccess, allow_issuer, meta_call, register_server,
 };
 use crate::{ServerKey, item_view};
 
@@ -184,6 +184,23 @@ impl SpacetimeStore {
             .map_err(MetaError::Backend)
     }
 
+    /// Publisher only: allows or refuses an identity provider's tokens for
+    /// linking and signing in (FATE-99, ADR 0016).
+    pub async fn allow_issuer(&self, issuer: &str, allowed: bool) -> R<()> {
+        let c = self.service().await?;
+        let (tx, rx) = oneshot::channel();
+        c.conn
+            .reducers
+            .allow_issuer_then(issuer.to_string(), allowed, move |_, res| {
+                let _ = tx.send(res);
+            })
+            .map_err(backend)?;
+        rx.await
+            .map_err(backend)?
+            .map_err(backend)?
+            .map_err(MetaError::Backend)
+    }
+
     /// Dev builds only, publisher only: moves the module's clock forward.
     pub async fn dev_advance_clock(&self, secs: u64) -> R<()> {
         self.service_call(Call::DevAdvanceClock { secs })
@@ -328,7 +345,9 @@ impl SpacetimeStore {
 impl MetaStore for SpacetimeStore {
     async fn sign_in(&self, cred: Credential) -> R<Session> {
         let (token, display_name, subject) = match cred {
-            Credential::Sandbox { .. } => return Err(MetaError::Unauthorized),
+            Credential::Sandbox { .. } | Credential::Oidc { .. } => {
+                return Err(MetaError::Unauthorized);
+            }
             Credential::Dev {
                 subject,
                 display_name,
@@ -564,6 +583,41 @@ impl MetaStore for SpacetimeStore {
 
     async fn garage(&self, s: &Session) -> R<Vec<VehicleView>> {
         expect!(self.call(s, Call::Garage).await, Garage)
+    }
+
+    async fn set_display_name(&self, req: RequestId, s: &Session, name: String) -> R<()> {
+        expect!(self.call(s, Call::SetDisplayName { req, name }).await)
+    }
+
+    async fn begin_link(&self, s: &Session, secret: [u8; 16]) -> R<u64> {
+        expect!(self.call(s, Call::BeginLink { secret }).await, Until)
+    }
+
+    /// `cred` is the identity provider's id_token (`Credential::Token`).
+    /// SpacetimeDB checks it when the connection opens, and the module reads
+    /// its issuer and subject.
+    async fn link(&self, cred: Credential, secret: [u8; 16]) -> R<Session> {
+        let Credential::Token(id_token) = cred else {
+            return Err(MetaError::Unauthorized);
+        };
+        let (conn, token) = self.connect(Some(id_token)).await?;
+        let view = expect!(
+            Self::call_on(&conn, Call::FinishLink { secret }).await,
+            Account
+        )?;
+        let n = self.counter.fetch_add(1, Ordering::Relaxed);
+        let session = Session {
+            account: view.id,
+            token: xxh3_128(format!("{token}/{n}").as_bytes()),
+        };
+        self.sessions.lock().expect("lock").insert(
+            session.token,
+            Arc::new(Conn {
+                conn,
+                account: view.id,
+            }),
+        );
+        Ok(session)
     }
 
     async fn rename_vehicle(

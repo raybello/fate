@@ -54,6 +54,7 @@ mod excavator_capture;
 mod far_capture;
 mod garage_capture;
 mod hollow_capture;
+mod lod_capture;
 mod m2_capture;
 mod map_capture;
 mod mission_capture;
@@ -61,6 +62,7 @@ mod nav_capture;
 mod perf_capture;
 mod pipes_capture;
 mod pumps_capture;
+mod quarry_capture;
 mod terrain_capture;
 mod tread_capture;
 mod vfx_capture;
@@ -248,6 +250,14 @@ struct Args {
     /// With `--perf-capture`: the scenes to profile, comma-separated.
     #[arg(long)]
     perf_scenes: Option<String>,
+    /// Draw every model in full at any distance (`--perf-capture`, FATE-127),
+    /// to compare with the LODs.
+    #[arg(long)]
+    no_model_lods: bool,
+    /// Measure and capture what the model LODs change on screen headless
+    /// into this folder, then exit (FATE-127).
+    #[arg(long, value_name = "DIR")]
+    lod_capture: Option<PathBuf>,
     /// Capture the pipe sections being hauled and thrown out (GIF and
     /// stills) headless into this folder, then exit (FATE-52).
     #[arg(long, value_name = "DIR")]
@@ -271,6 +281,10 @@ struct Args {
     /// this folder, then exit.
     #[arg(long, value_name = "DIR")]
     cue_capture: Option<PathBuf>,
+    /// Capture Quarry Rush with its bots (FATE-63): the objective cue
+    /// stills and GIFs, headless into this folder, then exit.
+    #[arg(long, value_name = "DIR")]
+    quarry_capture: Option<PathBuf>,
     /// Capture the Hollow drones' orbit GIF and stills headless into this
     /// folder, then exit (FATE-50 part 2).
     #[arg(long, value_name = "DIR")]
@@ -1439,7 +1453,16 @@ fn main() -> Result<()> {
         return tread_capture::run(dir);
     }
     if let Some(dir) = &args.perf_capture {
-        return perf_capture::run(dir, args.perf_scenes.as_deref(), &args.preset);
+        return perf_capture::run(
+            dir,
+            args.perf_scenes.as_deref(),
+            &args.preset,
+            !args.no_model_lods,
+        );
+    }
+    if let Some(dir) = &args.lod_capture {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        return lod_capture::run(dir, &root);
     }
     if let Some(dir) = &args.m2_capture {
         return m2_capture::run(dir);
@@ -1458,6 +1481,9 @@ fn main() -> Result<()> {
     }
     if let Some(dir) = &args.cue_capture {
         return cue_capture::run(dir);
+    }
+    if let Some(dir) = &args.quarry_capture {
+        return quarry_capture::run(dir);
     }
     if let Some(dir) = &args.hollow_capture {
         return hollow_capture::run(dir);
