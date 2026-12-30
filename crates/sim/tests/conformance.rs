@@ -289,6 +289,31 @@ fn two_runs_same_hash<W: PhysicsWorld>(make: impl Fn() -> W) {
     assert_ne!(a[0], a[3]);
 }
 
+/// Whatever a ray hits lies in the body's box, wherever the body went.
+fn body_bounds_hold_every_hit<W: PhysicsWorld>(mut w: W) {
+    let b = cube(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.5, 10.0);
+    w.add_collider(b, &ColliderDesc::new(Shape::Ball(0.9)));
+    let mut s = w.body_state(b);
+    s.lin_vel = Vec3::new(4.0, 2.0, -1.0);
+    s.ang_vel = Vec3::new(3.0, 1.0, 2.0);
+    w.set_body_state(b, &s);
+    for _ in 0..20 {
+        run(&mut w, 1);
+        let Some((lo, hi)) = w.body_bounds(b) else {
+            return; // the backend does not say
+        };
+        let at = w.body_state(b).pos;
+        for from in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Z, Vec3::ONE] {
+            let hit = w
+                .raycast(at + from * 5.0, -from, 20.0, QueryFilter::default())
+                .expect("aimed at it");
+            let slack = Vec3::splat(1e-3);
+            assert!(hit.point.cmpge(lo - slack).all() && hit.point.cmple(hi + slack).all());
+        }
+        assert!((hi - lo).max_element() < 3.0, "no larger than it need be");
+    }
+}
+
 fn raycast_hits_ground<W: PhysicsWorld>(mut w: W) {
     let g = ground(&mut w);
     let car = cube(&mut w, Vec3::new(0.0, 3.0, 0.0), 0.5, 10.0);
@@ -492,6 +517,7 @@ macro_rules! backends {
         mod $name {
             use super::*;
             #[test] fn free_fall() { super::free_fall($make) }
+            #[test] fn body_bounds_hold_every_hit() { super::body_bounds_hold_every_hit($make) }
             #[test] fn revolute_limit_holds() { super::revolute_limit_holds($make, false) }
             #[test] fn revolute_limit_holds_multibody() { super::revolute_limit_holds($make, true) }
             #[test] fn contact_events() {

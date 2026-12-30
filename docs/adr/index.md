@@ -18,6 +18,8 @@ get an ADR here, linked from their Plane decision item.
 | [0010](0010-spacetimedb-hosting.md) | SpacetimeDB licence and hosting (FATE-41) | Accepted |
 | [0012](0012-wire-protocol.md) | Wire protocol for Phase 3 multiplayer (FATE-54) | Proposed |
 | [0013](0013-prediction-world.md) | A prediction world for your own vehicle (FATE-57) | Proposed |
+| [0014](0014-web-hosting.md) | Web hosting and cross-origin isolation (FATE-65) | Proposed |
+| [0015](0015-terra-concepts.md) | What Fate takes from terra: concepts for large worlds (FATE-128) | Proposed |
 
 To write one, copy [the template](0000-template.md) to `NNNN-short-title.md`
 and add it to the table. The nav picks it up by itself (`docs/adr/.pages`

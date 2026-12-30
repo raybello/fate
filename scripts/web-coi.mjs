@@ -1,0 +1,271 @@
+// Cross-origin isolation test for the hosted web build (FATE-65): headless
+// Chrome opens the pages from a host that sends no COOP/COEP headers, as
+// GitHub Pages does, and checks that coi.js and coi-sw.js make them
+// isolated, so SharedArrayBuffer (the threaded build, the network worker's
+// rings) works:
+//
+//   play     /play/: crossOriginIsolated, SharedArrayBuffer, the client
+//            draws its first frame; reports the start-up phases and the
+//            bytes fetched.
+//   threads  /threads/threads.html: the threaded spike (ADR 0003) starts
+//            its wasm-bindgen-rayon pool and meshes on it.
+//
+// Prints one JSON line per case and exits 1 if any fails.
+//
+//   node scripts/web-coi.mjs --root <dir>   # serve <dir> with no headers
+//        [--url https://raybello.github.io/fate/]   # or test a live site
+//        [--cases play,threads] [--mbps 50] [--encoding gzip|br|identity]
+//        [--repeat] [--headers] [--software] [--chrome <path>]
+//
+// <dir> holds play/ (scripts/web-play-package.sh) and, for the threads
+// case, threads/ (scripts/web-build-bench.sh mt-simd, or CI's
+// fate-threads-spike artefact). With --root, --mbps throttles the local
+// server to that link speed (20 ms per request) for the cold-load budget,
+// and --encoding picks what it compresses with (gzip, as Pages does, by
+// default). --repeat also times a second visit, with the browser cache and
+// the worker warm. Needs
+// `playwright-core` (npm i playwright-core) and a Chromium: --chrome,
+// $CHROME, or Playwright's cached headless shell.
+
+import { createServer } from "node:http";
+import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { brotliCompressSync, constants as zc, gzipSync } from "node:zlib";
+import { extname, join, normalize } from "node:path";
+import { homedir } from "node:os";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+let pw;
+try {
+  pw = require("playwright-core");
+} catch {
+  pw = require(join(process.env.PLAYWRIGHT_DIR ?? "/tmp/webperf", "node_modules", "playwright-core"));
+}
+
+const args = process.argv.slice(2);
+const opt = (k, d) => {
+  const i = args.indexOf(k);
+  return i >= 0 ? args[i + 1] : d;
+};
+const root = opt("--root", null);
+const cases = opt("--cases", "play,threads").split(",");
+const mbps = Number(opt("--mbps", 0));
+const repeat = args.includes("--repeat");
+
+function defaultChrome() {
+  if (process.env.CHROME) return process.env.CHROME;
+  const base = join(homedir(), process.platform === "darwin" ? "Library/Caches/ms-playwright" : ".cache/ms-playwright");
+  const shells = existsSync(base) ? readdirSync(base).filter((d) => d.startsWith("chromium_headless_shell")).sort() : [];
+  if (!shells.length) return existsSync("/usr/bin/google-chrome") ? "/usr/bin/google-chrome" : undefined;
+  const dir = join(base, shells.at(-1));
+  const sub = readdirSync(dir).find((d) => d.startsWith("chrome-headless-shell"));
+  return join(dir, sub, "chrome-headless-shell");
+}
+
+// A static server like GitHub Pages: correct MIME types, gzip for text and
+// wasm, no COOP/COEP/CORP. With --mbps every response shares one link of
+// that speed (plus 20 ms per request), so the service worker's fetches are
+// throttled too (Chrome's network emulation misses them). --encoding br
+// sends brotli instead, as a host that can precompress would.
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".wasm": "application/wasm",
+  ".json": "application/json",
+  ".ron": "text/plain",
+  ".png": "image/png",
+  ".glb": "model/gltf-binary",
+};
+const COMPRESS = new Set([".html", ".js", ".mjs", ".wasm", ".json", ".ron"]);
+const encoding = opt("--encoding", "gzip");
+// --headers: the host sends COOP/COEP itself (a `_headers` file, Caddy), so
+// the page is isolated on its first load and coi.js must do nothing.
+const sendHeaders = args.includes("--headers");
+const packed = new Map();
+function body(file) {
+  if (!packed.has(file)) {
+    const raw = readFileSync(file);
+    const z =
+      !COMPRESS.has(extname(file)) || encoding === "identity"
+        ? null
+        : encoding === "br"
+          ? brotliCompressSync(raw, { params: { [zc.BROTLI_PARAM_QUALITY]: 11 } })
+          : gzipSync(raw, { level: 6 });
+    packed.set(file, z ? { data: z, enc: encoding } : { data: raw, enc: null });
+  }
+  return packed.get(file);
+}
+let linkFree = 0;
+const sent = { bytes: 0, requests: 0 };
+async function send(res, data) {
+  const chunk = 16384;
+  for (let i = 0; i < data.length; i += chunk) {
+    const part = data.subarray(i, i + chunk);
+    if (mbps) {
+      const now = performance.now();
+      linkFree = Math.max(linkFree, now) + (part.length * 8) / (mbps * 1000);
+      await new Promise((r) => setTimeout(r, Math.max(0, linkFree - now)));
+    }
+    if (!res.write(part)) await new Promise((r) => res.once("drain", r));
+  }
+  res.end();
+}
+let server;
+let base = opt("--url", null);
+if (root) {
+  server = createServer(async (req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^(\.\.[/\\])+/, "");
+    let file = join(root, path);
+    if (existsSync(file) && statSync(file).isDirectory()) file = join(file, "index.html");
+    if (mbps) await new Promise((r) => setTimeout(r, 20));
+    if (!existsSync(file)) {
+      res.writeHead(404).end("not found");
+      return;
+    }
+    const b = body(file);
+    sent.bytes += b.data.length;
+    sent.requests += 1;
+    res.writeHead(200, {
+      "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
+      "Content-Length": b.data.length,
+      "Cache-Control": "max-age=600",
+      ...(b.enc ? { "Content-Encoding": b.enc } : {}),
+      ...(sendHeaders
+        ? {
+            "Cross-Origin-Opener-Policy": "same-origin",
+            "Cross-Origin-Embedder-Policy": "require-corp",
+            "Cross-Origin-Resource-Policy": "same-origin",
+          }
+        : {}),
+    });
+    await send(res, b.data);
+  });
+  // Compress everything up front, so the timings never include it.
+  const walk = (d) => readdirSync(d, { withFileTypes: true }).forEach((e) => (e.isDirectory() ? walk(join(d, e.name)) : body(join(d, e.name))));
+  walk(root);
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  // localhost is a secure context, so service workers register over http.
+  base = `http://localhost:${server.address().port}/`;
+}
+if (!base) {
+  console.error("usage: node scripts/web-coi.mjs --root <dir> | --url <site>");
+  process.exit(2);
+}
+if (!base.endsWith("/")) base += "/";
+
+// --software: SwiftShader, as on a CI runner without a GPU (the default off
+// macOS).
+const gpuArgs =
+  process.platform === "darwin" && !args.includes("--software")
+    ? ["--enable-unsafe-webgpu", "--use-angle=metal", "--enable-gpu", "--ignore-gpu-blocklist"]
+    : ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"];
+const browser = await pw.chromium.launch({ executablePath: opt("--chrome", defaultChrome()), headless: true, args: gpuArgs });
+
+// What the page fetched: transfer bytes (compressed, as sent) and body bytes.
+const fetched = (page) =>
+  page.evaluate(() => {
+    const all = [...performance.getEntriesByType("navigation"), ...performance.getEntriesByType("resource")];
+    const sum = (k) => all.reduce((a, e) => a + (e[k] || 0), 0);
+    const wasm = all.find((e) => e.name.endsWith(".wasm"));
+    return {
+      requests: all.length,
+      transfer_bytes: sum("transferSize"),
+      body_bytes: sum("decodedBodySize"),
+      wasm_transfer_bytes: wasm?.transferSize ?? null,
+      wasm_body_bytes: wasm?.decodedBodySize ?? null,
+    };
+  });
+
+async function playVisit(page) {
+  const logs = [];
+  page.on("console", (m) => m.type() === "error" && logs.push(m.text()));
+  page.on("pageerror", (e) => logs.push(String(e)));
+  // Document loads (the first, plus coi.js's reload); history.replaceState
+  // is not one.
+  let navigations = 0;
+  page.on("request", (q) => q.isNavigationRequest() && q.frame() === page.mainFrame() && navigations++);
+  const before = { ...sent };
+  const t0 = Date.now();
+  await page.goto(base + "play/");
+  await page.waitForFunction(
+    () => document.querySelector("canvas")?.hasAttribute("data-first-frame-ms") || document.getElementById("error")?.textContent,
+    null,
+    { timeout: 180000 },
+  );
+  const wall = Date.now() - t0;
+  const s = await page.evaluate(() => {
+    const c = document.querySelector("canvas");
+    return {
+      isolated: self.crossOriginIsolated === true,
+      sab: typeof SharedArrayBuffer === "function",
+      controlled: !!navigator.serviceWorker?.controller,
+      first_frame_ms: Number(c.getAttribute("data-first-frame-ms") ?? NaN),
+      startup: c.getAttribute("data-startup-ms"),
+      backend: c.getAttribute("data-backend"),
+      error: document.getElementById("error")?.textContent || null,
+    };
+  });
+  const served = root ? { served_bytes: sent.bytes - before.bytes, served_requests: sent.requests - before.requests } : {};
+  return { ...s, reloads: Math.max(0, navigations - 1), wall_ms: wall, ...served, ...(await fetched(page)), errors: logs.slice(0, 5) };
+}
+
+async function play() {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+  const page = await ctx.newPage();
+  const cold = await playVisit(page);
+  await page.close();
+  const r = { case: "play", ok: cold.isolated && cold.sab && !cold.error && Number.isFinite(cold.first_frame_ms), mbps: mbps || null, encoding: root ? encoding : null, cold };
+  // With the host's headers the first load is isolated: no reload.
+  if (sendHeaders) r.ok &&= cold.reloads === 0;
+  if (repeat) {
+    const warm = await ctx.newPage();
+    r.warm = await playVisit(warm);
+    r.ok &&= r.warm.isolated && r.warm.reloads === 0;
+  }
+  await ctx.close();
+  return r;
+}
+
+async function threads() {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  const logs = [];
+  page.on("pageerror", (e) => logs.push(String(e)));
+  await page.goto(base + "threads/threads.html");
+  await page.waitForFunction(() => window.fateBench?.done, null, { timeout: 300000 });
+  const b = await page.evaluate(() => window.fateBench);
+  const mt = b.results.find((x) => x.variant === "mt-simd");
+  const r = {
+    case: "threads",
+    ok: b.isolated === true && !!mt?.ok && mt.info.threads >= 2 && !!mt.pool,
+    isolated: b.isolated,
+    hardware_concurrency: b.hardwareConcurrency,
+    pool_threads: mt?.info?.threads ?? null,
+    mesh_1_thread_ms: mt?.single?.median_ms ?? null,
+    mesh_pool_ms: mt?.pool?.median_ms ?? null,
+    speedup: mt?.pool ? +(mt.single.median_ms / mt.pool.median_ms).toFixed(2) : null,
+    error: mt?.ok ? null : (mt?.error ?? "mt-simd did not run"),
+    errors: logs.slice(0, 5),
+  };
+  await ctx.close();
+  return r;
+}
+
+let failed = false;
+for (const c of cases) {
+  const r = c === "play" ? await play() : c === "threads" ? await threads() : { case: c, ok: false, error: "unknown case" };
+  failed ||= !r.ok;
+  console.log(JSON.stringify(r));
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    const v = r.cold ?? r;
+    const what =
+      r.case === "play"
+        ? `isolated ${v.isolated}, SharedArrayBuffer ${v.sab}, reloads ${v.reloads}, first frame ${v.first_frame_ms} ms (${v.backend ?? "no backend"})`
+        : `isolated ${r.isolated}, pool ${r.pool_threads} threads, meshing ${r.speedup}× faster`;
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `- ${r.ok ? "✅" : "❌"} ${r.case}${sendHeaders ? " (host headers)" : " (no headers)"}: ${what}\n`);
+  }
+}
+await browser.close();
+server?.close();
+process.exit(failed ? 1 : 0);

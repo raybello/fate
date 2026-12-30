@@ -41,6 +41,15 @@ pub trait Harness: Send + Sync {
     /// A value unique to this run, so request ids and subjects never repeat
     /// across runs against a persistent backend.
     fn run_nonce(&self) -> u64;
+    /// A running match of `players` on `server_id`, as FATE-60's claim and
+    /// register leave it, without the queue (a dev-only fixture).
+    async fn open_match(
+        &self,
+        match_id: u64,
+        activity: ActivityId,
+        server_id: u32,
+        players: Vec<AccountId>,
+    );
 }
 
 /// Fixture content keys.
@@ -424,6 +433,22 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
+    /// The harness's activity server (its registered key id).
+    fn activity_server(&self) -> u32 {
+        self.h.sign(ServerRole::Activity, &[]).server_id
+    }
+    /// Opens `report`'s match, running on the activity server with the
+    /// report's players, so the report can be sent.
+    async fn open(&self, report: &MatchResultReport) {
+        self.h
+            .open_match(
+                report.match_id,
+                report.activity,
+                self.activity_server(),
+                report.players.iter().map(|p| p.account).collect(),
+            )
+            .await;
+    }
     fn next(&self) -> u64 {
         self.n.fetch_add(1, Ordering::Relaxed)
     }
@@ -446,18 +471,16 @@ impl Ctx<'_> {
             activity: ActivityId::of("activity.test"),
             source: LootSourceId::of(source),
             origin: None,
-            players: vec![PlayerResult {
-                account,
-                contribution: 100,
-                completed: true,
-            }],
+            duration_s: 60,
+            players: vec![PlayerResult::new(account, 100)],
         };
+        self.open(&report).await;
         let auth = self
             .h
-            .sign(ServerRole::Activity, &signing::grant_loot(&report));
+            .sign(ServerRole::Activity, &signing::report_match_result(&report));
         let mut r = self
             .s
-            .grant_loot(&auth, report)
+            .report_match_result(&auth, report)
             .await
             .map_err(|e| format!("grant_loot {source}: {e}"))?;
         r.pop()
@@ -540,6 +563,8 @@ const CASES: &[(&str, Case)] = cases![
     inventory_subscription,
     matchmaking_queue,
     matchmaking_matches,
+    match_reports_follow_the_match,
+    a_match_through_the_queue,
     replays_do_nothing_new,
     pity_counts_dry_runs_per_activity,
     refine_needs_the_station,
@@ -1688,38 +1713,37 @@ async fn trusted_calls_need_a_signature(c: &Ctx<'_>) -> Result<(), String> {
         activity: ActivityId::of("activity.test"),
         source: LootSourceId::of(keys::SRC_RARE_TIRES),
         origin: Some(OriginId::of("origin.test")),
-        players: vec![PlayerResult {
-            account: a.account,
-            contribution: 10,
-            completed: true,
-        }],
+        duration_s: 60,
+        players: vec![PlayerResult::new(a.account, 10)],
     };
+    c.open(&report).await;
     let forged = ServerAuth {
         server_id: 1,
         signature: vec![7; 64],
     };
     expect_err(
-        c.s.grant_loot(&forged, report.clone()).await,
+        c.s.report_match_result(&forged, report.clone()).await,
         &[MetaError::Unauthorized],
         "forged signature",
     )?;
-    let wrong_role = c.h.sign(ServerRole::World, &signing::grant_loot(&report));
+    let wrong_role =
+        c.h.sign(ServerRole::World, &signing::report_match_result(&report));
     expect_err(
-        c.s.grant_loot(&wrong_role, report.clone()).await,
+        c.s.report_match_result(&wrong_role, report.clone()).await,
         &[MetaError::Unauthorized],
         "world server granting loot",
     )?;
     let mut tampered = report.clone();
     let auth =
-        c.h.sign(ServerRole::Activity, &signing::grant_loot(&report));
+        c.h.sign(ServerRole::Activity, &signing::report_match_result(&report));
     tampered.players[0].contribution = 99_999;
     expect_err(
-        c.s.grant_loot(&auth, tampered).await,
+        c.s.report_match_result(&auth, tampered).await,
         &[MetaError::Unauthorized],
         "tampered report",
     )?;
     let first =
-        c.s.grant_loot(&auth, report.clone())
+        c.s.report_match_result(&auth, report.clone())
             .await
             .map_err(|e| e.to_string())?;
     ensure!(
@@ -1727,7 +1751,7 @@ async fn trusted_calls_need_a_signature(c: &Ctx<'_>) -> Result<(), String> {
         "origin not applied"
     );
     let again =
-        c.s.grant_loot(&auth, report)
+        c.s.report_match_result(&auth, report)
             .await
             .map_err(|e| e.to_string())?;
     ensure!(first == again, "replayed match granted twice");
@@ -1767,16 +1791,14 @@ async fn sandbox_refused(c: &Ctx<'_>) -> Result<(), String> {
         activity: ActivityId::of("activity.test"),
         source: LootSourceId::of(keys::SRC_RARE_TIRES),
         origin: None,
-        players: vec![PlayerResult {
-            account: s.account,
-            contribution: 1,
-            completed: true,
-        }],
+        duration_s: 60,
+        players: vec![PlayerResult::new(s.account, 1)],
     };
+    c.open(&report).await;
     let auth =
-        c.h.sign(ServerRole::Activity, &signing::grant_loot(&report));
+        c.h.sign(ServerRole::Activity, &signing::report_match_result(&report));
     expect_err(
-        c.s.grant_loot(&auth, report).await,
+        c.s.report_match_result(&auth, report).await,
         &[MetaError::Unauthorized],
         "server grant to a sandbox account",
     )?;
@@ -2001,6 +2023,242 @@ async fn inventory_subscription(c: &Ctx<'_>) -> Result<(), String> {
     Ok(())
 }
 
+/// FATE-61: a match report needs a running match on the reporting server,
+/// for the match's activity and players, within `economy.ron`'s limits.
+/// Then it rolls loot, moves mmr, damages parts and stores each player's
+/// result, once.
+async fn match_reports_follow_the_match(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("winner").await?;
+    let b = c.player("runner_up").await?;
+    let outsider = c.player("outsider").await?;
+    let (car_a, car_b) = (c.pickup(&a).await?, c.pickup(&b).await?);
+    let tyre = car_a.fitted[0].1;
+    let condition = |inv: &Inventory| inv.items.iter().find(|i| i.id == tyre).map(|i| i.condition);
+    let worn = condition(&c.inv(&a).await?).ok_or("no tyre")?;
+    let act = ActivityId::of(&format!("activity.report_{}", c.h.run_nonce()));
+    let line = |s: &Session, car: &VehicleView, placement: u16| PlayerResult {
+        vehicle: Some(car.id),
+        role: "driver".into(),
+        team: placement as u8 - 1,
+        placement,
+        ..PlayerResult::new(s.account, 200)
+    };
+    let mut first = line(&a, &car_a, 1);
+    first.part_damage = vec![(tyre, 150)];
+    let mut second = line(&b, &car_b, 2);
+    second.wrecked = true;
+    let report = MatchResultReport {
+        match_id: c.req() as u64 ^ (c.h.run_nonce() << 32),
+        activity: act,
+        source: LootSourceId::of(keys::SRC_MATERIALS),
+        origin: None,
+        duration_s: 600,
+        players: vec![first, second],
+    };
+    let sign = |r: &MatchResultReport| {
+        c.h.sign(ServerRole::Activity, &signing::report_match_result(r))
+    };
+    expect_err(
+        c.s.report_match_result(&sign(&report), report.clone())
+            .await,
+        &[MetaError::NotFound],
+        "a report for a match nobody opened",
+    )?;
+    let unknown = ServerAuth {
+        server_id: c.activity_server() + 1000,
+        signature: sign(&report).signature,
+    };
+    expect_err(
+        c.s.report_match_result(&unknown, report.clone()).await,
+        &[MetaError::Unauthorized],
+        "a report from an unknown server",
+    )?;
+    let ids = vec![a.account, b.account];
+    c.h.open_match(
+        report.match_id,
+        act,
+        c.activity_server() + 1000,
+        ids.clone(),
+    )
+    .await;
+    expect_err(
+        c.s.report_match_result(&sign(&report), report.clone())
+            .await,
+        &[MetaError::Unauthorized],
+        "a report from a server the match is not on",
+    )?;
+    c.open(&report).await;
+    // Signed, and still refused: what a compromised or buggy server claims.
+    let rules = &c.h.rules().economy.matches;
+    let mut cheats = vec![];
+    let mut r = report.clone();
+    r.activity = ActivityId::of("activity.other");
+    cheats.push(("another activity", r));
+    let mut r = report.clone();
+    r.players[1].account = outsider.account;
+    r.players[1].vehicle = None;
+    cheats.push(("a player not in the match", r));
+    let mut r = report.clone();
+    r.players[0].contribution = rules.max_contribution + 1;
+    cheats.push(("a contribution over the cap", r));
+    let mut r = report.clone();
+    r.players[1] = r.players[0].clone();
+    cheats.push(("a player twice", r));
+    let mut r = report.clone();
+    r.duration_s = rules.max_duration_s + 1;
+    cheats.push(("a match longer than allowed", r));
+    let mut r = report.clone();
+    r.players[0].vehicle = Some(car_b.id);
+    cheats.push(("another player's vehicle", r));
+    for (what, bad) in cheats {
+        expect_err(
+            c.s.report_match_result(&sign(&bad), bad).await,
+            &[MetaError::Implausible],
+            what,
+        )?;
+    }
+    let got =
+        c.s.report_match_result(&sign(&report), report.clone())
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(got.len() == 2, "{} receipts", got.len());
+    let mine =
+        c.s.match_result(&a, report.match_id)
+            .await
+            .map_err(|e| e.to_string())?;
+    let theirs =
+        c.s.match_result(&b, report.match_id)
+            .await
+            .map_err(|e| e.to_string())?;
+    let start = c.h.rules().file.mmr_start;
+    ensure!(
+        (
+            mine.mmr_before,
+            mine.mmr_after,
+            theirs.mmr_before,
+            theirs.mmr_after
+        ) == (start, start + 12, start, start - 12),
+        "mmr {} -> {}, {} -> {}",
+        mine.mmr_before,
+        mine.mmr_after,
+        theirs.mmr_before,
+        theirs.mmr_after
+    );
+    ensure!(
+        mine.line == report.players[0] && mine.receipt == got[0],
+        "the stored result is not the report's"
+    );
+    ensure!(
+        condition(&c.inv(&a).await?) == Some(worn.saturating_sub(150)),
+        "the tyre's condition did not drop by its damage"
+    );
+    // economy.ron lists no activity whose wrecks persist, so a wreck costs
+    // condition only (FATE-62's flag waits for the owner).
+    let car = c.pickup(&b).await?;
+    ensure!(
+        car.id == car_b.id,
+        "a wreck outside persist_wrecks was permanent"
+    );
+    expect_err(
+        c.s.match_result(&outsider, report.match_id).await,
+        &[MetaError::NotFound],
+        "someone else's result",
+    )?;
+    let again =
+        c.s.report_match_result(&sign(&report), report.clone())
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(again == got, "a repeated report changed its receipts");
+    ensure!(
+        condition(&c.inv(&a).await?) == Some(worn.saturating_sub(150)),
+        "a repeated report damaged the tyre again"
+    );
+    let mut other = report.clone();
+    other.players[0].contribution = 300;
+    expect_err(
+        c.s.report_match_result(&sign(&other), other).await,
+        &[MetaError::Conflict],
+        "another report for a reported match",
+    )?;
+    Ok(())
+}
+
+/// FATE-60 into FATE-61: queue, claim, register on an activity server,
+/// report, close. The report frees nobody's queue by itself; closing does,
+/// and a reported match cannot go back to the queue.
+async fn a_match_through_the_queue(c: &Ctx<'_>) -> Result<(), String> {
+    let e = |e: MetaError| e.to_string();
+    let act = ActivityId::of(&format!("activity.queue_report_{}", c.h.run_nonce()));
+    let orch = |msg: Vec<u8>| c.h.sign(ServerRole::Orchestrator, &msg);
+    let mut players = vec![];
+    for name in ["q1", "q2"] {
+        let s = c.player(name).await?;
+        let car = c.pickup(&s).await?.id;
+        c.s.enqueue(c.req(), &s, act, car).await.map_err(e)?;
+        players.push((s, car));
+    }
+    let req = c.req();
+    let m =
+        c.s.claim_match(req, &orch(signing::claim_match(req, act, 2, 2)), act, 2, 2)
+            .await
+            .map_err(e)?;
+    let id = m.match_id;
+    let line = |(s, car): &(Session, VehicleId), placement| PlayerResult {
+        vehicle: Some(*car),
+        placement,
+        ..PlayerResult::new(s.account, 100)
+    };
+    let report = MatchResultReport {
+        match_id: id,
+        activity: act,
+        source: LootSourceId::of(keys::SRC_MATERIALS),
+        origin: None,
+        duration_s: 300,
+        players: vec![line(&players[0], 1), line(&players[1], 2)],
+    };
+    let auth =
+        c.h.sign(ServerRole::Activity, &signing::report_match_result(&report));
+    expect_err(
+        c.s.report_match_result(&auth, report.clone()).await,
+        &[MetaError::Unauthorized],
+        "a report before any server registered",
+    )?;
+    let server = c.activity_server();
+    let addr = "127.0.0.1:7100".to_string();
+    let tokens: Vec<_> = m.players.iter().map(|p| (p.account, vec![1])).collect();
+    c.s.register_instance(
+        &orch(signing::register_instance(id, server, &addr, &tokens)),
+        id,
+        server,
+        addr,
+        tokens,
+    )
+    .await
+    .map_err(e)?;
+    c.s.report_match_result(&auth, report).await.map_err(e)?;
+    let (first, car) = &players[0];
+    ensure!(
+        matches!(c.s.ticket(first).await.map_err(e)?, TicketStatus::Ready { match_id, .. } if match_id == id),
+        "a reported match no longer shows as ready"
+    );
+    expect_err(
+        c.s.close_match(&orch(signing::close_match(id, true)), id, true)
+            .await,
+        &[MetaError::Conflict],
+        "requeue the players of a reported match",
+    )?;
+    c.s.close_match(&orch(signing::close_match(id, false)), id, false)
+        .await
+        .map_err(e)?;
+    ensure!(
+        c.s.ticket(first).await.map_err(e)? == TicketStatus::None,
+        "still seated after the close"
+    );
+    c.s.enqueue(c.req(), first, act, *car).await.map_err(e)?;
+    c.s.dequeue(c.req(), first).await.map_err(e)?;
+    Ok(())
+}
+
 async fn matchmaking_queue(c: &Ctx<'_>) -> Result<(), String> {
     let a = c.player("queuer").await?;
     let car = c.pickup(&a).await?;
@@ -2112,15 +2370,17 @@ async fn matchmaking_matches(c: &Ctx<'_>) -> Result<(), String> {
         .map(|p| (p.account, vec![p.team, 7]))
         .collect();
     let short = tokens[1..].to_vec();
-    let auth = orch(signing::register_instance(id, &addr, &short));
+    let server = c.activity_server();
+    let auth = orch(signing::register_instance(id, server, &addr, &short));
     expect_err(
-        c.s.register_instance(&auth, id, addr.clone(), short).await,
+        c.s.register_instance(&auth, id, server, addr.clone(), short)
+            .await,
         &[MetaError::Conflict],
         "a player without a token",
     )?;
-    let auth = orch(signing::register_instance(id, &addr, &tokens));
+    let auth = orch(signing::register_instance(id, server, &addr, &tokens));
     for _ in 0..2 {
-        c.s.register_instance(&auth, id, addr.clone(), tokens.clone())
+        c.s.register_instance(&auth, id, server, addr.clone(), tokens.clone())
             .await
             .map_err(e)?;
     }
@@ -2176,22 +2436,20 @@ async fn replays_do_nothing_new(c: &Ctx<'_>) -> Result<(), String> {
         activity: ActivityId::of("activity.test"),
         source: LootSourceId::of(keys::SRC_RARE_TIRES),
         origin: None,
-        players: vec![PlayerResult {
-            account: a.account,
-            contribution: 10,
-            completed: true,
-        }],
+        duration_s: 60,
+        players: vec![PlayerResult::new(a.account, 10)],
     };
+    c.open(&report).await;
     let auth =
-        c.h.sign(ServerRole::Activity, &signing::grant_loot(&report));
+        c.h.sign(ServerRole::Activity, &signing::report_match_result(&report));
     let first =
-        c.s.grant_loot(&auth, report.clone())
+        c.s.report_match_result(&auth, report.clone())
             .await
             .map_err(|e| e.to_string())?;
     let after = count(&c.inv(&a).await?);
     c.h.advance_secs(3600).await;
     let again =
-        c.s.grant_loot(&auth, report.clone())
+        c.s.report_match_result(&auth, report.clone())
             .await
             .map_err(|e| e.to_string())?;
     ensure!(
@@ -2201,9 +2459,9 @@ async fn replays_do_nothing_new(c: &Ctx<'_>) -> Result<(), String> {
     let mut bigger = report.clone();
     bigger.players[0].contribution = 5000;
     let auth2 =
-        c.h.sign(ServerRole::Activity, &signing::grant_loot(&bigger));
+        c.h.sign(ServerRole::Activity, &signing::report_match_result(&bigger));
     expect_err(
-        c.s.grant_loot(&auth2, bigger).await,
+        c.s.report_match_result(&auth2, bigger).await,
         &[MetaError::Conflict],
         "a signed report reusing a match id",
     )?;
@@ -2495,17 +2753,15 @@ async fn pity_counts_dry_runs_per_activity(c: &Ctx<'_>) -> Result<(), String> {
             activity: ActivityId::of(activity),
             source: LootSourceId::of(keys::SRC_PITY),
             origin: None,
-            players: vec![PlayerResult {
-                account: a.account,
-                contribution: 1,
-                completed: true,
-            }],
+            duration_s: 60,
+            players: vec![PlayerResult::new(a.account, 1)],
         };
         let auth =
-            c.h.sign(ServerRole::Activity, &signing::grant_loot(&report));
+            c.h.sign(ServerRole::Activity, &signing::report_match_result(&report));
         async move {
+            c.open(&report).await;
             let r =
-                c.s.grant_loot(&auth, report)
+                c.s.report_match_result(&auth, report)
                     .await
                     .map_err(|e| e.to_string())?;
             Ok::<Rarity, String>(r[0].items.first().ok_or("no drop")?.rarity)
@@ -2634,15 +2890,13 @@ async fn revert_restores_balances(c: &Ctx<'_>) -> Result<(), String> {
         activity: ActivityId::of("activity.test"),
         source: LootSourceId::of(keys::SRC_MATERIALS),
         origin: None,
-        players: vec![PlayerResult {
-            account: a.account,
-            contribution: 1,
-            completed: true,
-        }],
+        duration_s: 60,
+        players: vec![PlayerResult::new(a.account, 1)],
     };
+    c.open(&report).await;
     let auth =
-        c.h.sign(ServerRole::Activity, &signing::grant_loot(&report));
-    c.s.grant_loot(&auth, report.clone())
+        c.h.sign(ServerRole::Activity, &signing::report_match_result(&report));
+    c.s.report_match_result(&auth, report.clone())
         .await
         .map_err(|e| e.to_string())?;
     let report2 = MatchResultReport {
@@ -2651,9 +2905,12 @@ async fn revert_restores_balances(c: &Ctx<'_>) -> Result<(), String> {
         source: LootSourceId::of(keys::SRC_RARE_TIRES),
         ..report.clone()
     };
-    let auth2 =
-        c.h.sign(ServerRole::Activity, &signing::grant_loot(&report2));
-    c.s.grant_loot(&auth2, report2.clone())
+    c.open(&report2).await;
+    let auth2 = c.h.sign(
+        ServerRole::Activity,
+        &signing::report_match_result(&report2),
+    );
+    c.s.report_match_result(&auth2, report2.clone())
         .await
         .map_err(|e| e.to_string())?;
     let rows = admin

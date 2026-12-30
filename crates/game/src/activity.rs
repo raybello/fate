@@ -12,6 +12,10 @@ pub const ACTIVITIES: &[(&str, &str)] = &[
         include_str!("../../../data/activities/net_duel.ron"),
     ),
     (
+        "data/activities/net_open.ron",
+        include_str!("../../../data/activities/net_open.ron"),
+    ),
+    (
         "data/activities/net_trio.ron",
         include_str!("../../../data/activities/net_trio.ron"),
     ),
@@ -29,6 +33,20 @@ pub struct ScoreDef {
     pub wreck: f32,
     /// A team wins at this many points; `None` plays to time.
     pub to_win: Option<f32>,
+}
+
+/// What a finished match reports to the meta store (FATE-61): its loot
+/// table and how a player's score becomes their contribution. FATE-62 and
+/// FATE-63 give the MVP activities their full contribution formulas.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultsDef {
+    /// The loot table (`data/loot/*.ron`'s `source`).
+    pub loot: String,
+    /// The Origin trait its drops carry, if any.
+    pub origin: Option<String>,
+    /// Contribution per point of score, before the store's cap.
+    pub contribution_per_point: f32,
 }
 
 /// When an aim is logged as too fast to be a hand.
@@ -72,6 +90,14 @@ pub struct ActivityDef {
     pub score: ScoreDef,
     /// Aim-snap logging.
     pub aim_snap: AimSnapDef,
+    /// New players may join after the match has started (FATE-57): they get
+    /// the world as it is and play from there. Off, only reconnects come in
+    /// once it runs.
+    #[serde(default)]
+    pub late_join: bool,
+    /// What the match reports when it ends; `None` reports nothing.
+    #[serde(default)]
+    pub results: Option<ResultsDef>,
 }
 
 impl ActivityDef {
@@ -96,6 +122,13 @@ impl ActivityDef {
         }
         if d.aim_snap.deg_per_s <= 0.0 || d.aim_snap.window_ticks == 0 {
             return Err("aim_snap needs a rate and a window".into());
+        }
+        if d.results.as_ref().is_some_and(|r| {
+            r.loot.is_empty()
+                || !r.contribution_per_point.is_finite()
+                || r.contribution_per_point < 0.0
+        }) {
+            return Err("results needs a loot table and a contribution of 0 or more".into());
         }
         Ok(d)
     }
@@ -123,6 +156,8 @@ impl ActivityDef {
                 deg_per_s: 720.0,
                 window_ticks: 12,
             },
+            late_join: false,
+            results: None,
         }
     }
 }

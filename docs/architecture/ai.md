@@ -7,6 +7,7 @@ are in [Enemies](../design/enemies.md). This page covers how the code works.
 | --- | --- |
 | `ai` | `HollowFile` (`data/enemies/hollow.ron`), the `Drone` component, `HollowBrain`, the resources and messages, `spawn_drone`, `spawn_group` and the tick system |
 | `ai::nav` | `NavGrid` (tiles of ground cells) and `FlowField` (Dijkstra distances) |
+| `ai::swarm` | Skitters on the [navmesh](navigation.md#the-hollow-on-the-navmesh), with `nav.navmesh` on (the default) |
 | `ai::steer` | Seek, the intercept (`lead`), the acceleration limit and Wasp velocity obstacles |
 | `ai::spawn` | The spawn rules, as pure functions: `plan_nest`, `point_allowed`, `room`, `refilled`, `roll_nest` |
 | `ai::anim` | How the models' moving parts move (rotor spin, arm bank, leg gait), for the clients: `part_rotation`, `facing`, `node_poses` |
@@ -21,7 +22,8 @@ the physics step and the vehicle damage systems. In order, it:
 2. applies `HollowHits` (weapons and abilities: damage, disable, alert);
 3. runs senses and brains, in drone-id order. Nest-mates of a drone that
    alerted this tick are alerted after the loop;
-4. builds or reuses a flow field for every vehicle a Skitter chases;
+4. streams navmesh tiles around the chased players (with `nav.navmesh` off,
+   builds or reuses a flow field for every vehicle a Skitter chases);
 5. moves each drone: picks a goal, steers, limits acceleration, snaps to
    the ground or the hover height, and sets its kinematic body's next pose;
 6. resolves attacks (a `DroneAttack` message) and rams;
@@ -54,11 +56,15 @@ vehicle's frame, against the `VEHICLE` group, as long as the drone's reach.
 A ray that starts inside the hull hits at 0. It counts only if the body it
 hits is one of that vehicle's attached parts. A ball shape-cast against all
 of a pickup's parts cost about 12 µs. The ray is about ten times cheaper,
-and it took the 24-drone tick from 0.34 ms to 0.13 ms.
+and it took the 24-drone tick from 0.34 ms to 0.13 ms. The ray is skipped
+when it cannot meet the box around any part (`PhysicsWorld::body_bounds`).
 The ray is level, at the frame's height: from a Skitter's own height it
 would pass under the body, through the ground clearance.
 
 ## Nav grid and flow fields
+
+Skitters walk the [navmesh](navigation.md) now. This is what they walk with
+`nav.navmesh` off. Wasps still read ground heights from it.
 
 The grid has square cells of `cell_m` (2 m), grouped into tiles of 16 × 16
 cells (32 m, one terrain chunk). `NavGrid::ensure` builds missing tiles

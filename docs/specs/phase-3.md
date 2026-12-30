@@ -5,6 +5,29 @@ desktop (Plane page 07b). This page is the repo copy of the spec, and it is
 canonical for each part once that part lands. Each section lists where it
 differs from Plane.
 
+## Packaging and web deployment (FATE-65)
+
+The web build is hosted on Cloudflare (Workers static assets) at `/play/`
+(<https://fate.raymondbello11.workers.dev/play/>), with the COOP/COEP headers from
+`tools/deploy/web/_headers`, so `SharedArrayBuffer` works for the threaded
+build and the browser network worker from the first load. GitHub Pages keeps
+a copy as the fallback, isolated by a service worker (`coi.js`,
+`coi-sw.js`). CI's `web isolation (headless Chrome)` job checks both kinds of
+host on every code PR. The docs workflow checks each Cloudflare deploy and
+the GitHub Pages copy. See [ADR 0014](../adr/0014-web-hosting.md) for the
+measurements: cold load to the title menu at 50 Mbps in a median 2.08 s
+against the 5 s budget, and the core wasm at 4.65 MB brotli against 8 MB.
+
+!!! warning "Differences from Plane (07b §11)"
+    - **The headers cover `/play/` only:** the docs pages load KaTeX and
+      Vega from a CDN, which `require-corp` would block.
+    - **No long cache headers yet:** the build's file names are not
+      content-hashed, so files revalidate. Cloudflare compresses with brotli
+      itself.
+    - **COEP is `require-corp`, as Plane says,** and not `credentialless`.
+      Safari does not support `credentialless`, and every asset is
+      same-origin anyway.
+
 ## Netcode architecture (FATE-54 to FATE-59)
 
 ```mermaid

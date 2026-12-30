@@ -26,7 +26,7 @@ flowchart LR
 ??? warning "Differences from Plane (spec 07a §1 and FATE-42)"
     - **Every mutating method takes a `RequestId`** (`u128`), as FATE-42
       asks. The 07a signatures only show it inside requests. `CraftRequest`
-      and `SoloRewardClaim` carry theirs, and `grant_loot` uses the match
+      and `SoloRewardClaim` carry theirs, and `report_match_result` uses the match
       id.
     - **Added methods:** `unequip` and `rename_vehicle` (07a §2 lists them as
       reducers). `inventory` also returns pattern progress (the `my_patterns`
@@ -97,7 +97,7 @@ native and wasm32 and has no internal dependencies.
 | --- | --- | --- |
 | Identity | `sign_in`, `account` | client |
 | Inventory | `inventory`, `subscribe_inventory`, `equip`, `unequip`, `select_perk` | client |
-| Loot | `claim_solo_rewards` (claims only), `grant_loot` (signed) | client, activity server |
+| Loot | `claim_solo_rewards` (claims only), `report_match_result` (signed, FATE-61; [Match results](match-results.md)) | client, activity server |
 | Crafting | `craft`, `dismantle`, `tune`, `repair` | client |
 | Garage | `garage`, `rename_vehicle`, `assemble`, `select_vehicle`, `release_vehicle`, `record_wreck` (solo or signed), `break_down` | client, servers |
 | Settlements | `contribute` | client |

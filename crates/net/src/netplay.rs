@@ -78,13 +78,21 @@ pub struct Overlay {
     pub snapshots: u32,
     /// Remote vehicles drawn.
     pub remotes: usize,
+    /// Hits the server confirmed for this client's rounds.
+    pub hits_confirmed: u32,
+    /// Part changes (damage, parts off) taken from the server.
+    pub damage_events: u32,
+    /// Wrecks the server reported.
+    pub wrecks: u32,
+    /// Nearby vehicles posed at each predicted tick.
+    pub near: usize,
 }
 
 impl Overlay {
     /// The overlay as text lines.
     pub fn lines(&self) -> String {
         format!(
-            "net: slot {} | tick {} (server {:.0}) | RTT {:.0} ms\ncorrections {} ({}/min, last {:.3} m)\nremotes {} | buffer {:.1} | delay {:.2} intervals\nsnapshot {} B | {} received",
+            "net: slot {} | tick {} (server {:.0}) | RTT {:.0} ms\ncorrections {} ({}/min, last {:.3} m)\nnear {}\nremotes {} | buffer {:.1} | delay {:.2} intervals\nsnapshot {} B | {} received\nhits {} | damage {} | wrecks {}",
             self.slot.map_or("-".to_string(), |s| s.to_string()),
             self.tick,
             self.server_tick,
@@ -92,11 +100,15 @@ impl Overlay {
             self.corrections,
             self.corrections_per_min,
             self.last_error_m,
+            self.near,
             self.remotes,
             self.buffer_depth,
             self.interp_delay,
             self.snapshot_bytes,
             self.snapshots,
+            self.hits_confirmed,
+            self.damage_events,
+            self.wrecks,
         )
     }
 }
@@ -127,6 +139,10 @@ pub struct NetPlay {
     overlay: Overlay,
     pending_own: Option<OwnVehicleState>,
     kicked: Option<String>,
+    join_tick: Option<u32>,
+    near: std::collections::BTreeSet<NetId>,
+    world_pieces: Vec<Option<Vec<u8>>>,
+    world_loaded: Option<u32>,
 }
 
 impl NetPlay {
@@ -159,6 +175,10 @@ impl NetPlay {
             overlay: Overlay::default(),
             pending_own: None,
             kicked: None,
+            join_tick: None,
+            near: Default::default(),
+            world_pieces: Vec::new(),
+            world_loaded: None,
         }
     }
 
@@ -179,6 +199,42 @@ impl NetPlay {
     /// The vehicle this client drives, once joined.
     pub fn own_entity(&self) -> Option<Entity> {
         self.own.and_then(|id| self.ids.get(&id).copied())
+    }
+
+    /// Joined after the match started, so the world must come from the
+    /// server before predicting: is it still on its way?
+    pub fn awaiting_world(&self) -> bool {
+        let late = matches!((self.playing_from, self.join_tick), (Some(f), Some(j)) if f <= j);
+        late && self.world_loaded.is_none()
+    }
+
+    /// The tick the server's world was loaded at, for a late joiner.
+    pub fn world_loaded(&self) -> Option<u32> {
+        self.world_loaded
+    }
+
+    /// One piece of the world, for a player in after the start. With the
+    /// last piece in, the world takes the server's: bodies, parts, terrain
+    /// edits and tick, and prediction runs on from there.
+    fn on_world_piece(&mut self, app: &mut App, part: usize, parts: usize, bytes: &[u8]) {
+        if self.world_pieces.len() != parts {
+            self.world_pieces = vec![None; parts];
+        }
+        if let Some(p) = self.world_pieces.get_mut(part) {
+            *p = Some(bytes.to_vec());
+        }
+        if !self.world_pieces.iter().all(Option::is_some) {
+            return;
+        }
+        let all: Vec<u8> = self.world_pieces.drain(..).flatten().flatten().collect();
+        match fate_game::rewind::load_world(&mut app.world, &all) {
+            Ok(t) => {
+                self.world_loaded = Some(t);
+                self.ring = PredictionRing::new(self.pcfg.ring_ticks);
+                self.synced = false;
+            }
+            Err(e) => self.kicked = Some(format!("bad world state: {e}")),
+        }
     }
 
     /// The first tick the match plays, once the server has said.
@@ -203,11 +259,18 @@ impl NetPlay {
             Event::JoinAccepted {
                 player_id,
                 own_net_id,
+                tick,
                 ..
             } => {
+                self.join_tick = Some(*tick);
                 self.slot = Some(usize::from(*player_id));
                 self.own = Some(*own_net_id);
                 self.overlay.slot = Some(*player_id);
+                // Never drawn as somebody else's.
+                self.remote.forget(*own_net_id);
+                // Damage comes from the server only (FATE-57).
+                app.world
+                    .insert_resource(fate_game::damage::ServerAuthority);
                 NetIds::update(&mut app.world);
                 if let Some(ids) = app.world.get_resource::<NetIds>() {
                     self.ids = ids.iter().map(|(id, e, _)| (NetId(id.0), e)).collect();
@@ -221,6 +284,27 @@ impl NetPlay {
                 self.playing_until = *playing_until;
             }
             Event::Kick { reason } => self.kicked = Some(format!("{reason:?}")),
+            Event::Damage {
+                target,
+                part,
+                health,
+            } => {
+                if let Some(&e) = self.ids.get(target) {
+                    let attached = Self::part_attached(app, e, usize::from(*part));
+                    self.apply_part(app, e, usize::from(*part), *health, attached);
+                }
+            }
+            Event::PartDetached { vehicle, part, .. } => {
+                if let Some(&e) = self.ids.get(vehicle) {
+                    let health = Self::part_health(app, e, usize::from(*part));
+                    self.apply_part(app, e, usize::from(*part), health, false);
+                }
+            }
+            Event::Wreck { .. } => self.overlay.wrecks += 1,
+            Event::WorldState {
+                part, parts, bytes, ..
+            } => self.on_world_piece(app, usize::from(*part), usize::from(*parts), bytes),
+            Event::HitConfirm { .. } => self.overlay.hits_confirmed += 1,
             _ => {}
         }
     }
@@ -228,6 +312,9 @@ impl NetPlay {
     /// A datagram from the server, arrived at local `now_us`.
     pub fn on_datagram(&mut self, app: &mut App, bytes: &[u8], now_us: u64) {
         match self.conn.receive(bytes, &self.cfg) {
+            // Before JoinAccepted there is no telling the own vehicle from the
+            // others: the snapshot only sets up the session (acks, baseline).
+            Ok(ClientIncoming::Snapshot { .. }) if self.own.is_none() => {}
             Ok(ClientIncoming::Snapshot { tick, complete }) => {
                 self.remote
                     .on_records(tick, self.conn.fresh(), self.own, &self.cfg);
@@ -253,14 +340,57 @@ impl NetPlay {
         }
     }
 
+    fn part_entry<R>(
+        app: &App,
+        e: Entity,
+        f: impl FnOnce(&fate_game::vehicle::VehicleEntry) -> R,
+    ) -> Option<R> {
+        let vs = app.world.get_resource::<Vehicles>()?;
+        vs.0.iter().find(|v| v.entity == e).map(f)
+    }
+
+    fn part_attached(app: &App, e: Entity, part: usize) -> bool {
+        Self::part_entry(app, e, |v| {
+            v.assembly.parts.get(part).is_some_and(|p| p.attached)
+        })
+        .unwrap_or(false)
+    }
+
+    fn part_health(app: &App, e: Entity, part: usize) -> f32 {
+        Self::part_entry(app, e, |v| {
+            v.assembly.parts.get(part).map_or(0.0, |p| {
+                if p.max_health > 0.0 {
+                    p.health / p.max_health
+                } else {
+                    0.0
+                }
+            })
+        })
+        .unwrap_or(0.0)
+    }
+
+    /// Takes a part's state from the server. A part coming off changes the
+    /// vehicle's structure, which the saved rewind states do not have, so the
+    /// ring starts again from now.
+    fn apply_part(&mut self, app: &mut App, e: Entity, part: usize, health: f32, attached: bool) {
+        self.overlay.damage_events += 1;
+        if fate_game::damage::set_part_state(&mut app.world, e, part, health, attached) {
+            self.ring = PredictionRing::new(self.pcfg.ring_ticks);
+        }
+    }
+
     fn playing(&self, tick: u32) -> bool {
         self.playing_from.is_some_and(|f| tick >= f) && self.playing_until.is_none_or(|u| tick < u)
     }
 
     fn inputs(&self, tick: u32, live: InputFrame) -> Vec<InputFrame> {
+        if !self.playing(tick) {
+            return vec![self.hold; self.players];
+        }
+        // In play the others' inputs are unknown: they coast, rather than
+        // brake against whatever pushes them.
         let mut v = vec![self.hold; self.players];
         if let Some(s) = self.slot
-            && self.playing(tick)
             && s < v.len()
         {
             v[s] = live;
@@ -271,6 +401,7 @@ impl NetPlay {
     /// Steps one predicted tick, saving the state before it.
     fn step(&mut self, app: &mut App, input: InputFrame) {
         let t = app.tick().0;
+        self.pose_near(app, t);
         let state = rewind::save(&app.world);
         let chassis = self.own_chassis(app).unwrap_or_default();
         self.ring.put(Slot {
@@ -304,7 +435,8 @@ impl NetPlay {
         let Some(target) = self.clock.target_tick(now_us) else {
             return out;
         };
-        if self.slot.is_none() {
+        // Wait for the match's span, and for the world if in late.
+        if self.slot.is_none() || self.playing_from.is_none() || self.awaiting_world() {
             return out;
         }
         if !self.synced {
@@ -334,6 +466,7 @@ impl NetPlay {
             .clock
             .render_tick(now_us)
             .map(|t| t.max(0.0) as u32);
+        self.update_near(app);
         while f64::from(app.tick().0) <= self.tick_f.floor() {
             let t = app.tick().0;
             let input = if self.playing(t) { live } else { self.hold };
@@ -362,6 +495,7 @@ impl NetPlay {
         self.overlay.corrections_per_min = self.corrections_at.len() as u32;
         self.overlay.interp_delay = self.remote.clock.delay_intervals();
         self.overlay.remotes = poses.len();
+        self.overlay.near = self.near.len();
         let depth: usize = poses
             .iter()
             .filter_map(|(id, _)| self.remote.get(*id))
@@ -447,6 +581,59 @@ impl NetPlay {
         );
     }
 
+    /// Which other vehicles are near enough to touch the own one.
+    fn update_near(&mut self, app: &App) {
+        let Some(own) = self.own_chassis(app) else {
+            self.near.clear();
+            return;
+        };
+        let (r, release) = (self.pcfg.contact_radius_m, self.pcfg.contact_release);
+        for (id, _) in self.ids.clone() {
+            if Some(id) == self.own {
+                continue;
+            }
+            let Some(s) = self.remote.get(id).and_then(|v| v.buffer.newest()) else {
+                continue;
+            };
+            let d = Chassis {
+                pos: s.pos,
+                ..Default::default()
+            }
+            .distance(&own);
+            if d < r {
+                self.near.insert(id);
+            } else if d > r * release {
+                self.near.remove(&id);
+            }
+        }
+    }
+
+    /// Poses the nearby vehicles where the server has them at tick `t`.
+    fn pose_near(&self, app: &mut App, t: u32) {
+        let origin = app
+            .world
+            .get_resource::<WorldOrigin>()
+            .copied()
+            .unwrap_or_default();
+        for id in &self.near {
+            let Some(&e) = self.ids.get(id) else { continue };
+            let Some(p) = self.remote.pose_at(*id, f64::from(t)) else {
+                continue;
+            };
+            Self::move_vehicle(
+                app,
+                e,
+                &BodyState {
+                    pos: origin.to_local(world_pos(p.pos)),
+                    rot: p.rot,
+                    lin_vel: p.vel,
+                    ang_vel: p.ang,
+                    sleeping: false,
+                },
+            );
+        }
+    }
+
     fn pose_remotes(&self, app: &mut App, poses: &[(NetId, crate::interp::RemotePose)]) {
         let origin = app
             .world
@@ -455,7 +642,7 @@ impl NetPlay {
             .unwrap_or_default();
         for (id, pose) in poses {
             let Some(&e) = self.ids.get(id) else { continue };
-            if Some(*id) == self.own {
+            if Some(*id) == self.own || self.near.contains(id) {
                 continue;
             }
             let local = origin.to_local(world_pos(pose.pos));
@@ -531,7 +718,17 @@ impl NetPlay {
                 sleeping: false,
             },
         );
-        for t in s..now {
+        let err = self.replay(app, s, now, &before);
+        self.overlay.corrections += 1;
+        self.overlay.last_error_m = err;
+        self.corrections_at.push(self.last_ping_us.unwrap_or(0));
+    }
+
+    /// Steps again from `from` (its state loaded) to `now` on the inputs the
+    /// ring holds, and smooths the drawn own vehicle from `before`; returns
+    /// how far it moved, m.
+    fn replay(&mut self, app: &mut App, from: u32, now: u32, before: &Chassis) -> f32 {
+        for t in from..now {
             let input = self.ring.get(t).map_or(self.hold, |x| x.input);
             self.step(app, input);
         }
@@ -541,16 +738,69 @@ impl NetPlay {
             (before.pos[1] - after.pos[1]) as f32,
             (before.pos[2] - after.pos[2]) as f32,
         );
-        self.overlay.corrections += 1;
-        self.overlay.last_error_m = err.length();
-        self.corrections_at.push(self.last_ping_us.unwrap_or(0));
-        self.smoother = if err.length() > self.pcfg.snap_m {
+        // On top of what is still being smoothed away.
+        let pos = self.smoother.pos + err;
+        self.smoother = if pos.length() > self.pcfg.snap_m {
             Smoother::default()
         } else {
             Smoother {
-                pos: err,
-                rot: (before.rot * after.rot.inverse()).normalize(),
+                pos,
+                rot: (self.smoother.rot * before.rot * after.rot.inverse()).normalize(),
             }
         };
+        err.length()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::{EntityKind, EntityState, NetEntity};
+    use crate::session::{Observer, ServerConn};
+
+    /// A snapshot that arrives before JoinAccepted does not make the own
+    /// vehicle a remote one.
+    #[test]
+    fn a_snapshot_before_the_join_draws_no_own_vehicle() {
+        let cfg = NetConfig::builtin();
+        let mut host = fate_game::sim_host::SimHost::new("test.lagcomp.strafe", 1).expect("scene");
+        let mut np = NetPlay::new(2, InputFrame::default());
+        let mut server = ServerConn::new(&cfg);
+        let world: Vec<NetEntity> = (0..2)
+            .map(|i| {
+                let s = EntityState {
+                    id: NetId(i),
+                    kind: EntityKind::Vehicle,
+                    ..Default::default()
+                };
+                NetEntity::quantise(&s, &cfg)
+            })
+            .collect();
+        let mut send = |np: &mut NetPlay, host: &mut fate_game::sim_host::SimHost, tick: u32| {
+            let mut out = Vec::new();
+            server.write_snapshot(tick, &world, &Observer::default(), &cfg, &mut out);
+            for d in &out {
+                np.on_datagram(&mut host.app, d, u64::from(tick) * 16_667);
+            }
+        };
+        send(&mut np, &mut host, 2);
+        assert_eq!(np.remote.len(), 0, "nothing before the join");
+        np.on_event(
+            &mut host.app,
+            &Event::JoinAccepted {
+                player_id: 0,
+                own_net_id: NetId(0),
+                tick: 2,
+                world_seed: 1,
+                activity_cfg: String::new(),
+            },
+        );
+        send(&mut np, &mut host, 4);
+        assert_eq!(np.remote.len(), 1);
+        assert!(
+            np.remote.get(NetId(0)).is_none(),
+            "the own vehicle is no remote"
+        );
+        assert!(np.remote.get(NetId(1)).is_some());
     }
 }

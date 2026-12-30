@@ -54,6 +54,8 @@ struct Conn {
     /// Accepted, waiting for a snapshot to name its vehicle.
     pending: Option<crate::session::Joined>,
     phase_sent: Option<(u32, Option<u32>)>,
+    /// Joined after the match started, and still waiting for the world.
+    needs_world: bool,
 }
 
 impl Conn {
@@ -116,6 +118,9 @@ fn own_state(tick: u32, r: &Replica) -> OwnVehicleState {
     }
 }
 
+/// The largest piece of a world capture in one reliable event.
+const WORLD_PIECE: usize = 48 * 1024;
+
 /// The server's end of the network.
 pub struct NetLink {
     server: Server,
@@ -125,10 +130,15 @@ pub struct NetLink {
     tick: u32,
     started: std::time::Instant,
     skipped: u64,
+    /// A test clock, µs: when set, the server's time in `TimeSync` comes
+    /// from it rather than the wall, so a test can run in simulated time.
+    pub clock: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     /// The activity's config id, for `JoinAccepted`.
     pub activity: String,
     /// The world seed, for `JoinAccepted`.
     pub seed: u64,
+    /// Each vehicle's parts as last sent: (attached, health share).
+    parts: BTreeMap<u32, Vec<(bool, f32)>>,
 }
 
 impl NetLink {
@@ -152,8 +162,10 @@ impl NetLink {
             tick: 0,
             started: std::time::Instant::now(),
             skipped: 0,
+            clock: None,
             activity: String::new(),
             seed: 0,
+            parts: BTreeMap::new(),
         })
     }
 
@@ -235,7 +247,10 @@ impl NetLink {
             Ok(ServerIncoming::Ping(p)) => {
                 let ts = TimeSync {
                     server_tick: self.tick,
-                    server_time_us: self.started.elapsed().as_micros() as u64,
+                    server_time_us: self.clock.as_ref().map_or_else(
+                        || self.started.elapsed().as_micros() as u64,
+                        |c| c.load(std::sync::atomic::Ordering::Relaxed),
+                    ),
                     echo_client_time_us: p.client_time_us,
                 };
                 let b = net.write_time_sync(&ts, &self.cfg);
@@ -337,6 +352,7 @@ impl Link for NetLink {
                             slot: None,
                             pending: None,
                             phase_sent: None,
+                            needs_world: false,
                         },
                     );
                 }
@@ -394,6 +410,102 @@ impl Link for NetLink {
         for (id, j) in pending {
             if let Some(r) = snap.replicas.iter().find(|r| driver(r) == Some(j.slot)) {
                 self.accept(id, j, NetId(r.id.0));
+                if snap.phase.playing()
+                    && let Some(c) = self.conns.get_mut(&id)
+                {
+                    c.needs_world = true;
+                }
+            }
+        }
+        // The world for those who joined after the start (FATE-57), in pieces.
+        if let Some(w) = &snap.world {
+            let pieces: Vec<&[u8]> = w.chunks(WORLD_PIECE).collect();
+            let late: Vec<u64> = self
+                .conns
+                .iter()
+                .filter(|(_, c)| c.needs_world)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in late {
+                for (i, p) in pieces.iter().enumerate() {
+                    self.server.send_reliable(
+                        id,
+                        &Event::WorldState {
+                            tick: snap.tick,
+                            part: i as u16,
+                            parts: pieces.len() as u16,
+                            bytes: p.to_vec(),
+                        },
+                    );
+                }
+                if let Some(c) = self.conns.get_mut(&id) {
+                    c.needs_world = false;
+                }
+            }
+        }
+        // Damage (FATE-57): what changed on any vehicle's parts since the
+        // last snapshot goes reliably to every player, so their worlds take
+        // the server's damage and breakage.
+        let mut changes: Vec<Event> = Vec::new();
+        for r in &snap.replicas {
+            let Detail::Vehicle(v) = &r.detail else {
+                continue;
+            };
+            let now: Vec<(bool, f32)> = v.parts.iter().map(|p| (p.attached, p.health)).collect();
+            let before = self
+                .parts
+                .entry(r.id.0)
+                .or_insert_with(|| vec![(true, 1.0); now.len()]);
+            for (i, (&(att, h), old)) in now.iter().zip(before.iter()).enumerate() {
+                if (h - old.1).abs() > 1e-4 {
+                    changes.push(Event::Damage {
+                        target: NetId(r.id.0),
+                        part: i as u16,
+                        health: h,
+                    });
+                }
+                if !att && old.0 {
+                    changes.push(Event::PartDetached {
+                        vehicle: NetId(r.id.0),
+                        part: i as u16,
+                        debris: None,
+                    });
+                }
+            }
+            *before = now;
+        }
+        for w in &snap.wrecked {
+            changes.push(Event::Wreck {
+                vehicle: NetId(w.0),
+            });
+        }
+        let slot_conns: BTreeMap<usize, u64> = self
+            .conns
+            .iter()
+            .filter_map(|(id, c)| c.slot.map(|s| (s, *id)))
+            .collect();
+        for id in slot_conns.values() {
+            for e in &changes {
+                self.server.send_reliable(*id, e);
+            }
+        }
+        // Hit markers go to the shooter only.
+        for h in &snap.hits {
+            let shooter_slot = snap
+                .replicas
+                .iter()
+                .find(|r| r.id == h.shooter)
+                .and_then(driver);
+            if let Some(id) = shooter_slot.and_then(|s| slot_conns.get(&s)) {
+                self.server.send_reliable(
+                    *id,
+                    &Event::HitConfirm {
+                        shooter: NetId(h.shooter.0),
+                        target: NetId(h.target.0),
+                        part: h.part as u16,
+                        damage: h.damage,
+                    },
+                );
             }
         }
         let mut jobs = Vec::with_capacity(self.conns.len());
@@ -501,6 +613,9 @@ mod tests {
             playing: None,
             changes: Default::default(),
             replicas: Vec::new(),
+            hits: Vec::new(),
+            wrecked: Vec::new(),
+            world: None,
         }));
         assert_eq!(link.traffic().snapshots_skipped, 1);
 

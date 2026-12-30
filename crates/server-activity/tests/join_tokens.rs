@@ -1,6 +1,7 @@
 //! Signed join tokens over the real transport (FATE-60): the whole way from
 //! the queue to a match and back, and who the door turns away.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -9,8 +10,8 @@ use fate_game::activity::{self, ActivityDef};
 use fate_game::sim_host::SimHost;
 use fate_meta::conformance::{FixtureRoller, catalog};
 use fate_meta::{
-    ActivityId, Credential, JoinToken, MetaRules, MetaStore, ServerRole, ServerVerifier, Session,
-    SignedToken, TicketStatus, signing, wire,
+    ActivityId, Credential, ItemId, JoinToken, MetaRules, MetaStore, ServerRole, ServerVerifier,
+    Session, SignedReport, SignedToken, TicketStatus, signing, wire,
 };
 use fate_meta_memory::{MemoryConfig, MemoryStore, SystemClock};
 use fate_meta_spacetime::ServerKey;
@@ -29,18 +30,27 @@ use pollster::block_on;
 const DUEL: &str = "activity.net_duel";
 const PLAY_TICKS: u32 = 600;
 
-/// The real signatures, for one registered orchestrator.
-struct Only(ServerKey);
+/// The real signatures, for the registered servers.
+struct Registered(Vec<ServerKey>);
 
-impl ServerVerifier for Only {
+impl ServerVerifier for Registered {
     fn verify(&self, id: u32, role: ServerRole, msg: &[u8], sig: &[u8]) -> bool {
         // ed25519 signs deterministically, so signing again checks it.
-        id == self.0.server_id && role == self.0.role && self.0.sign(msg).signature == sig
+        self.0
+            .iter()
+            .any(|k| id == k.server_id && role == k.role && k.sign(msg).signature == sig)
     }
 }
 
 fn key(secret: u8) -> ServerKey {
     ServerKey::from_secret(3, ServerRole::Orchestrator, [secret; 32])
+}
+
+/// The activity servers' key, which signs their match reports.
+const REPORT_SECRET: [u8; 32] = [0xa6; 32];
+
+fn report_key() -> ServerKey {
+    ServerKey::from_secret(4, ServerRole::Activity, REPORT_SECRET)
 }
 
 fn now_ms() -> u64 {
@@ -69,6 +79,8 @@ struct Player {
     host: SimHost,
     start: Instant,
     last: Instant,
+    /// The match may end: a closed link is no failure.
+    may_close: bool,
 }
 
 impl Player {
@@ -81,6 +93,7 @@ impl Player {
             host,
             start: now,
             last: now,
+            may_close: false,
         }
     }
 
@@ -95,6 +108,10 @@ impl Player {
             match i {
                 Incoming::Datagram(d) => self.net.on_datagram(&mut self.host.app, &d, now_us),
                 Incoming::Event(e) => self.net.on_event(&mut self.host.app, &e),
+                Incoming::Closed(_) if self.may_close => {
+                    self.link = None;
+                    return;
+                }
                 Incoming::Closed(why) => panic!("closed: {why}, {:?}", self.net.kicked()),
             }
         }
@@ -123,19 +140,21 @@ fn until(what: &str, limit_s: u64, mut step: impl FnMut() -> bool) {
     }
 }
 
-#[test]
-fn queued_players_join_with_tokens_play_and_get_their_vehicles_back() {
-    let store = MemoryStore::new(MemoryConfig {
+fn store() -> MemoryStore {
+    MemoryStore::new(MemoryConfig {
         rules: Arc::new(MetaRules::load(&MetaRules::repo_data_dir()).expect("rules")),
         catalog: Arc::new(catalog()),
         roller: Arc::new(FixtureRoller),
-        verifier: Arc::new(Only(key(9))),
+        verifier: Arc::new(Registered(vec![key(9), report_key()])),
         clock: Arc::new(SystemClock),
         seed: 1,
         allow_sandbox: false,
-    });
-    let dir = std::env::temp_dir().join(format!("fate-join-tokens-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("a directory");
+    })
+}
+
+/// This machine, with a certificate in `dir`, and the certificate's hash.
+fn machine(dir: &Path, report: Option<(PathBuf, PathBuf)>) -> (ThisMachine, [u8; 32]) {
+    std::fs::create_dir_all(dir).expect("a directory");
     let (cert, cert_key) = (dir.join("cert.pem"), dir.join("key.pem"));
     let identity = dev_identity();
     let leaf = &identity.certificate_chain().as_slice()[0];
@@ -147,13 +166,25 @@ fn queued_players_join_with_tokens_play_and_get_their_vehicles_back() {
         binary: env!("CARGO_BIN_EXE_fate-server-activity").into(),
         host: "127.0.0.1".into(),
         tls: Some((cert, cert_key)),
+        server_id: 4,
+        report,
+        store: None,
     };
-    let def = activity::find(DUEL).expect("activity");
-    let tuning = Tuning::load().expect("tuning");
-    let mut o = Orchestrator::new(&store, key(9), tuning, vec![def.clone()], vec![machine]);
+    (machine, hash)
+}
 
+type Queued = Vec<(Session, ItemId)>;
+
+/// Two players queue, the orchestrator starts a server, and both join with
+/// their tokens.
+fn queue_and_join(
+    store: &MemoryStore,
+    o: &mut Orchestrator<'_, ThisMachine>,
+    def: &ActivityDef,
+    hash: [u8; 32],
+) -> (Queued, Vec<Player>) {
     let duel = ActivityId::of(DUEL);
-    let queued: Vec<(Session, _)> = (1..=2u128)
+    let queued: Queued = (1..=2u128)
         .map(|n| {
             let who = Credential::Dev {
                 subject: format!("player{n}"),
@@ -175,16 +206,40 @@ fn queued_players_join_with_tokens_play_and_get_their_vehicles_back() {
             .all(|(s, _)| matches!(ticket(s), TicketStatus::Ready { .. }))
     });
     assert_eq!(o.running(), 1);
-    let mut players: Vec<Player> = queued
+    let players: Vec<Player> = queued
         .iter()
         .map(|(s, _)| {
             let TicketStatus::Ready { addr, token, .. } = ticket(s) else {
                 panic!("{:?}", ticket(s));
             };
             let port = addr.rsplit(':').next().and_then(|p| p.parse().ok());
-            Player::new(connect(port.expect("a port"), hash, &token), &def)
+            Player::new(connect(port.expect("a port"), hash, &token), def)
         })
         .collect();
+
+    (queued, players)
+}
+
+fn orchestrator<'a>(
+    store: &'a MemoryStore,
+    def: &ActivityDef,
+    machine: ThisMachine,
+) -> Orchestrator<'a, ThisMachine> {
+    let tuning = Tuning::load().expect("tuning");
+    Orchestrator::new(store, key(9), tuning, vec![def.clone()], vec![machine])
+}
+
+#[test]
+fn queued_players_join_with_tokens_play_and_get_their_vehicles_back() {
+    let store = store();
+    let dir = std::env::temp_dir().join(format!("fate-join-tokens-{}", std::process::id()));
+    // No report key here: the server sends no match report.
+    let (machine, hash) = machine(&dir, None);
+    let def = activity::find(DUEL).expect("activity");
+    let duel = ActivityId::of(DUEL);
+    let mut o = orchestrator(&store, &def, machine);
+    let (queued, mut players) = queue_and_join(&store, &mut o, &def, hash);
+    let ticket = |s: &Session| block_on(store.ticket(s)).expect("ticket");
 
     until("600 ticks of play", 180, || {
         players.iter_mut().for_each(Player::frame);
@@ -223,6 +278,64 @@ fn queued_players_join_with_tokens_play_and_get_their_vehicles_back() {
         assert_eq!(ticket(s), TicketStatus::None);
         block_on(store.enqueue(n, s, duel, *car)).expect("free to queue again");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The server signs its report with the key in the file the orchestrator
+/// passes on, and the store takes it.
+#[test]
+fn an_orchestrated_match_ends_in_a_report_that_verifies() {
+    let store = store();
+    let dir = std::env::temp_dir().join(format!("fate-report-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (key_file, spool) = (dir.join("activity.key"), dir.join("spool"));
+    let (machine, hash) = machine(&dir, Some((key_file.clone(), spool.clone())));
+    let hex: String = REPORT_SECRET.iter().map(|b| format!("{b:02x}")).collect();
+    std::fs::write(&key_file, hex).expect("writes");
+    let def = activity::find(DUEL).expect("activity");
+    let mut o = orchestrator(&store, &def, machine);
+    let (queued, mut players) = queue_and_join(&store, &mut o, &def, hash);
+
+    // Both play to the end. Without a store address the report stays in the
+    // spool. The orchestrator is not polled, so the match is still open.
+    for p in &mut players {
+        p.may_close = true;
+    }
+    let mut found = None;
+    until("the report", 180, || {
+        players.iter_mut().for_each(Player::frame);
+        found = std::fs::read_dir(&spool)
+            .into_iter()
+            .flatten()
+            .filter_map(|f| std::fs::read(f.ok()?.path()).ok())
+            .find_map(|b| SignedReport::from_bytes(&b).ok());
+        found.is_some()
+    });
+    let signed = found.expect("a report");
+    let msg = signing::report_match_result(&signed.report);
+    assert_eq!(signed.auth.server_id, 4);
+    let verifies = |keys: Vec<ServerKey>| {
+        Registered(keys).verify(4, ServerRole::Activity, &msg, &signed.auth.signature)
+    };
+    assert!(verifies(vec![report_key()]), "signed with the key file");
+    assert!(!verifies(vec![ServerKey::from_secret(
+        4,
+        ServerRole::Activity,
+        [1; 32]
+    )]));
+    assert_eq!(signed.report.players.len(), 2);
+    assert!(signed.report.players.iter().all(|p| p.completed));
+
+    let match_id = signed.report.match_id;
+    let receipts = block_on(store.report_match_result(&signed.auth, signed.report));
+    assert_eq!(receipts.expect("the store takes it").len(), 2);
+    for (s, _) in &queued {
+        block_on(store.match_result(s, match_id)).expect("a result");
+    }
+    until("the match to close", 30, || {
+        block_on(o.poll(now_ms())).expect("polls");
+        o.running() == 0
+    });
     let _ = std::fs::remove_dir_all(&dir);
 }
 

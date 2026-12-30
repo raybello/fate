@@ -58,6 +58,10 @@ pub struct PredictionConfig {
     pub max_slew: f64,
     /// Farther off than this, the clock jumps.
     pub jump_ticks: f64,
+    /// Other vehicles nearer than this are posed at each predicted tick, m.
+    pub contact_radius_m: f32,
+    /// They stay so until this many radii away.
+    pub contact_release: f32,
 }
 
 impl PredictionConfig {

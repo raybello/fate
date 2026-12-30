@@ -1835,6 +1835,7 @@ name = "fate-game"
 version = "0.1.0"
 dependencies = [
  "bevy_ecs",
+ "bincode",
  "fate-core",
  "fate-meta",
  "fate-meta-memory",
@@ -1851,12 +1852,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "fate-meshopt"
+version = "0.1.0"
+dependencies = [
+ "glam 0.33.12",
+ "gltf",
+]
+
+[[package]]
 name = "fate-meta"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "bincode",
  "futures-core",
+ "libm",
  "pollster",
  "rand_core 0.10.1",
  "rand_pcg",
@@ -1972,6 +1982,7 @@ dependencies = [
  "fate-world",
  "glam 0.33.12",
  "pollster",
+ "ron",
  "rustix 1.1.7",
  "serde",
  "serde_json",
@@ -2021,6 +2032,7 @@ dependencies = [
  "clap",
  "fate-core",
  "fate-game",
+ "fate-meshopt",
  "fate-meta",
  "fate-meta-memory",
  "fate-meta-spacetime",

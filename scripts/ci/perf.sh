@@ -82,6 +82,10 @@ for i in 1 2 3; do
   example fate-game hollow_bench --out "$GITHUB_WORKSPACE/hollow-$i.json"
 done
 
+# 200 Skitters on the navmesh across the Mission 2 map (FATE-126).
+cargo run --release -p fate-game --example swarm_bench -- --out "$GITHUB_WORKSPACE/swarm.json"
+target/release/fate-tools budget-check swarm.json perf-budgets.toml sim.hollow200_tick_ms=hollow200_driving_ms
+
 # Fleet step cost and bench.fleet30 (FATE-109): five runs of the full 1,800
 # ticks (the lanes touch from about tick 840; FATE-131), budget on the
 # median p99.
@@ -111,9 +115,6 @@ target/release/fate-tools budget-check net.json perf-budgets.toml \
 # Remote vehicle interpolation and wobble, 29 vehicles a frame (FATE-58).
 cargo run --release -p fate-net --example interp_bench -- --out "$GITHUB_WORKSPACE/interp.json"
 target/release/fate-tools budget-check interp.json perf-budgets.toml net.interp29_ms || net_status=$?
-# Lag compensation: the hit-box history's cost per tick (FATE-59).
-cargo run --release -p fate-server-activity --example lagcomp_bench -- --out "$GITHUB_WORKSPACE/lagcomp.json"
-target/release/fate-tools budget-check lagcomp.json perf-budgets.toml net.lagcomp_history_ms=history_record_ms || net_status=$?
 # Thirty real connections: the simulation thread's part of a snapshot (FATE-56).
 cargo run --release -p fate-server-activity --example net_load -- --out "$GITHUB_WORKSPACE/net-load.json"
 target/release/fate-tools budget-check net-load.json perf-budgets.toml net.server_send30_cpu_us || net_status=$?
@@ -124,6 +125,9 @@ target/release/fate-tools budget-check resim.json perf-budgets.toml net.resim20_
 # Loading parts and assembling a vehicle (fleet_cost, above).
 target/release/fate-tools budget-check assembly.json perf-budgets.toml \
   sim.load_parts_ms sim.assemble_pickup_ms || net_status=$?
+# Lag compensation: the hit-box history's cost per tick (FATE-59).
+cargo run --release -p fate-server-activity --example lagcomp_bench -- --out "$GITHUB_WORKSPACE/lagcomp.json"
+target/release/fate-tools budget-check lagcomp.json perf-budgets.toml net.lagcomp_history_ms=history_record_ms || net_status=$?
 
 # World generation benchmark.
 example fate-world worldgen_bench --out "$GITHUB_WORKSPACE/gen.json"

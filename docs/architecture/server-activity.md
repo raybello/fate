@@ -205,8 +205,8 @@ These are single runs, so they do not show what the new work costs.
       no leave events, so removing it would make the replay differ from the match.
     - **An empty or waiting server still steps the physics.** The target of 1% CPU for an empty
       instance (07b §12) is not met yet.
-    - **The orchestrator registers the server**, which itself never talks to the meta store. There is no
-      match report or replay upload yet (FATE-61).
+    - **The orchestrator registers the server.** The server talks to the meta store once, at the end, to
+      send its signed match report (FATE-61). There is no replay upload yet.
     - **LOD tiers are decided every tick**, not every 30 ticks. The game already did so, and the
       1-second dwell and 10 m hysteresis stop them flickering.
     - **Part bodies are disabled and kept**, not taken from a pool, below tier 1. See
