@@ -199,10 +199,69 @@ flowchart LR
   [`fate.pak`](../specs/asset-pack.md) (FATE-65). `web-build.sh`, the CI
   `wasm` job, the docs deploy and `package-desktop.sh` run it. For the web it
   adds the sim's geometry-only models (FATE-132 part 2).
-- **Load-time marks.** The canvas gets `data-first-frame-ms` and
-  `data-models-ms` (ms since navigation), `data-startup-ms` with the start-up
-  phases (wasm ready, renderer, scene, audio, UI; the console logs them
-  too) and `data-save-ms`, when the save store attached.
+- **Load-time marks.** The canvas gets `data-first-frame-ms`, `data-scene-ms`
+  (the first frame with the scene in it) and `data-models-ms` (ms since
+  navigation), `data-startup-ms` with the start-up phases (wasm ready,
+  renderer, UI, sim models, scene; the console logs them too) and
+  `data-save-ms`, when the save store attached.
+
+### The title menu before the scene
+
+FATE-65: a playtest page that opens on the title draws it as soon as the wasm
+runs. The frame loop starts on an empty `Demo`, the menu's background covers
+it, and the scene loads behind: its sim models from
+[`fate.pak`](../specs/asset-pack.md), then the build, then the swap.
+
+```mermaid
+sequenceDiagram
+  participant P as Page
+  participant C as Client (wasm)
+  participant K as fate.pak
+  P->>C: start()
+  C->>C: renderer, UI
+  C->>K: request the sim models and the backdrop
+  C->>P: title menu (data-first-frame-ms)
+  K-->>C: sim models
+  C->>C: build the scene (one long frame, about 0.3 s)
+  C->>P: the same menu, scene behind it (data-scene-ms)
+  K-->>C: full models, textures, VFX
+```
+
+A player who starts before the scene is in sees the sky and the loading line,
+and play begins when it is. | First frame | With the backdrop in |
+| --- | --- |
+| ![The title menu on its plain background](../assets/img/fate-65/menu-first.jpg) | ![The title menu over its backdrop](../assets/img/fate-65/menu-backdrop.jpg) |
+
+Cold loads at 50 Mbps (`scripts/web-coi.mjs --headers --mbps 50 --runs 4`,
+gzip, headless Chrome on the Mac mini, medians; both builds read `fate.pak`):
+
+| | Menu after the scene | Menu first |
+| --- | --- | --- |
+| **Title menu** (budget 5 s) | 2.02 s | **1.50 s** |
+| Scene in | 2.02 s | 2.10 s |
+| Its models in | 2.30 s | 2.43 s |
+| Sent before the menu (gzip) | 8.01 MB | 6.76 MB |
+
+```vegalite
+{"width": "container", "height": 110,
+ "title": "Cold load at 50 Mbps: navigation to the title menu (budget 5 s)",
+ "data": {"values": [
+   {"b": "Menu after the scene", "p": "1 wasm", "s": 1.38}, {"b": "Menu after the scene", "p": "2 models and scene", "s": 0.64},
+   {"b": "Menu first", "p": "1 wasm", "s": 1.39}, {"b": "Menu first", "p": "3 UI and first frame", "s": 0.11}
+ ]},
+ "mark": {"type": "bar", "tooltip": true},
+ "encoding": {"y": {"field": "b", "type": "nominal", "title": null, "sort": null},
+              "x": {"field": "s", "type": "quantitative", "title": "seconds", "scale": {"domain": [0, 5]}},
+              "color": {"field": "p", "type": "nominal", "title": null}}}
+```
+
+The scene itself comes about 0.1 s later than before, because the title
+backdrop (1.1 MB) now shares the link with the sim models. The core wasm is
+4.81 MB after brotli, against the 8 MB budget.
+
+Other pages (`?menu=none`, a mission switch, the
+capture scenes) have no menu to show, so their first frame still waits for
+the scene.
 
 The first download of a scene is the wasm and its JS plus the streamed files
 the scene shows:

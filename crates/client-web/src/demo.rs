@@ -1102,6 +1102,60 @@ impl Demo {
         Self::with_mode(r, id, seed, false)
     }
 
+    /// A demo of scene `id` with nothing in it: what the web client's title
+    /// menu runs on while the scene loads (FATE-65).
+    pub fn empty(id: &str) -> Self {
+        Self {
+            app: App::new(),
+            roster_cache: Default::default(),
+            orbit: OrbitCamera::default(),
+            mode: CameraMode::Orbit,
+            chase: ChaseCamera::default(),
+            focus: None,
+            draw_treads: true,
+            scenario: id.to_string(),
+            persist: persist::ClientPersist::new(id),
+            frame_ms: 16.7,
+            aim: fate_core::Vec3::NEG_Z,
+            aim_hud: Default::default(),
+            terrain: None,
+            game_terrain: None,
+            late_material: None,
+            showcase: None,
+            vfx_view: None,
+            vfx: Default::default(),
+            show_overlay: true,
+            turntable: None,
+            dents: true,
+            model_waiting: Default::default(),
+            structure_models: Default::default(),
+            mission_finished: false,
+            tracers: Vec::new(),
+            impact_fx: Default::default(),
+            frame_dt: 0.0,
+            venting: Default::default(),
+            // Nothing to prewarm for.
+            vfx_warm: VfxWarm::Done,
+            vfx_textures_given: Vec::new(),
+            vfx_warm_done_ms: None,
+            vfx_warm_max_ms: 0.0,
+            chase_collision: true,
+            chase_scene: None,
+            orbit_framed: false,
+            garage_cache: Default::default(),
+            art_groups: Vec::new(),
+            audio: None,
+            tints: Default::default(),
+            crane_art: None,
+            cues: Default::default(),
+            preview: None,
+            letterbox: 0.0,
+            cinema: Default::default(),
+            paused: false,
+            net: None,
+        }
+    }
+
     /// Like [`Demo::new`]; with `play`, the player's input drives the
     /// scenario instead of its script, and is recorded (FATE-38).
     pub fn with_mode(r: &mut Renderer, id: &str, seed: u64, play: bool) -> Result<Self, String> {
@@ -1145,52 +1199,10 @@ impl Demo {
         if id == "render.showcase" {
             let (sc, orbit) = showcase::Showcase::new(r, seed);
             return Ok(Self {
-                app: App::new(),
-                roster_cache: Default::default(),
                 orbit,
-                mode: CameraMode::Orbit,
-                chase: ChaseCamera::default(),
-                focus: None,
-                draw_treads: true,
-                scenario: id.to_string(),
-                persist: persist::ClientPersist::new(id),
-                frame_ms: 16.7,
-                aim: fate_core::Vec3::NEG_Z,
-                aim_hud: Default::default(),
-                terrain: None,
-                game_terrain: None,
-                late_material: None,
                 showcase: Some(sc),
-                vfx_view: None,
-                vfx: Default::default(),
-                show_overlay: true,
-                turntable: None,
-                dents: true,
-                model_waiting: Default::default(),
-                structure_models: Default::default(),
-                mission_finished: false,
-                tracers: Vec::new(),
-                impact_fx: Default::default(),
-                frame_dt: 0.0,
-                venting: Default::default(),
                 vfx_warm: VfxWarm::FirstFrame,
-                vfx_textures_given: Vec::new(),
-                vfx_warm_done_ms: None,
-                vfx_warm_max_ms: 0.0,
-                chase_collision: true,
-                chase_scene: None,
-                orbit_framed: false,
-                garage_cache: Default::default(),
-                art_groups: Vec::new(),
-                audio: None,
-                tints: Default::default(),
-                crane_art: None,
-                cues: Default::default(),
-                preview: None,
-                letterbox: 0.0,
-                cinema: Default::default(),
-                paused: false,
-                net: None,
+                ..Self::empty(id)
             });
         }
         if let Some(fx) = id.strip_prefix("vfx.") {
