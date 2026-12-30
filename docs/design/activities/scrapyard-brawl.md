@@ -229,17 +229,19 @@ little else running, before the bots had roles; the rest is from the bots as the
 | Step in the first and the last 10 s | 3.2 ms, 3.6 ms |
 | Pickups lying around | about 33 |
 
-The activity server with 30 bots (`bench.brawl30`, 2 minutes, unpaced), on an M1 Mac mini with nothing
-else building, takes 4.7 ms of CPU a tick on average and 6.0 at p99. The budget is 12 ms at p99. That is
-with the pickups' sensor change ([Server load](../../perf/phase-3-load.md)); three runs differ by 0.13 ms
-at p99.
+The activity server with 30 bots (`bench.brawl30`, 2 minutes, unpaced) takes about 5.6 ms of CPU a tick
+on average and 8.3 at p99, on an M1 Mac mini with the pickups' sensor change
+([Server load](../../perf/phase-3-load.md)). The budget is 12 ms at p99. The Mac mini was also running CI
+tests, so single runs of the same match gave 7.9 to 14.3 ms at p99. Every run plays the same match, so
+these numbers take the median of six runs for each tick; none of those medians is over 12 ms. A run on
+an idle machine is still to do. Before the bots played the zone it was 4.7 ms and 6.0.
 
 ```mermaid
 xychart-beta
   title "12 bots: simulation step. 30 bots: whole server tick, ms"
   x-axis ["12 bots, mean", "12 bots, p99", "30 bots, mean", "30 bots, p99"]
   y-axis "ms (a tick is 16.7)" 0 --> 17
-  bar [3.9, 5.8, 4.7, 6.0]
+  bar [3.9, 5.8, 5.6, 8.3]
 ```
 
 ## Playtest
