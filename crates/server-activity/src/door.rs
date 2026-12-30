@@ -53,6 +53,7 @@ impl Door {
         }
         Ok(Pass {
             token: Token(token.account),
+            vehicle: Some(token.vehicle),
             team: self.teams.then_some(token.team),
             fresh: now_ms <= token.exp_ms,
         })
@@ -91,6 +92,7 @@ mod tests {
         let good = signed(&key, token);
         let pass = Pass {
             token: Token(42),
+            vehicle: Some(9),
             team: Some(1),
             fresh: true,
         };
