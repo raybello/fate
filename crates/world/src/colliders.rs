@@ -246,6 +246,12 @@ pub struct ColliderManager {
     /// Meshes picked last tick in deterministic mode (a mutex only for `Sync`).
     prepared: std::sync::Mutex<Vec<JobHandle<Built>>>,
     surface: BTreeMap<ChunkCoord, (u32, bool)>,
+    /// Scratch flags for `scan_wanted` (bit 0: in keep_r, bit 1: in want_r).
+    scan_flags: Vec<u8>,
+    /// Scratch cache of `world.chunk(c).map(|ch| ch.version)` for `input_version`:
+    /// 0 = unqueried, 1 = absent, 2 = present (version in `ver_val`).
+    ver_state: Vec<u8>,
+    ver_val: Vec<u32>,
 }
 
 impl std::fmt::Debug for ColliderManager {
@@ -286,6 +292,9 @@ impl ColliderManager {
             follow_at: 0,
             prepared: std::sync::Mutex::new(Vec::new()),
             surface: BTreeMap::new(),
+            scan_flags: Vec::new(),
+            ver_state: Vec::new(),
+            ver_val: Vec::new(),
         }
     }
 
@@ -300,9 +309,225 @@ impl ColliderManager {
         self.live.iter().map(|(c, l)| (*c, l.version))
     }
 
-    /// The loaded LOD 0 chunks with a surface within `radius` of any focus.
-    /// Whether a chunk has a surface is cached per chunk version, since the
-    /// check scans every sample.
+    /// The loaded LOD 0 chunks with a surface within `keep_r` of any focus
+    /// (`keep`), and the subset within `want_r` together with each chunk's
+    /// [`input_version`] (`wanted`, sorted by [`ChunkCoord`]).
+    ///
+    /// Uses a flat grid over the focus bounding box when compact so each
+    /// focus only visits its own small neighbourhood and each chunk's
+    /// `world.chunk` / `input_version` is looked up at most once per tick.
+    fn scan_wanted(
+        &mut self,
+        world: &WorldData,
+        origin: IVec3,
+        focus: &[Focus],
+        keep_r: f32,
+        want_r: f32,
+    ) -> (BTreeSet<ChunkCoord>, Vec<(ChunkCoord, Option<u32>)>) {
+        if focus.is_empty() {
+            return (BTreeSet::new(), Vec::new());
+        }
+        if self.surface.len() > 8192 {
+            self.surface.clear();
+        }
+        let (mut lo_w, mut hi_w) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for f in focus {
+            lo_w = lo_w.min(f.pos);
+            hi_w = hi_w.max(f.pos);
+        }
+        let o = origin.as_i64vec3();
+        let lo = ((lo_w - Vec3::splat(keep_r)) / CHUNK_SIZE)
+            .floor()
+            .as_i64vec3()
+            + o;
+        let hi = ((hi_w + Vec3::splat(keep_r)) / CHUNK_SIZE)
+            .floor()
+            .as_i64vec3()
+            + o;
+        let nx = (hi.x - lo.x + 1) as usize;
+        let ny = (hi.y - lo.y + 1) as usize;
+        let nz = (hi.z - lo.z + 1) as usize;
+        let vol = nx.saturating_mul(ny).saturating_mul(nz);
+        const MAX_GRID: usize = 65_536;
+        if vol <= MAX_GRID {
+            self.scan_flags.clear();
+            self.scan_flags.resize(vol, 0);
+            for f in focus {
+                let flo = ((((f.pos - Vec3::splat(keep_r)) / CHUNK_SIZE)
+                    .floor()
+                    .as_i64vec3()
+                    + o)
+                    - IVec3::ONE.as_i64vec3())
+                    .max(lo);
+                let fhi = (((f.pos + Vec3::splat(keep_r)) / CHUNK_SIZE)
+                    .floor()
+                    .as_i64vec3()
+                    + o)
+                    .min(hi);
+                for x in flo.x..=fhi.x {
+                    let ix = (x - lo.x) as usize;
+                    for y in flo.y..=fhi.y {
+                        let iy = (y - lo.y) as usize;
+                        let base = (ix * ny + iy) * nz;
+                        for z in flo.z..=fhi.z {
+                            let idx = base + (z - lo.z) as usize;
+                            let cur = self.scan_flags[idx];
+                            if cur == 3 {
+                                continue;
+                            }
+                            let c = ChunkCoord::new(x, y, z);
+                            let d = chunk_distance(c, origin, f.pos);
+                            if d <= want_r {
+                                self.scan_flags[idx] = 3;
+                            } else if cur == 0 && d <= keep_r {
+                                self.scan_flags[idx] = 1;
+                            }
+                        }
+                    }
+                }
+            }
+            // Padded by +1 in each axis for `input_version`'s +1 neighbours.
+            let vnx = nx + 1;
+            let vny = ny + 1;
+            let vnz = nz + 1;
+            let vvol = vnx * vny * vnz;
+            self.ver_state.clear();
+            self.ver_state.resize(vvol, 0);
+            self.ver_val.resize(vvol, 0);
+            let mut keep = BTreeSet::new();
+            let mut wanted = Vec::new();
+            // Iterate in ChunkCoord::Ord order (x, y, z) so `wanted` is sorted.
+            for ix in 0..nx {
+                let x = lo.x + ix as i64;
+                for iy in 0..ny {
+                    let y = lo.y + iy as i64;
+                    let base = (ix * ny + iy) * nz;
+                    for iz in 0..nz {
+                        let flag = self.scan_flags[base + iz];
+                        if flag == 0 {
+                            continue;
+                        }
+                        let z = lo.z + iz as i64;
+                        let c = ChunkCoord::new(x, y, z);
+                        let vidx = (ix * vny + iy) * vnz + iz;
+                        let ch_ver = match self.ver_state[vidx] {
+                            1 => continue,
+                            2 => self.ver_val[vidx],
+                            _ => match world.chunk(c) {
+                                Some(ch) => {
+                                    let v = ch.version;
+                                    self.ver_state[vidx] = 2;
+                                    self.ver_val[vidx] = v;
+                                    v
+                                }
+                                None => {
+                                    self.ver_state[vidx] = 1;
+                                    continue;
+                                }
+                            },
+                        };
+                        let has = match self.surface.get(&c) {
+                            Some((v, has)) if *v == ch_ver => *has,
+                            _ => {
+                                let has = !world.chunk(c).expect("cached loaded").is_uniform();
+                                self.surface.insert(c, (ch_ver, has));
+                                has
+                            }
+                        };
+                        if !has {
+                            continue;
+                        }
+                        keep.insert(c);
+                        if flag & 2 != 0 {
+                            let mut iv = ch_ver;
+                            for k in 1..8usize {
+                                let dx = k & 1;
+                                let dy = (k >> 1) & 1;
+                                let dz = (k >> 2) & 1;
+                                let nidx = ((ix + dx) * vny + (iy + dy)) * vnz + (iz + dz);
+                                let nv = match self.ver_state[nidx] {
+                                    1 => None,
+                                    2 => Some(self.ver_val[nidx]),
+                                    _ => {
+                                        let nc = ChunkCoord::new(
+                                            x + dx as i64,
+                                            y + dy as i64,
+                                            z + dz as i64,
+                                        );
+                                        match world.chunk(nc) {
+                                            Some(nch) => {
+                                                let v = nch.version;
+                                                self.ver_state[nidx] = 2;
+                                                self.ver_val[nidx] = v;
+                                                Some(v)
+                                            }
+                                            None => {
+                                                self.ver_state[nidx] = 1;
+                                                None
+                                            }
+                                        }
+                                    }
+                                };
+                                if let Some(v) = nv {
+                                    iv = iv.wrapping_add(v.wrapping_add(1));
+                                }
+                            }
+                            wanted.push((c, Some(iv)));
+                        }
+                    }
+                }
+            }
+            return (keep, wanted);
+        }
+        // Fallback when foci span a very large volume.
+        let mut keep = BTreeSet::new();
+        let mut wanted_set = BTreeSet::new();
+        for f in focus {
+            let flo = ((f.pos - Vec3::splat(keep_r)) / CHUNK_SIZE)
+                .floor()
+                .as_i64vec3()
+                + o;
+            let fhi = ((f.pos + Vec3::splat(keep_r)) / CHUNK_SIZE)
+                .floor()
+                .as_i64vec3()
+                + o;
+            for x in flo.x..=fhi.x {
+                for y in flo.y..=fhi.y {
+                    for z in flo.z..=fhi.z {
+                        let c = ChunkCoord::new(x, y, z);
+                        if wanted_set.contains(&c) {
+                            continue;
+                        }
+                        let d = chunk_distance(c, origin, f.pos);
+                        if d > keep_r {
+                            continue;
+                        }
+                        let Some(ch) = world.chunk(c) else { continue };
+                        let has = match self.surface.get(&c) {
+                            Some((v, has)) if *v == ch.version => *has,
+                            _ => {
+                                let has = !ch.is_uniform();
+                                self.surface.insert(c, (ch.version, has));
+                                has
+                            }
+                        };
+                        if has {
+                            keep.insert(c);
+                            if d <= want_r {
+                                wanted_set.insert(c);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let wanted = wanted_set
+            .into_iter()
+            .map(|c| (c, input_version(world, c)))
+            .collect();
+        (keep, wanted)
+    }
+
     fn wanted(
         &mut self,
         world: &WorldData,
@@ -310,52 +535,7 @@ impl ColliderManager {
         focus: &[Focus],
         radius: f32,
     ) -> BTreeSet<ChunkCoord> {
-        if focus.is_empty() {
-            return BTreeSet::new();
-        }
-        // One box around every focus, padded by the radius.
-        let (mut lo, mut hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-        for f in focus {
-            lo = lo.min(f.pos);
-            hi = hi.max(f.pos);
-        }
-        let o = origin.as_i64vec3();
-        let lo = ((lo - Vec3::splat(radius)) / CHUNK_SIZE)
-            .floor()
-            .as_i64vec3()
-            + o;
-        let hi = ((hi + Vec3::splat(radius)) / CHUNK_SIZE)
-            .floor()
-            .as_i64vec3()
-            + o;
-        let near = (lo.z..=hi.z).flat_map(move |z| {
-            (lo.y..=hi.y).flat_map(move |y| (lo.x..=hi.x).map(move |x| ChunkCoord::new(x, y, z)))
-        });
-        if self.surface.len() > 8192 {
-            self.surface.clear();
-        }
-        let mut out = BTreeSet::new();
-        for c in near {
-            let Some(ch) = world.chunk(c) else { continue };
-            if !focus
-                .iter()
-                .any(|f| chunk_distance(c, origin, f.pos) <= radius)
-            {
-                continue;
-            }
-            let has = match self.surface.get(&c) {
-                Some((v, has)) if *v == ch.version => *has,
-                _ => {
-                    let has = !ch.is_uniform();
-                    self.surface.insert(c, (ch.version, has));
-                    has
-                }
-            };
-            if has {
-                out.insert(c);
-            }
-        }
-        out
+        self.scan_wanted(world, origin, focus, radius, radius).0
     }
 
     fn swap(&mut self, b: Built, origin: IVec3, physics: &mut dyn PhysicsWorld) -> u32 {
@@ -417,19 +597,19 @@ impl ColliderManager {
         let t0 = now_ms();
         let b = self.budget;
         // One scan at the free radius; the wanted set is the part within
-        // `radius_m`.
-        let keep = self.wanted(world, origin, focus, b.radius_m + b.free_margin_m);
-        let wanted: BTreeSet<ChunkCoord> = keep
-            .iter()
-            .filter(|c| {
-                focus
-                    .iter()
-                    .any(|f| chunk_distance(**c, origin, f.pos) <= b.radius_m)
-            })
-            .copied()
-            .collect();
+        // `radius_m`, with each chunk's `input_version` already computed.
+        let (keep, wanted_vers) =
+            self.scan_wanted(world, origin, focus, b.radius_m + b.free_margin_m, b.radius_m);
+        let is_wanted = |c: &ChunkCoord| wanted_vers.binary_search_by_key(c, |(k, _)| *k).is_ok();
+        let version = |c: &ChunkCoord| {
+            wanted_vers
+                .binary_search_by_key(c, |(k, _)| *k)
+                .ok()
+                .map(|i| wanted_vers[i].1)
+                .unwrap_or_else(|| input_version(world, *c))
+        };
         let mut stats = TickStats {
-            wanted: wanted.len() as u32,
+            wanted: wanted_vers.len() as u32,
             ..Default::default()
         };
 
@@ -447,7 +627,6 @@ impl ColliderManager {
             stats.freed += 1;
         }
 
-        let version = |c: &ChunkCoord| input_version(world, *c);
         let under_wheel = |c: ChunkCoord| {
             focus
                 .iter()
@@ -460,10 +639,10 @@ impl ColliderManager {
                 .fold(f32::MAX, f32::min)
         };
         let stale_list = |live: &BTreeMap<ChunkCoord, Live>| {
-            let mut v: Vec<(bool, f32, ChunkCoord)> = wanted
+            let mut v: Vec<(bool, f32, ChunkCoord)> = wanted_vers
                 .iter()
-                .filter(|c| live.get(c).map(|l| l.version) != version(c))
-                .map(|c| (!under_wheel(*c), nearest(*c), *c))
+                .filter(|(c, ver)| live.get(c).map(|l| l.version) != *ver)
+                .map(|(c, _)| (!under_wheel(*c), nearest(*c), *c))
                 .collect();
             v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
             v
@@ -531,7 +710,7 @@ impl ColliderManager {
                         stats.wait_ms += (z - a) as f32;
                     }
                     if Some(built.version) != version(&built.coord)
-                        || !wanted.contains(&built.coord)
+                        || !is_wanted(&built.coord)
                         || swapped.iter().any(|(c, _)| *c == built.coord)
                     {
                         continue;
@@ -616,7 +795,7 @@ impl ColliderManager {
                     stats.triangles += self.swap(built, origin, physics);
                     stats.rebuilds += 1;
                 }
-                building.retain(|c, _| wanted.contains(c));
+                building.retain(|c, _| is_wanted(c));
                 *self.building.get_mut().unwrap_or_else(|e| e.into_inner()) = building;
             }
         }
