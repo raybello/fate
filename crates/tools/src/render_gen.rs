@@ -5,6 +5,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use fate_core::lods::ModelLods;
 use fate_core::visual::{GraphicsTable, LightingTable};
 
 use crate::docs_gen::{BANNER, DocsGenError, GENERATED_DIR, GeneratedFile};
@@ -68,6 +69,9 @@ pub fn render_graphics(t: &GraphicsTable) -> Vec<GeneratedFile> {
     row(&mut table, "MSAA", &|p| format!("{}×", p.msaa));
     row(&mut table, "Merged vehicle LOD beyond (m)", &|p| {
         format!("{}", p.part_lod_distance)
+    });
+    row(&mut table, "Model LOD distances", &|p| {
+        format!("×{}", p.lod_distance_scale)
     });
     row(&mut table, "VFX particle density", &|p| {
         format!("{}%", (p.vfx_density * 100.0).round() as u32)
@@ -200,12 +204,45 @@ pub fn render_lighting(t: &LightingTable) -> GeneratedFile {
     }
 }
 
+/// Renders the model LOD table (FATE-127).
+fn render_model_lods(t: &ModelLods) -> GeneratedFile {
+    let mut out = format!(
+        "{BANNER}<!-- Source: data/model_lods.ron -->\n\n\
+         | Class | Level | Triangles aimed for | Strays at most (`error_m`) | Draws from (`distance_m`) |\n\
+         | --- | --- | --- | --- | --- |\n"
+    );
+    for (class, steps) in t.classes() {
+        for (i, s) in steps.iter().enumerate() {
+            let _ = writeln!(
+                out,
+                "| {class} | {} | {:.0} % | {:.0} mm | {} m |",
+                i + 1,
+                s.triangles * 100.0,
+                s.error_m * 1000.0,
+                s.distance_m
+            );
+        }
+    }
+    let _ = writeln!(
+        out,
+        "\nA mesh under {} triangles gets no chain, and a level is kept only with at most {:.0} % of the triangles of the one before it.",
+        t.min_triangles,
+        t.keep_below * 100.0
+    );
+    GeneratedFile {
+        path: format!("{GENERATED_DIR}/model-lods.md"),
+        contents: out,
+    }
+}
+
 /// Every renderer snippet.
 pub fn generate(root: &Path) -> Result<Vec<GeneratedFile>, DocsGenError> {
     let g = parse(root, "data/graphics.ron", GraphicsTable::parse)?;
     let l = parse(root, "data/lighting.ron", LightingTable::parse)?;
     let mut out = render_graphics(&g);
     out.push(render_lighting(&l));
+    let m = parse(root, "data/model_lods.ron", ModelLods::parse)?;
+    out.push(render_model_lods(&m));
     Ok(out)
 }
 

@@ -11,7 +11,7 @@
     // Phase 4).
     scenario: "activity.quarry_rush",
     min_players: 4,
-    // Everyone on one side.
+    // One crew against the quota: no teams to draft into.
     teams: 0,
     join_wait_s: 60.0,
     countdown_s: 10.0,

@@ -61,6 +61,12 @@ impl Harness for Mem {
         self.store
             .dev_open_match(match_id, activity, server_id, players);
     }
+    fn oidc(&self, subject: &str) -> Option<Credential> {
+        Some(Credential::Oidc {
+            issuer: "https://dev.fate.invalid".into(),
+            subject: subject.into(),
+        })
+    }
     fn store(&self) -> Arc<dyn MetaStore> {
         self.store.clone()
     }

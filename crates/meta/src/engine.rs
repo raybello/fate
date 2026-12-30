@@ -228,6 +228,15 @@ pub trait Db {
     fn match_result(&self, match_id: u64, owner: AccountId) -> Option<MatchResultRow>;
     /// Stores one.
     fn put_match_result(&mut self, row: MatchResultRow);
+    /// A pending account link (FATE-99): the account a secret links to, and
+    /// when the secret stops working (store ms).
+    fn link_secret(&self, secret: &[u8; 16]) -> Option<(AccountId, u64)>;
+    /// Sets or clears one.
+    fn set_link_secret(&mut self, secret: [u8; 16], link: Option<(AccountId, u64)>);
+    /// The account an identity provider's (issuer, subject) is linked to.
+    fn account_link(&self, issuer: &str, subject: &str) -> Option<AccountId>;
+    /// Links (issuer, subject) to an account.
+    fn put_account_link(&mut self, issuer: &str, subject: &str, account: AccountId);
 
     /// Runs of an activity since the last Legendary.
     fn pity(&self, owner: AccountId, activity: ActivityId) -> u16;
@@ -1596,6 +1605,72 @@ impl Engine {
     /// `MetaStore::match_result`: the caller's line of a reported match.
     pub fn match_result(&self, db: &dyn Db, acc: AccountId, match_id: u64) -> R<MatchResultRow> {
         db.match_result(match_id, acc).ok_or(MetaError::NotFound)
+    }
+
+    /// `MetaStore::set_display_name` (FATE-99).
+    pub fn set_display_name(
+        &self,
+        db: &mut dyn Db,
+        req: RequestId,
+        acc: AccountId,
+        name: String,
+    ) -> R<()> {
+        let h = args_hash("set_display_name", &name);
+        replay!(db, req, acc, h, "set_display_name");
+        self.throttle(db, acc)?;
+        if !self.rules().file.accounts.check_name(&name) {
+            return Err(MetaError::Implausible);
+        }
+        let mut a = db.account(acc).ok_or(MetaError::NotFound)?;
+        a.display_name = name;
+        db.put_account(acc, a);
+        store(db, req, acc, h, "set_display_name", Outcome::Unit);
+        Ok(())
+    }
+
+    /// `MetaStore::begin_link` (FATE-99): `secret` links the caller's account
+    /// to an identity provider's account until `link_secret_s` from now.
+    /// The client makes the secret (16 random bytes from the OS or browser);
+    /// the store only keeps it, in a table nobody else can read. Returns
+    /// when it stops working.
+    pub fn begin_link(&self, db: &mut dyn Db, acc: AccountId, secret: [u8; 16]) -> R<u64> {
+        self.throttle(db, acc)?;
+        if secret == [0; 16] || db.link_secret(&secret).is_some() {
+            return Err(MetaError::Implausible);
+        }
+        let until = db.now_ms() + self.rules().file.accounts.link_secret_s * 1000;
+        db.set_link_secret(secret, Some((acc, until)));
+        Ok(until)
+    }
+
+    /// The account an identity provider's (issuer, subject) is linked to.
+    pub fn oidc_account(&self, db: &dyn Db, issuer: &str, subject: &str) -> Option<AccountId> {
+        db.account_link(issuer, subject)
+    }
+
+    /// The second half of a link (FATE-99): the identity provider's
+    /// (issuer, subject), proven by the backend, joins the account
+    /// `secret` names. Linking the same pair to the same account again
+    /// changes nothing. A pair already linked elsewhere is `Conflict`, and an
+    /// unknown or expired secret is `NotFound`. The secret works once.
+    pub fn finish_link(
+        &self,
+        db: &mut dyn Db,
+        secret: [u8; 16],
+        issuer: &str,
+        subject: &str,
+    ) -> R<AccountId> {
+        let (acc, until) = db.link_secret(&secret).ok_or(MetaError::NotFound)?;
+        if db.now_ms() > until {
+            return Err(MetaError::NotFound);
+        }
+        match db.account_link(issuer, subject) {
+            Some(a) if a == acc => {}
+            Some(_) => return Err(MetaError::Conflict),
+            None => db.put_account_link(issuer, subject, acc),
+        }
+        db.set_link_secret(secret, None);
+        Ok(acc)
     }
 
     /// `MetaStore::craft`.

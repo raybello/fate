@@ -7,6 +7,7 @@ use crate::dynamics::{JointGraphEdge, MultibodyJointSet, RigidBodySet};
 use crate::math::DVector;
 use parry::math::Real;
 
+use crate::dynamics::solver::joint_constraint::generic_joint_batch::GenericJointBatches;
 use crate::dynamics::solver::joint_constraint::generic_joint_constraint_builder::GenericJointConstraintBuilder;
 use crate::dynamics::solver::joint_constraint::joint_batch::JointBatches;
 use crate::dynamics::solver::joint_constraint::joint_constraint_builder::JointConstraintBuilder;
@@ -26,6 +27,8 @@ pub struct JointConstraintsSet {
     pub simd_velocity_constraints: Vec<JointConstraint<SimdReal, SIMD_WIDTH>>,
     /// How the serial scalar joints are solved several at a time (Fate patch 2).
     pub(crate) batches: JointBatches,
+    /// How the generic (multibody) joints are solved several at a time (Fate patch 3).
+    pub(crate) generic_batches: GenericJointBatches,
 
     pub generic_velocity_constraints_builder: Vec<GenericJointConstraintBuilder>,
     pub velocity_constraints_builder: Vec<JointConstraintBuilder>,
@@ -42,6 +45,7 @@ impl JointConstraintsSet {
             generic_velocity_constraints: vec![],
             simd_velocity_constraints: vec![],
             batches: JointBatches::default(),
+            generic_batches: GenericJointBatches::default(),
             velocity_constraints_builder: vec![],
             generic_velocity_constraints_builder: vec![],
             simd_velocity_constraints_builder: vec![],
