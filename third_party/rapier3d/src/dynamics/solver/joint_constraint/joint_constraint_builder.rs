@@ -31,6 +31,11 @@ pub struct JointConstraintBuilder {
 }
 
 impl JointConstraintBuilder {
+    /// The solver bodies of the joint (`u32::MAX` = world-attached).
+    pub fn solver_bodies(&self) -> [u32; 2] {
+        [self.body1, self.body2]
+    }
+
     pub fn generate(
         joint: &ImpulseJoint,
         bodies: &RigidBodySet,

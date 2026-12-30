@@ -136,6 +136,8 @@ struct GroupLayout {
     /// This group's scalar overflow joint-builder range (tail of
     /// `joint_builders`).
     joint_overflow: Range<usize>,
+    /// The batches that solve `joint_overflow` (into `JointConstraintsSet::batches`).
+    joint_batches: Range<usize>,
     /// Substeps to run for this group.
     num_substeps: usize,
     /// Internal PGS iterations per substep for this group (`num_internal_pgs_iterations` plus the
@@ -158,6 +160,8 @@ struct GroupJointRanges {
     builders: Range<usize>,
     /// Scalar overflow builder range (tail of `builders`).
     overflow: Range<usize>,
+    /// The batches that solve `overflow`.
+    batches: Range<usize>,
 }
 
 /// The substep solve-group of each generic (multibody) element, so a scene with multibodies
@@ -198,7 +202,6 @@ struct SharedCtx<'a> {
     groups: &'a [GroupLayout],
     color_ranges: &'a [(u8, Range<usize>)],
     joint_color_ranges: &'a [(u8, Range<usize>)],
-    joint_rows: &'a [Range<usize>],
     /// Constraint-row range of each SIMD joint chunk in
     /// `joint_constraints.simd_velocity_constraints`.
     joint_chunk_rows: &'a [Range<usize>],

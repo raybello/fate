@@ -50,6 +50,11 @@ pub trait Harness: Send + Sync {
         server_id: u32,
         players: Vec<AccountId>,
     );
+    /// An identity provider's credential for `subject` (FATE-99), or `None`
+    /// if this harness has no provider to sign one.
+    fn oidc(&self, _subject: &str) -> Option<Credential> {
+        None
+    }
 }
 
 /// Fixture content keys.
@@ -561,6 +566,7 @@ const CASES: &[(&str, Case)] = cases![
     world_edit_logs,
     world_chunks_listed,
     inventory_subscription,
+    display_names_and_account_links,
     matchmaking_queue,
     matchmaking_matches,
     match_reports_follow_the_match,
@@ -2256,6 +2262,90 @@ async fn a_match_through_the_queue(c: &Ctx<'_>) -> Result<(), String> {
     );
     c.s.enqueue(c.req(), first, act, *car).await.map_err(e)?;
     c.s.dequeue(c.req(), first).await.map_err(e)?;
+    Ok(())
+}
+
+/// FATE-99: display names follow `meta.ron`'s rules, and a link joins an
+/// identity provider's account to ours, so its credential signs in to the
+/// same account anywhere (recovery on a second device).
+async fn display_names_and_account_links(c: &Ctx<'_>) -> Result<(), String> {
+    let a = c.player("namer").await?;
+    for bad in [
+        "ab",
+        "a name far too long to fit",
+        " spaced",
+        "two  spaces",
+        "bad*char",
+    ] {
+        expect_err(
+            c.s.set_display_name(c.req(), &a, bad.into()).await,
+            &[MetaError::Implausible],
+            &format!("display name {bad:?}"),
+        )?;
+    }
+    c.s.set_display_name(c.req(), &a, "Road Warden".into())
+        .await
+        .map_err(|e| e.to_string())?;
+    let view = c.s.account(&a).await.map_err(|e| e.to_string())?;
+    ensure!(view.display_name == "Road Warden", "name not set: {view:?}");
+
+    let n = c.h.run_nonce();
+    let Some(cred) = c.h.oidc(&format!("linker-{n}")) else {
+        return Ok(());
+    };
+    let secret = |k: u8| {
+        let mut s = (u128::from(n) << 8 | u128::from(k)).to_le_bytes();
+        s[15] = 0xf9;
+        s
+    };
+    expect_err(
+        c.s.link(cred.clone(), secret(1)).await,
+        &[MetaError::NotFound],
+        "a link with a secret nobody began",
+    )?;
+    c.s.begin_link(&a, secret(1))
+        .await
+        .map_err(|e| e.to_string())?;
+    expect_err(
+        c.s.begin_link(&a, [0; 16]).await,
+        &[MetaError::Implausible],
+        "an all-zero secret",
+    )?;
+    let linked =
+        c.s.link(cred.clone(), secret(1))
+            .await
+            .map_err(|e| e.to_string())?;
+    ensure!(linked.account == a.account, "linked to another account");
+    expect_err(
+        c.s.link(cred.clone(), secret(1)).await,
+        &[MetaError::NotFound],
+        "a secret used twice",
+    )?;
+    // A second device: the provider's credential alone finds the account.
+    let again = c.s.sign_in(cred).await.map_err(|e| e.to_string())?;
+    ensure!(
+        again.account == a.account,
+        "the provider's sign-in made a new account"
+    );
+    let inv = c.inv(&again).await?;
+    ensure!(
+        inv.items.len() == c.inv(&a).await?.items.len(),
+        "the second device sees another inventory"
+    );
+    // A provider account with its own game account cannot be moved.
+    let other = c.h.oidc(&format!("owner-{n}")).ok_or("no provider")?;
+    c.s.sign_in(other.clone())
+        .await
+        .map_err(|e| e.to_string())?;
+    let b = c.player("second").await?;
+    c.s.begin_link(&b, secret(2))
+        .await
+        .map_err(|e| e.to_string())?;
+    expect_err(
+        c.s.link(other, secret(2)).await,
+        &[MetaError::Conflict],
+        "linking a provider account that has its own game account",
+    )?;
     Ok(())
 }
 

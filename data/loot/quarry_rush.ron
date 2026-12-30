@@ -1,0 +1,18 @@
+// Quarry Rush drops (FATE-63, Plane spec 07b §10). Every number is tunable.
+// Rolled only on the server, from the signed match report (FATE-61): a win
+// rolls the full drop count, a partial outcome half of it (the report's drop
+// scale), and a consolation none. A quarry pays in materials first.
+(
+    version: 1,
+    source: "activity.quarry_rush",
+    origin: Some("origin.quarry_born"),
+    drops: (base: 1, per_drop: 400, max: 3),
+    entries: [
+        (weight: 45, pool: ["mat.scrap_steel", "mat.copper_wire", "mat.glass"], amount: Some((6, 16))),
+        (weight: 30, pool: ["tire.all_terrain", "tire.mud"],
+         rarity: Some(Weights({Uncommon: 65, Rare: 30, Legendary: 5}))),
+        (weight: 25, pool: ["panel.armour_*"],
+         rarity: Some(Weights({Uncommon: 60, Rare: 33, Legendary: 7}))),
+    ],
+    legendary_double_options: false,
+)

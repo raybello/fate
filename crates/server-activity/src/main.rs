@@ -26,7 +26,7 @@ use fate_meta_spacetime::{ServerKey, SpacetimeStore};
 use fate_server_activity::door::Door;
 use fate_server_activity::loopback::BotLink;
 use fate_server_activity::report::{self, Delivery, SignedReport};
-use fate_server_activity::{ActivityServer, clock, metrics, version_line};
+use fate_server_activity::{ActivityServer, clock, metrics, summary::Summary, version_line};
 use serde::Serialize;
 
 #[derive(Parser)]
@@ -67,6 +67,9 @@ struct Cli {
     /// Run as fast as possible instead of at 60 Hz.
     #[arg(long)]
     unpaced: bool,
+    /// Write every tick's wall and CPU time in ms and its boosted vehicles.
+    #[arg(long, value_name = "FILE")]
+    tick_log: Option<PathBuf>,
     /// Write the match as a replay, with its hashes next to it as `.hashes`.
     #[arg(long, value_name = "REPLAY")]
     record: Option<PathBuf>,
@@ -186,9 +189,15 @@ fn run(cli: &Cli) -> Result<()> {
         eprintln!("metrics at http://{at}/metrics");
         server.publish_to(shared);
     }
+    if cli.tick_log.is_some() {
+        server.times.keep_log();
+    }
     if let Some(addr) = cli.listen {
-        listen(cli, &mut server, addr, door, ticks)?;
-        eprintln!("match report: {}", send_report(cli, &server));
+        let dropped = listen(cli, &mut server, addr, door, ticks)?;
+        let sent = send_report(cli, &server);
+        eprintln!("match report: {sent}");
+        let summary = Summary::new(&server, &cli.activity, cli.seed, dropped, sent);
+        println!("{}", serde_json::to_string_pretty(&summary)?);
         return record(cli, server);
     }
     let players = server.players();
@@ -255,8 +264,20 @@ fn run(cli: &Cli) -> Result<()> {
     record(cli, server)
 }
 
-/// Writes the match to `--record`, if given.
+/// Writes the tick times to `--tick-log` and the match to `--record`, if given.
 fn record(cli: &Cli, server: ActivityServer) -> Result<()> {
+    if let Some(path) = &cli.tick_log {
+        let lines: String = server
+            .times
+            .log()
+            .iter()
+            .map(|c| {
+                let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+                format!("{:.4},{:.4},{}\n", ms(c.wall), ms(c.cpu), c.boosted)
+            })
+            .collect();
+        std::fs::write(path, lines).with_context(|| format!("writing {}", path.display()))?;
+    }
     if let Some(path) = &cli.record {
         let (replay, hashes) = server.finish();
         std::fs::write(path, replay.to_bytes()?)
@@ -269,14 +290,15 @@ fn record(cli: &Cli, server: ActivityServer) -> Result<()> {
     Ok(())
 }
 
-/// Hosts real players over the network until the match closes (FATE-57).
+/// Hosts real players over the network until the match closes (FATE-57), and
+/// returns the ticks it dropped.
 fn listen(
     cli: &Cli,
     server: &mut ActivityServer,
     addr: std::net::SocketAddr,
     door: Option<Door>,
     ticks: u32,
-) -> Result<()> {
+) -> Result<u32> {
     use fate_server_activity::netlink::NetLink;
     let identity = match (&cli.cert, &cli.cert_key) {
         (Some(c), Some(k)) => Some(fate_transport::native::load_identity(c, k)?),
@@ -311,7 +333,7 @@ fn listen(
         dropped
     );
     link.close("match over");
-    Ok(())
+    Ok(dropped)
 }
 
 /// Builds, signs and delivers the match report (FATE-61), and says what
