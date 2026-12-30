@@ -79,6 +79,9 @@ pub trait Machine {
     type Server: Server;
     /// Servers it may run at once.
     fn capacity(&self) -> usize;
+    /// The `server_key` id its activity servers sign match results with
+    /// (FATE-61): the store takes a result for a match only from it.
+    fn server_id(&self) -> u32;
     /// Starts one.
     fn start(&mut self, launch: &Launch) -> std::io::Result<Self::Server>;
 }
@@ -233,9 +236,12 @@ impl<'a, M: Machine> Orchestrator<'a, M> {
             x.ready = Some((x.server.addr(), tokens));
         }
         if let Some((addr, tokens)) = &x.ready {
-            let auth = self.key.sign(&signing::register_instance(id, addr, tokens));
+            let server_id = self.machines[x.machine].server_id();
+            let auth = self
+                .key
+                .sign(&signing::register_instance(id, server_id, addr, tokens));
             self.store
-                .register_instance(&auth, id, addr.clone(), tokens.clone())
+                .register_instance(&auth, id, server_id, addr.clone(), tokens.clone())
                 .await?;
             tracing::info!(match_id = id, %addr, players = tokens.len(), "match ready");
         }
@@ -336,6 +342,8 @@ pub struct ThisMachine {
     /// The servers' TLS certificate and its key, PEM. Each server makes its
     /// own self-signed one when not given, which no client trusts.
     pub tls: Option<(PathBuf, PathBuf)>,
+    /// The `server_key` id of the activity servers it starts.
+    pub server_id: u32,
 }
 
 /// A port that is free now for QUIC, with the next one free for the WebSocket
@@ -366,13 +374,17 @@ impl Machine for ThisMachine {
             .max(1)
     }
 
+    fn server_id(&self) -> u32 {
+        self.server_id
+    }
+
     fn start(&mut self, launch: &Launch) -> std::io::Result<Process> {
         let port = free_port()?;
         let key: String = launch.key.iter().map(|b| format!("{b:02x}")).collect();
         let metrics = SocketAddr::from(([127, 0, 0, 1], port));
         let mut cmd = Command::new(&self.binary);
         if let Some((cert, key)) = &self.tls {
-            cmd.arg("--cert").arg(cert).arg("--key").arg(key);
+            cmd.arg("--cert").arg(cert).arg("--cert-key").arg(key);
         }
         let child = cmd
             .args(["--activity", &launch.activity])

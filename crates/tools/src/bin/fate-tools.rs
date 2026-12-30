@@ -22,7 +22,7 @@ use std::process::ExitCode;
 use anyhow::{Context, Result, bail};
 use fate_tools::{asset_check, docs_gen, perf};
 
-const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file>) --url <server> --db <database> --token <token>\n       fate-tools orchestrator --server-id <N> --key <file> --host <address> --url <server> --db <database> [--cert <pem> --cert-key <pem>] [--server-bin <path>]";
+const USAGE: &str = "usage: fate-tools docs-gen [--check] [--root <repo>]\n       fate-tools credits-check [--root <repo>]\n       fate-tools credits-gen [--root <repo>]\n       fate-tools vfx-capture <id>... | --all\n       fate-tools cutscene-preview <id> [--at <s>] [--screenshot <png>]\n       fate-tools mission-capture [--out <dir>]\n       fate-tools icon-import [--src <dir>]\n       fate-tools visual-check <frames-dir> [--refs <dir>] [--diffs <dir>]\n       fate-tools budget-check <json> <perf-budgets.toml> <section.key>[=field]...\n       fate-tools asset-check <file.glb> <manifest.ron> [--budgets <asset_budgets.ron>]\n       fate-tools asset-check --all [--root <repo>] [--budgets <asset_budgets.ron>]\n       fate-tools perf-check <report.json>... <perf-budgets.toml> [--wasm <file>] [--docs-build-s <s>] [--mesh-json <json>] [--mesh-wasm-json <json>] [--dig-json <json>] [--gen-json <json>] [--cargo-json <json>] [--hollow-json <json>] [--abilities-json <json>] [--fleet30-json <json>]... [--projectiles-json <json>] [--garage-json <json>] [--water-json <json>] [--calib-json <json>] [--baseline <json>] [--out <json>]\n       fate-tools calibrate [--out <json>]\n       fate-tools balance loot --table <source> [--runs N] [--pity] [--score S]\n       fate-tools balance craft --archetype <id> [--rarity <tier>]\n       fate-tools admin (audit --account <N> [--since <ms>] | revert --request-id <R> | dupe-scan | register-server --server-id <N> --role activity|world|orchestrator --key <file>) --url <server> --db <database> --token <token>\n       fate-tools admin replay-report <report.bin>... --url <server> --db <database>\n       fate-tools orchestrator --server-id <N> --key <file> --activity-server-id <N> --host <address> --url <server> --db <database> [--cert <pem> --cert-key <pem>] [--server-bin <path>]";
 
 fn main() -> ExitCode {
     match run(std::env::args().skip(1).collect()) {
@@ -810,13 +810,45 @@ fn server_key(
     ))
 }
 
+/// `fate-tools admin replay-report` (FATE-61): sends spooled match reports
+/// again. A report the store already has changes nothing (the match id is
+/// its idempotency key), so sending one twice is safe. A delivered file is
+/// removed.
+fn replay_reports(store: &dyn fate_meta::MetaStore, files: &[PathBuf]) -> Result<ExitCode> {
+    if files.is_empty() {
+        bail!("replay-report needs a report file\n{USAGE}");
+    }
+    let mut failed = 0;
+    for f in files {
+        let bytes = std::fs::read(f).with_context(|| format!("reading {}", f.display()))?;
+        let signed = fate_meta::SignedReport::from_bytes(&bytes)
+            .map_err(|e| anyhow::anyhow!("{}: {e}", f.display()))?;
+        let id = signed.report.match_id;
+        match pollster::block_on(store.report_match_result(&signed.auth, signed.report)) {
+            Ok(r) => {
+                println!("match {id}: delivered, {} players", r.len());
+                std::fs::remove_file(f).with_context(|| format!("removing {}", f.display()))?;
+            }
+            Err(e) => {
+                println!("match {id}: {e}");
+                failed += 1;
+            }
+        }
+    }
+    Ok(if failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
 /// `fate-tools orchestrator ...` (FATE-60): starts activity servers on this
 /// machine for the players in the queue, until it is stopped.
 fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
     use fate_tools::orchestrator::{Orchestrator, ThisMachine, Tuning};
     let mut it = args.into_iter();
     let (mut server_id, mut key, mut host) = (None, None, None);
-    let (mut url, mut db) = (None, None);
+    let (mut url, mut db, mut activity_server_id) = (None, None, None);
     let (mut cert, mut cert_key) = (None, None);
     // Next to this binary by default.
     let mut binary = std::env::current_exe()?.with_file_name("fate-server-activity");
@@ -825,6 +857,7 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
         match a.as_str() {
             "--server-id" => server_id = Some(value()?.parse::<u32>()?),
             "--key" => key = Some(PathBuf::from(value()?)),
+            "--activity-server-id" => activity_server_id = Some(value()?.parse::<u32>()?),
             "--host" => host = Some(value()?),
             "--cert" => cert = Some(PathBuf::from(value()?)),
             "--cert-key" => cert_key = Some(PathBuf::from(value()?)),
@@ -864,6 +897,7 @@ fn orchestrator(args: Vec<String>) -> Result<ExitCode> {
                 (None, None) => None,
                 _ => bail!("--cert and --cert-key go together"),
             },
+            server_id: activity_server_id.context("--activity-server-id is required")?,
         }],
     );
     let closed = pollster::block_on(o.recover()).map_err(anyhow::Error::msg)?;
@@ -890,6 +924,7 @@ fn admin(args: Vec<String>) -> Result<ExitCode> {
         (None, None, std::env::var("FATE_SPACETIME_OWNER_TOKEN").ok());
     let (mut account, mut since, mut request) = (None, 0u64, None);
     let (mut server_id, mut role, mut key) = (None, None, None);
+    let mut files = vec![];
     while let Some(a) = it.next() {
         match a.as_str() {
             "--url" => url = it.next(),
@@ -922,8 +957,17 @@ fn admin(args: Vec<String>) -> Result<ExitCode> {
                 })
             }
             "--key" => key = it.next().map(PathBuf::from),
+            f if cmd == "replay-report" && !f.starts_with("--") => files.push(PathBuf::from(f)),
             other => bail!("unknown argument {other}\n{USAGE}"),
         }
+    }
+    if cmd == "replay-report" {
+        // A signed call: it needs no owner token.
+        let store = fate_meta_spacetime::SpacetimeStore::new(
+            url.context("--url is required")?,
+            db.context("--db is required")?,
+        );
+        return replay_reports(&store, &files);
     }
     let store = fate_meta_spacetime::SpacetimeStore::new(
         url.context("--url is required")?,

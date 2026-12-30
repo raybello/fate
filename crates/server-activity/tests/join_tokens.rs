@@ -147,6 +147,8 @@ fn queued_players_join_with_tokens_play_and_get_their_vehicles_back() {
         binary: env!("CARGO_BIN_EXE_fate-server-activity").into(),
         host: "127.0.0.1".into(),
         tls: Some((cert, cert_key)),
+        // No report key here: the servers send no match report.
+        server_id: 4,
     };
     let def = activity::find(DUEL).expect("activity");
     let tuning = Tuning::load().expect("tuning");

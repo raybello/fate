@@ -355,30 +355,127 @@ pub struct GrantReceipt {
     pub refused: Vec<(MaterialId, u32)>,
 }
 
-/// One player's line in a match report.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// One player's line in a match report (07b §8, FATE-61).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerResult {
     /// The account.
     pub account: AccountId,
-    /// Contribution score, which sets the number of drops.
+    /// The owned vehicle the player brought, or `None` for a loaner.
+    pub vehicle: Option<VehicleId>,
+    /// The role the player mostly played (`"driver"`, `"gunner"`, …; the
+    /// activity's data names them).
+    pub role: String,
+    /// The team, for team activities (0 otherwise).
+    pub team: u8,
+    /// Contribution score, which sets the number of drops. At most
+    /// `economy.ron`'s `matches.max_contribution`.
     pub contribution: u32,
+    /// 1 is best. Players with the same placement tied (a team).
+    pub placement: u16,
     /// Finished the activity.
     pub completed: bool,
+    /// The owned vehicle was wrecked during the match.
+    pub wrecked: bool,
+    /// Damage per fitted part of the owned vehicle, 0 to 1000.
+    pub part_damage: Vec<(ItemId, u16)>,
+}
+
+impl PlayerResult {
+    /// A line with no vehicle, role or damage: first place, completed.
+    pub fn new(account: AccountId, contribution: u32) -> Self {
+        Self {
+            account,
+            vehicle: None,
+            role: String::new(),
+            team: 0,
+            contribution,
+            placement: 1,
+            completed: true,
+            wrecked: false,
+            part_damage: vec![],
+        }
+    }
 }
 
 /// A signed match result from an activity server (trusted).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchResultReport {
-    /// Single-use; also the idempotency key.
+    /// Single-use; also the idempotency key. Must name a running match
+    /// instance.
     pub match_id: u64,
-    /// The activity (for the pity counter).
+    /// The activity (for the pity counter and mmr).
     pub activity: ActivityId,
     /// The loot table.
     pub source: LootSourceId,
     /// The activity's Origin trait, if it has one.
     pub origin: Option<OriginId>,
+    /// How long the match ran, in seconds.
+    pub duration_s: u32,
     /// One line per player.
     pub players: Vec<PlayerResult>,
+}
+
+/// A match report and its signature (FATE-61): what an activity server
+/// spools and sends, and what `fate-tools admin replay-report` resends.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SignedReport {
+    /// The activity server's signature over `signing::report_match_result`.
+    pub auth: ServerAuth,
+    /// The report.
+    pub report: MatchResultReport,
+}
+
+/// The first bytes of a spooled report, then the format version.
+const REPORT_MAGIC: &[u8; 8] = b"FATEMRR\0";
+const REPORT_VERSION: u8 = 1;
+
+impl SignedReport {
+    /// The spool file's bytes.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = REPORT_MAGIC.to_vec();
+        b.push(REPORT_VERSION);
+        b.extend(crate::wire::encode(self));
+        b
+    }
+
+    /// Reads a spool file's bytes.
+    pub fn from_bytes(b: &[u8]) -> Result<Self, String> {
+        let body = b
+            .strip_prefix(REPORT_MAGIC)
+            .ok_or("not a spooled match report")?;
+        match body.split_first() {
+            Some((&REPORT_VERSION, rest)) => crate::wire::decode(rest).map_err(|e| e.to_string()),
+            Some((v, _)) => Err(format!(
+                "match report version {v}, this build reads {REPORT_VERSION}"
+            )),
+            None => Err("an empty match report".into()),
+        }
+    }
+
+    /// Its spool file in `dir`.
+    pub fn path_in(&self, dir: &std::path::Path) -> std::path::PathBuf {
+        dir.join(format!("{}.bin", self.report.match_id))
+    }
+}
+
+/// One player's stored result (07a `match_result`), the results screen's
+/// data.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MatchResultRow {
+    /// The match.
+    pub match_id: u64,
+    /// The activity.
+    pub activity: ActivityId,
+    /// How long it ran, in seconds.
+    pub duration_s: u32,
+    /// The player's line, as reported.
+    pub line: PlayerResult,
+    /// mmr for the activity before and after.
+    pub mmr_before: i32,
+    /// After.
+    pub mmr_after: i32,
+    /// What the player got.
+    pub receipt: GrantReceipt,
 }
 
 /// What a dismantle returned.
@@ -536,6 +633,8 @@ pub enum AuditKind {
     Material,
     /// A vehicle changed: name, wreck, breakdown (`delta` 0).
     Vehicle,
+    /// A match result: the player's mmr changed by `delta` (FATE-61).
+    Match,
 }
 
 /// One audit row (07a `audit_log`). A request writes one row per change, so

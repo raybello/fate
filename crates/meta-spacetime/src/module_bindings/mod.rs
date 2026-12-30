@@ -7,6 +7,7 @@
 use spacetimedb_sdk::__codegen::{self as __sdk, __lib, __sats, __ws};
 
 pub mod account_type;
+pub mod activity_mmr_type;
 pub mod activity_pity_type;
 pub mod audit_log_type;
 pub mod build_info_table;
@@ -21,6 +22,7 @@ pub mod item_tuning_type;
 pub mod match_instance_type;
 pub mod match_player_type;
 pub mod match_queue_type;
+pub mod match_result_type;
 pub mod material_amount_type;
 pub mod material_stack_row_type;
 pub mod meta_call_procedure;
@@ -44,6 +46,7 @@ pub mod vehicle_type;
 pub mod world_type;
 
 pub use account_type::Account;
+pub use activity_mmr_type::ActivityMmr;
 pub use activity_pity_type::ActivityPity;
 pub use audit_log_type::AuditLog;
 pub use build_info_table::*;
@@ -58,6 +61,7 @@ pub use item_tuning_type::ItemTuning;
 pub use match_instance_type::MatchInstance;
 pub use match_player_type::MatchPlayer;
 pub use match_queue_type::MatchQueue;
+pub use match_result_type::MatchResult;
 pub use material_amount_type::MaterialAmount;
 pub use material_stack_row_type::MaterialStackRow;
 pub use meta_call_procedure::meta_call;

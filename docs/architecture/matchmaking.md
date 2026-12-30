@@ -23,13 +23,14 @@ sequenceDiagram
   M-->>O: match id, players, teams
   O->>S: start --listen --match-id --players --orchestrator-key
   S-->>O: answers on its WebSocket port
-  O->>M: register_instance(address, one token per player)
+  O->>M: register_instance(server id, address, one token per player)
   M-->>C: my_ticket: address and token
   C->>S: Join with the token, over WebTransport
   S->>S: check the signature, match and expiry
   S-->>C: JoinAccepted, or Kick and why
   Note over S: once everyone is in, the countdown
   S-->>C: MatchPhase: the first tick of play
+  S->>M: report_match_result (FATE-61)
   S-->>O: exits when the match is over
   O->>M: close_match: vehicles are free again
 ```
@@ -74,9 +75,13 @@ stateDiagram-v2
   Queued --> Starting: claim_match
   Starting --> Queued: the server never came up
   Starting --> Ready: register_instance
+  Ready --> Ready: report_match_result (the match is Reported)
   Ready --> [*]: close_match
 ```
 
+- **The result** comes from the activity server named in `register_instance` (its `server_key`
+  id; `fate-tools orchestrator --activity-server-id`), and only while the match runs. See
+  [Match results](match-results.md).
 - **The vehicle is locked** from `enqueue` until the match closes. Nobody can queue twice, or queue
   while in a match.
 - **A failed start costs no waiting time.** Players go back with their old ticket and time, so they

@@ -185,6 +185,37 @@ pub struct ActivityPity {
     pub runs: u16,
 }
 
+/// An account's mmr in one activity (FATE-61).
+#[table(accessor = activity_mmr)]
+pub struct ActivityMmr {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub activity: u16,
+    pub mmr: i32,
+}
+
+/// One player's result in a reported match (07a `match_result`, FATE-61).
+#[table(accessor = match_result)]
+pub struct MatchResult {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub match_id: u64,
+    #[index(btree)]
+    pub owner: u64,
+    pub activity: u16,
+    pub placement: u16,
+    pub contribution: u32,
+    pub mmr_before: i32,
+    pub mmr_after: i32,
+    /// bincode of `fate_meta::MatchResultRow`: the line and the receipt.
+    pub row: Vec<u8>,
+}
+
 #[derive(SpacetimeType, Clone, Copy)]
 pub struct MaterialAmount {
     pub material: u16,
@@ -277,13 +308,15 @@ pub struct MatchInstance {
     #[primary_key]
     pub id: u64,
     pub activity: u16,
-    /// 0 starting, 1 running, 2 closed.
+    /// 0 starting, 1 running, 2 closed, 3 reported.
     pub state: u8,
     /// The orchestrator that claimed it (its `server_key` id).
     pub orchestrator: u32,
     pub addr: String,
     pub claimed_ms: u64,
     pub players: Vec<u64>,
+    /// The activity server that may report it (FATE-61), once registered.
+    pub server_id: Option<u32>,
 }
 
 #[table(accessor = server_key)]
@@ -554,6 +587,7 @@ fn match_state_code(s: MatchState) -> u8 {
         MatchState::Starting => 0,
         MatchState::Running => 1,
         MatchState::Closed => 2,
+        MatchState::Reported => 3,
     }
 }
 fn match_state_of(c: u8) -> MatchState {
@@ -561,7 +595,8 @@ fn match_state_of(c: u8) -> MatchState {
         MatchState::Starting,
         MatchState::Running,
         MatchState::Closed,
-    ][(c as usize).min(2)]
+        MatchState::Reported,
+    ][(c as usize).min(3)]
 }
 fn kind_code(k: WorldKind) -> u8 {
     match k {
@@ -584,6 +619,7 @@ fn audit_code(k: AuditKind) -> u8 {
         AuditKind::ItemChanged => 2,
         AuditKind::Material => 3,
         AuditKind::Vehicle => 4,
+        AuditKind::Match => 5,
     }
 }
 
@@ -975,6 +1011,73 @@ impl Db for TxDb<'_> {
         v
     }
 
+    fn mmr(&self, owner: AccountId, activity: ActivityId) -> Option<i32> {
+        self.tx
+            .db
+            .activity_mmr()
+            .owner()
+            .filter(owner)
+            .find(|p| p.activity == activity.0)
+            .map(|p| p.mmr)
+    }
+
+    fn set_mmr(&mut self, owner: AccountId, activity: ActivityId, mmr: i32) {
+        let db = &self.tx.db;
+        match db
+            .activity_mmr()
+            .owner()
+            .filter(owner)
+            .find(|p| p.activity == activity.0)
+        {
+            Some(r) => {
+                db.activity_mmr().id().update(ActivityMmr { mmr, ..r });
+            }
+            None => {
+                db.activity_mmr().insert(ActivityMmr {
+                    id: 0,
+                    owner,
+                    activity: activity.0,
+                    mmr,
+                });
+            }
+        }
+    }
+
+    fn match_result(&self, match_id: u64, owner: AccountId) -> Option<MatchResultRow> {
+        let r = self
+            .tx
+            .db
+            .match_result()
+            .match_id()
+            .filter(match_id)
+            .find(|r| r.owner == owner)?;
+        wire::decode(&r.row).ok()
+    }
+
+    fn put_match_result(&mut self, row: MatchResultRow) {
+        let db = &self.tx.db;
+        let owner = row.line.account;
+        if let Some(old) = db
+            .match_result()
+            .match_id()
+            .filter(row.match_id)
+            .find(|r| r.owner == owner)
+        {
+            db.match_result().id().delete(old.id);
+        }
+        db.match_result().insert(MatchResult {
+            id: 0,
+            match_id: row.match_id,
+            owner,
+            activity: row.activity.0,
+            placement: row.line.placement,
+            contribution: row.line.contribution,
+            mmr_before: row.mmr_before,
+            mmr_after: row.mmr_after,
+            row: wire::encode(&row),
+        });
+    }
+
     fn pity(&self, owner: AccountId, activity: ActivityId) -> u16 {
         self.tx
             .db
@@ -1268,6 +1371,7 @@ impl Db for TxDb<'_> {
             addr: row.addr,
             claimed_ms: row.claimed_ms,
             players: row.players,
+            server_id: row.server_id,
         });
     }
 
@@ -1422,6 +1526,7 @@ fn match_row(m: MatchInstance) -> MatchRow {
         addr: m.addr,
         claimed_ms: m.claimed_ms,
         players: m.players,
+        server_id: m.server_id,
     }
 }
 
@@ -1450,7 +1555,8 @@ fn audit_row(r: AuditLog) -> AuditRow {
             AuditKind::ItemChanged,
             AuditKind::Material,
             AuditKind::Vehicle,
-        ][(r.kind as usize).min(4)],
+            AuditKind::Match,
+        ][(r.kind as usize).min(5)],
         item: r.item,
         vehicle: r.vehicle,
         material: r.material.map(MaterialId),
@@ -1614,6 +1720,18 @@ fn run(tx: &TxContext, sender: Identity, now_us: i64, call: Call) -> Result<Repl
                 return Err(MetaError::Unauthorized);
             }
             Ok(Reply::Violations(engine.admin_dupe_scan(&db)))
+        }
+        Call::DevOpenMatch {
+            match_id,
+            activity,
+            server_id,
+            players,
+        } => {
+            if !cfg!(feature = "dev") || sender != cfg.owner {
+                return Err(MetaError::Unauthorized);
+            }
+            engine.dev_open_match(&mut db, match_id, activity, server_id, players);
+            Ok(Reply::Unit)
         }
         Call::DevSeedDuplicate {
             account,
