@@ -36,9 +36,25 @@ flowchart LR
   draft --> check["launch each on a clean machine"] --> pub["publish"]
 ```
 
-Running **Release** by hand, or a pull request that changes
-`scripts/package-desktop.sh` or the workflow, builds and checks the packages
-without making a release. They are the run's artefacts.
+## When the packages are built
+
+**Release** also checks the packaging without making a release. It makes the
+playtest package from the same build, so **Playtest builds** has no
+pull-request run of its own: GitHub's macOS runners are scarce, and building
+the macOS app in both workflows left jobs that no runner ever picked up. The
+release packages are the run's artefacts.
+
+| Trigger | Packages |
+| --- | --- |
+| A `v*` tag, or **Release** run by hand | all three |
+| A push to `main` that changes the packaging files | all three |
+| A pull request that changes the packaging files | all three |
+| Any other pull request with the `package-macos` label | macOS |
+| Any other push or pull request | none |
+
+The packaging files are `release.yml`, `playtest.yml`,
+`scripts/package-desktop.sh`, `scripts/build-pak.sh` and `crates/pak/`. None
+of these checks is required to merge.
 
 ## The packages
 

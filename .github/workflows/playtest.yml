@@ -3,19 +3,13 @@ name: Playtest builds
 # Desktop playtest downloads (FATE-116): a universal macOS app, Windows and
 # Linux. Run it from the Actions tab (workflow_dispatch) to publish a GitHub
 # pre-release named playtest-YYYYMMDD-<sha> with the three packages. Pull
-# requests that change the packaging only build them, as a check.
+# requests check the packaging in release.yml, which makes the playtest
+# packages from the same build, so the macOS app is not built twice.
 on:
   workflow_dispatch:
-  pull_request:
-    paths:
-      - .github/workflows/playtest.yml
-      - scripts/package-desktop.sh
-      - scripts/build-pak.sh
-      - crates/pak/**
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.ref }}
 
 permissions:
   contents: read
