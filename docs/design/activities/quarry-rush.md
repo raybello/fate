@@ -200,7 +200,16 @@ roles and the wave line, which turns into a warning banner `warn_s` (15 s) befor
 `QuarryRules::hud_state` fills them from the ledger on the server, and every client gets them
 in the activity record.
 
-![Quarry Rush HUD in a networked match with 11 bots](../../assets/img/fate-63/hud-quarry.gif){ width="480" }
+![Quarry Rush HUD in a networked match with 11 bots, a timelapse of the whole match](../../assets/img/fate-63/hud-quarry.gif){ width="640" }
+
+The GIF is a timelapse of a networked match: `fate-server-activity --activity
+activity.quarry_rush --listen 127.0.0.1:4455 --bots 11`, joined by `fate-client-native --join`.
+It runs from the countdown through the first wave's warning, wave 2 with its Hollow left, and
+ore climbing to 5,265 of 10,800. It is a frame every minute or so because a predicting client in
+the quarry spends about a second a frame saving the physics world for rewinds, terrain colliders
+included (the netcode lane has the profile).
+
+![The networked client 7 minutes in: ore 5,265 of 10,800, the next wave's clock and the crew](../../assets/img/fate-63/hud-quarry-net.jpg){ width="640" }
 
 ## Objective cues
 
